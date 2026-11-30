@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import {
 	classifyRetryableD1Error,
@@ -25,7 +26,7 @@ export function respondToRuntimeStorageUnavailable(
 export function respondToRuntimeStorageUnavailable(
 	run: () => Promise<Response> | Effect.Effect<Response, unknown>,
 ) {
-	return Effect.try({ try: run, catch: (error) => error }).pipe(
+	return Effect.try({ try: run, catch: toEffectError }).pipe(
 		Effect.flatMap((response) =>
 			Effect.isEffect(response)
 				? response

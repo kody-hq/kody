@@ -1,4 +1,5 @@
 import * as Duration from 'effect/Duration'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { parseJsonWithFallback } from '@kody-internal/shared/json-parsing.ts'
@@ -207,7 +208,7 @@ const authorizeApplyRequest = Effect.fn('webhooks.apply.authorizeApplyRequest')(
 						resolvedCredentialId: resolved.credentialId,
 						label: `Secret "${secretName}"`,
 					}),
-				catch: (error) => error,
+				catch: toEffectError,
 			})
 			if (!resolved.allowedHosts.includes(host)) {
 				const approvalUrl = buildSecretHostApprovalUrl({
@@ -257,7 +258,7 @@ const authorizeApplyRequest = Effect.fn('webhooks.apply.authorizeApplyRequest')(
 					resolvedCredentialId: joined.connection.credentialId,
 					label: `Integration "${integrationName}"`,
 				}),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const readToken = Effect.fn('webhooks.apply.readToken')(function* () {
 			const token = yield* resolveCredential({
@@ -285,7 +286,7 @@ const authorizeApplyRequest = Effect.fn('webhooks.apply.authorizeApplyRequest')(
 					integrationName,
 					url: input.url,
 				}),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		return {
 			authorization,
@@ -878,7 +879,7 @@ const dispatchHttpApply = Effect.fn('webhooks.apply.dispatchHttpApply')(
 	}): Effect.fn.Return<WebhookUrlApplyResult, unknown> {
 		const { urlTemplate, headers, body, method } = yield* Effect.try({
 			try: () => validateHttpDestinationTemplate(input.destination),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const contentType =
 			Object.entries(headers).find(
@@ -901,7 +902,7 @@ const dispatchHttpApply = Effect.fn('webhooks.apply.dispatchHttpApply')(
 						true,
 					),
 				),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const webhookSecret = needsWebhookSecret
 			? yield* resolveWebhookVerificationSecretForDestination({
@@ -923,7 +924,7 @@ const dispatchHttpApply = Effect.fn('webhooks.apply.dispatchHttpApply')(
 						true,
 					),
 				),
-			catch: (error) => error,
+			catch: toEffectError,
 		})).toString()
 		const resolvedHeaders: Record<string, string> = {}
 		for (const [name, value] of Object.entries(headers)) {

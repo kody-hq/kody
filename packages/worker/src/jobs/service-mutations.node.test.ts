@@ -67,7 +67,10 @@ vi.mock('./manager-client.ts', async () => {
 		syncJobManagerAlarm: (
 			...args: Parameters<typeof mock.syncJobManagerAlarm>
 		) =>
-			Effect.promise(() => Promise.resolve(mock.syncJobManagerAlarm(...args))),
+			Effect.suspend(() => {
+				const alarm = mock.syncJobManagerAlarm(...args)
+				return alarm == null ? Effect.void : alarm
+			}),
 		getJobManagerDebugState: (
 			...args: Parameters<typeof mock.getJobManagerDebugState>
 		) => {

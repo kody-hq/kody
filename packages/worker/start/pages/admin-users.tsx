@@ -60,6 +60,7 @@ const clampedCellCss = recordCellClamp(28)
 type UsageStatus = 'loading' | 'ready' | 'error'
 export function AdminUsersPage(props: {
 	payload: AdminUsersLoaderData
+	restoreCutoff: string
 	currentHref: string
 	selectedStableUserId: string | null
 }) {
@@ -617,6 +618,7 @@ export function AdminUsersPage(props: {
 							key={selectedUser.stableUserId}
 							{...{
 								selectedUser,
+								restoreCutoff: props.restoreCutoff,
 								orgs: props.payload.selectedUserOrgs,
 								availableRoles,
 								actionState,

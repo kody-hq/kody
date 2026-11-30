@@ -1112,7 +1112,8 @@ const visitModulesOnce = Effect.fn('module-placeholder-scan.visitModulesOnce')(
 				if (waiter.failure) continue
 				{
 					yield* Effect.gen(function* () {
-						yield* waiter.visit(path, parsed, constants) ?? Effect.void
+						const work = waiter.visit(path, parsed, constants)
+						if (work != null) yield* work
 					}).pipe(
 						Effect.catchCauseIf(
 							(cause) => !Cause.hasInterruptsOnly(cause),
@@ -1251,7 +1252,8 @@ export const forEachScannableModule = Effect.fn(
 	const paths = options.sorted ? [...visited].sort() : visited
 	for (const path of paths) {
 		const parsed = yield* parseModule(files[path]!)
-		yield* visit(path, parsed, index.readConstants(path)) ?? Effect.void
+		const work = visit(path, parsed, index.readConstants(path))
+		if (work != null) yield* work
 	}
 })
 

@@ -190,7 +190,8 @@ export const executeSearchList = Effect.fn('mcp.executeSearchList')(function* (
 				embedText: embeddingCache.embedText,
 			})
 		: null
-	const memoryEnrichmentPromise = memoryLaunch?.promise ?? Effect.succeed(null)
+	const memoryEnrichmentPromise =
+		memoryLaunch == null ? Effect.succeed(null) : memoryLaunch.promise
 	const memoryEnrichmentLaunchedAtMs = memoryLaunch?.launchedAtMs
 	let warnings: Array<string> = []
 	let result: SearchUnifiedResult

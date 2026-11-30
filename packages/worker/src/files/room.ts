@@ -1,5 +1,6 @@
 // effect-edge: Durable Object RPC and lifecycle callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import {
 	d1,
 	durableObject,
@@ -102,7 +103,7 @@ function withDocument<A>(use: (document: Y.Doc) => A) {
 	return Effect.acquireUseRelease(
 		Effect.sync(() => new Y.Doc()),
 		(document) =>
-			Effect.try({ try: () => use(document), catch: (error) => error }),
+			Effect.try({ try: () => use(document), catch: toEffectError }),
 		(document) => Effect.sync(() => document.destroy()),
 	)
 }
@@ -668,8 +669,10 @@ export class FileRoom extends DurableObject<Env> {
 			const userId = request.actor!.userId
 			const existing = pass?.liveUsers.get(userId)
 			const lookup =
-				existing ?? (yield* Effect.cached(this.loadLiveUser(userId)))
-			if (!existing) {
+				existing != null
+					? existing
+					: yield* Effect.cached(this.loadLiveUser(userId))
+			if (existing == null) {
 				pass?.liveUsers.set(userId, lookup)
 			}
 			const person = yield* lookup
@@ -784,7 +787,7 @@ export class FileRoom extends DurableObject<Env> {
 	private send(ws: WebSocket, payload: string) {
 		return Effect.try({
 			try: () => ws.send(payload),
-			catch: (error) => error,
+			catch: toEffectError,
 		}).pipe(
 			Effect.catch((error) =>
 				Effect.sync(() =>

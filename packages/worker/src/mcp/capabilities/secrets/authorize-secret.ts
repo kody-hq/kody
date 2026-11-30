@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
@@ -44,7 +45,7 @@ export const authorizeSecret = Effect.fn('authorize-secret.authorizeSecret')(
 	) {
 		const request = yield* Effect.try({
 			try: () => requireMcpRequest(ctx.callerContext),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const name = input.name.trim()
 		const found = yield* findSecret({

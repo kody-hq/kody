@@ -3,6 +3,7 @@ import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { isWithinSoftDeleteRestoreWindow } from '../../src/soft-delete/window.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 
@@ -87,9 +88,14 @@ export const loadAdminOrg = createServerFn({ method: 'GET' })
 				const { bindings, user } = yield* readAdminPageContext(data.returnTo)
 				const head = loadDocumentHead('adminOrgDetail', data.returnTo)
 				if (!user) return { forbidden: true as const, head }
+				const payload = yield* loadAdminOrgDetail(bindings, { slug: data.slug })
+				const deletedAt = payload?.softDelete?.deletedAt
 				return {
 					forbidden: false as const,
-					payload: yield* loadAdminOrgDetail(bindings, { slug: data.slug }),
+					payload,
+					restorable:
+						deletedAt != null &&
+						(yield* isWithinSoftDeleteRestoreWindow(deletedAt)),
 					head,
 				}
 			}),

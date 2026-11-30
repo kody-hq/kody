@@ -332,7 +332,7 @@ const scanGrantPage = Effect.fn('oauth-purge.scanGrantPage')(function* (
 	const clientExists = Effect.fn('oauth-purge.scanGrantPage.clientExists')(
 		function* (clientId: string) {
 			const existing = clients.get(clientId)
-			if (existing) return yield* existing
+			if (existing != null) return yield* existing
 			const exists = yield* Effect.cached(
 				kvEffect('oauth-purge.scanGrantPage.clientExists.get', () =>
 					kv.get(`client:${clientId}`, { type: 'json' }),
@@ -491,7 +491,7 @@ const purgeTokenPhase = Effect.fn('oauth-purge.purgeTokenPhase')(function* (
 	const grantExists = Effect.fn('oauth-purge.purgeTokenPhase.grantExists')(
 		function* (grantKey: string) {
 			const existing = grants.get(grantKey)
-			if (existing) return yield* existing
+			if (existing != null) return yield* existing
 			const exists = yield* Effect.cached(
 				kvEffect('oauth-purge.purgeTokenPhase.grantExists.get', () =>
 					kv.get(grantKey),

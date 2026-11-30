@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -31,7 +32,7 @@ export const secretProviderUnbindCapability = defineDomainCapability(
 			Effect.fn('secret-provider-unbind.secretProviderUnbind')(function* () {
 				yield* Effect.try({
 					try: () => requireMcpUser(ctx.callerContext),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 				yield* authorizeSecretOrgWide(ctx, 'secret:delete')
 				const result = yield* unbindSecretProvider({

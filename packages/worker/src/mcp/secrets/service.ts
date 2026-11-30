@@ -1,4 +1,5 @@
 import * as Clock from 'effect/Clock'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -357,7 +358,7 @@ export const saveSecret = Effect.fn('secrets-service.saveSecret')(function* (
 	}
 	yield* Effect.try({
 		try: () => assertSecretNameAllowed(name),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const value = input.value.trim()
 	if (!value) {
@@ -365,7 +366,7 @@ export const saveSecret = Effect.fn('secrets-service.saveSecret')(function* (
 	}
 	yield* Effect.try({
 		try: () => assertNotSealedTokenValue(value),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const description = input.description?.trim() ?? ''
 	const credential = input.credential ?? null
@@ -404,7 +405,7 @@ export const saveSecret = Effect.fn('secrets-service.saveSecret')(function* (
 	if (!credential) {
 		yield* Effect.try({
 			try: () => assertValueFitsStoredKind(existingEntry, value),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 	}
 	if (existingEntry == null) {
@@ -471,7 +472,7 @@ export const saveSecret = Effect.fn('secrets-service.saveSecret')(function* (
 				existing: existingEntry?.expires_at,
 				requested: input.expiresAt,
 			}),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const auditsOrgCredential = input.scope === 'user' && input.audit != null
 	const valueChanged =
@@ -1021,7 +1022,7 @@ export const updateUserSecretsForPackageAtomically = Effect.fn(
 		}
 		yield* Effect.try({
 			try: () => assertSecretNameAllowed(name),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const value = secret.value.trim()
 		if (!value) {
@@ -1029,7 +1030,7 @@ export const updateUserSecretsForPackageAtomically = Effect.fn(
 		}
 		yield* Effect.try({
 			try: () => assertNotSealedTokenValue(value),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const existingEntry = yield* getSecretEntry({
 			db: input.env.APP_DB,
@@ -1041,7 +1042,7 @@ export const updateUserSecretsForPackageAtomically = Effect.fn(
 		}
 		yield* Effect.try({
 			try: () => assertValueFitsStoredKind(existingEntry, value),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const description = secret.description?.trim() ?? existingEntry.description
 		const encryptedValue = yield* encryptSecretValue(
@@ -1238,7 +1239,7 @@ const saveSecretsAtomically = Effect.fn(
 		}
 		yield* Effect.try({
 			try: () => assertSecretNameAllowed(name),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const value = secret.value.trim()
 		if (!value) {
@@ -1246,7 +1247,7 @@ const saveSecretsAtomically = Effect.fn(
 		}
 		yield* Effect.try({
 			try: () => assertNotSealedTokenValue(value),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const description = secret.description?.trim() ?? ''
 		const existingEntry = yield* getSecretEntry({
@@ -1256,7 +1257,7 @@ const saveSecretsAtomically = Effect.fn(
 		})
 		yield* Effect.try({
 			try: () => assertValueFitsStoredKind(existingEntry, value),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		if (existingEntry == null) {
 			newSecretCount += 1
@@ -1317,7 +1318,7 @@ const saveSecretsAtomically = Effect.fn(
 					existing: existingEntry?.expires_at,
 					requested: secret.expiresAt,
 				}),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		prepared.push({
 			name,
@@ -1583,7 +1584,7 @@ const findSecretEntry = Effect.fn('secrets-service.findSecretEntry')(function* (
 	if (!credentialId) {
 		yield* Effect.try({
 			try: () => assertSecretNameAllowed(input.name),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 	}
 	const scopes = input.scope
@@ -1872,7 +1873,7 @@ export const deleteSecret = Effect.fn('secrets-service.deleteSecret')(
 	function* (input: DeleteSecretInput) {
 		yield* Effect.try({
 			try: () => assertSecretNameAllowed(input.name),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const bucket = yield* getExistingBucketForScope({
 			db: input.env.APP_DB,
@@ -1917,7 +1918,7 @@ export const disconnectSecret = Effect.fn('secrets-service.disconnectSecret')(
 	function* (input: DeleteSecretInput) {
 		yield* Effect.try({
 			try: () => assertSecretNameAllowed(input.name),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const bucket = yield* getExistingBucketForScope({
 			db: input.env.APP_DB,
@@ -1979,7 +1980,7 @@ export const renameSecret = Effect.fn('secrets-service.renameSecret')(
 				assertSecretNameAllowed(fromName)
 				assertSecretNameAllowed(toName)
 			},
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const bucket = yield* getExistingBucketForScope({
 			db: input.env.APP_DB,
@@ -2139,7 +2140,7 @@ export const updateSecret = Effect.fn('secrets-service.updateSecret')(
 		}
 		yield* Effect.try({
 			try: () => assertSecretNameAllowed(name),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const hasValueUpdate = input.value != null
 		const nextValue = input.value?.trim() ?? null
@@ -2188,7 +2189,7 @@ export const updateSecret = Effect.fn('secrets-service.updateSecret')(
 		if (nextValue) {
 			yield* Effect.try({
 				try: () => assertValueFitsStoredKind(existingEntry, nextValue),
-				catch: (error) => error,
+				catch: toEffectError,
 			})
 		}
 		let previousPlaintext: string | null = null
@@ -2206,7 +2207,7 @@ export const updateSecret = Effect.fn('secrets-service.updateSecret')(
 					existing: existingEntry.expires_at,
 					requested: input.expiresAt,
 				}),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const valueChanged =
 			hasValueUpdate &&
@@ -2545,7 +2546,7 @@ export const setSecretsAllowedHosts = Effect.fn(
 		}
 		yield* Effect.try({
 			try: () => assertSecretNameAllowed(name),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		namedUpdates.push({ name, allowedHosts: update.allowedHosts })
 	}
@@ -2721,7 +2722,7 @@ export const setSecretsAllowedPackages = Effect.fn(
 		}
 		yield* Effect.try({
 			try: () => assertSecretNameAllowed(name),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		namedUpdates.push({ name, allowedPackages: update.allowedPackages })
 	}

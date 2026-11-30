@@ -1,4 +1,5 @@
 import * as Duration from 'effect/Duration'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import { outbound, r2 } from '@kody-internal/shared/effect/outbound.ts'
@@ -172,7 +173,7 @@ export const storePackageWasmExternals = Effect.fn('storePackageWasmExternals')(
 	}): Effect.fn.Return<Map<string, PackageWasmBinaryLabelInfo>, unknown> {
 		const bucket = yield* Effect.try({
 			try: () => getPackageWasmBucket(input.env),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const binaries = new Map<string, PackageWasmBinaryLabelInfo>()
 		const denied =
@@ -238,22 +239,23 @@ export const loadPackageWasmExternalFiles = Effect.fn(
 		if (external.target === skippedTarget) continue
 		const existing = scopeLoaded.get(external.sha256)
 		const content =
-			existing ??
-			(yield* Effect.cached(
-				readPackageWasmObject({
-					env: input.env,
-					key: buildPackageWasmR2Key(external.sha256),
-					sha256: external.sha256,
-				}).pipe(
-					Effect.map((bytes) =>
-						bytesToSnapshotString(new Uint8Array(bytes), external.path),
-					),
-					Effect.tapCause(() =>
-						Effect.sync(() => scopeLoaded.delete(external.sha256)),
-					),
-				),
-			))
-		if (!existing) scopeLoaded.set(external.sha256, content)
+			existing != null
+				? existing
+				: yield* Effect.cached(
+						readPackageWasmObject({
+							env: input.env,
+							key: buildPackageWasmR2Key(external.sha256),
+							sha256: external.sha256,
+						}).pipe(
+							Effect.map((bytes) =>
+								bytesToSnapshotString(new Uint8Array(bytes), external.path),
+							),
+							Effect.tapCause(() =>
+								Effect.sync(() => scopeLoaded.delete(external.sha256)),
+							),
+						),
+					)
+		if (existing == null) scopeLoaded.set(external.sha256, content)
 		files[external.path] = yield* content
 	}
 	return files
@@ -287,7 +289,7 @@ export const fetchPackageWasmExternal = Effect.fn('fetchPackageWasmExternal')(
 								`kody.wasm "${input.path}" ${message}`,
 							),
 					),
-				catch: (error) => error,
+				catch: toEffectError,
 			})
 		return yield* Effect.gen(function* () {
 			let url = yield* validate(() => input.url)

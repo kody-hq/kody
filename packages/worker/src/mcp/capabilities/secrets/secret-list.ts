@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { listScopeIncludes } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -40,7 +41,7 @@ export const secretListCapability = defineDomainCapability(
 			Effect.fn('secret-list.secretList')(function* () {
 				yield* Effect.try({
 					try: () => requireMcpUser(ctx.callerContext),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 				// Same declaring-package stamp as secretSet / secretDelete so an
 				// imported provider export lists that package's bucket, not the

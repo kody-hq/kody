@@ -209,7 +209,7 @@ export const collectWaitingSignals = Effect.fn('waiting.collectWaitingSignals')(
 				readOnboardingChecklistDismissed({
 					env,
 					personId: user.actorStableUserId ?? user.stableUserId,
-				}).pipe(Effect.catch(() => Effect.succeed(true))),
+				}),
 				userHasMcpOAuthGrants(env, user.actorStableUserId ?? user.stableUserId),
 				collectMcpServerSignals(env, user.stableUserId, input.waitUntil),
 				probe(listJoinedIntegrations({ env, userId: user.stableUserId })),
@@ -278,16 +278,7 @@ export const collectWaitingSignals = Effect.fn('waiting.collectWaitingSignals')(
 				savedPackageCount: packagesProbe.value.length,
 			}),
 			now,
-		}).pipe(
-			Effect.catch(() =>
-				Effect.succeed({
-					items: [] as Effect.Success<
-						ReturnType<typeof deriveOnboardingChecklist>
-					>['items'],
-					complete: true,
-				}),
-			),
-		)
+		})
 
 		return {
 			username: user.username,

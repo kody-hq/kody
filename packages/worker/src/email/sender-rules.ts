@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Clock from 'effect/Clock'
 import { outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { emailD1 as d1 } from './outbound-d1.ts'
@@ -112,7 +113,7 @@ export const upsertEmailSenderRule = Effect.fn(
 	const value = normalizeSenderRuleValue(input.value)
 	yield* Effect.try({
 		try: () => assertValidSenderRuleValue(input.kind, value),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const note = input.note ?? ''
 	const timestamp = yield* nowIso()

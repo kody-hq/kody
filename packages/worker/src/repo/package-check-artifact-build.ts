@@ -1,5 +1,6 @@
 // effect-edge: detached best-effort progress in the synchronous wave callback
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import {
 	outbound,
 	outboundCause,
@@ -74,7 +75,7 @@ export const runPackageCheckArtifactBuild = Effect.fn(
 					? { expectedPackageScope: input.expectedPackageScope }
 					: {}),
 			}),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const allTargets = collectPublishedPackageArtifactTargets(manifest)
 	if (allTargets.length === 0) {

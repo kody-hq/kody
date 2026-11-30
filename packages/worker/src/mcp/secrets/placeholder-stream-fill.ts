@@ -1,5 +1,6 @@
 // effect-edge: Web ReadableStream pull callback and stream completion promise must return Promises
 import * as Deferred from 'effect/Deferred'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
@@ -410,7 +411,7 @@ export function createPlaceholderFillStream(input: {
 	)(function* (text: string) {
 		yield* Effect.try({
 			try: () => refuseEncoded(text),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const batch = collectLiteralPlaceholderReferences(
 			input.allowPercentEncoded
@@ -476,7 +477,7 @@ export function createPlaceholderFillStream(input: {
 					if (carry.length > 0) {
 						yield* Effect.try({
 							try: () => refuseEncoded(carry),
-							catch: (error) => error,
+							catch: toEffectError,
 						})
 						if (eofHasUnresolvedSecret(carry)) {
 							return yield* Effect.fail(

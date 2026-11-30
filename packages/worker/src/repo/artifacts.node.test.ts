@@ -777,7 +777,7 @@ test('artifacts REST skips logging successful calls', async () => {
 	const revoke = getArtifactsBinding(restEnv)
 		.repo('repo-1')
 		.revokeToken?.('art_v1_ok')
-	if (revoke) await runEdge(revoke)
+	if (revoke != null) await runEdge(revoke)
 
 	const calls = [...consoleInfo.mock.calls, ...consoleWarn.mock.calls]
 	expect(calls.filter((call) => call[0] === 'artifacts-rest')).toEqual([])
@@ -799,9 +799,8 @@ test('artifacts REST failure logs keep cfRay and redact plaintext tokens', async
 	const revoke = getArtifactsBinding(restEnv)
 		.repo('repo-1')
 		.revokeToken?.(plaintext)
-	await expect(revoke ? runEdge(revoke) : Promise.resolve()).rejects.toThrow(
-		'Internal error',
-	)
+	if (revoke == null) throw new Error('Expected revokeToken to be available')
+	await expect(runEdge(revoke)).rejects.toThrow('Internal error')
 
 	const logged = consoleWarn.mock.calls.filter(
 		(call) => call[0] === 'artifacts-rest',

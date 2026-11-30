@@ -1,5 +1,6 @@
 // effect-edge: worker bundler's external Wasm reader must return a Promise
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import {
 	outbound,
 	outboundCause,
@@ -278,7 +279,7 @@ const assertBrowserBundleHasNoUnresolvedImports = Effect.fn(
 					sourceFiles: input.sourceFiles,
 					clientExternals: input.externals,
 				}),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 	}
 })

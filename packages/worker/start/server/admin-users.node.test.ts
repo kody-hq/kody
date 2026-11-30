@@ -59,6 +59,18 @@ test('user read uses typed selection and filters, not the auth return URL', asyn
 		},
 	)
 })
+test('includes the cutoff for deleted users selected on the page', async () => {
+	const earliest = new Date()
+	earliest.setUTCDate(earliest.getUTCDate() - 30)
+	const result = await loadAdminUsers({ data: input })
+	if (result.forbidden) throw new Error('Expected an authorized admin')
+	const latest = new Date()
+	latest.setUTCDate(latest.getUTCDate() - 30)
+	expect(Date.parse(result.restoreCutoff)).toBeGreaterThanOrEqual(
+		earliest.getTime(),
+	)
+	expect(Date.parse(result.restoreCutoff)).toBeLessThanOrEqual(latest.getTime())
+})
 test('forbidden page never loads admin records', async () => {
 	state.authorize.mockResolvedValue({ bindings: {}, user: null })
 	expect(await loadAdminUsers({ data: input })).toMatchObject({

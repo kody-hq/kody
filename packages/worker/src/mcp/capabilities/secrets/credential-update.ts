@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { z } from 'zod'
 import { authorize } from '#worker/authorization/authorize.ts'
 import {
@@ -132,7 +133,7 @@ export const credentialUpdateCapability = defineDomainCapability(
 			Effect.fn('credential-update.credentialUpdate')(function* () {
 				const request = yield* Effect.try({
 					try: () => requireMcpRequest(ctx.callerContext),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 				const { authorityPackageId } = resolveCallerSecretAuthority({
 					storageContext: ctx.callerContext.storageContext,
@@ -209,7 +210,7 @@ export const credentialUpdateCapability = defineDomainCapability(
 										: {}),
 								},
 							}),
-						catch: (error) => error,
+						catch: toEffectError,
 					})
 				}
 				const updated = yield* updateCredentialFields({

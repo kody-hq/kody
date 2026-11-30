@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { z } from 'zod'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
@@ -138,7 +139,7 @@ export const guestClaimStartCapability = defineDomainCapability(
 					Effect.catch((error: unknown) =>
 						Effect.try({
 							try: () => asCallerError(error, claimUrl),
-							catch: (error) => error,
+							catch: toEffectError,
 						}),
 					),
 				)
@@ -206,7 +207,7 @@ export const guestClaimFinishCapability = defineDomainCapability(
 							)
 							return yield* Effect.try({
 								try: () => asCallerError(error, claimUrl),
-								catch: (error) => error,
+								catch: toEffectError,
 							})
 						}),
 					),

@@ -1,5 +1,6 @@
 // effect-edge: PackageAppRuntimeBridge is a WorkerEntrypoint whose RPC methods and Promise callbacks must return Promises
 import * as Cause from 'effect/Cause'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
@@ -1841,7 +1842,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				return yield* Effect.tryPromise({
 					try: () =>
 						Promise.resolve(call.apply(self, Array.isArray(args) ? args : [])),
-					catch: (error) => error,
+					catch: toEffectError,
 				}).pipe(
 					Effect.map((value) => ({ ok: true as const, value })),
 					Effect.catch((error) =>
@@ -3690,7 +3691,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 						// effect-check: allow Lazy host import preserves the package-invocation cycle boundary.
 						const { createRunPackageEventTools } = yield* Effect.tryPromise({
 							try: () => import('#worker/package-invocations/service.ts'),
-							catch: (cause) => cause,
+							catch: toEffectError,
 						})
 						return yield* createRunPackageEventTools({
 							env: self.env,
@@ -3755,7 +3756,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 						: null,
 			])
 			const cached = self.credentialClientTools.get(cacheKey)
-			if (cached) return yield* cached
+			if (cached != null) return yield* cached
 			const tools = yield* Effect.cached(
 				Effect.gen(function* () {
 					const visitorContext = yield* self.createCallerContext(

@@ -2,6 +2,7 @@ import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import { z } from 'zod'
@@ -112,11 +113,11 @@ const packageGetGitRemoteEffect = Effect.fn(
 ) {
 	const user = yield* Effect.try({
 		try: () => requireMcpUser(ctx.callerContext),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const request = yield* Effect.try({
 		try: () => requireMcpRequest(ctx.callerContext),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const authorizeCtx = {
 		env: ctx.env,

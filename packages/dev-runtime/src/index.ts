@@ -8,6 +8,7 @@
  * Nothing here reaches hosted Kody or reads a real secret.
  */
 import * as Clock from 'effect/Clock'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
@@ -195,7 +196,7 @@ function listenOnce(port: number, host: string) {
 }
 
 function attempt<A>(operation: () => A) {
-	return Effect.try({ try: operation, catch: (error) => error })
+	return Effect.try({ try: operation, catch: toEffectError })
 }
 
 const portClaimDir = join(

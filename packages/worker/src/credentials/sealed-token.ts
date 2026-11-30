@@ -1,5 +1,6 @@
 // effect-edge: ReadableStream pull and cancel callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Result from 'effect/Result'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
@@ -304,7 +305,7 @@ const openSealedPayload = Effect.fn('sealed-token.openSealedPayload')(
 					sealedPayloadSchema.parse(
 						JSON.parse(new TextDecoder().decode(opened)),
 					),
-				catch: (error) => error,
+				catch: toEffectError,
 			})
 		}).pipe(
 			Effect.mapError(() =>

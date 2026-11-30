@@ -86,7 +86,7 @@ export const loadPersonalOrgIdForPerson = Effect.fn(
 		personalOrgIdByRequest.set(request, byPerson)
 	}
 	const cached = byPerson.get(personId)
-	if (cached) return yield* cached
+	if (cached != null) return yield* cached
 	const pending: Effect.Effect<OwnerId, unknown> = yield* Effect.cached(
 		loadPersonalOrgIdForPersonInflight(db, personId).pipe(
 			Effect.onExit((exit) =>
@@ -114,7 +114,7 @@ const loadPersonalOrgIdForPersonInflight = Effect.fn(
 		inflightPersonalOrgIds.set(db, inflight)
 	}
 	const existing = inflight.get(personId)
-	if (existing) return yield* existing
+	if (existing != null) return yield* existing
 	const pending: Effect.Effect<OwnerId, unknown> = yield* Effect.cached(
 		readPersonalOrgIdForPerson(db, personId).pipe(
 			Effect.ensuring(

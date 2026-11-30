@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import {
 	bundledWasmModulePath,
 	packageWasmModuleMaxBytes,
@@ -504,7 +505,7 @@ const inspectUploadedModule = Effect.fn(
 	}
 	yield* Effect.try({
 		try: () => visit(program),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	return { specifiers, boundIds }
 })
@@ -619,7 +620,7 @@ const assertUploadedWasmModule = Effect.fn(
 		catch: (error) =>
 			error instanceof WasmBinaryError
 				? new PublishBuildVerificationError(`${label}: ${error.message}`)
-				: error,
+				: toEffectError(error),
 	})
 	if (info.sharedMemory) {
 		return yield* Effect.fail(
@@ -663,7 +664,7 @@ export const verifyUploadedTargetModules = Effect.fn(
 	for (const path of received) {
 		yield* Effect.try({
 			try: () => assertSafeModulePath(path),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const bytes = workerLoaderModuleBytes(input.modules[path]!)
 		const entry = uploaded.modules[path]!
@@ -733,7 +734,7 @@ export const verifyUploadedTargetModules = Effect.fn(
 					linkedImports: input.linkedImports,
 					referenced: referencedLinkedImports,
 				}),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 	}
 	if (wasmBytes > packageWasmPackageMaxBytes) {

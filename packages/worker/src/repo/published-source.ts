@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Result from 'effect/Result'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { PackageSourceNotPublishedError } from '#worker/repo/source-not-published-error.ts'
@@ -118,7 +119,7 @@ function parsePublishedManifest(input: {
 				manifestPath: input.source.manifest_path,
 				mode: 'published',
 			}),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 }
 

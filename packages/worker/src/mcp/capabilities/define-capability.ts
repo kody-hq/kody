@@ -1,4 +1,5 @@
 import * as Cause from 'effect/Cause'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import {
@@ -230,7 +231,7 @@ export function defineCapability<
 						return yield* Effect.try({
 							try: () =>
 								inputParser(args) as InferCapabilitySchema<TInputSchema>,
-							catch: (error) => error,
+							catch: toEffectError,
 						})
 					})
 					const parsedArgs = yield* parse.pipe(
@@ -305,7 +306,7 @@ export function defineCapability<
 								(outputParser
 									? outputParser(result)
 									: result) as CapabilityOutput<TOutputSchema>,
-							catch: (error) => error,
+							catch: toEffectError,
 						})
 						logMcpEvent({
 							category: 'mcp',

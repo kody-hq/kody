@@ -5,6 +5,7 @@ import {
 	outboundCause,
 	r2,
 } from '@kody-internal/shared/effect/outbound.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import { AwsClient } from 'aws4fetch'
 import { z } from 'zod'
@@ -96,7 +97,7 @@ export const providerObjectStore = Effect.fn('files.providerObjectStore')(
 		}
 		const endpoint = yield* Effect.try({
 			try: () => storageEndpoint(config.endpoint),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const { credentialId, authorizedBy, bucket } = config
 		const credential = credentialId

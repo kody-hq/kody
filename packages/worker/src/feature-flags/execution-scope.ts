@@ -81,7 +81,7 @@ export const memoizeForFeatureFlagExecution = Effect.fn(
 	const pending = reads.inFlight.get(key) as
 		| Effect.Effect<Value, Failure, Services>
 		| undefined
-	if (pending) return yield* pending
+	if (pending != null) return yield* pending
 	const read = yield* Effect.cached(
 		Effect.suspend(load).pipe(
 			Effect.tap((value) =>

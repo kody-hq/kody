@@ -2,6 +2,7 @@ import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import {
@@ -33,7 +34,7 @@ const packageRunResultEffect = Effect.fn('package-run-result.packageRunResult')(
 	) {
 		const user = yield* Effect.try({
 			try: () => requireMcpUser(ctx.callerContext),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const owner = yield* resolvePackageOwnerContext(ctx.env, {
 			user,

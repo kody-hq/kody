@@ -2,6 +2,7 @@ import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import { showBuildOrigin } from '#worker/publish-offload/policy.ts'
 import { getCommittedPublishBuildOrigin } from '#worker/publish-offload/store.ts'
@@ -59,11 +60,11 @@ const packageGetEffect = Effect.fn('get-package.packageGet')(function* (
 ) {
 	const user = yield* Effect.try({
 		try: () => requireMcpUser(ctx.callerContext),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const request = yield* Effect.try({
 		try: () => requireMcpRequest(ctx.callerContext),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const owner = yield* resolvePackageOwnerContext(ctx.env, {
 		user,

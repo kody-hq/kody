@@ -2047,7 +2047,12 @@ export const consumeDailyEntitlement = Effect.fn(
 		run: (meter) => meter.consume(consumeInput),
 	})
 	if (!result.consumed) {
-		yield* throwDailyEntitlementDenial({ ...input, resource, window, result })
+		return yield* throwDailyEntitlementDenial({
+			...input,
+			resource,
+			window,
+			result,
+		})
 	}
 })
 
@@ -2155,7 +2160,12 @@ export const consumeExecuteUniqueWorkerDay = Effect.fn(
 			}),
 	})
 	if (result.deniedWindow) {
-		yield* throwDailyEntitlementDenial({ ...input, resource, window, result })
+		return yield* throwDailyEntitlementDenial({
+			...input,
+			resource,
+			window,
+			result,
+		})
 	}
 	return {
 		created: result.created,

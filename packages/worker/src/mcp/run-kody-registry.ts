@@ -1,5 +1,6 @@
 // effect-edge: host provider and sandbox RPC callbacks
 import * as Clock from 'effect/Clock'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import { waitForAbort } from './inbound-request-signal.ts'
@@ -1127,7 +1128,7 @@ export function createRunCredentialClientToolOptions(input: {
 	const loadRunNeedEntries = Effect.fnUntraced(function* () {
 		const request = input.callerContext.request
 		if (!request) return null
-		if (runNeedEntries) return yield* runNeedEntries
+		if (runNeedEntries != null) return yield* runNeedEntries
 		const work = yield* Effect.cached(
 			loadRunCredentialNeedEntries({
 				env: input.env,
@@ -1332,7 +1333,7 @@ export function createComputedPackageImportTools(input: {
 								specifier,
 								error: result.error,
 							}),
-						catch: (cause) => cause,
+						catch: toEffectError,
 					})
 				}
 				return result.result
@@ -2262,7 +2263,7 @@ ${runtimeHelperRuntimePropertySource}
 				const finalizePromise = staticCallMeterTools?.finalize({
 					runFailed: staticCallRunFailed,
 				})
-				if (!finalizePromise) return
+				if (finalizePromise == null) return
 				if (waitUntil) {
 					waitUntil(runEdge(finalizePromise))
 				} else {

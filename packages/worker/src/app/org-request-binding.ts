@@ -23,7 +23,7 @@ export const loadRequestOrgResolution = Effect.fn(
 	personId: string,
 ): Effect.fn.Return<RequestOrgResolution, unknown> {
 	const cached = resolutions.get(request)
-	if (cached) return yield* cached
+	if (cached != null) return yield* cached
 	const pending = yield* Effect.cached(
 		resolveRequestOrg(request, env, personId),
 	)

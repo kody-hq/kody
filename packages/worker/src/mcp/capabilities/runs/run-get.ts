@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import {
 	authorizeOrgWide,
 	listScopeIncludes,
@@ -91,9 +92,9 @@ export const runGetCapability = defineDomainCapability(
 									run
 										? Effect.try({
 												try: () => ({ run, logs: [] }),
-												catch: (error) => error,
+												catch: toEffectError,
 											})
-										: Effect.try({ try: () => null, catch: (error) => error }),
+										: Effect.try({ try: () => null, catch: toEffectError }),
 								),
 							)
 						: null)

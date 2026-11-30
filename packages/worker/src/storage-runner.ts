@@ -1867,7 +1867,7 @@ export const assertStorageRunnerWriteWithinEntitlement = Effect.fn(
 			return yield* pending
 		})
 		const loadBaseline = () => {
-			if (!cache.baseline) {
+			if (cache.baseline == null) {
 				return beginBaselineRead(input.storageId)
 			}
 			return cache.baseline
@@ -1954,22 +1954,22 @@ const readStorageBytesOutsideBucket = Effect.fn(
 	cache: StorageBytesEntitlementRunCache
 }): Effect.fn.Return<number, unknown> {
 	const cache = input.cache
-	const pending =
-		cache.usage ??
-		(yield* Effect.gen(function* () {
-			const load = yield* Effect.cached(
-				readStorageEntitlementUsageSnapshot(input).pipe(
-					Effect.tapError(() =>
-						Effect.sync(() => {
-							if (cache.usage === load) cache.usage = null
-						}),
-					),
-				),
-			)
-			Object.assign(cache, { usage: load })
-			return load
-		}))
-	const usage = yield* pending
+	const usage =
+		cache.usage != null
+			? yield* cache.usage
+			: yield* Effect.gen(function* () {
+					const load = yield* Effect.cached(
+						readStorageEntitlementUsageSnapshot(input).pipe(
+							Effect.tapError(() =>
+								Effect.sync(() => {
+									if (cache.usage === load) cache.usage = null
+								}),
+							),
+						),
+					)
+					Object.assign(cache, { usage: load })
+					return yield* load
+				})
 	const bucketsToProbe: Array<{ storageId: string; kind: StorageBucketKind }> =
 		[]
 	for (const [storageId, bucket] of usage.buckets) {

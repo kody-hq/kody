@@ -1,5 +1,6 @@
 // effect-edge: MCP SDK execute tool callback
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Cause from 'effect/Cause'
 import * as DateTime from 'effect/DateTime'
 import * as Fiber from 'effect/Fiber'
@@ -1487,7 +1488,7 @@ const runExecuteToolCallUnobserved = Effect.fn(
 							kind: 'execute',
 							label: 'default export (__mcpContent)',
 						}),
-					catch: (error) => error,
+					catch: toEffectError,
 				}).pipe(Effect.result)
 				if (Result.isFailure(validation)) {
 					const message = getErrorMessage(validation.failure)

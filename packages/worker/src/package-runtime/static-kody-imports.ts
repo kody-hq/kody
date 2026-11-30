@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import {
 	parseKodyPackageSpecifier,
 	packageSpecifierPrefix,
@@ -33,7 +34,7 @@ const collectStaticKodyPackageImportsFromSource = Effect.fnUntraced(
 			const specifier = node.specifier
 			const parsedSpecifier = yield* Effect.try({
 				try: () => parseKodyPackageSpecifier(specifier),
-				catch: (error) => error,
+				catch: toEffectError,
 			})
 			imports.push({
 				filePath: input.filePath,

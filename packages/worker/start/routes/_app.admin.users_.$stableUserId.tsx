@@ -62,6 +62,7 @@ function UsersPage() {
 	) : (
 		<AdminUsersPage
 			payload={data.payload}
+			restoreCutoff={data.restoreCutoff}
 			currentHref={location.href}
 			selectedStableUserId={pageQueryInput.selectedStableUserId}
 		/>

@@ -1,5 +1,6 @@
 // effect-edge: DynamicCallableWorkflow is a WorkflowEntrypoint whose run() and step callbacks must return Promises
 import * as Cause from 'effect/Cause'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Clock from 'effect/Clock'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
@@ -147,7 +148,7 @@ const squashCause = (cause: Cause.Cause<unknown>) => {
 
 const loadHostWorkflowModule = <A>(load: () => Promise<A>) =>
 	// effect-check: allow Lazy-load host-side modules for Workflow handlers.
-	Effect.tryPromise({ try: load, catch: (cause) => cause })
+	Effect.tryPromise({ try: load, catch: toEffectError })
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso)
 

@@ -2,6 +2,7 @@ import {
 	outbound,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
@@ -325,7 +326,7 @@ export const persistUploadedPublishBuild = Effect.fn(
 			}
 			yield* Effect.try({
 				try: () => assertSupportedBuilderVersion(document),
-				catch: (error) => error,
+				catch: toEffectError,
 			})
 			yield* verifySourceManifest({
 				serverFiles: input.sourceFiles,
@@ -338,7 +339,7 @@ export const persistUploadedPublishBuild = Effect.fn(
 						expected: input.targets,
 						uploaded: document.targets,
 					}),
-				catch: (error) => error,
+				catch: toEffectError,
 			})
 			const ownPackageId = input.savedPackage.id
 			let wasmAllowed: boolean | undefined
@@ -349,10 +350,6 @@ export const persistUploadedPublishBuild = Effect.fn(
 							input.env.APP_DB,
 							input.userId,
 						).pipe(
-							Effect.catch((error) => {
-								reportHandledError('package_wasm_modules_flag', error)
-								return Effect.succeed(false)
-							}),
 							Effect.tap((allowed) =>
 								Effect.sync(() => {
 									wasmAllowed = allowed
@@ -380,7 +377,7 @@ export const persistUploadedPublishBuild = Effect.fn(
 				if (kept) {
 					yield* Effect.try({
 						try: () => assertSameBuildUploadMatches({ kept, uploaded }),
-						catch: (error) => error,
+						catch: toEffectError,
 					})
 					continue
 				}

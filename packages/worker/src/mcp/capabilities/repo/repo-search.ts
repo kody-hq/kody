@@ -2,6 +2,7 @@ import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import {
@@ -28,7 +29,7 @@ const repoSearchEffect = Effect.fn('repo-search.repoSearch')(function* (
 ) {
 	yield* Effect.try({
 		try: () => requireMcpUser(ctx.callerContext),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const ownerId = ownerIdFromCaller(ctx.callerContext)
 	yield* authorizeRepoSessionPackageRead({

@@ -1,4 +1,5 @@
 import * as Clock from 'effect/Clock'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import {
@@ -294,7 +295,7 @@ export const runJobScheduleWatchdogTick = Effect.fn(
 							timezone: row.record.timezone,
 							from: row.next_run_at,
 						}),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 				// JobsService.purgeUser deletes every row for the user. A stuck-fence
 				// advance racing a purge at worst repairs a row deleted moments later.

@@ -76,6 +76,25 @@ test('organization detail authorizes, loads by slug, and returns forbidden for n
 	expect(state.readDetail).toHaveBeenCalledTimes(1)
 })
 
+test.each([
+	[29, true],
+	[31, false],
+])(
+	'organization deleted %i days ago has the correct restore state',
+	async (days, restorable) => {
+		state.readDetail.mockResolvedValue({
+			softDelete: {
+				deletedAt: new Date(Date.now() - days * 86_400_000).toISOString(),
+			},
+		})
+		expect(
+			await loadAdminOrg({
+				data: { slug: 'blue-team', returnTo: '/admin/orgs/blue-team' },
+			}),
+		).toMatchObject({ forbidden: false, restorable })
+	},
+)
+
 test('forbidden organization list never reads org data and rejects unsafe destinations', async () => {
 	state.authorize.mockResolvedValue({ bindings: {}, user: null })
 	const input = {

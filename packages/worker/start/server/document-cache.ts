@@ -1,5 +1,6 @@
 // effect-edge: anonymous document cache render callback
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { anonymousDocumentCachePolicy } from '../document-cache-policy.ts'
 import {
@@ -25,7 +26,7 @@ export const serveNativeDocument = Effect.fn(
 		// effect-check: allow TanStack router getter may resolve asynchronously.
 		Effect.tryPromise({
 			try: () => Promise.resolve(getRouterInstance()),
-			catch: (cause) => cause,
+			catch: toEffectError,
 		})
 	)
 	const policy = anonymousDocumentCachePolicy(
@@ -46,7 +47,7 @@ export const serveNativeDocument = Effect.fn(
 				Effect.gen(function* () {
 					const sourceResponse = yield* (
 						// effect-check: allow TanStack route continuation returns a Promise.
-						Effect.tryPromise({ try: next, catch: (cause) => cause })
+						Effect.tryPromise({ try: next, catch: toEffectError })
 					)
 					source = sourceResponse
 					const response = secureNativeResponse(

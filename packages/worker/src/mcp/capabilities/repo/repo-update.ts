@@ -2,6 +2,7 @@ import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -55,7 +56,7 @@ const repoUpdateEffect = Effect.fn('repo-update.repoUpdate')(function* (
 ) {
 	yield* Effect.try({
 		try: () => requireMcpUser(ctx.callerContext),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const ownerId = ownerIdFromCaller(ctx.callerContext)
 	const { userRepo } = yield* resolveOwnedUserRepo({

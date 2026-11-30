@@ -1,4 +1,5 @@
 import * as Duration from 'effect/Duration'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import {
 	outbound,
@@ -35,7 +36,7 @@ const repoEditFilesEffect = Effect.fn('repo-edit-files.repoEditFiles')(
 	) {
 		yield* Effect.try({
 			try: () => requireMcpUser(ctx.callerContext),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const ownerId = ownerIdFromCaller(ctx.callerContext)
 		yield* authorizeRepoSessionPackageWrite({

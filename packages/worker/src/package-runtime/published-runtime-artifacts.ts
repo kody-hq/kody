@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Clock from 'effect/Clock'
 import {
 	kv as kvCall,
@@ -218,7 +219,7 @@ export function isUsableStoredPublishedBundleArtifact(artifact: {
 }
 
 const bundleArtifactsKv = (env: Env) =>
-	Effect.try({ try: () => getBundleArtifactsKv(env), catch: (error) => error })
+	Effect.try({ try: () => getBundleArtifactsKv(env), catch: toEffectError })
 
 function getBundleArtifactsKv(env: Env) {
 	const kv = (env as Env & { BUNDLE_ARTIFACTS_KV?: KVNamespace })

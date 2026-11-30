@@ -1,5 +1,6 @@
 // effect-edge: DurableObjectOAuthClientProvider methods must return Promise
 import * as Cause from 'effect/Cause'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
@@ -235,7 +236,7 @@ function installMcpOAuthIssuerEndpointGuard(
 			Effect.gen(function* () {
 				yield* Effect.try({
 					try: () => assertTrustedMcpOAuthDiscovery(state),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 				yield* sdkCall('mcp-client.oauth-provider.saveDiscoveryState', () =>
 					writeDiscovery(state),
@@ -252,7 +253,7 @@ function installMcpOAuthIssuerEndpointGuard(
 				if (state) {
 					yield* Effect.try({
 						try: () => assertTrustedMcpOAuthDiscovery(state),
-						catch: (error) => error,
+						catch: toEffectError,
 					})
 				}
 				return state

@@ -1,5 +1,6 @@
 // effect-edge: TanStack Start server functions
 import { loadServerModule } from './load-server-module.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { createServerFn } from '@tanstack/react-start'
@@ -8,7 +9,7 @@ import { type Command, rankCommands } from '../commands/model.ts'
 
 const serverFunctionCall = <A>(call: () => PromiseLike<A>) =>
 	// effect-check: allow TanStack server functions expose Promise transport boundaries.
-	Effect.tryPromise({ try: call, catch: (cause) => cause })
+	Effect.tryPromise({ try: call, catch: toEffectError })
 
 /** Reuse the page loaders' authorization, project only searchable metadata. */
 export const searchCommands = createServerFn({ method: 'GET' })

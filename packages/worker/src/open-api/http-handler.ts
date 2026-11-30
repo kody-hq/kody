@@ -1,5 +1,6 @@
 // effect-edge: Open API route and isolate memo callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
@@ -202,7 +203,7 @@ const readOperationParams = Effect.fn('open-api.readOperationParams')(
 						input.match.pathParams,
 						readQueryParams(input.url.searchParams, input.inputSchema),
 					),
-				catch: (error) => error,
+				catch: toEffectError,
 			})
 		}
 		const maxBytes = maxApiRequestBodyBytes
@@ -227,7 +228,7 @@ const readOperationParams = Effect.fn('open-api.readOperationParams')(
 			case 'ok':
 				return yield* Effect.try({
 					try: () => mergeApiParams(input.match.pathParams, body.body),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 			default: {
 				const exhaustive: never = body
@@ -298,7 +299,7 @@ const handleOperation = Effect.fn('open-api.handleOperation')(
 			})
 			const redeemInput = yield* Effect.try({
 				try: () => parseNativeInput(bootstrapRedeemInputSchema, params),
-				catch: (error) => error,
+				catch: toEffectError,
 			})
 			const redeemed = yield* redeemCliCredentialBootstrap({
 				db: input.env.APP_DB,

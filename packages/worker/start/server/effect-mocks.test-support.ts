@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 
 export function mockEffect<Args extends Array<unknown>>(
 	mock: (...args: Args) => unknown,
@@ -6,7 +7,7 @@ export function mockEffect<Args extends Array<unknown>>(
 	return (...args: Args) =>
 		Effect.tryPromise({
 			try: () => Promise.resolve(mock(...args)),
-			catch: (error) => error,
+			catch: toEffectError,
 		}).pipe(
 			Effect.flatMap((result) =>
 				Effect.isEffect(result) ? result : Effect.succeed(result),

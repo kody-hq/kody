@@ -79,7 +79,7 @@ export const applySavedPackageForkListingAncestry = Effect.fn(
 		}
 		const key = `${record.sourceListingId}:${record.originCommit}:${record.listingPinnedCommit}`
 		const existing = ancestryByKey.get(key)
-		if (existing) return existing
+		if (existing != null) return yield* existing
 		const pending = yield* Effect.cached(
 			resolveListingPinAncestry({
 				env: input.env,
@@ -89,15 +89,15 @@ export const applySavedPackageForkListingAncestry = Effect.fn(
 			}),
 		)
 		ancestryByKey.set(key, pending)
-		return pending
+		return yield* pending
 	})
 	return yield* Effect.forEach(
 		input.records,
 		Effect.fnUntraced(function* (
 			record: SavedPackageWithCommunityProvenanceRecord,
 		) {
-			const pending = yield* ancestryFor(record)
-			if (pending == null) {
+			const ancestry = yield* ancestryFor(record)
+			if (ancestry == null) {
 				return withForkListingRelation(
 					record,
 					classifyForkListingRelation(record),
@@ -108,7 +108,7 @@ export const applySavedPackageForkListingAncestry = Effect.fn(
 				classifyForkListingRelation({
 					originCommit: record.originCommit,
 					listingPinnedCommit: record.listingPinnedCommit,
-					listingPinIsAncestorOfForkTip: yield* pending,
+					listingPinIsAncestorOfForkTip: ancestry,
 				}),
 			)
 		}),

@@ -5,7 +5,12 @@
 		"plugins": [
 			{
 				"name": "@effect/language-service",
+				"ignoreEffectWarningsInTscExitCode": true,
 				"diagnosticSeverity": {
+					"globalErrorInEffectFailure": "off",
+					"unknownInEffectCatch": "error",
+					"catchUnfailableEffect": "error",
+					"lazyPromiseInEffectSync": "error",
 					"floatingEffect": "error",
 					"missingEffectContext": "error",
 					"missingEffectError": "error",
@@ -13,7 +18,8 @@
 					"missingStarInYieldEffectGen": "error",
 					"leakingRequirements": "error",
 					"returnEffectInGen": "error",
-					"unnecessaryEffectGen": "error",
+					"unnecessaryEffectGen": "warning",
+					"unnecessaryPipeChain": "warning",
 					"unnecessaryPipe": "error",
 					"genericEffectServices": "error",
 					"scopeInLayerEffect": "error",

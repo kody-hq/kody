@@ -1,5 +1,6 @@
 // effect-edge: promise LRU cache create callbacks must return Promises
 import * as Clock from 'effect/Clock'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import {
 	kv as kvCall,
@@ -169,7 +170,7 @@ export const denyPackageWasmSha256s = Effect.fn(
 	}
 	const kv = yield* Effect.try({
 		try: () => requireDenylistKv(input.env),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	clearDenylistCaches(input.env)
 	const existing = yield* loadPackageWasmDeniedSha256s(input.env)
@@ -200,7 +201,7 @@ export const allowPackageWasmSha256s = Effect.fn(
 )(function* (input: { env: DenylistEnv; sha256s: Array<string> }) {
 	const kv = yield* Effect.try({
 		try: () => requireDenylistKv(input.env),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	clearDenylistCaches(input.env)
 	const remove = new Set(input.sha256s)

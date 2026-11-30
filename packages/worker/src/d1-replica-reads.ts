@@ -1,5 +1,6 @@
 // effect-edge: D1Database methods and deferred waitUntil callbacks require Promises
 import * as Duration from 'effect/Duration'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import {
@@ -92,7 +93,7 @@ export const refreshD1ReplicaReadRollout = Effect.fn(
 	}
 	rollouts.set(real, cache)
 	const now = yield* Clock.currentTimeMillis
-	if (cache.loading && now - cache.loadedAt <= rolloutTtlMs)
+	if (cache.loading != null && now - cache.loadedAt <= rolloutTtlMs)
 		return yield* cache.loading
 	cache.loadedAt = now
 	const apply = (value: Rollout) => {
@@ -289,7 +290,7 @@ function readWithPrimaryRetry<T>(
 		Effect.gen(function* () {
 			const session = yield* Effect.try({
 				try: () => requestSession(real, sqls),
-				catch: (error) => error,
+				catch: toEffectError,
 			})
 			const query = outbound('d1ReplicaReads.query', () => run(session), {
 				timeout: Duration.infinity,

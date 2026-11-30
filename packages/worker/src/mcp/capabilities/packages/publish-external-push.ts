@@ -2,6 +2,7 @@ import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
@@ -1266,7 +1267,7 @@ const runExternalPublishAttempt = Effect.fn(
 													'rebuild',
 													input.uploadedBuild != null,
 												),
-											catch: (error) => error,
+											catch: toEffectError,
 										})
 										if (isTransientDurableObjectResetError(error)) {
 											return yield* Effect.fail(error)
@@ -1556,7 +1557,7 @@ const runExternalPublishAttempt = Effect.fn(
 												'rebuild',
 												input.uploadedBuild != null,
 											),
-										catch: (error) => error,
+										catch: toEffectError,
 									})
 									if (isTransientDurableObjectResetError(error)) {
 										return yield* Effect.fail(error)
@@ -1721,12 +1722,12 @@ const runExternalPublishAttempt = Effect.fn(
 										step,
 										input.uploadedBuild != null,
 									),
-								catch: (error) => error,
+								catch: toEffectError,
 							})
 						}
 						yield* Effect.try({
 							try: () => throwIfExternalPublishResourceLimit(error),
-							catch: (error) => error,
+							catch: toEffectError,
 						})
 					}).pipe(
 						Effect.mapError((error) => ({
@@ -1799,7 +1800,7 @@ const packagePublishExternalPushEffect = Effect.fn(
 ) {
 	const user = yield* Effect.try({
 		try: () => requireMcpUser(ctx.callerContext),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const owner = yield* resolvePackageOwnerContext(ctx.env, {
 		user,

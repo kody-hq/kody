@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Result from 'effect/Result'
 import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
@@ -33,7 +34,7 @@ export const loadModuleSourceParser = () =>
 			Effect.tryPromise({
 				try: () =>
 					import('./node_modules/.kody-generated/module-source-parser.mjs'),
-				catch: (error) => error,
+				catch: toEffectError,
 			}).pipe(Effect.map((module) => createModuleSourceParser(module.parse))),
 	})
 
@@ -81,7 +82,7 @@ export const parseModuleSource = Effect.fn('moduleSource.parseModuleSource')(
 		const parser = yield* loadModuleSourceParser()
 		return yield* Effect.try({
 			try: () => parser.parseModuleSource(source, options),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 	},
 )
@@ -126,7 +127,7 @@ export const parseModuleSourceAllowingTypeAssertions = Effect.fn(
 	const parser = yield* loadModuleSourceParser()
 	return yield* Effect.try({
 		try: () => parser.parseModuleSourceAllowingTypeAssertions(source),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 })
 

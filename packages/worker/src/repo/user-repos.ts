@@ -1,4 +1,5 @@
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -81,7 +82,7 @@ export const insertUserRepo = Effect.fn('user-repos.insertUserRepo')(function* (
 	// normalized lookups always match, regardless of caller.
 	const name = yield* Effect.try({
 		try: () => assertValidUserRepoName(row.name),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	yield* d1('user-repos.insertUserRepo', () =>
 		db
@@ -258,7 +259,7 @@ export const renameUserRepo = Effect.fn('user-repos.renameUserRepo')(function* (
 ): Effect.fn.Return<boolean, unknown> {
 	const name = yield* Effect.try({
 		try: () => assertValidUserRepoName(input.name),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const now = DateTime.formatIso(yield* DateTime.now)
 	const result = yield* d1('user-repos.renameUserRepo', () =>

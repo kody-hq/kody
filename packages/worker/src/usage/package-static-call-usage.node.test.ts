@@ -7,6 +7,14 @@ import {
 import { expect, test, vi, type MockInstance } from 'vitest'
 import { createPackageStaticCallMeterTools } from './package-static-call-usage.ts'
 
+function requireMeterTools(
+	input: Parameters<typeof createPackageStaticCallMeterTools>[0],
+) {
+	const tools = createPackageStaticCallMeterTools(input)
+	if (tools == null) throw new Error('Expected static-call meter tools')
+	return tools
+}
+
 async function withRecordUsageSpy(
 	run: (recordUsageSpy: MockInstance) => Promise<void>,
 ) {
@@ -24,7 +32,7 @@ async function withRecordUsageSpy(
 test('records only granted, valid, sanitized package_static_call events', async () => {
 	await withRecordUsageSpy(async (recordUsageSpy) => {
 		const env = {} as Env
-		const tools = createPackageStaticCallMeterTools({
+		const tools = requireMeterTools({
 			env,
 			userId: ownerIdFromStored('user-1'),
 			grantedPackageIds: new Set(['pkg-callee']),
@@ -32,7 +40,7 @@ test('records only granted, valid, sanitized package_static_call events', async 
 		expect(tools).toBeDefined()
 
 		await runEdge(
-			tools?.record({
+			tools.record({
 				events: [
 					{ packageId: 'pkg-callee', durationMs: 42, outcome: 'success' },
 					{ packageId: 'pkg-callee', durationMs: 7, outcome: 'error' },
@@ -47,10 +55,10 @@ test('records only granted, valid, sanitized package_static_call events', async 
 					'not-an-object',
 					{ packageId: 'pkg-callee', durationMs: 1, outcome: 'made-up' },
 				],
-			}) ?? Effect.void,
+			}),
 		)
 		expect(recordUsageSpy).not.toHaveBeenCalled()
-		await runEdge(tools?.finalize({ runFailed: true }) ?? Effect.void)
+		await runEdge(tools.finalize({ runFailed: true }))
 		expect(recordUsageSpy).toHaveBeenCalledTimes(2)
 		expect(recordUsageSpy).toHaveBeenNthCalledWith(1, env, {
 			userId: ownerIdFromStored('user-1'),
@@ -71,13 +79,13 @@ test('records only granted, valid, sanitized package_static_call events', async 
 		expect(recordUsageSpy.mock.calls[1]?.[1]).not.toHaveProperty('errorName')
 
 		recordUsageSpy.mockClear()
-		const nextTools = createPackageStaticCallMeterTools({
+		const nextTools = requireMeterTools({
 			env,
 			userId: ownerIdFromStored('user-1'),
 			grantedPackageIds: new Set(['pkg-callee']),
 		})
 		await runEdge(
-			nextTools?.record({
+			nextTools.record({
 				events: [
 					{ packageId: 'pkg-callee', durationMs: -5, outcome: 'success' },
 					{
@@ -86,9 +94,9 @@ test('records only granted, valid, sanitized package_static_call events', async 
 						outcome: 'success',
 					},
 				],
-			}) ?? Effect.void,
+			}),
 		)
-		await runEdge(nextTools?.finalize({ runFailed: false }) ?? Effect.void)
+		await runEdge(nextTools.finalize({ runFailed: false }))
 		expect(recordUsageSpy).toHaveBeenCalledTimes(2)
 		for (const call of recordUsageSpy.mock.calls) {
 			expect(call[1]).toEqual(expect.objectContaining({ durationMs: null }))
@@ -98,13 +106,13 @@ test('records only granted, valid, sanitized package_static_call events', async 
 
 test('records sanitized errorName on static-call errors and caught throws', async () => {
 	await withRecordUsageSpy(async (recordUsageSpy) => {
-		const tools = createPackageStaticCallMeterTools({
+		const tools = requireMeterTools({
 			env: {} as Env,
 			userId: ownerIdFromStored('user-1'),
 			grantedPackageIds: new Set(['pkg-callee']),
 		})
 		await runEdge(
-			tools?.record({
+			tools.record({
 				events: [
 					{
 						packageId: 'pkg-callee',
@@ -119,9 +127,9 @@ test('records sanitized errorName on static-call errors and caught throws', asyn
 						errorName: 'not a code!!',
 					},
 				],
-			}) ?? Effect.void,
+			}),
 		)
-		await runEdge(tools?.finalize({ runFailed: false }) ?? Effect.void)
+		await runEdge(tools.finalize({ runFailed: false }))
 		expect(recordUsageSpy).toHaveBeenCalledTimes(2)
 		expect(recordUsageSpy.mock.calls[0]?.[1]).toEqual(
 			expect.objectContaining({
@@ -140,13 +148,13 @@ test('records sanitized errorName on static-call errors and caught throws', asyn
 
 test('falls back to fallbackPackageId when innermost id is not granted', async () => {
 	await withRecordUsageSpy(async (recordUsageSpy) => {
-		const tools = createPackageStaticCallMeterTools({
+		const tools = requireMeterTools({
 			env: {} as Env,
 			userId: ownerIdFromStored('user-1'),
 			grantedPackageIds: new Set(['pkg-outer']),
 		})
 		await runEdge(
-			tools?.record({
+			tools.record({
 				events: [
 					{
 						packageId: 'pkg-inner-not-listed',
@@ -156,9 +164,9 @@ test('falls back to fallbackPackageId when innermost id is not granted', async (
 						errorName: 'InnerBoomError',
 					},
 				],
-			}) ?? Effect.void,
+			}),
 		)
-		await runEdge(tools?.finalize({ runFailed: false }) ?? Effect.void)
+		await runEdge(tools.finalize({ runFailed: false }))
 		expect(recordUsageSpy).toHaveBeenCalledOnce()
 		expect(recordUsageSpy.mock.calls[0]?.[1]).toEqual(
 			expect.objectContaining({
@@ -172,13 +180,13 @@ test('falls back to fallbackPackageId when innermost id is not granted', async (
 
 test('keeps static-call errorName when the run failed', async () => {
 	await withRecordUsageSpy(async (recordUsageSpy) => {
-		const tools = createPackageStaticCallMeterTools({
+		const tools = requireMeterTools({
 			env: {} as Env,
 			userId: ownerIdFromStored('user-1'),
 			grantedPackageIds: new Set(['pkg-callee']),
 		})
 		await runEdge(
-			tools?.record({
+			tools.record({
 				events: [
 					{
 						packageId: 'pkg-callee',
@@ -187,9 +195,9 @@ test('keeps static-call errorName when the run failed', async () => {
 						errorName: 'credential_need_undeclared',
 					},
 				],
-			}) ?? Effect.void,
+			}),
 		)
-		await runEdge(tools?.finalize({ runFailed: true }) ?? Effect.void)
+		await runEdge(tools.finalize({ runFailed: true }))
 		expect(recordUsageSpy).toHaveBeenCalledOnce()
 		expect(recordUsageSpy.mock.calls[0]?.[1]).toEqual(
 			expect.objectContaining({
@@ -202,21 +210,21 @@ test('keeps static-call errorName when the run failed', async () => {
 
 test('rewrites thrown static calls to caught when the run succeeded', async () => {
 	await withRecordUsageSpy(async (recordUsageSpy) => {
-		const tools = createPackageStaticCallMeterTools({
+		const tools = requireMeterTools({
 			env: {} as Env,
 			userId: ownerIdFromStored('user-1'),
 			grantedPackageIds: new Set(['pkg-callee']),
 		})
 		await runEdge(
-			tools?.record({
+			tools.record({
 				events: [
 					{ packageId: 'pkg-callee', durationMs: 3, outcome: 'success' },
 					{ packageId: 'pkg-callee', durationMs: 4, outcome: 'error' },
 					{ packageId: 'pkg-callee', durationMs: 5, outcome: 'error' },
 				],
-			}) ?? Effect.void,
+			}),
 		)
-		await runEdge(tools?.finalize({ runFailed: false }) ?? Effect.void)
+		await runEdge(tools.finalize({ runFailed: false }))
 		expect(recordUsageSpy).toHaveBeenCalledTimes(3)
 		expect(recordUsageSpy.mock.calls.map((call) => call[1].outcome)).toEqual([
 			'success',
@@ -228,7 +236,7 @@ test('rewrites thrown static calls to caught when the run succeeded', async () =
 
 test('caps recorded events per run, cumulatively across batches', async () => {
 	await withRecordUsageSpy(async (recordUsageSpy) => {
-		const tools = createPackageStaticCallMeterTools({
+		const tools = requireMeterTools({
 			env: {} as Env,
 			userId: ownerIdFromStored('user-1'),
 			grantedPackageIds: new Set(['pkg-callee']),
@@ -239,35 +247,35 @@ test('caps recorded events per run, cumulatively across batches', async () => {
 			outcome: 'success',
 		}
 		await runEdge(
-			tools?.record({
+			tools.record({
 				events: Array.from({ length: 500 }, () => grantedEvent),
-			}) ?? Effect.void,
+			}),
 		)
 		await runEdge(
-			tools?.record({
+			tools.record({
 				events: Array.from({ length: 50 }, () => grantedEvent),
-			}) ?? Effect.void,
+			}),
 		)
-		await runEdge(tools?.finalize({ runFailed: false }) ?? Effect.void)
+		await runEdge(tools.finalize({ runFailed: false }))
 		expect(recordUsageSpy).toHaveBeenCalledTimes(200)
 
 		recordUsageSpy.mockClear()
-		const freshTools = createPackageStaticCallMeterTools({
+		const freshTools = requireMeterTools({
 			env: {} as Env,
 			userId: ownerIdFromStored('user-1'),
 			grantedPackageIds: new Set(['pkg-callee']),
 		})
 		await runEdge(
-			freshTools?.record({
+			freshTools.record({
 				events: Array.from({ length: 150 }, () => grantedEvent),
-			}) ?? Effect.void,
+			}),
 		)
 		await runEdge(
-			freshTools?.record({
+			freshTools.record({
 				events: Array.from({ length: 150 }, () => grantedEvent),
-			}) ?? Effect.void,
+			}),
 		)
-		await runEdge(freshTools?.finalize({ runFailed: false }) ?? Effect.void)
+		await runEdge(freshTools.finalize({ runFailed: false }))
 		expect(recordUsageSpy).toHaveBeenCalledTimes(200)
 	})
 })
@@ -295,28 +303,26 @@ test('requires a calling user and never throws into the call path', async () => 
 			throw new Error('sink exploded')
 		})
 	try {
-		const tools = createPackageStaticCallMeterTools({
+		const tools = requireMeterTools({
 			env: {} as Env,
 			userId: ownerIdFromStored('user-1'),
 			grantedPackageIds: new Set(['pkg-callee']),
 		})
 		await expect(
 			runEdge(
-				tools?.record({
+				tools.record({
 					events: [
 						{ packageId: 'pkg-callee', durationMs: 1, outcome: 'success' },
 					],
-				}) ?? Effect.void,
+				}),
 			),
 		).resolves.toBeUndefined()
 		await expect(
-			runEdge(tools?.record({ events: 'not-an-array' }) ?? Effect.void),
+			runEdge(tools.record({ events: 'not-an-array' })),
 		).resolves.toBeUndefined()
+		await expect(runEdge(tools.record({}))).resolves.toBeUndefined()
 		await expect(
-			runEdge(tools?.record({}) ?? Effect.void),
-		).resolves.toBeUndefined()
-		await expect(
-			runEdge(tools?.finalize({ runFailed: false }) ?? Effect.void),
+			runEdge(tools.finalize({ runFailed: false })),
 		).resolves.toBeUndefined()
 	} finally {
 		recordUsageSpy.mockRestore()

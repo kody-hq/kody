@@ -1,5 +1,6 @@
 // effect-edge: Durable Object RPC and lifecycle callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import {
 	durableObject,
 	outboundCause,
@@ -147,7 +148,7 @@ export class FileStore extends DurableObject<Env> {
 	private files() {
 		return Effect.try({
 			try: () => this.catalog().all(),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 	}
 	history(ownerId: OwnerId, fileId: string, cursor?: string) {
@@ -161,7 +162,7 @@ export class FileStore extends DurableObject<Env> {
 				return yield* Effect.fail(new Error('File not found.'))
 			return yield* Effect.try({
 				try: () => this.catalog().history(fileId, cursor),
-				catch: (error) => error,
+				catch: toEffectError,
 			})
 		},
 	)
@@ -196,7 +197,7 @@ export class FileStore extends DurableObject<Env> {
 			yield* this.scope(ownerId)
 			return yield* Effect.try({
 				try: () => this.catalog().page(parentId, cursor, includeTrash),
-				catch: (error) => error,
+				catch: toEffectError,
 			})
 		},
 	)
@@ -1306,7 +1307,7 @@ export class FileStore extends DurableObject<Env> {
 										for (const next of Object.values(updates))
 											this.catalog().put(next)
 									},
-									catch: (error) => error,
+									catch: toEffectError,
 								}),
 							),
 						),

@@ -867,7 +867,7 @@ export const routeExecute = Effect.fn('routing.routeExecute')(
 		}
 		// No later target took a run that an earlier context lost unstarted, so
 		// the loss is the outcome: it is never queued or reported as no context.
-		if (loss.record) return yield* loss.record
+		if (loss.record != null) return yield* loss.record
 		const queue = input.queue
 		if (queue && firstOffline) {
 			const { row, request, lease } = firstOffline

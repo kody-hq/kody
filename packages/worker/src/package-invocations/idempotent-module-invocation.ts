@@ -481,15 +481,17 @@ export const invokeSavedPackageModule = Effect.fn(
 		handle: claim.handle,
 	}
 	const startedLog = packageInvocationStartedLog(claimed.handle?.context.name)
-	let disconnectFinishSucceeded = false
-	let disconnectResponse: PackageInvocationStoredResponse | null = null
-	let disconnectFinish: Promise<void> | null = null
+	const disconnect: {
+		succeeded: boolean
+		response: PackageInvocationStoredResponse | null
+		finish: Promise<void> | null
+	} = { succeeded: false, response: null, finish: null }
 	const finishForCallerDisconnect = () => {
 		const signal = input.signal
 		if (!signal || !isCallerDisconnectAbort(signal)) return
-		if (disconnectFinish || disconnectFinishSucceeded) return
+		if (disconnect.finish || disconnect.succeeded) return
 		const error = createPackageInvocationClientDisconnectedError()
-		disconnectResponse = buildJsonErrorResponse({
+		disconnect.response = buildJsonErrorResponse({
 			status: 408,
 			code: packageInvocationClientDisconnectedErrorName,
 			message: error.message,
@@ -503,7 +505,7 @@ export const invokeSavedPackageModule = Effect.fn(
 				invocationId: claimed.invocationId,
 				claimUpdatedAt: claimed.claimUpdatedAt,
 				ledgerStatus: 'failed',
-				responseJson: boundedResponseJson(disconnectResponse),
+				responseJson: boundedResponseJson(disconnect.response),
 				status: 'error',
 				logs: [startedLog],
 				error,
@@ -515,7 +517,7 @@ export const invokeSavedPackageModule = Effect.fn(
 					// Another terminal write won the fence. Replay that durable
 					// result instead of treating the local disconnect 408 as
 					// the stored response (same as completed/failed finishes).
-					disconnectResponse = finished.record
+					disconnect.response = finished.record
 						? resolveLedgerRecord(finished.record)
 						: buildJsonErrorResponse({
 								status: 500,
@@ -524,7 +526,7 @@ export const invokeSavedPackageModule = Effect.fn(
 								idempotencyKey: input.idempotencyKey,
 							})
 				}
-				disconnectFinishSucceeded = true
+				disconnect.succeeded = true
 			},
 			(finishError: unknown) => {
 				console.warn(
@@ -534,10 +536,10 @@ export const invokeSavedPackageModule = Effect.fn(
 				// Allow the settled sandbox outcome to attempt a normal fenced
 				// finish so a transient DO write failure does not leave the key
 				// in_progress after the caller already disconnected.
-				disconnectFinish = null
+				disconnect.finish = null
 			},
 		)
-		disconnectFinish = pending
+		disconnect.finish = pending
 		input.waitUntil?.(pending)
 	}
 	const onCallerDisconnect = () => {
@@ -551,17 +553,17 @@ export const invokeSavedPackageModule = Effect.fn(
 			})
 		}
 	}
-	if (disconnectFinishSucceeded) {
-		if (disconnectResponse) return disconnectResponse
-	} else if (disconnectFinish) {
-		const pendingDisconnect = disconnectFinish
+	if (disconnect.succeeded) {
+		if (disconnect.response) return disconnect.response
+	} else if (disconnect.finish) {
+		const pendingDisconnect = disconnect.finish
 		yield* outbound(
 			'package-invocations.disconnectFinish',
 			() => pendingDisconnect,
 			{ timeout: outboundTimeoutMs.durableObject },
 		).pipe(Effect.mapError(outboundCause))
-		if (disconnectFinishSucceeded && disconnectResponse) {
-			return disconnectResponse
+		if (disconnect.succeeded && disconnect.response) {
+			return disconnect.response
 		}
 	}
 	const outcome = yield* runSavedPackageModuleOnce({
@@ -587,16 +589,16 @@ export const invokeSavedPackageModule = Effect.fn(
 		executionTarget: input.executionTarget ?? null,
 	})
 	input.signal?.removeEventListener('abort', onCallerDisconnect)
-	if (disconnectFinish) {
-		const pendingDisconnect = disconnectFinish
+	if (disconnect.finish) {
+		const pendingDisconnect = disconnect.finish
 		yield* outbound(
 			'package-invocations.disconnectFinish',
 			() => pendingDisconnect,
 			{ timeout: outboundTimeoutMs.durableObject },
 		).pipe(Effect.mapError(outboundCause))
 	}
-	if (disconnectFinishSucceeded && disconnectResponse) {
-		return disconnectResponse
+	if (disconnect.succeeded && disconnect.response) {
+		return disconnect.response
 	}
 	const logsWithStartedLine = (logs: Array<string>) =>
 		logs.includes(startedLog) ? logs : [startedLog, ...logs]

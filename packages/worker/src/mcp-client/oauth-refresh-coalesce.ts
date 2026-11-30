@@ -124,7 +124,7 @@ export function wrapFetchForMcpOAuthRefreshCoalesce(
 				pruneCompleted(maps, yield* Clock.currentTimeMillis)
 
 				const existing = maps.inFlight.get(refreshToken)
-				if (existing) {
+				if (existing != null) {
 					return responseFromBuffered(yield* existing)
 				}
 				const completed = maps.completed.get(refreshToken)

@@ -394,7 +394,7 @@ export const computeEffectivePermissions = Effect.fn(
 	request: RequestContext
 }): Effect.fn.Return<EffectivePermissions, unknown> {
 	const cached = effectivePermissionsByRequest.get(input.request)
-	if (cached) {
+	if (cached != null) {
 		const effective = yield* cached
 		if (
 			!(yield* compiledAccessExpired({

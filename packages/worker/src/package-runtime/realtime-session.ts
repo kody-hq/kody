@@ -921,7 +921,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			const cacheKey = yield* self.getResolvedPackageAppWorkerCacheKey(binding)
 			if (
 				self.cachedAppWorkerKey !== cacheKey ||
-				!self.cachedAppWorkerBuildInputEffect
+				self.cachedAppWorkerBuildInputEffect == null
 			) {
 				self.cachedAppWorkerKey = cacheKey
 				Object.assign(self, {
@@ -943,7 +943,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 				})
 			}
 			const buildInputEffect = self.cachedAppWorkerBuildInputEffect
-			if (!buildInputEffect) {
+			if (buildInputEffect == null) {
 				return yield* Effect.fail(
 					new Error('Package app worker build input cache was not initialized'),
 				)

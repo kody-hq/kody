@@ -337,7 +337,7 @@ export const loadResolvedRequestAuth = Effect.fn(
 	env: Env,
 ): Effect.fn.Return<ResolvedRequestAuth, unknown> {
 	const pending = requestAuthStore.get(request)
-	if (!pending) {
+	if (pending == null) {
 		const cached = yield* Effect.cached(resolveRequestAuth(request, env))
 		requestAuthStore.set(request, cached)
 		return yield* cached
@@ -379,7 +379,7 @@ export const markResolvedRequestAuthSignedOut = Effect.fn(
 	'request-auth-cache.markResolvedRequestAuthSignedOut',
 )(function* (request: Request): Effect.fn.Return<ResolvedRequestAuth, unknown> {
 	const existing = requestAuthStore.get(request)
-	const previous = existing ? yield* existing : undefined
+	const previous = existing != null ? yield* existing : undefined
 	const signedOut: ResolvedRequestAuth = {
 		sessionUserId: previous?.sessionUserId ?? null,
 		setCookie: yield* destroyAuthCookie(isSecureRequest(request)),

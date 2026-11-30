@@ -1,4 +1,5 @@
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -13,7 +14,7 @@ const repoListEffect = Effect.fn('repo-list.repoList')(function* (
 ) {
 	yield* Effect.try({
 		try: () => requireMcpUser(ctx.callerContext),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const repos = yield* listUserRepos(
 		ctx.env.APP_DB,

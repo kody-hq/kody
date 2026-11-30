@@ -20,7 +20,6 @@ import {
 import { planNames, type PlanName } from '#universal/plans.ts'
 import { colors, mq, spacing } from '#universal/styles/tokens.ts'
 import { fieldCss } from '#universal/styles/style-primitives.ts'
-import { isWithinSoftDeleteRestoreWindow } from '#worker/soft-delete/window.ts'
 import type {
 	AdminOrgDetail,
 	AdminOrgsData,
@@ -666,6 +665,7 @@ export function AdminOrgsPage(props: {
 
 export function AdminOrgDetailPage(props: {
 	payload: AdminOrgDetail
+	restorable: boolean
 	currentHref: string
 }) {
 	const org = props.payload.org
@@ -682,7 +682,7 @@ export function AdminOrgDetailPage(props: {
 			{softDelete?.deletedAt ? (
 				<AccountManagementMessage tone="error">
 					This organization is deleted.{' '}
-					{isWithinSoftDeleteRestoreWindow(softDelete.deletedAt) ? (
+					{props.restorable ? (
 						<>
 							Restorable until{' '}
 							<TimestampValue value={softDelete.restoreDeadline} />.

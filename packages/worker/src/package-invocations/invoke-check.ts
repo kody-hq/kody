@@ -1,4 +1,5 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import type {
 	PackageInvokeCheckResult,
@@ -85,7 +86,7 @@ export const checkPackageInvokeForRuntimeWithPreloads = Effect.fn(
 }): Effect.fn.Return<PackageInvokeCheckOutcome, unknown> {
 	const parsedAttempt = yield* Effect.try({
 		try: () => parsePackageInvokeInput(input.rawInput, input.operationName),
-		catch: (error) => error,
+		catch: toEffectError,
 	}).pipe(
 		Effect.map((value) => ({ ok: true as const, value })),
 		Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
@@ -155,7 +156,7 @@ export const checkPackageInvokeForRuntimeWithPreloads = Effect.fn(
 					exportName,
 				},
 			}),
-		catch: (error) => error,
+		catch: toEffectError,
 	}).pipe(
 		Effect.map((value) => ({ ok: true as const, value })),
 		Effect.catch((error) => Effect.succeed({ ok: false as const, error })),

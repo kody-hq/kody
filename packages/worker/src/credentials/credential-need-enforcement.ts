@@ -318,24 +318,22 @@ const loadEnforcedPackage = Effect.fn(
 		}),
 	)
 	const declarations = (fresh: boolean) =>
-		Effect.cached(
-			Effect.gen(function* () {
-				return yield* loadPublishedCredentialNeeds({
-					env: input.env,
-					userId: saved.userId,
-					sourceId: saved.sourceId,
-					source: yield* source,
-					fresh,
-					request: input.request,
-				})
-			}),
-		)
+		Effect.gen(function* () {
+			return yield* loadPublishedCredentialNeeds({
+				env: input.env,
+				userId: saved.userId,
+				sourceId: saved.sourceId,
+				source: yield* source,
+				fresh,
+				request: input.request,
+			})
+		})
 	return {
 		kind: 'enforced',
 		stamped,
 		saved,
-		stored: yield* declarations(false),
-		fresh: yield* declarations(true),
+		stored: yield* Effect.cached(declarations(false)),
+		fresh: yield* Effect.cached(declarations(true)),
 	}
 })
 

@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import {
 	outboundCause,
 	OutboundCallError,
@@ -106,7 +107,7 @@ export function createPackageStaticCallMeterTools(input: {
 							if (accepted) pending.push(accepted)
 						}
 					},
-					catch: (error) => error,
+					catch: toEffectError,
 				}).pipe(
 					Effect.catch((error) =>
 						Effect.sync(() =>

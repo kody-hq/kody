@@ -1,5 +1,6 @@
 // effect-edge: timePublishExternalPushPhase callback requires Promise
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
@@ -313,7 +314,7 @@ const hostRepoOperation = <A>(
 	evaluate: () => PromiseLike<A>,
 ): Effect.Effect<A, unknown> =>
 	// effect-check: allow Host-side workspace and bundler APIs are not outbound Worker calls.
-	Effect.tryPromise({ try: evaluate, catch: (cause) => cause })
+	Effect.tryPromise({ try: evaluate, catch: toEffectError })
 
 const loadWorkerBundlerSnapshotTools = Effect.fn(
 	'repo.loadWorkerBundlerSnapshotTools',
@@ -2117,7 +2118,7 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 				assertKodyDescriptionLength(parsed.kody.description)
 				return parsed
 			},
-			catch: (error) => error,
+			catch: toEffectError,
 		}),
 	)
 	if (Exit.isFailure(manifestExit)) {

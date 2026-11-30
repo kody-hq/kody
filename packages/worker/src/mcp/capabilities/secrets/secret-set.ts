@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import {
 	entitlementEmailForOwner,
 	ownerIdFromCaller,
@@ -143,7 +144,7 @@ export const secretSetCapability = defineDomainCapability(
 			Effect.fn('secret-set.secretSet')(function* () {
 				yield* Effect.try({
 					try: () => requireMcpUser(ctx.callerContext),
-					catch: (error) => error,
+					catch: toEffectError,
 				})
 				const { authorityPackageId, storageContext: callerStorageContext } =
 					resolveCallerSecretAuthority({

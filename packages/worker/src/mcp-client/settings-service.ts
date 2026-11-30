@@ -1,4 +1,5 @@
 import * as Cause from 'effect/Cause'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
@@ -259,7 +260,7 @@ export const addMcpServer = Effect.fn(
 > {
 	const name = yield* Effect.try({
 		try: () => validateNameOrThrow(input.name),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const urlValidation = validateMcpServerUrl(input.url)
 	if (!urlValidation.ok || !urlValidation.url) {
@@ -436,7 +437,7 @@ export const renameMcpServer = Effect.fn(
 }): Effect.fn.Return<McpServerSettingMetadata, unknown> {
 	const name = yield* Effect.try({
 		try: () => validateNameOrThrow(input.name),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const existing = yield* getMcpServerSettingRowById({
 		db: input.env.APP_DB,

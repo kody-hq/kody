@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { sha256 } from '@noble/hashes/sha2'
 import { bytesToBase64Url } from '@kody-internal/shared/base64.ts'
 import type { StorageContext } from '#mcp/storage.ts'
@@ -56,7 +57,7 @@ export function createStableDynamicWorkerId(input: {
 			})
 			return `${dynamicWorkerIdPrefix}${hash.slice(0, 43)}`
 		},
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 }
 
@@ -97,7 +98,7 @@ export function createDynamicWorkerBillingId(input: {
 			})
 			return `${dynamicWorkerIdPrefix}${hash.slice(0, 43)}`
 		},
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 }
 

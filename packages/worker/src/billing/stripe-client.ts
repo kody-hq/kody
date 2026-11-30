@@ -5,6 +5,7 @@
  * needs are parsed.
  */
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import {
 	outbound,
 	outboundCause,
@@ -320,7 +321,7 @@ const stripeRequest = Effect.fn('stripe-client.stripeRequest')(function* (
 ): Effect.fn.Return<unknown, unknown> {
 	const secretKey = yield* Effect.try({
 		try: () => requireStripeSecretKey(env),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const url = new URL(`${resolveStripeApiBaseUrl(env)}${input.path}`)
 	if (input.query) {

@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { z } from 'zod'
 import {
 	proposingAgentFor,
@@ -294,7 +295,7 @@ export const credentialMappingProposeCapability = defineDomainCapability(
 				function* () {
 					const request = yield* Effect.try({
 						try: () => requireMcpRequest(ctx.callerContext),
-						catch: (error) => error,
+						catch: toEffectError,
 					})
 					const { authorityPackageId } = resolveCallerSecretAuthority({
 						storageContext: ctx.callerContext.storageContext,
@@ -345,7 +346,7 @@ export const credentialMappingProposeCapability = defineDomainCapability(
 					}
 					const sender = yield* Effect.try({
 						try: () => proposalSender(args.sender),
-						catch: (error) => error,
+						catch: toEffectError,
 					})
 					const href = buildCredentialApprovalHref({
 						username,

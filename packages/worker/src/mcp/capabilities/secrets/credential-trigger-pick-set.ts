@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { z } from 'zod'
 import {
 	agentHasApprovedPick,
@@ -98,7 +99,7 @@ export const credentialTriggerPickSetCapability = defineDomainCapability(
 				function* () {
 					const request = yield* Effect.try({
 						try: () => requireMcpRequest(ctx.callerContext),
-						catch: (error) => error,
+						catch: toEffectError,
 					})
 					const { authorityPackageId } = resolveCallerSecretAuthority({
 						storageContext: ctx.callerContext.storageContext,

@@ -39,7 +39,7 @@ function memo<T>(
 	return Effect.gen(function* () {
 		if (!lookups) return yield* load
 		const existing = lookups.get(key)
-		if (existing) return yield* existing
+		if (existing != null) return yield* existing
 		const value = yield* Effect.cached(load)
 		lookups.set(key, value)
 		return yield* value

@@ -1,5 +1,6 @@
 // effect-edge: Worker Loader rebuild isolates require a Promise callback
 import * as Duration from 'effect/Duration'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	durableObject,
@@ -217,7 +218,7 @@ export const ensureModuleArtifact = Effect.fn(
 					manifest: packageManifest.manifest,
 					selector: input.selector,
 				}),
-			catch: (error) => error,
+			catch: toEffectError,
 		}))
 	const moduleArtifact = yield* loadModuleArtifactWithCommitCache({
 		userId: input.userId,

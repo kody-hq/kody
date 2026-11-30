@@ -119,7 +119,7 @@ export const loadCommunityIndexData = Effect.fn(
 	}
 	const key = JSON.stringify(resource)
 	let pending = reads.get(key)
-	if (!pending) {
+	if (pending == null) {
 		const cached = yield* Effect.cached(
 			loadCommunityIndexDataUncached(env, request, resource),
 		)
@@ -408,7 +408,7 @@ export const loadCommunityDetailData = Effect.fn(
 	}
 	const key = `${listingId}\n${installOrg ?? ''}`
 	let pending = byListingId.get(key)
-	if (!pending) {
+	if (pending == null) {
 		const cached = yield* Effect.cached(
 			loadCommunityDetailDataUncached(env, request, listingId, installOrg),
 		)

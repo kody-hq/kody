@@ -2,6 +2,7 @@ import {
 	outbound,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { fnv1a32 } from '@kody-internal/shared/fnv1a.ts'
 import * as Effect from 'effect/Effect'
@@ -96,7 +97,7 @@ export function createTextEmbeddingCache(env: Env): {
 	return {
 		embedText: Effect.fn('vectorize.cachedEmbedding')(function* (text: string) {
 			const cached = pending.get(text)
-			if (cached) return yield* cached
+			if (cached != null) return yield* cached
 			const shared = yield* Effect.cached(embedTextForVectorize(env, text))
 			pending.set(text, shared)
 			return yield* shared
@@ -162,7 +163,7 @@ const runWorkersAiEmbeddingRequest = Effect.fn(
 	).pipe(Effect.mapError(outboundCause))) as WorkersAiEmbeddingResponse
 	return yield* Effect.try({
 		try: () => parseWorkersAiEmbeddingResponse(response, texts.length),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 })
 

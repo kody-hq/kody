@@ -458,7 +458,7 @@ const readPublishedSourceSnapshotCached = Effect.fnUntraced(function* (input: {
 	})
 	if (!cache) return yield* read
 	const cached = cache.get(input.publishedCommit)
-	if (cached) return yield* cached
+	if (cached != null) return yield* cached
 	const pending = yield* Effect.cached(read)
 	cache.set(input.publishedCommit, pending)
 	return yield* pending
@@ -785,7 +785,7 @@ const publishedPackageArtifactDependenciesMatchCurrent = Effect.fnUntraced(
 		const missingIds: Array<string> = []
 		for (const sourceId of uniqueIds) {
 			const cached = input.dependencySourceCache?.get(sourceId)
-			if (cached) {
+			if (cached != null) {
 				const source = yield* cached
 				if (source) byId.set(sourceId, source)
 				continue

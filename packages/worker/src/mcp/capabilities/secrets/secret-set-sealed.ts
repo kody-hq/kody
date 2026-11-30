@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import type { StorageContext } from '#mcp/storage.ts'
 import type { z } from 'zod'
 import {
@@ -238,7 +239,7 @@ const saveSealedRefreshTokenLogin = Effect.fn(
 	yield* Effect.try({
 		try: () =>
 			assertLoginExchangeOnHosts({ exchangeUrl: loginExchange.url, hosts }),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const field = loginExchange.refreshToken?.field ?? 'refresh_token'
 	const sentFields = new Set(

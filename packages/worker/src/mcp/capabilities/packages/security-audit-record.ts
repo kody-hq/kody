@@ -2,6 +2,7 @@ import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import * as DateTime from 'effect/DateTime'
 import { z } from 'zod'
@@ -89,7 +90,7 @@ const packageSecurityAuditRecordEffect = Effect.fn(
 ) {
 	const user = yield* Effect.try({
 		try: () => requireMcpUser(ctx.callerContext),
-		catch: (error) => error,
+		catch: toEffectError,
 	})
 	const owner = yield* resolvePackageOwnerContext(ctx.env, {
 		user,
@@ -182,7 +183,7 @@ const packageSecurityAuditRecordEffect = Effect.fn(
 		env: ctx.env,
 		request: yield* Effect.try({
 			try: () => requireMcpRequest(ctx.callerContext),
-			catch: (error) => error,
+			catch: toEffectError,
 		}),
 		requestUrl: ctx.callerContext.baseUrl,
 		ownerUserId: owner.ownerUserId,

@@ -1,4 +1,5 @@
 import * as Clock from 'effect/Clock'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -216,7 +217,7 @@ const inspectStarterPackage = Effect.fn(
 		const parsed = yield* Effect.try({
 			try: () =>
 				JSON.parse(published.files['package.json'] ?? 'null') as unknown,
-			catch: (cause) => cause,
+			catch: toEffectError,
 		})
 		return {
 			files: published.files as Record<string, string> | null,

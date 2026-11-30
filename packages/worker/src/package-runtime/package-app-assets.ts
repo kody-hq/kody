@@ -1,5 +1,6 @@
 // effect-edge: published package promise cache create callbacks must return Promises
 import * as Effect from 'effect/Effect'
+import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Option from 'effect/Option'
 import { toServingSourceView } from '#worker/repo/serving-commit.ts'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
@@ -209,7 +210,7 @@ const resolvePackageAppClientArtifactUncached = Effect.fnUntraced(
 					sourceFiles,
 					manifestPath: input.savedPackage.manifestPath,
 				}),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		if (!rebuildEntry) return null
 		yield* Effect.try({
@@ -218,7 +219,7 @@ const resolvePackageAppClientArtifactUncached = Effect.fnUntraced(
 					sourceFiles,
 					bundleLabel: `Saved package app client "${input.savedPackage.kodyId}"`,
 				}),
-			catch: (error) => error,
+			catch: toEffectError,
 		})
 		const compiled: RuntimeBundle = yield* buildKodyAppClientBundle({
 			env: input.env,
