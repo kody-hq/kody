@@ -389,6 +389,18 @@ export const packageDetailSchema =
 			.describe(
 				'Latest commit whose publish completed and was not held for approval. Never the held commit: while a publish is held this is the serving commit. Null when nothing has been published yet.',
 			),
+		kody_commit: z
+			.object({
+				commit: z.string(),
+				codemod_id: z.string(),
+				written_at: z.string(),
+				message: z.string(),
+			})
+			.nullable()
+			.optional()
+			.describe(
+				'Set when Kody, not the owner, wrote the published commit (a platform codemod). A clone made before then does not have it, so fetch and merge it before the next push or the push is not a fast-forward.',
+			),
 		serving_commit: z
 			.string()
 			.nullable()

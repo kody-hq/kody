@@ -1,5 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import type * as KodyCommit from '#worker/package-codemods/kody-commit.ts'
 import type * as PublishLock from '#worker/package-registry/package-publish-lock.ts'
 import type * as NeedsApproval from '#worker/credentials/credential-needs-approval.ts'
 import type * as CommunityIcon from '#worker/community/community-icon.ts'
@@ -9,6 +10,7 @@ import type * as Follows from '#worker/follow/notify.ts'
 import type * as IdentityIcon from './identity-icon.ts'
 
 const mockModule = vi.hoisted(() => ({
+	getKodyAuthoredPublishedCommit: vi.fn(async () => null as unknown),
 	getSavedPackageById: vi.fn(async () => null as unknown),
 	getEntitySourceById: vi.fn(),
 	claimEntitySourcePublishAttempt: vi.fn<
@@ -67,6 +69,11 @@ const mockModule = vi.hoisted(() => ({
 	resolvePackageAppPublishingPerson: vi.fn(
 		async (input: { personId: string | null }) => input.personId,
 	),
+}))
+
+vi.mock('#worker/package-codemods/kody-commit.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof KodyCommit>()),
+	getKodyAuthoredPublishedCommit: mockModule.getKodyAuthoredPublishedCommit,
 }))
 
 vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
@@ -692,7 +699,22 @@ test('non-fast-forward publish requires allowForce, destructive confirmation, an
 		status: 'not_fast_forward',
 		previous_commit: 'commit-old',
 		published_commit: 'commit-rewritten',
+		message: expect.stringContaining(
+			'git merge --allow-unrelated-histories commit-old',
+		),
 	})
+	mockModule.getKodyAuthoredPublishedCommit.mockResolvedValueOnce({
+		commit: 'commit-old',
+		codemod_id: '0014-seal-credential-stamps',
+		written_at: '2026-10-16T00:00:00.000Z',
+	})
+	const kodyRejection = await publish({ ...rewrite, files: {} })
+	expect(kodyRejection).toMatchObject({ status: 'not_fast_forward' })
+	expect(
+		kodyRejection.status === 'not_fast_forward' && kodyRejection.message,
+	).toContain(
+		'Kody wrote commit-old to this package (codemod 0014-seal-credential-stamps',
+	)
 	expect(mockModule.runRepoChecks).not.toHaveBeenCalled()
 	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 
