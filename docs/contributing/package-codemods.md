@@ -177,47 +177,6 @@ two-rule contract enforced at publish time (see
   produce codemod-only `needsManual` findings because publish lint cannot
   classify them.
 
-### `0003-heykody-domains-to-kody-codes`
-
-This origin-migration codemod rewrites published package references from the
-legacy web origins to the canonical app origin:
-
-- Rewrites `https://heykody.app` and `https://heykody.dev` (hostname-boundary
-  safe, including a sentence-final period) to `https://kody.codes`.
-- Does **not** rewrite subdomains (`status.heykody.dev`, `inbox.heykody.app`),
-  lookalike hosts, emails, or `LEGACY_*` configuration values.
-- Emits `needsManual` for every remaining `heykody.app` / `heykody.dev` mention
-  after the origin rewrite (bare hostnames, emails, nested labels).
-
-### `0004-kodyapps-dev-to-kody-run`
-
-This origin-migration codemod rewrites published package references from the
-legacy package-app origin to the canonical hosted-app origin:
-
-- Rewrites `https://kodyapps.dev` and `https://{user}.kodyapps.dev` (one DNS
-  label, hostname-boundary safe) to `https://kody.run` /
-  `https://{user}.kody.run`.
-- Does **not** rewrite `kody.codes`, `heykody.app`, `heykody.dev`, inbox hosts,
-  MCP paths, `status.heykody.dev`, nested labels (`https://a.b.kodyapps.dev`),
-  lookalike hosts, or `PACKAGE_APP_LEGACY_*` configuration values.
-- Emits `needsManual` for every remaining `kodyapps.dev` mention after the
-  origin rewrite (bare hostnames, nested labels, lookalikes).
-
-### `0005-kody-dependencies-to-wildcard-map`
-
-This one-shot manifest-format codemod rewrote `package.json#kody.dependencies`
-from the legacy array of scoped names to a name-to-`*` map. New publishes reject
-arrays; the codemod remains for any leftover published trees:
-
-- Rewrites `["@scope/pkg"]` to `{ "@scope/pkg": "*" }`, including an empty array
-  to `{}`.
-- Rewrites the agent-common `latest` alias to `*`. Already-migrated `*` maps are
-  left unchanged.
-- Emits `needsManual` for unsupported versions (semver ranges, commit SHAs),
-  unscoped names, and missing or invalid `package.json`.
-- Does **not** change resolution: `*` is latest-at-publish, captured when the
-  dependent republishes. It is not a live pin.
-
 ### `0006-invoke-object-to-specifier`
 
 This permanent repair codemod converts the publish-blocked object-only dynamic
@@ -309,25 +268,6 @@ removal once the telemetry gate passes. Keep the debt tracked as an aggregate
 owner-action count without publishing private package ids or owners. Codemod
 0007 and the local prefixless teaching error remain the repair path for those
 documents.
-
-### `0009-snake-case-kody-members`
-
-This one-shot cleanup recases leftover snake_case builtin `kody` members to
-camelCase JavaScript identifiers:
-
-- Rewrites `kody.package_get(...)` and `kody["package_get"](...)` to
-  `kody.packageGet(...)` in JavaScript and TypeScript modules, including
-  leftover ambient `kody` calls that never imported `kody:runtime`.
-- Rewrites `capability:package_get` entity refs in those modules and in Markdown
-  / MDX.
-- Leaves `kody.mcp["server"].tool_name(...)` unchanged. MCP-synthesized tools
-  keep their upstream names.
-- Emits `needsManual` for computed `kody[id]` where the property is data, and
-  for files that mention a snake_case member but cannot be parsed.
-
-Builtin capability and domain ids are camelCase identifiers (`emailSend`,
-`mcpServers`). Input field names, usage-metric event types, Codex TOML
-`[mcp_servers.kody]`, and SQL `cf_agents_mcp_servers` stay snake_case.
 
 ### `0010-detect-legacy-credential-patterns`
 
