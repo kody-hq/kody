@@ -7,7 +7,7 @@ export const storageIdSchema = z.object({
 		.string()
 		.min(1)
 		.describe(
-			"Durable storage id to inspect. A saved package's packageStorage() bucket is package:<packageId>; a bare package id is rejected.",
+			"Durable storage id to inspect. A saved package's packageStorage() bucket is package:<encodeURIComponent(packageId)>; a bare package id is rejected.",
 		),
 })
 
