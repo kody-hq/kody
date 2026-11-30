@@ -1505,24 +1505,19 @@ export type EntitlementOrgPaths = {
 
 /**
  * Signup/charged org slug plus Usage and Billing paths. Billing falls back to
- * a placeholder when the org cannot be read so denials still render.
+ * a placeholder when the org row is missing so denials still render.
  */
 export async function entitlementOrgPaths(
 	db: D1Database,
 	userId: string,
 ): Promise<EntitlementOrgPaths> {
-	try {
-		const org = await getOrgById(db, userId)
-		if (org?.slug) {
-			return {
-				orgSlug: org.slug,
-				billingPath: orgBillingPath(org.slug),
-				usagePath: orgUsagePath(org.slug),
-			}
+	const org = await getOrgById(db, userId)
+	if (org?.slug) {
+		return {
+			orgSlug: org.slug,
+			billingPath: orgBillingPath(org.slug),
+			usagePath: orgUsagePath(org.slug),
 		}
-	} catch {
-		// A test double that does not model orgs still owes the caller a limit
-		// error. Production D1 returns null when the org is missing.
 	}
 	return {
 		orgSlug: null,

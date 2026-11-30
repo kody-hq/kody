@@ -20,6 +20,7 @@ import type { McpClientHubSnapshot } from '#worker/mcp-client/types.ts'
 import { listMcpServerSettings } from '#worker/mcp-client/settings-service.ts'
 import { loadInboundMcpConnectionState } from '#worker/connected-mcp-agents.ts'
 import { resolveOAuthHelpers } from '#worker/oauth-helpers.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OAuthGrantListHelpers } from '#worker/oauth-grants.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 import { readEntitlementUsageSnapshot } from '#worker/entitlements/usage-snapshot.ts'
@@ -110,14 +111,8 @@ export async function deriveWaitingItemsForStableUser(input: {
 		const orgId =
 			input.orgId ??
 			(await loadPersonalOrgIdForPerson(input.env.APP_DB, input.personId))
-		let orgSlug = userRow.username?.trim() ?? ''
-		try {
-			const org = await getOrgById(input.env.APP_DB, orgId)
-			const slug = org?.slug?.trim()
-			if (slug) orgSlug = slug
-		} catch {
-			// Test doubles that do not model orgs keep the username slug.
-		}
+		const org = await getOrgById(input.env.APP_DB, orgId)
+		const orgSlug = org?.slug?.trim() || (userRow.username?.trim() ?? '')
 		return await deriveWaitingItems({
 			env: input.env,
 			user: {
@@ -133,7 +128,8 @@ export async function deriveWaitingItemsForStableUser(input: {
 			now: input.now,
 			waitUntil: input.waitUntil,
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('derive-waiting-items-for-stable-user-read', error)
 		return []
 	}
 }
@@ -176,7 +172,13 @@ export async function collectWaitingSignals(input: {
 		readOnboardingChecklistDismissed({
 			env,
 			personId: user.actorStableUserId ?? user.stableUserId,
-		}).catch(() => true),
+		}).catch((error: unknown) => {
+			reportHandledError(
+				'collect-waiting-signals-onboarding-dismissed-read',
+				error,
+			)
+			return true
+		}),
 		userHasMcpOAuthGrants(env, user.actorStableUserId ?? user.stableUserId),
 		collectMcpServerSignals(env, user.stableUserId, input.waitUntil),
 		probe(() => listJoinedIntegrations({ env, userId: user.stableUserId })),
@@ -265,10 +267,10 @@ export async function collectWaitingSignals(input: {
 			savedPackageCount: packagesProbe.value.length,
 		}),
 		now,
-	}).catch(() => ({
-		items: [],
-		complete: true,
-	}))
+	}).catch((error: unknown) => {
+		reportHandledError('collect-waiting-signals-onboarding-checklist', error)
+		return { items: [], complete: true }
+	})
 
 	return {
 		username: user.username,
@@ -360,7 +362,8 @@ async function collectSessionAnalyticsChoice(
 			.bind(user.stableUserId, user.actorStableUserId ?? user.stableUserId)
 			.first<{ display_name: string | null; slug: string }>()
 		return row ? { orgName: row.display_name?.trim() || row.slug } : null
-	} catch {
+	} catch (error) {
+		reportHandledError('collect-session-analytics-choice-read', error)
 		return null
 	}
 }
@@ -405,7 +408,8 @@ async function userHasMcpOAuthGrants(env: WaitingEnv, stableUserId: OwnerId) {
 		if (!helpers) return false
 		const inbound = await loadInboundMcpConnectionState(helpers, stableUserId)
 		return inbound.uniqueClientCount > 0
-	} catch {
+	} catch (error) {
+		reportHandledError('user-has-mcp-oauth-grants-read', error)
 		return false
 	}
 }
@@ -416,7 +420,10 @@ async function collectMcpServerSignals(
 	waitUntil?: (promise: Promise<unknown>) => void,
 ): Promise<Array<WaitingMcpServerSignal>> {
 	const settings = await listMcpServerSettings({ env, userId }).catch(
-		() => [] as Awaited<ReturnType<typeof listMcpServerSettings>>,
+		(error: unknown): Awaited<ReturnType<typeof listMcpServerSettings>> => {
+			reportHandledError('collect-mcp-server-signals-settings-read', error)
+			return []
+		},
 	)
 	const enabled = settings.filter((server) => server.enabled)
 	if (enabled.length === 0) return []
@@ -428,7 +435,8 @@ async function collectMcpServerSignals(
 			userId,
 			waitUntil,
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('collect-mcp-server-signals-hub-read', error)
 		// A hub blip must not invent reconnect cards for every enabled server.
 		return []
 	}
@@ -623,7 +631,8 @@ async function probeActivationStamps(db: D1Database, userId: OwnerId) {
 			)
 			.bind(userId)
 			.first<ActivationStampRow>()
-	} catch {
+	} catch (error) {
+		reportHandledError('probe-activation-stamps-read', error)
 		return null
 	}
 }
@@ -639,7 +648,8 @@ async function probeHasMemory(db: D1Database, userId: OwnerId) {
 	try {
 		const rows = await listMemoriesByUserId(db, userId, { limit: 1 })
 		return rows.length > 0
-	} catch {
+	} catch (error) {
+		reportHandledError('probe-has-memory-read', error)
 		return null
 	}
 }
@@ -648,7 +658,8 @@ async function probeHasJob(env: WaitingEnv, userId: OwnerId) {
 	try {
 		const count = await jobsData(env).countJobsForUser({ userId })
 		return count > 0
-	} catch {
+	} catch (error) {
+		reportHandledError('probe-has-job-read', error)
 		return null
 	}
 }
@@ -669,7 +680,8 @@ async function collectPendingEmailChange(env: Env, userId: number, now: Date) {
 		}
 		const email = row.new_email?.trim()
 		return email ? email : null
-	} catch {
+	} catch (error) {
+		reportHandledError('collect-pending-email-change-read', error)
 		return null
 	}
 }
@@ -690,7 +702,8 @@ async function collectErrorRate(env: Env, userId: OwnerId, now: Date) {
 			errorCount: summary.errors,
 			eventCount: summary.total,
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('collect-error-rate-read', error)
 		return null
 	}
 }
@@ -728,7 +741,8 @@ async function collectEntitlementCaps(
 				resource: row.resource,
 				label: row.label,
 			}))
-	} catch {
+	} catch (error) {
+		reportHandledError('collect-entitlement-caps-read', error)
 		return []
 	}
 }
