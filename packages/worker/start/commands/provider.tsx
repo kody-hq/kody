@@ -72,9 +72,11 @@ function CommandController({ children }: { children: ReactNode }) {
 	)
 	// The page's own search field when it has one, otherwise search and commands.
 	useHotkey(appHotkeys['search.focus'], () => {
-		const field = document.querySelector<HTMLInputElement>(
-			'main input[type="search"], main input[role="searchbox"]',
-		)
+		const field = [
+			...document.querySelectorAll<HTMLInputElement>(
+				'main input[type="search"], main input[role="searchbox"]',
+			),
+		].find((input) => input.checkVisibility() && !input.disabled)
 		if (field) field.focus()
 		else setOpen(true)
 	})
