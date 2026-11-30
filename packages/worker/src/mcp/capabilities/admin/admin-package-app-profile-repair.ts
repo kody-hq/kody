@@ -58,6 +58,7 @@ const liveAppJoin = `JOIN saved_packages p ON p.id = a.package_id AND p.user_id 
  */
 export async function repairPackageAppProfiles(input: {
 	env: Env
+	baseUrl: string
 	apply: boolean
 }): Promise<Repair> {
 	const db = input.env.APP_DB
@@ -103,27 +104,13 @@ export async function repairPackageAppProfiles(input: {
 	const apps: Repair['apps'] = []
 	for (const row of candidates) {
 		const app = { org: row.org, package: row.package, reason: row.reason }
-		if (!input.apply) {
-			counts.pending += 1
-			apps.push({ ...app, status: 'pending', detail: [] })
-			continue
-		}
 		try {
 			const source = await getEntitySourceByEntity(db, {
 				userId: ownerIdFromStored(row.owner_id),
 				entityKind: 'package',
 				entityId: row.package_id,
 			})
-			const snapshot = source?.published_commit
-				? await readPublishedSourceSnapshot({
-						env: input.env,
-						sourceId: source.id,
-						publishedCommit: source.published_commit,
-					})
-				: null
-			if (!source?.published_commit || !snapshot) {
-				throw new Error('No published source snapshot.')
-			}
+			if (!source?.published_commit) throw new Error('Not published.')
 			if (source.held_commit != null) {
 				counts.skipped += 1
 				apps.push({
@@ -133,13 +120,24 @@ export async function repairPackageAppProfiles(input: {
 				})
 				continue
 			}
+			if (!input.apply) {
+				counts.pending += 1
+				apps.push({ ...app, status: 'pending', detail: [] })
+				continue
+			}
+			const snapshot = await readPublishedSourceSnapshot({
+				env: input.env,
+				sourceId: source.id,
+				publishedCommit: source.published_commit,
+			})
+			if (!snapshot) throw new Error('No published source snapshot.')
 			const result = await reconcilePackageAppProfile({
 				env: input.env,
 				source,
 				publishedCommit: source.published_commit,
 				publisherId: row.publisher_id,
 				files: snapshot.files,
-				baseUrl: source.source_root,
+				baseUrl: input.baseUrl,
 			})
 			if (
 				row.reason === 'personal-org-unknown-publisher' &&
@@ -206,7 +204,11 @@ export const adminPackageAppProfileRepairCapability = defineDomainCapability(
 				ctx,
 				'adminPackageAppProfileRepair',
 				async () =>
-					await repairPackageAppProfiles({ env: ctx.env, apply: args.apply }),
+					await repairPackageAppProfiles({
+						env: ctx.env,
+						baseUrl: ctx.callerContext.baseUrl,
+						apply: args.apply,
+					}),
 				{
 					successReason: (result) =>
 						`applied=${String(result.applied)} apps=${String(result.apps.length)}`,
