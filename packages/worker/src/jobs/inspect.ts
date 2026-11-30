@@ -85,7 +85,10 @@ export async function inspectJobsForUser(
 }
 
 async function findJob(input: { env: Env; userId: OwnerId; jobId: string }) {
-	const row = await jobsData(input.env).getJobById(input)
+	const row = await jobsData(input.env).getJobById({
+		userId: input.userId,
+		jobId: input.jobId,
+	})
 	if (!row) return null
 	return hydrateJobViewFromRunLog({
 		env: input.env,

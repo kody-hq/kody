@@ -266,23 +266,19 @@ export async function listProfileRepositories(input: {
 	limit?: number
 	includePrivate?: boolean
 }): Promise<Array<PublicProfilePackage>> {
-	// Both sources sort newest first, so the newest `limit` of the merge is
-	// inside the newest `limit` of each: a full package page cannot crowd out
-	// plain repos (and the reverse).
-	const limit = input.limit == null ? {} : { limit: input.limit }
+	// Fetch both uncapped, then merge and apply `limit` so a full package
+	// page cannot crowd out plain repos (and the reverse).
 	const [packages, repos] = await Promise.all([
 		listPublicProfilePackages({
 			env: input.env,
 			ownerStableUserId: input.ownerStableUserId,
 			...(input.query ? { query: input.query } : {}),
-			...limit,
 			includePrivate: input.includePrivate,
 		}),
 		listPublicProfileReposFromDb(input.env.APP_DB, {
 			ownerStableUserId: input.ownerStableUserId,
 			ownerUsername: input.ownerUsername,
 			...(input.query ? { query: input.query } : {}),
-			...limit,
 			includePrivate: input.includePrivate,
 		}),
 	])
