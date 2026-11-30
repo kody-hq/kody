@@ -1305,6 +1305,12 @@ function createConsoleLogCapture() {
 	};
 	return {
 		logs,
+		// Writes to this run's capture even while another request owns the
+		// global console.
+		error(...args) {
+			push('error', args);
+			previousConsole.error(...args);
+		},
 		install() {
 			globalThis.console = captureConsole;
 		},
@@ -1602,7 +1608,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 			const enrichedError = enrichUnboundPackagesInvokeError(error);
 			const runtimeRunId = await readRuntimeRunId(runtimeRun);
 			const serializedError = serializeRuntimeError(enrichedError);
-			console.error('package-app-runtime-threw', {
+			consoleCapture.error('package-app-runtime-threw', {
 				runtimeRunId,
 				...serializedError,
 			});
