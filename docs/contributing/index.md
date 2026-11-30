@@ -103,7 +103,8 @@ style, tests, MCP capabilities, and runtime architecture.
   [0067](./decisions/0067-cross-org-grants-replace-shares-and-platform-accounts.md))
 - [`packageStorage()` grants and stamp-aligned secrets](./package-storage-static-imports.md)
   (stamp/grant model when imports resolve only in the caller's org)
-- [Package codemods](./package-codemods.md)
+- [Package codemods](./package-codemods.md) (contract, engine, rollout;
+  [catalog](./package-codemod-catalog.md) of each registered codemod)
 - [Public packages](./community-packages.md)
 - [Internet-visible packages](./internet-visible-packages.md) (forkable vs
   internet-visible; capability approval; ADR 0069)
