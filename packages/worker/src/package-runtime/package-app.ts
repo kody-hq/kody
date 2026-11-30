@@ -1255,13 +1255,29 @@ ${createPackageAppSetCookieScrubHostSource({
 	cookiePrefix: input.packageAppCookiePrefix,
 })}
 
+// Objects and errors read as JSON or name: message instead of [object Object].
+function formatConsoleLogArg(value) {
+	if (typeof value === 'string') return value;
+	if (value instanceof Error) {
+		return (value.name || 'Error') + ': ' + value.message;
+	}
+	if (value !== null && typeof value === 'object') {
+		try {
+			return JSON.stringify(value) ?? String(value);
+		} catch {
+			return String(value);
+		}
+	}
+	return String(value);
+}
+
 function createConsoleLogCapture() {
 	const logs = [];
 	const previousConsole = globalThis.console;
 	const push = (level, args) => {
 		logs.push({
 			level,
-			message: args.map((value) => String(value)).join(' '),
+			message: args.map(formatConsoleLogArg).join(' '),
 		});
 	};
 	const captureConsole = {
@@ -1289,6 +1305,12 @@ function createConsoleLogCapture() {
 	};
 	return {
 		logs,
+		// Records into this run's log only (redacted with the run record), even
+		// while another request owns the global console; never forwarded to
+		// Worker console output.
+		recordError(...args) {
+			push('error', args);
+		},
 		install() {
 			globalThis.console = captureConsole;
 		},
@@ -1585,10 +1607,15 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 		} catch (error) {
 			const enrichedError = enrichUnboundPackagesInvokeError(error);
 			const runtimeRunId = await readRuntimeRunId(runtimeRun);
-			console.error('package-app-runtime-threw', { runtimeRunId });
+			const serializedError = serializeRuntimeError(enrichedError);
+			consoleCapture.recordError(
+				'package-app-runtime-threw',
+				serializedError.name + ': ' + serializedError.message,
+				JSON.stringify({ runtimeRunId }),
+			);
 			finishRun({
 				status: 'error',
-				error: serializeRuntimeError(enrichedError),
+				error: serializedError,
 			});
 			// Dynamic Worker fetch does not preserve custom Error properties.
 			// Return a tagged 500 so the serve path can log runtimeRunId and
@@ -1666,10 +1693,15 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 			return result;
 		} catch (error) {
 			const enrichedError = enrichUnboundPackagesInvokeError(error);
+			const serializedError = serializeRuntimeError(enrichedError);
+			consoleCapture.recordError(
+				'package-app-runtime-threw',
+				serializedError.name + ': ' + serializedError.message,
+			);
 			finishRuntimeRun(runtimeBridge, this.ctx, {
 				run: runtimeRun,
 				status: 'error',
-				error: serializeRuntimeError(enrichedError),
+				error: serializedError,
 				logs: consoleCapture.logs,
 			});
 			throw enrichedError;

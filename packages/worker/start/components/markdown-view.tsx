@@ -212,7 +212,11 @@ function getSafeMarkdownLinkHref(href: string): string | null {
 	return url.href
 }
 
-type ResolvedMarkdownLink = { href: string; external: boolean }
+type ResolvedMarkdownLink = {
+	href: string
+	external: boolean
+	fragment?: boolean
+}
 
 /**
  * Resolves a link under the render options' policy. Under `first-party`,
@@ -224,6 +228,10 @@ function resolveMarkdownLink(
 	href: string,
 	options: ResolvedRenderOptions,
 ): ResolvedMarkdownLink | null {
+	// Same-page heading or footnote anchors stay on the page under any policy.
+	if (/^#[^\s#]+$/.test(href)) {
+		return { href, external: false, fragment: true }
+	}
 	if (options.linkPolicy === 'first-party' && href.startsWith('/')) {
 		let url: URL
 		try {
@@ -303,6 +311,13 @@ function renderLink(
 ): ReactNode {
 	const resolved = resolveMarkdownLink(href, options)
 	if (!resolved) return <span key={key}>{children}</span>
+	if (resolved.fragment) {
+		return (
+			<a key={key} href={resolved.href}>
+				{children}
+			</a>
+		)
+	}
 	if (!resolved.external) {
 		return (
 			<SiteLink key={key} href={resolved.href}>

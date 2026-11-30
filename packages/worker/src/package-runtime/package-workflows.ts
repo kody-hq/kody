@@ -2279,7 +2279,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			backOffReconciledPush,
 			publishReconciledPush,
 			readReconciledPushPublishParams,
-			reconciledPushRefusalReason,
+			reconciledPushRefusal,
 		} = await import('#worker/jobs/reconciled-push-publish.ts')
 		const params = readReconciledPushPublishParams(payload.params)
 		let result: Awaited<ReturnType<typeof publishReconciledPush>>
@@ -2311,8 +2311,12 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 		}
 		// A run that did not publish fails, so its idempotency key is released
 		// and the same HEAD can be dispatched again after its retry window.
-		const refusal = reconciledPushRefusalReason(result)
-		if (refusal) throw terminalWorkflowStepError(refusal)
+		const refusal = reconciledPushRefusal(result)
+		if (refusal) {
+			throw refusal.platform
+				? terminalWorkflowStepError(refusal.reason)
+				: ownerOutcomeWorkflowStepError(refusal.reason)
+		}
 		return result
 	}
 

@@ -8,7 +8,9 @@ import {
 	reconciledPushPublishWorkflowCode,
 	reconciledPushPublishWorkflowName,
 } from './reconciled-push-publish.constants.ts'
+import type { RepoCheckResult } from '#worker/repo/checks.ts'
 import { updateEntitySource } from '#worker/repo/entity-sources.ts'
+import { isPlatformCheckFailure } from '#worker/repo/repo-checks-failed-error.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import {
 	deriveRequestContext,
@@ -154,7 +156,27 @@ export async function publishReconciledPush(input: {
 			)
 		})
 	}
-	return { status: result.status, commit: params.commit }
+	return {
+		status: result.status,
+		commit: params.commit,
+		...(result.status === 'checks_failed'
+			? {
+					failed_checks: (
+						(result.failed_checks ?? []) as ReadonlyArray<RepoCheckResult>
+					).map((check) => ({
+						kind: check.kind,
+						ok: check.ok,
+						message: check.message.slice(0, 600),
+						...(check.failureOrigin
+							? { failureOrigin: check.failureOrigin }
+							: {}),
+					})),
+				}
+			: {}),
+		...('message' in result && typeof result.message === 'string'
+			? { message: result.message.slice(0, 1200) }
+			: {}),
+	}
 }
 
 /**
@@ -177,13 +199,29 @@ export async function backOffReconciledPush(input: {
 	})
 }
 
-/** Why a reconciled publish run that did not publish fails, or null. */
-export function reconciledPushRefusalReason(result: {
+/**
+ * Why a reconciled publish run that did not publish fails, or null. Failed
+ * check messages (or the refusal message) ride along, and `platform` says a
+ * check Kody itself failed, so the run is a platform failure, not the
+ * owner's outcome.
+ */
+export function reconciledPushRefusal(result: {
 	status: string
 	commit: string
-}): string | null {
+	failed_checks?: ReadonlyArray<
+		Pick<RepoCheckResult, 'kind' | 'ok' | 'message' | 'failureOrigin'>
+	>
+	message?: string
+}): { reason: string; platform: boolean } | null {
 	if (result.status === 'published' || result.status === 'already_published') {
 		return null
 	}
-	return `Publishing pushed commit ${result.commit} returned ${result.status}.`
+	const failedChecks = (result.failed_checks ?? []).filter((check) => !check.ok)
+	const detail =
+		failedChecks.map((check) => `${check.kind}: ${check.message}`).join('; ') ||
+		(result.message ?? '')
+	return {
+		reason: `Publishing pushed commit ${result.commit} returned ${result.status}${detail ? `: ${detail}` : '.'}`,
+		platform: failedChecks.some(isPlatformCheckFailure),
+	}
 }

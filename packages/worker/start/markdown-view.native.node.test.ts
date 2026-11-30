@@ -224,6 +224,19 @@ test('rendered markdown links allowlist protocols and block user-scope paths', a
 	}
 })
 
+test('same-page fragment links render as plain anchors under any link policy', async () => {
+	const untrusted = await renderMarkdown(
+		'[Who it runs as](#who-the-app-runs-as)',
+	)
+	expect(untrusted).toContain(
+		'<a href="#who-the-app-runs-as">Who it runs as</a>',
+	)
+	for (const href of ['#', '#a b', '#a#b']) {
+		const html = await renderMarkdown(`[bad](<${href}>)`)
+		expect(html).not.toContain('<a ')
+	}
+})
+
 test('first-party guides render tip callouts and details; untrusted markdown stays escaped', async () => {
 	const markdown = [
 		'> [!TIP]',

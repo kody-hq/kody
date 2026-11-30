@@ -97,6 +97,14 @@ test('a reconciled publish whose checks fail records the failed head and keeps e
 	mockModule.clearExpiredPackageGitWriteMinters.mockClear()
 	mockModule.publishFromExternalRef.mockResolvedValueOnce({
 		status: 'checks_failed',
+		failed_checks: [
+			{
+				kind: 'dependencies',
+				ok: false,
+				message: 'saved dependency manifest would not load',
+				failureOrigin: 'platform',
+			},
+		],
 	})
 	const updates: Array<Array<unknown>> = []
 	const result = await publishReconciledPush({
@@ -106,6 +114,14 @@ test('a reconciled publish whose checks fail records the failed head and keeps e
 		now,
 	})
 	expect(result.status).toBe('checks_failed')
+	expect(result.failed_checks).toEqual([
+		{
+			kind: 'dependencies',
+			ok: false,
+			message: 'saved dependency manifest would not load',
+			failureOrigin: 'platform',
+		},
+	])
 	expect(mockModule.publishFromExternalRef).toHaveBeenCalledWith(
 		expect.objectContaining({ requestedByUserId: null }),
 	)
