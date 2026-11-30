@@ -336,7 +336,8 @@ test('the request-path rules are errors for the request-path directories and eve
 		expect(pathOverride?.files).toContain(directory)
 	}
 	for (const rule of rules) {
-		if (rule === 'no-direct-queue-settlement') continue
+		if (rule === 'no-direct-queue-settlement' || rule === 'no-swallowed-error')
+			continue
 		expect(pathOverride?.rules[`kody-custom/${rule}`]).toBe('error')
 	}
 	for (const file of pathOverride?.files ?? []) {
@@ -348,6 +349,7 @@ test('the request-path rules are errors for the request-path directories and eve
 			override.rules['kody-custom/no-direct-queue-settlement'] === 'error',
 	)
 	for (const rule of rules) {
+		if (rule === 'no-swallowed-error') continue
 		expect(consumerOverride?.rules[`kody-custom/${rule}`]).toBe('error')
 	}
 	expect(consumerOverride?.files).toContain(
@@ -358,7 +360,7 @@ test('the request-path rules are errors for the request-path directories and eve
 	}
 })
 
-test('no-floating-promise covers deployed server source and excludes tests', async () => {
+test('no-floating-promise and no-swallowed-error cover deployed server source and exclude tests', async () => {
 	const config = JSON.parse(
 		await readFile(
 			path.join(repoRoot, 'tools/oxlint/oxlint-rules.json'),
@@ -381,6 +383,7 @@ test('no-floating-promise covers deployed server source and excludes tests', asy
 	)
 	expect(serverOverride?.rules).toEqual({
 		'kody-custom/no-floating-promise': 'error',
+		'kody-custom/no-swallowed-error': 'error',
 	})
 	const testOverride = config.overrides.find(
 		(override) =>
@@ -398,6 +401,14 @@ test('no-floating-promise covers deployed server source and excludes tests', asy
 			'**/packages/*-worker/src/test-support/**',
 		]),
 	)
+	expect(testOverride?.rules['kody-custom/no-swallowed-error']).toBe('off')
+	const narrowerSwallowedOverrides = config.overrides.filter(
+		(override) =>
+			override !== serverOverride &&
+			override !== testOverride &&
+			'kody-custom/no-swallowed-error' in override.rules,
+	)
+	expect(narrowerSwallowedOverrides).toEqual([])
 })
 
 test('require-outbound-deadline treats webhook delivery and run record helpers as outbound calls', async () => {
