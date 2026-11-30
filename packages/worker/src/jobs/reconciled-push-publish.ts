@@ -150,13 +150,19 @@ export async function publishReconciledPush(input: {
 		throw error
 	})
 	if (result.status === 'superseded') {
-		// The winning publish cleared the reconcile horizon; reopen it so the
-		// next tick publishes HEAD if it is still newer than what landed.
+		// The winning publish cleared the reconcile horizon; reopen it without
+		// moving the check cursor so the next tick publishes HEAD if it is
+		// still newer than what landed.
 		await markEntitySourcePendingExternalReconcile(env.APP_DB, {
 			id: params.source_id,
 			userId: input.userId,
 			tokenExpiresAt: (input.now ?? new Date()).toISOString(),
 		})
+		return {
+			status: result.status,
+			commit: params.commit,
+			message: result.message.slice(0, 1200),
+		}
 	}
 	const settled =
 		result.status === 'published' || result.status === 'already_published'

@@ -176,6 +176,9 @@ test('a reconciled publish that loses the published-commit race reports supersed
 	expect(
 		queries.some((query) => query.includes('external_check_failed_commit')),
 	).toBe(false)
+	expect(
+		queries.some((query) => query.includes('last_external_check_at = ?')),
+	).toBe(false)
 	expect(mockModule.clearExpiredPackageGitWriteMinters).not.toHaveBeenCalled()
 })
 
