@@ -397,7 +397,10 @@ export async function openPackageMergeRequest(input: {
 			env: input.env,
 			savedPackage: access.savedPackage,
 			ownerUserId: access.savedPackage.userId,
-			fallbackUsername: access.viewer.user.username,
+			fallbackUsername:
+				access.viewer.user.username ??
+				access.savedPackage.name.split('/')[0]?.replace(/^@/u, '') ??
+				'',
 			requestId: request.id,
 		})
 		await notifyOwnersOfMergeRequest({

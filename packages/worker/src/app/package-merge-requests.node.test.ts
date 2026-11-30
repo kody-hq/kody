@@ -40,8 +40,10 @@ const mockModule = vi.hoisted(() => {
 		packageResource: vi.fn(() => ({})),
 		buildMcpUserContextFromGrantProps: vi.fn(
 			async (_env: unknown, input: { userId: string }) => ({
-				userId: input.userId,
-				username: 'owner',
+				user: {
+					userId: input.userId,
+					username: 'owner',
+				},
 			}),
 		),
 		loadOrgBindingForOrg: vi.fn(async () => ({})),
@@ -86,80 +88,85 @@ const mockModule = vi.hoisted(() => {
 	}
 })
 
+const callMock = (mock: unknown, args: Array<unknown>) =>
+	(mock as (...values: Array<unknown>) => unknown)(...args)
+
 vi.mock('#app/email/sender-config.ts', () => ({
 	resolveTransactionalEmailConfig: (...args: Array<unknown>) =>
-		mockModule.resolveTransactionalEmailConfig(...args),
+		callMock(mockModule.resolveTransactionalEmailConfig, args),
 }))
 vi.mock('#worker/app-base-url.ts', () => ({
-	getAppBaseUrl: (...args: Array<unknown>) => mockModule.getAppBaseUrl(...args),
+	getAppBaseUrl: (...args: Array<unknown>) =>
+		callMock(mockModule.getAppBaseUrl, args),
 }))
 vi.mock('#worker/mcp-auth-user-context.ts', () => ({
 	buildMcpUserContextFromGrantProps: (...args: Array<unknown>) =>
-		mockModule.buildMcpUserContextFromGrantProps(...args),
+		callMock(mockModule.buildMcpUserContextFromGrantProps, args),
 }))
 vi.mock('#worker/authorization/authorize.ts', () => ({
-	authorize: (...args: Array<unknown>) => mockModule.authorize(...args),
+	authorize: (...args: Array<unknown>) => callMock(mockModule.authorize, args),
 	packageResource: (...args: Array<unknown>) =>
-		mockModule.packageResource(...args),
+		callMock(mockModule.packageResource, args),
 }))
 vi.mock('#worker/orgs/repo.ts', () => ({
 	loadOrgBindingForOrg: (...args: Array<unknown>) =>
-		mockModule.loadOrgBindingForOrg(...args),
+		callMock(mockModule.loadOrgBindingForOrg, args),
 }))
 vi.mock('#worker/request-context/request-context.ts', () => ({
 	deriveRequestContext: (...args: Array<unknown>) =>
-		mockModule.deriveRequestContext(...args),
+		callMock(mockModule.deriveRequestContext, args),
 }))
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageById: (...args: Array<unknown>) =>
-		mockModule.getSavedPackageById(...args),
+		callMock(mockModule.getSavedPackageById, args),
 }))
 vi.mock('#worker/repo/entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
-		mockModule.getEntitySourceById(...args),
+		callMock(mockModule.getEntitySourceById, args),
 }))
 vi.mock('#worker/repo/artifacts.ts', () => ({
 	listArtifactServerRefs: (...args: Array<unknown>) =>
-		mockModule.listArtifactServerRefs(...args),
+		callMock(mockModule.listArtifactServerRefs, args),
 	resolveArtifactDefaultBranchHead: (...args: Array<unknown>) =>
-		mockModule.resolveArtifactDefaultBranchHead(...args),
+		callMock(mockModule.resolveArtifactDefaultBranchHead, args),
 	resolveArtifactSourceRepo: (...args: Array<unknown>) =>
-		mockModule.resolveArtifactSourceRepo(...args),
+		callMock(mockModule.resolveArtifactSourceRepo, args),
 }))
 vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
 	repoSessionRpc: (...args: Array<unknown>) =>
-		mockModule.repoSessionRpc(...args),
+		callMock(mockModule.repoSessionRpc, args),
 }))
 vi.mock('#worker/package-capabilities/merge-requests-repo.ts', () => ({
 	getPackageMergeRequest: (...args: Array<unknown>) =>
-		mockModule.getPackageMergeRequest(...args),
+		callMock(mockModule.getPackageMergeRequest, args),
 	getPackageMergeRequestForOwner: (...args: Array<unknown>) =>
-		mockModule.getPackageMergeRequestForOwner(...args),
+		callMock(mockModule.getPackageMergeRequestForOwner, args),
 	getOpenPackageMergeRequestForBranch: (...args: Array<unknown>) =>
-		mockModule.getOpenPackageMergeRequestForBranch(...args),
+		callMock(mockModule.getOpenPackageMergeRequestForBranch, args),
 	insertPackageMergeRequest: (...args: Array<unknown>) =>
-		mockModule.insertPackageMergeRequest(...args),
+		callMock(mockModule.insertPackageMergeRequest, args),
 	listPackageMergeRequests: (...args: Array<unknown>) =>
-		mockModule.listPackageMergeRequests(...args),
+		callMock(mockModule.listPackageMergeRequests, args),
 	refreshPackageMergeRequestHead: (...args: Array<unknown>) =>
-		mockModule.refreshPackageMergeRequestHead(...args),
+		callMock(mockModule.refreshPackageMergeRequestHead, args),
 	resolvePackageMergeRequest: (...args: Array<unknown>) =>
-		mockModule.resolvePackageMergeRequest(...args),
+		callMock(mockModule.resolvePackageMergeRequest, args),
 	updatePackageMergeRequestDraft: (...args: Array<unknown>) =>
-		mockModule.updatePackageMergeRequestDraft(...args),
+		callMock(mockModule.updatePackageMergeRequestDraft, args),
 }))
 vi.mock('#worker/repo/package-push-ref-policy.ts', () => ({
 	decidePackagePushRef: (...args: Array<unknown>) =>
-		mockModule.decidePackagePushRef(...args),
+		callMock(mockModule.decidePackagePushRef, args),
 }))
 vi.mock('#worker/email/transactional-send-policy.ts', () => ({
 	sendGatedTransactionalEmail: (...args: Array<unknown>) =>
-		mockModule.sendGatedTransactionalEmail(...args),
+		callMock(mockModule.sendGatedTransactionalEmail, args),
 }))
 vi.mock('#worker/orgs/owner-emails.ts', () => ({
 	loadOrgOwnerRecipientEmails: (...args: Array<unknown>) =>
-		mockModule.loadOrgOwnerRecipientEmails(...args),
-	loadOrgSlug: (...args: Array<unknown>) => mockModule.loadOrgSlug(...args),
+		callMock(mockModule.loadOrgOwnerRecipientEmails, args),
+	loadOrgSlug: (...args: Array<unknown>) =>
+		callMock(mockModule.loadOrgSlug, args),
 }))
 
 const {

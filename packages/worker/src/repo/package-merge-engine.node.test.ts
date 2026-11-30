@@ -79,47 +79,50 @@ const mockModule = vi.hoisted(() => {
 	}
 })
 
+const callMock = (mock: unknown, args: Array<unknown>) =>
+	(mock as (...values: Array<unknown>) => unknown)(...args)
+
 vi.mock('#worker/credentials/credential-needs-approval.ts', () => ({
 	diffCredentialNeedsForPublish: (...args: Array<unknown>) =>
-		mockModule.diffCredentialNeedsForPublish(...args),
+		callMock(mockModule.diffCredentialNeedsForPublish, args),
 }))
 vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
 	notePackageAppPublishRequester: (...args: Array<unknown>) =>
-		mockModule.notePackageAppPublishRequester(...args),
+		callMock(mockModule.notePackageAppPublishRequester, args),
 }))
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageById: (...args: Array<unknown>) =>
-		mockModule.getSavedPackageById(...args),
+		callMock(mockModule.getSavedPackageById, args),
 }))
 vi.mock('./artifacts.ts', () => ({
 	buildArtifactsGitAuth: (...args: Array<unknown>) =>
-		mockModule.buildArtifactsGitAuth(...args),
+		callMock(mockModule.buildArtifactsGitAuth, args),
 	buildAuthenticatedArtifactsRemote: (...args: Array<unknown>) =>
-		mockModule.buildAuthenticatedArtifactsRemote(...args),
+		callMock(mockModule.buildAuthenticatedArtifactsRemote, args),
 	listArtifactServerRefs: (...args: Array<unknown>) =>
-		mockModule.listArtifactServerRefs(...args),
+		callMock(mockModule.listArtifactServerRefs, args),
 	resolveArtifactSourceRepo: (...args: Array<unknown>) =>
-		mockModule.resolveArtifactSourceRepo(...args),
+		callMock(mockModule.resolveArtifactSourceRepo, args),
 }))
 vi.mock('./ephemeral-git-workspace.ts', () => ({
 	createEphemeralGitWorkspace: (...args: Array<unknown>) =>
-		mockModule.createEphemeralGitWorkspace(...args),
+		callMock(mockModule.createEphemeralGitWorkspace, args),
 }))
 vi.mock('#worker/isomorphic-git-load.ts', () => ({
 	loadIsomorphicGit: (...args: Array<unknown>) =>
-		mockModule.loadIsomorphicGit(...args),
+		callMock(mockModule.loadIsomorphicGit, args),
 }))
 vi.mock('./package-merge-git.ts', () => ({
 	createPackageMergeCandidate: (...args: Array<unknown>) =>
-		mockModule.createPackageMergeCandidate(...args),
+		callMock(mockModule.createPackageMergeCandidate, args),
 }))
 vi.mock('./entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
-		mockModule.getEntitySourceById(...args),
+		callMock(mockModule.getEntitySourceById, args),
 }))
 vi.mock('./repo-session-caller-error.ts', () => ({
 	isRepoSessionRebaseStoppedMessage: (...args: Array<unknown>) =>
-		mockModule.isRepoSessionRebaseStoppedMessage(...args),
+		callMock(mockModule.isRepoSessionRebaseStoppedMessage, args),
 }))
 
 const { runPackageMergeEngine } = await import('./package-merge-engine.ts')
@@ -307,11 +310,11 @@ test('publish check failures return a compact check summary', async () => {
 		env: { APP_DB: {} } as Env,
 		request: baseRequest,
 		publish: vi.fn(async () => ({
-			status: 'checks_failed',
+			status: 'checks_failed' as const,
 			run_id: 'run-1',
 			manifest: null,
 			failed_checks: [
-				{ kind: 'manifest', ok: false, message: 'invalid manifest' },
+				{ kind: 'manifest' as const, ok: false, message: 'invalid manifest' },
 			],
 		})),
 	})
