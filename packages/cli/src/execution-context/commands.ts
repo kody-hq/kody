@@ -432,10 +432,24 @@ async function runCommand(
 				.catch(() => {})
 			throw error
 		}
+		const liveIds = await listAllExecutionContexts({
+			...base,
+			token: await input.token(),
+		})
+			.then(
+				(body) =>
+					new Set(
+						((body.contexts ?? []) as Array<{ id?: unknown; status?: unknown }>)
+							.filter((c) => c.status !== 'revoked')
+							.map((c) => String(c.id)),
+					),
+			)
+			.catch(() => null)
 		for (const gone of forgetGoneContextsNamed(serviceEnv, {
 			name: registered.name,
 			orgSlug: registered.owner.orgSlug,
 			keep: registered.ecid,
+			liveIds,
 		})) {
 			if (!input.values.json) {
 				input.write(

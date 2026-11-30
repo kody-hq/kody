@@ -142,21 +142,29 @@ function forgetLocalContext(env: ServiceCommandEnv, ecid: string) {
 
 /**
  * After registering `name` again: forget the other local contexts with that
- * name in that org. Kody keeps names unique among live contexts in an org, so
- * they are revoked or deleted even when no daemon was running to learn it.
- * Leftovers whose metadata is unreadable go too once marked gone for good.
+ * name in that org that Kody refused for good. `liveIds` (the org's live
+ * contexts, when the list could be read) also catches ones revoked while no
+ * daemon ran to mark them; a context renamed in Kody stays live and is kept.
  */
 export function forgetGoneContextsNamed(
 	env: ServiceCommandEnv,
-	input: { name: string; orgSlug: string | null; keep: string },
+	input: {
+		name: string
+		orgSlug: string | null
+		keep: string
+		liveIds: ReadonlySet<string> | null
+	},
 ) {
 	const forgotten: Array<string> = []
 	for (const ecid of storedContextIds(env.apiUrl)) {
 		if (ecid === input.keep) continue
 		const stored = readStoredContext(env.apiUrl, ecid)
+		const marked = isContextGoneForGood(env.apiUrl, ecid)
 		const replaced = stored
-			? stored.name === input.name && stored.orgSlug === input.orgSlug
-			: isContextGoneForGood(env.apiUrl, ecid)
+			? stored.name === input.name &&
+				stored.orgSlug === input.orgSlug &&
+				(marked || (input.liveIds !== null && !input.liveIds.has(ecid)))
+			: marked
 		if (!replaced) continue
 		forgetLocalContext(env, ecid)
 		forgotten.push(ecid)

@@ -366,6 +366,7 @@ async function storeContext(
 	ecid: string,
 	wrapping: import('../src/execution-context/keystore.js').WrappingKeySource,
 	name = 'Build box',
+	orgSlug: string | null = null,
 ) {
 	const { publicKeyJwk, privateKeyJwk } = await generateContextKey()
 	await keystore.saveContext({
@@ -374,7 +375,7 @@ async function storeContext(
 			ecid,
 			name,
 			apiUrl,
-			orgSlug: null,
+			orgSlug,
 			publicKeyJwk,
 		},
 		privateJwk: privateKeyJwk,
@@ -625,6 +626,20 @@ test('a name registered again resolves to the live context, and the revoked one 
 		keystore.fileWrappingKey({ apiUrl, ecid: unmarked, create: true }),
 		name,
 	)
+	const otherOrg = 'ec_reregister_2'
+	await storeContext(
+		otherOrg,
+		keystore.fileWrappingKey({ apiUrl, ecid: otherOrg, create: true }),
+		name,
+		'other-org',
+	)
+	// Renamed in Kody, so its local copy still has the old name, but it is live.
+	const renamed = 'ec_reregister_1'
+	await storeContext(
+		renamed,
+		keystore.fileWrappingKey({ apiUrl, ecid: renamed, create: true }),
+		name,
+	)
 	await storeContext(
 		revoked,
 		keystore.fileWrappingKey({ apiUrl, ecid: revoked, create: true }),
@@ -656,12 +671,17 @@ test('a name registered again resolves to the live context, and the revoked one 
 			name,
 			orgSlug: null,
 			keep: live,
+			liveIds: new Set([live, renamed]),
 		}),
 		[unmarked, revoked],
 	)
+	assert.equal(keystore.readStoredContext(apiUrl, renamed)?.name, name)
+	assert.equal(
+		keystore.readStoredContext(apiUrl, otherOrg)?.orgSlug,
+		'other-org',
+	)
 	assert.equal(keystore.readStoredContext(apiUrl, revoked), null)
 	assert.equal(keystore.readStoredContext(apiUrl, unmarked), null)
-	assert.equal(serviceCommands.localContextId(apiUrl, name), live)
 	assert.equal(keystore.readStoredContext(apiUrl, live)?.name, name)
 	assert.ok(serviceCommands.storedContextIds(apiUrl).includes(live))
 })
