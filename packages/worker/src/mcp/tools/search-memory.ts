@@ -53,6 +53,7 @@ export function launchSearchMemoryEnrichment(input: {
 		acknowledgeSurfaced: false,
 		...(input.embedText ? { embedText: input.embedText } : {}),
 	})
+	// Marks the launch handled; settleSearchMemoryEnrichment awaits it.
 	void promise.catch(() => {})
 	return { promise, launchedAtMs }
 }

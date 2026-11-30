@@ -6,17 +6,40 @@ import {
 	useCustomHotkeys,
 	useHotkeyRecorder,
 	formatForDisplay,
-	useHotkeyRegistrations,
 	type AppHotkeyId,
 } from '@tanstack/react-hotkeys'
 import { colors } from '#universal/styles/tokens.ts'
+import { shortcutContexts } from './shortcut-catalog.ts'
 
-export function ShortcutSettings({ onBack }: { onBack: () => void }) {
+/** Rebinds any app hotkey. Changes persist through `ShortcutProvider`. */
+export function ShortcutSettings({
+	backLabel,
+	onBack,
+	onRecordingChange,
+}: {
+	backLabel: string
+	onBack: () => void
+	/** Escape cancels a recording, so the owner keeps its surface open meanwhile. */
+	onRecordingChange?: (recording: boolean) => void
+}) {
 	const items = useAppHotkeyList()
-	const registered = useHotkeyRegistrations()
+	const groups = [
+		{
+			title: 'Global',
+			items: items.filter(({ appHotkey }) => !appHotkey.scope),
+		},
+		...shortcutContexts.map(({ id, title }) => ({
+			title,
+			items: items.filter(({ appHotkey }) => appHotkey.scope === id),
+		})),
+	].filter((group) => group.items.length > 0)
 	const { findConflicts, setCustomHotkey, resetCustomHotkey } =
 		useCustomHotkeys()
-	const [recordingId, setRecordingId] = useState<AppHotkeyId | null>(null)
+	const [recordingId, setRecording] = useState<AppHotkeyId | null>(null)
+	const setRecordingId = (id: AppHotkeyId | null) => {
+		setRecording(id)
+		onRecordingChange?.(id !== null)
+	}
 	const [error, setError] = useState<string | null>(null)
 	const recorder = useHotkeyRecorder({
 		maxSteps: 2,
@@ -53,7 +76,7 @@ export function ShortcutSettings({ onBack }: { onBack: () => void }) {
 		},
 	})
 	return (
-		<section css={{ padding: 20 }} aria-label="Keyboard shortcuts">
+		<section css={{ padding: 20 }} aria-label="Customize shortcuts">
 			<div
 				css={{
 					display: 'flex',
@@ -61,7 +84,7 @@ export function ShortcutSettings({ onBack }: { onBack: () => void }) {
 					justifyContent: 'space-between',
 				}}
 			>
-				<h2 css={{ fontSize: 18, margin: 0 }}>Keyboard shortcuts</h2>
+				<h2 css={{ fontSize: 18, margin: 0 }}>Customize shortcuts</h2>
 				<Button
 					variant="secondary"
 					size="xs"
@@ -71,7 +94,7 @@ export function ShortcutSettings({ onBack }: { onBack: () => void }) {
 						onBack()
 					}}
 				>
-					Back to search
+					{backLabel}
 				</Button>
 			</div>
 			<p css={{ fontSize: 12, color: colors.textMuted }}>
@@ -82,84 +105,79 @@ export function ShortcutSettings({ onBack }: { onBack: () => void }) {
 			<div
 				css={{ display: 'grid', gap: 8, maxHeight: '50dvh', overflowY: 'auto' }}
 			>
-				{items.map(({ appHotkey, isCustom }) => (
-					<div
-						key={appHotkey.id}
-						css={{
-							display: 'flex',
-							gap: 8,
-							alignItems: 'center',
-							minHeight: 32,
-						}}
-					>
-						<span css={{ flex: 1 }}>{appHotkey.meta?.name}</span>
-						<Button
-							variant="secondary"
-							size="xs"
-
-							aria-label={`Change ${appHotkey.meta?.name} shortcut`}
-							onClick={() => {
-								setRecordingId(appHotkey.id)
-								setError(null)
-								recorder.startRecording()
-							}}
-						>
-							{recordingId === appHotkey.id
-								? recorder.steps.length
-									? formatForDisplay(recorder.steps)
-									: 'Press keys…'
-								: appHotkey.hotkey
-									? formatForDisplay(appHotkey.hotkey)
-									: 'Set shortcut'}
-						</Button>
-						{isCustom ? (
-							<Button
-								variant="secondary"
-								size="xs"
-
-								aria-label={`Reset ${appHotkey.meta?.name} shortcut`}
-								onClick={() => {
-									const conflict = appHotkey.defaultHotkey
-										? findConflicts(appHotkey.id, appHotkey.defaultHotkey)[0]
-										: undefined
-									if (conflict) {
-										setError(
-											`Already used by ${conflict.meta?.name ?? conflict.id}.`,
-										)
-										return
-									}
-									resetCustomHotkey(appHotkey.id)
-									setError(null)
+				{groups.map((group) => (
+					<section key={group.title} aria-label={group.title}>
+						<h3 css={groupTitleCss}>{group.title}</h3>
+						{group.items.map(({ appHotkey, isCustom }) => (
+							<div
+								key={appHotkey.id}
+								css={{
+									display: 'flex',
+									gap: 8,
+									alignItems: 'center',
+									minHeight: 32,
 								}}
 							>
-								Reset
-							</Button>
-						) : null}
-					</div>
-				))}
-			</div>
-			<details css={{ marginTop: 16 }}>
-				<summary>Inside the menu</summary>
-				<dl css={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 6 }}>
-					{registered
-						.filter(
-							(item) =>
-								item.options.scope === 'command-menu' &&
-								!item.options.appHotkeyId &&
-								item.options.meta?.name,
-						)
-						.map((item) => (
-							<div key={item.id} css={{ display: 'contents' }}>
-								<dt>{item.options.meta?.name}</dt>
-								<dd css={{ margin: 0 }}>{formatForDisplay(item.hotkey)}</dd>
+								<span css={{ flex: 1 }}>{appHotkey.meta?.name}</span>
+								<Button
+									variant="secondary"
+									size="xs"
+
+									aria-label={`Change ${appHotkey.meta?.name} shortcut`}
+									onClick={() => {
+										setRecordingId(appHotkey.id)
+										setError(null)
+										recorder.startRecording()
+									}}
+								>
+									{recordingId === appHotkey.id
+										? recorder.steps.length
+											? formatForDisplay(recorder.steps)
+											: 'Press keys…'
+										: appHotkey.hotkey
+											? formatForDisplay(appHotkey.hotkey)
+											: 'Set shortcut'}
+								</Button>
+								{isCustom ? (
+									<Button
+										variant="secondary"
+										size="xs"
+
+										aria-label={`Reset ${appHotkey.meta?.name} shortcut`}
+										onClick={() => {
+											const conflict = appHotkey.defaultHotkey
+												? findConflicts(
+														appHotkey.id,
+														appHotkey.defaultHotkey,
+													)[0]
+												: undefined
+											if (conflict) {
+												setError(
+													`Already used by ${conflict.meta?.name ?? conflict.id}.`,
+												)
+												return
+											}
+											resetCustomHotkey(appHotkey.id)
+											setError(null)
+										}}
+									>
+										Reset
+									</Button>
+								) : null}
 							</div>
 						))}
-				</dl>
-			</details>
-			<p css={{ fontSize: 12, color: colors.textMuted }}>
-				Type &gt; for commands. Filter with repo:, job:, credential:, memory:,
-				workflow:, doc:, page:, or workspace:.
-			</p>
+					</section>
+				))}
+			</div>
 		</section>
 	)
 }
+
+const groupTitleCss = {
+	margin: '12px 0 4px',
+	fontSize: 12,
+	fontWeight: 600,
+	letterSpacing: '0.04em',
+	textTransform: 'uppercase',
+	color: colors.textMuted,
+} as const

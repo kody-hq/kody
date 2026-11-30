@@ -76,7 +76,11 @@ const DEADLINE_CALL_KINDS = new Set([
 ])
 const PROMISE_CHAIN_METHODS = new Set(['then', 'catch', 'finally'])
 const PROMISE_STATICS = new Set(['all', 'allSettled', 'any', 'race'])
-const ERROR_COLLECTORS = new Set(['warnings', 'failures'])
+/** Error collectors, e.g. `warnings`, `taskErrors`, `followUpFailures`. */
+const ERROR_COLLECTOR_PATTERN =
+	/^(?:warnings|errors|failures)$|(?:Errors|Failures)$/
+const LOG_METHODS = new Set(['error', 'warn', 'info'])
+const SENTRY_METHODS = new Set(['captureException', 'captureMessage'])
 /** Typed-failure builders and exhaustive mappers, e.g. `deadlineFailure`, `mapGuestPurgeFailure`. */
 const FAILURE_CALL_PATTERN = /Failure$/
 /** Local collectors that gather errors the caller later throws, e.g. `recordInventoryError`. */
@@ -259,7 +263,8 @@ function unwrapTypeAssertion(expression) {
 	while (
 		current?.type === 'TSAsExpression' ||
 		current?.type === 'TSSatisfiesExpression' ||
-		current?.type === 'TSNonNullExpression'
+		current?.type === 'TSNonNullExpression' ||
+		current?.type === 'ParenthesizedExpression'
 	) {
 		current = current.expression
 	}
@@ -443,7 +448,10 @@ function someDescendant(node, predicate) {
 	return false
 }
 
+/** `value as T`, `value satisfies T`, and `value!` read as `value`. */
+/** `{ kind: ... }` or `{ ok: false, ... }`: a typed failure for the caller. */
 function isTypedFailure(expression) {
+	expression = unwrapTypeAssertion(expression)
 	return (
 		expression?.type === 'ObjectExpression' &&
 		expression.properties.some(
@@ -451,38 +459,272 @@ function isTypedFailure(expression) {
 				property.type === 'Property' &&
 				!property.computed &&
 				property.key.type === 'Identifier' &&
-				property.key.name === 'kind',
+				(property.key.name === 'kind' ||
+					(property.key.name === 'ok' &&
+						unwrapTypeAssertion(property.value).type === 'Literal' &&
+						unwrapTypeAssertion(property.value).value === false)),
 		)
 	)
 }
 
-function handlesError(node) {
+/** A typed failure, or an object literal that carries the caught error to the caller. */
+function returnsFailure(expression, scope) {
+	if (isTypedFailure(expression)) return true
+	const object = unwrapTypeAssertion(expression)
+	return (
+		object?.type === 'ObjectExpression' &&
+		referencesIdentifier(object, scope.errorName)
+	)
+}
+
+/** True when `node` reads the variable `name` (not a property key or member name). */
+function referencesIdentifier(node, name) {
+	if (!name || !isNode(node)) return false
+	if (node.type === 'Identifier') return node.name === name
+	for (const key of Object.keys(node)) {
+		if (key === 'parent') continue
+		if (
+			key === 'key' &&
+			node.type === 'Property' &&
+			!node.computed &&
+			!node.shorthand
+		)
+			continue
+		if (
+			key === 'property' &&
+			node.type === 'MemberExpression' &&
+			!node.computed
+		)
+			continue
+		const value = node[key]
+		const children = Array.isArray(value) ? value : [value]
+		for (const child of children) {
+			if (referencesIdentifier(child, name)) return true
+		}
+	}
+	return false
+}
+
+/** `console.error|warn|info(...)` or Sentry `captureException|captureMessage(...)`. */
+function isErrorLogCall(call) {
+	const callee = call.callee
+	if (callee.type === 'Identifier') return SENTRY_METHODS.has(callee.name)
+	const method = propertyName(callee)
+	const receiver = receiverName(callee.object)
+	return (
+		(receiver === 'console' && LOG_METHODS.has(method ?? '')) ||
+		(receiver === 'Sentry' && SENTRY_METHODS.has(method ?? ''))
+	)
+}
+
+function enclosingClassBody(node) {
+	let current = node.parent
+	while (current && current.type !== 'ClassBody') current = current.parent
+	return current ?? null
+}
+
+/**
+ * True when `node` handles the caught error bound to `scope.errorName`:
+ * rethrow, typed failure or a returned object carrying the error, reporter,
+ * collector, a function or `this` method declared to return `never`, or a
+ * log call that passes the error.
+ */
+function handlesError(node, scope) {
 	if (node.type === 'ThrowStatement') return true
-	if (node.type === 'ReturnStatement') return isTypedFailure(node.argument)
+	if (node.type === 'ReturnStatement')
+		return returnsFailure(node.argument, scope)
 	if (node.type !== 'CallExpression') return false
 	const name = calleeName(node)
+	if (
+		node.callee.type === 'MemberExpression' &&
+		node.callee.object.type === 'ThisExpression' &&
+		scope.neverMethods.get(enclosingClassBody(node))?.has(name)
+	) {
+		return true
+	}
 	if (
 		ERROR_REPORTERS.has(name ?? '') ||
 		FAILURE_CALL_PATTERN.test(name ?? '') ||
 		ERROR_RECORDER_PATTERN.test(name ?? '') ||
-		ERROR_RESPONSE_PATTERN.test(name ?? '')
+		ERROR_RESPONSE_PATTERN.test(name ?? '') ||
+		(node.callee.type === 'Identifier' && scope.neverNames.has(name))
 	) {
 		return true
 	}
+	if (isErrorLogCall(node)) {
+		return node.arguments.some((argument) =>
+			referencesIdentifier(argument, scope.errorName),
+		)
+	}
 	return (
 		propertyName(node.callee) === 'push' &&
-		ERROR_COLLECTORS.has(receiverName(node.callee.object))
+		ERROR_COLLECTOR_PATTERN.test(receiverName(node.callee.object) ?? '')
 	)
 }
 
-function handlerHandlesError(handler) {
-	if (!isFunction(handler)) return false
-	if (handler.body.type !== 'BlockStatement') {
+function bodyHandlesError(body, scope) {
+	return someDescendant(body, (node) => handlesError(node, scope))
+}
+
+function firstParamName(fn) {
+	const param = fn.params[0]
+	return param?.type === 'Identifier' ? param.name : null
+}
+
+function functionHandlesError(fn, scope) {
+	const fnScope = { ...scope, errorName: firstParamName(fn) }
+	if (fn.body.type !== 'BlockStatement') {
 		return (
-			isTypedFailure(handler.body) || someDescendant(handler.body, handlesError)
+			returnsFailure(fn.body, fnScope) || bodyHandlesError(fn.body, fnScope)
 		)
 	}
-	return someDescendant(handler.body, handlesError)
+	return bodyHandlesError(fn.body, fnScope)
+}
+
+function handlerHandlesError(handler, scope) {
+	if (handler.type === 'Identifier') {
+		if (scope.neverNames.has(handler.name)) return true
+		if (scope.importedHandlers.has(handler.name)) return true
+		const local = scope.localFunctions.get(handler.name)
+		return Boolean(local && functionHandlesError(local, scope))
+	}
+	if (!isFunction(handler)) return false
+	return functionHandlesError(handler, scope)
+}
+
+function isEmptyHandler(handler) {
+	return (
+		isFunction(handler) &&
+		handler.body.type === 'BlockStatement' &&
+		handler.body.body.length === 0
+	)
+}
+
+/** A plain comment (not a lint directive) on the handler's line, the line above, or inside it. */
+function hasReasonComment(handler, sourceCode) {
+	const line = sourceCode.getLocFromIndex(handler.range[0]).line
+	return sourceCode.getAllComments().some((comment) => {
+		if (/^\s*(?:oxlint|eslint)-/.test(comment.value)) return false
+		if (
+			comment.range[0] >= handler.range[0] &&
+			comment.range[1] <= handler.range[1]
+		)
+			return true
+		const commentLine = sourceCode.getLocFromIndex(comment.range[1]).line
+		if (commentLine === line) return true
+		if (commentLine !== line - 1) return false
+		const lineStart = sourceCode.text.lastIndexOf('\n', comment.range[0]) + 1
+		return sourceCode.text.slice(lineStart, comment.range[0]).trim() === ''
+	})
+}
+
+function tryAwaits(tryStatement) {
+	return someDescendant(
+		tryStatement.block,
+		(node) =>
+			node.type === 'AwaitExpression' ||
+			(node.type === 'ForOfStatement' && node.await === true),
+	)
+}
+
+/** Text of the `{ ... }` block that starts at or after `from`, or null. */
+function braceBlockFrom(text, from) {
+	const start = text.indexOf('{', from)
+	if (start === -1) return null
+	let depth = 0
+	for (let index = start; index < text.length; index += 1) {
+		if (text[index] === '{') depth += 1
+		else if (text[index] === '}') {
+			depth -= 1
+			if (depth === 0) return text.slice(start, index + 1)
+		}
+	}
+	return null
+}
+
+/** Index just past the `)` that closes the `(` at `open`, or -1. */
+function closingParen(text, open) {
+	let depth = 0
+	for (let index = open; index < text.length; index += 1) {
+		if (text[index] === '(') depth += 1
+		else if (text[index] === ')') {
+			depth -= 1
+			if (depth === 0) return index + 1
+		}
+	}
+	return -1
+}
+
+const EXPORTED_FUNCTION_PATTERN =
+	/export\s+(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*\(/g
+const HANDLER_TEXT_PATTERNS = [
+	/\b(?:reportHandledError|reportConsumerError|reportConsumerWarning)\(/,
+	/\bthrow\b/,
+]
+const exportedFunctionCache = new Map()
+
+/**
+ * Exported functions of a module read from its source text: the names
+ * declared to return `never`, and the one-parameter handlers whose body
+ * rethrows, reports, or logs that parameter.
+ */
+function exportedFunctionsOf(absolutePath) {
+	let result = exportedFunctionCache.get(absolutePath)
+	if (result) return result
+	result = { never: new Set(), handlers: new Set() }
+	if (existsSync(absolutePath)) {
+		const text = readFileSync(absolutePath, 'utf8')
+		for (const match of text.matchAll(EXPORTED_FUNCTION_PATTERN)) {
+			const open = match.index + match[0].length - 1
+			const close = closingParen(text, open)
+			if (close === -1) continue
+			const block = braceBlockFrom(text, close)
+			if (!block) continue
+			const body = block.replace(
+				/\/\*[\s\S]*?\*\/|(^|\s)\/\/[^\n]*/gm,
+				(_comment, lead = '') => lead,
+			)
+			const signatureTail = text.slice(close, text.indexOf('{', close))
+			if (/^\s*:\s*never\s*$/.test(signatureTail)) {
+				result.never.add(match[1])
+				continue
+			}
+			const param = /^\(\s*([A-Za-z_$][\w$]*)/.exec(text.slice(open))?.[1]
+			const logsParam =
+				param &&
+				new RegExp(
+					`(?:console\\.(?:error|warn|info)|captureException|captureMessage)\\([^;]*\\b${param}\\b`,
+				).test(body)
+			if (
+				logsParam ||
+				HANDLER_TEXT_PATTERNS.some((pattern) => pattern.test(body))
+			) {
+				result.handlers.add(match[1])
+			}
+		}
+	}
+	exportedFunctionCache.set(absolutePath, result)
+	return result
+}
+
+/** Local names this import binds to never-returning functions and to error handlers. */
+function importedErrorHelpers(filename, node) {
+	const resolved = resolveImport(filename, node.source.value)
+	if (!resolved || node.importKind === 'type')
+		return { never: [], handlers: [] }
+	const exported = exportedFunctionsOf(resolved)
+	const never = []
+	const handlers = []
+	for (const specifier of node.specifiers) {
+		const name = importedName(specifier)
+		if (exported.never.has(name)) never.push(specifier.local.name)
+		if (exported.handlers.has(name)) handlers.push(specifier.local.name)
+	}
+	return { never, handlers }
+}
+
+function returnsNever(fn) {
+	return fn.returnType?.typeAnnotation?.type === 'TSNeverKeyword'
 }
 
 /**
@@ -670,19 +912,60 @@ export const noSwallowedErrorRule = {
 		type: 'problem',
 		docs: {
 			description:
-				'Forbid catch blocks and .catch handlers that neither rethrow, return a typed failure, nor report through reportHandledError.',
+				'Forbid catch blocks around awaited work and promise rejection handlers that neither rethrow, return a typed failure, nor report the error.',
 		},
 		schema: [],
 		messages: {
 			swallowed:
-				'This handler swallows the error. Rethrow it, return a typed failure ({ kind: ... } or a ...Failure(...) builder) for the edge mapper, map it with an ...ErrorResponse(...) edge mapper, push it onto warnings/failures, or report it with reportHandledError from #worker/outbound/typed-failure.ts (reportConsumerError or reportConsumerWarning from #worker/outbound/consumer-errors.ts in queue consumers, alarms, and crons). See docs/contributing/request-handlers.md.',
+				'This handler swallows the error. Rethrow it, return a typed failure ({ kind: ... }, { ok: false, ... } or a ...Failure(...) builder), map it with an ...ErrorResponse(...) edge mapper or a helper declared to return never, push it onto an ...Errors/...Failures collector, log it with console.error/warn/info or Sentry.captureException passing the error, or report it with reportHandledError from #worker/outbound/typed-failure.ts (reportConsumerError or reportConsumerWarning from #worker/outbound/consumer-errors.ts in queue consumers, alarms, and crons). An empty .catch(() => {}) needs a reason comment on its line or the line above. See docs/contributing/request-handlers.md.',
 		},
 	},
 	createOnce(context) {
+		let scope
+		let catchClauses = []
+		let handlers = []
 		return {
+			before() {
+				scope = {
+					errorName: null,
+					neverNames: new Set(),
+					neverMethods: new Map(),
+					importedHandlers: new Set(),
+					localFunctions: new Map(),
+				}
+				catchClauses = []
+				handlers = []
+			},
+			ImportDeclaration(node) {
+				const helpers = importedErrorHelpers(context.filename, node)
+				for (const name of helpers.never) scope.neverNames.add(name)
+				for (const name of helpers.handlers) scope.importedHandlers.add(name)
+			},
+			FunctionDeclaration(node) {
+				if (!node.id) return
+				if (returnsNever(node)) scope.neverNames.add(node.id.name)
+				scope.localFunctions.set(node.id.name, node)
+			},
+			VariableDeclarator(node) {
+				if (node.id.type !== 'Identifier' || !isFunction(node.init)) return
+				if (returnsNever(node.init)) scope.neverNames.add(node.id.name)
+				scope.localFunctions.set(node.id.name, node.init)
+			},
+			MethodDefinition(node) {
+				const name = propertyName({
+					type: 'MemberExpression',
+					computed: node.computed,
+					property: node.key,
+				})
+				if (!name || !returnsNever(node.value)) return
+				const names = scope.neverMethods.get(node.parent) ?? new Set()
+				names.add(name)
+				scope.neverMethods.set(node.parent, names)
+			},
 			CatchClause(node) {
-				if (someDescendant(node.body, handlesError)) return
-				context.report({ node, messageId: 'swallowed' })
+				if (node.parent?.type === 'TryStatement' && !tryAwaits(node.parent))
+					return
+				catchClauses.push(node)
 			},
 			CallExpression(node) {
 				const method = propertyName(node.callee)
@@ -692,8 +975,25 @@ export const noSwallowedErrorRule = {
 						: method === 'then'
 							? node.arguments[1]
 							: undefined
-				if (!handler || handlerHandlesError(handler)) return
-				context.report({ node: handler, messageId: 'swallowed' })
+				if (handler && isPresentPromiseRejectionHandler(handler))
+					handlers.push(handler)
+			},
+			'Program:exit'() {
+				for (const node of catchClauses) {
+					const errorName =
+						node.param?.type === 'Identifier' ? node.param.name : null
+					if (bodyHandlesError(node.body, { ...scope, errorName })) continue
+					context.report({ node, messageId: 'swallowed' })
+				}
+				for (const handler of handlers) {
+					if (handlerHandlesError(handler, scope)) continue
+					if (
+						isEmptyHandler(handler) &&
+						hasReasonComment(handler, context.sourceCode)
+					)
+						continue
+					context.report({ node: handler, messageId: 'swallowed' })
+				}
 			},
 		}
 	},

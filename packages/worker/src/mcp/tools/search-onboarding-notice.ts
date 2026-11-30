@@ -11,6 +11,7 @@ import {
 import { loadInboundMcpConnectionState } from '#worker/connected-mcp-agents.ts'
 import { resolveOAuthHelpers } from '#worker/oauth-helpers.ts'
 import type { OAuthGrantListHelpers } from '#worker/oauth-grants.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 /**
  * One-line onboarding reminder appended to `search` notices, at most once per
@@ -47,7 +48,8 @@ export async function buildOnboardingSearchNotice(input: {
 			hasSecondMcpClient: hasSecondConnectedMcpClient(inbound.agents),
 		})
 		return formatOnboardingSearchNotice(remaining, input.baseUrl)
-	} catch {
+	} catch (error) {
+		reportHandledError('build-onboarding-search-notice', error)
 		// The reminder is a courtesy; never let it break search.
 		return null
 	}

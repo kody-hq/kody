@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { appHotkeys } from '../commands/hotkeys.ts'
+import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { Button } from './button.tsx'
 import { Menu, MenuCheckboxItem, MenuContent, MenuTrigger } from './menu.tsx'
 import { useHotkeys } from '@tanstack/react-hotkeys'
@@ -180,7 +182,7 @@ function PackageFilesExplorerContent({
 	useHotkeys(
 		[
 			{
-				hotkey: 'Mod+O',
+				hotkey: appHotkeys['files.open'],
 				callback: (event) => {
 					const item = (event.target as Element).closest<HTMLElement>(
 						'[data-browser-item]',
@@ -196,7 +198,7 @@ function PackageFilesExplorerContent({
 				},
 			},
 			{
-				hotkey: 'Escape',
+				hotkey: appHotkeys['files.parent'],
 				callback: (event) => {
 					if (
 						!fullView ||
@@ -371,6 +373,7 @@ function PackageFilesExplorerContent({
 						fillHeight && { flex: 1, minHeight: 0 },
 					]}
 				>
+					<ShortcutContext id="files" />
 					{!hideExplorer && (
 						<div
 							ref={columns}

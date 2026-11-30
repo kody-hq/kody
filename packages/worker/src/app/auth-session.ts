@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { isolateState } from '@kody-internal/shared/isolate-state.ts'
 import { createCookie } from 'remix/cookie'
 import { isIssuedAtInvalidatedByPasswordChange } from '#worker/password-change-lockout.ts'
@@ -251,7 +252,9 @@ export async function readParsedAuthSession(
 			issuedAt: parsed.issuedAt,
 			setCookie,
 		}
-	} catch {
+	} catch (error) {
+		// Hot path: one log per failed parse, then the request is signed out.
+		reportHandledError('read-parsed-auth-session-parse', error)
 		return null
 	}
 }

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { DurableObject } from 'cloudflare:workers'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -324,7 +325,11 @@ class RepoSessionIndexBase extends DurableObject<Env> {
 			)
 		}
 		if (dueAt == null) {
-			await this.ctx.storage.deleteAlarm().catch(() => undefined)
+			await this.ctx.storage
+				.deleteAlarm()
+				.catch((error: unknown) =>
+					reportHandledError('schedule-next-due-delete-alarm', error),
+				)
 			return
 		}
 		const alarmAt = Math.max(Date.parse(dueAt), Date.now())
@@ -614,7 +619,11 @@ class RepoSessionIndexBase extends DurableObject<Env> {
 	async purge(input: { ownerId: OwnerId }): Promise<{ ok: true }> {
 		const ownerId = this.assertOwner(input.ownerId)
 		await this.ctx.blockConcurrencyWhile(async () => {
-			await this.ctx.storage.deleteAlarm().catch(() => undefined)
+			await this.ctx.storage
+				.deleteAlarm()
+				.catch((error: unknown) =>
+					reportHandledError('repo-session-index-purge-delete-alarm', error),
+				)
 			await this.ctx.storage.deleteAll()
 			this.initializeSchema()
 			this.assertOwner(ownerId)

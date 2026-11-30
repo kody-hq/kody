@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 /**
  * Official Kody Discord membership as Waiting can see it: a linked Discord
  * social-login snowflake plus a live guild member GET. Role writes stay in
@@ -97,6 +98,7 @@ export async function readOfficialDiscordGuildMembership(input: {
 			message: `Discord guild membership lookup failed (${response.status}).`,
 		}
 	} catch (error) {
+		reportHandledError('lookup-discord-guild-membership', error)
 		const message = error instanceof Error ? error.message : String(error)
 		return { status: 'error', message }
 	}
@@ -144,7 +146,8 @@ export async function readOfficialDiscordMembershipForUser(input: {
 			}
 		}
 		return sawUnknown ? null : false
-	} catch {
+	} catch (error) {
+		reportHandledError('check-discord-guild-membership', error)
 		return null
 	}
 }

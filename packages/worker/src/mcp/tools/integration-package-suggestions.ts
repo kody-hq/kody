@@ -7,6 +7,7 @@ import {
 } from '#worker/integrations/provider-name.ts'
 import type { RelatedIntegrationPackageSuggestion } from './search-format.ts'
 import { extractSearchTokens } from './understand-search-query.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export { resolveIntegrationProviderName }
 
@@ -121,7 +122,8 @@ async function collectSameProviderCommunitySuggestions(input: {
 					provider,
 				),
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('collect-same-provider-community-suggestions', error)
 		return []
 	}
 

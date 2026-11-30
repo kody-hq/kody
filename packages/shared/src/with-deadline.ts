@@ -67,32 +67,15 @@ export function withDeadline<T>(
 		controller.abort(error)
 		return Promise.reject(error)
 	}
-	return new Promise<Awaited<T>>((resolve, reject) => {
-		const cancel = (deadline.clock ?? systemDeadlineClock).setTimer(
-			timeoutMs,
-			() => {
-				const error = new DeadlineExceededError(label, timeoutMs)
-				controller.abort(error)
-				reject(error)
-			},
-		)
-		let pending: Promise<Awaited<T>>
-		try {
-			pending = Promise.resolve(call(controller.signal))
-		} catch (error) {
-			cancel()
+	let cancel = () => {}
+	const expired = new Promise<never>((_, reject) => {
+		cancel = (deadline.clock ?? systemDeadlineClock).setTimer(timeoutMs, () => {
+			const error = new DeadlineExceededError(label, timeoutMs)
+			controller.abort(error)
 			reject(error)
-			return
-		}
-		pending.then(
-			(value) => {
-				cancel()
-				resolve(value)
-			},
-			(error: unknown) => {
-				cancel()
-				reject(error)
-			},
-		)
+		})
 	})
+	// The executor runs `call` now, so a synchronous throw rejects `pending`.
+	const pending = new Promise<T>((resolve) => resolve(call(controller.signal)))
+	return Promise.race([pending, expired]).finally(cancel)
 }

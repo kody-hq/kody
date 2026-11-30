@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { createCookie } from 'remix/cookie'
 import { create as createQrCode } from 'qrcode/lib/core/qrcode.js'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
@@ -238,7 +239,13 @@ export async function startPackageAppDeviceSignIn(input: {
 	const contentType = mediaType(request.headers.get('Content-Type'))
 	const form =
 		contentType === 'application/x-www-form-urlencoded'
-			? await request.formData().catch(() => null)
+			? await request.formData().catch((error: unknown) => {
+					reportHandledError(
+						'start-package-app-device-sign-in-form-read',
+						error,
+					)
+					return null
+				})
 			: null
 	const target = normalizeRedirectTo(
 		typeof form?.get('authorize') === 'string'

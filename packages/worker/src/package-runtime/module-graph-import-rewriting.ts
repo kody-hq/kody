@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { publishedArtifactNeedsPackageBindingRebuild } from './pre-binding-artifact-repair.ts'
 import {
 	loadPackageWasmExternalFiles,
@@ -335,7 +336,8 @@ async function prefetchPublishedArtifactTargets(
 			) {
 				identities.push(identity)
 			}
-		} catch {
+		} catch (error) {
+			reportHandledError('prefetch-published-artifact-targets-resolve', error)
 			continue
 		}
 	}
@@ -349,8 +351,9 @@ async function prefetchPublishedArtifactTargets(
 		for (const [key, artifact] of loaded) {
 			state.prefetchedPublishedArtifacts.set(key, artifact)
 		}
-	} catch {
+	} catch (error) {
 		// The per-import fallback repeats these reads and surfaces any failure.
+		reportHandledError('prefetch-published-artifact-targets-load', error)
 	}
 }
 

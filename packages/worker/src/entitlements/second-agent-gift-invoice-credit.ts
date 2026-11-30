@@ -30,6 +30,7 @@ import {
 	type StripeEnv,
 	type StripeSubscription,
 } from '#worker/billing/stripe-client.ts'
+import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
 import { updateOrgBillingColumns } from '#worker/orgs/org-billing-columns.ts'
 
 export const secondAgentGiftMetadataKey = 'kody_second_agent_gift_org_id'
@@ -180,7 +181,12 @@ export async function applySecondAgentGiftInvoiceCredits(input: {
 				values: [input.now.toISOString()],
 				orgWhereSuffix: ` AND second_agent_gift_invoice_credit_id IS NULL
 					AND second_agent_gift_invoice_credit_requested_at IS NOT NULL`,
-			}).catch(() => {})
+			}).catch((stampError: unknown) => {
+				reportConsumerWarning(
+					'second-agent-gift-invoice-credit-retry-stamp-failed',
+					{ orgId: row.id, error: stampError },
+				)
+			})
 		}
 	}
 	return result

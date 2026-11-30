@@ -190,7 +190,7 @@ export function queueDurableObjectRowsRead(input: {
 						? { packageAppOwnerOrgId: input.packageAppOwnerOrgId }
 						: {}),
 				}).catch((error: unknown) => {
-					console.debug('durable-object-rows-read-failed', error)
+					console.info('durable-object-rows-read-failed', error)
 				}),
 			)
 			return
@@ -308,7 +308,7 @@ async function flushQueuedDurableObjectUsage() {
 		// its failure is not this flush's: only wait for it to finish. Its
 		// buckets are already dequeued, so a failure loses only their metrics.
 		await inFlightFlush.catch((error: unknown) => {
-			console.debug('durable-object-usage-previous-flush-failed', error)
+			console.info('durable-object-usage-previous-flush-failed', error)
 		})
 		if (pendingByKey.size === 0) return
 	}

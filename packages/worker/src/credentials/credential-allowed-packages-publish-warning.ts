@@ -10,6 +10,7 @@
  *
  * Does not change fill, access, publish, or save behavior.
  */
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	scanPackageCredentials,
@@ -146,15 +147,19 @@ export async function buildCredentialAllowedPackagesPublishWarningNotice(input: 
 	try {
 		const warnings = await buildCredentialAllowedPackagesPublishWarnings(input)
 		return formatCredentialAllowedPackagesPublishWarnings(warnings)
-	} catch {
+	} catch (error) {
+		reportHandledError(
+			'build-credential-allowed-packages-publish-warning-notice',
+			error,
+		)
 		// Non-blocking: any warning failure leaves the save/publish result unchanged.
 		return null
 	}
 }
 
 /**
- * Resolve the saved package then build the notice. Swallows lookup/scan
- * failures so stub APP_DB in unit tests and transient D1 errors never fail
+ * Resolve the saved package then build the notice. Lookup and scan
+ * failures are reported and tolerated, so a transient D1 error never fails
  * publish or save.
  */
 export async function loadCredentialAllowedPackagesPublishWarningNotice(input: {
@@ -185,7 +190,11 @@ export async function loadCredentialAllowedPackagesPublishWarningNotice(input: {
 			sourceRoot: input.sourceRoot,
 			slots: input.slots,
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError(
+			'load-credential-allowed-packages-publish-warning-notice',
+			error,
+		)
 		return null
 	}
 }
@@ -236,7 +245,11 @@ export async function buildCredentialAllowedPackagesPublishWarnings(input: {
 					input.slots ??
 					readDeclaredCredentialSlots(scopedFiles['package.json']),
 			})
-		} catch {
+		} catch (error) {
+			reportHandledError(
+				'build-credential-allowed-packages-publish-warnings-scan',
+				error,
+			)
 			return []
 		}
 		const secretNames = collectLiteralUserSecretNames(scan)
@@ -305,7 +318,11 @@ export async function buildCredentialAllowedPackagesPublishWarnings(input: {
 				storageContext,
 			}),
 		}))
-	} catch {
+	} catch (error) {
+		reportHandledError(
+			'build-credential-allowed-packages-publish-warnings',
+			error,
+		)
 		return []
 	}
 }

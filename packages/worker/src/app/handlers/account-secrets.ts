@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	recordConnectGrantedScopes,
 	resolveTokenEndpointClientSecret,
@@ -308,6 +309,7 @@ export async function saveAccountOAuthApp(input: {
 			},
 		})
 	} catch (error) {
+		reportHandledError('save-account-oauth-app', error)
 		return operationResult(
 			{
 				ok: false,
@@ -705,11 +707,15 @@ async function refuseUnconfirmedDeviceReplace(input: {
 		})
 		return null
 	} catch (error) {
-		if (!(error instanceof LiveOauthAppReplaceError)) return null
-		return operationResult(
-			{ ok: false, error: error.message, code: error.code },
-			400,
-		)
+		if (error instanceof LiveOauthAppReplaceError) {
+			return operationResult(
+				{ ok: false, error: error.message, code: error.code },
+				400,
+			)
+		}
+		// The device connect re-checks the live connection guard when it persists.
+		reportHandledError('refuse-unconfirmed-device-replace-check', error)
+		return null
 	}
 }
 
@@ -1661,6 +1667,7 @@ async function handleApprovalAction(input: {
 		const _exhaustive: never = approval
 		throw new Error(`Unsupported approval kind: ${String(_exhaustive)}`)
 	} catch (error) {
+		reportHandledError('handle-approval-action', error)
 		return operationResult(
 			{
 				ok: false,
@@ -1977,6 +1984,7 @@ export async function saveAccountSecret(input: {
 			}
 		}
 	} catch (error) {
+		reportHandledError('save-account-secret-validate', error)
 		return operationResult(
 			{
 				ok: false,
@@ -2016,6 +2024,7 @@ export async function saveAccountSecret(input: {
 			}
 			renamedInPlace = true
 		} catch (error) {
+			reportHandledError('save-account-secret-rename', error)
 			return operationResult(
 				{
 					ok: false,
@@ -2173,6 +2182,7 @@ export async function saveAccountSecret(input: {
 			}),
 		})
 	} catch (error) {
+		reportHandledError('save-account-secret-save', error)
 		const saveError =
 			error instanceof Error ? error.message : 'Unable to save secret.'
 		if (renamedInPlace && currentSecret) {
@@ -2190,7 +2200,8 @@ export async function saveAccountSecret(input: {
 					storageContext: getSecretContextForAccountSecret(currentSecret),
 				})
 				renamedInPlace = false
-			} catch {
+			} catch (error) {
+				reportHandledError('save-account-secret-rename-rollback', error)
 				// Rename stuck at the new name, surface it so the editor can
 				// retarget currentId instead of 404ing on the prior casing.
 				return operationResult(
@@ -2265,6 +2276,7 @@ export async function saveAccountSecret(input: {
 				})
 			}
 		} catch (error) {
+			reportHandledError('save-account-secret-provider-link', error)
 			providerLinkError =
 				error instanceof Error
 					? error.message
@@ -2286,6 +2298,7 @@ export async function saveAccountSecret(input: {
 				storageContext: getSecretContextForAccountSecret(currentSecret),
 			})
 		} catch (error) {
+			reportHandledError('save-account-secret-previous-name-cleanup', error)
 			// New secret is already saved; leaving the prior name is recoverable.
 			renameCleanupError =
 				error instanceof Error

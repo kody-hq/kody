@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import {
 	buildForkPrompt,
@@ -331,18 +332,20 @@ export function loadCommunityDetailData(
 	const key = `${listingId}\n${installOrg ?? ''}`
 	let pending = byListingId.get(key)
 	if (!pending) {
-		pending = loadCommunityDetailDataUncached(
-			env,
-			request,
-			listingId,
-			installOrg,
-		)
+		const loading: Promise<CommunityDetailLoaderData | null> =
+			loadCommunityDetailDataUncached(
+				env,
+				request,
+				listingId,
+				installOrg,
+			).catch((error: unknown) => {
+				if (byListingId.get(key) === loading) {
+					byListingId.delete(key)
+				}
+				throw error
+			})
+		pending = loading
 		byListingId.set(key, pending)
-		pending.catch(() => {
-			if (byListingId.get(key) === pending) {
-				byListingId.delete(key)
-			}
-		})
 	}
 	return pending
 }
@@ -423,7 +426,8 @@ async function withSourceHead(
 				? { headCommit, sourceAhead: true }
 				: {}),
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('with-source-head-head-read', error)
 		return { ...listing, defaultBranch: fallbackDefaultBranchName }
 	}
 }

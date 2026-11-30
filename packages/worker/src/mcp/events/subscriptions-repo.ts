@@ -19,6 +19,7 @@ import {
  * cannot overwrite another grant's stored limits.
  */
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 export type McpEventSubscriptionKey = {
 	userId: OwnerId
 	oauthClientId: string
@@ -207,7 +208,11 @@ export async function findRecentMcpEventCallbackVerification(input: {
 				userMcpEventSubscriptionSecretContext(input.userId, row.id),
 			)
 			if (stored === input.secret) return row.verified_at
-		} catch {
+		} catch (error) {
+			reportHandledError(
+				'find-recent-mcp-event-callback-verification-decrypt',
+				error,
+			)
 			// Corrupt or foreign ciphertext cannot prove this secret; keep looking.
 		}
 	}

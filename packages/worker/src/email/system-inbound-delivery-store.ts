@@ -33,6 +33,7 @@ import {
 	systemInboundDedupeProvider,
 	systemInboundProvider,
 } from './system-inbound-dedupe.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -214,7 +215,13 @@ export async function claimSystemInboundDeliveryWindow(input: {
 			db: input.db,
 			eventId: pointerId,
 			provider: systemInboundDedupeProvider,
-		}).catch(() => null)
+		}).catch((readError) => {
+			reportHandledError(
+				'claim-system-inbound-delivery-window-pointer-read',
+				readError,
+			)
+			return null
+		})
 		if (!committed) throw error
 		console.warn(
 			'system-inbound-dedupe-window-claim-recovered',
@@ -364,7 +371,10 @@ export async function chargeSystemInboundDeliveryOnce(input: {
 		const committed = await getSystemInboundDelivery({
 			db: input.db,
 			deliveryId: input.delivery.deliveryId,
-		}).catch(() => null)
+		}).catch((readError) => {
+			reportHandledError('charge-system-inbound-delivery-once-read', readError)
+			return null
+		})
 		if (!committed) throw error
 		return { delivery: committed, overLimit: false as const }
 	}
@@ -766,7 +776,12 @@ async function recoverSystemDelivery(input: {
 		await releaseSystemInboundDeliveryStorage({
 			db: input.db,
 			delivery: claim.delivery,
-		}).catch(() => undefined)
+		}).catch((releaseError) =>
+			reportHandledError(
+				'recover-system-delivery-release-storage',
+				releaseError,
+			),
+		)
 		throw error
 	}
 }
@@ -858,7 +873,12 @@ export async function reconcileSystemStaleInboundDeliveries(input: {
 					db: input.db,
 					deliveryId: delivery.deliveryId,
 					now,
-				}).catch(() => undefined)
+				}).catch((deferError) =>
+					reportHandledError(
+						'reconcile-system-stale-inbound-defer',
+						deferError,
+					),
+				)
 			}
 			continue
 		}

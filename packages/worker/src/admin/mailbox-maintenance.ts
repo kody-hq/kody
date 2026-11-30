@@ -30,6 +30,7 @@ import {
 } from '#worker/email/inbound-due-owners.ts'
 import { loadDeliveryAlertEventsHealth } from '#worker/email/delivery-alert-events.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -206,7 +207,8 @@ async function runOwnersWithBudget(input: {
 					.then((outcome) => {
 						outcomes.push(outcome)
 					})
-					.catch(() => {
+					.catch((error) => {
+						reportHandledError('run-owners-with-budget-owner-retention', error)
 						// runOwner isolates failures; this is a last-resort guard.
 						outcomes.push({ status: 'failed' })
 					})

@@ -65,6 +65,7 @@ import {
 	type MailboxUpsertMessageGraphInput,
 	type MailboxUpsertMessageGraphResult,
 } from './mailbox-types.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 /**
  * Per-owner Mailbox Durable Object: SQLite metadata for threads, messages,
@@ -680,7 +681,11 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 		result: MailboxCountResult
 	}): Promise<{ ok: true }> {
 		await this.maintenance.blockConcurrencySafely(async () => {
-			await this.ctx.storage.deleteAlarm().catch(() => undefined)
+			await this.ctx.storage
+				.deleteAlarm()
+				.catch((error) =>
+					reportHandledError('complete-drill-delete-alarm', error),
+				)
 			this.store.completeDrill(input.ownerId, input.result)
 		})
 		return { ok: true }
@@ -923,7 +928,9 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 	async purge(input: { ownerId: OwnerId }): Promise<{ ok: true }> {
 		await this.ctx.blockConcurrencyWhile(async () => {
 			this.store.assertOwner(input.ownerId)
-			await this.ctx.storage.deleteAlarm().catch(() => undefined)
+			await this.ctx.storage
+				.deleteAlarm()
+				.catch((error) => reportHandledError('purge-delete-alarm', error))
 			await this.ctx.storage.deleteAll()
 			this.maintenance.resetAfterPurge()
 			this.store.initializeSchema()

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parseKodyMarkdown } from '#universal/markdown.ts'
 import type { BlockNode } from '@tanstack/markdown'
 import {
@@ -74,7 +75,9 @@ async function readOriginCache(snippets: Array<HighlightSnippet>) {
 		if (body.results.length !== snippets.length) return null
 		if (!body.results.every(isHighlightedCode)) return null
 		return body.results
-	} catch {
+	} catch (error) {
+		// Hot path: one log per failed read, then the uncached fallback.
+		reportHandledError('read-origin-cache', error)
 		return null
 	}
 }
@@ -96,7 +99,7 @@ async function writeOriginCache(
 			}),
 		)
 	} catch (error) {
-		console.debug('highlight-origin-cache-write-failed', error)
+		reportHandledError('write-origin-cache', error)
 	}
 }
 
@@ -156,7 +159,7 @@ export async function highlightSnippets(
 		)
 		return body.results
 	} catch (error) {
-		console.debug('highlight-binding-failed', error)
+		reportHandledError('highlight-snippets-binding', error)
 		recordHighlight(options?.serverTiming, startedAt, 'fallback')
 		return snippets.map((snippet) =>
 			plainHighlightedCode(snippet.code, snippet.lang),

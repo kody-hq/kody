@@ -43,6 +43,7 @@ import {
 import { type RoleName, roleNames } from '#universal/permissions.ts'
 import { readNonEmptyTrimmedStringOrNumber } from '#app/request-body.ts'
 import { parsePersonId } from '@kody-internal/shared/owner-person-ids.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export {
 	adminUserListItemFieldNames,
@@ -575,6 +576,7 @@ export async function createAdminUser(input: {
 			createdUser: boundaryUser,
 		})
 	} catch (error) {
+		reportHandledError('create-admin-user-write', error)
 		const message =
 			error instanceof Error ? error.message : 'Unable to create user.'
 		const requestIp = getRequestIp(input.request) ?? undefined

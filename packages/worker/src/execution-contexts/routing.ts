@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	type EcpCancelReason,
 	type EcpCapabilities,
@@ -50,7 +51,6 @@ import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
-import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export { executeRequirements, type ExecuteRequirement } from './chain-rules.ts'
 
@@ -734,7 +734,7 @@ export async function routeExecute(input: {
 				() => stub.cancel({ runId: input.runId, reason }),
 			).catch((error: unknown) =>
 				// The run can keep going in the context; the caller's outcome stands.
-				reportHandledError('execution_context.cancel', error),
+				reportHandledError('cancel-execution-context-run', error),
 			)
 		const lostResult = (): RoutingOutcome => ({
 			kind: 'ran',

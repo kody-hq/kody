@@ -322,8 +322,8 @@ export function WorkspaceExplorerLayout({
 					value={width}
 					min={180}
 					max={maximum}
-					reset={232}
-					onDrag={setDragWidth}
+					reset={() => 232}
+					onDrag={(value) => setDragWidth(value)}
 					onResize={(value) => update({ width: value })}
 					css={{
 						position: 'absolute',

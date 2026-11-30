@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	readLatestD1PacedRestoreDrill,
 	type D1PacedRestoreDrillProgress,
@@ -179,6 +180,7 @@ export async function handleD1PacedStatusRequest(
 		})
 		return Response.json(payload)
 	} catch (error) {
+		reportHandledError('collect-d1-paced-status', error)
 		return Response.json(
 			{
 				ok: false,

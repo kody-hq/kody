@@ -1563,7 +1563,12 @@ export async function runBundledModuleWithRegistry(
 							runId: routed.deferred!.runId,
 							reason: 'caller_cancelled',
 						}),
-				).catch(() => undefined)
+				).catch((cancelError: unknown) =>
+					reportHandledError(
+						'run-kody-registry-deferred-step-cancel',
+						cancelError,
+					),
+				)
 			}
 			const message = `${routed.deferred.context} did not finish this workflow step in time, so the step failed. The context run ${routed.deferred.runId} continues in run history (execution_context_result_pending).`
 			await finishObservedRun({
@@ -2158,7 +2163,8 @@ ${runtimeHelperRuntimePropertySource}
 					}),
 				])
 				clearTimeout(finalizeTimer)
-			} catch {
+			} catch (error) {
+				reportHandledError('run-kody-registry-finalize-metering', error)
 				// Metering never breaks the run it observes.
 			}
 		}

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 
 const registryUrl = 'https://registry.npmjs.org/@kodycodes/cli/latest'
@@ -33,7 +34,8 @@ export async function latestCliVersion(
 						: null
 				cached = { version, until: now + (version ? freshMs : failedMs) }
 				return version
-			} catch {
+			} catch (error) {
+				reportHandledError('fetch-latest-cli-version', error)
 				cached = { version: null, until: now + failedMs }
 				return null
 			}

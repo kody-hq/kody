@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import { toOauthAppPublic } from '#mcp/capabilities/integrations/oauth-app-shared.ts'
@@ -235,6 +236,7 @@ export async function rotateAccountOauthAppCredentials(
 			),
 		})
 	} catch (error) {
+		reportHandledError('rotate-account-oauth-app-credentials', error)
 		return operationResult(
 			{
 				ok: false,

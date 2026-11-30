@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	type CredentialReferenceVia,
 	scanModuleCredentialReferences,
@@ -475,7 +476,8 @@ export async function loadSecretMountCompatNotice(input: {
 			dependents,
 			truncated: summary.truncated,
 		}).notice
-	} catch {
+	} catch (error) {
+		reportHandledError('load-secret-mount-compat-notice-read', error)
 		// Best-effort. A missing artifacts binding or a dependents query
 		// failure omits the warning and does not fail the publish.
 		return null
@@ -532,7 +534,11 @@ export async function annotateStaticDependentsWithSecretMounts(input: {
 			truncated: input.summary.truncated,
 		})
 		return applySecretMountCompatToSummary(input.summary, report)
-	} catch {
+	} catch (error) {
+		reportHandledError(
+			'annotate-static-dependents-with-secret-mounts-read',
+			error,
+		)
 		return input.summary
 	}
 }

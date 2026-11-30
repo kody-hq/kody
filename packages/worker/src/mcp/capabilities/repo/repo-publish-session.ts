@@ -44,6 +44,7 @@ import {
 	isPublishComputeLimitMessage,
 	publishComputeLimitMessage,
 } from '#worker/repo/isolated-runner-limit-message.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -362,7 +363,8 @@ async function settleFailedSessionRebuild(input: {
 			failedCommit: input.failedCommit,
 			sentryScope: 'repoPublishSession.restore-after-rebuild-failure',
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('settle-failed-session-rebuild', error)
 		// The settle reported its own failure; the caller needs the rebuild's.
 		return input.error
 	}
@@ -412,6 +414,7 @@ async function absorbForkUpstreamAfterPublish(input: {
 		) {
 			return null
 		}
+		reportHandledError('absorb-fork-upstream-after-publish', error)
 		return `Published, but the behind-upstream banner did not clear: ${getErrorMessage(error)}. Retry repoPublishSession with absorbed_upstream_commit.`
 	}
 }

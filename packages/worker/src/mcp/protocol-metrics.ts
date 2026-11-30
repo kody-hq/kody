@@ -64,6 +64,7 @@
 import type * as McpServerModule from '@modelcontextprotocol/server'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 import { isolateMemo } from '#worker/isolate-memo.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export type McpProtocolLane = 'legacy' | 'modern'
 
@@ -223,7 +224,8 @@ export async function classifyMcpProtocolRequest(
 		try {
 			parsedBody = await request.clone().json()
 			hasParsedBody = true
-		} catch {
+		} catch (error) {
+			reportHandledError('classify-mcp-protocol-request-body-parse', error)
 			// Empty or invalid JSON classifies legacy; the lane handler owns
 			// the error response.
 			// Remove when: MCP protocol metrics show no 2025-era lane traffic.

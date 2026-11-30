@@ -674,8 +674,7 @@ export async function deleteIntegrationConnection(input: {
 type PendingIntegrationCredentialIdRequest = {
 	userId: string
 	name: string
-	resolve: (credentialId: string | null) => void
-	reject: (error: unknown) => void
+	resolve: (credentialId: PromiseLike<string | null>) => void
 }
 
 /**
@@ -697,14 +696,13 @@ export async function getIntegrationCredentialId(input: {
 	name: string
 }): Promise<string | null> {
 	const db = input.db
-	return await new Promise<string | null>((resolve, reject) => {
+	return await new Promise<string | null>((resolve) => {
 		const pending = pendingIntegrationCredentialIdBatches.get(db)
 		if (pending) {
 			pending.push({
 				userId: input.userId,
 				name: input.name,
 				resolve,
-				reject,
 			})
 			return
 		}
@@ -713,7 +711,6 @@ export async function getIntegrationCredentialId(input: {
 				userId: input.userId,
 				name: input.name,
 				resolve,
-				reject,
 			},
 		])
 		queueMicrotask(() => {
@@ -783,35 +780,30 @@ async function flushIntegrationCredentialIdBatch(db: D1Database) {
 		else byUserId.set(request.userId, [request])
 	}
 
-	await Promise.all(
-		[...byUserId.entries()].map(async ([userId, requests]) => {
-			try {
-				const uniqueNames = [
-					...new Set(requests.map((request) => request.name)),
-				]
-				const [singleName] = uniqueNames
-				if (uniqueNames.length === 1 && singleName) {
-					const credentialId = await loadIntegrationCredentialId({
-						db,
-						userId,
-						name: singleName,
-					})
-					for (const request of requests) request.resolve(credentialId)
-					return
-				}
-				const byName = await loadIntegrationCredentialIdsByNames({
-					db,
-					userId,
-					names: uniqueNames,
-				})
-				for (const request of requests) {
-					request.resolve(byName.get(request.name) ?? null)
-				}
-			} catch (error) {
-				// Isolate failures per owner so one D1 error does not reject
-				// unrelated lookups that share the same microtask flush.
-				for (const request of requests) request.reject(error)
+	// Each waiting lookup adopts its owner's read, so one D1 error rejects
+	// only that owner's callers, not unrelated lookups in the same flush.
+	await Promise.allSettled(
+		[...byUserId.entries()].map(([userId, requests]) => {
+			const uniqueNames = [...new Set(requests.map((request) => request.name))]
+			const [singleName] = uniqueNames
+			const byName: Promise<ReadonlyMap<string, string | null>> =
+				uniqueNames.length === 1 && singleName
+					? loadIntegrationCredentialId({ db, userId, name: singleName }).then(
+							(credentialId) => new Map([[singleName, credentialId]]),
+						)
+					: loadIntegrationCredentialIdsByNames({
+							db,
+							userId,
+							names: uniqueNames,
+						})
+			for (const request of requests) {
+				request.resolve(
+					byName.then(
+						(credentialIds) => credentialIds.get(request.name) ?? null,
+					),
+				)
 			}
+			return byName
 		}),
 	)
 }

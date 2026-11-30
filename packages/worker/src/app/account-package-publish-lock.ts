@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { loadWritableAccountSavedPackage } from '#app/account-package-write-access.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -180,7 +181,13 @@ export async function loadAccountPackageApprovePublishData(input: {
 						kodyId: savedPackage.kodyId,
 						files: pendingFiles.files,
 						sourceRoot: source.source_root,
-					}).catch(() => null),
+					}).catch((error: unknown) => {
+						reportHandledError(
+							'load-account-package-approve-publish-pending-checks',
+							error,
+						)
+						return null
+					}),
 		diff:
 			unpublishedCompare || pendingMissing
 				? { files: [], omittedCount: 0 }
@@ -219,7 +226,8 @@ async function loadPublishCompareTree(input: {
 		})
 		if (files == null) return { files: {}, resolved: false }
 		return { files, resolved: true }
-	} catch {
+	} catch (error) {
+		reportHandledError('load-publish-compare-tree-artifact-read', error)
 		return { files: {}, resolved: false }
 	}
 }

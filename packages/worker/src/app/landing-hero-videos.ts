@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { cachified } from '@epic-web/cachified'
 import { deferWork } from '#worker/deferred-work.ts'
 import { createKvCachifiedCache } from '#worker/kv-cachified.ts'
@@ -112,7 +113,8 @@ async function fetchPlaylistItemsApi(input: {
 			pageToken = parsed.nextPageToken
 		}
 		return uniqueLandingHeroVideos(videos)
-	} catch {
+	} catch (error) {
+		reportHandledError('fetch-playlist-items-api', error)
 		return uniqueLandingHeroVideos(videos)
 	}
 }

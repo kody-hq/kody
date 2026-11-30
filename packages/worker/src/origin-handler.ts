@@ -1,4 +1,5 @@
 import * as Sentry from '@sentry/cloudflare'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { OAuthProvider } from '@cloudflare/workers-oauth-provider'
 import { getWorkerSentryOptions } from './sentry-options.ts'
 import { handleRequest } from '../start/http-entry.ts'
@@ -307,7 +308,10 @@ const appHandler = withCors({
 			const body = (await request
 				.clone()
 				.json()
-				.catch(() => ({}))) as Record<string, unknown>
+				.catch((error: unknown) => {
+					reportHandledError('verify-public-form-protection-body-json', error)
+					return {}
+				})) as Record<string, unknown>
 			const protection = await verifyPublicFormProtection({
 				env,
 				request,
@@ -573,7 +577,10 @@ async function readInternalTokenGrantForm(request: Request) {
 	const form = await request
 		.clone()
 		.formData()
-		.catch(() => null)
+		.catch((error: unknown) => {
+			reportHandledError('read-internal-token-grant-form', error)
+			return null
+		})
 	const grantType = form?.get('grant_type')
 	return form &&
 		typeof grantType === 'string' &&
@@ -763,7 +770,8 @@ async function peekMcpJsonRpcRequestIds(
 			peek: classifyParsedMcpJsonRpcBody(JSON.parse(text)),
 			cloned: true,
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('peek-mcp-json-rpc-request-ids', error)
 		return { peek: { kind: 'unknown' }, cloned: true }
 	}
 }

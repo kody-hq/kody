@@ -378,7 +378,7 @@ test('no-swallowed-error flags catch blocks and .catch handlers that drop the er
 		'	try {',
 		'		await audit()',
 		'	} catch (error) {',
-		"		console.warn('step-failed', error)",
+		"		console.warn('step-failed')",
 		'	}',
 		'	try {',
 		'		await audit()',
@@ -447,15 +447,13 @@ async function readOxlintConfig() {
 
 test('the request-path rules are errors for the request-path directories and every listed file exists', async () => {
 	const config = await readOxlintConfig()
-	const pathOverride = config.overrides.find(
-		(override) => override.rules['kody-custom/no-swallowed-error'] === 'error',
+	const pathOverride = config.overrides.find((override) =>
+		override.files.includes(requestPathDirectories[0]!),
 	)
 	for (const directory of requestPathDirectories) {
 		expect(pathOverride?.files).toContain(directory)
 	}
-	for (const rule of ['no-floating-promise', 'no-swallowed-error']) {
-		expect(pathOverride?.rules[`kody-custom/${rule}`]).toBe('error')
-	}
+	expect(pathOverride?.rules['kody-custom/no-floating-promise']).toBe('error')
 	for (const file of pathOverride?.files ?? []) {
 		if (file.endsWith('/**')) continue
 		await access(path.join(repoRoot, file.replace(/^\*\*\//, '')))
@@ -463,9 +461,6 @@ test('the request-path rules are errors for the request-path directories and eve
 	const consumerOverride = config.overrides.find(
 		(override) =>
 			override.rules['kody-custom/no-direct-queue-settlement'] === 'error',
-	)
-	expect(consumerOverride?.rules['kody-custom/no-swallowed-error']).toBe(
-		'error',
 	)
 	expect(consumerOverride?.files).toContain(
 		'**/packages/worker/src/webhooks/dispatch-queue.ts',
@@ -503,7 +498,7 @@ test('require-outbound-deadline covers deployed server source in one override an
 	)
 })
 
-test('no-floating-promise covers deployed server source and excludes tests', async () => {
+test('no-floating-promise and no-swallowed-error cover deployed server source and exclude tests', async () => {
 	const config = JSON.parse(
 		await readFile(
 			path.join(repoRoot, 'tools/oxlint/oxlint-rules.json'),
@@ -524,7 +519,11 @@ test('no-floating-promise covers deployed server source and excludes tests', asy
 			'**/packages/*-worker/src/**',
 		]),
 	)
-	expect(serverOverride?.rules['kody-custom/no-floating-promise']).toBe('error')
+	expect(serverOverride?.rules).toEqual({
+		'kody-custom/no-floating-promise': 'error',
+		'kody-custom/require-outbound-deadline': 'error',
+		'kody-custom/no-swallowed-error': 'error',
+	})
 	const testOverride = config.overrides.find(
 		(override) =>
 			override.rules['kody-custom/no-floating-promise'] === 'off' &&
@@ -541,6 +540,14 @@ test('no-floating-promise covers deployed server source and excludes tests', asy
 			'**/packages/*-worker/src/test-support/**',
 		]),
 	)
+	expect(testOverride?.rules['kody-custom/no-swallowed-error']).toBe('off')
+	const narrowerSwallowedOverrides = config.overrides.filter(
+		(override) =>
+			override !== serverOverride &&
+			override !== testOverride &&
+			'kody-custom/no-swallowed-error' in override.rules,
+	)
+	expect(narrowerSwallowedOverrides).toEqual([])
 })
 
 test('require-outbound-deadline treats webhook dispatch and run record helpers as outbound calls', async () => {
@@ -584,4 +591,289 @@ test('no-direct-queue-settlement flags ack and retry calls on queue messages and
 	])
 	expect(result.count('no-direct-queue-settlement')).toBe(4)
 	expect(result.output).toContain('settleQueueBatch')
+})
+
+test('no-swallowed-error accepts console and Sentry calls that pass the caught error', async () => {
+	const result = await lint([
+		'async function audit() {}',
+		'export async function step() {',
+		'	try {',
+		'		await audit()',
+		'	} catch (error) {',
+		"		console.error('step-failed', error)",
+		'	}',
+		'	try {',
+		'		await audit()',
+		'	} catch (error) {',
+		"		console.warn('step-failed', { message: String(error) })",
+		'	}',
+		'	try {',
+		'		await audit()',
+		'	} catch (cause) {',
+		"		console.info('step-failed', cause instanceof Error ? cause.message : cause)",
+		'	}',
+		'	try {',
+		'		await audit()',
+		'	} catch (error) {',
+		'		Sentry.captureException(error)',
+		'	}',
+		"	await audit().catch((error) => console.error('step-failed', error))",
+		'}',
+	])
+	expect(result.count('no-swallowed-error')).toBe(0)
+})
+
+test('no-swallowed-error still flags log calls that do not pass the caught error', async () => {
+	const result = await lint([
+		'async function audit() {}',
+		'export async function step(other: unknown) {',
+		'	try {',
+		'		await audit()',
+		'	} catch (error) {',
+		"		console.error('step-failed', { error: other })",
+		'	}',
+		'	try {',
+		'		await audit()',
+		'	} catch {',
+		"		console.error('step-failed')",
+		'	}',
+		"	await audit().catch(() => console.warn('step-failed'))",
+		'	try {',
+		'		await audit()',
+		'	} catch (error) {',
+		"		console.log('step-failed', error)",
+		'	}',
+		'}',
+	])
+	expect(result.count('no-swallowed-error')).toBe(4)
+})
+
+test('no-swallowed-error skips catch clauses whose try block does not await', async () => {
+	const result = await lint([
+		'async function audit() {}',
+		'export async function step(text: string) {',
+		'	try {',
+		'		return JSON.parse(text)',
+		'	} catch {',
+		'		return null',
+		'	}',
+		'}',
+		'export async function later(items: Array<string>) {',
+		'	try {',
+		'		items.forEach(async () => {',
+		'			await audit()',
+		'		})',
+		'	} catch {}',
+		'	try {',
+		'		for await (const item of items) audit()',
+		'	} catch {}',
+		'	try {',
+		'		await audit()',
+		'	} catch {}',
+		'}',
+	])
+	expect(result.count('no-swallowed-error')).toBe(2)
+})
+
+test('no-swallowed-error accepts ok: false results and Errors or Failures collectors', async () => {
+	const result = await lint([
+		'async function audit() {}',
+		'export async function step(taskErrors: Array<unknown>, report: any) {',
+		'	try {',
+		'		await audit()',
+		'	} catch (error) {',
+		'		return { ok: false as const, error: String(error) }',
+		'	}',
+		'	try {',
+		'		await audit()',
+		'	} catch (error) {',
+		'		taskErrors.push(error)',
+		'	}',
+		'	try {',
+		'		await audit()',
+		'	} catch (error) {',
+		'		report.followUpFailures.push({ error })',
+		'	}',
+		'	await audit().catch(() => ({ ok: false }))',
+		'}',
+	])
+	expect(result.count('no-swallowed-error')).toBe(0)
+})
+
+test('no-swallowed-error still flags ok: true results and pushes onto other arrays', async () => {
+	const result = await lint([
+		'async function audit() {}',
+		'export async function step(items: Array<unknown>) {',
+		'	try {',
+		'		await audit()',
+		'	} catch {',
+		'		return { ok: true }',
+		'	}',
+		'	try {',
+		'		await audit()',
+		'	} catch (error) {',
+		'		items.push(error)',
+		'	}',
+		'}',
+	])
+	expect(result.count('no-swallowed-error')).toBe(2)
+})
+
+test('no-swallowed-error accepts local and imported helpers declared to return never', async () => {
+	const result = await lint(
+		[
+			"import { mapThingError, describeThingError } from './helpers.ts'",
+			'async function audit() {}',
+			'function mapLocalError(error: unknown): never {',
+			'	throw error',
+			'}',
+			'export async function step() {',
+			'	try {',
+			'		await audit()',
+			'	} catch (error) {',
+			'		mapThingError(error)',
+			'	}',
+			'	try {',
+			'		await audit()',
+			'	} catch (error) {',
+			'		mapLocalError(error)',
+			'	}',
+			'	try {',
+			'		await audit()',
+			'	} catch (error) {',
+			'		describeThingError(error)',
+			'	}',
+			'}',
+		],
+		{
+			'helpers.ts': [
+				'export function mapThingError(',
+				'	error: unknown,',
+				'	context: { label: string } = { label: "thing" },',
+				'): never {',
+				'	throw new Error(`${context.label}: ${String(error)}`)',
+				'}',
+				'export function describeThingError(error: unknown): string {',
+				'	return String(error)',
+				'}',
+				'',
+			].join('\n'),
+		},
+	)
+	expect(result.count('no-swallowed-error')).toBe(1)
+	expect(result.output).toContain('fixture.ts:19:')
+})
+
+test('no-swallowed-error resolves named rejection handlers', async () => {
+	const result = await lint(
+		[
+			"import { logImportedFailure, ignoreImportedFailure, ignoreCommentedFailure, logWithUrl } from './handlers.ts'",
+			'async function audit() {}',
+			'function warnAuditFailed(error: unknown) {',
+			"	console.warn('audit-failed', error)",
+			'}',
+			'const reportAuditFailed = (error: unknown) =>',
+			"	reportHandledError('step-audit', error)",
+			'function ignoreAuditFailure() {}',
+			'export async function step() {',
+			'	await audit().catch(warnAuditFailed)',
+			'	await audit().catch(reportAuditFailed)',
+			'	await audit().catch(logImportedFailure)',
+			'	await audit().catch(ignoreAuditFailure)',
+			'	await audit().catch(ignoreImportedFailure)',
+			'	await audit().catch(ignoreCommentedFailure)',
+			'	await audit().catch(logWithUrl)',
+			'}',
+		],
+		{
+			'handlers.ts': [
+				'export function logImportedFailure(error: unknown) {',
+				"	console.error('imported-failed', error)",
+				'}',
+				'export function ignoreImportedFailure(error: unknown) {',
+				"	console.error('imported-failed')",
+				'}',
+				'export function ignoreCommentedFailure(error: unknown) {',
+				'	// callers throw on their own',
+				'}',
+				'export function logWithUrl(error: unknown) {',
+				"	console.error('see https://kody.codes/health', error)",
+				'}',
+				'',
+			].join('\n'),
+		},
+	)
+	expect(result.count('no-swallowed-error')).toBe(3)
+})
+
+test('no-swallowed-error accepts an empty .catch handler only with a reason comment', async () => {
+	const result = await lint([
+		'async function audit() {}',
+		'export async function step() {',
+		'	const done = audit()',
+		'	// Mark the derived promise handled; callers that await it still see the error.',
+		'	done.catch(() => {})',
+		'	done.catch(() => {}) // the awaiting caller observes the rejection',
+		'	done.catch(() => {',
+		'		// the awaiting caller observes the rejection',
+		'	})',
+		'	done.catch(() => {})',
+		'	// oxlint-disable-next-line no-console',
+		'	done.catch(() => {})',
+		'	// a comment does not excuse a fallback value',
+		'	done.catch(() => null)',
+		'	done.catch(() => {}) // this reason belongs to this line only',
+		'	done.catch(() => {})',
+		'}',
+	])
+	expect(result.count('no-swallowed-error')).toBe(4)
+})
+
+test('no-swallowed-error accepts never-returning this methods and returned objects that carry the error', async () => {
+	const result = await lint([
+		'async function audit() {}',
+		'export class Session {',
+		'	private remapError(error: unknown): never {',
+		'		throw error',
+		'	}',
+		'	private describe(error: unknown): string {',
+		'		return String(error)',
+		'	}',
+		'	async read() {',
+		'		try {',
+		'			await audit()',
+		'		} catch (error) {',
+		'			this.remapError(error)',
+		'		}',
+		'		try {',
+		'			await audit()',
+		'		} catch (error) {',
+		'			return { value: null, loadError: error instanceof Error ? error.message : String(error) }',
+		'		}',
+		'		try {',
+		'			await audit()',
+		'		} catch (error) {',
+		'			this.describe(error)',
+		'		}',
+		'		try {',
+		'			await audit()',
+		'		} catch {',
+		'			return { value: null }',
+		'		}',
+		'	}',
+		'}',
+		'export class Other {',
+		'	private remapError(error: unknown): string {',
+		'		return String(error)',
+		'	}',
+		'	async read() {',
+		'		try {',
+		'			await audit()',
+		'		} catch (error) {',
+		'			this.remapError(error)',
+		'		}',
+		'	}',
+		'}',
+	])
+	expect(result.count('no-swallowed-error')).toBe(3)
 })

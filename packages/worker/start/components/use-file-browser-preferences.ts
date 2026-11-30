@@ -2,6 +2,8 @@ import { useSyncExternalStore } from 'react'
 import {
 	clampFileColumnWidth,
 	fileColumnWidth,
+	fileColumnDepth,
+	parseFileColumnWidths,
 	parseSidebarPreferences,
 	type SidebarPreferences,
 } from '#universal/sidebar-preferences.ts'
@@ -15,10 +17,12 @@ const defaults: Preferences = {
 	view: 'columns',
 	thumbnailSize: 132,
 	columnWidth: fileColumnWidth.reset,
+	columnWidths: [],
 }
 const viewKey = 'kody.files.view',
 	sizeKey = 'kody.files.thumbnailSize',
-	columnKey = 'kody.files.columnWidth'
+	columnKey = 'kody.files.columnWidth',
+	columnsKey = 'kody.files.columnWidths'
 const listeners = new Set<() => void>()
 let snapshot: Preferences | undefined
 let storageAvailable = true
@@ -28,7 +32,8 @@ function read(): Preferences {
 		const fallback = parseSidebarPreferences(document.cookie).files ?? defaults
 		const saved = localStorage.getItem(viewKey),
 			size = Number(localStorage.getItem(sizeKey)),
-			column = localStorage.getItem(columnKey)
+			column = localStorage.getItem(columnKey),
+			columns = localStorage.getItem(columnsKey)
 		const view =
 			saved === 'columns' ||
 			saved === 'icons' ||
@@ -44,17 +49,33 @@ function read(): Preferences {
 			column === null
 				? fallback.columnWidth
 				: clampFileColumnWidth(Number(column))
+		const stored =
+			columns === null ? fallback.columnWidths : parseColumns(columns)
+		// Only the first columns persist. Deeper ones keep their width for the visit.
+		const columnWidths =
+			snapshot &&
+			snapshot.columnWidths.slice(0, fileColumnDepth).join() === stored.join()
+				? snapshot.columnWidths
+				: stored
 		if (
 			!snapshot ||
 			snapshot.view !== view ||
 			snapshot.thumbnailSize !== thumbnailSize ||
-			snapshot.columnWidth !== columnWidth
+			snapshot.columnWidth !== columnWidth ||
+			snapshot.columnWidths !== columnWidths
 		)
-			snapshot = { view, thumbnailSize, columnWidth }
+			snapshot = { view, thumbnailSize, columnWidth, columnWidths }
 	} catch {
 		storageAvailable = false
 	}
 	return (snapshot ??= defaults)
+}
+function parseColumns(value: string) {
+	try {
+		return parseFileColumnWidths(JSON.parse(value))
+	} catch {
+		return []
+	}
 }
 function subscribe(listener: () => void) {
 	listeners.add(listener)
@@ -64,7 +85,8 @@ function subscribe(listener: () => void) {
 			event.key === null ||
 			event.key === viewKey ||
 			event.key === sizeKey ||
-			event.key === columnKey
+			event.key === columnKey ||
+			event.key === columnsKey
 		) {
 			saveSidebarPreferences({ files: read() })
 			listener()
@@ -82,6 +104,7 @@ function update(patch: Partial<Preferences>) {
 		localStorage.setItem(viewKey, snapshot.view)
 		localStorage.setItem(sizeKey, String(snapshot.thumbnailSize))
 		localStorage.setItem(columnKey, String(snapshot.columnWidth))
+		localStorage.setItem(columnsKey, JSON.stringify(snapshot.columnWidths))
 	} catch {
 		storageAvailable = false
 	}
@@ -103,7 +126,20 @@ export function useFileBrowserPreferences() {
 		thumbnailSize: preferences?.thumbnailSize ?? defaults.thumbnailSize,
 		changeView: (view: Preferences['view']) => update({ view }),
 		columnWidth: preferences?.columnWidth ?? defaults.columnWidth,
+		columnWidths: preferences?.columnWidths ?? defaults.columnWidths,
 		resizeThumbnails: (thumbnailSize: number) => update({ thumbnailSize }),
-		resizeColumns: (columnWidth: number) => update({ columnWidth }),
+		// One column keeps its own width. Earlier columns keep the width they show.
+		resizeColumn: (index: number, width: number) => {
+			const { columnWidth, columnWidths } = read()
+			update({
+				columnWidths: Array.from(
+					{ length: Math.max(columnWidths.length, index + 1) },
+					(_, i) => (i === index ? width : (columnWidths[i] ?? columnWidth)),
+				),
+			})
+		},
+		// Option-drag: every column, and every new column, takes this width.
+		resizeAllColumns: (columnWidth: number) =>
+			update({ columnWidth, columnWidths: [] }),
 	}
 }

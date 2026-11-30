@@ -123,6 +123,7 @@ import {
 	resolveListingBehindPublishHint,
 } from '#worker/community/resolve-listing-behind-publish-hint.ts'
 import { buildUpdatePublicListingHref } from '#universal/update-public-listing.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -794,7 +795,8 @@ async function getPublishedPackageTestHints(input: {
 			kodyId: input.kodyId,
 			enablementTriggers,
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('get-published-package-test-hints', error)
 		return undefined
 	}
 }
@@ -902,7 +904,11 @@ async function getPendingSecretApprovalsForPublishedPackage(input: {
 				storageId: null,
 			},
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError(
+			'get-pending-secret-approvals-for-published-package',
+			error,
+		)
 		return null
 	}
 }
@@ -936,7 +942,11 @@ async function getAllowedPackagesPublishNoticeForPublishedPackage(input: {
 			kodyId: input.kodyId,
 			files: published.files,
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError(
+			'get-allowed-packages-publish-notice-for-published-package',
+			error,
+		)
 		return null
 	}
 }

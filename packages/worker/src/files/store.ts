@@ -1,3 +1,5 @@
+import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { FileAssetSettings } from '#universal/file-assets.ts'
 import { allStorageRows } from './storage-pages.ts'
 import { providerObjectStore, storageEndpoint } from './object-storage.ts'
@@ -900,7 +902,8 @@ export class FileStore extends DurableObject<Env> {
 					`delete-room:${fileId}`,
 					`room:${fileId}`,
 				])
-			} catch {
+			} catch (error) {
+				reportHandledError('file-store-remove-purge-room', error)
 				await this.ctx.storage.setAlarm(Date.now() + 5000)
 			}
 		}
@@ -1034,7 +1037,8 @@ export class FileStore extends DurableObject<Env> {
 		if (!owner) return
 		try {
 			await this.cleanupStorageProbes(owner)
-		} catch {
+		} catch (error) {
+			reportConsumerWarning('file-store-alarm-probe-cleanup-failed', { error })
 			await this.ctx.storage.setAlarm(Date.now() + 5000)
 		}
 		const pending = await this.ctx.storage.list<boolean>({
@@ -1051,7 +1055,11 @@ export class FileStore extends DurableObject<Env> {
 					() => fileRoomRpc(this.env, owner, fileId).purge(owner, fileId),
 				)
 				await this.ctx.storage.delete([key, `room:${fileId}`])
-			} catch {
+			} catch (error) {
+				reportConsumerWarning('file-store-alarm-room-purge-failed', {
+					fileId,
+					error,
+				})
 				await this.ctx.storage.setAlarm(Date.now() + 5000)
 			}
 		}

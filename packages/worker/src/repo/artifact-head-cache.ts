@@ -167,7 +167,8 @@ export async function resolveFreshArtifactSourceHead(
 	void deferWork('artifact-head-fresh-write', () =>
 		live.then(
 			(head) => writeArtifactSourceHead(env, repoId, head),
-			() => undefined,
+			// The race below awaits `live` and surfaces its rejection.
+			() => {},
 		),
 	)
 	let timer: ReturnType<typeof setTimeout> | undefined

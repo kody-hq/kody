@@ -23,6 +23,7 @@ import {
 import { deleteStaleFeatureFlagWithAudit } from '#worker/feature-flags/delete-stale.ts'
 import { parsePersonId } from '@kody-internal/shared/owner-person-ids.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export async function setAdminGlobalFeatureFlag(input: {
 	env: Env
@@ -76,6 +77,7 @@ export async function setAdminGlobalFeatureFlag(input: {
 			updatedBy: actor.userId,
 		})
 	} catch (error) {
+		reportHandledError('set-admin-global-feature-flag-write', error)
 		return adminOperationResult(
 			{
 				ok: false,
@@ -371,6 +373,7 @@ export async function deleteAdminStaleFeatureFlag(input: {
 			)
 		}
 	} catch (error) {
+		reportHandledError('delete-admin-stale-feature-flag-write', error)
 		return adminOperationResult(
 			{
 				ok: false,

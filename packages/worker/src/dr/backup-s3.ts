@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { AwsClient } from 'aws4fetch'
 import {
 	backupR2RetryBaseDelayMs,
@@ -82,7 +83,8 @@ function readEtag(response: Response): string | null {
 async function drainResponseBody(response: Response) {
 	try {
 		await response.arrayBuffer()
-	} catch {
+	} catch (error) {
+		reportHandledError('drain-dr-backup-s3-response-body', error)
 		// Best-effort: free the connection before the next attempt.
 	}
 }

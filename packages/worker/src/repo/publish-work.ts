@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { shouldStoreArtifactBlobAsLatin1 } from '#universal/package-file-media.ts'
@@ -204,8 +205,9 @@ async function discardStagedPublishWorkFiles(input: {
 		for (let index = 0; index < (manifest?.chunkCount ?? 0); index += 1) {
 			await input.kv.delete(stagingChunkKey(input.stagingKey, index))
 		}
-	} catch {
+	} catch (error) {
 		// Best effort: staging entries expire via their TTL anyway.
+		reportHandledError('discard-staged-publish-work-files-delete', error)
 	}
 }
 
@@ -827,7 +829,8 @@ async function stagedPublishSizeHints(input: {
 					? requestInput.source.source_root
 					: ''
 		return publishSizeHints({ files: tree.files, sourceRoot })
-	} catch {
+	} catch (error) {
+		reportHandledError('staged-publish-size-hints-read', error)
 		return null
 	}
 }

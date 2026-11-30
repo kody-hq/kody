@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { operationResult } from '../operation-result.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
@@ -294,6 +295,7 @@ export async function completeOrgBillingCheckout({
 		const needsOnboarding = !user.emailVerified || !hasMcpClient
 		return { ok: true as const, needsOnboarding }
 	} catch (error) {
+		reportHandledError('complete-org-billing-checkout-link', error)
 		const code = error instanceof BillingLinkError ? error.code : 'link_failed'
 		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),

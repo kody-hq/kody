@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { ShortcutContext } from '../commands/shortcut-context.tsx'
+import { appHotkeys } from '../commands/hotkeys.ts'
 import { useExternalInstanceSync, useLayoutMeasure } from '../lib/primitives.ts'
 import { useCallback, useRef, useState } from 'react'
 import * as Y from 'yjs'
@@ -120,11 +122,10 @@ export function CollaborativeTextEditor({
 			setCommentRect(null)
 		}
 	}
-	useHotkey('Mod+Alt+M', commentSelection, {
+	useHotkey(appHotkeys['editor.comment'], commentSelection, {
 		target: input,
 		ignoreInputs: false,
 		enabled: !!onComment && !!selectedAnchor,
-		meta: { name: 'Comment on selected text' },
 	})
 	useExternalInstanceSync(() => {
 		if (!selectedRange || !selectedAnchor) {
@@ -264,6 +265,7 @@ export function CollaborativeTextEditor({
 				overflow: 'hidden',
 			}}
 		>
+			<ShortcutContext id="editor" />
 			{selectedAnchor && commentRect && onComment && (
 				<CommentSelectionToolbar
 					rect={commentRect}

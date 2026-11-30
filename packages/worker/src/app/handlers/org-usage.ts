@@ -115,7 +115,7 @@ export async function completeOrgCreditTopUp(input: {
 		query = { credits: 'added' }
 	} catch (error) {
 		const code = error instanceof CreditTopUpError ? error.code : 'topup_failed'
-		console.error('credit_top_up_confirm_failed', { code })
+		console.error('credit_top_up_confirm_failed', { code, error })
 		query = {
 			error: readMessage(creditsErrorMessages, code) ? code : 'topup_failed',
 		}

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 /**
  * Warn-only publish check that a package declares the Kody capabilities its
  * own modules call (ADR 0089). Publish and `kody dev check` both run it through
@@ -192,7 +193,11 @@ export async function buildCapabilityDeclarationCheck(input: {
 			}
 			try {
 				return await loadPackage(packageName)
-			} catch {
+			} catch (error) {
+				reportHandledError(
+					'build-capability-declaration-check-load-package',
+					error,
+				)
 				return null
 			}
 		}
@@ -212,7 +217,8 @@ export async function buildCapabilityDeclarationCheck(input: {
 			if (closure === 'timeout' || overBudget) {
 				findings.push({ kind: 'closure-timeout' })
 			}
-		} catch {
+		} catch (error) {
+			reportHandledError('build-capability-declaration-check-closure', error)
 			findings.push({ kind: 'closure-unresolved', imports: 1 })
 		} finally {
 			clearTimeout(timer)

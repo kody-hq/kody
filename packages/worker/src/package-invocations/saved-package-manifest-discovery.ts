@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import {
 	loadPackageManifestForSource,
@@ -60,6 +61,7 @@ export async function loadManifestsForSavedPackages(input: {
 			),
 		})
 	} catch (error) {
+		reportHandledError('load-saved-package-manifest-sources', error)
 		return input.savedPackages.map(() => ({
 			status: 'rejected',
 			reason: error,

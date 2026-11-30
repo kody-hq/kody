@@ -1,3 +1,4 @@
+import { maxD1BoundParameters } from '@kody-internal/shared/chunk.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { repoSessionStorageBucketId } from '#worker/storage-buckets/service.ts'
@@ -107,8 +108,10 @@ export async function deleteRepoSessionsBySourceForUser(
 	},
 ): Promise<number> {
 	const sessions = await listRepoSessionsBySource(env, input)
-	if (sessions.length > 0) {
-		const placeholders = sessions.map(() => '?').join(', ')
+	const chunkSize = maxD1BoundParameters - 1
+	for (let start = 0; start < sessions.length; start += chunkSize) {
+		const chunk = sessions.slice(start, start + chunkSize)
+		const placeholders = chunk.map(() => '?').join(', ')
 		await env.APP_DB.prepare(
 			`DELETE FROM user_storage_buckets
 			WHERE user_id = ?
@@ -117,7 +120,7 @@ export async function deleteRepoSessionsBySourceForUser(
 		)
 			.bind(
 				input.userId,
-				...sessions.map((session) => repoSessionStorageBucketId(session.id)),
+				...chunk.map((session) => repoSessionStorageBucketId(session.id)),
 			)
 			.run()
 	}

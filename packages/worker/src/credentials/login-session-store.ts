@@ -14,6 +14,7 @@
  * retry-after instead of running the exchange again, and `invalid_grant`
  * stops the exchange until a new revision (a saved value) replaces it.
  */
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	decryptLoginCredentialSession,
@@ -303,7 +304,8 @@ export async function readStoredLoginSession(
 			loginCredentialSessionContext(input),
 		)
 		return { sessionId: row.session_id, token, expiresAt: row.expires_at }
-	} catch {
+	} catch (error) {
+		reportHandledError('read-stored-login-session-decrypt', error)
 		return null
 	}
 }

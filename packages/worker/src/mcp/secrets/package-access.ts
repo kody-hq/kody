@@ -37,6 +37,7 @@ import {
 	scheduleChangedIntrinsicsUse,
 	scheduleUnboundUseRefusal,
 } from '#worker/credentials/attribution-log.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 type SecretMountDefinition = {
 	name: string
@@ -166,8 +167,9 @@ export async function resolveSecretPageOrgSlug(input: {
 		const org = await getOrgById(input.db, input.userId)
 		const slug = org?.slug?.trim()
 		if (slug) return slug
-	} catch {
-		// Test doubles that do not model orgs keep the provided or username slug.
+	} catch (error) {
+		reportHandledError('resolve-secret-page-org-slug', error)
+		// An unreadable org falls back to the provided or caller slug.
 	}
 	const provided = input.orgSlug?.trim()
 	if (provided) return provided
@@ -197,7 +199,8 @@ async function lockedPackageNames(input: {
 				packageId,
 			})
 			if (saved?.kodyId) names.set(packageId, saved.kodyId)
-		} catch {
+		} catch (error) {
+			reportHandledError('locked-package-names', error)
 			// The refusal stands without the name.
 		}
 	}
