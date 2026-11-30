@@ -98,8 +98,10 @@ operations; the batch applies whole or not at all.
 }
 ```
 
-Each operation has a `kind` and the fields for that kind. `after_id` is the
-block to place after; `null` places the block first.
+Each operation has a `kind` and accepts only the fields for that kind, as do
+blocks in the batch. `after_id` names a block present at that step in the batch,
+other than the block being moved; `null` places the block first. A `replace`
+supplies the whole replacement block with the ID of the block it replaces.
 
 | Operation `kind` | Fields                                       |
 | ---------------- | -------------------------------------------- |
@@ -110,16 +112,17 @@ block to place after; `null` places the block first.
 
 Every block has an `id` UUID and a `kind`:
 
-| Block `kind`                                                                                | Fields                                |
-| ------------------------------------------------------------------------------------------- | ------------------------------------- |
-| `paragraph`, `heading`, `bullet`, `numbered`, `task`, `quote`, `callout`, `code`, `mermaid` | `text`, optional `checked` (tasks)    |
-| `table`                                                                                     | `rows`: string arrays of equal length |
-| `file`                                                                                      | `fileId`: an attached file ID         |
-| `collapse`, `link`                                                                          | `title`, `text`                       |
-| `contents`                                                                                  | none                                  |
+| Block `kind`                                                                                | Fields                                                     |
+| ------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `paragraph`, `heading`, `bullet`, `numbered`, `task`, `quote`, `callout`, `code`, `mermaid` | `text`, optional boolean `checked` (used by tasks)         |
+| `table`                                                                                     | `rows`: one or more nonempty string arrays of equal length |
+| `file`                                                                                      | `fileId`: an attached file ID                              |
+| `collapse`, `link`                                                                          | `title`, `text`                                            |
+| `contents`                                                                                  | none                                                       |
 
-Validation errors name the path (for example `operations[0]`), the field to fix,
-and the valid kinds and fields.
+If `kind` is missing or invalid, validation lists the supported kinds and their
+fields. For an unexpected field, validation lists the fields for that kind and
+suggests a correction when it recognizes the name.
 
 ### Retry and rebase
 
@@ -129,8 +132,10 @@ and kind):
 
 - `code: "revision_conflict"` — the page changed after your base. Rebuild the
   operations from `current`.
-- `code: "invalid_patch"` — an operation does not fit the page (for example an
-  unknown block ID). `message` and `operation_index` name the operation to fix.
+- `code: "invalid_patch"` — the batch does not fit the page. Read `message` for
+  the reason. `operation_index` is zero-based for an error such as an unknown
+  block ID, or `null` for a batch-level error such as a final page over 250
+  blocks.
 
 Send the rebuilt batch with `current_revision_id` as `base_revision_id` and a
 new `write_id`. To resend an identical request after a timeout, reuse its

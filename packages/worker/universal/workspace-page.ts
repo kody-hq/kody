@@ -284,10 +284,10 @@ export const pagePatchSchema = z.object({
 		.meta({ examples: pagePatchExamples }),
 })
 
-/** Operation and block shapes, read from the schema, for descriptions. */
+/** Operation and block kinds with their required and optional fields. */
 export const pagePatchShapeSummary = `Operations: ${describeShapes(pageEditShapes)}. Blocks: ${describeShapes(pageBlockShapes)}.`
 
-/** A batch that cannot apply to its base page; `operationIndex` is null for the page as a whole. */
+/** Patch failure with a zero-based operation index, or null for a page-level error. */
 export class PagePatchError extends Error {
 	readonly operationIndex: number | null
 	constructor(operationIndex: number | null, message: string) {
@@ -301,7 +301,7 @@ export class PagePatchError extends Error {
 	}
 }
 
-/** Apply a batch to a copy. Missing anchors and duplicate IDs fail the entire batch. */
+/** Apply parsed operations in order and return validated page JSON, or throw PagePatchError. */
 export function patchWorkspacePage(
 	content: string,
 	operations: z.infer<typeof pagePatchSchema>['operations'],
