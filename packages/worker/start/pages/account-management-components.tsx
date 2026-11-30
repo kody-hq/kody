@@ -681,6 +681,7 @@ export function AccountManagementPanel(props: AccountManagementPanelProps) {
 			noValidate
 			css={sectionCss}
 			data-testid={props.testId}
+			data-account-section=""
 			onSubmit={props.onSubmit}
 		>
 			{content()}
@@ -692,6 +693,7 @@ export function AccountManagementPanel(props: AccountManagementPanelProps) {
 			aria-labelledby={props.headingId}
 			aria-busy={props.busy || undefined}
 			data-testid={props.testId}
+			data-account-section=""
 			css={sectionCss}
 		>
 			{content()}
