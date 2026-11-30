@@ -1,3 +1,5 @@
+import { isGitObjectNotFoundError } from './isomorphic-git-fs.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { listOwnerIdsPendingDeletion } from '#worker/account/owner-deletion-state.ts'
@@ -205,7 +207,10 @@ async function inspectRemote(input: {
 			oid: input.publishedCommit,
 		})
 		reachable = true
-	} catch {
+	} catch (error) {
+		if (!isGitObjectNotFoundError(error)) {
+			reportHandledError('published-commit-ref-repair-read-commit', error)
+		}
 		reachable = false
 	}
 	return {
@@ -598,6 +603,7 @@ export async function runPublishedCommitRefRepair(input: {
 				...repaired,
 			})
 		} catch (error) {
+			reportHandledError('run-published-commit-ref-repair-source', error)
 			result.failed += 1
 			result.outcomes.push({
 				...base,

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { rebuildPublishedPackageArtifactsViaRepoSession } from '#mcp/capabilities/repo/package-artifact-rebuild.ts'
@@ -350,6 +351,10 @@ export async function runPublishedImportableArtifactBackfill(input: {
 				outcome: 'rebuilt',
 			})
 		} catch (error) {
+			reportHandledError(
+				'run-published-importable-artifact-backfill-package',
+				error,
+			)
 			failedPackages += 1
 			outcomes.push({
 				packageId: savedPackage.id,

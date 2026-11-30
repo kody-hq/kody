@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { assertWorkerModulesWasmAllowed } from './package-wasm-modules.ts'
 import type { WorkerLoaderModule } from '#worker/worker-loader-types.ts'
@@ -1900,7 +1901,9 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		let visitor: RuntimePackageAppVisitor | null = null
 		try {
 			visitor = await this.visitorFor(visitTicket)
-		} catch {}
+		} catch (error) {
+			reportHandledError('note-hard-rejection-resolve-visitor', error)
+		}
 		schedulePackageAppAuthorityRejection({
 			env: this.env,
 			event: {
@@ -2271,7 +2274,8 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				packageId: this.ctx.props.packageId,
 			})
 			return refs.map((ref) => ref.name)
-		} catch {
+		} catch (error) {
+			reportHandledError('list-mcp-server-names-read', error)
 			return []
 		}
 	}
@@ -2600,7 +2604,10 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				person?.email &&
 				(await this.findVisitorGrant(visitor)
 					.then((grant) => grant && scopesIncludeEmail(grant.scopes))
-					.catch(() => false)),
+					.catch((error: unknown) => {
+						reportHandledError('package-app-visitor-grant-read', error)
+						return false
+					})),
 			)
 		return {
 			...base,

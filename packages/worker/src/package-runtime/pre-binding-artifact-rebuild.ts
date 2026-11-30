@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 /**
  * Fleet rebuild for published bundles built before package `fetch` and `kody`
  * became lexically bound (GHSA-5fv3). Load sites repair single-package bundles
@@ -375,6 +376,7 @@ export async function runPreBindingArtifactRebuild(input: {
 				outcome: 'rebuilt',
 			})
 		} catch (error) {
+			reportHandledError('rebuild-pre-binding-artifacts-package', error)
 			result.failedPackages += 1
 			result.outcomes.push({
 				...base,

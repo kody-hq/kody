@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import {
@@ -135,7 +136,9 @@ async function buildStagedTargets(input: {
 			// Progress is best effort and must not hold up or fail the build.
 			void input
 				.onChunkDone?.({ done: doneChunks, total: totalChunks })
-				.catch(() => {})
+				.catch((error: unknown) =>
+					reportHandledError('build-staged-targets-progress', error),
+				)
 			if (result.status === 'rejected') {
 				platformError ??= result.reason
 				return true

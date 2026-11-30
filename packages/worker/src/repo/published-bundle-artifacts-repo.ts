@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	chunkArray,
 	maxD1BoundParameters,
@@ -526,7 +527,8 @@ async function getLivePublishedCommit(
 			.bind(input.sourceId, input.userId)
 			.first<Record<string, unknown>>()
 		return publishedCommitFromRow(row)
-	} catch {
+	} catch (error) {
+		reportHandledError('get-live-published-commit-read', error)
 		// Tests and callers without entity_sources keep last-write-wins.
 		return null
 	}

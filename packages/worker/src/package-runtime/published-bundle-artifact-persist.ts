@@ -559,7 +559,7 @@ export async function persistPublishedPackageArtifactTargets(
 			}
 			pending.push({ index, prepared })
 		} catch (error) {
-			results[index] = { ok: false, target, error }
+			results[index] = persistTargetFailure(target, error)
 		}
 	}
 	if (pending.length > 0) {
@@ -595,7 +595,7 @@ export async function persistPublishedPackageArtifactTargets(
 				const target = input.targets[entry.index]
 				if (!target) continue
 				if (results[entry.index]) continue
-				results[entry.index] = { ok: false, target, error }
+				results[entry.index] = persistTargetFailure(target, error)
 			}
 		}
 	}
@@ -611,4 +611,11 @@ export async function persistPublishedPackageArtifactTargets(
 			error: new Error('Published package artifact target was not built.'),
 		}
 	})
+}
+
+export function persistTargetFailure(
+	target: PublishedPackageArtifactBuildTarget,
+	error: unknown,
+): PersistPublishedPackageArtifactTargetResult {
+	return { ok: false, target, error }
 }

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 /**
  * Read grants for R2-stored Wasm in CLI `--local` package graphs. A graph
  * names such a module by sha256 plus a grant it signed after the caller's
@@ -98,7 +99,8 @@ export async function verifyLocalExecuteWasmGrant(input: {
 			grant.data.sha === input.sha256 &&
 			grant.data.exp > (input.now ?? Date.now())
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('verify-local-execute-wasm-grant-verify', error)
 		return false
 	}
 }

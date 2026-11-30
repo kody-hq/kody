@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { PackageSourceNotPublishedError } from '#worker/repo/source-not-published-error.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
@@ -51,7 +52,10 @@ async function describeMissingPublishedSnapshot(input: {
 		const saved = await getSavedPackageById(input.env.APP_DB, {
 			userId: input.source.user_id,
 			packageId: input.source.entity_id,
-		}).catch(() => null)
+		}).catch((error: unknown) => {
+			reportHandledError('describe-missing-published-snapshot-package', error)
+			return null
+		})
 		packageLabel = saved
 			? `package "${saved.name}" (${saved.id})`
 			: `package "${input.source.entity_id}"`
@@ -83,8 +87,9 @@ async function loadSourceSnapshotFromArtifacts(input: {
 		if (mockSnapshot?.files) {
 			return mockSnapshot.files
 		}
-	} catch {
+	} catch (error) {
 		// Local mock API is optional; fall through to Artifacts git.
+		reportHandledError('load-source-snapshot-from-artifacts-mock', error)
 	}
 	try {
 		const files = await readArtifactTreeAtCommit({
@@ -233,7 +238,9 @@ export async function loadPublishedEntityManifest(input: {
 			files: recovered.files,
 		},
 		recoveredFromArtifacts: true,
-	}).catch(() => undefined)
+	}).catch((error: unknown) =>
+		reportHandledError('recover-published-source-snapshot-write', error),
+	)
 	return {
 		source,
 		content: recovered.content,

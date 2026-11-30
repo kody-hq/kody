@@ -487,7 +487,7 @@ export function watchPackageAppVisitBody(
 					controller.enqueue(value)
 				} catch (error) {
 					settle()
-					controller.error(error)
+					throw error
 				}
 			},
 			async cancel(reason) {

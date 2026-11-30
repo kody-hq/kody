@@ -1,3 +1,5 @@
+import { isGitObjectNotFoundError } from './isomorphic-git-fs.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
@@ -121,8 +123,9 @@ async function materializePublishedCommitWorkspace(input: {
 				tags: false,
 				onAuth,
 			})
-		} catch {
+		} catch (error) {
 			// First published-only write: ref may not exist yet.
+			reportHandledError('sync-published-source-fetch-published-ref', error)
 		}
 		try {
 			await git.fetch({
@@ -258,7 +261,8 @@ async function resolveRemoteKodyPublishedTip(input: {
 			tags: false,
 			onAuth: input.onAuth,
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('resolve-remote-kody-published-tip-fetch', error)
 		return null
 	}
 	try {
@@ -267,14 +271,23 @@ async function resolveRemoteKodyPublishedTip(input: {
 			dir: input.dir,
 			ref: `refs/remotes/origin/${kodyPublishedBranchName}`,
 		})
-	} catch {
+	} catch (error) {
+		if (!isGitObjectNotFoundError(error)) {
+			reportHandledError('resolve-remote-kody-published-tip-remote-ref', error)
+		}
 		try {
 			return await input.git.resolveRef({
 				fs: input.fs,
 				dir: input.dir,
 				ref: kodyPublishedRef,
 			})
-		} catch {
+		} catch (fallbackError) {
+			if (!isGitObjectNotFoundError(fallbackError)) {
+				reportHandledError(
+					'resolve-remote-kody-published-tip-local-ref',
+					fallbackError,
+				)
+			}
 			return null
 		}
 	}

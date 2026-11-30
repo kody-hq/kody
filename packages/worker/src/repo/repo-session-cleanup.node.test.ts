@@ -1,5 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type * as RepoSessionDueOwners from './repo-session-due-owners.ts'
 
 const mockModule = vi.hoisted(() => ({
@@ -66,6 +67,7 @@ test('repo session cleanup pages due owners and runs per-user index cleanup', as
 test('a wedged index RPC defers its owner and later owners still run', async () => {
 	vi.clearAllMocks()
 	vi.useFakeTimers()
+	consoleWarn.mockImplementation(() => {})
 	try {
 		mockModule.listDueRepoSessionOwners.mockResolvedValue([
 			{
@@ -90,6 +92,10 @@ test('a wedged index RPC defers its owner and later owners still run', async () 
 		await vi.advanceTimersByTimeAsync(10 * 60_000)
 		expect(result).toEqual({ checked: 1, deleted: 1, errors: 1 })
 		expect(mockModule.deferRepoSessionDueOwner).toHaveBeenCalledWith(
+			expect.objectContaining({ userId: ownerIdFromStored('user-1') }),
+		)
+		expect(consoleWarn).toHaveBeenCalledWith(
+			'repo-session-cleanup-owner-failed',
 			expect.objectContaining({ userId: ownerIdFromStored('user-1') }),
 		)
 	} finally {

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
 import {
 	deleteLinkedArtifactGroups,
@@ -619,7 +620,8 @@ export async function reusePublishedPackageArtifactIfUnchanged(input: {
 			throw new Error('Published bundle artifact identity row was not updated.')
 		}
 		return true
-	} catch {
+	} catch (error) {
+		reportHandledError('reuse-published-package-artifact-if-unchanged', error)
 		await deletePublishedBundleArtifact({
 			env: input.env,
 			kvKey,
@@ -871,7 +873,7 @@ export async function rebuildPublishedPackageArtifacts(
 	// for accepted rows. Build failures are isolated so successful siblings
 	// still land (same as the prior per-target persist loop).
 	const pending: Array<PreparedPublishedBundleArtifactPersist> = []
-	let firstError: unknown = null
+	const failures: Array<unknown> = []
 	await mapWithConcurrency(
 		targetsNeedingPersist,
 		publishedPackageArtifactRebuildConcurrency,
@@ -897,7 +899,7 @@ export async function rebuildPublishedPackageArtifacts(
 				if (!prepared) return
 				pending.push(prepared)
 			} catch (error) {
-				firstError ??= error
+				failures.push(error)
 			}
 		},
 	)
@@ -914,10 +916,10 @@ export async function rebuildPublishedPackageArtifacts(
 				await writePreparedPublishedBundleArtifact(prepared)
 			}
 		} catch (error) {
-			firstError ??= error
+			failures.push(error)
 		}
 	}
-	if (firstError != null) throw firstError
+	if (failures.length > 0) throw failures[0]
 	await advanceServingCommitAfterCompleteRebuild(input)
 }
 
