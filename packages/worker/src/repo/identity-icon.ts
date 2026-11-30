@@ -8,7 +8,11 @@ import {
 	createKvCachifiedCache,
 	derivedCacheKeyPrefix,
 } from '#worker/kv-cachified.ts'
-import { deleteKvKeys } from '#worker/kv-delete.ts'
+import {
+	deleteKvKeys,
+	maxKvDeleteKeys,
+	throwOnKvDeleteFailures,
+} from '#worker/kv-delete.ts'
 import {
 	processCommunityIcon,
 	renderCommunityIconFallbackPng,
@@ -185,13 +189,15 @@ export async function deleteIdentityIconAssets(input: {
 			const page = await input.env.BUNDLE_ARTIFACTS_KV.list({
 				prefix,
 				cursor: kvCursor,
+				limit: maxKvDeleteKeys,
 			})
-			await deleteKvKeys(
+			const { failed } = await deleteKvKeys(
 				input.env.BUNDLE_ARTIFACTS_KV,
 				page.keys
 					.map((key) => key.name)
 					.filter((name) => !keptKvKeys.has(name)),
 			)
+			throwOnKvDeleteFailures(failed)
 			kvCursor = page.list_complete ? undefined : page.cursor
 		} while (kvCursor)
 	}
