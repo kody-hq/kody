@@ -138,8 +138,14 @@ export class FileRoom extends DurableObject<Env> {
 	}
 	private bound = Effect.fn('files.room.bound')(
 		{ self: this },
-		function* (request: RequestContext, fileId: string) {
-			const verified = yield* fileCollaborationAccess(this.env, request, fileId)
+		function* (
+			request: RequestContext,
+			fileId: string,
+			preverified?: SessionAccess,
+		) {
+			const verified =
+				preverified ??
+				(yield* fileCollaborationAccess(this.env, request, fileId))
 			if (!verified.access.read)
 				return yield* Effect.fail(new Error('File access was revoked.'))
 			const store = fileStoreRpc(this.env, request.org.id),
@@ -808,8 +814,8 @@ export class FileRoom extends DurableObject<Env> {
 			).pipe(Effect.mapError(outboundCause))
 			if (!state) return
 			const payload = JSON.stringify(message)
-			for (const { ws } of yield* this.readableSockets(state.fileId, pass))
-				yield* this.send(ws, payload)
+			const sockets = yield* this.readableSockets(state.fileId, pass)
+			for (const { ws } of sockets) yield* this.send(ws, payload)
 		},
 	)
 	private broadcastNotifications = Effect.fn(
@@ -866,9 +872,17 @@ export class FileRoom extends DurableObject<Env> {
 			operationId: string,
 			actor: CollaborationActor,
 			fingerprint: string,
-			revisionId: string = crypto.randomUUID(),
-			requireCheckpoint = false,
+			options: {
+				revisionId?: string
+				requireCheckpoint?: boolean
+				pass?: AccessPass
+			} = {},
 		) {
+			const {
+				revisionId = crypto.randomUUID(),
+				requireCheckpoint = false,
+				pass = createAccessPass(),
+			} = options
 			const content = collaborativeContent(candidate, state.mediaType),
 				bytes = new TextEncoder().encode(content)
 			const update = Y.encodeStateAsUpdate(candidate)
@@ -948,12 +962,15 @@ export class FileRoom extends DurableObject<Env> {
 				Y.encodeStateVector(previous),
 			)
 			previous.destroy()
-			yield* this.broadcast({
-				type: 'update',
-				update: encodeCollaborationBytes(difference),
-				sequence: next.sequence,
-				revisionId: next.revisionId,
-			})
+			yield* this.broadcast(
+				{
+					type: 'update',
+					update: encodeCollaborationBytes(difference),
+					sequence: next.sequence,
+					revisionId: next.revisionId,
+				},
+				pass,
+			)
 			return next
 		},
 	)
@@ -972,6 +989,8 @@ export class FileRoom extends DurableObject<Env> {
 			fileId: string,
 			operationId: string,
 			update: string,
+			pass = createAccessPass(),
+			preverified?: SessionAccess,
 		) {
 			return yield* this.serial(
 				Effect.gen({ self: this }, function* () {
@@ -984,6 +1003,7 @@ export class FileRoom extends DurableObject<Env> {
 					const { state, actor, access, file } = yield* this.bound(
 						request,
 						fileId,
+						preverified,
 					)
 					if (file.encoding === 'base64')
 						return yield* Effect.fail(
@@ -1028,6 +1048,7 @@ export class FileRoom extends DurableObject<Env> {
 							operationId,
 							actor,
 							fingerprint,
+							{ pass },
 						)
 						return { sequence: next.sequence, revisionId: next.revisionId }
 					}).pipe(
@@ -1125,8 +1146,10 @@ export class FileRoom extends DurableObject<Env> {
 							writeId,
 							actor,
 							fingerprint,
-							writeId,
-							true,
+							{
+								revisionId: writeId,
+								requireCheckpoint: true,
+							},
 						)
 						yield* this.checkpointEffect()
 						return {
@@ -1443,11 +1466,12 @@ export class FileRoom extends DurableObject<Env> {
 							: undefined
 				if (!state) return yield* Effect.fail(new Error('File not found.'))
 				const pass = createAccessPass()
-				const { access } = yield* this.sessionAccess(
+				const sessionAccess = yield* this.sessionAccess(
 					attachment,
 					state.fileId,
 					pass,
 				)
+				const { access } = sessionAccess
 				if (!access.read) {
 					ws.close(4003, 'Access revoked')
 					return
@@ -1464,6 +1488,8 @@ export class FileRoom extends DurableObject<Env> {
 								state.fileId,
 								message.operationId,
 								message.update,
+								pass,
+								sessionAccess,
 							),
 					})
 					ws.send(
@@ -1546,6 +1572,8 @@ export class FileRoom extends DurableObject<Env> {
 				Effect.catchCause((cause) =>
 					Effect.sync(() => {
 						const error = Cause.squash(cause)
+						if (operationId != null)
+							console.error('file-room-update-failed', error)
 
 						if (
 							error instanceof Error &&

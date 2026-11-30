@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
 
-function scanFixture(fixture: string) {
+function scanFixture(fixture: string, scoped = true) {
 	const root = mkdtempSync(join(tmpdir(), 'kody-effect-check-'))
 	try {
 		mkdirSync(join(root, 'tools'))
@@ -54,8 +54,7 @@ Effect.void
 			[
 				'tools/check-effect.ts',
 				'--patterns-only',
-				'--scope',
-				'tools/fixture.mts',
+				...(scoped ? ['--scope', 'tools/fixture.mts'] : []),
 			],
 			{ cwd: root, encoding: 'utf8' },
 		)
@@ -63,6 +62,17 @@ Effect.void
 		rmSync(root, { force: true, recursive: true })
 	}
 }
+
+test('default safety scan includes TypeScript files from tools', () => {
+	const result = scanFixture(
+		`import * as Effect from 'effect/Effect'
+Effect.void
+`,
+		false,
+	)
+	expect(result.status).toBe(1)
+	expect(result.stderr).toContain('tools/fixture.mts')
+})
 
 test('scoped safety scans tools and accepts Effect/void APIs without missing skipped work', () => {
 	const result = scanFixture(`import * as Effect from 'effect/Effect'

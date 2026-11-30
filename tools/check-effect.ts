@@ -280,6 +280,18 @@ function collectSafetyFiles(requestedFiles: Set<string> | null) {
 			: [
 					...new Set(
 						[
+							'*.ts',
+							'*.tsx',
+							'*.mts',
+							'*.cts',
+							'tools/**/*.ts',
+							'tools/**/*.tsx',
+							'tools/**/*.mts',
+							'tools/**/*.cts',
+							'e2e/**/*.ts',
+							'e2e/**/*.tsx',
+							'.agents/**/*.ts',
+							'.agents/**/*.tsx',
 							'packages/**/*.ts',
 							'packages/**/*.tsx',
 							'packages/**/*.mts',
@@ -307,8 +319,19 @@ function groupSafetyProjects(safetyFiles: Array<string>) {
 		if (/\.d\.[cm]?ts$/u.test(file)) continue
 		const [directory, name] = file.split(path.sep)
 		const packageName = directory === 'packages' ? name : 'tools'
+		const workerConfig =
+			file === 'packages/worker/start/server.ts' ||
+			file.startsWith('packages/worker/start/server/')
+				? 'packages/worker/tsconfig-start-server-effect.json'
+				: file.startsWith('packages/worker/start/')
+					? 'packages/worker/tsconfig-start.json'
+					: file.startsWith('packages/worker/client/') ||
+						  file.startsWith('packages/worker/universal/')
+						? 'packages/worker/tsconfig-client.json'
+						: undefined
 		if (!packageName) continue
 		const config = [
+			...(workerConfig ? [workerConfig] : []),
 			...(packageName === 'tools' ? ['tsconfig-tools-typecheck.json'] : []),
 			`packages/${packageName}/tsconfig-effect.json`,
 			`packages/${packageName}/tsconfig.json`,
@@ -808,7 +831,7 @@ async function main(args: Array<string>) {
 		console.log(`${rule}: ${count}`)
 	}
 	console.log(
-		`Effect safety scan: ${safetyFiles.length} package source files (including tests and excluded scope)`,
+		`Effect safety scan: ${safetyFiles.length} repository source files (including tests and excluded scope)`,
 	)
 	console.log(`Effect safety violations: ${safetyFindings.length}`)
 	for (const [rule, count] of [...safetyCounts].sort(([a], [b]) =>

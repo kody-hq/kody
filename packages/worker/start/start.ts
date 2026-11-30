@@ -33,7 +33,7 @@ const documentIdentity = createMiddleware({ type: 'function' })
 		})
 	})
 	.server(async ({ next }) => {
-		await verifyBrowserDocument()
+		await runEdge(verifyBrowserDocument())
 		return next()
 	})
 

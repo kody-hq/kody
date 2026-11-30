@@ -33,9 +33,9 @@ import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import * as integrationCredentials from '#worker/integrations/credentials.ts'
 import * as integrationPackageAccess from '#worker/integrations/package-access.ts'
 import * as integrationService from '#worker/integrations/service.ts'
-import * as providerService from '#mcp/secrets/secret-providers/service.ts'
 import * as usageModule from '#worker/usage/record-usage.ts'
 import { IntegrationHostNotAllowedError } from '#mcp/execute-modules/integration-host-allowlist.ts'
+import { registerFetchGatewayProviderTests } from './fetch-gateway-provider.node.test-support.ts'
 
 // These cases cover fills the owner has opted in to; enforcement of the
 // opt-in itself is covered in fill-placement-enforcement.node.test.ts.
@@ -1992,89 +1992,4 @@ test('fetch gateway idle deadline ignores time the consumer spends not reading',
 	expect(await response.text()).toBe('chunk-1;chunk-2;')
 })
 
-test('fetch gateway provider placeholders: normalize mixed case, deny wrong host and non-HTTPS without user secrets', async () => {
-	const providerRef = 'i/cccccccc-cccc-4ccc-8ccc-cccccccccccc/password'
-	const providerRequest = (url: string, placeholder: string) =>
-		new Request(url, { headers: { Authorization: `Bearer ${placeholder}` } })
-	const canonical = `{{secret/1password:${providerRef}}}`
-	vi.spyOn(providerService, 'getSecretProviderBinding').mockReturnValue(
-		Effect.succeed(null),
-	)
-	const resolveSpy = vi
-		.spyOn(providerService, 'resolveProviderSecret')
-		.mockReturnValue(
-			Effect.succeed({
-				provider: '1password',
-				ref: providerRef,
-				canonicalRef: providerRef,
-				value: 'vault-password',
-				hosts: ['app.example.com'],
-			}),
-		)
-	const userSecretSpy = vi.spyOn(secretService, 'resolveSecret')
-
-	const allowed = await expand(
-		providerRequest('https://app.example.com/login', canonical),
-	)
-	expect(allowed.headers.get('Authorization')).toBe('Bearer vault-password')
-	expect(resolveSpy).toHaveBeenCalledTimes(1)
-	expect(resolveSpy).toHaveBeenCalledWith(
-		expect.objectContaining({ request: props.request }),
-	)
-	// A vault ref holds `/`, and it still fills as a single path span.
-	const inPath = await expand(
-		new Request(`https://app.example.com/v1/${canonical}/me`),
-	)
-	expect(inPath.url).toBe('https://app.example.com/v1/vault-password/me')
-
-	await expect(
-		expand(providerRequest('https://evil.example.com/login', canonical)),
-	).rejects.toThrow('not allowed for host "evil.example.com"')
-	await expect(
-		expand(providerRequest('http://app.example.com/login', canonical)),
-	).rejects.toThrow(/HTTPS/)
-	expect(userSecretSpy).not.toHaveBeenCalled()
-
-	// The original mixed-case placeholder is replaced after normalize.
-	const mixedCase = await expand(
-		providerRequest(
-			'https://app.example.com/login',
-			`{{secret/1Password: ${providerRef} }}`,
-		),
-	)
-	expect(mixedCase.headers.get('Authorization')).toBe('Bearer vault-password')
-	expect(resolveSpy).toHaveBeenLastCalledWith(
-		expect.objectContaining({ provider: '1Password', ref: providerRef }),
-	)
-})
-
-test('gateway fetch meters a cross-org package-app visit to the visiting org', async () => {
-	const recordUsageSpy = vi
-		.spyOn(usageModule, 'recordUsage')
-		.mockReturnValue(Effect.succeed(undefined))
-	const fetchStub = vi.fn(async () => new Response('ok', { status: 200 }))
-	try {
-		const response = await runEdge(
-			executeGatewayFetch({
-				env,
-				props: {
-					...props,
-					request: {
-						...props.request,
-						billing: { orgId: ownerIdFromStored('org-visitor') },
-					},
-				},
-				request: new Request('https://api.example.com/data'),
-				globalFetch: fetchStub,
-			}),
-		)
-		await response.arrayBuffer()
-		await vi.waitFor(() => expect(recordUsageSpy).toHaveBeenCalled())
-		expect(recordUsageSpy.mock.calls[0]?.[1]).toMatchObject({
-			userId: 'org-visitor',
-			eventType: 'outbound_fetch',
-		})
-	} finally {
-		recordUsageSpy.mockRestore()
-	}
-})
+registerFetchGatewayProviderTests({ expand, env, props })

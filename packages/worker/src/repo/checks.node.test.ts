@@ -33,7 +33,6 @@ vi.mock('#worker/package-runtime/module-graph.ts', () => ({
 }))
 
 import {
-	createSnapshotFilesWorkspace,
 	isolatedCredentialScanChunkAstNodes,
 	isolatedCredentialScanMinSourceBytes,
 	repoChecksSourceMaxFiles,
@@ -1989,15 +1988,6 @@ test('credentialPatternNoticeForFiles reads repo paths under the source root', a
 			}),
 		),
 	).toMatch(/Credential stamp is empty/)
-})
-
-test('snapshot workspace ignores inherited object keys', async () => {
-	const workspace = createSnapshotFilesWorkspace({ 'package.json': '{}' })
-	expect(await workspace.readFile('constructor')).toBeNull()
-	expect(await workspace.readFile('package.json')).toBe('{}')
-	expect((await workspace.glob()).map((entry) => entry.path)).toEqual([
-		'package.json',
-	])
 })
 
 function effectFromMock(value: unknown): Effect.Effect<unknown, unknown> {

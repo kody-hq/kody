@@ -24,6 +24,7 @@ import type {
 	RequestContext,
 } from '@kody-internal/shared/request-context.ts'
 import { expect, test, vi } from 'vitest'
+import { registerCredentialIdentityPauseTest } from './enablement-leaks-credential-identity.test-support.ts'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import { findCredentialIdsByLegacyName } from '#worker/credentials/credential-ids.ts'
 import { attestedPackageStamp } from '#worker/credentials/package-stamp.ts'
@@ -677,79 +678,7 @@ test("a member's subscription cannot use an org credential they lack; it pauses,
 	expect(JSON.stringify(rows)).not.toContain(teamSecretValue)
 })
 
-test('a pause keeps the credential name people read and its id, and a pause on a credential that did not exist yet resumes once it exists and is granted', async () => {
-	const t = await setup()
-	const [teamTokenId] = await Effect.runPromise(
-		findCredentialIdsByLegacyName(t.db, t.orgId, {
-			type: 'secret',
-			name: 'teamToken',
-		}),
-	)
-	const beas = await t.enable('bea', 'subscription', emailTopic)
-	await t.sendEmail('bea@acme.example')
-	await expect(t.enablement(beas.id)).resolves.toMatchObject({
-		pause: {
-			resourceType: 'secret',
-			resourceId: 'teamToken',
-			credentialId: teamTokenId,
-		},
-	})
-
-	const cys = await t.enable('cy', 'subscription', emailTopic)
-	t.setPackageCode(async (callerContext, packageId) => {
-		await Effect.runPromise(
-			resolveCredential({
-				env: t.env,
-				orgId: t.orgId,
-				actor: callerContext.request,
-				packageStamp: attestedPackageStamp(packageId),
-				baseUrl: 'https://kody.example',
-				credential: {
-					use: 'secret',
-					name: 'futureToken',
-					storageContext: { sessionId: null, appId: packageId, packageId },
-				},
-			}),
-		)
-	})
-	t.runs.splice(0)
-	await t.sendEmail('cy@acme.example')
-	expect(t.runs[0]?.error).toMatchObject({
-		name: 'AuthorizationError',
-		permission: 'secret:use',
-	})
-	await expect(t.enablement(cys.id)).resolves.toMatchObject({
-		state: 'paused',
-		pause: {
-			resourceType: 'secret',
-			resourceId: 'futureToken',
-			credentialId: null,
-		},
-	})
-
-	t.runs.splice(0)
-	await Effect.runPromise(
-		saveSecret({
-			env: t.env,
-			userId: t.orgId,
-			scope: 'user',
-			name: 'futureToken',
-			value: 'future-secret-value',
-			audit: null,
-		}),
-	)
-	await t.sendEmail('cy@acme.example')
-	expect(t.runs).toEqual([])
-
-	await t.grant(t.people.cy.userId, 'secret', 'futureToken')
-	await t.sendEmail('cy@acme.example')
-	expect(t.runs).toHaveLength(1)
-	expect(t.runs[0]?.error).toBeNull()
-	await expect(t.enablement(cys.id)).resolves.toMatchObject({
-		state: 'on',
-		pause: null,
-	})
-})
+registerCredentialIdentityPauseTest(setup, emailTopic)
 
 test('a run that references a vault with no binding pauses the enablement on Use and resumes on Use of the binding', async () => {
 	const t = await setup()

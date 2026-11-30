@@ -27,6 +27,7 @@ import {
 	type StorageIndex,
 	type OwnerIndexEntry,
 } from '@kody-internal/shared/backup-staging.ts'
+import { registerDrExporterWatchdogTest } from './exporter-watchdog.test-support.ts'
 import { sha256Hex } from '#worker/dr/sha256.ts'
 import {
 	drExportMaxStorageDumpBufferBytes,
@@ -35,7 +36,6 @@ import {
 	__testOnlyCreateInitialProgress,
 	__testOnlyParseProgress,
 	runDrExportTick,
-	runDrExportWatchdogTick,
 	shouldRunDrExportCatchUpCron,
 	shouldRunDrExportCron,
 	shouldRunDrExportWatchdogCron,
@@ -1994,122 +1994,4 @@ test('a schema-v1 completion marker is conditionally upgraded after owner lanes 
 	)
 })
 
-test('watchdog passes on a written summary and fails loudly on incomplete or stranded nights', async () => {
-	const env = s3Env as unknown as Env
-	const now = at('06:15')
-	const watchdog = (client: DrBackupS3Client) =>
-		runEdge(runDrExportWatchdogTick({ env, now, s3: client }))
-
-	expect(
-		await runEdge(
-			runDrExportWatchdogTick({
-				env: { DR_EXPORT_ENABLED: 'false' } as unknown as Env,
-				now,
-			}),
-		),
-	).toMatchObject({ skipped: true, reason: 'not-configured' })
-
-	// A previous day with neither progress nor summary (for example before DR
-	// enablement) is not stranded.
-	const complete = createMemoryS3()
-	await runEdge(complete.client.put(stagingSummaryKey(day), '{}'))
-	expect(await watchdog(complete.client)).toMatchObject({
-		day,
-		summaryPresent: true,
-	})
-
-	const incomplete = createMemoryS3()
-	await runEdge(
-		incomplete.client.put(
-			progressKey,
-			JSON.stringify({
-				...__testOnlyCreateInitialProgress(day, at('00:30')),
-				phase: 'artifacts',
-			}),
-		),
-	)
-	await expect(watchdog(incomplete.client)).rejects.toThrow(
-		/summary missing for 2026-07-23.*phase=artifacts/,
-	)
-
-	// Backlog drain: tonight has no summary yet but an older day recently
-	// advanced (lease cleared after a successful tick) — defer the page.
-	const deferred = createMemoryS3()
-	const activeOlder = {
-		...__testOnlyCreateInitialProgress('2026-07-22', at('00:30')),
-		leaseExpiresAt: null,
-		advancedAt: new Date(now.getTime() - 5 * 60_000).toISOString(),
-		revision: 12,
-	}
-	await runEdge(
-		deferred.client.put(
-			'staging/2026-07-22/exporter/progress.json',
-			JSON.stringify(activeOlder),
-		),
-	)
-	expect(await watchdog(deferred.client)).toMatchObject({
-		day,
-		skipped: false,
-		summaryPresent: false,
-		reason: 'deferred-for-older-stranded',
-	})
-
-	// Still advancing, but the oldest stranded day is two UTC days behind.
-	// That pace loses to the calendar and must page even though a tick is moving.
-	const lagging = createMemoryS3()
-	await runEdge(
-		lagging.client.put(
-			'staging/2026-07-21/exporter/progress.json',
-			JSON.stringify({
-				...__testOnlyCreateInitialProgress('2026-07-21', at('00:30')),
-				leaseExpiresAt: null,
-				advancedAt: new Date(now.getTime() - 5 * 60_000).toISOString(),
-				revision: 20,
-			}),
-		),
-	)
-	await expect(watchdog(lagging.client)).rejects.toThrow(
-		/DR staging lag: oldest stranded day 2026-07-21 is 2 UTC days behind 2026-07-23/,
-	)
-
-	// Older stranded day with a cold advancedAt: page as catch-up stuck.
-	const staleOlder = createMemoryS3()
-	const staleProgress = {
-		...__testOnlyCreateInitialProgress('2026-07-22', at('00:30')),
-		leaseExpiresAt: null,
-		advancedAt: new Date(now.getTime() - 3 * 60 * 60_000).toISOString(),
-		revision: 3,
-	}
-	await runEdge(
-		staleOlder.client.put(
-			'staging/2026-07-22/exporter/progress.json',
-			JSON.stringify(staleProgress),
-		),
-	)
-	await expect(watchdog(staleOlder.client)).rejects.toThrow(
-		/catch-up is stuck.*2026-07-22/,
-	)
-
-	// Tonight finished, but earlier days are still progress-without-summary.
-	// The page lists oldest first — the same order catch-up resumes.
-	const stranded = createMemoryS3()
-	await runEdge(stranded.client.put(stagingSummaryKey(day), '{}'))
-	await runEdge(
-		stranded.client.put(
-			'staging/2026-07-22/exporter/progress.json',
-			JSON.stringify(staleProgress),
-		),
-	)
-	await runEdge(
-		stranded.client.put(
-			'staging/2026-07-21/exporter/progress.json',
-			JSON.stringify({
-				...staleProgress,
-				day: '2026-07-21',
-			}),
-		),
-	)
-	await expect(watchdog(stranded.client)).rejects.toThrow(
-		/catch-up is stuck.*2026-07-21, 2026-07-22/,
-	)
-})
+registerDrExporterWatchdogTest({ s3Env, at, createMemoryS3 })
