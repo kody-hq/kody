@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react'
 import { SkillReadAcknowledgement } from '../components/skill-read-acknowledgement.tsx'
 import { SkillMetricsPanel } from './skill-metrics.tsx'
 import type { loadSkillsPage } from '#start/server/skills'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
 	AccountManagementShell,
 	AccountPageHeader,
@@ -154,7 +154,7 @@ export function SkillsPage({
 					css={{
 						display: 'flex',
 						flexDirection: 'column',
-						gap: '0.75rem',
+						gap: spacing.md,
 						minWidth: 0,
 						'@media (min-width: 901px)': {
 							height: 'calc(100dvh - 5rem)',
@@ -163,7 +163,7 @@ export function SkillsPage({
 					}}
 				>
 					<header
-						css={{ display: 'flex', alignItems: 'start', gap: '0.65rem' }}
+						css={{ display: 'flex', alignItems: 'start', gap: spacing.sm }}
 					>
 						<SiteLink
 							href={href({ skill: undefined, file: undefined })}
@@ -171,7 +171,7 @@ export function SkillsPage({
 							title="Back to skills"
 							css={{
 								display: 'inline-flex',
-								padding: '0.3rem',
+								padding: spacing.xs,
 								color: colors.text,
 							}}
 						>
@@ -182,7 +182,7 @@ export function SkillsPage({
 								css={{
 									display: 'flex',
 									flexWrap: 'wrap',
-									gap: '0.5rem 1rem',
+									gap: `${spacing.sm} ${spacing.md}`,
 									alignItems: 'baseline',
 								}}
 							>
@@ -206,7 +206,7 @@ export function SkillsPage({
 								css={{
 									fontSize: '0.85rem',
 									color: colors.textMuted,
-									margin: '0.25rem 0 0',
+									margin: `${spacing.xs} 0 0`,
 								}}
 							>
 								{selected.description}
@@ -222,8 +222,8 @@ export function SkillsPage({
 								css={{
 									display: 'inline-flex',
 									alignItems: 'center',
-									gap: '0.35rem',
-									padding: '0.3rem 0.5rem',
+									gap: spacing.xs,
+									padding: `${spacing.xs} ${spacing.sm}`,
 									fontSize: '0.75rem',
 									border: `1px solid ${colors.border}`,
 									borderRadius: '0.35rem',
@@ -248,7 +248,7 @@ export function SkillsPage({
 								)
 							}
 							css={{
-								padding: '0.3rem 0.5rem',
+								padding: `${spacing.xs} ${spacing.sm}`,
 								border: `1px solid ${colors.border}`,
 								borderRadius: '0.35rem',
 								color: colors.text,
@@ -318,7 +318,7 @@ export function SkillsPage({
 	return (
 		<AccountManagementShell layout="list" currentHref={currentHref}>
 			<AccountPageHeader title="Skills" currentHref={currentHref} />
-			<div css={{ display: 'grid', gap: '0.75rem' }}>
+			<div css={{ display: 'grid', gap: spacing.md }}>
 				<SkillMetricsPanel
 					metrics={data.metrics}
 					href={href({ skill: undefined, file: undefined }).split('?')[0]!}

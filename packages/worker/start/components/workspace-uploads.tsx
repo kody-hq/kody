@@ -13,7 +13,7 @@ import { saveFile } from '#start/server/files'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { detectFileMediaType } from '#universal/file-viewers.ts'
 import { fileByteLimit, fileMediaTypeSchema } from '#universal/files.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { uploadFetch } from './upload-fetch.ts'
 import { renderIcon } from './icon.tsx'
 import { LoadingIndicator } from './loading-indicator.tsx'
@@ -63,7 +63,7 @@ const action = {
 	background: 'transparent',
 	color: colors.text,
 	cursor: 'pointer',
-	padding: '4px 7px',
+	padding: `${spacing.xs} ${spacing.sm}`,
 	borderRadius: 4,
 	'&:hover': { background: colors.borderSubtle },
 }
@@ -159,8 +159,8 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 						css={{
 							display: 'flex',
 							alignItems: 'center',
-							gap: 6,
-							padding: '9px 10px',
+							gap: spacing.sm,
+							padding: `${spacing.sm} ${spacing.sm}`,
 						}}
 					>
 						<button
@@ -172,7 +172,7 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 								display: 'flex',
 								alignItems: 'center',
 								justifyContent: 'space-between',
-								gap: 8,
+								gap: spacing.sm,
 								fontWeight: 600,
 							}}
 							aria-label={open ? 'Minimize uploads' : 'Show uploads'}
@@ -214,11 +214,17 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 								<div
 									key={job.id}
 									css={{
-										padding: '10px 12px',
+										padding: `${spacing.sm} ${spacing.md}`,
 										'& + &': { borderTop: `1px solid ${colors.borderSubtle}` },
 									}}
 								>
-									<div css={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+									<div
+										css={{
+											display: 'flex',
+											gap: spacing.sm,
+											alignItems: 'center',
+										}}
+									>
 										<div css={{ minWidth: 0, flex: 1 }}>
 											<div
 												css={{
@@ -309,7 +315,7 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 									{job.status === 'failed' && job.error && (
 										<p
 											css={{
-												margin: '5px 0 0',
+												margin: `${spacing.xs} 0 0`,
 												color: colors.danger,
 												overflowWrap: 'anywhere',
 											}}
@@ -325,7 +331,7 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 											css={{
 												width: '100%',
 												height: 4,
-												marginTop: 6,
+												marginTop: spacing.sm,
 												accentColor: colors.primary,
 											}}
 										/>

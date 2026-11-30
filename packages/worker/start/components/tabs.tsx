@@ -11,7 +11,7 @@ import {
 	type ReactNode,
 } from 'react'
 import type { CSSObject } from '@emotion/react'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 type TabsSize = 'md' | 'lg'
 /**
  * `segmented` is a pill track for switching views of one thing;
@@ -245,7 +245,7 @@ const tabsTabCss: CSSObject = {
 	alignItems: 'center',
 	justifyContent: 'center',
 	flexDirection: 'row',
-	gap: '4px',
+	gap: spacing.xs,
 	width: 'max-content',
 	maxWidth: '100%',
 	minWidth: 0,
@@ -331,7 +331,7 @@ const underlineRootCss: CSSObject = { gap: 0 }
 
 const underlineListCss: CSSObject = {
 	display: 'flex',
-	gap: 20,
+	gap: spacing.lg,
 	minWidth: 0,
 	borderBottom: `1px solid ${colors.border}`,
 	overflowX: 'auto',
@@ -343,10 +343,10 @@ const underlineTabCss: CSSObject = {
 	appearance: 'none',
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: 7,
+	gap: spacing.sm,
 	minHeight: 32,
 	margin: 0,
-	padding: '12px 0',
+	padding: `${spacing.md} 0`,
 	border: 0,
 	borderBottom: '2px solid transparent',
 	borderRadius: 0,

@@ -119,7 +119,7 @@ export function AccountActivityAppPerformance({
 										key={sample.requestId}
 										css={{
 											display: 'grid',
-											gap: '0.25rem',
+											gap: spacing.xs,
 											padding: `${spacing.sm} ${spacing.md}`,
 											border: `1px solid ${colors.border}`,
 											borderRadius: radius.md,

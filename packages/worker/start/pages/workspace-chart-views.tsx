@@ -14,7 +14,7 @@ import { chartColor } from '#client/charts/chart-theme.ts'
 import type { WorkspaceRunCharts } from '#universal/workspace-charts.ts'
 import { formatOnCreditsMicroUsd } from '#universal/usage-presentation.ts'
 import { SiteLink } from '../components/site-link.tsx'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 
 const statusColors = {
 	Success: chartColor.emerald,
@@ -228,10 +228,14 @@ export function WorkspaceRankingChart({
 const detailsCss = {
 	fontSize: '0.75rem',
 	color: colors.textMuted,
-	marginTop: '0.5rem',
+	marginTop: spacing.sm,
 	'& summary': { cursor: 'pointer' },
-	'& table': { width: '100%', textAlign: 'left' as const, marginTop: '0.5rem' },
-	'& th, & td': { padding: '0.2rem' },
+	'& table': {
+		width: '100%',
+		textAlign: 'left' as const,
+		marginTop: spacing.sm,
+	},
+	'& th, & td': { padding: spacing.xs },
 }
 
 function countTicks(max: number) {

@@ -314,7 +314,7 @@ const hostnameRowCss: CSSObject = {
 
 const hostnameMetaCss: CSSObject = {
 	display: 'grid',
-	gap: '0.2rem',
+	gap: spacing.xs,
 	minWidth: 0,
 }
 

@@ -156,14 +156,14 @@ const wrapperCss = {
 	// The icon sits in the corner of the card. Scroll the snippet in a box
 	// that stops before that column so a long line never runs underneath it.
 	'&[data-copy-code] pre': {
-		paddingInlineEnd: '0.45rem',
+		paddingInlineEnd: spacing.sm,
 		overflowX: 'hidden' as const,
 	},
 	'&[data-copy-code] pre code': {
 		display: 'block',
 		minWidth: 0,
 		overflowX: 'auto' as const,
-		marginInlineEnd: '2.35rem',
+		marginInlineEnd: spacing.xl,
 	},
 } satisfies CSSObject
 

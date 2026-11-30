@@ -458,7 +458,7 @@ const identityRowCss: CSSObject = {
 
 const identityTextCss: CSSObject = {
 	display: 'grid',
-	gap: '0.15rem',
+	gap: spacing.xs,
 	minWidth: 0,
 }
 

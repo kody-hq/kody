@@ -360,7 +360,7 @@ const memberListCss: CSSObject = {
 
 const teamCardCss: CSSObject = {
 	minWidth: 0,
-	padding: '1rem',
+	padding: spacing.md,
 	borderRadius: radius.card,
 	border: `1.5px solid ${colors.border}`,
 	backgroundColor: colors.surface,
@@ -388,7 +388,7 @@ const rowCss: CSSObject = {
 
 const rowTextCss: CSSObject = {
 	display: 'grid',
-	gap: '0.15rem',
+	gap: spacing.xs,
 	minWidth: 0,
 	flex: '1 1 auto',
 }
@@ -417,7 +417,7 @@ const selectCss: CSSObject = {
 	width: 'auto',
 	minWidth: '12rem',
 	flex: '1 1 auto',
-	padding: '0.45rem 0.7rem',
+	padding: `${spacing.sm} ${spacing.sm}`,
 }
 
 const formCss: CSSObject = {

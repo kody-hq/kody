@@ -273,7 +273,7 @@ const backLinkCss = {
 	justifySelf: 'start',
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '0.4rem',
+	gap: spacing.sm,
 	fontSize: typography.fontSize.sm,
 	fontWeight: typography.fontWeight.semibold,
 	color: colors.primaryText,
@@ -306,7 +306,7 @@ const headCss = {
 	marginTop: spacing.lg,
 	display: 'flex',
 	alignItems: 'center',
-	gap: '0.85rem',
+	gap: spacing.md,
 	minWidth: 0,
 }
 
@@ -315,7 +315,7 @@ const titleCss = {
 	display: 'flex',
 	alignItems: 'center',
 	flexWrap: 'wrap' as const,
-	gap: '0.45rem',
+	gap: spacing.sm,
 	fontSize: 'clamp(1.5rem, 3.6vw, 2rem)',
 	fontWeight: 760,
 	letterSpacing: '-0.024em',
@@ -329,7 +329,7 @@ const titleCss = {
 const titleNameCss = {
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '0.75rem',
+	gap: spacing.md,
 	flexWrap: 'nowrap' as const,
 	minWidth: 0,
 	maxWidth: '100%',

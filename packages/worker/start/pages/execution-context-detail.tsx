@@ -1234,7 +1234,7 @@ function AccessRosterPanel(props: {
 			<ul
 				css={{
 					margin: 0,
-					paddingLeft: '1.2rem',
+					paddingLeft: spacing.md,
 					display: 'grid',
 					gap: spacing.xs,
 				}}
@@ -1267,7 +1267,7 @@ function AccessRosterPanel(props: {
 					<ul
 						css={{
 							margin: 0,
-							paddingLeft: '1.2rem',
+							paddingLeft: spacing.md,
 							display: 'grid',
 							gap: spacing.xs,
 						}}
@@ -1440,7 +1440,7 @@ function SharingPanel(props: {
 				<ul
 					css={{
 						margin: 0,
-						paddingLeft: '1.2rem',
+						paddingLeft: spacing.md,
 						display: 'grid',
 						gap: spacing.xs,
 					}}
@@ -1700,7 +1700,7 @@ function MachineAccessPanel(props: {
 										<ul
 											css={{
 												margin: 0,
-												paddingLeft: '1.2rem',
+												paddingLeft: spacing.md,
 												display: 'grid',
 												gap: spacing.xs,
 											}}
@@ -2207,7 +2207,7 @@ function AuditLog(props: {
 				<ul
 					css={{
 						margin: 0,
-						paddingLeft: '1.2rem',
+						paddingLeft: spacing.md,
 						display: 'grid',
 						gap: spacing.xs,
 					}}

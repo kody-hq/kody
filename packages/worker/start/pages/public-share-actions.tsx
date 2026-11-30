@@ -8,7 +8,7 @@ import {
 	preparePublicFileCopy,
 	copyPublicFileStep,
 } from '#start/server/public-file-copy'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { useHydrated } from '../components/use-hydrated.ts'
 
@@ -16,9 +16,9 @@ export const shareActionCss = {
 	display: 'inline-flex',
 	alignItems: 'center',
 	justifyContent: 'center',
-	gap: 7,
+	gap: spacing.sm,
 	minHeight: 34,
-	padding: '6px 10px',
+	padding: `${spacing.sm} ${spacing.sm}`,
 	border: 0,
 	borderRadius: 6,
 	font: 'inherit',
@@ -178,7 +178,11 @@ export function PublicShareActions({
 				disabled={!hydrated}
 				variant="primary"
 				size="lg"
-				css={{ fontSize: 13, padding: '7px 13px', whiteSpace: 'nowrap' }}
+				css={{
+					fontSize: 13,
+					padding: `${spacing.sm} ${spacing.md}`,
+					whiteSpace: 'nowrap',
+				}}
 				onClick={() => {
 					setMessage('')
 					setOpen(true)
@@ -198,8 +202,8 @@ export function PublicShareActions({
 						css={{
 							display: 'flex',
 							alignItems: 'center',
-							gap: 12,
-							padding: '18px 20px',
+							gap: spacing.md,
+							padding: `${spacing.md} ${spacing.lg}`,
 							borderBottom: `1px solid ${colors.border}`,
 						}}
 					>
@@ -215,11 +219,18 @@ export function PublicShareActions({
 							<ShareIcon kind="close" />
 						</button>
 					</header>
-					<div css={{ padding: 20, display: 'grid', gap: 18, fontSize: 13 }}>
+					<div
+						css={{
+							padding: spacing.lg,
+							display: 'grid',
+							gap: spacing.md,
+							fontSize: 13,
+						}}
+					>
 						<div
 							css={{
 								display: 'flex',
-								gap: 12,
+								gap: spacing.md,
 								alignItems: 'center',
 								minWidth: 0,
 							}}
@@ -247,7 +258,7 @@ export function PublicShareActions({
 									<strong>Save a copy</strong>
 									<p
 										css={{
-											margin: '6px 0 12px',
+											margin: `${spacing.sm} 0 ${spacing.md}`,
 											color: colors.textMuted,
 											lineHeight: 1.5,
 										}}
@@ -301,7 +312,7 @@ export function PublicShareActions({
 											css={{
 												display: 'block',
 												width: '100%',
-												marginTop: 10,
+												marginTop: spacing.sm,
 												accentColor: colors.primary,
 											}}
 										/>
@@ -321,7 +332,7 @@ export function PublicShareActions({
 								<div
 									css={{
 										borderTop: `1px solid ${colors.border}`,
-										paddingTop: 16,
+										paddingTop: spacing.md,
 									}}
 								>
 									<button
@@ -333,7 +344,7 @@ export function PublicShareActions({
 									</button>
 									<p
 										css={{
-											margin: '4px 0 0',
+											margin: `${spacing.xs} 0 0`,
 											fontSize: 12,
 											color: colors.textMuted,
 										}}

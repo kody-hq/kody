@@ -290,7 +290,7 @@ const packageDeleteCopyButtonCss = {
 	verticalAlign: '-0.2em',
 	width: '1.15rem',
 	height: '1.15rem',
-	marginInlineStart: '0.35rem',
+	marginInlineStart: spacing.xs,
 	padding: 0,
 	appearance: 'none' as const,
 	flex: 'none',

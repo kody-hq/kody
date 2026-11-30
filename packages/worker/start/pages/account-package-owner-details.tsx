@@ -72,7 +72,7 @@ function PackageAppLinks(props: { openHref: string | null }) {
 const packageAppLinkCss = {
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '0.35rem',
+	gap: spacing.xs,
 	color: colors.primaryText,
 	fontWeight: typography.fontWeight.semibold,
 	textDecoration: 'none',
@@ -656,7 +656,7 @@ function PackageOwnerDataWarning(props: {
 					<p css={{ margin: 0, fontWeight: typography.fontWeight.semibold }}>
 						Anyone with the URL could use these as the person this app runs as:
 					</p>
-					<ul css={{ margin: 0, paddingInlineStart: '1.25rem' }}>
+					<ul css={{ margin: 0, paddingInlineStart: spacing.lg }}>
 						{exposure.items.map((item) => (
 							<li
 								key={`${item.kind}:${item.name}:${item.detail ?? ''}`}

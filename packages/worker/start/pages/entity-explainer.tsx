@@ -11,6 +11,7 @@ import {
 	radius,
 	shadows,
 	typography,
+	spacing,
 } from '#universal/styles/tokens.ts'
 
 type EntityExplainerLink = {
@@ -464,7 +465,7 @@ const entityExplainerButtonCss: CSSObject = {
 	justifyContent: 'center',
 	width: '2.75rem',
 	height: '2.75rem',
-	marginInline: '-0.2rem',
+	marginInline: `calc(-1 * ${spacing.xs})`,
 	padding: 0,
 	border: 'none',
 	...getSquircleCss('md'),
@@ -493,9 +494,9 @@ const entityExplainerPanelCss: CSSObject = {
 	width: 'min(28rem, calc(100vw - 2.5rem))',
 	maxHeight: 'min(70dvh, 24rem)',
 	overflow: 'auto',
-	gap: '0.7rem',
-	margin: '0.45rem',
-	padding: '1rem 1.1rem',
+	gap: spacing.sm,
+	margin: spacing.sm,
+	padding: `${spacing.md} ${spacing.md}`,
 	border: `1px solid ${colors.border}`,
 	borderRadius: radius.lg,
 	background: colors.surface,

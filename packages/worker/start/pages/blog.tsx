@@ -8,7 +8,7 @@ import type {
 	BlogPostSummaryLoaderData,
 } from '#universal/loader-data.ts'
 import { routes } from '#universal/routes.ts'
-import { colors, transitions } from '#universal/styles/tokens.ts'
+import { colors, transitions, spacing } from '#universal/styles/tokens.ts'
 import {
 	getSurfaceCardCss,
 	hoverMq,
@@ -147,8 +147,7 @@ function renderFeaturedPostItem(post: BlogPostSummaryLoaderData) {
 const blogPageCss = {
 	maxWidth: '46rem',
 	marginInline: 'auto',
-	padding:
-		'clamp(3rem, 7vw, 5.5rem) clamp(1.25rem, 4vw, 2.5rem) clamp(4rem, 8vw, 6.5rem)',
+	padding: `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm})) clamp(${spacing.lg}, 4vw, ${spacing['2xl']}) clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 } satisfies CSSObject
 
 /* The shared page-head scaffold, pulled left for the editorial column; the
@@ -168,7 +167,7 @@ const blogHeadCss = {
 } satisfies CSSObject
 
 const rssLinkCss = {
-	marginTop: '1.2rem',
+	marginTop: spacing.md,
 	display: 'inline-flex',
 	fontSize: '0.92rem',
 	fontWeight: 550,
@@ -181,14 +180,14 @@ const rssLinkCss = {
 } satisfies CSSObject
 
 const listStatusCss = {
-	margin: 'clamp(2rem, 5vw, 3rem) 0 0',
+	margin: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']}) 0 0`,
 	color: colors.textMuted,
 	fontSize: '0.98rem',
 } satisfies CSSObject
 
 const featuredListCss = {
 	listStyle: 'none',
-	margin: 'clamp(2rem, 5vw, 2.8rem) 0 0',
+	margin: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']}) 0 0`,
 	padding: 0,
 } satisfies CSSObject
 
@@ -197,13 +196,13 @@ const seriesListCss = {
 	margin: 0,
 	padding: 0,
 	display: 'grid',
-	gap: '0.9rem',
+	gap: spacing.md,
 } satisfies CSSObject
 
 const seriesCardCss = {
 	...getSurfaceCardCss(),
 	display: 'block',
-	padding: 'clamp(1.1rem, 3vw, 1.5rem)',
+	padding: `clamp(${spacing.md}, 3vw, ${spacing.lg})`,
 	textDecoration: 'none',
 	color: 'inherit',
 	'&:hover h3': {
@@ -218,9 +217,9 @@ const featuredItemCss = {
 const featuredLinkCss = {
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1fr) clamp(130px, 20vw, 190px)',
-	gap: 'clamp(1.2rem, 3vw, 2.2rem)',
+	gap: `clamp(${spacing.md}, 3vw, ${spacing.xl})`,
 	alignItems: 'center',
-	padding: '0 0.2rem clamp(1.8rem, 4vw, 2.5rem)',
+	padding: `0 ${spacing.xs} clamp(${spacing.xl}, 4vw, ${spacing['2xl']})`,
 	textDecoration: 'none',
 	color: 'inherit',
 	'&:hover h2': {

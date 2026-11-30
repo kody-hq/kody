@@ -43,7 +43,7 @@ import {
 	type CommentCommand,
 } from '#universal/file-collaboration.ts'
 import type { FileMetadata } from '#universal/files.ts'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { fileAssetUrl } from '#universal/file-assets.ts'
 import { fileViewerKind } from '#universal/file-viewers.ts'
@@ -68,12 +68,12 @@ const control = {
 		outlineOffset: 2,
 	},
 	'&:disabled': { opacity: 0.4, cursor: 'default' },
-	padding: '4px 7px',
+	padding: `${spacing.xs} ${spacing.sm}`,
 	minHeight: 28,
 	fontSize: typography.fontSize.xs,
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: 6,
+	gap: spacing.sm,
 }
 const time = (value: number) => {
 	const minutes = Math.max(0, Math.floor((Date.now() - value) / 60000))
@@ -530,7 +530,7 @@ function CollaborationView({
 			css={{
 				display: 'flex',
 				alignItems: 'center',
-				gap: 7,
+				gap: spacing.sm,
 				position: 'relative',
 			}}
 		>
@@ -609,10 +609,12 @@ function CollaborationView({
 							>
 								<Popover.Popup
 									aria-label="File sync details"
-									css={{ ...overlayPopupCss, width: 320, padding: 12 }}
+									css={{ ...overlayPopupCss, width: 320, padding: spacing.md }}
 								>
-									<p css={{ margin: '0 0 8px' }}>{state.message}</p>
-									<div css={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+									<p css={{ margin: `0 0 ${spacing.sm}` }}>{state.message}</p>
+									<div
+										css={{ display: 'flex', flexWrap: 'wrap', gap: spacing.xs }}
+									>
 										<button css={control} onClick={() => client.retry()}>
 											Retry sync
 										</button>
@@ -674,7 +676,7 @@ function CollaborationView({
 						right: 0,
 						zIndex: 40,
 						width: 260,
-						padding: 12,
+						padding: spacing.md,
 						border: `1px solid ${colors.border}`,
 						borderRadius: 8,
 						background: colors.surface,
@@ -686,7 +688,7 @@ function CollaborationView({
 							display: 'flex',
 							justifyContent: 'space-between',
 							alignItems: 'center',
-							marginBottom: 8,
+							marginBottom: spacing.sm,
 						}}
 					>
 						<strong>People & agents</strong>
@@ -704,8 +706,8 @@ function CollaborationView({
 							css={{
 								display: 'flex',
 								justifyContent: 'space-between',
-								gap: 8,
-								paddingBlock: 5,
+								gap: spacing.sm,
+								paddingBlock: spacing.xs,
 							}}
 						>
 							<span>
@@ -719,7 +721,9 @@ function CollaborationView({
 									</small>
 								)}
 							</span>
-							<div css={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+							<div
+								css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
+							>
 								<small css={{ color: colors.textMuted }}>
 									{isActive(p.id)
 										? (live.get(p.id)?.state ?? 'working')
@@ -825,7 +829,7 @@ function CollaborationView({
 							}}
 						>
 							{props.title && (
-								<div css={{ marginBottom: 24 }}>{props.title}</div>
+								<div css={{ marginBottom: spacing.lg }}>{props.title}</div>
 							)}
 							{isVideo || isAudio ? (
 								<VideoCommentPlayer
@@ -902,7 +906,7 @@ function CollaborationView({
 								<button
 									css={{
 										...control,
-										marginTop: 12,
+										marginTop: spacing.md,
 										alignSelf: 'start',
 										flexShrink: 0,
 									}}

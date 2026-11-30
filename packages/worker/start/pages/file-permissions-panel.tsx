@@ -3,7 +3,7 @@ import { Dialog } from '../components/dialog.tsx'
 import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
 	assetCacheControls,
 	defaultFileAssetSettings,
@@ -43,11 +43,11 @@ const button = {
 	border: 0,
 	background: 'transparent',
 	color: colors.text,
-	padding: '7px 10px',
+	padding: `${spacing.sm} ${spacing.sm}`,
 	display: 'inline-flex',
 	alignItems: 'center',
 	justifyContent: 'center',
-	gap: 7,
+	gap: spacing.sm,
 	minHeight: 32,
 	textDecoration: 'none',
 	'&:focus-visible': {
@@ -68,7 +68,7 @@ const linkField = {
 	display: 'flex',
 	flexWrap: 'wrap' as const,
 	alignItems: 'center',
-	gap: 6,
+	gap: spacing.sm,
 }
 const linkInput = {
 	width: 'auto',
@@ -108,16 +108,16 @@ function CustomAccess({
 				aria-label={`Custom permissions for ${label}`}
 				css={{
 					border: 0,
-					margin: '8px 0',
+					margin: `${spacing.sm} 0`,
 					padding: 0,
 					display: 'grid',
-					gap: 8,
+					gap: spacing.sm,
 				}}
 			>
 				{filePermissionOptions.map((option) => (
 					<label
 						key={option.permission}
-						css={{ display: 'flex', alignItems: 'center', gap: 8 }}
+						css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
 					>
 						<Checkbox
 							checked={selected.includes(option.permission)}
@@ -166,7 +166,7 @@ function AccessSelect({
 				width: 'auto',
 				minWidth: 130,
 				maxWidth: '100%',
-				padding: '7px 32px 7px 10px',
+				padding: `${spacing.sm} ${spacing.xl} ${spacing.sm} ${spacing.sm}`,
 				fontSize: 13,
 			}}
 			onChange={(event) => onChange(event.target.value as Preset)}
@@ -296,8 +296,8 @@ export default function FilePermissionsPanel({
 				css={{
 					display: 'flex',
 					alignItems: 'center',
-					gap: 12,
-					padding: '16px 20px',
+					gap: spacing.md,
+					padding: `${spacing.md} ${spacing.lg}`,
 					borderBottom: `1px solid ${colors.border}`,
 				}}
 			>
@@ -323,7 +323,7 @@ export default function FilePermissionsPanel({
 			>
 				<TabList
 					aria-label="File settings"
-					css={{ paddingInline: 20, flexShrink: 0 }}
+					css={{ paddingInline: spacing.lg, flexShrink: 0 }}
 				>
 					<Tab name="sharing">Sharing</Tab>
 					<Tab name="details">Details</Tab>
@@ -335,14 +335,18 @@ export default function FilePermissionsPanel({
 						overflowY: 'auto',
 						minHeight: 0,
 						flex: 1,
-						padding: 20,
+						padding: spacing.lg,
 						display: 'grid',
 						alignContent: 'start',
-						gap: 18,
+						gap: spacing.md,
 						fontSize: 13,
-						'& h3': { margin: '0 0 12px', fontSize: 13, fontWeight: 650 },
+						'& h3': {
+							margin: `0 0 ${spacing.md}`,
+							fontSize: 13,
+							fontWeight: 650,
+						},
 						'& p': {
-							margin: '8px 0',
+							margin: `${spacing.sm} 0`,
 							color: colors.textMuted,
 							fontSize: 12,
 							lineHeight: 1.5,
@@ -367,7 +371,7 @@ export default function FilePermissionsPanel({
 											margin: 0,
 											display: 'grid',
 											gridTemplateColumns: '90px 1fr',
-											gap: '8px 12px',
+											gap: `${spacing.sm} ${spacing.md}`,
 											'& dt': { color: colors.textMuted },
 											'& dd': { margin: 0, overflowWrap: 'anywhere' },
 										}}
@@ -406,7 +410,7 @@ export default function FilePermissionsPanel({
 										hidden={tab !== 'sharing'}
 										css={{
 											borderBottom: `1px solid ${colors.border}`,
-											paddingBottom: 20,
+											paddingBottom: spacing.lg,
 										}}
 									>
 										<h3>People &amp; teams</h3>
@@ -417,15 +421,15 @@ export default function FilePermissionsPanel({
 													display: 'grid',
 													gridTemplateColumns: 'minmax(0, 1fr) auto auto',
 													alignItems: 'center',
-													gap: 8,
-													paddingBlock: 7,
+													gap: spacing.sm,
+													paddingBlock: spacing.sm,
 												}}
 											>
 												<div
 													css={{
 														display: 'flex',
 														alignItems: 'center',
-														gap: 10,
+														gap: spacing.sm,
 														minWidth: 0,
 													}}
 												>
@@ -560,7 +564,11 @@ export default function FilePermissionsPanel({
 													setInviteEmail('')
 												})
 											}}
-											css={{ marginTop: 12, display: 'grid', gap: 8 }}
+											css={{
+												marginTop: spacing.md,
+												display: 'grid',
+												gap: spacing.sm,
+											}}
 										>
 											{recipientOptions.length > 1 && (
 												<Combobox
@@ -589,7 +597,13 @@ export default function FilePermissionsPanel({
 													required
 												/>
 											)}
-											<div css={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+											<div
+												css={{
+													display: 'flex',
+													flexWrap: 'wrap',
+													gap: spacing.sm,
+												}}
+											>
 												<AccessSelect
 													label="New collaborator access"
 													value={preset}
@@ -610,7 +624,7 @@ export default function FilePermissionsPanel({
 											</div>
 										</form>
 										{inviteLink && (
-											<div css={{ marginTop: 12 }}>
+											<div css={{ marginTop: spacing.md }}>
 												<div css={linkField}>
 													<Input
 														aria-label="Invitation link"
@@ -629,7 +643,7 @@ export default function FilePermissionsPanel({
 												</div>
 												<p
 													css={{
-														margin: '6px 0 0',
+														margin: `${spacing.sm} 0 0`,
 														color: colors.textMuted,
 														fontSize: 12,
 													}}
@@ -645,8 +659,8 @@ export default function FilePermissionsPanel({
 												css={{
 													display: 'flex',
 													alignItems: 'center',
-													gap: 8,
-													paddingTop: 12,
+													gap: spacing.sm,
+													paddingTop: spacing.md,
 												}}
 											>
 												<div css={{ flex: 1 }}>
@@ -743,7 +757,7 @@ export default function FilePermissionsPanel({
 											{data.ancestors
 												.filter((parent) => parent.grants.length)
 												.map((parent) => (
-													<div key={parent.id} css={{ marginTop: 10 }}>
+													<div key={parent.id} css={{ marginTop: spacing.sm }}>
 														<SiteLink
 															href={`/@${orgSlug}/-/files?file=${parent.id}`}
 															onClick={onClose}
@@ -772,12 +786,16 @@ export default function FilePermissionsPanel({
 										hidden={tab !== 'sharing'}
 										css={{
 											borderTop: `1px solid ${colors.border}`,
-											paddingTop: 20,
+											paddingTop: spacing.lg,
 										}}
 									>
 										<h3>Public link</h3>
 										<div
-											css={{ display: 'flex', alignItems: 'center', gap: 8 }}
+											css={{
+												display: 'flex',
+												alignItems: 'center',
+												gap: spacing.sm,
+											}}
 										>
 											<span css={{ flex: 1 }}>
 												{restrictedParent
@@ -870,8 +888,8 @@ export default function FilePermissionsPanel({
 												css={{
 													display: 'flex',
 													alignItems: 'center',
-													gap: 8,
-													marginTop: 8,
+													gap: spacing.sm,
+													marginTop: spacing.sm,
 												}}
 											>
 												<SiteLink
@@ -906,10 +924,10 @@ export default function FilePermissionsPanel({
 												role="group"
 												aria-label="Replace public link"
 												css={{
-													padding: 12,
+													padding: spacing.md,
 													background: colors.background,
 													borderRadius: 6,
-													marginTop: 10,
+													marginTop: spacing.sm,
 												}}
 											>
 												<p>The existing link will stop working.</p>
@@ -950,7 +968,7 @@ export default function FilePermissionsPanel({
 											hidden={tab !== 'sharing'}
 											css={{
 												borderTop: `1px solid ${colors.border}`,
-												paddingTop: 20,
+												paddingTop: spacing.lg,
 											}}
 										>
 											<h3>Asset URLs</h3>
@@ -1120,7 +1138,7 @@ export default function FilePermissionsPanel({
 							css={{
 								color: colors.danger,
 								overflowWrap: 'anywhere',
-								margin: '12px 0 0',
+								margin: `${spacing.md} 0 0`,
 							}}
 						>
 							{error}
@@ -1132,10 +1150,10 @@ export default function FilePermissionsPanel({
 			<footer
 				css={{
 					display: 'flex',
-					gap: 8,
+					gap: spacing.sm,
 					justifyContent: 'space-between',
 					alignItems: 'center',
-					padding: '12px 20px',
+					padding: `${spacing.md} ${spacing.lg}`,
 					borderTop: `1px solid ${colors.border}`,
 					flexShrink: 0,
 				}}

@@ -3,7 +3,7 @@ import type { CSSObject } from '@emotion/react'
 import type { CSSProperties } from 'react'
 import type { DocsConnectLoaderData } from '#universal/loader-data.ts'
 import { docHref } from '#universal/docs-nav.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
 	articleMeasure,
 	pageHeadCss,
@@ -109,7 +109,7 @@ export function DocsConnectRoute({
 const connectPageCss = {
 	maxWidth: articleMeasure,
 	minWidth: 0,
-	padding: 'clamp(2.5rem, 6vw, 4rem) 0 clamp(4rem, 8vw, 6.5rem)',
+	padding: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) 0 clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 } satisfies CSSObject
 
 const connectEyebrowCss = {
@@ -131,12 +131,12 @@ const connectHeadCss = {
 	textAlign: 'left' as const,
 	'& h1': {
 		...pageHeadCss['& h1'],
-		margin: '0.6rem 0 0',
+		margin: `${spacing.sm} 0 0`,
 		fontSize: 'clamp(2.1rem, 5vw, 3rem)',
 	},
 	'& > p': {
 		...pageHeadCss['& > p'],
-		margin: '1rem 0 0',
+		margin: `${spacing.md} 0 0`,
 	},
 	'& > p:first-of-type': connectEyebrowCss,
 	'& > p:last-of-type': connectHintCss,
@@ -149,7 +149,7 @@ const connectHeadCss = {
 
 const relatedLinkCss = {
 	display: 'block',
-	padding: '1.05rem 0',
+	padding: `${spacing.md} 0`,
 	textDecoration: 'none',
 	color: 'inherit',
 	'& strong': {
@@ -162,7 +162,7 @@ const relatedLinkCss = {
 
 const relatedSummaryCss = {
 	display: 'block',
-	marginTop: '0.35rem',
+	marginTop: spacing.xs,
 	color: colors.textMuted,
 	fontSize: '0.95rem',
 	lineHeight: 1.5,

@@ -6,7 +6,12 @@ import type { CSSObject } from '@emotion/react'
 import type { ReactNode } from 'react'
 import { SiteLink } from '../components/site-link.tsx'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
-import { colors, radius, typography } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	radius,
+	typography,
+	spacing,
+} from '#universal/styles/tokens.ts'
 import {
 	getAccentCalloutCss,
 	nativeDisclosureCss,
@@ -297,7 +302,7 @@ export function PluginPrimaryInstall(props: {
 
 const deepLinkCss: CSSObject = {
 	display: 'grid',
-	gap: '0.45rem',
+	gap: spacing.sm,
 	justifyItems: 'start',
 }
 
@@ -310,7 +315,7 @@ const pluginAlternativeCss: CSSObject = {
 	display: 'flex',
 	flexWrap: 'wrap' as const,
 	alignItems: 'center',
-	gap: '0.35rem 0.5rem',
+	gap: `${spacing.xs} ${spacing.sm}`,
 	margin: 0,
 	color: colors.textMuted,
 	fontSize: '0.88rem',
@@ -334,8 +339,8 @@ const snippetHeadCss: CSSObject = {
 	display: 'flex',
 	justifyContent: 'space-between',
 	alignItems: 'center',
-	gap: '0.6rem',
-	padding: '0.5rem 0.6rem 0.5rem 1.1rem',
+	gap: spacing.sm,
+	padding: `${spacing.sm} ${spacing.sm} ${spacing.sm} ${spacing.md}`,
 	borderBottom: `1px solid color-mix(in srgb, ${colors.border} 65%, ${colors.surface})`,
 	'@media (max-width: 720px)': {
 		flexWrap: 'wrap' as const,
@@ -355,18 +360,18 @@ const snippetActionCss: CSSObject = {
 	flexWrap: 'wrap' as const,
 	alignItems: 'center',
 	justifyContent: 'flex-end',
-	gap: '0.4rem',
+	gap: spacing.sm,
 	'& > button, & > a': {
 		fontSize: '0.88rem',
-		padding: '0.5rem 1rem',
+		padding: `${spacing.sm} ${spacing.md}`,
 	},
 }
 
 const appIconBodyCss: CSSObject = {
 	display: 'grid',
 	justifyItems: 'start',
-	gap: '0.75rem',
-	padding: '1rem 1.2rem',
+	gap: spacing.md,
+	padding: `${spacing.md} ${spacing.md}`,
 }
 
 const appIconImgCss: CSSObject = {
@@ -388,7 +393,7 @@ const appIconHintCss: CSSObject = {
 const snippetPreCss: CSSObject = {
 	'& pre': {
 		margin: 0,
-		padding: '1rem 1.2rem',
+		padding: `${spacing.md} ${spacing.md}`,
 		font: '500 0.92rem/1.6 ui-monospace, "SF Mono", Menlo, monospace',
 		whiteSpace: 'pre-wrap' as const,
 		wordBreak: 'break-word' as const,
@@ -412,7 +417,7 @@ function getClientNoteCss(accentColor: string) {
 	return {
 		...getAccentCalloutCss({ accentColor }),
 		margin: 0,
-		padding: '0.55rem 0.85rem',
+		padding: `${spacing.sm} ${spacing.md}`,
 		backgroundColor: `oklch(from ${accentColor} l c h / 0.08)`,
 		color: colors.textMuted,
 		fontSize: typography.fontSize.sm,
@@ -429,15 +434,15 @@ const clientCautionCss = getClientNoteCss(warningAccent)
 const mcpSetupNoteParagraphCss: CSSObject = {
 	margin: 0,
 	'& + &': {
-		marginTop: '0.4rem',
+		marginTop: spacing.sm,
 	},
 }
 
 const mcpSetupStepsCss: CSSObject = {
 	margin: 0,
-	paddingLeft: '1.35rem',
+	paddingLeft: spacing.lg,
 	display: 'grid',
-	gap: '0.35rem',
+	gap: spacing.xs,
 	color: colors.text,
 	lineHeight: 1.5,
 	maxWidth: '72ch',

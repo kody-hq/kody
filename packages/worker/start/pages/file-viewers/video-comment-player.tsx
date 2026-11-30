@@ -4,7 +4,7 @@ import { useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import { useHotkeys } from '@tanstack/react-hotkeys'
 import { appHotkeys, mediaSeekDigits } from '../../commands/hotkeys.ts'
 import { ShortcutContext } from '../../commands/shortcut-context.tsx'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { videoTime, type FileThread } from '#universal/file-collaboration.ts'
 import { CommentIcon } from '../file-comments.tsx'
 
@@ -12,7 +12,7 @@ const button = {
 	background: 'transparent',
 	border: 0,
 	borderRadius: 5,
-	padding: '5px 8px',
+	padding: `${spacing.xs} ${spacing.sm}`,
 	color: 'inherit',
 	cursor: 'pointer',
 	font: 'inherit',
@@ -297,13 +297,13 @@ export function VideoCommentPlayer({
 						background: '#101114',
 					}}
 				/>
-				<div css={{ padding: '8px 12px 10px' }}>
+				<div css={{ padding: `${spacing.sm} ${spacing.md} ${spacing.sm}` }}>
 					<div
 						css={{
 							position: 'relative',
 							display: 'grid',
-							marginInline: 7,
-							paddingTop: 24,
+							marginInline: spacing.sm,
+							paddingTop: spacing.lg,
 						}}
 					>
 						<input
@@ -322,7 +322,7 @@ export function VideoCommentPlayer({
 							}}
 							css={{
 								width: 'calc(100% + 14px)',
-								margin: '0 -7px',
+								margin: `0 calc(-1 * ${spacing.sm})`,
 								height: 20,
 								accentColor: colors.primary,
 								cursor: 'pointer',
@@ -375,7 +375,7 @@ export function VideoCommentPlayer({
 						css={{
 							display: 'flex',
 							alignItems: 'center',
-							gap: 5,
+							gap: spacing.xs,
 							flexWrap: 'wrap',
 							fontSize: 12,
 						}}
@@ -436,7 +436,7 @@ export function VideoCommentPlayer({
 								css={{
 									...button,
 									display: 'inline-flex',
-									gap: 6,
+									gap: spacing.sm,
 									alignItems: 'center',
 									color: colors.primary,
 									background: colors.primarySoft,
@@ -458,7 +458,11 @@ export function VideoCommentPlayer({
 					{error && (
 						<p
 							role="status"
-							css={{ color: colors.danger, margin: '6px 8px 0', fontSize: 12 }}
+							css={{
+								color: colors.danger,
+								margin: `${spacing.sm} ${spacing.sm} 0`,
+								fontSize: 12,
+							}}
 						>
 							{error}
 						</p>

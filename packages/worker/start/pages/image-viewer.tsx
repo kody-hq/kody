@@ -8,7 +8,7 @@ import { useCallback, useContext, useRef, useState } from 'react'
 import { useLayoutMeasure } from '../lib/primitives.ts'
 import { FileAnchorContext } from './file-anchor-context.ts'
 import { FileAnchorMarker } from './file-anchor-markers.tsx'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 
 const control = {
 	display: 'inline-grid',
@@ -21,7 +21,7 @@ const control = {
 	color: colors.text,
 	font: 'inherit',
 	cursor: 'pointer',
-	padding: '0 7px',
+	padding: `0 ${spacing.sm}`,
 	'&:hover': {
 		background: `color-mix(in srgb, ${colors.text} 8%, transparent)`,
 	},
@@ -236,8 +236,8 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 						alignItems: 'center',
 						justifyContent: 'center',
 						flexWrap: 'wrap',
-						gap: 3,
-						padding: '5px 10px',
+						gap: spacing.xs,
+						padding: `${spacing.xs} ${spacing.sm}`,
 						fontSize: typography.fontSize.xs,
 						borderBottom: `1px solid ${colors.borderSubtle}`,
 						flexShrink: 0,
@@ -323,7 +323,7 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 					</button>
 				</div>
 				{error && (
-					<p role="status" css={{ margin: 8 }}>
+					<p role="status" css={{ margin: spacing.sm }}>
 						{error}
 					</p>
 				)}

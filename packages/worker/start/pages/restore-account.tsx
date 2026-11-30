@@ -6,7 +6,7 @@ import {
 	leaveAccountRecovery,
 	restoreDeletedAccount,
 } from '#start/server/auth-mutations'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { Button } from '../components/button.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import { useHydrated } from '../components/use-hydrated.ts'
@@ -261,13 +261,13 @@ const panelCss: CSSObject = {
 	display: 'flex',
 	flexDirection: 'column',
 	justifyContent: 'center',
-	gap: '2rem',
-	padding: 'clamp(1.5rem, 4vw, 3rem)',
+	gap: spacing.xl,
+	padding: `clamp(${spacing.lg}, 4vw, ${spacing['2xl']})`,
 	position: 'relative',
 	backgroundColor: colors.surface,
 	[mobileMq]: {
 		justifyContent: 'flex-start',
-		paddingTop: 'clamp(1.75rem, 6vw, 2.75rem)',
+		paddingTop: `clamp(${spacing.xl}, 6vw, ${spacing['2xl']})`,
 	},
 }
 
@@ -276,7 +276,7 @@ const cardCss: CSSObject = {
 	marginInline: 'auto',
 	display: 'flex',
 	flexDirection: 'column',
-	gap: '1.7rem',
+	gap: spacing.lg,
 }
 
 const headCss: CSSObject = {
@@ -287,7 +287,7 @@ const headCss: CSSObject = {
 		letterSpacing: '-0.025em',
 		lineHeight: 1.05,
 	},
-	'& p': { margin: '0.75rem 0 0', color: colors.textMuted },
+	'& p': { margin: `${spacing.md} 0 0`, color: colors.textMuted },
 	'& strong': { color: colors.text, overflowWrap: 'anywhere' },
 	[mobileMq]: { textAlign: 'center' },
 }
@@ -295,12 +295,12 @@ const headCss: CSSObject = {
 const actionsCss: CSSObject = {
 	display: 'flex',
 	flexDirection: 'column',
-	gap: '0.75rem',
+	gap: spacing.md,
 }
 
 const footCss: CSSObject = {
 	borderTop: `1px solid ${colors.border}`,
-	paddingTop: '1.3rem',
+	paddingTop: spacing.lg,
 	'& p': {
 		margin: 0,
 		fontSize: '0.95rem',
@@ -313,11 +313,11 @@ const footCss: CSSObject = {
 		textAlign: 'center',
 		cursor: 'pointer',
 	},
-	'& details p': { marginTop: '0.75rem' },
+	'& details p': { marginTop: spacing.md },
 	'& details form': {
 		display: 'flex',
 		justifyContent: 'center',
-		marginTop: '0.75rem',
+		marginTop: spacing.md,
 	},
 }
 
@@ -325,8 +325,8 @@ const confirmRowCss: CSSObject = {
 	display: 'flex',
 	flexWrap: 'wrap',
 	justifyContent: 'center',
-	gap: '0.6rem',
-	marginTop: '0.9rem',
+	gap: spacing.sm,
+	marginTop: spacing.md,
 }
 
 const linkButtonCss: CSSObject = {

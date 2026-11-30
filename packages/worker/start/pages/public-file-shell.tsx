@@ -1,7 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { WorkspaceEmptyFolder } from './workspace-empty-folder.tsx'
 import type { ReactNode } from 'react'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { workspaceDirectoryMediaType } from '#universal/workspace-page.ts'
 import { kodyLogoOutlinedSvgMarkup } from '../brand/kody-logo.ts'
 import { SiteLink } from '../components/site-link.tsx'
@@ -68,14 +68,14 @@ export function PublicFileShell({
 				css={{
 					display: 'flex',
 					alignItems: 'center',
-					gap: 16,
-					padding: '10px 20px',
+					gap: spacing.md,
+					padding: `${spacing.sm} ${spacing.lg}`,
 					borderBottom: `1px solid ${colors.border}`,
 					flexShrink: 0,
 					minWidth: 0,
 					'@media(max-width:600px)': {
-						padding: '8px 12px',
-						gap: 8,
+						padding: `${spacing.sm} ${spacing.md}`,
+						gap: spacing.sm,
 						flexWrap: 'wrap',
 					},
 				}}
@@ -98,7 +98,7 @@ export function PublicFileShell({
 					css={{
 						display: 'flex',
 						alignItems: 'center',
-						gap: 7,
+						gap: spacing.sm,
 						minWidth: 0,
 						flex: 1,
 						overflowX: 'auto',
@@ -117,7 +117,7 @@ export function PublicFileShell({
 							key={item.id}
 							css={{
 								display: 'inline-flex',
-								gap: 7,
+								gap: spacing.sm,
 								alignItems: 'center',
 								minWidth: 0,
 								maxWidth:
@@ -161,7 +161,7 @@ export function PublicFileShell({
 				<div
 					css={{
 						display: 'flex',
-						gap: 5,
+						gap: spacing.xs,
 						alignItems: 'center',
 						marginLeft: 'auto',
 					}}
@@ -192,15 +192,15 @@ export function PublicFileShell({
 							maxWidth: 1040,
 							boxSizing: 'border-box',
 							marginInline: 'auto',
-							padding: 'clamp(18px, 4vw, 32px) clamp(14px, 4vw, 24px)',
+							padding: `clamp(${spacing.md}, 4vw, ${spacing.xl}) clamp(${spacing.md}, 4vw, ${spacing.lg})`,
 						}}
 					>
 						<div
 							css={{
 								display: 'flex',
-								gap: 12,
+								gap: spacing.md,
 								alignItems: 'center',
-								marginBottom: 24,
+								marginBottom: spacing.lg,
 							}}
 						>
 							<ShareIcon kind="folder" />
@@ -225,9 +225,9 @@ export function PublicFileShell({
 										href={href(item.id)}
 										css={{
 											display: 'flex',
-											gap: 12,
+											gap: spacing.md,
 											alignItems: 'center',
-											padding: '13px 8px',
+											padding: `${spacing.md} ${spacing.sm}`,
 											borderBottom: `1px solid ${colors.borderSubtle}`,
 											fontSize: 14,
 											color: colors.text,
@@ -257,7 +257,13 @@ export function PublicFileShell({
 								))
 							)}
 						</div>
-						<p css={{ color: colors.textMuted, fontSize: 12, marginTop: 20 }}>
+						<p
+							css={{
+								color: colors.textMuted,
+								fontSize: 12,
+								marginTop: spacing.lg,
+							}}
+						>
 							Shared by @{scope.orgSlug}
 						</p>
 					</div>
@@ -271,10 +277,10 @@ export function PublicFileShell({
 									maxWidth: 880,
 									width: '100%',
 									boxSizing: 'border-box',
-									padding: '12px 28px 32px',
+									padding: `${spacing.md} ${spacing.xl} ${spacing.xl}`,
 									marginInline: 'auto',
 									display: 'grid',
-									gap: 4,
+									gap: spacing.xs,
 								}}
 							>
 								{items.map((item) => (
@@ -317,7 +323,7 @@ export function SharedFileUnavailable() {
 				placeItems: 'center',
 				background: colors.background,
 				color: colors.text,
-				padding: 24,
+				padding: spacing.lg,
 				boxSizing: 'border-box',
 			}}
 		>
@@ -329,7 +335,9 @@ export function SharedFileUnavailable() {
 						__html: kodyLogoOutlinedSvgMarkup('currentColor'),
 					}}
 				/>
-				<h1 css={{ fontSize: 22, marginTop: 28 }}>This link is unavailable</h1>
+				<h1 css={{ fontSize: 22, marginTop: spacing.xl }}>
+					This link is unavailable
+				</h1>
 				<p css={{ fontSize: 14, lineHeight: 1.6, color: colors.textMuted }}>
 					Ask the sender for a new link or a direct invitation.
 				</p>

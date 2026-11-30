@@ -222,7 +222,7 @@ const actionsCss = {
 }
 const stepsCss = {
 	margin: 0,
-	paddingLeft: '1.25rem',
+	paddingLeft: spacing.lg,
 	display: 'grid',
 	gap: spacing.xs,
 	color: colors.text,

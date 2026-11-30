@@ -271,7 +271,7 @@ const personTextCss: CSSObject = {
 
 const allowsCss: CSSObject = {
 	margin: 0,
-	paddingLeft: '1.1rem',
+	paddingLeft: spacing.md,
 	display: 'grid',
 	gap: '0.1rem',
 	fontSize: typography.fontSize.sm,

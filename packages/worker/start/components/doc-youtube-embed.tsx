@@ -3,7 +3,7 @@ import type { CSSObject } from '@emotion/react'
 
 import { YouTubeLightPlayer } from './youtube-light-player.tsx'
 import { docYoutubeWatchUrl } from '#universal/doc-youtube.ts'
-import { colors, radius } from '#universal/styles/tokens.ts'
+import { colors, radius, spacing } from '#universal/styles/tokens.ts'
 
 /**
  * Docs figure for a `[!WATCH]` block: click-to-play lite player (poster
@@ -50,7 +50,7 @@ export function DocYoutubeEmbed({
 }
 
 const figureCss = {
-	margin: '1.15rem 0 0',
+	margin: `${spacing.md} 0 0`,
 } satisfies CSSObject
 
 const stageCss = {
@@ -74,7 +74,7 @@ const verticalStageCss = {
 } satisfies CSSObject
 
 const captionCss = {
-	margin: '0.55rem 0 0',
+	margin: `${spacing.sm} 0 0`,
 	maxWidth: '62ch',
 	color: colors.textMuted,
 	fontSize: '0.95rem',

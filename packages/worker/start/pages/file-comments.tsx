@@ -9,7 +9,7 @@ import {
 	useHotkeys,
 	formatForDisplay,
 } from '@tanstack/react-hotkeys'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { Combobox } from '../components/combobox.tsx'
 import {
 	type CollaborationActor,
@@ -32,9 +32,9 @@ const commentButtonCss = {
 	display: 'inline-flex',
 	alignItems: 'center',
 	justifyContent: 'center',
-	gap: 6,
+	gap: spacing.sm,
 	minHeight: 28,
-	padding: '4px 7px',
+	padding: `${spacing.xs} ${spacing.sm}`,
 	border: 0,
 	borderRadius: 5,
 	background: 'transparent',
@@ -324,7 +324,7 @@ function CommentComposer({
 			}}
 			css={{
 				position: 'relative',
-				padding: 10,
+				padding: spacing.sm,
 				border: `1px solid ${colors.border}`,
 				borderRadius: 8,
 				background: colors.surface,
@@ -334,7 +334,7 @@ function CommentComposer({
 				},
 			}}
 		>
-			<div css={{ display: 'flex', gap: 9, alignItems: 'start' }}>
+			<div css={{ display: 'flex', gap: spacing.sm, alignItems: 'start' }}>
 				<Avatar actor={actor} />
 				{/* oxlint-disable-next-line kody-custom/no-raw-form-control -- borderless composer inside its own frame */}
 				<textarea
@@ -379,7 +379,7 @@ function CommentComposer({
 						boxSizing: 'border-box',
 						resize: 'none',
 						border: 0,
-						padding: '3px 0',
+						padding: `${spacing.xs} 0`,
 						background: 'transparent',
 						color: colors.text,
 						font: 'inherit',
@@ -400,8 +400,8 @@ function CommentComposer({
 						bottom: '100%',
 						left: 0,
 						right: 0,
-						marginBottom: 5,
-						padding: 4,
+						marginBottom: spacing.xs,
+						padding: spacing.xs,
 						borderRadius: 8,
 						border: `1px solid ${colors.border}`,
 						background: colors.surface,
@@ -433,7 +433,12 @@ function CommentComposer({
 				</div>
 			)}
 			<div
-				css={{ display: 'flex', alignItems: 'center', gap: 6, paddingTop: 5 }}
+				css={{
+					display: 'flex',
+					alignItems: 'center',
+					gap: spacing.sm,
+					paddingTop: spacing.xs,
+				}}
 			>
 				<button
 					type="button"
@@ -475,7 +480,7 @@ function CommentComposer({
 					disabled={!value.trim() || sending}
 					css={{
 						...commentButtonCss,
-						padding: 5,
+						padding: spacing.xs,
 						minHeight: 25,
 						color: value.trim() ? colors.text : colors.textMuted,
 						background: value.trim() ? colors.primarySoft : 'transparent',
@@ -768,7 +773,7 @@ export function FileComments({
 			css={{
 				minWidth: 0,
 				position: 'relative',
-				paddingInlineStart: 14,
+				paddingInlineStart: spacing.md,
 				borderInlineStart: `1px solid ${colors.border}`,
 				fontSize: 13,
 				outline: 'none',
@@ -781,7 +786,7 @@ export function FileComments({
 					inset: 'auto 0 0',
 					maxHeight: 'min(75dvh, 640px)',
 					overflowY: 'auto',
-					padding: '0 16px max(16px, env(safe-area-inset-bottom))',
+					padding: `0 ${spacing.md} max(${spacing.md}, env(safe-area-inset-bottom))`,
 					border: `1px solid ${colors.border}`,
 					borderRadius: '14px 14px 0 0',
 					background: colors.surface,
@@ -793,7 +798,7 @@ export function FileComments({
 			<div
 				css={{
 					display: 'flex',
-					gap: 6,
+					gap: spacing.sm,
 					alignItems: 'center',
 					minHeight: 42,
 					position: 'sticky',
@@ -815,7 +820,11 @@ export function FileComments({
 					{unread.size > 0 && (
 						<span
 							aria-label={`${unread.size} unread discussions`}
-							css={{ marginLeft: 6, color: colors.primary, fontSize: 10 }}
+							css={{
+								marginLeft: spacing.sm,
+								color: colors.primary,
+								fontSize: 10,
+							}}
 						>
 							{unread.size}
 						</span>
@@ -872,7 +881,7 @@ export function FileComments({
 						display: 'flex',
 						alignItems: 'center',
 						justifyContent: 'space-between',
-						padding: '8px 0',
+						padding: `${spacing.sm} 0`,
 						fontSize: 12,
 						color: colors.textMuted,
 					}}
@@ -926,7 +935,7 @@ export function FileComments({
 									display: 'block',
 									textAlign: 'left',
 									width: '100%',
-									padding: '10px 12px',
+									padding: `${spacing.sm} ${spacing.md}`,
 									borderBottom: `1px solid ${colors.border}`,
 									borderRadius: '8px 8px 0 0',
 									color: colors.textMuted,
@@ -959,7 +968,7 @@ export function FileComments({
 								<span
 									css={{
 										display: 'block',
-										paddingLeft: 8,
+										paddingLeft: spacing.sm,
 										borderLeft: '2px solid #d3a64a',
 										maxHeight: '3lh',
 										overflow: 'hidden',
@@ -976,7 +985,7 @@ export function FileComments({
 								{(selected.outdated || selected.resolvedAt) && (
 									<div
 										css={{
-											padding: '8px 12px 0',
+											padding: `${spacing.sm} ${spacing.md} 0`,
 											color: colors.textMuted,
 											fontSize: 11,
 										}}
@@ -1016,7 +1025,11 @@ export function FileComments({
 						{activeId && !selected && (
 							<div
 								role="status"
-								css={{ padding: 12, fontSize: 12, color: colors.textMuted }}
+								css={{
+									padding: spacing.md,
+									fontSize: 12,
+									color: colors.textMuted,
+								}}
 							>
 								{status === 'offline' ? (
 									'Comment saved on this device. Waiting for connection.'
@@ -1044,7 +1057,7 @@ export function FileComments({
 					</div>
 				) : (
 					<>
-						<div css={{ display: 'grid', gap: 3 }}>
+						<div css={{ display: 'grid', gap: spacing.xs }}>
 							{visible.map((thread) => {
 								const replies = byThread.get(thread.id) ?? [],
 									first = replies[0],
@@ -1059,14 +1072,18 @@ export function FileComments({
 											display: 'block',
 											textAlign: 'left',
 											width: '100%',
-											padding: '11px 8px',
+											padding: `${spacing.sm} ${spacing.sm}`,
 											borderBottom: `1px solid ${colors.border}`,
 											borderRadius: 5,
 											color: colors.text,
 										}}
 									>
 										<div
-											css={{ display: 'flex', alignItems: 'center', gap: 8 }}
+											css={{
+												display: 'flex',
+												alignItems: 'center',
+												gap: spacing.sm,
+											}}
 										>
 											<Avatar actor={thread.createdBy} />
 											<strong
@@ -1105,8 +1122,8 @@ export function FileComments({
 										{thread.anchor.kind !== 'file' && (
 											<div
 												css={{
-													margin: '7px 0 5px 34px',
-													paddingLeft: 6,
+													margin: `${spacing.sm} 0 ${spacing.xs} ${spacing.xl}`,
+													paddingLeft: spacing.sm,
 													borderLeft: '2px solid #d3a64a',
 													color: colors.textMuted,
 													fontSize: 11,
@@ -1123,8 +1140,8 @@ export function FileComments({
 										)}
 										<div
 											css={{
-												paddingLeft: 34,
-												marginTop: 5,
+												paddingLeft: spacing.xl,
+												marginTop: spacing.xs,
 												lineHeight: 1.5,
 												overflow: 'hidden',
 												display: '-webkit-box',
@@ -1142,8 +1159,8 @@ export function FileComments({
 											thread.outdated) && (
 											<div
 												css={{
-													paddingLeft: 34,
-													paddingTop: 5,
+													paddingLeft: spacing.xl,
+													paddingTop: spacing.xs,
 													fontSize: 10,
 													color: colors.textMuted,
 												}}
@@ -1164,8 +1181,8 @@ export function FileComments({
 								css={{
 									display: 'grid',
 									justifyItems: 'center',
-									gap: 8,
-									padding: '28px 12px',
+									gap: spacing.sm,
+									padding: `${spacing.xl} ${spacing.md}`,
 									textAlign: 'center',
 									color: colors.textMuted,
 								}}
@@ -1199,7 +1216,7 @@ export function FileComments({
 							<button
 								css={{
 									...commentButtonCss,
-									margin: '12px 0',
+									margin: `${spacing.md} 0`,
 									width: '100%',
 									background: colors.primarySoft,
 									fontWeight: 600,
@@ -1321,7 +1338,7 @@ function ThreadComments({
 							aria-label={`Comment by ${comment.author.name}`}
 							css={{
 								position: 'relative',
-								padding: '10px 12px',
+								padding: `${spacing.sm} ${spacing.md}`,
 								'& .comment-actions': {
 									opacity: 0,
 									transition: 'opacity 120ms ease-out',
@@ -1333,15 +1350,17 @@ function ThreadComments({
 								'@media(hover:none)': { '& .comment-actions': { opacity: 1 } },
 							}}
 						>
-							<div css={{ display: 'flex', gap: 8, alignItems: 'start' }}>
+							<div
+								css={{ display: 'flex', gap: spacing.sm, alignItems: 'start' }}
+							>
 								<Avatar actor={comment.author} />
 								<div css={{ flex: 1, minWidth: 0 }}>
 									<div
 										css={{
 											display: 'flex',
-											gap: 5,
+											gap: spacing.xs,
 											alignItems: 'center',
-											margin: '2px 0 6px',
+											margin: `2px 0 ${spacing.sm}`,
 											fontSize: 11,
 										}}
 									>
@@ -1353,7 +1372,7 @@ function ThreadComments({
 													fontSize: 9,
 													border: `1px solid ${colors.border}`,
 													borderRadius: 3,
-													padding: '0 3px',
+													padding: `0 ${spacing.xs}`,
 												}}
 											>
 												Agent
@@ -1403,7 +1422,7 @@ function ThreadComments({
 												css={{
 													...commentButtonCss,
 													minHeight: 22,
-													padding: '0 3px',
+													padding: `0 ${spacing.xs}`,
 												}}
 											>
 												<CommentIcon kind="more" />

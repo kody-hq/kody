@@ -10,7 +10,7 @@ import {
 	openClawMcpLoginCommand,
 	openCodeMcpAuthCommand,
 } from '#client/routes/onboarding-mcp-clients.ts'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 import { getAccentCalloutCss } from '#universal/styles/style-primitives.ts'
 
 export function AgentAuthCallout(props: {
@@ -201,8 +201,8 @@ function renderAgentAuthHint(
 
 const authNoteCss: CSSObject = {
 	...getAccentCalloutCss({ accentColor: colors.primary }),
-	gap: '0.55rem',
-	padding: '1.2rem 1.35rem',
+	gap: spacing.sm,
+	padding: `${spacing.md} ${spacing.lg}`,
 	borderLeftWidth: '6px',
 	backgroundColor: `oklch(from ${colors.primary} l c h / 0.14)`,
 	boxShadow: `0 10px 28px oklch(from ${colors.primary} l c h / 0.12)`,

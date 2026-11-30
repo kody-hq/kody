@@ -25,7 +25,7 @@ import {
 	inlineSpinnerCss,
 	visuallyHiddenCss,
 } from '#universal/styles/style-primitives.ts'
-import { colors, mq, typography } from '#universal/styles/tokens.ts'
+import { colors, mq, typography, spacing } from '#universal/styles/tokens.ts'
 
 const OTHER_ACCOUNT_FORK_TOOLTIP =
 	'This was built by another user. Verify it before using.'
@@ -520,7 +520,7 @@ const edgeTooltipProps = {
 const packageActionCss = {
 	position: 'relative' as const,
 	minHeight: '1.875rem',
-	padding: '0.5rem 0.95rem',
+	padding: `${spacing.sm} ${spacing.md}`,
 	font: `650 0.875rem/1 ${typography.fontFamilyDisplay}`,
 	'& > span:not([role="tooltip"])': {
 		color: 'inherit',

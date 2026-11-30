@@ -21,6 +21,7 @@ import {
 	radius,
 	shadows,
 	typography,
+	spacing,
 } from '#universal/styles/tokens.ts'
 import {
 	fieldCss,
@@ -323,7 +324,7 @@ function availabilityMessage(view: UsernameAvailabilityView) {
 const labelRowCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
-	gap: '0.35rem',
+	gap: spacing.xs,
 	'& > label': {
 		margin: 0,
 	},
@@ -363,15 +364,15 @@ const tipPanelCss: CSSObject = {
 	positionTryFallbacks: 'flip-block, flip-inline',
 	inset: 'auto',
 	width: 'min(22rem, calc(100vw - 2.5rem))',
-	margin: '0.35rem',
-	padding: '0.85rem 1rem',
+	margin: spacing.xs,
+	padding: `${spacing.md} ${spacing.md}`,
 	border: `1px solid ${colors.border}`,
 	borderRadius: radius.lg,
 	background: colors.surface,
 	color: colors.text,
 	boxShadow: shadows.md,
 	boxSizing: 'border-box' as const,
-	gap: '0.55rem',
+	gap: spacing.sm,
 	'&:popover-open': {
 		display: 'grid',
 	},
@@ -389,7 +390,7 @@ const statusRowCss: CSSObject = {
 	display: 'flex',
 	flexWrap: 'wrap',
 	alignItems: 'center',
-	gap: '0.4rem 0.65rem',
+	gap: `${spacing.sm} ${spacing.sm}`,
 	minHeight: '1.7rem',
 }
 
@@ -416,7 +417,7 @@ const suggestionsCss: CSSObject = {
 	padding: 0,
 	display: 'flex',
 	flexWrap: 'wrap',
-	gap: '0.35rem',
+	gap: spacing.xs,
 	flex: '0 1 auto',
 }
 
@@ -426,7 +427,7 @@ const suggestionButtonCss: CSSObject = {
 	background: colors.background,
 	color: colors.text,
 	borderRadius: '0.45rem',
-	padding: '0.2rem 0.55rem',
+	padding: `${spacing.xs} ${spacing.sm}`,
 	fontSize: typography.fontSize.sm,
 	cursor: 'pointer',
 	'&:hover': {

@@ -141,7 +141,7 @@ const grantListCss = {
 	margin: `${spacing.xs} 0 0`,
 	padding: 0,
 	display: 'grid',
-	gap: '0.2rem',
+	gap: spacing.xs,
 	fontSize: typography.fontSize.sm,
 	color: colors.textMuted,
 }
@@ -155,7 +155,7 @@ const rowCss = {
 	alignItems: 'flex-start',
 	gap: spacing.md,
 	minWidth: 0,
-	padding: '0.85rem 1rem',
+	padding: `${spacing.md} ${spacing.md}`,
 	borderRadius: radius.card,
 	border: `1.5px solid ${colors.border}`,
 	backgroundColor: colors.surface,
@@ -163,7 +163,7 @@ const rowCss = {
 
 const rowTextCss = {
 	display: 'grid',
-	gap: '0.15rem',
+	gap: spacing.xs,
 	minWidth: 0,
 	flex: '1 1 auto',
 }

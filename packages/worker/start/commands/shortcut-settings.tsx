@@ -8,7 +8,7 @@ import {
 	formatForDisplay,
 	type AppHotkeyId,
 } from '@tanstack/react-hotkeys'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { shortcutContexts } from './shortcut-catalog.ts'
 
 /** Rebinds any app hotkey. Changes persist through `ShortcutProvider`. */
@@ -76,7 +76,7 @@ export function ShortcutSettings({
 		},
 	})
 	return (
-		<section css={{ padding: 20 }} aria-label="Customize shortcuts">
+		<section css={{ padding: spacing.lg }} aria-label="Customize shortcuts">
 			<div
 				css={{
 					display: 'flex',
@@ -103,7 +103,12 @@ export function ShortcutSettings({
 			</p>
 			{error ? <p role="alert">{error}</p> : null}
 			<div
-				css={{ display: 'grid', gap: 8, maxHeight: '50dvh', overflowY: 'auto' }}
+				css={{
+					display: 'grid',
+					gap: spacing.sm,
+					maxHeight: '50dvh',
+					overflowY: 'auto',
+				}}
 			>
 				{groups.map((group) => (
 					<section key={group.title} aria-label={group.title}>
@@ -113,7 +118,7 @@ export function ShortcutSettings({
 								key={appHotkey.id}
 								css={{
 									display: 'flex',
-									gap: 8,
+									gap: spacing.sm,
 									alignItems: 'center',
 									minHeight: 32,
 								}}
@@ -174,7 +179,7 @@ export function ShortcutSettings({
 }
 
 const groupTitleCss = {
-	margin: '12px 0 4px',
+	margin: `${spacing.md} 0 ${spacing.xs}`,
 	fontSize: 12,
 	fontWeight: 600,
 	letterSpacing: '0.04em',

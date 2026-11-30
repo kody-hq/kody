@@ -12,7 +12,7 @@ import {
 	pageGutter,
 	pageHeadCss,
 } from '#universal/styles/style-primitives.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 
 /**
  * Case studies index. Mirrors the case-studies blog post (`early-kody-users`)
@@ -73,7 +73,7 @@ export function CaseStudiesRoute() {
 const pageCss: CSSObject = {
 	maxWidth: articleMeasure,
 	marginInline: 'auto',
-	padding: `clamp(2.5rem, 6vw, 4rem) ${pageGutter} clamp(4rem, 8vw, 6.5rem)`,
+	padding: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) ${pageGutter} clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 }
 
 const headCss: CSSObject = {
@@ -87,7 +87,7 @@ const headCss: CSSObject = {
 		textWrap: 'balance' as const,
 	},
 	'& > p': {
-		margin: '0.85rem 0 0',
+		margin: `${spacing.md} 0 0`,
 		maxWidth: '36rem',
 		fontSize: '1.05rem',
 		lineHeight: 1.55,
@@ -104,9 +104,9 @@ const headCss: CSSObject = {
 }
 
 const listCss: CSSObject = {
-	marginTop: 'clamp(2.5rem, 6vw, 3.5rem)',
+	marginTop: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
 	display: 'grid',
-	gap: 'clamp(2.5rem, 5vw, 3.5rem)',
+	gap: `clamp(${spacing['2xl']}, 5vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
 }
 
 const studyCss: CSSObject = {
@@ -114,7 +114,7 @@ const studyCss: CSSObject = {
 }
 
 const studyTitleCss: CSSObject = {
-	margin: '0 0 0.35rem',
+	margin: `0 0 ${spacing.xs}`,
 	fontSize: '1.55rem',
 	fontWeight: 700,
 	letterSpacing: '-0.02em',
@@ -131,7 +131,7 @@ const nameLinkCss: CSSObject = {
 }
 
 const attributionCss: CSSObject = {
-	margin: '0 0 1rem',
+	margin: `0 0 ${spacing.md}`,
 	fontSize: '1rem',
 	lineHeight: 1.5,
 	color: colors.textMuted,
@@ -148,12 +148,12 @@ const quoteCss: CSSObject = {
 		color: colors.text,
 	},
 	'& > p + p': {
-		marginTop: '1rem',
+		marginTop: spacing.md,
 	},
 }
 
 const footCss: CSSObject = {
-	marginTop: 'clamp(2.5rem, 6vw, 3.5rem)',
+	marginTop: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
 }
 
 const backLinkCss: CSSObject = {

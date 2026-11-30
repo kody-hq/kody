@@ -3,7 +3,7 @@ import type { CSSObject } from '@emotion/react'
 import type { CSSProperties } from 'react'
 import type { BlogSeriesLoaderData } from '#universal/loader-data.ts'
 import { routes } from '#universal/routes.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import {
@@ -52,12 +52,11 @@ export function BlogSeriesRoute({ data }: { data: BlogSeriesLoaderData }) {
 const pageCss = {
 	maxWidth: '46rem',
 	marginInline: 'auto',
-	padding:
-		'clamp(2.5rem, 6vw, 4rem) clamp(1.25rem, 4vw, 2.5rem) clamp(4rem, 8vw, 6.5rem)',
+	padding: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) clamp(${spacing.lg}, 4vw, ${spacing['2xl']}) clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 } satisfies CSSObject
 
 const eyebrowCss = {
-	margin: '0 0 0.6rem',
+	margin: `0 0 ${spacing.sm}`,
 	color: colors.textMuted,
 	fontSize: '0.82rem',
 	fontWeight: 650,
@@ -66,5 +65,5 @@ const eyebrowCss = {
 } satisfies CSSObject
 
 const listCss = {
-	marginTop: 'clamp(2rem, 5vw, 2.8rem)',
+	marginTop: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
 } satisfies CSSObject

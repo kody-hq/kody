@@ -10,7 +10,12 @@ import { useCallback, useRef, useState } from 'react'
 import { useCloseOnNavigation } from './close-on-navigation.ts'
 import { SiteLink } from './site-link.tsx'
 import { renderIcon } from './icon.tsx'
-import { colors, shadows, typography } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	shadows,
+	typography,
+	spacing,
+} from '#universal/styles/tokens.ts'
 import {
 	pageGutter,
 	layoutMaxWidths,
@@ -239,7 +244,7 @@ const triggerCss: CSSObject = {
 	anchorName: '--features-navigation',
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '.4rem',
+	gap: spacing.sm,
 	padding: 0,
 	minHeight: '44px',
 	border: 0,
@@ -263,7 +268,7 @@ const panelCss: CSSObject = {
 	maxHeight: 'calc(100dvh - 6rem)',
 	overflowY: 'auto' as const,
 	margin: 0,
-	padding: '.6rem',
+	padding: spacing.sm,
 	boxSizing: 'border-box' as const,
 	border: `1px solid ${colors.border}`,
 	borderRadius: '1rem',
@@ -274,7 +279,7 @@ const panelCss: CSSObject = {
 		positionAnchor: '--features-navigation',
 		top: 'anchor(bottom)',
 		left: 'anchor(start)',
-		marginTop: '.75rem',
+		marginTop: spacing.md,
 		positionTryFallbacks: 'flip-inline',
 	},
 	'&:popover-open': { display: 'block' },
@@ -291,8 +296,8 @@ const overviewCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
 	justifyContent: 'space-between',
-	gap: '1rem',
-	padding: '.85rem',
+	gap: spacing.md,
+	padding: spacing.md,
 	textDecoration: 'none',
 	color: colors.text,
 	fontWeight: 600,
@@ -305,20 +310,20 @@ const overviewCss: CSSObject = {
 const gridCss: CSSObject = {
 	display: 'grid',
 	gridTemplateColumns: '1fr 1fr',
-	gap: '.25rem',
+	gap: spacing.xs,
 	borderTop: `1px solid ${colors.border}`,
-	paddingTop: '.5rem',
-	marginTop: '.3rem',
+	paddingTop: spacing.sm,
+	marginTop: spacing.xs,
 }
 const featureCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
-	gap: '.7rem',
-	padding: '.85rem',
+	gap: spacing.sm,
+	padding: spacing.md,
 	borderRadius: '.6rem',
 	textDecoration: 'none',
 	color: colors.text,
-	'& > span': { display: 'grid', gap: '.25rem' },
+	'& > span': { display: 'grid', gap: spacing.xs },
 	// Full orbs need room for the white glyph; keep a 16px floor.
 	'& img': { flexShrink: 0, minWidth: 16, minHeight: 16 },
 	'& strong': { fontWeight: 600, fontSize: '.95rem' },
@@ -334,7 +339,7 @@ const mobileCss: CSSObject = {
 		alignItems: 'center',
 		justifyContent: 'space-between',
 		minHeight: '44px',
-		padding: '0 .85rem',
+		padding: `0 ${spacing.md}`,
 		fontWeight: 550,
 		cursor: 'pointer',
 		listStyle: 'none',

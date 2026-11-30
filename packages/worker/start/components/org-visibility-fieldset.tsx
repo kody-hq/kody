@@ -90,7 +90,7 @@ const optionCss = {
 	display: 'flex',
 	gap: spacing.sm,
 	alignItems: 'flex-start',
-	'& input': { marginTop: '0.3rem' },
+	'& input': { marginTop: spacing.xs },
 } satisfies CSSObject
 
 const optionTextCss = {

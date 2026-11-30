@@ -173,5 +173,5 @@ const actionsCss = {
 	display: 'flex',
 	flexWrap: 'wrap',
 	justifyContent: 'flex-end',
-	gap: '0.7rem',
+	gap: spacing.sm,
 } as const

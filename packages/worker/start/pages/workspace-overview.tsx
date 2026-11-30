@@ -31,7 +31,7 @@ import {
 	dashboardLinkCss,
 	dashboardIconCss,
 } from './workspace-dashboard-styles.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 
 type OverviewData = {
 	skillMetrics: SkillMetrics
@@ -59,7 +59,7 @@ export function WorkspaceOverview({ data }: { data: OverviewData }) {
 				data-workspace-overview
 				data-testid="workspace-dashboard"
 			>
-				<div css={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+				<div css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}>
 					<h1 css={{ margin: 0, fontSize: '1.5rem', lineHeight: 1.3 }}>
 						Overview
 					</h1>
@@ -284,7 +284,7 @@ export function WorkspaceOverview({ data }: { data: OverviewData }) {
 
 const dashboardCss: CSSObject = {
 	display: 'grid',
-	gap: '1.25rem',
+	gap: spacing.lg,
 	'& a:focus-visible': {
 		outline: `2px solid ${colors.primary}`,
 		outlineOffset: 3,
@@ -294,10 +294,10 @@ const columnsCss: CSSObject = {
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1.6fr) minmax(16rem, 1fr)',
 	alignItems: 'start',
-	gap: '1.25rem',
+	gap: spacing.lg,
 	'@media (max-width: 1100px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
 }
-const stackCss: CSSObject = { display: 'grid', gap: '1.25rem', minWidth: 0 }
+const stackCss: CSSObject = { display: 'grid', gap: spacing.lg, minWidth: 0 }
 const headingCss: CSSObject = {
 	...dashboardHeadingCss,
 	flexWrap: 'wrap',
@@ -314,27 +314,27 @@ const hintCss: CSSObject = {
 const summaryCss: CSSObject = {
 	display: 'grid',
 	gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 16rem), 1fr))',
-	gap: '0.75rem',
-	marginTop: '0.75rem',
+	gap: spacing.md,
+	marginTop: spacing.md,
 	'@media (max-width: 600px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
 }
 const metricCopyCss: CSSObject = {
 	display: 'grid',
-	gap: '0.35rem',
+	gap: spacing.xs,
 	minWidth: 0,
 }
 const metricCss: CSSObject = {
 	...dashboardPanelCss,
 	display: 'flex',
 	alignItems: 'center',
-	gap: '1rem',
-	padding: '1.25rem',
+	gap: spacing.md,
+	padding: spacing.lg,
 	color: colors.text,
 	textDecoration: 'none',
 	'&:hover': {
 		borderColor: `color-mix(in srgb, ${colors.primary} 20%, transparent)`,
 	},
-	'@media (max-width: 600px)': { padding: '1rem', gap: '0.75rem' },
+	'@media (max-width: 600px)': { padding: spacing.md, gap: spacing.md },
 }
 const panelCss = dashboardPanelCss
 const panelHeaderCss = dashboardHeaderCss
@@ -347,16 +347,16 @@ const listCss: CSSObject = {
 }
 const rowCss: CSSObject = {
 	display: 'flex',
-	gap: '0.75rem',
+	gap: spacing.md,
 	alignItems: 'center',
-	padding: '1rem 1.25rem',
+	padding: `${spacing.md} ${spacing.lg}`,
 	color: colors.text,
 	textDecoration: 'none',
 	'&:hover': { background: colors.primarySoftest },
 }
 const copyCss: CSSObject = {
 	display: 'grid',
-	gap: '0.15rem',
+	gap: spacing.xs,
 	flex: 1,
 	minWidth: 0,
 	overflowWrap: 'anywhere',
@@ -364,7 +364,7 @@ const copyCss: CSSObject = {
 const nameCss: CSSObject = { fontSize: '0.875rem', fontWeight: 600 }
 const iconCss = dashboardIconCss
 const statusCss: CSSObject = {
-	padding: '0.3rem 0.55rem',
+	padding: `${spacing.xs} ${spacing.sm}`,
 	borderRadius: '0.5rem',
 	fontSize: '0.8rem',
 	fontWeight: 550,
@@ -372,8 +372,8 @@ const statusCss: CSSObject = {
 }
 const emptyCss: CSSObject = {
 	margin: 0,
-	padding: '0.8rem',
+	padding: spacing.md,
 	fontSize: '0.875rem',
 	color: colors.textMuted,
-	'& p': { margin: '0 0 0.5rem' },
+	'& p': { margin: `0 0 ${spacing.sm}` },
 }

@@ -1,7 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { Global, type CSSObject } from '@emotion/react'
 import { useState, useSyncExternalStore } from 'react'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 import { toast } from '#client/toast.ts'
 import type { DesktopNavigationState, DesktopShell } from '../desktop-shell.ts'
 import { SiteLink } from './site-link.tsx'
@@ -84,7 +84,7 @@ export function DesktopNavigation({ homeHref }: { homeHref: string }) {
 					zIndex: 100,
 					display: 'flex',
 					alignItems: 'center',
-					gap: 4,
+					gap: spacing.xs,
 					paddingInline: integratedTitlebar ? '88px 16px' : '16px',
 					background: colors.surface,
 					borderBottom: `1px solid ${colors.borderSubtle}`,
@@ -158,9 +158,9 @@ export function DesktopNavigation({ homeHref }: { homeHref: string }) {
 								border: `1px solid ${colors.border}`,
 								borderRadius: 12,
 								boxShadow: '0 8px 28px #0002',
-								padding: 12,
+								padding: spacing.md,
 								display: 'flex',
-								gap: 8,
+								gap: spacing.sm,
 								flexWrap: 'wrap',
 							}}
 						>
@@ -219,7 +219,7 @@ const buttonCss: CSSObject = {
 const textButtonCss: CSSObject = {
 	...buttonCss,
 	width: 'auto',
-	paddingInline: 10,
+	paddingInline: spacing.sm,
 	fontFamily: 'inherit',
 	fontSize: 13,
 }

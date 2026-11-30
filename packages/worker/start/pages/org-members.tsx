@@ -443,7 +443,7 @@ const rowCss: CSSObject = {
 	alignItems: 'center',
 	gap: spacing.md,
 	minWidth: 0,
-	padding: '0.85rem 1rem',
+	padding: `${spacing.md} ${spacing.md}`,
 	borderRadius: radius.card,
 	border: `1.5px solid ${colors.border}`,
 	backgroundColor: colors.surface,
@@ -457,7 +457,7 @@ const rowCss: CSSObject = {
 
 const rowTextCss: CSSObject = {
 	display: 'grid',
-	gap: '0.15rem',
+	gap: spacing.xs,
 	minWidth: 0,
 	flex: '1 1 auto',
 	// Zero basis keeps a long detail beside the avatar on a phone row.

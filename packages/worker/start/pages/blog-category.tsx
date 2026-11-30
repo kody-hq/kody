@@ -21,6 +21,7 @@ import {
 	blogTechnicalThemeCss,
 	isTechnicalBlogCategory,
 } from './blog-technical.tsx'
+import { spacing } from '#universal/styles/tokens.ts'
 
 /** A category's full archive, newest first, grouped by year. */
 export function BlogCategoryRoute({ data }: { data: BlogCategoryLoaderData }) {
@@ -77,6 +78,5 @@ function groupByYear(posts: ReadonlyArray<BlogPostSummaryLoaderData>) {
 const pageCss = {
 	maxWidth: '46rem',
 	marginInline: 'auto',
-	padding:
-		'clamp(2.5rem, 6vw, 4rem) clamp(1.25rem, 4vw, 2.5rem) clamp(4rem, 8vw, 6.5rem)',
+	padding: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) clamp(${spacing.lg}, 4vw, ${spacing['2xl']}) clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 } satisfies CSSObject

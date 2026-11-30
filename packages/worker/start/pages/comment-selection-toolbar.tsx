@@ -1,7 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { createPortal } from 'react-dom'
 import { formatForDisplay } from '@tanstack/react-hotkeys'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 
 export function CommentSelectionToolbar({
 	rect,
@@ -42,8 +42,8 @@ export function CommentSelectionToolbar({
 				css={{
 					display: 'flex',
 					alignItems: 'center',
-					gap: 9,
-					padding: '7px 10px',
+					gap: spacing.sm,
+					padding: `${spacing.sm} ${spacing.sm}`,
 					border: 0,
 					borderRadius: 6,
 					color: colors.text,

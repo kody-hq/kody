@@ -3,7 +3,7 @@ import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { appHotkeys } from '../commands/hotkeys.ts'
 import type { RefObject } from 'react'
 import { formatForDisplay, useHotkeys } from '@tanstack/react-hotkeys'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { useHydrated } from '../components/use-hydrated.ts'
 export function WorkspaceViewControls({
 	view,
@@ -163,7 +163,7 @@ export function ThumbnailSizeControl({
 			css={{
 				display: 'inline-flex',
 				alignItems: 'center',
-				gap: 6,
+				gap: spacing.sm,
 				color: colors.textMuted,
 				flexShrink: 0,
 			}}

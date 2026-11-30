@@ -2,7 +2,13 @@
 import type { CSSObject } from '@emotion/react'
 import type { ComponentProps } from 'react'
 import { routes } from '#universal/routes.ts'
-import { colors, mq, radius, typography } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	mq,
+	radius,
+	typography,
+	spacing,
+} from '#universal/styles/tokens.ts'
 import { SiteLink } from '../components/site-link.tsx'
 
 /**
@@ -112,7 +118,7 @@ export function BlogTechnicalBreadcrumb({
 const breadcrumbCss = {
 	display: 'inline-flex',
 	alignItems: 'baseline',
-	gap: '0.15rem',
+	gap: spacing.xs,
 	fontFamily: typography.fontFamilyMono,
 	fontSize: '0.9rem',
 	fontWeight: 600,

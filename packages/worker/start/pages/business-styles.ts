@@ -1,4 +1,5 @@
 import type { CSSObject } from '@emotion/react'
+import { spacing } from '#universal/styles/tokens.ts'
 // Scoped to the business route so navigation cannot change other pages.
 export const businessCss: CSSObject = {
 	'--ink': '#202c2a',
@@ -55,7 +56,7 @@ export const businessCss: CSSObject = {
 	},
 	'& .wrap': {
 		maxWidth: '1320px',
-		padding: '0 48px',
+		padding: `0 ${spacing['2xl']}`,
 		margin: 'auto',
 	},
 	'& .nav': {
@@ -68,7 +69,7 @@ export const businessCss: CSSObject = {
 	'& .brand': {
 		display: 'flex',
 		alignItems: 'center',
-		gap: '9px',
+		gap: spacing.sm,
 		font: '700 29px var(--font-display)',
 	},
 	'& .brand img': {
@@ -78,25 +79,25 @@ export const businessCss: CSSObject = {
 	'& .brand span': {
 		font: '14px var(--font-family)',
 		borderLeft: '1px solid #bac2b6',
-		paddingLeft: '17px',
-		marginLeft: '7px',
+		paddingLeft: spacing.md,
+		marginLeft: spacing.sm,
 	},
 	'& .navlinks': {
 		display: 'flex',
 		alignItems: 'center',
-		gap: '28px',
+		gap: spacing.xl,
 		fontSize: '14px',
 	},
 	'& .button': {
 		display: 'inline-flex',
 		alignItems: 'center',
 		justifyContent: 'center',
-		gap: '22px',
+		gap: spacing.lg,
 		border: '0',
 		borderRadius: '6px',
 		background: 'var(--green)',
 		color: 'white',
-		padding: '14px 21px',
+		padding: `${spacing.md} ${spacing.lg}`,
 		fontWeight: '600',
 		fontSize: '14px',
 		transition: 'background 0.15s,\n          transform 0.15s',
@@ -113,9 +114,9 @@ export const businessCss: CSSObject = {
 	'& .hero': {
 		display: 'grid',
 		gridTemplateColumns: '1.15fr 1fr',
-		columnGap: '35px',
-		rowGap: '26px',
-		padding: '64px 0 50px',
+		columnGap: spacing.xl,
+		rowGap: spacing.lg,
+		padding: `calc(${spacing['2xl']} + ${spacing.md}) 0 ${spacing['2xl']}`,
 		alignItems: 'center',
 	},
 	'& .hero h1': {
@@ -126,7 +127,7 @@ export const businessCss: CSSObject = {
 	'& .hero-art': {
 		gridColumn: '2',
 		gridRow: '1 / 3',
-		margin: '0 -20px 0 -35px',
+		margin: `0 calc(-1 * ${spacing.lg}) 0 calc(-1 * ${spacing.xl})`,
 		alignSelf: 'center',
 		position: 'relative',
 	},
@@ -136,7 +137,7 @@ export const businessCss: CSSObject = {
 		bottom: '0',
 		border: '1px solid var(--line)',
 		borderRadius: '5px',
-		padding: '5px 9px',
+		padding: `${spacing.xs} ${spacing.sm}`,
 		background: 'var(--paper)',
 		color: 'var(--muted)',
 		fontSize: '11px',
@@ -152,25 +153,25 @@ export const businessCss: CSSObject = {
 	'& .hero-copy': {
 		gridColumn: '1',
 		alignSelf: 'start',
-		paddingBottom: '6px',
+		paddingBottom: spacing.sm,
 		maxWidth: '510px',
 	},
 	'& .hero-copy p': {
 		fontSize: '19px',
 		lineHeight: '1.6',
 		color: '#56615a',
-		marginBottom: '25px',
+		marginBottom: spacing.lg,
 	},
 	'& .hero-actions': {
 		display: 'flex',
 		flexWrap: 'wrap',
 		alignItems: 'center',
-		gap: '12px',
+		gap: spacing.md,
 	},
 	'& .hero-copy .text-link': {
 		display: 'block',
 		width: 'fit-content',
-		marginTop: '17px',
+		marginTop: spacing.md,
 		fontSize: '14px',
 		borderBottom: '1px solid #aab3a3',
 	},
@@ -178,20 +179,20 @@ export const businessCss: CSSObject = {
 		border: '1px solid #c7cebd',
 		background: '#e7eadc',
 		borderRadius: '13px',
-		padding: '15px',
+		padding: spacing.md,
 		boxShadow: '0 18px 45px #263a2210',
 	},
 	'& .example-tabs': {
 		display: 'flex',
-		gap: '8px',
-		padding: '0 0 15px',
+		gap: spacing.sm,
+		padding: `0 0 ${spacing.md}`,
 		alignItems: 'center',
 	},
 	'& .example-tabs button': {
 		background: 'transparent',
 		border: '1px solid transparent',
 		borderRadius: '6px',
-		padding: '10px 17px',
+		padding: `${spacing.sm} ${spacing.md}`,
 		fontSize: '14px',
 		color: '#5d685a',
 	},
@@ -212,7 +213,7 @@ export const businessCss: CSSObject = {
 		background: 'white',
 	},
 	'& .studio': {
-		padding: '23px 20px',
+		padding: `${spacing.lg} ${spacing.lg}`,
 		background: '#f6f7f2',
 		borderRight: '1px solid #e0e3d9',
 	},
@@ -220,7 +221,7 @@ export const businessCss: CSSObject = {
 		fontSize: '14px',
 		fontWeight: '700',
 		display: 'flex',
-		gap: '10px',
+		gap: spacing.sm,
 		alignItems: 'center',
 	},
 	'& .studio-icon': {
@@ -235,12 +236,12 @@ export const businessCss: CSSObject = {
 		display: 'block',
 		color: '#788170',
 		fontSize: '11px',
-		margin: '28px 0 10px',
+		margin: `${spacing.xl} 0 ${spacing.sm}`,
 		letterSpacing: '0.6px',
 		textTransform: 'uppercase',
 	},
 	'& .space': {
-		padding: '9px 11px',
+		padding: `${spacing.sm} ${spacing.sm}`,
 		fontSize: '13px',
 		color: '#6b7565',
 	},
@@ -252,8 +253,8 @@ export const businessCss: CSSObject = {
 	},
 	'& .studio-bottom': {
 		borderTop: '1px solid #e0e3d9',
-		marginTop: '30px',
-		paddingTop: '16px',
+		marginTop: spacing.xl,
+		paddingTop: spacing.md,
 		fontSize: '12px',
 		color: '#788170',
 	},
@@ -261,14 +262,14 @@ export const businessCss: CSSObject = {
 		display: 'block',
 		color: '#35432e',
 		fontWeight: '500',
-		marginTop: '6px',
+		marginTop: spacing.sm,
 	},
 	'& .workspace': {
 		minWidth: '0',
 	},
 	'& .appbar': {
 		height: '58px',
-		padding: '0 25px',
+		padding: `0 ${spacing.lg}`,
 		display: 'flex',
 		alignItems: 'center',
 		justifyContent: 'space-between',
@@ -283,7 +284,7 @@ export const businessCss: CSSObject = {
 	'& .live': {
 		display: 'flex',
 		alignItems: 'center',
-		gap: '7px',
+		gap: spacing.sm,
 		fontSize: '11px',
 	},
 	'& .live:before': {
@@ -296,13 +297,13 @@ export const businessCss: CSSObject = {
 	'& .workbody': {
 		display: 'grid',
 		gridTemplateColumns: '0.85fr 1.15fr',
-		gap: '28px',
-		padding: '28px',
+		gap: spacing.xl,
+		padding: spacing.xl,
 	},
 	'& .request-label': {
 		fontSize: '11px',
 		color: '#808776',
-		marginBottom: '13px',
+		marginBottom: spacing.md,
 	},
 	'& .request': {
 		fontSize: '20px',
@@ -311,15 +312,15 @@ export const businessCss: CSSObject = {
 		letterSpacing: '-0.4px',
 	},
 	'& .pipeline': {
-		marginTop: '22px',
+		marginTop: spacing.lg,
 		display: 'grid',
-		gap: '9px',
+		gap: spacing.sm,
 		fontSize: '12px',
 	},
 	'& .pipeline div': {
 		display: 'flex',
 		alignItems: 'center',
-		gap: '10px',
+		gap: spacing.sm,
 	},
 	'& .check': {
 		fontSize: '11px',
@@ -333,10 +334,10 @@ export const businessCss: CSSObject = {
 	},
 	'& .trigger': {
 		fontSize: '11px',
-		marginTop: '21px',
+		marginTop: spacing.lg,
 		color: '#757d6b',
 		borderTop: '1px solid #e4e8de',
-		paddingTop: '12px',
+		paddingTop: spacing.md,
 	},
 	'& .output': {
 		border: '1px solid #dfe4d7',
@@ -347,7 +348,7 @@ export const businessCss: CSSObject = {
 	},
 	'& .output-bar': {
 		background: '#f6f8f0',
-		padding: '10px 14px',
+		padding: `${spacing.sm} ${spacing.md}`,
 		fontSize: '11px',
 		display: 'flex',
 		alignItems: 'center',
@@ -356,11 +357,11 @@ export const businessCss: CSSObject = {
 	},
 	'& .mode-tabs': {
 		display: 'flex',
-		gap: '3px',
+		gap: spacing.xs,
 	},
 	'& .mode-tabs button': {
 		fontSize: '11px',
-		padding: '4px 8px',
+		padding: `${spacing.xs} ${spacing.sm}`,
 		background: 'transparent',
 		border: '0',
 		borderRadius: '4px',
@@ -372,19 +373,19 @@ export const businessCss: CSSObject = {
 		color: '#233b2a',
 	},
 	'& .output-content': {
-		padding: '20px',
+		padding: spacing.lg,
 	},
 	'& .output-sub': {
 		fontSize: '11px',
 		color: '#7a8174',
-		margin: '4px 0 18px',
+		margin: `${spacing.xs} 0 ${spacing.md}`,
 	},
 	'& .data-row': {
 		display: 'flex',
 		justifyContent: 'space-between',
-		gap: '15px',
+		gap: spacing.md,
 		fontSize: '12px',
-		padding: '11px 0',
+		padding: `${spacing.sm} 0`,
 		borderTop: '1px solid #e9ece3',
 	},
 	'& .data-row span:last-child': {
@@ -394,16 +395,16 @@ export const businessCss: CSSObject = {
 		fontSize: '11px',
 		color: '#537045',
 		background: '#eef4e5',
-		padding: '10px 12px',
+		padding: `${spacing.sm} ${spacing.md}`,
 		borderRadius: '4px',
-		marginTop: '12px',
+		marginTop: spacing.md,
 	},
 	'& .agent-prompt': {
 		fontSize: '12px',
 		background: '#f0f2e9',
-		padding: '12px',
+		padding: spacing.md,
 		borderRadius: '5px',
-		marginBottom: '18px',
+		marginBottom: spacing.md,
 	},
 	'& .agent-result': {
 		fontSize: '14px',
@@ -412,27 +413,27 @@ export const businessCss: CSSObject = {
 	'& .agent-tool': {
 		font: '10px/1.6 monospace',
 		color: '#69765e',
-		marginBottom: '10px',
+		marginBottom: spacing.sm,
 		overflowWrap: 'anywhere',
 	},
 	'& .demo-caption': {
 		fontSize: '12px',
 		color: '#74806a',
-		margin: '12px 0 0',
+		margin: `${spacing.md} 0 0`,
 		textAlign: 'right',
 	},
 	'& .capabilities': {
 		display: 'flex',
 		justifyContent: 'space-between',
-		gap: '20px',
-		padding: '29px 15px',
+		gap: spacing.lg,
+		padding: `${spacing.xl} ${spacing.md}`,
 		borderBottom: '1px solid var(--line)',
 		fontSize: '13px',
 		color: '#63705e',
 	},
 	'& .capabilities span': {
 		display: 'flex',
-		gap: '10px',
+		gap: spacing.sm,
 		alignItems: 'center',
 	},
 	'& .capabilities b': {
@@ -443,36 +444,36 @@ export const businessCss: CSSObject = {
 	'& .reuse': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1.08fr',
-		gap: '100px',
+		gap: `calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm})`,
 		alignItems: 'center',
-		padding: '120px 0',
+		padding: `calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.lg}) 0`,
 	},
 	'& .section-copy p': {
 		fontSize: '18px',
 		color: '#66715f',
 		lineHeight: '1.7',
-		marginTop: '25px',
+		marginTop: spacing.lg,
 		maxWidth: '420px',
 	},
 	'& .section-copy .text-link': {
 		display: 'inline-block',
 		fontSize: '14px',
 		borderBottom: '1px solid #829471',
-		marginTop: '25px',
+		marginTop: spacing.lg,
 	},
 	'& .library': {
 		background: '#e9ecdf',
 		border: '1px solid #d9dfce',
 		borderRadius: '12px',
-		padding: '30px',
+		padding: spacing.xl,
 	},
 	'& .package': {
 		background: 'white',
 		border: '1px solid #d5ddc8',
-		padding: '21px',
+		padding: spacing.lg,
 		borderRadius: '7px',
 		display: 'flex',
-		gap: '15px',
+		gap: spacing.md,
 		alignItems: 'center',
 		boxShadow: '0 5px 12px #2f452609',
 	},
@@ -497,8 +498,8 @@ export const businessCss: CSSObject = {
 	'& .branches': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1fr',
-		gap: '17px',
-		marginTop: '35px',
+		gap: spacing.md,
+		marginTop: spacing.xl,
 		position: 'relative',
 	},
 	'& .branches:before': {
@@ -522,7 +523,7 @@ export const businessCss: CSSObject = {
 	},
 	'& .client': {
 		background: '#f9faf5',
-		padding: '18px',
+		padding: spacing.md,
 		border: '1px solid #d2dcc5',
 		borderRadius: '6px',
 		fontSize: '12px',
@@ -530,37 +531,37 @@ export const businessCss: CSSObject = {
 	'& .client strong': {
 		display: 'block',
 		fontSize: '14px',
-		marginBottom: '13px',
+		marginBottom: spacing.md,
 	},
 	'& .client p': {
 		color: '#7b876d',
 		fontSize: '11px',
-		marginTop: '7px',
+		marginTop: spacing.sm,
 	},
 	'& .client .tag': {
 		display: 'inline-block',
 		background: '#e8eedf',
-		padding: '3px 7px',
+		padding: `${spacing.xs} ${spacing.sm}`,
 		borderRadius: '4px',
-		marginTop: '13px',
+		marginTop: spacing.md,
 		fontSize: '10px',
 		color: '#5b7446',
 	},
 	'& .library-note': {
 		fontSize: '12px',
 		color: '#76836a',
-		marginTop: '18px',
+		marginTop: spacing.md,
 		textAlign: 'center',
 	},
 	'& .ownership': {
 		background: 'var(--green)',
 		color: '#f7f9ee',
-		padding: '85px 0 90px',
+		padding: `calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm}) 0 calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm})`,
 	},
 	'& .ownership-grid': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1.1fr',
-		gap: '90px',
+		gap: `calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm})`,
 		alignItems: 'start',
 	},
 	'& .ownership h2': {
@@ -575,7 +576,7 @@ export const businessCss: CSSObject = {
 		overflow: 'hidden',
 	},
 	'& .access-title': {
-		padding: '18px 20px',
+		padding: `${spacing.md} ${spacing.lg}`,
 		display: 'flex',
 		justifyContent: 'space-between',
 		alignItems: 'center',
@@ -590,8 +591,8 @@ export const businessCss: CSSObject = {
 		display: 'grid',
 		gridTemplateColumns: '32px 1fr auto',
 		alignItems: 'center',
-		gap: '12px',
-		padding: '18px 20px',
+		gap: spacing.md,
+		padding: `${spacing.md} ${spacing.lg}`,
 		borderTop: '1px solid #45604b',
 		fontSize: '13px',
 	},
@@ -614,13 +615,13 @@ export const businessCss: CSSObject = {
 		color: '#d6e6c8',
 		border: '1px solid #6a805c',
 		borderRadius: '4px',
-		padding: '4px 8px',
+		padding: `${spacing.xs} ${spacing.sm}`,
 	},
 	'& .ownership-notes': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1fr',
-		gap: '35px',
-		marginTop: '34px',
+		gap: spacing.xl,
+		marginTop: spacing.xl,
 	},
 	'& .ownership-notes h3': {
 		fontSize: '17px',
@@ -629,24 +630,24 @@ export const businessCss: CSSObject = {
 	'& .ownership-notes p': {
 		fontSize: '13px',
 		color: '#b5c7b8',
-		marginTop: '9px',
+		marginTop: spacing.sm,
 	},
 	'& .offer': {
 		display: 'grid',
 		gridTemplateColumns: '1.2fr 1fr',
-		gap: '100px',
-		padding: '100px 0',
+		gap: `calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm})`,
+		padding: `calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}) 0`,
 		alignItems: 'center',
 	},
 	'& .offer p': {
 		fontSize: '18px',
 		color: '#65705f',
-		marginTop: '25px',
+		marginTop: spacing.lg,
 		maxWidth: '450px',
 	},
 	'& .offer-card': {
 		borderLeft: '1px solid #c8d2bb',
-		paddingLeft: '40px',
+		paddingLeft: spacing['2xl'],
 	},
 	'& .offer-card h3': {
 		fontSize: '24px',
@@ -654,17 +655,17 @@ export const businessCss: CSSObject = {
 	'& .offer-card ul': {
 		padding: '0',
 		listStyle: 'none',
-		margin: '20px 0 28px',
+		margin: `${spacing.lg} 0 ${spacing.xl}`,
 		color: '#64705b',
 		fontSize: '15px',
 	},
 	'& .offer-card li': {
-		padding: '9px 0',
+		padding: `${spacing.sm} 0`,
 		borderBottom: '1px solid #dee2d5',
 	},
 	'& .offer-card li:before': {
 		content: '"✓"',
-		marginRight: '12px',
+		marginRight: spacing.md,
 		color: '#698647',
 	},
 	'& [hidden]': {
@@ -672,16 +673,16 @@ export const businessCss: CSSObject = {
 	},
 	'@media (min-width: 1500px)': {
 		'& .hero': {
-			paddingTop: '85px',
-			paddingBottom: '65px',
+			paddingTop: `calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm})`,
+			paddingBottom: `calc(${spacing['2xl']} + ${spacing.md})`,
 		},
 	},
 	'@media (max-width: 1000px)': {
 		'& .wrap': {
-			padding: '0 30px',
+			padding: `0 ${spacing.xl}`,
 		},
 		'& .hero': {
-			gap: '35px',
+			gap: spacing.xl,
 		},
 		'& .hero h1': {
 			fontSize: '56px',
@@ -694,25 +695,25 @@ export const businessCss: CSSObject = {
 			gridTemplateColumns: '175px 1fr',
 		},
 		'& .studio': {
-			padding: '20px 12px',
+			padding: `${spacing.lg} ${spacing.md}`,
 		},
 		'& .workbody': {
-			gap: '20px',
-			padding: '20px',
+			gap: spacing.lg,
+			padding: spacing.lg,
 		},
 		'& .reuse, & .ownership-grid, & .offer': {
-			gap: '45px',
+			gap: spacing['2xl'],
 		},
 		'& .capabilities': {
 			fontSize: '11px',
 		},
 		'& .navlinks': {
-			gap: '19px',
+			gap: spacing.md,
 		},
 	},
 	'@media (max-width: 760px)': {
 		'& .wrap': {
-			padding: '0 20px',
+			padding: `0 ${spacing.lg}`,
 		},
 		'& .nav': {
 			height: '76px',
@@ -722,7 +723,7 @@ export const businessCss: CSSObject = {
 		},
 		'& .brand span': {
 			fontSize: '12px',
-			paddingLeft: '10px',
+			paddingLeft: spacing.sm,
 			marginLeft: '0',
 		},
 		'& .brand img': {
@@ -734,13 +735,13 @@ export const businessCss: CSSObject = {
 		},
 		'& .navlinks .button': {
 			fontSize: '12px',
-			padding: '10px 12px',
-			gap: '10px',
+			padding: `${spacing.sm} ${spacing.md}`,
+			gap: spacing.sm,
 		},
 		'& .hero': {
 			gridTemplateColumns: '1fr',
-			padding: '45px 0 32px',
-			gap: '24px',
+			padding: `${spacing['2xl']} 0 ${spacing.xl}`,
+			gap: spacing.lg,
 		},
 		'& .hero h1': {
 			fontSize: '46px',
@@ -750,7 +751,7 @@ export const businessCss: CSSObject = {
 		'& .hero-art': {
 			gridColumn: '1',
 			gridRow: '3',
-			margin: '-15px auto -10px',
+			margin: `calc(-1 * ${spacing.md}) auto calc(-1 * ${spacing.sm})`,
 			width: '100%',
 			maxWidth: '450px',
 		},
@@ -759,24 +760,24 @@ export const businessCss: CSSObject = {
 		},
 		'& .hero-copy p': {
 			fontSize: '17px',
-			marginBottom: '20px',
+			marginBottom: spacing.lg,
 		},
 		'& .hero-copy .text-link': {
 			display: 'inline-block',
-			marginLeft: '15px',
+			marginLeft: spacing.md,
 			marginTop: '0',
 			fontSize: '12px',
 		},
 		'& .showcase': {
-			padding: '8px',
+			padding: spacing.sm,
 		},
 		'& .example-tabs': {
 			gap: '2px',
-			paddingBottom: '8px',
+			paddingBottom: spacing.sm,
 			justifyContent: 'space-between',
 		},
 		'& .example-tabs button': {
-			padding: '9px 8px',
+			padding: `${spacing.sm} ${spacing.sm}`,
 			fontSize: '11px',
 		},
 		'& .app': {
@@ -786,90 +787,90 @@ export const businessCss: CSSObject = {
 			display: 'none',
 		},
 		'& .appbar': {
-			padding: '0 15px',
+			padding: `0 ${spacing.md}`,
 			height: '45px',
 			fontSize: '11px',
 		},
 		'& .workbody': {
 			gridTemplateColumns: '1fr',
-			padding: '20px',
-			gap: '22px',
+			padding: spacing.lg,
+			gap: spacing.lg,
 		},
 		'& .request': {
 			fontSize: '21px',
 		},
 		'& .pipeline': {
 			gridTemplateColumns: '1fr',
-			gap: '7px',
-			marginTop: '14px',
+			gap: spacing.sm,
+			marginTop: spacing.md,
 		},
 		'& .trigger': {
-			marginTop: '14px',
+			marginTop: spacing.md,
 		},
 		'& .output-content': {
 			minHeight: '225px',
 		},
 		'& .demo-caption': {
 			fontSize: '10px',
-			marginTop: '8px',
+			marginTop: spacing.sm,
 		},
 		'& .capabilities': {
 			display: 'grid',
 			gridTemplateColumns: '1fr 1fr',
-			padding: '22px 0',
-			gap: '15px',
+			padding: `${spacing.lg} 0`,
+			gap: spacing.md,
 			fontSize: '11px',
 		},
 		'& .reuse': {
 			gridTemplateColumns: '1fr',
-			padding: '65px 0',
-			gap: '30px',
+			padding: `calc(${spacing['2xl']} + ${spacing.md}) 0`,
+			gap: spacing.xl,
 		},
 		'& .section-copy p': {
 			fontSize: '16px',
-			marginTop: '20px',
+			marginTop: spacing.lg,
 		},
 		'& .library': {
-			padding: '20px',
+			padding: spacing.lg,
 		},
 		'& .client': {
-			padding: '12px',
+			padding: spacing.md,
 		},
 		'& .ownership': {
-			padding: '60px 0',
+			padding: `calc(${spacing['2xl']} + ${spacing.md}) 0`,
 		},
 		'& .ownership-grid': {
 			gridTemplateColumns: '1fr',
-			gap: '30px',
+			gap: spacing.xl,
 		},
 		'& .ownership-notes': {
-			gap: '22px',
+			gap: spacing.lg,
 		},
 		'& .offer': {
 			gridTemplateColumns: '1fr',
-			gap: '30px',
-			padding: '65px 0',
+			gap: spacing.xl,
+			padding: `calc(${spacing['2xl']} + ${spacing.md}) 0`,
 		},
 		'& .offer p': {
 			fontSize: '16px',
-			marginTop: '20px',
+			marginTop: spacing.lg,
 		},
 		'& .offer-card': {
 			paddingLeft: '0',
 			borderLeft: '0',
 		},
 		'& .person': {
-			padding: '16px 13px',
+			padding: `${spacing.md} ${spacing.md}`,
 		},
 		'& .access-title': {
-			padding: '16px 13px',
+			padding: `${spacing.md} ${spacing.md}`,
 		},
 		'& .role': {
 			fontSize: '10px',
 		},
 		'& .hero-copy .button': {
-			gap: '12px',
-			padding: '13px 16px',
+			gap: spacing.md,
+			padding: `${spacing.md} ${spacing.md}`,
 		},
 	},
 	'@media (prefers-reduced-motion: reduce)': {

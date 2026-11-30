@@ -8,7 +8,7 @@ import {
 	onboardingGuideHref,
 	onboardingStep2Prompt,
 } from '#universal/onboarding-process.ts'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 
 export function OnboardingStep2Prompt() {
 	return (
@@ -31,7 +31,7 @@ export function OnboardingStep2Prompt() {
 
 const listCss: CSSObject = {
 	display: 'grid',
-	gap: '0.85rem',
+	gap: spacing.md,
 	width: '100%',
 	maxWidth: '68ch',
 	justifyItems: 'stretch',

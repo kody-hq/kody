@@ -266,14 +266,14 @@ const toolbarCss: CSSObject = {
 	alignItems: 'center',
 	gap: spacing.sm,
 	flexWrap: 'wrap' as const,
-	padding: `0.7rem ${spacing.md}`,
+	padding: `${spacing.sm} ${spacing.md}`,
 	borderBottom: `1px solid ${colors.borderSubtle}`,
 	// Conditional actions share field sizing so appearing buttons do not grow the row.
 	'& > button': {
 		borderWidth: '1px',
 		fontSize: 'var(--control-font-size, 1rem)',
 		lineHeight: 'var(--control-line-height, 1.2)',
-		paddingBlock: 'var(--control-padding-y, 0.85rem)',
+		paddingBlock: `var(--control-padding-y, ${spacing.md})`,
 		minHeight: 'var(--control-min-height, auto)',
 	},
 	'@container (max-width: 620px)': {
@@ -319,7 +319,7 @@ const headCellCss: CSSObject = {
 }
 
 const cellCss: CSSObject = {
-	padding: `0.55rem ${spacing.md}`,
+	padding: `${spacing.sm} ${spacing.md}`,
 	borderBottom: `1px solid ${colors.borderSubtle}`,
 	verticalAlign: 'middle' as const,
 	color: colors.text,
@@ -334,7 +334,7 @@ const cardFallbackCss: CSSObject = {
 	'& tbody tr[data-record-row]': { padding: 0 },
 	'& tbody tr:not([data-record-row])': {
 		borderBottom: `1px solid ${colors.borderSubtle}`,
-		padding: `0.55rem ${spacing.md}`,
+		padding: `${spacing.sm} ${spacing.md}`,
 	},
 	'& td': {
 		textAlign: 'left',
@@ -360,7 +360,7 @@ const cardFallbackCss: CSSObject = {
 	'& td[data-primary]': {
 		display: 'block',
 		fontSize: typography.fontSize.base,
-		marginBottom: '0.2rem',
+		marginBottom: spacing.xs,
 	},
 	'& td[data-primary]::before': { content: 'none' },
 	'& tr[data-record-row] > td': { padding: 0 },
@@ -886,7 +886,7 @@ export function RecordTable(props: RecordTableProps) {
 						css={{
 							marginInlineStart: props.countLabel ? undefined : 'auto',
 							display: virtualMode ? 'none' : 'inline-flex',
-							padding: '0.35rem',
+							padding: spacing.xs,
 							border: `1px solid ${colors.border}`,
 							borderRadius: '0.3rem',
 							color: colors.text,
@@ -953,7 +953,7 @@ export function RecordTable(props: RecordTableProps) {
 							boxShadow: 'none',
 							backgroundImage: 'none',
 							'& table': { tableLayout: 'auto', fontSize: '0.8rem' },
-							'& td, & th': { padding: '0.45rem 0.65rem' },
+							'& td, & th': { padding: `${spacing.sm} ${spacing.sm}` },
 							'& th': {
 								textTransform: 'none',
 								letterSpacing: 0,

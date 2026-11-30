@@ -10,7 +10,7 @@ import { docHref } from '#universal/docs-nav.ts'
 import { landingHomePrimitives } from '#universal/landing-home-copy.ts'
 import { primitiveFeatureHref } from '#universal/primitive-cards.ts'
 import { pageGutter, pageHeadCss } from '#universal/styles/style-primitives.ts'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 import {
 	withAgentHref,
 	withAgentIconSrc,
@@ -197,7 +197,7 @@ const agentMaskCss = {
 const pageCss = {
 	maxWidth: '50rem',
 	marginInline: 'auto',
-	padding: `clamp(2.5rem, 6vw, 4rem) ${pageGutter} clamp(4rem, 8vw, 6.5rem)`,
+	padding: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) ${pageGutter} clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 }
 
 const headCss = {
@@ -205,7 +205,7 @@ const headCss = {
 	display: 'grid',
 	justifyItems: 'center',
 	'& h1': {
-		margin: '1.25rem 0 0',
+		margin: `${spacing.lg} 0 0`,
 		fontSize: 'clamp(2.1rem, 5vw, 3.2rem)',
 		fontWeight: 760,
 		letterSpacing: '-0.028em',
@@ -214,7 +214,7 @@ const headCss = {
 	},
 	'& h1 em': { fontStyle: 'normal', color: colors.primaryText },
 	'& > p': {
-		margin: '1rem 0 0',
+		margin: `${spacing.md} 0 0`,
 		maxWidth: '38rem',
 		fontSize: '1.1rem',
 		lineHeight: 1.55,
@@ -234,7 +234,7 @@ const videoCss = {
 	position: 'relative' as const,
 	width: '100%',
 	aspectRatio: '16 / 9',
-	marginTop: 'clamp(2rem, 5vw, 3rem)',
+	marginTop: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
 	backgroundColor: '#000',
 	border: `1px solid ${colors.border}`,
 	borderRadius: '1.25rem',
@@ -250,25 +250,25 @@ const sectionHeadingCss = {
 }
 
 const sectionCss = {
-	marginTop: 'clamp(3rem, 7vw, 4.5rem)',
+	marginTop: `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.lg}))`,
 	'& h2': sectionHeadingCss,
 }
 
 const connectCss = {
-	marginTop: 'clamp(2.5rem, 6vw, 3.5rem)',
-	padding: 'clamp(1.25rem, 3vw, 2rem)',
+	marginTop: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
+	padding: `clamp(${spacing.lg}, 3vw, ${spacing.xl})`,
 	border: `1px solid ${colors.border}`,
 	borderRadius: '1.25rem',
 	background: colors.surface,
 	'& h2': sectionHeadingCss,
 	'& ol': {
-		margin: '1.25rem 0 0',
-		paddingLeft: '1.4rem',
+		margin: `${spacing.lg} 0 0`,
+		paddingLeft: spacing.lg,
 		display: 'grid',
 		// An auto track sizes to the longest command, so the field and Copy
 		// spill past the card on every /with page that shares this list.
 		gridTemplateColumns: 'minmax(0, 1fr)',
-		gap: '1.1rem',
+		gap: spacing.md,
 		minWidth: 0,
 	},
 	'& li': {
@@ -281,8 +281,8 @@ const connectCss = {
 const primaryActionCss = {
 	display: 'grid',
 	justifyItems: 'start',
-	gap: '0.75rem',
-	marginTop: '1.25rem',
+	gap: spacing.md,
+	marginTop: spacing.lg,
 	'& p': {
 		margin: 0,
 		maxWidth: '38rem',
@@ -297,8 +297,8 @@ const primaryActionButtonCss = {
 }
 
 const alternativeTitleCss = {
-	margin: '1.5rem 0 0',
-	paddingTop: '1.25rem',
+	margin: `${spacing.lg} 0 0`,
+	paddingTop: spacing.lg,
 	borderTop: `1px solid ${colors.border}`,
 	fontSize: '1rem',
 	fontWeight: 650,
@@ -307,7 +307,7 @@ const alternativeTitleCss = {
 
 const stepLinkCss = {
 	display: 'inline-block',
-	marginTop: '0.4rem',
+	marginTop: spacing.sm,
 	fontWeight: 600,
 	color: colors.primaryText,
 	textDecoration: 'none',
@@ -318,13 +318,13 @@ const codeRowCss = {
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1fr) auto',
 	alignItems: 'start',
-	gap: '0.6rem',
-	marginTop: '0.5rem',
+	gap: spacing.sm,
+	marginTop: spacing.sm,
 	minWidth: 0,
 	'& pre': {
 		minWidth: 0,
 		margin: 0,
-		padding: '0.65rem 0.85rem',
+		padding: `${spacing.sm} ${spacing.md}`,
 		overflowX: 'auto' as const,
 		border: `1px solid ${colors.border}`,
 		borderRadius: '0.6rem',
@@ -335,38 +335,38 @@ const codeRowCss = {
 }
 
 const genericNoteCss = {
-	margin: '0.6rem 0 0',
+	margin: `${spacing.sm} 0 0`,
 	color: colors.textMuted,
 	lineHeight: 1.55,
 }
 
 const stepPromptCss = {
-	marginTop: '0.6rem',
+	marginTop: spacing.sm,
 }
 
 const promptCss = {
 	display: 'flex',
 	flexWrap: 'wrap' as const,
 	alignItems: 'center',
-	gap: '0.75rem 1rem',
-	marginTop: '1.5rem',
-	paddingTop: '1.25rem',
+	gap: `${spacing.md} ${spacing.md}`,
+	marginTop: spacing.lg,
+	paddingTop: spacing.lg,
 	borderTop: `1px solid ${colors.border}`,
 	'& p': { margin: 0, color: colors.textMuted },
 }
 
 const moreCss = {
-	margin: '1rem 0 0',
+	margin: `${spacing.md} 0 0`,
 	fontSize: '0.95rem',
 	'& a': { color: colors.primaryText, fontWeight: 550 },
 }
 
 const primitivesCss = {
 	listStyle: 'none',
-	margin: '1.25rem 0 0',
+	margin: `${spacing.lg} 0 0`,
 	padding: 0,
 	display: 'grid',
-	gap: '1rem 1.5rem',
+	gap: `${spacing.md} ${spacing.lg}`,
 	gridTemplateColumns: 'repeat(auto-fit, minmax(14rem, 1fr))',
 	'& a': {
 		fontWeight: 700,
@@ -377,30 +377,30 @@ const primitivesCss = {
 		'&:hover': { color: colors.primaryText },
 	},
 	'& p': {
-		margin: '0.3rem 0 0',
+		margin: `${spacing.xs} 0 0`,
 		color: colors.textMuted,
 		lineHeight: 1.5,
 	},
 }
 
 const teamLeadCss = {
-	margin: '0.6rem 0 0',
+	margin: `${spacing.sm} 0 0`,
 	color: colors.textMuted,
 }
 
 const othersCss = {
 	listStyle: 'none',
-	margin: '1.25rem 0 0',
+	margin: `${spacing.lg} 0 0`,
 	padding: 0,
 	display: 'flex',
 	flexWrap: 'wrap' as const,
-	gap: '0.6rem',
+	gap: spacing.sm,
 	'& a': {
 		display: 'inline-flex',
 		alignItems: 'center',
-		gap: '0.5rem',
+		gap: spacing.sm,
 		minHeight: '44px',
-		padding: '0 0.9rem',
+		padding: `0 ${spacing.md}`,
 		border: `1px solid ${colors.border}`,
 		borderRadius: '999px',
 		color: colors.text,

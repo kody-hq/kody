@@ -303,7 +303,7 @@ const orgRowCss: CSSObject = {
 
 const orgTextCss: CSSObject = {
 	display: 'grid',
-	gap: '0.2rem',
+	gap: spacing.xs,
 	minWidth: 0,
 }
 

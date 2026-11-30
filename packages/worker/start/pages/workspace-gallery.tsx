@@ -5,7 +5,7 @@ import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import type { FileMetadata } from '#universal/files.ts'
 import { workspaceDirectoryMediaType } from '#universal/workspace-page.ts'
 import { fileAssetUrl } from '#universal/file-assets.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { SiteLink } from '../components/site-link.tsx'
 
 import { WorkspaceEmptyFolder } from './workspace-empty-folder.tsx'
@@ -127,7 +127,7 @@ export function WorkspaceGallery({
 								flexDirection: 'column',
 								alignItems: 'center',
 								justifyContent: 'center',
-								gap: 16,
+								gap: spacing.md,
 								color: colors.text,
 								textDecoration: 'none',
 								'& svg': { width: 72, height: 72 },
@@ -225,11 +225,11 @@ export function WorkspaceGallery({
 									transform: `translateX(${item.start + 6 - virtual.getTotalSize() / 2}px)`,
 									width: 92,
 									height: 96,
-									padding: 5,
+									padding: spacing.xs,
 									display: 'flex',
 									flexDirection: 'column',
 									alignItems: 'center',
-									gap: 5,
+									gap: spacing.xs,
 									font: 'inherit',
 									color: colors.text,
 									background: active ? colors.primarySoft : 'transparent',

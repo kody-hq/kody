@@ -16,6 +16,7 @@ import {
 	radius,
 	transitions,
 	typography,
+	spacing,
 } from '#universal/styles/tokens.ts'
 import {
 	getSurfaceCardCss,
@@ -215,14 +216,13 @@ function SeriesNav({
 const postCss = {
 	maxWidth: '43rem',
 	marginInline: 'auto',
-	padding:
-		'clamp(2.5rem, 6vw, 4rem) clamp(1.25rem, 4vw, 2.5rem) clamp(4rem, 8vw, 6.5rem)',
+	padding: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) clamp(${spacing.lg}, 4vw, ${spacing['2xl']}) clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 } satisfies CSSObject
 
 const postBackCss = {
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '0.4rem',
+	gap: spacing.sm,
 	fontSize: '0.95rem',
 	fontWeight: 550,
 	color: colors.primaryText,
@@ -242,7 +242,7 @@ const postHeadCss = {
 	// element. `blogHeadCss` and timeline's `headCss` spread all of
 	// `pageHeadCss` and inherit it for free.
 	isolation: 'isolate' as const,
-	marginTop: '1.8rem',
+	marginTop: spacing.xl,
 	'&::before': {
 		...pageHeadCss['&::before'],
 		inset: '-90% -30% -250%',
@@ -257,7 +257,7 @@ const postHeadCss = {
 		textWrap: 'balance' as const,
 	},
 	'& > p': {
-		marginTop: '0.9rem',
+		marginTop: spacing.md,
 	},
 } satisfies CSSObject
 
@@ -274,19 +274,19 @@ const postImageCss = {
 	// HTML width/height stay a 16:9 reservation for older posts; let the
 	// file's intrinsic ratio win so square art is not stretched.
 	aspectRatio: 'auto',
-	margin: 'clamp(1.5rem, 4vw, 2.2rem) 0 0',
+	margin: `clamp(${spacing.lg}, 4vw, ${spacing.xl}) 0 0`,
 	borderRadius: radius.card,
 	border: `1px solid ${colors.border}`,
 } satisfies CSSObject
 
 const postFootCss = {
-	marginTop: 'clamp(3rem, 7vw, 4.5rem)',
-	paddingTop: 'clamp(1.8rem, 4vw, 2.5rem)',
+	marginTop: `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.lg}))`,
+	paddingTop: `clamp(${spacing.xl}, 4vw, ${spacing['2xl']})`,
 	borderTop: `1px solid ${colors.border}`,
 } satisfies CSSObject
 
 const postEyebrowCss = {
-	margin: '0 0 0.8rem',
+	margin: `0 0 ${spacing.md}`,
 	color: colors.textMuted,
 	fontSize: '0.88rem',
 	fontWeight: 550,
@@ -301,7 +301,7 @@ const postEyebrowCss = {
 } satisfies CSSObject
 
 const footHeadingCss = {
-	margin: '0 0 0.6rem',
+	margin: `0 0 ${spacing.sm}`,
 	color: colors.textMuted,
 	fontSize: '0.82rem',
 	fontWeight: 650,
@@ -319,18 +319,18 @@ const footHeadingCss = {
 
 const seriesNavCss = {
 	...getSurfaceCardCss(),
-	padding: 'clamp(1.1rem, 3vw, 1.5rem)',
-	marginBottom: 'clamp(2rem, 5vw, 2.8rem)',
+	padding: `clamp(${spacing.md}, 3vw, ${spacing.lg})`,
+	marginBottom: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
 	'& > h2': {
-		marginBottom: '0.2rem',
+		marginBottom: spacing.xs,
 	},
 } satisfies CSSObject
 
 const seriesStepsCss = {
 	display: 'grid',
 	gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-	gap: '1.2rem',
-	marginTop: '1rem',
+	gap: spacing.md,
+	marginTop: spacing.md,
 	'@media (max-width: 560px)': {
 		gridTemplateColumns: '1fr',
 		'& a': {
@@ -348,7 +348,7 @@ const seriesStepCss = {
 	},
 	'& strong': {
 		display: 'block',
-		marginTop: '0.3rem',
+		marginTop: spacing.xs,
 		font: `700 1.05rem/1.3 ${typography.fontFamilyDisplay}`,
 		letterSpacing: '-0.01em',
 		textWrap: 'balance' as const,
@@ -360,10 +360,10 @@ const seriesStepCss = {
 } satisfies CSSObject
 
 const postCtaCss = {
-	marginTop: 'clamp(2rem, 5vw, 3rem)',
+	marginTop: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
 	display: 'flex',
 	alignItems: 'center',
-	gap: '1.2rem',
+	gap: spacing.md,
 	flexWrap: 'wrap' as const,
 	'& img': {
 		width: '76px',
@@ -380,7 +380,7 @@ const postCtaCss = {
 	[mq.mobile]: {
 		flexDirection: 'column',
 		alignItems: 'flex-start',
-		gap: '1rem',
+		gap: spacing.md,
 		'& p': {
 			flex: 'none',
 			width: '100%',
@@ -390,7 +390,7 @@ const postCtaCss = {
 
 const postCtaButtonCss = {
 	fontSize: '0.95rem',
-	padding: '0.8rem 1.35rem',
+	padding: `${spacing.md} ${spacing.lg}`,
 	[mq.mobile]: {
 		width: '100%',
 		boxSizing: 'border-box',

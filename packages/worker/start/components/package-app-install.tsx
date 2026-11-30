@@ -4,7 +4,7 @@ import { keyframes } from '@emotion/react'
 import { useState, useSyncExternalStore } from 'react'
 import { isFeatureFlagEnabled } from '#client/feature-flags.ts'
 import type { PackageAppInstallTarget } from '#universal/package-repo-actions.ts'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 import { getSquircleCss } from '#universal/styles/style-primitives.ts'
 import type { DesktopAppsBridge } from '../desktop-shell.ts'
 import { useShellData } from '../routes/__root.tsx'
@@ -249,7 +249,7 @@ const stageCss = {
 	height: 132,
 	display: 'grid',
 	placeItems: 'center',
-	marginBlock: 8,
+	marginBlock: spacing.sm,
 } as const
 const tileCss = {
 	width: 72,

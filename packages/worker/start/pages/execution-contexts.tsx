@@ -115,7 +115,7 @@ export function ExecutionContextsRoute(props: {
 								cloud and never reach the machine. When the machine is offline
 								or busy, runs fall back to Kody cloud.
 							</p>
-							<p css={{ margin: '0.5rem 0 0', color: colors.textMuted }}>
+							<p css={{ margin: `${spacing.sm} 0 0`, color: colors.textMuted }}>
 								Read the{' '}
 								<TextLink
 									href={routes.docDetail.href({ slug: 'execution-contexts' })}

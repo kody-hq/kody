@@ -234,7 +234,7 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 				<p css={fieldDescriptionCss}>
 					Email: {email}
 					{emailVerified ? (
-						<Badge tone="accent" css={{ marginLeft: '0.3rem' }}>
+						<Badge tone="accent" css={{ marginLeft: spacing.xs }}>
 							verified
 						</Badge>
 					) : (
@@ -262,7 +262,7 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 					data-testid="account-change-email"
 					css={{
 						...accountDisclosureCss,
-						marginTop: '0.6rem',
+						marginTop: spacing.sm,
 					}}
 					onToggle={onEmailChangeToggle}
 				>
@@ -341,7 +341,7 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 					</form>
 				</details>
 			) : (
-				<p css={{ ...fieldDescriptionCss, marginTop: '0.6rem' }}>
+				<p css={{ ...fieldDescriptionCss, marginTop: spacing.sm }}>
 					Verify your current email address before changing it.
 				</p>
 			)}

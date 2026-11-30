@@ -558,7 +558,7 @@ const filterNavCss = {
 	display: 'flex',
 	flexWrap: 'wrap' as const,
 	alignItems: 'center',
-	gap: '0.3rem',
+	gap: spacing.xs,
 	'& a': {
 		display: 'inline-flex',
 		alignItems: 'center',
@@ -566,7 +566,7 @@ const filterNavCss = {
 		backgroundColor: colors.surface,
 		border: `1px solid ${colors.border}`,
 		...getSquircleCss('xs'),
-		padding: '0.1rem 0.5rem',
+		padding: `0.1rem ${spacing.sm}`,
 	},
 } satisfies CSSObject
 
@@ -584,7 +584,7 @@ const filterLinkCss = {
 	alignItems: 'center',
 	justifyContent: 'center',
 	minHeight: '1.75rem',
-	padding: '0.1rem 0.55rem',
+	padding: `0.1rem ${spacing.sm}`,
 	...getSquircleCss('xs'),
 	color: colors.textMuted,
 	fontSize: '0.75rem',
@@ -646,7 +646,7 @@ const packageTitleGroupCss = {
 const packageSignifiersCss = {
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '0.3rem',
+	gap: spacing.xs,
 	flex: 'none',
 	color: colors.textMuted,
 } satisfies CSSObject

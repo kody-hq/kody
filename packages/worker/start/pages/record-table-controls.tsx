@@ -78,7 +78,7 @@ export function RecordTableSearch(props: {
 							borderRadius: 0,
 							boxShadow: 'none',
 							outline: 'none',
-							padding: '4px 6px',
+							padding: `${spacing.xs} ${spacing.sm}`,
 							minHeight: 28,
 							fontSize: 13,
 							'&:focus-visible': {
@@ -232,7 +232,7 @@ export function RecordChips(props: {
 			<span
 				css={{
 					display: 'flex',
-					gap: '0.3rem',
+					gap: spacing.xs,
 					flexWrap: 'wrap',
 					overflow: 'hidden',
 				}}

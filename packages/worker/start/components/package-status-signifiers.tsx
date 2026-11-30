@@ -4,7 +4,7 @@
 import type { CSSObject } from '@emotion/react'
 
 import { renderIcon, type IconName } from './icon.tsx'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 
 export type PackageStatusSignifier = {
 	kind: 'package' | 'repo' | 'private' | 'unpublished'
@@ -80,7 +80,7 @@ export function renderPackageStatusSignifiers(
 const signifiersCss = {
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '0.3rem',
+	gap: spacing.xs,
 	flex: 'none',
 	color: colors.textMuted,
 } satisfies CSSObject

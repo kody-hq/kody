@@ -11,7 +11,7 @@ import {
 import { useExternalInstanceSync, useLayoutMeasure } from '../lib/primitives.ts'
 import { useRouter } from '@tanstack/react-router'
 import { SiteLink } from '../components/site-link.tsx'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
 	workspaceDirectoryMediaType,
 	workspacePageMediaType,
@@ -341,7 +341,7 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 								flex: `0 0 ${widthOf(index)}px`,
 								minWidth: fileColumnWidth.min,
 								overflowY: 'auto',
-								padding: '7px 5px',
+								padding: `${spacing.sm} ${spacing.xs}`,
 								paddingInlineStart:
 									index === 0
 										? 'calc(var(--workspace-panel-gutter, 18px) - 8px)'
@@ -473,10 +473,10 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 												css={{
 													display: 'flex',
 													alignItems: 'center',
-													gap: 8,
+													gap: spacing.sm,
 													minHeight: 32,
 													boxSizing: 'border-box',
-													padding: '5px 8px',
+													padding: `${spacing.xs} ${spacing.sm}`,
 													borderRadius: 5,
 													color: colors.text,
 													textDecoration: 'none',
@@ -544,7 +544,7 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 									role="status"
 									css={{
 										color: colors.textMuted,
-										padding: '8px 10px',
+										padding: `${spacing.sm} ${spacing.sm}`,
 										fontSize: 12,
 									}}
 								>
@@ -573,7 +573,7 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 							css={{
 								// 7px to grab, 1px of layout: it overlaps 3px of each neighbor.
 								flex: '0 0 7px',
-								marginInline: -3,
+								marginInline: `calc(-1 * ${spacing.xs})`,
 								position: 'relative',
 								zIndex: 1,
 								background: `linear-gradient(${colors.border}, ${colors.border}) center / 1px 100% no-repeat`,
@@ -606,8 +606,8 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 								css={{
 									display: 'flex',
 									alignItems: 'center',
-									gap: 8,
-									marginBottom: 14,
+									gap: spacing.sm,
+									marginBottom: spacing.md,
 									flexShrink: 0,
 								}}
 							>
@@ -716,8 +716,8 @@ export function WorkspaceIconGrid({
 								display: 'flex',
 								flexDirection: 'column',
 								alignItems: 'center',
-								gap: 8,
-								padding: 10,
+								gap: spacing.sm,
+								padding: spacing.sm,
 								color: colors.text,
 								textDecoration: 'none',
 								fontSize: 12,
@@ -761,8 +761,8 @@ export function WorkspaceIconGrid({
 						css={{
 							display: 'flex',
 							flexDirection: 'column',
-							gap: 8,
-							padding: 10,
+							gap: spacing.sm,
+							padding: spacing.sm,
 							alignItems: 'center',
 							borderRadius: 8,
 							textDecoration: 'none',
@@ -901,7 +901,7 @@ function InlineFileRename({
 					width: '100%',
 					minWidth: 0,
 					height: 26,
-					padding: '2px 4px',
+					padding: `2px ${spacing.xs}`,
 					font: 'inherit',
 					fontSize: 13,
 					color: colors.text,
@@ -916,7 +916,7 @@ function InlineFileRename({
 					role="alert"
 					css={{
 						display: 'block',
-						padding: 4,
+						padding: spacing.xs,
 						background: colors.surface,
 						color: colors.danger,
 						fontSize: 11,

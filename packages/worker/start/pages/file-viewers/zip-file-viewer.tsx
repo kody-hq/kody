@@ -1,7 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { WorkspaceEmptyFolder } from '../workspace-empty-folder.tsx'
 import { WorkspaceFileStatus } from '../workspace-file-status.tsx'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
 	getButtonCss,
 	getSquircleCss,
@@ -16,9 +16,9 @@ const control = {
 	...getButtonCss({ variant: 'secondary', size: 'lg' }),
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: 6,
+	gap: spacing.sm,
 	minHeight: 28,
-	padding: '4px 7px',
+	padding: `${spacing.xs} ${spacing.sm}`,
 	...getSquircleCss('xs'),
 	fontSize: 12,
 	whiteSpace: 'nowrap',
@@ -95,7 +95,7 @@ export default function ZipFileViewer({
 				overflow: 'auto',
 				color: colors.text,
 				background: colors.background,
-				padding: '0 16px 16px',
+				padding: `0 ${spacing.md} ${spacing.md}`,
 			}}
 		>
 			<nav
@@ -103,15 +103,15 @@ export default function ZipFileViewer({
 				css={{
 					display: 'flex',
 					alignItems: 'center',
-					gap: 8,
+					gap: spacing.sm,
 					position: 'sticky',
 					top: 0,
 					zIndex: 1,
 					minHeight: 44,
 					background: colors.background,
 					borderBottom: `1px solid ${colors.border}`,
-					marginInline: -16,
-					paddingInline: 12,
+					marginInline: `calc(-1 * ${spacing.md})`,
+					paddingInline: spacing.md,
 					overflowX: 'auto',
 				}}
 			>
@@ -179,7 +179,7 @@ export default function ZipFileViewer({
 						fontSize: 13,
 						textAlign: 'left',
 						'th,td': {
-							padding: '0 8px',
+							padding: `0 ${spacing.sm}`,
 							height: 38,
 							borderBottom: `1px solid ${colors.borderSubtle}`,
 						},
@@ -209,7 +209,7 @@ export default function ZipFileViewer({
 							minHeight: 38,
 							display: 'flex',
 							alignItems: 'center',
-							gap: 10,
+							gap: spacing.sm,
 							textAlign: 'left',
 							font: 'inherit',
 							'&:focus-visible': {
@@ -269,7 +269,7 @@ export default function ZipFileViewer({
 												css={{
 													display: 'flex',
 													alignItems: 'center',
-													gap: 10,
+													gap: spacing.sm,
 													minWidth: 0,
 												}}
 											>

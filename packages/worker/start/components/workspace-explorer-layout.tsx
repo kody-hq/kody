@@ -13,7 +13,7 @@ import {
 	useSidebarPreferences,
 	saveSidebarPreferences,
 } from './sidebar-preferences.tsx'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { renderIcon } from './icon.tsx'
 import { ResizeSeparator } from './resize-separator.tsx'
 
@@ -178,7 +178,7 @@ export function WorkspaceExplorerLayout({
 					position: 'relative',
 					marginInline: 'calc(-1 * var(--workspace-panel-gutter, 0px))',
 					width: 'calc(100% + 2 * var(--workspace-panel-gutter, 0px))',
-					paddingInline: 12,
+					paddingInline: spacing.md,
 					borderBottom: 0,
 					'&::after': {
 						content: '""',
@@ -290,8 +290,8 @@ export function WorkspaceExplorerLayout({
 						display: 'flex',
 						flexDirection: 'column',
 						overflow: 'auto',
-						padding: 8,
-						'& > div:first-of-type': { marginInlineEnd: 24 },
+						padding: spacing.sm,
+						'& > div:first-of-type': { marginInlineEnd: spacing.lg },
 					}}
 				>
 					{sidebar}

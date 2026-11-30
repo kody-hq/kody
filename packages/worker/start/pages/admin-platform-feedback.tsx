@@ -396,7 +396,7 @@ export function AdminPlatformFeedbackPage({
 									<strong>Resolution note</strong>
 									<p
 										css={{
-											margin: '0 0 0.5rem',
+											margin: `0 0 ${spacing.sm}`,
 											color: colors.textMuted,
 											fontSize: typography.fontSize.sm,
 										}}
@@ -420,7 +420,7 @@ export function AdminPlatformFeedbackPage({
 										<ul
 											css={{
 												margin: 0,
-												paddingLeft: '1.25rem',
+												paddingLeft: spacing.lg,
 												display: 'grid',
 												gap: spacing.xs,
 											}}

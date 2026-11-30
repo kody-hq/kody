@@ -78,14 +78,14 @@ const markGroupCss = {
 const markGridCss = {
 	display: 'grid',
 	gridTemplateColumns: 'repeat(auto-fill, minmax(2.25rem, 1fr))',
-	gap: '0.25rem',
+	gap: spacing.xs,
 } satisfies CSSObject
 
 const markTileCss = {
 	display: 'grid',
 	placeItems: 'center',
 	aspectRatio: '1 / 1',
-	padding: '0.2rem',
+	padding: spacing.xs,
 	border: `1px solid ${colors.border}`,
 	borderRadius: radius.sm,
 	background: 'transparent',

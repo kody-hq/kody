@@ -64,7 +64,7 @@ const codeCss = css({
 })
 const listCss = css({
 	margin: 0,
-	paddingLeft: '1.1rem',
+	paddingLeft: spacing.md,
 	display: 'grid',
 	gap: spacing.xs,
 	color: colors.text,

@@ -78,7 +78,7 @@ import {
 	getAccentCalloutCss,
 	nativeDisclosureCss,
 } from '#universal/styles/style-primitives.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { Checkbox } from './choice-controls.tsx'
 
 const allowedLinkProtocols = new Set(['http:', 'https:', 'mailto:'])
@@ -661,7 +661,7 @@ export function renderMarkdownNodes(
 }
 
 const firstPartyCalloutBoxCss = {
-	margin: '0 0 1.4rem',
+	margin: `0 0 ${spacing.lg}`,
 	maxWidth: '62ch',
 	'& > strong': {
 		fontSize: '0.92rem',
@@ -675,6 +675,6 @@ const firstPartyCalloutBoxCss = {
 
 const firstPartyDetailsCss = {
 	...nativeDisclosureCss,
-	margin: '1.4rem 0 0',
+	margin: `${spacing.lg} 0 0`,
 	maxWidth: '62ch',
 } satisfies CSSObject
