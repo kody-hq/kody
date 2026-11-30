@@ -138,6 +138,13 @@ function publishBuilderInputs(source) {
 		),
 	].map((match) => path.normalize(path.join(dir, match[1])))
 	if (entries.length === 0) fail('entry points')
+	// Packages it reads files from by computed require.resolve() (the
+	// TypeScript lib files it embeds).
+	const packages = [
+		...source.matchAll(/const\s+\w+Package\s*=\s*'([^']+)'/g),
+	].map((match) => match[1])
+	if (source.includes('require.resolve(') && packages.length === 0)
+		fail('packages it resolves')
 	const generatedBody = /const\s+workerGeneratedModules\s*=\s*\{([^}]*)\}/.exec(
 		source,
 	)?.[1]
@@ -156,7 +163,7 @@ function publishBuilderInputs(source) {
 	const neverLoad = new Set(
 		[...neverLoadBody.matchAll(/'([^']+)'/g)].map((match) => match[1]),
 	)
-	return { dir, entries, generated, neverLoad }
+	return { dir, entries, generated, neverLoad, packages }
 }
 
 function packageName(specifier) {
@@ -276,7 +283,7 @@ function lockfileEntries(lock, roots) {
 			// Type packages never reach the packaged JavaScript.
 			if (!name.startsWith('@types/'))
 				entries.add(
-					`npm\t${name}@${entry.version}\t${entry.integrity || entry.resolved}`,
+					`npm\t${key}\t${name}@${entry.version}\t${entry.integrity || entry.resolved || ''}`,
 				)
 		}
 		const required = { ...entry.dependencies }
@@ -415,6 +422,16 @@ function shipManifest(sha) {
 				throw new Error(`${publishBuilderScript} entry ${entry} is missing`)
 			add(entry)
 		}
+		for (const name of builder.packages) {
+			const key = lockResolve(
+				lock,
+				nearestPackageDir(tree, builder.entries[0]),
+				name,
+			)
+			if (!key)
+				throw new Error(`Could not resolve ${name} for ${publishBuilderScript}`)
+			lockRoots.add(key)
+		}
 	}
 	while (pending.length) {
 		const code = pending.filter(
@@ -447,6 +464,13 @@ function shipManifest(sha) {
 	}
 
 	const lines = new Set(lockfileEntries(lock, lockRoots))
+	// patch-package rewrites installed packages before anything is bundled.
+	const installed = new Set([...lines].map((line) => line.split('\t')[2]))
+	for (const [file, { mode, oid }] of tree) {
+		const patch = /^patches\/(?:.*\+\+)?(.+)\+([^+]+)\.patch$/.exec(file)
+		if (patch && installed.has(`${patch[1].replaceAll('+', '/')}@${patch[2]}`))
+			lines.add(`patch\t${file}\t${mode}\t${oid}`)
+	}
 	for (const file of files) {
 		const { mode, oid } = tree.get(file)
 		// Workspace modules outside desktop and the CLI ship only inside the
