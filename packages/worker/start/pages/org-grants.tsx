@@ -295,8 +295,10 @@ function OrgGrantsPeopleTable({ data }: { data: OrgGrantsLoaderData }) {
 							))}
 						</RecordTableSelect>
 						{filtered ? (
-							<button
+							<Button
 								type="button"
+								variant="ghost"
+								size="sm"
 								onClick={() => {
 									setQuery('')
 									setKind('')
@@ -305,7 +307,7 @@ function OrgGrantsPeopleTable({ data }: { data: OrgGrantsLoaderData }) {
 								}}
 							>
 								Clear filters
-							</button>
+							</Button>
 						) : null}
 					</>
 				}

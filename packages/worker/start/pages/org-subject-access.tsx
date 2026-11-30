@@ -536,8 +536,10 @@ function AccessGrantTable(props: {
 							</RecordTableSelect>
 						) : null}
 						{filtered ? (
-							<button
+							<Button
 								type="button"
+								variant="ghost"
+								size="sm"
 								onClick={() => {
 									setQuery('')
 									setType('')
@@ -545,7 +547,7 @@ function AccessGrantTable(props: {
 								}}
 							>
 								Clear filters
-							</button>
+							</Button>
 						) : null}
 					</>
 				}
