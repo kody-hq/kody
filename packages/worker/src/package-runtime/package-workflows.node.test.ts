@@ -1680,14 +1680,44 @@ test('a reconciled push run that did not publish fails so the same head can be d
 	publishRunMocks.publishReconciledPush.mockResolvedValueOnce({
 		status: 'checks_failed',
 		commit: 'commit-new',
+		failed_checks: [
+			{ kind: 'typecheck', ok: false, message: 'TS2322 in index.ts' },
+		],
 	})
-	await expect(run()).rejects.toBeInstanceOf(NonRetryableError)
+	const failure = (await run().catch((error: unknown) => error)) as Error
+	expect(failure).toBeInstanceOf(NonRetryableError)
+	expect(isMcpCallerError(failure)).toBe(true)
+	expect(sentryEventFor(failure)).toBeNull()
 	// The publish already recorded the failed head.
 	expect(publishRunMocks.backOffReconciledPush).not.toHaveBeenCalled()
 	expect(findRun(created.id)).toMatchObject({
 		status: 'errored',
-		lastError: 'Publishing pushed commit commit-new returned checks_failed.',
+		lastError:
+			'Publishing pushed commit commit-new returned checks_failed: typecheck: TS2322 in index.ts',
 	})
+})
+
+test('a reconciled push refused by a check Kody itself failed still reaches Sentry', async () => {
+	const { created, run } = await queueReconciledPush(reconcileLineage)
+	publishRunMocks.publishReconciledPush.mockResolvedValueOnce({
+		status: 'checks_failed',
+		commit: 'commit-new',
+		failed_checks: [
+			{
+				kind: 'dependencies',
+				ok: false,
+				message: 'saved dependency manifest would not load',
+				failureOrigin: 'platform',
+			},
+		],
+	})
+	const failure = (await run().catch((error: unknown) => error)) as Error
+	expect(failure).toBeInstanceOf(NonRetryableError)
+	expect(isMcpCallerError(failure)).toBe(false)
+	expect(sentryEventFor(failure)).not.toBeNull()
+	expect(findRun(created.id)?.lastError).toContain(
+		'dependencies: saved dependency manifest would not load',
+	)
 })
 
 test('a run a person starts with the reconciled push name and code is ordinary inline code, not a publish', async () => {
