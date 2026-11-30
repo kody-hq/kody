@@ -111,7 +111,12 @@ export async function deriveWaitingItemsForStableUser(input: {
 		const orgId =
 			input.orgId ??
 			(await loadPersonalOrgIdForPerson(input.env.APP_DB, input.personId))
-		const org = await getOrgById(input.env.APP_DB, orgId)
+		const org = await getOrgById(input.env.APP_DB, orgId).catch(
+			(error: unknown) => {
+				reportHandledError('derive-waiting-items-org-read', error)
+				return null
+			},
+		)
 		const orgSlug = org?.slug?.trim() || (userRow.username?.trim() ?? '')
 		return await deriveWaitingItems({
 			env: input.env,
