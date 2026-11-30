@@ -12,17 +12,6 @@ const mockModule = vi.hoisted(() => ({
 	loadPackageManifestBySourceId: vi.fn(),
 	findSecret: vi.fn(),
 	getOrgById: vi.fn(),
-	allowDuringAllowedPackagesSafetyWindow: vi.fn(
-		async (..._args: Array<unknown>) => false,
-	),
-	safetyWindowActive: vi.fn(async (..._args: Array<unknown>) => false),
-}))
-
-vi.mock('#worker/credentials/allowed-packages-safety-window.ts', () => ({
-	allowDuringAllowedPackagesSafetyWindow: (...args: Array<unknown>) =>
-		mockModule.allowDuringAllowedPackagesSafetyWindow(...args),
-	isAllowedPackagesSafetyWindowActive: (...args: Array<unknown>) =>
-		mockModule.safetyWindowActive(...args),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
@@ -360,16 +349,14 @@ test('package approval helpers parse structured messages and skip trusted packag
 		},
 	}
 	// Self-authored and adopted packages need approval only on a non-empty list
-	// that excludes them, and not while the safety window is open (#4129).
+	// that excludes them (#4129).
 	const cases = [
-		{ allowedPackages: [], windowActive: false, expected: 0 },
-		{ allowedPackages: ['pkg-other'], windowActive: true, expected: 0 },
-		{ allowedPackages: ['pkg-other'], windowActive: false, expected: 1 },
+		{ allowedPackages: [], expected: 0 },
+		{ allowedPackages: ['pkg-other'], expected: 1 },
 	]
 	for (const trustedFork of [null, adoptedFork]) {
-		for (const { allowedPackages, windowActive, expected } of cases) {
+		for (const { allowedPackages, expected } of cases) {
 			lookups(savedPackage, trustedFork)
-			mockModule.safetyWindowActive.mockResolvedValueOnce(windowActive)
 			mockModule.findSecret.mockResolvedValueOnce({
 				found: true,
 				value: 'bot-token',
@@ -502,15 +489,6 @@ test('a non-empty allowed list is enforced for self-authored and adopted package
 			accessInput({ resolved: lockedToOther }),
 		),
 	).rejects.toSatisfy(expectNotOnList)
-	expect(
-		mockModule.allowDuringAllowedPackagesSafetyWindow,
-	).toHaveBeenCalledWith(
-		expect.objectContaining({
-			credentialId: 'cred-user-token',
-			packageId: 'pkg-1',
-			accessKind: 'self_authored',
-		}),
-	)
 
 	// Adopted fork: same; adoption cannot widen a non-empty list.
 	clearLookups()
@@ -520,18 +498,6 @@ test('a non-empty allowed list is enforced for self-authored and adopted package
 			accessInput({ resolved: lockedToOther }),
 		),
 	).rejects.toSatisfy(expectNotOnList)
-
-	// Safety window allows the pair without touching the list.
-	clearLookups()
-	lookups(datedPackage, null, { packageLoads: 2 })
-	mockModule.allowDuringAllowedPackagesSafetyWindow.mockResolvedValueOnce(true)
-	await expect(
-		assertPackageCanAccessResolvedSecret(
-			accessInput({ resolved: lockedToOther }),
-		),
-	).resolves.toBeUndefined()
-	mockModule.getSavedPackageById.mockReset()
-	mockModule.getCommunityForkByForkedPackageId.mockReset()
 
 	// Nested self-authored authority under its own run: still denied.
 	clearLookups()

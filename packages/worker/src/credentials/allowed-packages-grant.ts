@@ -1,7 +1,7 @@
 /**
  * The one write path that adds a package to a user credential's non-empty
  * `allowed_packages` list on behalf of issue #4129 grandfathering: the admin
- * backfill and the enforcement safety window both use it.
+ * backfill uses it.
  */
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {

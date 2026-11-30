@@ -389,7 +389,7 @@ The steps below apply to existing packages that still use legacy placeholders or
 2. Check `pending_secret_package_approvals` after save or publish for user
    secrets that need a grant. Besides unadopted forks, it can flag a
    self-authored or adopted package if a non-empty `allowed_packages` list
-   excludes it and the safety window is inactive
+   excludes it
    ([tests](../../packages/worker/src/mcp/secrets/package-access.node.test.ts)).
    Package calls to `secretSet`, `secretDisconnect`, and `secretDelete` need
    explicit grants.
