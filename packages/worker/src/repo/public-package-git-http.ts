@@ -12,6 +12,10 @@ import {
 	parseApiToken,
 	readBearerApiToken,
 } from '@kody-internal/shared/api-token-format.ts'
+import {
+	looksLikePackageGitRemoteCredential,
+	verifyPackageGitRemoteCredential,
+} from '#worker/repo/package-git-remote-credential.ts'
 import { checkRateLimit } from '#app/rate-limit.ts'
 import { getRequestIp } from '#worker/audit-log.ts'
 import { getCommunityPackageGitHref } from '#universal/community-links.ts'
@@ -36,17 +40,22 @@ import {
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import {
 	buildUploadPackAdvertisement,
+	buildReceivePackRejection,
 	encodeGitFlushPkt,
 	encodeGitPktLine,
 	normalizeUploadPackNegotiationResponse,
-	observeReceivePackPushedOids,
+	readReceivePackCommands,
 	rewriteUploadPackAdvertisement,
 	summarizeUploadPackRequest,
 	uploadPackWantsOnlySnapshot,
 	type UploadPackRequestSummary,
 } from '#worker/repo/git-pkt-line.ts'
 import { resolveGitHttpTargetAccess } from '#worker/repo/git-http-target.ts'
-import { proxyPlainRepoReceivePack } from '#worker/repo/plain-repo-git-http.ts'
+import {
+	decodeGitRequestBody,
+	proxyPlainRepoReceivePack,
+} from '#worker/repo/plain-repo-git-http.ts'
+import { decidePackagePushRef } from '#worker/repo/package-push-ref-policy.ts'
 
 const gitUploadPackService = 'git-upload-pack'
 const gitReceivePackService = 'git-receive-pack'
@@ -849,24 +858,72 @@ async function proxyArtifactsReceivePack(input: {
 		token: input.target.tokenPlaintext,
 	})
 	const upstreamUrl = `${stripTrailingSlash(input.target.remote)}/git-receive-pack`
+	let request = input.request
+	let receivePackRead: ReceivePackBodyRead | null = null
+	if (input.target.resourceKind === 'package') {
+		const decoded = decodeGitRequestBody(request)
+		if (decoded instanceof Response) return decoded
+		request = decoded
+		receivePackRead = await readReceivePackBodyPrefix(request.body)
+		if (receivePackRead.kind === 'invalid') {
+			await cancelReceivePackReader(receivePackRead.reader)
+			return gitResultErrorResponse(
+				gitReceivePackService,
+				'Kody could not read this push. Push again with a plain `git push` (signed pushes are not supported).',
+			)
+		}
+		const decisions = receivePackRead.parsed.commands.map((command) => ({
+			command,
+			refusal: decidePackagePushRef({
+				ref: command.ref,
+				defaultBranch: input.target.defaultBranch,
+				mainProtected: false,
+			}),
+		}))
+		const firstRefusal = decisions.find((decision) => decision.refusal)?.refusal
+		if (firstRefusal) {
+			await cancelReceivePackReader(receivePackRead.reader)
+			const reasons = new Map(
+				decisions.map(({ command, refusal }) => [
+					command,
+					refusal?.reason ??
+						'not applied, another ref in this push was refused',
+				]),
+			)
+			return new Response(
+				buildReceivePackRejection({
+					commands: receivePackRead.parsed.commands,
+					capabilities: receivePackRead.parsed.capabilities,
+					reasonFor: (command) => reasons.get(command) ?? 'push rejected',
+					guidance: firstRefusal.guidance || null,
+				}),
+				{
+					status: 200,
+					headers: {
+						'Cache-Control': 'no-store',
+						'Content-Type': 'application/x-git-receive-pack-result',
+					},
+				},
+			)
+		}
+	}
+
 	const headers = new Headers(artifactsAuthHeaders(input.target.tokenPlaintext))
-	const contentType = input.request.headers.get('Content-Type')
+	const contentType = request.headers.get('Content-Type')
 	if (contentType) headers.set('Content-Type', contentType)
-	const accept = input.request.headers.get('Accept')
+	const accept = request.headers.get('Accept')
 	if (accept) headers.set('Accept', accept)
 	headers.set('Git-Protocol', 'version=1')
 
 	const pusher = input.target.packagePusher
-	const observed =
-		pusher &&
-		input.request.body &&
-		!input.request.headers.get('Content-Encoding')
-			? observeReceivePackPushedOids(input.request.body)
-			: null
+	const body =
+		receivePackRead?.kind === 'ok' && request.body
+			? streamReceivePackPrefixThenReader(receivePackRead)
+			: request.body
 	const upstream = await fetch(upstreamUrl, {
 		method: 'POST',
 		headers,
-		body: observed?.body ?? input.request.body,
+		body,
 		duplex: 'half',
 		signal: AbortSignal.timeout(120_000),
 	} as RequestInit & { duplex: 'half' })
@@ -877,11 +934,15 @@ async function proxyArtifactsReceivePack(input: {
 			`The artifact repository rejected git-receive-pack (HTTP ${upstream.status}).`,
 		)
 	}
-	if (pusher && observed) {
+	if (pusher && receivePackRead?.kind === 'ok') {
 		const noting = notePushedCommits({
 			db: input.env.APP_DB,
 			pusher,
-			pushedOids: observed.pushedOids,
+			pushedOids: Promise.resolve(
+				receivePackRead.parsed.commands
+					.map((command) => command.newOid)
+					.filter((oid) => !/^0{40}$/.test(oid)),
+			),
 		})
 		// Noted before the push reports success, so the reconcile that picks
 		// up the new HEAD finds its pusher.
@@ -892,6 +953,143 @@ async function proxyArtifactsReceivePack(input: {
 		status: upstream.status,
 		statusText: upstream.statusText,
 		headers: filterProxiedResponseHeaders(upstream.headers),
+	})
+}
+
+const receivePackCommandBytesCap = 64 * 1024
+
+type ReceivePackBodyRead =
+	| {
+			kind: 'ok'
+			prefix: Uint8Array
+			bufferedRemainder: Uint8Array
+			reader: ReadableStreamDefaultReader<Uint8Array> | null
+			parsed: Extract<
+				ReturnType<typeof readReceivePackCommands>,
+				{ kind: 'ok' }
+			>
+	  }
+	| {
+			kind: 'invalid'
+			reader: ReadableStreamDefaultReader<Uint8Array> | null
+	  }
+
+function appendBytes(left: Uint8Array, right: Uint8Array) {
+	const bytes = new Uint8Array(left.byteLength + right.byteLength)
+	bytes.set(left)
+	bytes.set(right, left.byteLength)
+	return bytes
+}
+
+async function readReceivePackBodyPrefix(
+	body: ReadableStream<Uint8Array> | null,
+): Promise<ReceivePackBodyRead> {
+	if (!body) {
+		const parsed = readReceivePackCommands(new Uint8Array())
+		if (parsed.kind !== 'ok') return { kind: 'invalid', reader: null }
+		return {
+			kind: 'ok',
+			prefix: new Uint8Array(),
+			bufferedRemainder: new Uint8Array(),
+			reader: null,
+			parsed,
+		}
+	}
+	const reader = body.getReader()
+	let prefix = new Uint8Array()
+	try {
+		for (;;) {
+			const { done, value } = await reader.read()
+			if (done) {
+				const parsed = readReceivePackCommands(prefix)
+				return parsed.kind === 'ok'
+					? {
+							kind: 'ok',
+							prefix,
+							bufferedRemainder: new Uint8Array(),
+							reader,
+							parsed,
+						}
+					: { kind: 'invalid', reader }
+			}
+			if (!value || value.byteLength === 0) continue
+
+			const available = receivePackCommandBytesCap - prefix.byteLength
+			if (value.byteLength > available) {
+				const candidate = appendBytes(prefix, value.subarray(0, available))
+				const parsed = readReceivePackCommands(candidate)
+				if (parsed.kind !== 'ok') return { kind: 'invalid', reader }
+				return {
+					kind: 'ok',
+					prefix: candidate,
+					bufferedRemainder: value.subarray(available),
+					reader,
+					parsed,
+				}
+			}
+
+			prefix = appendBytes(prefix, value)
+			const parsed = readReceivePackCommands(prefix)
+			if (parsed.kind === 'invalid') return { kind: 'invalid', reader }
+			if (parsed.kind === 'ok') {
+				return {
+					kind: 'ok',
+					prefix,
+					bufferedRemainder: new Uint8Array(),
+					reader,
+					parsed,
+				}
+			}
+		}
+	} catch {
+		return { kind: 'invalid', reader }
+	}
+}
+
+async function cancelReceivePackReader(
+	reader: ReadableStreamDefaultReader<Uint8Array> | null,
+) {
+	if (!reader) return
+	try {
+		await reader.cancel()
+	} catch {
+		// The request body is discarded when a push is refused.
+	}
+}
+
+function streamReceivePackPrefixThenReader(
+	input: Extract<ReceivePackBodyRead, { kind: 'ok' }>,
+) {
+	let prefixSent = false
+	let remainderSent = false
+	return new ReadableStream<Uint8Array>({
+		async pull(controller) {
+			if (!prefixSent) {
+				prefixSent = true
+				if (input.prefix.byteLength > 0) controller.enqueue(input.prefix)
+				return
+			}
+			if (!remainderSent) {
+				remainderSent = true
+				if (input.bufferedRemainder.byteLength > 0) {
+					controller.enqueue(input.bufferedRemainder)
+					return
+				}
+			}
+			if (!input.reader) {
+				controller.close()
+				return
+			}
+			const { done, value } = await input.reader.read()
+			if (done) {
+				controller.close()
+				return
+			}
+			if (value && value.byteLength > 0) controller.enqueue(value)
+		},
+		cancel(reason) {
+			return input.reader?.cancel(reason)
+		},
 	})
 }
 
@@ -1013,8 +1211,8 @@ async function proxyArtifactsInfoRefs(input: {
 }
 
 /**
- * Read a long-lived `kody_at_…` password from Basic or Bearer Authorization.
- * Returns null when the header is absent (anonymous). Invalid present
+ * Read a `kody_at_…` or `kody_gr1.…` password from Basic or Bearer
+ * Authorization. Missing credentials are anonymous; invalid present
  * credentials are distinguished via `{ kind: 'invalid' }`.
  */
 export function readGitHttpCredential(
@@ -1022,10 +1220,14 @@ export function readGitHttpCredential(
 ):
 	| { kind: 'absent' }
 	| { kind: 'invalid' }
-	| { kind: 'api_token'; token: string } {
+	| { kind: 'api_token'; token: string }
+	| { kind: 'package_git_remote'; token: string } {
 	if (!authorization?.trim()) return { kind: 'absent' }
 	const bearer = readBearerApiToken(authorization)
 	if (bearer) {
+		if (looksLikePackageGitRemoteCredential(bearer)) {
+			return { kind: 'package_git_remote', token: bearer }
+		}
 		if (parseApiToken(bearer)) {
 			return { kind: 'api_token', token: bearer }
 		}
@@ -1037,6 +1239,9 @@ export function readGitHttpCredential(
 		const decoded = atob(basic[1])
 		const colon = decoded.indexOf(':')
 		const password = colon >= 0 ? decoded.slice(colon + 1) : decoded
+		if (looksLikePackageGitRemoteCredential(password)) {
+			return { kind: 'package_git_remote', token: password }
+		}
 		if (parseApiToken(password)) {
 			return { kind: 'api_token', token: password }
 		}
@@ -1046,91 +1251,47 @@ export function readGitHttpCredential(
 	}
 }
 
-async function resolveAuthenticatedGitTarget(input: {
-	env: Env
-	username: string
-	kodyId: string
-	apiToken: string
-	needWrite: boolean
-	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<
+type AuthenticatedGitTargetResult =
 	| { kind: 'ok'; target: ProxiedGitTarget }
 	| { kind: 'not_found' }
 	| { kind: 'unauthorized'; message?: string }
 	| { kind: 'forbidden'; message: string }
 	| { kind: 'unavailable'; message: string }
 	| { kind: 'rate_limited'; error: WalletGuardLimitError }
-> {
-	const authentication = await authenticateApiToken({
-		db: input.env.APP_DB,
-		token: input.apiToken,
-	})
-	if (!authentication.ok) {
-		return {
-			kind: 'unauthorized',
-			message:
-				authentication.reason === 'expired'
-					? 'API token expired. Run `kody auth setup-git` again or mint a new token.'
-					: authentication.reason === 'revoked'
-						? 'API token was revoked. Run `kody auth setup-git` again or mint a new token.'
-						: 'Invalid API token.',
-		}
-	}
-	const { record } = authentication
-	const authContext = await buildMcpUserContextFromGrantProps(input.env, {
-		userId: record.user_id,
-	})
-	if (!authContext?.user) {
-		return { kind: 'unauthorized', message: 'Invalid API token.' }
-	}
-	if (!authContext.emailVerified) {
+
+type GitTargetAccess = NonNullable<
+	Awaited<ReturnType<typeof resolveGitHttpTargetAccess>>
+>
+
+function gitAccountAccessRefusal(input: {
+	emailVerified: boolean
+	suspended: boolean
+}): { kind: 'forbidden'; message: string } | null {
+	if (!input.emailVerified) {
 		return {
 			kind: 'forbidden',
 			message:
 				'Your account email address is not verified, so git access is disabled. Verify it from your account settings.',
 		}
 	}
-	if (authContext.suspended) {
+	if (input.suspended) {
 		return {
 			kind: 'forbidden',
 			message:
 				'This account is suspended, so git access is disabled. Contact the operator of this Kody deployment to appeal.',
 		}
 	}
-	if (
-		isCredentialInvalidatedByStoredPasswordChange({
-			issuedAtMs: getApiTokenIssuedAtMs(record),
-			storedPasswordChangedAt: authContext.passwordChangedAt,
-		})
-	) {
-		return {
-			kind: 'unauthorized',
-			message:
-				'API token predates a password change. Mint a new one and run `kody auth setup-git` again.',
-		}
-	}
+	return null
+}
 
-	const slid = slideApiTokenExpiry(record, new Date())
-	if (slid) {
-		const touch = touchApiToken({
-			db: input.env.APP_DB,
-			record: slid,
-		}).catch(() => {})
-		if (input.waitUntil) input.waitUntil(touch)
-		else void touch
-	}
-
-	const access = await resolveGitHttpTargetAccess({
-		env: input.env,
-		viewer: authContext.user,
-		ownerHandle: input.username,
-		repoName: input.kodyId,
-		scopes: record.scopes,
-		needWrite: input.needWrite,
-	})
-	if (!access) {
-		return { kind: 'not_found' }
-	}
+async function resolveGitTargetWithAccess(input: {
+	env: Env
+	access: GitTargetAccess | null
+	actorUserId: string
+	needWrite: boolean
+}): Promise<AuthenticatedGitTargetResult> {
+	const access = input.access
+	if (!access) return { kind: 'not_found' }
 	if (input.needWrite && !access.canWrite) {
 		return {
 			kind: 'forbidden',
@@ -1168,7 +1329,7 @@ async function resolveAuthenticatedGitTarget(input: {
 			env: input.env,
 			ownerId: ownerIdFromStored(access.resourceOrgId),
 			email: null,
-			actorUserId: authContext.user.userId,
+			actorUserId: input.actorUserId,
 			guard: 'git',
 		})
 	} catch (error) {
@@ -1217,11 +1378,139 @@ async function resolveAuthenticatedGitTarget(input: {
 					? {
 							orgId: ownerIdFromStored(access.resourceOrgId),
 							packageId: access.resourceId,
-							personId: authContext.user.userId,
+							personId: input.actorUserId,
 						}
 					: null,
 		},
 	}
+}
+
+async function resolveAuthenticatedGitTarget(input: {
+	env: Env
+	username: string
+	kodyId: string
+	apiToken: string
+	needWrite: boolean
+	waitUntil?: (promise: Promise<unknown>) => void
+}): Promise<AuthenticatedGitTargetResult> {
+	const authentication = await authenticateApiToken({
+		db: input.env.APP_DB,
+		token: input.apiToken,
+	})
+	if (!authentication.ok) {
+		return {
+			kind: 'unauthorized',
+			message:
+				authentication.reason === 'expired'
+					? 'API token expired. Run `kody auth setup-git` again or mint a new token.'
+					: authentication.reason === 'revoked'
+						? 'API token was revoked. Run `kody auth setup-git` again or mint a new token.'
+						: 'Invalid API token.',
+		}
+	}
+	const { record } = authentication
+	const authContext = await buildMcpUserContextFromGrantProps(input.env, {
+		userId: record.user_id,
+	})
+	if (!authContext?.user) {
+		return { kind: 'unauthorized', message: 'Invalid API token.' }
+	}
+	const accountRefusal = gitAccountAccessRefusal(authContext)
+	if (accountRefusal) return accountRefusal
+	if (
+		isCredentialInvalidatedByStoredPasswordChange({
+			issuedAtMs: getApiTokenIssuedAtMs(record),
+			storedPasswordChangedAt: authContext.passwordChangedAt,
+		})
+	) {
+		return {
+			kind: 'unauthorized',
+			message:
+				'API token predates a password change. Mint a new one and run `kody auth setup-git` again.',
+		}
+	}
+
+	const slid = slideApiTokenExpiry(record, new Date())
+	if (slid) {
+		const touch = touchApiToken({
+			db: input.env.APP_DB,
+			record: slid,
+		}).catch(() => {})
+		if (input.waitUntil) input.waitUntil(touch)
+		else void touch
+	}
+
+	const access = await resolveGitHttpTargetAccess({
+		env: input.env,
+		viewer: authContext.user,
+		ownerHandle: input.username,
+		repoName: input.kodyId,
+		scopes: record.scopes,
+		needWrite: input.needWrite,
+	})
+	return resolveGitTargetWithAccess({
+		env: input.env,
+		access,
+		actorUserId: authContext.user.userId,
+		needWrite: input.needWrite,
+	})
+}
+
+async function resolvePackageGitRemoteTarget(input: {
+	env: Env
+	username: string
+	kodyId: string
+	token: string
+	needWrite: boolean
+}): Promise<AuthenticatedGitTargetResult> {
+	const claims = await verifyPackageGitRemoteCredential({
+		env: input.env,
+		token: input.token,
+	})
+	if (!claims) {
+		return {
+			kind: 'unauthorized',
+			message:
+				'Git remote credential expired or invalid. Call packageGetGitRemote again.',
+		}
+	}
+	const authContext = await buildMcpUserContextFromGrantProps(input.env, {
+		userId: claims.per,
+	})
+	if (!authContext?.user) {
+		return {
+			kind: 'unauthorized',
+			message:
+				'Git remote credential expired or invalid. Call packageGetGitRemote again.',
+		}
+	}
+	const accountRefusal = gitAccountAccessRefusal(authContext)
+	if (accountRefusal) return accountRefusal
+	const access = await resolveGitHttpTargetAccess({
+		env: input.env,
+		viewer: authContext.user,
+		ownerHandle: input.username,
+		repoName: input.kodyId,
+		scopes:
+			claims.scp === 'write'
+				? ['package:read', 'package:write']
+				: ['package:read'],
+		needWrite: input.needWrite,
+	})
+	if (
+		!access ||
+		access.resourceKind !== 'package' ||
+		access.resourceId !== claims.pkg ||
+		access.resourceOrgId !== claims.own
+	) {
+		return { kind: 'not_found' }
+	}
+	return resolveGitTargetWithAccess({
+		env: input.env,
+		access,
+		actorUserId: authContext.user.userId,
+		needWrite: input.needWrite,
+	})
 }
 
 async function resolveGitHttpProxyTarget(input: {
@@ -1272,6 +1561,15 @@ async function resolveGitHttpProxyTarget(input: {
 		if (publicFallback.kind === 'redirect') return publicFallback
 		if (publicFallback.kind === 'unavailable') return publicFallback
 		return { kind: 'not_found' }
+	}
+	if (credential.kind === 'package_git_remote') {
+		return resolvePackageGitRemoteTarget({
+			env: input.env,
+			username: input.username,
+			kodyId: input.kodyId,
+			token: credential.token,
+			needWrite: input.needWrite,
+		})
 	}
 	if (credential.kind === 'invalid') {
 		return { kind: 'unauthorized', message: 'Invalid API token.' }
@@ -1363,10 +1661,10 @@ function responseForGitResolve(
 /**
  * Smart HTTP Git proxy for `kody.codes/@owner/name.git`.
  * Anonymous clients get public community package listings (published snapshot).
- * Authenticated `kody_at_…` (Basic or Bearer) uses live HEAD with access-based
- * read/write: write Artifacts tokens when the caller can write, else read.
- * Push is allowed when the caller has `package:write`; package pushes move HEAD
- * only (no auto-publish). Existing Artifacts remotes are unchanged.
+ * Authenticated `kody_at_…` and package-bound `kody_gr1.…` credentials (Basic
+ * or Bearer) use live HEAD with access-based read/write. Package credentials
+ * are bound to a package and re-check the person's live permission on each
+ * request. Package pushes move HEAD only (no auto-publish).
  */
 export async function handlePublicPackageGitHttpRequest(
 	request: Request,

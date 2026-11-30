@@ -35,3 +35,44 @@ export async function revokeStaleArtifactsTokens(
 		revoked,
 	}
 }
+
+export async function revokeLongLivedArtifactsWriteTokens(
+	env: Env,
+	repoName: string,
+	input: {
+		now: Date
+	},
+): Promise<{ checked: number; revoked: number }> {
+	const repo = await resolveArtifactSourceRepo(env, repoName)
+	if (!repo.listTokens || !repo.revokeToken) {
+		return {
+			checked: 0,
+			revoked: 0,
+		}
+	}
+	const tokens = await repo.listTokens()
+	const minimumExpiry = input.now.getTime() + 3660 * 1000
+	let revoked = 0
+	for (const token of tokens) {
+		const expiry = new Date(token.expiresAt).getTime()
+		if (
+			token.scope !== 'write' ||
+			!Number.isFinite(expiry) ||
+			expiry <= minimumExpiry
+		) {
+			continue
+		}
+		try {
+			await repo.revokeToken(token.id)
+			revoked += 1
+		} catch (error) {
+			if (!(error instanceof CloudflareApiError && error.status === 404)) {
+				throw error
+			}
+		}
+	}
+	return {
+		checked: tokens.length,
+		revoked,
+	}
+}

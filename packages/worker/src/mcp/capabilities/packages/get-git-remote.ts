@@ -32,12 +32,10 @@ import {
 	KODY_DESCRIPTION_MAX_LENGTH,
 	kodyDescriptionTooLongMessage,
 } from '#worker/package-registry/types.ts'
-import {
-	buildAuthenticatedArtifactsRemote,
-	parseArtifactTokenSecret,
-} from '#worker/repo/artifacts.ts'
+import { mintPackageGitRemoteCredential } from '#worker/repo/package-git-remote-credential.ts'
 import { notePackageGitWriteMinter } from '#worker/package-runtime/package-app-authority.ts'
 import { markEntitySourcePendingExternalReconcile } from '#worker/repo/entity-sources.ts'
+import { getCommunityPackageGitHref } from '#universal/community-links.ts'
 import {
 	enhanceGitRemoteReadDenial,
 	enhanceGitRemoteWriteDenial,
@@ -73,7 +71,7 @@ const getGitRemoteInputSchema = z.object({
 		.enum(['read', 'write'])
 		.optional()
 		.describe(
-			"Access scope for the minted Artifacts token. When omitted, defaults to write if you have write access to the package, otherwise read. Explicit scope is honored; requesting write without write access is denied. A read remote rejects push with: this remote is read-only; request scope: 'write'.",
+			"Access scope for the short-lived Kody git credential. When omitted, defaults to write if you have write access to the package, otherwise read. Explicit scope is honored; requesting write without write access is denied. A read remote rejects push with: this remote is read-only; request scope: 'write'.",
 		),
 	ttl_seconds: z.number().int().min(60).max(86_400).default(14_400),
 })
@@ -106,7 +104,7 @@ export const getGitRemoteCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: ['package:read', 'package:create'],
 		description:
-			"Start or continue the git lane for saved packages: mint a short-lived Cloudflare Artifacts git remote so coding agents with local filesystem/git access can clone into a temporary directory. When scope is omitted, defaults to write if you have write access to the package, otherwise read. Pass scope explicitly to force read or write; requesting write without write access is denied with guidance (use scope: 'read', ask an Owner for a grant, or communityFork a public package). A read remote rejects push with: this remote is read-only; request scope: 'write'. Pass `create: true` with a new `@scope/leaf` name (or the name leaf) to register a stub saved package and mint its remote in one call, so new packages can be authored via clone-edit-push instead of packageSave file blobs. Prefer the scoped name for existing packages; use `package_id` only when the name is not known. The result includes `git_author` (signed-in Kody account email and display name) and `setup_commands` that set local `user.email` / `user.name` to that identity — never invent a git email. Write access verifies the current package source has a restorable backup snapshot before clone/edit/publish. Individual files may be at most 10 MiB (10,485,760 stored bytes; UTF-8 for text, raw for binary): publish rejects anything larger with external-hosting guidance (commit a link or pointer instead), and the Artifacts remote itself fails pushes above ~32 MiB of pack content with a raw HTTP 413.",
+			"Start or continue the git lane for saved packages: the remote is Kody's git endpoint (`https://<host>/@owner/name.git`) and uses a short-lived Kody credential so coding agents with local filesystem/git access can clone into a temporary directory. Pushes are checked per branch; branches under `kody/` and `sessions/`, and the `kody-published` and `kody-source-repair` refs, are reserved for Kody. When scope is omitted, defaults to write if you have write access to the package, otherwise read. Pass scope explicitly to force read or write; requesting write without write access is denied with guidance (use scope: 'read', ask an Owner for a grant, or communityFork a public package). A read remote rejects push with: this remote is read-only; request scope: 'write'. Pass `create: true` with a new `@scope/leaf` name (or the name leaf) to register a stub saved package and mint its remote in one call, so new packages can be authored via clone-edit-push instead of packageSave file blobs. Prefer the scoped name for existing packages; use `package_id` only when the name is not known. The result includes `git_author` (signed-in Kody account email and display name) and `setup_commands` that set local `user.email` / `user.name` to that identity — never invent a git email. Write access verifies the current package source has a restorable backup snapshot before clone/edit/publish. Individual files may be at most 10 MiB (10,485,760 stored bytes; UTF-8 for text, raw for binary): publish rejects anything larger with external-hosting guidance (commit a link or pointer instead), and pushes above ~32 MiB of pack content fail with a raw HTTP 413.",
 		keywords: [
 			'package',
 			'create',
@@ -246,10 +244,6 @@ export const getGitRemoteCapability = defineDomainCapability(
 				env: ctx.env,
 				source,
 				operation: 'packageGetGitRemote',
-				accessToken: {
-					scope,
-					ttlSeconds: args.ttl_seconds,
-				},
 			})
 			let sourceHead: Awaited<typeof headPromise>
 			if (scope === 'write') {
@@ -275,32 +269,44 @@ export const getGitRemoteCapability = defineDomainCapability(
 			if (!sourceHead) {
 				throw new Error('packageGetGitRemote requires a package source.')
 			}
-			const token = sourceHead.accessToken
-			if (!token) {
-				throw new Error(
-					'packageGetGitRemote failed to mint an artifact access token.',
-				)
-			}
+			const credential = await mintPackageGitRemoteCredential({
+				env: ctx.env,
+				packageId,
+				ownerId: owner.ownerUserId,
+				personId: user.userId,
+				scope,
+				ttlSeconds: args.ttl_seconds,
+			})
 			if (scope === 'write') {
 				await markEntitySourcePendingExternalReconcile(ctx.env.APP_DB, {
 					id: source.id,
 					userId: owner.ownerUserId,
-					tokenExpiresAt: token.expiresAt,
+					tokenExpiresAt: credential.expiresAt,
 				})
 				await notePackageGitWriteMinter({
 					db: ctx.env.APP_DB,
 					scope: { orgId: owner.ownerUserId, packageId },
 					personId: user.userId,
-					expiresAt: token.expiresAt,
+					expiresAt: credential.expiresAt,
 				})
 			}
-			const gitExtraHeader = `Authorization: Bearer ${parseArtifactTokenSecret(token.plaintext)}`
+			const remote = new URL(
+				getCommunityPackageGitHref({
+					username: owner.ownerScope,
+					kodyId,
+				}),
+				ctx.callerContext.baseUrl,
+			).toString()
+			const gitExtraHeader = `Authorization: Bearer ${credential.token}`
+			const authenticatedRemoteUrl = new URL(remote)
+			authenticatedRemoteUrl.username = 'x-access-token'
+			authenticatedRemoteUrl.password = credential.token
 			const cloneDirectory = source.entity_id
 			const setupCommands = [
-				`git -c http.extraHeader=${shellQuote(gitExtraHeader)} clone ${shellQuote(sourceHead.remote)} ${shellQuote(cloneDirectory)}`,
+				`git -c http.extraHeader=${shellQuote(gitExtraHeader)} clone ${shellQuote(remote)} ${shellQuote(cloneDirectory)}`,
 				`cd ${shellQuote(cloneDirectory)}`,
 				...gitAuthorSetupCommands(gitAuthor),
-				`git remote add kody ${shellQuote(sourceHead.remote)}`,
+				`git remote add kody ${shellQuote(remote)}`,
 				`git config remote.kody.fetch '+refs/heads/*:refs/remotes/kody/*'`,
 				`git config --add remote.kody.fetch '+refs/notes/*:refs/notes/*'`,
 				`git -c http.extraHeader=${shellQuote(gitExtraHeader)} fetch kody 'refs/notes/*:refs/notes/*'`,
@@ -315,14 +321,11 @@ export const getGitRemoteCapability = defineDomainCapability(
 				kody_id: kodyId,
 				slug: kodyId,
 				created,
-				remote: sourceHead.remote,
-				authenticated_remote: buildAuthenticatedArtifactsRemote({
-					remote: sourceHead.remote,
-					token: token.plaintext,
-				}),
+				remote,
+				authenticated_remote: authenticatedRemoteUrl.toString(),
 				git_extra_header: gitExtraHeader,
 				scope,
-				expires_at: token.expiresAt,
+				expires_at: credential.expiresAt,
 				git_author: gitAuthor,
 				setup_commands: setupCommands,
 			}

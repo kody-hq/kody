@@ -1,5 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { http, HttpResponse } from 'msw'
+import { gzipSync } from 'node:zlib'
 import { expect, test, vi } from 'vitest'
 import {
 	encodeGitFlushPkt,
@@ -118,6 +119,46 @@ test('a package push notes the authenticated pusher for each pushed commit', asy
 	expect(await response!.text()).toBe(packResult)
 	await Promise.all(pending)
 	expect(forwarded).toEqual([body])
+	expect(noted).toEqual([
+		{
+			scope: { orgId: 'org-acme', packageId: 'pkg-app' },
+			personId: 'user-pusher',
+			commit: newOid,
+		},
+	])
+})
+
+test('a gzip-encoded package push is decoded before forwarding and still notes its commit', async () => {
+	noted.length = 0
+	const newOid = '4'.repeat(40)
+	const body =
+		encodeGitPktLine(
+			`${'1'.repeat(40)} ${newOid} refs/heads/main\0 report-status\n`,
+		) +
+		encodeGitFlushPkt() +
+		`PACK-${'payload'.repeat(200)}`
+	const forwarded: Array<Uint8Array> = []
+	using _server = createMswNodeServer([
+		http.post(`${artifactsRemote}/git-receive-pack`, async ({ request }) => {
+			forwarded.push(new Uint8Array(await request.arrayBuffer()))
+			return HttpResponse.text(packResult, { status: 200 })
+		}),
+	])
+	const response = await handlePublicPackageGitHttpRequest(
+		new Request('https://kody.codes/@acme/app.git/git-receive-pack', {
+			method: 'POST',
+			headers: {
+				Authorization: `Bearer ${apiToken}`,
+				'Content-Type': 'application/x-git-receive-pack-request',
+				'Content-Encoding': 'gzip',
+			},
+			body: gzipSync(Buffer.from(body)),
+		}),
+		{ APP_DB: {} } as unknown as Env,
+	)
+	expect(response!.status).toBe(200)
+	await response!.arrayBuffer()
+	expect(forwarded).toEqual([new TextEncoder().encode(body)])
 	expect(noted).toEqual([
 		{
 			scope: { orgId: 'org-acme', packageId: 'pkg-app' },

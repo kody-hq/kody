@@ -321,76 +321,210 @@ export function normalizeUploadPackNegotiationResponse(input: {
 	return textEncoder.encode(encoded)
 }
 
-const zeroOid = /^0+$/
-const receivePackCommandBytesCap = 64 * 1024
+export type ReceivePackCommand = {
+	oldOid: string
+	newOid: string
+	ref: string
+}
+
+export type ReceivePackCommandsRead =
+	| { kind: 'incomplete' }
+	| { kind: 'invalid'; reason: string }
+	| {
+			kind: 'ok'
+			commands: Array<ReceivePackCommand>
+			capabilities: Array<string>
+			commandBytes: number
+	  }
+
+const receiveOidPattern = /^[0-9a-fA-F]{40}$/
+const shallowLinePattern = /^shallow [0-9a-fA-F]{40}$/
 
 /**
- * New object ids a receive-pack request asks to set refs to, read from the
- * pkt-line commands before its pack. Null until the command list (through
- * its flush) is complete; deletes are skipped.
+ * Read receive-pack command pkt-lines through the command flush. The remaining
+ * bytes after `commandBytes` are pack data and are intentionally not parsed.
  */
-export function readReceivePackPushedOids(
+export function readReceivePackCommands(
 	prefix: Uint8Array,
-): Array<string> | null {
-	const oids: Array<string> = []
-	let offset = 0
-	while (offset + 4 <= prefix.byteLength) {
-		const lengthHex = textDecoder.decode(prefix.subarray(offset, offset + 4))
-		if (lengthHex === flushPkt) return oids
-		if (!pktLengthHexPattern.test(lengthHex)) return []
-		const length = Number.parseInt(lengthHex, 16)
-		if (length < 4) return []
-		if (offset + length > prefix.byteLength) return null
-		const line = textDecoder
-			.decode(prefix.subarray(offset + 4, offset + length))
-			.split('\0')[0]!
-			.trim()
-		const newOid = line.split(' ')[1]
-		if (newOid && /^[0-9a-f]{40}$/.test(newOid) && !zeroOid.test(newOid)) {
-			oids.push(newOid)
+): ReceivePackCommandsRead {
+	if (prefix.byteLength === 0) {
+		return {
+			kind: 'ok',
+			commands: [],
+			capabilities: [],
+			commandBytes: 0,
 		}
+	}
+	let offset = 0
+	const commands: Array<ReceivePackCommand> = []
+	let capabilities: Array<string> = []
+	for (;;) {
+		if (offset + 4 > prefix.byteLength) return { kind: 'incomplete' }
+		const lengthHex = textDecoder.decode(prefix.subarray(offset, offset + 4))
+		if (lengthHex === flushPkt) {
+			return {
+				kind: 'ok',
+				commands,
+				capabilities,
+				commandBytes: offset + 4,
+			}
+		}
+		if (!pktLengthHexPattern.test(lengthHex)) {
+			return { kind: 'invalid', reason: 'bad pkt-line length' }
+		}
+		const length = Number.parseInt(lengthHex, 16)
+		if (length < 4) return { kind: 'invalid', reason: 'short pkt-line' }
+		if (offset + length > prefix.byteLength) return { kind: 'incomplete' }
+		if (length === 4) return { kind: 'invalid', reason: 'empty command line' }
+
+		const packet = textDecoder.decode(
+			prefix.subarray(offset + 4, offset + length),
+		)
+		const line = stripPktNewline(packet)
+		if (commands.length === 0 && line.startsWith('push-cert')) {
+			return { kind: 'invalid', reason: 'push-cert is unsupported' }
+		}
+		if (commands.length === 0 && shallowLinePattern.test(line)) {
+			offset += length
+			continue
+		}
+
+		let commandLine = line
+		if (commands.length === 0) {
+			const nulIndex = line.indexOf('\0')
+			if (nulIndex !== -1) {
+				if (line.indexOf('\0', nulIndex + 1) !== -1) {
+					return { kind: 'invalid', reason: 'too many capability separators' }
+				}
+				const capabilityText = line.slice(nulIndex + 1).trim()
+				capabilities =
+					capabilityText.length > 0 ? capabilityText.split(/\s+/) : []
+				commandLine = line.slice(0, nulIndex)
+			}
+		} else if (line.includes('\0')) {
+			return { kind: 'invalid', reason: 'capabilities after first command' }
+		}
+
+		const commandMatch = /^([0-9a-fA-F]{40}) ([0-9a-fA-F]{40}) ([^\s]+)$/.exec(
+			commandLine,
+		)
+		if (!commandMatch?.[1] || !commandMatch[2] || !commandMatch[3]) {
+			return { kind: 'invalid', reason: 'malformed receive-pack command' }
+		}
+		if (
+			!receiveOidPattern.test(commandMatch[1]) ||
+			!receiveOidPattern.test(commandMatch[2])
+		) {
+			return { kind: 'invalid', reason: 'malformed object id' }
+		}
+		commands.push({
+			oldOid: commandMatch[1].toLowerCase(),
+			newOid: commandMatch[2].toLowerCase(),
+			ref: commandMatch[3],
+		})
 		offset += length
 	}
-	return null
+}
+
+function encodeGitPktLineBytes(payload: Uint8Array) {
+	const length = payload.byteLength + 4
+	if (length > 0xffff) {
+		throw new Error(`Git pkt-line payload too large (${length} bytes).`)
+	}
+	const result = new Uint8Array(length)
+	result.set(textEncoder.encode(length.toString(16).padStart(4, '0')), 0)
+	result.set(payload, 4)
+	return result
+}
+
+function splitUtf8Bytes(bytes: Uint8Array, maxBytes: number) {
+	const chunks: Array<Uint8Array> = []
+	let offset = 0
+	while (offset < bytes.byteLength) {
+		let end = Math.min(offset + maxBytes, bytes.byteLength)
+		while (
+			end < bytes.byteLength &&
+			end > offset &&
+			(bytes[end]! & 0xc0) === 0x80
+		) {
+			end -= 1
+		}
+		if (end === offset) end = Math.min(offset + maxBytes, bytes.byteLength)
+		chunks.push(bytes.subarray(offset, end))
+		offset = end
+	}
+	return chunks
+}
+
+function encodeSidebandPackets(
+	band: 1 | 2,
+	payload: Uint8Array,
+	maxPayloadBytes: number,
+) {
+	return splitUtf8Bytes(payload, maxPayloadBytes).map((chunk) => {
+		const bandPayload = new Uint8Array(chunk.byteLength + 1)
+		bandPayload[0] = band
+		bandPayload.set(chunk, 1)
+		return encodeGitPktLineBytes(bandPayload)
+	})
+}
+
+function concatenateBytes(chunks: Array<Uint8Array>) {
+	const size = chunks.reduce((total, chunk) => total + chunk.byteLength, 0)
+	const output = new Uint8Array(size)
+	let offset = 0
+	for (const chunk of chunks) {
+		output.set(chunk, offset)
+		offset += chunk.byteLength
+	}
+	return output
 }
 
 /**
- * Pass a receive-pack body through unchanged while reading which commits it
- * pushes. Resolves with [] when the commands never complete within the cap.
+ * Build a receive-pack report-status response refusing every command. Guidance
+ * is sent on side-band channel 2 when the client negotiated side-band.
  */
-export function observeReceivePackPushedOids(
-	body: ReadableStream<Uint8Array>,
-): { body: ReadableStream<Uint8Array>; pushedOids: Promise<Array<string>> } {
-	let settle: (oids: Array<string>) => void = () => {}
-	const pushedOids = new Promise<Array<string>>((resolve) => {
-		settle = resolve
-	})
-	let buffered = new Uint8Array(0)
-	let done = false
-	const finish = (oids: Array<string>) => {
-		if (done) return
-		done = true
-		buffered = new Uint8Array(0)
-		settle(oids)
+export function buildReceivePackRejection(input: {
+	commands: Array<ReceivePackCommand>
+	capabilities: Array<string>
+	reasonFor: (command: ReceivePackCommand) => string
+	guidance: string | null
+}): Uint8Array {
+	const report =
+		encodeGitPktLine('unpack ok\n') +
+		input.commands
+			.map((command) => {
+				const reason = input
+					.reasonFor(command)
+					.replace(/[\r\n]/g, ' ')
+					.replace(/\s+/g, ' ')
+					.trim()
+					.slice(0, 200)
+				return encodeGitPktLine(
+					`ng ${command.ref} ${reason || 'push rejected'}\n`,
+				)
+			})
+			.join('') +
+		encodeGitFlushPkt()
+	const sideBand64k = input.capabilities.includes('side-band-64k')
+	const sideBand = sideBand64k || input.capabilities.includes('side-band')
+	if (!sideBand) return textEncoder.encode(report)
+
+	const payloadLimit = sideBand64k ? 65_515 : 995
+	const bandPackets: Array<Uint8Array> = []
+	if (input.guidance) {
+		const guidance = input.guidance
+			.replace(/\r/g, '')
+			.split('\n')
+			.map((line) => `remote: ${line}\n`)
+			.join('')
+		bandPackets.push(
+			...encodeSidebandPackets(2, textEncoder.encode(guidance), payloadLimit),
+		)
 	}
-	const observer = new TransformStream<Uint8Array, Uint8Array>({
-		transform(chunk, controller) {
-			controller.enqueue(chunk)
-			if (done) return
-			const next = new Uint8Array(buffered.byteLength + chunk.byteLength)
-			next.set(buffered)
-			next.set(chunk, buffered.byteLength)
-			buffered = next
-			const oids = readReceivePackPushedOids(buffered)
-			if (oids) finish(oids)
-			else if (buffered.byteLength > receivePackCommandBytesCap) finish([])
-		},
-		flush() {
-			finish(readReceivePackPushedOids(buffered) ?? [])
-		},
-		cancel() {
-			finish([])
-		},
-	})
-	return { body: body.pipeThrough(observer), pushedOids }
+	bandPackets.push(
+		...encodeSidebandPackets(1, textEncoder.encode(report), payloadLimit),
+		textEncoder.encode(encodeGitFlushPkt()),
+	)
+	return concatenateBytes(bandPackets)
 }
