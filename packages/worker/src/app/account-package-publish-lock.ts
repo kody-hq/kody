@@ -477,7 +477,7 @@ export async function checkAccountPackagePublishCommit(input: {
 		const result = await withDeadline(
 			{
 				label: 'repo_session.check_external_ref',
-				timeoutMs: outboundTimeoutMs.durableObject,
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
 			},
 			() =>
 				repoSessionRpc(input.env, sessionId).checkExternalRef({
