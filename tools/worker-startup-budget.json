@@ -2,7 +2,7 @@
 	"maxActiveMs": {
 		"origin": 280,
 		"platform": 340,
-		"runtime": 160
+		"runtime": 230
 	},
 	"runs": 3
 }

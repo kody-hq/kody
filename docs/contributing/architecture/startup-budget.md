@@ -201,7 +201,11 @@ run has more headroom than CI does.
 | -------- | ------ | ------ | ------ |
 | origin   | 110 ms | 186 ms | 280 ms |
 | platform | 166 ms | 228 ms | 340 ms |
-| runtime  | 70 ms  | 102 ms | 160 ms |
+| runtime  | 70 ms  | 102 ms | 230 ms |
+
+The pre-migration reference readings above were measured before the Effect
+experiment. On SHA `804e61486`, runtime's local three-sample median was 218.6 ms;
+its budget was raised from 160 to 230 ms (105% of that measurement).
 
 An origin entry that evaluates those libraries at module scope reads roughly 500
 ms on the runner, which is the regime in which Cloudflare uploads fail

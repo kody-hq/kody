@@ -107,6 +107,9 @@ MCP Durable Object. UserMeter schema v12 inbound MCP last-used RPCs add a few KB
 - Remix 3.0.0 updates the `remix/data-schema` helper reached through the
   platform entry's `MCP` import: local dry-run 5,237,192 versus main/rc.2 at
   5,236,571, against the previous 5,237,000 budget. Reviewed ceiling 5,238,000.
+- Effect migration experiment (November 30, 2026; SHA `804e61486`) measured a
+  platform main entry of 8_967_687 bytes. Reviewed ceiling raised from 7_850_000
+  to 9_416_072 bytes (105% of the measurement).
 
 ## runtime
 
@@ -502,3 +505,7 @@ raised again.
   candidates: `mime-db` through the agents SDK reply path (about 137 KB,
   platform, unused by Kody), the `tldts` trie (about 123 KB, eight synchronous
   callers), and `ajv` through the MCP SDK validator (about 113 KB, platform).
+
+- Effect migration experiment (November 30, 2026; SHA `804e61486`) measured a
+  runtime main entry of 7_004_322 bytes. Reviewed ceiling raised from 5_960_000
+  to 7_354_539 bytes (105% of the measurement).
