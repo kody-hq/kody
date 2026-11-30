@@ -23,6 +23,10 @@ Call Kody over HTTPS at [api.kody.codes](https://api.kody.codes)
   from a connected agent. Use it to mint, list, and revoke scoped API tokens
   (`tokenCreate` / `tokenList` / `tokenRevoke`). There is no account UI for
   tokens.
+- **CLI `kody api`** — the same call from a terminal:
+  `kody api <operationId> --params '<json>'`. For large params, read them from a
+  file (`kody api pagePatch --params-file patch.json`) or pipe them in
+  (`cat patch.json | kody api pagePatch --params -`).
 
 For CLI `--local` setup and usage (CapabilityProxy / package-graph), see
 [Local CLI execute](./local-execute.md) (`guide:local_execute`). That path is
