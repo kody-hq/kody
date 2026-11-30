@@ -638,7 +638,7 @@ test('sqlQuery caps large result sets and still finishes RETURNING writes', asyn
 	expect(count.rows[0]).toEqual({ n: returningOverCap })
 })
 
-test('storage runner enforces read-only SQL policy for mutations, multi-statement queries, and literal semicolons', async () => {
+test('storage runner enforces read-only SQL policy for mutations, CTE writes, multi-statement queries, and literal semicolons', async () => {
 	await ensureStorageRunnerTestSchema()
 	const storageId = createExecuteStorageId()
 	const runner = runnerFor('user-123', storageId)
@@ -660,6 +660,24 @@ test('storage runner enforces read-only SQL policy for mutations, multi-statemen
 		key: 'counter',
 		value: 1,
 	})
+
+	await expectReadOnlyDenied(
+		'with x as (select 2 as value) insert into counters (value) select value from x',
+	)
+	await expectReadOnlyDenied(
+		'WITH x AS (SELECT 1 AS n) SELECT n FROM x; DELETE FROM sqlite_schema',
+	)
+	await expectReadOnlyDenied(
+		'select $a(") as ok; delete from counters; select $b(")',
+	)
+	for (const query of [
+		'WITH t AS (SELECT 1 AS n) SELECT n FROM t',
+		'with t as (select 1 as n) select n from t',
+	]) {
+		await expect(
+			runner.sqlQuery({ query, writable: false }),
+		).resolves.toMatchObject({ rows: [{ n: 1 }], rowsWritten: 0 })
+	}
 
 	await expect(
 		runner.sqlQuery({ query: "select 'a;b' as val", writable: false }),
