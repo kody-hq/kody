@@ -130,7 +130,6 @@ export function seedRunLog(input: {
 		`INSERT OR REPLACE INTO runs (id, surface, status, name, package_id, package_kody_id, job_id, started_at, finished_at, duration_ms, error_name, error_message, metadata_json, created_at, updated_at, log_count)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, 0)`,
 	)
-	const dayCounts = new Map<string, number>()
 	db.exec('BEGIN')
 	for (let index = 0; index < shape.runs; index += 1) {
 		const surface = surfaces[index % surfaces.length]!
@@ -168,17 +167,14 @@ export function seedRunLog(input: {
 			started,
 			finished ?? started,
 		)
-		const key = `${started.slice(0, 10)}|${surface}|${status}`
-		dayCounts.set(key, (dayCounts.get(key) ?? 0) + 1)
 	}
+	// Rebuild from every retained run so earlier seeds and real runs still count.
 	db.exec(`DELETE FROM run_day_counts`)
-	const insertDay = db.prepare(
-		`INSERT INTO run_day_counts (day, surface, status, count) VALUES (?, ?, ?, ?)`,
+	db.exec(
+		`INSERT INTO run_day_counts (day, surface, status, count)
+			SELECT substr(started_at, 1, 10), surface, status, COUNT(*)
+			FROM runs GROUP BY 1, 2, 3`,
 	)
-	for (const [key, count] of dayCounts) {
-		const [day, surface, status] = key.split('|')
-		insertDay.run(day!, surface!, status!, count)
-	}
 	const insertLedger = db.prepare(
 		`INSERT OR REPLACE INTO package_invocation_ledger (id, token_id, package_id, package_kody_id, export_name, idempotency_key, request_hash, status, created_at, updated_at)
 		VALUES (?, 'perf-token', ?, ?, 'default', ?, 'perf', 'completed', ?, ?)`,
@@ -284,6 +280,14 @@ async function main() {
 		runs: Number(values.runs),
 		ledger: Number(values.ledger),
 		projections: Number(values.projections),
+	}
+	for (const [name, count] of Object.entries(shape)) {
+		if (!Number.isSafeInteger(count) || count < 0) {
+			throw new Error(`--${name} must be a whole number of 0 or more.`)
+		}
+	}
+	if (shape.packages === 0 && (shape.jobs > 0 || shape.runs > 0)) {
+		throw new Error('--packages must be at least 1 when seeding jobs or runs.')
 	}
 	const ownerId = seedStableUserIdFromEmail(values.email)
 	const persistTo = values['persist-to']
