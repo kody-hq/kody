@@ -228,6 +228,23 @@ test('no-floating-promise still flags one-handler then, finally, and bare cancel
 	expect(result.status).not.toBe(0)
 })
 
+test('no-floating-promise flags catch and then chains without a rejection handler', async () => {
+	const result = await lint([
+		'const p = Promise.resolve()',
+		'function a() {}',
+		'const handlers = [() => {}]',
+		'export function step() {',
+		'	p.catch(undefined)',
+		'	void p.catch(null)',
+		'	p.then(a, undefined)',
+		'	void p.then(a, null)',
+		'	p.catch(...handlers)',
+		'	p.then(a, void 0)',
+		'}',
+	])
+	expect(result.count('no-floating-promise')).toBe(6)
+})
+
 test('no-floating-promise allows synchronous Durable Object storage KV calls', async () => {
 	const result = await lint([
 		'export function step(ctx: any) {',

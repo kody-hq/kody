@@ -206,14 +206,27 @@ function calleeName(call) {
 	return propertyName(call.callee)
 }
 
+function isPresentPromiseRejectionHandler(argument) {
+	if (!argument || argument.type === 'SpreadElement') return false
+	if (argument.type === 'Identifier' && argument.name === 'undefined')
+		return false
+	if (argument.type === 'Literal' && argument.value === null) return false
+	if (argument.type === 'UnaryExpression' && argument.operator === 'void')
+		return false
+	return true
+}
+
 function isHandledPromiseChain(expression) {
 	if (expression?.type === 'ChainExpression') expression = expression.expression
 	if (expression?.type !== 'CallExpression') return false
 	if (expression.callee.type !== 'MemberExpression') return false
 	const name = propertyName(expression.callee)
 	return (
-		(name === 'catch' && expression.arguments.length >= 1) ||
-		(name === 'then' && expression.arguments.length >= 2)
+		(name === 'catch' &&
+			isPresentPromiseRejectionHandler(expression.arguments[0])) ||
+		(name === 'then' &&
+			expression.arguments.length >= 2 &&
+			isPresentPromiseRejectionHandler(expression.arguments[1]))
 	)
 }
 
