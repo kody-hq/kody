@@ -1,7 +1,10 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { assertWorkerModulesWasmAllowed } from './package-wasm-modules.ts'
-import type { WorkerLoaderModule } from '#worker/worker-loader-types.ts'
+import type {
+	WorkerLoaderModule,
+	WorkerLoaderModules,
+} from '#worker/worker-loader-types.ts'
 import {
 	sha256Hex,
 	workerLoaderModuleBytes,
@@ -239,6 +242,11 @@ import {
 	buildPackageAppClientModuleUrl,
 	resolvePackageAppClientArtifact,
 } from './package-app-assets.ts'
+import {
+	createPackageAppBillingId,
+	packageAppRuntimeVersion,
+} from '#mcp/dynamic-worker-id.ts'
+import { stripKodyRuntimeModules } from './runtime-source-modules.ts'
 import { recordUniqueDynamicWorkerDay } from '#worker/usage/dynamic-worker-day.ts'
 import { usageConnectionKey } from '#worker/usage/record-usage.ts'
 import {
@@ -3799,6 +3807,7 @@ type PackageAppWorkerTemplate = {
 
 type PackageAppWorkerBuild = {
 	workerId: string | null
+	billingWorkerId: string | null
 	template: PackageAppWorkerTemplate
 }
 
@@ -3888,22 +3897,33 @@ export async function createPackageAppWorkerId(input: {
 		PackageAppWorkerOptions,
 		'modules' | 'compatibilityDate' | 'compatibilityFlags' | 'mainModule'
 	>
+	runtimeVersion?: number
+	/** Daily rotating binding token (hashed, so UTC-day rotation mints a fresh isolate without embedding harness bytes). */
+	packageBindingToken?: string | null
 }) {
 	// Typed modules (`data`, `wasm`, ...) hash by their tagged bytes so every
 	// package app keeps a stable loader id. Returning null here would push the
 	// app onto `APP_LOADER.load()`, one billed Dynamic Worker per request.
+	// Kody-owned runtime modules and the generated main wrapper are excluded
+	// from the hash and governed by `packageAppRuntimeVersion`, so ordinary
+	// Kody deploys reuse warm isolates without busting the LOADER id.
+	const userModules = stripKodyRuntimeModules(
+		(input.workerOptions.modules ?? {}) as WorkerLoaderModules,
+	)
 	const moduleEntries = await Promise.all(
-		Object.entries(input.workerOptions.modules ?? {}).map(
-			async ([modulePath, moduleValue]) =>
-				[
-					modulePath,
-					typeof moduleValue === 'string'
-						? moduleValue
-						: `sha256:${await sha256Hex(
-								workerLoaderModuleBytes(moduleValue as WorkerLoaderModule),
-							)}`,
-				] as const,
-		),
+		Object.entries(userModules)
+			.filter(([modulePath]) => modulePath !== input.workerOptions.mainModule)
+			.map(
+				async ([modulePath, moduleValue]) =>
+					[
+						modulePath,
+						typeof moduleValue === 'string'
+							? moduleValue
+							: `sha256:${await sha256Hex(
+									workerLoaderModuleBytes(moduleValue as WorkerLoaderModule),
+								)}`,
+					] as const,
+			),
 	)
 	const sortedModuleEntries = [...moduleEntries].sort(([left], [right]) =>
 		left.localeCompare(right),
@@ -3912,8 +3932,10 @@ export async function createPackageAppWorkerId(input: {
 		'SHA-256',
 		new TextEncoder().encode(
 			JSON.stringify([
-				'package-app-worker@v1',
+				'package-app-worker@v2',
+				input.runtimeVersion ?? packageAppRuntimeVersion,
 				input.cacheKey,
+				input.packageBindingToken ?? null,
 				input.workerOptions.compatibilityDate ?? null,
 				input.workerOptions.compatibilityFlags ?? [],
 				input.workerOptions.mainModule,
@@ -4827,11 +4849,34 @@ export async function buildPackageAppWorker(input: {
 					input,
 					cacheKey,
 				)
-				return {
-					workerId: await createPackageAppWorkerId({
+				const { [template.options.mainModule]: _mainModule, ...userModules } =
+					stripKodyRuntimeModules(
+						(template.options.modules ?? {}) as WorkerLoaderModules,
+					)
+				const [workerId, billingWorkerId] = await Promise.all([
+					createPackageAppWorkerId({
 						cacheKey,
 						workerOptions: template.options,
+						packageBindingToken: template.bridgeProps.packageBindingToken,
 					}),
+					input.savedPackage.publishedCommit
+						? createPackageAppBillingId({
+								userId: input.userId,
+								storageContext: {
+									sessionId: null,
+									appId: input.savedPackage.id,
+									packageId: input.savedPackage.id,
+									storageId: null,
+								},
+								packageId: input.savedPackage.id,
+								publishedCommit: input.savedPackage.publishedCommit,
+								userModules,
+							})
+						: Promise.resolve(null),
+				])
+				return {
+					workerId,
+					billingWorkerId,
 					template,
 				}
 			},
@@ -4869,13 +4914,10 @@ export async function buildPackageAppWorker(input: {
 			warmLoaderId && kodyDevColdIsolates(input.env)
 				? `${warmLoaderId}-cold-${crypto.randomUUID()}`
 				: warmLoaderId
+		let loadedNewIsolate = false
 		const stub = loaderId
 			? input.env.APP_LOADER.get(loaderId, () => {
-					input.serverTiming?.push({
-						name: 'appIsolate',
-						durationMs: 0,
-						desc: 'new',
-					})
+					loadedNewIsolate = true
 					return materializePackageAppWorkerOptions(
 						build.template,
 						requestVisit,
@@ -4890,11 +4932,19 @@ export async function buildPackageAppWorker(input: {
 						requestVisit,
 					),
 				})
-		if (build.workerId) {
+		if (loaderId) {
+			input.serverTiming?.push({
+				name: 'appIsolate',
+				durationMs: 0,
+				desc: loadedNewIsolate ? 'new' : 'reuse',
+			})
+		}
+		const billedWorkerId = build.billingWorkerId ?? build.workerId
+		if (billedWorkerId) {
 			schedulePackageAppUniqueWorkerDay({
 				env: input.env,
 				userId: input.userId,
-				workerId: build.workerId,
+				workerId: billedWorkerId,
 				surface,
 				packageId: input.savedPackage.id,
 				packageAppVisitorUserId:

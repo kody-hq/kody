@@ -2505,16 +2505,12 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				},
 				ephemeral: true,
 				executorTimeoutMs: backgroundExecutorTimeoutMs,
-				...(payload.execution
-					? {
-							executionTarget: {
-								kind: 'workflow' as const,
-								exportName: payload.exportName,
-								execution: payload.execution,
-							},
-							parentRunHandle: runHandle,
-						}
-					: {}),
+				executionTarget: {
+					kind: 'workflow' as const,
+					exportName: payload.exportName,
+					execution: payload.execution ?? null,
+				},
+				parentRunHandle: runHandle,
 				sourceRevision: {
 					pinnedCommit,
 					// Per-attempt provenance, captured before any sandbox work.

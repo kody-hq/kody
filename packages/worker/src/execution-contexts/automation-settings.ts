@@ -20,8 +20,30 @@ export type AutomationExecutionKind = (typeof automationExecutionKinds)[number]
 export type AutomationExecutionTarget =
 	| { kind: 'job'; name: string; jobId: string }
 	| { kind: 'webhook' | 'subscription'; name: string }
-	/** Package workflows carry their setting from `workflows.create`. */
-	| { kind: 'workflow'; exportName: string; execution: AutomationExecution }
+	/** Package workflows carry their setting from `workflows.create` (null follows the chain). */
+	| {
+			kind: 'workflow'
+			exportName: string
+			execution: AutomationExecution | null
+	  }
+
+export const automationInternalSpecifierMarker = '__kody_internal_automation__'
+
+export type AutomationInternalHandler = {
+	packageName: string
+	kind: 'job' | 'subscription'
+	name: string
+	modulePath: string
+	specifier: string
+}
+
+export function automationInternalSpecifier(
+	packageName: string,
+	kind: 'job' | 'subscription',
+	name: string,
+) {
+	return `kody:${packageName}/${automationInternalSpecifierMarker}/${kind}/${encodeURIComponent(name)}`
+}
 
 export type AutomationExecutionOverride = {
 	execution: AutomationExecution
@@ -122,9 +144,8 @@ export function packageExportSpecifier(packageName: string, exportKey: string) {
 }
 
 /**
- * Routing for one automation run, or null to run on Kody cloud. A setting
- * whose code cannot be imported still routes, so the run fails with a clear
- * reason instead of silently running on Kody cloud.
+ * Routing for one automation run, or null for an explicit cloud pin.
+ * Unset (`setting: null`) routes through the acting person's chain.
  */
 export async function resolveAutomationRouting(input: {
 	db: D1Database
@@ -134,18 +155,46 @@ export async function resolveAutomationRouting(input: {
 	declared: unknown
 	packageName: string | null
 	exportKey: string | null
+	handlerPath?: string | null
+	name?: string | null
 }): Promise<AutomationRouting | null> {
 	const override = await getAutomationExecutionOverride(input.db, input)
 	const setting =
 		override?.execution ?? parseAutomationExecution(input.declared)
 	if (!automationExecutionUsesContext(setting)) return null
+	if (input.packageName && input.exportKey !== null) {
+		return {
+			setting,
+			contextCode: buildExecuteInvokePassthroughSource(
+				packageExportSpecifier(input.packageName, input.exportKey),
+			),
+		}
+	}
+	if (
+		input.packageName &&
+		input.handlerPath &&
+		input.name &&
+		(input.kind === 'job' || input.kind === 'subscription')
+	) {
+		const specifier = automationInternalSpecifier(
+			input.packageName,
+			input.kind,
+			input.name,
+		)
+		return {
+			setting,
+			contextCode: buildExecuteInvokePassthroughSource(specifier),
+			internalHandler: {
+				packageName: input.packageName,
+				kind: input.kind,
+				name: input.name,
+				modulePath: input.handlerPath,
+				specifier,
+			},
+		}
+	}
 	return {
 		setting,
-		contextCode:
-			input.packageName && input.exportKey !== null
-				? buildExecuteInvokePassthroughSource(
-						packageExportSpecifier(input.packageName, input.exportKey),
-					)
-				: null,
+		contextCode: null,
 	}
 }

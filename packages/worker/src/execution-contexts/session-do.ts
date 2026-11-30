@@ -13,6 +13,7 @@ import {
 	type RunDispatchState,
 } from './run-dispatch-state.ts'
 import { queuedRunState, type QueuedRunState } from './queued-run-state.ts'
+import type { AutomationInternalHandler } from './automation-settings.ts'
 import { fitAuditStrings } from './audit-detail.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { DurableObject } from 'cloudflare:workers'
@@ -134,6 +135,11 @@ export type ExecutionContextLease = {
 	 * it is. Absent means the run loaded none (ad hoc code).
 	 */
 	packages?: ExecutionContextRunPackages
+	/**
+	 * Declared non-exported automation handler this run is authorized to
+	 * import via an internal package-graph specifier, for this run only.
+	 */
+	automationHandler?: AutomationInternalHandler | null
 }
 
 export type DispatchOutcome =

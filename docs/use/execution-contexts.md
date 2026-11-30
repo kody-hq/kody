@@ -21,12 +21,18 @@ Execution contexts are an experiment. Turn them on at
   only the first time that worker runs that UTC day. An in-progress cloud
   response omits it. `runGet` `metadata.ranOn` does not include it. See
   [Search and execute](../guides/search-and-execute.md).
-- Automations take `execution` with the same shape plus
-  `whenOffline: "fail" | "queue"` and `queueMinutes` (default 60, max 1440).
-  Read and set overrides with `automationExecutionGet` /
-  `automationExecutionSet`. One that runs on a context needs its handler to be a
-  package export (`contextRunnable` in `automationExecutionGet`); publish checks
-  refuse a manifest `execution` without one.
+- Automations (jobs, webhooks, subscriptions, and workflow steps) follow the
+  acting person's execution chain by default when `execution` is omitted, and
+  fall back to Kody cloud immediately if every machine in the chain is offline
+  or busy (even when the stored chain is strict). An explicit `execution`
+  setting (named `context`, explicit `chain`, `requires`, or
+  `{ context: "cloud" }`) overrides the default and keeps strict-chain behavior,
+  including `whenOffline: "fail" | "queue"` and `queueMinutes` (default 60, max
+  1440). Read and set overrides with `automationExecutionGet` /
+  `automationExecutionSet`. Every declared automation handler can run on a
+  context without being a public package export. On your own context, an
+  automation run gets 5 minutes when grant `timeoutMs` is not explicitly set; an
+  explicit `timeoutMs` still wins.
 - Every run on a context uses the requester's own credentials exactly as in Kody
   cloud, and credentialed requests leave from Kody cloud, so credential values
   never reach the machine. `execute`'s `credentials` map is stored on the run

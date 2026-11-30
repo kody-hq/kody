@@ -524,6 +524,9 @@ async function authenticateWithExecutionContextLease(input: {
 			byOperator,
 			callMap: credentialCallMapFromJson(lease.credentials),
 			...(lease.packages ? { packages: lease.packages } : {}),
+			...(lease.automationHandler
+				? { automationHandler: lease.automationHandler }
+				: {}),
 		},
 		waitUntil: input.waitUntil,
 	})

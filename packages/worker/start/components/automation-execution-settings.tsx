@@ -154,7 +154,12 @@ export function AutomationExecutionSettings(props: {
 				Where it runs
 			</h3>
 			<p css={descriptionCss}>
-				Now: {describeAutomationExecution(setting.effective, nameFor)}
+				Now:{' '}
+				{describeAutomationExecution(
+					setting.effective,
+					nameFor,
+					setting.chainNames,
+				)}
 				{setting.override
 					? ' (set here, overriding the package)'
 					: setting.declared
@@ -163,25 +168,18 @@ export function AutomationExecutionSettings(props: {
 				. Runs use the access of the person this automation runs as, and
 				contexts never see credential values.
 			</p>
-			{setting.contextRunnable ? null : (
-				<AccountManagementMessage tone="error">
-					Its handler is not a package export, so it can only run on Kody cloud.
-				</AccountManagementMessage>
-			)}
 			<Field label="Run on">
 				<Select
 					css={selectCss}
 					value={form.mode}
-					disabled={!setting.contextRunnable}
 					onChange={(event) =>
 						update({
 							mode: event.target.value as AutomationExecutionForm['mode'],
 						})
 					}
 				>
-					<option value="cloud">
-						Kody cloud (your chain if it needs fs or lan)
-					</option>
+					<option value="default">Follows your chain (default)</option>
+					<option value="cloud">Kody cloud</option>
 					<option value="context">One context</option>
 					<option value="chain">Its own chain</option>
 				</Select>
@@ -297,8 +295,12 @@ export function AutomationExecutionSettings(props: {
 				<Button
 					type="button"
 					variant="primary"
-					disabled={saving || !setting.contextRunnable}
+					disabled={saving}
 					onClick={() => {
+						if (form.mode === 'default' && !form.requires.length) {
+							void save(null)
+							return
+						}
 						const execution = automationExecutionFromForm(form)
 						if (!execution) {
 							setStatus({

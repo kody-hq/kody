@@ -5,6 +5,7 @@ import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
 	buildKodyToolContext,
 	createWorkflowTools,
+	type PackageContextOptions,
 } from '#mcp/run-kody-registry.ts'
 import type { CredentialClientToolOptions } from '#mcp/runtime-helper-manifest.ts'
 import {
@@ -27,6 +28,7 @@ import {
 	verifyLocalExecutePackageBindingClaims,
 } from '#worker/package-runtime/local-execute-package-binding.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import {
 	toCapabilityOpenApiPrincipal,
 	type ApiInvocationContext,
@@ -287,6 +289,28 @@ async function refreshMcpServerTools(
 	}
 }
 
+async function resolveContextRunWorkflowPackageContext(
+	ctx: ApiInvocationContext,
+): Promise<PackageContextOptions> {
+	if (ctx.principal.kind !== 'execution-context-run') return null
+	const entries = ctx.principal.packages?.entries ?? []
+	if (entries.length !== 1) return null
+	const packageId = entries[0]
+	if (!packageId) return null
+	const ownerId = ownerIdFromCaller(ctx.callerContext)
+	if (!ownerId) return null
+	const saved = await getSavedPackageById(ctx.env.APP_DB, {
+		userId: ownerId,
+		packageId,
+	})
+	if (!saved) return null
+	return {
+		packageId: saved.id,
+		kodyId: saved.kodyId,
+		sourceId: saved.sourceId,
+	}
+}
+
 async function callKodyPath(input: {
 	ctx: ApiInvocationContext
 	path: ReadonlyArray<string>
@@ -330,6 +354,8 @@ async function callKodyPath(input: {
 					authorizeLocalMcpPackageBinding(ctx, args[1]),
 				)
 			: null
+	const workflowPackageContext =
+		await resolveContextRunWorkflowPackageContext(ctx)
 	const loadToolContext = () =>
 		buildKodyToolContext(ctx.env, ctx.callerContext, {
 			...(localPackageStamp ? { localPackageStamp } : {}),
@@ -338,7 +364,7 @@ async function callKodyPath(input: {
 			workflowTools: createWorkflowTools({
 				env: ctx.env,
 				callerContext: ctx.callerContext,
-				packageContext: null,
+				packageContext: workflowPackageContext,
 			}),
 			openApiPrincipal: toCapabilityOpenApiPrincipal(ctx.principal),
 			localExecuteHop: true,
@@ -459,7 +485,7 @@ async function dispatchCapabilityProxyCall(input: {
 		const workflowTools = createWorkflowTools({
 			env: ctx.env,
 			callerContext: ctx.callerContext,
-			packageContext: null,
+			packageContext: await resolveContextRunWorkflowPackageContext(ctx),
 		})
 		return invokeCapability(() => workflowTools.create(call.args[0] as never))
 	}

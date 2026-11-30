@@ -1529,7 +1529,11 @@ export async function runBundledModuleWithRegistry(
 			}
 			throw error
 		}
-		if (routed.kind === 'cloud' && routed.metadata && parentContext) {
+		if (
+			(routed.kind === 'cloud' || routed.kind === 'done') &&
+			routed.metadata &&
+			parentContext
+		) {
 			parentContext.metadata = {
 				...parentContext.metadata,
 				executionContext: routed.metadata,
