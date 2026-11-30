@@ -1553,6 +1553,12 @@ class McpClientHubBase extends DurableObject<Env> {
 			await register(mode)
 			return { ok: true }
 		} catch (error) {
+			console.warn('mcp handshake registration failed', {
+				serverId,
+				mode,
+				mcpEndpoint: sanitizePublicUrl(row.server_url),
+				error: error instanceof Error ? error.message : String(error),
+			})
 			try {
 				await this.manager.removeServer(serverId).catch(() => {})
 				await register(readMcpVersionNegotiationMode(existingOptions.client))
