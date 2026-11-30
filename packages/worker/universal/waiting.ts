@@ -27,6 +27,7 @@ export const waitingItemKinds = [
 	'secret-expired',
 	'publish-lock',
 	'publish-held',
+	'package-merge-requests',
 	'app-runs-as',
 	'app-call-denied',
 	'email-change',
@@ -163,6 +164,13 @@ type WaitingHeldPublishSignal = {
 	heldCommit: string
 }
 
+type WaitingMergeRequestSignal = {
+	id: string
+	name: string
+	kodyId: string
+	count: number
+}
+
 /** A package app with no one to run as: its server-side Kody calls fail. */
 type WaitingAppRunsAsSignal = {
 	id: string
@@ -194,6 +202,7 @@ export type WaitingSignals = {
 	expiredSecrets: Array<WaitingExpiredSecretSignal>
 	lockedPackages: Array<WaitingLockedPackageSignal>
 	heldPublishes?: Array<WaitingHeldPublishSignal>
+	mergeRequests?: Array<WaitingMergeRequestSignal>
 	appsWithoutRunsAs?: Array<WaitingAppRunsAsSignal>
 	appCallsDenied?: Array<WaitingAppCallDeniedSignal>
 	pendingEmailChange: string | null
@@ -235,6 +244,7 @@ const kindRank: Record<WaitingItemKind, number> = {
 	'secret-expired': 4,
 	'publish-lock': 5,
 	'publish-held': 6,
+	'package-merge-requests': 7,
 	'app-runs-as': 7,
 	'app-call-denied': 8,
 	'email-change': 9,
@@ -411,6 +421,32 @@ export function buildWaitingItems(
 						kodyId: pkg.kodyId,
 					}),
 			severity: 'block',
+		})
+	}
+
+	for (const pkg of signals.mergeRequests ?? []) {
+		const scope = packageScopeFromNameOrOwner({
+			packageName: pkg.name,
+			ownerUsername: signals.username,
+			kodyId: pkg.kodyId,
+		})
+		items.push({
+			id: `package-merge-requests:${pkg.id}`,
+			kind: 'package-merge-requests',
+			title: `${pkg.name} has ${String(pkg.count)} open merge requests`,
+			why: 'Review the proposed branch changes before they are merged into the default branch.',
+			who: 'you',
+			doLabel: 'Review merge requests',
+			href: scope
+				? routes.communityPackage.href({
+						username: scope.ownerUsername,
+						kodyId: scope.kodyId,
+					})
+				: routes.communityPackage.href({
+						username: signals.username,
+						kodyId: pkg.kodyId,
+					}),
+			severity: 'degraded',
 		})
 	}
 

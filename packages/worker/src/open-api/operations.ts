@@ -365,6 +365,42 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 		['GET', '/v1/packages/runs/{workflow_id}', 'packageRunResult'],
 		['POST', '/v1/packages/fork', 'packageFork'],
 		['GET', '/v1/packages/{package_id}', 'packageGet'],
+		['GET', '/v1/packages/{package_id}/branches', 'packageBranchList'],
+		[
+			'GET',
+			'/v1/packages/{package_id}/merge-requests',
+			'packageMergeRequestList',
+		],
+		[
+			'POST',
+			'/v1/packages/{package_id}/merge-requests',
+			'packageMergeRequestOpen',
+		],
+		[
+			'GET',
+			'/v1/packages/{package_id}/merge-requests/{request_id}',
+			'packageMergeRequestGet',
+		],
+		[
+			'PATCH',
+			'/v1/packages/{package_id}/merge-requests/{request_id}',
+			'packageMergeRequestUpdate',
+		],
+		[
+			'POST',
+			'/v1/packages/{package_id}/merge-requests/{request_id}/merge',
+			'packageMergeRequestMerge',
+		],
+		[
+			'POST',
+			'/v1/packages/{package_id}/merge-requests/{request_id}/reject',
+			'packageMergeRequestReject',
+		],
+		[
+			'POST',
+			'/v1/packages/{package_id}/merge-requests/{request_id}/close',
+			'packageMergeRequestClose',
+		],
 		[
 			'GET',
 			'/v1/packages/{package_id}/session-insights',

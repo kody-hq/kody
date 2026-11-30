@@ -17,6 +17,7 @@ export async function mergeSourceIntoSessionBranch(input: {
 	sourceBranch: string
 	sourceCommit: string
 	author: { name: string; email: string }
+	message?: string
 }) {
 	const { git, fs, dir } = input
 	const mergeArgs = {
@@ -25,7 +26,9 @@ export async function mergeSourceIntoSessionBranch(input: {
 		ours: input.sessionBranch,
 		theirs: input.sourceCommit,
 		noUpdateBranch: true,
-		message: `Merge branch '${input.sourceBranch}' into ${input.sessionBranch}`,
+		message:
+			input.message ??
+			`Merge branch '${input.sourceBranch}' into ${input.sessionBranch}`,
 		author: input.author,
 	}
 	try {

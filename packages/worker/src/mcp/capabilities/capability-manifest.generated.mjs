@@ -3665,6 +3665,7 @@ export const capabilityManifest = {
 												"secret-expired",
 												"publish-lock",
 												"publish-held",
+												"package-merge-requests",
 												"app-runs-as",
 												"app-call-denied",
 												"email-change",
@@ -3725,7 +3726,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type WaitingSummaryInput = Record<string, never>",
-					"outputTypeDefinition": "type WaitingSummaryOutput = {\n\tcount: number\n\twaiting_url: string\n\titems: Array<{\n\tid: string\n\tkind: \"verify-email\" | \"mcp-server\" | \"integration-auth\" | \"enablement-paused\" | \"secret-expired\" | \"publish-lock\" | \"publish-held\" | \"app-runs-as\" | \"app-call-denied\" | \"email-change\" | \"entitlement\" | \"error-rate\" | \"onboarding\" | \"first-use\" | \"context-elevation\" | \"context-misconfigured\" | \"context-open-shell\" | \"session-analytics-choice\"\n\ttitle: string\n\twhy: string\n\twho: \"you\"\n\tdo_label: string\n\thref: string\n\tseverity: \"block\" | \"degraded\" | \"setup\"\n}>\n}"
+					"outputTypeDefinition": "type WaitingSummaryOutput = {\n\tcount: number\n\twaiting_url: string\n\titems: Array<{\n\tid: string\n\tkind: \"verify-email\" | \"mcp-server\" | \"integration-auth\" | \"enablement-paused\" | \"secret-expired\" | \"publish-lock\" | \"publish-held\" | \"package-merge-requests\" | \"app-runs-as\" | \"app-call-denied\" | \"email-change\" | \"entitlement\" | \"error-rate\" | \"onboarding\" | \"first-use\" | \"context-elevation\" | \"context-misconfigured\" | \"context-open-shell\" | \"session-analytics-choice\"\n\ttitle: string\n\twhy: string\n\twho: \"you\"\n\tdo_label: string\n\thref: string\n\tseverity: \"block\" | \"degraded\" | \"setup\"\n}>\n}"
 				},
 				{
 					"name": "billingCheckoutLink",
@@ -58688,7 +58689,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageSubscriptionsList",
 					"domain": "packages",
-					"description": "List package.json#kody.subscriptions entries for the packages you can read in the org this connection is bound to, optionally filtered by exact event topic. Use this to discover package event handlers such as email receipt, delivery-update, repo.pushed / repo.created / repo.deleted Artifacts lifecycle notifiers, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, community.fork.upstream_updated fork notifiers, follow.published / follow.pushed follow notifiers, resource change events (credential.*, package.*, job.*, trigger.updated, membership.*, memory.*), admin platform-feedback, admin community-activity, admin community-listing-published, admin status-incident, admin fleet.package_owner_error_spike, admin fleet.users_affected.elevated, admin fleet.users_affected.resolved, admin fleet.entitlement.crossed, admin session.stuck_pattern.crossed, admin session.category.merged, admin auth.denial.burst, admin email.delivery.burst, admin d1.replica_reads.alert, admin user.created / user.deleted / user.guest_claimed, admin user.email_verification.failed, admin user.email_verification.stalled, admin user.email_outbound.paused, or admin email.system-message.sent notification subscribers before debugging dispatch or building fan-out. Admin-only topics carry only their documented payload, and declaring one does not grant delivery; dispatch checks the package owner role fresh at delivery time (a few admin topics, such as d1.replica_reads.alert, also reach packages owned by the trusted first-party orgs).",
+					"description": "List package.json#kody.subscriptions entries for the packages you can read in the org this connection is bound to, optionally filtered by exact event topic. Use this to discover package event handlers such as email receipt, delivery-update, repo.pushed / repo.created / repo.deleted Artifacts lifecycle notifiers, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, community.fork.upstream_updated fork notifiers, follow.published / follow.pushed follow notifiers, package.merge_request.opened / package.merge_request.merged / package.merge_request.rejected / package.merge_request.closed merge-request activity, resource change events (credential.*, package.*, job.*, trigger.updated, membership.*, memory.*), admin platform-feedback, admin community-activity, admin community-listing-published, admin status-incident, admin fleet.package_owner_error_spike, admin fleet.users_affected.elevated, admin fleet.users_affected.resolved, admin fleet.entitlement.crossed, admin session.stuck_pattern.crossed, admin session.category.merged, admin auth.denial.burst, admin email.delivery.burst, admin d1.replica_reads.alert, admin user.created / user.deleted / user.guest_claimed, admin user.email_verification.failed, admin user.email_verification.stalled, admin user.email_outbound.paused, or admin email.system-message.sent notification subscribers before debugging dispatch or building fan-out. Admin-only topics carry only their documented payload, and declaring one does not grant delivery; dispatch checks the package owner role fresh at delivery time (a few admin topics, such as d1.replica_reads.alert, also reach packages owned by the trusted first-party orgs).",
 					"keywords": [
 						"package",
 						"package.json#kody.subscriptions",
@@ -62796,6 +62797,350 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type PackageSecurityAuditRecordInput = {\n\t/** Saved package id that was audited. */\n\tpackage_id: string\n\t/** Published commit SHA that was reviewed. Must match the package current published commit. */\n\tpublished_commit: string\n\t/** Capability-set fingerprint that was reviewed. Must match the package current capability fingerprint. */\n\tfingerprint: string\n\t/** Plain-language summary for the package owner: what was checked, what was found, and anything they should look at before approving. No secret values. */\n\tsummary: string\n\t/** One grade for every rubric criterion id (kody-package-audit-2026-11): credentials, secrets, exposure, capability-expansion, hosts, untrusted-input, inbound-auth, destructive, supply-chain, data-handling, resource-abuse, reviewability, prior-diff. */\n\tcriteria: Array<{\n\t/** Rubric criterion id. */\n\tid: \"credentials\" | \"secrets\" | \"exposure\" | \"capability-expansion\" | \"hosts\" | \"untrusted-input\" | \"inbound-auth\" | \"destructive\" | \"supply-chain\" | \"data-handling\" | \"resource-abuse\" | \"reviewability\" | \"prior-diff\"\n\t/** `pass`, `fail`, `not_applicable`, or `not_checked` (could not review it; never guess a pass). */\n\tgrade: \"pass\" | \"fail\" | \"not_applicable\" | \"not_checked\"\n\t/** Where: `file:line` or a short equivalent. Required for `fail`. */\n\tevidence?: string\n\t/** One concrete fix step. Required for `fail`. */\n\tfix?: string\n\t/** Optional short note. */\n\tnote?: string\n}>\n\t/** Optional self-reported audit metadata. Never guess. */\n\tmetadata?: {\n\t/** Model that performed the review. Omit or send \"unknown\" when you cannot say. */\n\tmodel?: string\n\t/** Agent harness (for example a CLI or IDE). Omit or send \"unknown\" when you cannot say. */\n\tharness_name?: string\n\t/** Harness version. Omit or send \"unknown\" when you cannot say. */\n\tharness_version?: string\n\t/** ISO time the review started (the server records the end time). Omit or send \"unknown\" when you cannot say. */\n\tstarted_at?: string\n\t/** How much source was reviewed: `full_source`, `partial`, `minified`, or `unknown` (default). */\n\tsource_coverage?: \"full_source\" | \"partial\" | \"minified\" | \"unknown\"\n}\n}",
 					"outputTypeDefinition": "type PackageSecurityAuditRecordOutput = {\n\tok: true\n\taudit_id: string\n\tpackage_id: string\n\tpublished_commit: string\n\tfingerprint: string\n\t/** Computed by the server from the grades. */\n\tverdict: \"pass\" | \"fix_first\" | \"do_not_approve\"\n\trubric_version: string\n\t/** Every rubric criterion in order, with its fixed severity. */\n\tcriteria: Array<{\n\tid: string\n\ttitle: string\n\tseverity: \"critical\" | \"high\" | \"medium\"\n\tgrade: \"pass\" | \"fail\" | \"not_applicable\" | \"not_checked\"\n\tevidence: string | null\n\tfix: string | null\n\tnote: string | null\n}>\n\tmetadata: {\n\trubric_version: string\n\tpublished_commit: string\n\tfingerprint: string\n\tpackage_version: string\n\tmodel: string\n\tharness_name: string\n\tharness_version: string\n\tsource_coverage: \"full_source\" | \"partial\" | \"minified\" | \"unknown\"\n\treviewer_actor: \"user\" | \"agent\" | \"unknown\"\n\trequest_source: \"mcp\" | \"api\" | \"web\" | \"unknown\"\n\tstarted_at: string\n\trecorded_at: string\n}\n\trecorded_at: string\n\taudit_url: string\n\t/** The package approval page to hand the owner next. */\n\tapproval_url: string\n\tnext_step: string\n\t/** Present when this pass made the package internet-visible through self-publish for a pending internet-visible request. */\n\tself_published?: true\n\t/** Present when an internet-visible request is pending and self-publish still does not apply; the owner approves at approval_url. Same values as packageUpdate self_publish_blocker. */\n\tself_publish_blocker?: \"unpublished\" | \"stale_dependencies\" | \"declares_credentials\" | \"declares_capabilities\" | \"not_audited\" | \"audit_not_passed\" | \"not_permitted\"\n\t/** Structured reasons for self_publish_blocker (same shape as packageUpdate). */\n\tself_publish_blocker_reasons?: Array<{\n\tkind: \"unpublished\"\n\tsourceId: string\n} | {\n\tkind: \"stale_dependencies\"\n\tsourceId: string\n\tpinnedCommit: string\n\tlivePublishedCommit: string | null\n} | {\n\tkind: \"credential_entry\"\n\tcredentialId?: string\n\tname?: string\n\tvia: Array<string>\n} | {\n\tkind: \"storage_entry\"\n\tstorageId: string\n\tvia: Array<string>\n\tassumed?: true\n\tmatches?: Array<{\n\tpath: string\n\tline: number\n\tcolumn: number\n\tpattern: \"packageStorage\" | \"storageQuery\" | \"storageExport\" | \"kodyBracket\" | \"bracketKey\"\n\tsnippet: string\n}>\n} | {\n\tkind: \"realtime_entry\"\n\tanonymousRealtime: \"receive\" | \"two-way\"\n} | {\n\tkind: \"manifest_field\"\n\tfield: \"secretMounts\" | \"secretProvider\" | \"subscriptions\" | \"emits\" | \"jobs\" | \"webhooks\"\n\tsourceId: string\n} | {\n\tkind: \"credential_needs\"\n\tsourceId: string\n\tneedCount: number\n\texecutorNeedCount?: number\n} | {\n\tkind: \"not_audited\"\n} | {\n\tkind: \"audit_not_passed\"\n\tverdict: \"fix_first\" | \"do_not_approve\"\n} | {\n\tkind: \"not_permitted\"\n}>\n\t/** Readable explanation of self_publish_blocker, including approval_url. */\n\tself_publish_blocker_message?: string\n}"
+				},
+				{
+					"name": "packageBranchList",
+					"domain": "packages",
+					"description": "List the branch names and current commit IDs in a package repository. Each item indicates whether it is the default branch.",
+					"keywords": [
+						"package",
+						"git",
+						"branch",
+						"list"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "package:read",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"package_id": {
+								"type": "string",
+								"minLength": 1
+							}
+						},
+						"required": [
+							"package_id"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackageBranchListInput = {\n\tpackage_id: string\n}"
+				},
+				{
+					"name": "packageMergeRequestOpen",
+					"domain": "packages",
+					"description": "Open a merge request for an existing non-default package branch. Branch pushes do not open merge requests automatically. The branch must exist and must not use a Kody-reserved ref.",
+					"keywords": [
+						"package",
+						"merge request",
+						"branch",
+						"review"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "package:write",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"package_id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"branch": {
+								"type": "string",
+								"minLength": 1
+							},
+							"title": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 200
+							},
+							"description": {
+								"type": "string",
+								"maxLength": 20000
+							}
+						},
+						"required": [
+							"package_id",
+							"branch",
+							"title"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackageMergeRequestOpenInput = {\n\tpackage_id: string\n\tbranch: string\n\ttitle: string\n\tdescription?: string\n}"
+				},
+				{
+					"name": "packageMergeRequestList",
+					"domain": "packages",
+					"description": "List a package’s merge requests. Open requests refresh their branch head lazily; a request whose branch was deleted is closed.",
+					"keywords": [
+						"package",
+						"merge request",
+						"list"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "package:read",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"package_id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"status": {
+								"type": "string",
+								"enum": [
+									"open",
+									"merged",
+									"rejected",
+									"closed"
+								]
+							}
+						},
+						"required": [
+							"package_id"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackageMergeRequestListInput = {\n\tpackage_id: string\n\tstatus?: \"open\" | \"merged\" | \"rejected\" | \"closed\"\n}"
+				},
+				{
+					"name": "packageMergeRequestGet",
+					"domain": "packages",
+					"description": "Get one package merge request by ID. Open requests refresh their branch head lazily; a request whose branch was deleted is closed.",
+					"keywords": [
+						"package",
+						"merge request",
+						"show"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "package:read",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"package_id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"request_id": {
+								"type": "string",
+								"minLength": 1
+							}
+						},
+						"required": [
+							"package_id",
+							"request_id"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackageMergeRequestGetInput = {\n\tpackage_id: string\n\trequest_id: string\n}"
+				},
+				{
+					"name": "packageMergeRequestUpdate",
+					"domain": "packages",
+					"description": "Update the title and description of an open merge request. The opener or package owner may edit it.",
+					"keywords": [
+						"package",
+						"merge request",
+						"edit"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "package:write",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"package_id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"request_id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"title": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 200
+							},
+							"description": {
+								"type": "string",
+								"maxLength": 20000
+							}
+						},
+						"required": [
+							"package_id",
+							"request_id",
+							"title",
+							"description"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackageMergeRequestUpdateInput = {\n\tpackage_id: string\n\trequest_id: string\n\ttitle: string\n\tdescription: string\n}"
+				},
+				{
+					"name": "packageMergeRequestMerge",
+					"domain": "packages",
+					"description": "Merge an open package merge request if its branch and default-branch pins are current and publish checks pass. A locked package or credential-needs change requires its owner to merge in the website.",
+					"keywords": [
+						"package",
+						"merge request",
+						"merge",
+						"publish"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "package:publish",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"package_id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"request_id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"expected_head_commit": {
+								"type": "string",
+								"minLength": 1
+							},
+							"expected_base_commit": {
+								"type": "string",
+								"minLength": 1
+							}
+						},
+						"required": [
+							"package_id",
+							"request_id",
+							"expected_head_commit",
+							"expected_base_commit"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackageMergeRequestMergeInput = {\n\tpackage_id: string\n\trequest_id: string\n\texpected_head_commit: string\n\texpected_base_commit: string\n}"
+				},
+				{
+					"name": "packageMergeRequestReject",
+					"domain": "packages",
+					"description": "Reject an open package merge request. A package:publish holder may reject it; its opener may close their own request. Rejection deletes the branch but keeps the recorded head commit.",
+					"keywords": [
+						"package",
+						"merge request",
+						"reject",
+						"close"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": [
+						"package:write",
+						"package:publish"
+					],
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"package_id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"request_id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"reason": {
+								"type": "string",
+								"maxLength": 200
+							}
+						},
+						"required": [
+							"package_id",
+							"request_id"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackageMergeRequestRejectInput = {\n\tpackage_id: string\n\trequest_id: string\n\treason?: string\n}"
+				},
+				{
+					"name": "packageMergeRequestClose",
+					"domain": "packages",
+					"description": "Close an open package merge request without merging it. The opener or package owner may close it; the request branch is deleted and its head commit is retained.",
+					"keywords": [
+						"package",
+						"merge request",
+						"close"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": [
+						"package:write",
+						"package:publish"
+					],
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"package_id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"request_id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"reason": {
+								"type": "string",
+								"maxLength": 200
+							}
+						},
+						"required": [
+							"package_id",
+							"request_id"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackageMergeRequestCloseInput = {\n\tpackage_id: string\n\trequest_id: string\n\treason?: string\n}"
 				},
 				{
 					"name": "enablementList",

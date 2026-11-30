@@ -250,6 +250,54 @@ async function computeNeeds(input: {
 	return { before, after }
 }
 
+async function computeCredentialNeedsChanges(input: {
+	env: Env
+	source: EntitySourceRow
+	pendingCommit: string
+	files: Record<string, string>
+	savedPackage: Awaited<ReturnType<typeof getSavedPackageById>>
+}): Promise<ReturnType<typeof diffCredentialNeeds> | null> {
+	if (
+		input.source.entity_kind !== 'package' ||
+		!input.source.published_commit ||
+		input.source.published_commit === input.pendingCommit ||
+		!input.savedPackage?.isInternetVisible
+	) {
+		return null
+	}
+	let needs: Awaited<ReturnType<typeof computeNeeds>>
+	try {
+		needs = await computeNeeds(input)
+	} catch (error) {
+		Sentry.captureException(error, {
+			tags: { scope: 'credentials.needs-approval.compute' },
+			extra: {
+				sourceId: input.source.id,
+				pendingCommit: input.pendingCommit,
+			},
+		})
+		return null
+	}
+	if (!needs) return null
+	const changes = diffCredentialNeeds(needs.before, needs.after)
+	return changes.length > 0 ? changes : null
+}
+
+/** Compute the publish credential-needs delta without enqueueing an approval. */
+export async function diffCredentialNeedsForPublish(input: {
+	env: Env
+	source: EntitySourceRow
+	pendingCommit: string
+	files: Record<string, string>
+}): Promise<ReturnType<typeof diffCredentialNeeds> | null> {
+	if (input.source.entity_kind !== 'package') return null
+	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
+		userId: input.source.user_id as OwnerId,
+		packageId: input.source.entity_id,
+	})
+	return await computeCredentialNeedsChanges({ ...input, savedPackage })
+}
+
 /**
  * Queues an approval and returns it when publishing `pendingCommit` would
  * change an **internet-visible** package's credential needs; null when the
@@ -279,19 +327,11 @@ export async function requireCredentialNeedsApproval(input: {
 	// (`went_public` / capability approval). Runtime credential checks and
 	// host/secret approval are unchanged.
 	if (!savedPackage.isInternetVisible) return null
-	let needs: Awaited<ReturnType<typeof computeNeeds>>
-	try {
-		needs = await computeNeeds(input)
-	} catch (error) {
-		Sentry.captureException(error, {
-			tags: { scope: 'credentials.needs-approval.compute' },
-			extra: { sourceId: input.source.id, pendingCommit: input.pendingCommit },
-		})
-		return null
-	}
-	if (!needs) return null
-	const changes = diffCredentialNeeds(needs.before, needs.after)
-	if (changes.length === 0) return null
+	const changes = await computeCredentialNeedsChanges({
+		...input,
+		savedPackage,
+	})
+	if (!changes) return null
 	const request = await enqueuePackageApprovalRequest(input.env.APP_DB, {
 		packageId: savedPackage.id,
 		ownerUserId: input.source.user_id,

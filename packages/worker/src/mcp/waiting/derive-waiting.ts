@@ -159,6 +159,7 @@ export async function collectWaitingSignals(input: {
 		integrationsProbe,
 		secretsProbe,
 		packagesProbe,
+		mergeRequestsProbe,
 		pendingEmailChange,
 		errorRate,
 		entitlementCaps,
@@ -188,6 +189,38 @@ export async function collectWaitingSignals(input: {
 			}),
 		),
 		packagesRead,
+		packagesRead.then((packages) =>
+			probe(async () => {
+				if (!packages.ok || packages.value.length === 0) return []
+				const ids = packages.value.map((pkg) => pkg.id)
+				const placeholders = ids.map(() => '?').join(', ')
+				const { results } = await env.APP_DB.prepare(
+					`SELECT package_id, COUNT(*) AS request_count
+					FROM package_merge_requests
+					WHERE owner_user_id = ? AND status = 'open'
+						AND package_id IN (${placeholders})
+					GROUP BY package_id`,
+				)
+					.bind(user.stableUserId, ...ids)
+					.all<{ package_id: string; request_count: number }>()
+				const counts = new Map(
+					results.map((row) => [row.package_id, row.request_count]),
+				)
+				return packages.value.flatMap((pkg) => {
+					const count = counts.get(pkg.id) ?? 0
+					return count > 0
+						? [
+								{
+									id: pkg.id,
+									name: pkg.name,
+									kodyId: pkg.kodyId,
+									count,
+								},
+							]
+						: []
+				})
+			}),
+		),
 		collectPendingEmailChange(env, user.userId, now),
 		collectErrorRate(env, user.stableUserId, now),
 		collectEntitlementCaps(env, user, now),
@@ -293,6 +326,7 @@ export async function collectWaitingSignals(input: {
 		lockedPackages: packagesProbe.ok
 			? lockedSavedPackages(packagesProbe.value)
 			: [],
+		mergeRequests: mergeRequestsProbe.ok ? mergeRequestsProbe.value : [],
 		heldPublishes: heldPublishesProbe.ok
 			? heldPublishesProbe.value.map((held) => ({
 					id: held.packageId,

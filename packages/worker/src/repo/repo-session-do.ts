@@ -4,6 +4,12 @@ import {
 	type IsolatedModuleArtifactRebuildRequest,
 } from '#worker/package-invocations/module-artifacts.ts'
 import { repoSessionState } from './repo-session-state.ts'
+import {
+	deletePackageSourceBranch,
+	runPackageMergeEngine,
+	type PackageMergeEngineInput,
+} from './package-merge-engine.ts'
+import type { PackageMergeRequestResult } from './package-merge-result.ts'
 import { assertProfileCanPublishImports } from '#worker/profiles/publish-imports.ts'
 import {
 	runIsolatedLocalExecutePackageGraphBuild,
@@ -32,6 +38,7 @@ import {
 	WorkspaceFileSystem,
 	createWorkspaceStateBackend,
 } from '@cloudflare/shell'
+import type { createGit } from '@cloudflare/shell/git'
 import { applyPatch, formatPatch, parsePatch } from 'diff'
 import {
 	splitUnifiedDiffSections,
@@ -288,6 +295,29 @@ type RepoSessionPublishInput = {
 	publisherRequest?: RequestContext | null
 }
 
+type RepoExternalRefPublishInput = {
+	sessionId: string
+	sourceId: string
+	userId: OwnerId
+	newCommit: string
+	/** Branch holding `newCommit` when it is not on the default branch. */
+	branch?: string
+	expectedHead?: string | null
+	allowForce?: boolean
+	destructiveOverwriteConfirmed?: boolean
+	baseUrl?: string
+	rebuildPackageArtifacts?: boolean
+	expectedPackageScope?: string
+	allowLockedPublish?: boolean
+	credentialNeedsApproved?: boolean
+	requestedByUserId?: string | null
+	publisherRequest?: RequestContext | null
+	deferBundleCheckToRebuild?: boolean
+	uploadedBuildId?: string
+	resumeFinalize?: boolean
+	beforeFinalize?: () => Promise<void>
+}
+
 const cachedSessionStateStorageKeyPrefix = 'repo-session:state:'
 const defaultSessionBranch = 'main'
 const publishedSessionRetentionMs = 14 * 24 * 60 * 60 * 1000
@@ -309,7 +339,7 @@ type CachedRepoSessionState = {
 }
 
 type RawGitPushInput = Parameters<IsomorphicGit['git']['push']>[0]
-type CreateGit = typeof import('@cloudflare/shell/git').createGit
+type CreateGit = typeof createGit
 
 function nowIso() {
 	return new Date().toISOString()
@@ -433,6 +463,21 @@ function buildGitCloneAuth(input: { remote: string; token: string }) {
 
 class RepoSessionBase extends DurableObject<Env> {
 	private packageServingUpdateQueue?: PackageServingUpdateQueue
+	private packageMergeLock: Promise<void> = Promise.resolve()
+
+	private async withPackageMergeLock<T>(run: () => Promise<T>): Promise<T> {
+		const previous = this.packageMergeLock
+		let release!: () => void
+		this.packageMergeLock = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		await previous
+		try {
+			return await run()
+		} finally {
+			release()
+		}
+	}
 
 	async updatePackageServing(update: PackageServingUpdate) {
 		const { PackageServingUpdateQueue } =
@@ -4985,27 +5030,17 @@ class RepoSessionBase extends DurableObject<Env> {
 		}
 	}
 
-	async publishFromExternalRef(input: {
-		sessionId: string
-		sourceId: string
-		userId: OwnerId
-		newCommit: string
-		/** Branch holding `newCommit` when it is not on the default branch. */
-		branch?: string
-		expectedHead?: string | null
-		allowForce?: boolean
-		destructiveOverwriteConfirmed?: boolean
-		baseUrl?: string
-		rebuildPackageArtifacts?: boolean
-		expectedPackageScope?: string
-		allowLockedPublish?: boolean
-		credentialNeedsApproved?: boolean
-		requestedByUserId?: string | null
-		publisherRequest?: RequestContext | null
-		deferBundleCheckToRebuild?: boolean
-		uploadedBuildId?: string
-		resumeFinalize?: boolean
-	}): Promise<RepoExternalPublishResult> {
+	async publishFromExternalRef(
+		input: RepoExternalRefPublishInput,
+	): Promise<RepoExternalPublishResult> {
+		return await this.withPackageMergeLock(
+			async () => await this.publishFromExternalRefUnlocked(input),
+		)
+	}
+
+	private async publishFromExternalRefUnlocked(
+		input: RepoExternalRefPublishInput,
+	): Promise<RepoExternalPublishResult> {
 		const source = await getEntitySourceById(this.env.APP_DB, input.sourceId)
 		if (!source || source.user_id !== input.userId) {
 			throw new Error('Repo source was not found for this user.')
@@ -5068,6 +5103,9 @@ class RepoSessionBase extends DurableObject<Env> {
 					? { uploadedBuildId: input.uploadedBuildId }
 					: {}),
 				...(input.resumeFinalize ? { resumeFinalize: true } : {}),
+				...(input.beforeFinalize
+					? { beforeFinalize: input.beforeFinalize }
+					: {}),
 			}).finally(() => this.clearCheckStep())
 			if (publishResult.status === 'already_published') {
 				// D1 stays a no-op (overlapping inline + durable escalation). The
@@ -5156,6 +5194,41 @@ class RepoSessionBase extends DurableObject<Env> {
 		} finally {
 			await runner.discard(cloned.stagingKey)
 		}
+	}
+
+	async mergePackageRequest(
+		input: PackageMergeEngineInput,
+	): Promise<PackageMergeRequestResult> {
+		return await this.withPackageMergeLock(
+			async () =>
+				await runPackageMergeEngine({
+					env: this.env,
+					request: input,
+					publish: async ({ commit, branch, beforeFinalize }) =>
+						await this.publishFromExternalRefUnlocked({
+							sessionId: input.sessionId,
+							sourceId: input.sourceId,
+							userId: input.ownerUserId as OwnerId,
+							newCommit: commit,
+							branch,
+							expectedHead: commit,
+							allowLockedPublish: input.allowLockedPublish,
+							credentialNeedsApproved: true,
+							requestedByUserId: input.mergerUserId,
+							beforeFinalize,
+						}),
+				}),
+		)
+	}
+
+	async deleteMergeRequestBranch(input: {
+		sourceId: string
+		ownerUserId: string
+		branch: string
+	}): Promise<void> {
+		await this.withPackageMergeLock(
+			async () => await deletePackageSourceBranch({ env: this.env, ...input }),
+		)
 	}
 }
 

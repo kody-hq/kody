@@ -73,6 +73,7 @@ vi.mock('#worker/package-capabilities/capability-approval-service.ts', () => ({
 const {
 	describeCredentialNeedChange,
 	diffCredentialNeeds,
+	diffCredentialNeedsForPublish,
 	pausedSessionMovedMessage,
 	requireCredentialNeedsApproval,
 } = await import('./credential-needs-approval.ts')
@@ -394,6 +395,39 @@ test('a needs change queues one pending approval per package; unchanged, removed
 			publishedCommit: 'commit-later',
 		}),
 	).resolves.toEqual([])
+})
+
+test('compute-only credential delta shares the publish pause conditions without queuing approval', async () => {
+	const visible = await setup({ internetVisible: true })
+	mocks.before = [need('OLD')]
+	mocks.after = [need('NEW')]
+	const changes = await diffCredentialNeedsForPublish({
+		env: visible.env,
+		source: visible.source,
+		pendingCommit: 'commit-new',
+		files: { 'package.json': manifestContent },
+	})
+	expect(changes).toMatchObject([{ key: 'NEW', change: 'added' }])
+	await expect(
+		loadPendingPackageApprovals({
+			env: visible.env,
+			ownerUserId: ownerId,
+			packageId: visible.packageId,
+			publishedCommit: 'commit-old',
+		}),
+	).resolves.toEqual([])
+
+	const privatePackage = await setup({ internetVisible: false })
+	mocks.before = [need('OLD')]
+	mocks.after = [need('NEW')]
+	await expect(
+		diffCredentialNeedsForPublish({
+			env: privatePackage.env,
+			source: privatePackage.source,
+			pendingCommit: 'commit-new',
+			files: { 'package.json': manifestContent },
+		}),
+	).resolves.toBeNull()
 })
 
 test('approving needs on a private package does not pin internet-visible capabilities', async () => {

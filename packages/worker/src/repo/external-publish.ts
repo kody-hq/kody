@@ -425,6 +425,8 @@ export async function publishFromExternalRef(input: {
 	allowLockedPublish?: boolean
 	/** The owner approved this commit's credential needs (or a platform rewrite). */
 	credentialNeedsApproved?: boolean
+	/** Run after checks and credential approval, before publishing the commit. */
+	beforeFinalize?: () => Promise<void>
 	requestedByUserId?: string | null
 	/** The publishing request; a profile-bound one must reach every import. */
 	publisherRequest?: RequestContext | null
@@ -470,6 +472,7 @@ export async function publishFromExternalRef(input: {
 			publishedCommit: input.newCommit,
 		})
 		if (checksCurrent && !appProfileStale) {
+			await input.beforeFinalize?.()
 			await input.releaseCloneGitObjects?.()
 			return {
 				status: 'already_published',
@@ -616,6 +619,7 @@ export async function publishFromExternalRef(input: {
 			source.entity_kind === 'package' &&
 			hasPublishedRuntimeArtifacts(input.env)
 		) {
+			await input.beforeFinalize?.()
 			await finalizePublishedEntitySource({
 				env: input.env,
 				source,
@@ -689,6 +693,7 @@ export async function publishFromExternalRef(input: {
 			...publishNotices,
 		}
 	}
+	await input.beforeFinalize?.()
 	await finalizePublishedEntitySource({
 		env: input.env,
 		source,

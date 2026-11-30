@@ -1057,6 +1057,12 @@ export const bakedOpenApiRoutes = [
 		pathParamNames: ['id'],
 	},
 	{
+		operationId: 'packageBranchList',
+		method: 'GET',
+		pathTemplate: '/v1/packages/{package_id}/branches',
+		pathParamNames: ['package_id'],
+	},
+	{
 		operationId: 'packageCheck',
 		method: 'POST',
 		pathTemplate: '/v1/packages/check',
@@ -1121,6 +1127,49 @@ export const bakedOpenApiRoutes = [
 		method: 'GET',
 		pathTemplate: '/v1/packages',
 		pathParamNames: [],
+	},
+	{
+		operationId: 'packageMergeRequestClose',
+		method: 'POST',
+		pathTemplate: '/v1/packages/{package_id}/merge-requests/{request_id}/close',
+		pathParamNames: ['package_id', 'request_id'],
+	},
+	{
+		operationId: 'packageMergeRequestGet',
+		method: 'GET',
+		pathTemplate: '/v1/packages/{package_id}/merge-requests/{request_id}',
+		pathParamNames: ['package_id', 'request_id'],
+	},
+	{
+		operationId: 'packageMergeRequestList',
+		method: 'GET',
+		pathTemplate: '/v1/packages/{package_id}/merge-requests',
+		pathParamNames: ['package_id'],
+	},
+	{
+		operationId: 'packageMergeRequestMerge',
+		method: 'POST',
+		pathTemplate: '/v1/packages/{package_id}/merge-requests/{request_id}/merge',
+		pathParamNames: ['package_id', 'request_id'],
+	},
+	{
+		operationId: 'packageMergeRequestOpen',
+		method: 'POST',
+		pathTemplate: '/v1/packages/{package_id}/merge-requests',
+		pathParamNames: ['package_id'],
+	},
+	{
+		operationId: 'packageMergeRequestReject',
+		method: 'POST',
+		pathTemplate:
+			'/v1/packages/{package_id}/merge-requests/{request_id}/reject',
+		pathParamNames: ['package_id', 'request_id'],
+	},
+	{
+		operationId: 'packageMergeRequestUpdate',
+		method: 'PATCH',
+		pathTemplate: '/v1/packages/{package_id}/merge-requests/{request_id}',
+		pathParamNames: ['package_id', 'request_id'],
 	},
 	{
 		operationId: 'packagePublishBuildCreate',

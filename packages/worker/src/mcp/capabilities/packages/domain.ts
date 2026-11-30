@@ -25,6 +25,16 @@ import { publishBuildCreateCapability } from './publish-build-create.ts'
 import { publishExternalPushCapability } from './publish-external-push.ts'
 import { savePackageCapability } from './save-package.ts'
 import { packageSecurityAuditRecordCapability } from './security-audit-record.ts'
+import {
+	packageBranchListCapability,
+	packageMergeRequestCloseCapability,
+	packageMergeRequestGetCapability,
+	packageMergeRequestListCapability,
+	packageMergeRequestMergeCapability,
+	packageMergeRequestOpenCapability,
+	packageMergeRequestRejectCapability,
+	packageMergeRequestUpdateCapability,
+} from './package-merge-requests.ts'
 
 export const packagesDomain = defineDomain({
 	name: capabilityDomainNames.packages,
@@ -69,6 +79,14 @@ export const packagesDomain = defineDomain({
 		packageRunResultCapability,
 		deletePackageCapability,
 		packageSecurityAuditRecordCapability,
+		packageBranchListCapability,
+		packageMergeRequestOpenCapability,
+		packageMergeRequestListCapability,
+		packageMergeRequestGetCapability,
+		packageMergeRequestUpdateCapability,
+		packageMergeRequestMergeCapability,
+		packageMergeRequestRejectCapability,
+		packageMergeRequestCloseCapability,
 		enablementListCapability,
 		enablementEnableCapability,
 		enablementDisableCapability,

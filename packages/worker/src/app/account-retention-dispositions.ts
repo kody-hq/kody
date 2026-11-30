@@ -21,6 +21,12 @@ export const accountRetentionDispositions: ReadonlyArray<AccountRetentionDisposi
 			kind: 'scheduled_policy',
 		},
 		{
+			table: 'package_merge_requests',
+			kind: 'durable_forever',
+			reason:
+				'Package merge request history stays with its package until account deletion; requests are not age-pruned.',
+		},
+		{
 			table: 'system_email_delivery_events',
 			kind: 'alternate_cleanup',
 			reason:

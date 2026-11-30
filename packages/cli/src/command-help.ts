@@ -349,6 +349,28 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 					jsonFlag,
 				],
 			},
+			{
+				name: 'mr',
+				summary: 'Open, review, merge, reject, or close package changes',
+				usage: [
+					'kody package mr open <package> --branch <branch> --title <title> [--description <text>] [--org <slug>] [--json]',
+					'kody package mr list <package> [--org <slug>] [--json]',
+					'kody package mr show <package> <request_id> [--org <slug>] [--json]',
+					'kody package mr merge <package> <request_id> [--org <slug>] [--json]',
+					'kody package mr reject <package> <request_id> [--reason <text>] [--org <slug>] [--json]',
+					'kody package mr close <package> <request_id> [--reason <text>] [--org <slug>] [--json]',
+				],
+				flags: [
+					['--branch <branch>', 'Branch to propose'],
+					['--title <title>', 'Merge request title'],
+					['--description <text>', 'Merge request description'],
+					['--reason <text>', 'Reason for rejection or closing'],
+					orgFlag,
+					tokenFlag,
+					apiUrlFlag,
+					jsonFlag,
+				],
+			},
 		],
 	},
 	{

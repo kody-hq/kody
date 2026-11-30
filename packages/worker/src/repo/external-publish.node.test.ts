@@ -1167,6 +1167,35 @@ test('finalize deletes the orphan snapshot when the pointer flip fails', async (
 	})
 })
 
+test('external publish runs beforeFinalize after checks and before moving the published pointer', async () => {
+	setupPublish()
+	const order: Array<string> = []
+	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
+	mockModule.runRepoChecks.mockImplementation(async () => {
+		order.push('checks')
+		return passingChecks
+	})
+	mockModule.moveEntitySourcePublishedCommit.mockImplementation(async () => {
+		order.push('published-pointer')
+		return true
+	})
+
+	const result = await publish({
+		beforeFinalize: async () => {
+			order.push('before-finalize')
+		},
+	})
+
+	expect(result.status).toBe('published')
+	expect(order.indexOf('checks')).toBeGreaterThanOrEqual(0)
+	expect(order.indexOf('before-finalize')).toBeGreaterThan(
+		order.indexOf('checks'),
+	)
+	expect(order.indexOf('published-pointer')).toBeGreaterThan(
+		order.indexOf('before-finalize'),
+	)
+})
+
 test('finalize keeps the snapshot when a concurrent pointer flip already landed', async () => {
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
 	mockModule.writePublishedSourceSnapshot.mockResolvedValue('snapshot-key')

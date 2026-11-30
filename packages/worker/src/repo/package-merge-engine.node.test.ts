@@ -1,0 +1,326 @@
+import { beforeEach, expect, test, vi } from 'vitest'
+
+const mockModule = vi.hoisted(() => {
+	const refs = new Map<string, string>()
+	let candidate = 'merge-1'
+	return {
+		refs,
+		get candidate() {
+			return candidate
+		},
+		set candidate(value: string) {
+			candidate = value
+		},
+		getEntitySourceById: vi.fn(async () => ({
+			id: 'source-1',
+			user_id: 'org-1',
+			entity_kind: 'package',
+			entity_id: 'package-1',
+			repo_id: 'repo-1',
+			published_commit: 'old-published',
+		})),
+		getSavedPackageById: vi.fn(async () => ({
+			id: 'package-1',
+			userId: 'org-1',
+			lockedAt: null as string | null,
+		})),
+		resolveArtifactSourceRepo: vi.fn(async () => ({
+			info: async () => ({
+				remote: 'https://artifacts.test/repo',
+				defaultBranch: 'main',
+			}),
+			createToken: async () => ({ plaintext: 'short-token' }),
+		})),
+		listArtifactServerRefs: vi.fn(async (input: { prefix: string }) =>
+			Array.from(refs, ([ref, oid]) => ({ ref, oid })).filter((entry) =>
+				entry.ref.startsWith(input.prefix),
+			),
+		),
+		buildArtifactsGitAuth: vi.fn(() => ({
+			username: 'x',
+			password: 'short-token',
+		})),
+		buildAuthenticatedArtifactsRemote: vi.fn(
+			() => 'https://x:short-token@artifacts.test/repo',
+		),
+		diffCredentialNeedsForPublish: vi.fn(async (): Promise<unknown> => null),
+		notePackageAppPublishRequester: vi.fn(async () => undefined),
+		createEphemeralGitWorkspace: vi.fn(() => ({ fs: {}, dir: '/tmp/merge' })),
+		loadIsomorphicGit: vi.fn(async () => ({
+			http: {},
+			git: {
+				clone: vi.fn(async () => undefined),
+				fetch: vi.fn(async () => undefined),
+				writeRef: vi.fn(async () => undefined),
+				listFiles: vi.fn(async () => []),
+				readBlob: vi.fn(async () => ({ blob: new Uint8Array() })),
+				push: vi.fn(
+					async (input: {
+						ref: string
+						remoteRef?: string
+						delete?: boolean
+					}) => {
+						if (input.delete) {
+							refs.delete(`refs/heads/${input.ref}`)
+						} else if (input.remoteRef) {
+							refs.set(`refs/heads/${input.remoteRef}`, candidate)
+						} else {
+							refs.set(`refs/heads/${input.ref}`, candidate)
+						}
+					},
+				),
+			},
+		})),
+		createPackageMergeCandidate: vi.fn(async () => ({
+			branch: 'kody/merge/mr-1',
+			commit: candidate,
+		})),
+		isRepoSessionRebaseStoppedMessage: vi.fn(() => false),
+	}
+})
+
+vi.mock('#worker/credentials/credential-needs-approval.ts', () => ({
+	diffCredentialNeedsForPublish: (...args: Array<unknown>) =>
+		mockModule.diffCredentialNeedsForPublish(...args),
+}))
+vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
+	notePackageAppPublishRequester: (...args: Array<unknown>) =>
+		mockModule.notePackageAppPublishRequester(...args),
+}))
+vi.mock('#worker/package-registry/repo.ts', () => ({
+	getSavedPackageById: (...args: Array<unknown>) =>
+		mockModule.getSavedPackageById(...args),
+}))
+vi.mock('./artifacts.ts', () => ({
+	buildArtifactsGitAuth: (...args: Array<unknown>) =>
+		mockModule.buildArtifactsGitAuth(...args),
+	buildAuthenticatedArtifactsRemote: (...args: Array<unknown>) =>
+		mockModule.buildAuthenticatedArtifactsRemote(...args),
+	listArtifactServerRefs: (...args: Array<unknown>) =>
+		mockModule.listArtifactServerRefs(...args),
+	resolveArtifactSourceRepo: (...args: Array<unknown>) =>
+		mockModule.resolveArtifactSourceRepo(...args),
+}))
+vi.mock('./ephemeral-git-workspace.ts', () => ({
+	createEphemeralGitWorkspace: (...args: Array<unknown>) =>
+		mockModule.createEphemeralGitWorkspace(...args),
+}))
+vi.mock('#worker/isomorphic-git-load.ts', () => ({
+	loadIsomorphicGit: (...args: Array<unknown>) =>
+		mockModule.loadIsomorphicGit(...args),
+}))
+vi.mock('./package-merge-git.ts', () => ({
+	createPackageMergeCandidate: (...args: Array<unknown>) =>
+		mockModule.createPackageMergeCandidate(...args),
+}))
+vi.mock('./entity-sources.ts', () => ({
+	getEntitySourceById: (...args: Array<unknown>) =>
+		mockModule.getEntitySourceById(...args),
+}))
+vi.mock('./repo-session-caller-error.ts', () => ({
+	isRepoSessionRebaseStoppedMessage: (...args: Array<unknown>) =>
+		mockModule.isRepoSessionRebaseStoppedMessage(...args),
+}))
+
+const { runPackageMergeEngine } = await import('./package-merge-engine.ts')
+
+const baseRequest = {
+	sessionId: 'source-1',
+	requestId: 'mr-1',
+	packageId: 'package-1',
+	ownerUserId: 'org-1',
+	sourceId: 'source-1',
+	branch: 'agent/change',
+	title: 'Add a change',
+	defaultBranch: 'main',
+	expectedHeadCommit: 'head-1',
+	expectedBaseCommit: 'base-1',
+	mergerUserId: 'person-1',
+	mergerName: 'Merger',
+	mergerEmail: 'merger@example.com',
+	via: 'agent' as const,
+	allowLockedPublish: false,
+	credentialNeedsApproved: false,
+	requestUrl: 'https://kody.test/@owner/package?merge_request=mr-1',
+}
+
+function setFreshRefs() {
+	mockModule.refs.clear()
+	mockModule.refs.set('refs/heads/main', 'base-1')
+	mockModule.refs.set('refs/heads/agent/change', 'head-1')
+	mockModule.candidate = 'merge-1'
+	mockModule.getSavedPackageById.mockResolvedValue({
+		id: 'package-1',
+		userId: 'org-1',
+		lockedAt: null,
+	})
+	mockModule.diffCredentialNeedsForPublish.mockResolvedValue(null)
+}
+
+beforeEach(() => {
+	vi.clearAllMocks()
+	setFreshRefs()
+})
+
+test('returns current ref pins without publishing when either pin is stale', async () => {
+	mockModule.refs.set('refs/heads/agent/change', 'head-2')
+	const publish = vi.fn()
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: { ...baseRequest, expectedHeadCommit: 'head-1' },
+		publish,
+	})
+	expect(result).toEqual({
+		status: 'stale',
+		current_branch_commit: 'head-2',
+		current_base_commit: 'base-1',
+	})
+	expect(publish).not.toHaveBeenCalled()
+})
+
+test('locked agent merge returns the owner URL before changing repository refs', async () => {
+	mockModule.getSavedPackageById.mockResolvedValue({
+		id: 'package-1',
+		userId: 'org-1',
+		lockedAt: '2026-01-01T00:00:00.000Z',
+	})
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: baseRequest,
+		publish: vi.fn(),
+	})
+	expect(result).toEqual({
+		status: 'owner_must_merge',
+		request_url: baseRequest.requestUrl,
+	})
+	expect(mockModule.createPackageMergeCandidate).not.toHaveBeenCalled()
+})
+
+test('credential changes block agent merge without publishing or attribution', async () => {
+	mockModule.diffCredentialNeedsForPublish.mockResolvedValue([
+		{ key: 'API_TOKEN', change: 'added', after: {} },
+	])
+	const publish = vi.fn()
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: baseRequest,
+		publish,
+	})
+	expect(result).toEqual({
+		status: 'owner_must_merge',
+		request_url: baseRequest.requestUrl,
+	})
+	expect(publish).not.toHaveBeenCalled()
+	expect(mockModule.notePackageAppPublishRequester).not.toHaveBeenCalled()
+})
+
+test('failed finalize can retry from the merged main commit and records merger attribution', async () => {
+	const env = { APP_DB: {} } as Env
+	const first = await runPackageMergeEngine({
+		env,
+		request: baseRequest,
+		publish: async ({ beforeFinalize }) => {
+			await beforeFinalize()
+			throw new Error('finalize unavailable')
+		},
+	})
+	expect(first).toEqual({
+		status: 'finish_publishing',
+		merged_commit: 'merge-1',
+	})
+	expect(mockModule.refs.get('refs/heads/main')).toBe('merge-1')
+
+	const second = await runPackageMergeEngine({
+		env,
+		request: baseRequest,
+		publish: async ({ beforeFinalize, commit }) => {
+			await beforeFinalize()
+			return {
+				status: 'published',
+				previous_commit: 'base-1',
+				published_commit: commit,
+				manifest: {} as never,
+				checks: [],
+			} as never
+		},
+	})
+	expect(second).toEqual({
+		status: 'merged',
+		merged_commit: 'merge-1',
+		published_commit: 'merge-1',
+	})
+	expect(mockModule.notePackageAppPublishRequester).toHaveBeenCalledWith(
+		expect.objectContaining({
+			personId: 'person-1',
+			commit: 'merge-1',
+		}),
+	)
+	expect(mockModule.refs.has('refs/heads/agent/change')).toBe(false)
+	expect(mockModule.refs.has('refs/heads/kody/merge/mr-1')).toBe(false)
+})
+
+test('clean website merge allows locked publish and does not require a credential row', async () => {
+	mockModule.getSavedPackageById.mockResolvedValue({
+		id: 'package-1',
+		userId: 'org-1',
+		lockedAt: '2026-01-01T00:00:00.000Z',
+	})
+	const publish = vi.fn(async ({ beforeFinalize, commit }) => {
+		await beforeFinalize()
+		return {
+			status: 'published' as const,
+			previous_commit: 'base-1',
+			published_commit: commit,
+			manifest: {} as never,
+			checks: [],
+		} as never
+	})
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: {
+			...baseRequest,
+			via: 'website',
+			allowLockedPublish: true,
+			credentialNeedsApproved: true,
+		},
+		publish,
+	})
+	expect(result.status).toBe('merged')
+	expect(publish).toHaveBeenCalled()
+})
+
+test('binary-safe merge conflicts return the conflict result', async () => {
+	mockModule.createPackageMergeCandidate.mockRejectedValueOnce(
+		new Error('merge conflict'),
+	)
+	mockModule.isRepoSessionRebaseStoppedMessage.mockReturnValueOnce(true)
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: baseRequest,
+		publish: vi.fn(),
+	})
+	expect(result).toEqual({ status: 'conflict' })
+})
+
+test('publish check failures return a compact check summary', async () => {
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: baseRequest,
+		publish: vi.fn(async () => ({
+			status: 'checks_failed',
+			run_id: 'run-1',
+			manifest: null,
+			failed_checks: [
+				{ kind: 'manifest', ok: false, message: 'invalid manifest' },
+			],
+		})),
+	})
+	expect(result).toEqual({
+		status: 'checks_failed',
+		checks: {
+			run_id: 'run-1',
+			failed_checks: [{ kind: 'manifest', message: 'invalid manifest' }],
+			manifest_name: null,
+		},
+	})
+})
