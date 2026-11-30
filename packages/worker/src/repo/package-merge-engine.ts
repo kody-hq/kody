@@ -42,8 +42,11 @@ export type PackageMergeEngineInput = {
 }
 
 export class PackageMergeMainMovedError extends Error {
-	constructor(public currentBaseCommit: string | null) {
+	readonly currentBaseCommit: string | null
+
+	constructor(currentBaseCommit: string | null) {
 		super('The package default branch moved during merge publishing.')
+		this.currentBaseCommit = currentBaseCommit
 	}
 }
 
@@ -232,7 +235,6 @@ export async function runPackageMergeEngine(input: {
 			dir: workspace.dir,
 			remote: 'origin',
 			ref: hiddenBranch,
-			force: true,
 			onAuth() {
 				return auth
 			},
@@ -244,7 +246,6 @@ export async function runPackageMergeEngine(input: {
 			dir: workspace.dir,
 			remote: 'origin',
 			ref: request.branch,
-			force: true,
 			onAuth() {
 				return auth
 			},
@@ -369,7 +370,10 @@ export async function runPackageMergeEngine(input: {
 
 	await notePackageAppPublishRequester({
 		db: input.env.APP_DB,
-		scope: { packageId: request.packageId, orgId: request.ownerUserId },
+		scope: {
+			packageId: request.packageId,
+			orgId: request.ownerUserId as OwnerId,
+		},
 		personId: request.mergerUserId,
 		commit: candidateCommit,
 	})

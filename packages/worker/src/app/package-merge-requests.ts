@@ -35,9 +35,17 @@ import {
 } from '#worker/orgs/owner-emails.ts'
 
 export class PackageMergeRequestError extends Error {
+	readonly code:
+		| 'not_found'
+		| 'permission_denied'
+		| 'invalid_branch'
+		| 'already_open'
+		| 'not_open'
+		| 'invalid_reason'
+
 	constructor(
 		message: string,
-		public readonly code:
+		code:
 			| 'not_found'
 			| 'permission_denied'
 			| 'invalid_branch'
@@ -46,6 +54,7 @@ export class PackageMergeRequestError extends Error {
 			| 'invalid_reason',
 	) {
 		super(message)
+		this.code = code
 	}
 }
 
@@ -198,14 +207,14 @@ async function loadPackageAccess(input: {
 	}
 	const orgBinding = await loadOrgBindingForOrg(
 		input.env.APP_DB,
-		viewer.userId,
+		viewer.user.userId,
 		input.ownerUserId,
 	)
 	if (!orgBinding) {
 		throw new PackageMergeRequestError('Package not found.', 'not_found')
 	}
 	const request = deriveRequestContext({
-		user: viewer,
+		user: viewer.user,
 		source: { kind: 'session' },
 		orgBinding,
 	})
@@ -388,7 +397,7 @@ export async function openPackageMergeRequest(input: {
 			env: input.env,
 			savedPackage: access.savedPackage,
 			ownerUserId: access.savedPackage.userId,
-			fallbackUsername: access.viewer.username,
+			fallbackUsername: access.viewer.user.username,
 			requestId: request.id,
 		})
 		await notifyOwnersOfMergeRequest({

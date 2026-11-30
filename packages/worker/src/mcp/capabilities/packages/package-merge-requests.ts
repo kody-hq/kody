@@ -22,7 +22,8 @@ import type { PackageMergeRequestStatus } from '#worker/package-capabilities/mer
 
 async function packageContext(input: {
 	env: Env
-	callerContext: Parameters<typeof requireMcpRequest>[0]
+	callerContext: Parameters<typeof requireMcpRequest>[0] &
+		Parameters<typeof requireMcpUser>[0]
 	packageId: string
 	permission:
 		| 'package:read'
