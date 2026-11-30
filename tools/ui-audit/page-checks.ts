@@ -157,11 +157,21 @@ function collectPageFindings(config: AuditConfig): PageAuditResult {
 		list.push(element)
 		groups.set(parent, list)
 	}
+	// An absolutely positioned control over a field is an input adornment.
+	function isAdornment(a: Element, b: Element) {
+		const field = 'input, textarea, select'
+		const absolute = (element: Element) =>
+			getComputedStyle(element).position === 'absolute'
+		return (
+			(absolute(a) && b.matches(field)) || (absolute(b) && a.matches(field))
+		)
+	}
 	for (const siblings of groups.values()) {
 		if (siblings.length < 2 || siblings.length > 80) continue
 		for (let i = 0; i < siblings.length; i += 1) {
 			const aRects = [...siblings[i]!.getClientRects()].map(toBox)
 			for (let j = i + 1; j < siblings.length; j += 1) {
+				if (isAdornment(siblings[i]!, siblings[j]!)) continue
 				const bRects = [...siblings[j]!.getClientRects()].map(toBox)
 				const hit = aRects.some((a) =>
 					bRects.some((b) => boxesOverlap(a, b, config.overlapTolerancePx)),
@@ -312,8 +322,8 @@ function collectPageFindings(config: AuditConfig): PageAuditResult {
 	}
 
 	// unbounded: tall pages, long lists, long text runs with no search or paging.
-	// A list counts as bounded when its card (or the page, for a tall page)
-	// holds a search field or paging control.
+	// A list counts as bounded when a card around it (or the page, for a tall
+	// page) holds a search field or paging control.
 	const pagingPattern = new RegExp(config.pagingTextPattern, 'i')
 	function hasSearchOrPaging(scope: Element) {
 		if (scope.querySelector(config.searchSelector)) return true
@@ -348,8 +358,18 @@ function collectPageFindings(config: AuditConfig): PageAuditResult {
 		).length
 		if (!element.matches(config.listSelector) && sameTag < config.maxListRows)
 			continue
-		const scope = element.closest(config.cardSelector) ?? document.body
-		if (hasSearchOrPaging(scope)) continue
+		let bounded = false
+		for (
+			let node = element.parentElement;
+			node && node !== document.body;
+			node = node.parentElement
+		) {
+			if (node.matches(config.cardSelector) && hasSearchOrPaging(node)) {
+				bounded = true
+				break
+			}
+		}
+		if (bounded) continue
 		add(
 			'unbounded',
 			element,
