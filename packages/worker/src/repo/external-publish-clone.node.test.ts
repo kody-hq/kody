@@ -454,15 +454,22 @@ test('collectFiles names a tracked symlink whose target is not in the commit', a
 test('clone stops past the clone limit and names the largest tracked files', async () => {
 	const { externalPublishCloneMaxResponseBytes } =
 		await import('./external-publish-clone.ts')
+	// isomorphic-git's web client hands back the fetch ReadableStream itself
+	// when it is async iterable, as it is on Workers.
+	let sent = 0
+	const body = new ReadableStream<Uint8Array>({
+		pull(controller) {
+			if (sent > externalPublishCloneMaxResponseBytes + 4 * 1024 * 1024) {
+				controller.close()
+				return
+			}
+			sent += 1024 * 1024
+			controller.enqueue(new Uint8Array(1024 * 1024))
+		},
+	})
 	gitMocks.httpRequest.mockImplementationOnce(async () => ({
 		statusCode: 200,
-		body: (async function* () {
-			const chunk = new Uint8Array(1024 * 1024)
-			for (let sent = 0; sent <= externalPublishCloneMaxResponseBytes;) {
-				sent += chunk.byteLength
-				yield chunk
-			}
-		})(),
+		body,
 	}))
 	gitMocks.clone.mockImplementationOnce(async (options) => {
 		const response = await options.http.request({
