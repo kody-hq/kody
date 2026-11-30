@@ -1,5 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { publishedCommitMovedDuringPublishMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
 
 const mockModule = vi.hoisted(() => ({
 	publishFromExternalRef: vi.fn(),
@@ -20,7 +21,7 @@ vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
 	}),
 }))
 
-const { backOffReconciledPush, publishReconciledPush } =
+const { backOffReconciledPush, publishReconciledPush, reconciledPushRefusal } =
 	await import('./reconciled-push-publish.ts')
 const { isReconcileLineage } =
 	await import('./reconciled-push-publish.constants.ts')
@@ -143,6 +144,51 @@ test('a reconciled publish that is refused for another reason only moves the cur
 	expect(query).toContain('last_external_check_at = ?')
 	expect(query).not.toContain('external_check_failed_commit')
 	expect(query).not.toContain('external_check_until')
+})
+
+test('a reconciled publish that loses the published-commit race reports superseded and reopens the reconcile horizon', async () => {
+	mockModule.publishFromExternalRef.mockReset()
+	mockModule.clearExpiredPackageGitWriteMinters.mockClear()
+	// What the RepoSession RPC hands back: a plain Error that kept its name.
+	const rpcError = new Error(publishedCommitMovedDuringPublishMessage)
+	rpcError.name = 'PublishSupersededError'
+	mockModule.publishFromExternalRef.mockRejectedValueOnce(rpcError)
+	const updates: Array<Array<unknown>> = []
+	const result = await publishReconciledPush({
+		env: createEnv(updates),
+		userId,
+		params,
+		now,
+	})
+	expect(result).toEqual({
+		status: 'superseded',
+		commit: 'commit-new',
+		message: publishedCommitMovedDuringPublishMessage,
+	})
+	expect(reconciledPushRefusal(result)).toEqual({
+		reason: `Publishing pushed commit commit-new returned superseded: ${publishedCommitMovedDuringPublishMessage}`,
+		platform: false,
+	})
+	const queries = updates.map((update) => String(update[0]))
+	expect(
+		queries.some((query) => query.includes('external_check_until = CASE')),
+	).toBe(true)
+	expect(
+		queries.some((query) => query.includes('external_check_failed_commit')),
+	).toBe(false)
+	expect(mockModule.clearExpiredPackageGitWriteMinters).not.toHaveBeenCalled()
+})
+
+test('a reconciled publish that fails for another reason still throws', async () => {
+	mockModule.publishFromExternalRef.mockReset()
+	mockModule.publishFromExternalRef.mockRejectedValueOnce(
+		new Error('artifacts unavailable'),
+	)
+	const updates: Array<Array<unknown>> = []
+	await expect(
+		publishReconciledPush({ env: createEnv(updates), userId, params, now }),
+	).rejects.toThrow('artifacts unavailable')
+	expect(updates).toHaveLength(0)
 })
 
 test('a reconciled publish run that died backs its head off without leaving the reconcile set', async () => {

@@ -9,7 +9,11 @@ import {
 	reconciledPushPublishWorkflowName,
 } from './reconciled-push-publish.constants.ts'
 import type { RepoCheckResult } from '#worker/repo/checks.ts'
-import { updateEntitySource } from '#worker/repo/entity-sources.ts'
+import {
+	markEntitySourcePendingExternalReconcile,
+	updateEntitySource,
+} from '#worker/repo/entity-sources.ts'
+import { isPublishConcurrencyCallerMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
 import { isPlatformCheckFailure } from '#worker/repo/repo-checks-failed-error.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import {
@@ -135,7 +139,25 @@ export async function publishReconciledPush(input: {
 				baseUrl: params.base_url,
 				requestedByUserId: params.pusher,
 			}),
-	)
+	).catch((error: unknown) => {
+		const message = getErrorMessage(error)
+		// A newer push or publish moved HEAD or the published commit while
+		// this run was publishing, so that publish wins. The thrown guard is
+		// matched by message because its class does not survive RPC.
+		if (isPublishConcurrencyCallerMessage(message)) {
+			return { status: 'superseded' as const, message }
+		}
+		throw error
+	})
+	if (result.status === 'superseded') {
+		// The winning publish cleared the reconcile horizon; reopen it so the
+		// next tick publishes HEAD if it is still newer than what landed.
+		await markEntitySourcePendingExternalReconcile(env.APP_DB, {
+			id: params.source_id,
+			userId: input.userId,
+			tokenExpiresAt: (input.now ?? new Date()).toISOString(),
+		})
+	}
 	const settled =
 		result.status === 'published' || result.status === 'already_published'
 	const now = (input.now ?? new Date()).toISOString()

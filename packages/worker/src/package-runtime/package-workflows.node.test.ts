@@ -11,6 +11,10 @@ import {
 	reconciledPushPublishWorkflowCode,
 	reconciledPushPublishWorkflowName,
 } from '#worker/jobs/reconciled-push-publish.constants.ts'
+import {
+	publishedCommitMovedDuringPublishMessage,
+	buildArtifactsHeadChangedBeforePublishMessage,
+} from '#worker/repo/publish-concurrency-caller-error.ts'
 import { publishBuildContextRunDeadlineMs } from '#worker/publish-offload/policy.ts'
 import type * as PackageInvocationsService from '#worker/package-invocations/service.ts'
 import type * as RunKodyRegistry from '#mcp/run-kody-registry.ts'
@@ -35,7 +39,6 @@ import {
 	buildExternalPublishSnapshotTooLargeMessage,
 	externalPublishSnapshotMaxTotalBytes,
 } from '#worker/repo/external-publish-clone.ts'
-import { buildArtifactsHeadChangedBeforePublishMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
 import { durablePublishWorkflowCode } from './durable-publish-result.ts'
 import {
 	DynamicCallableWorkflowBase,
@@ -1694,6 +1697,26 @@ test('a reconciled push run that did not publish fails so the same head can be d
 		status: 'errored',
 		lastError:
 			'Publishing pushed commit commit-new returned checks_failed: typecheck: TS2322 in index.ts',
+	})
+})
+
+test('a reconciled push superseded by a newer publish fails once as the owner outcome, off Sentry', async () => {
+	const { created, run, attempts } = await queueReconciledPush(reconcileLineage)
+	publishRunMocks.publishReconciledPush.mockResolvedValueOnce({
+		status: 'superseded',
+		commit: 'commit-new',
+		message: publishedCommitMovedDuringPublishMessage,
+	})
+	const failure = (await run().catch((error: unknown) => error)) as Error
+	expect(failure).toBeInstanceOf(NonRetryableError)
+	expect(isMcpCallerError(failure)).toBe(true)
+	expect(sentryEventFor(failure)).toBeNull()
+	expect(attempts.get('publish pushed head')).toBe(1)
+	// The newer publish won; this head is not a failed head to back off.
+	expect(publishRunMocks.backOffReconciledPush).not.toHaveBeenCalled()
+	expect(findRun(created.id)).toMatchObject({
+		status: 'errored',
+		lastError: `Publishing pushed commit commit-new returned superseded: ${publishedCommitMovedDuringPublishMessage}`,
 	})
 })
 
