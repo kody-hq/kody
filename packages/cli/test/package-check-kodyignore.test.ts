@@ -124,7 +124,7 @@ test('tracked dangling or escaping symlinks are rejected unless .kodyignore excl
 			},
 		)
 
-		// Unignored symlink pointing outside the package is rejected with the outside-the-package wording.
+		// Unignored symlink pointing outside the package is rejected with the outside-the-repo wording.
 		await rm(join(root, 'src/dangling'))
 		const outsideTarget = join(outside, 'secret.txt')
 		await writeFile(outsideTarget, 'outside\n')
@@ -136,7 +136,7 @@ test('tracked dangling or escaping symlinks are rejected unless .kodyignore excl
 				assert.ok(error instanceof Error)
 				assert.equal(
 					error.message,
-					`Tracked symlink \`src/escaping\` points to \`${outsideTarget}\`, which is outside the package (publish clones only files git tracks). Commit the files it points to in its place, remove the symlink from git, or list it in \`.kodyignore\` next to package.json.`,
+					`Tracked symlink \`src/escaping\` points to \`${outsideTarget}\`, which is outside the repo (publish clones only files git tracks). Commit the files it points to in its place, remove the symlink from git, or list it in \`.kodyignore\` next to package.json.`,
 				)
 				return true
 			},
@@ -144,6 +144,23 @@ test('tracked dangling or escaping symlinks are rejected unless .kodyignore excl
 	} finally {
 		await rm(root, { recursive: true, force: true })
 		await rm(outside, { recursive: true, force: true })
+	}
+})
+
+test('a nested package may link to files tracked elsewhere in its repo', async () => {
+	const repo = await mkdtemp(join(tmpdir(), 'kody-symlink-repo-'))
+	try {
+		const root = join(repo, 'packages/app')
+		await writeTree(root, baseTree)
+		await mkdir(join(repo, 'shared'), { recursive: true })
+		await writeFile(join(repo, 'shared/notes.txt'), 'shared notes\n')
+		await symlink('../../../shared/notes.txt', join(root, 'src/notes.txt'))
+		await execFileAsync('git', ['init', '-q', repo])
+		await execFileAsync('git', ['add', '.'], { cwd: repo })
+		const tree = await collectPackageCheckFiles(root)
+		assert.equal(tree.files['src/notes.txt'], 'shared notes\n')
+	} finally {
+		await rm(repo, { recursive: true, force: true })
 	}
 })
 

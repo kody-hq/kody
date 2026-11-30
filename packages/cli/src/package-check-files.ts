@@ -45,6 +45,23 @@ async function listGitFiles(root: string): Promise<Array<string> | null> {
 	}
 }
 
+async function gitTopLevel(root: string): Promise<string | null> {
+	try {
+		const { stdout } = await execFileAsync(
+			'git',
+			['rev-parse', '--show-toplevel'],
+			{ cwd: root },
+		)
+		return stdout.trim() || null
+	} catch {
+		return null
+	}
+}
+
+function isMissingPathError(error: unknown) {
+	return (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
+}
+
 async function walkFiles(root: string, dir = root): Promise<Array<string>> {
 	const entries = await readdir(dir, { withFileTypes: true })
 	const files: Array<string> = []
@@ -164,9 +181,7 @@ function formatTrackedSymlinkError(input: {
 	reason: 'missing' | 'outside'
 }): string {
 	const location =
-		input.reason === 'missing'
-			? 'missing from the package'
-			: 'outside the package'
+		input.reason === 'missing' ? 'missing from the package' : 'outside the repo'
 	return `Tracked symlink \`${input.path}\` points to \`${input.target}\`, which is ${location} (publish clones only files git tracks). Commit the files it points to in its place, remove the symlink from git, or list it in \`.kodyignore\` next to package.json.`
 }
 
@@ -178,7 +193,7 @@ export async function collectPackageCheckFiles(
 	},
 ): Promise<PackageCheckFiles> {
 	const paths = await listPackageCheckPaths(root)
-	const realRoot = await realpath(root)
+	const realRoot = await realpath((await gitTopLevel(root)) ?? root)
 	const includeBinaryContents = options?.includeBinaryContents !== false
 	const files: Record<string, string> = {}
 	const binaryFiles: Record<string, number> = {}
@@ -188,9 +203,10 @@ export async function collectPackageCheckFiles(
 		let entryStat: Awaited<ReturnType<typeof lstat>>
 		try {
 			entryStat = await lstat(fullPath)
-		} catch {
+		} catch (error) {
 			// Tracked but deleted in the working tree: git would not push it.
-			continue
+			if (isMissingPathError(error)) continue
+			throw error
 		}
 		if (entryStat.isSymbolicLink()) {
 			const target = await readlink(fullPath)
@@ -215,8 +231,9 @@ export async function collectPackageCheckFiles(
 		let bytes: Buffer
 		try {
 			bytes = await readFile(fullPath)
-		} catch {
-			continue
+		} catch (error) {
+			if (isMissingPathError(error)) continue
+			throw error
 		}
 		try {
 			files[path] = utf8.decode(bytes)
