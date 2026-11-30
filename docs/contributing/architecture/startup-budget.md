@@ -190,6 +190,22 @@ a notes ledger entry) when the growth is intentional.
 
 When a change buys headroom, lower the budget in the same PR.
 
+## Script size versus Cloudflare's limit
+
+Cloudflare caps Worker size at 64 MiB uncompressed on every plan and has no
+compressed limit (see
+[Worker size](https://developers.cloudflare.com/workers/platform/limits/#worker-size)).
+The limit applies to the `Total Upload` figure from
+`wrangler deploy --dry-run --outdir <dir>`; the `gzip:` figure on that line is
+for reference only. Older guidance cites a 10 MiB compressed limit, which
+Cloudflare removed. That is why origin deploys although its `gzip:` figure reads
+about 13.0 MB.
+
+Origin's `Total Upload` is about 48 MiB, 75% of the limit. Platform is about 32
+MiB and runtime about 30 MiB. Origin is the Worker to watch. The committed byte
+ceilings in `tools/worker-startup-bundle-budget.json` stay the deterministic CI
+tripwire.
+
 ## Reference readings
 
 Best-of-three readings with capability domains and heavy libraries on first use.
