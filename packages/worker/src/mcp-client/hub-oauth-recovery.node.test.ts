@@ -1456,6 +1456,19 @@ test('a silent server/discover probe retries initialize on add, reconnect, and O
 	expect(reconnected.state).toBe('ready')
 	expect(manager.connectModes).toEqual(['auto', 'legacy'])
 
+	const legacyConnection = manager.mcpConnections['server-1']!
+	Object.assign(legacyConnection.options.transport.authProvider, {
+		tokens: async () => ({
+			access_token: 'fresh-at',
+			refresh_token: 'fresh-rt',
+		}),
+	})
+	legacyConnection.connectionState = 'failed'
+	manager.connectModes = []
+	const refreshed = await reconnect(hub)
+	expect(refreshed.state).toBe('ready')
+	expect(manager.connectModes[0]).toBe('auto')
+
 	const connection = seedServer(manager)
 	connection.options.client = { ...autoClient }
 	acceptCallback(manager)

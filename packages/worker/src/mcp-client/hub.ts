@@ -57,6 +57,7 @@ import {
 	type McpOAuthTokenPresence,
 } from './oauth-token-recovery.ts'
 import {
+	type McpVersionNegotiationMode,
 	outboundMcpClientOptions,
 	reconnectMcpServerOptions,
 } from './reconnect.ts'
@@ -1186,6 +1187,15 @@ class McpClientHubBase extends DurableObject<Env> {
 			row.callback_url === input.callbackUrl &&
 			shouldAttemptMcpOAuthRefresh(storedTokens)
 		) {
+			if (
+				readMcpVersionNegotiationMode(
+					this.manager.mcpConnections[input.serverId]?.options.client,
+				) === 'legacy'
+			) {
+				await this.registerHandshake(input.serverId, 'auto', {
+					message: 'mcp reconnect probing modern handshake',
+				})
+			}
 			const refreshed = await this.connectUsingStoredOAuthTokens(input.serverId)
 			if (refreshed.state === 'ready') {
 				return refreshed
@@ -1490,10 +1500,18 @@ class McpClientHubBase extends DurableObject<Env> {
 	/**
 	 * Re-register the same server row with the 2025 `initialize` dialect,
 	 * keeping its OAuth client and static headers. A failed swap restores the
-	 * `auto` registration.
+	 * previous registration.
 	 */
 	private async registerLegacyHandshake(
 		serverId: string,
+		log: { message: string; attemptId?: string | null; error?: string },
+	) {
+		return await this.registerHandshake(serverId, 'legacy', log)
+	}
+
+	private async registerHandshake(
+		serverId: string,
+		mode: McpVersionNegotiationMode,
 		log: { message: string; attemptId?: string | null; error?: string },
 	): Promise<{ ok: true } | { ok: false; error: string | null }> {
 		const row = this.manager
@@ -1509,50 +1527,45 @@ class McpClientHubBase extends DurableObject<Env> {
 			...(log.error ? { error: log.error } : {}),
 		})
 
-		try {
-			await this.manager.removeServer(serverId)
+		const register = async (registerMode: McpVersionNegotiationMode) => {
 			const authProvider = this.createAuthProvider(row.callback_url)
 			authProvider.serverId = serverId
 			if (row.client_id) authProvider.clientId = row.client_id
-			const legacy = reconnectMcpServerOptions(existingOptions, 'legacy')
+			const options = reconnectMcpServerOptions(existingOptions, registerMode)
 			await this.manager.registerServer(serverId, {
 				url: row.server_url,
 				name: row.name,
 				callbackUrl: row.callback_url,
 				...(row.client_id ? { clientId: row.client_id } : {}),
-				client: legacy.client,
+				client: options.client,
 				transport: withStaticTransportHeaders(
 					withMcpOAuthTransportFetch({
-						...legacy.transport,
-						type: legacy.transport.type ?? 'auto',
+						...options.transport,
+						type: options.transport.type ?? 'auto',
 						authProvider,
 					}),
 				),
 			})
+		}
+
+		try {
+			await this.manager.removeServer(serverId)
+			await register(mode)
 			return { ok: true }
 		} catch (error) {
 			try {
 				await this.manager.removeServer(serverId).catch(() => {})
-				const authProvider = this.createAuthProvider(row.callback_url)
-				authProvider.serverId = serverId
-				if (row.client_id) authProvider.clientId = row.client_id
-				const restored = reconnectMcpServerOptions(existingOptions)
-				await this.manager.registerServer(serverId, {
-					url: row.server_url,
-					name: row.name,
-					callbackUrl: row.callback_url,
-					...(row.client_id ? { clientId: row.client_id } : {}),
-					client: restored.client,
-					transport: withStaticTransportHeaders(
-						withMcpOAuthTransportFetch({
-							...restored.transport,
-							type: restored.transport.type ?? 'auto',
-							authProvider,
-						}),
-					),
+				await register(readMcpVersionNegotiationMode(existingOptions.client))
+			} catch (rollbackError) {
+				console.error('mcp handshake registration rollback failed', {
+					serverId,
+					mcpEndpoint: sanitizePublicUrl(row.server_url),
+					error:
+						rollbackError instanceof Error
+							? rollbackError.message
+							: String(rollbackError),
+					impact: 'connector stays unregistered until the user reconnects',
 				})
-			} catch {
-				// The failed auto attempt stays the user-visible outcome.
 			}
 			return {
 				ok: false,
@@ -2160,7 +2173,10 @@ class McpClientHubBase extends DurableObject<Env> {
 	 * `server/discover` probe that never got a reply.
 	 */
 	private async connectToServerWithHandshakeFallback(serverId: string) {
+		const attempted = this.manager.mcpConnections[serverId]
 		const connected = await this.connectToServerSerialized(serverId)
+		// A reconnect that re-registered meanwhile owns the next attempt.
+		if (this.manager.mcpConnections[serverId] !== attempted) return connected
 		return await this.retryConnectAfterSilentProbe(serverId, connected)
 	}
 

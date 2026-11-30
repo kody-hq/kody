@@ -37,6 +37,8 @@ export function shouldRetryLegacyHandshake(input: {
 /**
  * Modern `auto` never got past connect because the HTTP `server/discover`
  * probe went unanswered. Retry the same server with `initialize` once.
+ *
+ * Remove when: MCP protocol metrics show no 2025-era lane traffic.
  */
 export function shouldRetryLegacyHandshakeAfterProbe(input: {
 	connectError?: string | null
