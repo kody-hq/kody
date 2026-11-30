@@ -944,9 +944,10 @@ count.
 
 Each tree got one fresh Devin child session, with the same brief except for the
 tree letter. Each one got a tar.gz bundle of its planted tree: the hunt modules
-plus their same-directory tests. The Effect bundle also had
-`packages/shared/src/effect/` and `docs/contributing/effect.md`. There were no
-comments marking bugs and no git history.
+plus their same-directory tests. The Effect bundle also had the branch's shared
+Effect helpers and its
+[Effect conversion rules](https://github.com/kody-hq/kody/blob/devin/1795971536-effect-full-migration/docs/contributing/effect.md).
+There were no comments marking bugs and no git history.
 
 The hunters didn't see the answer key, which tree was Effect (beyond what the
 code shows), my preference, the earlier trials, or the other tree. Here's the
