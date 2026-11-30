@@ -1449,11 +1449,22 @@ publish, and the clone only reads what was pushed, so commit and push to catch
 pack-size or history problems. The CLI sends the package root; a `git push`
 publish also counts the rest of the checked-out repo toward the 32 MiB cap.
 
+The publish clone downloads every file git tracks at the commit, before
+`.kodyignore` applies, so keep the tracked tree under the 20 MiB clone limit.
+Over it, the publish stops during the clone and names the largest tracked files.
+Remove media and other large files the package does not need from git
+(`git rm --cached <path>`, then add them to `.gitignore`) and host them outside
+the repo. `git ls-tree -r -l HEAD | sort -k4 -n | tail` lists the largest
+tracked files. Commit the files a tracked symlink points to in its place: the
+clone holds only tracked files, so a symlink to an untracked or outside path
+stops the publish and names the symlink.
+
 | Limit                                     | Value                       |
 | ----------------------------------------- | --------------------------- |
 | Files under the source root               | 2,000                       |
 | Total bytes under the source root         | 15 MiB                      |
 | Any single file                           | 10 MiB                      |
+| Tracked files a `git push` publish clones | 20 MiB download             |
 | Checked-out tree for `git push` publishes | 32 MiB                      |
 | JS/TS source scanned in the main isolate  | 256 KiB (more gets its own) |
 | Code the credential stamp scan reads      | 450,000 syntax nodes        |
@@ -1492,12 +1503,12 @@ Matching files are dropped before the tree is staged for the publish checks:
 they are never read by the checks (credential scan, lint, typecheck, bundle
 validation), do not count toward the source limits above or the checked-out tree
 cap, and are left out of the published snapshot. They are still part of the git
-pack, so the Artifacts push limit below still applies; move very large files out
-of the repo instead. `package.json` and `.kodyignore` itself are always kept.
-Ignoring a file that runtime code imports fails bundle validation, so
-`.kodyignore` cannot hide code that runs. Kody does not read `package.json`
-`files`, because that field usually describes an npm build output that Kody does
-not publish.
+pack and the publish clone, so the clone limit above and the Artifacts push
+limit below still apply; move very large files out of the repo instead.
+`package.json` and `.kodyignore` itself are always kept. Ignoring a file that
+runtime code imports fails bundle validation, so `.kodyignore` cannot hide code
+that runs. Kody does not read `package.json` `files`, because that field usually
+describes an npm build output that Kody does not publish.
 
 Broad patterns also match declaration files: `**/__tests__/` hides
 `types/__tests__/*.d.ts` too, and the typecheck then runs without those types.

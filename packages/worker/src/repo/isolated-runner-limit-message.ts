@@ -244,8 +244,12 @@ function repoCheckStepShrinkAdvice(step: RepoCheckStep | null) {
 	switch (step) {
 		case 'clone':
 			return (
-				'Remove large files that should not be published (build output, ' +
-				'vendored dependencies, data files) from the repo and push again.'
+				'The clone holds every file git tracks at the commit in memory, ' +
+				'and `.kodyignore` applies only after the clone, so large tracked ' +
+				'files (media, build output, vendored dependencies, data files) ' +
+				'are the usual cause. List them with ' +
+				'`git ls-tree -r -l HEAD | sort -k4 -n | tail`, remove the ones ' +
+				'the package does not need from git, and push again.'
 			)
 		case 'staging':
 		case 'source-walk':
@@ -340,6 +344,7 @@ export function publishComputeLimitMessage(
 		repoCheckStepResourceLimitAdvice(step, offloadedBuild),
 		formatPublishSizeHints(sizeHints, step),
 		!offloadedBuild &&
+			step !== 'clone' &&
 			'`kody dev check` runs the same checks under the same limits, so use ' +
 				'it to confirm a fix before publishing again.',
 	]

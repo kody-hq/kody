@@ -145,7 +145,7 @@ const outputSchema = z.toJSONSchema(
 		source_root: z
 			.string()
 			.describe(
-				'Package source root in the repo; the builder applies its `.kodyignore`.',
+				'Package source root in the repo; the builder applies its `.kodyignore` to the checked-out files after cloning.',
 			),
 		manifest_path: z
 			.string()

@@ -2747,7 +2747,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					resetMessage && !errorMessage.includes(resetMessage)
 						? `${errorMessage} Caused by: ${resetMessage}`
 						: errorMessage
-				const message = `Publish workflow: ${state} ${reason}`
+				const message = `Publish workflow: ${reason} ${state}`
 				if (isPublishConcurrencyCallerMessage(errorMessage)) {
 					// A newer push or publish won the race. Retrying the pinned
 					// commit cannot succeed, so fail now as a caller error (off
