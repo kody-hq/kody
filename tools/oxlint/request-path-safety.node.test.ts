@@ -628,7 +628,7 @@ test('no-swallowed-error accepts local and imported helpers declared to return n
 test('no-swallowed-error resolves named rejection handlers', async () => {
 	const result = await lint(
 		[
-			"import { logImportedFailure, ignoreImportedFailure, ignoreCommentedFailure } from './handlers.ts'",
+			"import { logImportedFailure, ignoreImportedFailure, ignoreCommentedFailure, logWithUrl } from './handlers.ts'",
 			'async function audit() {}',
 			'function warnAuditFailed(error: unknown) {',
 			"	console.warn('audit-failed', error)",
@@ -643,6 +643,7 @@ test('no-swallowed-error resolves named rejection handlers', async () => {
 			'	await audit().catch(ignoreAuditFailure)',
 			'	await audit().catch(ignoreImportedFailure)',
 			'	await audit().catch(ignoreCommentedFailure)',
+			'	await audit().catch(logWithUrl)',
 			'}',
 		],
 		{
@@ -655,6 +656,9 @@ test('no-swallowed-error resolves named rejection handlers', async () => {
 				'}',
 				'export function ignoreCommentedFailure(error: unknown) {',
 				'	// callers throw on their own',
+				'}',
+				'export function logWithUrl(error: unknown) {',
+				"	console.error('see https://kody.codes/health', error)",
 				'}',
 				'',
 			].join('\n'),

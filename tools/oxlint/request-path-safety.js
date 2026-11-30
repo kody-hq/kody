@@ -605,7 +605,10 @@ function exportedFunctionsOf(absolutePath) {
 			if (close === -1) continue
 			const block = braceBlockFrom(text, close)
 			if (!block) continue
-			const body = block.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+			const body = block.replace(
+				/\/\*[\s\S]*?\*\/|(^|\s)\/\/[^\n]*/gm,
+				(_comment, lead = '') => lead,
+			)
 			const signatureTail = text.slice(close, text.indexOf('{', close))
 			if (/^\s*:\s*never\s*$/.test(signatureTail)) {
 				result.never.add(match[1])
