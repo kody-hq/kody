@@ -51,8 +51,8 @@ export async function buildPackageCodemodKodyCommitReport(
 		.prepare(
 			`SELECT r.codemod_id AS codemod_id,
 				COUNT(DISTINCT i.package_id) AS packages,
-				COUNT(DISTINCT CASE WHEN i.updated_at < ?1 THEN i.package_id END) AS before_fix,
-				COUNT(DISTINCT CASE WHEN s.published_commit = i.after_commit THEN i.package_id END) AS serving
+				COUNT(DISTINCT CASE WHEN i.created_at < ?1 THEN i.package_id END) AS before_fix,
+				COUNT(DISTINCT CASE WHEN COALESCE(s.serving_commit, s.published_commit) = i.after_commit THEN i.package_id END) AS serving
 			${writes}
 			GROUP BY r.codemod_id
 			ORDER BY r.codemod_id`,
@@ -61,7 +61,7 @@ export async function buildPackageCodemodKodyCommitReport(
 		.all<Record<string, unknown>>()
 	const total = await db
 		.prepare(
-			`SELECT COUNT(DISTINCT i.package_id) AS before_fix ${writes} AND i.updated_at < ?1`,
+			`SELECT COUNT(DISTINCT i.package_id) AS before_fix ${writes} AND i.created_at < ?1`,
 		)
 		.bind(codemodParentFixAt)
 		.first<{ before_fix: number }>()

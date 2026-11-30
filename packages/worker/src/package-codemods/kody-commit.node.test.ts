@@ -57,6 +57,7 @@ function setup() {
 		status: string,
 		afterCommit: string | null,
 		at: string,
+		updatedAt = at,
 	) => {
 		sqlite
 			.prepare(
@@ -71,7 +72,7 @@ function setup() {
 				status,
 				afterCommit,
 				at,
-				at,
+				updatedAt,
 			)
 	}
 	return { db: createD1FromSqlite(sqlite), pkg, run, item }
@@ -96,7 +97,7 @@ test('names the published commit a codemod wrote, and not an owner commit', asyn
 		written_at: beforeFix,
 	})
 	expect(describeKodyAuthoredCommit(kodyCommit!)).toContain(
-		'git merge commit-kody',
+		'git merge --allow-unrelated-histories commit-kody',
 	)
 	await expect(
 		getKodyAuthoredPublishedCommit(db, {
@@ -113,6 +114,7 @@ test('counts packages codemods wrote to before and after the parent fix', async 
 	pkg('pkg-b', 'commit-b-owner')
 	pkg('pkg-c', 'commit-c')
 	pkg('pkg-d', 'commit-d')
+	pkg('pkg-e', 'commit-e-owner')
 	run('run-13', '0013-other')
 	run('run-14', '0014-seal-credential-stamps')
 	item('run-13', 'pkg-a', 'applied', 'commit-a-13', beforeFix)
@@ -120,6 +122,7 @@ test('counts packages codemods wrote to before and after the parent fix', async 
 	item('run-14', 'pkg-b', 'applied', 'commit-b', beforeFix)
 	item('run-14', 'pkg-c', 'applied', 'commit-c', afterFix)
 	item('run-14', 'pkg-d', 'failed', null, beforeFix)
+	item('run-14', 'pkg-e', 'reverted', 'commit-e', beforeFix, afterFix)
 
 	await expect(buildPackageCodemodKodyCommitReport(db)).resolves.toEqual({
 		parentFixAt: '2026-11-16T16:10:56.000Z',
@@ -132,11 +135,11 @@ test('counts packages codemods wrote to before and after the parent fix', async 
 			},
 			{
 				codemodId: '0014-seal-credential-stamps',
-				packages: 3,
-				packagesBeforeParentFix: 2,
+				packages: 4,
+				packagesBeforeParentFix: 3,
 				packagesStillServingKodyCommit: 2,
 			},
 		],
-		packagesBeforeParentFix: 2,
+		packagesBeforeParentFix: 3,
 	})
 })

@@ -31,6 +31,7 @@ export async function ensureCommunityFlowSchema(db: D1Database) {
 			package_id TEXT NOT NULL,
 			status TEXT NOT NULL,
 			after_commit TEXT,
+			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS saved_packages (
