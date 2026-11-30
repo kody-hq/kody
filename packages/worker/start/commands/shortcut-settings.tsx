@@ -169,10 +169,6 @@ export function ShortcutSettings({
 					</section>
 				))}
 			</div>
-			<p css={{ fontSize: 12, color: colors.textMuted }}>
-				Type &gt; for commands. Filter with repo:, job:, credential:, memory:,
-				workflow:, doc:, page:, or workspace:.
-			</p>
 		</section>
 	)
 }
