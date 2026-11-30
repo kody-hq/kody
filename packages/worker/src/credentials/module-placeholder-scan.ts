@@ -4,10 +4,10 @@
  * built from.
  */
 import * as Cause from 'effect/Cause'
-import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Result from 'effect/Result'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { isInertExamplePlaceholder } from '#mcp/secrets/placeholders.ts'
 import {
 	parseModuleSourceAllowingTypeAssertions,
@@ -1080,11 +1080,27 @@ type ModuleVisit = (
 	constants: ReadonlyMap<string, string>,
 ) => void | Effect.Effect<void, unknown>
 
+type PromiseResolvers<A> = {
+	promise: Promise<A>
+	resolve: (value: A) => void
+	reject: (reason: unknown) => void
+}
+
+function promiseWithResolvers<A>(): PromiseResolvers<A> {
+	const result = (
+		Promise as PromiseConstructor & {
+			withResolvers<T>(): PromiseResolvers<T>
+		}
+	).withResolvers<A>()
+	void result.promise.catch(() => undefined)
+	return result
+}
+
 type SharedModulePassWaiter = {
 	visit: ModuleVisit
 	/** Set when this visitor threw; it sees no more modules. */
 	failure: { error: unknown } | null
-	done: Deferred.Deferred<void, unknown>
+	done: PromiseResolvers<void>
 }
 
 type SharedModulePass = {
@@ -1163,9 +1179,8 @@ const runSharedModulePass = Effect.fn(
 		// Every parked scan resumes only now, so none can finish mid-walk.
 		pass.active = waiters.length
 		for (const waiter of waiters) {
-			if (waiter.failure)
-				yield* Deferred.fail(waiter.done, waiter.failure.error)
-			else yield* Deferred.succeed(waiter.done, undefined)
+			if (waiter.failure) waiter.done.reject(waiter.failure.error)
+			else waiter.done.resolve(undefined)
 		}
 	}
 })
@@ -1241,11 +1256,15 @@ export const forEachScannableModule = Effect.fn(
 ) {
 	const pass = sharedModulePasses.get(files)
 	if (pass) {
-		const done = yield* Deferred.make<void, unknown>()
+		const done = promiseWithResolvers<void>()
 		pass.waiters.push({ visit, failure: null, done })
 		pass.active -= 1
 		yield* runSharedModulePass(files, pass)
-		return yield* Deferred.await(done)
+		return yield* outbound(
+			'module-placeholder-scan.waitForSharedPass',
+			() => done.promise,
+			{ timeout: Infinity },
+		)
 	}
 	const index = yield* scannableModuleIndex(files)
 	const visited = visitedModulePaths(index)

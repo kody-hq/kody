@@ -2,6 +2,7 @@ import * as Duration from 'effect/Duration'
 import { toEffectError } from '@kody-internal/shared/effect/failure.ts'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 import { outbound, r2 } from '@kody-internal/shared/effect/outbound.ts'
 import { bytesToSnapshotString } from '#universal/package-file-media.ts'
 import { loadPackageWasmDeniedSha256s } from './package-wasm-denylist.ts'
@@ -214,10 +215,10 @@ export const storePackageWasmExternals = Effect.fn('storePackageWasmExternals')(
 	},
 )
 
-const loadedExternalFiles = new WeakMap<
-	object,
-	Map<string, Effect.Effect<string, unknown>>
->()
+const loadedExternalFiles = createPromiseLruCacheByBinding<string>({
+	ttlMs: Number.POSITIVE_INFINITY,
+	limit: Number.POSITIVE_INFINITY,
+})
 
 export const loadPackageWasmExternalFiles = Effect.fn(
 	'loadPackageWasmExternalFiles',
@@ -228,35 +229,23 @@ export const loadPackageWasmExternalFiles = Effect.fn(
 	side?: 'server' | 'client'
 }): Effect.fn.Return<Record<string, string>, unknown> {
 	const skippedTarget = input.side === 'client' ? 'server' : 'client'
-	let loaded = loadedExternalFiles.get(input.scope)
-	if (!loaded) {
-		loaded = new Map()
-		loadedExternalFiles.set(input.scope, loaded)
-	}
-	const scopeLoaded = loaded
+	const scopeLoaded = loadedExternalFiles.for(input.scope)
 	const files: Record<string, string> = {}
 	for (const external of input.externals) {
 		if (external.target === skippedTarget) continue
-		const existing = scopeLoaded.get(external.sha256)
-		const content =
-			existing != null
-				? existing
-				: yield* Effect.cached(
-						readPackageWasmObject({
-							env: input.env,
-							key: buildPackageWasmR2Key(external.sha256),
-							sha256: external.sha256,
-						}).pipe(
-							Effect.map((bytes) =>
-								bytesToSnapshotString(new Uint8Array(bytes), external.path),
-							),
-							Effect.tapCause(() =>
-								Effect.sync(() => scopeLoaded.delete(external.sha256)),
-							),
-						),
-					)
-		if (existing == null) scopeLoaded.set(external.sha256, content)
-		files[external.path] = yield* content
+		files[external.path] = yield* scopeLoaded.getOrCreate({
+			cacheKey: external.sha256,
+			create: () =>
+				readPackageWasmObject({
+					env: input.env,
+					key: buildPackageWasmR2Key(external.sha256),
+					sha256: external.sha256,
+				}).pipe(
+					Effect.map((bytes) =>
+						bytesToSnapshotString(new Uint8Array(bytes), external.path),
+					),
+				),
+		})
 	}
 	return files
 })

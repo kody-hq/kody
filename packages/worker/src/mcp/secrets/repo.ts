@@ -1,8 +1,7 @@
 import * as Clock from 'effect/Clock'
-import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
-import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import { d1, outbound } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	chunkArray,
 	maxD1BoundParameters,
@@ -83,7 +82,7 @@ const inflightSecretBuckets =
 type PendingSecretEntryRequest = {
 	bucketId: string
 	name: string
-	deferred: Deferred.Deferred<SecretEntryLookup | null, unknown>
+	deferred: ReturnType<typeof promiseWithResolvers<SecretEntryLookup | null>>
 }
 
 /**
@@ -96,6 +95,18 @@ const pendingSecretEntryBatches = new WeakMap<
 	D1Database,
 	Array<PendingSecretEntryRequest>
 >()
+
+function promiseWithResolvers<A>() {
+	return (
+		Promise as PromiseConstructor & {
+			withResolvers<T>(): {
+				promise: Promise<T>
+				resolve: (value: T) => void
+				reject: (reason: unknown) => void
+			}
+		}
+	).withResolvers<A>()
+}
 
 export const getSecretBucket = Effect.fn('secrets-repo.getSecretBucket')(
 	function* (input: {
@@ -185,7 +196,7 @@ export const upsertSecretBucket = Effect.fn('secrets-repo.upsertSecretBucket')(
 export const getSecretEntry = Effect.fn('secrets-repo.getSecretEntry')(
 	function* (input: { db: D1Database; bucketId: string; name: string }) {
 		const db = input.db
-		const deferred = yield* Deferred.make<SecretEntryLookup | null, unknown>()
+		const deferred = promiseWithResolvers<SecretEntryLookup | null>()
 		const pending = pendingSecretEntryBatches.get(db)
 		if (pending) {
 			pending.push({
@@ -205,11 +216,17 @@ export const getSecretEntry = Effect.fn('secrets-repo.getSecretEntry')(
 				Effect.yieldNow.pipe(Effect.andThen(flushSecretEntryBatch(db))),
 			)
 			return yield* Effect.ensuring(
-				Deferred.await(deferred),
+				outbound('secrets-repo.waitForEntryBatch', () => deferred.promise, {
+					timeout: Infinity,
+				}),
 				Fiber.await(flush).pipe(Effect.asVoid),
 			)
 		}
-		return yield* Deferred.await(deferred)
+		return yield* outbound(
+			'secrets-repo.waitForEntryBatch',
+			() => deferred.promise,
+			{ timeout: Infinity },
+		)
 	},
 )
 
@@ -293,7 +310,7 @@ const flushSecretEntryBatch = Effect.fn('secrets-repo.flushSecretEntryBatch')(
 							name: singleName,
 						})
 						for (const request of requests) {
-							yield* Deferred.succeed(request.deferred, entry)
+							request.deferred.resolve(entry)
 						}
 						return
 					}
@@ -303,16 +320,13 @@ const flushSecretEntryBatch = Effect.fn('secrets-repo.flushSecretEntryBatch')(
 						names: uniqueNames,
 					})
 					for (const request of requests) {
-						yield* Deferred.succeed(
-							request.deferred,
-							byName.get(request.name) ?? null,
-						)
+						request.deferred.resolve(byName.get(request.name) ?? null)
 					}
 				}).pipe(
 					Effect.catch((error) =>
 						Effect.forEach(
 							requests,
-							(request) => Deferred.fail(request.deferred, error),
+							(request) => Effect.sync(() => request.deferred.reject(error)),
 							{ discard: true },
 						),
 					),

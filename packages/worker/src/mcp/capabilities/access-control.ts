@@ -1,5 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Schedule from 'effect/Schedule'
+import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 import { outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { filesWorkspaceOverride } from '#worker/files/feature.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -121,15 +122,17 @@ function callerFeatureFlagEvaluationCache(db: D1Database) {
 	return cache
 }
 
-const callerFeatureFlagResolutions = new WeakMap<
-	McpCallerContext,
-	Effect.Effect<CallerFeatureFlagResolution>
->()
+const callerFeatureFlagResolutions =
+	createPromiseLruCacheByBinding<CallerFeatureFlagResolution>({
+		ttlMs: Number.POSITIVE_INFINITY,
+		limit: 1,
+	})
 
-const callerFeatureFlagMaps = new WeakMap<
-	McpCallerContext,
-	Effect.Effect<CallerFeatureFlags>
->()
+const callerFeatureFlagMaps =
+	createPromiseLruCacheByBinding<CallerFeatureFlags>({
+		ttlMs: Number.POSITIVE_INFINITY,
+		limit: 1,
+	})
 
 class UnresolvedFeatureFlagUser extends Error {
 	constructor() {
@@ -205,35 +208,33 @@ const loadFreshCallerFeatureFlagResolution = Effect.fn(
 const loadCallerFeatureFlagResolution = Effect.fn(
 	'accessControl.loadCallerFeatureFlagResolution',
 )(function* (env: Env, callerContext: McpCallerContext) {
-	const existing = callerFeatureFlagResolutions.get(callerContext)
-	if (existing != null) return yield* existing
-	const cached = yield* Effect.cached(
-		Effect.gen(function* (): Effect.fn.Return<CallerFeatureFlagResolution> {
-			if (!env.APP_DB) return { status: 'anonymous' }
-			const stableUserId = callerContext.user?.userId?.trim()
-			if (!stableUserId) return { status: 'anonymous' }
-			// Org rows apply to the org the call runs in (the request
-			// context org), so the same person can see different values in
-			// different orgs and the cache is keyed by both.
-			const orgId = callerContext.request?.org.id?.trim() || null
-			return yield* callerFeatureFlagEvaluationCache(env.APP_DB)
-				.getOrCreate(
-					orgId ? `${stableUserId}\u0000${orgId}` : stableUserId,
-					loadFreshCallerFeatureFlagResolution(env, stableUserId, orgId),
-				)
-				.pipe(
-					Effect.catch((error) =>
-						Effect.succeed<CallerFeatureFlagResolution>(
-							error instanceof UnresolvedFeatureFlagUser
-								? { status: 'unresolved' }
-								: { status: 'failed', cause: error },
+	return yield* callerFeatureFlagResolutions.for(callerContext).getOrCreate({
+		cacheKey: 'resolution',
+		create: () =>
+			Effect.gen(function* (): Effect.fn.Return<CallerFeatureFlagResolution> {
+				if (!env.APP_DB) return { status: 'anonymous' }
+				const stableUserId = callerContext.user?.userId?.trim()
+				if (!stableUserId) return { status: 'anonymous' }
+				// Org rows apply to the org the call runs in (the request
+				// context org), so the same person can see different values in
+				// different orgs and the cache is keyed by both.
+				const orgId = callerContext.request?.org.id?.trim() || null
+				return yield* callerFeatureFlagEvaluationCache(env.APP_DB)
+					.getOrCreate(
+						orgId ? `${stableUserId}\u0000${orgId}` : stableUserId,
+						loadFreshCallerFeatureFlagResolution(env, stableUserId, orgId),
+					)
+					.pipe(
+						Effect.catch((error) =>
+							Effect.succeed<CallerFeatureFlagResolution>(
+								error instanceof UnresolvedFeatureFlagUser
+									? { status: 'unresolved' }
+									: { status: 'failed', cause: error },
+							),
 						),
-					),
-				)
-		}),
-	)
-	callerFeatureFlagResolutions.set(callerContext, cached)
-	return yield* cached
+					)
+			}),
+	})
 })
 
 function flagsFromResolution(
@@ -310,21 +311,19 @@ export function callerFeatureFlagEvaluationError(cause: unknown): Error {
 export const resolveCallerFeatureFlags = Effect.fn(
 	'accessControl.resolveCallerFeatureFlags',
 )(function* (env: Env, callerContext: McpCallerContext) {
-	const existing = callerFeatureFlagMaps.get(callerContext)
-	if (existing != null) return yield* existing
-	const cached = yield* Effect.cached(
-		loadCallerFeatureFlagResolution(env, callerContext).pipe(
-			Effect.map((resolution) => {
-				const flags = flagsFromResolution(resolution)
-				const override = filesWorkspaceOverride(env)
-				return override !== undefined && callerContext.user
-					? { ...flags, 'files-workspace': override }
-					: flags
-			}),
-		),
-	)
-	callerFeatureFlagMaps.set(callerContext, cached)
-	return yield* cached
+	return yield* callerFeatureFlagMaps.for(callerContext).getOrCreate({
+		cacheKey: 'flags',
+		create: () =>
+			loadCallerFeatureFlagResolution(env, callerContext).pipe(
+				Effect.map((resolution) => {
+					const flags = flagsFromResolution(resolution)
+					const override = filesWorkspaceOverride(env)
+					return override !== undefined && callerContext.user
+						? { ...flags, 'files-workspace': override }
+						: flags
+				}),
+			),
+	})
 })
 
 /**

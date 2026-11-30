@@ -1,8 +1,8 @@
 import * as Clock from 'effect/Clock'
-import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import {
 	d1,
+	outbound,
 	type OutboundCallError,
 } from '@kody-internal/shared/effect/outbound.ts'
 import { integrationAppOwnerSql } from './connected.ts'
@@ -726,7 +726,19 @@ export const deleteIntegrationConnection = Effect.fn(
 type PendingIntegrationCredentialIdRequest = {
 	userId: string
 	name: string
-	deferred: Deferred.Deferred<string | null, OutboundCallError>
+	deferred: ReturnType<typeof promiseWithResolvers<string | null>>
+}
+
+function promiseWithResolvers<A>() {
+	return (
+		Promise as PromiseConstructor & {
+			withResolvers<T>(): {
+				promise: Promise<T>
+				resolve: (value: T) => void
+				reject: (reason: unknown) => void
+			}
+		}
+	).withResolvers<A>()
 }
 
 /**
@@ -749,7 +761,12 @@ export const getIntegrationCredentialId = Effect.fn(
 	'integrations.repo.getIntegrationCredentialId',
 )(function* (input: { db: D1Database; userId: string; name: string }) {
 	const db = input.db
-	const deferred = yield* Deferred.make<string | null, OutboundCallError>()
+	const deferred = promiseWithResolvers<string | null>()
+	const wait = outbound(
+		'integrations.repo.waitForCredentialIdBatch',
+		() => deferred.promise,
+		{ timeout: Infinity },
+	)
 	const pending = pendingIntegrationCredentialIdBatches.get(db)
 	if (pending) {
 		pending.push({
@@ -757,7 +774,7 @@ export const getIntegrationCredentialId = Effect.fn(
 			name: input.name,
 			deferred,
 		})
-		return yield* Deferred.await(deferred)
+		return yield* wait
 	}
 	pendingIntegrationCredentialIdBatches.set(db, [
 		{
@@ -768,7 +785,7 @@ export const getIntegrationCredentialId = Effect.fn(
 	])
 	yield* nextMicrotask
 	yield* flushIntegrationCredentialIdBatch(db)
-	return yield* Deferred.await(deferred)
+	return yield* wait
 })
 
 const loadIntegrationCredentialId = Effect.fn(
@@ -853,7 +870,7 @@ const flushIntegrationCredentialIdBatch = Effect.fn(
 						name: singleName,
 					})
 					for (const request of requests) {
-						yield* Deferred.succeed(request.deferred, credentialId)
+						request.deferred.resolve(credentialId)
 					}
 					return
 				}
@@ -863,10 +880,7 @@ const flushIntegrationCredentialIdBatch = Effect.fn(
 					names: uniqueNames,
 				})
 				for (const request of requests) {
-					yield* Deferred.succeed(
-						request.deferred,
-						byName.get(request.name) ?? null,
-					)
+					request.deferred.resolve(byName.get(request.name) ?? null)
 				}
 			}).pipe(
 				Effect.catch((error) =>
@@ -874,7 +888,7 @@ const flushIntegrationCredentialIdBatch = Effect.fn(
 					// unrelated lookups that share the same microtask flush.
 					Effect.forEach(
 						requests,
-						(request) => Deferred.fail(request.deferred, error),
+						(request) => Effect.sync(() => request.deferred.reject(error)),
 						{ discard: true },
 					),
 				),

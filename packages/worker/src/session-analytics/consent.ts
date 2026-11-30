@@ -1,6 +1,7 @@
 import * as Effect from 'effect/Effect'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import * as Clock from 'effect/Clock'
+import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 import {
 	runAppDbBatchWithOrgAudit,
 	type OrgAuditWriter,
@@ -140,7 +141,10 @@ export const updateOrgSessionAnalytics = Effect.fn(
 	} satisfies UpdateOrgSessionAnalyticsResult
 })
 
-const callerStates = new WeakMap<object, Effect.Effect<boolean>>()
+const callerStates = createPromiseLruCacheByBinding<boolean>({
+	ttlMs: Number.POSITIVE_INFINITY,
+	limit: 1,
+})
 
 /**
  * Whether the org this caller is bound to opted in. Cached per caller
@@ -154,14 +158,12 @@ export const callerOrgSessionAnalyticsEnabled = Effect.fn(
 ) {
 	const orgId = callerContext.request?.org.id
 	if (!orgId) return false
-	const pending = callerStates.get(callerContext)
-	if (pending != null) return yield* pending
-	const read = yield* Effect.cached(
-		loadOrgSessionAnalyticsState(env.APP_DB, orgId).pipe(
-			Effect.map((state) => state === 'enabled'),
-			Effect.catchCause(() => Effect.succeed(false)),
-		),
-	)
-	callerStates.set(callerContext, read)
-	return yield* read
+	return yield* callerStates.for(callerContext).getOrCreate({
+		cacheKey: orgId,
+		create: () =>
+			loadOrgSessionAnalyticsState(env.APP_DB, orgId).pipe(
+				Effect.map((state) => state === 'enabled'),
+				Effect.catchCause(() => Effect.succeed(false)),
+			),
+	})
 })

@@ -11,6 +11,7 @@ import * as Clock from 'effect/Clock'
 import * as Cause from 'effect/Cause'
 import * as Context from 'effect/Context'
 import * as Result from 'effect/Result'
+import * as Exit from 'effect/Exit'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { fnv1a32 } from '@kody-internal/shared/fnv1a.ts'
 import { deferWork } from '#worker/deferred-work.ts'
@@ -69,12 +70,24 @@ type RolloutCache = {
 	/** When the latest read started; 0 before the first. */
 	loadedAt: number
 	loaded: boolean
-	loading?: Effect.Effect<void>
+	loading?: Promise<Rollout>
 }
 
 const off: Rollout = { enabled: false, percent: null }
 const rollouts = new WeakMap<object, RolloutCache>()
 const realDatabases = new WeakMap<object, D1Database>()
+
+function promiseWithResolvers<A>() {
+	return (
+		Promise as PromiseConstructor & {
+			withResolvers<T>(): {
+				promise: Promise<T>
+				resolve: (value: T) => void
+				reject: (reason: unknown) => void
+			}
+		}
+	).withResolvers<A>()
+}
 
 /**
  * Read the flag's global row from the primary and keep it for this isolate.
@@ -94,48 +107,54 @@ export const refreshD1ReplicaReadRollout = Effect.fn(
 	rollouts.set(real, cache)
 	const now = yield* Clock.currentTimeMillis
 	if (cache.loading != null && now - cache.loadedAt <= rolloutTtlMs)
-		return yield* cache.loading
-	cache.loadedAt = now
-	const apply = (value: Rollout) => {
-		if (cache.loading !== loading) return
-		cache.value = value
-		cache.loaded = true
-	}
-	const loading: Effect.Effect<void> = yield* Effect.cached(
-		outbound(
-			'd1ReplicaReads.readRollout',
-			() =>
-				real
-					.prepare(
-						'SELECT enabled, rollout_percent FROM feature_flags WHERE key = ?',
-					)
-					.bind(d1ReplicaReadsFlagKey)
-					.first<{ enabled: number; rollout_percent: number | null }>(),
+		return yield* outbound(
+			'd1ReplicaReads.waitForRollout',
+			() => cache.loading!,
 			{ timeout: Duration.infinity },
-		).pipe(
-			Effect.mapError(outboundCause),
-			Effect.match({
-				onSuccess: (row) =>
-					apply(
-						row
-							? { enabled: row.enabled === 1, percent: row.rollout_percent }
-							: off,
-					),
-				onFailure: (error) => {
-					apply(off)
-					if (!String(error).includes('no such table: feature_flags'))
-						console.warn('D1 replica read rollout was not read:', String(error))
-				},
+		)
+	cache.loadedAt = now
+	const pending = promiseWithResolvers<Rollout>()
+	cache.loading = pending.promise
+	void pending.promise.catch(() => undefined)
+	const loading = outbound(
+		'd1ReplicaReads.readRollout',
+		() =>
+			real
+				.prepare(
+					'SELECT enabled, rollout_percent FROM feature_flags WHERE key = ?',
+				)
+				.bind(d1ReplicaReadsFlagKey)
+				.first<{ enabled: number; rollout_percent: number | null }>(),
+		{ timeout: Duration.infinity },
+	).pipe(
+		Effect.mapError(outboundCause),
+		Effect.map((row) =>
+			row ? { enabled: row.enabled === 1, percent: row.rollout_percent } : off,
+		),
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				if (!String(error).includes('no such table: feature_flags'))
+					console.warn('D1 replica read rollout was not read:', String(error))
+				return off
 			}),
-			Effect.ensuring(
-				Effect.sync(() => {
-					if (cache.loading === loading) cache.loading = undefined
-				}),
-			),
 		),
 	)
-	Object.assign(cache, { loading })
-	yield* loading
+	yield* loading.pipe(
+		Effect.tap((value) =>
+			Effect.sync(() => {
+				if (cache.loading !== pending.promise) return
+				cache.value = value
+				cache.loaded = true
+			}),
+		),
+		Effect.onExit((exit) =>
+			Effect.sync(() => {
+				if (cache.loading === pending.promise) cache.loading = undefined
+				if (Exit.isSuccess(exit)) pending.resolve(exit.value)
+				else pending.reject(Cause.squash(exit.cause))
+			}),
+		),
+	)
 })
 const clock = Context.get(Context.empty(), Clock.Clock)
 

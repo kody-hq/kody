@@ -2,8 +2,8 @@
 import { waitUntil } from 'cloudflare:workers'
 import * as Clock from 'effect/Clock'
 import * as Context from 'effect/Context'
-import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import * as Result from 'effect/Result'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
@@ -52,11 +52,25 @@ type PendingDurableObjectUsage = {
 }
 
 const pendingByKey = new Map<string, PendingDurableObjectUsage>()
-let coalesceTimer: Deferred.Deferred<void> | null = null
-let flushWaitUntil: Deferred.Deferred<void> | null = null
+type PromiseResolvers<A> = {
+	promise: Promise<A>
+	resolve: (value: A) => void
+	reject: (reason: unknown) => void
+}
+
+function promiseWithResolvers<A>(): PromiseResolvers<A> {
+	return (
+		Promise as PromiseConstructor & {
+			withResolvers<T>(): PromiseResolvers<T>
+		}
+	).withResolvers<A>()
+}
+
+let coalesceTimer: PromiseResolvers<void> | null = null
+let flushWaitUntil: PromiseResolvers<void> | null = null
 // Serializes flushes; a waiter tolerates a flush whose request ended (see
 // `flushQueuedDurableObjectUsage`).
-let inFlightFlush: Deferred.Deferred<void, unknown> | null = null
+let inFlightFlush: Promise<Exit.Exit<void, unknown>> | null = null
 let burstStartedAt: number | null = null
 
 function currentTimeMillis() {
@@ -143,7 +157,7 @@ export const flushDurableObjectUsageWrites = Effect.fn(
 	'durable-object-usage.flushDurableObjectUsageWrites',
 )(function* () {
 	if (coalesceTimer != null) {
-		Deferred.doneUnsafe(coalesceTimer, Effect.void)
+		coalesceTimer.resolve(undefined)
 		coalesceTimer = null
 	}
 	burstStartedAt = null
@@ -152,7 +166,7 @@ export const flushDurableObjectUsageWrites = Effect.fn(
 	yield* flushQueuedDurableObjectUsage().pipe(
 		Effect.ensuring(
 			Effect.sync(() => {
-				if (pending) Deferred.doneUnsafe(pending, Effect.void)
+				if (pending) pending.resolve(undefined)
 			}),
 		),
 	)
@@ -283,7 +297,7 @@ function queueDurableObjectUsage(input: {
 
 function scheduleDurableObjectUsageFlush() {
 	if (coalesceTimer != null) {
-		Deferred.doneUnsafe(coalesceTimer, Effect.void)
+		coalesceTimer.resolve(undefined)
 	}
 	const now = currentTimeMillis()
 	if (burstStartedAt == null) burstStartedAt = now
@@ -296,22 +310,22 @@ function scheduleDurableObjectUsageFlush() {
 		return
 	}
 	if (flushWaitUntil == null) {
-		const pending = Deferred.makeUnsafe<void>()
-		const attempt = Result.try(() =>
-			waitUntil(runEdge(Deferred.await(pending))),
-		)
+		const pending = promiseWithResolvers<void>()
+		const attempt = Result.try(() => waitUntil(pending.promise))
 		if (Result.isSuccess(attempt)) {
 			flushWaitUntil = pending
 		} else {
-			Deferred.doneUnsafe(pending, Effect.void)
+			pending.resolve(undefined)
 			console.debug('durable-object-usage-waituntil-failed', attempt.failure)
 		}
 	}
-	const timer = Deferred.makeUnsafe<void>()
+	const timer = promiseWithResolvers<void>()
 	coalesceTimer = timer
 	void runEdge(
 		Effect.raceFirst(
-			Deferred.await(timer),
+			outbound('durable-object-usage.timer', () => timer.promise, {
+				timeout: Infinity,
+			}),
 			Effect.sleep(
 				Math.min(durableObjectUsageCoalesceDelayMs, remainingMs),
 			).pipe(Effect.as(true)),
@@ -332,19 +346,24 @@ const flushQueuedDurableObjectUsage = Effect.fn(
 		// The previous flush may belong to a request that has since ended, and
 		// its failure is not this flush's: only wait for it to finish. Its
 		// buckets are already dequeued, so a failure loses only their metrics.
-		yield* Deferred.await(inFlightFlush).pipe(
-			Effect.catch((error) =>
-				Effect.sync(() =>
-					console.debug('durable-object-usage-previous-flush-failed', error),
-				),
-			),
+		const previous = yield* outbound(
+			'durable-object-usage.waitForPreviousFlush',
+			() => inFlightFlush!,
+			{ timeout: Infinity },
 		)
+		if (Exit.isFailure(previous)) {
+			console.debug(
+				'durable-object-usage-previous-flush-failed',
+				previous.cause,
+			)
+		}
 		if (pendingByKey.size === 0) return
 	}
 	const buckets = [...pendingByKey.values()]
 	pendingByKey.clear()
 	if (buckets.length === 0) return
-	const flush = yield* Deferred.make<void, unknown>()
+	const pending = promiseWithResolvers<Exit.Exit<void, unknown>>()
+	const flush = pending.promise
 	inFlightFlush = flush
 	yield* Effect.forEach(
 		buckets,
@@ -372,7 +391,7 @@ const flushQueuedDurableObjectUsage = Effect.fn(
 			}),
 		{ concurrency: 'unbounded', discard: true },
 	).pipe(
-		Effect.onExit((exit) => Deferred.done(flush, exit)),
+		Effect.onExit((exit) => Effect.sync(() => pending.resolve(exit))),
 		Effect.ensuring(
 			Effect.sync(() => {
 				if (inFlightFlush === flush) inFlightFlush = null

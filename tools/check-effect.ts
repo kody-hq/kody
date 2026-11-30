@@ -467,6 +467,141 @@ function scanSafetyProject({ config, files }: SafetyProject) {
 			? symbol.getName()
 			: undefined
 	}
+	const effectModuleName = (declaration: ts.Declaration) => {
+		const normalized = declaration
+			.getSourceFile()
+			.fileName.replaceAll(path.sep, '/')
+		return /\/node_modules\/effect\/dist\/([^/]+)\.d\.ts$/u.exec(
+			normalized,
+		)?.[1]
+	}
+	const effectApi = (expression: ts.Expression) => {
+		let symbol = safetyChecker.getSymbolAtLocation(expression)
+		if (symbol && symbol.flags & ts.SymbolFlags.Alias)
+			symbol = safetyChecker.getAliasedSymbol(symbol)
+		const declaration = symbol?.declarations?.find(effectModuleName)
+		return declaration && symbol
+			? { module: effectModuleName(declaration), name: symbol.getName() }
+			: undefined
+	}
+	const requestBoundApis = new Set([
+		'Effect.cached',
+		'Effect.cachedWithTTL',
+		'Deferred.make',
+		'Deferred.makeUnsafe',
+		'Ref.make',
+		'Ref.makeUnsafe',
+		'SynchronizedRef.make',
+		'SynchronizedRef.makeUnsafe',
+	])
+	const hasRequestBoundType = (
+		type: ts.Type,
+		includeEffect: boolean,
+		seen = new Map<ts.Type, Set<boolean>>(),
+	): boolean => {
+		if (type.getCallSignatures().length > 0) return false
+		if (isEffectType(type)) return isNestedEffect(type)
+		const previous = seen.get(type) ?? new Set<boolean>()
+		if (previous.has(includeEffect)) return false
+		previous.add(includeEffect)
+		seen.set(type, previous)
+		if (
+			type.isUnionOrIntersection() &&
+			type.types.some((member) =>
+				hasRequestBoundType(member, includeEffect, seen),
+			)
+		)
+			return true
+		if (type.flags & ts.TypeFlags.TypeParameter) {
+			const constraint = safetyChecker.getBaseConstraintOfType(type)
+			if (constraint && hasRequestBoundType(constraint, includeEffect, seen))
+				return true
+		}
+		const symbols = [type.aliasSymbol, type.getSymbol()].filter(
+			(symbol): symbol is ts.Symbol => Boolean(symbol),
+		)
+		if (
+			symbols.some((symbol) =>
+				symbol.declarations?.some((declaration) =>
+					['Deferred', 'Ref', 'SynchronizedRef'].includes(
+						effectModuleName(declaration) ?? '',
+					),
+				),
+			)
+		)
+			return true
+		const name = type.aliasSymbol?.getName() ?? type.getSymbol()?.getName()
+		if (name === 'Promise') return false
+		const nestedEffect =
+			includeEffect || ['Map', 'WeakMap', 'Set'].includes(name ?? '')
+		const reference = type as ts.TypeReference
+		for (const argument of [
+			...(reference.typeArguments ?? []),
+			...(type.aliasTypeArguments ?? []),
+		]) {
+			if (hasRequestBoundType(argument, nestedEffect, seen)) return true
+		}
+		for (const property of safetyChecker.getPropertiesOfType(type)) {
+			if (!(property.flags & ts.SymbolFlags.Property)) continue
+			const declaration =
+				property.valueDeclaration ?? property.declarations?.[0]
+			if (!declaration) continue
+			if (
+				ts.isMethodDeclaration(declaration) ||
+				ts.isMethodSignature(declaration) ||
+				ts.isGetAccessorDeclaration(declaration) ||
+				ts.isSetAccessorDeclaration(declaration)
+			)
+				continue
+			const fileName = declaration
+				.getSourceFile()
+				.fileName.replaceAll(path.sep, '/')
+			if (fileName.includes('/node_modules/')) continue
+			if (
+				hasRequestBoundType(
+					safetyChecker.getTypeOfSymbolAtLocation(property, declaration),
+					nestedEffect,
+					seen,
+				)
+			)
+				return true
+		}
+		return false
+	}
+	const isModuleScope = (node: ts.Node) => {
+		for (
+			let parent = node.parent;
+			parent && !ts.isSourceFile(parent);
+			parent = parent.parent
+		) {
+			if (ts.isFunctionLike(parent) || ts.isClassLike(parent)) return false
+		}
+		return true
+	}
+	const bindingIdentifiers = (name: ts.BindingName): Array<ts.Identifier> => {
+		if (ts.isIdentifier(name)) return [name]
+		return name.elements.flatMap((element) =>
+			ts.isOmittedExpression(element) ? [] : bindingIdentifiers(element.name),
+		)
+	}
+	const rootSymbol = (expression: ts.Expression): ts.Symbol | undefined => {
+		let current = expression
+		while (
+			ts.isPropertyAccessExpression(current) ||
+			ts.isElementAccessExpression(current) ||
+			ts.isCallExpression(current) ||
+			ts.isBinaryExpression(current) ||
+			ts.isNonNullExpression(current) ||
+			ts.isAsExpression(current) ||
+			ts.isTypeAssertionExpression(current)
+		)
+			current = ts.isBinaryExpression(current)
+				? current.left
+				: current.expression
+		return ts.isIdentifier(current)
+			? safetyChecker.getSymbolAtLocation(current)
+			: undefined
+	}
 	const isEffectGenerator = (node: ts.ReturnStatement) => {
 		const fn = ts.findAncestor(node.parent, ts.isFunctionLike)
 		if (
@@ -594,7 +729,141 @@ function scanSafetyProject({ config, files }: SafetyProject) {
 	for (const file of files) {
 		const sourceFile = safetyProgram.getSourceFile(path.join(root, file))
 		if (!sourceFile) continue
+		const moduleContainers = new Set<ts.Symbol>()
+		const moduleStateBindings = new Set<ts.Symbol>()
+		const cachedEffectBindings = new Set<ts.Symbol>()
+		const hasRequestBoundApiCall = (node: ts.Node): boolean => {
+			if (ts.isFunctionLike(node)) return false
+			if (
+				ts.isCallExpression(node) &&
+				requestBoundApis.has(
+					`${effectApi(node.expression)?.module}.${effectApi(node.expression)?.name}`,
+				)
+			)
+				return true
+			return node.getChildren(sourceFile).some(hasRequestBoundApiCall)
+		}
+		const hasCachedEffectCall = (node: ts.Node): boolean => {
+			if (ts.isFunctionLike(node)) return false
+			if (
+				ts.isCallExpression(node) &&
+				['Effect.cached', 'Effect.cachedWithTTL'].includes(
+					`${effectApi(node.expression)?.module}.${effectApi(node.expression)?.name}`,
+				)
+			)
+				return true
+			return node.getChildren(sourceFile).some(hasCachedEffectCall)
+		}
+		const collectCachedEffects = (node: ts.Node): void => {
+			if (ts.isVariableDeclaration(node) && node.initializer) {
+				if (hasCachedEffectCall(node.initializer)) {
+					for (const identifier of bindingIdentifiers(node.name)) {
+						const symbol = safetyChecker.getSymbolAtLocation(identifier)
+						if (symbol) cachedEffectBindings.add(symbol)
+					}
+				}
+				const source = rootSymbol(node.initializer)
+				if (source && cachedEffectBindings.has(source)) {
+					for (const identifier of bindingIdentifiers(node.name)) {
+						const symbol = safetyChecker.getSymbolAtLocation(identifier)
+						if (symbol) cachedEffectBindings.add(symbol)
+					}
+				}
+			}
+			ts.forEachChild(node, collectCachedEffects)
+		}
+		collectCachedEffects(sourceFile)
+		const collectModuleState = (node: ts.Node): void => {
+			if (ts.isVariableDeclaration(node) && isModuleScope(node)) {
+				for (const identifier of bindingIdentifiers(node.name)) {
+					const symbol = safetyChecker.getSymbolAtLocation(identifier)
+					if (!symbol) continue
+					const type = safetyChecker.getTypeAtLocation(identifier)
+					const name =
+						type.aliasSymbol?.getName() ?? type.getSymbol()?.getName()
+					const keyType = (type as ts.TypeReference).typeArguments?.[0]
+					const keyName =
+						keyType?.aliasSymbol?.getName() ?? keyType?.getSymbol()?.getName()
+					const requestScoped =
+						name === 'WeakMap' &&
+						(keyName === 'RequestContext' || keyName === 'Request')
+					if (requestScoped) continue
+					if (['Map', 'WeakMap', 'Set'].includes(name ?? ''))
+						moduleContainers.add(symbol)
+					if (
+						(!isEffectType(type) && hasRequestBoundType(type, false)) ||
+						(node.initializer && hasRequestBoundApiCall(node.initializer))
+					) {
+						moduleStateBindings.add(symbol)
+						reportSafety(
+							file,
+							sourceFile,
+							identifier,
+							'module-scope Effect state',
+						)
+					}
+				}
+			}
+			ts.forEachChild(node, collectModuleState)
+		}
+		collectModuleState(sourceFile)
+		let aliasesChanged = true
+		while (aliasesChanged) {
+			aliasesChanged = false
+			const collectAliases = (node: ts.Node): void => {
+				if (
+					ts.isVariableDeclaration(node) &&
+					node.initializer &&
+					moduleContainers.has(rootSymbol(node.initializer)!)
+				) {
+					for (const identifier of bindingIdentifiers(node.name)) {
+						const symbol = safetyChecker.getSymbolAtLocation(identifier)
+						if (symbol && !moduleContainers.has(symbol)) {
+							moduleContainers.add(symbol)
+							aliasesChanged = true
+						}
+					}
+				}
+				ts.forEachChild(node, collectAliases)
+			}
+			collectAliases(sourceFile)
+		}
 		const visitSafety = (node: ts.Node): void => {
+			const storesModuleState = (
+				target: ts.Symbol | undefined,
+				value: ts.Expression | undefined,
+			) =>
+				Boolean(
+					target &&
+					moduleContainers.has(target) &&
+					!moduleStateBindings.has(target) &&
+					value &&
+					(hasRequestBoundType(safetyChecker.getTypeAtLocation(value), true) ||
+						hasCachedEffectCall(value) ||
+						(Boolean(rootSymbol(value)) &&
+							cachedEffectBindings.has(rootSymbol(value)!))),
+				)
+			if (
+				ts.isCallExpression(node) &&
+				ts.isPropertyAccessExpression(node.expression) &&
+				node.expression.name.text === 'set'
+			) {
+				const target = rootSymbol(node.expression.expression)
+				const value = node.arguments[1]
+				if (value && storesModuleState(target, value)) {
+					reportSafety(file, sourceFile, value, 'module-scope Effect state')
+				}
+			}
+			if (
+				ts.isBinaryExpression(node) &&
+				node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+				node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
+				(ts.isPropertyAccessExpression(node.left) ||
+					ts.isElementAccessExpression(node.left)) &&
+				storesModuleState(rootSymbol(node.left), node.right)
+			) {
+				reportSafety(file, sourceFile, node.right, 'module-scope Effect state')
+			}
 			const operand = truthyOperand(node)
 			if (
 				operand &&

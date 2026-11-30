@@ -1,7 +1,6 @@
 // effect-edge: waitUntil background task boundary for subscription event dispatch
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
-import * as Deferred from 'effect/Deferred'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
@@ -43,6 +42,7 @@ import { isPublicCredentialEndpoint } from './secure-credential-url.ts'
 import { getJoinedIntegration } from './service.ts'
 import type { JoinedIntegration } from './types.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 
 /**
  * `refreshed: false` is the clear skip for `not_applicable` connections
@@ -405,13 +405,15 @@ const scheduleSubscriptionEmit = Effect.fn(
  * rejection instead of each retrying the POST; only an attempt whose request
  * ended (a rejected promise) is rebuilt.
  */
-const inFlightIntegrationTokenRefreshes = new Map<
-	string,
-	Deferred.Deferred<
-		| { ok: true; result: IntegrationTokenRefreshResult }
-		| { ok: false; error: unknown }
-	>
->()
+const inFlightIntegrationTokenRefreshes = new PromiseLruCache<
+	| { ok: true; result: IntegrationTokenRefreshResult }
+	| { ok: false; error: unknown }
+>({
+	ttlMs: Number.POSITIVE_INFINITY,
+	limit: Number.POSITIVE_INFINITY,
+	inFlightWaitMs: Number.POSITIVE_INFINITY,
+	retainSettled: false,
+})
 
 function integrationTokenRefreshDedupeKey(userId: OwnerId, name: string) {
 	return `${userId}\0${name}`
@@ -427,34 +429,17 @@ export const refreshIntegrationTokens = Effect.fn(
 	waitUntil?: (promise: Promise<unknown>) => void
 }): Effect.fn.Return<IntegrationTokenRefreshResult, unknown> {
 	const key = integrationTokenRefreshDedupeKey(input.userId, input.name)
-	const existing = inFlightIntegrationTokenRefreshes.get(key)
-	if (existing) {
-		const outcome = yield* Deferred.await(existing)
-		if (!outcome.ok) return yield* Effect.fail(outcome.error)
-		return outcome.result
-	}
-	const deferred = yield* Deferred.make<
-		| { ok: true; result: IntegrationTokenRefreshResult }
-		| { ok: false; error: unknown }
-	>()
-	inFlightIntegrationTokenRefreshes.set(key, deferred)
-	const outcome = yield* Effect.exit(
-		refreshIntegrationTokensAttempt(input),
-	).pipe(
-		Effect.map((exit) =>
-			Exit.isSuccess(exit)
-				? { ok: true as const, result: exit.value }
-				: { ok: false as const, error: Cause.squash(exit.cause) },
-		),
-		Effect.ensuring(
-			Effect.sync(() => {
-				if (inFlightIntegrationTokenRefreshes.get(key) === deferred) {
-					inFlightIntegrationTokenRefreshes.delete(key)
-				}
-			}),
-		),
-	)
-	yield* Deferred.succeed(deferred, outcome)
+	const outcome = yield* inFlightIntegrationTokenRefreshes.getOrCreate({
+		cacheKey: key,
+		create: () =>
+			Effect.exit(refreshIntegrationTokensAttempt(input)).pipe(
+				Effect.map((exit) =>
+					Exit.isSuccess(exit)
+						? { ok: true as const, result: exit.value }
+						: { ok: false as const, error: Cause.squash(exit.cause) },
+				),
+			),
+	})
 	if (!outcome.ok) return yield* Effect.fail(outcome.error)
 	return outcome.result
 })

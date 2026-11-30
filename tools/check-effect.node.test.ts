@@ -112,6 +112,52 @@ const validFallback = false || value
 	expect(result.stdout).toContain('Safety Effect used as a boolean: 7')
 })
 
+test('rejects request-bound Effect state at module scope and in module caches', () => {
+	const result = scanFixture(`import * as Deferred from 'effect/Deferred'
+import * as Effect from 'effect/Effect'
+import * as Ref from 'effect/Ref'
+import * as SynchronizedRef from 'effect/SynchronizedRef'
+const cached = Effect.cached(Effect.succeed(1))
+const cachedWithTtl = Effect.cachedWithTTL(Effect.succeed(1), '1 second')
+const deferred = Deferred.makeUnsafe<number>()
+const ref = Ref.makeUnsafe(0)
+const synchronizedRef = SynchronizedRef.makeUnsafe(0)
+const effects = new Map<string, Effect.Effect<number>>()
+const deferreds = new Map<string, Deferred.Deferred<number>>()
+const isolated = isolateCollection(new Map<string, Ref.Ref<number>>())
+const unknownValues = new Map<string, unknown>()
+function isolateCollection<A>(value: A): A { return value }
+const store = Effect.gen(function* () {
+  const pending = yield* Effect.cached(Effect.succeed(1))
+  effects.set('cached', pending)
+  unknownValues.set('cached', pending)
+})
+const requestLocal = () => {
+  const local = Effect.cached(Effect.succeed(1))
+  return local
+}
+`)
+	expect(result.status).toBe(1)
+	expect(result.stdout).toContain('Safety module-scope Effect state: 9')
+	expect(result.stderr).toContain('module-scope Effect state')
+	expect(result.stderr).toContain('tools/fixture.mts')
+})
+
+test('rejects cached Effects assigned to isolate-scope cache properties', () => {
+	const result = scanFixture(`import * as Effect from 'effect/Effect'
+const caches = new WeakMap<object, { loading?: Effect.Effect<void> }>()
+function update(key: object) {
+  const cache = caches.get(key) ?? {}
+  const loading = Effect.cached(Effect.void)
+  cache.loading = loading as unknown as Effect.Effect<void>
+  caches.set(key, cache)
+}
+`)
+	expect(result.status).toBe(1)
+	expect(result.stdout).toContain('Safety module-scope Effect state: 1')
+	expect(result.stderr).toContain('module-scope Effect state')
+})
+
 test('rejects Effects in the success value of a returned Effect or as failure data', () => {
 	const result = scanFixture(`import * as Effect from 'effect/Effect'
 import { fail as reject, gen as generate } from 'effect/Effect'
