@@ -29,6 +29,7 @@ import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
 import type { PackageAppPath } from '#worker/package-runtime/package-app-serve.ts'
 import { packageAppVisitorConsentRequiredHeader } from '#worker/package-runtime/package-app-synthetic.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 function appNotFound(label: string) {
 	return new McpCallerError(
@@ -221,7 +222,10 @@ export async function assertAppVisitConsent(
 	) {
 		return
 	}
-	const refusal = (await response.json().catch(() => null)) as {
+	const refusal = (await response.json().catch((parseError: unknown) => {
+		reportHandledError('assert-app-visit-consent-refusal-parse', parseError)
+		return null
+	})) as {
 		need?: unknown
 		consent_url?: unknown
 	} | null

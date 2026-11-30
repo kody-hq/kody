@@ -8,6 +8,7 @@ import { cleanupArtifactReposForSource } from '#worker/repo/artifact-repo-cleanu
 import { deleteEntitySource } from '#worker/repo/entity-sources.ts'
 import { deleteUserRepo } from '#worker/repo/user-repos.ts'
 import { resolveOwnedUserRepo } from './resolve-user-repo.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 const repoIdentitySchema = z
 	.object({
@@ -65,12 +66,15 @@ export const repoDeleteCapability = defineDomainCapability(
 				sourceId: source.id,
 			}).then(
 				() => 'ok' as const,
-				() => 'failed' as const,
+				(cleanupError: unknown) => {
+					reportHandledError('repo-delete-artifacts-cleanup', cleanupError)
+					return 'failed' as const
+				},
 			)
 			await deleteEntitySource(ctx.env, {
 				id: source.id,
 				userId: ownerId,
-			}).catch(() => undefined)
+			})
 			await deleteUserRepo(ctx.env.APP_DB, {
 				userId: ownerId,
 				repoId: userRepo.id,

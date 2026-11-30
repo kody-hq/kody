@@ -147,6 +147,7 @@ import {
 	type EvaluationHostSideEffects,
 	type EvaluationSideEffectTracker,
 } from '#mcp/evaluation-side-effects.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 type WorkerLoopbackExports = Exclude<typeof workerExports, undefined>
 
@@ -449,7 +450,10 @@ async function keepHostEvaluationRequestAlive(signal: AbortSignal) {
 				hostEvaluationKeepAliveIntervalMs,
 				signal,
 			)
-		} catch {
+		} catch (error) {
+			if (!signal.aborted) {
+				reportHandledError('keep-host-evaluation-request-alive-wait', error)
+			}
 			return
 		}
 	}

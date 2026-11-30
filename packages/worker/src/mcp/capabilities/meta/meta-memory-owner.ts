@@ -23,6 +23,7 @@ import {
 } from '#mcp/memory/memory-owner.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { requireMcpRequest, requireMcpUser } from './require-user.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export const memoryPersonalOnlyOrgPermission = 'none' as const
 
@@ -95,7 +96,8 @@ async function loadPersonEmail(
 			.bind(personOwnerId)
 			.first<{ email: string | null }>()
 		return row?.email ?? null
-	} catch {
+	} catch (error) {
+		reportHandledError('load-person-email', error)
 		return null
 	}
 }

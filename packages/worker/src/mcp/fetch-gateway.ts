@@ -62,6 +62,7 @@ import {
 	asCallerFacingBodyFillError,
 	expandAsPackageAppAuthority,
 } from '#mcp/secrets/legacy-placeholder-gateway.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 export {
 	expandSecretPlaceholders,
 	GatewayCredentialUnavailableError,
@@ -473,6 +474,7 @@ async function fetchThroughGateway(
 			}
 			if (isApprovedRequestPlacement && credentialClient) {
 				if (isRedirectStatus(upstream.status)) {
+					// A failed cancel only means the upstream is already gone.
 					void upstream.body?.cancel().catch(() => {})
 					throw new CredentialClientError({
 						code: 'invalid_request',
@@ -534,7 +536,11 @@ async function fetchThroughGateway(
 								sessionId: retriedSessionId,
 								rejected: upstream.status === 401,
 							})
-						} catch {
+						} catch (error) {
+							reportHandledError(
+								'fetch-through-gateway-retried-login-session-record',
+								error,
+							)
 							// Backoff bookkeeping only; never fail a completed retry.
 						}
 					}
@@ -740,6 +746,7 @@ async function followRedirectsWithoutCredentialReplay(input: {
 			// Match browser fail-closed on scheme downgrade for followed hops.
 			return response
 		}
+		// A failed cancel only means the upstream is already gone.
 		await response.body?.cancel().catch(() => {})
 		const headers = new Headers(request.headers)
 		if (rewritesToGet) {

@@ -20,6 +20,7 @@ import {
 	memoryContextInputField,
 	resolveConversationId,
 } from '#mcp/tools/tool-call-context.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 const defaultSearchLimit = 15
 const maxSearchLimit = 100
@@ -297,7 +298,8 @@ async function searchContextNotices(ctx: CapabilityContext) {
 				`${ctx.callerContext.baseUrl}${orgResourcePath(slug, 'execution-contexts', notice.contextId)}`,
 			),
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('search-context-notices', error)
 		return []
 	}
 }

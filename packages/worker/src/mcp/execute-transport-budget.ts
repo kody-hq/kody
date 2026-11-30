@@ -139,6 +139,10 @@ export type TransportWorkPeek<T> =
  * Race `work` against the budget and remember a same-turn settlement so the
  * caller can prefer a finished module over a follow handle.
  */
+function transportWorkFailure(error: unknown): TransportWorkPeek<never> {
+	return { ok: false, error }
+}
+
 export function watchExecuteTransport<T>(work: Promise<T>, budgetMs: number) {
 	let latest: TransportWorkPeek<T> | null = null
 	void work.then(
@@ -146,7 +150,7 @@ export function watchExecuteTransport<T>(work: Promise<T>, budgetMs: number) {
 			latest = { ok: true, value }
 		},
 		(error: unknown) => {
-			latest = { ok: false, error }
+			latest = transportWorkFailure(error)
 		},
 	)
 	return {
