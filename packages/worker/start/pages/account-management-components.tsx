@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
+import { Inline, Stack } from '../components/layout.tsx'
 import { useMatches, useRouteContext } from '@tanstack/react-router'
 import type { MatchedPageNavigation } from '../page-navigation.ts'
 import { appShellForMatches } from '../app-shell.ts'
@@ -64,7 +65,7 @@ export {
 /** Shared account section card. */
 const accountSectionCss: CSSObject = {
 	...surfaceCardCss,
-	padding: 'clamp(1rem, 2vw, 1.5rem)',
+	padding: `clamp(${spacing.md}, 2vw, ${spacing.lg})`,
 	scrollMarginTop: '5.5rem',
 	display: 'grid',
 	gap: spacing.md,
@@ -73,8 +74,10 @@ const accountSectionCss: CSSObject = {
 /** `.account-section h2` — display face, quiet weight. */
 const accountSectionTitleCss: CSSObject = {
 	margin: 0,
-	fontSize: '1.25rem',
-	fontWeight: 600,
+	minWidth: 0,
+	overflowWrap: 'anywhere',
+	fontSize: typography.fontSize.lg,
+	fontWeight: typography.fontWeight.semibold,
 	letterSpacing: '-0.014em',
 	color: colors.text,
 	lineHeight: 1.2,
@@ -84,7 +87,7 @@ const accountSectionTitleCss: CSSObject = {
 const accountSectionLedeCss: CSSObject = {
 	margin: 0,
 	color: colors.textMuted,
-	fontSize: '0.98rem',
+	fontSize: typography.fontSize.base,
 	maxWidth: '60ch',
 	textWrap: 'balance' as const,
 }
@@ -95,7 +98,7 @@ const accountSectionLedeCss: CSSObject = {
 export const accountActionsCss: CSSObject = {
 	display: 'flex',
 	flexWrap: 'wrap' as const,
-	gap: '0.7rem',
+	gap: spacing.sm,
 }
 
 /** `.account-more` — quiet green disclosure ("Change email"). */
@@ -107,13 +110,13 @@ export const accountDisclosureCss: CSSObject = {
 		width: 'fit-content',
 		minHeight: '44px',
 		boxSizing: 'border-box' as const,
-		paddingBlock: '0.55rem',
+		paddingBlock: spacing.sm,
 		transition: `color ${transitions.fast}`,
 	},
 	[hoverMq]: {
 		'& > summary:hover': { color: colors.text },
 	},
-	'&[open] > summary': { marginBottom: '0.4rem' },
+	'&[open] > summary': { marginBottom: spacing.sm },
 	'& > :not(summary)': {
 		'@media (prefers-reduced-motion: no-preference)': {
 			transition: `opacity 200ms ${transitions.easeOut}, translate 200ms ${transitions.easeOut}`,
@@ -196,7 +199,7 @@ export function AccountManagementShell(props: AccountManagementShellProps) {
 				...(hasNavigation
 					? {
 							gridTemplateColumns: '200px minmax(0, 1fr)',
-							columnGap: 'clamp(2rem, 5vw, 4.5rem)',
+							columnGap: `clamp(${spacing.xl}, 5vw, calc(${spacing['2xl']} + ${spacing.lg}))`,
 						}
 					: {}),
 				[accountManagementNarrowMq]: { gridTemplateColumns: 'minmax(0, 1fr)' },
@@ -245,7 +248,7 @@ export function ShellWorkspaceSwitcher({
 			data-rail-switcher
 			css={{
 				flexShrink: 0,
-				padding: '0 1rem 0.75rem',
+				padding: `0 ${spacing.md} ${spacing.md}`,
 				transition: 'padding 240ms cubic-bezier(.22,1,.36,1)',
 				// Narrow layouts use the drawer switcher inside the mobile menu.
 				[accountManagementNarrowMq]: { display: 'none' },
@@ -275,7 +278,9 @@ export function ShellNavigation({
 			data-account-navigation
 			css={{
 				minWidth: 0,
-				[accountManagementNarrowMq]: { paddingTop: 'clamp(2rem, 5vw, 3.5rem)' },
+				[accountManagementNarrowMq]: {
+					paddingTop: `clamp(${spacing.xl}, 5vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
+				},
 			}}
 		>
 			<AccountManagementLinkNav
@@ -328,16 +333,9 @@ export function AccountManagementHeader(props: AccountManagementHeaderProps) {
 				flexWrap: 'wrap',
 			}}
 		>
-			<div css={{ display: 'grid', gap: '0.6rem', minWidth: 0 }}>
+			<Stack gap="sm" css={{ minWidth: 0 }}>
 				{props.eyebrow ?? null}
-				<div
-					css={{
-						display: 'flex',
-						alignItems: 'center',
-						gap: '0.15rem',
-						minWidth: 0,
-					}}
-				>
+				<Inline gap="xs" wrap={false}>
 					<h1
 						css={{
 							fontSize: 'clamp(1.75rem, 3vw, 2rem)',
@@ -351,24 +349,14 @@ export function AccountManagementHeader(props: AccountManagementHeaderProps) {
 						{props.title}
 					</h1>
 					{props.titleAside ?? null}
-				</div>
+				</Inline>
 				{props.description ? (
 					<p css={{ color: colors.textMuted, margin: 0 }}>
 						{props.description}
 					</p>
 				) : null}
-			</div>
-			{props.actions ? (
-				<div
-					css={{
-						display: 'flex',
-						gap: spacing.sm,
-						flexWrap: 'wrap',
-					}}
-				>
-					{props.actions}
-				</div>
-			) : null}
+			</Stack>
+			{props.actions ? <Inline>{props.actions}</Inline> : null}
 		</header>
 	)
 }
@@ -652,19 +640,19 @@ export function AccountManagementPanel(props: AccountManagementPanelProps) {
 	const content = () => (
 		<>
 			{props.title || props.description || props.actions ? (
-				<div css={{ display: 'grid', gap: '0.6rem' }}>
+				<Stack gap="sm">
 					{props.actions ? (
-						<div css={accountSectionHeadRowCss}>
+						<Inline justify="between" gap="sm">
 							{title}
-							<div css={accountSectionHeadActionsCss}>{props.actions}</div>
-						</div>
+							<Inline>{props.actions}</Inline>
+						</Inline>
 					) : (
 						title
 					)}
 					{props.description ? (
 						<p css={accountSectionLedeCss}>{props.description}</p>
 					) : null}
-				</div>
+				</Stack>
 			) : null}
 			{props.children}
 		</>
@@ -697,23 +685,6 @@ export function AccountManagementPanel(props: AccountManagementPanelProps) {
 			{content()}
 		</section>
 	)
-}
-
-const accountSectionHeadRowCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	justifyContent: 'space-between',
-	flexWrap: 'wrap',
-	gap: `${spacing.sm} ${spacing.md}`,
-	minWidth: 0,
-	'& > h2': { minWidth: 0, overflowWrap: 'anywhere' },
-}
-
-const accountSectionHeadActionsCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	flexWrap: 'wrap',
-	gap: spacing.sm,
 }
 
 /** Warning edge on the shared card; the copy carries the message. */
@@ -792,7 +763,7 @@ export function IdValue(props: {
 			css={{
 				display: 'flex',
 				alignItems: 'center',
-				gap: '0.35rem',
+				gap: spacing.xs,
 				minWidth: 0,
 			}}
 		>
@@ -806,7 +777,7 @@ export function IdValue(props: {
 					userSelect: 'all',
 					fontFamily: 'monospace',
 					fontSize: typography.fontSize.sm,
-					padding: '0.2rem 0.42rem',
+					padding: `${spacing.xs} ${spacing.sm}`,
 					borderRadius: radius.sm,
 					border: `1px solid ${colors.border}`,
 					backgroundColor: colors.background,
