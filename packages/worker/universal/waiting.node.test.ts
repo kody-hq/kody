@@ -87,7 +87,7 @@ test('waiting groups open merge requests into one item per package', () => {
 			why: 'Review the proposed branch changes before they are merged into the default branch.',
 			who: 'you',
 			doLabel: 'Review merge requests',
-			href: '/@acme/docs',
+			href: '/@acme/docs/merge-requests',
 			severity: 'degraded',
 		},
 		{
@@ -97,7 +97,7 @@ test('waiting groups open merge requests into one item per package', () => {
 			why: 'Review the proposed branch changes before they are merged into the default branch.',
 			who: 'you',
 			doLabel: 'Review merge requests',
-			href: '/@acme/site',
+			href: '/@acme/site/merge-requests',
 			severity: 'degraded',
 		},
 	])

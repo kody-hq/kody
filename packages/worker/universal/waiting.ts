@@ -438,11 +438,11 @@ export function buildWaitingItems(
 			who: 'you',
 			doLabel: 'Review merge requests',
 			href: scope
-				? routes.communityPackage.href({
+				? routes.communityPackageMergeRequests.href({
 						username: scope.ownerUsername,
 						kodyId: scope.kodyId,
 					})
-				: routes.communityPackage.href({
+				: routes.communityPackageMergeRequests.href({
 						username: signals.username,
 						kodyId: pkg.kodyId,
 					}),

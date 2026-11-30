@@ -22,6 +22,11 @@ import { recordServerTiming } from '#worker/request-context.ts'
 import { getCommunityListingById } from '#worker/community/repo.ts'
 import { loadPublicPackageSecurityAudit } from '#worker/package-capabilities/security-audit-state.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
+import {
+	listPackageMergeRequestsForPackage,
+	packageBranchList,
+} from '#app/package-merge-requests.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { ServerTimingEntry } from '#worker/server-timing.ts'
 export async function highlightReadmeFences(
 	env: Env,
@@ -182,6 +187,11 @@ export async function loadCommunityPackagePayload(input: {
 	const { env, request } = input
 	const page = await loadPackagePage(input)
 	if (page.kind !== 'page') return page
+	const pendingChanges = await loadPackagePendingChanges({
+		env,
+		request,
+		page,
+	})
 	const serverTiming: Array<ServerTimingEntry> = []
 	const [readme, hasAgentsDocs, securityAudit] = await Promise.all([
 		readmeForPackagePage(
@@ -255,7 +265,63 @@ export async function loadCommunityPackagePayload(input: {
 			isPrivate: packagePageIsPrivate(page),
 			invocationUrlOrigin: page.invocationUrlOrigin,
 			securityAudit,
+			...(pendingChanges ? { pendingChanges } : {}),
 		},
+	}
+}
+
+async function loadPackagePendingChanges(input: {
+	env: Env
+	request: Request
+	page: Extract<Awaited<ReturnType<typeof loadPackagePage>>, { kind: 'page' }>
+}) {
+	const { page } = input
+	if (!page.viewerCanManage || !page.ownerPackage?.id) return null
+	const viewer = await readAuthenticatedAppUser(input.request, input.env)
+	if (!viewer) return null
+	try {
+		const [requests, branches] = await Promise.all([
+			listPackageMergeRequestsForPackage({
+				env: input.env,
+				ownerUserId: page.ownerUserId,
+				packageId: page.ownerPackage.id,
+				actorUserId: viewer.mcpUser.userId,
+				status: 'open',
+			}),
+			packageBranchList({
+				env: input.env,
+				ownerUserId: page.ownerUserId,
+				packageId: page.ownerPackage.id,
+				actorUserId: viewer.mcpUser.userId,
+			}),
+		])
+		const requestedBranches = new Set(requests.map((request) => request.branch))
+		return {
+			packageId: page.ownerPackage.id,
+			openCount: requests.length,
+			openRequests: requests.slice(0, 3).map((request) => ({
+				id: request.id,
+				title: request.title,
+				branch: request.branch,
+			})),
+			branchesWithoutRequests: branches
+				.filter(
+					(branch) =>
+						!branch.default &&
+						!requestedBranches.has(branch.branch) &&
+						!branch.branch.startsWith('kody/') &&
+						!branch.branch.startsWith('sessions/') &&
+						branch.branch !== 'kody-published' &&
+						branch.branch !== 'kody-source-repair',
+				)
+				.map((branch) => ({
+					branch: branch.branch,
+					commit: branch.commit,
+				})),
+		}
+	} catch (error) {
+		reportHandledError('load-package-pending-changes', error)
+		return null
 	}
 }
 

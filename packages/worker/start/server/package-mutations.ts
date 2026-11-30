@@ -113,6 +113,33 @@ export const setPackageVisibility = createServerFn({ method: 'POST' })
 		})
 	})
 
+export const setPackageCodemodsOptOut = createServerFn({ method: 'POST' })
+	.validator(
+		z.object({
+			packageId: z.string().trim().min(1),
+			optedOut: z.boolean(),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const [
+			{ withWebsiteMutation },
+			{ setAccountPackageCodemodsOptOut },
+			{ setResponseStatus },
+		] = await Promise.all([
+			import('./mutation-context.ts'),
+			import('../../src/app/account-package-codemods-opt-out.ts'),
+			import('@tanstack/react-start/server'),
+		])
+		return withWebsiteMutation({}, async (context) => {
+			const result = await setAccountPackageCodemodsOptOut({
+				...context,
+				...data,
+			})
+			setResponseStatus(result.status)
+			return result.data
+		})
+	})
+
 export const setPackageInternetVisible = createServerFn({ method: 'POST' })
 	.validator(
 		z.object({
@@ -331,6 +358,97 @@ export const rejectPackageMergeRequest = createServerFn({ method: 'POST' })
 			})
 			setResponseStatus(200)
 			return result
+		})
+	})
+
+export const updatePackageMergeRequestDescription = createServerFn({
+	method: 'POST',
+})
+	.validator(
+		z.strictObject({
+			packageId: z.string().trim().min(1),
+			requestId: z.string().trim().min(1),
+			description: z.string().max(20_000),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const [
+			{ withWebsiteMutation },
+			{ getPackageMergeRequestForPackage, updatePackageMergeRequest },
+			{ getSavedPackageByIdInAnyOrg },
+		] = await Promise.all([
+			import('./mutation-context.ts'),
+			import('../../src/app/package-merge-requests.ts'),
+			import('../../src/package-registry/repo.ts'),
+		])
+		return withWebsiteMutation({}, async (context) => {
+			const savedPackage = await getSavedPackageByIdInAnyOrg(
+				context.env.APP_DB,
+				data.packageId,
+			)
+			if (!savedPackage) throw new Error('Package not found.')
+			const current = await getPackageMergeRequestForPackage({
+				env: context.env,
+				ownerUserId: savedPackage.userId,
+				packageId: data.packageId,
+				actorUserId: context.user.mcpUser.userId,
+				requestId: data.requestId,
+			})
+			if (!current.canEditDescription) {
+				throw new Error('You cannot edit this merge request.')
+			}
+			return await updatePackageMergeRequest({
+				env: context.env,
+				ownerUserId: savedPackage.userId,
+				packageId: data.packageId,
+				actorUserId: context.user.mcpUser.userId,
+				requestId: data.requestId,
+				title: current.title,
+				description: data.description,
+			})
+		})
+	})
+
+export const openPackageMergeRequestFromWebsite = createServerFn({
+	method: 'POST',
+})
+	.validator(
+		z.strictObject({
+			packageId: z.string().trim().min(1),
+			branch: z.string().trim().min(1),
+			title: z.string().trim().min(1).max(200),
+			description: z.string().max(20_000).optional(),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const [
+			{ withWebsiteMutation },
+			{ openPackageMergeRequest: open },
+			{ getSavedPackageByIdInAnyOrg },
+			{ setResponseStatus },
+		] = await Promise.all([
+			import('./mutation-context.ts'),
+			import('../../src/app/package-merge-requests.ts'),
+			import('../../src/package-registry/repo.ts'),
+			import('@tanstack/react-start/server'),
+		])
+		return withWebsiteMutation({}, async (context) => {
+			const savedPackage = await getSavedPackageByIdInAnyOrg(
+				context.env.APP_DB,
+				data.packageId,
+			)
+			if (!savedPackage) throw new Error('Package not found.')
+			const request = await open({
+				env: context.env,
+				ownerUserId: savedPackage.userId,
+				packageId: savedPackage.id,
+				actorUserId: context.user.mcpUser.userId,
+				branch: data.branch,
+				title: data.title,
+				description: data.description,
+			})
+			setResponseStatus(201)
+			return request
 		})
 	})
 

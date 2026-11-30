@@ -2429,6 +2429,7 @@ export type AccountPackageListItem = {
 	hasApp: boolean
 	sourceId: string
 	lockedAt: string | null
+	codemodsOptedOutAt: string | null
 	createdAt: string
 	updatedAt: string
 	hidden: boolean
@@ -2565,7 +2566,7 @@ export type AccountPackagePublishDiffBinary = {
 	wasm: { imports: Array<string>; exports: Array<string> } | null
 }
 
-type AccountPackagePublishDiffFile = {
+export type AccountPackagePublishDiffFile = {
 	path: string
 	status: 'added' | 'removed' | 'modified'
 	patch: string | null
@@ -2574,6 +2575,50 @@ type AccountPackagePublishDiffFile = {
 		before: AccountPackagePublishDiffBinary | null
 		after: AccountPackagePublishDiffBinary | null
 	}
+}
+
+export type PackageMergeRequestReviewData = {
+	id: string
+	packageId: string
+	ownerUserId: string
+	branch: string
+	baseCommit: string
+	headCommit: string
+	title: string
+	description: string
+	requestedByUserId: string
+	requestedByLabel: string
+	codemodId: string | null
+	kody_migration: { codemod_id: string } | null
+	status: 'open' | 'merged' | 'rejected' | 'closed'
+	rejectReason: string | null
+	resolvedByUserId: string | null
+	mergedCommit: string | null
+	createdAt: string
+	resolvedAt: string | null
+	canEditDescription?: boolean
+}
+
+export type PackageMergeRequestsLoaderData = {
+	package: { id: string; name: string }
+	requests: Array<PackageMergeRequestReviewData>
+}
+
+export type PackageMergeRequestDetailLoaderData = {
+	package: {
+		id: string
+		name: string
+		lockedAt: string | null
+		publishedCommit: string | null
+	}
+	request: PackageMergeRequestReviewData
+	diff: {
+		files: Array<AccountPackagePublishDiffFile>
+		omittedCount: number
+	}
+	diffAvailable: boolean
+	viewerCanPublish: boolean
+	viewerCanReject: boolean
 }
 
 /** Catalog listing pin lags the package runtime published commit. */

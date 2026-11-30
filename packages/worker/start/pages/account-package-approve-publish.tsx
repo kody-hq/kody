@@ -9,7 +9,6 @@ import { ErrorAgentPromptButton } from '../components/error-agent-prompt-button.
 import { buildHumanApprovalErrorAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
 import { usePackageMutation } from '../package-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
-import type { CSSObject } from '@emotion/react'
 import { useState, useRef, type ReactNode } from 'react'
 import { shortCommunityCommit } from '#universal/community-display.ts'
 import { useRouter } from '@tanstack/react-router'
@@ -27,12 +26,12 @@ import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import type {
 	AccountPackageListingBehindHint,
 	AccountPackageApprovePublishLoaderData,
-	AccountPackagePublishDiffBinary,
 } from '#universal/loader-data.ts'
 import {
 	PublishChecksPanel,
 	usePublishCommitChecks,
 } from './account-package-publish-checks.tsx'
+import { PublishDiffList } from '../components/publish-diff-list.tsx'
 function approvePublishDetailItems(
 	payload: AccountPackageApprovePublishLoaderData,
 ) {
@@ -358,142 +357,15 @@ export function AccountPackageApprovePublishRoute({
 							Browse published files
 						</Button>
 					</div>
-					<section
-						data-testid="package-publish-diff"
-						css={{ display: 'grid', gap: spacing.sm }}
-					>
-						<h3
-							css={{
-								margin: 0,
-								fontSize: typography.fontSize.base,
-								fontWeight: typography.fontWeight.semibold,
-								color: colors.text,
-							}}
-						>
-							{payload.alreadyPublished
-								? 'No unpublished changes'
-								: payload.diff.files.length === 0
-									? 'Could not load a file diff for these commits'
-									: `${payload.diff.files.length} file${payload.diff.files.length === 1 ? '' : 's'} changed`}
-						</h3>
-						{payload.diff.omittedCount > 0 ? (
-							<p css={{ margin: 0, color: colors.textMuted }}>
-								{payload.diff.omittedCount} more file
-								{payload.diff.omittedCount === 1 ? '' : 's'} omitted.
-							</p>
-						) : null}
-						{payload.diff.files.map((file) => (
-							<details
-								key={file.path}
-								data-testid="package-publish-diff-file"
-								data-status={file.status}
-								css={diffFileCss}
-							>
-								<summary css={diffSummaryCss}>
-									<span css={diffStatusCss}>{file.status}</span>
-									<code>{file.path}</code>
-								</summary>
-								{file.binary ? (
-									<PublishDiffBinaryChange binary={file.binary} />
-								) : file.patch ? (
-									<pre css={diffPatchCss}>{file.patch}</pre>
-								) : (
-									<p css={{ margin: 0, color: colors.textMuted }}>
-										Preview unavailable for this file.
-									</p>
-								)}
-							</details>
-						))}
-					</section>
+					<PublishDiffList
+						files={payload.diff.files}
+						omittedCount={payload.diff.omittedCount}
+						heading={
+							payload.alreadyPublished ? 'No unpublished changes' : undefined
+						}
+					/>
 				</section>
 			) : null}
 		</AccountManagementShell>
 	)
-}
-
-function shortBinaryHash(binary: AccountPackagePublishDiffBinary | null) {
-	return binary ? binary.sha256.slice(0, 12) : 'none'
-}
-
-function PublishDiffBinaryChange({
-	binary,
-}: {
-	binary: NonNullable<
-		AccountPackageApprovePublishLoaderData['diff']['files'][number]['binary']
-	>
-}) {
-	const current = binary.after ?? binary.before
-	const wasm = binary.after?.wasm ?? null
-	return (
-		<div data-testid="package-publish-diff-binary" css={diffBinaryCss}>
-			<p css={{ margin: 0 }}>
-				Binary changed (<code>{shortBinaryHash(binary.before)}</code> to{' '}
-				<code>{shortBinaryHash(binary.after)}</code>)
-				{current ? `, ${current.byteSize.toLocaleString()} bytes` : ''}
-			</p>
-			{binary.after ? (
-				<p css={{ margin: 0, color: colors.textMuted }}>
-					SHA-256 <code>{binary.after.sha256}</code>
-				</p>
-			) : null}
-			{wasm ? (
-				<p css={{ margin: 0, color: colors.textMuted }}>
-					WebAssembly imports:{' '}
-					{wasm.imports.length > 0 ? wasm.imports.join(', ') : 'none'}. Exports:{' '}
-					{wasm.exports.length > 0 ? wasm.exports.join(', ') : 'none'}.
-				</p>
-			) : null}
-		</div>
-	)
-}
-
-const diffBinaryCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	padding: spacing.sm,
-	borderTop: `1px solid ${colors.border}`,
-	fontSize: typography.fontSize.sm,
-	color: colors.text,
-	'& code': {
-		font: `500 0.8rem/1.3 ${typography.fontFamilyMono}`,
-		wordBreak: 'break-all' as const,
-	},
-}
-
-const diffFileCss: CSSObject = {
-	margin: 0,
-	borderRadius: '0.55rem',
-	border: `1px solid ${colors.border}`,
-	backgroundColor: colors.background,
-}
-
-const diffSummaryCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.xs,
-	padding: `${spacing.xs} ${spacing.sm}`,
-	cursor: 'pointer',
-	color: colors.text,
-	'& code': {
-		font: `500 0.85rem/1.3 ${typography.fontFamilyMono}`,
-	},
-}
-
-const diffStatusCss: CSSObject = {
-	flexShrink: 0,
-	fontSize: typography.fontSize.xs,
-	fontWeight: typography.fontWeight.semibold,
-	textTransform: 'uppercase' as const,
-	letterSpacing: '0.04em',
-	color: colors.textMuted,
-}
-
-const diffPatchCss: CSSObject = {
-	margin: 0,
-	padding: spacing.sm,
-	overflowX: 'auto' as const,
-	borderTop: `1px solid ${colors.border}`,
-	font: `400 0.78rem/1.45 ${typography.fontFamilyMono}`,
-	whiteSpace: 'pre-wrap' as const,
-	color: colors.text,
 }

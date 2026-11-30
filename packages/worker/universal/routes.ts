@@ -425,6 +425,18 @@ export const routes = {
 		href: (params: { username: string | number; kodyId: string | number }) =>
 			`/@${segment(params.username)}/${segment(params.kodyId)}`,
 	},
+	communityPackageMergeRequests: {
+		href: (params: { username: string | number; kodyId: string | number }) =>
+			`/@${segment(params.username)}/${segment(params.kodyId)}/merge-requests`,
+	},
+	communityPackageMergeRequest: {
+		href: (params: {
+			username: string | number
+			kodyId: string | number
+			requestId: string | number
+		}) =>
+			`/@${segment(params.username)}/${segment(params.kodyId)}/merge-requests/${segment(params.requestId)}`,
+	},
 	communityPackageFiles: {
 		href: (params: {
 			username: string | number
