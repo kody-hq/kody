@@ -301,7 +301,8 @@ export async function claimEntitySourcePublishAttempt(
 }
 
 /**
- * Move the pointer only while the caller still owns the latest claimed publish attempt.
+ * Move the pointer from the expected commit for the latest claimed attempt.
+ * Record that attempt even when the commit is unchanged.
  */
 export async function moveEntitySourcePublishedCommit(
 	db: D1Database,
@@ -345,6 +346,7 @@ export async function moveEntitySourcePublishedCommit(
 	return (result.meta.changes ?? 0) > 0
 }
 
+/** Restore the prior pointer if this attempt still owns its last move. */
 export async function revertEntitySourcePublishedCommitTo(
 	db: D1Database,
 	input: {

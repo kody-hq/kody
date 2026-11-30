@@ -676,9 +676,10 @@ esbuild for targets whose reachable inputs and bundler root config are unchanged
 versus the previous published snapshot, and copies those artifacts onto the new
 commit key so the identity row never points at a hole. Shared modules, stale
 captured `kody:@` dependency commits, missing prior artifacts, first publish,
-force, and mismatched `already_published` snapshot rewrites still rebuild. Same
-tip + current `publishChecksVersion` is a true no-op (skips checks). Same tip
-with a missing or older stored checker version re-runs authoring checks,
+force, and mismatched `already_published` snapshot rewrites still rebuild. The
+same tip with a current `publishChecksVersion` skips checks unless an explicit
+app publish requests a profile refresh or an admin repair resumes finalize. The
+same tip with a missing or older checker version re-runs authoring checks,
 refreshes the credential stamp, writes the current checks version, and returns
 `already_published` with `checks_rerun: true` (no tip move, no follower notify).
 Check failures before promotion return the failed checks and do not mutate D1,
@@ -723,6 +724,18 @@ reconcile state. Locked packages are skipped so reconcile cannot bypass the
 website gate. `entity_sources.last_external_check_at` throttles the scan. At
 03:00 UTC the job also asks each checked repo to revoke expired Artifacts tokens
 through `revokeStaleArtifactsTokens`.
+
+### External clone limits
+
+External publish uses a shallow, in-memory checkout rather than the interactive
+repo session's SQLite workspace. The clone caps the upload-pack response at 20
+MiB, before `.kodyignore` applies. A separate 32 MiB cap applies to the
+collected source snapshot. For an oversized clone, the error can name the
+largest tracked files found by the
+[streaming pack scanner](../../packages/worker/src/repo/publish-clone-pack-scan.ts).
+See the
+[clone implementation](../../packages/worker/src/repo/external-publish-clone.ts)
+for checkout, history deepening, and size hints.
 
 ## Search and discovery
 

@@ -512,7 +512,10 @@ export async function createGuestAccount(input: {
 	throw lastError
 }
 
-/** Statements that turn a guest into a regular account (claim). */
+/**
+ * Finalize an in-place claim or merge. Check changes at claimStatementIndex
+ * after batching these statements to tell whether the claim was recorded.
+ */
 export function guestConversionStatements(
 	db: D1Database,
 	input: {

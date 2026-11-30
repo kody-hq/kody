@@ -51,7 +51,8 @@ export const externalPublishSnapshotMaxTotalBytes = 32 * 1024 * 1024
 /**
  * isomorphic-git holds several copies of the pack while it indexes a clone,
  * so a pack much past this resets the isolate before checkout. The clone
- * stops at this many response bytes and names the largest tracked files.
+ * stops receiving data at this limit. The
+ * {@link createUploadPackScanner} can read farther to collect file-size hints.
  */
 export const externalPublishCloneMaxResponseBytes = 20 * 1024 * 1024
 /** Bytes read past the clone limit to finish listing tracked file sizes. */
@@ -318,6 +319,7 @@ function buildPublishWorkspaceFromCheckout(input: {
 	}
 }
 
+/** Clone and check out a publish commit in an ephemeral, in-memory workspace. */
 export async function cloneExternalPublishWorkspace(input: {
 	remote: string
 	token: string

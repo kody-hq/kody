@@ -23,6 +23,10 @@ silent mistakes writing Effect and caught fewer reading it. Maybe that's a
 "skills issue," as I put it that night, but agents write Kody's code now, and
 agents do better without Effect, so we closed the PR.
 
+Jump to [the slice trials](#seven-rounds-on-slices),
+[how we ran the comparison](#how-we-kept-it-honest), [the scores](#the-scores),
+or [what we fixed in Kody](#what-we-fixed-in-kody-because-of-this).
+
 ## I wanted Effect to win
 
 I'm not writing Kody's code by hand anymore. My agents are. So picking a library
