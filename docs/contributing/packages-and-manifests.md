@@ -728,12 +728,12 @@ through `revokeStaleArtifactsTokens`.
 ### External clone limits
 
 External publish uses a shallow, in-memory checkout rather than the interactive
-repo session's SQLite workspace. The clone caps the upload-pack response at 20
-MiB, before `.kodyignore` applies. A separate 32 MiB cap applies to the
-collected source snapshot. For an oversized clone, the error can name the
-largest tracked files found by the
-[streaming pack scanner](../../packages/worker/src/repo/publish-clone-pack-scan.ts).
-See the
+repo session's SQLite workspace. The initial clone receives at most 20 MiB of
+upload-pack response data, before `.kodyignore` applies. The
+[streaming pack scanner](../../packages/worker/src/repo/publish-clone-pack-scan.ts)
+can keep reading past that limit to name large tracked files in the error.
+Deepening fetches history separately. A separate 32 MiB cap applies to the
+collected source snapshot. See the
 [clone implementation](../../packages/worker/src/repo/external-publish-clone.ts)
 for checkout, history deepening, and size hints.
 
