@@ -6,7 +6,7 @@ import {
 	type Hotkey,
 } from '@tanstack/react-hotkeys'
 import { z } from 'zod'
-import { commandHotkeys } from './hotkeys.ts'
+import { appHotkeys } from './hotkeys.ts'
 const hotkey = z.custom<Hotkey>(
 	(value) =>
 		(typeof value === 'string' ||
@@ -29,7 +29,7 @@ export function ShortcutProvider({
 				JSON.parse(localStorage.getItem(key) ?? '{}'),
 			)
 			return Object.fromEntries(
-				Object.entries(parsed).filter(([id]) => id in commandHotkeys),
+				Object.entries(parsed).filter(([id]) => id in appHotkeys),
 			)
 		} catch {
 			return {}
@@ -37,7 +37,7 @@ export function ShortcutProvider({
 	})
 	return (
 		<HotkeysProvider
-			appHotkeys={commandHotkeys}
+			appHotkeys={appHotkeys}
 			customHotkeys={custom}
 			onCustomHotkeysChange={(next) => {
 				setCustom(next)

@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { ShortcutContext } from '../commands/shortcut-context.tsx'
+import { appHotkeys } from '../commands/hotkeys.ts'
 import type { RefObject } from 'react'
 import { formatForDisplay, useHotkeys } from '@tanstack/react-hotkeys'
 import { colors } from '#universal/styles/tokens.ts'
@@ -37,24 +39,20 @@ export function WorkspaceViewControls({
 	useHotkeys(
 		[
 			{
-				hotkey: 'Mod+Alt+1',
+				hotkey: appHotkeys['files.viewColumns'],
 				callback: () => changeView('columns'),
-				options: { meta: { name: 'Column view' } },
 			},
 			{
-				hotkey: 'Mod+Alt+2',
+				hotkey: appHotkeys['files.viewIcons'],
 				callback: () => changeView('icons'),
-				options: { meta: { name: 'Icon view' } },
 			},
 			{
-				hotkey: 'Mod+Alt+4',
+				hotkey: appHotkeys['files.viewGallery'],
 				callback: () => changeView('gallery'),
-				options: { meta: { name: 'Gallery view' } },
 			},
 			{
-				hotkey: 'Mod+Alt+3',
+				hotkey: appHotkeys['files.viewList'],
 				callback: () => changeView('list'),
-				options: { meta: { name: 'Detailed list view' } },
 			},
 		],
 		{ target: browserRoot, ignoreInputs: true, ignoreDefaultPrevented: true },
@@ -65,6 +63,7 @@ export function WorkspaceViewControls({
 			aria-label="View mode"
 			css={{ display: 'flex', gap: 1, flexShrink: 0 }}
 		>
+			<ShortcutContext id="files" />
 			{(['columns', 'icons', 'list', 'gallery'] as const).map((mode) => (
 				<button
 					key={mode}
