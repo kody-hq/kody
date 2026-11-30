@@ -22,7 +22,7 @@ import {
 	createKvCachifiedCache,
 	derivedCacheKeyPrefix,
 } from '#worker/kv-cachified.ts'
-import { deleteKvKeys } from '#worker/kv-delete.ts'
+import { deleteAllKvKeys } from '#worker/kv-delete.ts'
 import { readFirstArtifactFileAtCommit } from '#worker/repo/artifact-file.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import {
@@ -237,7 +237,7 @@ export const deleteCommunityIconAssets = Effect.fn(
 			const keepCurrentVersion = prefix.includes(
 				`community-icon:v${communityIconVersion}:`,
 			)
-			yield* deleteKvKeys(
+			yield* deleteAllKvKeys(
 				input.env.BUNDLE_ARTIFACTS_KV,
 				page.keys
 					.map((key) => key.name)

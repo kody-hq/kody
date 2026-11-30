@@ -28,7 +28,7 @@ import {
 	createKvCachifiedCache,
 	derivedCacheKeyPrefix,
 } from '#worker/kv-cachified.ts'
-import { deleteKvKeys } from '#worker/kv-delete.ts'
+import { deleteAllKvKeys } from '#worker/kv-delete.ts'
 import { readFirstArtifactFileAtCommit } from './artifact-file.ts'
 import { updateEntitySource } from './entity-sources.ts'
 import {
@@ -223,7 +223,7 @@ export const deleteIdentityIconAssets = Effect.fn(
 					cursor,
 				}),
 			).pipe(Effect.mapError(outboundCause))
-			yield* deleteKvKeys(
+			yield* deleteAllKvKeys(
 				input.env.BUNDLE_ARTIFACTS_KV,
 				page.keys
 					.map((key) => key.name)
