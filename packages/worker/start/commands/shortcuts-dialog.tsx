@@ -194,7 +194,7 @@ const spokenKeys: Record<string, string> = {
 }
 
 /** One shortcut as keycaps, with the spoken form for screen readers. */
-export function Combo({ hotkey }: { hotkey: Hotkey }) {
+function Combo({ hotkey }: { hotkey: Hotkey }) {
 	const steps = Array.isArray(hotkey) ? hotkey : [hotkey]
 	const spoken = steps
 		.map((step) =>

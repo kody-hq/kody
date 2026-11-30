@@ -40,7 +40,7 @@ type StaticShortcut = {
  * slide viewer frame, and the Kody Desktop menu. They are listed in the
  * dialog and stay registered where they run.
  */
-export const staticShortcuts: StaticShortcut[] = [
+const staticShortcuts: StaticShortcut[] = [
 	{
 		context: 'editor',
 		action: 'Bold, italic, underline',
