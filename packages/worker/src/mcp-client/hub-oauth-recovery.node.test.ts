@@ -1483,6 +1483,20 @@ test('a silent server/discover probe retries initialize on add, reconnect, and O
 	)
 })
 
+test('refresh recovers a previously ready connector whose probe goes silent', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const { hub, manager } = createHub()
+	const connection = await seedReadyHomeServer(hub, manager)
+	connection.options.client = { ...autoClient }
+	connection.connectionState = 'disconnected'
+	manager.connectBehavior = 'probe-silent'
+	manager.discoverSucceedsOn = 'legacy'
+
+	const refreshed = await hub.refreshServer({ serverId: 'server-1' })
+	expect(refreshed.state).toBe('ready')
+	expect(manager.connectModes).toEqual(['auto', 'legacy'])
+})
+
 const preRegisteredClientKey = 'mcp-oauth-preregistered-client:server-1'
 
 function sealedClient(clientId: string) {

@@ -733,6 +733,7 @@ class McpClientHubBase extends DurableObject<Env> {
 			await this.observeServer({
 				serverId: row.id,
 				serverName: row.name,
+				withHandshakeFallback: true,
 			})
 			return await this.finishConnectResult(input.serverId, before)
 		})
@@ -2084,12 +2085,20 @@ class McpClientHubBase extends DurableObject<Env> {
 		await this.oauthStorage.put(entries)
 	}
 
-	private async lightweightReconnectServer(serverId: string) {
+	/**
+	 * `withHandshakeFallback` only under the server operation lock: snapshot
+	 * recovery runs without it, and a registration swap there could undo a
+	 * concurrent remove.
+	 */
+	private async lightweightReconnectServer(
+		serverId: string,
+		withHandshakeFallback: boolean,
+	) {
 		const before = await this.readTokenPresence(serverId)
 		this.clearSessionBeforeConnect(serverId)
-		// Snapshot recovery runs outside the server operation lock, so it must
-		// not swap the registration (a concurrent remove would be undone).
-		const connected = await this.connectToServerSerialized(serverId)
+		const connected = withHandshakeFallback
+			? await this.connectToServerWithHandshakeFallback(serverId)
+			: await this.connectToServerSerialized(serverId)
 		if (connected.state === 'connected') {
 			await this.manager.discoverIfConnected(serverId, {
 				timeoutMs: mcpLightweightReconnectDiscoverTimeoutMs,
@@ -2098,7 +2107,10 @@ class McpClientHubBase extends DurableObject<Env> {
 		return await this.finishConnectResult(serverId, before)
 	}
 
-	private async recoverUnavailableServer(serverId: string) {
+	private async recoverUnavailableServer(
+		serverId: string,
+		withHandshakeFallback: boolean,
+	) {
 		for (
 			let attempt = 0;
 			attempt < mcpLightweightReconnectAttempts;
@@ -2111,7 +2123,10 @@ class McpClientHubBase extends DurableObject<Env> {
 				}
 			}
 			try {
-				const result = await this.lightweightReconnectServer(serverId)
+				const result = await this.lightweightReconnectServer(
+					serverId,
+					withHandshakeFallback,
+				)
 				if (result.state === 'ready' || result.state === 'authenticating') {
 					return
 				}
@@ -2121,7 +2136,11 @@ class McpClientHubBase extends DurableObject<Env> {
 		}
 	}
 
-	private async observeServer(input: { serverId: string; serverName: string }) {
+	private async observeServer(input: {
+		serverId: string
+		serverName: string
+		withHandshakeFallback?: boolean
+	}) {
 		const previous = await this.readEpisode(input.serverId)
 		const currentState = this.connectionStateFor(input.serverId)
 		const presence =
@@ -2150,7 +2169,10 @@ class McpClientHubBase extends DurableObject<Env> {
 		let decision = first
 		if (first.shouldRetry) {
 			await this.writeEpisode(input.serverId, first.next)
-			await this.recoverUnavailableServer(input.serverId)
+			await this.recoverUnavailableServer(
+				input.serverId,
+				input.withHandshakeFallback ?? false,
+			)
 			decision = observeMcpConnectionState({
 				previous: first.next,
 				currentState: this.connectionStateFor(input.serverId),
