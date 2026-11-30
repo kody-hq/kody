@@ -60,6 +60,8 @@ export type StartDevRuntimeInput = {
 	/** Built runtime directory (defaults to this package's `dist`). */
 	distDir?: string
 	onLog?: (line: DevRuntimeLogLine) => void
+	/** Human-readable startup phase updates (migrations, workers, serving). */
+	onStatus?: (message: string) => void
 	/** Max wait for the origin `/health`. */
 	readyTimeoutMs?: number
 	/** Opt-in simulations; approximations, not exact Cloudflare timing. */
@@ -658,6 +660,11 @@ export async function startDevRuntime(
 			},
 		})
 		const persist = ['--local', '--persist-to', persistDir]
+		input.onStatus?.(
+			state.apiToken
+				? 'Applying local D1 migrations...'
+				: 'Applying local D1 migrations (first run)...',
+		)
 		for (const [databaseId, migrationsDir] of [
 			['local-app_db', join(distDir, 'migrations', 'app')],
 			['local-audit_db', join(distDir, 'migrations', 'audit')],
@@ -681,6 +688,7 @@ export async function startDevRuntime(
 			state.apiToken = token.token
 			writeLocalState(stateDir, state)
 		}
+		input.onStatus?.('Starting local Kody workers...')
 		const mock = spawnWrangler({
 			args: [
 				'dev',
@@ -735,6 +743,7 @@ export async function startDevRuntime(
 		).catch(() => {})
 		await waitForOk(`${origin}/health`, timeout, kody, () => kodyLogTail)
 		const sessionCookie = await login(origin, state)
+		input.onStatus?.(`Local Kody serving at ${origin}.`)
 		return {
 			origin,
 			username: state.username,

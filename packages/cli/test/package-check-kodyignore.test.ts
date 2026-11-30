@@ -109,35 +109,34 @@ test('tracked dangling or escaping symlinks are rejected unless .kodyignore excl
 		const ignoredTree = await collectPackageCheckFiles(root)
 		assert.equal('video/media' in ignoredTree.files, false)
 
-		// Unignored dangling symlink is rejected with a clear message naming the path.
+		// Unignored dangling symlink is rejected with a clear message naming the path and target.
 		await symlink('../missing-target', join(root, 'src/dangling'))
 		await execFileAsync('git', ['add', 'src/dangling'], { cwd: root })
 		await assert.rejects(
 			() => collectPackageCheckFiles(root),
 			(error: unknown) => {
 				assert.ok(error instanceof Error)
-				assert.match(error.message, /src\/dangling/)
-				assert.match(
+				assert.equal(
 					error.message,
-					/symlink target is missing or outside the clone/,
+					'Tracked symlink `src/dangling` points to `../missing-target`, which is missing from the package (publish clones only files git tracks). Commit the files it points to in its place, remove the symlink from git, or list it in `.kodyignore` next to package.json.',
 				)
 				return true
 			},
 		)
 
-		// Unignored symlink pointing outside the package is rejected the same way.
+		// Unignored symlink pointing outside the package is rejected with the outside-the-package wording.
 		await rm(join(root, 'src/dangling'))
-		await writeFile(join(outside, 'secret.txt'), 'outside\n')
-		await symlink(join(outside, 'secret.txt'), join(root, 'src/escaping'))
+		const outsideTarget = join(outside, 'secret.txt')
+		await writeFile(outsideTarget, 'outside\n')
+		await symlink(outsideTarget, join(root, 'src/escaping'))
 		await execFileAsync('git', ['add', '-A'], { cwd: root })
 		await assert.rejects(
 			() => collectPackageCheckFiles(root),
 			(error: unknown) => {
 				assert.ok(error instanceof Error)
-				assert.match(error.message, /src\/escaping/)
-				assert.match(
+				assert.equal(
 					error.message,
-					/symlink target is missing or outside the clone/,
+					`Tracked symlink \`src/escaping\` points to \`${outsideTarget}\`, which is outside the package (publish clones only files git tracks). Commit the files it points to in its place, remove the symlink from git, or list it in \`.kodyignore\` next to package.json.`,
 				)
 				return true
 			},
