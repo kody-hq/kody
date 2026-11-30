@@ -46,6 +46,7 @@ const { storageQueryCapability } = await import('./storage-query.ts')
 
 const gonePackageId = 'b2fda105-005a-4e2b-9f22-1513b6752da2'
 const plainUuidBucket = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+const savedPackageId = 'c3a1f0d2-7b4e-4c8a-9f21-5d6e7a8b9c0d'
 
 function createContext() {
 	return {
@@ -157,4 +158,31 @@ test('storageQuery keeps plain UUID buckets reachable when no package row exists
 	})
 	expect(mocks.sqlQuery).toHaveBeenCalled()
 	expect(mocks.authorizePackageWrite).not.toHaveBeenCalled()
+})
+
+test('storageQuery and storageExport refuse a saved package bare id and name its package: bucket', async () => {
+	mocks.getSavedPackageById.mockResolvedValue({
+		id: savedPackageId,
+		userId: 'user-1',
+	})
+	mocks.sqlQuery.mockClear()
+	mocks.exportStorage.mockClear()
+	const namesPackageBucket = (error: unknown) =>
+		error instanceof McpCallerError &&
+		error.message.includes(`"${buildPackageStorageId(savedPackageId)}"`)
+
+	await expect(
+		storageQueryCapability.handler(
+			{ storage_id: savedPackageId, query: 'SELECT name FROM sqlite_master' },
+			createContext() as never,
+		),
+	).rejects.toSatisfy(namesPackageBucket)
+	await expect(
+		storageExportCapability.handler(
+			{ storage_id: savedPackageId },
+			createContext() as never,
+		),
+	).rejects.toSatisfy(namesPackageBucket)
+	expect(mocks.sqlQuery).not.toHaveBeenCalled()
+	expect(mocks.exportStorage).not.toHaveBeenCalled()
 })

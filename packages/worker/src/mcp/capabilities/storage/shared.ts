@@ -3,7 +3,12 @@ import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
 
 export const storageIdSchema = z.object({
-	storage_id: z.string().min(1).describe('Durable storage id to inspect.'),
+	storage_id: z
+		.string()
+		.min(1)
+		.describe(
+			"Durable storage id to inspect. A saved package's packageStorage() bucket is package:<packageId>; a bare package id is rejected.",
+		),
 })
 
 export const storageExportOutputSchema = z.object({

@@ -8,6 +8,7 @@ import {
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
+	buildPackageStorageId,
 	isPackageOwnedStorageId,
 	packageIdFromCanonicalPackageStorageId,
 	packageIdFromStorageId,
@@ -76,6 +77,9 @@ export function authorizeCapabilityStorageId(input: {
  * `packageIdFromStorageId` as a best-effort mapper: when a row exists, check
  * the permission; when it does not, leave the bucket reachable so non-package
  * UUID buckets keep working.
+ *
+ * A saved package's bare id is refused: no surface writes that bucket, so it
+ * would open empty and read like a schema problem instead of a wrong id.
  */
 export async function authorizePackageBucketAccess(input: {
 	env: Env
@@ -104,7 +108,18 @@ export async function authorizePackageBucketAccess(input: {
 	}
 	if (input.permission === 'package:read') {
 		await authorize(authorizeCtx, 'package:read', packageResource(saved))
-		return
+	} else {
+		await authorizePackageWrite(authorizeCtx, saved)
 	}
-	await authorizePackageWrite(authorizeCtx, saved)
+	if (input.storageId === packageId) {
+		throw new McpCallerError(createBarePackageIdStorageMessage(input.storageId))
+	}
+}
+
+function createBarePackageIdStorageMessage(packageId: string) {
+	const storageId = buildPackageStorageId(packageId)
+	return (
+		`storage_id "${packageId}" is a bare package id. ` +
+		`That package's packageStorage() bucket is "${storageId}"; pass storage_id: "${storageId}".`
+	)
 }

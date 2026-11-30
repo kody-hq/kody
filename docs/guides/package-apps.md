@@ -103,6 +103,7 @@ The host contract is the same for every app:
 - **exports** — reusable modules and callable default exports declared in
   `package.json#exports`
 - **durable data** — `packageStorage()` for the shared package bucket
+  (`storage_id: package:<packageId>` in `storageQuery` and `storageExport`)
 - **internal backend modules / Durable Objects / facets** — app-internal
   realtime and coordination details (integration lookups, provider calls,
   validation, mutations), not the persistence mechanism
