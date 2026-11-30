@@ -1608,10 +1608,11 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 			const enrichedError = enrichUnboundPackagesInvokeError(error);
 			const runtimeRunId = await readRuntimeRunId(runtimeRun);
 			const serializedError = serializeRuntimeError(enrichedError);
-			consoleCapture.recordError('package-app-runtime-threw', {
-				runtimeRunId,
-				...serializedError,
-			});
+			consoleCapture.recordError(
+				'package-app-runtime-threw',
+				serializedError.name + ': ' + serializedError.message,
+				JSON.stringify({ runtimeRunId }),
+			);
 			finishRun({
 				status: 'error',
 				error: serializedError,
@@ -1693,7 +1694,10 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 		} catch (error) {
 			const enrichedError = enrichUnboundPackagesInvokeError(error);
 			const serializedError = serializeRuntimeError(enrichedError);
-			consoleCapture.recordError('package-app-runtime-threw', serializedError);
+			consoleCapture.recordError(
+				'package-app-runtime-threw',
+				serializedError.name + ': ' + serializedError.message,
+			);
 			finishRuntimeRun(runtimeBridge, this.ctx, {
 				run: runtimeRun,
 				status: 'error',
