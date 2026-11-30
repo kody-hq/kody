@@ -127,6 +127,7 @@ import type {
 	McpServerPendingAuthorization,
 	McpServerToolDescriptor,
 } from './types.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 const mcpClientVersion = '1.0.0'
 const connectionSettleTimeoutMs = 8_000
@@ -411,8 +412,10 @@ class McpClientHubBase extends DurableObject<Env> {
 					mcpServerOAuthClientSecretContext(serverId),
 				),
 			}
-		})()
-		pending.catch(() => this.preRegisteredClients.delete(serverId))
+		})().catch((error: unknown) => {
+			this.preRegisteredClients.delete(serverId)
+			throw error
+		})
 		this.preRegisteredClients.set(serverId, pending)
 		return pending
 	}
@@ -459,7 +462,8 @@ class McpClientHubBase extends DurableObject<Env> {
 				this.staticTransportHeaders.set(serverId, headers)
 				return
 			}
-		} catch {
+		} catch (error) {
+			reportHandledError('load-static-transport-headers-read', error)
 			// Fail closed: the server connects without its stored headers and
 			// reports the upstream 401 instead of the hub failing to start.
 		}
@@ -833,6 +837,10 @@ class McpClientHubBase extends DurableObject<Env> {
 						resetClientRegistration: true,
 					})
 				} catch (error) {
+					reportHandledError(
+						'set-pre-registered-oauth-client-restart-authorization',
+						error,
+					)
 					const reason = (
 						error instanceof Error ? error.message : String(error)
 					).replace(/\.$/, '')
@@ -1132,7 +1140,8 @@ class McpClientHubBase extends DurableObject<Env> {
 					lastError: null,
 				}
 			}
-		} catch {
+		} catch (error) {
+			reportHandledError('restart-after-unusable-callback-reconnect', error)
 			// The account page offers Reconnect if automatic recovery fails.
 		}
 		return {
@@ -1292,7 +1301,14 @@ class McpClientHubBase extends DurableObject<Env> {
 				),
 			})
 		} catch (error) {
-			await this.manager.removeServer(input.serverId).catch(() => {})
+			await this.manager
+				.removeServer(input.serverId)
+				.catch((removeError) =>
+					reportHandledError(
+						'restart-server-authorization-remove-server',
+						removeError,
+					),
+				)
 			if (input.resetClientRegistration) {
 				// The old tokens and registration belong to the replaced client,
 				// so keep the server registered without them.
@@ -1313,13 +1329,23 @@ class McpClientHubBase extends DurableObject<Env> {
 							}),
 						),
 					})
-					.catch(() => {})
+					.catch((registerError) =>
+						reportHandledError(
+							'restart-server-authorization-register-fresh',
+							registerError,
+						),
+					)
 				throw error
 			}
 			if (oauthStorageSnapshot.size > 0) {
 				await this.oauthStorage
 					.put(Object.fromEntries(oauthStorageSnapshot))
-					.catch(() => {})
+					.catch((restoreError) =>
+						reportHandledError(
+							'restart-server-authorization-restore-oauth-storage',
+							restoreError,
+						),
+					)
 			}
 
 			const originalAuthProvider = this.createAuthProvider(row.callback_url)
@@ -1342,7 +1368,12 @@ class McpClientHubBase extends DurableObject<Env> {
 						}),
 					),
 				})
-				.catch(() => {})
+				.catch((restoreError) =>
+					reportHandledError(
+						'restart-server-authorization-restore-server',
+						restoreError,
+					),
+				)
 			throw error
 		}
 		this.clearSessionBeforeConnect(input.serverId)
@@ -1436,6 +1467,7 @@ class McpClientHubBase extends DurableObject<Env> {
 				timeoutMs: discoverTimeoutMs,
 			})
 		} catch (error) {
+			reportHandledError('run-discover-if-connected-discover', error)
 			discoverError = error instanceof Error ? error.message : String(error)
 		}
 		const afterAuto = this.applyIncompleteDiscoverFailure(
@@ -1561,7 +1593,14 @@ class McpClientHubBase extends DurableObject<Env> {
 				error: error instanceof Error ? error.message : String(error),
 			})
 			try {
-				await this.manager.removeServer(serverId).catch(() => {})
+				await this.manager
+					.removeServer(serverId)
+					.catch((removeError: unknown) =>
+						reportHandledError(
+							'register-mcp-handshake-rollback-remove-server',
+							removeError,
+						),
+					)
 				await register(readMcpVersionNegotiationMode(existingOptions.client))
 			} catch (rollbackError) {
 				console.error('mcp handshake registration rollback failed', {
@@ -1904,7 +1943,11 @@ class McpClientHubBase extends DurableObject<Env> {
 		) {
 			try {
 				await authProvider.invalidateCredentials('tokens')
-			} catch {
+			} catch (error) {
+				reportHandledError(
+					'recover-stuck-authenticating-invalidate-tokens',
+					error,
+				)
 				// Best-effort: reconnect below still regenerates OAuth when possible.
 			}
 		}
@@ -2130,7 +2173,8 @@ class McpClientHubBase extends DurableObject<Env> {
 				if (result.state === 'ready' || result.state === 'authenticating') {
 					return
 				}
-			} catch {
+			} catch (error) {
+				reportHandledError('recover-unavailable-server-reconnect', error)
 				// The next attempt (or the observe pass) records the still-down state.
 			}
 		}
@@ -2241,6 +2285,7 @@ class McpClientHubBase extends DurableObject<Env> {
 			release = resolve
 		})
 		this.connectLocks.set(serverId, current)
+		// Lock promises only resolve; the previous holder reports its own failure.
 		await previous.catch(() => {})
 		try {
 			const result = await this.manager.connectToServer(serverId)
@@ -2294,7 +2339,8 @@ class McpClientHubBase extends DurableObject<Env> {
 		if (typeof tokensFn === 'function') {
 			try {
 				presence = readMcpOAuthTokenPresence(await tokensFn.call(authProvider))
-			} catch {
+			} catch (error) {
+				reportHandledError('read-token-presence-tokens', error)
 				presence = { hasAccessToken: false, hasRefreshToken: false }
 			}
 		}
@@ -2525,7 +2571,11 @@ class McpClientHubBase extends DurableObject<Env> {
 				) {
 					return true
 				}
-			} catch {
+			} catch (error) {
+				reportHandledError(
+					'discovery-advertises-refresh-discovery-state',
+					error,
+				)
 				// Fall through to stored discovery blobs.
 			}
 		}
@@ -2722,7 +2772,8 @@ class McpClientHubBase extends DurableObject<Env> {
 	async purgeForAccountDeletion(): Promise<void> {
 		try {
 			await this.manager.closeAllConnections()
-		} catch {
+		} catch (error) {
+			reportHandledError('purge-for-account-deletion-close-connections', error)
 			// Connections that fail to close cleanly must not block deletion.
 		}
 		this.restored = null

@@ -4,6 +4,7 @@
  * with a `kody_at_` token, so a value never lands in an agent chat. Every
  * read, allowed or refused, is recorded without the value.
  */
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -359,7 +360,8 @@ export async function readSecretsLocally(input: {
 					name: candidate.parsed.name,
 					value: await (candidate.readValue as () => Promise<string>)(),
 				})
-			} catch {
+			} catch (error) {
+				reportHandledError('read-secrets-locally-provider', error)
 				candidate.refusal = 'provider_failed'
 				values.length = 0
 				break

@@ -1,4 +1,5 @@
 import { checkRateLimit, releaseRateLimit } from '#app/rate-limit.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { PlanName } from '#universal/plans.ts'
 import { getCachedUserPlan } from '#worker/entitlements/service.ts'
 import { SearchRateLimitError } from '#worker/search-rate-limit-error.ts'
@@ -91,7 +92,9 @@ export async function consumeSearchRateLimit(input: {
 
 	const daily = await checkRateLimit(input.db, dailyKey, limits.daily)
 	if (!daily.allowed) {
-		await releaseRateLimit(input.db, burstKey).catch(() => undefined)
+		await releaseRateLimit(input.db, burstKey).catch((error: unknown) =>
+			reportHandledError('consume-search-rate-limit-release-burst', error),
+		)
 		throw new SearchRateLimitError({
 			window: 'day',
 			retryAfterSeconds: daily.retryAfterSeconds ?? limits.daily.windowSeconds,

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { z } from 'zod'
 import { waitUntil } from 'cloudflare:workers'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
@@ -127,7 +128,12 @@ export async function installWebsiteCommunityPackage(input: {
 						() => resolveArtifactSourceHead(env, source.repo_id),
 					)
 					if (head.commit) expectedPinnedCommit = head.commit
-				} catch {
+				} catch (error) {
+					reportHandledError(
+						'install-website-community-package-head-read',
+						error,
+					)
+
 					// Fall back to the listing pin when HEAD cannot be read.
 				}
 			}
@@ -154,7 +160,7 @@ export async function installWebsiteCommunityPackage(input: {
 		})
 		return installResultPayload(result)
 	} catch (error) {
-		return installErrorResult(error)
+		return installErrorResponse(error)
 	}
 }
 
@@ -232,7 +238,7 @@ export async function installWebsitePrivatePackageFork(input: {
 		) {
 			return notFound
 		}
-		return installErrorResult(error)
+		return installErrorResponse(error)
 	}
 }
 
@@ -274,7 +280,7 @@ function installResultPayload(
 	})
 }
 
-function installErrorResult(error: unknown) {
+function installErrorResponse(error: unknown) {
 	if (
 		error instanceof CommunityActionError ||
 		error instanceof EntitlementLimitError

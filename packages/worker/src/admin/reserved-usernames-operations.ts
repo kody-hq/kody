@@ -11,6 +11,7 @@ import {
 	removeReservedUsernames,
 } from '#worker/identity/reserved-username-settings.ts'
 import { requireUserWithRole } from '#app/permissions-server.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 type ReservedUsernamesInput = {
 	env: Env
@@ -51,6 +52,7 @@ async function updateReservedUsernames(input: {
 			})
 		}
 	} catch (error) {
+		reportHandledError('update-reserved-usernames-write', error)
 		const message =
 			error instanceof Error
 				? error.message

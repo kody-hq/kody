@@ -39,6 +39,7 @@ import {
 	servingArtifactCommitForSource,
 	servingCommitForSource,
 } from '#worker/repo/serving-commit.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export const packageArtifactEvidenceDefaultLimit = 10
 export const packageArtifactEvidenceMaxLimit = 20
@@ -374,7 +375,8 @@ async function inspectPayload(input: {
 	let raw: string | null
 	try {
 		raw = await input.kv.get(input.kvKey, 'text')
-	} catch {
+	} catch (error) {
+		reportHandledError('inspect-payload-kv-read', error)
 		return emptyEvidence({ ...base, status: 'kv_unavailable' })
 	}
 	if (raw == null) return emptyEvidence({ ...base, status: 'missing' })
@@ -402,7 +404,8 @@ async function inspectPayload(input: {
 	// describes the modules the artifact serves.
 	try {
 		stored = await restoreLinkedArtifactGroups({ kv: input.kv, stored })
-	} catch {
+	} catch (error) {
+		reportHandledError('inspect-payload-restore-linked-groups', error)
 		return emptyEvidence({ ...base, status: 'kv_unavailable' })
 	}
 	if (stored == null) {
@@ -546,7 +549,8 @@ async function inspectClientPointer(input: {
 	let raw: string | null
 	try {
 		raw = await input.kv.get(input.kvKey, 'text')
-	} catch {
+	} catch (error) {
+		reportHandledError('inspect-client-pointer-kv-read', error)
 		return { ...base, status: 'kv_unavailable' }
 	}
 	if (raw == null) return { ...base, status: 'missing' }
@@ -600,7 +604,8 @@ async function inspectAppTemplate(input: {
 				parts.app != null &&
 				!(await isUnrepairablePreBindingArtifact(parts.app))
 			runtimeClient = parts.client
-		} catch {
+		} catch (error) {
+			reportHandledError('inspect-app-template-read', error)
 			servesApp = false
 			runtimeClient = undefined
 		}
@@ -711,7 +716,8 @@ async function planTargets(input: {
 					jobs: [],
 				})
 			}
-		} catch {
+		} catch (error) {
+			reportHandledError('plan-targets-manifest-read', error)
 			manifest = { status: 'unavailable', commit: null }
 		}
 	}

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
 import { packageReadmeImageMaxBytes } from '#universal/package-readme-images.ts'
 import { readPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
@@ -102,7 +103,8 @@ async function readPackageReadmeAssetSnapshotBytes(input: {
 		if (publishedFile != null) {
 			return snapshotStringToBytes(publishedFile, input.relativePath)
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('read-package-readme-asset', error)
 		return null
 	}
 	return null

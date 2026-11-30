@@ -81,6 +81,7 @@ import {
 	formatSearchWaitingMarkdown,
 	toSearchWaitingStructured,
 } from './search-waiting.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 /** Bound on remembered notice conversations; oldest entries fall off. */
 const maxOnboardingNoticeConversationIds = 256
@@ -356,7 +357,8 @@ async function runSearchToolWithoutGuestBlock(input: {
 							origin,
 						})
 					}
-				} catch {
+				} catch (error) {
+					reportHandledError('search-tool-waiting-items', error)
 					waitingMarkdown = null
 					waitingStructured = null
 				}
@@ -905,7 +907,7 @@ async function runSearchToolWithoutGuestBlock(input: {
 				conversationId,
 				timing,
 				error: error.message,
-				...entitlementStructuredContent(error),
+				...entitlementStructuredContent(cause),
 				...rateLimitStructuredContent(error),
 			},
 			isError: true,

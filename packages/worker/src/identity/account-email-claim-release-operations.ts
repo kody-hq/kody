@@ -1,4 +1,5 @@
 import { authOperationResult } from './auth-operation-result.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { object, parseSafe, string } from 'remix/data-schema'
 import {
 	auditDatabaseFromEnv,
@@ -151,7 +152,13 @@ export async function requestWebsiteEmailRelease({
 		windowSeconds: emailClaimReleaseSuccessRateLimitConfig.windowSeconds,
 	})
 	if (recentReleases >= emailClaimReleaseSuccessRateLimitConfig.maxRequests) {
-		await releaseRateLimit(env.APP_DB, requestLimitKey).catch(() => undefined)
+		await releaseRateLimit(env.APP_DB, requestLimitKey).catch(
+			(error: unknown) =>
+				reportHandledError(
+					'request-website-email-release-limited-release-rate-limit',
+					error,
+				),
+		)
 		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
@@ -220,7 +227,13 @@ export async function requestWebsiteEmailRelease({
 			)
 		}
 		console.error('Failed to request email claim release:', error)
-		await releaseRateLimit(env.APP_DB, requestLimitKey).catch(() => undefined)
+		await releaseRateLimit(env.APP_DB, requestLimitKey).catch(
+			(releaseError: unknown) =>
+				reportHandledError(
+					'request-website-email-release-failed-release-rate-limit',
+					releaseError,
+				),
+		)
 		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',

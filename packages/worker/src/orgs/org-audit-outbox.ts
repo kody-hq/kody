@@ -1,4 +1,5 @@
 import { runD1WithRetry } from '#worker/d1-retry.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { isResourceChangeAuditAction } from '#worker/resource-events/projection.ts'
 
 /**
@@ -239,7 +240,8 @@ export async function tryDeliverOrgAuditOutboxPlan(
 			return true
 		}
 		return false
-	} catch {
+	} catch (error) {
+		reportHandledError('try-deliver-org-audit-outbox-plan-delivery', error)
 		return false
 	}
 }

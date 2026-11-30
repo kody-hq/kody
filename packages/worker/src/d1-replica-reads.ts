@@ -490,7 +490,8 @@ async function renderWithPrimaryRetry(
 		return render()
 	}
 	if (takePrimaryRetry(request)) {
-		void response.body?.cancel().catch(() => undefined)
+		// Cancel discards the stale render; the retry below answers.
+		void response.body?.cancel().catch(() => {})
 		return render()
 	}
 	const state = getRequestContext(request)?.d1ReplicaReads

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { z } from 'zod'
@@ -7,7 +8,11 @@ import {
 	resolveArtifactSourceRepo,
 } from './artifacts.ts'
 import { createEphemeralGitWorkspace } from './ephemeral-git-workspace.ts'
-import { createIsomorphicGitFs } from './isomorphic-git-fs.ts'
+import {
+	createIsomorphicGitFs,
+	isGitObjectNotFoundError,
+	isMissingFileError,
+} from './isomorphic-git-fs.ts'
 import { loadIsomorphicGit, type IsomorphicGit } from './isomorphic-git-lazy.ts'
 import { entityKindValues, type EntityKind } from './types.ts'
 import {
@@ -191,7 +196,12 @@ export async function writeAndPushPublishGitNote(input: {
 	const gitDirExists = await input.filesystem
 		.stat(`${input.dir}/.git`)
 		.then(() => true)
-		.catch(() => false)
+		.catch((error: unknown) => {
+			if (!isMissingFileError(error)) {
+				reportHandledError('publish-git-notes-stat-git-dir', error)
+			}
+			return false
+		})
 	if (!gitDirExists) {
 		await git.init({
 			fs,
@@ -211,7 +221,10 @@ export async function writeAndPushPublishGitNote(input: {
 			dir: input.dir,
 			oid: input.commitOid,
 		})
-	} catch {
+	} catch (error) {
+		if (!isGitObjectNotFoundError(error)) {
+			reportHandledError('publish-git-notes-read-commit', error)
+		}
 		hasCommit = false
 	}
 	if (!hasCommit) {

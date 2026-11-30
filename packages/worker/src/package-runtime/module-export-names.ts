@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 import {
 	resolveRelativeModulePath,
@@ -147,7 +148,8 @@ async function collectOwnExports(source: string): Promise<{
 	let program: unknown
 	try {
 		program = await parseModuleSource(source)
-	} catch {
+	} catch (error) {
+		reportHandledError('collect-own-exports-parse', error)
 		return null
 	}
 	const names = new Set<string>()

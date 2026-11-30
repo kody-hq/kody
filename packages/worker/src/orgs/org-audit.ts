@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -233,7 +234,8 @@ export async function recordCommittedOrgAuditEvent(
 	try {
 		await recordOrgAuditEvent(writer, event)
 		return true
-	} catch {
+	} catch (error) {
+		reportHandledError('record-org-audit-event-best-effort', error)
 		// recordOrgAuditEvent already logged and reported the failure.
 		return false
 	}

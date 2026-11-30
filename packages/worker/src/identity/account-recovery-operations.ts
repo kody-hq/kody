@@ -4,6 +4,7 @@
  * Reads soft-deleted people by design: a person who deleted their account
  * and signs in again inside the restore window is offered a restore.
  */
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import {
 	ownerIdFromStored,
@@ -275,6 +276,7 @@ export async function restoreDeletedAccount(input: {
 			now,
 		})
 	} catch (error) {
+		reportHandledError('restore-deleted-account-orgs', error)
 		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',

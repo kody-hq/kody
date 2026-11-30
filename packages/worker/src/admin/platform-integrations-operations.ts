@@ -18,6 +18,7 @@ import {
 	upsertPlatformOauthApp,
 } from '#worker/integrations/platform-apps.ts'
 import { adminOperationResult } from './operation-result.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export async function saveAdminPlatformIntegration(input: {
 	env: Env
@@ -131,6 +132,7 @@ export async function saveAdminPlatformIntegration(input: {
 			})
 		}
 	} catch (error) {
+		reportHandledError('save-admin-platform-integration-write', error)
 		// The rename committed before the failing step; undo it (best effort)
 		// so a rejected edit never leaves the row under a half-applied slug.
 		if (renamedSlug) {
@@ -139,7 +141,12 @@ export async function saveAdminPlatformIntegration(input: {
 				env: input.env,
 				slug: renamedSlug,
 				newSlug: slug,
-			}).catch(() => {})
+			}).catch((rollbackError) =>
+				reportHandledError(
+					'save-admin-platform-integration-rollback-rename',
+					rollbackError,
+				),
+			)
 		}
 		return adminOperationResult(
 			{
@@ -197,6 +204,7 @@ export async function deleteAdminPlatformIntegration(input: {
 			logoKey: existing?.logoKey ?? null,
 		})
 	} catch (error) {
+		reportHandledError('delete-admin-platform-integration-write', error)
 		return adminOperationResult(
 			{
 				ok: false,

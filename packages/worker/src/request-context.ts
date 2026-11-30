@@ -110,11 +110,11 @@ function reloadMemo<Value>(
 	key: string,
 	load: () => Promise<Value>,
 ): Promise<Value> {
-	const loading = load()
-	memo.set(key, loading)
-	loading.catch(() => {
+	const loading: Promise<Value> = load().catch((error: unknown) => {
 		if (memo.get(key) === loading) memo.delete(key)
+		throw error
 	})
+	memo.set(key, loading)
 	return loading
 }
 

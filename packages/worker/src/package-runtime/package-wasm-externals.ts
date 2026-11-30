@@ -242,11 +242,15 @@ export async function loadPackageWasmExternalFiles(input: {
 				env: input.env,
 				key: buildPackageWasmR2Key(external.sha256),
 				sha256: external.sha256,
-			}).then((bytes) =>
-				bytesToSnapshotString(new Uint8Array(bytes), external.path),
-			)
+			})
+				.then((bytes) =>
+					bytesToSnapshotString(new Uint8Array(bytes), external.path),
+				)
+				.catch((error: unknown) => {
+					loaded.delete(external.sha256)
+					throw error
+				})
 			loaded.set(external.sha256, content)
-			content.catch(() => loaded.delete(external.sha256))
 		}
 		files[external.path] = await content
 	}

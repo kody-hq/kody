@@ -7,6 +7,7 @@ import {
 import { InboundDeliveryLeaseLostError } from './inbound-delivery.ts'
 import { mailboxStaleInboundDeliveryAgeMs } from './mailbox-inbound-ledger.ts'
 import { getInternalEmailMessageById } from './mailbox-internal-read.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -68,7 +69,12 @@ async function recoverCommittedDelivery(input: {
 	} catch (error) {
 		await authority
 			.releaseStorage(claim.delivery, input.now)
-			.catch(() => undefined)
+			.catch((releaseError) =>
+				reportHandledError(
+					'recover-committed-delivery-release-storage',
+					releaseError,
+				),
+			)
 		throw error
 	}
 }
@@ -118,7 +124,12 @@ export async function reconcileUserStaleInboundDeliveries(input: {
 				)
 				await authority
 					.deferReconciliation(snapshot.deliveryId, now)
-					.catch(() => undefined)
+					.catch((deferError) =>
+						reportHandledError(
+							'reconcile-user-stale-inbound-defer',
+							deferError,
+						),
+					)
 			}
 			continue
 		}

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	backupFullManifestSignatureAlgorithm,
 	canonicalBackupFullManifestPayload,
@@ -90,7 +91,8 @@ async function verifyFullManifestSignature(
 				canonicalBackupFullManifestPayload(manifest.payload),
 			),
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('verify-backup-manifest-signature', error)
 		return false
 	}
 }

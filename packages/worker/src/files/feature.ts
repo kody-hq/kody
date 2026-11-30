@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
 	getFeatureFlagEvaluationsForUser,
@@ -44,7 +45,9 @@ export async function fileCollaborationEnabled(
 				orgId: request.org.id,
 			})
 		)['files-workspace'].enabled
-	} catch {
+	} catch (error) {
+		// Hot path: runs per files request, so a failing flag read logs once per request.
+		reportHandledError('file-collaboration-enabled-flag-read', error)
 		return false
 	}
 }

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { unmappableCredentialGrantWarnings } from '#mcp/capabilities/access/unmappable-credential-warnings.ts'
 import { resolveGrantPermissions } from '@kody-internal/shared/grant-presets.ts'
@@ -134,6 +135,7 @@ export async function revokePackageInviteLink(
 			audit: orgAuditWriterFromRequest(env, user.request),
 		})
 	} catch (error) {
+		reportHandledError('revoke-package-invite-link', error)
 		return operationResult(
 			{
 				ok: false,
@@ -217,6 +219,7 @@ export async function createPackageInviteLink(
 			...(warnings.length ? { warnings } : {}),
 		})
 	} catch (error) {
+		reportHandledError('create-package-invite-link', error)
 		return operationResult(
 			{
 				ok: false,

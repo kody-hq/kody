@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { buildMcpServerAuthorizeUrl } from '#worker/mcp-client/authorize-consent.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
@@ -107,7 +108,13 @@ export function createAccountMcpServersOauthCallbackHandler(env: Env) {
 			env,
 			url: new URL(request.url),
 			user,
-		}).catch(() => user.request)
+		}).catch((error: unknown) => {
+			reportHandledError(
+				'account-mcp-servers-oauth-callback-request-resolve',
+				error,
+			)
+			return user.request
+		})
 		const ownerId = ownerIdFromCaller({
 			request: callbackRequest,
 			user: user.mcpUser,
@@ -143,6 +150,7 @@ export function createAccountMcpServersOauthCallbackHandler(env: Env) {
 			authorizationNeeded = outcome.authorizationNeeded
 			lastError = outcome.lastError
 		} catch (error) {
+			reportHandledError('account-mcp-servers-oauth-callback-complete', error)
 			authError = getErrorMessage(error)
 		}
 
@@ -157,14 +165,24 @@ export function createAccountMcpServersOauthCallbackHandler(env: Env) {
 				userId: ownerId,
 				id: serverId,
 				lastError: null,
-			}).catch(() => {})
+			}).catch((error: unknown) => {
+				reportHandledError(
+					'account-mcp-servers-oauth-callback-clear-last-error',
+					error,
+				)
+			})
 		} else if (serverId && lastError) {
 			await setMcpServerLastError({
 				env,
 				userId: ownerId,
 				id: serverId,
 				lastError,
-			}).catch(() => {})
+			}).catch((error: unknown) => {
+				reportHandledError(
+					'account-mcp-servers-oauth-callback-set-last-error',
+					error,
+				)
+			})
 		}
 
 		const returnToOnboarding =
@@ -269,7 +287,9 @@ async function handleConnectionAction(input: {
 			}),
 			id: setting.id,
 			lastError: null,
-		}).catch(() => {})
+		}).catch((error: unknown) => {
+			reportHandledError('handle-connection-action-clear-last-error', error)
+		})
 	} else if (result.lastError) {
 		await setMcpServerLastError({
 			env: input.env,
@@ -279,7 +299,9 @@ async function handleConnectionAction(input: {
 			}),
 			id: setting.id,
 			lastError: result.lastError,
-		}).catch(() => {})
+		}).catch((error: unknown) => {
+			reportHandledError('handle-connection-action-set-last-error', error)
+		})
 	}
 	return operationResult(connectionOutcome(input, setting, result))
 }
@@ -445,6 +467,7 @@ async function mcpSettingsOperation<T>(run: () => Promise<T>) {
 	try {
 		return await run()
 	} catch (error) {
+		reportHandledError('mcp-settings-operation', error)
 		return operationResult(
 			{
 				ok: false,

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	buildPlatformConnectOauthHref,
 	selectConnectablePlatformApps,
@@ -83,7 +84,8 @@ export async function loadPlatformIntegrationCatalog(input: {
 			description: app.description,
 			connectHref: buildPlatformConnectOauthHref(app.slug),
 		}))
-	} catch {
+	} catch (error) {
+		reportHandledError('load-platform-integration-catalog', error)
 		return []
 	}
 }

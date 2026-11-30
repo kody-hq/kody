@@ -8,6 +8,7 @@ import {
 	listUsersForD1StorageReconciliation,
 	reconcileUserD1StorageBytes,
 } from './service.ts'
+import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 
 /**
@@ -132,7 +133,12 @@ export async function reconcileD1StorageBytes(input: {
 			db: input.db,
 			lastUserId,
 			now,
-		}).catch(() => undefined)
+		}).catch((error: unknown) => {
+			reportConsumerWarning('d1-storage-reconciliation-cursor-advance-failed', {
+				lastUserId,
+				error,
+			})
+		})
 	}
 	return { scanned: rows.length, updated, failed, deferred }
 }

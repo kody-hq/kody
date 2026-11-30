@@ -15,6 +15,7 @@
  * Granting writes one `credential.allowed_packages_updated` audit row with the
  * reason and source. It never notifies the owner.
  */
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { scanPackageCredentials } from '#worker/credentials/credential-inventory-scan.ts'
 import {
 	collectLiteralUserSecretNames,
@@ -159,7 +160,8 @@ export async function scanPackageUserCredentialNames(input: {
 			userId: input.savedPackage.userId,
 			sourceId: input.savedPackage.sourceId,
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('scan-package-user-credential-names-eligibility', error)
 		// Current publication or adoption is unknown: never grant from a marker.
 		return { status: 'eligibility_unknown' }
 	}
@@ -321,7 +323,8 @@ export async function runAllowedPackagesGrandfather(input: {
 				env: input.env,
 				savedPackage,
 			})
-		} catch {
+		} catch (error) {
+			reportHandledError('run-allowed-packages-grandfather-package-scan', error)
 			scan = { status: 'no_snapshot' }
 		}
 		if (scan.status !== 'scanned') {

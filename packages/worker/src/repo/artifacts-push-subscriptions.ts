@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	CloudflareApiError,
 	createCloudflareRestClient,
@@ -432,7 +433,12 @@ async function ensureArtifactsRepoPushSubscriptionUnsafe(input: {
 			env: input.env,
 			subscriptionId,
 			repoName,
-		}).catch(() => {})
+		}).catch((error: unknown) =>
+			reportHandledError(
+				'ensure-artifacts-repo-push-subscription-delete-orphan',
+				error,
+			),
+		)
 		return { subscriptionId: null, skipped: true }
 	}
 

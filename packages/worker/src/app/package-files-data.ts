@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	skillFileReadResource,
 	type SkillReadResource,
@@ -291,7 +292,8 @@ async function resolvePublicTreeCommit(input: {
 			)
 			headCommit = head.commit
 			defaultBranch = head.branch?.trim() || fallbackDefaultBranchName
-		} catch {
+		} catch (error) {
+			reportHandledError('resolve-public-tree-commit-head-read', error)
 			headCommit = input.publishedCommit
 		}
 	}
@@ -360,7 +362,12 @@ async function loadPublicTreeFilesUncached(input: {
 			if (snapshot?.files) {
 				return { files: snapshot.files, fromPinnedSnapshot: false }
 			}
-		} catch {
+		} catch (error) {
+			reportHandledError(
+				'load-public-tree-files-published-snapshot-read',
+				error,
+			)
+
 			// Fall through to git / the pinned snapshot.
 		}
 	}
@@ -374,7 +381,8 @@ async function loadPublicTreeFilesUncached(input: {
 			if (treeSnapshot?.files) {
 				return { files: treeSnapshot.files, fromPinnedSnapshot: false }
 			}
-		} catch {
+		} catch (error) {
+			reportHandledError('load-public-tree-files-artifact-snapshot-read', error)
 			// Fall through to the pinned snapshot.
 		}
 	}
@@ -392,7 +400,8 @@ async function loadPublicTreeFilesUncached(input: {
 			if (pinnedSnapshot?.files) {
 				return { files: pinnedSnapshot.files, fromPinnedSnapshot: true }
 			}
-		} catch {
+		} catch (error) {
+			reportHandledError('load-public-tree-files-pinned-snapshot-read', error)
 			// Same empty-tree result as a missing pinned snapshot.
 		}
 	}
@@ -512,7 +521,8 @@ export async function loadAccountPackageFilesData(input: {
 				sourceId: record.sourceId,
 			})
 			files = packageSource.files
-		} catch {
+		} catch (error) {
+			reportHandledError('load-account-package-files-source-read', error)
 			files = {}
 		}
 	}
@@ -628,7 +638,8 @@ export async function loadPlainRepoFilesData(input: {
 				commit: resolved.commit,
 			})
 			if (tree) files = tree
-		} catch {
+		} catch (error) {
+			reportHandledError('load-plain-repo-files-artifact-tree-read', error)
 			files = {}
 		}
 	}
@@ -867,7 +878,12 @@ export async function loadPackagePageHasAgentsDocs(input: {
 			if (snapshot?.files) {
 				return findRootPackageDoc(snapshot.files, 'AGENTS.md') != null
 			}
-		} catch {
+		} catch (error) {
+			reportHandledError(
+				'load-package-page-has-agents-docs-listing-snapshot-read',
+				error,
+			)
+
 			// Listing pages stay up when the snapshot read fails; hide the
 			// Agent docs link instead of 404ing visitors on a dead tree URL.
 		}
@@ -888,7 +904,12 @@ export async function loadPackagePageHasAgentsDocs(input: {
 			sourceId: input.ownerSourceId,
 		})
 		return findRootPackageDoc(loaded.files, 'AGENTS.md') != null
-	} catch {
+	} catch (error) {
+		reportHandledError(
+			'load-package-page-has-agents-docs-owner-source-read',
+			error,
+		)
+
 		return false
 	}
 }
@@ -961,7 +982,8 @@ export async function loadOwnerPackageReadme(input: {
 	let source: Awaited<ReturnType<typeof getEntitySourceById>> = null
 	try {
 		source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
-	} catch {
+	} catch (error) {
+		reportHandledError('load-owner-package-readme-source-read', error)
 		return { content: null, commit: null }
 	}
 	if (!source || source.user_id !== input.userId) {
@@ -983,7 +1005,8 @@ export async function loadOwnerPackageReadme(input: {
 			return fromPublished
 				? { content: fromPublished, commit: publishedCommit }
 				: { content: null, commit: null }
-		} catch {
+		} catch (error) {
+			reportHandledError('load-owner-package-readme-published-read', error)
 			// Published snapshot unreadable — do not leak live HEAD to guests.
 			return { content: null, commit: null }
 		}
@@ -1035,7 +1058,8 @@ async function loadOwnerPackageReadmeFromArtifactsHead(input: {
 			content: readmeFromFiles(files),
 			commit: resolved.commit,
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('load-owner-package-readme-from-artifacts-head', error)
 		return { content: null, commit: null }
 	}
 }
@@ -1082,7 +1106,8 @@ async function readPackageFileRawBytes(input: {
 						filePath: input.filePath,
 					}),
 			)
-		} catch {
+		} catch (error) {
+			reportHandledError('read-package-file-raw-bytes-artifact-read', error)
 			bytes = null
 		}
 	}
@@ -1183,7 +1208,8 @@ export async function loadAccountPackageFileRaw(input: {
 				sourceId: record.sourceId,
 			})
 			files = packageSource.files
-		} catch {
+		} catch (error) {
+			reportHandledError('load-account-package-file-raw-source-read', error)
 			files = {}
 		}
 	}
@@ -1256,7 +1282,8 @@ export async function loadPlainRepoFileRaw(input: {
 				commit: resolved.commit,
 			})
 			if (tree) files = tree
-		} catch {
+		} catch (error) {
+			reportHandledError('load-plain-repo-file-raw-artifact-tree-read', error)
 			files = {}
 		}
 	}

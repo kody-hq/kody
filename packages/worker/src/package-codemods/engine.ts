@@ -54,6 +54,7 @@ import type {
 	PackageCodemodContext,
 	PackageCodemodFinding,
 } from './types.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -656,7 +657,8 @@ async function detectPublishedDrift(input: {
 		)
 		if (!head.commit) return true
 		return head.commit !== input.expectedCommit
-	} catch {
+	} catch (error) {
+		reportHandledError('detect-published-drift-resolve-head', error)
 		return true
 	}
 }
@@ -952,7 +954,8 @@ async function findLandedPublish(input: {
 			Object.keys(actual).length === expected.length &&
 			expected.every(([path, content]) => actual[path] === content)
 		return same ? landedCommit : null
-	} catch {
+	} catch (error) {
+		reportHandledError('find-landed-publish-reload', error)
 		return null
 	}
 }
@@ -1159,6 +1162,7 @@ async function processPackageForMode(input: {
 							enforceCredentialStamp: false,
 						})
 			} catch (error) {
+				reportHandledError('process-package-for-mode-publish', error)
 				publishError = getErrorMessage(error)
 			}
 			afterCommit ??= await findLandedPublish({
@@ -1624,6 +1628,7 @@ async function processRevertStep(input: {
 					}
 				}
 			} catch (error) {
+				reportHandledError('process-revert-step-item', error)
 				result = emptyItemResult({
 					itemId,
 					userId: priorItem.userId,
@@ -1912,6 +1917,7 @@ export async function runPackageCodemodStep(input: {
 					subscriptionCache,
 				})
 			} catch (error) {
+				reportHandledError('run-package-codemod-step-item', error)
 				result = emptyItemResult({
 					itemId: crypto.randomUUID(),
 					userId: savedPackage.userId,
@@ -1972,7 +1978,8 @@ export async function runPackageCodemodStep(input: {
 				id: run.id,
 				status: 'failed',
 			})
-		} catch {
+		} catch (statusError) {
+			reportHandledError('run-package-codemod-step-mark-failed', statusError)
 			// Best-effort: surface the original step error, not the status write.
 		}
 		throw error

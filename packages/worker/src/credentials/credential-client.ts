@@ -381,7 +381,7 @@ async function createUrlForNeed(
 		? await getSavedPackageById(ctx.env.APP_DB, {
 				userId: requireActorRequest(ctx).org.id,
 				packageId,
-			}).catch(() => null)
+			})
 		: null
 	return buildNeedCreateUrl({
 		db: ctx.env.APP_DB,

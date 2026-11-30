@@ -35,6 +35,7 @@ import {
 	isTransientDurableObjectResetError,
 } from '#worker/durable-object-reset-retry.ts'
 import { isUserCodeError, UserCodeError } from '#worker/user-code-error.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -718,7 +719,13 @@ export async function rebuildPublishedPackageArtifactsViaRepoSession(input: {
 						input.env,
 						input.rpcSessionId,
 					).getLinkedPublishArtifactSizes(diagnosticsId),
-			).catch(() => null)
+			).catch((sizesError: unknown) => {
+				reportHandledError(
+					'rebuild-published-package-artifacts-sizes-read',
+					sizesError,
+				)
+				return null
+			})
 			throw new Error(uploadedBuildPersistLimitMessage(sizes), {
 				cause: error,
 			})

@@ -1,3 +1,4 @@
+import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
 	deferRepoSessionDueOwner,
@@ -62,6 +63,10 @@ export async function cleanupRepoSessionBranches(input: {
 			deleted += result.deleted
 			errors += result.errors
 		} catch (error) {
+			reportConsumerWarning('repo-session-cleanup-owner-failed', {
+				userId: owner.userId,
+				error,
+			})
 			errors += 1
 			await deferRepoSessionDueOwner({
 				db: input.env.APP_DB,

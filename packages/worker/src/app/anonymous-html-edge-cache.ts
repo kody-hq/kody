@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { prepareNonceHtmlForDelivery } from './anonymous-html-nonce.ts'
 import { getCanonicalAppBaseUrl } from '#worker/app-base-url.ts'
 import {
@@ -220,7 +221,11 @@ export async function serveAnonymousHtmlFromCache(
 	const cacheKey = buildAnonymousHtmlCacheKey(request, env)
 	const cache = workerDefaultCache()
 	if (cache) {
-		const cached = await cache.match(cacheKey).catch(() => undefined)
+		const cached = await cache.match(cacheKey).catch((error: unknown) => {
+			// Hot path: one log per failed read, then the uncached fallback.
+			reportHandledError('serve-anonymous-html-from-cache-match', error)
+			return undefined
+		})
 		if (cached) {
 			return prepareNonceHtmlForDelivery(
 				withAnonymousHtmlCacheLookup(cached, 'HIT', request.method),
@@ -238,7 +243,7 @@ export async function serveAnonymousHtmlFromCache(
 		ctx.waitUntil(
 			storeCompleteAnonymousHtml(cache, cacheKey, response.clone()).catch(
 				(error: unknown) => {
-					console.debug('anonymous-html-cache-put-failed', error)
+					reportHandledError('serve-anonymous-html-from-cache-put', error)
 				},
 			),
 		)

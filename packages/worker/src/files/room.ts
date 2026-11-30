@@ -1,3 +1,5 @@
+import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { allStorageRows } from './storage-pages.ts'
 import { isCredentialInvalidatedByStoredPasswordChange } from '#worker/password-change-lockout.ts'
 import { DurableObject } from 'cloudflare:workers'
@@ -615,7 +617,8 @@ export class FileRoom extends DurableObject<Env> {
 								notifications: await this.ledger.notifications(actor.id),
 							} satisfies RoomServerMessage),
 						)
-					} catch {
+					} catch (error) {
+						reportHandledError('broadcast-notifications-read', error)
 						ws.close(4003, 'Session unavailable')
 					}
 				},
@@ -1146,6 +1149,7 @@ export class FileRoom extends DurableObject<Env> {
 				ws.close(4000, 'Session expired')
 				return
 			}
+			reportHandledError('file-room-web-socket-message', error)
 			ws.send(
 				JSON.stringify({
 					type: 'error',
@@ -1188,7 +1192,8 @@ export class FileRoom extends DurableObject<Env> {
 			if (tickets.size) await this.schedule()
 			try {
 				await this.checkpoint()
-			} catch {
+			} catch (error) {
+				reportConsumerWarning('file-room-alarm-checkpoint-failed', { error })
 				await this.schedule()
 			}
 			for (const ws of this.ctx.getWebSockets()) {

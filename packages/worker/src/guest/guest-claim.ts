@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { recordMarketingVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
 import { onEmailVerified } from '#worker/identity/email-verified.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
@@ -144,7 +145,10 @@ async function withGuestClaimReservation<T>(
 		}
 		return await claim(attemptId)
 	} catch (error) {
-		await releaseGuestClaim(db, { personId, attemptId }).catch(() => false)
+		await releaseGuestClaim(db, { personId, attemptId }).catch(
+			(error: unknown) =>
+				reportHandledError('release-guest-claim-after-failure', error),
+		)
 		throw error
 	}
 }

@@ -11,6 +11,7 @@
  * a bug.
  */
 
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { totalTtl, type Cache, type CacheEntry } from '@epic-web/cachified'
 
 export const derivedCacheKeyPrefix = 'derived-cache:v1:'
@@ -25,7 +26,8 @@ export function createKvCachifiedCache(kv: KVNamespace): Cache {
 			try {
 				return await kv.get<CacheEntry>(derivedCacheKeyPrefix + key, 'json')
 			} catch (error) {
-				console.debug('kv-cachified-get-failed', key, error)
+				// Hot path: a KV outage fails this on every cached read; one line each.
+				reportHandledError('kv-cachified-get', error)
 				return null
 			}
 		},
@@ -39,14 +41,14 @@ export function createKvCachifiedCache(kv: KVNamespace): Cache {
 					expirationTtl,
 				})
 			} catch (error) {
-				console.debug('kv-cachified-set-failed', key, error)
+				reportHandledError('kv-cachified-set', error)
 			}
 		},
 		async delete(key) {
 			try {
 				await kv.delete(derivedCacheKeyPrefix + key)
 			} catch (error) {
-				console.debug('kv-cachified-delete-failed', key, error)
+				reportHandledError('kv-cachified-delete', error)
 			}
 		},
 	}

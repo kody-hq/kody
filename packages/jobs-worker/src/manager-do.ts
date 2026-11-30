@@ -298,20 +298,15 @@ export class JobManagerBase extends DurableObject<JobsWorkerEnv> {
 		callerContext?: McpCallerContext | null
 		repoCheckPolicyOverride?: JobRepoCheckPolicy | null
 	}) {
-		let result:
-			| Awaited<ReturnType<JobsWorkerEnv['HOST']['runJobNow']>>
-			| undefined
-		let originalError: unknown
-		try {
-			result = await this.env.HOST.runJobNow({
-				userId: input.userId,
-				jobId: input.jobId,
-				callerContext: input.callerContext ?? null,
-				repoCheckPolicyOverride: input.repoCheckPolicyOverride ?? null,
-			})
-		} catch (error) {
-			originalError = error
-		}
+		const run = await this.env.HOST.runJobNow({
+			userId: input.userId,
+			jobId: input.jobId,
+			callerContext: input.callerContext ?? null,
+			repoCheckPolicyOverride: input.repoCheckPolicyOverride ?? null,
+		}).then(
+			(result) => ({ ok: true as const, result }),
+			(error: unknown) => ({ ok: false as const, error }),
+		)
 		try {
 			await this.syncAlarm({ userId: input.userId, source: 'run_now' })
 		} catch (syncError) {
@@ -321,10 +316,8 @@ export class JobManagerBase extends DurableObject<JobsWorkerEnv> {
 				syncError,
 			})
 		}
-		if (originalError) {
-			throw originalError
-		}
-		return result!
+		if (!run.ok) throw run.error
+		return run.result
 	}
 }
 

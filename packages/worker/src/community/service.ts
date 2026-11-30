@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { isAppStarterPackage } from '#worker/app-starters/repo.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -1386,7 +1387,8 @@ export async function prepareCommunityFork(
 				() => resolveArtifactSourceHead(input.env, source.repo_id),
 			)
 			if (head.commit) preferredCommit = head.commit
-		} catch {
+		} catch (error) {
+			reportHandledError('resolve-community-fork-artifact-head', error)
 			preferredCommit = source.published_commit || listing.pinnedCommit
 		}
 	}
@@ -2089,7 +2091,8 @@ export async function preparePrivatePackageFork(
 			() => resolveArtifactSourceHead(input.env, source.repo_id),
 		)
 		if (head.commit) preferredCommit = head.commit
-	} catch {
+	} catch (error) {
+		reportHandledError('resolve-saved-package-fork-artifact-head', error)
 		// Fall back to the published commit, like community forks.
 	}
 	if (!preferredCommit) {

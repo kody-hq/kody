@@ -345,9 +345,11 @@ function enforcedPackageFor(input: {
 	const cacheKey = `${input.orgId}\n${input.packageId}`
 	let loaded = byPackage.get(cacheKey)
 	if (!loaded) {
-		loaded = loadEnforcedPackage(input)
+		loaded = loadEnforcedPackage(input).catch((error: unknown) => {
+			byPackage.delete(cacheKey)
+			throw error
+		})
 		byPackage.set(cacheKey, loaded)
-		loaded.catch(() => byPackage.delete(cacheKey))
 	}
 	return loaded
 }
@@ -366,9 +368,11 @@ function isEnforcementOn(env: Env, request: RequestContext | null) {
 	if (!request) return load()
 	let enabled = flagByRequest.get(request)
 	if (!enabled) {
-		enabled = load()
+		enabled = load().catch((error: unknown) => {
+			flagByRequest.delete(request)
+			throw error
+		})
 		flagByRequest.set(request, enabled)
-		enabled.catch(() => flagByRequest.delete(request))
 	}
 	return enabled
 }

@@ -219,12 +219,19 @@ export async function discoverPacedD1Schema(
 			sql: String(row.sql),
 		})
 	}
-	const seq = await db
-		.prepare(`SELECT name, seq FROM sqlite_sequence ORDER BY name`)
-		.bind()
-		.all()
-		.catch(() => ({ results: [] as Array<Record<string, unknown>> }))
-	const sqliteSequence = seq.results.map((row) => ({
+	// SQLite creates sqlite_sequence only once a table uses AUTOINCREMENT.
+	const hasSqliteSequence = master.results.some(
+		(row) => row.type === 'table' && row.name === 'sqlite_sequence',
+	)
+	const seqRows = hasSqliteSequence
+		? (
+				await db
+					.prepare(`SELECT name, seq FROM sqlite_sequence ORDER BY name`)
+					.bind()
+					.all()
+			).results
+		: []
+	const sqliteSequence = seqRows.map((row) => ({
 		name: String(row.name),
 		seq: Number(row.seq),
 	}))

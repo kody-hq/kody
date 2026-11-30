@@ -22,6 +22,7 @@ import type {
 	LoadedPackageRows,
 	OptionalSearchRowsResult,
 } from './search-types.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export async function loadOptionalSearchRows(input: {
 	userId: OwnerId | null
@@ -145,7 +146,13 @@ export async function loadSearchRowsAndRegistry(input: {
 									env: input.env,
 									userId: input.userId,
 									packageId: input.callerContext.storageContext?.packageId,
-								}).catch(() => [])
+								}).catch((refsError: unknown) => {
+									reportHandledError(
+										'load-search-rows-and-registry-mcp-server-refs',
+										refsError,
+									)
+									return []
+								})
 							)
 								.filter((ref) => revealIntegration(ref.serverId))
 								.map((ref) => ref.serverId),

@@ -1,4 +1,5 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 
 type MaintenanceResult = Record<string, unknown> & { ok?: never }
@@ -64,6 +65,7 @@ export async function handleSecretMaintenanceRequest(
 				{ status: 500 },
 			)
 		}
+		reportHandledError('handle-secret-maintenance-request', error)
 		return Response.json(
 			{ ok: false, error: getErrorMessage(error) },
 			{ status: 500 },

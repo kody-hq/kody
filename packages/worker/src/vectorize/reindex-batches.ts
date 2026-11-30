@@ -115,7 +115,7 @@ export async function reindexVectorCandidates(input: {
 		)
 	}
 
-	async function splitOrRecord(
+	async function recordBatchError(
 		batch: ReadonlyArray<VectorReindexCandidate>,
 		phase: VectorReindexFailurePhase,
 		error: unknown,
@@ -177,7 +177,7 @@ export async function reindexVectorCandidates(input: {
 				pending.map((candidate) => candidate.text),
 			)
 		} catch (error) {
-			await splitOrRecord(pending, 'embed', error)
+			await recordBatchError(pending, 'embed', error)
 			return
 		}
 
@@ -212,7 +212,7 @@ export async function reindexVectorCandidates(input: {
 				})
 			}
 		} catch (error) {
-			await splitOrRecord(pending, 'upsert', error)
+			await recordBatchError(pending, 'upsert', error)
 		}
 	}
 

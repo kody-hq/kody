@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { parseStoredPlanName } from '#universal/plans.ts'
 import { resolvePlanOverlay } from '#universal/second-agent-standard-gift.ts'
@@ -791,7 +792,8 @@ export async function addPackageAppCustomHostname(input: {
 		cf = await client.addCustomHostname({ hostname, sslMethod })
 	} catch (error) {
 		await releaseRateLimit(input.env.APP_DB, rateLimitKey).catch(
-			() => undefined,
+			(error: unknown) =>
+				reportHandledError('release-custom-hostname-rate-limit', error),
 		)
 		throw error
 	}
@@ -820,7 +822,8 @@ export async function addPackageAppCustomHostname(input: {
 			hostname,
 		})
 		await releaseRateLimit(input.env.APP_DB, rateLimitKey).catch(
-			() => undefined,
+			(error: unknown) =>
+				reportHandledError('release-custom-hostname-rate-limit', error),
 		)
 		if (error instanceof PackageAppCustomHostnameError) throw error
 		throw new PackageAppCustomHostnameError(
@@ -851,7 +854,8 @@ export async function addPackageAppCustomHostname(input: {
 			hostname,
 		})
 		await releaseRateLimit(input.env.APP_DB, rateLimitKey).catch(
-			() => undefined,
+			(error: unknown) =>
+				reportHandledError('release-custom-hostname-rate-limit', error),
 		)
 		throw new PackageAppCustomHostnameError(
 			`Custom hostname could not be confirmed after store (${getErrorMessage(error)}).`,
@@ -870,7 +874,8 @@ export async function addPackageAppCustomHostname(input: {
 			hostname,
 		})
 		await releaseRateLimit(input.env.APP_DB, rateLimitKey).catch(
-			() => undefined,
+			(error: unknown) =>
+				reportHandledError('release-custom-hostname-rate-limit', error),
 		)
 		throw new PackageAppCustomHostnameError(
 			`This organization already has ${packageAppCustomHostnameMaxPerOrg} custom domains (abuse limit). Remove one before adding another.`,
@@ -889,7 +894,8 @@ export async function addPackageAppCustomHostname(input: {
 			hostname,
 		})
 		await releaseRateLimit(input.env.APP_DB, rateLimitKey).catch(
-			() => undefined,
+			(error: unknown) =>
+				reportHandledError('release-custom-hostname-rate-limit', error),
 		)
 		throw new PackageAppCustomHostnameError(
 			'Custom hostname row was not stored.',

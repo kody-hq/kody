@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type {
 	SessionStuckKind,
@@ -133,7 +134,8 @@ async function resolveClientName(env: Env, callerContext: McpCallerContext) {
 		const client = await helpers.lookupClient(clientId)
 		const name = client?.clientName?.trim().toLowerCase().slice(0, 60)
 		return name || 'unknown'
-	} catch {
+	} catch (error) {
+		reportHandledError('lookup-session-oauth-client-name', error)
 		return 'unknown'
 	}
 }
@@ -367,7 +369,8 @@ export async function observeSessionToolCall<T extends ToolResultLike>(input: {
 					content: [...result.content, { type: 'text', text: line }],
 				}
 			}
-		} catch {
+		} catch (error) {
+			reportHandledError('build-session-stuck-nudge', error)
 			// A nudge is optional. The error goes out as it was.
 		}
 	}

@@ -2,6 +2,8 @@ import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { seedAccount } from '#worker/test-support/workers-seed.ts'
+import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import {
 	anonymousRealtimeLimits,
 	packageRealtimePingMessage,
@@ -55,7 +57,7 @@ type TestInstance = {
 function createBinding() {
 	return {
 		env,
-		userId: ownerIdFromStored('user-anon-realtime'),
+		userId: ownerIdFromStored(`user-anon-realtime-${crypto.randomUUID()}`),
 		packageId: `package-${crypto.randomUUID()}`,
 		kodyId: 'podium',
 		sourceId: 'source-1',
@@ -72,6 +74,23 @@ function getStub(binding: ReturnType<typeof createBinding>) {
 }
 
 /**
+ * Broadcast and emit check the owner's suspension, so the owner must exist.
+ */
+async function seedBindingOwner(binding: ReturnType<typeof createBinding>) {
+	await ensureUsersTestSchema({
+		db: env.APP_DB,
+		columns: ['email_verified_at'],
+	})
+	const suffix = crypto.randomUUID()
+	await seedAccount({
+		db: env.APP_DB,
+		email: `anon-realtime-${suffix}@example.com`,
+		username: `anonrt-${suffix.slice(0, 8)}`,
+		stableUserId: binding.userId,
+	})
+}
+
+/**
  * Stubs the app hook and the approved-commit lookup so a test controls what
  * the app would do and which commit is approved, and records hook calls.
  */
@@ -82,6 +101,7 @@ async function prepare(
 		hookActions?: Array<unknown>
 	} = {},
 ) {
+	await seedBindingOwner(binding)
 	const calls: Array<HookCall> = []
 	const usage: Array<string> = []
 	await runInDurableObject(getStub(binding), async (instance) => {

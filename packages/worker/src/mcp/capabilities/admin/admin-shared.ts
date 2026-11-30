@@ -18,6 +18,7 @@ import { shouldDeferSiteAccessToActor } from '#mcp/capabilities/access-control.t
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export type ActingAdminPerson = {
 	usersId: number
@@ -224,7 +225,8 @@ async function resolveAuditActorEmail(
 	if (callerEmail) return callerEmail
 	try {
 		return (await resolveActingAdminPerson(ctx)).email
-	} catch {
+	} catch (error) {
+		reportHandledError('resolve-audit-actor-email-lookup', error)
 		return undefined
 	}
 }

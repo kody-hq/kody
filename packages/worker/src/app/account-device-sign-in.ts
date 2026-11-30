@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { createCookie } from 'remix/cookie'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -283,7 +284,10 @@ export async function startAccountDeviceSignIn(input: {
 	const contentType = mediaType(request.headers.get('Content-Type'))
 	const form =
 		contentType === 'application/x-www-form-urlencoded'
-			? await request.formData().catch(() => null)
+			? await request.formData().catch((error: unknown) => {
+					reportHandledError('start-account-device-sign-in-form-read', error)
+					return null
+				})
 			: null
 	if (!form) return seeOther(devicePagePath('invalid_request'))
 	if (form.get('intent') === 'remember') {

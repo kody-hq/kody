@@ -8,6 +8,7 @@ import { buildMcpServerInstructions } from '#mcp/server-instructions.ts'
 import { getMcpUserServerInstructions } from '#mcp/user-server-instructions-repo.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { workspaceScopeAgentNote } from '#universal/workspace-scope.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export async function assembleMcpServerInstructionsForCaller(input: {
 	env: Env
@@ -25,7 +26,8 @@ export async function assembleMcpServerInstructionsForCaller(input: {
 	let personal: boolean
 	try {
 		personal = await isPersonalOrg(input.env.APP_DB, request.org.id)
-	} catch {
+	} catch (error) {
+		reportHandledError('assemble-mcp-server-instructions-org-kind-read', error)
 		// Kind unknown: omit the note rather than guessing team.
 		return base
 	}

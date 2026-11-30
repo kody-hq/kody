@@ -4,6 +4,7 @@ import path from 'node:path'
 import type { Readable } from 'node:stream'
 import { text } from 'node:stream/consumers'
 import { setTimeout as delay } from 'node:timers/promises'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export const nodeBin = process.execPath
 export const wranglerBin = resolveWranglerBinary()
@@ -57,20 +58,22 @@ export async function readOutput(stream: NodeJS.ReadableStream | null) {
 
 export async function stopProcess(proc: SpawnedProcess) {
 	let exited = false
-	void proc.exited
-		.then(() => {
+	const settled = proc.exited.then(
+		() => {
 			exited = true
-		})
-		.catch(() => {
+		},
+		(error: unknown) => {
 			exited = true
-		})
+			reportHandledError('stop-process-exit', error)
+		},
+	)
 
 	proc.kill('SIGINT')
-	await Promise.race([proc.exited.catch(() => null), delay(5_000)])
+	await Promise.race([settled, delay(5_000)])
 
 	if (!exited) {
 		proc.kill('SIGKILL')
-		await proc.exited.catch(() => null)
+		await settled
 	}
 }
 

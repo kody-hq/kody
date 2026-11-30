@@ -53,6 +53,7 @@ import {
 	isBarePackageImportSpecifier,
 } from '#worker/package-runtime/import-specifiers.ts'
 import { parseModuleSource } from '#worker/module-source.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export type ExecuteInterpretableClass = 'interpretable' | 'non_interpretable'
 
@@ -220,7 +221,8 @@ async function sourceUsesAmbientFetch(source: string) {
 
 	try {
 		return visit(await parseModuleSource(source))
-	} catch {
+	} catch (error) {
+		reportHandledError('source-uses-ambient-fetch-parse', error)
 		return false
 	}
 }
@@ -245,7 +247,8 @@ export async function classifyExecuteInterpretable(
 ): Promise<ExecuteInterpretableClassification> {
 	try {
 		await parseModuleSource(source)
-	} catch {
+	} catch (error) {
+		reportHandledError('classify-execute-interpretable-parse', error)
 		return { class: 'non_interpretable', reason: 'unparseable' }
 	}
 

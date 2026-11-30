@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	runIsolatedModuleArtifactRebuild,
 	type IsolatedModuleArtifactRebuildOutcome,
@@ -83,6 +84,7 @@ import {
 	buildPublishedPackageArtifactTargetBundle,
 	memoizePublishedPackageArtifactBuilders,
 	type PublishedPackageArtifactBuilders,
+	persistTargetFailure,
 } from '#worker/package-runtime/published-bundle-artifact-persist.ts'
 import {
 	deletePublishedSourceSnapshot,
@@ -806,7 +808,8 @@ class RepoSessionBase extends DurableObject<Env> {
 			return remotes.some(
 				(remote) => remote.remote === 'origin' && remote.url === expectedUrl,
 			)
-		} catch {
+		} catch (error) {
+			reportHandledError('has-expected-origin-remote-list', error)
 			return false
 		}
 	}
@@ -1981,7 +1984,9 @@ class RepoSessionBase extends DurableObject<Env> {
 				await this.deleteRemoteBranch({
 					branch: sessionBranch,
 					token: sourceAccess.token,
-				}).catch(() => {})
+				}).catch((deleteError: unknown) =>
+					reportHandledError('open-session-delete-remote-branch', deleteError),
+				)
 				throw error
 			}
 		} else {
@@ -3749,7 +3754,12 @@ class RepoSessionBase extends DurableObject<Env> {
 								diagnosticsId,
 								sizes: { count, largest },
 							})
-							.catch(() => {})
+							.catch((error: unknown) =>
+								reportHandledError(
+									'persist-uploaded-publish-build-size-diagnostics',
+									error,
+								),
+							)
 					}
 				: undefined,
 		})
@@ -4026,12 +4036,7 @@ class RepoSessionBase extends DurableObject<Env> {
 					target,
 				})
 			} catch (error) {
-				results.push({
-					ok: false,
-					message: artifactBuildFailureMessage(getErrorMessage(error), 'check'),
-					...(isUserCodeError(error) ? { callerFailure: true } : {}),
-					target,
-				})
+				results.push(artifactBuildCheckTargetFailure(target, error))
 			}
 		}
 		const failed = results.filter((result) => !result.ok)
@@ -4125,7 +4130,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				})
 				return [{ ok: true as const, target, kvKey }]
 			} catch (error) {
-				return [{ ok: false as const, target, error }]
+				return [persistTargetFailure(target, error)]
 			}
 		}
 		return await persistPublishedPackageArtifactTargets({
@@ -5216,4 +5221,16 @@ export const RepoSession = Sentry.instrumentDurableObjectWithSentry(
 
 export function repoSessionRpc(env: Env, sessionId: string) {
 	return createRepoSessionRpc(env, sessionId)
+}
+
+function artifactBuildCheckTargetFailure(
+	target: IsolatedArtifactRebuildTargetResult['target'],
+	error: unknown,
+): IsolatedArtifactRebuildTargetResult {
+	return {
+		ok: false,
+		message: artifactBuildFailureMessage(getErrorMessage(error), 'check'),
+		...(isUserCodeError(error) ? { callerFailure: true } : {}),
+		target,
+	}
 }

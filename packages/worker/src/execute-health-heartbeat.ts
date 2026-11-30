@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 /**
  * Best-effort coalesced fleet last-success heartbeat for MCP execute.
  *
@@ -75,7 +76,8 @@ export async function readFleetExecuteLastSuccess(input: {
 			return null
 		}
 		return { at: parsed.at }
-	} catch {
+	} catch (error) {
+		reportHandledError('read-fleet-execute-last-success', error)
 		return null
 	}
 }

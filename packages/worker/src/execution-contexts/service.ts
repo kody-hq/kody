@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	base64UrlToBytes,
 	utf8ToBase64Url,
@@ -222,7 +223,8 @@ async function liveStatus(env: Env, row: ExecutionContextRow) {
 			acceptingRuns: status.acceptingRuns,
 			lastSeenAt: status.lastSeenAt ?? null,
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('read-execution-context-live-status', error)
 		return {
 			status: 'offline' as const,
 			acceptingRuns: false,
@@ -544,7 +546,8 @@ export async function recordContextAudit(
 					...(detail ? { detail } : {}),
 				}),
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('record-execution-context-audit', error)
 		// Best effort: audit rows are informational and never block a change.
 	}
 }
@@ -1725,7 +1728,10 @@ export async function findStartedContextRun(
 							requesterUserId: input.userId,
 							orgId: input.orgId,
 						}),
-				).catch(() => null),
+				).catch((error: unknown) => {
+					reportHandledError('find-execution-context-started-run', error)
+					return null
+				}),
 			),
 		)
 		const hit = found.find((entry) => entry !== null)
@@ -1797,7 +1803,8 @@ export async function endLeasesFor(
 								}),
 						)
 						return
-					} catch {
+					} catch (error) {
+						reportHandledError('end-execution-context-leases-attempt', error)
 						// Retry once; the per-hop check is the backstop.
 					}
 				}
@@ -1823,7 +1830,8 @@ export async function endLeasesWithoutAccess(
 			},
 			() => sessionStub(env, row.id).activeLeases(),
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('read-execution-context-active-leases', error)
 		return
 	}
 	const lost: Array<string> = []
@@ -2141,7 +2149,14 @@ export async function daemonStatus(
 		access.isOperator || canManageContext(access) || isOrgAdmin(caller)
 	let daemon: Record<string, unknown> | null = null
 	if (detailed && live.status === 'online') {
-		daemon = await daemonControl(caller, row, 'status').catch(() => null)
+		daemon = await daemonControl(caller, row, 'status').catch(
+			(error: unknown) => {
+				// A daemon that drops or times out between the live check and the control call is a known race.
+				if (!(error instanceof ExecutionContextError)) throw error
+				reportHandledError('daemon-status-control', error)
+				return null
+			},
+		)
 	}
 	return {
 		id: row.id,

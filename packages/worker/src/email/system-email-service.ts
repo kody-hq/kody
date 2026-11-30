@@ -19,6 +19,7 @@ import {
 	touchSystemEmailThread,
 } from './system-email-graph-store.ts'
 import type { ParsedInboundEmail } from './types.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export async function storeIdempotentSystemInboundEmail(input: {
 	db: D1Database
@@ -117,7 +118,13 @@ export async function storeIdempotentSystemInboundEmail(input: {
 			stored = await getSystemEmailMessageById({
 				db: input.db,
 				messageId: delivery.messageId,
-			}).catch(() => null)
+			}).catch((readError) => {
+				reportHandledError(
+					'store-idempotent-system-inbound-email-message-read',
+					readError,
+				)
+				return null
+			})
 			if (!stored) {
 				throw new RetryableInboundStorageError(
 					'Failed to commit inbound email message; the stable delivery will be retried.',
@@ -152,7 +159,13 @@ export async function storeIdempotentSystemInboundEmail(input: {
 		storedAttachments = await listSystemEmailAttachments({
 			db: input.db,
 			messageId: delivery.messageId,
-		}).catch(() => null)
+		}).catch((readError) => {
+			reportHandledError(
+				'store-idempotent-system-inbound-email-attachments-read',
+				readError,
+			)
+			return null
+		})
 		if (storedAttachments?.length !== parsed.attachments.length) {
 			throw new RetryableInboundStorageError(
 				'Failed to commit inbound email attachments; the stable delivery will be retried.',
@@ -193,7 +206,13 @@ export async function storeIdempotentSystemInboundEmail(input: {
 		const committed = await getSystemInboundDelivery({
 			db: input.db,
 			deliveryId: delivery.deliveryId,
-		}).catch(() => null)
+		}).catch((readError) => {
+			reportHandledError(
+				'store-idempotent-system-inbound-email-ledger-read',
+				readError,
+			)
+			return null
+		})
 		if (committed?.state !== 'received') {
 			throw new RetryableInboundStorageError(
 				'Failed to finalize the inbound delivery ledger; the stable delivery will be retried.',

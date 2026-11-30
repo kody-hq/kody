@@ -261,7 +261,7 @@ async function openSealedPayload(
 			JSON.parse(new TextDecoder().decode(opened)),
 		)
 	} catch {
-		fail('This sealed token was not issued by this Kody.')
+		throw fail('This sealed token was not issued by this Kody.')
 	}
 	if (payload.org !== input.org) {
 		fail('This sealed token belongs to another account.')

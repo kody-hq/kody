@@ -1,4 +1,5 @@
 import { authOperationResult } from './auth-operation-result.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { object, parseSafe, string } from 'remix/data-schema'
 import {
 	auditDatabaseFromEnv,
@@ -131,7 +132,12 @@ export async function requestWebsiteEmailChange({
 		allowExampleDomain: isNonProductionRuntime(env),
 	})
 	if (!emailDecision.ok) {
-		await releaseRateLimit(env.APP_DB, rateLimitKey).catch(() => undefined)
+		await releaseRateLimit(env.APP_DB, rateLimitKey).catch((error: unknown) =>
+			reportHandledError(
+				'request-website-email-change-rejected-release-rate-limit',
+				error,
+			),
+		)
 		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
@@ -210,7 +216,13 @@ export async function requestWebsiteEmailChange({
 			requestUrl: url,
 		})
 	} catch (error) {
-		await releaseRateLimit(env.APP_DB, rateLimitKey).catch(() => undefined)
+		await releaseRateLimit(env.APP_DB, rateLimitKey).catch(
+			(releaseError: unknown) =>
+				reportHandledError(
+					'request-website-email-change-failed-release-rate-limit',
+					releaseError,
+				),
+		)
 		const uniqueField = getUniqueConstraintField(error)
 		if (uniqueField === 'new_email') {
 			return authOperationResult(

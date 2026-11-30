@@ -377,6 +377,7 @@ export function createPlaceholderFillStream(input: {
 			reject(error)
 		}
 	})
+	// Marks done handled; callers that await done see the rejection.
 	done.catch(() => {})
 
 	let carry = ''
@@ -499,7 +500,7 @@ export function createPlaceholderFillStream(input: {
 				} catch {
 					// Reader may already be released.
 				}
-				controller.error(error)
+				throw error
 			}
 		},
 		cancel(reason) {

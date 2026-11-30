@@ -546,14 +546,14 @@ async function assertActorHasOrgAccess(
 				message:
 					'You no longer have access to this org, so its credentials cannot be used.',
 			})
-		})()
-		orgAccessByRequest.set(request, check)
-		// Only a definite "no access" is cached; a failed lookup is retried.
-		check.catch((error: unknown) => {
+		})().catch((error: unknown) => {
+			// Only a definite "no access" is cached; a failed lookup is retried.
 			if (!(error instanceof AuthorizationError)) {
 				orgAccessByRequest.delete(request)
 			}
+			throw error
 		})
+		orgAccessByRequest.set(request, check)
 	}
 	await check
 }

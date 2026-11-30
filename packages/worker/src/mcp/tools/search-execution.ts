@@ -32,6 +32,7 @@ import type {
 import type { SearchToolArgs } from './search-tool-definition.ts'
 import { queryMatchesSynthesizedProvider } from './search-provider-overview.ts'
 import { normalizeSearchText } from './understand-search-query.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export type SearchListExecutionResult = {
 	result: SearchUnifiedResult
@@ -81,7 +82,10 @@ export async function executeSearchList(
 			? getUserPlan(input.env.APP_DB, {
 					userId: input.userId,
 					email: entitlementEmail,
-				}).catch(() => 'free')
+				}).catch((planError: unknown) => {
+					reportHandledError('execute-search-list-jev-plan-read', planError)
+					return 'free'
+				})
 			: Promise.resolve('free')
 	const rateLimitStart = performance.now()
 	// Abuse ceiling only (not an entitlement): reject before embeddings / Jev.
@@ -170,6 +174,7 @@ export async function executeSearchList(
 		normalizedQuery &&
 		!isCapabilitySearchOffline(input.env)
 	) {
+		// Prewarm only; the memory and ranking reads await the cached promise.
 		void embeddingCache.embedText(normalizedQuery).catch(() => {})
 	}
 	const memoryLaunch = shouldEnrichMemory

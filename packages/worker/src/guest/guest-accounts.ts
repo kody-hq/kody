@@ -4,6 +4,7 @@
  * Full access lasts {@link guestFullAccessMs}; the account is then read-only
  * for {@link guestHoldMs} and deleted through the account-deletion path.
  */
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	mintPersonId,
 	type OwnerId,
@@ -178,7 +179,10 @@ export async function readGuestClaimCode(
 		'guest-claim-code',
 		guestClaimCodeContext(guest.personId),
 		guest.claimCodeEncrypted,
-	).catch(() => null)
+	).catch((error: unknown) => {
+		reportHandledError('open-guest-claim-code', error)
+		return null
+	})
 	if (!code || !isGuestClaimCodeShape(code)) return null
 	const expected = await guestClaimCodeHash(code)
 	return (await timingSafeEqualString(expected, guest.claimCodeLookup))
