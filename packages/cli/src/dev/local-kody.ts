@@ -71,6 +71,7 @@ export type DevRuntimeModule = {
 		}
 		onSpawn?: (pid: number) => void
 		onExit?: (pid: number) => void
+		onStatus?: (message: string) => void
 		onLog?: (line: {
 			source: string
 			stream: 'stdout' | 'stderr'
@@ -292,6 +293,7 @@ export async function startLocalKody(input: {
 			packageAppPort: input.packageAppPort,
 			...(input.simulation ? { simulation: input.simulation } : {}),
 			...(outbound ? { outboundUrl: outbound.url } : {}),
+			onStatus: input.onStatus,
 			onLog: (line) => {
 				log.write(`[${line.source}] ${line.line}\n`)
 				if (line.source !== 'wrangler' || !input.onEvent) return
@@ -559,32 +561,30 @@ export function createLocalKodyUpstream(input: {
 			let changed = false
 			for (const pkg of packages) {
 				const tree = await readTree(pkg.root)
+				// `kody dev` serves kody.app.assets directly from disk; local Kody's
+				// /v1/packages accepts UTF-8 text files only. When the assets directory
+				// contains only binary files (e.g. MP4s/images), omit `kody.app.assets`
+				// from the manifest sent to local Kody so the text-only save accepts it
+				// while still rejecting a truly empty or invalid assets directory.
+				const normalizedAssets = normalizeAssetsDir(pkg.assetsDir)
+				const omitAssets =
+					normalizedAssets !== null &&
+					!Object.keys(tree.files).some((path) =>
+						path.startsWith(`${normalizedAssets}/`),
+					) &&
+					Object.keys(tree.binaryFiles).some((path) =>
+						path.startsWith(`${normalizedAssets}/`),
+					)
 				const files = Object.entries(tree.files).map(([path, content]) => ({
 					path,
 					content:
-						pkg.rename && path === 'package.json'
-							? renamePackageJson(content, pkg.name)
+						path === 'package.json' && (pkg.rename || omitAssets)
+							? prepareLocalPackageJson(content, {
+									renameTo: pkg.rename ? pkg.name : null,
+									omitAssets,
+								})
 							: content,
 				}))
-				// `kody dev` serves kody.app.assets directly from disk; if the assets
-				// directory contains only binary files (e.g. MP4s/images), local Kody's
-				// text-only /v1/packages route would otherwise reject it as empty.
-				const normalizedAssets = normalizeAssetsDir(pkg.assetsDir)
-				if (normalizedAssets) {
-					const prefix = `${normalizedAssets}/`
-					const hasTextAsset = Object.keys(tree.files).some((path) =>
-						path.startsWith(prefix),
-					)
-					const hasBinaryAsset = Object.keys(tree.binaryFiles).some((path) =>
-						path.startsWith(prefix),
-					)
-					if (!hasTextAsset && hasBinaryAsset) {
-						files.push({
-							path: `${prefix}.kody-dev-binary-assets`,
-							content: '',
-						})
-					}
-				}
 				const hash = createHash('sha256')
 					.update(JSON.stringify(files))
 					.digest('hex')
@@ -657,25 +657,37 @@ async function listTreeImports(files: Record<string, string>) {
 }
 
 /**
- * `package.json` with `name` set to the name importers use for the dep, and
- * an explicit `kody.id` set to match its leaf.
+ * Adjusts `package.json` for local Kody's text-only `/v1/packages` save:
+ * renames mapped deps to the name importers use (with matching `kody.id`), and
+ * omits `kody.app.assets` when the directory holds only binary files served
+ * directly from disk by `kody dev`.
  */
-function renamePackageJson(content: string, name: string) {
+function prepareLocalPackageJson(
+	content: string,
+	options: { renameTo: string | null; omitAssets: boolean },
+) {
 	try {
 		const pkg = JSON.parse(content) as Record<string, unknown>
-		const kody = pkg.kody as Record<string, unknown> | undefined
-		const id = name.split('/').at(-1)
-		return `${JSON.stringify(
-			{
-				...pkg,
-				name,
-				...(kody && typeof kody === 'object' && 'id' in kody
-					? { kody: { ...kody, id } }
-					: {}),
-			},
-			null,
-			'\t',
-		)}\n`
+		const next: Record<string, unknown> = { ...pkg }
+		let kody =
+			pkg.kody && typeof pkg.kody === 'object'
+				? { ...(pkg.kody as Record<string, unknown>) }
+				: null
+		if (options.renameTo) {
+			next.name = options.renameTo
+			if (kody && 'id' in kody) {
+				kody.id = options.renameTo.split('/').at(-1)
+			}
+		}
+		if (options.omitAssets && kody?.app && typeof kody.app === 'object') {
+			const { assets: _omitted, ...restApp } = kody.app as Record<
+				string,
+				unknown
+			>
+			kody = { ...kody, app: restApp }
+		}
+		if (kody) next.kody = kody
+		return `${JSON.stringify(next, null, '\t')}\n`
 	} catch {
 		return content
 	}

@@ -249,7 +249,7 @@ test('kody dev --target mock stops before saving when a mapped dep is from anoth
 	}
 })
 
-test('local Kody sync includes a placeholder for a binary-only kody.app.assets directory', async () => {
+test('local Kody sync omits kody.app.assets from the saved manifest when the directory has only binary files', async () => {
 	const root = await realpath(
 		await mkdtemp(join(tmpdir(), 'kody-local-binary-assets-')),
 	)
@@ -298,13 +298,22 @@ test('local Kody sync includes a placeholder for a binary-only kody.app.assets d
 			}) as typeof fetch,
 		})
 		await upstream.sync()
-		assert.ok(
-			savedFiles.some((file) => file.path === 'public/.kody-dev-binary-assets'),
-			'binary-only public/ should send a placeholder so local Kody accepts the package',
+		const savedPackageJson = savedFiles.find(
+			(file) => file.path === 'package.json',
+		)
+		assert.ok(savedPackageJson, 'package.json must be included')
+		const parsed = JSON.parse(savedPackageJson.content) as {
+			kody?: { app?: { entry?: string; assets?: string } }
+		}
+		assert.equal(parsed.kody?.app?.entry, './src/app.ts')
+		assert.equal(
+			parsed.kody?.app?.assets,
+			undefined,
+			'kody.app.assets should be omitted for local text-only save when public/ has only binary files',
 		)
 		assert.ok(
-			!savedFiles.some((file) => file.path === 'public/clip.mp4'),
-			'binary file bytes should not be sent as text',
+			!savedFiles.some((file) => file.path.startsWith('public/')),
+			'no placeholder or binary bytes should be sent under public/',
 		)
 	} finally {
 		await rm(root, { recursive: true, force: true })

@@ -8,7 +8,14 @@
  */
 
 import { execFile } from 'node:child_process'
-import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
+import {
+	lstat,
+	readdir,
+	readFile,
+	readlink,
+	realpath,
+	stat,
+} from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 import ignore from 'ignore'
@@ -151,6 +158,18 @@ function isInsideRoot(realRoot: string, target: string): boolean {
 	return target === realRoot || target.startsWith(`${realRoot}${sep}`)
 }
 
+function formatTrackedSymlinkError(input: {
+	path: string
+	target: string
+	reason: 'missing' | 'outside'
+}): string {
+	const location =
+		input.reason === 'missing'
+			? 'missing from the package'
+			: 'outside the package'
+	return `Tracked symlink \`${input.path}\` points to \`${input.target}\`, which is ${location} (publish clones only files git tracks). Commit the files it points to in its place, remove the symlink from git, or list it in \`.kodyignore\` next to package.json.`
+}
+
 export async function collectPackageCheckFiles(
 	root: string,
 	options?: {
@@ -174,17 +193,18 @@ export async function collectPackageCheckFiles(
 			continue
 		}
 		if (entryStat.isSymbolicLink()) {
+			const target = await readlink(fullPath)
 			let resolved: string
 			try {
 				resolved = await realpath(fullPath)
 			} catch {
 				throw new Error(
-					`${path}: symlink target is missing or outside the clone. Remove the symlink, point it inside the package, or add it to .kodyignore.`,
+					formatTrackedSymlinkError({ path, target, reason: 'missing' }),
 				)
 			}
 			if (!isInsideRoot(realRoot, resolved)) {
 				throw new Error(
-					`${path}: symlink target is missing or outside the clone. Remove the symlink, point it inside the package, or add it to .kodyignore.`,
+					formatTrackedSymlinkError({ path, target, reason: 'outside' }),
 				)
 			}
 			const targetStat = await stat(resolved)
