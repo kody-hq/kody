@@ -154,6 +154,10 @@ test('packageStorageSql rejects bindings hosted rejects', async () => {
 		assert.deepEqual(sql('select :x as x, ? as y, :x as z', [1, 2]).rows, [
 			{ x: 1, y: 2, z: 1 },
 		])
+		assert.deepEqual(
+			sql('select $a(x) as p, $a as q, :a as r, $a::b as s', [1, 2, 3, 4]).rows,
+			[{ p: 1, q: 2, r: 3, s: 4 }],
+		)
 	})
 })
 
@@ -190,17 +194,3 @@ test('sqlParameterSlots reads TCL-style names without opening a literal', () => 
 		{ index: 2, name: ':b' },
 	])
 })
-
-test(
-	'packageStorageSql binds TCL-style and same-named parameters by full token',
-	{ skip: !hasFullNodeSqlite && 'needs node:sqlite columns/iterate/stat' },
-	async () => {
-		await withMockSqlSession('tcl-names', (sql) => {
-			assert.deepEqual(
-				sql('select $a(x) as p, $a as q, :a as r, $a::b as s', [1, 2, 3, 4])
-					.rows,
-				[{ p: 1, q: 2, r: 3, s: 4 }],
-			)
-		})
-	},
-)
