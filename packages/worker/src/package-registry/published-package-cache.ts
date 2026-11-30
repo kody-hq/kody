@@ -341,7 +341,7 @@ export class PromiseLruCache<T> {
 		input: { cacheKey: string; create: () => Promise<T> },
 		options: { retried: boolean },
 	) {
-		return new Promise<T>((resolve, reject) => {
+		return new Promise<T>((resolve) => {
 			let done = false
 			const takeOver = () => {
 				if (this.cache.get(input.cacheKey) === entry) {

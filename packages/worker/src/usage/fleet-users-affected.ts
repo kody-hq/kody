@@ -765,15 +765,17 @@ export async function refreshFleetUsersAffected(input: {
 
 	const previous = parseFleetUsersAffectedState(
 		await kv.get(fleetUsersAffectedKvKey, 'json').catch((error: unknown) => {
-reportHandledError('read-fleet-users-affected-state', error)
-return null
-}),
+			reportHandledError('read-fleet-users-affected-state', error)
+			return null
+		}),
 	)
 	const history = parseFleetUsersAffectedHistory(
-		await kv.get(fleetUsersAffectedHistoryKvKey, 'json').catch((error: unknown) => {
-reportHandledError('read-fleet-users-affected-history', error)
-return null
-}),
+		await kv
+			.get(fleetUsersAffectedHistoryKvKey, 'json')
+			.catch((error: unknown) => {
+				reportHandledError('read-fleet-users-affected-history', error)
+				return null
+			}),
 	)
 
 	// Pending notify must replay the original incident payload before any new

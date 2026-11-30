@@ -826,7 +826,8 @@ async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 				clearInterval(heartbeat)
 				input.frame.active = false
 			},
-			(error: unknown) => reportHandledError('renew-account-write-lease-heartbeat', error),
+			(error: unknown) =>
+				reportHandledError('renew-account-write-lease-heartbeat', error),
 		)
 	}, accountWriteLeaseHeartbeatMs)
 	let result: T

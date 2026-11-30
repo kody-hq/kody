@@ -129,9 +129,9 @@ async function ackWebhookDeliveryRunHandle(input: {
 				endpoint: delivery.endpoint,
 				enablement: input.enablement,
 			}).catch((error: unknown) => {
-reportHandledError('build-webhook-enablement-retry-request', error)
-return null
-})
+				reportHandledError('build-webhook-enablement-retry-request', error)
+				return null
+			})
 		: null
 	return createRunRecordHandle({
 		env: input.env,
@@ -463,9 +463,9 @@ export async function dispatchWebhookInvocation(
 		endpoint: input.endpoint,
 		enablement: run,
 	}).catch((error: unknown) => {
-reportHandledError('build-webhook-enablement-request', error)
-return null
-})
+		reportHandledError('build-webhook-enablement-request', error)
+		return null
+	})
 	const response = await invokeWebhookExport(
 		input,
 		run,

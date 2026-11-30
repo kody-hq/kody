@@ -1897,9 +1897,9 @@ async function executeClaimedScheduledJobRun(input: {
 				userId: claim.handle.userId,
 				runId: claim.handle.id,
 			}).catch((error: unknown) => {
-reportHandledError('read-retained-job-run-record', error)
-return null
-})
+				reportHandledError('read-retained-job-run-record', error)
+				return null
+			})
 			if (!retained || retained.run.status === 'running') {
 				await finishRunRecord({
 					env: input.env,

@@ -180,9 +180,9 @@ export async function readGuestClaimCode(
 		guestClaimCodeContext(guest.personId),
 		guest.claimCodeEncrypted,
 	).catch((error: unknown) => {
-reportHandledError('open-guest-claim-code', error)
-return null
-})
+		reportHandledError('open-guest-claim-code', error)
+		return null
+	})
 	if (!code || !isGuestClaimCodeShape(code)) return null
 	const expected = await guestClaimCodeHash(code)
 	return (await timingSafeEqualString(expected, guest.claimCodeLookup))

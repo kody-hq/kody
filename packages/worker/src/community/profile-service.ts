@@ -307,15 +307,15 @@ async function attachProfilePackageSignifierCounts(input: {
 			ownerStableUserId: input.ownerStableUserId,
 			packageIds: input.packages.map((pkg) => pkg.packageId),
 		}).catch((error: unknown) => {
-reportHandledError('count-profile-package-webhooks', error)
-return new Map<string, number>()
-}),
+			reportHandledError('count-profile-package-webhooks', error)
+			return new Map<string, number>()
+		}),
 		jobsData(input.env)
 			.countJobsBySourceId({ userId: input.ownerStableUserId })
 			.catch((error: unknown) => {
-reportHandledError('count-profile-package-jobs', error)
-return []
-}),
+				reportHandledError('count-profile-package-jobs', error)
+				return []
+			}),
 	])
 	const jobCounts = new Map(
 		jobCountRows.map((row) => [row.sourceId, row.count] as const),

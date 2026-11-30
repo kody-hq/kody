@@ -141,7 +141,10 @@ async function withGuestClaimReservation<T>(
 		}
 		return await claim(attemptId)
 	} catch (error) {
-		await releaseGuestClaim(db, { personId, attemptId }).catch((error: unknown) => reportHandledError('release-guest-claim-after-failure', error))
+		await releaseGuestClaim(db, { personId, attemptId }).catch(
+			(error: unknown) =>
+				reportHandledError('release-guest-claim-after-failure', error),
+		)
 		throw error
 	}
 }

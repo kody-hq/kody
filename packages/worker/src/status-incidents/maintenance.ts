@@ -41,9 +41,9 @@ export async function handleStatusIncidentEventRequest(
 	}
 
 	const body = await request.json().catch((error: unknown) => {
-reportHandledError('parse-status-incident-event-body', error)
-return null
-})
+		reportHandledError('parse-status-incident-event-body', error)
+		return null
+	})
 	const parsed = parseStatusIncidentEvent(body)
 	if (!parsed.ok) {
 		return Response.json({ ok: false, error: parsed.error }, { status: 400 })

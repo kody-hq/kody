@@ -2,7 +2,10 @@ import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import { ensureUserStorageBucketsTestSchema } from '#worker/storage-buckets/test-schema.ts'
 import { ensureSecretBucketsTestSchema } from '#worker/secrets-test-schema.ts'
 import { ensureSavedPackageInternetVisibleColumn } from '#worker/package-registry/internet-visible-column-test-schema.ts'
-import { ensureSoftDeleteTestColumns, isDuplicateColumnError } from '#worker/soft-delete/test-schema.ts'
+import {
+	ensureSoftDeleteTestColumns,
+	isDuplicateColumnError,
+} from '#worker/soft-delete/test-schema.ts'
 import { ensureFollowTables } from '#worker/follow/repo.ts'
 import { communityForksDeleteCascadeStatements } from './community-forks-delete-cascade.ts'
 import { communityForksTableSql } from './community-forks-test-schema.ts'

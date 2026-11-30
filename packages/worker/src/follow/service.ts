@@ -205,7 +205,9 @@ export async function addFollow(input: {
 			await releaseRateLimit(
 				input.env.APP_DB,
 				followCreateRateLimitKey(input.followerOrgId),
-			).catch((error: unknown) => reportHandledError('release-follow-rate-limit', error))
+			).catch((error: unknown) =>
+				reportHandledError('release-follow-rate-limit', error),
+			)
 			return await settleExistingFollow({
 				db: input.env.APP_DB,
 				followerOrgId: input.followerOrgId,

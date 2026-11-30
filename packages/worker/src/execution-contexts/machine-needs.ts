@@ -31,9 +31,9 @@ export async function packagesNotDeclaring(input: {
 			if (!saved) return { id, name: id }
 			const declared = await servingMachineNeeds(input.env, saved).catch(
 				(error: unknown) => {
-reportHandledError('read-serving-machine-needs', error)
-return undefined
-},
+					reportHandledError('read-serving-machine-needs', error)
+					return undefined
+				},
 			)
 			return packageMachineNeedsFor(declared, input.name).some(
 				(need) => need.kind === input.kind,

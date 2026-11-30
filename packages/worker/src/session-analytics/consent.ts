@@ -129,9 +129,9 @@ export function callerOrgSessionAnalyticsEnabled(
 		pending = loadOrgSessionAnalyticsState(env.APP_DB, orgId).then(
 			(state) => state === 'enabled',
 			(error: unknown) => {
-reportHandledError('load-session-analytics-consent', error)
-return false
-},
+				reportHandledError('load-session-analytics-consent', error)
+				return false
+			},
 		)
 		callerStates.set(callerContext, pending)
 	}

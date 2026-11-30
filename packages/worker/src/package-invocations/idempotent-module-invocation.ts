@@ -199,10 +199,12 @@ export async function invokeSavedPackageModule(input: {
 		input.actor.orgId,
 	).then(
 		(user) => ({ ok: true as const, user }),
-		(error: unknown) =>
-			isAccountSuspendedError(error)
-				? { ok: false as const, suspension: error }
-				: { ok: false as const, suspension: null },
+		(error: unknown) => {
+			if (isAccountSuspendedError(error)) {
+				return { ok: false as const, suspension: error }
+			}
+			return { ok: false as const, suspension: null }
+		},
 	)
 	if (!backgroundIdentity.ok && backgroundIdentity.suspension) {
 		return buildJsonErrorResponse({

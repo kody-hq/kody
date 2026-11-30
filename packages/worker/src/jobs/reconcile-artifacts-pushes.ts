@@ -199,7 +199,6 @@ async function reconcileSource(input: {
 		)
 		result[outcome] += 1
 	} catch (error) {
-		const message = getErrorMessage(error)
 		if (error instanceof ReconcileSourceTimeoutError) {
 			result.sourceTimeouts += 1
 			console.warn('reconcile_artifacts_pushes source failed', {

@@ -1683,9 +1683,9 @@ export async function findStartedContextRun(
 						orgId: input.orgId,
 					})
 					.catch((error: unknown) => {
-reportHandledError('find-execution-context-started-run', error)
-return null
-}),
+						reportHandledError('find-execution-context-started-run', error)
+						return null
+					}),
 			),
 		)
 		const hit = found.find((entry) => entry !== null)
@@ -2065,12 +2065,14 @@ export async function daemonStatus(
 		access.isOperator || canManageContext(access) || isOrgAdmin(caller)
 	let daemon: Record<string, unknown> | null = null
 	if (detailed && live.status === 'online') {
-		daemon = await daemonControl(caller, row, 'status').catch((error: unknown) => {
-// A daemon that drops or times out between the live check and the control call is a known race.
-if (!(error instanceof ExecutionContextError)) throw error
-reportHandledError('daemon-status-control', error)
-return null
-})
+		daemon = await daemonControl(caller, row, 'status').catch(
+			(error: unknown) => {
+				// A daemon that drops or times out between the live check and the control call is a known race.
+				if (!(error instanceof ExecutionContextError)) throw error
+				reportHandledError('daemon-status-control', error)
+				return null
+			},
+		)
 	}
 	return {
 		id: row.id,

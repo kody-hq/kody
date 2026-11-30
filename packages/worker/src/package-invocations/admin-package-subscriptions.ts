@@ -100,9 +100,9 @@ export async function loadMatchingPackageSubscriptions(input: {
 		env: input.env,
 		userId: input.userId,
 	}).catch((error: unknown) => {
-reportHandledError('read-package-subscription-topic-cache', error)
-return null
-})
+		reportHandledError('read-package-subscription-topic-cache', error)
+		return null
+	})
 
 	if (cached) {
 		const packageIds = cached.byTopic[input.topic] ?? []
@@ -167,9 +167,9 @@ return null
 		env: input.env,
 		userId: input.userId,
 	}).catch((error: unknown) => {
-reportHandledError('read-package-subscription-topic-generation', error)
-return 0
-})
+		reportHandledError('read-package-subscription-topic-generation', error)
+		return 0
+	})
 	const settled = await loadManifestsForSavedPackages({
 		env: input.env,
 		userId: input.userId,

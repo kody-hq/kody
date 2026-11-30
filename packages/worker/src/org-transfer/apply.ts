@@ -513,8 +513,16 @@ async function applyUnderLease(input: {
 				pinnedWipeStatements: pinnedWipes.statements,
 			}),
 		)
-		await audit.deliver().catch((error: unknown) => reportHandledError('deliver-org-transfer-audit', error))
-		await pinnedWipes.afterCommit().catch((error: unknown) => reportHandledError('wipe-org-transfer-pinned-connections', error))
+		await audit
+			.deliver()
+			.catch((error: unknown) =>
+				reportHandledError('deliver-org-transfer-audit', error),
+			)
+		await pinnedWipes
+			.afterCommit()
+			.catch((error: unknown) =>
+				reportHandledError('wipe-org-transfer-pinned-connections', error),
+			)
 	} catch (error) {
 		reportHandledError('apply-org-transfer-step', error)
 		const failedUndo = await runCompensations(compensations)

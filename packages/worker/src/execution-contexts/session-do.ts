@@ -716,15 +716,17 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		body: Record<string, unknown>,
 		re?: number,
 	) {
-		let signer: { kid: string; key: CryptoKey } | null
-		try {
-			signer = await this.#frameSigner()
-		} catch (error) {
-			return this.#closeOnSendFailure(ws, type, 'server keys invalid', error)
+		const signed = await this.#frameSigner().then(
+			(signer) => ({ ok: true as const, signer }),
+			(error: unknown) => ({ ok: false as const, error }),
+		)
+		if (!signed.ok) {
+			return this.#failSend(ws, type, 'server keys invalid', signed.error)
 		}
+		const { signer } = signed
 		const snapshot = this.#snapshot()
 		if (!signer || !snapshot) {
-			return this.#closeOnSendFailure(
+			return this.#failSend(
 				ws,
 				type,
 				'server keys unavailable',
@@ -748,18 +750,24 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			...(re === undefined ? {} : { re }),
 			body,
 		}
-		try {
-			ws.send(
-				await signFrame({ privateKey: signer.key, kid: signer.kid, payload }),
-			)
-			return true
-		} catch (error) {
-			return this.#closeOnSendFailure(ws, type, 'frame send failed', error)
+		const sent = await signFrame({
+			privateKey: signer.key,
+			kid: signer.kid,
+			payload,
+		})
+			.then((frame) => {
+				ws.send(frame)
+				return { ok: true as const }
+			})
+			.catch((error: unknown) => ({ ok: false as const, error }))
+		if (!sent.ok) {
+			return this.#failSend(ws, type, 'frame send failed', sent.error)
 		}
+		return true
 	}
 
 	/** A frame the server cannot send ends the session loudly: log, Sentry, 1011. */
-	#closeOnSendFailure(ws: WebSocket, type: string, reason: string, error: unknown) {
+	#failSend(ws: WebSocket, type: string, reason: string, error: unknown) {
 		const ecid = this.#snapshot()?.ecid ?? null
 		if (
 			ws.readyState === WebSocket.CLOSING ||
