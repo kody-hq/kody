@@ -29,7 +29,7 @@ const outputSchema = z.object({
 		z.object({
 			org: z.string(),
 			package: z.string(),
-			reason: z.enum(['personal-org-unknown-publisher', 'profile-denied']),
+			reason: z.enum(['personal-org-no-publisher', 'profile-denied']),
 			status: z.enum(statusNames),
 			detail: z.array(z.string()),
 		}),
@@ -52,7 +52,7 @@ const liveAppJoin = `JOIN saved_packages p ON p.id = a.package_id AND p.user_id 
 
 /**
  * One-off (ADR 0104): reconciles a live app's profile the way republishing
- * its live commit as `publisher_id` does. A personal org's app with no known
+ * its live commit as `publisher_id` does. A personal org's app with no recorded
  * publisher acts as the org owner, the one person who can publish there.
  * Remove when: it has run once in production.
  */
@@ -64,14 +64,18 @@ export async function repairPackageAppProfiles(input: {
 	const db = input.env.APP_DB
 	const { results: personal } = await db
 		.prepare(
-			`SELECT a.owner_id, a.package_id, u.stable_user_id AS publisher_id,
-				COALESCE(o.slug, a.owner_id) AS org, p.name AS package
-			FROM package_app_authority a
-			${liveAppJoin}
-			JOIN users u ON u.personal_org_id = a.owner_id
+			`SELECT p.user_id AS owner_id, p.id AS package_id,
+				u.stable_user_id AS publisher_id,
+				COALESCE(o.slug, p.user_id) AS org, p.name AS package
+			FROM saved_packages p
+			LEFT JOIN package_app_authority a
+				ON a.package_id = p.id AND a.owner_id = p.user_id
+			LEFT JOIN orgs o ON o.id = p.user_id${andLiveDeletedAtSql('o')}
+			JOIN users u ON u.personal_org_id = p.user_id
 				AND u.suspended_at IS NULL AND u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
-			WHERE a.publisher_unknown = 1 AND p.has_app = 1${andLiveDeletedAtSql('p')}
-			ORDER BY a.owner_id, a.package_id`,
+			WHERE TRIM(COALESCE(a.published_by_person_id, '')) = ''
+				AND p.has_app = 1${andLiveDeletedAtSql('p')}
+			ORDER BY p.user_id, p.id`,
 		)
 		.all<Omit<Candidate, 'reason'>>()
 	const { results: denied } = await db
@@ -94,7 +98,7 @@ export async function repairPackageAppProfiles(input: {
 	const candidates: Array<Candidate> = [
 		...personal.map((row) => ({
 			...row,
-			reason: 'personal-org-unknown-publisher' as const,
+			reason: 'personal-org-no-publisher' as const,
 		})),
 		...denied.map((row) => ({ ...row, reason: 'profile-denied' as const })),
 	]
@@ -140,7 +144,7 @@ export async function repairPackageAppProfiles(input: {
 				baseUrl: input.baseUrl,
 			})
 			if (
-				row.reason === 'personal-org-unknown-publisher' &&
+				row.reason === 'personal-org-no-publisher' &&
 				result.status !== 'missing'
 			) {
 				await recordPackageAppPublisher({
@@ -186,7 +190,7 @@ export const adminPackageAppProfileRepairCapability = defineDomainCapability(
 		name: 'adminPackageAppProfileRepair',
 		contextRuns: 'deny',
 		description:
-			'One-off: reconcile the hidden app profile of live app packages that personal orgs published with no known person (as the org owner) or whose calls were denied since their grants were last applied (as the recorded publisher), exactly as republishing their live commit as that person would (ADR 0104). Lists the apps without changing anything unless `apply` is true. Admin-only; the list names orgs and packages, so keep it out of public places.',
+			'One-off: reconcile the hidden app profile of live app packages in personal orgs with no recorded publisher (as the org owner) or whose calls were denied since their grants were last applied (as the recorded publisher), exactly as republishing their live commit as that person would (ADR 0104). Lists the apps without changing anything unless `apply` is true. Admin-only; the list names orgs and packages, so keep it out of public places.',
 		keywords: ['admin', 'package app', 'profile', 'repair', 'runs as'],
 		readOnly: false,
 		idempotent: true,
