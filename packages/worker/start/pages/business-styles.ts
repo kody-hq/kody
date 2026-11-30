@@ -16,10 +16,10 @@ export const businessCss: CSSObject = {
 	background: 'var(--paper)',
 	color: 'var(--ink)',
 	font: '16px/1.55 var(--font-family)',
-	'& button, & a, & input': {
+	':where(&) :is(button, a, input)': {
 		font: 'inherit',
 	},
-	'& button': {
+	':where(&) button': {
 		cursor: 'pointer',
 		color: 'inherit',
 	},
@@ -135,13 +135,8 @@ export const businessCss: CSSObject = {
 		position: 'absolute',
 		right: '10px',
 		bottom: '0',
-		border: '1px solid var(--line)',
-		borderRadius: '5px',
-		padding: `${spacing.xs} ${spacing.sm}`,
-		background: 'var(--paper)',
-		color: 'var(--muted)',
-		fontSize: '11px',
 	},
+	'& #toggle-cloud-motion[hidden]': { display: 'none' },
 	'& .hero-art svg': {
 		display: 'block',
 		width: '100%',
@@ -187,21 +182,8 @@ export const businessCss: CSSObject = {
 		gap: spacing.sm,
 		padding: `0 0 ${spacing.md}`,
 		alignItems: 'center',
-	},
-	'& .example-tabs button': {
-		background: 'transparent',
-		border: '1px solid transparent',
-		borderRadius: '6px',
-		padding: `${spacing.sm} ${spacing.md}`,
-		fontSize: '14px',
-		color: '#5d685a',
-	},
-	'& .example-tabs button[aria-pressed="true"]': {
-		background: 'var(--green)',
-		color: 'white',
-	},
-	'& .example-tabs button:hover': {
-		borderColor: '#9bac91',
+		'--color-primary': 'var(--green)',
+		'--color-on-primary': 'white',
 	},
 	'& .app': {
 		display: 'grid',
@@ -775,10 +757,6 @@ export const businessCss: CSSObject = {
 			gap: '2px',
 			paddingBottom: spacing.sm,
 			justifyContent: 'space-between',
-		},
-		'& .example-tabs button': {
-			padding: `${spacing.sm} ${spacing.sm}`,
-			fontSize: '11px',
 		},
 		'& .app': {
 			gridTemplateColumns: '1fr',
