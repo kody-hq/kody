@@ -113,21 +113,32 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 	// item away before the pointer lifts. That click then lands on the background.
 	const pressedItem = useRef(false)
 	const scroller = useRef<HTMLDivElement>(null)
-	const { columnWidth, resizeColumns } = useFileBrowserPreferences()
-	const [dragWidth, setDragWidth] = useState<number | null>(null),
+	const { columnWidth, columnWidths, resizeColumn, resizeAllColumns } =
+		useFileBrowserPreferences()
+	const [drag, setDrag] = useState<{
+			index: number
+			width: number
+			all: boolean
+		} | null>(null),
 		[available, setAvailable] = useState<number | null>(null)
-	// One shared width: columns come and go as the reader navigates, so a
-	// width per index would follow the position instead of the folder.
+	// Widths follow the column position, like Finder: a column keeps its width
+	// as different folders open in it, and new columns start at the default.
 	// The preview keeps its minimum (320px plus 16px padding each side) beside
 	// a single column and its 1px separator.
 	const maxColumnWidth = Math.max(
 		fileColumnWidth.reset,
 		Math.min(fileColumnWidth.max, (available ?? Infinity) - 353),
 	)
-	const width = Math.max(
-		fileColumnWidth.min,
-		Math.min(maxColumnWidth, dragWidth ?? columnWidth),
-	)
+	const widthOf = (index: number) =>
+		Math.max(
+			fileColumnWidth.min,
+			Math.min(
+				maxColumnWidth,
+				drag && (drag.all || drag.index === index)
+					? drag.width
+					: (columnWidths[index] ?? columnWidth),
+			),
+		)
 	const scrollerRef = useCallback(
 		(node: HTMLDivElement | null) => {
 			scroller.current = node
@@ -251,7 +262,7 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 				borderBottom: `1px solid ${colors.border}`,
 				scrollSnapType: 'x proximity',
 				scrollBehavior: 'smooth',
-				userSelect: dragWidth === null ? undefined : 'none',
+				userSelect: drag === null ? undefined : 'none',
 				'@media(prefers-reduced-motion:reduce)': { scrollBehavior: 'auto' },
 			}}
 		>
@@ -327,7 +338,7 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 							css={{
 								display: 'flex',
 								flexDirection: 'column',
-								flex: `0 0 ${width}px`,
+								flex: `0 0 ${widthOf(index)}px`,
 								minWidth: fileColumnWidth.min,
 								overflowY: 'auto',
 								padding: '7px 5px',
@@ -494,6 +505,7 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 											>
 												{renderIcon(file)}
 												<span
+													data-browser-name
 													css={{
 														flex: 1,
 														overflow: 'hidden',
@@ -543,12 +555,21 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 						</nav>
 						<ResizeSeparator
 							label={`Resize ${label} column`}
-							value={width}
+							value={widthOf(index)}
 							min={fileColumnWidth.min}
 							max={maxColumnWidth}
-							reset={fileColumnWidth.reset}
-							onDrag={setDragWidth}
-							onResize={resizeColumns}
+							reset={() =>
+								fitColumnWidth(
+									scroller.current?.querySelectorAll('nav').item(index),
+									children.map((file) => file.name),
+								)
+							}
+							onDrag={(width, all) =>
+								setDrag(width === null ? null : { index, width, all })
+							}
+							onResize={(width, all) =>
+								all ? resizeAllColumns(width) : resizeColumn(index, width)
+							}
 							css={{
 								// 7px to grab, 1px of layout: it overlaps 3px of each neighbor.
 								flex: '0 0 7px',
@@ -625,6 +646,26 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 				)}
 		</div>
 	)
+}
+let measure: CanvasRenderingContext2D | null | undefined
+/** The width that shows every name in a column untruncated, like Finder's double-click. */
+function fitColumnWidth(nav: HTMLElement | undefined, names: string[]) {
+	const rows = Array.from(
+		nav?.querySelectorAll<HTMLElement>('[data-browser-name]') ?? [],
+	)
+	if (!nav || !rows.length) return fileColumnWidth.min
+	// Everything in the column that is not name text: padding, icon, gaps,
+	// the folder chevron, and a scrollbar.
+	const chrome = Math.max(
+		...rows.map((row) => nav.clientWidth - row.clientWidth),
+	)
+	measure ??= document.createElement('canvas').getContext('2d')
+	if (!measure) return fileColumnWidth.reset
+	measure.font = getComputedStyle(rows[0]!).font
+	const text = Math.max(
+		...names.map((name) => measure!.measureText(name).width),
+	)
+	return Math.ceil(chrome + text + (nav.offsetWidth - nav.clientWidth) + 2)
 }
 export function WorkspaceIconGrid({
 	files,
