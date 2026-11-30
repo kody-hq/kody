@@ -288,3 +288,44 @@ test('skips a fetch inside a browser script string after a regex literal', () =>
 		`),
 	).toEqual([2, 4])
 })
+
+test('a parameter or destructured name shadows a module const', () => {
+	const quiet = `const headers = { 'x-kody-secret-resolution': 'headers-only' }`
+	expect(
+		lines(`${quiet}
+			export function send(headers: Record<string, string>) {
+				return fetch(url, { headers, body: message })
+			}
+		`),
+	).toEqual([3])
+	expect(
+		lines(`${quiet}
+			export const send = (headers) => fetch(url, { headers, body: message })
+		`),
+	).toEqual([2])
+	expect(
+		lines(`${quiet}
+			export function send(options) {
+				const { headers } = options
+				return fetch(url, { headers, body: message })
+			}
+		`),
+	).toEqual([4])
+})
+
+test('reads a const with a multiline type and fetches after JSX closing tags', () => {
+	expect(
+		lines(`
+			const headers: {
+				'x-kody-secret-resolution': string
+			} = { 'x-kody-secret-resolution': 'headers-only' }
+			fetch(url, { headers, body: message })
+		`),
+	).toEqual([])
+	expect(
+		lines(`
+			const view = <p>Sent</p>; fetch(url, { body: message }); const b = <b>/</b>
+			const ratio = total /* per item */ / count; fetch(url, { body: draft }) / 1
+		`),
+	).toEqual([2, 3])
+})

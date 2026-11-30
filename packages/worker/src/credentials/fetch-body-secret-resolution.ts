@@ -152,6 +152,7 @@ function scanCode(
 				recordDeclaration(source, index, word, lastWord, scan)
 			}
 			const openParen = skipWhitespaceAndComments(source, index)
+			if (source.startsWith('=>', openParen)) countBinding(scan, word)
 			const isFetch =
 				word === 'fetch' && lastWord !== 'function' && lastWord !== 'async'
 			const isRequest = word === 'Request' && lastWord === 'new'
@@ -161,6 +162,12 @@ function scanCode(
 			}
 			lastWord = word
 			continue
+		}
+		if (
+			char === '(' ||
+			((char === '{' || char === '[') && declarationKeywords.has(lastWord))
+		) {
+			countParameterOrPatternBindings(source, index, scan)
 		}
 		if (char === '{') {
 			braceDepth += 1
@@ -183,6 +190,40 @@ function scanCode(
 	return index
 }
 
+function countBinding(scan: ModuleScan, name: string) {
+	scan.declarationCounts.set(name, (scan.declarationCounts.get(name) ?? 0) + 1)
+}
+
+/**
+ * Count every name in a destructuring pattern, or in a paren group that ends
+ * in `=>`, `{`, or a `:` return type (parameters, plus `if` / `catch`
+ * conditions, which only make resolution more cautious).
+ */
+function countParameterOrPatternBindings(
+	source: string,
+	open: number,
+	scan: ModuleScan,
+) {
+	const char = source[open]!
+	const group = readBalanced(
+		source,
+		open,
+		char,
+		char === '(' ? ')' : char === '{' ? '}' : ']',
+	)
+	if (group == null) return
+	if (char === '(') {
+		const next = skipWhitespaceAndComments(source, group.end)
+		const follows = source[next]
+		if (follows !== '{' && follows !== ':' && !source.startsWith('=>', next)) {
+			return
+		}
+	}
+	for (const name of group.text.match(/[A-Za-z_$][A-Za-z0-9_$]*/g) ?? []) {
+		countBinding(scan, name)
+	}
+}
+
 function recordDeclaration(
 	source: string,
 	afterName: number,
@@ -190,7 +231,7 @@ function recordDeclaration(
 	keyword: string,
 	scan: ModuleScan,
 ) {
-	scan.declarationCounts.set(name, (scan.declarationCounts.get(name) ?? 0) + 1)
+	countBinding(scan, name)
 	if (keyword !== 'const') return
 	const text = readConstObjectInitializer(source, afterName)
 	if (text == null) return
@@ -240,7 +281,7 @@ function readConstObjectInitializer(
 	return endsLine && !/[.[(?+\-*/%&|^<>=!`]/.test(char) ? object.text : null
 }
 
-/** Index of the `=` that ends a `: Type` annotation on one line. */
+/** Index of the `=` that ends a `: Type` annotation. */
 function findTypeAnnotationEnd(source: string, start: number): number | null {
 	let depth = 0
 	let index = start
@@ -250,7 +291,7 @@ function findTypeAnnotationEnd(source: string, start: number): number | null {
 			index = skipQuotedString(source, index)
 			continue
 		}
-		if (char === '\n' || char === ';') return null
+		if ((char === '\n' || char === ';') && depth === 0) return null
 		if (char === '=' && source[index + 1] === '>') {
 			index += 2
 			continue
@@ -792,11 +833,22 @@ const regexPrefixKeywords = new Set([
 
 /**
  * True when a `/` at `index` starts a regex literal rather than dividing: it
- * follows an operator, punctuation, a keyword, or the start of the source.
+ * follows an operator, punctuation, a keyword, or the start of the source
+ * (comments between are skipped).
  */
 function regexCanStartAt(source: string, index: number): boolean {
 	let cursor = index - 1
-	while (cursor >= 0 && isWhitespace(source[cursor]!)) cursor -= 1
+	while (cursor >= 0) {
+		if (isWhitespace(source[cursor]!)) {
+			cursor -= 1
+		} else if (source[cursor] === '/' && source[cursor - 1] === '*') {
+			const commentStart = source.lastIndexOf('/*', cursor - 2)
+			if (commentStart === -1) break
+			cursor = commentStart - 1
+		} else {
+			break
+		}
+	}
 	if (cursor < 0) return true
 	const char = source[cursor]!
 	if (isIdentPart(char)) {
@@ -804,7 +856,8 @@ function regexCanStartAt(source: string, index: number): boolean {
 		while (wordStart > 0 && isIdentPart(source[wordStart - 1]!)) wordStart -= 1
 		return regexPrefixKeywords.has(source.slice(wordStart, cursor + 1))
 	}
-	return !')]}\'"`'.includes(char)
+	// `</` closes a JSX tag; `a < /re/` is not worth reading as a regex.
+	return !')]}<\'"`'.includes(char)
 }
 
 /** End of the regex literal at `start`, or `start + 1` when it is not one. */
