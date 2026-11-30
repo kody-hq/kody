@@ -468,7 +468,10 @@ const mockSqlMaxBoundParameters = 100
 
 function prepareMockSqlStatement(db: DatabaseSync, sql: string) {
 	try {
-		return db.prepare(sql)
+		const stmt = db.prepare(sql)
+		// SQLite treats `$a`, `:a`, and `$a(x)` as distinct names, so bind by full token.
+		stmt.setAllowBareNamedParameters(false)
+		return stmt
 	} catch (error) {
 		// Match the workerd message for empty SQL or a trailing comment.
 		if (
@@ -499,16 +502,13 @@ export function sqlParameterSlots(sql: string): Array<SqlParameterSlot> {
 	const slots = new Map<number, SqlParameterSlot>()
 	const named = new Map<string, number>()
 	let maxIndex = 0
-	const pattern = /^\?(\d*)$|^[:@$]([A-Za-z_][A-Za-z0-9_]*)/
 	for (const token of sqlBindParameterTokens(sql)) {
-		const match = pattern.exec(token)
-		if (!match) continue
-		const [, numbered, name] = match
-		if (name !== undefined) {
-			if (named.has(name)) continue
+		const numbered = /^\?(\d*)$/.exec(token)?.[1]
+		if (numbered === undefined) {
+			if (named.has(token)) continue
 			maxIndex += 1
-			named.set(name, maxIndex)
-			slots.set(maxIndex, { index: maxIndex, name })
+			named.set(token, maxIndex)
+			slots.set(maxIndex, { index: maxIndex, name: token })
 			continue
 		}
 		const index = numbered ? Number(numbered) : maxIndex + 1

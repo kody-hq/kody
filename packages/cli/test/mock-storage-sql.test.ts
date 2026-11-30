@@ -178,15 +178,29 @@ test('sqlParameterSlots follows SQLite parameter numbering', () => {
 		{ index: 2, name: null },
 		{ index: 3, name: null },
 		{ index: 4, name: null },
-		{ index: 5, name: 'a' },
-		{ index: 6, name: 'b' },
+		{ index: 5, name: ':a' },
+		{ index: 6, name: '@b' },
 	])
 	assert.deepEqual(sqlParameterSlots('select 1'), [])
 })
 
 test('sqlParameterSlots reads TCL-style names without opening a literal', () => {
 	assert.deepEqual(sqlParameterSlots(`select $a("), :b, '?'`), [
-		{ index: 1, name: 'a' },
-		{ index: 2, name: 'b' },
+		{ index: 1, name: '$a(")' },
+		{ index: 2, name: ':b' },
 	])
 })
+
+test(
+	'packageStorageSql binds TCL-style and same-named parameters by full token',
+	{ skip: !hasFullNodeSqlite && 'needs node:sqlite columns/iterate/stat' },
+	async () => {
+		await withMockSqlSession('tcl-names', (sql) => {
+			assert.deepEqual(
+				sql('select $a(x) as p, $a as q, :a as r, $a::b as s', [1, 2, 3, 4])
+					.rows,
+				[{ p: 1, q: 2, r: 3, s: 4 }],
+			)
+		})
+	},
+)
