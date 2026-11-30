@@ -5,34 +5,39 @@ import { expect, test, vi } from 'vitest'
 import { executeGatewayFetch } from './fetch-gateway.ts'
 import type { expandSecretPlaceholders } from './fetch-gateway.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
-import * as secretService from './secrets/service.ts'
-import * as providerService from './secrets/secret-providers/service.ts'
 import * as usageModule from '#worker/usage/record-usage.ts'
 
 type GatewayProps = Omit<
 	Parameters<typeof expandSecretPlaceholders>[0]['props'],
 	'request'
 > & { request: RequestContext }
+type CallableMethods = Record<string, (...args: unknown[]) => unknown>
 
 export function registerFetchGatewayProviderTests({
 	expand,
 	env,
 	props,
+	secretService,
+	providerService,
 }: {
 	expand: (request: Request, runProps?: GatewayProps) => Promise<Request>
 	env: Env
 	props: GatewayProps
+	secretService: object
+	providerService: object
 }) {
+	const secretMethods = secretService as unknown as CallableMethods
+	const providerMethods = providerService as unknown as CallableMethods
 	test('fetch gateway provider placeholders: normalize mixed case, deny wrong host and non-HTTPS without user secrets', async () => {
 		const providerRef = 'i/cccccccc-cccc-4ccc-8ccc-cccccccccccc/password'
 		const providerRequest = (url: string, placeholder: string) =>
 			new Request(url, { headers: { Authorization: `Bearer ${placeholder}` } })
 		const canonical = `{{secret/1password:${providerRef}}}`
-		vi.spyOn(providerService, 'getSecretProviderBinding').mockReturnValue(
+		vi.spyOn(providerMethods, 'getSecretProviderBinding').mockReturnValue(
 			Effect.succeed(null),
 		)
 		const resolveSpy = vi
-			.spyOn(providerService, 'resolveProviderSecret')
+			.spyOn(providerMethods, 'resolveProviderSecret')
 			.mockReturnValue(
 				Effect.succeed({
 					provider: '1password',
@@ -42,7 +47,7 @@ export function registerFetchGatewayProviderTests({
 					hosts: ['app.example.com'],
 				}),
 			)
-		const userSecretSpy = vi.spyOn(secretService, 'resolveSecret')
+		const userSecretSpy = vi.spyOn(secretMethods, 'resolveSecret')
 
 		const allowed = await expand(
 			providerRequest('https://app.example.com/login', canonical),
