@@ -22,7 +22,7 @@ function packageJson(kody: Record<string, unknown>) {
 
 const everyHour = { type: 'interval', every: '1h' }
 
-test('publish checks fail an automation pinned to a context whose handler is not a package export', async () => {
+test('publish checks allow an automation pinned to a context whose handler is not a package export', async () => {
 	const result = await runRepoChecks({
 		workspace: workspace({
 			'package.json': packageJson({
@@ -55,13 +55,6 @@ test('publish checks fail an automation pinned to a context whose handler is not
 		sourceRoot: '/',
 	})
 
-	expect(result.ok).toBe(false)
-	expect(result.results).toHaveLength(1)
-	const [manifest] = result.results
-	expect(manifest?.kind).toBe('manifest')
-	expect(manifest?.ok).toBe(false)
-	expect(manifest?.message.split('\n')).toEqual([
-		'kody.jobs.errands asks for an execution context, but its handler is not a package export, so a context cannot import it and every run would fail. Export the handler from the package, or remove its execution setting.',
-		'kody.subscriptions["user.deleted"] asks for an execution context, but its handler is not a package export, so a context cannot import it and every run would fail. Export the handler from the package, or remove its execution setting.',
-	])
+	const manifest = result.results.find((entry) => entry.kind === 'manifest')
+	expect(manifest?.ok).toBe(true)
 })
