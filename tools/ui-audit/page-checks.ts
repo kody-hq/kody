@@ -27,7 +27,7 @@ export type PageAuditResult = {
  * Runs inside the browser. It may only use its argument, DOM globals, and the
  * geometry helpers, which `pageAuditScript` defines next to it.
  */
-export function collectPageFindings(config: AuditConfig): PageAuditResult {
+function collectPageFindings(config: AuditConfig): PageAuditResult {
 	const findings: Array<PageFinding> = []
 	const perCheck = new Map<string, number>()
 	const flagged = new Set<string>()
