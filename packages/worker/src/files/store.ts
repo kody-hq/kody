@@ -33,6 +33,10 @@ import {
 	fileNameSchema,
 	fileMetadataSchema,
 } from '#universal/files.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 type StoredFile = FileMetadata & {
 	lastOperationFingerprint?: string
@@ -887,7 +891,13 @@ export class FileStore extends DurableObject<Env> {
 		})
 		if (result.removed) {
 			try {
-				await fileRoomRpc(this.env, ownerId, fileId).purge(ownerId, fileId)
+				await withDeadline(
+					{
+						label: 'file_room.purge',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => fileRoomRpc(this.env, ownerId, fileId).purge(ownerId, fileId),
+				)
 				await this.ctx.storage.delete([
 					`delete-room:${fileId}`,
 					`room:${fileId}`,
@@ -979,9 +989,16 @@ export class FileStore extends DurableObject<Env> {
 			files
 				.filter((file) => file.collaboration)
 				.map((file) =>
-					fileRoomRpc(this.env, ownerId, file.id).exportMetadata(
-						ownerId,
-						file.id,
+					withDeadline(
+						{
+							label: 'file_room.export_metadata',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() =>
+							fileRoomRpc(this.env, ownerId, file.id).exportMetadata(
+								ownerId,
+								file.id,
+							),
 					),
 				),
 		)
@@ -1030,7 +1047,13 @@ export class FileStore extends DurableObject<Env> {
 		for (const key of pending.keys()) {
 			const fileId = key.slice('delete-room:'.length)
 			try {
-				await fileRoomRpc(this.env, owner, fileId).purge(owner, fileId)
+				await withDeadline(
+					{
+						label: 'file_room.purge',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => fileRoomRpc(this.env, owner, fileId).purge(owner, fileId),
+				)
 				await this.ctx.storage.delete([key, `room:${fileId}`])
 			} catch (error) {
 				reportConsumerWarning('file-store-alarm-room-purge-failed', {
@@ -1055,7 +1078,13 @@ export class FileStore extends DurableObject<Env> {
 		// Keep the recovery index until every room has been purged. Never hold the
 		// catalog lock while a room may still be awaiting its catalog checkpoint.
 		for (const fileId of ids)
-			await fileRoomRpc(this.env, ownerId, fileId).purge(ownerId, fileId)
+			await withDeadline(
+				{
+					label: 'file_room.purge',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => fileRoomRpc(this.env, ownerId, fileId).purge(ownerId, fileId),
+			)
 		return this.serial(async () => {
 			await this.deleteExternalObjects(ownerId)
 			await this.deletePrefix(fileBlobPrefix(ownerId))

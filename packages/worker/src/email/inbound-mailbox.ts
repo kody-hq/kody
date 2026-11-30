@@ -3,6 +3,10 @@ import { isSystemEmailOwner } from './email-owner.ts'
 import { processInboundDeliveryEffects } from './inbound-effects.ts'
 import { buildInboundDeliveryEffectsQueueMessage } from './inbound-effects-queue.ts'
 import type { EmailReportingEnv } from './reporting-events.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Env surface for inbound Mailbox terminal coordination.
@@ -66,13 +70,17 @@ export async function scheduleInboundReceivedTerminalWork(
 		const queue = input.env.PACKAGE_EVENTS_DISPATCH_QUEUE
 		if (queue) {
 			try {
-				await queue.send(
-					buildInboundDeliveryEffectsQueueMessage({
-						userId: input.userId,
-						deliveryId: input.deliveryId,
-						expectedFinalizationToken: input.expectedFinalizationToken,
-						durationMs: input.durationMs,
-					}),
+				await withDeadline(
+					{ label: 'queue.send', timeoutMs: outboundTimeoutMs.queue },
+					() =>
+						queue.send(
+							buildInboundDeliveryEffectsQueueMessage({
+								userId: input.userId,
+								deliveryId: input.deliveryId,
+								expectedFinalizationToken: input.expectedFinalizationToken,
+								durationMs: input.durationMs,
+							}),
+						),
 				)
 				return
 			} catch (error) {

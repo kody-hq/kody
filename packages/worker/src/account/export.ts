@@ -54,6 +54,10 @@ import {
 import type { RepoSessionIndexExportResult } from '#worker/repo/repo-session-index-do.ts'
 import { listAccountUserStorageIds } from '#worker/account/user-inventory.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const accountExportSchemaVersion = 1
 const defaultExportPageSize = 100
@@ -1016,12 +1020,19 @@ async function collectManifestInventoryCounts(input: {
 		}),
 		safeCount('user meter counters', async () => {
 			if (!userMeterNamespace(input.env)) return 0
-			const page = await userMeterRpc({
-				env: input.env,
-				userId: input.userId,
-			}).exportCounters({
-				pageSize: maxExportPageSize,
-			})
+			const page = await withDeadline(
+				{
+					label: 'user_meter.export_counters',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					userMeterRpc({
+						env: input.env,
+						userId: input.userId,
+					}).exportCounters({
+						pageSize: maxExportPageSize,
+					}),
+			)
 			return countUserMeterExportEntries(page)
 		}),
 		safeCount('mailbox rows', async () => {
@@ -1038,18 +1049,32 @@ async function collectManifestInventoryCounts(input: {
 		}),
 		safeCount('repo session index rows', async () => {
 			if (!repoSessionIndexNamespace(input.env)) return 0
-			return await repoSessionIndexRpc({
-				env: input.env,
-				userId: input.userId,
-			}).countAll({
-				ownerId: input.userId,
-			})
+			return await withDeadline(
+				{
+					label: 'repo_session_index.count_all',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					repoSessionIndexRpc({
+						env: input.env,
+						userId: input.userId,
+					}).countAll({
+						ownerId: input.userId,
+					}),
+			)
 		}),
 		safeCount('file rows', async () =>
 			input.env.FILE_STORE
 				? (
-						await fileStoreRpc(input.env, input.userId).exportMetadata(
-							input.userId,
+						await withDeadline(
+							{
+								label: 'file_store.export_metadata',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() =>
+								fileStoreRpc(input.env, input.userId).exportMetadata(
+									input.userId,
+								),
 						)
 					).files.length
 				: 0,
@@ -1384,11 +1409,18 @@ async function exportStorageRunners(input: {
 	const storageRunners: AccountExportDurableObjects['storageRunners'] = []
 	for (const storageId of input.storageIds) {
 		try {
-			const runnerExport = await storageRunnerRpc({
-				env: input.env,
-				userId: input.userId,
-				storageId,
-			}).exportStorage({ pageSize: maxExportPageSize })
+			const runnerExport = await withDeadline(
+				{
+					label: 'storage_runner.export_storage',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() =>
+					storageRunnerRpc({
+						env: input.env,
+						userId: input.userId,
+						storageId,
+					}).exportStorage({ pageSize: maxExportPageSize }),
+			)
 			storageRunners.push({ storageId, export: runnerExport })
 			if (runnerExport.truncated) {
 				input.warnings.push(
@@ -1439,12 +1471,19 @@ async function exportUserMeterCounters(input: {
 			)
 			return null
 		}
-		const page = await userMeterRpc({
-			env: input.env,
-			userId: input.userId,
-		}).exportCounters({
-			pageSize: maxExportPageSize,
-		})
+		const page = await withDeadline(
+			{
+				label: 'user_meter.export_counters',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				userMeterRpc({
+					env: input.env,
+					userId: input.userId,
+				}).exportCounters({
+					pageSize: maxExportPageSize,
+				}),
+		)
 		if (page.truncated) {
 			input.warnings.push(
 				`User meter counters were truncated in the full export; use accountExportSection with section "user_meter" to retrieve additional pages.`,
@@ -1492,13 +1531,20 @@ async function exportRepoSessionIndexRows(input: {
 			)
 			return null
 		}
-		const page = await repoSessionIndexRpc({
-			env: input.env,
-			userId: input.userId,
-		}).exportSessions({
-			ownerId: input.userId,
-			pageSize: maxExportPageSize,
-		})
+		const page = await withDeadline(
+			{
+				label: 'repo_session_index.export_sessions',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				repoSessionIndexRpc({
+					env: input.env,
+					userId: input.userId,
+				}).exportSessions({
+					ownerId: input.userId,
+					pageSize: maxExportPageSize,
+				}),
+		)
 		if (page.truncated) {
 			input.warnings.push(
 				`Repo session index rows were truncated in the full export; use accountExportSection with section "repo_session_index" to retrieve additional pages.`,
@@ -1560,8 +1606,13 @@ async function exportDurableObjects(input: {
 	let fileStore: AccountExportDurableObjects['fileStore'] = null
 	try {
 		if (input.env.FILE_STORE)
-			fileStore = await fileStoreRpc(input.env, input.userId).exportMetadata(
-				input.userId,
+			fileStore = await withDeadline(
+				{
+					label: 'file_store.export_metadata',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					fileStoreRpc(input.env, input.userId).exportMetadata(input.userId),
 			)
 	} catch (error) {
 		input.warnings.push(`File store export failed: ${getErrorMessage(error)}`)
@@ -2028,14 +2079,21 @@ export async function readAccountExportSection(input: {
 			)
 		}
 		const pageSize = normalizePageSize(input.pageSize)
-		const runnerExport = await storageRunnerRpc({
-			env: input.env,
-			userId: ownerUserId,
-			storageId: input.storageId,
-		}).exportStorage({
-			pageSize,
-			startAfter: input.startAfter,
-		})
+		const runnerExport = await withDeadline(
+			{
+				label: 'storage_runner.export_storage',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() =>
+				storageRunnerRpc({
+					env: input.env,
+					userId: ownerUserId,
+					storageId: input.storageId!,
+				}).exportStorage({
+					pageSize,
+					startAfter: input.startAfter,
+				}),
+		)
 		return {
 			section: input.section,
 			items: runnerExport.entries,
@@ -2086,13 +2144,20 @@ export async function readAccountExportSection(input: {
 			throw new Error('USER_METER binding was unavailable.')
 		}
 		const pageSize = normalizePageSize(input.pageSize)
-		const page = await userMeterRpc({
-			env: input.env,
-			userId: ownerUserId,
-		}).exportCounters({
-			pageSize,
-			startAfter: input.startAfter ?? null,
-		})
+		const page = await withDeadline(
+			{
+				label: 'user_meter.export_counters',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				userMeterRpc({
+					env: input.env,
+					userId: ownerUserId,
+				}).exportCounters({
+					pageSize,
+					startAfter: input.startAfter ?? null,
+				}),
+		)
 		return {
 			section: input.section,
 			items: page.counters,
@@ -2125,7 +2190,14 @@ export async function readAccountExportSection(input: {
 	if (input.section === 'file_store') {
 		const pageSize = normalizePageSize(input.pageSize)
 		const metadata = input.env.FILE_STORE
-			? await fileStoreRpc(input.env, ownerUserId).exportMetadata(ownerUserId)
+			? await withDeadline(
+					{
+						label: 'file_store.export_metadata',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						fileStoreRpc(input.env, ownerUserId).exportMetadata(ownerUserId),
+				)
 			: null
 		const files = (metadata?.files ?? []).map((file) => {
 			const collaboration =
@@ -2164,14 +2236,21 @@ export async function readAccountExportSection(input: {
 			throw new Error('REPO_SESSION_INDEX binding was unavailable.')
 		}
 		const pageSize = normalizePageSize(input.pageSize)
-		const page = await repoSessionIndexRpc({
-			env: input.env,
-			userId: ownerUserId,
-		}).exportSessions({
-			ownerId: ownerUserId,
-			pageSize,
-			startAfter: input.startAfter ?? null,
-		})
+		const page = await withDeadline(
+			{
+				label: 'repo_session_index.export_sessions',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				repoSessionIndexRpc({
+					env: input.env,
+					userId: ownerUserId,
+				}).exportSessions({
+					ownerId: ownerUserId,
+					pageSize,
+					startAfter: input.startAfter ?? null,
+				}),
+		)
 		return {
 			section: input.section,
 			items: page.rows,

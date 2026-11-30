@@ -20,6 +20,10 @@ import {
 	formatPublishSizeHints,
 	type PublishSizeHints,
 } from './publish-size-hints.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Heavy repo-check phases (esbuild-wasm bundle validation, TypeScript
@@ -215,7 +219,13 @@ export function createIsolatedCheckPhaseRunner(
 				),
 			) as unknown as IsolatedCheckPhaseStub
 			try {
-				return await stub.runIsolatedCheckPhase(request)
+				return await withDeadline(
+					{
+						label: 'stub.run_isolated_check_phase',
+						timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+					},
+					() => stub.runIsolatedCheckPhase(request),
+				)
 			} catch (error) {
 				if (isDurableObjectResourceLimitResetError(error)) {
 					return {
@@ -266,7 +276,13 @@ export async function readLastCheckStep(stub: {
 	takeLastCheckStep?: () => Promise<unknown>
 }): Promise<RepoCheckStep | null> {
 	try {
-		const recorded = await stub.takeLastCheckStep?.()
+		const recorded = await withDeadline(
+			{
+				label: 'stub.take_last_check_step',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => stub.takeLastCheckStep?.(),
+		)
 		return isRepoCheckStep(recorded) ? recorded : null
 	} catch (error) {
 		reportHandledError('read-last-check-step-take', error)

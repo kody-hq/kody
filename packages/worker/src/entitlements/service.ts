@@ -66,6 +66,10 @@ import {
 	andLiveDeletedAtSql,
 	liveDeletedAtSql,
 } from '#worker/soft-delete/live-sql.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type EntitlementUsageEnv = UserMeterEnv &
 	RepoSessionIndexEnv &
@@ -637,12 +641,16 @@ async function ensureUserMeterCounterInitializedAtZero(input: {
 	updatedAt: string
 }) {
 	const meter = userMeterRpc({ env: input.env, userId: input.userId })
-	await meter.initialize({
-		resource: input.resource,
-		day: input.day,
-		count: 0,
-		updatedAt: input.updatedAt,
-	})
+	await withDeadline(
+		{ label: 'meter.initialize', timeoutMs: outboundTimeoutMs.durableObject },
+		() =>
+			meter.initialize({
+				resource: input.resource,
+				day: input.day,
+				count: 0,
+				updatedAt: input.updatedAt,
+			}),
+	)
 }
 
 /**
@@ -661,11 +669,15 @@ export async function readDailyEntitlementResourceUsage(input: {
 	const day = utcDayKey(now)
 	const updatedAt = now.toISOString()
 	const meter = userMeterRpc({ env: input.env, userId: input.userId })
-	let result = await meter.read({
-		resource,
-		day,
-		now: updatedAt,
-	})
+	let result = await withDeadline(
+		{ label: 'meter.read', timeoutMs: outboundTimeoutMs.durableObject },
+		() =>
+			meter.read({
+				resource,
+				day,
+				now: updatedAt,
+			}),
+	)
 	if (result.outcome === 'needs_bootstrap') {
 		await ensureUserMeterCounterInitializedAtZero({
 			env: input.env,
@@ -674,11 +686,15 @@ export async function readDailyEntitlementResourceUsage(input: {
 			day,
 			updatedAt,
 		})
-		result = await meter.read({
-			resource,
-			day,
-			now: updatedAt,
-		})
+		result = await withDeadline(
+			{ label: 'meter.read', timeoutMs: outboundTimeoutMs.durableObject },
+			() =>
+				meter.read({
+					resource,
+					day,
+					now: updatedAt,
+				}),
+		)
 		if (result.outcome === 'needs_bootstrap') {
 			throw new Error(
 				'UserMeter daily entitlement read still needs bootstrap after initialize.',
@@ -703,12 +719,16 @@ export async function readWeeklyEntitlementResourceUsage(input: {
 	const startDay = utcWeekStart(now)
 	const endDay = utcDayKey(now)
 	const meter = userMeterRpc({ env: input.env, userId: input.userId })
-	const result = await meter.readRange({
-		resource,
-		startDay,
-		endDay,
-		now: now.toISOString(),
-	})
+	const result = await withDeadline(
+		{ label: 'meter.read_range', timeoutMs: outboundTimeoutMs.durableObject },
+		() =>
+			meter.readRange({
+				resource,
+				startDay,
+				endDay,
+				now: now.toISOString(),
+			}),
+	)
 	return result.count
 }
 
@@ -748,7 +768,13 @@ export async function readUserMeterEntitlementUsageSnapshot(input: {
 		now: updatedAt,
 	}
 
-	let snapshot = await meter.readUsageSnapshot(request)
+	let snapshot = await withDeadline(
+		{
+			label: 'meter.read_usage_snapshot',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => meter.readUsageSnapshot(request),
+	)
 	const missingDaily = snapshot.daily
 		.filter((entry) => entry.outcome === 'needs_bootstrap')
 		.map((entry) => entry.resource)
@@ -788,7 +814,13 @@ export async function readUserMeterEntitlementUsageSnapshot(input: {
 				: Promise.resolve(),
 		])
 		if (missingDaily.length > 0 || shouldInitializeStorage) {
-			snapshot = await meter.readUsageSnapshot(request)
+			snapshot = await withDeadline(
+				{
+					label: 'meter.read_usage_snapshot',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => meter.readUsageSnapshot(request),
+			)
 		}
 	}
 
@@ -1099,19 +1131,38 @@ export async function bootstrapOwnerD1StorageBytes(input: {
 }): Promise<{ bytes: number; created: boolean }> {
 	const nowIso = (input.now ?? new Date()).toISOString()
 	const meter = userMeterRpc({ env: input.env, userId: input.userId })
-	const current = await meter.readStorageBytes()
+	const current = await withDeadline(
+		{
+			label: 'meter.read_storage_bytes',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => meter.readStorageBytes(),
+	)
 	if (current.outcome === 'ready') {
 		return { bytes: current.bytes, created: false }
 	}
 	const bytes = await calculateUserD1StorageBytes(input)
-	const initResult = await meter.initializeStorageBytes({
-		bytes,
-		updatedAt: nowIso,
-	})
+	const initResult = await withDeadline(
+		{
+			label: 'meter.initialize_storage_bytes',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			meter.initializeStorageBytes({
+				bytes,
+				updatedAt: nowIso,
+			}),
+	)
 	if (initResult.created) {
 		return { bytes, created: true }
 	}
-	const after = await meter.readStorageBytes()
+	const after = await withDeadline(
+		{
+			label: 'meter.read_storage_bytes',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => meter.readStorageBytes(),
+	)
 	if (after.outcome === 'needs_bootstrap') {
 		throw new Error(
 			'UserMeter storage bytes still need bootstrap after cold init race.',
@@ -1154,15 +1205,28 @@ export async function reconcileUserD1StorageBytes(input: {
 	const meter = userMeterRpc({ env: input.env, userId: input.userId })
 
 	// Step 1: Capture meter revision BEFORE computing physical sum.
-	const currentState = await meter.readStorageBytes()
+	const currentState = await withDeadline(
+		{
+			label: 'meter.read_storage_bytes',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => meter.readStorageBytes(),
+	)
 
 	if (currentState.outcome === 'needs_bootstrap') {
 		// Cold init path: compute physical sum and initialize the singleton.
 		const bytes = await calculateUserD1StorageBytes(input)
-		const initResult = await meter.initializeStorageBytes({
-			bytes,
-			updatedAt: nowIso,
-		})
+		const initResult = await withDeadline(
+			{
+				label: 'meter.initialize_storage_bytes',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				meter.initializeStorageBytes({
+					bytes,
+					updatedAt: nowIso,
+				}),
+		)
 		if (!initResult.created) {
 			// Init race: another caller created the singleton between read and
 			// initializeStorageBytes; do not overwrite their state. Defer.
@@ -1178,11 +1242,18 @@ export async function reconcileUserD1StorageBytes(input: {
 	const bytes = await calculateUserD1StorageBytes(input)
 
 	// Step 4: CAS — apply only when revision still matches.
-	const casResult = await meter.reconcileStorageBytes({
-		bytes,
-		expectedRevision: capturedRevision,
-		updatedAt: nowIso,
-	})
+	const casResult = await withDeadline(
+		{
+			label: 'meter.reconcile_storage_bytes',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			meter.reconcileStorageBytes({
+				bytes,
+				expectedRevision: capturedRevision,
+				updatedAt: nowIso,
+			}),
+	)
 
 	if (casResult.outcome === 'needs_bootstrap') {
 		// Meter was purged between read and CAS (e.g. account deletion).
@@ -1385,7 +1456,13 @@ async function seedStorageBytesFromPhysical(input: {
 		jobs: jobsStoreForOwnerStorageReconcile(input.db, input.env),
 	})
 	const meter = userMeterRpc({ env: input.env, userId: input.userId })
-	const result = await meter.readStorageBytes()
+	const result = await withDeadline(
+		{
+			label: 'meter.read_storage_bytes',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => meter.readStorageBytes(),
+	)
 	if (result.outcome === 'needs_bootstrap') {
 		throw new Error(
 			'UserMeter storage bytes still need bootstrap after physical seed.',
@@ -1408,7 +1485,13 @@ export async function readStorageBytesFromUserMeter(input: {
 	now: Date
 }): Promise<number> {
 	const meter = userMeterRpc({ env: input.env, userId: input.userId })
-	const result = await meter.readStorageBytes()
+	const result = await withDeadline(
+		{
+			label: 'meter.read_storage_bytes',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => meter.readStorageBytes(),
+	)
 	if (result.outcome === 'needs_bootstrap') {
 		// Synthetic/unknown contexts have no account row. Preserve their zero
 		// usage semantics without materializing durable state for a non-user.
@@ -1600,11 +1683,18 @@ export async function assertWithinStorageBytesEntitlement(input: {
 	const meter = userMeterRpc({ env: input.env, userId: input.userId })
 
 	for (let attempt = 0; attempt < storageBytesBootstrapMaxAttempts; attempt++) {
-		const result = await meter.reserveStorageBytes({
-			requested,
-			limit,
-			updatedAt,
-		})
+		const result = await withDeadline(
+			{
+				label: 'meter.reserve_storage_bytes',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				meter.reserveStorageBytes({
+					requested,
+					limit,
+					updatedAt,
+				}),
+		)
 
 		if (result.outcome === 'needs_bootstrap') {
 			if (
@@ -1646,7 +1736,13 @@ export async function assertWithinStorageBytesEntitlement(input: {
 					input.env as Partial<Pick<Env, 'JOBS'>>,
 				),
 			})
-			const afterReconcile = await meter.readStorageBytes()
+			const afterReconcile = await withDeadline(
+				{
+					label: 'meter.read_storage_bytes',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => meter.readStorageBytes(),
+			)
 			if (afterReconcile.outcome === 'needs_bootstrap') {
 				throw new Error(
 					'UserMeter storage bytes still need bootstrap after physical reconcile.',
@@ -1793,7 +1889,11 @@ export async function consumeDailyEntitlement(
 		...input,
 		resource,
 		window,
-		run: (meter) => meter.consume(consumeInput),
+		run: (meter) =>
+			withDeadline(
+				{ label: 'meter.consume', timeoutMs: outboundTimeoutMs.durableObject },
+				() => meter.consume(consumeInput),
+			),
 	})
 	if (!result.consumed) {
 		await throwDailyEntitlementDenial({ ...input, resource, window, result })
@@ -1886,15 +1986,22 @@ export async function consumeExecuteUniqueWorkerDay(input: {
 		resource,
 		window,
 		run: (meter) =>
-			meter.claimDynamicWorkerDayWithinLimit({
-				workerId: input.workerId,
-				resource,
-				day: window.day,
-				limit: window.limit,
-				createdAt: window.updatedAt,
-				weekStart: window.weekStart,
-				weekLimit: window.weekLimit,
-			}),
+			withDeadline(
+				{
+					label: 'meter.claim_dynamic_worker_day_within_limit',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					meter.claimDynamicWorkerDayWithinLimit({
+						workerId: input.workerId,
+						resource,
+						day: window.day,
+						limit: window.limit,
+						createdAt: window.updatedAt,
+						weekStart: window.weekStart,
+						weekLimit: window.weekLimit,
+					}),
+			),
 	})
 	if (result.deniedWindow) {
 		await throwDailyEntitlementDenial({ ...input, resource, window, result })
@@ -2182,9 +2289,13 @@ export async function refundDailyEntitlement(
 	const day = utcDayKey(now)
 	const updatedAt = now.toISOString()
 	const meter = userMeterRpc({ env: input.env, userId: input.userId })
-	await meter.refund({
-		resource,
-		day,
-		updatedAt,
-	})
+	await withDeadline(
+		{ label: 'meter.refund', timeoutMs: outboundTimeoutMs.durableObject },
+		() =>
+			meter.refund({
+				resource,
+				day,
+				updatedAt,
+			}),
+	)
 }

@@ -124,6 +124,10 @@ import {
 } from '#worker/community/resolve-listing-behind-publish-hint.ts'
 import { buildUpdatePublicListingHref } from '#universal/update-public-listing.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const inputSchema = z.object({
 	package_id: z.string().min(1).optional().describe(packageIdLookupDescription),
@@ -1118,28 +1122,32 @@ async function runExternalPublishAttempt(input: {
 						: `Publish attempt ${attempt}/${maxAttempts} — giving the repo another nudge…`,
 			})
 			const publishStartedAt = Date.now()
-			const result = await repoSessionRpc(
-				input.env,
-				sessionId,
-			).publishFromExternalRef({
-				sessionId,
-				sourceId: input.source.id,
-				userId: input.ownerUserId,
-				newCommit: input.newCommit,
-				expectedHead: input.newCommit,
-				allowForce: input.allowForce,
-				destructiveOverwriteConfirmed: input.destructiveOverwriteConfirmed,
-				baseUrl: input.baseUrl,
-				rebuildPackageArtifacts: false,
-				expectedPackageScope: input.expectedPackageScope,
-				requestedByUserId: input.requestedByUserId,
-				publisherRequest: input.publisherRequest ?? null,
-				deferBundleCheckToRebuild: true,
-				// The publish builder typechecked this exact tree (verified by hash).
-				...(input.uploadedBuild
-					? { uploadedBuildId: input.uploadedBuild.buildId }
-					: {}),
-			})
+			const result = await withDeadline(
+				{
+					label: 'repo_session.publish_from_external_ref',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() =>
+					repoSessionRpc(input.env, sessionId).publishFromExternalRef({
+						sessionId,
+						sourceId: input.source.id,
+						userId: input.ownerUserId,
+						newCommit: input.newCommit,
+						expectedHead: input.newCommit,
+						allowForce: input.allowForce,
+						destructiveOverwriteConfirmed: input.destructiveOverwriteConfirmed,
+						baseUrl: input.baseUrl,
+						rebuildPackageArtifacts: false,
+						expectedPackageScope: input.expectedPackageScope,
+						requestedByUserId: input.requestedByUserId,
+						publisherRequest: input.publisherRequest ?? null,
+						deferBundleCheckToRebuild: true,
+						// The publish builder typechecked this exact tree (verified by hash).
+						...(input.uploadedBuild
+							? { uploadedBuildId: input.uploadedBuild.buildId }
+							: {}),
+					}),
+			)
 			const publishMs = Date.now() - publishStartedAt
 			if (result.status === 'already_published') {
 				const publishedCommit = result.published_commit
@@ -1752,7 +1760,13 @@ export const publishExternalPushCapability = defineDomainCapability(
 					result.status === 'held_for_approval')
 					? { ...result, unmappable_credentials_notice: unmappableNotice }
 					: result
-			const head = await resolveArtifactSourceHead(ctx.env, source.repo_id)
+			const head = await withDeadline(
+				{
+					label: 'artifacts.source_head',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => resolveArtifactSourceHead(ctx.env, source.repo_id),
+			)
 			const newCommit = head.commit
 			if (!newCommit) {
 				throw new Error(

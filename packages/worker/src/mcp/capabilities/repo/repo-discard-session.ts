@@ -8,6 +8,10 @@ import {
 	repoSessionIdSchema,
 	repoDiscardSessionOutputSchema,
 } from './repo-shared.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const repoDiscardSessionCapability = defineDomainCapability(
 	capabilityDomainNames.repo,
@@ -33,13 +37,17 @@ export const repoDiscardSessionCapability = defineDomainCapability(
 				sessionId: args.session_id,
 				allowMissingSession: true,
 			})
-			const result = await repoSessionRpc(
-				ctx.env,
-				args.session_id,
-			).discardSession({
-				sessionId: args.session_id,
-				userId: ownerId,
-			})
+			const result = await withDeadline(
+				{
+					label: 'repo_session.discard_session',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					repoSessionRpc(ctx.env, args.session_id).discardSession({
+						sessionId: args.session_id,
+						userId: ownerId,
+					}),
+			)
 			return {
 				ok: true as const,
 				session_id: result.sessionId,

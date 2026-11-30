@@ -16,6 +16,10 @@ import {
 } from '@kody-internal/shared/jobs/scheduled-lanes.ts'
 import type { JobsWorkerEnv } from './env.ts'
 import { runJobScheduleWatchdogTick } from './watchdog.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Execute one scheduled lane. Lanes the jobs worker owns run locally against
@@ -116,7 +120,10 @@ export async function dispatchScheduledLanes(input: {
 					cron: input.controller.cron,
 				} satisfies ScheduledLaneMessage
 				try {
-					await queue.send(message)
+					await withDeadline(
+						{ label: 'queue.send', timeoutMs: outboundTimeoutMs.queue },
+						() => queue.send(message),
+					)
 					return null
 				} catch (error) {
 					console.error(`scheduled_lane_dispatch_failed lane=${lane}`, error)

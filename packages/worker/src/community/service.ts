@@ -154,6 +154,10 @@ import type {
 	LeftoverOriginReference,
 	ForkCommunityListingResult,
 } from './types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const communityBayesianPriorMean = 3.25
 const communityBayesianPriorWeight = 5
@@ -1361,9 +1365,12 @@ export async function prepareCommunityFork(
 		// Permanent: the listing pin also passed publish checks, so it stands in
 		// for a source that has no published commit.
 		preferredCommit = source.published_commit || listing.pinnedCommit
-		const head = await resolveArtifactSourceHead(
-			input.env,
-			source.repo_id,
+		const head = await withDeadline(
+			{
+				label: 'artifacts.source_head',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => resolveArtifactSourceHead(input.env, source.repo_id),
 		).catch((error: unknown) => {
 			// Without the tip, the fork copies the published text snapshot.
 			console.warn('community-fork-starter-head-failed', error)
@@ -1372,7 +1379,13 @@ export async function prepareCommunityFork(
 		starterHeadIsPublished = head?.commit === preferredCommit
 	} else if (source) {
 		try {
-			const head = await resolveArtifactSourceHead(input.env, source.repo_id)
+			const head = await withDeadline(
+				{
+					label: 'artifacts.source_head',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => resolveArtifactSourceHead(input.env, source.repo_id),
+			)
 			if (head.commit) preferredCommit = head.commit
 		} catch (error) {
 			reportHandledError('resolve-community-fork-artifact-head', error)
@@ -2070,7 +2083,13 @@ export async function preparePrivatePackageFork(
 	}
 	let preferredCommit: string | null = source.published_commit ?? null
 	try {
-		const head = await resolveArtifactSourceHead(input.env, source.repo_id)
+		const head = await withDeadline(
+			{
+				label: 'artifacts.source_head',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => resolveArtifactSourceHead(input.env, source.repo_id),
+		)
 		if (head.commit) preferredCommit = head.commit
 	} catch (error) {
 		reportHandledError('resolve-saved-package-fork-artifact-head', error)
@@ -2650,7 +2669,13 @@ async function resolveForkUpstreamPin(input: {
 		? await getEntitySourceById(input.env.APP_DB, saved.sourceId)
 		: null
 	const head = source?.repo_id
-		? await resolveArtifactSourceHead(input.env, source.repo_id)
+		? await withDeadline(
+				{
+					label: 'artifacts.source_head',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => resolveArtifactSourceHead(input.env, source.repo_id),
+			)
 		: null
 	if (!head?.commit) {
 		if (explicit) return { pinnedCommit: explicit }

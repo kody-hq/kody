@@ -9,6 +9,10 @@ import {
 	getArtifactsNamespace,
 	resolveArtifactSourceHead,
 } from './artifacts.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Default-branch HEAD of an Artifacts repo, as the package pages read it.
@@ -64,7 +68,14 @@ async function loadArtifactSourceHead(input: {
 	repoId: string
 }): Promise<ArtifactSourceHead> {
 	const kv = readHeadCacheKv(input.env)
-	if (!kv) return resolveArtifactSourceHead(input.env, input.repoId)
+	if (!kv)
+		return withDeadline(
+			{
+				label: 'artifacts.source_head',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => resolveArtifactSourceHead(input.env, input.repoId),
+		)
 	return cachified({
 		key: buildArtifactSourceHeadCacheKey(input.env, input.repoId),
 		cache: createKvCachifiedCache(kv),
@@ -72,7 +83,13 @@ async function loadArtifactSourceHead(input: {
 		staleWhileRevalidate: headStaleWhileRevalidateMs,
 		checkValue: isArtifactSourceHead,
 		async getFreshValue(context) {
-			const head = await resolveArtifactSourceHead(input.env, input.repoId)
+			const head = await withDeadline(
+				{
+					label: 'artifacts.source_head',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => resolveArtifactSourceHead(input.env, input.repoId),
+			)
 			if (!head.commit) {
 				context.metadata.ttl = missingHeadTtlMs
 				context.metadata.swr = 0
@@ -143,7 +160,10 @@ export async function resolveFreshArtifactSourceHead(
 	repoId: string,
 	options?: { timeoutMs?: number },
 ): Promise<ArtifactSourceHead> {
-	const live = resolveArtifactSourceHead(env, repoId)
+	const live = withDeadline(
+		{ label: 'artifacts.source_head', timeoutMs: outboundTimeoutMs.artifacts },
+		() => resolveArtifactSourceHead(env, repoId),
+	)
 	void deferWork('artifact-head-fresh-write', () =>
 		live.then(
 			(head) => writeArtifactSourceHead(env, repoId, head),

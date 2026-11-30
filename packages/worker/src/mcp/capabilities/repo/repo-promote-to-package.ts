@@ -46,6 +46,10 @@ import { publishCommunityListing } from '#worker/community/service.ts'
 import { resolveOwnedUserRepo } from './resolve-user-repo.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const repoIdentitySchema = z
 	.object({
@@ -114,18 +118,31 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 					'This source is no longer a plain repo and cannot be promoted.',
 				)
 			}
-			const head = await resolveArtifactSourceHead(ctx.env, source.repo_id)
+			const head = await withDeadline(
+				{
+					label: 'artifacts.source_head',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => resolveArtifactSourceHead(ctx.env, source.repo_id),
+			)
 			if (!head.commit) {
 				throw new McpCallerError(
 					`Plain repo "${userRepo.name}" has no commits yet. Add a root package.json and push before promoting.`,
 				)
 			}
-			const packageJsonBytes = await readArtifactFileAtCommit({
-				env: ctx.env,
-				repoId: source.repo_id,
-				commit: head.commit,
-				filePath: 'package.json',
-			})
+			const packageJsonBytes = await withDeadline(
+				{
+					label: 'artifacts.read_file_at_commit',
+					timeoutMs: outboundTimeoutMs.git,
+				},
+				() =>
+					readArtifactFileAtCommit({
+						env: ctx.env,
+						repoId: source.repo_id,
+						commit: head.commit!,
+						filePath: 'package.json',
+					}),
+			)
 			if (!packageJsonBytes) {
 				throw new McpCallerError(
 					`Plain repo "${userRepo.name}" is not package-shaped: root package.json was not found at HEAD.`,
@@ -161,26 +178,45 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 			})
 			const sessionId = `repo-promote-${source.id}-${crypto.randomUUID()}`
 			const session = repoSessionRpc(ctx.env, sessionId)
-			await session.openSession({
-				sessionId,
-				sourceId: source.id,
-				userId: owner.ownerUserId,
-				baseUrl: ctx.callerContext.baseUrl,
-			})
-			const checkRun = await session.runChecks({
-				sessionId,
-				userId: owner.ownerUserId,
-				expectedPackageScope: packageScope,
-			})
+			await withDeadline(
+				{
+					label: 'session.open_session',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					session.openSession({
+						sessionId,
+						sourceId: source.id,
+						userId: owner.ownerUserId,
+						baseUrl: ctx.callerContext.baseUrl,
+					}),
+			)
+			const checkRun = await withDeadline(
+				{
+					label: 'session.run_checks',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() =>
+					session.runChecks({
+						sessionId,
+						userId: owner.ownerUserId,
+						expectedPackageScope: packageScope,
+					}),
+			)
 			if (!checkRun.ok) {
-				await session
-					.discardSession({ sessionId, userId: owner.ownerUserId })
-					.catch((discardError: unknown) =>
-						reportHandledError(
-							'repo-promote-to-package-checks-failed-discard-session',
-							discardError,
-						),
-					)
+				await withDeadline(
+					{
+						label: 'session.discard_session',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						session.discardSession({ sessionId, userId: owner.ownerUserId }),
+				).catch((discardError: unknown) =>
+					reportHandledError(
+						'repo-promote-to-package-checks-failed-discard-session',
+						discardError,
+					),
+				)
 				const checksError = createRepoChecksError(
 					checkRun.results,
 					'Publish checks failed for the package-shaped plain repo.',
@@ -239,26 +275,38 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 					sourceRoot: source.source_root,
 					publishedCommit: source.published_commit,
 				})
-				await session
-					.discardSession({ sessionId, userId: owner.ownerUserId })
-					.catch((discardError: unknown) =>
-						reportHandledError(
-							'repo-promote-to-package-revert-discard-session',
-							discardError,
-						),
-					)
+				await withDeadline(
+					{
+						label: 'session.discard_session',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						session.discardSession({ sessionId, userId: owner.ownerUserId }),
+				).catch((discardError: unknown) =>
+					reportHandledError(
+						'repo-promote-to-package-revert-discard-session',
+						discardError,
+					),
+				)
 			}
 			let publishResult: Awaited<ReturnType<typeof session.publishSession>>
 			let recoveredAfterFinalize = false
 			try {
-				publishResult = await session.publishSession({
-					sessionId,
-					userId: owner.ownerUserId,
-					expectedPackageScope: packageScope,
-					// The package's first publish: there are no prior needs to change.
-					credentialNeedsApproved: true,
-					requestedByUserId: ctx.callerContext.user?.userId ?? null,
-				})
+				publishResult = await withDeadline(
+					{
+						label: 'session.publish_session',
+						timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+					},
+					() =>
+						session.publishSession({
+							sessionId,
+							userId: owner.ownerUserId,
+							expectedPackageScope: packageScope,
+							// The package's first publish: there are no prior needs to change.
+							credentialNeedsApproved: true,
+							requestedByUserId: ctx.callerContext.user?.userId ?? null,
+						}),
+				)
 			} catch (error) {
 				// publishSession can throw before finalize (no KV snapshot yet)
 				// or after finalize during session bookkeeping. Revert only when

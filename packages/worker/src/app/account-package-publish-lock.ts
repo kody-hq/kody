@@ -30,6 +30,10 @@ import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { resolveListingBehindPublishHint } from '#worker/community/resolve-listing-behind-publish-hint.ts'
 import { loadSecretMountCompatNotice } from '#worker/package-runtime/secret-mount-compat.ts'
 import { buildCredentialAllowedPackagesPublishWarningNotice } from '#worker/credentials/credential-allowed-packages-publish-warning.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
@@ -72,7 +76,13 @@ export async function loadAccountPackageApprovePublishData(input: {
 		}
 		pendingCommit = requestedCommit.toLowerCase()
 	} else {
-		const head = await resolveArtifactSourceHead(input.env, source.repo_id)
+		const head = await withDeadline(
+			{
+				label: 'artifacts.source_head',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => resolveArtifactSourceHead(input.env, source.repo_id),
+		)
 		pendingCommit = head.commit
 	}
 	const publishedCommit = source.published_commit
@@ -311,28 +321,32 @@ async function changePackagePublishState(
 		ReturnType<ReturnType<typeof repoSessionRpc>['publishFromExternalRef']>
 	>
 	try {
-		publishResult = await repoSessionRpc(
-			input.env,
-			sessionId,
-		).publishFromExternalRef({
-			sessionId,
-			sourceId: source.id,
-			userId: ownerUserId,
-			newCommit: commit,
-			...(locked ? { allowLockedPublish: true } : {}),
-			requestedByUserId: actorUserId,
-			// Owner explicitly chose this commit on approve-publish. If a
-			// published-only fleet migration advanced published_commit to a sibling
-			// of pending HEAD, this is not a fast-forward; allowForce + overwrite
-			// confirmation (this click) still requires a restorable backup.
-			allowForce: true,
-			destructiveOverwriteConfirmed: true,
-			baseUrl: getAppBaseUrl({
-				env: input.env,
-				requestUrl: input.request.url,
-			}),
-			rebuildPackageArtifacts: true,
-		})
+		publishResult = await withDeadline(
+			{
+				label: 'repo_session.publish_from_external_ref',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() =>
+				repoSessionRpc(input.env, sessionId).publishFromExternalRef({
+					sessionId,
+					sourceId: source.id,
+					userId: ownerUserId,
+					newCommit: commit,
+					...(locked ? { allowLockedPublish: true } : {}),
+					requestedByUserId: actorUserId,
+					// Owner explicitly chose this commit on approve-publish. If a
+					// published-only fleet migration advanced published_commit to a sibling
+					// of pending HEAD, this is not a fast-forward; allowForce + overwrite
+					// confirmation (this click) still requires a restorable backup.
+					allowForce: true,
+					destructiveOverwriteConfirmed: true,
+					baseUrl: getAppBaseUrl({
+						env: input.env,
+						requestUrl: input.request.url,
+					}),
+					rebuildPackageArtifacts: true,
+				}),
+		)
 	} catch (error) {
 		// Only the checkout classifier's message. A later NotFoundError
 		// (ancestry walk, missing blob) must not be relabeled as this commit.
@@ -468,15 +482,22 @@ export async function checkAccountPackagePublishCommit(input: {
 	}
 	const sessionId = `approve-publish-check-${savedPackage.id}`
 	try {
-		const result = await repoSessionRpc(input.env, sessionId).checkExternalRef({
-			sourceId: source.id,
-			userId: ownerUserId,
-			commit,
-			baseUrl: getAppBaseUrl({
-				env: input.env,
-				requestUrl: input.request.url,
-			}),
-		})
+		const result = await withDeadline(
+			{
+				label: 'repo_session.check_external_ref',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() =>
+				repoSessionRpc(input.env, sessionId).checkExternalRef({
+					sourceId: source.id,
+					userId: ownerUserId,
+					commit,
+					baseUrl: getAppBaseUrl({
+						env: input.env,
+						requestUrl: input.request.url,
+					}),
+				}),
+		)
 		return {
 			data: {
 				ok: true,

@@ -13,6 +13,10 @@ import {
 } from './shared.ts'
 import { storageRunnerRpc } from '#worker/storage-runner.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const storageExportCapability = defineDomainCapability(
 	capabilityDomainNames.storage,
@@ -45,14 +49,21 @@ export const storageExportCapability = defineDomainCapability(
 				storageId,
 				permission: 'package:read',
 			})
-			const result = await storageRunnerRpc({
-				env: ctx.env,
-				userId: ownerId,
-				storageId,
-			}).exportStorage({
-				pageSize: args.page_size,
-				startAfter: args.start_after,
-			})
+			const result = await withDeadline(
+				{
+					label: 'storage_runner.export_storage',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() =>
+					storageRunnerRpc({
+						env: ctx.env,
+						userId: ownerId,
+						storageId,
+					}).exportStorage({
+						pageSize: args.page_size,
+						startAfter: args.start_after,
+					}),
+			)
 			return {
 				storage_id: storageId,
 				export: result,

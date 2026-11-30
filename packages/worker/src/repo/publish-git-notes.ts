@@ -15,6 +15,10 @@ import {
 } from './isomorphic-git-fs.ts'
 import { loadIsomorphicGit, type IsomorphicGit } from './isomorphic-git-lazy.ts'
 import { entityKindValues, type EntityKind } from './types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const kodyPublishGitNoteVersion = 1 as const
 
@@ -224,28 +228,36 @@ export async function writeAndPushPublishGitNote(input: {
 		hasCommit = false
 	}
 	if (!hasCommit) {
-		await git.fetch({
-			fs,
-			http,
-			dir: input.dir,
-			remote: remoteName,
-			url: input.remote,
-			ref: input.commitOid,
-			depth: 1,
-			singleBranch: true,
-			onAuth,
-		})
+		await withDeadline(
+			{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+			() =>
+				git.fetch({
+					fs,
+					http,
+					dir: input.dir,
+					remote: remoteName,
+					url: input.remote,
+					ref: input.commitOid,
+					depth: 1,
+					singleBranch: true,
+					onAuth,
+				}),
+		)
 	}
 	try {
-		const fetched = await git.fetch({
-			fs,
-			http,
-			dir: input.dir,
-			remote: remoteName,
-			url: input.remote,
-			ref: kodyPublishGitNotesRef,
-			onAuth,
-		})
+		const fetched = await withDeadline(
+			{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+			() =>
+				git.fetch({
+					fs,
+					http,
+					dir: input.dir,
+					remote: remoteName,
+					url: input.remote,
+					ref: kodyPublishGitNotesRef,
+					onAuth,
+				}),
+		)
 		await writeFetchedPublishGitNotesRef({
 			git,
 			fs,
@@ -347,12 +359,21 @@ export async function readPublishGitNoteFromArtifactsRepo(input: {
 	rawNote: string | null
 	note: KodyPublishGitNote | null
 }> {
-	const repo = await resolveArtifactSourceRepo(input.env, input.repoId)
-	const info = await repo.info()
+	const repo = await withDeadline(
+		{ label: 'artifacts.source_repo', timeoutMs: outboundTimeoutMs.artifacts },
+		() => resolveArtifactSourceRepo(input.env, input.repoId),
+	)
+	const info = await withDeadline(
+		{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+		() => repo.info(),
+	)
 	if (!info?.remote) {
 		throw new Error('Artifact repo remote URL is unavailable.')
 	}
-	const token = await repo.createToken('read', 300)
+	const token = await withDeadline(
+		{ label: 'artifacts.create_token', timeoutMs: outboundTimeoutMs.artifacts },
+		() => repo.createToken('read', 300),
+	)
 	const remote = buildAuthenticatedArtifactsRemote({
 		remote: info.remote,
 		token: token.plaintext,
@@ -374,16 +395,20 @@ export async function readPublishGitNoteFromArtifactsRepo(input: {
 		url: remote,
 	})
 	try {
-		const fetched = await git.fetch({
-			fs: workspace.fs,
-			http,
-			dir: workspace.dir,
-			remote: 'origin',
-			ref: kodyPublishGitNotesRef,
-			onAuth() {
-				return auth
-			},
-		})
+		const fetched = await withDeadline(
+			{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+			() =>
+				git.fetch({
+					fs: workspace.fs,
+					http,
+					dir: workspace.dir,
+					remote: 'origin',
+					ref: kodyPublishGitNotesRef,
+					onAuth() {
+						return auth
+					},
+				}),
+		)
 		await writeFetchedPublishGitNotesRef({
 			git,
 			fs: workspace.fs,

@@ -9,6 +9,10 @@ import {
 import { runArtifactsGitWithRetry } from './artifacts-git-retry.ts'
 import { createEphemeralGitWorkspace } from './ephemeral-git-workspace.ts'
 import { loadIsomorphicGit } from './isomorphic-git-lazy.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type CommitAncestryResult = {
 	ancestor: string
@@ -101,10 +105,23 @@ export async function checkSourceRepoCommitAncestry(input: {
 			input.env,
 			input.repoId,
 		)
-		const info = repo ? await repo.info() : null
+		const info = repo
+			? await withDeadline(
+					{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+					() => repo.info(),
+				)
+			: null
 		if (!repo || !info?.remote) return unavailable
 		const remote = info.remote
-		const token = (await repo.createToken('read', 300)).plaintext
+		const token = (
+			await withDeadline(
+				{
+					label: 'artifacts.create_token',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => repo.createToken('read', 300),
+			)
+		).plaintext
 		const { git, http } = await loadIsomorphicGit()
 		const auth = buildArtifactsGitAuth({ token })
 		const workspace = await runArtifactsGitWithRetry(async () => {
@@ -116,15 +133,19 @@ export async function checkSourceRepoCommitAncestry(input: {
 				remote: 'origin',
 				url: buildAuthenticatedArtifactsRemote({ remote, token }),
 			})
-			await git.fetch({
-				fs: next.fs,
-				http,
-				dir: next.dir,
-				remote: 'origin',
-				singleBranch: false,
-				tags: false,
-				onAuth: () => auth,
-			})
+			await withDeadline(
+				{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+				() =>
+					git.fetch({
+						fs: next.fs,
+						http,
+						dir: next.dir,
+						remote: 'origin',
+						singleBranch: false,
+						tags: false,
+						onAuth: () => auth,
+					}),
+			)
 			return next
 		})
 		return await checkCommitAncestryInWorkspace({

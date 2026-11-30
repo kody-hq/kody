@@ -1,3 +1,7 @@
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 /**
  * Minimal Cloudflare API v4 HTTP client (Bearer token) for internal Worker-side
  * Cloudflare API calls and tests. User-facing Cloudflare API access is via
@@ -127,8 +131,16 @@ export class CloudflareRestClient {
 			init.body = JSON.stringify(input.body)
 		}
 
-		const response = await (this.fetcher?.fetch(url.toString(), init) ??
-			fetch(url.toString(), init))
+		const response = await withDeadline(
+			{ label: 'cloudflare_api.request', timeoutMs: outboundTimeoutMs.http },
+			(signal) => {
+				const signaled = { ...init, signal }
+				return (
+					this.fetcher?.fetch(url.toString(), signaled) ??
+					fetch(url.toString(), signaled)
+				)
+			},
+		)
 		const text = await response.text()
 		const cfRay = response.headers.get('cf-ray')
 

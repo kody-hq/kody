@@ -88,6 +88,10 @@ import {
 import { storageRunnerRpc } from '#worker/storage-runner.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { deleteCredentialMappingsForPackage } from '#worker/credentials/credential-mappings.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const packageStorageClearAttempts = 3
 
@@ -179,11 +183,18 @@ export async function clearPackageOwnedStorageBucket(input: {
 	let lastClearError: unknown
 	for (let attempt = 1; attempt <= packageStorageClearAttempts; attempt++) {
 		try {
-			await storageRunnerRpc({
-				env: input.env,
-				userId: input.userId,
-				storageId: input.storageId,
-			}).clearStorage()
+			await withDeadline(
+				{
+					label: 'storage_runner.clear_storage',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					storageRunnerRpc({
+						env: input.env,
+						userId: input.userId,
+						storageId: input.storageId,
+					}).clearStorage(),
+			)
 			storageCleared = true
 			break
 		} catch (error) {

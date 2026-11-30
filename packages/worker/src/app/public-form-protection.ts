@@ -6,6 +6,10 @@ import {
 	honeypotFieldName,
 	turnstileResponseFieldName,
 } from '#universal/public-form-protection.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export { honeypotFieldName, turnstileResponseFieldName }
 
@@ -88,13 +92,15 @@ export async function checkPublicFormProtection(input: {
 	if (requestIp) verificationBody.set('remoteip', requestIp)
 
 	try {
-		const response = await fetch(
-			'https://challenges.cloudflare.com/turnstile/v0/siteverify',
-			{
-				method: 'POST',
-				headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-				body: verificationBody,
-			},
+		const response = await withDeadline(
+			{ label: 'turnstile.siteverify', timeoutMs: outboundTimeoutMs.http },
+			(signal) =>
+				fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+					body: verificationBody,
+					signal,
+				}),
 		)
 		const payload = (await response.json().catch((error: unknown) => {
 			reportHandledError('check-public-form-protection-body-read', error)

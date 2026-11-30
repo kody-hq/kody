@@ -12,6 +12,10 @@ import {
 	repoRunChecksOutputSchema,
 	repoSessionIdSchema,
 } from './repo-shared.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const repoRunChecksCapability = defineDomainCapability(
 	capabilityDomainNames.repo,
@@ -51,16 +55,32 @@ export const repoRunChecksCapability = defineDomainCapability(
 				sessionId: args.session_id,
 			})
 			const session = repoSessionRpc(ctx.env, args.session_id)
-			const sessionInfo = await session.getSessionInfo({
-				sessionId: args.session_id,
-				userId: owner.ownerUserId,
-			})
-			const result = await session.runChecks({
-				sessionId: args.session_id,
-				userId: owner.ownerUserId,
-				expectedPackageScope:
-					sessionInfo.entity_type === 'package' ? owner.ownerScope : undefined,
-			})
+			const sessionInfo = await withDeadline(
+				{
+					label: 'session.get_session_info',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					session.getSessionInfo({
+						sessionId: args.session_id,
+						userId: owner.ownerUserId,
+					}),
+			)
+			const result = await withDeadline(
+				{
+					label: 'session.run_checks',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() =>
+					session.runChecks({
+						sessionId: args.session_id,
+						userId: owner.ownerUserId,
+						expectedPackageScope:
+							sessionInfo.entity_type === 'package'
+								? owner.ownerScope
+								: undefined,
+					}),
+			)
 			return {
 				ok: result.ok,
 				results: result.results.map((entry) => ({

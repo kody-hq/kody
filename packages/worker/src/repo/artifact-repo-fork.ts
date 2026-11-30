@@ -40,6 +40,10 @@ import {
 	pushServerTiming,
 	type ServerTimingEntry,
 } from '#worker/server-timing.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export async function forkArtifactRepo(input: {
 	env: Env
@@ -143,9 +147,9 @@ export async function persistForkedArtifactRepoContents(input: {
 		)
 	}
 
-	const destHead = await resolveArtifactSourceHead(
-		input.env,
-		input.source.repo_id,
+	const destHead = await withDeadline(
+		{ label: 'artifacts.source_head', timeoutMs: outboundTimeoutMs.artifacts },
+		() => resolveArtifactSourceHead(input.env, input.source.repo_id),
 	)
 	if (!destHead.commit) {
 		throw new Error(
@@ -247,12 +251,19 @@ async function buildDestHeadRewrite(input: {
 	/** Null when dest HEAD's tree could not be read, so nothing was scanned. */
 	leftoverOriginReferences: Array<LeftoverOriginReference> | null
 }> {
-	const bytes = await readArtifactFileAtCommit({
-		env: input.env,
-		repoId: input.repoId,
-		commit: input.destHead,
-		filePath: 'package.json',
-	})
+	const bytes = await withDeadline(
+		{
+			label: 'artifacts.read_file_at_commit',
+			timeoutMs: outboundTimeoutMs.git,
+		},
+		() =>
+			readArtifactFileAtCommit({
+				env: input.env,
+				repoId: input.repoId,
+				commit: input.destHead,
+				filePath: 'package.json',
+			}),
+	)
 	if (!bytes) {
 		throw new Error(
 			`Forked artifact repo "${input.repoId}" is missing package.json at ${input.destHead}.`,
@@ -370,9 +381,12 @@ export async function resolveCommunityForkArtifactsGitFallbackTree(input: {
 }): Promise<{ files: Record<string, string>; originCommit: string } | null> {
 	let destHeadCommit: string | null = null
 	try {
-		const destHead = await resolveArtifactSourceHead(
-			input.env,
-			input.destRepoId,
+		const destHead = await withDeadline(
+			{
+				label: 'artifacts.source_head',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => resolveArtifactSourceHead(input.env, input.destRepoId),
 		)
 		destHeadCommit = destHead.commit
 	} catch (error) {

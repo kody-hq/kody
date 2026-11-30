@@ -279,6 +279,7 @@ export function VideoCommentPlayer({
 								color: colors.primary,
 								background: colors.primarySoft,
 								fontWeight: 600,
+								fontVariantNumeric: 'tabular-nums',
 							}}
 							disabled={!duration}
 							onClick={() => {
@@ -292,7 +293,7 @@ export function VideoCommentPlayer({
 								)
 							}}
 						>
-							<CommentIcon /> Comment at {videoTime(time, true)}
+							<CommentIcon /> Comment at {videoTime(time)}
 						</button>
 					)}
 					{!audio && (

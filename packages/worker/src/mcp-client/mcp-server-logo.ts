@@ -13,6 +13,10 @@ import {
 } from '#worker/integrations/platform-app-logo.ts'
 import { getMcpServerSettingRowById } from './settings-repo.ts'
 import type { McpServerLogoSource } from './settings-types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const mcpServerLogoR2KeyPrefix = 'user-mcp-server-logos/'
 const mcpServerLogoCacheControl = 'private, no-store'
@@ -92,18 +96,22 @@ export async function setMcpServerLogo(input: {
 	)
 	const contentHash = (await sha256Hex(processed.bytes)).slice(0, 16)
 	const nextKey = `${mcpServerLogoR2KeyPrefix}${input.userId}/${existing.id}/${contentHash}.${extensionForContentType(processed.contentType)}`
-	await input.env.COMMUNITY_ASSETS.put(nextKey, processed.bytes, {
-		httpMetadata: {
-			contentType: processed.contentType,
-			cacheControl: mcpServerLogoCacheControl,
-		},
-		customMetadata: iconFitCustomMetadata({
-			userId: input.userId,
-			mcpServerId: existing.id,
-			logoSource: input.source,
-			contentHash,
-		}),
-	})
+	await withDeadline(
+		{ label: 'community_assets.put', timeoutMs: outboundTimeoutMs.r2 },
+		() =>
+			input.env.COMMUNITY_ASSETS.put(nextKey, processed.bytes, {
+				httpMetadata: {
+					contentType: processed.contentType,
+					cacheControl: mcpServerLogoCacheControl,
+				},
+				customMetadata: iconFitCustomMetadata({
+					userId: input.userId,
+					mcpServerId: existing.id,
+					logoSource: input.source,
+					contentHash,
+				}),
+			}),
+	)
 
 	const casLogoKey = input.replaceLogoKey !== undefined
 	const updated = await input.db
@@ -138,7 +146,10 @@ export async function setMcpServerLogo(input: {
 
 	if (previousKey && previousKey !== nextKey) {
 		try {
-			await input.env.COMMUNITY_ASSETS.delete(previousKey)
+			await withDeadline(
+				{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
+				() => input.env.COMMUNITY_ASSETS.delete(previousKey),
+			)
 		} catch (error) {
 			console.error(
 				'mcp-server-logo-previous-delete-failed',
@@ -156,7 +167,10 @@ export async function deleteMcpServerLogoAsset(input: {
 	if (!input.logoKey) return
 	if (!input.logoKey.startsWith(mcpServerLogoR2KeyPrefix)) return
 	try {
-		await input.env.COMMUNITY_ASSETS.delete(input.logoKey)
+		await withDeadline(
+			{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
+			() => input.env.COMMUNITY_ASSETS.delete(input.logoKey!),
+		)
 	} catch (error) {
 		console.error('mcp-server-logo-delete-failed', input.logoKey, error)
 	}
@@ -167,7 +181,10 @@ export async function getMcpServerLogoObject(input: {
 	logoKey: string
 }): Promise<R2ObjectBody | null> {
 	if (!input.logoKey.startsWith(mcpServerLogoR2KeyPrefix)) return null
-	return await input.env.COMMUNITY_ASSETS.get(input.logoKey)
+	return await withDeadline(
+		{ label: 'community_assets.get', timeoutMs: outboundTimeoutMs.r2 },
+		() => input.env.COMMUNITY_ASSETS.get(input.logoKey),
+	)
 }
 
 export async function loadFittedMcpServerLogo(input: {

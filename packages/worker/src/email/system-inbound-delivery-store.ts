@@ -34,6 +34,10 @@ import {
 	systemInboundProvider,
 } from './system-inbound-dedupe.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export {
 	claimSystemInboundSubscriptionEffect,
@@ -710,7 +714,10 @@ async function recoverSystemDelivery(input: {
 	) {
 		throw new Error('System inbound raw MIME key is outside its namespace.')
 	}
-	const object = await input.blobs.get(message.rawMimeKey)
+	const object = await withDeadline(
+		{ label: 'blobs.get', timeoutMs: outboundTimeoutMs.r2 },
+		() => input.blobs.get(message.rawMimeKey!),
+	)
 	if (!object) return false
 	const PostalMime = await loadPostalMime()
 	const parsed = await PostalMime.parse(await object.text(), {
@@ -918,7 +925,10 @@ export async function reconcileSystemStaleInboundDeliveries(input: {
 		if (Number(dedicatedResult?.meta.changes ?? 0) === 0) continue
 		let deleteFailed = false
 		try {
-			await input.blobs.delete(delivery.rawMimeKey)
+			await withDeadline(
+				{ label: 'blobs.delete', timeoutMs: outboundTimeoutMs.r2 },
+				() => input.blobs.delete(delivery.rawMimeKey),
+			)
 		} catch (error) {
 			deleteFailed = true
 			console.warn(

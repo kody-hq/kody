@@ -8,6 +8,10 @@ import { InboundDeliveryLeaseLostError } from './inbound-delivery.ts'
 import { mailboxStaleInboundDeliveryAgeMs } from './mailbox-inbound-ledger.ts'
 import { getInternalEmailMessageById } from './mailbox-internal-read.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const staleBatchSize = 20
 
@@ -33,7 +37,10 @@ async function recoverCommittedDelivery(input: {
 			'Inbound message raw MIME key is outside its user namespace.',
 		)
 	}
-	const object = await input.env.EMAIL_BLOBS.get(message.rawMimeKey)
+	const object = await withDeadline(
+		{ label: 'email_blobs.get', timeoutMs: outboundTimeoutMs.r2 },
+		() => input.env.EMAIL_BLOBS.get(message.rawMimeKey!),
+	)
 	if (!object) return false
 	const claim = await authority.claimStorage(
 		delivery,
@@ -150,7 +157,10 @@ export async function reconcileUserStaleInboundDeliveries(input: {
 		}
 		let outcome: 'deleted' | 'delete-failed' = 'deleted'
 		try {
-			await input.env.EMAIL_BLOBS.delete(snapshot.rawMimeKey)
+			await withDeadline(
+				{ label: 'email_blobs.delete', timeoutMs: outboundTimeoutMs.r2 },
+				() => input.env.EMAIL_BLOBS.delete(snapshot.rawMimeKey),
+			)
 		} catch (error) {
 			outcome = 'delete-failed'
 			console.warn(

@@ -15,6 +15,10 @@ import {
 } from './repo-session-due.ts'
 import { repoSessionRpc } from './repo-session-rpc.ts'
 import { repoSessionRowSchema, type RepoSessionRow } from './types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const schemaVersionKey = 'schema_version'
 const hydratedFromD1Key = 'hydrated_from_d1'
@@ -542,11 +546,18 @@ class RepoSessionIndexBase extends DurableObject<Env> {
 		let errors = 0
 		for (const row of due) {
 			try {
-				await repoSessionRpc(this.env, row.id).cleanupSessionBranch({
-					sessionId: row.id,
-					userId: ownerId,
-					reason: repoSessionCleanupReason(row.status),
-				})
+				await withDeadline(
+					{
+						label: 'repo_session.cleanup_session_branch',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						repoSessionRpc(this.env, row.id).cleanupSessionBranch({
+							sessionId: row.id,
+							userId: ownerId,
+							reason: repoSessionCleanupReason(row.status),
+						}),
+				)
 				deleted += 1
 			} catch (error) {
 				errors += 1

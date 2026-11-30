@@ -97,7 +97,10 @@ import {
 import { createPublishedPackagePromiseCache } from '#worker/package-registry/published-package-cache.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
-import type { FetchGatewayProps } from '#mcp/fetch-gateway.ts'
+import {
+	type FetchGatewayProps,
+	outboundFetchTimeoutMs,
+} from '#mcp/fetch-gateway.ts'
 import { buildPackageStorageId } from '#worker/storage-ids.ts'
 import {
 	createPackageStorageAccessDeniedMessage,
@@ -248,6 +251,10 @@ import {
 	createRandomPackageBindingToken,
 	packageAppBindingTokenFor,
 } from './package-app-binding-token.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const packageAppEntrypointName = 'PackageAppWorker'
 
@@ -2376,7 +2383,11 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		)
 		const gatewayProps = this.ctx.props.gatewayProps
 		if (!gatewayProps || !workerExports?.KodyFetchGateway) {
-			return await fetch(request)
+			return await withDeadline(
+				{ label: 'package_app.bound_fetch', timeoutMs: outboundFetchTimeoutMs },
+				(signal) =>
+					fetch(request, { signal: AbortSignal.any([request.signal, signal]) }),
+			)
 		}
 		const visit = await this.requireVisit(visitTicket)
 		const forwarded =
@@ -2792,29 +2803,47 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				storageId: input.storageId,
 				method: 'sqlQueryWithinLimit',
 				write: (maxDatabaseBytes) =>
-					runner.sqlQueryWithinLimit({
-						query: input.query,
-						params: input.params,
-						maxDatabaseBytes,
-					}),
+					withDeadline(
+						{
+							label: 'runner.sql_query_within_limit',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() =>
+							runner.sqlQueryWithinLimit({
+								query: input.query,
+								params: input.params,
+								maxDatabaseBytes,
+							}),
+					),
 				legacyRequested: () =>
 					estimateEntitlementStorageSqlWriteBytes({
 						query: input.query,
 						params: input.params,
 					}),
 				legacyWrite: () =>
-					runner.sqlQuery({
-						query: input.query,
-						params: input.params,
-						writable: input.writable,
-					}),
+					withDeadline(
+						{
+							label: 'runner.sql_query',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() =>
+							runner.sqlQuery({
+								query: input.query,
+								params: input.params,
+								writable: input.writable,
+							}),
+					),
 			})
 		}
-		return await runner.sqlQuery({
-			query: input.query,
-			params: input.params,
-			writable: input.writable,
-		})
+		return await withDeadline(
+			{ label: 'runner.sql_query', timeoutMs: outboundTimeoutMs.durableObject },
+			() =>
+				runner.sqlQuery({
+					query: input.query,
+					params: input.params,
+					writable: input.writable,
+				}),
+		)
 	}
 
 	private async setValueWithEntitlement(input: {
@@ -2835,13 +2864,26 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			storageId: input.storageId,
 			method: 'setValueWithinLimit',
 			write: (maxDatabaseBytes) =>
-				runner.setValueWithinLimit({
-					key: input.key,
-					value: input.value,
-					maxDatabaseBytes,
-				}),
+				withDeadline(
+					{
+						label: 'runner.set_value_within_limit',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						runner.setValueWithinLimit({
+							key: input.key,
+							value: input.value,
+							maxDatabaseBytes,
+						}),
+				),
 			legacyRequested: async () => {
-				const existing = await runner.getValue({ key: input.key })
+				const existing = await withDeadline(
+					{
+						label: 'runner.get_value',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => runner.getValue({ key: input.key }),
+				)
 				return estimateEntitlementStorageEntryByteDelta({
 					next: { key: input.key, value: input.value },
 					existing:
@@ -2851,7 +2893,13 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				})
 			},
 			legacyWrite: () =>
-				runner.setValue({ key: input.key, value: input.value }),
+				withDeadline(
+					{
+						label: 'runner.set_value',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => runner.setValue({ key: input.key, value: input.value }),
+				),
 		})
 	}
 
@@ -3304,7 +3352,13 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	}
 
 	async realtimeEmit(input: { sessionId: string; data: unknown }) {
-		return await this.getRealtimeSessionRpc().emit(input.sessionId, input.data)
+		return await withDeadline(
+			{
+				label: 'realtime_session.emit',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => this.getRealtimeSessionRpc().emit(input.sessionId, input.data),
+		)
 	}
 
 	async realtimeBroadcast(input: {
@@ -3312,14 +3366,26 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		topic?: string | null
 		facet?: string | null
 	}) {
-		return await this.getRealtimeSessionRpc().broadcast(input)
+		return await withDeadline(
+			{
+				label: 'realtime_session.broadcast',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => this.getRealtimeSessionRpc().broadcast(input),
+		)
 	}
 
 	async realtimeListSessions(input?: {
 		topic?: string | null
 		facet?: string | null
 	}) {
-		return await this.getRealtimeSessionRpc().listSessions(input)
+		return await withDeadline(
+			{
+				label: 'realtime_session.list_sessions',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => this.getRealtimeSessionRpc().listSessions(input),
+		)
 	}
 
 	async realtimeDisconnect(input: {
@@ -3327,10 +3393,17 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		code?: number | null
 		reason?: string | null
 	}) {
-		return await this.getRealtimeSessionRpc().disconnect(input.sessionId, {
-			code: input.code ?? undefined,
-			reason: input.reason ?? undefined,
-		})
+		return await withDeadline(
+			{
+				label: 'realtime_session.disconnect',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				this.getRealtimeSessionRpc().disconnect(input.sessionId, {
+					code: input.code ?? undefined,
+					reason: input.reason ?? undefined,
+				}),
+		)
 	}
 
 	async workflowCreate(input: unknown, visitTicket?: string | null) {

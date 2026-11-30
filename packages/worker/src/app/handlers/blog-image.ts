@@ -2,6 +2,10 @@ import {
 	BLOG_IMAGE_CACHE_CONTROL,
 	blogImageObject,
 } from '#worker/blog/blog-image-store.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 function notFound() {
 	return new Response('Not found', {
@@ -34,8 +38,14 @@ export function createBlogImageHandler(env: Pick<Env, 'COMMUNITY_ASSETS'>) {
 		if (!target) return notFound()
 		const object =
 			request.method === 'HEAD'
-				? await env.COMMUNITY_ASSETS.head(target.key)
-				: await env.COMMUNITY_ASSETS.get(target.key)
+				? await withDeadline(
+						{ label: 'community_assets.head', timeoutMs: outboundTimeoutMs.r2 },
+						() => env.COMMUNITY_ASSETS.head(target.key),
+					)
+				: await withDeadline(
+						{ label: 'community_assets.get', timeoutMs: outboundTimeoutMs.r2 },
+						() => env.COMMUNITY_ASSETS.get(target.key),
+					)
 		if (!object) return notFound()
 		const headers: Record<string, string> = {
 			'Cache-Control': BLOG_IMAGE_CACHE_CONTROL,

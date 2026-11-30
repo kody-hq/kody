@@ -18,6 +18,10 @@ import { WorkerEntrypoint } from 'cloudflare:workers'
 import type { JobsWorkerEnv } from './env.ts'
 import { jobManagerStub } from './manager.ts'
 import { jobsStore } from './store.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * `JobsService` — the coarse-grained RPC surface the main worker reaches
@@ -236,20 +240,39 @@ export class JobsService
 	async syncAlarm(input: {
 		userId: OwnerId
 	}): Promise<{ ok: true; userId: string; nextRunAt: string | null }> {
-		return jobManagerStub(this.env, input.userId).syncAlarm({
-			userId: input.userId,
-			source: 'rpc',
-		})
+		return withDeadline(
+			{
+				label: 'job_manager.sync_alarm',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				jobManagerStub(this.env, input.userId).syncAlarm({
+					userId: input.userId,
+					source: 'rpc',
+				}),
+		)
 	}
 
 	async getDebugState(input: {
 		userId: OwnerId
 	}): Promise<JobManagerDebugState> {
-		return jobManagerStub(this.env, input.userId).getDebugState(input)
+		return withDeadline(
+			{
+				label: 'job_manager.get_debug_state',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => jobManagerStub(this.env, input.userId).getDebugState(input),
+		)
 	}
 
 	async exportUser(input: { userId: OwnerId }): Promise<JobManagerDebugState> {
-		return jobManagerStub(this.env, input.userId).exportUser(input)
+		return withDeadline(
+			{
+				label: 'job_manager.export_user',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => jobManagerStub(this.env, input.userId).exportUser(input),
+		)
 	}
 
 	/**
@@ -269,7 +292,13 @@ export class JobsService
 		const userId =
 			trimmed === input.userId ? input.userId : (trimmed as OwnerId)
 		await jobsStore(this.env).purgeUserJobsData({ userId })
-		await jobManagerStub(this.env, userId).purgeUser({ userId })
+		await withDeadline(
+			{
+				label: 'job_manager.purge_user',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => jobManagerStub(this.env, userId).purgeUser({ userId }),
+		)
 		return { ok: true as const, userId, purged: true }
 	}
 
@@ -279,12 +308,19 @@ export class JobsService
 		callerContext?: McpCallerContext | null
 		repoCheckPolicyOverride?: JobRepoCheckPolicy | null
 	}): Promise<Awaited<ReturnType<JobsHostContract['runJobNow']>>> {
-		return jobManagerStub(this.env, input.userId).runNow({
-			userId: input.userId,
-			jobId: input.jobId,
-			callerContext: input.callerContext ?? null,
-			repoCheckPolicyOverride: input.repoCheckPolicyOverride ?? null,
-		})
+		return withDeadline(
+			{
+				label: 'job_manager.run_now',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				jobManagerStub(this.env, input.userId).runNow({
+					userId: input.userId,
+					jobId: input.jobId,
+					callerContext: input.callerContext ?? null,
+					repoCheckPolicyOverride: input.repoCheckPolicyOverride ?? null,
+				}),
+		)
 	}
 
 	async replayScheduledDispatchMessage(input: {
@@ -300,7 +336,10 @@ export class JobsService
 				'SCHEDULED_DISPATCH_QUEUE is not bound in this environment.',
 			)
 		}
-		await queue.send(message)
+		await withDeadline(
+			{ label: 'queue.send', timeoutMs: outboundTimeoutMs.queue },
+			() => queue.send(message),
+		)
 		return { ok: true as const, lane: message.lane }
 	}
 }

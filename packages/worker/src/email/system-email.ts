@@ -23,6 +23,10 @@ import {
 	systemInboundDedupeTombstoneStatements,
 	systemInboundProvider,
 } from './system-inbound-dedupe.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export { systemEmailOwnerId }
 
@@ -440,7 +444,10 @@ async function deleteSystemEmailMessagesByIds(input: {
 				...attachmentBlobKeys,
 			]
 			try {
-				await input.blobs.delete(blobKeys)
+				await withDeadline(
+					{ label: 'blobs.delete', timeoutMs: outboundTimeoutMs.r2 },
+					() => input.blobs.delete(blobKeys),
+				)
 				result.deletedRawMimeBlobs += blobRows.filter(
 					(row) => row.raw_mime_key !== null,
 				).length

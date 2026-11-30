@@ -1,3 +1,7 @@
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 /**
  * Opt-in `kody dev` simulations. Each reads a var that only the local
  * `@kodycodes/dev-runtime` stack sets, and only when the stack is a
@@ -112,16 +116,21 @@ export function kodyDevOutboundFetch(env: {
 		const body = request.body
 			? new Uint8Array(await request.arrayBuffer())
 			: null
-		const response = await fetch(gatewayUrl, {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({
-				url: request.url,
-				method: request.method,
-				headers: Object.fromEntries(request.headers),
-				...(body ? { bodyBase64: bytesToBase64(body) } : {}),
-			}),
-		})
+		const response = await withDeadline(
+			{ label: 'kody_dev.outbound_mock', timeoutMs: outboundTimeoutMs.http },
+			(signal) =>
+				fetch(gatewayUrl, {
+					method: 'POST',
+					signal,
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({
+						url: request.url,
+						method: request.method,
+						headers: Object.fromEntries(request.headers),
+						...(body ? { bodyBase64: bytesToBase64(body) } : {}),
+					}),
+				}),
+		)
 		const result = (await response.json()) as {
 			status?: number
 			statusText?: string

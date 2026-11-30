@@ -31,6 +31,10 @@ import {
 	systemInboundDedupeTombstoneStatements,
 	systemInboundProvider,
 } from './system-inbound-dedupe.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 type DeleteSystemEmailMessageByIdResult = {
 	messageFound: boolean
@@ -650,7 +654,10 @@ export async function deleteSystemEmailMessageById(input: {
 	const blobDeletions: DeleteSystemEmailMessageByIdResult['blobDeletions'] = []
 	for (const entry of inventory) {
 		try {
-			await input.blobs.delete(entry.key)
+			await withDeadline(
+				{ label: 'blobs.delete', timeoutMs: outboundTimeoutMs.r2 },
+				() => input.blobs.delete(entry.key),
+			)
 			blobDeletions.push({ ...entry, deleted: true })
 		} catch (error) {
 			console.warn('email-blob-delete-failed', entry.key, error)

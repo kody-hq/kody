@@ -310,7 +310,6 @@ function applyFetchInit(input: {
 		headers: input.headers,
 		body: input.body,
 		redirect: 'manual',
-		signal: AbortSignal.timeout(applyRequestTimeoutMs),
 	}
 }
 
@@ -321,7 +320,10 @@ async function fetchApplyDestination(input: {
 	body?: string
 }): Promise<Response> {
 	try {
-		return await fetch(input.url, applyFetchInit(input))
+		return await fetch(input.url, {
+			...applyFetchInit(input),
+			signal: AbortSignal.timeout(applyRequestTimeoutMs),
+		})
 	} catch (error) {
 		if (error instanceof DOMException && error.name === 'TimeoutError') {
 			throw new McpCallerError('Destination request timed out.')

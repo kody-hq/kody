@@ -596,7 +596,9 @@ To run someone else's live package, they
 Every saved package owns one durable storage bucket in the org that owns it
 (`storageId = package:{encodeURIComponent(packageId)}`), reached via
 `packageStorage()` from `kody:runtime`. Every member, job, and app of that org
-reads the same bucket. One rule per context:
+reads the same bucket. Inspect it with `storageQuery` or `storageExport` using
+`storage_id: package:<packageId>`; a bare package id is rejected. One rule per
+context:
 
 - **Writing a saved package?** Use `packageStorage()` for the package's own data
   — from package apps, exports, subscriptions, jobs, and workflows.

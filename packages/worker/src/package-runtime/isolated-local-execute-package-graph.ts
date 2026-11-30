@@ -48,6 +48,10 @@ import {
 	parseKodyPackageSpecifier,
 	resolveSavedPackageImport,
 } from './package-import-resolution.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /** Bump when the unsigned graph shape changes. */
 const cacheKeyVersion = 'v3'
@@ -300,7 +304,13 @@ async function buildInThrowawayIsolate(
 	) as unknown as IsolatedLocalExecutePackageGraphStub
 	let outcome: IsolatedLocalExecutePackageGraphOutcome
 	try {
-		outcome = await stub.buildIsolatedLocalExecutePackageGraph(request)
+		outcome = await withDeadline(
+			{
+				label: 'stub.build_isolated_local_execute_package_graph',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() => stub.buildIsolatedLocalExecutePackageGraph(request),
+		)
 	} catch (error) {
 		if (
 			errorCauseChainIncludes(

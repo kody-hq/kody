@@ -16,6 +16,10 @@ import {
 import { normalizeEmailAddress } from './address.ts'
 import { emailRawMimeKey } from './blob-keys.ts'
 import { systemEmailDayKey, type SystemEmailLocal } from './system-email.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const inboundProvider = 'cloudflare-email-routing'
 export const staleInboundDeliveryAgeMs = 48 * 60 * 60 * 1000
@@ -321,23 +325,35 @@ export async function readUserInboundReceiveCount(input: {
 	const now = input.now ?? new Date()
 	const updatedAt = now.toISOString()
 	const meter = userMeterRpc({ env: input.env, userId: input.userId })
-	let result = await meter.read({
-		resource: 'email_receives_per_day',
-		day: input.day,
-		now: updatedAt,
-	})
+	let result = await withDeadline(
+		{ label: 'meter.read', timeoutMs: outboundTimeoutMs.durableObject },
+		() =>
+			meter.read({
+				resource: 'email_receives_per_day',
+				day: input.day,
+				now: updatedAt,
+			}),
+	)
 	if (result.outcome === 'needs_bootstrap') {
-		await meter.initialize({
-			resource: 'email_receives_per_day',
-			day: input.day,
-			count: 0,
-			updatedAt,
-		})
-		result = await meter.read({
-			resource: 'email_receives_per_day',
-			day: input.day,
-			now: updatedAt,
-		})
+		await withDeadline(
+			{ label: 'meter.initialize', timeoutMs: outboundTimeoutMs.durableObject },
+			() =>
+				meter.initialize({
+					resource: 'email_receives_per_day',
+					day: input.day,
+					count: 0,
+					updatedAt,
+				}),
+		)
+		result = await withDeadline(
+			{ label: 'meter.read', timeoutMs: outboundTimeoutMs.durableObject },
+			() =>
+				meter.read({
+					resource: 'email_receives_per_day',
+					day: input.day,
+					now: updatedAt,
+				}),
+		)
 		if (result.outcome === 'needs_bootstrap') {
 			throw new Error(
 				'UserMeter inbound receive read still needs bootstrap after initialize.',

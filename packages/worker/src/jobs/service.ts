@@ -190,6 +190,10 @@ import {
 	buildPackageJobId,
 	requirePackageIdFromJobId,
 } from './package-job-id.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export { getJob, getJobInspection, inspectJobsForUser, listJobs }
 
@@ -1892,11 +1896,18 @@ async function executeClaimedScheduledJobRun(input: {
 				}),
 		})
 		if (claim?.claimed) {
-			const retained = await getRunRecord({
-				env: input.env,
-				userId: claim.handle.userId,
-				runId: claim.handle.id,
-			}).catch((error: unknown) => {
+			const retained = await withDeadline(
+				{
+					label: 'run_log.get_run',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					getRunRecord({
+						env: input.env,
+						userId: claim.handle.userId,
+						runId: claim.handle.id,
+					}),
+			).catch((error: unknown) => {
 				reportHandledError('read-retained-job-run-record', error)
 				return null
 			})

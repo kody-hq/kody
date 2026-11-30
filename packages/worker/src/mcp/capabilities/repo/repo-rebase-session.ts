@@ -9,6 +9,10 @@ import { authorizeRepoSessionPackageWrite } from './authorize-repo-session-packa
 import { isRepoSessionRebaseStoppedMessage } from '#worker/repo/repo-session-caller-error.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { repoSessionIdSchema } from './repo-shared.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const outputSchema = z.object({
 	ok: z.literal(true),
@@ -43,10 +47,17 @@ export const repoRebaseSessionCapability = defineDomainCapability(
 			})
 			let result
 			try {
-				result = await repoSessionRpc(ctx.env, args.session_id).rebaseSession({
-					sessionId: args.session_id,
-					userId: ownerId,
-				})
+				result = await withDeadline(
+					{
+						label: 'repo_session.rebase_session',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						repoSessionRpc(ctx.env, args.session_id).rebaseSession({
+							sessionId: args.session_id,
+							userId: ownerId,
+						}),
+				)
 			} catch (error) {
 				// Merge/checkout conflicts are caller-correctable. DO RPC may lose
 				// Error subclass identity, so match the stable prefix. KODY-HH.

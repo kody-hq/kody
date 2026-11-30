@@ -1,3 +1,7 @@
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 /**
  * R2 spill for RepoSession `@cloudflare/shell` Workspace objects.
  *
@@ -37,12 +41,19 @@ export async function purgeRepoSessionWorkspaceBlobs(input: {
 	if (!isR2Bucket(input.blobs)) return
 	const prefix = repoSessionWorkspaceR2ListPrefix(input.durableObjectId)
 	for (;;) {
-		const page = await input.blobs.list({
-			prefix,
-			limit: r2ListPageSize,
-		})
+		const page = await withDeadline(
+			{ label: 'blobs.list', timeoutMs: outboundTimeoutMs.r2 },
+			() =>
+				input.blobs!.list({
+					prefix,
+					limit: r2ListPageSize,
+				}),
+		)
 		if (page.objects.length === 0) return
-		await input.blobs.delete(page.objects.map((object) => object.key))
+		await withDeadline(
+			{ label: 'blobs.delete', timeoutMs: outboundTimeoutMs.r2 },
+			() => input.blobs!.delete(page.objects.map((object) => object.key)),
+		)
 	}
 }
 
@@ -55,11 +66,15 @@ export async function measureRepoSessionWorkspaceBlobBytes(input: {
 	let total = 0
 	let cursor: string | undefined
 	for (;;) {
-		const page = await input.blobs.list({
-			prefix,
-			limit: r2ListPageSize,
-			...(cursor ? { cursor } : {}),
-		})
+		const page = await withDeadline(
+			{ label: 'blobs.list', timeoutMs: outboundTimeoutMs.r2 },
+			() =>
+				input.blobs!.list({
+					prefix,
+					limit: r2ListPageSize,
+					...(cursor ? { cursor } : {}),
+				}),
+		)
 		for (const object of page.objects) {
 			total += object.size
 		}

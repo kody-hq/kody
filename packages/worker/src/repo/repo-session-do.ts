@@ -264,6 +264,10 @@ import {
 	pushServerTiming,
 	type ServerTimingEntry,
 } from '#worker/server-timing.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const repoSessionWorkspacePrefix = '/session'
 const lastCheckStatusStorageKey = 'repo-session:last-check-status'
@@ -384,7 +388,10 @@ function buildPendingExternalReconcile(
 }
 
 async function resolveLiveSourceHeadCommit(env: Env, source: EntitySourceRow) {
-	const head = await resolveArtifactSourceHead(env, source.repo_id)
+	const head = await withDeadline(
+		{ label: 'artifacts.source_head', timeoutMs: outboundTimeoutMs.artifacts },
+		() => resolveArtifactSourceHead(env, source.repo_id),
+	)
 	return head.commit
 }
 
@@ -404,13 +411,19 @@ async function ensureArtifactRepoRemote(input: {
 		source: Pick<EntitySourceRow, 'id' | 'user_id'>
 	}
 }) {
-	const info = await input.repo.info()
+	const info = await withDeadline(
+		{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+		() => input.repo.info(),
+	)
 	if (!info?.remote) {
 		throw new Error('Artifact repo remote URL is unavailable.')
 	}
 	const tokenTtlSeconds = 3600
 	const scope = input.scope ?? 'write'
-	const token = await input.repo.createToken(scope, tokenTtlSeconds)
+	const token = await withDeadline(
+		{ label: 'artifacts.create_token', timeoutMs: outboundTimeoutMs.artifacts },
+		() => input.repo.createToken(scope, tokenTtlSeconds),
+	)
 	if (scope === 'write' && input.pendingReconcile) {
 		await markEntitySourcePendingExternalReconcile(input.pendingReconcile.db, {
 			id: input.pendingReconcile.source.id,
@@ -699,7 +712,13 @@ class RepoSessionBase extends DurableObject<Env> {
 			throw new Error(`Source "${sessionRow.source_id}" was not found.`)
 		}
 		await this.writeCachedSessionState({ sessionRow, source })
-		const sourceRepo = await resolveArtifactSourceRepo(this.env, source.repo_id)
+		const sourceRepo = await withDeadline(
+			{
+				label: 'artifacts.source_repo',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => resolveArtifactSourceRepo(this.env, source.repo_id),
+		)
 		const access = await ensureArtifactRepoRemote({
 			repo: sourceRepo,
 			scope: 'write',
@@ -1881,7 +1900,13 @@ class RepoSessionBase extends DurableObject<Env> {
 					: null
 			const sourceRepo =
 				sourceHead?.repo ??
-				(await resolveArtifactSourceRepo(this.env, source.repo_id))
+				(await withDeadline(
+					{
+						label: 'artifacts.source_repo',
+						timeoutMs: outboundTimeoutMs.artifacts,
+					},
+					() => resolveArtifactSourceRepo(this.env, source.repo_id),
+				))
 			const sourceAccess = await ensureArtifactRepoRemote({
 				repo: sourceRepo,
 				scope: 'write',
@@ -1980,9 +2005,12 @@ class RepoSessionBase extends DurableObject<Env> {
 			if (!source) {
 				throw new Error(`Source "${sessionRow.source_id}" was not found.`)
 			}
-			const sourceRepo = await resolveArtifactSourceRepo(
-				this.env,
-				source.repo_id,
+			const sourceRepo = await withDeadline(
+				{
+					label: 'artifacts.source_repo',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => resolveArtifactSourceRepo(this.env, source.repo_id),
 			)
 			const access = await ensureArtifactRepoRemote({
 				repo: sourceRepo,
@@ -2093,9 +2121,12 @@ class RepoSessionBase extends DurableObject<Env> {
 						sourceInfo: null,
 					}
 				}
-				const sourceRepo = await resolveArtifactSourceRepo(
-					this.env,
-					source.repo_id,
+				const sourceRepo = await withDeadline(
+					{
+						label: 'artifacts.source_repo',
+						timeoutMs: outboundTimeoutMs.artifacts,
+					},
+					() => resolveArtifactSourceRepo(this.env, source.repo_id),
 				)
 				const sourceInfo = await sourceRepo.info()
 				const access = await ensureArtifactRepoRemote({
@@ -2512,7 +2543,13 @@ class RepoSessionBase extends DurableObject<Env> {
 			})
 			return true
 		}
-		const sourceRepo = await resolveArtifactSourceRepo(this.env, source.repo_id)
+		const sourceRepo = await withDeadline(
+			{
+				label: 'artifacts.source_repo',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => resolveArtifactSourceRepo(this.env, source.repo_id),
+		)
 		const access = await ensureArtifactRepoRemote({
 			repo: sourceRepo,
 			scope: 'write',
@@ -4124,17 +4161,21 @@ class RepoSessionBase extends DurableObject<Env> {
 		)
 		const { git, http } = await loadIsomorphicGit()
 		const fetchAuth = buildArtifactsGitAuth({ token: sessionAccess.token })
-		const { fetchHead } = await git.fetch({
-			fs: this.rawGitFileSystem,
-			http,
-			dir: repoSessionWorkspacePrefix,
-			remote: 'origin',
-			ref: sessionRow.source_branch,
-			singleBranch: true,
-			onAuth() {
-				return fetchAuth
-			},
-		})
+		const { fetchHead } = await withDeadline(
+			{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+			() =>
+				git.fetch({
+					fs: this.rawGitFileSystem,
+					http,
+					dir: repoSessionWorkspacePrefix,
+					remote: 'origin',
+					ref: sessionRow.source_branch,
+					singleBranch: true,
+					onAuth() {
+						return fetchAuth
+					},
+				}),
+		)
 		if (!fetchHead) {
 			throw new Error(
 				`Source branch "${sessionRow.source_branch}" was not found on the session remote.`,
@@ -4785,7 +4826,13 @@ class RepoSessionBase extends DurableObject<Env> {
 		phaseTimings: PublishPhaseTimings
 	}) {
 		const { source } = input
-		const sourceRepo = await resolveArtifactSourceRepo(this.env, source.repo_id)
+		const sourceRepo = await withDeadline(
+			{
+				label: 'artifacts.source_repo',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => resolveArtifactSourceRepo(this.env, source.repo_id),
+		)
 		const sourceInfo = await sourceRepo.info()
 		const sourceAccess = await ensureArtifactRepoRemote({
 			repo: sourceRepo,
@@ -4940,9 +4987,12 @@ class RepoSessionBase extends DurableObject<Env> {
 	}) {
 		const { source } = note
 		try {
-			const sourceRepo = await resolveArtifactSourceRepo(
-				this.env,
-				source.repo_id,
+			const sourceRepo = await withDeadline(
+				{
+					label: 'artifacts.source_repo',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => resolveArtifactSourceRepo(this.env, source.repo_id),
 			)
 			const sourceWriteAccess = await ensureArtifactRepoRemote({
 				repo: sourceRepo,

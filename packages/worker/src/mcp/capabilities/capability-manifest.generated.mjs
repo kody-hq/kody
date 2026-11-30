@@ -77596,7 +77596,7 @@ export const capabilityManifest = {
 							"storage_id": {
 								"type": "string",
 								"minLength": 1,
-								"description": "Durable storage id to inspect."
+								"description": "Durable storage id to inspect. A saved package's packageStorage() bucket is package:<encodeURIComponent(packageId)>; a bare package id is rejected."
 							},
 							"page_size": {
 								"type": "integer",
@@ -77672,7 +77672,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type StorageExportInput = {\n\t/** Durable storage id to inspect. */\n\tstorage_id: string\n\tpage_size?: number\n\tstart_after?: string\n}",
+					"inputTypeDefinition": "type StorageExportInput = {\n\t/** Durable storage id to inspect. A saved package's packageStorage() bucket is package:<encodeURIComponent(packageId)>; a bare package id is rejected. */\n\tstorage_id: string\n\tpage_size?: number\n\tstart_after?: string\n}",
 					"outputTypeDefinition": "type StorageExportOutput = {\n\tstorage_id: string\n\texport: {\n\tentries: Array<{\n\tkey: string\n\tvalue: unknown\n}>\n\testimatedBytes: number\n\ttruncated: boolean\n\tnextStartAfter: string | null\n\tpageSize: number\n}\n}"
 				},
 				{
@@ -77700,7 +77700,7 @@ export const capabilityManifest = {
 							"storage_id": {
 								"type": "string",
 								"minLength": 1,
-								"description": "Durable storage id to inspect."
+								"description": "Durable storage id to inspect. A saved package's packageStorage() bucket is package:<encodeURIComponent(packageId)>; a bare package id is rejected."
 							},
 							"query": {
 								"type": "string",
@@ -77803,7 +77803,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type StorageQueryInput = {\n\t/** Durable storage id to inspect. */\n\tstorage_id: string\n\tquery: string\n\t/** Optional positional SQL bindings. */\n\tparams?: Array<string | number | boolean | null>\n\t/** Optional write access toggle. Defaults to false for inspection workflows. */\n\twritable?: boolean\n}",
+					"inputTypeDefinition": "type StorageQueryInput = {\n\t/** Durable storage id to inspect. A saved package's packageStorage() bucket is package:<encodeURIComponent(packageId)>; a bare package id is rejected. */\n\tstorage_id: string\n\tquery: string\n\t/** Optional positional SQL bindings. */\n\tparams?: Array<string | number | boolean | null>\n\t/** Optional write access toggle. Defaults to false for inspection workflows. */\n\twritable?: boolean\n}",
 					"outputTypeDefinition": "type StorageQueryOutput = {\n\tok: true\n\tstorage_id: string\n\tquery: string\n\tcolumns: Array<string>\n\trows: Array<Record<string, string | number | null>>\n\trow_count: number\n\trows_read: number\n\trows_written: number\n\ttruncated: boolean\n\t/** Set when this statement examined at least 1000000 rows. The read is allowed and metered on the monthly Rows read include. Null under that line. A read stops after 1000000000 rows. */\n\twarning: string | null\n\twritable: boolean\n}"
 				}
 			]

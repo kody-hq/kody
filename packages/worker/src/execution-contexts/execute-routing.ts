@@ -10,6 +10,10 @@ import {
 	routeExecute,
 } from './routing.ts'
 import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export { type ExecuteRoutingArgs } from './routing.ts'
 
@@ -98,29 +102,36 @@ export async function routeExecuteForCaller(input: {
 		// cloud, so it cannot re-enter the busy context it came from.
 		return null
 	}
-	return routeExecute({
-		env: input.env,
-		request: {
-			userId: request.actor.userId,
-			handle: request.actor.username ?? null,
-			orgId: request.org.id,
-			orgSlug: request.org.slug ?? null,
-			scopes: (request.credential.scopes as Array<string> | null) ?? null,
-			credentialKind: request.credential.kind,
-			profileAccess: request.credential.profileId
-				? await computeEffectivePermissions({ env: input.env, request })
-				: null,
-			profileId: request.credential.profileId ?? null,
+	return withDeadline(
+		{
+			label: 'execution_context.route_execute',
+			timeoutMs: outboundTimeoutMs.durableObjectLongWork,
 		},
-		args: input.args,
-		runId: input.runRecord.id,
-		runRecord: input.runRecord,
-		code: input.code,
-		params: input.params,
-		conversationId: input.conversationId,
-		credentials: input.credentials,
-		apiUrl: input.callerContext.baseUrl,
-		waitMs: input.waitMs,
-		signal: input.signal,
-	})
+		async () =>
+			routeExecute({
+				env: input.env,
+				request: {
+					userId: request.actor!.userId,
+					handle: request.actor!.username ?? null,
+					orgId: request.org.id,
+					orgSlug: request.org.slug ?? null,
+					scopes: (request.credential.scopes as Array<string> | null) ?? null,
+					credentialKind: request.credential.kind,
+					profileAccess: request.credential.profileId
+						? await computeEffectivePermissions({ env: input.env, request })
+						: null,
+					profileId: request.credential.profileId ?? null,
+				},
+				args: input.args,
+				runId: input.runRecord!.id,
+				runRecord: input.runRecord,
+				code: input.code,
+				params: input.params,
+				conversationId: input.conversationId,
+				credentials: input.credentials,
+				apiUrl: input.callerContext.baseUrl,
+				waitMs: input.waitMs,
+				signal: input.signal,
+			}),
+	)
 }

@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import {
+	clampFileColumnWidth,
+	fileColumnWidth,
 	parseSidebarPreferences,
 	type SidebarPreferences,
 } from '#universal/sidebar-preferences.ts'
@@ -9,9 +11,14 @@ import {
 } from './sidebar-preferences.tsx'
 
 type Preferences = NonNullable<SidebarPreferences['files']>
-const defaults: Preferences = { view: 'columns', thumbnailSize: 132 }
+const defaults: Preferences = {
+	view: 'columns',
+	thumbnailSize: 132,
+	columnWidth: fileColumnWidth.reset,
+}
 const viewKey = 'kody.files.view',
-	sizeKey = 'kody.files.thumbnailSize'
+	sizeKey = 'kody.files.thumbnailSize',
+	columnKey = 'kody.files.columnWidth'
 const listeners = new Set<() => void>()
 let snapshot: Preferences | undefined
 let storageAvailable = true
@@ -20,7 +27,8 @@ function read(): Preferences {
 	try {
 		const fallback = parseSidebarPreferences(document.cookie).files ?? defaults
 		const saved = localStorage.getItem(viewKey),
-			size = Number(localStorage.getItem(sizeKey))
+			size = Number(localStorage.getItem(sizeKey)),
+			column = localStorage.getItem(columnKey)
 		const view =
 			saved === 'columns' ||
 			saved === 'icons' ||
@@ -32,12 +40,17 @@ function read(): Preferences {
 			Number.isFinite(size) && size >= 84 && size <= 220
 				? size
 				: fallback.thumbnailSize
+		const columnWidth =
+			column === null
+				? fallback.columnWidth
+				: clampFileColumnWidth(Number(column))
 		if (
 			!snapshot ||
 			snapshot.view !== view ||
-			snapshot.thumbnailSize !== thumbnailSize
+			snapshot.thumbnailSize !== thumbnailSize ||
+			snapshot.columnWidth !== columnWidth
 		)
-			snapshot = { view, thumbnailSize }
+			snapshot = { view, thumbnailSize, columnWidth }
 	} catch {
 		storageAvailable = false
 	}
@@ -47,7 +60,12 @@ function subscribe(listener: () => void) {
 	listeners.add(listener)
 	saveSidebarPreferences({ files: read() })
 	const storage = (event: StorageEvent) => {
-		if (event.key === null || event.key === viewKey || event.key === sizeKey) {
+		if (
+			event.key === null ||
+			event.key === viewKey ||
+			event.key === sizeKey ||
+			event.key === columnKey
+		) {
 			saveSidebarPreferences({ files: read() })
 			listener()
 		}
@@ -63,6 +81,7 @@ function update(patch: Partial<Preferences>) {
 	try {
 		localStorage.setItem(viewKey, snapshot.view)
 		localStorage.setItem(sizeKey, String(snapshot.thumbnailSize))
+		localStorage.setItem(columnKey, String(snapshot.columnWidth))
 	} catch {
 		storageAvailable = false
 	}
@@ -83,6 +102,8 @@ export function useFileBrowserPreferences() {
 		view: preferences?.view ?? defaults.view,
 		thumbnailSize: preferences?.thumbnailSize ?? defaults.thumbnailSize,
 		changeView: (view: Preferences['view']) => update({ view }),
+		columnWidth: preferences?.columnWidth ?? defaults.columnWidth,
 		resizeThumbnails: (thumbnailSize: number) => update({ thumbnailSize }),
+		resizeColumns: (columnWidth: number) => update({ columnWidth }),
 	}
 }
