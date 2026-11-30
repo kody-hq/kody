@@ -1562,7 +1562,14 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		this.#assertQueuedTransition(queued.run_id, 'starting')
 		this.#dispatchingQueued.add(queued.run_id)
 		const now = Date.now()
-		const deadline = now + grant.limits.timeoutMs
+		const queuedTimeoutMs =
+			!grant.limits.timeoutMsExplicit &&
+			lease.requester.userId === row.owner_user_id &&
+			typeof request.limits?.timeoutMs === 'number' &&
+			request.limits.timeoutMs > grant.limits.timeoutMs
+				? Math.min(request.limits.timeoutMs, 15 * 60_000)
+				: grant.limits.timeoutMs
+		const deadline = now + queuedTimeoutMs
 		let dispatched: Awaited<
 			ReturnType<ExecutionContextSessionV1Base['dispatch']>
 		>
@@ -1574,7 +1581,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					acceptBy: now + queuedAcceptWindowMs,
 					grantVersion: row.grant_version,
 					limits: {
-						timeoutMs: grant.limits.timeoutMs,
+						timeoutMs: queuedTimeoutMs,
 						maxResultBytes: grant.payload.maxResultBytes,
 						memoryMb: grant.limits.memoryMb,
 					},
