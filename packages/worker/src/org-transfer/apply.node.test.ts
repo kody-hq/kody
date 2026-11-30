@@ -1149,6 +1149,38 @@ test('a failure before commit undoes side copies and leaves APP_DB unchanged', a
 	expectNoSecretMaterial(JSON.stringify(result), sqlite)
 })
 
+test('a pinned-wipe statement failure rolls back the org transfer batch', async () => {
+	const { sqlite, db } = await seed()
+	const before = dumpOwnedRows(sqlite)
+	const result = await runOrgResourceTransfer({
+		db,
+		effects: createEffects({
+			db,
+			calls: [],
+			backups: [],
+			overrides: {
+				planPinnedMemberWipes: async () => ({
+					statements: [db.prepare('INSERT INTO no_such_table VALUES (1)')],
+					afterCommit: async () => [],
+				}),
+			},
+		}),
+		actorUserId: 'person-admin',
+		fromOrgId: src,
+		toOrgId: dst,
+		mode: 'apply',
+		skipOrphans: true,
+	})
+
+	expect(result.outcome).toBe('failed')
+	expect(result.failure).toMatchObject({
+		committed: false,
+		failed_step: 'commit',
+		message: expect.stringContaining('no_such_table'),
+	})
+	expect(dumpOwnedRows(sqlite)).toEqual(before)
+})
+
 test('a failed backup write still names the backup key it tried', async () => {
 	const { db } = await seed()
 	const calls: Calls = []
