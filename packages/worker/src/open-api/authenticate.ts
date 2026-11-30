@@ -527,7 +527,9 @@ async function authenticateWithExecutionContextLease(input: {
 			...(lease.automationHandler
 				? { automationHandler: lease.automationHandler }
 				: {}),
-			...(lease.isAutomationRun ? { isAutomationRun: true } : {}),
+			...(lease.automationPackageName
+				? { automationPackageName: lease.automationPackageName }
+				: {}),
 		},
 		waitUntil: input.waitUntil,
 	})

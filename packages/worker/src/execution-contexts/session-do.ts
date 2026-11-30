@@ -140,8 +140,8 @@ export type ExecutionContextLease = {
 	 * import via an internal package-graph specifier, for this run only.
 	 */
 	automationHandler?: AutomationInternalHandler | null
-	/** True when this run was dispatched as a package-owned automation. */
-	isAutomationRun?: boolean
+	/** Server-authoritative package name owning this automation run. */
+	automationPackageName?: string | null
 }
 
 export type DispatchOutcome =

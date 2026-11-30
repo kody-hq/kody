@@ -28,7 +28,7 @@ import {
 	verifyLocalExecutePackageBindingClaims,
 } from '#worker/package-runtime/local-execute-package-binding.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
-import { getSavedPackageById } from '#worker/package-registry/repo.ts'
+import { getSavedPackageByName } from '#worker/package-registry/repo.ts'
 import {
 	toCapabilityOpenApiPrincipal,
 	type ApiInvocationContext,
@@ -293,18 +293,16 @@ async function resolveContextRunWorkflowPackageContext(
 	ctx: ApiInvocationContext,
 ): Promise<PackageContextOptions> {
 	if (ctx.principal.kind !== 'execution-context-run') return null
-	// Only a package-owned automation run inherits package context; ad hoc
-	// execute that merely imports a package must not inherit its authority.
-	if (!ctx.principal.isAutomationRun) return null
-	const entries = ctx.principal.packages?.entries ?? []
-	if (entries.length !== 1) return null
-	const packageId = entries[0]
-	if (!packageId) return null
+	// Only operator-owned package automation runs inherit their owning package's
+	// workflow context. Shared runs and ad hoc execute must never inherit it.
+	if (!ctx.principal.byOperator) return null
+	const packageName = ctx.principal.automationPackageName
+	if (!packageName) return null
 	const ownerId = ownerIdFromCaller(ctx.callerContext)
 	if (!ownerId) return null
-	const saved = await getSavedPackageById(ctx.env.APP_DB, {
+	const saved = await getSavedPackageByName(ctx.env.APP_DB, {
 		userId: ownerId,
-		packageId,
+		name: packageName,
 	})
 	if (!saved) return null
 	return {
@@ -357,8 +355,12 @@ async function callKodyPath(input: {
 					authorizeLocalMcpPackageBinding(ctx, args[1]),
 				)
 			: null
-	const workflowPackageContext =
-		await resolveContextRunWorkflowPackageContext(ctx)
+	const needsWorkflowPackageContext =
+		typeof name === 'string' &&
+		(name === 'workflows' || name.startsWith('packageWorkflow'))
+	const workflowPackageContext = needsWorkflowPackageContext
+		? await resolveContextRunWorkflowPackageContext(ctx)
+		: null
 	const loadToolContext = () =>
 		buildKodyToolContext(ctx.env, ctx.callerContext, {
 			...(localPackageStamp ? { localPackageStamp } : {}),

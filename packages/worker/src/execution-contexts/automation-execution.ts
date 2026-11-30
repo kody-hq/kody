@@ -34,6 +34,8 @@ export type AutomationRouting = {
 	contextCode: string | null
 	/** Non-exported declared handler authorized for this run only. */
 	internalHandler?: AutomationInternalHandler | null
+	/** Server-authoritative package name owning this automation run. */
+	packageName?: string | null
 	/**
 	 * The automation's own run when its caller owns that record (keyed
 	 * invocations). The context run gets a child record under it.
@@ -139,7 +141,9 @@ export async function routeAutomationRun(input: {
 				...(input.routing.internalHandler
 					? { automationHandler: input.routing.internalHandler }
 					: {}),
-				isAutomationRun: true,
+				...(input.routing.packageName
+					? { automationPackageName: input.routing.packageName }
+					: {}),
 			}),
 	)
 }

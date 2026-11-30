@@ -165,6 +165,7 @@ export async function resolveAutomationRouting(input: {
 	if (input.packageName && input.exportKey !== null) {
 		return {
 			setting,
+			packageName: input.packageName,
 			contextCode: buildExecuteInvokePassthroughSource(
 				packageExportSpecifier(input.packageName, input.exportKey),
 			),
@@ -183,6 +184,7 @@ export async function resolveAutomationRouting(input: {
 		)
 		return {
 			setting,
+			packageName: input.packageName,
 			contextCode: buildExecuteInvokePassthroughSource(specifier),
 			internalHandler: {
 				packageName: input.packageName,

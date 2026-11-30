@@ -53,6 +53,7 @@ export async function resolvePackageAutomationRouting(input: {
 		return {
 			setting: input.target.execution,
 			needsResult: true,
+			packageName: manifest.name,
 			contextCode: buildExecuteInvokePassthroughSource(
 				packageExportSpecifier(
 					manifest.name,
