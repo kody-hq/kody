@@ -192,15 +192,19 @@ When a change buys headroom, lower the budget in the same PR.
 
 ## Script size versus Cloudflare's limit
 
-Cloudflare also caps compressed Worker script size (10 MiB on the paid plan). Do
-not read headroom against that limit from the `gzip:` figure on Wrangler's
-`Total Upload` line in `wrangler deploy --dry-run`. On origin that figure reads
-about 13.0 MB, and origin deploys anyway; platform and runtime read about 8.9 MB
-and 8.4 MB. The figure does not match what Cloudflare enforces, so a reading
-over 10 MiB does not mean the upload will be rejected, and a reading under it
-does not prove headroom. To judge a change's size cost, compare that figure for
-the same Worker before and after the change, and keep the committed byte
-ceilings in `tools/worker-startup-bundle-budget.json` as the tripwire.
+Cloudflare caps Worker size at 64 MiB uncompressed on every plan and has no
+compressed limit (see
+[Worker size](https://developers.cloudflare.com/workers/platform/limits/#worker-size)).
+The limit applies to the `Total Upload` figure from
+`wrangler deploy --dry-run --outdir <dir>`; the `gzip:` figure on that line is
+for reference only. Older guidance cites a 10 MiB compressed limit, which
+Cloudflare removed. That is why origin deploys although its `gzip:` figure reads
+about 13.0 MB.
+
+Origin's `Total Upload` is about 48 MiB, 75% of the limit. Platform is about 32
+MiB and runtime about 30 MiB. Origin is the Worker to watch. The committed byte
+ceilings in `tools/worker-startup-bundle-budget.json` stay the deterministic CI
+tripwire.
 
 ## Reference readings
 
