@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../../components/button.tsx'
 import { publicAsset } from '../../public-assets.ts'
 import { useState } from 'react'
 import { SiteLink } from '../../components/site-link.tsx'
@@ -74,7 +75,9 @@ export function SharedMemoryPage() {
 							aria-label="Choose an agent for the memory example"
 						>
 							{(Object.keys(agents) as Agent[]).map((agent) => (
-								<button
+								<Button
+									size="sm"
+									variant={selected === agent ? 'primary' : 'secondary'}
 									key={agent}
 									type="button"
 									aria-pressed={selected === agent ? 'true' : 'false'}
@@ -83,7 +86,7 @@ export function SharedMemoryPage() {
 									}}
 								>
 									{agent}
-								</button>
+								</Button>
 							))}
 						</div>
 						<div
@@ -318,24 +321,7 @@ const memoryCss = {
 		gap: spacing.sm,
 		borderBottom: '1px solid light-dark(#d8dfd2, var(--color-border))',
 	},
-	'& .memory-agent-picker button': {
-		flex: 1,
-		padding: `${spacing.sm} ${spacing.sm}`,
-		border: '1px solid transparent',
-		borderRadius: '5px',
-		font: 'inherit',
-		fontSize: '14px',
-		color: 'light-dark(#53674f, var(--color-text-muted))',
-		background: 'transparent',
-		cursor: 'pointer',
-	},
-	'& .memory-agent-picker button[aria-pressed="true"]': {
-		background: 'light-dark(#234238, var(--color-primary))',
-		color: 'light-dark(#fff, var(--color-on-primary))',
-	},
-	'& .memory-agent-picker button:hover': {
-		borderColor: 'light-dark(#8da381, var(--color-border))',
-	},
+	'& .memory-agent-picker > *': { flex: 1 },
 	'& .memory-conversation': { padding: spacing.xl, minHeight: '310px' },
 	'& .memory-request': {
 		padding: `${spacing.md} ${spacing.md}`,
@@ -476,10 +462,6 @@ const memoryCss = {
 		'& .memory-paper p': { padding: `${spacing.md} 0` },
 		'& .memory-conversation': { padding: spacing.lg, minHeight: '320px' },
 		'& .memory-agent-picker': { padding: spacing.sm, gap: spacing.xs },
-		'& .memory-agent-picker button': {
-			fontSize: '13px',
-			padding: `${spacing.sm} ${spacing.sm}`,
-		},
 		'& .memory-boundaries, & .memory-control-grid, & .memory-try': {
 			gridTemplateColumns: '1fr',
 			gap: spacing.xl,

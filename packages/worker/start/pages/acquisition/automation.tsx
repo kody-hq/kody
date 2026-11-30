@@ -137,7 +137,9 @@ export function AutomationPage() {
 				</div>
 				<div className="choices" role="group" aria-label="Choose a workflow">
 					{examples.map((item, index) => (
-						<button
+						<Button
+							size="sm"
+							variant={selected === index ? 'primary' : 'secondary'}
 							key={item.name}
 							type="button"
 							aria-pressed={selected === index ? 'true' : 'false'}
@@ -146,7 +148,7 @@ export function AutomationPage() {
 							}}
 						>
 							{item.name}
-						</button>
+						</Button>
 					))}
 				</div>
 				<div className="workbench" aria-live="polite">
@@ -315,20 +317,6 @@ const pageCss = {
 		gap: spacing.sm,
 		padding: `${spacing.lg} ${spacing.lg} 0`,
 	},
-	'& .choices button': {
-		font: 'inherit',
-		border: '1px solid light-dark(#a9b8a9, var(--color-border))',
-		padding: `${spacing.sm} ${spacing.md}`,
-		borderRadius: '2rem',
-		background: 'transparent',
-		color: 'inherit',
-		cursor: 'pointer',
-	},
-	'& .choices button[aria-pressed="true"]': {
-		color: 'light-dark(#f6f8ed, var(--color-on-primary))',
-		background: 'light-dark(#263d33, var(--color-primary))',
-		borderColor: 'light-dark(#263d33, var(--color-border))',
-	},
 	'& .workbench': { padding: `${spacing.xl} ${spacing.lg} 0` },
 	'& .request': {
 		display: 'grid',
@@ -466,10 +454,6 @@ const pageCss = {
 		'& .hero': { paddingBottom: spacing.xl },
 		'& .intro p:first-child': { fontSize: '1.4rem' },
 		'& .choices': { padding: `${spacing.md} ${spacing.md} 0`, gap: spacing.sm },
-		'& .choices button': {
-			fontSize: '0.8rem',
-			padding: `${spacing.sm} ${spacing.sm}`,
-		},
 		'& .workbench': { padding: `${spacing.lg} ${spacing.md} 0` },
 		'& .request h2': { fontSize: '1.8rem' },
 		'& .pipeline': { gridTemplateColumns: '1fr', gap: 0 },

@@ -72,6 +72,7 @@ export function N8nAlternativesPage() {
 					<h2 id="choose-title">What are you building?</h2>
 					<div role="group" aria-label="Choose what you want to maintain">
 						{approaches.map((item, index) => (
+							// oxlint-disable-next-line kody-custom/prefer-shared-button -- selectable decision row
 							<button
 								key={item.name}
 								type="button"

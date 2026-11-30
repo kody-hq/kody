@@ -60,6 +60,7 @@ export function SlackPage() {
 							aria-label="Repositories in the digest"
 						>
 							{releases.map((release, index) => (
+								// oxlint-disable-next-line kody-custom/prefer-shared-button -- selectable release row
 								<button
 									key={release.id}
 									type="button"
@@ -140,7 +141,9 @@ export function SlackPage() {
 						This example assumes the first message was sent and its release IDs
 						were saved successfully.
 					</p>
-					<button
+					<Button
+						size="sm"
+						variant="secondary"
 						className="run-button"
 						type="button"
 						disabled={included.length === 0}
@@ -150,7 +153,7 @@ export function SlackPage() {
 					>
 						{repeated ? 'Reset example' : 'Simulate the next run'}{' '}
 						<span aria-hidden="true">↗</span>
-					</button>
+					</Button>
 				</div>
 				<div className="run-log" aria-live="polite">
 					<div className="log-row">
@@ -426,20 +429,7 @@ const pageCss = {
 		paddingBlock: `calc(${spacing['2xl']} + ${spacing.xl})`,
 	},
 	'& .checkpoint-copy p': { marginTop: spacing.md, color: colors.textMuted },
-	'& .run-button': {
-		marginTop: spacing.lg,
-		display: 'flex',
-		gap: spacing.xl,
-		alignItems: 'center',
-		padding: `${spacing.md} ${spacing.md}`,
-		border: `1px solid ${colors.border}`,
-		background: colors.surface,
-		color: colors.text,
-		font: 'inherit',
-		cursor: 'pointer',
-		borderRadius: '4px',
-	},
-	'& .run-button:disabled': { opacity: 0.5, cursor: 'default' },
+	'& .run-button': { marginTop: spacing.lg },
 	'& .run-log': {
 		borderTop: `2px solid ${colors.text}`,
 		paddingTop: spacing.sm,

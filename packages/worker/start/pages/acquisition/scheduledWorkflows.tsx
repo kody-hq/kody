@@ -99,7 +99,9 @@ export function ScheduledWorkflowsPage() {
 						<fieldset>
 							<legend>Example schedule</legend>
 							{(['weekly', 'daily'] as const).map((option) => (
-								<button
+								<Button
+									size="sm"
+									variant={cadence === option ? 'primary' : 'secondary'}
 									key={option}
 									type="button"
 									aria-pressed={cadence === option ? 'true' : 'false'}
@@ -108,7 +110,7 @@ export function ScheduledWorkflowsPage() {
 									}}
 								>
 									{option === 'weekly' ? 'Every Friday' : 'Every day'}
-								</button>
+								</Button>
 							))}
 						</fieldset>
 						<div className="cron">
@@ -123,6 +125,7 @@ export function ScheduledWorkflowsPage() {
 							aria-label="Inspect an example run"
 						>
 							{runs.map((item, index) => (
+								// oxlint-disable-next-line kody-custom/prefer-shared-button -- selectable run row
 								<button
 									key={item.label}
 									type="button"
@@ -394,13 +397,7 @@ const styles: CSSObject = {
 		color: colors.textMuted,
 		marginBottom: spacing.sm,
 	},
-	'& fieldset button': {
-		padding: `${spacing.sm} ${spacing.md}`,
-		border: `1px solid ${colors.border}`,
-		background: 'transparent',
-		fontSize: '0.85rem',
-	},
-	'& button[aria-pressed="true"]': {
+	'& .run-list button[aria-pressed="true"]': {
 		background: colors.primarySoftest,
 		color: colors.primaryText,
 	},
