@@ -75,6 +75,14 @@ function Page() {
 			data={data}
 			billing={billing.data?.billing}
 			skillMetrics={skills.data?.skillMetrics}
+			cardErrors={{
+				...(billing.isError
+					? { billing: { retry: () => void billing.refetch() } }
+					: {}),
+				...(skills.isError
+					? { skills: { retry: () => void skills.refetch() } }
+					: {}),
+			}}
 		/>
 	)
 }

@@ -42,10 +42,15 @@ export function WorkspaceOverview({
 	data,
 	billing,
 	skillMetrics,
+	cardErrors,
 }: {
 	data: OverviewData
 	billing: WorkspaceBilling | null | undefined
 	skillMetrics: SkillMetrics | undefined
+	cardErrors?: {
+		billing?: { retry: () => void }
+		skills?: { retry: () => void }
+	}
 }) {
 	const explainer = resolveEntityExplainer('overview')
 	const base = `/@${encodeURIComponent(data.slug)}/-`
@@ -132,6 +137,9 @@ export function WorkspaceOverview({
 					<RunHistoryAccessNotice orgSlug={data.slug} />
 				)}
 
+				{cardErrors?.billing ? (
+					<OverviewCardError label="Billing" retry={cardErrors.billing.retry} />
+				) : null}
 				<WorkspaceCharts
 					charts={runHistory?.charts ?? null}
 					billing={billing ?? null}
@@ -240,6 +248,11 @@ export function WorkspaceOverview({
 								metrics={skillMetrics}
 								href={`${base}/skills`}
 								compact
+							/>
+						) : cardErrors?.skills ? (
+							<OverviewCardError
+								label="Skill reads"
+								retry={cardErrors.skills.retry}
 							/>
 						) : (
 							<section css={panelCss} aria-label="Skill reads" aria-busy="true">
@@ -381,4 +394,23 @@ const emptyCss: CSSObject = {
 	fontSize: '0.875rem',
 	color: colors.textMuted,
 	'& p': { margin: '0 0 0.5rem' },
+}
+
+function OverviewCardError({
+	label,
+	retry,
+}: {
+	label: string
+	retry: () => void
+}) {
+	return (
+		<section css={panelCss} aria-label={label} role="alert">
+			<p css={emptyCss}>
+				{label} could not load.{' '}
+				<button type="button" onClick={retry}>
+					Try again
+				</button>
+			</p>
+		</section>
+	)
 }

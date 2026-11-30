@@ -129,7 +129,9 @@ export function recentAuthorizedRead(
 	if (
 		state?.fetchStatus === 'idle' &&
 		state.status === 'success' &&
-		recent(times?.arrived)
+		recent(times?.arrived) &&
+		// Data restored after a canceled refetch predates the timed read.
+		state.dataUpdatedAt >= (times?.arrived ?? Infinity)
 	) {
 		return 'cached'
 	}

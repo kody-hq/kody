@@ -51,7 +51,7 @@ export async function loadOverviewUpcomingJobs(input: {
 		return {
 			id: job.id,
 			name: job.name,
-			dueNow: buildJobInspectionOutput(job).due_now,
+			dueNow: buildJobInspectionOutput(job, { now }).due_now,
 			nextRunAt: job.nextRunAt,
 			scheduleSummary: job.scheduleSummary,
 		}
