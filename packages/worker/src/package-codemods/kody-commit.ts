@@ -47,5 +47,5 @@ export function describeKodyAuthoredCommit(commit: KodyAuthoredCommit) {
  * Permanent: those roots stay in owners' histories; Kody never rewrites them.
  */
 export function describeMergeBeforePush(commit: string) {
-	return `Fetch and merge it before you push: fetch from the Kody remote that packageGetGitRemote setup_commands add as kody (git -c http.extraHeader=<its Authorization header> fetch kody), then git merge --allow-unrelated-histories ${commit}.`
+	return `Fetch and merge it before you push: fetch from the Kody remote that packageGetGitRemote setup_commands add as kody (git -c http.extraHeader='Authorization: Bearer <its token>' fetch kody), then git merge --allow-unrelated-histories ${commit}.`
 }
