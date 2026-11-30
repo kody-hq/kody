@@ -53,3 +53,58 @@ export function isCredentialInvalidatedByStoredPasswordChange(input: {
 		passwordChangedAtMs,
 	})
 }
+
+export const passwordLockoutBaseDurationMs = 60_000
+export const passwordLockoutMaxDurationMs = 24 * 60 * 60_000
+
+export type PasswordLockoutState = {
+	consecutiveFailures: number
+	lockedUntilMs: number | null
+}
+
+export const initialPasswordLockoutState: PasswordLockoutState = {
+	consecutiveFailures: 0,
+	lockedUntilMs: null,
+}
+
+/**
+ * Lockout after the Nth consecutive failure: 1 minute, doubling per failure,
+ * capped at 24 hours. Zero failures means no lockout.
+ */
+export function getPasswordLockoutDurationMs(consecutiveFailures: number) {
+	if (!Number.isFinite(consecutiveFailures) || consecutiveFailures < 1) {
+		return 0
+	}
+	const doublings = Math.floor(consecutiveFailures) - 1
+	const maxDoublings = Math.ceil(
+		Math.log2(passwordLockoutMaxDurationMs / passwordLockoutBaseDurationMs),
+	)
+	if (doublings >= maxDoublings) return passwordLockoutMaxDurationMs
+	return Math.min(
+		passwordLockoutBaseDurationMs * 2 ** doublings,
+		passwordLockoutMaxDurationMs,
+	)
+}
+
+export function recordPasswordAttemptFailure(
+	state: PasswordLockoutState,
+	nowMs: number,
+): PasswordLockoutState {
+	const consecutiveFailures = Math.max(0, state.consecutiveFailures) + 1
+	return {
+		consecutiveFailures,
+		lockedUntilMs: nowMs + getPasswordLockoutDurationMs(consecutiveFailures),
+	}
+}
+
+export function recordPasswordAttemptSuccess(): PasswordLockoutState {
+	return initialPasswordLockoutState
+}
+
+/** True only while `lockedUntilMs` is still in the future. */
+export function isPasswordAttemptLockedOut(
+	state: PasswordLockoutState,
+	nowMs: number,
+) {
+	return state.lockedUntilMs != null && nowMs < state.lockedUntilMs
+}
