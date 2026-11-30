@@ -17,57 +17,20 @@ const ERROR_REPORTERS = new Set([
 /** Queue message settlement calls; only `settleQueueBatch` may make them. */
 const QUEUE_SETTLEMENT_METHODS = new Set(['ack', 'retry', 'ackAll', 'retryAll'])
 /**
- * Boundary helpers that do outbound I/O inside (D1, Durable Objects, the
- * Artifacts repo, routed context runs). A call to one is an outbound call.
- * Keys are repo-relative module paths; widen as more boundaries are covered.
+ * Boundary helpers that do Durable Object, Artifacts repo, or routed context
+ * I/O inside. A call to one is an outbound call. Helpers that only touch D1 or
+ * KV are not listed (see `requireOutboundDeadlineRule`). Keys are repo-relative
+ * module paths.
  */
 const OUTBOUND_IMPORTS = {
-	'packages/worker/src/authorization/authorize.ts': [
-		'authorizePackageWrite',
-		'computeEffectivePermissions',
-	],
-	'packages/worker/src/execution-contexts/flag.ts': [
-		'isExecutionContextsEnabledFor',
-	],
 	'packages/worker/src/execution-contexts/routing.ts': ['routeExecute'],
-	'packages/worker/src/execution-contexts/store.ts': ['getChain'],
-	'packages/worker/src/feature-flags/service.ts': ['isFeatureEnabled'],
-	'packages/worker/src/mcp/capabilities/packages/resolve-package-source.ts': [
-		'resolveOwnedPackageSource',
-	],
-	'packages/worker/src/package-registry/package-owner.ts': [
-		'resolvePackageOwnerContext',
-	],
-	'packages/worker/src/package-runtime/module-graph-hydration.ts': [
-		'resolveCurrentDynamicPackageArtifact',
-	],
-	'packages/worker/src/package-runtime/module-graph-workspace.ts': [
-		'resolveKodyDependenciesForEntryPoint',
-	],
-	'packages/worker/src/package-runtime/published-bundle-artifact-persist.ts': [
-		'persistPublishedPackageArtifactTargets',
-	],
 	'packages/worker/src/repo/artifact-file.ts': ['readArtifactFileAtCommit'],
 	'packages/worker/src/repo/artifacts.ts': [
 		'resolveArtifactSourceHead',
 		'resolveArtifactSourceRepo',
 	],
 	'packages/worker/src/run-records/service.ts': ['getRunRecord'],
-	'packages/worker/src/webhooks/delivery.ts': [
-		'dispatchWebhookInvocation',
-		'markAckWebhookDelivery',
-		'recordWebhookDelivery',
-		'startAckWebhookDeliveryAttempt',
-	],
-	'packages/worker/src/webhooks/dispatch-payload-store.ts': [
-		'deleteWebhookDispatchPayload',
-		'hydrateWebhookDispatchQueueMessage',
-	],
-	'packages/jobs-worker/src/store.ts': [
-		'advanceStuckSkippedJobNextRunAt',
-		'getWorkerStateValue',
-		'putWorkerStateValue',
-	],
+	'packages/worker/src/webhooks/delivery.ts': ['dispatchWebhookInvocation'],
 }
 /** Artifacts repo handles: every method is an RPC. */
 const ARTIFACT_REPO_RECEIVER_PATTERN = /^repo$|ArtifactRepo$/
@@ -81,14 +44,34 @@ const STORAGE_METHODS = new Set([
 	'delete',
 	'head',
 ])
-const STORAGE_RECEIVER_PATTERN =
-	/^(?:kv|blobs|bucket|storage|r2)$|(?:_KV|_BLOBS|_BUCKET|_R2|Kv|KV|Blobs|Bucket)$/
+const R2_RECEIVER_PATTERN =
+	/^(?:blobs|bucket|r2)$|(?:_BLOBS|_BUCKET|_R2|Blobs|Bucket)$/
+const KV_RECEIVER_PATTERN = /^kv$|(?:_KV|Kv|KV)$/
+/** Durable Object local storage: `this.ctx.storage`, `state.storage`, `this.storage`. */
+const DO_STORAGE_RECEIVER = 'storage'
 /** Queue producer bindings (`env.WEBHOOK_DISPATCH_QUEUE`, `queue`, `dispatchQueue`). */
 const QUEUE_PRODUCER_METHODS = new Set(['send', 'sendBatch'])
 const QUEUE_RECEIVER_PATTERN = /^queue$|_QUEUE$|Queue$/
+/** `repoSessionRpc(env, id)` builds a Durable Object stub; it does no I/O itself. */
 const RPC_FACTORY_PATTERN = /Rpc$/
 const STUB_PATTERN = /^stub$|Stub$/
 const DB_RECEIVER_PATTERN = /db$/i
+/**
+ * `.fetch` receivers that forward the request inside the same Worker: the
+ * static assets binding, the OAuth provider wrapper, and entrypoint or handler
+ * objects (`handler.fetch(request, env, ctx)`).
+ */
+const IN_PROCESS_FETCH_RECEIVER_PATTERN =
+	/^(?:ASSETS|assets|oauthProvider|handler|entrypoint)$|(?:Handler|Entrypoint)$/
+/** Call kinds `require-outbound-deadline` reports; see its description. */
+const DEADLINE_CALL_KINDS = new Set([
+	'fetch',
+	'r2',
+	'stub',
+	'artifacts',
+	'queue',
+	'boundary',
+])
 const PROMISE_CHAIN_METHODS = new Set(['then', 'catch', 'finally'])
 const PROMISE_STATICS = new Set(['all', 'allSettled', 'any', 'race'])
 const ERROR_COLLECTORS = new Set(['warnings', 'failures'])
@@ -250,51 +233,119 @@ function chainCalls(expression, methods) {
 	return false
 }
 
-function isOutboundCall(call, outboundNames = new Set()) {
+function isRpcFactoryCall(expression) {
+	if (expression?.type !== 'CallExpression') return false
+	const factory = calleeName(expression)
+	return Boolean(
+		factory &&
+		(STUB_PATTERN.test(factory) || RPC_FACTORY_PATTERN.test(factory)),
+	)
+}
+
+function hasSignalProperty(expression) {
+	return (
+		expression?.type === 'ObjectExpression' &&
+		expression.properties.some(
+			(property) =>
+				property.type === 'Property' &&
+				!property.computed &&
+				((property.key.type === 'Identifier' &&
+					property.key.name === 'signal') ||
+					(property.key.type === 'Literal' && property.key.value === 'signal')),
+		)
+	)
+}
+
+/** `new Request(url, { signal })`. */
+function isSignaledRequest(expression) {
+	return (
+		expression?.type === 'NewExpression' &&
+		expression.callee.type === 'Identifier' &&
+		expression.callee.name === 'Request' &&
+		hasSignalProperty(expression.arguments[1])
+	)
+}
+
+/**
+ * `fetch(url, { signal })`, `fetch(url, init)` where `init` is bound to an
+ * object literal with a `signal`, or `fetch(request)` where `request` is built
+ * with one.
+ */
+function fetchCarriesSignal(call, signaled) {
+	const [target, init] = call.arguments
+	if (hasSignalProperty(init) || isSignaledRequest(target)) return true
+	return [target, init].some(
+		(argument) =>
+			argument?.type === 'Identifier' && signaled.has(argument.name),
+	)
+}
+
+function isDurableObjectStorageReceiver(expression) {
+	if (propertyName(expression) !== DO_STORAGE_RECEIVER) return false
+	const owner = expression.object
+	return (
+		owner.type === 'ThisExpression' ||
+		(owner.type === 'Identifier' &&
+			(owner.name === 'ctx' || owner.name === 'state')) ||
+		(owner.type === 'MemberExpression' &&
+			owner.object.type === 'ThisExpression' &&
+			['ctx', 'state'].includes(propertyName(owner)))
+	)
+}
+
+/**
+ * The I/O kind of a call, or null: `d1`, `kv`, `do-storage`, `r2`, `fetch`,
+ * `forward` (in-process `.fetch`), `rpc-factory`, `stub`, `artifacts`,
+ * `queue`, or `boundary` (an `OUTBOUND_IMPORTS` helper).
+ */
+function ioCallKind(call, outboundNames = new Set()) {
 	const callee = call.callee
 	if (callee.type === 'Identifier') {
-		return (
-			callee.name === 'fetch' ||
-			RPC_FACTORY_PATTERN.test(callee.name) ||
-			outboundNames.has(callee.name)
-		)
+		if (callee.name === 'fetch') return 'fetch'
+		if (outboundNames.has(callee.name)) return 'boundary'
+		if (RPC_FACTORY_PATTERN.test(callee.name)) return 'rpc-factory'
+		return null
 	}
 	const method = propertyName(callee)
-	if (!method) return false
-	if (method === 'fetch' || method === 'batch') return true
+	if (!method) return null
+	if (method === 'fetch') {
+		if (callee.object.type === 'Super') return 'forward'
+		const receiver = receiverName(callee.object)
+		if (receiver && IN_PROCESS_FETCH_RECEIVER_PATTERN.test(receiver))
+			return 'forward'
+		return 'fetch'
+	}
 	const receiver = receiverName(callee.object)
+	if (method === 'batch') return 'd1'
 	if (
 		D1_TERMINAL_METHODS.has(method) &&
 		chainCalls(callee.object, D1_STATEMENT_METHODS)
 	) {
-		return true
+		return 'd1'
 	}
 	if (method === 'exec' && receiver && DB_RECEIVER_PATTERN.test(receiver))
-		return true
-	if (
-		STORAGE_METHODS.has(method) &&
-		receiver &&
-		STORAGE_RECEIVER_PATTERN.test(receiver)
-	) {
-		return true
+		return 'd1'
+	if (STORAGE_METHODS.has(method) && receiver) {
+		if (isDurableObjectStorageReceiver(callee.object)) return 'do-storage'
+		if (R2_RECEIVER_PATTERN.test(receiver)) return 'r2'
+		if (KV_RECEIVER_PATTERN.test(receiver)) return 'kv'
+		if (receiver === DO_STORAGE_RECEIVER) return 'do-storage'
 	}
-	if (receiver && ARTIFACT_REPO_RECEIVER_PATTERN.test(receiver)) return true
+	if (receiver && ARTIFACT_REPO_RECEIVER_PATTERN.test(receiver))
+		return 'artifacts'
 	if (
 		QUEUE_PRODUCER_METHODS.has(method) &&
 		receiver &&
 		QUEUE_RECEIVER_PATTERN.test(receiver)
 	) {
-		return true
+		return 'queue'
 	}
-	if (callee.object.type === 'CallExpression') {
-		const factory = calleeName(callee.object)
-		return Boolean(factory && STUB_PATTERN.test(factory))
-	}
-	return (
-		callee.object.type === 'Identifier' &&
+	if (isRpcFactoryCall(callee.object)) return 'stub'
+	return callee.object.type === 'Identifier' &&
 		(STUB_PATTERN.test(callee.object.name) ||
 			outboundNames.has(callee.object.name))
-	)
+		? 'stub'
+		: null
 }
 
 function isSynchronousDurableObjectKvCall(call) {
@@ -315,14 +366,23 @@ function isSynchronousDurableObjectKvCall(call) {
 	)
 }
 
-/** `const session = sessionStub(env, id)` makes `session` a stub receiver. */
+/**
+ * `const session = sessionStub(env, id)` or `const meter = userMeterRpc(...)`
+ * makes the bound name a stub receiver.
+ */
 function stubBinding(node) {
 	if (node.id.type !== 'Identifier' || !node.init) return null
 	const init =
 		node.init.type === 'AwaitExpression' ? node.init.argument : node.init
-	if (init.type !== 'CallExpression') return null
-	const factory = calleeName(init)
-	return factory && STUB_PATTERN.test(factory) ? node.id.name : null
+	return isRpcFactoryCall(init) ? node.id.name : null
+}
+
+/** `const request = new Request(url, { signal })` or `const init = { signal }`. */
+function signaledBinding(node) {
+	return node.id.type === 'Identifier' &&
+		(isSignaledRequest(node.init) || hasSignalProperty(node.init))
+		? node.id.name
+		: null
 }
 
 function isInsideDeadline(node) {
@@ -399,12 +459,35 @@ function handlerHandlesError(handler) {
 	return someDescendant(handler.body, handlesError)
 }
 
+/**
+ * Reports outbound calls that can hang outside `withDeadline`: `fetch` (bare
+ * or a `.fetch` on a binding or stub) without a `signal`, R2, Durable Object
+ * stub methods, Artifacts repo calls, queue producer sends, and the
+ * `OUTBOUND_IMPORTS` boundary helpers.
+ *
+ * Not reported, because a deadline adds nothing there:
+ * - D1 (`prepare(...).run/all/first/raw`, `batch`, `exec`): D1 caps a query at
+ *   30s itself, and a deadline cannot cancel the query.
+ * - KV (`kv`, `*_KV`, `*Kv` receivers): Workers KV calls are bounded by the
+ *   platform.
+ * - Durable Object local storage (`ctx.storage`, `state.storage`,
+ *   `this.storage`): it runs inside the object, not over the network.
+ * - `*Rpc(...)` factory calls: they build a stub. The method call on the
+ *   result (or on a name bound from it) is reported instead.
+ * - `fetch(url, { signal })`, `fetch(url, init)` with `const init = { signal }`,
+ *   and `fetch(request)` with `const request = new Request(url, { signal })`:
+ *   the call already has a cancel path.
+ * - In-process forwarding: `env.ASSETS.fetch`, `assets.fetch`,
+ *   `oauthProvider.fetch`, `super.fetch`, and `handler.fetch` or
+ *   `entrypoint.fetch` (also `*Handler` and `*Entrypoint`) inside the same
+ *   Worker.
+ */
 export const requireOutboundDeadlineRule = {
 	meta: {
 		type: 'problem',
 		docs: {
 			description:
-				'Require outbound calls (D1, KV, R2, Durable Object RPC, Artifacts repo, routed context runs, fetch) to run inside withDeadline.',
+				'Require outbound calls that can hang (fetch, R2, Durable Object RPC, Artifacts repo, queue sends, routed context runs) to run inside withDeadline.',
 		},
 		schema: [],
 		messages: {
@@ -414,9 +497,11 @@ export const requireOutboundDeadlineRule = {
 	},
 	createOnce(context) {
 		let outboundNames = new Set()
+		let signaled = new Set()
 		return {
 			before() {
 				outboundNames = new Set()
+				signaled = new Set()
 			},
 			ImportDeclaration(node) {
 				for (const name of outboundLocals(context.filename, node)) {
@@ -424,12 +509,16 @@ export const requireOutboundDeadlineRule = {
 				}
 			},
 			VariableDeclarator(node) {
-				const name = stubBinding(node)
-				if (name) outboundNames.add(name)
+				const stub = stubBinding(node)
+				if (stub) outboundNames.add(stub)
+				const carrier = signaledBinding(node)
+				if (carrier) signaled.add(carrier)
 			},
 			CallExpression(node) {
-				if (!isOutboundCall(node, outboundNames) || isInsideDeadline(node))
-					return
+				const kind = ioCallKind(node, outboundNames)
+				if (!DEADLINE_CALL_KINDS.has(kind)) return
+				if (kind === 'fetch' && fetchCarriesSignal(node, signaled)) return
+				if (isInsideDeadline(node)) return
 				context.report({ node, messageId: 'missingDeadline' })
 			},
 		}
@@ -532,7 +621,7 @@ export const noFloatingPromiseRule = {
 						name === DEADLINE_HELPER ||
 						name === 'runD1WithRetry' ||
 						(!isSynchronousDurableObjectKvCall(expression) &&
-							isOutboundCall(expression, outboundNames))
+							ioCallKind(expression, outboundNames) !== null)
 					if (returnsPromise)
 						context.report({ node: statement, messageId: 'floating' })
 				}

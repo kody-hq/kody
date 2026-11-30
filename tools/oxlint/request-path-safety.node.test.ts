@@ -47,13 +47,13 @@ async function lint(
 	}
 }
 
-test('require-outbound-deadline flags D1, KV, R2, fetch, RPC, stub and artifacts repo calls outside withDeadline', async () => {
+test('require-outbound-deadline flags R2, fetch, RPC, stub and artifacts repo calls outside withDeadline', async () => {
 	const result = await lint([
 		'export async function step(env: any, stub: any, repo: any, bucket: any) {',
-		"	await env.APP_DB.prepare('SELECT 1').first()",
-		"	await env.BUNDLE_ARTIFACTS_KV.delete('key')",
 		"	await bucket.head('key')",
+		"	await env.BLOBS_BUCKET.put('key', 'value')",
 		"	await fetch('https://example.com')",
+		"	await env.API_WORKER.fetch('https://example.com')",
 		'	await repoSessionRpc({ env }).persist()',
 		'	await stub.run()',
 		'	await repo.info()',
@@ -61,6 +61,90 @@ test('require-outbound-deadline flags D1, KV, R2, fetch, RPC, stub and artifacts
 	])
 	expect(result.count('require-outbound-deadline')).toBe(7)
 	expect(result.status).not.toBe(0)
+})
+
+test('require-outbound-deadline skips D1, KV and Durable Object local storage', async () => {
+	const result = await lint([
+		'export class Room {',
+		'	ctx: any',
+		'	storage: any',
+		'	async step(env: any, db: any, kv: any, state: any) {',
+		"		await env.APP_DB.prepare('SELECT 1').first()",
+		"		await db.prepare('SELECT 1').bind(1).all()",
+		'		await env.APP_DB.batch([])',
+		"		await db.exec('SELECT 1')",
+		"		await env.BUNDLE_ARTIFACTS_KV.get('key')",
+		"		await kv.put('key', 'value')",
+		"		await this.ctx.storage.get('key')",
+		"		await this.ctx.storage.put('key', 1)",
+		'		await this.ctx.storage.list()',
+		"		await state.storage.delete('key')",
+		"		await this.storage.get('key')",
+		'	}',
+		'}',
+	])
+	expect(result.count('require-outbound-deadline')).toBe(0)
+})
+
+test('require-outbound-deadline flags the method call on an Rpc factory result, not the factory', async () => {
+	const result = await lint([
+		'export async function step(env: any, id: string) {',
+		'	const session = repoSessionRpc(env, id)',
+		'	const meter = userMeterRpc({ env, userId: id })',
+		'	await meter.reserveStorageBytes({ bytes: 1 })',
+		'	await session.persist()',
+		'	await runLogRpc({ env, userId: id }).getRun({ runId: id })',
+		'	return session',
+		'}',
+	])
+	expect(result.count('require-outbound-deadline')).toBe(3)
+	for (const line of [4, 5, 6]) {
+		expect(result.output).toContain(`fixture.ts:${line}:`)
+	}
+})
+
+test('require-outbound-deadline accepts fetch calls that carry a signal', async () => {
+	const result = await lint([
+		'export async function step(url: string, signal: AbortSignal) {',
+		'	await fetch(url, { method: "POST", signal })',
+		'	await fetch(url, { signal: AbortSignal.timeout(10_000) })',
+		'	const init: RequestInit = { method: "GET", signal: AbortSignal.timeout(10_000) }',
+		'	await fetch(url, init)',
+		'	const request = new Request(url, { signal })',
+		'	await fetch(request)',
+		'	await fetch(new Request(url, { signal }))',
+		'}',
+	])
+	expect(result.count('require-outbound-deadline')).toBe(0)
+})
+
+test('require-outbound-deadline still flags fetch without a signal', async () => {
+	const result = await lint([
+		'export async function step(url: string, init: RequestInit) {',
+		'	await fetch(url, { method: "POST" })',
+		'	await fetch(url, init)',
+		'	const request = new Request(url, { method: "POST" })',
+		'	await fetch(request)',
+		'	await fetch(url, { ...init })',
+		'}',
+	])
+	expect(result.count('require-outbound-deadline')).toBe(4)
+})
+
+test('require-outbound-deadline skips in-process fetch forwarding', async () => {
+	const result = await lint([
+		'export class Entry {',
+		'	async fetch(request: Request, env: any, ctx: any, oauthProvider: any, assets: any, handler: any, appHandler: any) {',
+		'		await env.ASSETS.fetch(request)',
+		'		await assets.fetch(request)',
+		'		await oauthProvider.fetch(request, env, ctx)',
+		'		await handler.fetch(request, env, ctx)',
+		'		await appHandler.fetch(request, env, ctx)',
+		'		return super.fetch(request)',
+		'	}',
+		'}',
+	])
+	expect(result.count('require-outbound-deadline')).toBe(0)
 })
 
 test('require-outbound-deadline flags queue producer send and sendBatch calls outside withDeadline', async () => {
@@ -81,12 +165,30 @@ test('require-outbound-deadline treats imported boundary helpers as outbound cal
 	const result = await lint([
 		"import { routeExecute } from '#worker/execution-contexts/routing.ts'",
 		"import { resolveArtifactSourceHead } from '#worker/repo/artifacts.ts'",
+		"import { readArtifactFileAtCommit } from '#worker/repo/artifact-file.ts'",
 		'export async function step(input: any) {',
 		'	await routeExecute(input)',
 		'	await resolveArtifactSourceHead(input)',
+		'	await readArtifactFileAtCommit(input)',
 		'}',
 	])
-	expect(result.count('require-outbound-deadline')).toBe(2)
+	expect(result.count('require-outbound-deadline')).toBe(3)
+})
+
+test('require-outbound-deadline skips helpers that only read D1 or KV', async () => {
+	const result = await lint([
+		"import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'",
+		"import { resolvePackageOwnerContext } from '#worker/package-registry/package-owner.ts'",
+		"import { getChain } from '#worker/execution-contexts/store.ts'",
+		"import { recordWebhookDelivery } from '#worker/webhooks/delivery.ts'",
+		'export async function step(input: any) {',
+		'	await computeEffectivePermissions(input)',
+		'	await resolvePackageOwnerContext(input)',
+		'	await getChain(input.db, input)',
+		'	await recordWebhookDelivery(input)',
+		'}',
+	])
+	expect(result.count('require-outbound-deadline')).toBe(0)
 })
 
 test('require-outbound-deadline flags stub factory calls and their bound receivers', async () => {
@@ -104,7 +206,7 @@ test('require-outbound-deadline flags outbound calls in the withDeadline options
 	const result = await lint([
 		'export async function step(env: any) {',
 		'	await withDeadline(',
-		"		{ label: await env.CONFIG_KV.get('label'), timeoutMs: 1 },",
+		"		{ label: await env.CONFIG_BUCKET.get('label'), timeoutMs: 1 },",
 		'		() => fetch("https://example.com"),',
 		'	)',
 		'}',
@@ -319,24 +421,28 @@ const requestPathDirectories = [
 	'**/packages/worker/src/publish-offload/**',
 ]
 
-test('the request-path rules are errors for the request-path directories and every listed file exists', async () => {
-	const config = JSON.parse(
+type OxlintConfig = {
+	overrides: Array<{ files: Array<string>; rules: Record<string, string> }>
+}
+
+async function readOxlintConfig() {
+	return JSON.parse(
 		await readFile(
 			path.join(repoRoot, 'tools/oxlint/oxlint-rules.json'),
 			'utf8',
 		),
-	) as {
-		overrides: Array<{ files: Array<string>; rules: Record<string, string> }>
-	}
+	) as OxlintConfig
+}
+
+test('the request-path rules are errors for the request-path directories and every listed file exists', async () => {
+	const config = await readOxlintConfig()
 	const pathOverride = config.overrides.find(
-		(override) =>
-			override.rules['kody-custom/require-outbound-deadline'] === 'error',
+		(override) => override.rules['kody-custom/no-swallowed-error'] === 'error',
 	)
 	for (const directory of requestPathDirectories) {
 		expect(pathOverride?.files).toContain(directory)
 	}
-	for (const rule of rules) {
-		if (rule === 'no-direct-queue-settlement') continue
+	for (const rule of ['no-floating-promise', 'no-swallowed-error']) {
 		expect(pathOverride?.rules[`kody-custom/${rule}`]).toBe('error')
 	}
 	for (const file of pathOverride?.files ?? []) {
@@ -347,15 +453,43 @@ test('the request-path rules are errors for the request-path directories and eve
 		(override) =>
 			override.rules['kody-custom/no-direct-queue-settlement'] === 'error',
 	)
-	for (const rule of rules) {
-		expect(consumerOverride?.rules[`kody-custom/${rule}`]).toBe('error')
-	}
+	expect(consumerOverride?.rules['kody-custom/no-swallowed-error']).toBe(
+		'error',
+	)
 	expect(consumerOverride?.files).toContain(
 		'**/packages/worker/src/webhooks/dispatch-queue.ts',
 	)
 	for (const file of consumerOverride?.files ?? []) {
 		await access(path.join(repoRoot, file.replace(/^\*\*\//, '')))
 	}
+})
+
+test('require-outbound-deadline covers deployed server source in one override and excludes tests', async () => {
+	const config = await readOxlintConfig()
+	const enabled = config.overrides.filter(
+		(override) =>
+			override.rules['kody-custom/require-outbound-deadline'] === 'error',
+	)
+	expect(enabled).toHaveLength(1)
+	expect(enabled[0]?.files).toEqual([
+		'**/packages/worker/src/**',
+		'**/packages/shared/src/**',
+		'**/packages/*-worker/src/**',
+	])
+	const disabled = config.overrides.filter(
+		(override) =>
+			override.rules['kody-custom/require-outbound-deadline'] === 'off',
+	)
+	expect(disabled).toHaveLength(1)
+	expect(disabled[0]?.rules['kody-custom/no-floating-promise']).toBe('off')
+	expect(disabled[0]?.files).toEqual(
+		expect.arrayContaining([
+			'**/packages/worker/src/**/*.test.ts',
+			'**/packages/worker/src/test-support/**',
+			'**/packages/shared/src/**/*.test.ts',
+			'**/packages/*-worker/src/**/*.test.ts',
+		]),
+	)
 })
 
 test('no-floating-promise covers deployed server source and excludes tests', async () => {
@@ -379,9 +513,7 @@ test('no-floating-promise covers deployed server source and excludes tests', asy
 			'**/packages/*-worker/src/**',
 		]),
 	)
-	expect(serverOverride?.rules).toEqual({
-		'kody-custom/no-floating-promise': 'error',
-	})
+	expect(serverOverride?.rules['kody-custom/no-floating-promise']).toBe('error')
 	const testOverride = config.overrides.find(
 		(override) =>
 			override.rules['kody-custom/no-floating-promise'] === 'off' &&
@@ -400,12 +532,12 @@ test('no-floating-promise covers deployed server source and excludes tests', asy
 	)
 })
 
-test('require-outbound-deadline treats webhook delivery and run record helpers as outbound calls', async () => {
+test('require-outbound-deadline treats webhook dispatch and run record helpers as outbound calls', async () => {
 	const result = await lint([
-		"import { markAckWebhookDelivery } from '#worker/webhooks/delivery.ts'",
+		"import { dispatchWebhookInvocation } from '#worker/webhooks/delivery.ts'",
 		"import { getRunRecord } from '#worker/run-records/service.ts'",
 		'export async function step(input: any) {',
-		'	await markAckWebhookDelivery(input)',
+		'	await dispatchWebhookInvocation(input)',
 		'	await getRunRecord(input)',
 		'}',
 	])
