@@ -442,6 +442,12 @@ function isErrorLogCall(call) {
 	)
 }
 
+function enclosingClassBody(node) {
+	let current = node.parent
+	while (current && current.type !== 'ClassBody') current = current.parent
+	return current ?? null
+}
+
 /**
  * True when `node` handles the caught error bound to `scope.errorName`:
  * rethrow, typed failure or a returned object carrying the error, reporter,
@@ -457,7 +463,7 @@ function handlesError(node, scope) {
 	if (
 		node.callee.type === 'MemberExpression' &&
 		node.callee.object.type === 'ThisExpression' &&
-		scope.neverMethods.has(name)
+		scope.neverMethods.get(enclosingClassBody(node))?.has(name)
 	) {
 		return true
 	}
@@ -530,7 +536,10 @@ function hasReasonComment(handler, sourceCode) {
 		)
 			return true
 		const commentLine = sourceCode.getLocFromIndex(comment.range[1]).line
-		return commentLine === line || commentLine === line - 1
+		if (commentLine === line) return true
+		if (commentLine !== line - 1) return false
+		const lineStart = sourceCode.text.lastIndexOf('\n', comment.range[0]) + 1
+		return sourceCode.text.slice(lineStart, comment.range[0]).trim() === ''
 	})
 }
 
@@ -594,8 +603,9 @@ function exportedFunctionsOf(absolutePath) {
 			const open = match.index + match[0].length - 1
 			const close = closingParen(text, open)
 			if (close === -1) continue
-			const body = braceBlockFrom(text, close)
-			if (!body) continue
+			const block = braceBlockFrom(text, close)
+			if (!block) continue
+			const body = block.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
 			const signatureTail = text.slice(close, text.indexOf('{', close))
 			if (/^\s*:\s*never\s*$/.test(signatureTail)) {
 				result.never.add(match[1])
@@ -803,7 +813,7 @@ export const noSwallowedErrorRule = {
 				scope = {
 					errorName: null,
 					neverNames: new Set(),
-					neverMethods: new Set(),
+					neverMethods: new Map(),
 					importedHandlers: new Set(),
 					localFunctions: new Map(),
 				}
@@ -831,7 +841,10 @@ export const noSwallowedErrorRule = {
 					computed: node.computed,
 					property: node.key,
 				})
-				if (name && returnsNever(node.value)) scope.neverMethods.add(name)
+				if (!name || !returnsNever(node.value)) return
+				const names = scope.neverMethods.get(node.parent) ?? new Set()
+				names.add(name)
+				scope.neverMethods.set(node.parent, names)
 			},
 			CatchClause(node) {
 				if (node.parent?.type === 'TryStatement' && !tryAwaits(node.parent))

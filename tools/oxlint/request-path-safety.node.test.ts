@@ -628,7 +628,7 @@ test('no-swallowed-error accepts local and imported helpers declared to return n
 test('no-swallowed-error resolves named rejection handlers', async () => {
 	const result = await lint(
 		[
-			"import { logImportedFailure, ignoreImportedFailure } from './handlers.ts'",
+			"import { logImportedFailure, ignoreImportedFailure, ignoreCommentedFailure } from './handlers.ts'",
 			'async function audit() {}',
 			'function warnAuditFailed(error: unknown) {',
 			"	console.warn('audit-failed', error)",
@@ -642,6 +642,7 @@ test('no-swallowed-error resolves named rejection handlers', async () => {
 			'	await audit().catch(logImportedFailure)',
 			'	await audit().catch(ignoreAuditFailure)',
 			'	await audit().catch(ignoreImportedFailure)',
+			'	await audit().catch(ignoreCommentedFailure)',
 			'}',
 		],
 		{
@@ -652,11 +653,14 @@ test('no-swallowed-error resolves named rejection handlers', async () => {
 				'export function ignoreImportedFailure(error: unknown) {',
 				"	console.error('imported-failed')",
 				'}',
+				'export function ignoreCommentedFailure(error: unknown) {',
+				'	// callers throw on their own',
+				'}',
 				'',
 			].join('\n'),
 		},
 	)
-	expect(result.count('no-swallowed-error')).toBe(2)
+	expect(result.count('no-swallowed-error')).toBe(3)
 })
 
 test('no-swallowed-error accepts an empty .catch handler only with a reason comment', async () => {
@@ -675,9 +679,11 @@ test('no-swallowed-error accepts an empty .catch handler only with a reason comm
 		'	done.catch(() => {})',
 		'	// a comment does not excuse a fallback value',
 		'	done.catch(() => null)',
+		'	done.catch(() => {}) // this reason belongs to this line only',
+		'	done.catch(() => {})',
 		'}',
 	])
-	expect(result.count('no-swallowed-error')).toBe(3)
+	expect(result.count('no-swallowed-error')).toBe(4)
 })
 
 test('no-swallowed-error accepts never-returning this methods and returned objects that carry the error', async () => {
@@ -713,6 +719,18 @@ test('no-swallowed-error accepts never-returning this methods and returned objec
 		'		}',
 		'	}',
 		'}',
+		'export class Other {',
+		'	private remapError(error: unknown): string {',
+		'		return String(error)',
+		'	}',
+		'	async read() {',
+		'		try {',
+		'			await audit()',
+		'		} catch (error) {',
+		'			this.remapError(error)',
+		'		}',
+		'	}',
+		'}',
 	])
-	expect(result.count('no-swallowed-error')).toBe(2)
+	expect(result.count('no-swallowed-error')).toBe(3)
 })
