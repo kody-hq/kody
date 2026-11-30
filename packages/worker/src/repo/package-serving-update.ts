@@ -45,6 +45,7 @@ export class PackageServingUpdateQueue {
 		})
 		this.tail = next.then(
 			() => {},
+			// The caller awaits `next` below and sees its rejection.
 			() => {},
 		)
 		return await next

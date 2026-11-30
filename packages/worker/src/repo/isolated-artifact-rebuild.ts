@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -334,8 +335,9 @@ export function createIsolatedArtifactRebuildRunner(
 		async discard(stagingKey) {
 			try {
 				await stagingKv.delete(stagingKey)
-			} catch {
+			} catch (error) {
 				// Best effort: the staging entry expires via its TTL anyway.
+				reportHandledError('isolated-artifact-rebuild-discard-staging', error)
 			}
 		},
 	}

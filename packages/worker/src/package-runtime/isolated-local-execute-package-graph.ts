@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 /**
  * `POST /v1/local-execute/package-graph` without risking the API isolate.
  *
@@ -278,7 +279,10 @@ async function readCachedPackageGraph(env: Env, key: string) {
 		new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),
 	)
 		.json()
-		.catch(() => null)
+		.catch((error: unknown) => {
+			reportHandledError('read-cached-package-graph-decode', error)
+			return null
+		})
 	const parsed = unsignedGraphSchema.safeParse(stored)
 	return parsed.success ? parsed.data : null
 }

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	ownerIdFromStored,
 	type OwnerId,
@@ -579,8 +580,9 @@ async function readUploadPackRequestBody(
 			if (size > maxBodyBytes) {
 				try {
 					await reader.cancel()
-				} catch {
-					// Ignore cancel errors; the size limit response is what matters.
+				} catch (error) {
+					// The size limit response is what matters.
+					reportHandledError('read-upload-pack-request-body-size-cancel', error)
 				}
 				return {
 					ok: false,
@@ -592,11 +594,13 @@ async function readUploadPackRequestBody(
 			}
 			chunks.push(value)
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('read-upload-pack-request-body-read', error)
 		try {
 			await reader.cancel()
-		} catch {
+		} catch (cancelError) {
 			// The decode error response is what the client needs.
+			reportHandledError('read-upload-pack-request-body-cancel', cancelError)
 		}
 		return {
 			ok: false,
@@ -654,8 +658,9 @@ function toProxiedPublicTarget(
 async function cancelResponseBody(response: Response) {
 	try {
 		await response.body?.cancel()
-	} catch {
+	} catch (error) {
 		// The git error response replaces the upstream body.
+		reportHandledError('cancel-response-body', error)
 	}
 }
 
@@ -957,11 +962,13 @@ async function proxyArtifactsInfoRefs(input: {
 			}
 			try {
 				await upstream.body?.cancel()
-			} catch {
+			} catch (error) {
 				// The advertisement error response is what the client needs.
+				reportHandledError('authenticated-advertisement-cancel', error)
 			}
-		} catch {
+		} catch (error) {
 			// Fall through to a git ERR advertisement.
+			reportHandledError('authenticated-advertisement-upstream', error)
 		}
 		return gitAdvertisementErrorResponse(
 			input.service,
@@ -998,7 +1005,8 @@ async function proxyArtifactsInfoRefs(input: {
 				},
 			})
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('public-advertisement-upstream', error)
 		// Fall through to a locally generated advertisement. Upload-pack still
 		// needs Artifacts; advertising the published snapshot lets clients try.
 	}
@@ -1115,7 +1123,9 @@ async function resolveAuthenticatedGitTarget(input: {
 		const touch = touchApiToken({
 			db: input.env.APP_DB,
 			record: slid,
-		}).catch(() => {})
+		}).catch((error: unknown) =>
+			reportHandledError('resolve-authenticated-git-target-touch-token', error),
+		)
 		if (input.waitUntil) input.waitUntil(touch)
 		else void touch
 	}

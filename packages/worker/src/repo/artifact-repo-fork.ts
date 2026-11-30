@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	collectChangedForkFiles,
@@ -374,7 +375,11 @@ export async function resolveCommunityForkArtifactsGitFallbackTree(input: {
 			input.destRepoId,
 		)
 		destHeadCommit = destHead.commit
-	} catch {
+	} catch (error) {
+		reportHandledError(
+			'resolve-community-fork-artifacts-git-fallback-tree-dest-head',
+			error,
+		)
 		// Cannot tell whether preparedFiles match the copied dest HEAD. Abort
 		// rather than risk publishing a stale listing-pin tree.
 		return null
@@ -396,7 +401,12 @@ export async function resolveCommunityForkArtifactsGitFallbackTree(input: {
 			repoId: input.originRepoId,
 			commit: destHeadCommit,
 		})
-	} catch {
+	} catch (error) {
+		// The caller rethrows the original fork error when this returns null.
+		reportHandledError(
+			'resolve-community-fork-artifacts-git-fallback-tree-origin-tree',
+			error,
+		)
 		return null
 	}
 	const packageJson = originTree?.['package.json']

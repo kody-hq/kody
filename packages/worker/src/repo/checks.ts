@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
@@ -1258,7 +1259,8 @@ async function moduleImportsAmbientStorage(source: string, filePath: string) {
 		parsed = (await parseModuleSource(source, {
 			filePath,
 		})) as unknown as ModuleAstNode
-	} catch {
+	} catch (error) {
+		reportHandledError('module-imports-ambient-storage-parse', error)
 		return false
 	}
 	const program = parsed.program as { body?: Array<ModuleAstNode> } | undefined
@@ -1496,7 +1498,7 @@ async function mapPool<T, R>(
 	const limit = Math.max(1, Math.min(concurrency, items.length))
 	const results: Array<R> = []
 	let nextIndex = 0
-	let firstError: unknown
+	const failures: Array<unknown> = []
 	async function worker() {
 		while (nextIndex < items.length) {
 			const index = nextIndex
@@ -1506,12 +1508,12 @@ async function mapPool<T, R>(
 			try {
 				results[index] = await mapper(item)
 			} catch (error) {
-				firstError ??= error
+				failures.push(error)
 			}
 		}
 	}
 	await Promise.all(Array.from({ length: limit }, () => worker()))
-	if (firstError !== undefined) throw firstError
+	if (failures.length > 0) throw failures[0]
 	return results
 }
 
@@ -1660,6 +1662,7 @@ async function buildCredentialNeedsCheck(input: {
 			if (republished) notes.push(republished)
 		} catch (error) {
 			// A lookup failure is not a conflict: note it and let publish go on.
+			reportHandledError('build-credential-needs-check-lookup', error)
 			notes.push(
 				`Dependency credential needs were not checked: ${getErrorMessage(error)}`,
 			)

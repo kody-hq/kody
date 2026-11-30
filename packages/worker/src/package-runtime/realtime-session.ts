@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import { DurableObject } from 'cloudflare:workers'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -954,16 +955,19 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		const now = Date.now()
 		const cached = this.publicAccessLookup
 		if (cached && cached.expiresAt > now) return cached.commit
-		const commit = resolvePublicRealtimeCommit({ env: this.env, binding })
+		const commit: Promise<string | null> = resolvePublicRealtimeCommit({
+			env: this.env,
+			binding,
+		}).catch((error: unknown) => {
+			if (this.publicAccessLookup?.commit === commit) {
+				this.publicAccessLookup = null
+			}
+			throw error
+		})
 		this.publicAccessLookup = {
 			commit,
 			expiresAt: now + packageAppWorkerCacheKeyRefreshMs,
 		}
-		commit.catch(() => {
-			if (this.publicAccessLookup?.commit === commit) {
-				this.publicAccessLookup = null
-			}
-		})
 		return commit
 	}
 
@@ -1725,7 +1729,11 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			binding.userId,
 		).then(
 			() => false,
-			(error: unknown) => isAccountSuspendedError(error),
+			(error: unknown) => {
+				if (isAccountSuspendedError(error)) return true
+				// The suspension gate must not fail open when the lookup fails.
+				throw error
+			},
 		)
 		if (suspended) this.closeAllSockets(1008, 'account-suspended')
 		return suspended
@@ -1776,7 +1784,12 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		if (session.access === 'receive') return
 		if (
 			isPublicAccess(session.access) &&
-			!(await this.publicAccessAllowed(binding, session).catch(() => false))
+			!(await this.publicAccessAllowed(binding, session).catch(
+				(error: unknown) => {
+					reportHandledError('handle-disconnect-public-access-check', error)
+					return false
+				},
+			))
 		) {
 			return
 		}

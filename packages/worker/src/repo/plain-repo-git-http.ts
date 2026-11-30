@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	enforceWalletGuard,
@@ -816,7 +817,8 @@ export async function handlePlainRepoGitHttpRequest(
 			await enforceWalletGuard({ ...gitGuard, mode: 'record' })
 		}
 		return response
-	} catch {
+	} catch (error) {
+		reportHandledError('handle-plain-repo-git-http-request-proxy', error)
 		return serviceUnavailableResponse(
 			'Failed to proxy git traffic to the artifact repository.',
 		)

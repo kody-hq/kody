@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
 import type { PackageBundleTarget, PackageTypecheckTarget } from './checks.ts'
@@ -228,8 +229,9 @@ export function createIsolatedCheckPhaseRunner(
 		async discard(stagingKey) {
 			try {
 				await stagingKv.delete(stagingKey)
-			} catch {
+			} catch (error) {
 				// Best effort: the staging entry expires via its TTL anyway.
+				reportHandledError('isolated-check-discard-staging', error)
 			}
 		},
 	}
@@ -266,7 +268,8 @@ export async function readLastCheckStep(stub: {
 	try {
 		const recorded = await stub.takeLastCheckStep?.()
 		return isRepoCheckStep(recorded) ? recorded : null
-	} catch {
+	} catch (error) {
+		reportHandledError('read-last-check-step-take', error)
 		return null
 	}
 }

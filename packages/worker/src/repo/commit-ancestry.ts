@@ -1,3 +1,5 @@
+import { isGitObjectNotFoundError } from './isomorphic-git-fs.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { IsomorphicGit } from '#worker/isomorphic-git-load.ts'
 import {
 	buildArtifactsGitAuth,
@@ -39,7 +41,13 @@ export async function checkCommitAncestryInWorkspace(input: {
 				dir: input.workspace.dir,
 				oid,
 			})
-		} catch {
+		} catch (error) {
+			if (!isGitObjectNotFoundError(error)) {
+				reportHandledError(
+					'check-commit-ancestry-in-workspace-read-commit',
+					error,
+				)
+			}
 			unknownCommits.push(oid)
 		}
 	}
@@ -125,7 +133,8 @@ export async function checkSourceRepoCommitAncestry(input: {
 			ancestor: input.ancestor,
 			descendant: input.descendant,
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('check-commit-ancestry-workspace', error)
 		return unavailable
 	}
 }

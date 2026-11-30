@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	defaultFileAssetSettings,
 	signedAssetRouteToken,
@@ -109,7 +110,10 @@ export async function readManagedPublicLink(
 		'public-link',
 		`${ownerId}:${fileId}`,
 		sealed,
-	).catch(() => null)
+	).catch((error: unknown) => {
+		reportHandledError('read-managed-public-link-open-secret', error)
+		return null
+	})
 	if (!token) return null
 	if (!(await store.publicLinkMatches(ownerId, fileId, await sha256(token))))
 		return null

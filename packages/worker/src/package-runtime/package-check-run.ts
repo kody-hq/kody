@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
@@ -118,7 +119,8 @@ async function findExistingPackage(input: {
 				source_root: existing.source.source_root,
 			},
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('find-existing-package-read', error)
 		return null
 	}
 }
@@ -356,9 +358,17 @@ export async function runPackageCheckWorkflow(input: {
 		})
 	} finally {
 		// Best effort: staged trees also expire through their KV TTL.
-		await workRunner.discard(prepared.stagingKey).catch(() => {})
+		await workRunner
+			.discard(prepared.stagingKey)
+			.catch((error: unknown) =>
+				reportHandledError('run-package-check-discard-work', error),
+			)
 		if (artifactRunner && prepared.artifactStagingKey) {
-			await artifactRunner.discard(prepared.artifactStagingKey).catch(() => {})
+			await artifactRunner
+				.discard(prepared.artifactStagingKey)
+				.catch((error: unknown) =>
+					reportHandledError('run-package-check-discard-artifact', error),
+				)
 		}
 	}
 }
