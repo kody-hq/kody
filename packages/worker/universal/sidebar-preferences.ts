@@ -3,6 +3,7 @@ export type SidebarPreferences = {
 		view: 'columns' | 'icons' | 'list' | 'gallery'
 		thumbnailSize: number
 		columnWidth: number
+		columnWidths: number[]
 	}
 	mode: 'compact' | 'auto' | 'show'
 	explorer: { width: number; hidden: boolean }
@@ -18,6 +19,12 @@ export function clampFileColumnWidth(value: unknown) {
 	return typeof value === 'number' && Number.isFinite(value)
 		? Math.max(fileColumnWidth.min, Math.min(fileColumnWidth.max, value))
 		: fileColumnWidth.reset
+}
+/** Widths by column depth, like Finder: a column keeps its width as folders change in it. */
+export function parseFileColumnWidths(value: unknown) {
+	return Array.isArray(value)
+		? value.slice(0, 16).map(clampFileColumnWidth)
+		: []
 }
 export const cookieName = 'kody-sidebar'
 export function parseSidebarPreferences(cookies: string): SidebarPreferences {
@@ -41,6 +48,7 @@ export function parseSidebarPreferences(cookies: string): SidebarPreferences {
 									? Math.max(84, Math.min(220, parsed.files.thumbnailSize))
 									: 132,
 							columnWidth: clampFileColumnWidth(parsed.files.columnWidth),
+							columnWidths: parseFileColumnWidths(parsed.files.columnWidths),
 						},
 					}
 				: {}),

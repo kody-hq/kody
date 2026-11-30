@@ -5,8 +5,10 @@ import { colors } from '#universal/styles/tokens.ts'
 /**
  * A vertical splitter that resizes the panel before it: pointer drag with
  * capture (mouse, pen, touch), 16px arrow steps, Home and End, and a
- * double-click reset. `onDrag` previews a width while dragging (null when the
- * drag ends) and `onResize` commits one.
+ * double-click that sets the width `reset` returns. `onDrag` previews a width
+ * while dragging (null when the drag ends) and `onResize` commits one. `all`
+ * is true while Option (Alt) is held, which column browsers use to resize
+ * every column at once.
  */
 export function ResizeSeparator({
 	label,
@@ -22,9 +24,9 @@ export function ResizeSeparator({
 	value: number
 	min: number
 	max: number
-	reset: number
-	onDrag: (width: number | null) => void
-	onResize: (width: number) => void
+	reset: () => number
+	onDrag: (width: number | null, all: boolean) => void
+	onResize: (width: number, all: boolean) => void
 	className?: string
 }) {
 	const drag = useRef<{
@@ -32,15 +34,16 @@ export function ResizeSeparator({
 		x: number
 		start: number
 		width: number
+		all: boolean
 	} | null>(null)
 	const clamp = (width: number) => Math.max(min, Math.min(max, width))
 	const end = () => {
 		drag.current = null
-		onDrag(null)
+		onDrag(null, false)
 	}
 	const unmount = useCallback(
 		() => () => {
-			if (drag.current) onDrag(null)
+			if (drag.current) onDrag(null, false)
 		},
 		[onDrag],
 	)
@@ -62,7 +65,7 @@ export function ResizeSeparator({
 					background: `color-mix(in srgb, ${colors.text} 20%, transparent)`,
 				},
 			}}
-			onDoubleClick={() => onResize(clamp(reset))}
+			onDoubleClick={() => onResize(clamp(reset()), false)}
 			onKeyDown={(event) => {
 				const next =
 					event.key === 'ArrowLeft'
@@ -76,7 +79,7 @@ export function ResizeSeparator({
 									: null
 				if (next !== null) {
 					event.preventDefault()
-					onResize(clamp(next))
+					onResize(clamp(next), event.altKey)
 				}
 			}}
 			onPointerDown={(event) => {
@@ -89,18 +92,20 @@ export function ResizeSeparator({
 					x: event.clientX,
 					start: value,
 					width: value,
+					all: event.altKey,
 				}
-				onDrag(value)
+				onDrag(value, event.altKey)
 			}}
 			onPointerMove={(event) => {
 				if (drag.current?.id !== event.pointerId) return
 				const width = clamp(drag.current.start + event.clientX - drag.current.x)
 				drag.current.width = width
-				onDrag(width)
+				drag.current.all = event.altKey
+				onDrag(width, event.altKey)
 			}}
 			onPointerUp={(event) => {
 				if (drag.current?.id !== event.pointerId) return
-				onResize(drag.current.width)
+				onResize(drag.current.width, drag.current.all)
 				end()
 				if (event.currentTarget.hasPointerCapture(event.pointerId))
 					event.currentTarget.releasePointerCapture(event.pointerId)
