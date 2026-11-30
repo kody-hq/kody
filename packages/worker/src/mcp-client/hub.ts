@@ -29,6 +29,7 @@ import {
 	mcpLegacyHandshakeStoragePrefix,
 	readMcpVersionNegotiationMode,
 	shouldRetryLegacyHandshake,
+	shouldRetryLegacyHandshakeAfterProbe,
 } from './legacy-handshake.ts'
 import {
 	buildIncompleteDiscoverLastError,
@@ -657,7 +658,9 @@ class McpClientHubBase extends DurableObject<Env> {
 					}),
 				})
 				this.clearSessionBeforeConnect(input.serverId)
-				const connected = await this.connectToServerSerialized(input.serverId)
+				const connected = await this.connectToServerWithHandshakeFallback(
+					input.serverId,
+				)
 				if (connected.state === 'connected') {
 					await this.runDiscoverIfConnected(input.serverId)
 				}
@@ -1145,10 +1148,15 @@ class McpClientHubBase extends DurableObject<Env> {
 	): Promise<McpHubConnectResult> {
 		await this.clearTokenRecoveryLastError(serverId)
 		this.clearSessionBeforeConnect(serverId)
-		await this.manager.establishConnection(serverId)
 		await this.manager.waitForConnections({
 			timeout: connectionSettleTimeoutMs,
 		})
+		// Not `establishConnection`: its retries re-send a silent probe three
+		// times and drop the connect error the handshake fallback needs.
+		const state = this.connectionStateFor(serverId)
+		if (state !== 'ready' && state !== 'discovering' && state !== 'connected') {
+			await this.connectToServerWithHandshakeFallback(serverId)
+		}
 		const connection = this.buildConnectResult(serverId)
 		if (isStuckMcpAuthenticatingWithoutAuthUrl(connection)) {
 			return await this.recoverStuckAuthenticating(serverId)
@@ -1327,7 +1335,9 @@ class McpClientHubBase extends DurableObject<Env> {
 			throw error
 		}
 		this.clearSessionBeforeConnect(input.serverId)
-		const result = await this.connectToServerSerialized(input.serverId)
+		const result = await this.connectToServerWithHandshakeFallback(
+			input.serverId,
+		)
 		if (result.state === 'connected') {
 			return (await this.runDiscoverIfConnected(input.serverId)).result
 		}
@@ -1449,18 +1459,54 @@ class McpClientHubBase extends DurableObject<Env> {
 		result: McpHubConnectResult
 		lastError: McpServerLastError | null
 	}> {
+		const registered = await this.registerLegacyHandshake(serverId, {
+			message: 'mcp discover retrying legacy handshake',
+			attemptId: autoFailure.lastError?.attemptId ?? null,
+		})
+		if (!registered.ok) {
+			return this.keepCatalogLastError(serverId, autoFailure, registered.error)
+		}
+
+		this.clearSessionBeforeConnect(serverId)
+		const connected = await this.connectToServerSerialized(serverId)
+		if (connected.state !== 'connected') {
+			const result = await this.finishConnectResult(serverId)
+			if (result.state === 'authenticating' && result.authUrl) {
+				await this.rememberLegacyHandshakeIfActive(serverId)
+				return { result, lastError: result.lastError ?? null }
+			}
+			return this.keepCatalogLastError(serverId, autoFailure, result.error)
+		}
+		const discovered = await this.runDiscoverIfConnected(serverId, {
+			allowLegacyFallback: false,
+			attemptId: autoFailure.lastError?.attemptId,
+		})
+		if (discovered.result.state === 'ready') {
+			await this.rememberLegacyHandshakeIfActive(serverId)
+		}
+		return discovered
+	}
+
+	/**
+	 * Re-register the same server row with the 2025 `initialize` dialect,
+	 * keeping its OAuth client and static headers. A failed swap restores the
+	 * `auto` registration.
+	 */
+	private async registerLegacyHandshake(
+		serverId: string,
+		log: { message: string; attemptId?: string | null; error?: string },
+	): Promise<{ ok: true } | { ok: false; error: string | null }> {
 		const row = this.manager
 			.listServers()
 			.find((server) => server.id === serverId)
 		const existingOptions = this.manager.mcpConnections[serverId]?.options
-		if (!row || !existingOptions) {
-			return this.keepCatalogLastError(serverId, autoFailure, null)
-		}
+		if (!row || !existingOptions) return { ok: false, error: null }
 
-		console.warn('mcp discover retrying legacy handshake', {
+		console.warn(log.message, {
 			serverId,
-			attemptId: autoFailure.lastError?.attemptId ?? null,
+			attemptId: log.attemptId ?? null,
 			mcpEndpoint: sanitizePublicUrl(row.server_url),
+			...(log.error ? { error: log.error } : {}),
 		})
 
 		try {
@@ -1483,6 +1529,7 @@ class McpClientHubBase extends DurableObject<Env> {
 					}),
 				),
 			})
+			return { ok: true }
 		} catch (error) {
 			try {
 				await this.manager.removeServer(serverId).catch(() => {})
@@ -1505,33 +1552,13 @@ class McpClientHubBase extends DurableObject<Env> {
 					),
 				})
 			} catch {
-				// The incomplete auto discover lastError is the user-visible outcome.
+				// The failed auto attempt stays the user-visible outcome.
 			}
-			return this.keepCatalogLastError(
-				serverId,
-				autoFailure,
-				error instanceof Error ? error.message : String(error),
-			)
-		}
-
-		this.clearSessionBeforeConnect(serverId)
-		const connected = await this.connectToServerSerialized(serverId)
-		if (connected.state !== 'connected') {
-			const result = await this.finishConnectResult(serverId)
-			if (result.state === 'authenticating' && result.authUrl) {
-				await this.rememberLegacyHandshakeIfActive(serverId)
-				return { result, lastError: result.lastError ?? null }
+			return {
+				ok: false,
+				error: error instanceof Error ? error.message : String(error),
 			}
-			return this.keepCatalogLastError(serverId, autoFailure, result.error)
 		}
-		const discovered = await this.runDiscoverIfConnected(serverId, {
-			allowLegacyFallback: false,
-			attemptId: autoFailure.lastError?.attemptId,
-		})
-		if (discovered.result.state === 'ready') {
-			await this.rememberLegacyHandshakeIfActive(serverId)
-		}
-		return discovered
 	}
 
 	private keepCatalogLastError(
@@ -1862,7 +1889,7 @@ class McpClientHubBase extends DurableObject<Env> {
 			}
 		}
 		this.clearSessionBeforeConnect(serverId)
-		const result = await this.connectToServerSerialized(serverId)
+		const result = await this.connectToServerWithHandshakeFallback(serverId)
 		if (result.state === 'connected') {
 			return (await this.runDiscoverIfConnected(serverId)).result
 		}
@@ -2041,7 +2068,7 @@ class McpClientHubBase extends DurableObject<Env> {
 	private async lightweightReconnectServer(serverId: string) {
 		const before = await this.readTokenPresence(serverId)
 		this.clearSessionBeforeConnect(serverId)
-		const connected = await this.connectToServerSerialized(serverId)
+		const connected = await this.connectToServerWithHandshakeFallback(serverId)
 		if (connected.state === 'connected') {
 			await this.manager.discoverIfConnected(serverId, {
 				timeoutMs: mcpLightweightReconnectDiscoverTimeoutMs,
@@ -2128,6 +2155,39 @@ class McpClientHubBase extends DurableObject<Env> {
 		)
 	}
 
+	/**
+	 * `auto` connect with the same-server `initialize` retry for an HTTP
+	 * `server/discover` probe that never got a reply.
+	 */
+	private async connectToServerWithHandshakeFallback(serverId: string) {
+		const connected = await this.connectToServerSerialized(serverId)
+		return await this.retryConnectAfterSilentProbe(serverId, connected)
+	}
+
+	private async retryConnectAfterSilentProbe<
+		T extends { state: string; error?: string | null },
+	>(serverId: string, autoResult: T) {
+		if (
+			!shouldRetryLegacyHandshakeAfterProbe({
+				connectError: autoResult.error,
+				client: this.manager.mcpConnections[serverId]?.options.client,
+			})
+		) {
+			return autoResult
+		}
+		const registered = await this.registerLegacyHandshake(serverId, {
+			message: 'mcp connect retrying legacy handshake',
+			error: autoResult.error ?? undefined,
+		})
+		if (!registered.ok) return autoResult
+		this.clearSessionBeforeConnect(serverId)
+		const legacy = await this.connectToServerSerialized(serverId)
+		if (legacy.state === 'connected' || legacy.state === 'authenticating') {
+			await this.rememberLegacyHandshakeIfActive(serverId)
+		}
+		return legacy
+	}
+
 	private async connectToServerSerialized(serverId: string) {
 		const previous = this.connectLocks.get(serverId) ?? Promise.resolve()
 		let release = () => {}
@@ -2158,7 +2218,7 @@ class McpClientHubBase extends DurableObject<Env> {
 	private async connectUsingStoredOAuthTokens(serverId: string) {
 		const before = await this.readTokenPresence(serverId)
 		this.clearSessionBeforeConnect(serverId)
-		const connected = await this.connectToServerSerialized(serverId)
+		const connected = await this.connectToServerWithHandshakeFallback(serverId)
 		if (connected.state === 'connected') {
 			return (await this.runDiscoverIfConnected(serverId)).result
 		}

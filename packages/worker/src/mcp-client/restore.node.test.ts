@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { outboundMcpVersionNegotiation } from './reconnect.ts'
 import {
 	sanitizePersistedMcpServerOptions,
 	sanitizeStoredMcpSessions,
@@ -36,7 +37,7 @@ function sanitizeStoredRow(
 }
 
 const legacyClient = { versionNegotiation: { mode: 'legacy' as const } }
-const autoClient = { versionNegotiation: { mode: 'auto' } }
+const autoClient = { versionNegotiation: outboundMcpVersionNegotiation }
 
 test('restore and live session sanitization clears stale 2025 state and keeps fresh modern discoverResult', () => {
 	const stale = sanitizePersistedMcpServerOptions({
@@ -73,7 +74,7 @@ test('restore and live session sanitization clears stale 2025 state and keeps fr
 	expect(modern.discoverResult).toEqual(modernDiscoverResult)
 	expect(modern.client).toEqual({
 		capabilities: { elicitation: { form: {} } },
-		versionNegotiation: { mode: 'auto' },
+		versionNegotiation: outboundMcpVersionNegotiation,
 	})
 
 	const live = {

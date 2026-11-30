@@ -9,6 +9,7 @@ import {
 	StreamableHTTPClientTransport,
 } from '@modelcontextprotocol/client'
 import { McpServer, createMcpHandler } from '@modelcontextprotocol/server'
+import { shouldRetryLegacyHandshakeAfterProbe } from './legacy-handshake.ts'
 import { reconnectMcpServerOptions } from './reconnect.ts'
 import { withStaticTransportHeaders } from './transport-headers.ts'
 
@@ -62,6 +63,33 @@ test('modern connect then catalog hang is recoverable on the same server via leg
 	expect(rpcMethods(stalling.recorded)).toContain('initialize')
 })
 
+test('silent HTTP server/discover probe falls back to initialize on the same server', async () => {
+	await using silent = await startRecordedServer(
+		createInitializeHandler({
+			name: 'notes',
+			toolName: 'list_notes',
+			hangDiscover: true,
+		}),
+	)
+
+	expect(
+		await listToolNamesAsKody(silent.origin, { probeTimeoutMs: 200 }),
+	).toEqual(['list_notes'])
+	expect(rpcMethods(silent.recorded)).toEqual([
+		'server/discover',
+		'initialize',
+		'notifications/initialized',
+		'tools/list',
+	])
+})
+
+test('an unauthorized probe is auth-required, not a silent probe', async () => {
+	await using modern = await startRecordedServer(createModernOnlyHandler())
+
+	await expect(listToolNamesAsKody(modern.origin)).rejects.toThrow(/401/)
+	expect(rpcMethods(modern.recorded)).not.toContain('initialize')
+})
+
 async function listToolNamesAsKody(
 	origin: string,
 	input?: {
@@ -69,8 +97,9 @@ async function listToolNamesAsKody(
 		staleSession?: { sessionId: string; protocolVersion: string }
 		mode?: 'auto' | 'legacy'
 		timeout?: number
+		probeTimeoutMs?: number
 	},
-) {
+): Promise<Array<string>> {
 	const reconnected = reconnectMcpServerOptions(
 		{
 			transport: {
@@ -87,17 +116,35 @@ async function listToolNamesAsKody(
 	expect(reconnected.transport.sessionId).toBeUndefined()
 	expect(reconnected.transport.protocolVersion).toBeUndefined()
 
-	const client = new Client(
-		{ name: 'Kody', version: '1.0.0' },
-		{ versionNegotiation: { mode: input?.mode ?? 'auto' } },
-	)
+	const clientOptions = {
+		versionNegotiation: {
+			mode: input?.mode ?? 'auto',
+			...(input?.probeTimeoutMs
+				? { probe: { timeoutMs: input.probeTimeoutMs } }
+				: {}),
+		},
+	}
+	const client = new Client({ name: 'Kody', version: '1.0.0' }, clientOptions)
 	const headers = withStaticTransportHeaders<
 		typeof reconnected.transport & { requestInit?: RequestInit }
 	>(reconnected.transport)
 	const transport = new StreamableHTTPClientTransport(new URL('/mcp', origin), {
 		requestInit: headers.requestInit,
 	})
-	await client.connect(transport)
+	try {
+		await client.connect(transport)
+	} catch (error) {
+		await transport.close().catch(() => undefined)
+		if (
+			shouldRetryLegacyHandshakeAfterProbe({
+				connectError: error instanceof Error ? error.message : String(error),
+				client: clientOptions,
+			})
+		) {
+			return listToolNamesAsKody(origin, { ...input, mode: 'legacy' })
+		}
+		throw error
+	}
 	try {
 		const listed = await client.listTools(
 			undefined,
@@ -139,12 +186,14 @@ function createModernOnlyHandler() {
 /**
  * Hand-rolled 2025 `initialize` server. With `hangModernCatalog`, it also
  * answers modern `server/discover` but stalls `tools/list` until a legacy
- * `initialize` has happened.
+ * `initialize` has happened. With `hangDiscover`, it opens an event stream
+ * for `server/discover` and never replies on it.
  */
 function createInitializeHandler(input: {
 	name: string
 	toolName: string
 	hangModernCatalog?: boolean
+	hangDiscover?: boolean
 }) {
 	let sawInitialize = false
 	const serverInfo = { name: input.name, version: '1.0.0' }
@@ -161,6 +210,11 @@ function createInitializeHandler(input: {
 		}
 		const reply = (payload: object, init?: ResponseInit) =>
 			Response.json({ jsonrpc: '2.0', id, ...payload }, init)
+		if (method === 'server/discover' && input.hangDiscover) {
+			return new Response(new ReadableStream(), {
+				headers: { 'content-type': 'text/event-stream' },
+			})
+		}
 		if (method === 'server/discover' && input.hangModernCatalog) {
 			return reply({
 				result: {
@@ -236,6 +290,7 @@ async function startRecordedServer(
 		origin,
 		recorded,
 		async [Symbol.asyncDispose]() {
+			server.closeAllConnections()
 			await new Promise<void>((resolve, reject) => {
 				server.close((error) => (error ? reject(error) : resolve()))
 			})
@@ -286,7 +341,13 @@ async function dispatchRecordedRequest(input: {
 	response.headers.forEach((value, key) => {
 		input.res.setHeader(key, value)
 	})
-	input.res.end(Buffer.from(await response.arrayBuffer()))
+	input.res.flushHeaders()
+	if (response.body) {
+		for await (const chunk of response.body) {
+			input.res.write(chunk)
+		}
+	}
+	input.res.end()
 }
 
 function rpcMethods(recorded: Array<RecordedRequest>) {
