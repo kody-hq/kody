@@ -304,11 +304,13 @@ export function renameStoredContext(
 ) {
 	const stored = readStoredContext(apiUrl, ecid)
 	if (!stored || stored.name === name) return
-	writeFileSync(
-		join(contextDir(apiUrl, ecid), 'context.json'),
-		`${JSON.stringify({ ...stored, name }, null, 2)}\n`,
-		{ mode: 0o600 },
-	)
+	const path = join(contextDir(apiUrl, ecid), 'context.json')
+	// Renamed into place, so a failed write never leaves the metadata unreadable.
+	const temp = `${path}.${process.pid}.tmp`
+	writeFileSync(temp, `${JSON.stringify({ ...stored, name }, null, 2)}\n`, {
+		mode: 0o600,
+	})
+	renameSync(temp, path)
 }
 
 /** The stored context metadata, without touching its key. */
