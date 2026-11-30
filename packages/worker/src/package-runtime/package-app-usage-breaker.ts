@@ -371,12 +371,15 @@ export const gatePackageAppUsage = Effect.fn(
 		rememberBounded(lastAsyncCheckAt, scope, now)
 		input.waitUntil(
 			runEdge(
-				checkAfterResponse({
-					env: input.env,
-					scope,
-					check: input.check,
-					clock,
-				}).pipe(
+				Effect.yieldNow.pipe(
+					Effect.andThen(
+						checkAfterResponse({
+							env: input.env,
+							scope,
+							check: input.check,
+							clock,
+						}),
+					),
 					Effect.catch((error) =>
 						Effect.sync(() => {
 							console.warn(

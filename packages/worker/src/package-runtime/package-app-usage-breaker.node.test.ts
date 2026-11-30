@@ -115,9 +115,10 @@ test('closed: serves before the usage check runs, then checks after the response
 	)
 
 	await expect(t.gate({ now: start })).resolves.toBeUndefined()
-	expect(t.check).toHaveBeenCalledTimes(1)
+	await vi.waitFor(() => expect(t.check).toHaveBeenCalledTimes(1))
 	releaseCheck()
 	await t.flush()
+	expect(t.check).toHaveBeenCalledTimes(1)
 	expect(t.store.size).toBe(0)
 	expect(t.kvOps).toEqual(['get package-app-usage-breaker:v1:org-1:person-1'])
 })

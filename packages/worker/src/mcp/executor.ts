@@ -1532,12 +1532,12 @@ export function createToolDispatchers(
 						// Discard any sandbox-supplied authority field (GHSA-5fv3).
 						const { args } = takeSecretAuthorityFromCapabilityArgs(rawArgs)
 						const requestedPackageId = boundPackageId
+						if (!executionState.active) {
+							throw new Error('Execution has already completed.')
+						}
 						return runWithCapturedDynamicWorkerEvaluationContext(
 							capturedEvaluationContext,
 							() => {
-								if (!executionState.active) {
-									throw new Error('Execution has already completed.')
-								}
 								if (
 									sideEffects &&
 									!isPlatformOnlyHostSideEffectProvider(provider.name)

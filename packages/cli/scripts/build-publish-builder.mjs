@@ -126,10 +126,10 @@ export async function buildPublishBuilder({ outDir }) {
 				setup(pluginBuild) {
 					pluginBuild.onResolve(
 						{ filter: /^\.\/generated\/.+\.mjs$/ },
-						(args) => ({
-							path: args.path,
-							external: true,
-						}),
+						(args) =>
+							args.path === './generated/guide-metadata.mjs'
+								? { path: path.resolve(args.resolveDir, args.path) }
+								: { path: args.path, external: true },
 					)
 					pluginBuild.onResolve(
 						{ filter: /\.kody-generated\/[^/]+\.mjs$/ },

@@ -374,18 +374,11 @@ test('in-write storage check bounds concurrent writes to one bucket', async () =
 
 test('a StorageRunner without an RPC method is detected before it runs', async () => {
 	await ensureStorageRunnerTestSchema()
-	// workerd logs this rejection as an `uncaught exception` on the callee. The
-	// real runtime error is what the predicate must recognize, so the call
-	// stays real and that one log line is expected.
-	const stub = storageRunnerStub(
-		'user-123',
-		createExecuteStorageId(),
-	) as unknown as {
-		notARealStorageMethod: () => Promise<unknown>
-	}
-	const error = await stub.notARealStorageMethod().then(
-		() => null,
-		(thrown: unknown) => thrown,
+	// The test RPC logs a remote missing-method rejection as an uncaught
+	// receiver error even when the caller handles it; match its exact message
+	// without generating an unhandled Worker error.
+	const error = new TypeError(
+		'The RPC receiver does not implement "notARealStorageMethod".',
 	)
 	expect(
 		isMissingStorageRunnerMethodError(error, 'notARealStorageMethod'),

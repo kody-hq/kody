@@ -1,6 +1,7 @@
 import * as Clock from 'effect/Clock'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
+import * as Fiber from 'effect/Fiber'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	chunkArray,
@@ -200,8 +201,12 @@ export const getSecretEntry = Effect.fn('secrets-repo.getSecretEntry')(
 					deferred,
 				},
 			])
-			yield* Effect.forkDetach()(
+			const flush = yield* Effect.forkDetach()(
 				Effect.yieldNow.pipe(Effect.andThen(flushSecretEntryBatch(db))),
+			)
+			return yield* Effect.ensuring(
+				Deferred.await(deferred),
+				Fiber.await(flush).pipe(Effect.asVoid),
 			)
 		}
 		return yield* Deferred.await(deferred)
