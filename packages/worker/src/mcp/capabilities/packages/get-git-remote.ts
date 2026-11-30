@@ -47,6 +47,10 @@ import {
 	assertPublishedPackageSourceRepoHead,
 	assertRestorablePackageSourceSnapshot,
 } from '#worker/repo/source-safety-policy.ts'
+import {
+	describeKodyAuthoredCommit,
+	getKodyAuthoredPublishedCommit,
+} from '#worker/package-codemods/kody-commit.ts'
 import { createStubSavedPackage } from './create-stub-package.ts'
 import { resolveOwnedPackageSource } from './resolve-package-source.ts'
 
@@ -95,6 +99,17 @@ const outputSchema = z.toJSONSchema(
 		expires_at: z.string(),
 		git_author: gitAuthorIdentitySchema,
 		setup_commands: z.array(z.string()),
+		kody_commit: z
+			.object({
+				commit: z.string(),
+				codemod_id: z.string(),
+				written_at: z.string(),
+				message: z.string(),
+			})
+			.nullable()
+			.describe(
+				'Set when Kody, not the owner, wrote the published commit (a platform codemod). An existing local clone does not have it: fetch and merge it before pushing, or the push is not a fast-forward.',
+			),
 	}),
 ) as Record<string, unknown>
 
@@ -310,6 +325,11 @@ export const getGitRemoteCapability = defineDomainCapability(
 					`git -c http.extraHeader=${shellQuote(gitExtraHeader)} push kody HEAD:${shellQuote(sourceHead.defaultBranch)}`,
 				)
 			}
+			const kodyCommit = await getKodyAuthoredPublishedCommit(ctx.env.APP_DB, {
+				userId: owner.ownerUserId,
+				packageId,
+				publishedCommit: source.published_commit ?? null,
+			})
 			return {
 				package_id: packageId,
 				kody_id: kodyId,
@@ -325,6 +345,9 @@ export const getGitRemoteCapability = defineDomainCapability(
 				expires_at: token.expiresAt,
 				git_author: gitAuthor,
 				setup_commands: setupCommands,
+				kody_commit: kodyCommit
+					? { ...kodyCommit, message: describeKodyAuthoredCommit(kodyCommit) }
+					: null,
 			}
 		},
 	},

@@ -20,6 +20,19 @@ export async function ensureCommunityFlowSchema(db: D1Database) {
 	await ensureUserStorageBucketsTestSchema(db)
 	await ensureSecretBucketsTestSchema(db)
 	const statements = [
+		`CREATE TABLE IF NOT EXISTS package_codemod_runs (
+			id TEXT PRIMARY KEY NOT NULL,
+			codemod_id TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS package_codemod_run_items (
+			id TEXT PRIMARY KEY NOT NULL,
+			run_id TEXT NOT NULL,
+			user_id TEXT NOT NULL,
+			package_id TEXT NOT NULL,
+			status TEXT NOT NULL,
+			after_commit TEXT,
+			updated_at TEXT NOT NULL
+		)`,
 		`CREATE TABLE IF NOT EXISTS saved_packages (
 			id TEXT PRIMARY KEY NOT NULL,
 			user_id TEXT NOT NULL,
