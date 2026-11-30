@@ -218,17 +218,6 @@ export const featureFlagDefinitions = [
 		// metric; the readout is the codemod rescan and credential_need_undeclared errors.
 	},
 	{
-		key: 'credential-allowed-packages-safety-window',
-		removeWhen:
-			'The issue #4129 30-day safety window has closed; delete the flag and gate sites.',
-		reviewBy: '2026-12-01',
-		defaultEnabled: true,
-		description:
-			"Global switch (audience and rollout are ignored) for the issue #4129 30-day safety window before allowed-packages enforcement cutover. While on and inside the window, nothing is refused for a self-authored or adopted package that a user credential's non-empty allowed-packages list leaves out. The use is allowed with a log line (credential_allowed_packages_safety_window_allow) and keeps its would-block marker; the allowed-packages list is never written, so an owner's removal sticks. The owner is never notified. From cutover the rule is strict whether or not this flag is on. Delete the flag and gate sites once the window has closed.",
-		// Intentionally no successMetric: a credential authority boundary, not
-		// a product experiment; the readout is the safety_window_allow log lines and would-block markers.
-	},
-	{
 		key: 'desktop-install-package-apps',
 		removeWhen:
 			'Installing package apps as desktop apps is on for everyone, or we drop it; delete the flag and every gate site.',
@@ -260,9 +249,6 @@ export const packageWasmModulesFlagKey =
 
 export const credentialNeedEnforcementFlagKey =
 	'credential-need-enforcement' satisfies FeatureFlagKey
-
-export const credentialAllowedPackagesSafetyWindowFlagKey =
-	'credential-allowed-packages-safety-window' satisfies FeatureFlagKey
 
 export const featureFlagKeys: ReadonlyArray<FeatureFlagKey> =
 	featureFlagDefinitions.map((definition) => definition.key)
