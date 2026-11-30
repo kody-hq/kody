@@ -80,16 +80,18 @@ jobs:
           node packages/desktop/scripts/release-inputs.cjs --inputs
           "$PUBLISHED_SOURCE" "$SOURCE_SHA"
       # Only bundled workspace modules changed: build the CLI at both commits
-      # and skip when the bundles match. A failed install fails that build,
-      # which releases.
+      # and skip when the bundles match. If setup or install fails, the build
+      # comparison does not run and the decision below releases.
       - uses: actions/setup-node@v6
+        id: node
         if: steps.inputs.outputs.reason == 'bundled-only'
         continue-on-error: true
         with:
           node-version: 26
           package-manager-cache: false
       - name: Run npm ci
-        if: steps.inputs.outputs.reason == 'bundled-only'
+        id: install
+        if: steps.node.outcome == 'success'
         continue-on-error: true
         uses: ./.github/actions/npm-ci
         with:
@@ -98,7 +100,7 @@ jobs:
           retry: 'true'
       - name: Compare CLI builds with the published source
         id: built
-        if: steps.inputs.outputs.reason == 'bundled-only'
+        if: steps.install.outcome == 'success'
         env:
           PUBLISHED_SOURCE: ${{ steps.version.outputs.source }}
           SOURCE_SHA: ${{ github.sha }}
