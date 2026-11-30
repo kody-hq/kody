@@ -270,8 +270,14 @@ export class PromiseLruCache<T> {
 			const now = yield* Clock.currentTimeMillis
 			// A Deferred would resume waiters synchronously in the owner's
 			// request, which cannot enter another request's Effect async context.
-			const { promise: pending, resolve: settle } =
-				Promise.withResolvers<Exit.Exit<T, unknown>>()
+			const { promise: pending, resolve: settle } = (
+				Promise as PromiseConstructor & {
+					withResolvers<A>(): {
+						promise: Promise<A>
+						resolve: (value: A) => void
+					}
+				}
+			).withResolvers<Exit.Exit<T, unknown>>()
 			const entry: PromiseLruCacheEntry<T> = {
 				expiresAt: now + this.ttlMs,
 				pending,
