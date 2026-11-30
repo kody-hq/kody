@@ -7,16 +7,8 @@ import {
 	buildJobInspectionOutput,
 	buildJobManagerDebugOutput,
 } from '#mcp/capabilities/jobs/shared.ts'
-import {
-	hydrateJobViewFromRunLog,
-	hydrateJobViewsFromRunLog,
-} from '#worker/jobs/job-run-observability-hydrate.ts'
-import { jobsData } from '#worker/jobs/jobs-data.ts'
-import {
-	getJobManagerDebugState,
-	type JobManagerDebugState,
-} from '#worker/jobs/manager-client.ts'
-import { toJobView } from '#worker/jobs/schedule.ts'
+import { inspectJobsForUser } from '#worker/jobs/inspect.ts'
+import type { JobManagerDebugState } from '#worker/jobs/manager-client.ts'
 import {
 	packageIdFromJobId,
 	requirePackageIdFromJobId,
@@ -250,35 +242,26 @@ export async function loadAccountJobsData(input: {
 	const teamOrg = userId !== personalId
 	const selectedJobId = input.selectedJobId
 	const page = Math.max(1, Math.floor(input.page ?? 1))
-	const store = jobsData(input.env)
-	const [rows, alarm, selectedRow] = await Promise.all([
-		store.listJobsForUser({
-			userId,
-			limit: accountJobsPageSize + 1,
-			offset: (page - 1) * accountJobsPageSize,
-		}),
-		getJobManagerDebugState({ env: input.env, userId }),
-		selectedJobId ? store.getJobById({ userId, jobId: selectedJobId }) : null,
-	])
-	const pageRows = rows.slice(0, accountJobsPageSize)
-	const packageIds = [...pageRows, ...(selectedRow ? [selectedRow] : [])]
-		.map((row) => packageIdFromJobId(row.record.id))
+	const inspection = await inspectJobsForUser({
+		env: input.env,
+		userId,
+		limit: accountJobsPageSize + 1,
+		offset: (page - 1) * accountJobsPageSize,
+		includeJobId: selectedJobId,
+	})
+	const jobs = inspection.jobs.slice(0, accountJobsPageSize)
+	const selectedRecord = selectedJobId
+		? (jobs.find((job) => job.id === selectedJobId) ??
+			inspection.includedJob ??
+			null)
+		: null
+	const packageIds = [...jobs, ...(selectedRecord ? [selectedRecord] : [])]
+		.map((job) => packageIdFromJobId(job.id))
 		.filter((id) => id !== null)
-	const [jobs, selectedRecord, savedPackages] = await Promise.all([
-		hydrateJobViewsFromRunLog({
-			env: input.env,
-			userId,
-			jobs: pageRows.map((row) => toJobView(row.record)),
-		}),
-		selectedRow
-			? hydrateJobViewFromRunLog({
-					env: input.env,
-					userId,
-					job: toJobView(selectedRow.record),
-				})
-			: null,
-		listSavedPackagesByIds(input.env.APP_DB, { userId, packageIds }),
-	])
+	const savedPackages = await listSavedPackagesByIds(input.env.APP_DB, {
+		userId,
+		packageIds,
+	})
 	const packagesById = new Map(
 		savedPackages.map((savedPackage) => [
 			savedPackage.id,
@@ -292,7 +275,7 @@ export async function loadAccountJobsData(input: {
 		jobs: jobs.map((job) => toListItem(job, packagesById)),
 		page,
 		pageSize: accountJobsPageSize,
-		hasNextPage: rows.length > accountJobsPageSize,
+		hasNextPage: inspection.jobs.length > accountJobsPageSize,
 		selectedJob: selectedRecord
 			? await toDetail({
 					env: input.env,
@@ -303,6 +286,6 @@ export async function loadAccountJobsData(input: {
 				})
 			: null,
 		selectedJobId,
-		alarm: toAlarm(alarm),
+		alarm: toAlarm(inspection.alarm),
 	}
 }
