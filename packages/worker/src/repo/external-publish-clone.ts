@@ -349,28 +349,30 @@ export async function cloneExternalPublishWorkspace(input: {
 					) {
 						return response
 					}
+					// One pass over the body: on Workers it is the response
+					// ReadableStream, and a second `for await` asks it for another
+					// reader while the first still holds the lock.
 					response.body = (async function* () {
 						for await (const chunk of body) {
 							scanner.push(chunk)
+							if (scanner.responseBytes > cloneSizeScanMaxBytes) break
 							if (
-								scanner.responseBytes > externalPublishCloneMaxResponseBytes
+								scanner.responseBytes <= externalPublishCloneMaxResponseBytes
 							) {
-								for await (const rest of body) {
-									scanner.push(rest)
-									if (scanner.responseBytes > cloneSizeScanMaxBytes) break
-								}
-								cloneRefusal = new McpCallerError(
-									buildExternalPublishCloneTooLargeMessage({
-										branch: input.branch,
-										commit: input.checkoutCommit,
-										responseBytes: externalPublishCloneMaxResponseBytes,
-										limitBytes: externalPublishCloneMaxResponseBytes,
-										largest: scanner.largestFiles(largestFileHintCount),
-									}),
-								)
-								throw cloneRefusal
+								yield chunk
 							}
-							yield chunk
+						}
+						if (scanner.responseBytes > externalPublishCloneMaxResponseBytes) {
+							cloneRefusal = new McpCallerError(
+								buildExternalPublishCloneTooLargeMessage({
+									branch: input.branch,
+									commit: input.checkoutCommit,
+									responseBytes: externalPublishCloneMaxResponseBytes,
+									limitBytes: externalPublishCloneMaxResponseBytes,
+									largest: scanner.largestFiles(largestFileHintCount),
+								}),
+							)
+							throw cloneRefusal
 						}
 					})()
 					return response
