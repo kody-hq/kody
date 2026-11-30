@@ -10,9 +10,8 @@ import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { publishedPublishChecksAreCurrent } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
 import {
-	kodyPublishedBranchName,
+	resolveArtifactSourceBranchTip,
 	resolveArtifactSourceHead,
-	resolveArtifactSourceKodyPublishedTip,
 } from '#worker/repo/artifacts.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { readPublishGitNoteFromArtifactsRepo } from '#worker/repo/publish-git-notes.ts'
@@ -109,6 +108,34 @@ function rebuiltOutcome<State extends object>(
 	}
 }
 
+async function resolveCodemodBranchForPublishedCommit(input: {
+	env: Env
+	packageId: string
+	repoId: string
+	publishedCommit: string
+}): Promise<string | null> {
+	const migration = await input.env.APP_DB.prepare(
+		`SELECT runs.codemod_id
+		FROM package_codemod_run_items AS items
+		JOIN package_codemod_runs AS runs ON runs.id = items.run_id
+		WHERE items.package_id = ? AND items.proposed_commit = ?
+		ORDER BY items.created_at DESC
+		LIMIT 1`,
+	)
+		.bind(input.packageId, input.publishedCommit)
+		.first<{ codemod_id: string }>()
+	if (!migration) return null
+	const branch = `kody/codemod-${migration.codemod_id}`
+	const tip = await withDeadline(
+		{
+			label: 'artifacts.source_branch_tip',
+			timeoutMs: outboundTimeoutMs.artifacts,
+		},
+		() => resolveArtifactSourceBranchTip(input.env, input.repoId, branch),
+	)
+	return tip === input.publishedCommit ? branch : null
+}
+
 async function resumePackage(input: {
 	env: Env
 	baseUrl: string
@@ -136,8 +163,7 @@ async function resumePackage(input: {
 	if (!publishedCommit) return { ...base, outcome: 'skipped_unpublished' }
 	const withCommit = { ...base, publishedCommit }
 	try {
-		// Only the live tip is finished; the source itself is never moved. A
-		// published-only codemod publish lives on kody-published, not HEAD.
+		// Only the live tip is finished; the source itself is never moved.
 		const head = await withDeadline(
 			{
 				label: 'artifacts.source_head',
@@ -148,13 +174,13 @@ async function resumePackage(input: {
 		const branch =
 			head.commit === publishedCommit
 				? null
-				: (await resolveArtifactSourceKodyPublishedTip(
-							input.env,
-							source.repo_id,
-					  )) === publishedCommit
-					? kodyPublishedBranchName
-					: undefined
-		if (branch === undefined) {
+				: await resolveCodemodBranchForPublishedCommit({
+						env: input.env,
+						packageId: input.packageId,
+						repoId: source.repo_id,
+						publishedCommit,
+					})
+		if (head.commit !== publishedCommit && branch == null) {
 			return { ...withCommit, outcome: 'skipped_head_differs' }
 		}
 		const ownerUserId = source.user_id
@@ -268,7 +294,7 @@ export const adminPublishFinalizeResumeCapability = defineDomainCapability(
 		name: 'adminPublishFinalizeResume',
 		contextRuns: 'deny',
 		description:
-			'Finish an interrupted publish of the live published commit for specific saved packages: a publish that moved published_commit but died (Durable Object reset or CPU limit) before the credential stamp, package projection and job attribution, publish note, and bundle artifacts landed. Re-runs checks and those steps at the current published commit only (a sealed commit with attributed jobs and a publish note skips straight to the artifact rebuild); never moves the source or published_commit, and skips packages whose published_commit is neither the Artifacts HEAD nor the kody-published tip (published-only codemod publishes). dryRun default is true (reports sealed, stale job count, whether the publish note exists, and unbuilt bundle artifact targets).',
+			'Finish an interrupted publish of the live published commit for specific saved packages: a publish that moved published_commit but died (Durable Object reset or CPU limit) before the credential stamp, package projection and job attribution, publish note, and bundle artifacts landed. Re-runs checks and those steps at the current published commit only (a sealed commit with attributed jobs and a publish note skips straight to the artifact rebuild); never moves the source or published_commit, and skips packages whose published commit is neither the Artifacts HEAD nor a matching kody/codemod branch recorded in the migration ledger. dryRun default is true (reports sealed, stale job count, whether the publish note exists, and unbuilt bundle artifact targets).',
 		keywords: [
 			'admin',
 			'package',

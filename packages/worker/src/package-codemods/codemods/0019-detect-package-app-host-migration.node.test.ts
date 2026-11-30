@@ -180,10 +180,6 @@ test('0019 never rewrites and never leaks source into findings', async () => {
 	expect(result.needsManual[0]?.message).not.toMatch(/acme|notes|hunter2/)
 })
 
-test('0019 scans the published tree so drifted apps are inventoried', () => {
-	expect(detectPackageAppHostMigrationCodemod.applyMode).toBe('published-only')
-})
-
 test('0019 reports declared kody.webhooks so receiver matches can be told apart', async () => {
 	const receiver = { 'hook.ts': 'request.headers.get("x-github-event")' }
 	expect(

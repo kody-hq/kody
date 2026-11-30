@@ -44,6 +44,7 @@ export type PackageCodemodRunItemRecord = {
 	status: string
 	beforeCommit: string | null
 	afterCommit: string | null
+	proposedCommit: string | null
 	changedPaths: Array<string>
 	findings: Array<PackageCodemodFinding>
 	checkSummaryJson: string | null
@@ -60,8 +61,8 @@ const runSelectColumns = `id, codemod_id, mode, scope_user_id, initiated_by_user
 
 const itemSelectColumns = `id, run_id, user_id, package_id, kody_id, status,
 	before_commit, after_commit, changed_paths_json, findings_json,
-	check_summary_json, error, revert_snapshot_key, owner_detail_json, created_at,
-	updated_at`
+	proposed_commit, check_summary_json, error, revert_snapshot_key,
+	owner_detail_json, created_at, updated_at`
 
 const maxFindingsStored = 50
 const maxChangedPathsStored = 200
@@ -161,6 +162,8 @@ function mapItemRow(row: Record<string, unknown>): PackageCodemodRunItemRecord {
 			row['before_commit'] == null ? null : String(row['before_commit']),
 		afterCommit:
 			row['after_commit'] == null ? null : String(row['after_commit']),
+		proposedCommit:
+			row['proposed_commit'] == null ? null : String(row['proposed_commit']),
 		changedPaths: parseJsonArray<string>(
 			row['changed_paths_json'] == null
 				? '[]'
@@ -425,6 +428,7 @@ export async function insertPackageCodemodRunItem(
 		status: string
 		beforeCommit?: string | null
 		afterCommit?: string | null
+		proposedCommit?: string | null
 		changedPaths?: Array<string>
 		findings?: Array<PackageCodemodFinding>
 		checkSummaryJson?: string | null
@@ -451,9 +455,9 @@ export async function insertPackageCodemodRunItem(
 			`INSERT INTO package_codemod_run_items (
 				id, run_id, user_id, package_id, kody_id, status,
 				before_commit, after_commit, changed_paths_json, findings_json,
-				check_summary_json, error, revert_snapshot_key, owner_detail_json,
-				created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				proposed_commit, check_summary_json, error, revert_snapshot_key,
+				owner_detail_json, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		)
 		.bind(
 			input.id,
@@ -466,6 +470,7 @@ export async function insertPackageCodemodRunItem(
 			input.afterCommit ?? null,
 			changedPathsJson,
 			findingsJson,
+			input.proposedCommit ?? null,
 			checkSummaryJson,
 			error,
 			revertSnapshotKey,
@@ -483,6 +488,7 @@ export async function insertPackageCodemodRunItem(
 		status: input.status,
 		beforeCommit: input.beforeCommit ?? null,
 		afterCommit: input.afterCommit ?? null,
+		proposedCommit: input.proposedCommit ?? null,
 		changedPaths: parseJsonArray<string>(changedPathsJson),
 		findings: parseJsonArray<PackageCodemodFinding>(findingsJson),
 		checkSummaryJson,
@@ -501,6 +507,7 @@ export async function updatePackageCodemodRunItem(
 		status?: string
 		beforeCommit?: string | null
 		afterCommit?: string | null
+		proposedCommit?: string | null
 		changedPaths?: Array<string>
 		findings?: Array<PackageCodemodFinding>
 		checkSummaryJson?: string | null
@@ -522,6 +529,10 @@ export async function updatePackageCodemodRunItem(
 	if (input.afterCommit !== undefined) {
 		updates.push('after_commit = ?')
 		params.push(input.afterCommit)
+	}
+	if (input.proposedCommit !== undefined) {
+		updates.push('proposed_commit = ?')
+		params.push(input.proposedCommit)
 	}
 	if (input.changedPaths !== undefined) {
 		updates.push('changed_paths_json = ?')
@@ -603,6 +614,59 @@ export async function hasPackageCodemodRunItemForPackage(
 			LIMIT 1`,
 		)
 		.bind(input.runId, input.packageId)
+		.first<{ found: number }>()
+	return row != null
+}
+
+export async function getLatestPackageCodemodRunItemForCodemod(
+	db: D1Database,
+	input: { packageId: string; codemodId: string },
+): Promise<{
+	id: string
+	status: string
+	beforeCommit: string | null
+	afterCommit: string | null
+	proposedCommit: string | null
+} | null> {
+	const row = await db
+		.prepare(
+			`SELECT items.id, items.status, items.before_commit,
+				items.after_commit, items.proposed_commit
+			FROM package_codemod_run_items AS items
+			JOIN package_codemod_runs AS runs ON runs.id = items.run_id
+			WHERE items.package_id = ? AND runs.codemod_id = ?
+			ORDER BY items.created_at DESC, items.id DESC
+			LIMIT 1`,
+		)
+		.bind(input.packageId, input.codemodId)
+		.first<Record<string, unknown>>()
+	if (!row) return null
+	return {
+		id: String(row['id']),
+		status: String(row['status']),
+		beforeCommit:
+			row['before_commit'] == null ? null : String(row['before_commit']),
+		afterCommit:
+			row['after_commit'] == null ? null : String(row['after_commit']),
+		proposedCommit:
+			row['proposed_commit'] == null ? null : String(row['proposed_commit']),
+	}
+}
+
+export async function hasDeclinedPackageCodemodRunItem(
+	db: D1Database,
+	input: { packageId: string; codemodId: string },
+): Promise<boolean> {
+	const row = await db
+		.prepare(
+			`SELECT 1 AS found
+			FROM package_codemod_run_items AS items
+			JOIN package_codemod_runs AS runs ON runs.id = items.run_id
+			WHERE items.package_id = ? AND runs.codemod_id = ?
+				AND items.status = 'declined'
+			LIMIT 1`,
+		)
+		.bind(input.packageId, input.codemodId)
 		.first<{ found: number }>()
 	return row != null
 }

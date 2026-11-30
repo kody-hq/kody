@@ -275,6 +275,8 @@ export type RepoSessionRpc = {
 		expectedPackageScope?: string
 		allowLockedPublish?: boolean
 		credentialNeedsApproved?: boolean
+		requirePackageDocs?: boolean
+		enforceCredentialStamp?: boolean
 		requestedByUserId?: string | null
 		deferBundleCheckToRebuild?: boolean
 		uploadedBuildId?: string

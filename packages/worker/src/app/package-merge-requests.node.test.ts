@@ -163,6 +163,7 @@ vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
 		callMock(mockModule.repoSessionRpc, args),
 }))
 vi.mock('#worker/package-capabilities/merge-requests-repo.ts', () => ({
+	KODY_PACKAGE_MIGRATION_ACTOR_ID: 'kody',
 	getPackageMergeRequest: (...args: Array<unknown>) =>
 		callMock(mockModule.getPackageMergeRequest, args),
 	getPackageMergeRequestForOwner: (...args: Array<unknown>) =>

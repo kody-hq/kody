@@ -316,6 +316,8 @@ type RepoExternalRefPublishInput = {
 	expectedPackageScope?: string
 	allowLockedPublish?: boolean
 	credentialNeedsApproved?: boolean
+	requirePackageDocs?: boolean
+	enforceCredentialStamp?: boolean
 	requestedByUserId?: string | null
 	publisherRequest?: RequestContext | null
 	deferBundleCheckToRebuild?: boolean
@@ -5147,6 +5149,8 @@ class RepoSessionBase extends DurableObject<Env> {
 				expectedPackageScope: input.expectedPackageScope,
 				allowLockedPublish: input.allowLockedPublish,
 				credentialNeedsApproved: input.credentialNeedsApproved,
+				requirePackageDocs: input.requirePackageDocs,
+				enforceCredentialStamp: input.enforceCredentialStamp,
 				requestedByUserId: input.requestedByUserId,
 				publisherRequest: input.publisherRequest ?? null,
 				phaseTimings,

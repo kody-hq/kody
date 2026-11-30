@@ -1,354 +1,183 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
-import type * as ExternalPublish from './external-publish.ts'
-import type * as PublishGitNotes from './publish-git-notes.ts'
+import { beforeEach, expect, test, vi } from 'vitest'
 
-const mockModule = vi.hoisted(() => ({
-	getEntitySourceById: vi.fn(),
-	resolveArtifactSourceRepo: vi.fn(),
-	finalizePublishedEntitySource: vi.fn<
-		typeof ExternalPublish.finalizePublishedEntitySource
-	>(async () => undefined),
-	writeArtifactSourceSnapshot: vi.fn(async () => ({
-		published_commit: 'commit-loopback-1',
-		files: {} as Record<string, string>,
-	})),
-	attachPublishGitNoteBestEffort: vi.fn(async () => undefined),
-	buildPublishGitNote: vi.fn(
-		(input: Parameters<typeof PublishGitNotes.buildPublishGitNote>[0]) => ({
-			v: 1 as const,
-			publishedAt: '2026-10-12T00:00:00.000Z',
-			publishedBy: input.publishedBy,
-			sourceId: input.source.id,
-			entityKind: input.source.entity_kind,
-			entityId: input.source.entity_id,
-			repoId: input.source.repo_id,
-			commit: input.commit,
-		}),
+const mocks = vi.hoisted(() => ({
+	buildArtifactsGitAuth: vi.fn(() => ({ username: 'x', password: 'token' })),
+	buildAuthenticatedArtifactsRemote: vi.fn(
+		() => 'https://x:token@artifacts.example/repo.git',
 	),
-	loopback: false,
-	hasArtifactsAccess: () => true,
+	hasArtifactsAccess: vi.fn(() => true),
+	isSnapshotOnlyArtifactsRemote: vi.fn(() => false),
+	resolveArtifactSourceRepo: vi.fn(),
+	runArtifactsGitWithRetry: vi.fn(async (operation: () => Promise<unknown>) =>
+		operation(),
+	),
+	wrapArtifactsGitHttpError: vi.fn((input: { error: unknown }) => input.error),
+	getEntitySourceById: vi.fn(),
+	loadIsomorphicGit: vi.fn(),
+	createEphemeralGitWorkspace: vi.fn(),
 	git: {
-		init: vi.fn(async () => undefined),
-		addRemote: vi.fn(async () => undefined),
-		fetch: vi.fn(async () => undefined),
-		checkout: vi.fn(async () => undefined),
-		listFiles: vi.fn(async () => ['package.json']),
-		remove: vi.fn(async () => undefined),
-		add: vi.fn(async () => undefined),
-		statusMatrix: vi.fn(
-			async () =>
-				[['package.json', 1, 2, 2]] as Array<[string, number, number, number]>,
-		),
-		commit: vi.fn(async () => 'commit-new-published'),
-		branch: vi.fn(async () => undefined),
-		push: vi.fn(async (_input: Record<string, unknown>) => undefined),
-		resolveRef: vi.fn(async () => 'commit-remote-tip'),
-		isDescendent: vi.fn(async () => false),
+		init: vi.fn(),
+		addRemote: vi.fn(),
+		fetch: vi.fn(),
+		branch: vi.fn(),
+		checkout: vi.fn(),
+		listFiles: vi.fn(),
+		remove: vi.fn(),
+		add: vi.fn(),
+		statusMatrix: vi.fn(),
+		commit: vi.fn(),
+		push: vi.fn(),
 	},
-	http: {},
-	ephemeralFs: {
-		writeFileBytes: vi.fn(async () => undefined),
-		mkdir: vi.fn(async () => undefined),
-		rm: vi.fn(async () => undefined),
+	filesystem: {
+		rm: vi.fn(),
+		mkdir: vi.fn(),
+		writeFileBytes: vi.fn(),
 	},
-	ephemeralWorkspaceFs: {},
 }))
 
+vi.mock('./artifacts.ts', () => ({
+	buildArtifactsGitAuth: (...args: Array<unknown>) =>
+		mocks.buildArtifactsGitAuth(...args),
+	buildAuthenticatedArtifactsRemote: (...args: Array<unknown>) =>
+		mocks.buildAuthenticatedArtifactsRemote(...args),
+	hasArtifactsAccess: (...args: Array<unknown>) =>
+		mocks.hasArtifactsAccess(...args),
+	isSnapshotOnlyArtifactsRemote: (...args: Array<unknown>) =>
+		mocks.isSnapshotOnlyArtifactsRemote(...args),
+	resolveArtifactSourceRepo: (...args: Array<unknown>) =>
+		mocks.resolveArtifactSourceRepo(...args),
+}))
+vi.mock('./artifacts-git-retry.ts', () => ({
+	runArtifactsGitWithRetry: (...args: Array<unknown>) =>
+		mocks.runArtifactsGitWithRetry(...args),
+	wrapArtifactsGitHttpError: (...args: Array<unknown>) =>
+		mocks.wrapArtifactsGitHttpError(...args),
+}))
+vi.mock('./ephemeral-git-workspace.ts', () => ({
+	createEphemeralGitWorkspace: (...args: Array<unknown>) =>
+		mocks.createEphemeralGitWorkspace(...args),
+}))
 vi.mock('./entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
-		mockModule.getEntitySourceById(...args),
+		mocks.getEntitySourceById(...args),
 }))
-
-vi.mock('./artifacts.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('./artifacts.ts')>()
-	return {
-		...actual,
-		hasArtifactsAccess: () => mockModule.hasArtifactsAccess(),
-		isSnapshotOnlyArtifactsRemote: (_env?: unknown, _remote?: string) =>
-			mockModule.loopback,
-		resolveArtifactSourceRepo: (...args: Array<unknown>) =>
-			mockModule.resolveArtifactSourceRepo(...args),
-		buildArtifactsGitAuth: () => ({ username: 'x', password: 'token' }),
-		buildAuthenticatedArtifactsRemote: (input: { remote: string }) =>
-			input.remote,
-	}
-})
-
-vi.mock('./artifact-source-snapshot.ts', () => ({
-	writeArtifactSourceSnapshot: mockModule.writeArtifactSourceSnapshot,
-}))
-
-vi.mock('./external-publish.ts', () => ({
-	finalizePublishedEntitySource: (
-		...args: Parameters<typeof ExternalPublish.finalizePublishedEntitySource>
-	) => mockModule.finalizePublishedEntitySource(...args),
-}))
-
-vi.mock('./publish-git-notes.ts', () => ({
-	attachPublishGitNoteBestEffort: mockModule.attachPublishGitNoteBestEffort,
-	buildPublishGitNote: mockModule.buildPublishGitNote,
-}))
-
 vi.mock('./isomorphic-git-lazy.ts', () => ({
-	loadIsomorphicGit: async () => ({
-		git: mockModule.git,
-		http: mockModule.http,
-		createGit: vi.fn(),
-	}),
+	loadIsomorphicGit: (...args: Array<unknown>) =>
+		mocks.loadIsomorphicGit(...args),
 }))
 
-vi.mock('./ephemeral-git-workspace.ts', () => ({
-	createEphemeralGitWorkspace: () => ({
-		fs: mockModule.ephemeralWorkspaceFs,
-		filesystem: mockModule.ephemeralFs,
-		dir: '/repo',
-	}),
-}))
+const { writePackageCodemodBranch } = await import('./published-source-sync.ts')
 
-vi.mock('./artifacts-git-retry.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('./artifacts-git-retry.ts')>()
-	return {
-		...actual,
-		runArtifactsGitWithRetry: async <T>(fn: () => Promise<T>) => fn(),
-		wrapArtifactsGitHttpError: (input: {
-			operation: string
-			error: unknown
-		}) =>
-			input.error instanceof Error
-				? input.error
-				: new Error(String(input.error)),
-	}
+const userId = ownerIdFromStored('owner-1')
+const env = {
+	APP_DB: { prepare: vi.fn() },
+	BUNDLE_ARTIFACTS_KV: {},
+} as unknown as Env
+
+beforeEach(() => {
+	vi.clearAllMocks()
+	mocks.getEntitySourceById.mockResolvedValue({
+		id: 'source-1',
+		user_id: userId,
+		entity_kind: 'package',
+		repo_id: 'repo-1',
+		published_commit: 'commit-published',
+	})
+	mocks.resolveArtifactSourceRepo.mockResolvedValue({
+		info: vi.fn().mockResolvedValue({
+			remote: 'https://artifacts.example/repo.git',
+		}),
+		createToken: vi.fn().mockResolvedValue({ plaintext: 'token' }),
+	})
+	mocks.loadIsomorphicGit.mockResolvedValue({
+		git: mocks.git,
+		http: {},
+	})
+	mocks.createEphemeralGitWorkspace.mockReturnValue({
+		fs: {},
+		dir: '/workspace',
+		filesystem: mocks.filesystem,
+	})
+	mocks.git.listFiles.mockResolvedValue(['index.ts'])
+	mocks.git.statusMatrix.mockResolvedValue([['index.ts', 1, 2, 2]])
+	mocks.git.commit.mockResolvedValue('commit-codemod')
+	mocks.git.push.mockResolvedValue(undefined)
 })
 
-const {
-	kodyPublishedBranchName,
-	kodyPublishedRef,
-	syncPublishedSourceSnapshotOnly,
-} = await import('./published-source-sync.ts')
-
-const sourceRow = {
-	id: 'source-1',
-	user_id: ownerIdFromStored('user-1'),
-	entity_kind: 'package' as const,
-	entity_id: 'pkg-1',
-	repo_id: 'repo-1',
-	published_commit: 'commit-published',
-	indexed_commit: 'commit-published',
-	manifest_path: 'package.json',
-	source_root: '/',
-	last_external_check_at: null,
-	external_check_until: null,
-	created_at: '2026-10-01T00:00:00.000Z',
-	updated_at: '2026-10-01T00:00:00.000Z',
-}
-
-function createEnv() {
-	return {
-		APP_DB: { prepare: () => ({}) } as unknown as D1Database,
-		BUNDLE_ARTIFACTS_KV: {} as KVNamespace,
-	} as Env
-}
-
-function setupRepoAccess(remote = 'https://artifacts.example/git/repo-1.git') {
-	mockModule.resolveArtifactSourceRepo.mockResolvedValue({
-		info: async () => ({ remote, defaultBranch: 'main' }),
-		createToken: async () => ({ plaintext: 'art_token' }),
-	})
-}
-
-test('syncPublishedSourceSnapshotOnly pushes kody-published and finalizes without touching default branch', async () => {
-	mockModule.getEntitySourceById.mockResolvedValue(sourceRow)
-	setupRepoAccess()
-	mockModule.loopback = false
-	mockModule.git.push.mockClear()
-	mockModule.finalizePublishedEntitySource.mockClear()
-
-	const commit = await syncPublishedSourceSnapshotOnly({
-		env: createEnv(),
-		userId: ownerIdFromStored('user-1'),
-		baseUrl: 'https://kody.codes',
+test('writes a Kody branch commit parented by published_commit without updating main', async () => {
+	const commit = await writePackageCodemodBranch({
+		env,
+		userId,
 		sourceId: 'source-1',
-		files: { 'package.json': '{"name":"@user/pkg"}\n' },
+		files: { 'index.ts': 'export const migrated = true\n' },
+		editPaths: ['index.ts'],
 		expectedPublishedCommit: 'commit-published',
-		commitMessage: 'codemod(0012): add url-secret verification',
+		branch: 'kody/codemod-0019',
+		commitMessage: 'codemod(0019): migrate package\n\nKody-Migration: 0019',
 	})
 
-	expect(commit).toBe('commit-new-published')
-	expect(mockModule.git.branch).toHaveBeenCalledWith(
+	expect(commit).toBe('commit-codemod')
+	expect(mocks.git.fetch).toHaveBeenCalledWith(
+		expect.objectContaining({ ref: 'commit-published' }),
+	)
+	expect(mocks.git.branch).toHaveBeenNthCalledWith(
+		1,
 		expect.objectContaining({
-			ref: kodyPublishedBranchName,
-			object: 'commit-new-published',
+			ref: 'codemod-source-checkout',
+			object: 'commit-published',
+		}),
+	)
+	expect(mocks.git.checkout).toHaveBeenCalledWith(
+		expect.objectContaining({ ref: 'codemod-source-checkout' }),
+	)
+	expect(mocks.git.commit).toHaveBeenCalledWith(
+		expect.objectContaining({
+			message: expect.stringContaining('Kody-Migration: 0019'),
+		}),
+	)
+	expect(mocks.git.branch).toHaveBeenNthCalledWith(
+		2,
+		expect.objectContaining({
+			ref: 'kody/codemod-0019',
+			object: 'commit-codemod',
 			force: true,
 		}),
 	)
-	expect(mockModule.git.push).toHaveBeenCalledWith(
+	expect(mocks.git.push).toHaveBeenNthCalledWith(
+		1,
 		expect.objectContaining({
-			ref: kodyPublishedBranchName,
-			remoteRef: kodyPublishedRef,
+			ref: 'kody/codemod-0019',
+			remoteRef: 'refs/heads/kody/codemod-0019',
+			force: true,
 		}),
 	)
-	const pushArgs = mockModule.git.push.mock.calls[0]
-	expect(pushArgs?.[0]).toEqual(
-		expect.objectContaining({
-			ref: kodyPublishedBranchName,
-			remoteRef: kodyPublishedRef,
-		}),
+	expect(mocks.git.push).toHaveBeenNthCalledWith(
+		2,
+		expect.objectContaining({ ref: 'kody-published', delete: true }),
 	)
-	expect(pushArgs?.[0]).not.toEqual(expect.objectContaining({ ref: 'main' }))
-	expect(pushArgs?.[0]).not.toEqual(
-		expect.objectContaining({ remoteRef: 'refs/heads/main' }),
-	)
-	expect(mockModule.finalizePublishedEntitySource).toHaveBeenCalledWith(
-		expect.objectContaining({
-			publishedCommit: 'commit-new-published',
-			source: sourceRow,
-		}),
-	)
-})
-
-test('syncPublishedSourceSnapshotOnly with promotePublished false skips finalize', async () => {
-	mockModule.getEntitySourceById.mockResolvedValue(sourceRow)
-	setupRepoAccess()
-	mockModule.loopback = false
-	mockModule.finalizePublishedEntitySource.mockClear()
-
-	const commit = await syncPublishedSourceSnapshotOnly({
-		env: createEnv(),
-		userId: ownerIdFromStored('user-1'),
-		baseUrl: 'https://kody.codes',
-		sourceId: 'source-1',
-		files: { 'package.json': '{"name":"@user/pkg"}\n' },
-		expectedPublishedCommit: 'commit-published',
-		commitMessage: 'codemod(0012): pending locked',
-		promotePublished: false,
-	})
-
-	expect(commit).toBe('commit-new-published')
-	expect(mockModule.git.push).toHaveBeenCalled()
-	expect(mockModule.finalizePublishedEntitySource).not.toHaveBeenCalled()
-})
-
-test('syncPublishedSourceSnapshotOnly loopback path finalizes without git push', async () => {
-	mockModule.getEntitySourceById.mockResolvedValue(sourceRow)
-	setupRepoAccess('http://127.0.0.1:8787/git/repo-1.git')
-	mockModule.loopback = true
-	mockModule.git.push.mockClear()
-	mockModule.finalizePublishedEntitySource.mockClear()
-
-	const commit = await syncPublishedSourceSnapshotOnly({
-		env: createEnv(),
-		userId: ownerIdFromStored('user-1'),
-		baseUrl: 'http://localhost:3742',
-		sourceId: 'source-1',
-		files: { 'package.json': '{"name":"@user/pkg"}\n' },
-		expectedPublishedCommit: 'commit-published',
-		commitMessage: 'codemod(0012): loopback',
-	})
-
-	expect(commit).toBe('commit-loopback-1')
-	expect(mockModule.git.push).not.toHaveBeenCalled()
-	expect(mockModule.finalizePublishedEntitySource).toHaveBeenCalledWith(
-		expect.objectContaining({ publishedCommit: 'commit-loopback-1' }),
-	)
-})
-
-test('syncPublishedSourceSnapshotOnly refuses ownership mismatch', async () => {
-	mockModule.getEntitySourceById.mockResolvedValue({
-		...sourceRow,
-		user_id: ownerIdFromStored('user-other'),
-	})
-	await expect(
-		syncPublishedSourceSnapshotOnly({
-			env: createEnv(),
-			userId: ownerIdFromStored('user-1'),
-			baseUrl: 'https://kody.codes',
-			sourceId: 'source-1',
-			files: { 'package.json': '{}\n' },
-			expectedPublishedCommit: 'commit-published',
-			commitMessage: 'codemod(0012): nope',
-		}),
-	).rejects.toThrow(/ownership mismatch/i)
-})
-
-test('syncPublishedSourceSnapshotOnly refuses when published_commit moved', async () => {
-	mockModule.getEntitySourceById.mockResolvedValue({
-		...sourceRow,
-		published_commit: 'commit-owner-just-published',
-	})
-	await expect(
-		syncPublishedSourceSnapshotOnly({
-			env: createEnv(),
-			userId: ownerIdFromStored('user-1'),
-			baseUrl: 'https://kody.codes',
-			sourceId: 'source-1',
-			files: { 'package.json': '{}\n' },
-			expectedPublishedCommit: 'commit-published',
-			commitMessage: 'codemod(0012): race',
-		}),
-	).rejects.toThrow(/published commit moved/i)
-})
-
-test('syncPublishedSourceSnapshotOnly force-pushes leftover tips when published_commit is unchanged', async () => {
-	mockModule.getEntitySourceById.mockResolvedValue(sourceRow)
-	setupRepoAccess()
-	mockModule.loopback = false
-	mockModule.git.push.mockReset()
-	mockModule.git.push
-		.mockRejectedValueOnce(new Error('non-fast-forward'))
-		.mockResolvedValueOnce(undefined)
-	// Leftover tip after a prior push that never finalized (descendant of expected).
-	mockModule.git.resolveRef.mockResolvedValue('commit-leftover-tip')
-
-	const commit = await syncPublishedSourceSnapshotOnly({
-		env: createEnv(),
-		userId: ownerIdFromStored('user-1'),
-		baseUrl: 'https://kody.codes',
-		sourceId: 'source-1',
-		files: { 'package.json': '{"name":"@user/pkg"}\n' },
-		expectedPublishedCommit: 'commit-published',
-		commitMessage: 'codemod(0012): recover leftover',
-	})
-
-	expect(commit).toBe('commit-new-published')
-	expect(mockModule.git.push).toHaveBeenCalledTimes(2)
-	expect(mockModule.git.push.mock.calls[1]?.[0]).toEqual(
-		expect.objectContaining({ force: true }),
-	)
-	// Re-read published_commit on NFF (initial load + race check).
 	expect(
-		mockModule.getEntitySourceById.mock.calls.length,
-	).toBeGreaterThanOrEqual(2)
+		mocks.git.push.mock.calls.some(
+			([input]) =>
+				input.ref === 'main' || input.remoteRef === 'refs/heads/main',
+		),
+	).toBe(false)
 })
 
-test('syncPublishedSourceSnapshotOnly refuses force-push when published_commit moved', async () => {
-	mockModule.getEntitySourceById
-		.mockResolvedValueOnce(sourceRow)
-		.mockResolvedValueOnce({
-			...sourceRow,
-			published_commit: 'commit-concurrent-winner',
-		})
-	setupRepoAccess()
-	mockModule.loopback = false
-	mockModule.git.push.mockReset()
-	mockModule.git.push.mockRejectedValueOnce(new Error('non-fast-forward'))
-	mockModule.git.resolveRef.mockResolvedValue('commit-concurrent-winner')
-
+test('rejects branch names outside Kody migration namespaces', async () => {
 	await expect(
-		syncPublishedSourceSnapshotOnly({
-			env: createEnv(),
-			userId: ownerIdFromStored('user-1'),
-			baseUrl: 'https://kody.codes',
+		writePackageCodemodBranch({
+			env,
+			userId,
 			sourceId: 'source-1',
-			files: { 'package.json': '{"name":"@user/pkg"}\n' },
+			files: {},
+			editPaths: [],
 			expectedPublishedCommit: 'commit-published',
-			commitMessage: 'codemod(0012): concurrent finalize',
+			branch: 'main',
+			commitMessage: 'codemod(0019): migrate package',
 		}),
-	).rejects.toThrow(/concurrent published-only update/i)
-
-	expect(mockModule.git.push).toHaveBeenCalledTimes(1)
-	expect(mockModule.git.push.mock.calls[0]?.[0]).not.toEqual(
-		expect.objectContaining({ force: true }),
+	).rejects.toThrow(
+		'Package codemod branches must use a Kody migration prefix.',
 	)
+	expect(mocks.git.push).not.toHaveBeenCalled()
 })

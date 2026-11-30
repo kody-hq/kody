@@ -198,7 +198,6 @@ export const sealCredentialStampsCodemod: PackageCodemod = {
 	id: sealCredentialStampsCodemodId,
 	description:
 		'Seal credential stamps for published packages: declare missing kody.credentials slots with inferred descriptions for literal MCP servers, OAuth accounts, and signing keys; flag unconvertible patterns and uninferable secret descriptions for manual review (issue #3836 phase 2).',
-	applyMode: 'published-only',
 	detect: detectSealCredentialStamps,
 	transform: transformSealCredentialStamps,
 }

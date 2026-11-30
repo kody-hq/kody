@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { bytesToSnapshotString } from '#universal/package-file-media.ts'
 import { isolatedCheckRunnerLimitMessage } from '#worker/repo/isolated-runner-limit-message.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -18,43 +20,26 @@ import {
 	updatePackageCodemodRunFilters,
 } from './ledger.ts'
 import type * as Registry from './registry.ts'
-import type { PackageCodemod } from './types.ts'
 
 const mocks = vi.hoisted(() => ({
 	listSavedPackagesByUserId: vi.fn(),
 	listSavedPackagesPage: vi.fn(),
 	loadPackageSourceBySourceId: vi.fn(),
 	syncArtifactSourceSnapshot: vi.fn(),
-	syncPublishedSourceSnapshotOnly: vi.fn(),
+	writePackageCodemodBranch: vi.fn(),
 	refreshSavedPackageProjection: vi.fn(),
 	resolveArtifactSourceHead: vi.fn(),
+	resolveArtifactSourceBranchTip: vi.fn(),
+	openKodyPackageMergeRequest: vi.fn(),
+	recordKodyPackageMergeRequestHistory: vi.fn(),
+	closeKodyPackageMergeRequest: vi.fn(),
+	publishFromExternalRef: vi.fn(),
+	notifyKodyMigrationOwners: vi.fn(),
 	runRepoChecks: vi.fn(),
 	dispatchPackageCodemodSubscriptionEvent: vi.fn(),
 	getPackageScopeByUserId: vi.fn(
 		async (_db: D1Database, userId: string) => userId,
 	),
-}))
-
-const publishedOnlyFixtureCodemod = vi.hoisted((): PackageCodemod => ({
-	id: 'test-published-only-fixture',
-	description: 'Test fixture for the published-only write lane.',
-	applyMode: 'published-only',
-	detect: (files) =>
-		files['index.ts']?.includes('// fixture codemod')
-			? []
-			: [{ path: 'index.ts', message: 'Missing fixture marker.' }],
-	transform: (files) => {
-		const source = files['index.ts'] ?? ''
-		if (source.includes('// fixture codemod')) {
-			return { files, changed: false, changedPaths: [], needsManual: [] }
-		}
-		return {
-			files: { ...files, 'index.ts': `${source}// fixture codemod\n` },
-			changed: true,
-			changedPaths: ['index.ts'],
-			needsManual: [],
-		}
-	},
 }))
 
 vi.mock('#worker/package-registry/user-scope.ts', () => ({
@@ -70,13 +55,29 @@ vi.mock('#worker/package-registry/source.ts', () => ({
 }))
 vi.mock('#worker/repo/source-sync.ts', () => ({
 	syncArtifactSourceSnapshot: mocks.syncArtifactSourceSnapshot,
-	syncPublishedSourceSnapshotOnly: mocks.syncPublishedSourceSnapshotOnly,
+	writePackageCodemodBranch: mocks.writePackageCodemodBranch,
 }))
 vi.mock('#worker/package-registry/service.ts', () => ({
 	refreshSavedPackageProjection: mocks.refreshSavedPackageProjection,
 }))
 vi.mock('#worker/repo/artifacts.ts', () => ({
 	resolveArtifactSourceHead: mocks.resolveArtifactSourceHead,
+	resolveArtifactSourceBranchTip: mocks.resolveArtifactSourceBranchTip,
+}))
+vi.mock('#worker/app/package-merge-requests.ts', () => ({
+	openKodyPackageMergeRequest: mocks.openKodyPackageMergeRequest,
+	recordKodyPackageMergeRequestHistory:
+		mocks.recordKodyPackageMergeRequestHistory,
+	closeKodyPackageMergeRequest: mocks.closeKodyPackageMergeRequest,
+}))
+vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
+	repoSessionRpc: () => ({
+		publishFromExternalRef: (...args: Array<unknown>) =>
+			mocks.publishFromExternalRef(...args),
+	}),
+}))
+vi.mock('./migration-owner-notice.ts', () => ({
+	notifyKodyMigrationOwners: mocks.notifyKodyMigrationOwners,
 }))
 vi.mock('#worker/repo/checks.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof RepoChecks>()),
@@ -84,13 +85,7 @@ vi.mock('#worker/repo/checks.ts', async (importOriginal) => ({
 }))
 vi.mock('./registry.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof Registry>()
-	return {
-		...actual,
-		getPackageCodemodById: (id: string) =>
-			id === publishedOnlyFixtureCodemod.id
-				? publishedOnlyFixtureCodemod
-				: actual.getPackageCodemodById(id),
-	}
+	return actual
 })
 vi.mock('./subscription-events.ts', () => ({
 	packageCodemodAppliedTopic: 'package.codemod.applied',
@@ -178,7 +173,12 @@ function step(env: Env, input: Partial<StepInput> = {}) {
 
 function savedPackage(
 	id: string,
-	input: { userId?: string; kodyId?: string; sourceId?: string } = {},
+	input: {
+		codemodsOptedOutAt?: string | null
+		userId?: string
+		kodyId?: string
+		sourceId?: string
+	} = {},
 ) {
 	const userId = input.userId ?? 'user-1'
 	const kodyId = input.kodyId ?? id.replace(/^pkg-/, '')
@@ -194,6 +194,7 @@ function savedPackage(
 		hasApp: false,
 		hidden: false,
 		isPrivate: true,
+		codemodsOptedOutAt: input.codemodsOptedOutAt ?? null,
 		isInternetVisible: false,
 		lockedAt: null as string | null,
 		createdAt: '2026-07-30T00:00:00.000Z',
@@ -304,6 +305,16 @@ function mockChecksByIndex(
 function setupMocks() {
 	mocks.refreshSavedPackageProjection.mockResolvedValue(undefined)
 	mocks.dispatchPackageCodemodSubscriptionEvent.mockResolvedValue([])
+	mocks.writePackageCodemodBranch.mockResolvedValue('commit-proposed')
+	mocks.resolveArtifactSourceBranchTip.mockResolvedValue(null)
+	mocks.openKodyPackageMergeRequest.mockResolvedValue(undefined)
+	mocks.recordKodyPackageMergeRequestHistory.mockResolvedValue(undefined)
+	mocks.closeKodyPackageMergeRequest.mockResolvedValue(null)
+	mocks.publishFromExternalRef.mockResolvedValue({
+		status: 'published',
+		published_commit: 'commit-after',
+	})
+	mocks.notifyKodyMigrationOwners.mockResolvedValue(undefined)
 	mocks.resolveArtifactSourceHead.mockImplementation(
 		async (_env: Env, repoId: string) => ({
 			branch: 'main',
@@ -316,10 +327,6 @@ function setupMocks() {
 			input.files['index.ts']?.includes('packageStorage()')
 				? 'commit-after'
 				: 'commit-reverted',
-	)
-	mocks.syncPublishedSourceSnapshotOnly.mockReset()
-	mocks.syncPublishedSourceSnapshotOnly.mockResolvedValue(
-		'commit-published-only-after',
 	)
 }
 
@@ -554,6 +561,15 @@ test('package codemod engine covers lifecycle, drift, isolation, snapshot keys, 
 	)
 
 	ambientHead = 'commit-after'
+	mocks.loadPackageSourceBySourceId.mockResolvedValueOnce(
+		loadedSource({
+			files: ambientFiles(),
+			publishedCommit: 'commit-after',
+			repoId: 'repo-ambient',
+			sourceId: 'source-ambient',
+			userId: 'user-1',
+		}),
+	)
 	const revertInput = { mode: 'revert', revertOfRunId: apply.runId } as const
 	const revert = await step(env, revertInput)
 	expect(revert.items[0]?.status).toBe('reverted')
@@ -653,11 +669,16 @@ test('package codemod engine enforces resume scope, binary paging, fleet progres
 		return {
 			branch: 'main',
 			commit:
-				headCalls >= 2 ? 'commit-moved-before-publish' : 'commit-repo-publish',
+				headCalls >= 1 ? 'commit-moved-before-publish' : 'commit-repo-publish',
 		}
 	})
 	const driftBeforePublish = await step(env, applyPublish)
-	expect(driftBeforePublish.items[0]?.status).toBe('skipped_drift')
+	expect(driftBeforePublish.items[0]).toMatchObject({
+		status: 'applied',
+		proposedCommit: 'commit-proposed',
+	})
+	expect(mocks.writePackageCodemodBranch).toHaveBeenCalled()
+	expect(mocks.publishFromExternalRef).toHaveBeenCalled()
 	expect(mocks.syncArtifactSourceSnapshot).not.toHaveBeenCalled()
 })
 
@@ -724,27 +745,101 @@ test('codemod context takes the scope from the owner, not the saved package name
 	expect(scan.items[0]?.findings[0]?.message).toContain('@user-1/moved')
 })
 
-test('fleet apply on a locked package commits HEAD without promoting published_commit', async () => {
+test('fleet apply on a locked package opens a Kody migration request', async () => {
 	setupMocks()
 	const { env } = createEnv()
 	mockSinglePackage({
 		...savedPackage('pkg-locked'),
 		lockedAt: '2026-08-28T12:00:00.000Z',
 	})
-	mocks.syncArtifactSourceSnapshot.mockResolvedValue('commit-after-locked')
-
 	const apply = await step(env, { mode: 'apply' })
 	expect(apply.items[0]).toMatchObject({
-		status: 'applied',
+		status: 'proposed',
 		packageId: 'pkg-locked',
-		afterCommit: 'commit-after-locked',
 	})
-	expect(mocks.syncArtifactSourceSnapshot).toHaveBeenCalledWith(
+	expect(mocks.writePackageCodemodBranch).toHaveBeenCalledWith(
 		expect.objectContaining({
 			sourceId: 'source-locked',
-			promotePublished: false,
+			branch: expect.stringMatching(/^kody\/codemod-/),
 		}),
 	)
+	expect(mocks.openKodyPackageMergeRequest).toHaveBeenCalledTimes(1)
+	expect(mocks.syncArtifactSourceSnapshot).not.toHaveBeenCalled()
+})
+
+test('an unchanged proposal rerun is a no-op and a moved published base refreshes it', async () => {
+	setupMocks()
+	const { env } = createEnv()
+	const pkg = {
+		...savedPackage('pkg-locked'),
+		lockedAt: '2026-08-28T12:00:00.000Z',
+	}
+	mockSinglePackage(pkg)
+	mocks.resolveArtifactSourceBranchTip.mockResolvedValue('commit-proposed')
+
+	const first = await step(env, { mode: 'apply' })
+	const unchanged = await step(env, { mode: 'apply' })
+	expect(first.items[0]?.status).toBe('proposed')
+	expect(unchanged.items[0]?.status).toBe('proposed')
+	expect(mocks.writePackageCodemodBranch).toHaveBeenCalledTimes(1)
+	expect(mocks.openKodyPackageMergeRequest).toHaveBeenCalledTimes(1)
+
+	mocks.loadPackageSourceBySourceId.mockResolvedValue(
+		loadedSource({
+			files: ambientFiles(),
+			publishedCommit: 'commit-next',
+			repoId: 'repo-locked',
+			sourceId: pkg.sourceId,
+			userId: pkg.userId,
+		}),
+	)
+	mocks.resolveArtifactSourceHead.mockResolvedValue({
+		branch: 'main',
+		commit: 'commit-next',
+	})
+	await step(env, { mode: 'apply' })
+	expect(mocks.writePackageCodemodBranch).toHaveBeenCalledTimes(2)
+	expect(mocks.writePackageCodemodBranch).toHaveBeenLastCalledWith(
+		expect.objectContaining({ expectedPublishedCommit: 'commit-next' }),
+	)
+	expect(mocks.openKodyPackageMergeRequest).toHaveBeenCalledTimes(2)
+})
+
+test('an unprotected drifted migration is published from its Kody branch', async () => {
+	setupMocks()
+	const { env } = createEnv()
+	const pkg = savedPackage('pkg-drift')
+	mockSinglePackage(pkg)
+	mocks.resolveArtifactSourceHead.mockResolvedValue({
+		branch: 'main',
+		commit: 'commit-main-ahead',
+	})
+
+	const result = await step(env, {
+		mode: 'apply',
+		filters: { packageIds: [pkg.id] },
+	})
+	expect(result.items[0]).toMatchObject({
+		status: 'applied',
+		afterCommit: 'commit-after',
+		proposedCommit: 'commit-proposed',
+	})
+	expect(mocks.writePackageCodemodBranch).toHaveBeenCalledWith(
+		expect.objectContaining({
+			branch: expect.stringMatching(/^kody\/codemod-/),
+			expectedPublishedCommit: `commit-repo-${pkg.kodyId}`,
+		}),
+	)
+	expect(mocks.publishFromExternalRef).toHaveBeenCalledWith(
+		expect.objectContaining({
+			newCommit: 'commit-proposed',
+			branch: expect.stringMatching(/^kody\/codemod-/),
+			requirePackageDocs: false,
+			enforceCredentialStamp: false,
+		}),
+	)
+	expect(mocks.openKodyPackageMergeRequest).toHaveBeenCalledTimes(1)
+	expect(mocks.syncArtifactSourceSnapshot).not.toHaveBeenCalled()
 })
 
 test('apply writes only changed files on top of the current commit, never the whole tree', async () => {
@@ -1109,7 +1204,8 @@ test('package codemod fleet revert applies packageIds filters and leaves others 
 		packageId: 'pkg-revert-me',
 		status: 'reverted',
 	})
-	expect(mocks.syncArtifactSourceSnapshot).toHaveBeenCalledTimes(1)
+	expect(mocks.writePackageCodemodBranch).toHaveBeenCalledTimes(1)
+	expect(mocks.publishFromExternalRef).toHaveBeenCalledTimes(1)
 	const statuses = await Promise.all(
 		priorItems.map(async (prior) => [
 			prior.id,
@@ -1170,8 +1266,6 @@ test.each(['running', 'failed', 'abandoned'] as const)(
 		expect(reopened!.updatedAt > '2026-07-30T10:00:00.000Z').toBe(true)
 	},
 )
-
-const publishedOnlyCodemodId = publishedOnlyFixtureCodemod.id
 
 test('a completed continuation can complete again or fail without reopening', async () => {
 	setupMocks()
@@ -1255,7 +1349,6 @@ test('0012 dry-run and apply never rewrite or republish an undeclared webhook pa
 		})
 	}
 	expect(mocks.syncArtifactSourceSnapshot).not.toHaveBeenCalled()
-	expect(mocks.syncPublishedSourceSnapshotOnly).not.toHaveBeenCalled()
 	expect(mocks.refreshSavedPackageProjection).not.toHaveBeenCalled()
 	expect(
 		[...kv.store.keys()].filter((key) =>
@@ -1264,268 +1357,29 @@ test('0012 dry-run and apply never rewrite or republish an undeclared webhook pa
 	).toEqual([])
 })
 
-test('published-only apply on drifted packages uses syncPublishedSourceSnapshotOnly and never default-branch sync', async () => {
+test('apply skips packages opted out of Kody migrations', async () => {
 	setupMocks()
 	const { env } = createEnv()
-	const pkg = savedPackage('pkg-drift-published-only', {
-		kodyId: 'webhook-pkg',
-		sourceId: 'source-drift-published-only',
+	const pkg = savedPackage('pkg-opted-out', {
+		codemodsOptedOutAt: '2026-10-20T00:00:00.000Z',
 	})
 	mocks.listSavedPackagesByUserId.mockResolvedValue([pkg])
 	mocks.loadPackageSourceBySourceId.mockResolvedValue(
 		loadedSource({
-			files: undeclaredWebhookFiles(),
-			publishedCommit: 'commit-published-old',
-			repoId: 'repo-drift-published-only',
+			files: { 'index.ts': 'export const value = 1\n' },
+			publishedCommit: 'commit-published',
+			repoId: 'repo-opted-out',
 			sourceId: pkg.sourceId,
 			userId: pkg.userId,
 		}),
 	)
-	mocks.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-head-moved',
-	})
-	mocks.syncPublishedSourceSnapshotOnly.mockResolvedValue(
-		'commit-published-only-after',
-	)
-
-	const apply = await step(env, {
-		mode: 'apply',
-		codemodId: publishedOnlyCodemodId,
-	})
-	expect(apply.items[0]).toMatchObject({
-		status: 'applied',
+	const result = await step(env, { mode: 'apply', codemodId })
+	expect(result.items[0]).toMatchObject({
+		status: 'skipped_opted_out',
 		packageId: pkg.id,
-		beforeCommit: 'commit-published-old',
-		afterCommit: 'commit-published-only-after',
 	})
-	expect(mocks.syncPublishedSourceSnapshotOnly).toHaveBeenCalledWith(
-		expect.objectContaining({
-			sourceId: pkg.sourceId,
-			expectedPublishedCommit: 'commit-published-old',
-			commitMessage: expect.stringContaining(publishedOnlyCodemodId),
-		}),
-	)
 	expect(mocks.syncArtifactSourceSnapshot).not.toHaveBeenCalled()
-})
-
-test('published-only apply promotes locked drifted packages via allowLockedPublish', async () => {
-	setupMocks()
-	const { env } = createEnv()
-	const pkg = {
-		...savedPackage('pkg-locked-drift-published-only', {
-			kodyId: 'webhook-pkg',
-			sourceId: 'source-locked-drift-published-only',
-		}),
-		lockedAt: '2026-10-12T00:00:00.000Z',
-	}
-	mocks.listSavedPackagesByUserId.mockResolvedValue([pkg])
-	mocks.loadPackageSourceBySourceId.mockResolvedValue(
-		loadedSource({
-			files: undeclaredWebhookFiles(),
-			publishedCommit: 'commit-published-old',
-			repoId: 'repo-locked-drift-published-only',
-			sourceId: pkg.sourceId,
-			userId: pkg.userId,
-		}),
-	)
-	mocks.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-head-moved',
-	})
-	mocks.syncPublishedSourceSnapshotOnly.mockResolvedValue(
-		'commit-published-only-locked',
-	)
-
-	const apply = await step(env, {
-		mode: 'apply',
-		codemodId: publishedOnlyCodemodId,
-	})
-	expect(apply.items[0]).toMatchObject({
-		status: 'applied',
-		packageId: pkg.id,
-		afterCommit: 'commit-published-only-locked',
-	})
-	expect(mocks.syncPublishedSourceSnapshotOnly).toHaveBeenCalledWith(
-		expect.objectContaining({
-			promotePublished: true,
-			allowLockedPublish: true,
-			expectedPublishedCommit: 'commit-published-old',
-		}),
-	)
-	expect(mocks.syncArtifactSourceSnapshot).not.toHaveBeenCalled()
-})
-
-test('published-only apply promotes locked aligned packages via allowLockedPublish', async () => {
-	setupMocks()
-	const { env } = createEnv()
-	const pkg = {
-		...savedPackage('pkg-locked-aligned-published-only', {
-			kodyId: 'webhook-pkg',
-			sourceId: 'source-locked-aligned-published-only',
-		}),
-		lockedAt: '2026-10-12T00:00:00.000Z',
-	}
-	mocks.listSavedPackagesByUserId.mockResolvedValue([pkg])
-	mocks.loadPackageSourceBySourceId.mockResolvedValue(
-		loadedSource({
-			files: undeclaredWebhookFiles(),
-			publishedCommit: 'commit-repo-aligned',
-			repoId: 'repo-locked-aligned-published-only',
-			sourceId: pkg.sourceId,
-			userId: pkg.userId,
-		}),
-	)
-	mocks.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-repo-aligned',
-	})
-	mocks.syncArtifactSourceSnapshot.mockResolvedValue(
-		'commit-after-locked-aligned',
-	)
-
-	const apply = await step(env, {
-		mode: 'apply',
-		codemodId: publishedOnlyCodemodId,
-	})
-	expect(apply.items[0]).toMatchObject({
-		status: 'applied',
-		packageId: pkg.id,
-		afterCommit: 'commit-after-locked-aligned',
-	})
-	expect(mocks.syncArtifactSourceSnapshot).toHaveBeenCalledWith(
-		expect.objectContaining({
-			promotePublished: true,
-			allowLockedPublish: true,
-		}),
-	)
-	expect(mocks.syncPublishedSourceSnapshotOnly).not.toHaveBeenCalled()
-})
-
-test('published-only revert does not require HEAD to match afterCommit', async () => {
-	setupMocks()
-	const { env, kv } = createEnv()
-	const pkg = savedPackage('pkg-revert-published-only', {
-		kodyId: 'webhook-pkg',
-		sourceId: 'source-revert-published-only',
-	})
-	mocks.listSavedPackagesByUserId.mockResolvedValue([pkg])
-	mocks.loadPackageSourceBySourceId.mockResolvedValue(
-		loadedSource({
-			files: undeclaredWebhookFiles(),
-			publishedCommit: 'commit-before',
-			repoId: 'repo-revert-published-only',
-			sourceId: pkg.sourceId,
-			userId: pkg.userId,
-		}),
-	)
-	mocks.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-head-still-drifted',
-	})
-	mocks.syncPublishedSourceSnapshotOnly.mockResolvedValue('commit-after-apply')
-
-	const apply = await step(env, {
-		mode: 'apply',
-		codemodId: publishedOnlyCodemodId,
-	})
-	expect(apply.items[0]?.status).toBe('applied')
-	const applyItemId = apply.items[0]!.itemId
-	expect(
-		kv.store.has(
-			buildPackageCodemodRevertSnapshotKvKey({
-				userId: ownerIdFromStored('user-1'),
-				itemId: applyItemId,
-			}),
-		),
-	).toBe(true)
-
-	// HEAD remains drifted; published_commit still equals afterCommit.
-	mocks.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-user-unpublished-work',
-	})
-	mocks.loadPackageSourceBySourceId.mockResolvedValue(
-		loadedSource({
-			files: undeclaredWebhookFiles(),
-			publishedCommit: 'commit-after-apply',
-			repoId: 'repo-revert-published-only',
-			sourceId: pkg.sourceId,
-			userId: pkg.userId,
-		}),
-	)
-	mocks.syncPublishedSourceSnapshotOnly.mockResolvedValue('commit-reverted')
-
-	const revert = await step(env, {
-		mode: 'revert',
-		codemodId: publishedOnlyCodemodId,
-		revertOfRunId: apply.runId,
-	})
-	expect(revert.items[0]?.status).toBe('reverted')
-	expect(mocks.syncPublishedSourceSnapshotOnly).toHaveBeenCalledWith(
-		expect.objectContaining({
-			expectedPublishedCommit: 'commit-after-apply',
-		}),
-	)
-	expect(mocks.syncArtifactSourceSnapshot).not.toHaveBeenCalled()
-})
-
-test('published-only codemod revert of an aligned apply uses syncArtifactSourceSnapshot', async () => {
-	setupMocks()
-	const { env } = createEnv()
-	const pkg = savedPackage('pkg-revert-aligned-published-only', {
-		kodyId: 'webhook-pkg',
-		sourceId: 'source-revert-aligned-published-only',
-	})
-	mocks.listSavedPackagesByUserId.mockResolvedValue([pkg])
-	mocks.loadPackageSourceBySourceId.mockResolvedValue(
-		loadedSource({
-			files: undeclaredWebhookFiles(),
-			publishedCommit: 'commit-aligned',
-			repoId: 'repo-revert-aligned-published-only',
-			sourceId: pkg.sourceId,
-			userId: pkg.userId,
-		}),
-	)
-	mocks.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-aligned',
-	})
-	mocks.syncArtifactSourceSnapshot.mockResolvedValue('commit-after-aligned')
-
-	const apply = await step(env, {
-		mode: 'apply',
-		codemodId: publishedOnlyCodemodId,
-	})
-	expect(apply.items[0]?.status).toBe('applied')
-	expect(mocks.syncArtifactSourceSnapshot).toHaveBeenCalledTimes(1)
-	mocks.syncArtifactSourceSnapshot.mockClear()
-	mocks.syncPublishedSourceSnapshotOnly.mockClear()
-
-	// HEAD still at afterCommit — aligned apply must revert via default sync.
-	mocks.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-after-aligned',
-	})
-	mocks.loadPackageSourceBySourceId.mockResolvedValue(
-		loadedSource({
-			files: undeclaredWebhookFiles(),
-			publishedCommit: 'commit-after-aligned',
-			repoId: 'repo-revert-aligned-published-only',
-			sourceId: pkg.sourceId,
-			userId: pkg.userId,
-		}),
-	)
-	mocks.syncArtifactSourceSnapshot.mockResolvedValue('commit-reverted-aligned')
-
-	const revert = await step(env, {
-		mode: 'revert',
-		codemodId: publishedOnlyCodemodId,
-		revertOfRunId: apply.runId,
-	})
-	expect(revert.items[0]?.status).toBe('reverted')
-	expect(mocks.syncArtifactSourceSnapshot).toHaveBeenCalledTimes(1)
-	expect(mocks.syncPublishedSourceSnapshotOnly).not.toHaveBeenCalled()
+	expect(mocks.writePackageCodemodBranch).not.toHaveBeenCalled()
 })
 
 async function seedOwnersMidDeletion(db: D1Database) {
@@ -1557,6 +1411,29 @@ async function seedOwnersMidDeletion(db: D1Database) {
 		)
 		.run()
 }
+
+test('codemod sources do not retain obsolete publish controls', () => {
+	const root = dirname(fileURLToPath(import.meta.url))
+	const files = (directory: string): Array<string> =>
+		readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+			const path = join(directory, entry.name)
+			if (entry.isDirectory()) return files(path)
+			return entry.isFile() && path.endsWith('.ts') ? [path] : []
+		})
+	const forbidden = [
+		['apply', 'Mode'].join(''),
+		['allowLocked', 'Publish'].join(''),
+	]
+	for (const path of files(root)) {
+		const source = readFileSync(path, 'utf8')
+		for (const token of forbidden) {
+			expect(
+				source,
+				`${path} retains an obsolete codemod control`,
+			).not.toContain(token)
+		}
+	}
+})
 
 test('fleet codemod steps skip packages whose owner is mid-deletion or deleted', async () => {
 	setupMocks()
@@ -1668,7 +1545,8 @@ test('fleet codemod revert skips applied items whose owner is mid-deletion', asy
 	expect(revert.items.map((item) => [item.packageId, item.status])).toEqual([
 		['pkg-live', 'reverted'],
 	])
-	expect(mocks.syncArtifactSourceSnapshot).toHaveBeenCalledTimes(1)
+	expect(mocks.writePackageCodemodBranch).toHaveBeenCalledTimes(1)
+	expect(mocks.publishFromExternalRef).toHaveBeenCalledTimes(1)
 	expect(
 		(await getPackageCodemodRunItemById(env.APP_DB, 'item-legacy'))?.status,
 	).toBe('applied')
@@ -1769,7 +1647,7 @@ test('an apply whose publish errors but landed the transform is recorded as appl
 		filters: { packageIds: [pkg.id] },
 	})
 	expect(notOurs.items[0]).toMatchObject({ status: 'failed' })
-	expect(notOurs.items[0]?.error).toMatch(/was reset\. A revert snapshot/)
+	expect(notOurs.items[0]?.error).toMatch(/was reset\..*A revert snapshot/)
 })
 
 test('a step after one that was killed halves the page, then grows back', async () => {

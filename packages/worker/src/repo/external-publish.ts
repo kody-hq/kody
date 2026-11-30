@@ -430,6 +430,8 @@ export async function publishFromExternalRef(input: {
 	allowLockedPublish?: boolean
 	/** The owner approved this commit's credential needs (or a platform rewrite). */
 	credentialNeedsApproved?: boolean
+	requirePackageDocs?: boolean
+	enforceCredentialStamp?: boolean
 	/** Run after checks and credential approval, before publishing the commit. */
 	beforeFinalize?: () => Promise<void>
 	requestedByUserId?: string | null
@@ -550,6 +552,12 @@ export async function publishFromExternalRef(input: {
 				sourceId: source.id,
 				...(input.expectedPackageScope !== undefined
 					? { expectedPackageScope: input.expectedPackageScope }
+					: {}),
+				...(input.requirePackageDocs === false
+					? { requirePackageDocs: false }
+					: {}),
+				...(input.enforceCredentialStamp === false
+					? { enforceCredentialStamp: false }
 					: {}),
 				...(deferBundleCheckToRebuild
 					? { deferBundleCheckToRebuild: true }

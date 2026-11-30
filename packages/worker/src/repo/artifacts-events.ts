@@ -148,16 +148,11 @@ export function isSessionBranchRef(ref: string) {
 	return branch.startsWith('sessions/')
 }
 
-/**
- * Durable published-only codemod tip (`kody-published`). Fleet apply pushes
- * here so published OIDs stay fetchable without moving default-branch HEAD;
- * those pushes must not fan out as `repo.pushed`.
- */
-export function isKodyPublishedBranchRef(ref: string) {
+export function isKodyOwnedBranchRef(ref: string) {
 	const branch = ref.startsWith('refs/heads/')
 		? ref.slice('refs/heads/'.length)
 		: ref
-	return branch === 'kody-published'
+	return branch.startsWith('kody/') || branch === 'kody-published'
 }
 
 /**

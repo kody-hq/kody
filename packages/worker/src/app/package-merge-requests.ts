@@ -21,15 +21,20 @@ import {
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import {
 	getPackageMergeRequest,
+	getPackageMergeRequestForBranch,
 	getPackageMergeRequestForOwner,
 	insertPackageMergeRequest,
+	insertMergedPackageMergeRequestHistory,
 	listPackageMergeRequests,
 	refreshPackageMergeRequestHead,
 	resolvePackageMergeRequest,
 	updatePackageMergeRequestDraft,
+	KODY_PACKAGE_MIGRATION_ACTOR_ID,
 	type PackageMergeRequest,
 	type PackageMergeRequestStatus,
 } from '#worker/package-capabilities/merge-requests-repo.ts'
+import { deletePackageSourceBranch } from '#worker/repo/package-merge-engine.ts'
+import { updatePackageCodemodRunItem } from '#worker/package-codemods/ledger.ts'
 import { decidePackagePushRef } from '#worker/repo/package-push-ref-policy.ts'
 import type { PackageMergeRequestResult } from '#worker/repo/package-merge-result.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
@@ -410,6 +415,251 @@ async function liveRequest(input: {
 	)
 }
 
+async function updateKodyMigrationLedger(input: {
+	env: Env
+	request: PackageMergeRequest
+	status: 'applied' | 'declined' | 'reverted'
+	afterCommit?: string | null
+}) {
+	if (
+		input.request.requestedByUserId !== KODY_PACKAGE_MIGRATION_ACTOR_ID ||
+		input.request.codemodId == null
+	) {
+		return
+	}
+	const item = await input.env.APP_DB.prepare(
+		`SELECT items.id, runs.revert_of_run_id
+		FROM package_codemod_run_items AS items
+		JOIN package_codemod_runs AS runs ON runs.id = items.run_id
+		WHERE items.package_id = ?
+			AND items.proposed_commit = ?
+			AND runs.codemod_id = ?
+		ORDER BY items.created_at DESC
+		LIMIT 1`,
+	)
+		.bind(
+			input.request.packageId,
+			input.request.headCommit,
+			input.request.codemodId,
+		)
+		.first<{ id: string; revert_of_run_id: string | null }>()
+	if (!item) return
+	await updatePackageCodemodRunItem(input.env.APP_DB, {
+		id: item.id,
+		status: input.status,
+		...(input.afterCommit !== undefined
+			? { afterCommit: input.afterCommit }
+			: {}),
+	})
+	if (input.status === 'reverted' && item.revert_of_run_id) {
+		const original = await input.env.APP_DB.prepare(
+			`SELECT id
+			FROM package_codemod_run_items
+			WHERE run_id = ? AND package_id = ?
+			ORDER BY created_at DESC
+			LIMIT 1`,
+		)
+			.bind(item.revert_of_run_id, input.request.packageId)
+			.first<{ id: string }>()
+		if (original) {
+			await updatePackageCodemodRunItem(input.env.APP_DB, {
+				id: original.id,
+				status: 'reverted',
+				...(input.afterCommit !== undefined
+					? { afterCommit: input.afterCommit }
+					: {}),
+			})
+		}
+	}
+}
+
+export async function openKodyPackageMergeRequest(input: {
+	env: Env
+	ownerUserId: string
+	packageId: string
+	branch: string
+	codemodId: string
+	title: string
+	description: string
+}) {
+	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
+		userId: input.ownerUserId as OwnerId,
+		packageId: input.packageId,
+	})
+	if (!savedPackage) {
+		throw new PackageMergeRequestError('Package not found.', 'not_found')
+	}
+	const branch = input.branch.replace(/^refs\/heads\//u, '')
+	if (
+		!branch.startsWith('kody/codemod-') &&
+		!branch.startsWith('kody/revert-')
+	) {
+		throw new PackageMergeRequestError(
+			'Kody migration branches must use a Kody-owned migration branch.',
+			'invalid_branch',
+		)
+	}
+	const git = await sourceGit({ env: input.env, package: savedPackage })
+	const refs = await listArtifactServerRefs({
+		remote: git.info.remote,
+		token: git.token,
+		prefix: `refs/heads/${branch}`,
+	})
+	const branchHead = refs.find((ref) => ref.ref === `refs/heads/${branch}`)?.oid
+	if (!branchHead) {
+		throw new PackageMergeRequestError('Branch not found.', 'invalid_branch')
+	}
+	const existing = await getPackageMergeRequestForBranch(input.env.APP_DB, {
+		packageId: input.packageId,
+		ownerUserId: savedPackage.userId,
+		branch,
+	})
+	if (existing?.status === 'open') {
+		await refreshPackageMergeRequestHead(input.env.APP_DB, {
+			id: existing.id,
+			packageId: existing.packageId,
+			ownerUserId: existing.ownerUserId,
+			headCommit: branchHead,
+			baseCommit: git.head.commit,
+		})
+		await updatePackageMergeRequestDraft(input.env.APP_DB, {
+			id: existing.id,
+			packageId: existing.packageId,
+			ownerUserId: existing.ownerUserId,
+			title: input.title.trim(),
+			description: input.description.trim(),
+		})
+		return (
+			(await getPackageMergeRequest(input.env.APP_DB, {
+				id: existing.id,
+				packageId: existing.packageId,
+				ownerUserId: existing.ownerUserId,
+			})) ?? existing
+		)
+	}
+	const request = await insertPackageMergeRequest(input.env.APP_DB, {
+		packageId: input.packageId,
+		ownerUserId: savedPackage.userId,
+		branch,
+		baseCommit: git.head.commit,
+		headCommit: branchHead,
+		title: input.title.trim(),
+		description: input.description.trim(),
+		requestedByUserId: KODY_PACKAGE_MIGRATION_ACTOR_ID,
+		codemodId: input.codemodId,
+	})
+	if (!request) {
+		throw new PackageMergeRequestError(
+			'A merge request is already open for this branch.',
+			'already_open',
+		)
+	}
+	await emitMergeRequestEvent({
+		env: input.env,
+		request,
+		savedPackage,
+		event: 'opened',
+		actorUserId: KODY_PACKAGE_MIGRATION_ACTOR_ID,
+	})
+	return request
+}
+
+export async function recordKodyPackageMergeRequestHistory(input: {
+	env: Env
+	ownerUserId: string
+	packageId: string
+	branch: string
+	codemodId: string
+	baseCommit: string
+	headCommit: string
+	mergedCommit: string
+	title: string
+	description: string
+}) {
+	return insertMergedPackageMergeRequestHistory(input.env.APP_DB, {
+		packageId: input.packageId,
+		ownerUserId: input.ownerUserId,
+		branch: input.branch,
+		codemodId: input.codemodId,
+		baseCommit: input.baseCommit,
+		headCommit: input.headCommit,
+		mergedCommit: input.mergedCommit,
+		title: input.title,
+		description: input.description,
+		requestedByUserId: KODY_PACKAGE_MIGRATION_ACTOR_ID,
+	})
+}
+
+export async function closeKodyPackageMergeRequest(input: {
+	env: Env
+	ownerUserId: string
+	packageId: string
+	branch: string
+	codemodId: string
+	updateLedger?: boolean
+}) {
+	const request = await getPackageMergeRequestForBranch(input.env.APP_DB, {
+		packageId: input.packageId,
+		ownerUserId: input.ownerUserId,
+		branch: input.branch,
+	})
+	if (
+		!request ||
+		request.requestedByUserId !== KODY_PACKAGE_MIGRATION_ACTOR_ID ||
+		request.codemodId !== input.codemodId
+	) {
+		return null
+	}
+	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
+		userId: input.ownerUserId as OwnerId,
+		packageId: input.packageId,
+	})
+	if (!savedPackage) return null
+	await resolvePackageMergeRequest(input.env.APP_DB, {
+		id: request.id,
+		packageId: request.packageId,
+		ownerUserId: request.ownerUserId,
+		status: 'closed',
+		resolvedByUserId: null,
+		rejectReason: 'Kody migration reverted.',
+	})
+	const closed = await getPackageMergeRequest(input.env.APP_DB, {
+		id: request.id,
+		packageId: request.packageId,
+		ownerUserId: request.ownerUserId,
+	})
+	if (!closed) return null
+	if (input.updateLedger !== false) {
+		await updateKodyMigrationLedger({
+			env: input.env,
+			request,
+			status: 'reverted',
+			afterCommit: request.baseCommit,
+		})
+	}
+	await emitMergeRequestEvent({
+		env: input.env,
+		request: closed,
+		savedPackage,
+		event: 'closed',
+		actorUserId: KODY_PACKAGE_MIGRATION_ACTOR_ID,
+	})
+	try {
+		await deletePackageSourceBranch({
+			env: input.env,
+			sourceId: savedPackage.sourceId,
+			ownerUserId: savedPackage.userId,
+			branch: request.branch,
+		})
+	} catch (error) {
+		Sentry.captureException(error, {
+			tags: { operation: 'close-kody-package-merge-request' },
+			extra: { packageId: input.packageId, requestId: request.id },
+		})
+	}
+	return closed
+}
+
 export async function openPackageMergeRequest(input: {
 	env: Env
 	ownerUserId: string
@@ -514,8 +764,14 @@ export async function listPackageMergeRequestsForPackage(input: {
 		ownerUserId: input.ownerUserId,
 		status: input.status,
 	})
-	return await Promise.all(
+	const live = await Promise.all(
 		requests.map((request) => liveRequest({ env: input.env, request })),
+	)
+	return await Promise.all(
+		live.map(async (request) => ({
+			...request,
+			kody_migration: await kodyMigrationLabel(input.env, request),
+		})),
 	)
 }
 
@@ -538,7 +794,42 @@ export async function getPackageMergeRequestForPackage(input: {
 	if (!request) {
 		throw new PackageMergeRequestError('Merge request not found.', 'not_found')
 	}
-	return await liveRequest({ env: input.env, request })
+	const live = await liveRequest({ env: input.env, request })
+	return {
+		...live,
+		kody_migration: await kodyMigrationLabel(input.env, live),
+		canEditDescription:
+			request.requestedByUserId === input.actorUserId ||
+			(await packageOwner({
+				env: input.env,
+				ownerUserId: input.ownerUserId,
+				actorUserId: input.actorUserId,
+			})),
+	}
+}
+
+async function kodyMigrationLabel(
+	env: Env,
+	request: PackageMergeRequest,
+): Promise<{ codemod_id: string } | null> {
+	if (
+		request.requestedByUserId !== KODY_PACKAGE_MIGRATION_ACTOR_ID ||
+		request.codemodId == null
+	) {
+		return null
+	}
+	const match = await env.APP_DB.prepare(
+		`SELECT 1 AS found
+		FROM package_codemod_run_items AS items
+		JOIN package_codemod_runs AS runs ON runs.id = items.run_id
+		WHERE items.package_id = ?
+			AND items.proposed_commit = ?
+			AND runs.codemod_id = ?
+		LIMIT 1`,
+	)
+		.bind(request.packageId, request.headCommit, request.codemodId)
+		.first<{ found: number }>()
+	return match ? { codemod_id: request.codemodId } : null
 }
 
 async function packageOwner(input: {
@@ -678,6 +969,11 @@ export async function rejectPackageMergeRequest(input: {
 		ownerUserId: request.ownerUserId,
 	})
 	if (rejected) {
+		await updateKodyMigrationLedger({
+			env: input.env,
+			request,
+			status: 'declined',
+		})
 		await emitMergeRequestEvent({
 			env: input.env,
 			request: rejected,
@@ -756,6 +1052,11 @@ export async function closePackageMergeRequest(input: {
 		ownerUserId: request.ownerUserId,
 	})
 	if (closed) {
+		await updateKodyMigrationLedger({
+			env: input.env,
+			request,
+			status: 'declined',
+		})
 		await emitMergeRequestEvent({
 			env: input.env,
 			request: closed,
@@ -897,6 +1198,14 @@ export async function mergePackageMergeRequest(input: {
 			ownerUserId: request.ownerUserId,
 		})
 		if (merged) {
+			await updateKodyMigrationLedger({
+				env: input.env,
+				request,
+				status: request.branch.startsWith('kody/revert-')
+					? 'reverted'
+					: 'applied',
+				afterCommit: result.merged_commit,
+			})
 			await emitMergeRequestEvent({
 				env: input.env,
 				request: merged,

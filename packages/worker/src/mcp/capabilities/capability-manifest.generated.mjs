@@ -13735,7 +13735,7 @@ export const capabilityManifest = {
 											"type": "integer",
 											"minimum": 0,
 											"maximum": 9007199254740991,
-											"description": "Of those, packages written before the parent fix: upper bound on packages given a parentless commit (published-only writes to kody-published kept their parent)."
+											"description": "Of those, packages written before the parent fix: upper bound on packages given a parentless commit."
 										},
 										"packagesStillServingKodyCommit": {
 											"type": "integer",
@@ -13768,7 +13768,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminPackageCodemodKodyCommitReportInput = Record<string, never>",
-					"outputTypeDefinition": "type AdminPackageCodemodKodyCommitReportOutput = {\n\tparentFixAt: string\n\tbyCodemod: Array<{\n\tcodemodId: string\n\t/** Live packages a codemod wrote a commit to. */\n\tpackages: number\n\t/** Of those, packages written before the parent fix: upper bound on packages given a parentless commit (published-only writes to kody-published kept their parent). */\n\tpackagesBeforeParentFix: number\n\t/** Packages still serving the codemod commit; packageGet reads the serving commit while a publish is held, so it reports kody_commit for them. */\n\tpackagesStillServingKodyCommit: number\n}>\n\t/** Distinct live packages any codemod wrote to before the parent fix. */\n\tpackagesBeforeParentFix: number\n}"
+					"outputTypeDefinition": "type AdminPackageCodemodKodyCommitReportOutput = {\n\tparentFixAt: string\n\tbyCodemod: Array<{\n\tcodemodId: string\n\t/** Live packages a codemod wrote a commit to. */\n\tpackages: number\n\t/** Of those, packages written before the parent fix: upper bound on packages given a parentless commit. */\n\tpackagesBeforeParentFix: number\n\t/** Packages still serving the codemod commit; packageGet reads the serving commit while a publish is held, so it reports kody_commit for them. */\n\tpackagesStillServingKodyCommit: number\n}>\n\t/** Distinct live packages any codemod wrote to before the parent fix. */\n\tpackagesBeforeParentFix: number\n}"
 				},
 				{
 					"name": "adminPackageCodemodOwnerNotice",
@@ -14647,7 +14647,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminPublishFinalizeResume",
 					"domain": "admin",
-					"description": "Finish an interrupted publish of the live published commit for specific saved packages: a publish that moved published_commit but died (Durable Object reset or CPU limit) before the credential stamp, package projection and job attribution, publish note, and bundle artifacts landed. Re-runs checks and those steps at the current published commit only (a sealed commit with attributed jobs and a publish note skips straight to the artifact rebuild); never moves the source or published_commit, and skips packages whose published_commit is neither the Artifacts HEAD nor the kody-published tip (published-only codemod publishes). dryRun default is true (reports sealed, stale job count, whether the publish note exists, and unbuilt bundle artifact targets).",
+					"description": "Finish an interrupted publish of the live published commit for specific saved packages: a publish that moved published_commit but died (Durable Object reset or CPU limit) before the credential stamp, package projection and job attribution, publish note, and bundle artifacts landed. Re-runs checks and those steps at the current published commit only (a sealed commit with attributed jobs and a publish note skips straight to the artifact rebuild); never moves the source or published_commit, and skips packages whose published commit is neither the Artifacts HEAD nor a matching kody/codemod branch recorded in the migration ledger. dryRun default is true (reports sealed, stale job count, whether the publish note exists, and unbuilt bundle artifact targets).",
 					"keywords": [
 						"admin",
 						"package",
