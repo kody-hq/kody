@@ -9,7 +9,8 @@ import {
 	readCredentialPlacementRefusalFromInvocationBody,
 } from '#worker/credentials/placement-refusal.ts'
 import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
-import { readPreExecutionPackageInvocationInfrastructureCode } from '#worker/package-invocations/infrastructure-codes.ts'
+import { describeDeadLetterBody } from '#worker/dead-letter/metadata.ts'
+import { parkDeadLetterMessage } from '#worker/dead-letter/store.ts'
 import { getRunRecord } from '#worker/run-records/service.ts'
 import { reportConsumerError } from '#worker/outbound/consumer-errors.ts'
 import {
@@ -36,7 +37,10 @@ import {
 	hydrateWebhookDispatchQueueMessage,
 } from './dispatch-payload-store.ts'
 import { ownerCapDeferralDelaySeconds } from '#worker/owner-cap-deferral.ts'
-import { webhookDispatchQueueName } from './dispatch-queue-names.ts'
+import {
+	webhookDispatchDeadLetterQueueName,
+	webhookDispatchQueueName,
+} from './dispatch-queue-names.ts'
 import {
 	parseWebhookDispatchQueueMessage,
 	type WebhookDispatchQueueMessage,
@@ -48,8 +52,24 @@ import {
 import { stripUntrustedWebhookSyntheticFields } from './synthetic.ts'
 
 const webhookDispatchRetryDelaySeconds = 30
+const webhookDispatchMaxRetryDelaySeconds = 60 * 60
 /** Matches `kody-webhook-dispatch` consumer `max_retries` in wrangler.jsonc. */
 export const webhookDispatchMaxRetries = 10
+
+function retryDispatch(attempts: number): QueueDisposition {
+	return {
+		kind: 'retry',
+		delaySeconds: Math.min(
+			webhookDispatchRetryDelaySeconds * 2 ** Math.max(attempts - 1, 0),
+			webhookDispatchMaxRetryDelaySeconds,
+		),
+	}
+}
+
+function isLastDispatchAttempt(message: Message<unknown>) {
+	// The initial delivery is attempt 1 and does not count as a retry.
+	return message.attempts > webhookDispatchMaxRetries
+}
 
 function resolveWebhookDispatchInvocation(
 	message: WebhookDispatchQueueMessage,
@@ -96,13 +116,6 @@ function ackDeliveryFromMessage(
 	}
 }
 
-function asInvocationResponseBody(body: unknown): Record<string, unknown> {
-	if (body && typeof body === 'object' && !Array.isArray(body)) {
-		return body as Record<string, unknown>
-	}
-	return {}
-}
-
 function withDeadline<A, E>(
 	options: { label: string; timeoutMs: number },
 	effectOrFn:
@@ -146,8 +159,8 @@ export const processWebhookDispatch = Effect.fn(
 )(function* (
 	message: WebhookDispatchQueueMessage,
 	env: Env,
-	options?: { attempts?: number },
-): Effect.fn.Return<'terminal' | 'retry', unknown> {
+	options?: { attempts?: number; lastAttempt?: boolean },
+): Effect.fn.Return<'terminal' | 'retry' | 'dead-letter', unknown> {
 	const dispatchStartedAt = new Date(
 		yield* Clock.currentTimeMillis,
 	).toISOString()
@@ -203,44 +216,12 @@ export const processWebhookDispatch = Effect.fn(
 				signal,
 			}),
 	)
-	const retryableCode = readPreExecutionPackageInvocationInfrastructureCode({
-		status: response.status,
-		body: asInvocationResponseBody(response.body),
-	})
-	if (retryableCode) {
-		if (attempts >= webhookDispatchMaxRetries) {
-			const invocationError = readWebhookInvocationError(response.body)
-			// Exhausted ack deliveries must land as a visible Activity failure
-			// (not only a consumer log). requirePersistence throws into the
-			// queue handler retry path when the write does not stick.
-			yield* withDeadline(
-				runLogDeadline('record outcome'),
-				recordWebhookDelivery({
-					env,
-					endpoint: message.endpoint,
-					kodyId: message.packageKodyId,
-					outcome: 'failed',
-					httpStatus: 502,
-					error: 'invocation_retry_exhausted',
-					payloadBytes: message.payloadBytes,
-					invocationId: message.deliveryId,
-					attempts,
-					startedAt: dispatchStartedAt,
-					receivedAt: message.receivedAt,
-					invocationErrorCode: invocationError.code ?? retryableCode,
-					invocationBody: response.body,
-					logs: buildWebhookDispatchFailureLogs({
-						httpStatus: response.status,
-						body: response.body,
-						exhausted: true,
-						attempts,
-					}),
-					requirePersistence: true,
-					request: response.request,
-				}),
-			)
-			return 'terminal'
-		}
+	const { status } = response
+	const transient =
+		status === 408 || status === 429 || (status >= 500 && status < 600)
+	const invocationError = readWebhookInvocationError(response.body)
+	const statusError = `invocation_status_${status}`
+	if (transient && !options?.lastAttempt) {
 		yield* withDeadline(
 			runLogDeadline('mark retry'),
 			markAckWebhookDelivery({
@@ -249,19 +230,18 @@ export const processWebhookDispatch = Effect.fn(
 				state: 'queued',
 				holdMs: webhookAckQueuedHoldMs,
 				attempts,
-				lastError:
-					readWebhookInvocationError(response.body).code ?? retryableCode,
+				lastError: invocationError.code ?? statusError,
 			}),
 		)
 		return 'retry'
 	}
 
-	const ok = response.status >= 200 && response.status < 300
-	const invocationError = readWebhookInvocationError(response.body)
+	const ok = status >= 200 && status < 300
+	const deadLetter = transient || (status >= 400 && status < 500)
 	const placementRefused =
 		!ok &&
 		Boolean(readCredentialPlacementRefusalFromInvocationBody(response.body))
-	yield* withDeadline(
+	const record = withDeadline(
 		runLogDeadline('record outcome'),
 		recordWebhookDelivery({
 			env,
@@ -273,7 +253,9 @@ export const processWebhookDispatch = Effect.fn(
 				? null
 				: placementRefused
 					? credentialPlacementRefusedCode
-					: `invocation_status_${response.status}`,
+					: transient
+						? 'invocation_retry_exhausted'
+						: statusError,
 			payloadBytes: message.payloadBytes,
 			invocationId: message.deliveryId,
 			attempts,
@@ -288,15 +270,31 @@ export const processWebhookDispatch = Effect.fn(
 							: invocationError.code,
 						invocationBody: response.body,
 						logs: buildWebhookDispatchFailureLogs({
-							httpStatus: response.status,
+							httpStatus: status,
 							body: response.body,
+							exhausted: transient,
+							attempts,
 						}),
 					}),
 			requirePersistence: true,
 			request: response.request,
 		}),
 	)
-	return 'terminal'
+	if (!deadLetter) {
+		yield* record
+		return 'terminal'
+	}
+	yield* record.pipe(
+		Effect.catch((error) => {
+			reportConsumerError('webhook-dispatch-terminal-record-failed', {
+				deliveryId: message.deliveryId,
+				endpointId: message.endpoint.id,
+				error,
+			})
+			return Effect.void
+		}),
+	)
+	return 'dead-letter'
 })
 
 const runLogDeadline = (label: string) => ({
@@ -322,12 +320,8 @@ type DispatchAttempt = {
 /** A retry names its reason so the last attempt can record it on the row. */
 type DispatchDecision =
 	| Extract<QueueDisposition, { kind: 'ack' }>
+	| { kind: 'dead-letter' }
 	| { kind: 'retry'; reason: string }
-
-const retryDispatch: QueueDisposition = {
-	kind: 'retry',
-	delaySeconds: webhookDispatchRetryDelaySeconds,
-}
 
 export const handleWebhookDispatchQueue = Effect.fn(
 	'webhooks.dispatch-queue.handleWebhookDispatchQueue',
@@ -339,12 +333,14 @@ export const handleWebhookDispatchQueue = Effect.fn(
 		decide: (queueMessage) => runEdge(decideWebhookDispatch(queueMessage, env)),
 		onDecideFailure: (queueMessage, error) =>
 			runEdge(
-				Effect.sync(() => {
+				Effect.gen(function* () {
 					reportConsumerError('webhook-dispatch-decide-failed', {
 						queueMessageId: queueMessage.id,
 						error,
 					})
-					return retryDispatch
+					return isLastDispatchAttempt(queueMessage)
+						? yield* parkWebhookDispatch(queueMessage, env)
+						: retryDispatch(queueMessage.attempts)
 				}),
 			),
 	})
@@ -374,8 +370,13 @@ const decideWebhookDispatch = Effect.fn(
 		Effect.catch((error) => processingFailure(attempt, env, error)),
 	)
 	if (decision.kind === 'ack') return decision
-	if (attempt.attempts < webhookDispatchMaxRetries) return retryDispatch
-	return yield* recordExhausted(attempt, env, decision.reason)
+	if (decision.kind === 'retry') {
+		if (!isLastDispatchAttempt(queueMessage)) {
+			return retryDispatch(queueMessage.attempts)
+		}
+		yield* recordExhausted(attempt, env, decision.reason)
+	}
+	return yield* parkWebhookDispatch(queueMessage, env)
 })
 
 const runAttempt = Effect.fn('webhooks.dispatch-queue.runAttempt')(function* (
@@ -468,10 +469,14 @@ const dispatchAttempt = Effect.fn('webhooks.dispatch-queue.dispatchAttempt')(
 			}),
 		)
 		if (!hydrated) return yield* payloadMissing(attempt, env)
-		const outcome = yield* processWebhookDispatch(hydrated, env, { attempts })
+		const outcome = yield* processWebhookDispatch(hydrated, env, {
+			attempts,
+			lastAttempt: isLastDispatchAttempt(queueMessage),
+		})
 		if (outcome === 'retry') {
 			return { kind: 'retry', reason: 'invocation_retry' }
 		}
+		if (outcome === 'dead-letter') return { kind: 'dead-letter' }
 		const payloadKvKey = message.payloadKvKey
 		if (!payloadKvKey) return { kind: 'ack' }
 		return {
@@ -597,7 +602,7 @@ const processingFailure = Effect.fn(
 		error instanceof Error ? error.message : String(error)
 	}`.slice(0, 500)
 	// The last attempt records a terminal row instead (recordExhausted).
-	if (attempts >= webhookDispatchMaxRetries) return { kind: 'retry', reason }
+	if (isLastDispatchAttempt(queueMessage)) return { kind: 'retry', reason }
 	yield* withDeadline(
 		runLogDeadline('mark retry'),
 		markAckWebhookDelivery({
@@ -621,19 +626,13 @@ const processingFailure = Effect.fn(
 	return { kind: 'retry', reason }
 })
 
-/**
- * Every retry on the last attempt ends here: the delivery gets a terminal
- * Activity row and the message is acked, so nothing reaches the dead-letter
- * queue without a visible failure. Retries only when the row cannot be
- * written.
- */
 const recordExhausted = Effect.fn('webhooks.dispatch-queue.recordExhausted')(
 	function* (
 		{ queueMessage, message, attempts, attemptStartedAt }: DispatchAttempt,
 		env: Env,
 		reason: string,
-	): Effect.fn.Return<QueueDisposition, unknown> {
-		return yield* withDeadline(
+	) {
+		yield* withDeadline(
 			runLogDeadline('record exhausted'),
 			recordWebhookDelivery({
 				env,
@@ -652,14 +651,44 @@ const recordExhausted = Effect.fn('webhooks.dispatch-queue.recordExhausted')(
 				requirePersistence: true,
 			}),
 		).pipe(
-			Effect.as({ kind: 'ack' } as QueueDisposition),
 			Effect.catch((error) => {
 				reportConsumerError('webhook-dispatch-exhausted-record-failed', {
 					queueMessageId: queueMessage.id,
 					endpointId: message.endpoint.id,
 					error,
 				})
-				return Effect.succeed(retryDispatch)
+				return Effect.void
+			}),
+		)
+	},
+)
+
+const parkWebhookDispatch = Effect.fn('webhooks.dispatch-queue.park')(
+	function* (
+		message: Message<unknown>,
+		env: Env,
+	): Effect.fn.Return<QueueDisposition> {
+		const { bodyJson, metadata } = describeDeadLetterBody(message.body)
+		const parkedAtMs = yield* Clock.currentTimeMillis
+		return yield* parkDeadLetterMessage(env.APP_DB, {
+			deadLetterQueue: webhookDispatchDeadLetterQueueName,
+			messageId: message.id,
+			sourceQueue: webhookDispatchQueueName,
+			bodyJson,
+			metadata,
+			attempts: message.attempts,
+			enqueuedAtMs: message.timestamp.getTime(),
+			parkedAtMs,
+		}).pipe(
+			Effect.as({ kind: 'ack' } as const),
+			Effect.catch((error) => {
+				reportConsumerError('webhook-dispatch-dead-letter-park-failed', {
+					queueMessageId: message.id,
+					error,
+				})
+				// At the retry limit the broker forwards to the configured DLQ
+				// instead of redelivering to this consumer.
+				return Effect.succeed(retryDispatch(message.attempts))
 			}),
 		)
 	},
