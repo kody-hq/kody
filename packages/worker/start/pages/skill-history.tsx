@@ -133,9 +133,14 @@ function SkillHistoryView({
 				<p role="alert">
 					{error}{' '}
 					{read.isError ? (
-						<button type="button" onClick={() => void read.refetch()}>
+						<Button
+							type="button"
+							variant="secondary"
+							size="xs"
+							onClick={() => void read.refetch()}
+						>
 							Retry
-						</button>
+						</Button>
 					) : null}
 				</p>
 			) : null}

@@ -365,8 +365,6 @@ const calloutCss = {
 	boxSizing: 'border-box' as const,
 	minWidth: 0,
 	maxWidth: '100%',
-	// Space above the next AccountManagementPanel border (Pending invites).
-	marginBottom: spacing.xl,
 	[mq.mobile]: {
 		flexDirection: 'column' as const,
 		alignItems: 'stretch',

@@ -283,5 +283,4 @@ const pagerCss: CSSObject = {
 	alignItems: 'center',
 	justifyContent: 'space-between',
 	gap: spacing.md,
-	marginTop: spacing.md,
 }

@@ -13,7 +13,6 @@ import {
 	type ChangeEvent,
 	useCallback,
 } from 'react'
-import { mergeCss } from '../components/merge-css.ts'
 
 import { writeClipboardText } from '#client/clipboard.ts'
 import { useRouter } from '@tanstack/react-router'
@@ -21,15 +20,9 @@ import { Tooltip } from '../components/tooltip.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { ownerWorkspaceHref } from '#client/routes/account-rail.ts'
 import { useShellData } from '../routes/__root.tsx'
-import {
-	colors,
-	radius,
-	spacing,
-	typography,
-} from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
 	getAccentCalloutCss,
-	hoverMq,
 	fieldDescriptionCss,
 } from '#universal/styles/style-primitives.ts'
 import { accountActionsCss } from './account-management-components.tsx'
@@ -189,8 +182,11 @@ export function AccountPackageDeleteDialog(props: {
 					<form css={deleteDialogFormCss} onSubmit={handleDeleteSubmit}>
 						<h3 id="delete-package-title" css={deleteDialogTitleCss}>
 							Delete {packageName}
-							<button
+							<Button
 								type="button"
+								variant="ghost"
+								size="xs"
+								iconOnly
 								// Copy feedback belongs to this button.
 								data-testid="package-delete-copy-name"
 								data-copy-prompt=""
@@ -205,7 +201,7 @@ export function AccountPackageDeleteDialog(props: {
 								<Tooltip id={packageDeleteCopyTooltipId}>
 									{copyFeedback ?? packageDeleteCopyTooltip}
 								</Tooltip>
-							</button>
+							</Button>
 							?
 						</h3>
 						<div
@@ -280,32 +276,11 @@ const deleteDialogTitleCss = {
 	fontWeight: 720,
 	letterSpacing: '-0.014em',
 	lineHeight: 1.2,
+	overflowWrap: 'anywhere',
 } satisfies CSSObject
 
 const packageDeleteCopyButtonCss = {
 	position: 'relative' as const,
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	verticalAlign: '-0.2em',
-	width: '1.15rem',
-	height: '1.15rem',
+	verticalAlign: 'middle',
 	marginInlineStart: spacing.xs,
-	padding: 0,
-	appearance: 'none' as const,
-	flex: 'none',
-	border: 'none',
-	borderRadius: radius.sm,
-	backgroundColor: 'transparent',
-	color: colors.textMuted,
-	cursor: 'pointer',
-	[hoverMq]: {
-		'&:hover': {
-			color: colors.text,
-		},
-	},
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: '2px',
-	},
 } satisfies CSSObject
