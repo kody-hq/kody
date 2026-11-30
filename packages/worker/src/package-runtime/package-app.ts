@@ -3897,7 +3897,6 @@ export async function createPackageAppWorkerId(input: {
 		PackageAppWorkerOptions,
 		'modules' | 'compatibilityDate' | 'compatibilityFlags' | 'mainModule'
 	>
-	runtimeVersion?: number
 	/** Daily rotating binding token (hashed, so UTC-day rotation mints a fresh isolate without embedding harness bytes). */
 	packageBindingToken?: string | null
 }) {
@@ -3933,7 +3932,7 @@ export async function createPackageAppWorkerId(input: {
 		new TextEncoder().encode(
 			JSON.stringify([
 				'package-app-worker@v2',
-				input.runtimeVersion ?? packageAppRuntimeVersion,
+				packageAppRuntimeVersion,
 				input.cacheKey,
 				input.packageBindingToken ?? null,
 				input.workerOptions.compatibilityDate ?? null,
