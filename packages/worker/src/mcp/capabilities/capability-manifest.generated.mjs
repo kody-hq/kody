@@ -13740,7 +13740,7 @@ export const capabilityManifest = {
 											"type": "integer",
 											"minimum": 0,
 											"maximum": 9007199254740991,
-											"description": "Packages whose published commit is still the codemod commit, so packageGet reports kody_commit."
+											"description": "Packages still serving the codemod commit; packageGet reads the serving commit while a publish is held, so it reports kody_commit for them."
 										}
 									},
 									"required": [
@@ -13767,7 +13767,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminPackageCodemodKodyCommitReportInput = Record<string, never>",
-					"outputTypeDefinition": "type AdminPackageCodemodKodyCommitReportOutput = {\n\tparentFixAt: string\n\tbyCodemod: Array<{\n\tcodemodId: string\n\t/** Live packages a codemod wrote a commit to. */\n\tpackages: number\n\t/** Of those, packages written before the parent fix: upper bound on packages given a parentless commit (published-only writes to kody-published kept their parent). */\n\tpackagesBeforeParentFix: number\n\t/** Packages whose published commit is still the codemod commit, so packageGet reports kody_commit. */\n\tpackagesStillServingKodyCommit: number\n}>\n\t/** Distinct live packages any codemod wrote to before the parent fix. */\n\tpackagesBeforeParentFix: number\n}"
+					"outputTypeDefinition": "type AdminPackageCodemodKodyCommitReportOutput = {\n\tparentFixAt: string\n\tbyCodemod: Array<{\n\tcodemodId: string\n\t/** Live packages a codemod wrote a commit to. */\n\tpackages: number\n\t/** Of those, packages written before the parent fix: upper bound on packages given a parentless commit (published-only writes to kody-published kept their parent). */\n\tpackagesBeforeParentFix: number\n\t/** Packages still serving the codemod commit; packageGet reads the serving commit while a publish is held, so it reports kody_commit for them. */\n\tpackagesStillServingKodyCommit: number\n}>\n\t/** Distinct live packages any codemod wrote to before the parent fix. */\n\tpackagesBeforeParentFix: number\n}"
 				},
 				{
 					"name": "adminPackageCodemodOwnerNotice",
