@@ -40,6 +40,7 @@ import {
 import { assertPackageSourceOverwriteAllowed } from './source-safety-policy.ts'
 import {
 	describeKodyAuthoredCommit,
+	describeMergeBeforePush,
 	getKodyAuthoredPublishedCommit,
 } from '#worker/package-codemods/kody-commit.ts'
 import {
@@ -506,7 +507,7 @@ export async function publishFromExternalRef(input: {
 					`The external Artifacts HEAD is not a descendant of the current published commit ${source.published_commit}.`,
 					kodyCommit
 						? describeKodyAuthoredCommit(kodyCommit)
-						: `Fetch and merge it before you push (git fetch, then git merge ${source.published_commit}).`,
+						: describeMergeBeforePush(source.published_commit),
 					'Replacing it instead needs the package source safety gate and allow_force with explicit destructive overwrite confirmation.',
 				].join(' '),
 			}

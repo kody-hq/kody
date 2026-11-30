@@ -699,7 +699,9 @@ test('non-fast-forward publish requires allowForce, destructive confirmation, an
 		status: 'not_fast_forward',
 		previous_commit: 'commit-old',
 		published_commit: 'commit-rewritten',
-		message: expect.stringContaining('git merge commit-old'),
+		message: expect.stringContaining(
+			'git merge --allow-unrelated-histories commit-old',
+		),
 	})
 	mockModule.getKodyAuthoredPublishedCommit.mockResolvedValueOnce({
 		commit: 'commit-old',
