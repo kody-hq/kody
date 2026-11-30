@@ -71,7 +71,7 @@ export async function repairPackageAppProfiles(input: {
 			LEFT JOIN package_app_authority a
 				ON a.package_id = p.id AND a.owner_id = p.user_id
 			LEFT JOIN orgs o ON o.id = p.user_id${andLiveDeletedAtSql('o')}
-			JOIN users u ON (u.personal_org_id = p.user_id OR u.stable_user_id = p.user_id)
+			JOIN users u ON u.personal_org_id = p.user_id
 				AND u.suspended_at IS NULL AND u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
 			WHERE TRIM(COALESCE(a.published_by_person_id, '')) = ''
 				AND p.has_app = 1${andLiveDeletedAtSql('p')}
