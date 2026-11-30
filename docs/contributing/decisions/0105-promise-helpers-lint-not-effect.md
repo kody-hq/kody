@@ -1,6 +1,6 @@
 # 0105: Promise + required helpers + lint, not Effect
 
-- **Status:** accepted
+- **Status:** superseded by [0106](./0106-effect-native-rewrite.md)
 - **Date:** 2026-11-30
 
 ## Context

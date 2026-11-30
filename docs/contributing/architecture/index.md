@@ -2,6 +2,11 @@
 
 This folder documents the important runtime architecture for `kody`.
 
+The proposed
+[Effect + Alchemy rewrite specification](../effect-native-rewrite/index.md)
+describes a target that is not implemented yet. These pages describe current
+production behavior until the full rewrite lands.
+
 Before making product-level assumptions, read
 [`../project-intent.md`](../project-intent.md). The architecture docs describe
 how the system works, while the intent doc explains what the project is trying

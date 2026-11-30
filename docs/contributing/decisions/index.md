@@ -52,7 +52,9 @@ Add new steering records to the steering list, not a catch-all numbered dump.
 
 ## Steering list
 
-- [0105: Promise + required helpers + lint, not Effect](./0105-promise-helpers-lint-not-effect.md)
+- [0106: One Effect-native application, cloud, and UI](./0106-effect-native-rewrite.md)
+  (proposed; [target specification](../effect-native-rewrite/index.md), not
+  implemented)
 
 - [0104: Package apps act as a hidden publisher profile](./0104-package-apps-act-as-a-publisher-profile.md)
 
@@ -315,6 +317,10 @@ Open these before proposing a new primitive, surface, or storage home.
 
 Accepted or superseded records that do **not** change the next product proposal.
 Do not treat this list as homework. History stays; it is not silently deleted.
+
+- [0105: Promise + required helpers + lint, not Effect](./0105-promise-helpers-lint-not-effect.md)
+  — superseded by 0106; retained evidence from #5702, not a veto on the proposed
+  Effect-native rewrite
 
 - [0100: Declare lifecycle graphs once, not as scattered status checks](./0100-explicit-state-machines.md)
   — superseded by 0101; status-pair tables replaced by operation events and
