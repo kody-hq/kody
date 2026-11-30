@@ -1,5 +1,6 @@
 import { getRequestContext } from '#worker/request-context.ts'
 import type { ServerTimingEntry } from '#worker/server-timing.ts'
+import { beginRoundTrip } from '#worker/binding-round-trip-timing.ts'
 
 /**
  * Measurement only: what a request's D1 round trips cost as the Worker sees
@@ -64,8 +65,10 @@ function timed<Result>(roundTrip: Promise<Result>): Promise<Result> {
 	const totals = totalsForCurrentRequest()
 	if (!totals) return roundTrip
 	const startedAt = Date.now()
+	const settle = beginRoundTrip(null)
 	return roundTrip.then(
 		(result) => {
+			settle()
 			const wallMs = Date.now() - startedAt
 			totals.calls += 1
 			totals.wallMs += wallMs
@@ -81,6 +84,7 @@ function timed<Result>(roundTrip: Promise<Result>): Promise<Result> {
 			return result
 		},
 		(error: unknown) => {
+			settle()
 			totals.calls += 1
 			totals.wallMs += Date.now() - startedAt
 			throw error

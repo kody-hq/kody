@@ -13,6 +13,7 @@ import {
 	recordServerTiming,
 } from '../src/request-context.ts'
 import { d1RoundTripServerTiming } from '../src/d1-round-trip-timing.ts'
+import { roundTripServerTiming } from '../src/binding-round-trip-timing.ts'
 import { logDocumentErrors } from '../src/app/document-error-log.ts'
 import { applyServerTimingHeader } from '../src/server-timing.ts'
 
@@ -72,10 +73,10 @@ export async function renderNativeDocument(
 	)
 	applyServerTimingHeader(
 		secured.headers,
-		collectServerTiming(
-			request,
-			d1RoundTripServerTiming(getRequestContext(request)?.d1),
-		),
+		collectServerTiming(request, [
+			...d1RoundTripServerTiming(getRequestContext(request)?.d1),
+			...roundTripServerTiming(getRequestContext(request)?.roundTrips),
+		]),
 	)
 	return secured
 }
