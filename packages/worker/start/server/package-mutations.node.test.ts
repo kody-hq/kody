@@ -60,6 +60,11 @@ vi.mock('../../src/app/account-package-adopt.ts', () => ({
 	adoptAccountPackageFork: state.operation,
 }))
 import * as operations from './package-mutations.ts'
+test('merge request mutations are exported for the package review UI', () => {
+	expect(operations.mergePackageMergeRequest).toBeDefined()
+	expect(operations.rejectPackageMergeRequest).toBeDefined()
+})
+
 test('named package operations keep the original request and domain error status', async () => {
 	await operations.approvePackageCapabilities({
 		data: { packageId: 'pkg', fingerprint: 'reviewed' },

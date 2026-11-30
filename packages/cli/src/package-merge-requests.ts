@@ -1,4 +1,4 @@
-export const packageMergeRequestActions = [
+const packageMergeRequestActions = [
 	'open',
 	'list',
 	'show',
