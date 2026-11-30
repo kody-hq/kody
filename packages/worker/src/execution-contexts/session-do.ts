@@ -1564,7 +1564,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		const now = Date.now()
 		const queuedTimeoutMs =
 			!grant.limits.timeoutMsExplicit &&
-			lease.byOperator &&
+			!lease.sharedRun &&
 			typeof request.limits?.timeoutMs === 'number' &&
 			request.limits.timeoutMs > grant.limits.timeoutMs
 				? Math.min(request.limits.timeoutMs, 15 * 60_000)
