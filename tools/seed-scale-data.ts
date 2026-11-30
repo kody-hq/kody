@@ -51,6 +51,11 @@ function seedId(kind: string, index: number | string) {
 		.slice(0, 32)
 }
 
+/** Entry id of the credential locked to every seeded package. */
+export function lockedCredentialId() {
+	return seedId('credential', scaleSeed.lockedCredentialName)
+}
+
 function pad(index: number) {
 	return String(index).padStart(3, '0')
 }

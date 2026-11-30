@@ -54,7 +54,7 @@ async function readCookie(file: string, origin: string) {
 	return session.cookieHeader
 }
 
-async function readRoutes(
+export async function readRoutes(
 	file: string,
 	values: Record<string, string | undefined>,
 ) {
