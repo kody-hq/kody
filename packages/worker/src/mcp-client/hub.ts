@@ -129,6 +129,8 @@ import type {
 const mcpClientVersion = '1.0.0'
 const connectionSettleTimeoutMs = 8_000
 const discoverTimeoutMs = 15_000
+const unregisteredServerRefreshMessage =
+	'Kody has this MCP server saved, but its connection is missing. Remove the server and add it again.'
 const oauthRecoveryMessage =
 	'Authorization needed. Reconnect the MCP server and approve access once more.'
 
@@ -201,7 +203,7 @@ class McpClientHubBase extends DurableObject<Env> {
 	>()
 	/** Public ids of stored pre-registered clients, for snapshots. */
 	private readonly preRegisteredClientIds = new Map<string, string>()
-	private readonly oauthClientChangeLocks = new Map<string, Promise<void>>()
+	private readonly serverOperationLocks = new Map<string, Promise<void>>()
 
 	constructor(state: DurableObjectState, env: Env) {
 		super(state, env)
@@ -626,44 +628,46 @@ class McpClientHubBase extends DurableObject<Env> {
 		headers?: Record<string, string>
 	}): Promise<McpHubConnectResult> {
 		await this.ensureRestored()
-		return this.withOAuthActor(input.actor, async () => {
-			await this.forgetLegacyHandshakeFallback(input.serverId)
-			this.clearIncompleteDiscoverStamp(input.serverId)
-			this.tokenPresence.delete(input.serverId)
-			await this.persistTokenRecoveryLastError(input.serverId, null)
-			const existing = this.manager.mcpConnections[input.serverId]
-			if (existing) {
-				await this.manager.removeServer(input.serverId)
-			}
-			// `registerServer` does not create an OAuth provider on its own (the SDK
-			// Agent class builds one in `addMcpServer`), so build the same
-			// DO-storage-backed provider here or OAuth servers can never surface an
-			// authorization URL. The clientName must match the one passed to
-			// `restoreConnectionsFromStorage` so storage keys line up after restarts.
-			const authProvider = this.createAuthProvider(input.callbackUrl)
-			authProvider.serverId = input.serverId
-			await this.storeStaticTransportHeaders(input.serverId, input.headers)
-			await this.manager.registerServer(input.serverId, {
-				url: input.url,
-				name: input.name,
-				callbackUrl: input.callbackUrl,
-				client: outboundMcpClientOptions(),
-				transport: withMcpOAuthTransportFetch({
-					type: 'auto' as const,
-					authProvider,
-				}),
-			})
-			this.clearSessionBeforeConnect(input.serverId)
-			const connected = await this.connectToServerSerialized(input.serverId)
-			if (connected.state === 'connected') {
-				await this.runDiscoverIfConnected(input.serverId)
-			}
-			await this.observeServer({
-				serverId: input.serverId,
-				serverName: input.name,
-			})
-			return this.finalizeConnectResult(input.serverId)
-		})
+		return this.withOAuthActor(input.actor, () =>
+			this.serializeServerOperation(input.serverId, async () => {
+				await this.forgetLegacyHandshakeFallback(input.serverId)
+				this.clearIncompleteDiscoverStamp(input.serverId)
+				this.tokenPresence.delete(input.serverId)
+				await this.persistTokenRecoveryLastError(input.serverId, null)
+				const existing = this.manager.mcpConnections[input.serverId]
+				if (existing) {
+					await this.manager.removeServer(input.serverId)
+				}
+				// `registerServer` does not create an OAuth provider on its own (the SDK
+				// Agent class builds one in `addMcpServer`), so build the same
+				// DO-storage-backed provider here or OAuth servers can never surface an
+				// authorization URL. The clientName must match the one passed to
+				// `restoreConnectionsFromStorage` so storage keys line up after restarts.
+				const authProvider = this.createAuthProvider(input.callbackUrl)
+				authProvider.serverId = input.serverId
+				await this.storeStaticTransportHeaders(input.serverId, input.headers)
+				await this.manager.registerServer(input.serverId, {
+					url: input.url,
+					name: input.name,
+					callbackUrl: input.callbackUrl,
+					client: outboundMcpClientOptions(),
+					transport: withMcpOAuthTransportFetch({
+						type: 'auto' as const,
+						authProvider,
+					}),
+				})
+				this.clearSessionBeforeConnect(input.serverId)
+				const connected = await this.connectToServerSerialized(input.serverId)
+				if (connected.state === 'connected') {
+					await this.runDiscoverIfConnected(input.serverId)
+				}
+				await this.observeServer({
+					serverId: input.serverId,
+					serverName: input.name,
+				})
+				return this.finalizeConnectResult(input.serverId)
+			}),
+		)
 	}
 
 	/**
@@ -680,23 +684,25 @@ class McpClientHubBase extends DurableObject<Env> {
 		actor?: McpOAuthAttemptActor | null
 	}): Promise<McpHubConnectResult> {
 		await this.ensureRestored()
-		return this.withOAuthActor(input.actor, async () => {
-			await this.manager.waitForConnections({
-				timeout: connectionSettleTimeoutMs,
-			})
-			await this.forgetLegacyHandshakeFallback(input.serverId)
-			await this.restartServerAuthorization(input)
-			const row = this.manager
-				.listServers()
-				.find((server) => server.id === input.serverId)
-			if (row) {
-				await this.observeServer({
-					serverId: row.id,
-					serverName: row.name,
+		return this.withOAuthActor(input.actor, () =>
+			this.serializeServerOperation(input.serverId, async () => {
+				await this.manager.waitForConnections({
+					timeout: connectionSettleTimeoutMs,
 				})
-			}
-			return this.finalizeConnectResult(input.serverId)
-		})
+				await this.forgetLegacyHandshakeFallback(input.serverId)
+				await this.restartServerAuthorization(input)
+				const row = this.manager
+					.listServers()
+					.find((server) => server.id === input.serverId)
+				if (row) {
+					await this.observeServer({
+						serverId: row.id,
+						serverName: row.name,
+					})
+				}
+				return this.finalizeConnectResult(input.serverId)
+			}),
+		)
 	}
 
 	/** Re-discover tools for a connected server. */
@@ -704,21 +710,28 @@ class McpClientHubBase extends DurableObject<Env> {
 		serverId: string
 	}): Promise<McpHubConnectResult> {
 		await this.ensureRestored()
-		await this.manager.waitForConnections({
-			timeout: connectionSettleTimeoutMs,
-		})
-		const before = await this.readTokenPresence(input.serverId)
-		await this.runDiscoverIfConnected(input.serverId)
-		const row = this.manager
-			.listServers()
-			.find((server) => server.id === input.serverId)
-		if (row) {
+		return this.serializeServerOperation(input.serverId, async () => {
+			await this.manager.waitForConnections({
+				timeout: connectionSettleTimeoutMs,
+			})
+			const row = this.manager
+				.listServers()
+				.find((server) => server.id === input.serverId)
+			if (!row) {
+				return {
+					...this.buildConnectResult(input.serverId),
+					state: 'disconnected',
+					error: unregisteredServerRefreshMessage,
+				}
+			}
+			const before = await this.readTokenPresence(input.serverId)
+			await this.runDiscoverIfConnected(input.serverId)
 			await this.observeServer({
 				serverId: row.id,
 				serverName: row.name,
 			})
-		}
-		return await this.finishConnectResult(input.serverId, before)
+			return await this.finishConnectResult(input.serverId, before)
+		})
 	}
 
 	/** Relabels a registered server; its id and stored OAuth state stay. */
@@ -733,24 +746,26 @@ class McpClientHubBase extends DurableObject<Env> {
 
 	async removeServer(input: { serverId: string }): Promise<void> {
 		await this.ensureRestored()
-		await this.manager.removeServer(input.serverId)
-		this.lastDiscoverErrors.delete(input.serverId)
-		this.tokenPresence.delete(input.serverId)
-		this.connectErrors.delete(input.serverId)
-		this.preRegisteredClients.delete(input.serverId)
-		this.preRegisteredClientIds.delete(input.serverId)
-		this.staticTransportHeaders.delete(input.serverId)
-		await this.ctx.storage.delete([
-			mcpStaticTransportHeadersStorageKey(input.serverId),
-			mcpConnectionEpisodeStorageKey(input.serverId),
-			mcpLegacyHandshakeStorageKey(input.serverId),
-			mcpOAuthTokenRecoveryStorageKey(input.serverId),
-			mcpOAuthRefreshTokenStorageKey(input.serverId),
-			mcpOAuthRefreshGrantOmittedStorageKey(input.serverId),
-			mcpPreRegisteredOAuthClientStorageKey(input.serverId),
-			mcpOAuthAttemptStorageKey(input.serverId),
-			mcpOAuthAttemptVerifiedStorageKey(input.serverId),
-		])
+		return this.serializeServerOperation(input.serverId, async () => {
+			await this.manager.removeServer(input.serverId)
+			this.lastDiscoverErrors.delete(input.serverId)
+			this.tokenPresence.delete(input.serverId)
+			this.connectErrors.delete(input.serverId)
+			this.preRegisteredClients.delete(input.serverId)
+			this.preRegisteredClientIds.delete(input.serverId)
+			this.staticTransportHeaders.delete(input.serverId)
+			await this.ctx.storage.delete([
+				mcpStaticTransportHeadersStorageKey(input.serverId),
+				mcpConnectionEpisodeStorageKey(input.serverId),
+				mcpLegacyHandshakeStorageKey(input.serverId),
+				mcpOAuthTokenRecoveryStorageKey(input.serverId),
+				mcpOAuthRefreshTokenStorageKey(input.serverId),
+				mcpOAuthRefreshGrantOmittedStorageKey(input.serverId),
+				mcpPreRegisteredOAuthClientStorageKey(input.serverId),
+				mcpOAuthAttemptStorageKey(input.serverId),
+				mcpOAuthAttemptVerifiedStorageKey(input.serverId),
+			])
+		})
 	}
 
 	/**
@@ -760,7 +775,6 @@ class McpClientHubBase extends DurableObject<Env> {
 	 * are dropped because the authorization server issued them to that
 	 * client, so once the new client is stored the change is committed: a
 	 * failed restart is reported on the server instead of rolled back.
-	 * Changes to one server run one at a time.
 	 */
 	async setPreRegisteredOAuthClient(input: {
 		serverId: string
@@ -770,7 +784,7 @@ class McpClientHubBase extends DurableObject<Env> {
 	}): Promise<McpHubOAuthClientChange> {
 		await this.ensureRestored()
 		return this.withOAuthActor(input.actor, async () =>
-			this.serializeOAuthClientChange(input.serverId, async () => {
+			this.serializeServerOperation(input.serverId, async () => {
 				const row = this.manager
 					.listServers()
 					.find((server) => server.id === input.serverId)
@@ -841,23 +855,28 @@ class McpClientHubBase extends DurableObject<Env> {
 		)
 	}
 
-	private async serializeOAuthClientChange<T>(
+	/**
+	 * Runs operations that replace or dial one server one at a time, so an
+	 * overlapping refresh, reconnect, or remove cannot drop the connection
+	 * another operation is about to use.
+	 */
+	private async serializeServerOperation<T>(
 		serverId: string,
 		run: () => Promise<T>,
 	): Promise<T> {
-		const previous = this.oauthClientChangeLocks.get(serverId)
+		const previous = this.serverOperationLocks.get(serverId)
 		let release = () => {}
 		const current = new Promise<void>((resolve) => {
 			release = resolve
 		})
-		this.oauthClientChangeLocks.set(serverId, current)
+		this.serverOperationLocks.set(serverId, current)
 		await previous
 		try {
 			return await run()
 		} finally {
 			release()
-			if (this.oauthClientChangeLocks.get(serverId) === current) {
-				this.oauthClientChangeLocks.delete(serverId)
+			if (this.serverOperationLocks.get(serverId) === current) {
+				this.serverOperationLocks.delete(serverId)
 			}
 		}
 	}
@@ -918,19 +937,25 @@ class McpClientHubBase extends DurableObject<Env> {
 						.listServers()
 						.some((server) => server.id === stateServerId)
 				) {
-					return await this.restartAfterUnusableCallback({
-						serverId: stateServerId,
-						callbackUrl: input.callbackUrl,
-					})
+					return await this.serializeServerOperation(stateServerId, () =>
+						this.restartAfterUnusableCallback({
+							serverId: stateServerId,
+							callbackUrl: input.callbackUrl,
+						}),
+					)
 				}
 				const pendingServers = this.manager
 					.listServers()
 					.filter((server) => Boolean(server.auth_url))
-				if (pendingServers.length === 1 && pendingServers[0]) {
-					return await this.restartAfterUnusableCallback({
-						serverId: pendingServers[0].id,
-						callbackUrl: input.callbackUrl,
-					})
+				const pendingServerId =
+					pendingServers.length === 1 ? pendingServers[0]?.id : undefined
+				if (pendingServerId) {
+					return await this.serializeServerOperation(pendingServerId, () =>
+						this.restartAfterUnusableCallback({
+							serverId: pendingServerId,
+							callbackUrl: input.callbackUrl,
+						}),
+					)
 				}
 				return {
 					serverId: null,
@@ -941,62 +966,79 @@ class McpClientHubBase extends DurableObject<Env> {
 					lastError: null,
 				}
 			}
-			if (stateServerId) {
-				const issuerError = await this.callbackIssuerError(
-					stateServerId,
-					new URL(request.url).searchParams.get('iss'),
+			if (!stateServerId) {
+				return await this.completeOAuthCallback(
+					request,
+					input.callbackUrl,
+					null,
 				)
-				if (issuerError) {
-					return await this.resolveOAuthCallbackOutcome({
-						sdkAuthSuccess: false,
-						sdkAuthError: issuerError,
-						serverId: stateServerId,
-						serverName:
-							this.manager
-								.listServers()
-								.find((server) => server.id === stateServerId)?.name ?? null,
-					})
-				}
 			}
-			const result = await this.manager.handleCallbackRequest(request)
-			const serverId = result.serverId ?? null
-			const serverName = serverId
-				? (this.manager.listServers().find((server) => server.id === serverId)
-						?.name ?? null)
-				: null
-			if (
-				serverId &&
-				!result.authSuccess &&
-				isRecoverableMcpOAuthStateError(result.authError ?? null)
-			) {
-				return await this.restartAfterUnusableCallback({
-					serverId,
-					callbackUrl: input.callbackUrl,
+			return await this.serializeServerOperation(stateServerId, () =>
+				this.completeOAuthCallback(request, input.callbackUrl, stateServerId),
+			)
+		})
+	}
+
+	private async completeOAuthCallback(
+		request: Request,
+		callbackUrl: string,
+		stateServerId: string | null,
+	): Promise<McpServerOAuthCallbackOutcome> {
+		if (stateServerId) {
+			const issuerError = await this.callbackIssuerError(
+				stateServerId,
+				new URL(request.url).searchParams.get('iss'),
+			)
+			if (issuerError) {
+				return await this.resolveOAuthCallbackOutcome({
+					sdkAuthSuccess: false,
+					sdkAuthError: issuerError,
+					serverId: stateServerId,
+					serverName:
+						this.manager
+							.listServers()
+							.find((server) => server.id === stateServerId)?.name ?? null,
 				})
 			}
-			if (result.authSuccess && serverId) {
-				const settled = await this.settleAfterOAuthGrant(serverId)
-				if (serverName) {
-					await this.observeServer({
-						serverId,
-						serverName,
-					})
-				}
-				return await this.resolveOAuthCallbackOutcome({
-					sdkAuthSuccess: true,
-					sdkAuthError: result.authError ?? null,
+		}
+		const result = await this.manager.handleCallbackRequest(request)
+		const serverId = result.serverId ?? null
+		const serverName = serverId
+			? (this.manager.listServers().find((server) => server.id === serverId)
+					?.name ?? null)
+			: null
+		if (
+			serverId &&
+			!result.authSuccess &&
+			isRecoverableMcpOAuthStateError(result.authError ?? null)
+		) {
+			return await this.restartAfterUnusableCallback({
+				serverId,
+				callbackUrl: callbackUrl,
+			})
+		}
+		if (result.authSuccess && serverId) {
+			const settled = await this.settleAfterOAuthGrant(serverId)
+			if (serverName) {
+				await this.observeServer({
 					serverId,
 					serverName,
-					settleError: settled.error,
-					settleLastError: settled.lastError ?? null,
 				})
 			}
 			return await this.resolveOAuthCallbackOutcome({
-				sdkAuthSuccess: result.authSuccess,
+				sdkAuthSuccess: true,
 				sdkAuthError: result.authError ?? null,
 				serverId,
 				serverName,
+				settleError: settled.error,
+				settleLastError: settled.lastError ?? null,
 			})
+		}
+		return await this.resolveOAuthCallbackOutcome({
+			sdkAuthSuccess: result.authSuccess,
+			sdkAuthError: result.authError ?? null,
+			serverId,
+			serverName,
 		})
 	}
 
@@ -2492,54 +2534,58 @@ class McpClientHubBase extends DurableObject<Env> {
 		serverId: string
 	}): Promise<McpHubConnectResult> {
 		await this.ensureRestored()
-		const serverId = input.serverId
-		const staged = await this.readStagedServer(serverId)
-		if (!staged) {
-			throw new Error(`MCP server "${serverId}" is not staged.`)
-		}
-		const sealed = await this.readSealedPreRegisteredOAuthClient(serverId)
-		if (sealed) this.preRegisteredClientIds.set(serverId, sealed.clientId)
-		await this.loadStaticTransportHeaders(serverId)
-		await this.hydrateTokenRecoveryErrors()
-		this.operationallyRestored = true
-		const persisted = parsePersistedMcpServerOptions(staged.row.server_options)
-		const options = reconnectMcpServerOptions(
-			persisted ? sanitizePersistedMcpServerOptions(persisted) : undefined,
-		)
-		const persistedType = options.transport.type
-		const transportType: 'sse' | 'streamable-http' | 'auto' =
-			persistedType === 'sse' || persistedType === 'streamable-http'
-				? persistedType
-				: 'auto'
-		const authProvider = this.createAuthProvider(staged.row.callback_url)
-		authProvider.serverId = serverId
-		if (staged.row.client_id) authProvider.clientId = staged.row.client_id
-		await this.manager.registerServer(serverId, {
-			url: staged.row.server_url,
-			name: staged.row.name,
-			callbackUrl: staged.row.callback_url,
-			...(staged.row.client_id ? { clientId: staged.row.client_id } : {}),
-			...(staged.row.auth_url ? { authUrl: staged.row.auth_url } : {}),
-			client: options.client,
-			transport: withStaticTransportHeaders(
-				withMcpOAuthTransportFetch({
-					...options.transport,
-					type: transportType,
-					authProvider,
-				}),
-			),
+		return this.serializeServerOperation(input.serverId, async () => {
+			const serverId = input.serverId
+			const staged = await this.readStagedServer(serverId)
+			if (!staged) {
+				throw new Error(`MCP server "${serverId}" is not staged.`)
+			}
+			const sealed = await this.readSealedPreRegisteredOAuthClient(serverId)
+			if (sealed) this.preRegisteredClientIds.set(serverId, sealed.clientId)
+			await this.loadStaticTransportHeaders(serverId)
+			await this.hydrateTokenRecoveryErrors()
+			this.operationallyRestored = true
+			const persisted = parsePersistedMcpServerOptions(
+				staged.row.server_options,
+			)
+			const options = reconnectMcpServerOptions(
+				persisted ? sanitizePersistedMcpServerOptions(persisted) : undefined,
+			)
+			const persistedType = options.transport.type
+			const transportType: 'sse' | 'streamable-http' | 'auto' =
+				persistedType === 'sse' || persistedType === 'streamable-http'
+					? persistedType
+					: 'auto'
+			const authProvider = this.createAuthProvider(staged.row.callback_url)
+			authProvider.serverId = serverId
+			if (staged.row.client_id) authProvider.clientId = staged.row.client_id
+			await this.manager.registerServer(serverId, {
+				url: staged.row.server_url,
+				name: staged.row.name,
+				callbackUrl: staged.row.callback_url,
+				...(staged.row.client_id ? { clientId: staged.row.client_id } : {}),
+				...(staged.row.auth_url ? { authUrl: staged.row.auth_url } : {}),
+				client: options.client,
+				transport: withStaticTransportHeaders(
+					withMcpOAuthTransportFetch({
+						...options.transport,
+						type: transportType,
+						authProvider,
+					}),
+				),
+			})
+			await this.ctx.storage.delete(mcpTransferStagingStorageKey(serverId))
+			const connection = this.manager.mcpConnections[serverId]
+			if (staged.row.auth_url && connection) {
+				// Same as the SDK restore path: a pending authorization waits for its
+				// callback instead of dialing the server.
+				connection.connectionState = 'authenticating'
+			} else {
+				await this.connectUsingStoredOAuthTokens(serverId)
+			}
+			await this.observeServer({ serverId, serverName: staged.row.name })
+			return this.finalizeConnectResult(serverId)
 		})
-		await this.ctx.storage.delete(mcpTransferStagingStorageKey(serverId))
-		const connection = this.manager.mcpConnections[serverId]
-		if (staged.row.auth_url && connection) {
-			// Same as the SDK restore path: a pending authorization waits for its
-			// callback instead of dialing the server.
-			connection.connectionState = 'authenticating'
-		} else {
-			await this.connectUsingStoredOAuthTokens(serverId)
-		}
-		await this.observeServer({ serverId, serverName: staged.row.name })
-		return this.finalizeConnectResult(serverId)
 	}
 
 	/**
