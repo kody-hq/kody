@@ -42,6 +42,7 @@ import {
 } from './package-app-profile-publish.ts'
 
 const savedApp = vi.hoisted(() => ({ hasApp: false, isInternetVisible: false }))
+const capabilitySet = vi.hoisted(() => ({ entries: [] as Array<unknown> }))
 
 vi.mock('#worker/package-registry/repo.ts', async (importOriginal) => {
 	const actual =
@@ -65,7 +66,7 @@ vi.mock(
 			typeof import('#worker/package-capabilities/compute-package-capability-set.ts')
 		>()),
 		computePackageCapabilitySet: async () => ({
-			capabilitySet: { entries: [] },
+			capabilitySet: { entries: capabilitySet.entries },
 			dependencySnapshot: { dependencies: [] },
 		}),
 	}),
@@ -84,6 +85,7 @@ const now = '2026-11-28T08:00:00.000Z'
 async function setup() {
 	savedApp.hasApp = false
 	savedApp.isInternetVisible = false
+	capabilitySet.entries = []
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const db = createD1FromSqlite(sqlite)
@@ -162,6 +164,40 @@ test('a clean scan names the declared capabilities the app calls', async () => {
 			loadPackage: noPackages,
 		}),
 	).toEqual({ status: 'clean', capabilities: ['secretList'] })
+})
+
+test('literal kody.mcp server tool calls are declared names and keep the scan clean', async () => {
+	const manifest = appManifest([
+		'mcp:obsidian:list_notes',
+		'mcp:obsidian:get_note',
+	])
+	const scan = async (source: string) =>
+		await scanPackageAppForProfile({
+			manifest,
+			sourceFiles: {
+				'src/index.ts': `import { kody } from 'kody:runtime'\n${source}\n`,
+			},
+			appPackageId: 'pkg-1',
+			loadPackage: noPackages,
+		})
+	expect(
+		await scan(
+			"export default async () => { await kody.mcp.obsidian.list_notes({}); await kody.mcp['obsidian']?.['get_note']({ path: 'a.md' }) }",
+		),
+	).toEqual({
+		status: 'clean',
+		capabilities: ['mcp:obsidian:get_note', 'mcp:obsidian:list_notes'],
+	})
+	expect(
+		await scan(
+			'export default async (server) => await kody.mcp[server].list_notes({})',
+		),
+	).toMatchObject({ status: 'uncertain' })
+	expect(
+		await scan(
+			'const mcp = kody.mcp\nexport default async () => await mcp.obsidian.list_notes({})',
+		),
+	).toMatchObject({ status: 'uncertain' })
 })
 
 test('runtime host functions need no declaration and keep the scan clean', async () => {
@@ -718,4 +754,66 @@ test('a new publisher of an approved public commit keeps only what was approved'
 	expect(await republish('commit-2')).toMatchObject({
 		status: 'needs-approval',
 	})
+})
+
+test('publishing a private app that calls a bound MCP server grants its connection', async () => {
+	const t = await setup()
+	// This test env has no audit database.
+	consoleError.mockImplementation(() => {})
+	savedApp.hasApp = true
+	const serverId = `mcp_${crypto.randomUUID()}`
+	capabilitySet.entries = [
+		{
+			kind: 'credential',
+			credentialId: serverId,
+			name: 'obsidian',
+			source: 'need',
+			needKey: 'obsidian',
+			credentialKind: 'mcp',
+			hosts: [],
+			placement: null,
+			via: [],
+		},
+	]
+	await recordPackageAppPublisher({
+		db: t.db,
+		scope: t.scope,
+		personId: t.owner,
+	})
+	const { reconcilePackageAppProfile } =
+		await import('./package-app-profile-publish.ts')
+	expect(
+		await reconcilePackageAppProfile({
+			env: t.env,
+			source: {
+				id: 'source-1',
+				user_id: t.orgId,
+				entity_id: t.scope.packageId,
+				manifest_path: 'package.json',
+				source_root: '',
+			},
+			publishedCommit: 'commit-1',
+			publisherId: t.owner,
+			files: {
+				'package.json': JSON.stringify(
+					appManifest(['mcp:obsidian:get_note', 'mcp:obsidian:list_notes']),
+				),
+				'src/index.ts':
+					"import { kody } from 'kody:runtime'\nexport default async () => [await kody.mcp.obsidian.list_notes({}), await kody.mcp.obsidian.get_note({ path: 'a.md' })]\n",
+			},
+			baseUrl: 'https://example.com',
+		} as never),
+	).toMatchObject({ status: 'granted', added: 1 })
+	const runsAs = await t.runsAs()
+	if (runsAs.status !== 'ready') throw new Error('expected a ready profile')
+	const { authorize } = await import('#worker/authorization/authorize.ts')
+	const { credentialResource } =
+		await import('#worker/credentials/credential-ids.ts')
+	await expect(
+		authorize(
+			{ env: t.env, request: runsAs.request },
+			'integration:use',
+			credentialResource(t.orgId, { id: serverId, name: 'obsidian' }),
+		),
+	).resolves.toBeUndefined()
 })

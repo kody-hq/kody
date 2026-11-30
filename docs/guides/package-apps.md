@@ -354,7 +354,10 @@ profile grant, and the publisher's live access. Visitor identity and consented
 visitor needs bypass publisher authority
 ([dispatch](../../packages/worker/src/package-runtime/package-app.ts)). A
 missing or revoked profile, or an app with no recorded publisher, does not fall
-back to a person. For an internet-visible app or an uncertain scan, new profile
+back to a person. A literal `kody.mcp.<server>.<tool>(input)` call counts as the
+declared `mcp:<server>:<tool>` name, so a private app gets its bound MCP
+connection when it publishes; a server or tool name picked at run time makes the
+scan uncertain. For an internet-visible app or an uncertain scan, new profile
 grants are part of the capability approval for that publish. A denied call gives
 Owners an `app-call-denied` waiting item: approve the app's access, or publish
 it again as the person the app should act as. See the

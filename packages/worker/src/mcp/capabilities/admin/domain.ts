@@ -126,6 +126,7 @@ import { adminPackageAppCapabilityMigrationReportCapability } from './admin-pack
 import { adminPackageCredentialSupplierReportCapability } from './admin-package-credential-supplier-report.ts'
 import { adminPackageScopedSecretReportCapability } from './admin-package-scoped-secret-report.ts'
 import { adminPackageAppUnknownPublisherReportCapability } from './admin-package-app-unknown-publisher-report.ts'
+import { adminPackageAppProfileRepairCapability } from './admin-package-app-profile-repair.ts'
 import { adminUnmappableCredentialLockReportCapability } from './admin-unmappable-credential-lock-report.ts'
 import { adminCredentialBackfillCapability } from './admin-credential-backfill.ts'
 import { adminCredentialStampBackfillCapability } from './admin-credential-stamp-backfill.ts'
@@ -264,6 +265,7 @@ export const adminDomain = defineDomain({
 		adminPackageCredentialSupplierReportCapability,
 		adminPackageScopedSecretReportCapability,
 		adminPackageAppUnknownPublisherReportCapability,
+		adminPackageAppProfileRepairCapability,
 		adminUnmappableCredentialLockReportCapability,
 		adminCredentialBackfillCapability,
 		adminCredentialStampBackfillCapability,
