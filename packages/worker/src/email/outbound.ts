@@ -81,6 +81,7 @@ import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import type { EmailMessageRecord, EmailProcessingStatus } from './types.ts'
 import {
+	isDeadlineExceededError,
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
@@ -1070,6 +1071,9 @@ export async function sendOutboundEmail(
 				throw new Error('Outbound Mailbox graph rejected the message.')
 			}
 		} catch (error) {
+			// A timed out commit can still land and reference these blobs, so
+			// keep them (and the send charge) when the outcome is unknown.
+			if (isDeadlineExceededError(error)) throw error
 			await refundDailyEntitlement({
 				env: input.env,
 				userId: input.userId,
