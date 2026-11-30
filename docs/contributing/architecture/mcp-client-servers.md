@@ -17,7 +17,11 @@ the `/mcp` endpoint (where Kody is the server) and complements MCP servers
   `addServer`, `reconnectServer`, `refreshServer`, `removeServer`,
   `setPreRegisteredOAuthClient`, `readPendingAuthorization`,
   `handleOAuthCallback`, `getSnapshot`, `callTool`, and
-  `purgeForAccountDeletion`.
+  `purgeForAccountDeletion`. Add, reconnect, refresh, remove, OAuth client
+  changes, OAuth callbacks, and transferred-server connects run one at a time
+  per server, because each can replace the SDK connection the others dial. A
+  refresh of a server the hub has no record of returns `disconnected` with
+  guidance to remove and add it again.
 - **D1 `mcp_server_settings` table**
   (`packages/worker/migrations/0001-squashed-init.sql`, usage columns in
   `0031-mcp-server-package-usage.sql`, `last_error` in

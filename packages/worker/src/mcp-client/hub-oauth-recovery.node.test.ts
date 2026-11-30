@@ -66,6 +66,7 @@ type FakeManager = {
 	connectBehavior: ConnectBehavior
 	connectBehaviors: Array<ConnectBehavior>
 	registerFailuresRemaining: number
+	connectGate: Promise<void> | null
 	callbackMatches: boolean
 	callbackResult: {
 		serverId?: string
@@ -150,6 +151,7 @@ vi.mock('agents/mcp/client', () => ({
 		connectBehavior: ConnectBehavior = 'oauth'
 		connectBehaviors: Array<ConnectBehavior> = []
 		registerFailuresRemaining = 0
+		connectGate: Promise<void> | null = null
 		callbackMatches = true
 		callbackResult = {
 			serverId: 'server-1',
@@ -219,7 +221,12 @@ vi.mock('agents/mcp/client', () => ({
 		async connectToServer(serverId: string) {
 			this.connectCount += 1
 			const connection = this.mcpConnections[serverId]
-			if (!connection) throw new Error('Missing fake connection.')
+			if (!connection) {
+				throw new Error(
+					`Server ${serverId} is not registered. Call registerServer() first.`,
+				)
+			}
+			await this.connectGate
 			const provider = connection.options.transport.authProvider
 			const connectBehavior =
 				this.connectBehaviors.shift() ?? this.connectBehavior
@@ -1595,4 +1602,43 @@ test('callback whose RFC 9207 iss names another authorization server is refused 
 	expect(handle).not.toHaveBeenCalled()
 	expect(outcome).toMatchObject({ serverId: 'server-1', authSuccess: false })
 	expect(outcome.authError).toContain('does not match')
+})
+
+test('refresh waits for an overlapping remove instead of dialing the removed connection', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const { hub, manager } = createHub()
+	const connection = await seedReadyHomeServer(hub, manager)
+	connection.connectionState = 'disconnected'
+	manager.connectBehavior = 'ready'
+	let openGate = () => {}
+	manager.connectGate = new Promise<void>((resolve) => {
+		openGate = resolve
+	})
+	// A snapshot reconnect holds the connect lock while it dials.
+	const snapshot = hub.getSnapshot()
+	await vi.waitFor(() => expect(manager.connectCount).toBe(1))
+	// The handshake reached `connected` but tools never list, so refresh
+	// replaces the connection for a legacy handshake and waits to dial it.
+	connection.connectionState = 'connected'
+	const refresh = hub.refreshServer({ serverId: 'server-1' })
+	await vi.waitFor(() => expect(manager.registerCount).toBe(1))
+	const remove = hub.removeServer({ serverId: 'server-1' })
+	openGate()
+	await snapshot
+	await expect(refresh).resolves.toMatchObject({ serverId: 'server-1' })
+	await remove
+	expect(manager.rows).toEqual([])
+	expect(manager.mcpConnections).toEqual({})
+})
+
+test('refresh of a server the hub has no record of reports a disconnected state', async () => {
+	const { hub } = createHub()
+	const refreshed = await hub.refreshServer({ serverId: 'server-1' })
+	expect(refreshed).toMatchObject({
+		serverId: 'server-1',
+		state: 'disconnected',
+		toolCount: 0,
+		error:
+			'Kody has this MCP server saved, but its connection is missing. Remove the server and add it again.',
+	})
 })
