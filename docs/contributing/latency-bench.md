@@ -57,5 +57,7 @@ Rules:
 runs the bench weekly (and on `workflow_dispatch` with an `origin` input)
 against `LATENCY_BENCH_ORIGIN` using `LATENCY_BENCH_TOKEN`, uploads the JSON
 report as an artifact, and writes the markdown table to the job summary so
-regressions are visible run over run. When those secrets are not configured the
-job skips instead of failing.
+regressions are visible run over run. When `LATENCY_BENCH_ORIGIN` or
+`LATENCY_BENCH_TOKEN` is not configured, the scheduled run measures nothing and
+posts a warning annotation naming the missing one; a manual `workflow_dispatch`
+run fails instead, because whoever started it wanted numbers.
