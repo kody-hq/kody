@@ -958,6 +958,7 @@ export async function sendOutboundEmail(
 		let storedAttachments: Awaited<
 			ReturnType<typeof storeOutboundAttachments>
 		> = []
+		let graphCommitStarted = false
 		const messageId = crypto.randomUUID()
 		const providerHeaders = buildProviderHeaders(storedHeaders)
 		let thread: MailboxThreadInput
@@ -1040,6 +1041,7 @@ export async function sendOutboundEmail(
 				attachments,
 				now,
 			})
+			graphCommitStarted = true
 			const graph = await withDeadline(
 				{
 					label: 'mailbox.upsert_message_graph',
@@ -1073,7 +1075,7 @@ export async function sendOutboundEmail(
 		} catch (error) {
 			// A timed out commit can still land and reference these blobs, so
 			// keep them (and the send charge) when the outcome is unknown.
-			if (isDeadlineExceededError(error)) throw error
+			if (graphCommitStarted && isDeadlineExceededError(error)) throw error
 			await refundDailyEntitlement({
 				env: input.env,
 				userId: input.userId,
