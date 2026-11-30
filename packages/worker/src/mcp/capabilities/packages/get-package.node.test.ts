@@ -511,7 +511,6 @@ test('packageGet reports the serving commit apart from a commit held for approva
 		kody_commit: null,
 	})
 
-	// A codemod wrote the published commit: the owner is told to merge it.
 	mockModule.getKodyAuthoredPublishedCommit.mockResolvedValueOnce({
 		commit: 'commit-held',
 		codemod_id: '0014-seal-credential-stamps',
@@ -521,7 +520,9 @@ test('packageGet reports the serving commit apart from a commit held for approva
 		kody_commit: {
 			commit: 'commit-held',
 			codemod_id: '0014-seal-credential-stamps',
-			message: expect.stringContaining('git merge commit-held'),
+			message: expect.stringContaining(
+				'git merge --allow-unrelated-histories commit-held',
+			),
 		},
 	})
 })
