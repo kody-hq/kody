@@ -58,13 +58,22 @@ function CommandController({ children }: { children: ReactNode }) {
 		enabled: !open,
 		ignoreInputs: 'auto',
 	})
-	useHotkey(appHotkeys['shortcuts.open'], () => setShortcuts(true), {
-		requireReset: true,
-	})
+	useHotkey(
+		appHotkeys['shortcuts.open'],
+		() => {
+			// A modal dialog or fullscreen viewer covers everything outside it.
+			if (
+				!document.fullscreenElement &&
+				!document.querySelector('dialog:modal')
+			)
+				setShortcuts(true)
+		},
+		{ requireReset: true },
+	)
 	// The page's own search field when it has one, otherwise search and commands.
 	useHotkey(appHotkeys['search.focus'], () => {
 		const field = document.querySelector<HTMLInputElement>(
-			'main input[type="search"]',
+			'main input[type="search"], main input[role="searchbox"]',
 		)
 		if (field) field.focus()
 		else setOpen(true)
@@ -88,7 +97,8 @@ function CommandController({ children }: { children: ReactNode }) {
 							.navigate({ href: command.href })
 							.catch((error) => toast.error(String(error)))
 				},
-				options: { enabled: Boolean(command) },
+				// Rebound chords with a modifier stay out of text fields too.
+				options: { enabled: Boolean(command), ignoreInputs: true },
 			}
 		}),
 	)

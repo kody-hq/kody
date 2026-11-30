@@ -1232,6 +1232,7 @@ export function FilesPage({
 					flexDirection: 'column',
 				}}
 			>
+				<ShortcutContext id="files" />
 				{dropTarget !== null && (
 					<div
 						role="status"
@@ -2812,23 +2813,26 @@ function WorkspaceRepoBrowser({
 	)
 	if (fullFile && active)
 		return (
-			<WorkspaceRepoPreview
-				owner={owner}
-				repo={selectedRepo.kodyId}
-				path={path}
-				refName={tree.data?.commit}
-				file={active}
-				orgSlug={orgSlug}
-				header={
-					<WorkspaceBreadcrumbs
-						files={[...entries.values()].map(({ file }) => file)}
-						directory={active}
-						orgSlug={orgSlug}
-						itemHref={href}
-						collection={{ name: 'Apps & Packages', href: root }}
-					/>
-				}
-			/>
+			<>
+				<ShortcutContext id="files" />
+				<WorkspaceRepoPreview
+					owner={owner}
+					repo={selectedRepo.kodyId}
+					path={path}
+					refName={tree.data?.commit}
+					file={active}
+					orgSlug={orgSlug}
+					header={
+						<WorkspaceBreadcrumbs
+							files={[...entries.values()].map(({ file }) => file)}
+							directory={active}
+							orgSlug={orgSlug}
+							itemHref={href}
+							collection={{ name: 'Apps & Packages', href: root }}
+						/>
+					}
+				/>
+			</>
 		)
 
 	if (isNotFound(query.error))

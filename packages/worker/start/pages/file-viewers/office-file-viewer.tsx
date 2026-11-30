@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { ShortcutContext } from '../../commands/shortcut-context.tsx'
 import { WorkspaceFileStatus } from '../workspace-file-status.tsx'
 import { colors } from '#universal/styles/tokens.ts'
 import { useCallback, useRef, useState } from 'react'
@@ -87,26 +88,29 @@ function OfficeViewer({
 			/>
 		)
 	return (
-		<iframe
-			ref={frameRef}
-			title={name}
-			src={href}
-			sandbox="allow-scripts"
-			referrerPolicy="no-referrer"
-			onLoad={() => {
-				ready.current = true
-				send()
-			}}
-			css={{
-				display: 'block',
-				width: '100%',
-				height: inline ? 460 : '100%',
-				minHeight: inline ? 460 : 0,
-				flex: 1,
-				border: 0,
-				background: colors.background,
-			}}
-		/>
+		<>
+			{kind === 'pptx' ? <ShortcutContext id="slides" /> : null}
+			<iframe
+				ref={frameRef}
+				title={name}
+				src={href}
+				sandbox="allow-scripts"
+				referrerPolicy="no-referrer"
+				onLoad={() => {
+					ready.current = true
+					send()
+				}}
+				css={{
+					display: 'block',
+					width: '100%',
+					height: inline ? 460 : '100%',
+					minHeight: inline ? 460 : 0,
+					flex: 1,
+					border: 0,
+					background: colors.background,
+				}}
+			/>
+		</>
 	)
 }
 type Props = Omit<Parameters<typeof OfficeViewer>[0], 'kind'>
