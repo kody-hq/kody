@@ -149,6 +149,9 @@ export async function publishReconciledPush(input: {
 		}
 		throw error
 	})
+	const settled =
+		result.status === 'published' || result.status === 'already_published'
+	const now = (input.now ?? new Date()).toISOString()
 	if (result.status === 'superseded') {
 		// The winning publish cleared the reconcile horizon; reopen it without
 		// moving the check cursor so the next tick publishes HEAD if it is
@@ -156,32 +159,28 @@ export async function publishReconciledPush(input: {
 		await markEntitySourcePendingExternalReconcile(env.APP_DB, {
 			id: params.source_id,
 			userId: input.userId,
-			tokenExpiresAt: (input.now ?? new Date()).toISOString(),
+			tokenExpiresAt: now,
 		})
-		return {
-			status: result.status,
-			commit: params.commit,
-			message: result.message.slice(0, 1200),
-		}
+	} else {
+		await updateEntitySource(env.APP_DB, {
+			id: params.source_id,
+			userId: input.userId,
+			lastExternalCheckAt: now,
+			...(settled
+				? {
+						externalCheckUntil: null,
+						externalCheckFailedCommit: null,
+						externalCheckFailedAt: null,
+					}
+				: {}),
+			...(result.status === 'checks_failed'
+				? {
+						externalCheckFailedCommit: params.commit,
+						externalCheckFailedAt: now,
+					}
+				: {}),
+		})
 	}
-	const settled =
-		result.status === 'published' || result.status === 'already_published'
-	const now = (input.now ?? new Date()).toISOString()
-	await updateEntitySource(env.APP_DB, {
-		id: params.source_id,
-		userId: input.userId,
-		lastExternalCheckAt: now,
-		...(settled
-			? {
-					externalCheckUntil: null,
-					externalCheckFailedCommit: null,
-					externalCheckFailedAt: null,
-				}
-			: {}),
-		...(result.status === 'checks_failed'
-			? { externalCheckFailedCommit: params.commit, externalCheckFailedAt: now }
-			: {}),
-	})
 	// Once HEAD is published, an expired write token cannot push anything newer.
 	if (settled) {
 		await clearExpiredPackageGitWriteMinters({
