@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { toServingSourceView } from '#worker/repo/serving-commit.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import {
@@ -114,6 +115,7 @@ export async function inspectPublishedJobSource(input: {
 			error: null,
 		}
 	} catch (error) {
+		reportHandledError('inspect-published-job-source', error)
 		return buildJobSourceInspectionError(error)
 	}
 }

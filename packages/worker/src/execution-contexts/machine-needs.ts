@@ -3,6 +3,7 @@
  * `kody.machine`. Only a package's own published manifest counts: a
  * declaration does not pass through imports.
  */
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
 import {
 	packageMachineNeedsFor,
@@ -29,7 +30,10 @@ export async function packagesNotDeclaring(input: {
 			const saved = await getSavedPackageByIdInAnyOrg(input.env.APP_DB, id)
 			if (!saved) return { id, name: id }
 			const declared = await servingMachineNeeds(input.env, saved).catch(
-				() => undefined,
+				(error: unknown) => {
+					reportHandledError('read-serving-machine-needs', error)
+					return undefined
+				},
 			)
 			return packageMachineNeedsFor(declared, input.name).some(
 				(need) => need.kind === input.kind,

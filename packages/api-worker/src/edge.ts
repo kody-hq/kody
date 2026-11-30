@@ -627,7 +627,8 @@ async function readOriginRequestProgress(
 				}),
 			]),
 		)
-	} catch {
+	} catch (error) {
+		console.info('read-origin-request-progress-failed', error)
 		return null
 	} finally {
 		clearTimeout(timer)

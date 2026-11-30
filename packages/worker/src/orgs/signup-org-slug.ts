@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getOrgById } from '#worker/orgs/repo.ts'
 
 /** Slug of the signup organization, whose id is the person's stable user id. */
@@ -23,7 +24,8 @@ export async function readSignupOrgSlugOrNull(
 	if (provided) return provided
 	try {
 		return await readSignupOrgSlug(db, ownerId)
-	} catch {
+	} catch (error) {
+		reportHandledError('read-signup-org-slug', error)
 		return null
 	}
 }

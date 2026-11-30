@@ -5,6 +5,7 @@
  * `compileAccessForRequests` to batch reads across orgs. Grant-based compiles
  * use the derived access_cache keyed by access_epoch.
  */
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	chunkArray,
 	maxD1BoundParameters,
@@ -777,7 +778,8 @@ async function compileUncached(
 	for (const entry of compiled) results.set(entry.orgId, entry)
 	try {
 		await writeAccessCaches(db, compiled, userId)
-	} catch {
+	} catch (error) {
+		reportHandledError('compile-access-derived-cache-write', error)
 		// Cache is derived; a write failure must not block the request.
 	}
 	return results

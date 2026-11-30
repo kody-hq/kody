@@ -205,35 +205,35 @@ async function flushPackageSourceRowBatch(db: D1Database) {
 	const uniqueIds = [...new Set(pending.map((request) => request.sourceId))]
 	const uniqueUserIds = [...new Set(pending.map((request) => request.userId))]
 	const [singleUserId] = uniqueUserIds
-	try {
-		const rowsById =
-			uniqueUserIds.length === 1 && singleUserId
-				? await loadPackageSourceRowsForUser({
-						env: { APP_DB: db },
-						userId: singleUserId,
-						sourceIds: uniqueIds,
-					})
-				: new Map(
-						(
-							await runD1WithRetry(() => listEntitySourcesByIds(db, uniqueIds))
-						).map((row) => [row.id, row]),
-					)
-		for (const request of pending) {
-			const source = rowsById.get(request.sourceId)
-			if (!source || source.user_id !== request.userId) {
-				request.reject(
-					new Error(
-						`Saved package source "${request.sourceId}" was not found.`,
-					),
-				)
-				continue
-			}
-			request.resolve(source)
+	const loaded = await (async () =>
+		uniqueUserIds.length === 1 && singleUserId
+			? await loadPackageSourceRowsForUser({
+					env: { APP_DB: db },
+					userId: singleUserId,
+					sourceIds: uniqueIds,
+				})
+			: new Map(
+					(
+						await runD1WithRetry(() => listEntitySourcesByIds(db, uniqueIds))
+					).map((row) => [row.id, row]),
+				))().then(
+		(rowsById) => ({ ok: true as const, rowsById }),
+		(error: unknown) => ({ ok: false as const, error }),
+	)
+	if (!loaded.ok) {
+		for (const request of pending) request.reject(loaded.error)
+		return
+	}
+	const { rowsById } = loaded
+	for (const request of pending) {
+		const source = rowsById.get(request.sourceId)
+		if (!source || source.user_id !== request.userId) {
+			request.reject(
+				new Error(`Saved package source "${request.sourceId}" was not found.`),
+			)
+			continue
 		}
-	} catch (error) {
-		for (const request of pending) {
-			request.reject(error)
-		}
+		request.resolve(source)
 	}
 }
 

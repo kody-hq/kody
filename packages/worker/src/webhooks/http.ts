@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { readRequestBodyUpTo } from '#worker/read-request-body-up-to.ts'
@@ -505,7 +506,8 @@ export async function handleWebhookIngressRequest(
 		declared = listPackageWebhooks(loaded.manifest).find(
 			(webhook) => webhook.name === route.webhookName,
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('load-webhook-declared-manifest', error)
 		declared = undefined
 	}
 
@@ -785,7 +787,8 @@ export async function handleWebhookIngressRequest(
 			})
 			hmacSecrets = resolved.secrets
 			previousHmacSecretEncrypted = resolved.previousHmacSecretEncrypted
-		} catch {
+		} catch (error) {
+			reportHandledError('resolve-webhook-verification-secrets', error)
 			return rejectUnauthorized(
 				verification.secretName
 					? `verification_secret_missing:${verification.secretName}`
@@ -1209,6 +1212,7 @@ export async function handleWebhookIngressRequest(
 		})
 		return jsonResponse(response.body, { status: response.status })
 	} catch (error) {
+		reportHandledError('invoke-webhook-export', error)
 		const deliveryRun = await recordWebhookDelivery({
 			env,
 			endpoint: liveEndpoint,

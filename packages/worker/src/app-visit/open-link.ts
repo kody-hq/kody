@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	base64UrlToBytes,
 	bytesToBase64Url,
@@ -159,7 +160,8 @@ export async function consumePackageAppOpenLinkToken(input: {
 			base64UrlToBytes(signature),
 			signedMessage(payload),
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('verify-open-link-signature', error)
 		return rejected('signature')
 	}
 	if (!signatureValid) return rejected('signature')

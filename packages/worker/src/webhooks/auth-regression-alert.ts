@@ -223,7 +223,7 @@ async function isOnCooldown(input: {
 			input.now.getTime() - lastSentMs < input.cooldownMinutes * 60_000
 		)
 	} catch (error) {
-		console.debug('webhook-auth-regression-cooldown-read-failed', error)
+		console.info('webhook-auth-regression-cooldown-read-failed', error)
 		return false
 	}
 }

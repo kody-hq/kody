@@ -125,15 +125,13 @@ export type PreparedWalletGuard = {
 	refuse: (refusal: WalletGuardRefusal) => WalletGuardLimitError
 }
 
-function reportWalletGuardUnavailable(input: WalletGuardInput, error: unknown) {
-	console.warn(
-		JSON.stringify({
-			event: 'wallet_guard_unavailable',
-			guard: input.guard,
-			orgId: input.ownerId,
-			errorMessage: error instanceof Error ? error.message : String(error),
-		}),
-	)
+function walletGuardUnavailableLine(input: WalletGuardInput, error: unknown) {
+	return JSON.stringify({
+		event: 'wallet_guard_unavailable',
+		guard: input.guard,
+		orgId: input.ownerId,
+		errorMessage: error instanceof Error ? error.message : String(error),
+	})
 }
 
 /**
@@ -176,7 +174,7 @@ export async function prepareWalletGuard(
 			]
 		})
 	} catch (error) {
-		reportWalletGuardUnavailable(input, error)
+		console.warn(walletGuardUnavailableLine(input, error))
 		return null
 	}
 	return {
@@ -230,7 +228,7 @@ export async function enforceWalletGuard(
 			...(input.mode ? { mode: input.mode } : {}),
 		})
 	} catch (error) {
-		reportWalletGuardUnavailable(input, error)
+		console.warn(walletGuardUnavailableLine(input, error))
 		return
 	}
 	if (!admission.admitted) throw prepared.refuse(admission)

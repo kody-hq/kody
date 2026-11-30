@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	IllegalStateTransitionError,
 	sqlSourcesOf,
@@ -699,7 +700,8 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			)
 				.bind(new Date(at).toISOString(), ecid)
 				.run()
-		} catch {
+		} catch (error) {
+			reportHandledError('touch-execution-context-last-seen', error)
 			// Best effort: liveness lives in this session, last_seen_at is display only.
 		}
 	}
@@ -714,12 +716,14 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		body: Record<string, unknown>,
 		re?: number,
 	) {
-		let signer: { kid: string; key: CryptoKey } | null
-		try {
-			signer = await this.#frameSigner()
-		} catch (error) {
-			return this.#failSend(ws, type, 'server keys invalid', error)
+		const signed = await this.#frameSigner().then(
+			(signer) => ({ ok: true as const, signer }),
+			(error: unknown) => ({ ok: false as const, error }),
+		)
+		if (!signed.ok) {
+			return this.#failSend(ws, type, 'server keys invalid', signed.error)
 		}
+		const { signer } = signed
 		const snapshot = this.#snapshot()
 		if (!signer || !snapshot) {
 			return this.#failSend(
@@ -746,14 +750,20 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			...(re === undefined ? {} : { re }),
 			body,
 		}
-		try {
-			ws.send(
-				await signFrame({ privateKey: signer.key, kid: signer.kid, payload }),
-			)
-			return true
-		} catch (error) {
-			return this.#failSend(ws, type, 'frame send failed', error)
+		const sent = await signFrame({
+			privateKey: signer.key,
+			kid: signer.kid,
+			payload,
+		})
+			.then((frame) => {
+				ws.send(frame)
+				return { ok: true as const }
+			})
+			.catch((error: unknown) => ({ ok: false as const, error }))
+		if (!sent.ok) {
+			return this.#failSend(ws, type, 'frame send failed', sent.error)
 		}
+		return true
 	}
 
 	/** A frame the server cannot send ends the session loudly: log, Sentry, 1011. */
@@ -990,7 +1000,8 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					snapshot.ecid,
 				)
 				.run()
-		} catch {
+		} catch (error) {
+			reportHandledError('record-execution-context-capabilities', error)
 			// Best effort: capabilities are display metadata.
 		}
 	}
@@ -1372,9 +1383,8 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				// The drain runs under waitUntil: a throw (e.g. a D1 error) would be
 				// an uncaught rejection that leaves the row without a retry (#4905).
 				const outcome = await this.#dispatchQueued(queued).catch((error) => {
-					Sentry.withScope((scope) => {
-						scope.setTag('execution_context.operation', 'queue_drain')
-						Sentry.captureException(error)
+					Sentry.captureException(error, {
+						tags: { 'execution_context.operation': 'queue_drain' },
 					})
 					return 'keep' as const
 				})

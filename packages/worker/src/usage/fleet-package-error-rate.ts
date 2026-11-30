@@ -293,7 +293,7 @@ export async function loadFleetPackageErrorRateSnapshot(
 			await kv.get(fleetPackageErrorRateKvKey, 'json'),
 		)
 	} catch (error) {
-		console.debug('fleet-package-error-rate-kv-read-failed', error)
+		console.info('fleet-package-error-rate-kv-read-failed', error)
 		return null
 	}
 }

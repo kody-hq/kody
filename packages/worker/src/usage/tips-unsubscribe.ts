@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	base64UrlToBytes,
 	bytesToBase64Url,
@@ -74,7 +75,8 @@ export async function verifyTipsUnsubscribeToken(input: {
 			base64UrlToBytes(signature),
 			signedTipsUnsubscribeMessage(payload),
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('verify-tips-unsubscribe-signature', error)
 		return null
 	}
 	if (!signatureValid) return null
