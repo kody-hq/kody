@@ -239,3 +239,97 @@ test('emailSend platform failures still reach Sentry', async () => {
 	expect(sentryEventFor(platformFailure)).not.toBeNull()
 	expect(mocks.captureException).toHaveBeenCalledWith(platformFailure)
 })
+
+function teamOrgScheduledRunContext(options: {
+	enablerVerifiedAt: string | null
+}) {
+	const teamOrgId = ownerIdFromStored('org-team')
+	const enablerId = personIdFromStored('person-owner')
+	const enabler = {
+		id: 7,
+		email: 'owner@example.com',
+		username: 'owner',
+		display_name: 'Owner',
+		stable_user_id: enablerId,
+		personal_org_id: 'org-owner-personal',
+		suspended_at: null,
+		deleting_at: null,
+		deleted_at: null,
+		email_verified_at: options.enablerVerifiedAt,
+	}
+	const db = {
+		prepare: (sql: string) => ({
+			bind: (...values: Array<unknown>) => ({
+				first: async () =>
+					/FROM users/.test(sql) && values.includes(enablerId) ? enabler : null,
+				all: async () => ({ results: [] }),
+			}),
+		}),
+	}
+	// The shape `resolveJobRuntimeCallerContext` builds for a team-org tick:
+	// the MCP user is the org's identity, the enablement names the person.
+	return {
+		teamOrgId,
+		enablerId,
+		ctx: {
+			env: { APP_DB: db } as unknown as Env,
+			callerContext: createMcpCallerContext({
+				source: {
+					kind: 'schedule',
+					jobId: 'job-1',
+					enablement: {
+						id: 'enablement-1',
+						enabler: { userId: enablerId },
+						role: 'owner',
+					},
+				},
+				baseUrl: 'https://example.com',
+				executionOrigin: 'background',
+				user: {
+					userId: personIdFromStored('org-team'),
+					email: '',
+					username: 'team',
+					displayName: 'Team',
+				},
+				orgBinding: { org: { id: teamOrgId, slug: 'team' }, role: 'owner' },
+			}),
+		},
+	}
+}
+
+test('a team-org scheduled run sends as its verified enabler into the team mailbox', async () => {
+	mocks.sendOutboundEmail.mockReset()
+	mocks.sendOutboundEmail.mockResolvedValue({
+		status: 'sent',
+		error: null,
+		providerMessageId: 'provider-1',
+		message: sentMessage(),
+	})
+	const { ctx, teamOrgId, enablerId } = teamOrgScheduledRunContext({
+		enablerVerifiedAt: '2026-01-01T00:00:00.000Z',
+	})
+
+	await emailSendCapability.handler({ subject: 'Digest', text: 'Body' }, ctx)
+
+	expect(mocks.sendOutboundEmail).toHaveBeenCalledWith(
+		expect.objectContaining({
+			userId: teamOrgId,
+			actorPersonId: enablerId,
+			accountEmail: 'owner@example.com',
+			recipientPolicy: 'self',
+		}),
+	)
+})
+
+test('a team-org scheduled run refuses to send when its enabler is unverified', async () => {
+	mocks.sendOutboundEmail.mockReset()
+	const { ctx } = teamOrgScheduledRunContext({ enablerVerifiedAt: null })
+
+	const error = await emailSendCapability
+		.handler({ subject: 'Digest', text: 'Body' }, ctx)
+		.catch((caught: unknown) => caught)
+
+	expect(error).toBeInstanceOf(McpCallerError)
+	expect(String(error)).toContain('Account email is not verified')
+	expect(mocks.sendOutboundEmail).not.toHaveBeenCalled()
+})

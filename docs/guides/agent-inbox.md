@@ -47,6 +47,9 @@ event contract is [Subscriptions and events](./package-subscriptions.md).
   account. The From address is `{username}@<platform domain>`, or a plus alias
   of it when you pass `from` (for example
   `examplebot+support@inbox.kody.codes`).
+- In a team org, a job, webhook, or subscription sends as the person who enabled
+  it: the From address and verified destinations are that person's, their
+  account email must be verified, and the copy lands in the team's inbox.
 - `emailReply` answers from the exact alias the original was sent to, with
   `Reply-To` on that alias and the thread headers kept, so a bot reached at
   `{username}+support@` stays on `+support` for the whole conversation.
