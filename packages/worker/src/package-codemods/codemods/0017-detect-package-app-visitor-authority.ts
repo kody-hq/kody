@@ -41,7 +41,7 @@ export const packageAppVisitorAuthorityPatternMessages: Record<
 	'computed capability':
 		'computed capability: the app picks a kody capability name at run time. List every capability it can call in kody.app.capabilities.',
 	'kody.mcp':
-		'kody.mcp: the app calls an MCP server tool. That call now fails unless kody.mcp is listed in kody.app.capabilities.',
+		'kody.mcp: the app picks an MCP server or tool at run time, so its calls are unknown. Call kody.mcp.<server>.<tool>() with literal names and declare each mcp:<server>:<tool>.',
 	'visitor credential':
 		'visitor credential: the app uses credentials and declares no kody.app.visitorNeeds. Signed-in visitors get the publisher’s credentials; declare a kody.app.visitorNeeds entry and open it with credential.visitor(need) to keep using their own.',
 	'identity email':

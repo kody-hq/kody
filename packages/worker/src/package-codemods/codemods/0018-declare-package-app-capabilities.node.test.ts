@@ -134,6 +134,20 @@ test('0018 adds capabilities called through an imported helper', async () => {
 	expect(findings[0]?.message).toMatch(/^declare capabilities:/)
 })
 
+test('0018 declares the literal MCP server tools the app calls', async () => {
+	const files = appFiles(
+		"import { kody } from 'kody:runtime'\nexport default async (tool) => [await kody.mcp.notes.list_notes({}), await kody.mcp.notes[tool]({})]\n",
+	)
+	const result = await declarePackageAppCapabilitiesCodemod.transform(
+		files,
+		context(),
+	)
+	expect(declared(result.files)).toEqual(['mcp:notes:list_notes'])
+	expect(result.ownerDetail).toMatchObject({
+		unresolved: { mcpCalls: 1, unknownCapabilityNames: 0 },
+	})
+})
+
 test('0018 is idempotent and keeps existing declarations first', async () => {
 	const files = appFiles(
 		"import { kody } from 'kody:runtime'\nexport default async () => [await kody.jobList({}), await kody.secretList({})]\n",
