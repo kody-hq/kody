@@ -4,6 +4,7 @@
  * lifecycle only adds/removes tags when the email already exists in Kit.
  */
 
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
 import { waitUntil } from 'cloudflare:workers'
 import { parseStripePlanName } from '#universal/plans.ts'
@@ -122,7 +123,8 @@ async function kitFetch(
 async function readKitJson(response: Response): Promise<KitJson | null> {
 	try {
 		return (await response.json()) as KitJson
-	} catch {
+	} catch (error) {
+		reportHandledError('read-kit-response-json', error)
 		return null
 	}
 }

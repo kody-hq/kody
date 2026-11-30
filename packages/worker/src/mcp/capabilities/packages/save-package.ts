@@ -93,6 +93,7 @@ import {
 	heldForApprovalStatusShape,
 	loadHeldForApprovalPublishStatus,
 } from './held-for-approval-publish-status.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 function parseSavedPackageManifest(input: {
 	content: string
@@ -654,7 +655,8 @@ export const savePackageCapability = defineDomainCapability(
 						files: publishedFiles,
 						slots: manifest.kody.credentials,
 					})
-			} catch {
+			} catch (error) {
+				reportHandledError('package-save-allowed-packages-notice', error)
 				// Warning is best-effort: never fail save after persistence.
 				allowedPackagesPublishNotice = null
 			}

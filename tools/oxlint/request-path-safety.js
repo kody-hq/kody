@@ -17,57 +17,20 @@ const ERROR_REPORTERS = new Set([
 /** Queue message settlement calls; only `settleQueueBatch` may make them. */
 const QUEUE_SETTLEMENT_METHODS = new Set(['ack', 'retry', 'ackAll', 'retryAll'])
 /**
- * Boundary helpers that do outbound I/O inside (D1, Durable Objects, the
- * Artifacts repo, routed context runs). A call to one is an outbound call.
- * Keys are repo-relative module paths; widen as more boundaries are covered.
+ * Boundary helpers that do Durable Object, Artifacts repo, or routed context
+ * I/O inside. A call to one is an outbound call. Helpers that only touch D1 or
+ * KV are not listed (see `requireOutboundDeadlineRule`). Keys are repo-relative
+ * module paths.
  */
 const OUTBOUND_IMPORTS = {
-	'packages/worker/src/authorization/authorize.ts': [
-		'authorizePackageWrite',
-		'computeEffectivePermissions',
-	],
-	'packages/worker/src/execution-contexts/flag.ts': [
-		'isExecutionContextsEnabledFor',
-	],
 	'packages/worker/src/execution-contexts/routing.ts': ['routeExecute'],
-	'packages/worker/src/execution-contexts/store.ts': ['getChain'],
-	'packages/worker/src/feature-flags/service.ts': ['isFeatureEnabled'],
-	'packages/worker/src/mcp/capabilities/packages/resolve-package-source.ts': [
-		'resolveOwnedPackageSource',
-	],
-	'packages/worker/src/package-registry/package-owner.ts': [
-		'resolvePackageOwnerContext',
-	],
-	'packages/worker/src/package-runtime/module-graph-hydration.ts': [
-		'resolveCurrentDynamicPackageArtifact',
-	],
-	'packages/worker/src/package-runtime/module-graph-workspace.ts': [
-		'resolveKodyDependenciesForEntryPoint',
-	],
-	'packages/worker/src/package-runtime/published-bundle-artifact-persist.ts': [
-		'persistPublishedPackageArtifactTargets',
-	],
 	'packages/worker/src/repo/artifact-file.ts': ['readArtifactFileAtCommit'],
 	'packages/worker/src/repo/artifacts.ts': [
 		'resolveArtifactSourceHead',
 		'resolveArtifactSourceRepo',
 	],
 	'packages/worker/src/run-records/service.ts': ['getRunRecord'],
-	'packages/worker/src/webhooks/delivery.ts': [
-		'dispatchWebhookInvocation',
-		'markAckWebhookDelivery',
-		'recordWebhookDelivery',
-		'startAckWebhookDeliveryAttempt',
-	],
-	'packages/worker/src/webhooks/dispatch-payload-store.ts': [
-		'deleteWebhookDispatchPayload',
-		'hydrateWebhookDispatchQueueMessage',
-	],
-	'packages/jobs-worker/src/store.ts': [
-		'advanceStuckSkippedJobNextRunAt',
-		'getWorkerStateValue',
-		'putWorkerStateValue',
-	],
+	'packages/worker/src/webhooks/delivery.ts': ['dispatchWebhookInvocation'],
 }
 /** Artifacts repo handles: every method is an RPC. */
 const ARTIFACT_REPO_RECEIVER_PATTERN = /^repo$|ArtifactRepo$/
@@ -81,17 +44,43 @@ const STORAGE_METHODS = new Set([
 	'delete',
 	'head',
 ])
-const STORAGE_RECEIVER_PATTERN =
-	/^(?:kv|blobs|bucket|storage|r2)$|(?:_KV|_BLOBS|_BUCKET|_R2|Kv|KV|Blobs|Bucket)$/
+const R2_RECEIVER_PATTERN =
+	/^(?:blobs|bucket|r2)$|(?:_ASSETS|_BLOBS|_BUCKET|_R2|Blobs|Bucket)$/
+const KV_RECEIVER_PATTERN = /^kv$|(?:_KV|Kv|KV)$/
+/** Durable Object local storage: `this.ctx.storage`, `state.storage`, `this.storage`. */
+const DO_STORAGE_RECEIVER = 'storage'
 /** Queue producer bindings (`env.WEBHOOK_DISPATCH_QUEUE`, `queue`, `dispatchQueue`). */
 const QUEUE_PRODUCER_METHODS = new Set(['send', 'sendBatch'])
 const QUEUE_RECEIVER_PATTERN = /^queue$|_QUEUE$|Queue$/
+/** `repoSessionRpc(env, id)` builds a Durable Object stub; it does no I/O itself. */
 const RPC_FACTORY_PATTERN = /Rpc$/
 const STUB_PATTERN = /^stub$|Stub$/
 const DB_RECEIVER_PATTERN = /db$/i
+/**
+ * `.fetch` receivers that forward the request inside the same Worker: the
+ * static assets binding, the OAuth provider wrapper, and entrypoint or handler
+ * objects (`handler.fetch(request, env, ctx)`).
+ */
+const IN_PROCESS_FETCH_RECEIVER_PATTERN =
+	/^(?:ASSETS|assets|oauthProvider|handler|entrypoint)$|(?:Handler|Entrypoint)$/
+/** `ctx.exports`, `workerExports`, `loopbackExports`. */
+const LOOPBACK_EXPORTS_PATTERN = /^exports$|Exports$/
+/** Call kinds `require-outbound-deadline` reports; see its description. */
+const DEADLINE_CALL_KINDS = new Set([
+	'fetch',
+	'r2',
+	'stub',
+	'artifacts',
+	'queue',
+	'boundary',
+])
 const PROMISE_CHAIN_METHODS = new Set(['then', 'catch', 'finally'])
 const PROMISE_STATICS = new Set(['all', 'allSettled', 'any', 'race'])
-const ERROR_COLLECTORS = new Set(['warnings', 'failures'])
+/** Error collectors, e.g. `warnings`, `taskErrors`, `followUpFailures`. */
+const ERROR_COLLECTOR_PATTERN =
+	/^(?:warnings|errors|failures)$|(?:Errors|Failures)$/
+const LOG_METHODS = new Set(['error', 'warn', 'info'])
+const SENTRY_METHODS = new Set(['captureException', 'captureMessage'])
 /** Typed-failure builders and exhaustive mappers, e.g. `deadlineFailure`, `mapGuestPurgeFailure`. */
 const FAILURE_CALL_PATTERN = /Failure$/
 /** Local collectors that gather errors the caller later throws, e.g. `recordInventoryError`. */
@@ -250,51 +239,144 @@ function chainCalls(expression, methods) {
 	return false
 }
 
-function isOutboundCall(call, outboundNames = new Set()) {
+function isRpcFactoryCall(expression) {
+	if (expression?.type !== 'CallExpression') return false
+	const factory = calleeName(expression)
+	return Boolean(
+		factory &&
+		(STUB_PATTERN.test(factory) || RPC_FACTORY_PATTERN.test(factory)),
+	)
+}
+
+/** `ctx.exports.KodyFetchGateway({ props })`: a loopback entrypoint in this Worker. */
+function isLoopbackExportCall(expression) {
+	if (expression?.type !== 'CallExpression') return false
+	const callee = expression.callee
+	if (callee.type !== 'MemberExpression') return false
+	const owner = receiverName(callee.object)
+	return Boolean(owner && LOOPBACK_EXPORTS_PATTERN.test(owner))
+}
+
+/** Strips `as`, `satisfies` and `!` wrappers from an expression. */
+function unwrapTypeAssertion(expression) {
+	let current = expression
+	while (
+		current?.type === 'TSAsExpression' ||
+		current?.type === 'TSSatisfiesExpression' ||
+		current?.type === 'TSNonNullExpression' ||
+		current?.type === 'ParenthesizedExpression'
+	) {
+		current = current.expression
+	}
+	return current
+}
+
+function hasSignalProperty(node) {
+	const expression = unwrapTypeAssertion(node)
+	return (
+		expression?.type === 'ObjectExpression' &&
+		expression.properties.some(
+			(property) =>
+				property.type === 'Property' &&
+				!property.computed &&
+				((property.key.type === 'Identifier' &&
+					property.key.name === 'signal') ||
+					(property.key.type === 'Literal' && property.key.value === 'signal')),
+		)
+	)
+}
+
+/** `new Request(url, { signal })`. */
+function isSignaledRequest(expression) {
+	return (
+		expression?.type === 'NewExpression' &&
+		expression.callee.type === 'Identifier' &&
+		expression.callee.name === 'Request' &&
+		hasSignalProperty(expression.arguments[1])
+	)
+}
+
+/**
+ * `fetch(url, { signal })`, `fetch(url, init)` where `init` is bound to an
+ * object literal with a `signal`, or `fetch(request)` where `request` is built
+ * with one.
+ */
+function fetchCarriesSignal(call, signaled) {
+	const [target, init] = call.arguments
+	if (hasSignalProperty(init) || isSignaledRequest(target)) return true
+	return [target, init].some(
+		(argument) =>
+			argument?.type === 'Identifier' && signaled.has(argument.name),
+	)
+}
+
+function isDurableObjectStorageReceiver(expression) {
+	if (propertyName(expression) !== DO_STORAGE_RECEIVER) return false
+	const owner = expression.object
+	return (
+		owner.type === 'ThisExpression' ||
+		(owner.type === 'Identifier' &&
+			(owner.name === 'ctx' || owner.name === 'state')) ||
+		(owner.type === 'MemberExpression' &&
+			owner.object.type === 'ThisExpression' &&
+			['ctx', 'state'].includes(propertyName(owner)))
+	)
+}
+
+/**
+ * The I/O kind of a call, or null: `d1`, `kv`, `do-storage`, `r2`, `fetch`,
+ * `forward` (in-process `.fetch`), `rpc-factory`, `stub`, `artifacts`,
+ * `queue`, or `boundary` (an `OUTBOUND_IMPORTS` helper).
+ */
+function ioCallKind(call, outboundNames = new Set()) {
 	const callee = call.callee
 	if (callee.type === 'Identifier') {
-		return (
-			callee.name === 'fetch' ||
-			RPC_FACTORY_PATTERN.test(callee.name) ||
-			outboundNames.has(callee.name)
-		)
+		if (callee.name === 'fetch') return 'fetch'
+		if (outboundNames.has(callee.name)) return 'boundary'
+		if (RPC_FACTORY_PATTERN.test(callee.name)) return 'rpc-factory'
+		return null
 	}
 	const method = propertyName(callee)
-	if (!method) return false
-	if (method === 'fetch' || method === 'batch') return true
+	if (!method || PROMISE_CHAIN_METHODS.has(method)) return null
+	if (method === 'fetch') {
+		if (callee.object.type === 'Super' || isLoopbackExportCall(callee.object))
+			return 'forward'
+		const receiver = receiverName(callee.object)
+		if (receiver && IN_PROCESS_FETCH_RECEIVER_PATTERN.test(receiver))
+			return 'forward'
+		return 'fetch'
+	}
 	const receiver = receiverName(callee.object)
+	if (method === 'batch') return 'd1'
 	if (
 		D1_TERMINAL_METHODS.has(method) &&
 		chainCalls(callee.object, D1_STATEMENT_METHODS)
 	) {
-		return true
+		return 'd1'
 	}
 	if (method === 'exec' && receiver && DB_RECEIVER_PATTERN.test(receiver))
-		return true
-	if (
-		STORAGE_METHODS.has(method) &&
-		receiver &&
-		STORAGE_RECEIVER_PATTERN.test(receiver)
-	) {
-		return true
+		return 'd1'
+	if (STORAGE_METHODS.has(method) && receiver) {
+		if (isDurableObjectStorageReceiver(callee.object)) return 'do-storage'
+		if (R2_RECEIVER_PATTERN.test(receiver)) return 'r2'
+		if (KV_RECEIVER_PATTERN.test(receiver)) return 'kv'
+		if (receiver === DO_STORAGE_RECEIVER) return 'do-storage'
 	}
-	if (receiver && ARTIFACT_REPO_RECEIVER_PATTERN.test(receiver)) return true
+	if (receiver && ARTIFACT_REPO_RECEIVER_PATTERN.test(receiver))
+		return 'artifacts'
 	if (
 		QUEUE_PRODUCER_METHODS.has(method) &&
 		receiver &&
 		QUEUE_RECEIVER_PATTERN.test(receiver)
 	) {
-		return true
+		return 'queue'
 	}
-	if (callee.object.type === 'CallExpression') {
-		const factory = calleeName(callee.object)
-		return Boolean(factory && STUB_PATTERN.test(factory))
-	}
-	return (
-		callee.object.type === 'Identifier' &&
+	if (isRpcFactoryCall(callee.object)) return 'stub'
+	return callee.object.type === 'Identifier' &&
 		(STUB_PATTERN.test(callee.object.name) ||
 			outboundNames.has(callee.object.name))
-	)
+		? 'stub'
+		: null
 }
 
 function isSynchronousDurableObjectKvCall(call) {
@@ -315,14 +397,23 @@ function isSynchronousDurableObjectKvCall(call) {
 	)
 }
 
-/** `const session = sessionStub(env, id)` makes `session` a stub receiver. */
+/**
+ * `const session = sessionStub(env, id)` or `const meter = userMeterRpc(...)`
+ * makes the bound name a stub receiver.
+ */
 function stubBinding(node) {
 	if (node.id.type !== 'Identifier' || !node.init) return null
 	const init =
 		node.init.type === 'AwaitExpression' ? node.init.argument : node.init
-	if (init.type !== 'CallExpression') return null
-	const factory = calleeName(init)
-	return factory && STUB_PATTERN.test(factory) ? node.id.name : null
+	return isRpcFactoryCall(init) ? node.id.name : null
+}
+
+/** `const request = new Request(url, { signal })` or `const init = { signal }`. */
+function signaledBinding(node) {
+	return node.id.type === 'Identifier' &&
+		(isSignaledRequest(node.init) || hasSignalProperty(node.init))
+		? node.id.name
+		: null
 }
 
 function isInsideDeadline(node) {
@@ -357,7 +448,10 @@ function someDescendant(node, predicate) {
 	return false
 }
 
+/** `value as T`, `value satisfies T`, and `value!` read as `value`. */
+/** `{ kind: ... }` or `{ ok: false, ... }`: a typed failure for the caller. */
 function isTypedFailure(expression) {
+	expression = unwrapTypeAssertion(expression)
 	return (
 		expression?.type === 'ObjectExpression' &&
 		expression.properties.some(
@@ -365,46 +459,304 @@ function isTypedFailure(expression) {
 				property.type === 'Property' &&
 				!property.computed &&
 				property.key.type === 'Identifier' &&
-				property.key.name === 'kind',
+				(property.key.name === 'kind' ||
+					(property.key.name === 'ok' &&
+						unwrapTypeAssertion(property.value).type === 'Literal' &&
+						unwrapTypeAssertion(property.value).value === false)),
 		)
 	)
 }
 
-function handlesError(node) {
+/** A typed failure, or an object literal that carries the caught error to the caller. */
+function returnsFailure(expression, scope) {
+	if (isTypedFailure(expression)) return true
+	const object = unwrapTypeAssertion(expression)
+	return (
+		object?.type === 'ObjectExpression' &&
+		referencesIdentifier(object, scope.errorName)
+	)
+}
+
+/** True when `node` reads the variable `name` (not a property key or member name). */
+function referencesIdentifier(node, name) {
+	if (!name || !isNode(node)) return false
+	if (node.type === 'Identifier') return node.name === name
+	for (const key of Object.keys(node)) {
+		if (key === 'parent') continue
+		if (
+			key === 'key' &&
+			node.type === 'Property' &&
+			!node.computed &&
+			!node.shorthand
+		)
+			continue
+		if (
+			key === 'property' &&
+			node.type === 'MemberExpression' &&
+			!node.computed
+		)
+			continue
+		const value = node[key]
+		const children = Array.isArray(value) ? value : [value]
+		for (const child of children) {
+			if (referencesIdentifier(child, name)) return true
+		}
+	}
+	return false
+}
+
+/** `console.error|warn|info(...)` or Sentry `captureException|captureMessage(...)`. */
+function isErrorLogCall(call) {
+	const callee = call.callee
+	if (callee.type === 'Identifier') return SENTRY_METHODS.has(callee.name)
+	const method = propertyName(callee)
+	const receiver = receiverName(callee.object)
+	return (
+		(receiver === 'console' && LOG_METHODS.has(method ?? '')) ||
+		(receiver === 'Sentry' && SENTRY_METHODS.has(method ?? ''))
+	)
+}
+
+function enclosingClassBody(node) {
+	let current = node.parent
+	while (current && current.type !== 'ClassBody') current = current.parent
+	return current ?? null
+}
+
+/**
+ * True when `node` handles the caught error bound to `scope.errorName`:
+ * rethrow, typed failure or a returned object carrying the error, reporter,
+ * collector, a function or `this` method declared to return `never`, or a
+ * log call that passes the error.
+ */
+function handlesError(node, scope) {
 	if (node.type === 'ThrowStatement') return true
-	if (node.type === 'ReturnStatement') return isTypedFailure(node.argument)
+	if (node.type === 'ReturnStatement')
+		return returnsFailure(node.argument, scope)
 	if (node.type !== 'CallExpression') return false
 	const name = calleeName(node)
+	if (
+		node.callee.type === 'MemberExpression' &&
+		node.callee.object.type === 'ThisExpression' &&
+		scope.neverMethods.get(enclosingClassBody(node))?.has(name)
+	) {
+		return true
+	}
 	if (
 		ERROR_REPORTERS.has(name ?? '') ||
 		FAILURE_CALL_PATTERN.test(name ?? '') ||
 		ERROR_RECORDER_PATTERN.test(name ?? '') ||
-		ERROR_RESPONSE_PATTERN.test(name ?? '')
+		ERROR_RESPONSE_PATTERN.test(name ?? '') ||
+		(node.callee.type === 'Identifier' && scope.neverNames.has(name))
 	) {
 		return true
 	}
+	if (isErrorLogCall(node)) {
+		return node.arguments.some((argument) =>
+			referencesIdentifier(argument, scope.errorName),
+		)
+	}
 	return (
 		propertyName(node.callee) === 'push' &&
-		ERROR_COLLECTORS.has(receiverName(node.callee.object))
+		ERROR_COLLECTOR_PATTERN.test(receiverName(node.callee.object) ?? '')
 	)
 }
 
-function handlerHandlesError(handler) {
-	if (!isFunction(handler)) return false
-	if (handler.body.type !== 'BlockStatement') {
-		return (
-			isTypedFailure(handler.body) || someDescendant(handler.body, handlesError)
-		)
-	}
-	return someDescendant(handler.body, handlesError)
+function bodyHandlesError(body, scope) {
+	return someDescendant(body, (node) => handlesError(node, scope))
 }
 
+function firstParamName(fn) {
+	const param = fn.params[0]
+	return param?.type === 'Identifier' ? param.name : null
+}
+
+function functionHandlesError(fn, scope) {
+	const fnScope = { ...scope, errorName: firstParamName(fn) }
+	if (fn.body.type !== 'BlockStatement') {
+		return (
+			returnsFailure(fn.body, fnScope) || bodyHandlesError(fn.body, fnScope)
+		)
+	}
+	return bodyHandlesError(fn.body, fnScope)
+}
+
+function handlerHandlesError(handler, scope) {
+	if (handler.type === 'Identifier') {
+		if (scope.neverNames.has(handler.name)) return true
+		if (scope.importedHandlers.has(handler.name)) return true
+		const local = scope.localFunctions.get(handler.name)
+		return Boolean(local && functionHandlesError(local, scope))
+	}
+	if (!isFunction(handler)) return false
+	return functionHandlesError(handler, scope)
+}
+
+function isEmptyHandler(handler) {
+	return (
+		isFunction(handler) &&
+		handler.body.type === 'BlockStatement' &&
+		handler.body.body.length === 0
+	)
+}
+
+/** A plain comment (not a lint directive) on the handler's line, the line above, or inside it. */
+function hasReasonComment(handler, sourceCode) {
+	const line = sourceCode.getLocFromIndex(handler.range[0]).line
+	return sourceCode.getAllComments().some((comment) => {
+		if (/^\s*(?:oxlint|eslint)-/.test(comment.value)) return false
+		if (
+			comment.range[0] >= handler.range[0] &&
+			comment.range[1] <= handler.range[1]
+		)
+			return true
+		const commentLine = sourceCode.getLocFromIndex(comment.range[1]).line
+		if (commentLine === line) return true
+		if (commentLine !== line - 1) return false
+		const lineStart = sourceCode.text.lastIndexOf('\n', comment.range[0]) + 1
+		return sourceCode.text.slice(lineStart, comment.range[0]).trim() === ''
+	})
+}
+
+function tryAwaits(tryStatement) {
+	return someDescendant(
+		tryStatement.block,
+		(node) =>
+			node.type === 'AwaitExpression' ||
+			(node.type === 'ForOfStatement' && node.await === true),
+	)
+}
+
+/** Text of the `{ ... }` block that starts at or after `from`, or null. */
+function braceBlockFrom(text, from) {
+	const start = text.indexOf('{', from)
+	if (start === -1) return null
+	let depth = 0
+	for (let index = start; index < text.length; index += 1) {
+		if (text[index] === '{') depth += 1
+		else if (text[index] === '}') {
+			depth -= 1
+			if (depth === 0) return text.slice(start, index + 1)
+		}
+	}
+	return null
+}
+
+/** Index just past the `)` that closes the `(` at `open`, or -1. */
+function closingParen(text, open) {
+	let depth = 0
+	for (let index = open; index < text.length; index += 1) {
+		if (text[index] === '(') depth += 1
+		else if (text[index] === ')') {
+			depth -= 1
+			if (depth === 0) return index + 1
+		}
+	}
+	return -1
+}
+
+const EXPORTED_FUNCTION_PATTERN =
+	/export\s+(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*\(/g
+const HANDLER_TEXT_PATTERNS = [
+	/\b(?:reportHandledError|reportConsumerError|reportConsumerWarning)\(/,
+	/\bthrow\b/,
+]
+const exportedFunctionCache = new Map()
+
+/**
+ * Exported functions of a module read from its source text: the names
+ * declared to return `never`, and the one-parameter handlers whose body
+ * rethrows, reports, or logs that parameter.
+ */
+function exportedFunctionsOf(absolutePath) {
+	let result = exportedFunctionCache.get(absolutePath)
+	if (result) return result
+	result = { never: new Set(), handlers: new Set() }
+	if (existsSync(absolutePath)) {
+		const text = readFileSync(absolutePath, 'utf8')
+		for (const match of text.matchAll(EXPORTED_FUNCTION_PATTERN)) {
+			const open = match.index + match[0].length - 1
+			const close = closingParen(text, open)
+			if (close === -1) continue
+			const block = braceBlockFrom(text, close)
+			if (!block) continue
+			const body = block.replace(
+				/\/\*[\s\S]*?\*\/|(^|\s)\/\/[^\n]*/gm,
+				(_comment, lead = '') => lead,
+			)
+			const signatureTail = text.slice(close, text.indexOf('{', close))
+			if (/^\s*:\s*never\s*$/.test(signatureTail)) {
+				result.never.add(match[1])
+				continue
+			}
+			const param = /^\(\s*([A-Za-z_$][\w$]*)/.exec(text.slice(open))?.[1]
+			const logsParam =
+				param &&
+				new RegExp(
+					`(?:console\\.(?:error|warn|info)|captureException|captureMessage)\\([^;]*\\b${param}\\b`,
+				).test(body)
+			if (
+				logsParam ||
+				HANDLER_TEXT_PATTERNS.some((pattern) => pattern.test(body))
+			) {
+				result.handlers.add(match[1])
+			}
+		}
+	}
+	exportedFunctionCache.set(absolutePath, result)
+	return result
+}
+
+/** Local names this import binds to never-returning functions and to error handlers. */
+function importedErrorHelpers(filename, node) {
+	const resolved = resolveImport(filename, node.source.value)
+	if (!resolved || node.importKind === 'type')
+		return { never: [], handlers: [] }
+	const exported = exportedFunctionsOf(resolved)
+	const never = []
+	const handlers = []
+	for (const specifier of node.specifiers) {
+		const name = importedName(specifier)
+		if (exported.never.has(name)) never.push(specifier.local.name)
+		if (exported.handlers.has(name)) handlers.push(specifier.local.name)
+	}
+	return { never, handlers }
+}
+
+function returnsNever(fn) {
+	return fn.returnType?.typeAnnotation?.type === 'TSNeverKeyword'
+}
+
+/**
+ * Reports outbound calls that can hang outside `withDeadline`: `fetch` (bare
+ * or a `.fetch` on a binding or stub) without a `signal`, R2, Durable Object
+ * stub methods, Artifacts repo calls, queue producer sends, and the
+ * `OUTBOUND_IMPORTS` boundary helpers.
+ *
+ * Not reported, because a deadline adds nothing there:
+ * - D1 (`prepare(...).run/all/first/raw`, `batch`, `exec`): D1 caps a query at
+ *   30s itself, and a deadline cannot cancel the query.
+ * - KV (`kv`, `*_KV`, `*Kv` receivers): Workers KV calls are bounded by the
+ *   platform.
+ * - Durable Object local storage (`ctx.storage`, `state.storage`,
+ *   `this.storage`): it runs inside the object, not over the network.
+ * - `*Rpc(...)` factory calls: they build a stub. The method call on the
+ *   result (or on a name bound from it) is reported instead.
+ * - `fetch(url, { signal })`, `fetch(url, init)` with `init = { signal }`, and
+ *   `fetch(request)` with `request = new Request(url, { signal })` (declared
+ *   or assigned): the call already has a cancel path.
+ * - In-process forwarding: `env.ASSETS.fetch`, `assets.fetch`,
+ *   `oauthProvider.fetch`, `super.fetch`, `handler.fetch` or
+ *   `entrypoint.fetch` (also `*Handler` and `*Entrypoint`), and `.fetch` on a
+ *   loopback entrypoint (`ctx.exports.X(...)`, `workerExports.X(...)`) inside
+ *   the same Worker.
+ */
 export const requireOutboundDeadlineRule = {
 	meta: {
 		type: 'problem',
 		docs: {
 			description:
-				'Require outbound calls (D1, KV, R2, Durable Object RPC, Artifacts repo, routed context runs, fetch) to run inside withDeadline.',
+				'Require outbound calls that can hang (fetch, R2, Durable Object RPC, Artifacts repo, queue sends, routed context runs) to run inside withDeadline.',
 		},
 		schema: [],
 		messages: {
@@ -414,9 +766,11 @@ export const requireOutboundDeadlineRule = {
 	},
 	createOnce(context) {
 		let outboundNames = new Set()
+		let signaled = new Set()
 		return {
 			before() {
 				outboundNames = new Set()
+				signaled = new Set()
 			},
 			ImportDeclaration(node) {
 				for (const name of outboundLocals(context.filename, node)) {
@@ -424,12 +778,24 @@ export const requireOutboundDeadlineRule = {
 				}
 			},
 			VariableDeclarator(node) {
-				const name = stubBinding(node)
-				if (name) outboundNames.add(name)
+				const stub = stubBinding(node)
+				if (stub) outboundNames.add(stub)
+				const carrier = signaledBinding(node)
+				if (carrier) signaled.add(carrier)
+			},
+			AssignmentExpression(node) {
+				if (node.left.type !== 'Identifier') return
+				if (isSignaledRequest(node.right) || hasSignalProperty(node.right)) {
+					signaled.add(node.left.name)
+				} else {
+					signaled.delete(node.left.name)
+				}
 			},
 			CallExpression(node) {
-				if (!isOutboundCall(node, outboundNames) || isInsideDeadline(node))
-					return
+				const kind = ioCallKind(node, outboundNames)
+				if (!DEADLINE_CALL_KINDS.has(kind)) return
+				if (kind === 'fetch' && fetchCarriesSignal(node, signaled)) return
+				if (isInsideDeadline(node)) return
 				context.report({ node, messageId: 'missingDeadline' })
 			},
 		}
@@ -532,7 +898,7 @@ export const noFloatingPromiseRule = {
 						name === DEADLINE_HELPER ||
 						name === 'runD1WithRetry' ||
 						(!isSynchronousDurableObjectKvCall(expression) &&
-							isOutboundCall(expression, outboundNames))
+							ioCallKind(expression, outboundNames) !== null)
 					if (returnsPromise)
 						context.report({ node: statement, messageId: 'floating' })
 				}
@@ -546,19 +912,60 @@ export const noSwallowedErrorRule = {
 		type: 'problem',
 		docs: {
 			description:
-				'Forbid catch blocks and .catch handlers that neither rethrow, return a typed failure, nor report through reportHandledError.',
+				'Forbid catch blocks around awaited work and promise rejection handlers that neither rethrow, return a typed failure, nor report the error.',
 		},
 		schema: [],
 		messages: {
 			swallowed:
-				'This handler swallows the error. Rethrow it, return a typed failure ({ kind: ... } or a ...Failure(...) builder) for the edge mapper, map it with an ...ErrorResponse(...) edge mapper, push it onto warnings/failures, or report it with reportHandledError from #worker/outbound/typed-failure.ts (reportConsumerError or reportConsumerWarning from #worker/outbound/consumer-errors.ts in queue consumers, alarms, and crons). See docs/contributing/request-handlers.md.',
+				'This handler swallows the error. Rethrow it, return a typed failure ({ kind: ... }, { ok: false, ... } or a ...Failure(...) builder), map it with an ...ErrorResponse(...) edge mapper or a helper declared to return never, push it onto an ...Errors/...Failures collector, log it with console.error/warn/info or Sentry.captureException passing the error, or report it with reportHandledError from #worker/outbound/typed-failure.ts (reportConsumerError or reportConsumerWarning from #worker/outbound/consumer-errors.ts in queue consumers, alarms, and crons). An empty .catch(() => {}) needs a reason comment on its line or the line above. See docs/contributing/request-handlers.md.',
 		},
 	},
 	createOnce(context) {
+		let scope
+		let catchClauses = []
+		let handlers = []
 		return {
+			before() {
+				scope = {
+					errorName: null,
+					neverNames: new Set(),
+					neverMethods: new Map(),
+					importedHandlers: new Set(),
+					localFunctions: new Map(),
+				}
+				catchClauses = []
+				handlers = []
+			},
+			ImportDeclaration(node) {
+				const helpers = importedErrorHelpers(context.filename, node)
+				for (const name of helpers.never) scope.neverNames.add(name)
+				for (const name of helpers.handlers) scope.importedHandlers.add(name)
+			},
+			FunctionDeclaration(node) {
+				if (!node.id) return
+				if (returnsNever(node)) scope.neverNames.add(node.id.name)
+				scope.localFunctions.set(node.id.name, node)
+			},
+			VariableDeclarator(node) {
+				if (node.id.type !== 'Identifier' || !isFunction(node.init)) return
+				if (returnsNever(node.init)) scope.neverNames.add(node.id.name)
+				scope.localFunctions.set(node.id.name, node.init)
+			},
+			MethodDefinition(node) {
+				const name = propertyName({
+					type: 'MemberExpression',
+					computed: node.computed,
+					property: node.key,
+				})
+				if (!name || !returnsNever(node.value)) return
+				const names = scope.neverMethods.get(node.parent) ?? new Set()
+				names.add(name)
+				scope.neverMethods.set(node.parent, names)
+			},
 			CatchClause(node) {
-				if (someDescendant(node.body, handlesError)) return
-				context.report({ node, messageId: 'swallowed' })
+				if (node.parent?.type === 'TryStatement' && !tryAwaits(node.parent))
+					return
+				catchClauses.push(node)
 			},
 			CallExpression(node) {
 				const method = propertyName(node.callee)
@@ -568,8 +975,25 @@ export const noSwallowedErrorRule = {
 						: method === 'then'
 							? node.arguments[1]
 							: undefined
-				if (!handler || handlerHandlesError(handler)) return
-				context.report({ node: handler, messageId: 'swallowed' })
+				if (handler && isPresentPromiseRejectionHandler(handler))
+					handlers.push(handler)
+			},
+			'Program:exit'() {
+				for (const node of catchClauses) {
+					const errorName =
+						node.param?.type === 'Identifier' ? node.param.name : null
+					if (bodyHandlesError(node.body, { ...scope, errorName })) continue
+					context.report({ node, messageId: 'swallowed' })
+				}
+				for (const handler of handlers) {
+					if (handlerHandlesError(handler, scope)) continue
+					if (
+						isEmptyHandler(handler) &&
+						hasReasonComment(handler, context.sourceCode)
+					)
+						continue
+					context.report({ node: handler, messageId: 'swallowed' })
+				}
 			},
 		}
 	},

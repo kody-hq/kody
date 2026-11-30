@@ -5,6 +5,10 @@ import {
 } from '#worker/account/deletion-state.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { stripePlanRefreshDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const stripePlanRefreshBackstopDelayMs = 60 * 60 * 1000
 
@@ -37,10 +41,14 @@ export async function scheduleStripePlanRefreshBackstop(input: {
 		)
 		const stub = input.env.STRIPE_PLAN_REFRESH.get(id)
 		const schedule = async () => {
-			await stub.schedule({
-				userId,
-				refreshAt,
-			})
+			await withDeadline(
+				{ label: 'stub.schedule', timeoutMs: outboundTimeoutMs.durableObject },
+				() =>
+					stub.schedule({
+						userId,
+						refreshAt,
+					}),
+			)
 		}
 		const livePersonalUser = await input.env.APP_DB.prepare(
 			`SELECT 1 AS ok FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,

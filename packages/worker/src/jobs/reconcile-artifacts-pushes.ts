@@ -15,6 +15,10 @@ import {
 	clearExpiredPackageGitWriteMinters,
 	findPackageAppPusher,
 } from '#worker/package-runtime/package-app-authority.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type ReconcileArtifactsPushesResult = {
 	checked: number
@@ -199,20 +203,19 @@ async function reconcileSource(input: {
 		)
 		result[outcome] += 1
 	} catch (error) {
-		const message = getErrorMessage(error)
 		if (error instanceof ReconcileSourceTimeoutError) {
 			result.sourceTimeouts += 1
 			console.warn('reconcile_artifacts_pushes source failed', {
 				sourceId: source.id,
 				repoId: source.repo_id,
-				error: message,
+				error: getErrorMessage(error),
 			})
 		} else {
 			result.errors += 1
 			console.warn('reconcile_artifacts_pushes source failed', {
 				sourceId: source.id,
 				repoId: source.repo_id,
-				error: message,
+				error: getErrorMessage(error),
 			})
 		}
 		try {
@@ -260,7 +263,10 @@ async function checkSource(input: {
 			)
 		})
 	}
-	const head = await resolveArtifactSourceHead(env, source.repo_id)
+	const head = await withDeadline(
+		{ label: 'artifacts.source_head', timeoutMs: outboundTimeoutMs.artifacts },
+		() => resolveArtifactSourceHead(env, source.repo_id),
+	)
 	if (input.shouldCleanupTokens) {
 		try {
 			const cleanup = await revokeStaleArtifactsTokens(env, source.repo_id, {

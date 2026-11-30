@@ -34,6 +34,7 @@ import {
 	type McpPreRegisteredOAuthClientInformation,
 } from './preregistered-oauth-client.ts'
 import type { McpOAuthClientMode } from '@kody-internal/shared/mcp-servers.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export const mcpClientIdMetadataPath = '/oauth/client-metadata.json'
 export const mcpServerOAuthCallbackPath = '/account/mcp-servers/oauth/callback'
@@ -379,7 +380,9 @@ function installMcpOAuthTokenPreservation(
 		if (!readProviderString(provider, 'clientId') && stored.clientId) {
 			provider.clientId = stored.clientId
 		}
-		const blob = await readTokens(context).catch(() => undefined)
+		const blob = await readTokens(context).catch((error) =>
+			reportHandledError('mcp-oauth-tokens-read-blob', error),
+		)
 		return restoreReadableMcpOAuthTokens({
 			blob,
 			sources: stored.sources,
@@ -407,6 +410,7 @@ function installMcpOAuthTokenPreservation(
 		})
 		saveQueue = run.then(
 			() => {},
+			// The caller awaits run and sees its error; the queue only orders writes.
 			() => {},
 		)
 		return run
@@ -439,6 +443,7 @@ function installMcpOAuthTokenPreservation(
 			})
 			saveQueue = run.then(
 				() => {},
+				// The caller awaits run and sees its error; the queue only orders writes.
 				() => {},
 			)
 			return run
@@ -469,7 +474,14 @@ async function savePreservedMcpOAuthTokens(input: {
 		Boolean(serverId) &&
 		(await isMcpOAuthAttemptVerified(input.provider.storage, serverId!))
 	const [existing, discovery] = await Promise.all([
-		input.readTokens(input.context).catch(() => undefined),
+		input
+			.readTokens(input.context)
+			.catch((error) =>
+				reportHandledError(
+					'save-preserved-mcp-oauth-tokens-read-existing',
+					error,
+				),
+			),
 		input.readDiscovery(),
 	])
 	// Authorization-code completion after checkState re-checks identity

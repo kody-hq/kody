@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { loadAccountPackageDetail } from '#app/account-packages-data.ts'
 import { loadCommunityDetailData } from '#app/community-data.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -330,7 +331,8 @@ async function loadPlainRepoPage(input: {
 				{ request: input.request },
 			)
 			headCommit = head.commit
-		} catch {
+		} catch (error) {
+			reportHandledError('load-plain-repo-page-head-read', error)
 			headCommit = iconCommit
 		}
 	}
@@ -342,7 +344,8 @@ async function loadPlainRepoPage(input: {
 				repoId: source.repo_id,
 				commit: headCommit,
 			})
-		} catch {
+		} catch (error) {
+			reportHandledError('load-plain-repo-page-package-shape-read', error)
 			packageShaped = false
 		}
 	}

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { shouldStoreArtifactBlobAsLatin1 } from '#universal/package-file-media.ts'
@@ -51,6 +52,10 @@ import {
 import type { PublishPhaseTimings } from './publish-phase-timing.ts'
 import type { EntitySourceRow } from './types.ts'
 import type { PackageAppProfileReconcileResult } from '#worker/package-runtime/package-app-profile-publish.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Heavy publish work (checks, credential scans and stamps, credential-needs
@@ -200,8 +205,9 @@ async function discardStagedPublishWorkFiles(input: {
 		for (let index = 0; index < (manifest?.chunkCount ?? 0); index += 1) {
 			await input.kv.delete(stagingChunkKey(input.stagingKey, index))
 		}
-	} catch {
+	} catch (error) {
 		// Best effort: staging entries expire via their TTL anyway.
+		reportHandledError('discard-staged-publish-work-files-delete', error)
 	}
 }
 
@@ -823,7 +829,8 @@ async function stagedPublishSizeHints(input: {
 					? requestInput.source.source_root
 					: ''
 		return publishSizeHints({ files: tree.files, sourceRoot })
-	} catch {
+	} catch (error) {
+		reportHandledError('staged-publish-size-hints-read', error)
 		return null
 	}
 }
@@ -866,8 +873,12 @@ export function createIsolatedPublishWorkRunner(
 			const stubId = freshStubId(request.userId, request.op)
 			const stub = stubFor(stubId)
 			try {
-				return (await stub.runIsolatedPublishWork(
-					request,
+				return (await withDeadline(
+					{
+						label: 'stub.run_isolated_publish_work',
+						timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+					},
+					() => stub.runIsolatedPublishWork(request),
 				)) as PublishWorkResult<typeof request.op>
 			} catch (error) {
 				if (!isResourceLimitReset(error)) throw error
@@ -909,7 +920,13 @@ export function createIsolatedPublishWorkRunner(
 		async cloneExternalRef(request) {
 			const stub = freshStub(request.userId, 'clone')
 			try {
-				return await stub.runIsolatedExternalRefClone(request)
+				return await withDeadline(
+					{
+						label: 'stub.run_isolated_external_ref_clone',
+						timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+					},
+					() => stub.runIsolatedExternalRefClone(request),
+				)
 			} catch (error) {
 				if (!isResourceLimitReset(error)) throw error
 				throw new Error(

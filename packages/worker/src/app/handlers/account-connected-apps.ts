@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import {
@@ -90,11 +91,14 @@ export async function loadAccountConnectedAppsData(input: {
 					env: input.env,
 				}),
 			)
-			.catch((): InboundMcpConnectionState => ({
-				uniqueClientCount: 0,
-				agents: [],
-				listingFailed: true,
-			})),
+			.catch((error: unknown): InboundMcpConnectionState => {
+				reportHandledError('load-account-connected-apps-agent-state', error)
+				return {
+					uniqueClientCount: 0,
+					agents: [],
+					listingFailed: true,
+				}
+			}),
 	])
 	const orgsByHandle = new Map<
 		string,
@@ -205,7 +209,8 @@ async function describeAppGrant(
 				}
 			}
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('describe-app-grant-package-read', error)
 		// The grant still lists (and can be revoked) when the app is gone.
 	}
 	const orderedScopes = [...grant.scopes].sort()

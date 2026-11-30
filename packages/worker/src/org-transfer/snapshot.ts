@@ -10,6 +10,10 @@ import type { JobRow } from '@kody-internal/shared/jobs/repo.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { jobsData, type JobsDataEnv } from '#worker/jobs/jobs-data.ts'
 import { mcpClientHubTransferStub } from '#worker/mcp-client/hub-transfer.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type OrgTransferRow = Record<string, unknown> & { __rowid: number }
 
@@ -148,9 +152,17 @@ export async function loadOrgTransferSnapshot(input: {
 }): Promise<OrgTransferSnapshot> {
 	const db = input.env.APP_DB
 	const hubServerIds = (userId: OwnerId) =>
-		mcpClientHubTransferStub({ env: input.env, userId })
-			.listServerIdsForTransfer()
-			.then((ids) => new Set(ids))
+		withDeadline(
+			{
+				label: 'mcp_client_hub_transfer.list_server_ids_for_transfer',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				mcpClientHubTransferStub({
+					env: input.env,
+					userId,
+				}).listServerIdsForTransfer(),
+		).then((ids) => new Set(ids))
 	const [
 		source,
 		target,

@@ -21,6 +21,10 @@ import {
 	adminMutationCapabilityAccess,
 	auditAdminCapabilityInvocation,
 } from './admin-shared.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const outcomeSchema = z.object({
 	packageId: z.string(),
@@ -134,7 +138,13 @@ async function resumePackage(input: {
 	try {
 		// Only the live tip is finished; the source itself is never moved. A
 		// published-only codemod publish lives on kody-published, not HEAD.
-		const head = await resolveArtifactSourceHead(input.env, source.repo_id)
+		const head = await withDeadline(
+			{
+				label: 'artifacts.source_head',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => resolveArtifactSourceHead(input.env, source.repo_id),
+		)
 		const branch =
 			head.commit === publishedCommit
 				? null
@@ -206,23 +216,27 @@ async function resumePackage(input: {
 			})
 			return rebuiltOutcome(state, rebuild)
 		}
-		const result = await repoSessionRpc(
-			input.env,
-			sessionId,
-		).publishFromExternalRef({
-			sessionId,
-			sourceId: source.id,
-			userId: ownerUserId,
-			newCommit: publishedCommit,
-			...(branch ? { branch } : {}),
-			expectedHead: publishedCommit,
-			allowForce: false,
-			baseUrl: input.baseUrl,
-			rebuildPackageArtifacts: false,
-			requestedByUserId: null,
-			deferBundleCheckToRebuild: true,
-			resumeFinalize: true,
-		})
+		const result = await withDeadline(
+			{
+				label: 'repo_session.publish_from_external_ref',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() =>
+				repoSessionRpc(input.env, sessionId).publishFromExternalRef({
+					sessionId,
+					sourceId: source.id,
+					userId: ownerUserId,
+					newCommit: publishedCommit,
+					...(branch ? { branch } : {}),
+					expectedHead: publishedCommit,
+					allowForce: false,
+					baseUrl: input.baseUrl,
+					rebuildPackageArtifacts: false,
+					requestedByUserId: null,
+					deferBundleCheckToRebuild: true,
+					resumeFinalize: true,
+				}),
+		)
 		if (result.status !== 'already_published') {
 			return {
 				...state,

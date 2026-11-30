@@ -7,6 +7,10 @@ import {
 	type WasmImportEntry,
 } from '@kody-internal/shared/wasm-binary.ts'
 import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /** Inline Wasm bytes ride in the artifact KV value up to this size. */
 export const packageWasmInlineModuleMaxBytes = 4 * 1024 * 1024
@@ -149,8 +153,16 @@ export async function writeWasmModuleRecord(input: {
 	const bucket = getPackageWasmBucket(input.env)
 	// Keys are immutable and content-addressed; keep the first write's
 	// metadata (a `kody.wasm` source URL).
-	if (!(await bucket.head(key))) {
-		await bucket.put(key, input.bytes, { sha256 })
+	if (
+		!(await withDeadline(
+			{ label: 'bucket.head', timeoutMs: outboundTimeoutMs.r2 },
+			() => bucket.head(key),
+		))
+	) {
+		await withDeadline(
+			{ label: 'bucket.put', timeoutMs: outboundTimeoutMs.r2 },
+			() => bucket.put(key, input.bytes, { sha256 }),
+		)
 	}
 	input.records[sha256] = {
 		sha256,

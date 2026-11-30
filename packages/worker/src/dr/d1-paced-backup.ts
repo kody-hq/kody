@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parsePacedD1PartsPointer } from '@kody-internal/shared/backup-d1-paced-read.ts'
 import {
 	pacedD1BackupSchemaVersion,
@@ -274,7 +275,8 @@ async function readTimeTravelBookmark(db: D1Database): Promise<string | null> {
 		return typeof bookmark === 'string' && bookmark.trim().length > 0
 			? bookmark
 			: null
-	} catch {
+	} catch (error) {
+		reportHandledError('read-d1-time-travel-bookmark', error)
 		return null
 	}
 }
@@ -421,7 +423,8 @@ async function loadPreviousNight(input: {
 				manifestSha256: await sha256HexOfText(sealed.text),
 				indexLocation: 'sealed',
 			}
-		} catch {
+		} catch (error) {
+			reportHandledError('read-paced-d1-sealed-manifest', error)
 			// Fall through to staging.
 		}
 	}
@@ -437,7 +440,8 @@ async function loadPreviousNight(input: {
 			manifestSha256: await sha256HexOfText(staging.text),
 			indexLocation: 'staging',
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('read-paced-d1-staging-manifest', error)
 		return null
 	}
 }

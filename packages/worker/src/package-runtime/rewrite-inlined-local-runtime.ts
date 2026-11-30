@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 import {
 	createRelativeImportSpecifier,
@@ -660,7 +661,8 @@ async function collectTopLevelBindingNames(
 			}
 		}
 		return names
-	} catch {
+	} catch (error) {
+		reportHandledError('collect-top-level-binding-names-parse', error)
 		return null
 	}
 }

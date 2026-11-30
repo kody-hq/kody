@@ -41,6 +41,10 @@ import {
 	pushServerTiming,
 	type ServerTimingEntry,
 } from '#worker/server-timing.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 type SyncArtifactSourceInput = {
 	env: Env
@@ -171,7 +175,12 @@ function buildSyncSessionId(sourceId: string) {
 async function hasSnapshotOnlySourceRemote(env: Env, repoId: string) {
 	if (!hasArtifactSourceSnapshotApi(env)) return false
 	const repo = await resolveExistingArtifactSourceRepo(env, repoId)
-	const remote = (await repo?.info())?.remote
+	const remote = (
+		await withDeadline(
+			{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+			() => repo?.info(),
+		)
+	)?.remote
 	return (
 		typeof remote === 'string' && isSnapshotOnlyArtifactsRemote(env, remote)
 	)
@@ -353,28 +362,35 @@ export async function syncArtifactSourceSnapshot(
 				input.serverTiming,
 				'bootstrap-source',
 				async () => {
-					const result = await session.bootstrapSource({
-						sessionId,
-						sourceId: source.id,
-						userId: input.userId,
-						edits,
-						bootstrapAccess: input.bootstrapAccess ?? null,
-						...(input.existingHeadCommit
-							? { existingHeadCommit: input.existingHeadCommit }
-							: {}),
-						...(input.expectedPackageScope !== undefined
-							? { expectedPackageScope: input.expectedPackageScope }
-							: {}),
-						...(input.requirePackageDocs === false
-							? { requirePackageDocs: false }
-							: {}),
-						...(input.enforceCredentialStamp === false
-							? { enforceCredentialStamp: false }
-							: {}),
-						...(input.runPublishChecks === false
-							? { runPublishChecks: false }
-							: {}),
-					})
+					const result = await withDeadline(
+						{
+							label: 'session.bootstrap_source',
+							timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+						},
+						() =>
+							session.bootstrapSource({
+								sessionId,
+								sourceId: source.id,
+								userId: input.userId,
+								edits,
+								bootstrapAccess: input.bootstrapAccess ?? null,
+								...(input.existingHeadCommit
+									? { existingHeadCommit: input.existingHeadCommit }
+									: {}),
+								...(input.expectedPackageScope !== undefined
+									? { expectedPackageScope: input.expectedPackageScope }
+									: {}),
+								...(input.requirePackageDocs === false
+									? { requirePackageDocs: false }
+									: {}),
+								...(input.enforceCredentialStamp === false
+									? { enforceCredentialStamp: false }
+									: {}),
+								...(input.runPublishChecks === false
+									? { runPublishChecks: false }
+									: {}),
+							}),
+					)
 					if (input.serverTiming && result.serverTiming) {
 						input.serverTiming.push(...result.serverTiming)
 					}
@@ -413,20 +429,34 @@ export async function syncArtifactSourceSnapshot(
 		) {
 			return await publishThroughLoopbackSnapshot()
 		}
-		await session.openSession({
-			sessionId,
-			sourceId: source.id,
-			userId: input.userId,
-			baseUrl: input.baseUrl,
-			sourceRoot: source.source_root,
-		})
-		await session.applyEdits({
-			sessionId,
-			userId: input.userId,
-			edits,
-			dryRun: false,
-			rollbackOnError: true,
-		})
+		await withDeadline(
+			{
+				label: 'session.open_session',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				session.openSession({
+					sessionId,
+					sourceId: source.id,
+					userId: input.userId,
+					baseUrl: input.baseUrl,
+					sourceRoot: source.source_root,
+				}),
+		)
+		await withDeadline(
+			{
+				label: 'session.apply_edits',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				session.applyEdits({
+					sessionId,
+					userId: input.userId,
+					edits,
+					dryRun: false,
+					rollbackOnError: true,
+				}),
+		)
 		// packageSave updates previously used publishSession({ force: true }),
 		// which skipped the check-status gate. For packages, run the same
 		// runRepoChecks path publishFromExternalRef uses, then publish without
@@ -440,19 +470,26 @@ export async function syncArtifactSourceSnapshot(
 			source.entity_kind !== 'package' ||
 			input.destructiveOverwriteConfirmed === true
 		if (source.entity_kind === 'package' && input.runPublishChecks !== false) {
-			const checkRun = await session.runChecks({
-				sessionId,
-				userId: input.userId,
-				...(input.expectedPackageScope !== undefined
-					? { expectedPackageScope: input.expectedPackageScope }
-					: {}),
-				...(input.requirePackageDocs === false
-					? { requirePackageDocs: false }
-					: {}),
-				...(input.enforceCredentialStamp === false
-					? { enforceCredentialStamp: false }
-					: {}),
-			})
+			const checkRun = await withDeadline(
+				{
+					label: 'session.run_checks',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() =>
+					session.runChecks({
+						sessionId,
+						userId: input.userId,
+						...(input.expectedPackageScope !== undefined
+							? { expectedPackageScope: input.expectedPackageScope }
+							: {}),
+						...(input.requirePackageDocs === false
+							? { requirePackageDocs: false }
+							: {}),
+						...(input.enforceCredentialStamp === false
+							? { enforceCredentialStamp: false }
+							: {}),
+					}),
+			)
 			if (!checkRun.ok) {
 				throw createRepoChecksError(checkRun.results)
 			}
@@ -460,38 +497,54 @@ export async function syncArtifactSourceSnapshot(
 			source.entity_kind === 'package' &&
 			input.runPublishChecks === false
 		) {
-			await session.acceptCurrentTreeForPublish({
-				sessionId,
-				userId: input.userId,
-			})
+			await withDeadline(
+				{
+					label: 'session.accept_current_tree_for_publish',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() =>
+					session.acceptCurrentTreeForPublish({
+						sessionId,
+						userId: input.userId,
+					}),
+			)
 		}
-		const publishResult = await session.publishSession({
-			sessionId,
-			userId: input.userId,
-			...(forcePublish ? { force: true } : {}),
-			...(input.destructiveOverwriteConfirmed === true
-				? { destructiveOverwriteConfirmed: true }
-				: {}),
-			...(input.privateVisibilityChangeConfirmed === true
-				? { privateVisibilityChangeConfirmed: true }
-				: {}),
-			...(input.expectedPackageScope !== undefined
-				? { expectedPackageScope: input.expectedPackageScope }
-				: {}),
-			...(input.commitMessage !== undefined
-				? { commitMessage: input.commitMessage }
-				: {}),
-			...(input.allowLockedPublish === true
-				? { allowLockedPublish: true }
-				: {}),
-			...(input.credentialNeedsApproved === true
-				? { credentialNeedsApproved: true }
-				: {}),
-			...(input.requestedByUserId !== undefined
-				? { requestedByUserId: input.requestedByUserId }
-				: {}),
-			...(input.promotePublished === false ? { promotePublished: false } : {}),
-		})
+		const publishResult = await withDeadline(
+			{
+				label: 'session.publish_session',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() =>
+				session.publishSession({
+					sessionId,
+					userId: input.userId,
+					...(forcePublish ? { force: true } : {}),
+					...(input.destructiveOverwriteConfirmed === true
+						? { destructiveOverwriteConfirmed: true }
+						: {}),
+					...(input.privateVisibilityChangeConfirmed === true
+						? { privateVisibilityChangeConfirmed: true }
+						: {}),
+					...(input.expectedPackageScope !== undefined
+						? { expectedPackageScope: input.expectedPackageScope }
+						: {}),
+					...(input.commitMessage !== undefined
+						? { commitMessage: input.commitMessage }
+						: {}),
+					...(input.allowLockedPublish === true
+						? { allowLockedPublish: true }
+						: {}),
+					...(input.credentialNeedsApproved === true
+						? { credentialNeedsApproved: true }
+						: {}),
+					...(input.requestedByUserId !== undefined
+						? { requestedByUserId: input.requestedByUserId }
+						: {}),
+					...(input.promotePublished === false
+						? { promotePublished: false }
+						: {}),
+				}),
+		)
 		switch (publishResult.status) {
 			case 'ok':
 				break
@@ -527,11 +580,15 @@ export async function syncArtifactSourceSnapshot(
 	} finally {
 		if (!keepSession) {
 			await pushServerTiming(input.serverTiming, 'discard-session', () =>
-				session
-					.discardSession({ sessionId, userId: input.userId })
-					.catch(() => {
-						// Best effort only; publish/apply failures should preserve the root cause.
-					}),
+				withDeadline(
+					{
+						label: 'session.discard_session',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => session.discardSession({ sessionId, userId: input.userId }),
+				).catch(() => {
+					// Best effort only; publish/apply failures should preserve the root cause.
+				}),
 			)
 		}
 	}

@@ -24,6 +24,10 @@ import {
 } from './user-meter-client.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { deferWork } from '#worker/deferred-work.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 type OrgBudgetHitEmailEnv = Pick<
 	Env,
@@ -413,11 +417,18 @@ export async function syncOrgBudgetSpendFromCreditLedger(input: {
 	}
 
 	const meter = userMeterRpc({ env: input.env, userId: input.orgId })
-	await meter.replaceBudgetSpendFromLedger({
-		month: input.month,
-		users,
-		automation,
-	})
+	await withDeadline(
+		{
+			label: 'meter.replace_budget_spend_from_ledger',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			meter.replaceBudgetSpendFromLedger({
+				month: input.month,
+				users,
+				automation,
+			}),
+	)
 }
 
 async function sumOrgCreditDebitMicroUsd(input: {

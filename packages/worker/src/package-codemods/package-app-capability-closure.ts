@@ -20,6 +20,7 @@ import {
 } from '#worker/package-runtime/package-import-resolution.ts'
 import { collectModuleKodyCalls } from './codemods/0017-detect-package-app-visitor-authority.ts'
 import type { PackageAppCapabilityHostFacts } from './types.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 /** Bounds one app's closure walk; anything past it counts as unresolved. */
 const maxClosurePackages = 50
@@ -48,7 +49,8 @@ async function countComputedImports(source: string) {
 			await collectModuleImportNodes(source)
 		).dynamicImportExpressions.filter((node) => node.literalSpecifier == null)
 			.length
-	} catch {
+	} catch (error) {
+		reportHandledError('count-computed-imports-parse', error)
 		return 1
 	}
 }
@@ -219,7 +221,8 @@ export function createSavedPackageClosureLoader(input: {
 			})
 			if (source.source.published_commit == null) return null
 			return { id: row.id, files: source.files, manifest: source.manifest }
-		} catch {
+		} catch (error) {
+			reportHandledError('load-saved-package-closure-source', error)
 			return null
 		}
 	}

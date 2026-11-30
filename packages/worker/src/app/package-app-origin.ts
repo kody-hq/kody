@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { hasProfilePackageApp } from '#worker/package-app-profile-host.ts'
 import { buildPackageAppPathMountCutoverLocation } from '#worker/package-runtime/package-app-path-mount-cutover.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -920,7 +921,8 @@ async function packagePageShowsHostedAppLink(input: {
 			},
 		)
 		return listing?.status === 'active'
-	} catch {
+	} catch (error) {
+		reportHandledError('package-page-shows-hosted-app-link-listing-read', error)
 		return false
 	}
 }

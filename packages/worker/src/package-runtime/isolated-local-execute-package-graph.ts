@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 /**
  * `POST /v1/local-execute/package-graph` without risking the API isolate.
  *
@@ -47,6 +48,10 @@ import {
 	parseKodyPackageSpecifier,
 	resolveSavedPackageImport,
 } from './package-import-resolution.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /** Bump when the unsigned graph shape changes. */
 const cacheKeyVersion = 'v3'
@@ -278,7 +283,10 @@ async function readCachedPackageGraph(env: Env, key: string) {
 		new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),
 	)
 		.json()
-		.catch(() => null)
+		.catch((error: unknown) => {
+			reportHandledError('read-cached-package-graph-decode', error)
+			return null
+		})
 	const parsed = unsignedGraphSchema.safeParse(stored)
 	return parsed.success ? parsed.data : null
 }
@@ -296,7 +304,13 @@ async function buildInThrowawayIsolate(
 	) as unknown as IsolatedLocalExecutePackageGraphStub
 	let outcome: IsolatedLocalExecutePackageGraphOutcome
 	try {
-		outcome = await stub.buildIsolatedLocalExecutePackageGraph(request)
+		outcome = await withDeadline(
+			{
+				label: 'stub.build_isolated_local_execute_package_graph',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() => stub.buildIsolatedLocalExecutePackageGraph(request),
+		)
 	} catch (error) {
 		if (
 			errorCauseChainIncludes(

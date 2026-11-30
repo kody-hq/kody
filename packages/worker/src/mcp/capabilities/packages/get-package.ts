@@ -27,6 +27,10 @@ import {
 	loadPackageSourceBySourceId,
 	loadServingPackageSourceBySourceId,
 } from '#worker/package-registry/source.ts'
+import {
+	describeKodyAuthoredCommit,
+	getKodyAuthoredPublishedCommit,
+} from '#worker/package-codemods/kody-commit.ts'
 import { buildPackageCapabilityApprovalUrl } from '#worker/package-capabilities/capability-approval-url.ts'
 import { loadPackageAppRunsAs } from '#worker/package-runtime/package-app-authority.ts'
 import { heldForApprovalFromSource } from '#worker/package-capabilities/held-for-approval.ts'
@@ -43,6 +47,7 @@ import {
 	packageResource,
 } from '#worker/authorization/authorize.ts'
 import { packageDetailSchema } from './shared.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export const getPackageCapability = defineDomainCapability(
 	capabilityDomainNames.packages,
@@ -160,7 +165,10 @@ export const getPackageCapability = defineDomainCapability(
 				db: ctx.env.APP_DB,
 				orgId: owner.ownerUserId,
 				request,
-			}).catch(() => false)
+			}).catch((flagError: unknown) => {
+				reportHandledError('package-get-credential-suppliers-flag', flagError)
+				return false
+			})
 			const credentialNeeds = await describePackageCredentialNeeds({
 				env: ctx.env,
 				request,
@@ -171,6 +179,11 @@ export const getPackageCapability = defineDomainCapability(
 				...(held ? { source: loaded.source } : {}),
 			})
 			const publishedCommit = loaded.source.published_commit ?? null
+			const kodyCommit = await getKodyAuthoredPublishedCommit(ctx.env.APP_DB, {
+				userId: owner.ownerUserId,
+				packageId: saved.id,
+				publishedCommit,
+			})
 			const outsideBuild = showBuildOrigin
 				? await getCommittedPublishBuildOrigin({
 						db: ctx.env.APP_DB,
@@ -184,7 +197,13 @@ export const getPackageCapability = defineDomainCapability(
 						userId: owner.ownerUserId,
 						sourceId: saved.sourceId,
 						publishedCommit,
-					}).catch(() => [])
+					}).catch((provenanceError: unknown) => {
+						reportHandledError(
+							'package-get-provenance-artifacts',
+							provenanceError,
+						)
+						return []
+					})
 				: []
 			const runsAs = saved.hasApp
 				? await loadPackageAppRunsAs({
@@ -241,6 +260,9 @@ export const getPackageCapability = defineDomainCapability(
 				source_id: saved.sourceId,
 				published_commit: publishedCommit,
 				serving_commit: servingCommit,
+				kody_commit: kodyCommit
+					? { ...kodyCommit, message: describeKodyAuthoredCommit(kodyCommit) }
+					: null,
 				held_commit: held && showHeld ? held.heldCommit : null,
 				approval_url:
 					held && showHeld

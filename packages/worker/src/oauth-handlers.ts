@@ -2,6 +2,7 @@ import {
 	createGuestAccount,
 	guestClaimUrl,
 } from '#worker/guest/guest-accounts.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { jsonResponse } from '#worker/json-response.ts'
 import { scheduleUserCreatedEvent } from '#worker/identity/schedule-user-lifecycle-event.ts'
 import {
@@ -614,7 +615,8 @@ async function requestHasRedirectUriMismatch(
 	let client: ClientInfo | null
 	try {
 		client = await helpers.lookupClient(clientId)
-	} catch {
+	} catch (error) {
+		reportHandledError('request-has-redirect-uri-mismatch-lookup-client', error)
 		return false
 	}
 	if (!client) return false
@@ -861,6 +863,7 @@ async function handleResetClientRequest(
 			},
 		)
 	} catch (error) {
+		reportHandledError('handle-reset-client-request', error)
 		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'oauth',
@@ -981,7 +984,8 @@ async function resolveSessionEmail(request: Request, env: Env) {
 			email: email ? email.toLowerCase() : null,
 			setCookie,
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('resolve-session-email', error)
 		return {
 			session: null,
 			email: null,
@@ -1012,7 +1016,8 @@ async function resolveAuthorizeSession(request: Request, env: Env) {
 			issuedAt: parsed.issuedAt,
 			setCookie,
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('resolve-authorize-session', error)
 		return {
 			session: null,
 			email: null,
@@ -1599,7 +1604,10 @@ export async function handleAuthorizeRequest(
 ): Promise<Response> {
 	if (request.method !== 'POST')
 		return new Response('Method not allowed', { status: 405 })
-	const formData = await request.formData().catch(() => null)
+	const formData = await request.formData().catch((error: unknown) => {
+		reportHandledError('handle-authorize-request-form', error)
+		return null
+	})
 	const result = await decideOAuthAuthorization({
 		request,
 		env,
@@ -1960,7 +1968,11 @@ export async function decideOAuthAuthorization({
 				password,
 				userRecord.password_hash,
 			)
-		} catch {
+		} catch (error) {
+			reportHandledError(
+				'decide-oauth-authorization-password-hash-upgrade',
+				error,
+			)
 			// A failed hash upgrade must never block an otherwise valid login.
 		}
 		const username = getValidOAuthUsername(userRecord.username)

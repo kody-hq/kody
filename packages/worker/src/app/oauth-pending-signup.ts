@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	base64UrlToBytes,
 	bytesToBase64Url,
@@ -202,7 +203,8 @@ async function normalizePending(
 				value.accessTokenEnc,
 				accessTokenContext(value.provider, value.providerUserId),
 			)
-		} catch {
+		} catch (error) {
+			reportHandledError('normalize-pending-access-token-decrypt', error)
 			return null
 		}
 	}
@@ -273,7 +275,8 @@ export async function readOauthPendingSignup(
 			return null
 		}
 		return pending
-	} catch {
+	} catch (error) {
+		reportHandledError('read-oauth-pending-signup', error)
 		return null
 	}
 }

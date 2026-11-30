@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type {
 	OwnerId,
 	PersonId,
@@ -87,6 +88,10 @@ import {
 import { storageRunnerRpc } from '#worker/storage-runner.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { deleteCredentialMappingsForPackage } from '#worker/credentials/credential-mappings.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const packageStorageClearAttempts = 3
 
@@ -102,7 +107,7 @@ export class PackageStorageCleanupError extends Error {
 	}
 }
 
-function logPackageSkillsProjectionError(input: {
+function recordPackageSkillsProjectionError(input: {
 	action: 'refresh' | 'delete'
 	packageId: string
 	error: unknown
@@ -178,14 +183,22 @@ export async function clearPackageOwnedStorageBucket(input: {
 	let lastClearError: unknown
 	for (let attempt = 1; attempt <= packageStorageClearAttempts; attempt++) {
 		try {
-			await storageRunnerRpc({
-				env: input.env,
-				userId: input.userId,
-				storageId: input.storageId,
-			}).clearStorage()
+			await withDeadline(
+				{
+					label: 'storage_runner.clear_storage',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					storageRunnerRpc({
+						env: input.env,
+						userId: input.userId,
+						storageId: input.storageId,
+					}).clearStorage(),
+			)
 			storageCleared = true
 			break
 		} catch (error) {
+			reportHandledError('clear-package-storage-attempt', error)
 			lastClearError = error
 		}
 	}
@@ -608,7 +621,7 @@ export async function refreshSavedPackageProjection(input: {
 						},
 					})
 				})().catch((error: unknown) => {
-					logPackageSkillsProjectionError({
+					recordPackageSkillsProjectionError({
 						action: 'refresh',
 						packageId: input.packageId,
 						error,
@@ -950,7 +963,7 @@ export async function deleteSavedPackageProjection(input: {
 						packageId: input.packageId,
 					})
 				} catch (error) {
-					logPackageSkillsProjectionError({
+					recordPackageSkillsProjectionError({
 						action: 'delete',
 						packageId: input.packageId,
 						error,

@@ -78,9 +78,7 @@
 				"**/packages/worker/src/execution-contexts/route-publish-build.ts"
 			],
 			"rules": {
-				"kody-custom/require-outbound-deadline": "error",
-				"kody-custom/no-floating-promise": "error",
-				"kody-custom/no-swallowed-error": "error"
+				"kody-custom/no-floating-promise": "error"
 			}
 		},
 		{
@@ -89,18 +87,14 @@
 				"**/packages/jobs-worker/src/watchdog.ts"
 			],
 			"rules": {
-				"kody-custom/require-outbound-deadline": "error",
 				"kody-custom/no-floating-promise": "error",
-				"kody-custom/no-swallowed-error": "error",
 				"kody-custom/no-direct-queue-settlement": "error"
 			}
 		},
 		{
 			"files": ["**/packages/worker/src/outbound/queue-settlement.ts"],
 			"rules": {
-				"kody-custom/require-outbound-deadline": "error",
-				"kody-custom/no-floating-promise": "error",
-				"kody-custom/no-swallowed-error": "error"
+				"kody-custom/no-floating-promise": "error"
 			}
 		},
 		{
@@ -109,9 +103,7 @@
 				"**/packages/worker/src/publish-offload/**/*.test.ts"
 			],
 			"rules": {
-				"kody-custom/require-outbound-deadline": "off",
-				"kody-custom/no-floating-promise": "off",
-				"kody-custom/no-swallowed-error": "off"
+				"kody-custom/no-floating-promise": "off"
 			}
 		},
 		{
@@ -139,7 +131,9 @@
 				"**/packages/*-worker/src/**"
 			],
 			"rules": {
-				"kody-custom/no-floating-promise": "error"
+				"kody-custom/no-floating-promise": "error",
+				"kody-custom/require-outbound-deadline": "error",
+				"kody-custom/no-swallowed-error": "error"
 			}
 		},
 		{
@@ -158,7 +152,9 @@
 				"**/packages/*-worker/src/tests/**"
 			],
 			"rules": {
-				"kody-custom/no-floating-promise": "off"
+				"kody-custom/no-floating-promise": "off",
+				"kody-custom/require-outbound-deadline": "off",
+				"kody-custom/no-swallowed-error": "off"
 			}
 		}
 	]

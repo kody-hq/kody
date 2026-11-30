@@ -23,6 +23,7 @@ import {
 	adminMutationCapabilityAccess,
 	auditAdminCapabilityInvocation,
 } from './admin-shared.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 const inputSchema = z
 	.object({
@@ -205,7 +206,12 @@ export const adminPlatformOauthAppSaveCapability = defineDomainCapability(
 								env: ctx.env,
 								slug: renamedSlug,
 								newSlug: args.slug,
-							}).catch(() => {})
+							}).catch((rollbackError: unknown) =>
+								reportHandledError(
+									'admin-platform-oauth-app-save-rename-rollback',
+									rollbackError,
+								),
+							)
 						}
 						// Staging/enable mistakes (secretless confidential while
 						// enabled, empty required fields) are caller-clearable —

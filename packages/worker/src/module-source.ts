@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { isolateMemo } from '#worker/isolate-memo.ts'
 /**
  * `@babel/parser` loads from the deferred
@@ -173,7 +174,8 @@ export async function hasTopLevelDefaultExport(source: string) {
 					getNodeName((specifier as ModuleAstNode).exported) === 'default',
 			)
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('has-top-level-default-export-parse', error)
 		return false
 	}
 }

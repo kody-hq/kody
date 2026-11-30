@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { listArtifactServerRefs } from './artifacts.ts'
 import { RemoteRefNotConfirmedError } from './remote-ref-not-confirmed-error.ts'
@@ -46,6 +47,7 @@ export async function confirmRemoteRefAtCommit(input: {
 			lastError = undefined
 			if (observed === input.commit) return
 		} catch (error) {
+			reportHandledError('confirm-remote-ref-at-commit-list-refs', error)
 			lastError = error
 		}
 	}

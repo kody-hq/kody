@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import {
@@ -272,6 +273,7 @@ export async function setOrganizationMemberRole({
 			protectLastOwner: demotingOwner,
 		})
 	} catch (error) {
+		reportHandledError('set-organization-member-role-update', error)
 		const message =
 			error instanceof Error ? error.message : 'Unable to update that member.'
 		return operationResult({ ok: false, error: message }, 400)
@@ -354,6 +356,7 @@ export async function removeOrganizationMember({
 			audit: orgAuditWriterFromRequest(env, user.request),
 		})
 	} catch (error) {
+		reportHandledError('remove-organization-member-soft-remove', error)
 		const message =
 			error instanceof Error ? error.message : 'Unable to remove that member.'
 		return operationResult({ ok: false, error: message }, 400)
@@ -562,6 +565,7 @@ export async function createOrganizationInviteLink({
 			},
 		})
 	} catch (error) {
+		reportHandledError('create-organization-invite-link', error)
 		const message =
 			error instanceof Error
 				? error.message
@@ -615,6 +619,7 @@ export async function revokeOrganizationInviteLink({
 			audit: orgAuditWriterFromRequest(env, user.request),
 		})
 	} catch (error) {
+		reportHandledError('revoke-organization-invite-link', error)
 		const message =
 			error instanceof Error
 				? error.message
@@ -691,6 +696,7 @@ export async function revokeOrganizationMemberInvite({
 			audit: orgAuditWriterFromRequest(env, user.request),
 		})
 	} catch (error) {
+		reportHandledError('revoke-organization-member-invite', error)
 		const message =
 			error instanceof Error ? error.message : 'Unable to revoke that invite.'
 		return operationResult({ ok: false, error: message }, 400)

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import {
 	personalOrgId,
@@ -127,7 +128,8 @@ export async function loadPersistedPackageName(
 		const packages = await listSavedPackagesByUserId(env.APP_DB, { userId })
 		const name = packages[0]?.name?.trim()
 		return name ? name : null
-	} catch {
+	} catch (error) {
+		reportHandledError('load-persisted-package-name', error)
 		return null
 	}
 }
@@ -165,7 +167,8 @@ async function loadOnboardingMcpChooserOverlay(
 			}),
 		)
 		return { settings, statusByServerId }
-	} catch {
+	} catch (error) {
+		reportHandledError('load-onboarding-mcp-chooser-overlay', error)
 		return { settings: [], statusByServerId: undefined }
 	}
 }
@@ -181,7 +184,8 @@ export async function loadOnboardingFeaturedMcpServers(
 			return listDisconnectedOnboardingFeaturedMcpServers()
 		}
 		return overlayOnboardingFeaturedMcpServers(overlay)
-	} catch {
+	} catch (error) {
+		reportHandledError('load-onboarding-featured-mcp-servers', error)
 		return listDisconnectedOnboardingFeaturedMcpServers()
 	}
 }

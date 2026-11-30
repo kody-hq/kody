@@ -1,5 +1,6 @@
 import type { RefObject } from 'react'
 import { useHotkeys } from '@tanstack/react-hotkeys'
+import { appHotkeys } from '../commands/hotkeys.ts'
 
 export function useFileItemHotkeys({
 	target,
@@ -27,10 +28,22 @@ export function useFileItemHotkeys({
 	}
 	useHotkeys(
 		[
-			{ hotkey: 'Space', callback: (event) => act(event, onOpen) },
-			{ hotkey: 'Mod+O', callback: (event) => act(event, onOpen) },
-			{ hotkey: 'Mod+ArrowDown', callback: (event) => act(event, onOpen) },
-			{ hotkey: 'Enter', callback: (event) => act(event, onRename) },
+			{
+				hotkey: appHotkeys['files.openSpace'],
+				callback: (event) => act(event, onOpen),
+			},
+			{
+				hotkey: appHotkeys['files.open'],
+				callback: (event) => act(event, onOpen),
+			},
+			{
+				hotkey: appHotkeys['files.openDown'],
+				callback: (event) => act(event, onOpen),
+			},
+			{
+				hotkey: appHotkeys['files.rename'],
+				callback: (event) => act(event, onRename),
+			},
 		],
 		{
 			target,

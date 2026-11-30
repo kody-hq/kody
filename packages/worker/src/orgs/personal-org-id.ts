@@ -83,11 +83,13 @@ export async function loadPersonalOrgIdForPerson(
 		}
 		const cached = byPerson.get(personId)
 		if (cached) return cached
-		const pending = loadPersonalOrgIdForPersonInflight(db, personId)
+		const pending = loadPersonalOrgIdForPersonInflight(db, personId).catch(
+			(error: unknown) => {
+				if (byPerson.get(personId) === pending) byPerson.delete(personId)
+				throw error
+			},
+		)
 		byPerson.set(personId, pending)
-		pending.catch(() => {
-			if (byPerson.get(personId) === pending) byPerson.delete(personId)
-		})
 		return pending
 	}
 	return loadPersonalOrgIdForPersonInflight(db, personId)

@@ -1,4 +1,5 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	type ConnectedMcpAgent,
 	labelInboundMcpClient,
@@ -67,11 +68,15 @@ export async function loadInboundMcpConnectionState(
 				? listInboundMcpConnectionLastUsed({
 						env: options.env,
 						userId,
-					}).catch(() => new Map<string, string>())
+					}).catch((error: unknown) => {
+						reportHandledError('load-inbound-mcp-connection-last-used', error)
+						return new Map<string, string>()
+					})
 				: Promise.resolve(new Map<string, string>()),
 		])
 		return await labelInboundMcpGrants(helpers, grants, lastUsedByClientId)
-	} catch {
+	} catch (error) {
+		reportHandledError('load-inbound-mcp-connection-state', error)
 		return { uniqueClientCount: 0, agents: [], listingFailed: true }
 	}
 }
@@ -153,7 +158,9 @@ export async function revokeConnectedMcpAgent(input: {
 			env: input.env,
 			userId: input.userId,
 			clientId: input.clientId,
-		}).catch(() => undefined)
+		}).catch((error: unknown) =>
+			reportHandledError('revoke-connected-mcp-agent-forget-last-used', error),
+		)
 	}
 	return { revoked: grants.length, clientRemains }
 }
@@ -213,7 +220,8 @@ async function lookupClientBestEffort(
 		const client = await helpers.lookupClient(clientId)
 		cache.set(clientId, client)
 		return client
-	} catch {
+	} catch (error) {
+		reportHandledError('lookup-client-best-effort', error)
 		cache.set(clientId, null)
 		return null
 	}

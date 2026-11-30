@@ -5,6 +5,7 @@
  * via `createPackageJobCallerContext`.
  */
 
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { packageIdFromJobId } from '@kody-internal/shared/jobs/package-job-id.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
@@ -212,6 +213,7 @@ export async function backfillJobCallerContextPackageIds(input: {
 				outcome: 'repaired',
 			})
 		} catch (error) {
+			reportHandledError('backfill-job-caller-context-package-id', error)
 			counts.failed += 1
 			outcomes.push({
 				jobId,

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	ownerIdFromStored,
 	type OwnerId,
@@ -56,6 +57,10 @@ import {
 	proxyPlainRepoReceivePack,
 } from '#worker/repo/plain-repo-git-http.ts'
 import { decidePackagePushRef } from '#worker/repo/package-push-ref-policy.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const gitUploadPackService = 'git-upload-pack'
 const gitReceivePackService = 'git-receive-pack'
@@ -436,7 +441,10 @@ async function resolvePublicGitTarget(input: {
 
 	let info: Awaited<ReturnType<typeof repo.info>>
 	try {
-		info = await repo.info()
+		info = await withDeadline(
+			{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+			() => repo.info(),
+		)
 	} catch {
 		return {
 			kind: 'unavailable',
@@ -452,7 +460,13 @@ async function resolvePublicGitTarget(input: {
 
 	let token: Awaited<ReturnType<typeof repo.createToken>>
 	try {
-		token = await repo.createToken('read', publicGitTokenTtlSeconds)
+		token = await withDeadline(
+			{
+				label: 'artifacts.create_token',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => repo.createToken('read', publicGitTokenTtlSeconds),
+		)
 	} catch {
 		return {
 			kind: 'unavailable',
@@ -588,8 +602,9 @@ async function readUploadPackRequestBody(
 			if (size > maxBodyBytes) {
 				try {
 					await reader.cancel()
-				} catch {
-					// Ignore cancel errors; the size limit response is what matters.
+				} catch (error) {
+					// The size limit response is what matters.
+					reportHandledError('read-upload-pack-request-body-size-cancel', error)
 				}
 				return {
 					ok: false,
@@ -601,11 +616,13 @@ async function readUploadPackRequestBody(
 			}
 			chunks.push(value)
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('read-upload-pack-request-body-read', error)
 		try {
 			await reader.cancel()
-		} catch {
+		} catch (cancelError) {
 			// The decode error response is what the client needs.
+			reportHandledError('read-upload-pack-request-body-cancel', cancelError)
 		}
 		return {
 			ok: false,
@@ -663,8 +680,9 @@ function toProxiedPublicTarget(
 async function cancelResponseBody(response: Response) {
 	try {
 		await response.body?.cancel()
-	} catch {
+	} catch (error) {
 		// The git error response replaces the upstream body.
+		reportHandledError('cancel-response-body', error)
 	}
 }
 
@@ -1054,8 +1072,11 @@ async function cancelReceivePackReader(
 	if (!reader) return
 	try {
 		await reader.cancel()
-	} catch {
-		// The request body is discarded when a push is refused.
+	} catch (error: unknown) {
+		reportHandledError(
+			'public-package-git-http-cancel-receive-pack-reader',
+			error,
+		)
 	}
 }
 
@@ -1157,11 +1178,13 @@ async function proxyArtifactsInfoRefs(input: {
 			}
 			try {
 				await upstream.body?.cancel()
-			} catch {
+			} catch (error) {
 				// The advertisement error response is what the client needs.
+				reportHandledError('authenticated-advertisement-cancel', error)
 			}
-		} catch {
+		} catch (error) {
 			// Fall through to a git ERR advertisement.
+			reportHandledError('authenticated-advertisement-upstream', error)
 		}
 		return gitAdvertisementErrorResponse(
 			input.service,
@@ -1198,7 +1221,8 @@ async function proxyArtifactsInfoRefs(input: {
 				},
 			})
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('public-advertisement-upstream', error)
 		// Fall through to a locally generated advertisement. Upload-pack still
 		// needs Artifacts; advertising the published snapshot lets clients try.
 	}
@@ -1312,7 +1336,10 @@ async function resolveGitTargetWithAccess(input: {
 
 	let info: Awaited<ReturnType<typeof repo.info>>
 	try {
-		info = await repo.info()
+		info = await withDeadline(
+			{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+			() => repo.info(),
+		)
 	} catch {
 		return {
 			kind: 'unavailable',
@@ -1342,9 +1369,12 @@ async function resolveGitTargetWithAccess(input: {
 	const artifactsScope = access.canWrite ? 'write' : 'read'
 	let token: Awaited<ReturnType<typeof repo.createToken>>
 	try {
-		token = await repo.createToken(
-			artifactsScope,
-			authenticatedGitTokenTtlSeconds,
+		token = await withDeadline(
+			{
+				label: 'artifacts.create_token',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => repo.createToken(artifactsScope, authenticatedGitTokenTtlSeconds),
 		)
 	} catch {
 		return {
@@ -1437,7 +1467,9 @@ async function resolveAuthenticatedGitTarget(input: {
 		const touch = touchApiToken({
 			db: input.env.APP_DB,
 			record: slid,
-		}).catch(() => {})
+		}).catch((error: unknown) =>
+			reportHandledError('resolve-authenticated-git-target-touch-token', error),
+		)
 		if (input.waitUntil) input.waitUntil(touch)
 		else void touch
 	}

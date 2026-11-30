@@ -192,8 +192,11 @@ export async function readReceivePackBodyWithLimit(
 				if (error instanceof ReceivePackBodyTimeoutError) {
 					try {
 						await reader.cancel()
-					} catch {
-						// ignore cancel failures after a timeout
+					} catch (cancelError) {
+						console.info(
+							'read-receive-pack-body-with-limit-timeout-cancel',
+							cancelError,
+						)
 					}
 				}
 				throw error
@@ -204,8 +207,8 @@ export async function readReceivePackBodyWithLimit(
 			if (total > limitBytes) {
 				try {
 					await reader.cancel()
-				} catch {
-					// ignore cancel failures after a size reject
+				} catch (error) {
+					console.info('read-receive-pack-body-with-limit-size-cancel', error)
 				}
 				throw new ReceivePackBodyTooLargeError(limitBytes)
 			}
@@ -323,24 +326,26 @@ export async function readCappedResponseText(
 			let chunk: ReadableStreamReadResult<Uint8Array>
 			try {
 				chunk = await reader.read()
-			} catch {
+			} catch (error) {
 				// Partial body is still useful when the upstream stream errors mid-read.
+				console.info('read-capped-response-text-read', error)
 				break
 			}
 			if (chunk.done) break
 			totalBytes += chunk.value.byteLength
 			result += decoder.decode(chunk.value, { stream: true })
 		}
-	} catch {
+	} catch (error) {
 		// Return whatever we sniffed before an unexpected failure.
+		console.info('read-capped-response-text-decode', error)
 	} finally {
 		try {
 			reader.releaseLock()
 		} catch {
 			try {
 				await reader.cancel()
-			} catch {
-				// ignore
+			} catch (error) {
+				console.info('read-capped-response-text-cancel', error)
 			}
 		}
 	}
@@ -486,8 +491,9 @@ export async function sniffInBandReceivePackBusy(
 	if (verdict.kind === 'busy') {
 		try {
 			await reader.cancel()
-		} catch {
+		} catch (error) {
 			// busy body already consumed or upstream closed
+			console.info('sniff-in-band-receive-pack-busy-cancel', error)
 		}
 		return { busy: true }
 	}

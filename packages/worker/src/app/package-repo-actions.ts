@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	buildPackageAppOpenPath,
 	buildPackageAppPath,
@@ -257,7 +258,8 @@ async function appIsPubliclyServable(input: {
 				lookup,
 			}),
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('app-is-publicly-servable', error)
 		return false
 	}
 }
@@ -285,7 +287,8 @@ async function viewerMayRunPackageApp(input: {
 			ownerId: ownerUserId,
 			appId: lookup.savedPackage.id,
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('viewer-may-run-package-app', error)
 		return false
 	}
 }
@@ -324,7 +327,8 @@ async function loadPackageAppLinkFlags(input: {
 			slug: input.kodyId,
 		})
 		return { hasApp: lookup?.savedPackage.hasApp === true }
-	} catch {
+	} catch (error) {
+		reportHandledError('load-package-app-link-flags', error)
 		return null
 	}
 }

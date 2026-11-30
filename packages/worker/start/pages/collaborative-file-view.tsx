@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { appHotkeys } from '../commands/hotkeys.ts'
 import {
 	lazy,
 	Suspense,
@@ -186,7 +187,7 @@ function CollaborationView({
 		})
 	}
 	useHotkey(
-		'Escape',
+		appHotkeys['comments.close'],
 		(event) => {
 			if (
 				event.target instanceof Element &&
@@ -205,11 +206,10 @@ function CollaborationView({
 			ignoreInputs: false,
 			ignoreDefaultPrevented: true,
 			preventDefault: false,
-			meta: { name: 'Close comments and return to document' },
 		},
 	)
 	useHotkey(
-		'Escape',
+		appHotkeys['comments.close'],
 		(event) => {
 			if (
 				event.target instanceof Element &&

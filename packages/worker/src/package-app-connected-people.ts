@@ -1,4 +1,5 @@
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { packageAppOauthOwnerClaimLabels } from '#app/package-app-oauth-consent-copy.ts'
 import {
 	findLivePackageAppOauthGrantForApp,
@@ -119,7 +120,8 @@ async function loadVisitorNeedDescriptions(
 		)) {
 			descriptions[key] = need.description
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('load-visitor-need-descriptions-manifest', error)
 		// Without the manifest, needs still read as credentials, never raw keys.
 	}
 	try {
@@ -134,7 +136,8 @@ async function loadVisitorNeedDescriptions(
 				descriptions[need.key] = need.description
 			}
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('load-visitor-need-descriptions-credential-needs', error)
 		// Fall back to the visitorNeeds wording loaded above.
 	}
 	return descriptions

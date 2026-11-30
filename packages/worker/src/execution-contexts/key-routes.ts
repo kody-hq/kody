@@ -50,6 +50,10 @@ import {
 	type ExecutionContextRow,
 } from './store.ts'
 import { registrationNextSteps, registrationTrustNotice } from './trust-copy.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /** Key-authenticated routes (protocol 3.1) that sit outside the Bearer pipeline. */
 export const executionContextsBasePath = '/v1/execution-contexts'
@@ -192,7 +196,14 @@ export async function handleExecutionContextKeyRoute(input: {
 		const ticket = url.searchParams.get('ticket') ?? ''
 		const ecid = ticket.split('.')[0] ?? ''
 		if (!ecid.startsWith('ec_')) throw signatureError('bad_ticket')
-		return await sessionStub(env, ecid).fetch(request)
+		// No signal: the deadline covers only the wait for the 101.
+		return await withDeadline(
+			{
+				label: 'execution_context.connect_upgrade',
+				timeoutMs: outboundTimeoutMs.http,
+			},
+			() => sessionStub(env, ecid).fetch(request),
+		)
 	}
 	if (path === `${executionContextsBasePath}/connect-ticket`) {
 		if (request.method !== 'POST') throw methodNotAllowed('POST')
@@ -218,10 +229,17 @@ export async function handleExecutionContextKeyRoute(input: {
 				details: { reason: 'revoked' },
 			})
 		}
-		const issued = await sessionStub(env, row.id).issueConnectTicket({
-			snapshot: snapshotOf(row),
-			nonce: signature.n,
-		})
+		const issued = await withDeadline(
+			{
+				label: 'session.issue_connect_ticket',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				sessionStub(env, row.id).issueConnectTicket({
+					snapshot: snapshotOf(row),
+					nonce: signature.n,
+				}),
+		)
 		if (!issued.ok) {
 			if (issued.code === 'rate_limited') {
 				throw new ApiError({
@@ -519,9 +537,16 @@ async function recordLoginFromMachine(input: {
 			details: { reason: 'not_operator' },
 		})
 	}
-	const nonce = await sessionStub(env, row.id).consumeMachineNonce({
-		nonce: signature.n,
-	})
+	const nonce = await withDeadline(
+		{
+			label: 'session.consume_machine_nonce',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			sessionStub(env, row.id).consumeMachineNonce({
+				nonce: signature.n,
+			}),
+	)
 	if (!nonce.ok) throw signatureError(nonce.code)
 	const login = boxLoginColumns(caller)
 	const checkedAt = new Date().toISOString()
@@ -647,7 +672,13 @@ async function syncCapabilitiesFromMachine(input: {
 			message: defined,
 		})
 	}
-	const nonce = await session.consumeMachineNonce({ nonce: signature.n })
+	const nonce = await withDeadline(
+		{
+			label: 'session.consume_machine_nonce',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => session.consumeMachineNonce({ nonce: signature.n }),
+	)
 	if (!nonce.ok) throw signatureError(nonce.code)
 	const changes = await syncMachineDefinedCapabilities(
 		input.env.APP_DB,
@@ -655,18 +686,25 @@ async function syncCapabilitiesFromMachine(input: {
 		defined,
 	)
 	if (changes.added.length + changes.changed.length + changes.removed.length) {
-		await session.recordAudit({
-			event: 'machine_capabilities_changed',
-			actor: { userId: row.operator_user_id, handle: null },
-			orgId: row.org_id,
-			// Audit detail is cut at 2048 characters, so long lists are counted, not listed.
-			detail: {
-				source: 'machine',
-				...auditNames('added', changes.added),
-				...auditNames('changed', changes.changed),
-				...auditNames('removed', changes.removed),
+		await withDeadline(
+			{
+				label: 'session.record_audit',
+				timeoutMs: outboundTimeoutMs.durableObject,
 			},
-		})
+			() =>
+				session.recordAudit({
+					event: 'machine_capabilities_changed',
+					actor: { userId: row.operator_user_id, handle: null },
+					orgId: row.org_id,
+					// Audit detail is cut at 2048 characters, so long lists are counted, not listed.
+					detail: {
+						source: 'machine',
+						...auditNames('added', changes.added),
+						...auditNames('changed', changes.changed),
+						...auditNames('removed', changes.removed),
+					},
+				}),
+		)
 	}
 	return await view(changes)
 }
@@ -700,7 +738,13 @@ async function setCommandsFromMachine(input: {
 			message: 'Send {"enabled": true} or {"enabled": false}.',
 		})
 	}
-	const nonce = await session.consumeMachineNonce({ nonce: signature.n })
+	const nonce = await withDeadline(
+		{
+			label: 'session.consume_machine_nonce',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => session.consumeMachineNonce({ nonce: signature.n }),
+	)
 	if (!nonce.ok) throw signatureError(nonce.code)
 	const current = parseGrant(row)
 	const wasOn = current.commands?.enabled === true
@@ -736,16 +780,30 @@ async function setCommandsFromMachine(input: {
 		...row,
 		grant_json: JSON.stringify(grant),
 	})
-	await session.updateGrant({
-		snapshot: { ...snapshotOf(row), grant, grantVersion },
-	})
+	await withDeadline(
+		{
+			label: 'session.update_grant',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			session.updateGrant({
+				snapshot: { ...snapshotOf(row), grant, grantVersion },
+			}),
+	)
 	if (wasOn !== enabled) {
-		await session.recordAudit({
-			event: enabled ? 'commands_enabled' : 'commands_disabled',
-			actor: { userId: row.operator_user_id, handle: null },
-			orgId: row.org_id,
-			detail: { source: 'machine' },
-		})
+		await withDeadline(
+			{
+				label: 'session.record_audit',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				session.recordAudit({
+					event: enabled ? 'commands_enabled' : 'commands_disabled',
+					actor: { userId: row.operator_user_id, handle: null },
+					orgId: row.org_id,
+					detail: { source: 'machine' },
+				}),
+		)
 	}
 	return {
 		id: row.id,

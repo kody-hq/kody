@@ -2,6 +2,10 @@ import { communityIconR2ListingPrefixes } from '#worker/community/community-icon
 import { orgAvatarR2OrgPrefix } from '#worker/orgs/org-avatar.ts'
 import { identityIconR2RepoPrefixes } from '#worker/repo/identity-icon.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 function userAvatarPrefix(stableUserId: string) {
 	return `user-avatars/${stableUserId}/`
@@ -17,7 +21,10 @@ async function deletePrefixStrict(input: {
 	do {
 		let page: R2Objects
 		try {
-			page = await input.bucket.list({ prefix: input.prefix, cursor })
+			page = await withDeadline(
+				{ label: 'bucket.list', timeoutMs: outboundTimeoutMs.r2 },
+				() => input.bucket.list({ prefix: input.prefix, cursor }),
+			)
 		} catch (error) {
 			throw new Error(
 				`${input.label} prefix listing failed for ${input.prefix}: ${getErrorMessage(error)}`,
@@ -32,7 +39,10 @@ async function deletePrefixStrict(input: {
 		}
 		if (keys.length > 0) {
 			try {
-				await input.bucket.delete(keys)
+				await withDeadline(
+					{ label: 'bucket.delete', timeoutMs: outboundTimeoutMs.r2 },
+					() => input.bucket.delete(keys),
+				)
 				deleted += keys.length
 			} catch (error) {
 				throw new Error(

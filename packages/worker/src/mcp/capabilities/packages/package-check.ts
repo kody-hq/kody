@@ -24,6 +24,10 @@ import {
 } from '#worker/repo/package-check-upload.ts'
 import { requestLineage } from '#worker/request-context/request-context.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export { packageCheckMaxFiles } from '#worker/repo/package-check-upload.ts'
 
@@ -136,8 +140,12 @@ export const packageCheckCapability = defineDomainCapability(
 				request,
 			})
 			// Stage and read the tree under the same resolved workspace owner.
-			const upload = await ctx.env.REPO_SESSION_BLOBS.head(
-				packageCheckUploadKey(owner.ownerUserId, args.upload_id),
+			const upload = await withDeadline(
+				{ label: 'repo_session_blobs.head', timeoutMs: outboundTimeoutMs.r2 },
+				() =>
+					ctx.env.REPO_SESSION_BLOBS.head(
+						packageCheckUploadKey(owner.ownerUserId, args.upload_id!),
+					),
 			)
 			if (!upload) {
 				throw new McpCallerError(

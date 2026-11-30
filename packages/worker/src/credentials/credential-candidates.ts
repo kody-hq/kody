@@ -528,11 +528,15 @@ export async function listUsableCredentials(input: {
 	}
 	const existing = byKey.get(cacheKey)
 	if (existing) return existing
-	const pending = loadUsableCredentials({ ...input, now })
+	const pending: ReturnType<typeof loadUsableCredentials> =
+		loadUsableCredentials({
+			...input,
+			now,
+		}).catch((error: unknown) => {
+			if (byKey.get(cacheKey) === pending) byKey.delete(cacheKey)
+			throw error
+		})
 	byKey.set(cacheKey, pending)
-	pending.catch(() => {
-		if (byKey.get(cacheKey) === pending) byKey.delete(cacheKey)
-	})
 	return pending
 }
 

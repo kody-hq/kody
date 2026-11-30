@@ -39,6 +39,7 @@ import {
 	registerTransactionalEmailDelivery,
 	transactionalEmailDestinationVerificationKind,
 } from './verification-delivery.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 /**
  * Destination-verification abuse caps. `docs/use/email-primitives.md`,
@@ -295,7 +296,9 @@ async function refundDestinationVerificationAllowance(
 		await releaseRateLimit(
 			db,
 			emailDestinationUserDailyRateLimitKey(userId),
-		).catch(() => undefined)
+		).catch((error) =>
+			reportHandledError('refund-destination-verification-user-daily', error),
+		)
 	}
 	if (allowance.recipient) {
 		await releaseRateLimit(
@@ -303,13 +306,17 @@ async function refundDestinationVerificationAllowance(
 			await destinationVerificationRecipientRateLimitKey(
 				allowance.recipientEmail,
 			),
-		).catch(() => undefined)
+		).catch((error) =>
+			reportHandledError('refund-destination-verification-recipient', error),
+		)
 	}
 	if (allowance.burst) {
 		await releaseRateLimit(
 			db,
 			emailDestinationUserBurstRateLimitKey(userId),
-		).catch(() => undefined)
+		).catch((error) =>
+			reportHandledError('refund-destination-verification-burst', error),
+		)
 	}
 }
 
@@ -392,7 +399,14 @@ async function discardDestinationVerificationToken(
 		)
 		.bind(tokenHash)
 		.run()
-		.catch(() => undefined)
+		.catch((error: unknown) => {
+			// Runs inside the send-failure path, which rethrows the send error.
+			// Rethrowing here would mask it and skip destination cleanup, so the
+			// orphaned token write goes to Sentry instead.
+			Sentry.captureException(error, {
+				tags: { 'email.destination_verification': 'token_discard_failed' },
+			})
+		})
 }
 
 function captureDestinationVerificationSendFailure(input: {

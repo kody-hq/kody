@@ -27,6 +27,10 @@ import {
 	type WalletGuardScope,
 	type WalletGuardWindow,
 } from '#universal/wallet-guards.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export class WalletGuardLimitError extends Error {
 	readonly details: WalletGuardLimitErrorDetails
@@ -125,15 +129,13 @@ export type PreparedWalletGuard = {
 	refuse: (refusal: WalletGuardRefusal) => WalletGuardLimitError
 }
 
-function reportWalletGuardUnavailable(input: WalletGuardInput, error: unknown) {
-	console.warn(
-		JSON.stringify({
-			event: 'wallet_guard_unavailable',
-			guard: input.guard,
-			orgId: input.ownerId,
-			errorMessage: error instanceof Error ? error.message : String(error),
-		}),
-	)
+function walletGuardUnavailableLine(input: WalletGuardInput, error: unknown) {
+	return JSON.stringify({
+		event: 'wallet_guard_unavailable',
+		guard: input.guard,
+		orgId: input.ownerId,
+		errorMessage: error instanceof Error ? error.message : String(error),
+	})
 }
 
 /**
@@ -176,7 +178,7 @@ export async function prepareWalletGuard(
 			]
 		})
 	} catch (error) {
-		reportWalletGuardUnavailable(input, error)
+		console.warn(walletGuardUnavailableLine(input, error))
 		return null
 	}
 	return {
@@ -221,16 +223,23 @@ export async function enforceWalletGuard(
 	if (!prepared) return
 	let admission: WalletGuardAdmission
 	try {
-		admission = await userMeterRpc({
-			env: input.env,
-			userId: input.ownerId,
-		}).admitWalletGuard({
-			nowMs: (input.now ?? new Date()).getTime(),
-			checks: prepared.checks,
-			...(input.mode ? { mode: input.mode } : {}),
-		})
+		admission = await withDeadline(
+			{
+				label: 'user_meter.admit_wallet_guard',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				userMeterRpc({
+					env: input.env,
+					userId: input.ownerId,
+				}).admitWalletGuard({
+					nowMs: (input.now ?? new Date()).getTime(),
+					checks: prepared.checks,
+					...(input.mode ? { mode: input.mode } : {}),
+				}),
+		)
 	} catch (error) {
-		reportWalletGuardUnavailable(input, error)
+		console.warn(walletGuardUnavailableLine(input, error))
 		return
 	}
 	if (!admission.admitted) throw prepared.refuse(admission)

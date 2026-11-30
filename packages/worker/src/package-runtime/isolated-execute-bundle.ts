@@ -30,6 +30,10 @@ import {
 import { packageSpecifierPrefix } from './package-import-resolution.ts'
 import { buildKodyModuleBundle } from './module-graph.ts'
 import type { RuntimeBundle } from './runtime-bundle-types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export class ExecuteBundleResourceLimitError extends McpCallerError {
 	constructor(options?: ErrorOptions) {
@@ -95,12 +99,19 @@ export async function buildExecuteModuleBundle(input: {
 	) as unknown as IsolatedExecuteBundleStub
 	let outcome: IsolatedExecuteBundleOutcome
 	try {
-		outcome = await stub.buildIsolatedExecuteBundle({
-			userId: input.userId,
-			baseUrl: input.baseUrl,
-			sourceFiles: input.sourceFiles,
-			request: input.request,
-		})
+		outcome = await withDeadline(
+			{
+				label: 'stub.build_isolated_execute_bundle',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() =>
+				stub.buildIsolatedExecuteBundle({
+					userId: input.userId,
+					baseUrl: input.baseUrl,
+					sourceFiles: input.sourceFiles,
+					request: input.request,
+				}),
+		)
 	} catch (error) {
 		if (
 			errorCauseChainIncludes(

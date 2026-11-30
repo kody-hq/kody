@@ -174,22 +174,29 @@ export async function registerApiTool(agent: McpRegistrationAgent) {
 					callerError: apiError.status < 500,
 					cause: error,
 				})
-				const body = apiError.toBody()
-				return {
-					isError: true,
-					content: [
-						{
-							type: 'text' as const,
-							text: `Error (${body.error.code}): ${body.error.message}${
-								body.error.details === undefined
-									? ''
-									: `\n\n${JSON.stringify(body.error.details, null, 2)}`
-							}`,
-						},
-					],
-					structuredContent: { operationId, error: body.error },
-				}
+				return apiToolErrorResponse(operationId, apiError)
 			}
 		},
 	)
+}
+
+function apiToolErrorResponse(
+	operationId: string,
+	apiError: ReturnType<typeof toApiError>,
+) {
+	const body = apiError.toBody()
+	return {
+		isError: true,
+		content: [
+			{
+				type: 'text' as const,
+				text: `Error (${body.error.code}): ${body.error.message}${
+					body.error.details === undefined
+						? ''
+						: `\n\n${JSON.stringify(body.error.details, null, 2)}`
+				}`,
+			},
+		],
+		structuredContent: { operationId, error: body.error },
+	}
 }

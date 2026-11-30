@@ -1,4 +1,5 @@
 import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { findSoftDeletedAccountsHoldingEmail } from '#worker/identity/deleted-account-identity-release.ts'
 import { createDeletedAccountReleaseVerification } from '#app/email-claim-release.ts'
 import { authOperationResult } from './auth-operation-result.ts'
@@ -867,7 +868,8 @@ export async function authenticateWebsite({
 			normalizedPassword,
 			liveUserRecord.password_hash,
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('authenticate-website-password-hash-upgrade', error)
 		// A failed hash upgrade must never block an otherwise valid login.
 	}
 

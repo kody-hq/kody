@@ -1,4 +1,5 @@
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { cliCredentialBootstrapNarrowScopes } from '#worker/api-tokens/cli-credential-bootstrap.ts'
 import { resolveApiTokenLifetime } from '#worker/api-tokens/service.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
@@ -68,7 +69,10 @@ function methodNotAllowed() {
 async function readJsonObject(request: Request) {
 	const contentType = mediaType(request.headers.get('Content-Type'))
 	if (contentType !== 'application/json') return null
-	const body = (await request.json().catch(() => null)) as unknown
+	const body = (await request.json().catch((error: unknown) => {
+		reportHandledError('read-agent-identity-json-body', error)
+		return null
+	})) as unknown
 	return body && typeof body === 'object' && !Array.isArray(body)
 		? (body as Record<string, unknown>)
 		: null

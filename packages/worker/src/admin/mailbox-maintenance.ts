@@ -30,6 +30,11 @@ import {
 } from '#worker/email/inbound-due-owners.ts'
 import { loadDeliveryAlertEventsHealth } from '#worker/email/delivery-alert-events.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /** Retention owner page size default/max (hard max). */
 export const adminMailboxMaintenanceRetentionMaxLimit = 20
@@ -202,7 +207,8 @@ async function runOwnersWithBudget(input: {
 					.then((outcome) => {
 						outcomes.push(outcome)
 					})
-					.catch(() => {
+					.catch((error) => {
+						reportHandledError('run-owners-with-budget-owner-retention', error)
 						// runOwner isolates failures; this is a last-resort guard.
 						outcomes.push({ status: 'failed' })
 					})
@@ -315,10 +321,17 @@ export async function runAdminMailboxMaintenanceRetention(input: {
 						db: input.env.APP_DB,
 						ownerId: userId,
 					})
-					const result = await mailboxRpc({
-						env: input.env,
-						userId,
-					}).runRetentionNow({ ownerId: userId })
+					const result = await withDeadline(
+						{
+							label: 'mailbox.run_retention_now',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() =>
+							mailboxRpc({
+								env: input.env,
+								userId,
+							}).runRetentionNow({ ownerId: userId }),
+					)
 					return {
 						status: 'succeeded' as const,
 						before: result.before,
@@ -454,10 +467,17 @@ export async function runAdminMailboxMaintenanceDeleteMessage(input: {
 			env: input.env,
 			userId: input.stableUserId,
 		})
-		const mailboxDeletion = await mailbox.deleteMessageWithBlobs({
-			ownerId: input.stableUserId,
-			messageId: input.messageId,
-		})
+		const mailboxDeletion = await withDeadline(
+			{
+				label: 'mailbox.delete_message_with_blobs',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				mailbox.deleteMessageWithBlobs({
+					ownerId: input.stableUserId,
+					messageId: input.messageId,
+				}),
+		)
 		if (mailboxDeletion.status === 'missing') {
 			attachmentsSeen = 0
 			externalAttachmentsSeen = 0
@@ -495,13 +515,23 @@ export async function runAdminMailboxMaintenanceDeleteMessage(input: {
 	)
 	let rawMimeBlobAbsent = true
 	for (const reference of rawMimeReferences) {
-		if ((await blobs.head(reference.key)) != null) {
+		if (
+			(await withDeadline(
+				{ label: 'blobs.head', timeoutMs: outboundTimeoutMs.r2 },
+				() => blobs.head(reference.key),
+			)) != null
+		) {
 			rawMimeBlobAbsent = false
 		}
 	}
 	let externalAttachmentBlobsAbsent = 0
 	for (const reference of attachmentReferences) {
-		if ((await blobs.head(reference.key)) == null) {
+		if (
+			(await withDeadline(
+				{ label: 'blobs.head', timeoutMs: outboundTimeoutMs.r2 },
+				() => blobs.head(reference.key),
+			)) == null
+		) {
 			externalAttachmentBlobsAbsent += 1
 		}
 	}

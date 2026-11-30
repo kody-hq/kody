@@ -18,6 +18,10 @@ import {
 	getPackageWasmBucket,
 	readPackageWasmObject,
 } from './package-wasm-modules.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type PackageWasmExternal = {
 	path: string
@@ -182,7 +186,10 @@ export async function storePackageWasmExternals(input: {
 		}
 		const key = buildPackageWasmR2Key(external.sha256)
 		if (binaries.has(external.sha256)) continue
-		const existing = await bucket.get(key)
+		const existing = await withDeadline(
+			{ label: 'bucket.get', timeoutMs: outboundTimeoutMs.r2 },
+			() => bucket.get(key),
+		)
 		if (existing) {
 			binaries.set(
 				external.sha256,
@@ -193,10 +200,14 @@ export async function storePackageWasmExternals(input: {
 			continue
 		}
 		const bytes = await fetchPackageWasmExternal(external)
-		await bucket.put(key, bytes, {
-			sha256: external.sha256,
-			customMetadata: { sourceUrl: external.url },
-		})
+		await withDeadline(
+			{ label: 'bucket.put', timeoutMs: outboundTimeoutMs.r2 },
+			() =>
+				bucket.put(key, bytes, {
+					sha256: external.sha256,
+					customMetadata: { sourceUrl: external.url },
+				}),
+		)
 		binaries.set(external.sha256, readPackageWasmBinaryLabelInfo(bytes))
 	}
 	return binaries
@@ -231,11 +242,15 @@ export async function loadPackageWasmExternalFiles(input: {
 				env: input.env,
 				key: buildPackageWasmR2Key(external.sha256),
 				sha256: external.sha256,
-			}).then((bytes) =>
-				bytesToSnapshotString(new Uint8Array(bytes), external.path),
-			)
+			})
+				.then((bytes) =>
+					bytesToSnapshotString(new Uint8Array(bytes), external.path),
+				)
+				.catch((error: unknown) => {
+					loaded.delete(external.sha256)
+					throw error
+				})
 			loaded.set(external.sha256, content)
-			content.catch(() => loaded.delete(external.sha256))
 		}
 		files[external.path] = await content
 	}

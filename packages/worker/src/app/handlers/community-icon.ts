@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	buildCommunityIconFallbackSvg,
 	communityIconCacheControl,
@@ -94,7 +95,11 @@ export async function serveCommunityIconFromCache(input: {
 		input.env,
 		input.params,
 	)
-	const cached = await cache.match(cacheKey).catch(() => undefined)
+	const cached = await cache.match(cacheKey).catch((error: unknown) => {
+		// Hot path: one log per failed read, then the uncached fallback.
+		reportHandledError('serve-community-icon-from-cache-match', error)
+		return undefined
+	})
 	if (cached) return withIconCacheLookup(cached, 'HIT')
 
 	const response = await input.next()
@@ -102,7 +107,7 @@ export async function serveCommunityIconFromCache(input: {
 		const entry = buildSharedIconEntry(response.clone())
 		input.ctx.waitUntil(
 			cache.put(cacheKey, entry).catch((error: unknown) => {
-				console.debug('community-icon-cache-put-failed', error)
+				reportHandledError('serve-community-icon-from-cache-put', error)
 			}),
 		)
 	}

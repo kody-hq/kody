@@ -19,6 +19,11 @@ import {
 	replaceInboundDueOwnerHint,
 } from './inbound-due-owners.ts'
 import { mailboxRpc } from './mailbox-client.ts'
+import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const reconciliationUserBatchSize = 25
 const reconciliationTimeBudgetMs = 10_000
@@ -220,7 +225,12 @@ export async function sweepStaleInboundDeliveries(input: {
 					userId,
 					error,
 					now,
-				}).catch(() => undefined)
+				}).catch((deferError) =>
+					reportConsumerWarning('inbound-email-defer-due-owner-failed', {
+						userId,
+						error: deferError,
+					}),
+				)
 			}
 			console.warn('inbound-email-user-reconciliation-failed', userId, error)
 			continue
@@ -228,13 +238,20 @@ export async function sweepStaleInboundDeliveries(input: {
 		// Outside the reconcile try: a refresh failure is not a reconcile failure.
 		if (userId !== systemEmailOwnerId) {
 			try {
-				const hint = await mailboxRpc({
-					env: input.env,
-					userId,
-				}).getInboundDueWorkHint({
-					ownerId: userId,
-					now: now.toISOString(),
-				})
+				const hint = await withDeadline(
+					{
+						label: 'mailbox.get_inbound_due_work_hint',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						mailboxRpc({
+							env: input.env,
+							userId,
+						}).getInboundDueWorkHint({
+							ownerId: userId,
+							now: now.toISOString(),
+						}),
+				)
 				await replaceInboundDueOwnerHint({
 					db: input.env.APP_DB,
 					userId,
@@ -249,7 +266,12 @@ export async function sweepStaleInboundDeliveries(input: {
 					userId,
 					error,
 					now,
-				}).catch(() => undefined)
+				}).catch((deferError) =>
+					reportConsumerWarning('inbound-email-defer-due-owner-failed', {
+						userId,
+						error: deferError,
+					}),
+				)
 				console.warn('inbound-email-due-hint-refresh-failed', userId, error)
 			}
 		}

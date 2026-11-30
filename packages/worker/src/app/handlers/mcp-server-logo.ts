@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	readAuthenticatedAppUser,
@@ -35,7 +36,8 @@ async function ownerIdForMcpServerLogo(input: {
 					if (binding) return binding.org.id
 				}
 			}
-		} catch {
+		} catch (error) {
+			reportHandledError('owner-id-for-mcp-server-logo-org-binding-read', error)
 			// Fall through to the request org.
 		}
 	}

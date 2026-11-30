@@ -42,6 +42,10 @@ import type {
 } from '#worker/repo/types.ts'
 import type { AccountPackagePendingApproval } from '#universal/loader-data.ts'
 import { isUserCodeError } from '#worker/user-code-error.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 function reasonLabel(reason: PackageApprovalReason) {
 	switch (reason) {
@@ -274,27 +278,31 @@ export async function approveCredentialNeedsRequest(input: {
 		if (!sessionRow) return await sessionGone()
 		let sessionResult: RepoSessionPublishResult
 		try {
-			sessionResult = await repoSessionRpc(
-				input.env,
-				pausedSession.sessionId,
-			).publishSession({
-				sessionId: pausedSession.sessionId,
-				userId: input.ownerUserId,
-				force: pausedSession.force,
-				destructiveOverwriteConfirmed:
-					pausedSession.destructiveOverwriteConfirmed,
-				privateVisibilityChangeConfirmed:
-					pausedSession.privateVisibilityChangeConfirmed,
-				...(pausedSession.expectedPackageScope !== undefined
-					? { expectedPackageScope: pausedSession.expectedPackageScope }
-					: {}),
-				allowLockedPublish: true,
-				credentialNeedsApproved: true,
-				expectedHeadCommit: approval.pendingCommit,
-				// The app runs as whoever pushed, not as the approver.
-				requestedByUserId: approval.requestedByUserId ?? null,
-				rebuildPackageArtifacts: true,
-			})
+			sessionResult = await withDeadline(
+				{
+					label: 'repo_session.publish_session',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() =>
+					repoSessionRpc(input.env, pausedSession.sessionId).publishSession({
+						sessionId: pausedSession.sessionId,
+						userId: input.ownerUserId,
+						force: pausedSession.force,
+						destructiveOverwriteConfirmed:
+							pausedSession.destructiveOverwriteConfirmed,
+						privateVisibilityChangeConfirmed:
+							pausedSession.privateVisibilityChangeConfirmed,
+						...(pausedSession.expectedPackageScope !== undefined
+							? { expectedPackageScope: pausedSession.expectedPackageScope }
+							: {}),
+						allowLockedPublish: true,
+						credentialNeedsApproved: true,
+						expectedHeadCommit: approval.pendingCommit,
+						// The app runs as whoever pushed, not as the approver.
+						requestedByUserId: approval.requestedByUserId ?? null,
+						rebuildPackageArtifacts: true,
+					}),
+			)
 		} catch (error) {
 			// Other failures may be transient, so the request stays pending.
 			if (isPausedSessionMovedError(error)) return await sessionGone()
@@ -326,24 +334,31 @@ export async function approveCredentialNeedsRequest(input: {
 	})
 	let result: RepoExternalPublishResult
 	try {
-		result = await repoSessionRpc(input.env, sessionId).publishFromExternalRef({
-			sessionId,
-			sourceId: source.id,
-			userId: input.ownerUserId,
-			newCommit: approval.pendingCommit,
-			// A newer push replaces this request; never publish an older commit
-			// over it.
-			expectedHead: approval.pendingCommit,
-			...overwriteOptions,
-			allowLockedPublish: true,
-			credentialNeedsApproved: true,
-			// The app runs as whoever pushed, not as the approver.
-			requestedByUserId: approval.requestedByUserId,
-			baseUrl,
-			rebuildPackageArtifacts: !uploadedBuildId,
-			...(uploadedBuildId ? { uploadedBuildId } : {}),
-			deferBundleCheckToRebuild: true,
-		})
+		result = await withDeadline(
+			{
+				label: 'repo_session.publish_from_external_ref',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() =>
+				repoSessionRpc(input.env, sessionId).publishFromExternalRef({
+					sessionId,
+					sourceId: source.id,
+					userId: input.ownerUserId,
+					newCommit: approval.pendingCommit,
+					// A newer push replaces this request; never publish an older commit
+					// over it.
+					expectedHead: approval.pendingCommit,
+					...overwriteOptions,
+					allowLockedPublish: true,
+					credentialNeedsApproved: true,
+					// The app runs as whoever pushed, not as the approver.
+					requestedByUserId: approval.requestedByUserId,
+					baseUrl,
+					rebuildPackageArtifacts: !uploadedBuildId,
+					...(uploadedBuildId ? { uploadedBuildId } : {}),
+					deferBundleCheckToRebuild: true,
+				}),
+		)
 	} catch (error) {
 		if (isArtifactsHeadChangedBeforePublishMessage(getErrorMessage(error))) {
 			return await supersede()

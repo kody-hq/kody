@@ -156,3 +156,13 @@ export function createIsomorphicGitFs(
 		},
 	}
 }
+
+export function isMissingFileError(error: unknown) {
+	return error instanceof Error && 'code' in error && error.code === 'ENOENT'
+}
+
+export function isGitObjectNotFoundError(error: unknown) {
+	return (
+		error instanceof Error && 'code' in error && error.code === 'NotFoundError'
+	)
+}

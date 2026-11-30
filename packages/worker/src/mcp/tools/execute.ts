@@ -148,6 +148,11 @@ import {
 	ownerIdFromCaller,
 } from '#worker/request-context/owner-id.ts'
 import type { StructuredContentFromFields } from './mcp-tool-output.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const executeTool = {
 	name: 'execute',
@@ -633,7 +638,7 @@ async function runExecuteToolCallUnobserved(input: {
 					timing,
 					error: error.message,
 					...(errorDetails ? { errorDetails } : {}),
-					...entitlementStructuredContent(error),
+					...entitlementStructuredContent(cause),
 					...executeAdmissionStructuredContent(error),
 					...(error instanceof ExecutionContextError
 						? { errorCode: error.code, ...error.details }
@@ -684,7 +689,8 @@ async function runExecuteToolCallUnobserved(input: {
 					email: entitlementEmail,
 				}).then(
 					() => undefined,
-					() => undefined,
+					// Warm-up only: the entitlement reads after admission surface their own error.
+					() => {},
 				)
 			: null
 		const liveFlags = await liveFlagsPromise
@@ -703,6 +709,7 @@ async function runExecuteToolCallUnobserved(input: {
 			env,
 			callerContext,
 		})
+		// Marks the early start handled; registryPromise is awaited after quota.
 		void registryPromise.catch(() => {})
 		const moduleCode = code?.trim() ? code : undefined
 		if (!moduleCode) {
@@ -767,6 +774,7 @@ async function runExecuteToolCallUnobserved(input: {
 					})
 				: null
 		let admissionPromise = deferAdmission ? null : startAdmission()
+		// Marks the early start handled; admissionPromise is awaited before the run.
 		void admissionPromise?.catch(() => {})
 
 		if (storageOwnerId) {
@@ -854,11 +862,24 @@ async function runExecuteToolCallUnobserved(input: {
 		const recordDetachedExecuteFailure = async (cause: unknown) => {
 			if (!claimedRunHandle) return
 			try {
-				const current = await getRunRecord({
-					env,
-					userId: claimedRunHandle.userId,
-					runId: claimedRunHandle.id,
-				}).catch(() => null)
+				const current = await withDeadline(
+					{
+						label: 'run_log.get_run',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						getRunRecord({
+							env,
+							userId: claimedRunHandle!.userId,
+							runId: claimedRunHandle!.id,
+						}),
+				).catch((readError: unknown) => {
+					reportHandledError(
+						'record-detached-execute-failure-run-read',
+						readError,
+					)
+					return null
+				})
 				if (current && current.run.status !== 'running') return
 				// The caller already left with this run id. Persist the
 				// failure for runGet even if the running row is not
@@ -878,11 +899,18 @@ async function runExecuteToolCallUnobserved(input: {
 			let current: { run: RunRecord } | null = null
 			try {
 				started = await ensureRunRecordStarted({ env, handle })
-				current = await getRunRecord({
-					env,
-					userId: handle.userId,
-					runId: handle.id,
-				})
+				current = await withDeadline(
+					{
+						label: 'run_log.get_run',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						getRunRecord({
+							env,
+							userId: handle.userId,
+							runId: handle.id,
+						}),
+				)
 			} catch (error) {
 				console.warn('execute-transport-budget-read-failed', error)
 			}
@@ -1107,11 +1135,21 @@ async function runExecuteToolCallUnobserved(input: {
 						// running claimed row only — if the registry already
 						// wrote a terminal row, do not double-finish.
 						if (claimedRunHandle) {
-							const current = await getRunRecord({
-								env,
-								userId: claimedRunHandle.userId,
-								runId: claimedRunHandle.id,
-							}).catch(() => null)
+							const current = await withDeadline(
+								{
+									label: 'run_log.get_run',
+									timeoutMs: outboundTimeoutMs.durableObject,
+								},
+								() =>
+									getRunRecord({
+										env,
+										userId: claimedRunHandle!.userId,
+										runId: claimedRunHandle!.id,
+									}),
+							).catch((readError: unknown) => {
+								reportHandledError('execute-bundle-failure-run-read', readError)
+								return null
+							})
 							if (!current || current.run.status === 'running') {
 								await finishRunRecord({
 									env,
@@ -1945,7 +1983,8 @@ async function executeContextNotices(
 				`${callerContext.baseUrl}${orgResourcePath(slug, 'execution-contexts', notice.contextId)}`,
 			),
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('execute-context-notices', error)
 		return []
 	}
 }

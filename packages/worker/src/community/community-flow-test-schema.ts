@@ -2,7 +2,10 @@ import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import { ensureUserStorageBucketsTestSchema } from '#worker/storage-buckets/test-schema.ts'
 import { ensureSecretBucketsTestSchema } from '#worker/secrets-test-schema.ts'
 import { ensureSavedPackageInternetVisibleColumn } from '#worker/package-registry/internet-visible-column-test-schema.ts'
-import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
+import {
+	ensureSoftDeleteTestColumns,
+	isDuplicateColumnError,
+} from '#worker/soft-delete/test-schema.ts'
 import { ensureFollowTables } from '#worker/follow/repo.ts'
 import { communityForksDeleteCascadeStatements } from './community-forks-delete-cascade.ts'
 import { communityForksTableSql } from './community-forks-test-schema.ts'
@@ -20,6 +23,20 @@ export async function ensureCommunityFlowSchema(db: D1Database) {
 	await ensureUserStorageBucketsTestSchema(db)
 	await ensureSecretBucketsTestSchema(db)
 	const statements = [
+		`CREATE TABLE IF NOT EXISTS package_codemod_runs (
+			id TEXT PRIMARY KEY NOT NULL,
+			codemod_id TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS package_codemod_run_items (
+			id TEXT PRIMARY KEY NOT NULL,
+			run_id TEXT NOT NULL,
+			user_id TEXT NOT NULL,
+			package_id TEXT NOT NULL,
+			status TEXT NOT NULL,
+			after_commit TEXT,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL
+		)`,
 		`CREATE TABLE IF NOT EXISTS saved_packages (
 			id TEXT PRIMARY KEY NOT NULL,
 			user_id TEXT NOT NULL,
@@ -256,16 +273,18 @@ export async function ensureCommunityFlowSchema(db: D1Database) {
 				`ALTER TABLE saved_packages ADD COLUMN is_private INTEGER NOT NULL DEFAULT 1`,
 			)
 			.run()
-	} catch {
+	} catch (error) {
 		// Column already present on newer schemas.
+		if (!isDuplicateColumnError(error)) throw error
 	}
 	await ensureSavedPackageInternetVisibleColumn(db)
 	try {
 		await db
 			.prepare(`ALTER TABLE saved_packages ADD COLUMN locked_at TEXT`)
 			.run()
-	} catch {
+	} catch (error) {
 		// Column already present.
+		if (!isDuplicateColumnError(error)) throw error
 	}
 	try {
 		await db
@@ -273,15 +292,17 @@ export async function ensureCommunityFlowSchema(db: D1Database) {
 				`ALTER TABLE community_listings ADD COLUMN category TEXT NOT NULL DEFAULT 'other'`,
 			)
 			.run()
-	} catch {
+	} catch (error) {
 		// Column already present.
+		if (!isDuplicateColumnError(error)) throw error
 	}
 	try {
 		await db
 			.prepare(`ALTER TABLE community_listings ADD COLUMN package_version TEXT`)
 			.run()
-	} catch {
+	} catch (error) {
 		// Column already present.
+		if (!isDuplicateColumnError(error)) throw error
 	}
 	await ensureSoftDeleteTestColumns(db)
 	await ensureFollowTables(db)

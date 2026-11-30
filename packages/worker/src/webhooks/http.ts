@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { readRequestBodyUpTo } from '#worker/read-request-body-up-to.ts'
@@ -89,6 +90,7 @@ import {
 	webhookRateLimitConfigFor,
 	webhookSyncInvocationTimeoutMs,
 } from './types.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 
 function decodePathComponent(value: string) {
 	try {
@@ -386,25 +388,6 @@ async function readBodyWithCap(
 	return { ok: true, bytes: read.bytes }
 }
 
-async function runWithTimeout<T>(
-	promise: Promise<T>,
-	timeoutMs: number,
-): Promise<T> {
-	let timeoutId: ReturnType<typeof setTimeout> | undefined
-	try {
-		return await Promise.race([
-			promise,
-			new Promise<T>((_resolve, reject) => {
-				timeoutId = setTimeout(() => {
-					reject(new Error('Webhook sync invocation timed out.'))
-				}, timeoutMs)
-			}),
-		])
-	} finally {
-		if (timeoutId !== undefined) clearTimeout(timeoutId)
-	}
-}
-
 function methodNotAllowedResponse(allow: string) {
 	return jsonResponse(
 		{
@@ -505,7 +488,8 @@ export async function handleWebhookIngressRequest(
 		declared = listPackageWebhooks(loaded.manifest).find(
 			(webhook) => webhook.name === route.webhookName,
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('load-webhook-declared-manifest', error)
 		declared = undefined
 	}
 
@@ -785,7 +769,8 @@ export async function handleWebhookIngressRequest(
 			})
 			hmacSecrets = resolved.secrets
 			previousHmacSecretEncrypted = resolved.previousHmacSecretEncrypted
-		} catch {
+		} catch (error) {
+			reportHandledError('resolve-webhook-verification-secrets', error)
 			return rejectUnauthorized(
 				verification.secretName
 					? `verification_secret_missing:${verification.secretName}`
@@ -1130,20 +1115,24 @@ export async function handleWebhookIngressRequest(
 			endpoint: liveEndpoint,
 			secretMatch,
 		})
-		const response = await runWithTimeout(
-			dispatchWebhookInvocation({
-				env,
-				baseUrl,
-				endpoint: liveEndpoint,
-				packageKodyId: savedPackage.kodyId,
-				exportName: declared.exportName,
-				params: exportParams,
-				idempotencyKey,
-				claimOwner: deliveryId,
-				...(idempotencyParamsHash ? { idempotencyParamsHash } : {}),
-				...(idempotencyHashParams ? { idempotencyHashParams } : {}),
-			}),
-			webhookSyncInvocationTimeoutMs,
+		const response = await withDeadline(
+			{
+				label: 'webhook.sync_invocation',
+				timeoutMs: webhookSyncInvocationTimeoutMs,
+			},
+			() =>
+				dispatchWebhookInvocation({
+					env,
+					baseUrl,
+					endpoint: liveEndpoint,
+					packageKodyId: savedPackage.kodyId,
+					exportName: declared.exportName,
+					params: exportParams,
+					idempotencyKey,
+					claimOwner: deliveryId,
+					...(idempotencyParamsHash ? { idempotencyParamsHash } : {}),
+					...(idempotencyHashParams ? { idempotencyHashParams } : {}),
+				}),
 		)
 		if (response.status === 409) {
 			await recordWebhookDelivery({
@@ -1209,6 +1198,7 @@ export async function handleWebhookIngressRequest(
 		})
 		return jsonResponse(response.body, { status: response.status })
 	} catch (error) {
+		reportHandledError('invoke-webhook-export', error)
 		const deliveryRun = await recordWebhookDelivery({
 			env,
 			endpoint: liveEndpoint,

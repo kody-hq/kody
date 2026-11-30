@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { checkRateLimit, releaseRateLimit } from '#worker/app/rate-limit.ts'
 import { getOrgBySlug } from '#worker/orgs/repo.ts'
@@ -204,7 +205,9 @@ export async function addFollow(input: {
 			await releaseRateLimit(
 				input.env.APP_DB,
 				followCreateRateLimitKey(input.followerOrgId),
-			).catch(() => undefined)
+			).catch((error: unknown) =>
+				reportHandledError('release-follow-rate-limit', error),
+			)
 			return await settleExistingFollow({
 				db: input.env.APP_DB,
 				followerOrgId: input.followerOrgId,

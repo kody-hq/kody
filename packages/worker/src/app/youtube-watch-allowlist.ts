@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { loadLandingHeroVideos } from '#app/landing-hero-videos.ts'
 import { listDocWatchEmbeds } from '#universal/doc-youtube.ts'
 import { landingHeroSourcePlaylistId } from '#universal/landing-hero-copy.ts'
@@ -97,7 +98,12 @@ async function loadOnePlaylistVideoIds(input: {
 		`https://kody.codes/__cache/youtube-playlist/${input.playlistId}`,
 	)
 	if (input.cache) {
-		const cached = await input.cache.match(cacheRequest).catch(() => undefined)
+		const cached = await input.cache
+			.match(cacheRequest)
+			.catch((error: unknown) => {
+				reportHandledError('load-one-playlist-video-ids-cache-match', error)
+				return undefined
+			})
 		if (cached) {
 			const xml = await cached.text()
 			return parseYoutubePlaylistFeedXml(xml)
@@ -122,10 +128,13 @@ async function loadOnePlaylistVideoIds(input: {
 						},
 					}),
 				)
-				.catch(() => undefined)
+				.catch((error: unknown) => {
+					reportHandledError('load-one-playlist-video-ids-cache-put', error)
+				})
 		}
 		return parseYoutubePlaylistFeedXml(xml)
-	} catch {
+	} catch (error) {
+		reportHandledError('load-one-playlist-video-ids-feed-fetch', error)
 		return []
 	}
 }

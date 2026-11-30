@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	describeModuleSourceParseError,
 	loadModuleSourceParser,
@@ -214,7 +215,8 @@ export async function collectModuleImportNodes(
 	await loadModuleSourceParser()
 	try {
 		visit(await parseModuleSource(source, { filePath: options?.filePath }))
-	} catch {
+	} catch (error) {
+		reportHandledError('collect-module-import-nodes-parse', error)
 		return { literalImports: [], dynamicImportExpressions: [] }
 	}
 

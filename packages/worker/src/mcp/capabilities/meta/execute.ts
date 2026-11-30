@@ -36,6 +36,10 @@ import {
 	runRecordMaxIdempotencyKeyLength,
 	type RunRecordHandle,
 } from '#worker/run-records/types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const executeOutputSchema = z.object({
 	ok: z.boolean(),
@@ -275,17 +279,25 @@ export const executeCapability = defineDomainCapability(
 				ctx.waitUntil?.(
 					execution.then(
 						() => undefined,
-						() => undefined,
+						// Marks this waitUntil copy handled; awaiting execution below surfaces the error.
+						() => {},
 					),
 				)
 				result = await execution
 			} catch (cause) {
 				if (claimedRunHandle) {
-					const current = await getRunRecord({
-						env: ctx.env,
-						userId: claimedRunHandle.userId,
-						runId: claimedRunHandle.id,
-					})
+					const current = await withDeadline(
+						{
+							label: 'run_log.get_run',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() =>
+							getRunRecord({
+								env: ctx.env,
+								userId: claimedRunHandle.userId,
+								runId: claimedRunHandle.id,
+							}),
+					)
 					if (current?.run.status === 'running') {
 						await finishRunRecord({
 							env: ctx.env,

@@ -342,21 +342,13 @@ function withAttemptTimeout<T>(
 	operation: Promise<T>,
 	timeoutMs: number,
 ): Promise<T> {
-	return new Promise<T>((resolve, reject) => {
-		const handle = setTimeout(() => {
+	let handle: ReturnType<typeof setTimeout> | undefined
+	const timedOut = new Promise<never>((_, reject) => {
+		handle = setTimeout(() => {
 			reject(new D1AttemptTimeoutError(timeoutMs))
 		}, timeoutMs)
-		operation.then(
-			(value) => {
-				clearTimeout(handle)
-				resolve(value)
-			},
-			(error: unknown) => {
-				clearTimeout(handle)
-				reject(error)
-			},
-		)
 	})
+	return Promise.race([operation, timedOut]).finally(() => clearTimeout(handle))
 }
 
 /**

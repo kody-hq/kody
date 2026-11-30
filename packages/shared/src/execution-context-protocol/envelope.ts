@@ -123,7 +123,8 @@ export async function verifyDetached(input: {
 			signature,
 			encoder.encode(input.prefix + input.message),
 		)
-	} catch {
+	} catch (error) {
+		console.info('verify-detached-signature-verify', error)
 		return false
 	}
 }

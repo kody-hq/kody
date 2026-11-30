@@ -91,6 +91,11 @@ import {
 	buildWebhookNotMintedMessage,
 	stripUntrustedWebhookSyntheticFields,
 } from './synthetic.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
+import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
+
+/** Past the background executor timeout so the run's own timeout result wins. */
+const webhookInvokeTimeoutMs = backgroundExecutorTimeoutMs + 60_000
 
 export type ListedWebhook = {
 	packageId: string
@@ -1238,15 +1243,22 @@ export async function dispatchSyntheticWebhookForUser(input: {
 
 	let response: Awaited<ReturnType<typeof dispatchWebhookInvocation>>
 	try {
-		response = await dispatchWebhookInvocation({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			endpoint,
-			packageKodyId: savedPackage.kodyId,
-			exportName: declared.exportName,
-			params: exportParams,
-			idempotencyKey,
-		})
+		response = await withDeadline(
+			{
+				label: 'webhook.synthetic_invocation',
+				timeoutMs: webhookInvokeTimeoutMs,
+			},
+			() =>
+				dispatchWebhookInvocation({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					endpoint,
+					packageKodyId: savedPackage.kodyId,
+					exportName: declared.exportName,
+					params: exportParams,
+					idempotencyKey,
+				}),
+		)
 		const retryableCode =
 			readPreExecutionPackageInvocationInfrastructureCode(response)
 		if (retryableCode) {

@@ -16,6 +16,10 @@ import {
 	deriveRequestContext,
 	requestLineage,
 } from '#worker/request-context/request-context.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type ReconciledPushPublishParams = {
 	source_id: string
@@ -115,16 +119,23 @@ export async function publishReconciledPush(input: {
 }) {
 	const { env, params } = input
 	const sessionId = `external-reconcile-${params.source_id}`
-	const result = await repoSessionRpc(env, sessionId).publishFromExternalRef({
-		sessionId,
-		sourceId: params.source_id,
-		userId: input.userId,
-		newCommit: params.commit,
-		expectedHead: params.commit,
-		allowForce: false,
-		baseUrl: params.base_url,
-		requestedByUserId: params.pusher,
-	})
+	const result = await withDeadline(
+		{
+			label: 'repo_session.publish_from_external_ref',
+			timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+		},
+		() =>
+			repoSessionRpc(env, sessionId).publishFromExternalRef({
+				sessionId,
+				sourceId: params.source_id,
+				userId: input.userId,
+				newCommit: params.commit,
+				expectedHead: params.commit,
+				allowForce: false,
+				baseUrl: params.base_url,
+				requestedByUserId: params.pusher,
+			}),
+	)
 	const settled =
 		result.status === 'published' || result.status === 'already_published'
 	const now = (input.now ?? new Date()).toISOString()

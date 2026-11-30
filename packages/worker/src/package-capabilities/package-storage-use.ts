@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { packageSourceFiles } from '#worker/credentials/credential-needs-closure.ts'
 import { parseModuleSource } from '#worker/module-source.ts'
 import { readPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
@@ -62,7 +63,8 @@ async function collectStringTextRanges(
 	let parsed: AstNode
 	try {
 		parsed = (await parseModuleSource(source)) as unknown as AstNode
-	} catch {
+	} catch (error) {
+		reportHandledError('parse-package-storage-use-source', error)
 		return null
 	}
 	const ranges: Array<{ start: number; end: number }> = []

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { readFleetExecuteLastSuccess } from '#worker/execute-health-heartbeat.ts'
 import type { AppEnv } from '#worker/env-schema.ts'
@@ -179,7 +180,8 @@ async function readExecuteEvidence(
 			return { lastSuccessAt: null }
 		}
 		return { lastSuccessAt: new Date(outcome.at).toISOString() }
-	} catch {
+	} catch (error) {
+		reportHandledError('read-execute-evidence', error)
 		return { lastSuccessAt: null }
 	} finally {
 		clearTimeout(timeoutHandle)

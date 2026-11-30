@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import { DurableObject } from 'cloudflare:workers'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -31,6 +32,10 @@ import {
 import { buildPackageAppWorker } from './package-app.ts'
 import { endPackageAppVisit } from './package-app-visit-ticket.ts'
 import { isWebSocketUpgradeRequest } from '#worker/package-runtime/websocket-upgrade.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const includeUsedUpCloseReason = 'include-used-up'
 
@@ -954,16 +959,19 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		const now = Date.now()
 		const cached = this.publicAccessLookup
 		if (cached && cached.expiresAt > now) return cached.commit
-		const commit = resolvePublicRealtimeCommit({ env: this.env, binding })
+		const commit: Promise<string | null> = resolvePublicRealtimeCommit({
+			env: this.env,
+			binding,
+		}).catch((error: unknown) => {
+			if (this.publicAccessLookup?.commit === commit) {
+				this.publicAccessLookup = null
+			}
+			throw error
+		})
 		this.publicAccessLookup = {
 			commit,
 			expiresAt: now + packageAppWorkerCacheKeyRefreshMs,
 		}
-		commit.catch(() => {
-			if (this.publicAccessLookup?.commit === commit) {
-				this.publicAccessLookup = null
-			}
-		})
 		return commit
 	}
 
@@ -1725,7 +1733,11 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			binding.userId,
 		).then(
 			() => false,
-			(error: unknown) => isAccountSuspendedError(error),
+			(error: unknown) => {
+				if (isAccountSuspendedError(error)) return true
+				// The suspension gate must not fail open when the lookup fails.
+				throw error
+			},
 		)
 		if (suspended) this.closeAllSockets(1008, 'account-suspended')
 		return suspended
@@ -1776,7 +1788,12 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		if (session.access === 'receive') return
 		if (
 			isPublicAccess(session.access) &&
-			!(await this.publicAccessAllowed(binding, session).catch(() => false))
+			!(await this.publicAccessAllowed(binding, session).catch(
+				(error: unknown) => {
+					reportHandledError('handle-disconnect-public-access-check', error)
+					return false
+				},
+			))
 		) {
 			return
 		}
@@ -1844,16 +1861,24 @@ export async function endPackageRealtimeVisitSession(input: {
 	packageId: string
 	session: PackageRealtimeEndVisitPayload
 }) {
-	const response = await getPackageRealtimeStub(input).fetch(
-		new Request('https://package-realtime.invalid/session/end-visit', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({
-				stableUserId: input.session.stableUserId,
-				issuedAt: input.session.issuedAt,
-				expiresAt: input.session.expiresAt,
-			} satisfies PackageRealtimeEndVisitPayload),
-		}),
+	const response = await withDeadline(
+		{
+			label: 'package_realtime.end_visit',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		(signal) =>
+			getPackageRealtimeStub(input).fetch(
+				new Request('https://package-realtime.invalid/session/end-visit', {
+					method: 'POST',
+					signal,
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						stableUserId: input.session.stableUserId,
+						issuedAt: input.session.issuedAt,
+						expiresAt: input.session.expiresAt,
+					} satisfies PackageRealtimeEndVisitPayload),
+				}),
+			),
 	)
 	return (await response.json()) as { closed: number }
 }
@@ -1891,31 +1916,47 @@ export function packageRealtimeSessionRpc(input: {
 				},
 			}
 			// Plain-object headers survive Sentry's Fetcher instrumentation merge.
-			return await stub.fetch(request.url, {
-				headers: {
-					Upgrade: 'websocket',
-					[packageRealtimeConnectHeaderName]: encodeURIComponent(
-						JSON.stringify(payload),
-					),
+			// No signal: the deadline covers only the wait for the 101.
+			return await withDeadline(
+				{
+					label: 'package_realtime.connect',
+					timeoutMs: outboundTimeoutMs.http,
 				},
-			})
+				() =>
+					stub.fetch(request.url, {
+						headers: {
+							Upgrade: 'websocket',
+							[packageRealtimeConnectHeaderName]: encodeURIComponent(
+								JSON.stringify(payload),
+							),
+						},
+					}),
+			)
 		},
 		async emit(
 			sessionId: string,
 			data: unknown,
 		): Promise<PackageRealtimeEmitResult> {
-			const response = await stub.fetch(
-				new Request('https://package-realtime.invalid/session/emit', {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/json',
-					},
-					body: JSON.stringify({
-						binding,
-						sessionId,
-						data,
-					} satisfies PackageRealtimeEmitPayload),
-				}),
+			const response = await withDeadline(
+				{
+					label: 'package_realtime.emit',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				(signal) =>
+					stub.fetch(
+						new Request('https://package-realtime.invalid/session/emit', {
+							method: 'POST',
+							signal,
+							headers: {
+								'Content-Type': 'application/json',
+							},
+							body: JSON.stringify({
+								binding,
+								sessionId,
+								data,
+							} satisfies PackageRealtimeEmitPayload),
+						}),
+					),
 			)
 			return (await response.json()) as PackageRealtimeEmitResult
 		},
@@ -1924,19 +1965,27 @@ export function packageRealtimeSessionRpc(input: {
 			topic?: string | null
 			facet?: string | null
 		}): Promise<PackageRealtimeBroadcastResult> {
-			const response = await stub.fetch(
-				new Request('https://package-realtime.invalid/session/broadcast', {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/json',
-					},
-					body: JSON.stringify({
-						binding,
-						data: input2.data,
-						topic: input2.topic,
-						facet: input2.facet,
-					} satisfies PackageRealtimeBroadcastPayload),
-				}),
+			const response = await withDeadline(
+				{
+					label: 'package_realtime.broadcast',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				(signal) =>
+					stub.fetch(
+						new Request('https://package-realtime.invalid/session/broadcast', {
+							method: 'POST',
+							signal,
+							headers: {
+								'Content-Type': 'application/json',
+							},
+							body: JSON.stringify({
+								binding,
+								data: input2.data,
+								topic: input2.topic,
+								facet: input2.facet,
+							} satisfies PackageRealtimeBroadcastPayload),
+						}),
+					),
 			)
 			return (await response.json()) as PackageRealtimeBroadcastResult
 		},
@@ -1944,18 +1993,26 @@ export function packageRealtimeSessionRpc(input: {
 			topic?: string | null
 			facet?: string | null
 		}): Promise<PackageRealtimeListResult> {
-			const response = await stub.fetch(
-				new Request('https://package-realtime.invalid/session/sessions', {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/json',
-					},
-					body: JSON.stringify({
-						binding,
-						topic: input2?.topic,
-						facet: input2?.facet,
-					} satisfies PackageRealtimeListPayload),
-				}),
+			const response = await withDeadline(
+				{
+					label: 'package_realtime.list_sessions',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				(signal) =>
+					stub.fetch(
+						new Request('https://package-realtime.invalid/session/sessions', {
+							method: 'POST',
+							signal,
+							headers: {
+								'Content-Type': 'application/json',
+							},
+							body: JSON.stringify({
+								binding,
+								topic: input2?.topic,
+								facet: input2?.facet,
+							} satisfies PackageRealtimeListPayload),
+						}),
+					),
 			)
 			return (await response.json()) as PackageRealtimeListResult
 		},
@@ -1963,33 +2020,49 @@ export function packageRealtimeSessionRpc(input: {
 			sessionId: string,
 			input2?: { code?: number; reason?: string },
 		) {
-			const response = await stub.fetch(
-				new Request('https://package-realtime.invalid/session/disconnect', {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/json',
-					},
-					body: JSON.stringify({
-						binding,
-						sessionId,
-						code: input2?.code,
-						reason: input2?.reason,
-					}),
-				}),
+			const response = await withDeadline(
+				{
+					label: 'package_realtime.disconnect',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				(signal) =>
+					stub.fetch(
+						new Request('https://package-realtime.invalid/session/disconnect', {
+							method: 'POST',
+							signal,
+							headers: {
+								'Content-Type': 'application/json',
+							},
+							body: JSON.stringify({
+								binding,
+								sessionId,
+								code: input2?.code,
+								reason: input2?.reason,
+							}),
+						}),
+					),
 			)
 			return await response.json()
 		},
 		async purge() {
-			const response = await stub.fetch(
-				new Request('https://package-realtime.invalid/session/purge', {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/json',
-					},
-					body: JSON.stringify({
-						binding,
-					}),
-				}),
+			const response = await withDeadline(
+				{
+					label: 'package_realtime.purge',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				(signal) =>
+					stub.fetch(
+						new Request('https://package-realtime.invalid/session/purge', {
+							method: 'POST',
+							signal,
+							headers: {
+								'Content-Type': 'application/json',
+							},
+							body: JSON.stringify({
+								binding,
+							}),
+						}),
+					),
 			)
 			return (await response.json()) as { ok: true }
 		},

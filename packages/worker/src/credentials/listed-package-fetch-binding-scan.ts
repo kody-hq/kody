@@ -4,6 +4,7 @@
  * object (`globalThis.fetch`, `self.fetch`). Reports where each bundle would
  * land if those reads had to carry the package's own identity. Writes nothing.
  */
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { parseAllowedPackages } from '#mcp/secrets/allowed-packages.ts'
@@ -135,7 +136,8 @@ export async function scanModulesForGlobalObjectFetch(
 				(await parseModuleSource(source)) as unknown as ModuleAstNode,
 				source,
 			)
-		} catch {
+		} catch (error) {
+			reportHandledError('scan-modules-for-global-object-fetch-parse', error)
 			// Unreadable, so it cannot be shown to have no such read.
 			scanned.globalReads = true
 			scanned.notParsed = true
@@ -409,6 +411,7 @@ export async function runListedPackageFetchBindingScan(input: {
 				break
 			}
 		} catch (error) {
+			reportHandledError('run-listed-package-fetch-binding-scan-package', error)
 			result.packages.push({
 				packageId: savedPackage.id,
 				outcome: 'failed',

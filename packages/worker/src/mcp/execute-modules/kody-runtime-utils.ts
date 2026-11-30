@@ -4,6 +4,7 @@ import {
 	assertIntegrationHostAllowed,
 	IntegrationHostNotAllowedError,
 } from './integration-host-allowlist.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export { IntegrationHostNotAllowedError }
 
@@ -218,7 +219,8 @@ async function responseIndicatesAuthFailure(
 			typeof record.error === 'string' &&
 			SLACK_AUTH_ERROR_CODES.has(record.error)
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('response-indicates-auth-failure-json-parse', error)
 		return false
 	}
 }

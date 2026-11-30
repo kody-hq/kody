@@ -29,6 +29,7 @@ import type { OrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
 import { isSealedTokenName } from '#worker/credentials/sealed-token.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 type CredentialEnv = Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
 
@@ -111,7 +112,8 @@ export async function persistIntegrationTokens(input: {
 			userId: input.userId,
 			name: input.name,
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('persist-integration-tokens-clear-auth-failure', error)
 		// Clearing last-failure is best-effort; token persist must still succeed.
 	}
 }

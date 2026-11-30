@@ -128,10 +128,13 @@ header before the request leaves. `kody dev check` and a successful publish
 print a warning for a clear case: a fetch (or `new Request`) whose init object
 is a literal, whose body is not a literal (or `JSON.stringify` /
 `new URLSearchParams` of literals), and whose headers do not set
-`x-kody-secret-resolution` to `headers-only` or `off`. That includes helpers
-that build headers in a variable and header spreads — the scanner cannot see
-`headers-only` on those bags. Variable whole-`init` values (`fetch(url, init)`)
-are still skipped. The warning does not fail the check or block publish.
+`x-kody-secret-resolution` to `headers-only` or `off`. An init or headers object
+held in a `const` the module binds once (`const headers = { ... }`, then
+`fetch(url, { headers, body })`) is read like an inline literal. Headers from a
+helper, header spreads, and names bound more than once still warn, because the
+scanner cannot see `headers-only` on those bags. Other variable `init` values
+are skipped, and so is a fetch written inside a string or template (a browser
+script sent to the page). The warning does not fail the check or block publish.
 
 Publish fails when a fetch puts a credential placeholder in the request body,
 URL path, or URL query and the publishing org's credential of that name does not

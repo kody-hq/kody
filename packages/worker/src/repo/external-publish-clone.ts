@@ -1,3 +1,8 @@
+import {
+	isGitObjectNotFoundError,
+	isMissingFileError,
+} from './isomorphic-git-fs.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { shellQuote } from '#worker/identity/git-author-identity.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -25,6 +30,10 @@ import { formatBytes, formatHintList } from './publish-size-hints.ts'
 import type { RepoPublishWorkspace } from './external-publish.ts'
 import type { PublishGitNoteFileSystem } from './publish-git-notes.ts'
 import { unknownRequestedCommitError } from './requested-commit-error.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Clone / checkout for `packagePublishExternalPush` must not use the
@@ -142,14 +151,21 @@ async function describeUnreadableCloneFile(input: {
 			return null
 		}
 		target = await input.filesystem.readlink(input.absolute)
-	} catch {
+	} catch (error) {
+		reportHandledError('describe-unreadable-clone-file-readlink', error)
 		return null
 	}
 	const resolved = new URL(target, `file://${input.absolute}`).pathname
 	const where = !resolved.startsWith(`${input.dirPrefix}/`)
 		? 'outside the repo'
-		: (await input.filesystem.stat(resolved).catch(() => null))?.type ===
-			  'directory'
+		: (
+					await input.filesystem.stat(resolved).catch((error: unknown) => {
+						if (!isMissingFileError(error)) {
+							reportHandledError('describe-unreadable-clone-file-stat', error)
+						}
+						return null
+					})
+			  )?.type === 'directory'
 			? 'a directory (publish snapshots files, not linked folders)'
 			: 'missing from the commit (publish clones only files git tracks)'
 	return new McpCallerError(
@@ -243,7 +259,10 @@ async function readOptionalText(
 ) {
 	try {
 		return await filesystem.readFile(path)
-	} catch {
+	} catch (error) {
+		if (!isMissingFileError(error)) {
+			reportHandledError('read-optional-text-read', error)
+		}
 		return null
 	}
 }
@@ -260,8 +279,9 @@ function buildPublishWorkspaceFromCheckout(input: {
 			const absolute = normalizePublishPath(path)
 			try {
 				return await input.filesystem.readFile(absolute)
-			} catch {
-				return null
+			} catch (error) {
+				if (isMissingFileError(error)) return null
+				throw error
 			}
 		},
 		// readFile UTF-8-decodes binaries lossily; size limits need real bytes.
@@ -269,7 +289,10 @@ function buildPublishWorkspaceFromCheckout(input: {
 			try {
 				const stats = await input.filesystem.stat(normalizePublishPath(path))
 				return { size: stats.size }
-			} catch {
+			} catch (error) {
+				if (!isMissingFileError(error)) {
+					reportHandledError('publish-workspace-stat', error)
+				}
 				return null
 			}
 		},
@@ -410,7 +433,13 @@ export async function cloneExternalPublishWorkspace(input: {
 	const isShallow = async () => {
 		try {
 			return (await workspace.filesystem.readFile(shallowFile)).trim() !== ''
-		} catch {
+		} catch (error) {
+			if (!isMissingFileError(error)) {
+				reportHandledError(
+					'clone-external-publish-workspace-read-shallow',
+					error,
+				)
+			}
 			return false
 		}
 	}
@@ -428,18 +457,22 @@ export async function cloneExternalPublishWorkspace(input: {
 		try {
 			await runArtifactsGitWithRetry(
 				async () =>
-					await git.fetch({
-						fs: workspace.fs,
-						http,
-						dir,
-						url: authenticatedRemote,
-						ref: input.branch,
-						singleBranch: true,
-						depth: fetchedDepth,
-						onAuth() {
-							return auth
-						},
-					}),
+					await withDeadline(
+						{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+						() =>
+							git.fetch({
+								fs: workspace.fs,
+								http,
+								dir,
+								url: authenticatedRemote,
+								ref: input.branch,
+								singleBranch: true,
+								depth: fetchedDepth,
+								onAuth() {
+									return auth
+								},
+							}),
+					),
 			)
 		} catch (error) {
 			throw wrapArtifactsGitHttpError({
@@ -454,7 +487,13 @@ export async function cloneExternalPublishWorkspace(input: {
 		try {
 			await git.readCommit({ fs: workspace.fs, dir, oid })
 			return true
-		} catch {
+		} catch (error) {
+			if (!isGitObjectNotFoundError(error)) {
+				reportHandledError(
+					'clone-external-publish-workspace-read-commit',
+					error,
+				)
+			}
 			return false
 		}
 	}
@@ -541,8 +580,11 @@ export async function cloneExternalPublishWorkspace(input: {
 			await listFiles()
 			try {
 				await workspace.filesystem.rm(`${dir}/.git`, { recursive: true })
-			} catch {
+			} catch (error) {
 				// Best effort: missing `.git` after a prior release is fine.
+				if (!isMissingFileError(error)) {
+					reportHandledError('release-git-objects-remove', error)
+				}
 			}
 		},
 		isAncestorCommit: async ({ ancestor, descendant }) => {

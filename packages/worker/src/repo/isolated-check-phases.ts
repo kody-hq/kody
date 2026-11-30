@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
 import type { PackageBundleTarget, PackageTypecheckTarget } from './checks.ts'
@@ -19,6 +20,10 @@ import {
 	formatPublishSizeHints,
 	type PublishSizeHints,
 } from './publish-size-hints.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Heavy repo-check phases (esbuild-wasm bundle validation, TypeScript
@@ -214,7 +219,13 @@ export function createIsolatedCheckPhaseRunner(
 				),
 			) as unknown as IsolatedCheckPhaseStub
 			try {
-				return await stub.runIsolatedCheckPhase(request)
+				return await withDeadline(
+					{
+						label: 'stub.run_isolated_check_phase',
+						timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+					},
+					() => stub.runIsolatedCheckPhase(request),
+				)
 			} catch (error) {
 				if (isDurableObjectResourceLimitResetError(error)) {
 					return {
@@ -228,8 +239,9 @@ export function createIsolatedCheckPhaseRunner(
 		async discard(stagingKey) {
 			try {
 				await stagingKv.delete(stagingKey)
-			} catch {
+			} catch (error) {
 				// Best effort: the staging entry expires via its TTL anyway.
+				reportHandledError('isolated-check-discard-staging', error)
 			}
 		},
 	}
@@ -264,9 +276,16 @@ export async function readLastCheckStep(stub: {
 	takeLastCheckStep?: () => Promise<unknown>
 }): Promise<RepoCheckStep | null> {
 	try {
-		const recorded = await stub.takeLastCheckStep?.()
+		const recorded = await withDeadline(
+			{
+				label: 'stub.take_last_check_step',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => stub.takeLastCheckStep?.(),
+		)
 		return isRepoCheckStep(recorded) ? recorded : null
-	} catch {
+	} catch (error) {
+		reportHandledError('read-last-check-step-take', error)
 		return null
 	}
 }

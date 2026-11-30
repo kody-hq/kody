@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -309,7 +310,6 @@ function applyFetchInit(input: {
 		headers: input.headers,
 		body: input.body,
 		redirect: 'manual',
-		signal: AbortSignal.timeout(applyRequestTimeoutMs),
 	}
 }
 
@@ -320,7 +320,10 @@ async function fetchApplyDestination(input: {
 	body?: string
 }): Promise<Response> {
 	try {
-		return await fetch(input.url, applyFetchInit(input))
+		return await fetch(input.url, {
+			...applyFetchInit(input),
+			signal: AbortSignal.timeout(applyRequestTimeoutMs),
+		})
 	} catch (error) {
 		if (error instanceof DOMException && error.name === 'TimeoutError') {
 			throw new McpCallerError('Destination request timed out.')
@@ -350,7 +353,11 @@ async function readApplyResponseBody(response: Response): Promise<string> {
 				if (remaining > 0) {
 					body += decoder.decode(value.slice(0, remaining), { stream: true })
 				}
-				void reader.cancel().catch(() => {})
+				void reader
+					.cancel()
+					.catch((error: unknown) =>
+						reportHandledError('cancel-webhook-apply-response-body', error),
+					)
 				break
 			}
 			totalBytes += value.byteLength
@@ -359,7 +366,11 @@ async function readApplyResponseBody(response: Response): Promise<string> {
 		body += decoder.decode()
 		return body
 	} catch (error) {
-		void reader.cancel().catch(() => {})
+		void reader
+			.cancel()
+			.catch((error: unknown) =>
+				reportHandledError('cancel-webhook-apply-response-body', error),
+			)
 		throw error
 	}
 }

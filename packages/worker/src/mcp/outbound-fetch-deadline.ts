@@ -93,6 +93,7 @@ export function createOutboundFetchDeadline(input: {
 				} catch {
 					// Already closed or errored.
 				}
+				// A failed cancel only means the upstream is already gone.
 				reader.cancel(signal.reason).catch(() => {})
 				finish()
 			}
@@ -115,11 +116,11 @@ export function createOutboundFetchDeadline(input: {
 						chunk = await reader.read()
 					} catch (error) {
 						clearTimeout(idleTimer)
-						if (!signal.aborted) {
-							streamController.error(error)
-							finish()
-						}
-						return
+						// onAbort already errored the stream with the abort reason.
+						if (signal.aborted) return
+						finish()
+						// A rejected pull errors the stream with this error.
+						throw error
 					}
 					clearTimeout(idleTimer)
 					if (signal.aborted) return

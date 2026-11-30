@@ -1,3 +1,4 @@
+import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
 	deferRepoSessionDueOwner,
@@ -5,6 +6,10 @@ import {
 	repoSessionDueOwnerBatchSize,
 } from './repo-session-due-owners.ts'
 import { repoSessionIndexRpc } from './repo-session-index-client.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /** One wedged index must not hold the lane; its owner is deferred instead. */
 export const repoSessionOwnerCleanupTimeoutMs = 30_000
@@ -33,13 +38,20 @@ export async function cleanupRepoSessionBranches(input: {
 		let timeout: ReturnType<typeof setTimeout> | undefined
 		try {
 			const result = await Promise.race([
-				repoSessionIndexRpc({
-					env: input.env,
-					userId: owner.userId,
-				}).runDueCleanup({
-					ownerId: owner.userId,
-					now: now.toISOString(),
-				}),
+				withDeadline(
+					{
+						label: 'repo_session_index.run_due_cleanup',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						repoSessionIndexRpc({
+							env: input.env,
+							userId: owner.userId,
+						}).runDueCleanup({
+							ownerId: owner.userId,
+							now: now.toISOString(),
+						}),
+				),
 				new Promise<never>((_, reject) => {
 					timeout = setTimeout(
 						() => reject(new Error('repo_session_owner_cleanup_timeout')),
@@ -51,6 +63,10 @@ export async function cleanupRepoSessionBranches(input: {
 			deleted += result.deleted
 			errors += result.errors
 		} catch (error) {
+			reportConsumerWarning('repo-session-cleanup-owner-failed', {
+				userId: owner.userId,
+				error,
+			})
 			errors += 1
 			await deferRepoSessionDueOwner({
 				db: input.env.APP_DB,

@@ -44,6 +44,11 @@ import {
 	isPublishComputeLimitMessage,
 	publishComputeLimitMessage,
 } from '#worker/repo/isolated-runner-limit-message.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * A publish step that exceeded the compute limit is deterministic for this
@@ -89,10 +94,17 @@ export const repoPublishSessionCapability = defineDomainCapability(
 				sessionId: args.session_id,
 			})
 			const session = repoSessionRpc(ctx.env, args.session_id)
-			const sessionInfo = await session.getSessionInfo({
-				sessionId: args.session_id,
-				userId: owner.ownerUserId,
-			})
+			const sessionInfo = await withDeadline(
+				{
+					label: 'session.get_session_info',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					session.getSessionInfo({
+						sessionId: args.session_id,
+						userId: owner.ownerUserId,
+					}),
+			)
 			const isPackageSession = sessionInfo.entity_type === 'package'
 			const progressTotal = isPackageSession ? 3 : 2
 			await reportCapabilityProgress(ctx.reportProgress, {
@@ -101,20 +113,27 @@ export const repoPublishSessionCapability = defineDomainCapability(
 				message:
 					'Running publish checks on the session tree — lint, typecheck, the works…',
 			})
-			const result = await session
-				.publishSession({
-					sessionId: args.session_id,
-					userId: owner.ownerUserId,
-					requestedByUserId: ctx.callerContext.user?.userId ?? null,
-					publisherRequest: ctx.callerContext.request ?? null,
-					rebuildPackageArtifacts: false,
-					expectedPackageScope: isPackageSession ? owner.ownerScope : undefined,
-					privateVisibilityChangeConfirmed:
-						args.confirm_private_visibility_change,
-				})
-				.catch((error: unknown) => {
-					throw toPublishComputeLimitCallerError(error)
-				})
+			const result = await withDeadline(
+				{
+					label: 'session.publish_session',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() =>
+					session.publishSession({
+						sessionId: args.session_id,
+						userId: owner.ownerUserId,
+						requestedByUserId: ctx.callerContext.user?.userId ?? null,
+						publisherRequest: ctx.callerContext.request ?? null,
+						rebuildPackageArtifacts: false,
+						expectedPackageScope: isPackageSession
+							? owner.ownerScope
+							: undefined,
+						privateVisibilityChangeConfirmed:
+							args.confirm_private_visibility_change,
+					}),
+			).catch((error: unknown) => {
+				throw toPublishComputeLimitCallerError(error)
+			})
 			if (result.status === 'ok') {
 				if (isPackageSession) {
 					await reportCapabilityProgress(ctx.reportProgress, {
@@ -344,7 +363,8 @@ async function settleFailedSessionRebuild(input: {
 			failedCommit: input.failedCommit,
 			sentryScope: 'repoPublishSession.restore-after-rebuild-failure',
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('settle-failed-session-rebuild', error)
 		// The settle reported its own failure; the caller needs the rebuild's.
 		return input.error
 	}
@@ -394,6 +414,7 @@ async function absorbForkUpstreamAfterPublish(input: {
 		) {
 			return null
 		}
+		reportHandledError('absorb-fork-upstream-after-publish', error)
 		return `Published, but the behind-upstream banner did not clear: ${getErrorMessage(error)}. Retry repoPublishSession with absorbed_upstream_commit.`
 	}
 }

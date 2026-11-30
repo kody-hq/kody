@@ -13,6 +13,7 @@
  * manual+Stripe plan. Max is manual-only and has no Discord role.
  */
 
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parseStripePlanName, type PlanName } from '#universal/plans.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
@@ -211,7 +212,7 @@ export async function maybeJoinOfficialDiscordGuild(input: {
 		return { status: 'error', message }
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error)
-		console.warn('Failed to join official Kody Discord:', message)
+		console.warn('Failed to join official Kody Discord:', error)
 		return { status: 'error', message }
 	}
 }
@@ -285,6 +286,7 @@ async function callDiscordMemberRoleApi(input: {
 			message: `Discord member-role ${input.method} failed (${response.status}).`,
 		}
 	} catch (error) {
+		reportHandledError('request-discord-member-roles', error)
 		const message = error instanceof Error ? error.message : String(error)
 		return { status: 'error', message }
 	}
@@ -501,7 +503,7 @@ export async function maybeSyncDiscordGuildRolesForUser(input: {
 		})
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error)
-		console.warn('Failed to sync Kody Discord guild roles:', message)
+		console.warn('Failed to sync Kody Discord guild roles:', error)
 		const result = { status: 'error' as const, message }
 		return { member: result, plan: result }
 	}

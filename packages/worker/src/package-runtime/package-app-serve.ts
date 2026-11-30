@@ -146,6 +146,10 @@ import {
 	hasLocalPackageAppRuntimeBridge,
 	packageAppRuntimeForwardUnavailableMessage,
 } from '#worker/runtime-worker-service.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type PackageAppServeOwner = {
 	userId: OwnerId
@@ -1205,17 +1209,24 @@ async function servePackageAppRequestWithId(input: {
 					}),
 				}
 			}
-			const connected = await packageRealtimeSessionRpc({
-				env,
-				userId: owner.userId,
-				packageId: savedPackage.id,
-				kodyId: savedPackage.kodyId,
-				sourceId: savedPackage.sourceId,
-				baseUrl,
-			}).connect(
-				createPackageCodeRequest(request, request.url, { cookiePrefix }),
-				packageRealtimePath.facet,
-				connectOptions,
+			const connected = await withDeadline(
+				{
+					label: 'package_realtime_session.connect',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					packageRealtimeSessionRpc({
+						env,
+						userId: owner.userId,
+						packageId: savedPackage.id,
+						kodyId: savedPackage.kodyId,
+						sourceId: savedPackage.sourceId,
+						baseUrl,
+					}).connect(
+						createPackageCodeRequest(request, request.url, { cookiePrefix }),
+						packageRealtimePath.facet,
+						connectOptions,
+					),
 			)
 			const filtered = filterPackageAppSetCookies(connected, cookiePrefix)
 			logPackageAppSetCookieNamesDropped({

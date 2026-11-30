@@ -29,6 +29,7 @@ import {
 import { deleteMemoryVector } from './memory-vectorize.ts'
 import { listMemoriesByUserIdPage, updateMemory } from './repo.ts'
 import type { McpMemoryRow } from './types.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 const defaultOrgPageSize = 20
 const defaultMemoryPageSize = 50
@@ -101,7 +102,8 @@ async function tryDeleteMemoryVector(
 		try {
 			await deleteMemoryVector(env, memoryId)
 			return true
-		} catch {
+		} catch (error) {
+			reportHandledError('try-delete-memory-vector', error)
 			// Retry below; caller surfaces a warning if all attempts fail.
 		}
 	}

@@ -1,3 +1,5 @@
+import { isGitObjectNotFoundError } from './isomorphic-git-fs.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { listOwnerIdsPendingDeletion } from '#worker/account/owner-deletion-state.ts'
@@ -22,6 +24,10 @@ import { loadIsomorphicGit } from './isomorphic-git-lazy.ts'
 import { syncWorkspaceFiles } from './published-source-sync.ts'
 import { listRepoSessionsBySource, updateRepoSession } from './repo-sessions.ts'
 import type { EntitySourceRow } from './types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Repair for package sources whose `published_commit` is not reachable from
@@ -137,12 +143,21 @@ async function inspectRemote(input: {
 	if (!repo) {
 		throw new Error(`Artifact repo "${input.source.repo_id}" was not found.`)
 	}
-	const info = await repo.info()
+	const info = await withDeadline(
+		{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+		() => repo.info(),
+	)
 	if (!info?.remote) {
 		throw new Error('Artifact repo remote URL is unavailable.')
 	}
 	const token = (
-		await repo.createToken(input.scope, input.scope === 'write' ? 1800 : 300)
+		await withDeadline(
+			{
+				label: 'artifacts.create_token',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => repo.createToken(input.scope, input.scope === 'write' ? 1800 : 300),
+		)
 	).plaintext
 	const defaultBranch = info.defaultBranch || 'main'
 	const refs = (
@@ -186,15 +201,19 @@ async function inspectRemote(input: {
 			remote: 'origin',
 			url: buildAuthenticatedArtifactsRemote({ remote: info.remote, token }),
 		})
-		await git.fetch({
-			fs: next.fs,
-			http,
-			dir: next.dir,
-			remote: 'origin',
-			singleBranch: false,
-			tags: false,
-			onAuth: () => auth,
-		})
+		await withDeadline(
+			{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+			() =>
+				git.fetch({
+					fs: next.fs,
+					http,
+					dir: next.dir,
+					remote: 'origin',
+					singleBranch: false,
+					tags: false,
+					onAuth: () => auth,
+				}),
+		)
 		return next
 	})
 	let reachable = false
@@ -205,7 +224,10 @@ async function inspectRemote(input: {
 			oid: input.publishedCommit,
 		})
 		reachable = true
-	} catch {
+	} catch (error) {
+		if (!isGitObjectNotFoundError(error)) {
+			reportHandledError('published-commit-ref-repair-read-commit', error)
+		}
 		reachable = false
 	}
 	return {
@@ -598,6 +620,7 @@ export async function runPublishedCommitRefRepair(input: {
 				...repaired,
 			})
 		} catch (error) {
+			reportHandledError('run-published-commit-ref-repair-source', error)
 			result.failed += 1
 			result.outcomes.push({
 				...base,

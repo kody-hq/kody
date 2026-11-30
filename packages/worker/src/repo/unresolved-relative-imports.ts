@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { scannableModuleFilePattern } from '#worker/credentials/module-placeholder-scan.ts'
 import { collectModuleImportNodes } from '#worker/package-runtime/import-specifiers.ts'
 import {
@@ -51,7 +52,8 @@ export async function collectUnbundleableImports(input: {
 		try {
 			imports = (await collectModuleImportNodes(source, { filePath }))
 				.literalImports
-		} catch {
+		} catch (error) {
+			reportHandledError('collect-unbundleable-imports-parse', error)
 			continue
 		}
 		for (const node of imports) {

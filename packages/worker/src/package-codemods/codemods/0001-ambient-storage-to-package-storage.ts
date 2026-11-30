@@ -5,6 +5,7 @@ import type {
 	PackageCodemodFinding,
 	PackageCodemodTransformResult,
 } from '../types.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export const ambientStorageToPackageStorageCodemodId =
 	'0001-ambient-storage-to-package-storage'
@@ -94,7 +95,8 @@ function isTypeDeclarationFilePath(path: string) {
 async function parseProgram(source: string): Promise<AstNode | null> {
 	try {
 		return (await parseModuleSource(source)) as unknown as AstNode
-	} catch {
+	} catch (error) {
+		reportHandledError('codemod-0001-parse-program', error)
 		return null
 	}
 }

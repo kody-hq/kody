@@ -15,6 +15,10 @@ import {
 	repoEditFilesInputSchema,
 	repoEditFilesOutputSchema,
 } from './repo-shared.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const fileLevelApiNote =
 	'This is the file-level repo session API: use `repoRebaseSession` to merge from the published default branch. There is no git-command channel; branch, checkout, and remote operations are not available in sessions (use the git lane via `packageGetGitRemote` for full git).'
@@ -59,62 +63,69 @@ export const repoEditFilesCapability = defineDomainCapability(
 			})
 			let result
 			try {
-				result = await repoSessionRpc(ctx.env, args.session_id).applyEdits({
-					sessionId: args.session_id,
-					userId: ownerId,
-					edits: args.edits.map((edit) => {
-						switch (edit.kind) {
-							case 'write':
-								return {
-									kind: 'write' as const,
-									path: edit.path,
-									content: edit.content,
+				result = await withDeadline(
+					{
+						label: 'repo_session.apply_edits',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						repoSessionRpc(ctx.env, args.session_id).applyEdits({
+							sessionId: args.session_id,
+							userId: ownerId,
+							edits: args.edits.map((edit) => {
+								switch (edit.kind) {
+									case 'write':
+										return {
+											kind: 'write' as const,
+											path: edit.path,
+											content: edit.content,
+										}
+									case 'replace':
+										return {
+											kind: 'replace' as const,
+											path: edit.path,
+											search: edit.search,
+											replacement: edit.replacement,
+											options: edit.options
+												? {
+														caseSensitive: edit.options.case_sensitive,
+														regex: edit.options.regex,
+														wholeWord: edit.options.whole_word,
+														contextBefore: edit.options.context_before,
+														contextAfter: edit.options.context_after,
+														maxMatches: edit.options.max_matches,
+														spaces: edit.options.spaces,
+													}
+												: undefined,
+										}
+									case 'writeJson':
+										return {
+											kind: 'writeJson' as const,
+											path: edit.path,
+											value: edit.value,
+											options: edit.options,
+										}
+									case 'delete':
+										return {
+											kind: 'delete' as const,
+											path: edit.path,
+										}
+									case 'move':
+										return {
+											kind: 'move' as const,
+											path: edit.path,
+											to: edit.to,
+										}
+									default: {
+										const exhaustive: never = edit
+										return exhaustive
+									}
 								}
-							case 'replace':
-								return {
-									kind: 'replace' as const,
-									path: edit.path,
-									search: edit.search,
-									replacement: edit.replacement,
-									options: edit.options
-										? {
-												caseSensitive: edit.options.case_sensitive,
-												regex: edit.options.regex,
-												wholeWord: edit.options.whole_word,
-												contextBefore: edit.options.context_before,
-												contextAfter: edit.options.context_after,
-												maxMatches: edit.options.max_matches,
-												spaces: edit.options.spaces,
-											}
-										: undefined,
-								}
-							case 'writeJson':
-								return {
-									kind: 'writeJson' as const,
-									path: edit.path,
-									value: edit.value,
-									options: edit.options,
-								}
-							case 'delete':
-								return {
-									kind: 'delete' as const,
-									path: edit.path,
-								}
-							case 'move':
-								return {
-									kind: 'move' as const,
-									path: edit.path,
-									to: edit.to,
-								}
-							default: {
-								const exhaustive: never = edit
-								return exhaustive
-							}
-						}
-					}),
-					dryRun: args.dry_run,
-					rollbackOnError: args.rollback_on_error,
-				})
+							}),
+							dryRun: args.dry_run,
+							rollbackOnError: args.rollback_on_error,
+						}),
+				)
 			} catch (error) {
 				// Structural delete/move validation and directory edit targets
 				// are caller-correctable. DO RPC may lose Error subclass

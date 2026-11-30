@@ -448,9 +448,7 @@ export async function pruneSoftDeleted(input: {
 			})
 		} catch (error) {
 			failed += 1
-			const message = redactPurgeFailureDetail(
-				error instanceof Error ? error.message : String(error),
-			)
+			const message = redactedPurgeFailureMessage(error)
 			const cleanupErrors = purgeFailureDetails(error)
 			const lane = candidate.legacy ? 'legacy_deletion_finish' : 'soft_delete'
 			console.warn(
@@ -458,7 +456,7 @@ export async function pruneSoftDeleted(input: {
 					message: 'soft_delete_purge_candidate_failed',
 					kind: candidate.kind,
 					lane,
-					error: message,
+					error: redactedPurgeFailureMessage(error),
 					cleanupErrors,
 				}),
 			)
@@ -511,4 +509,10 @@ export async function pruneSoftDeleted(input: {
 		timeBudgetExhausted,
 		outcomes,
 	}
+}
+
+function redactedPurgeFailureMessage(error: unknown) {
+	return redactPurgeFailureDetail(
+		error instanceof Error ? error.message : String(error),
+	)
 }

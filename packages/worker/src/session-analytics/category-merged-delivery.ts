@@ -1,5 +1,9 @@
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocations/admin-package-subscriptions.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const sessionCategoryMergedTopic = 'session.category.merged'
 
@@ -107,10 +111,14 @@ export async function enqueueSessionCategoryMerged(input: {
 	const queue = input.env.PACKAGE_EVENTS_DISPATCH_QUEUE
 	if (queue) {
 		try {
-			await queue.send({
-				kind: sessionCategoryMergedQueueMessageKind,
-				event: input.event,
-			} satisfies SessionCategoryMergedQueueMessage)
+			await withDeadline(
+				{ label: 'queue.send', timeoutMs: outboundTimeoutMs.queue },
+				() =>
+					queue.send({
+						kind: sessionCategoryMergedQueueMessageKind,
+						event: input.event,
+					} satisfies SessionCategoryMergedQueueMessage),
+			)
 			return
 		} catch (error) {
 			// Subscribers lose the retries and the dead letter: the merge gets

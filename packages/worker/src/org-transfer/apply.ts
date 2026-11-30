@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { requirePackageIdFromJobId } from '#worker/jobs/package-job-id.ts'
 import type {
@@ -512,9 +513,18 @@ async function applyUnderLease(input: {
 				pinnedWipeStatements: pinnedWipes.statements,
 			}),
 		)
-		await audit.deliver().catch(() => {})
-		await pinnedWipes.afterCommit().catch(() => {})
+		await audit
+			.deliver()
+			.catch((error: unknown) =>
+				reportHandledError('deliver-org-transfer-audit', error),
+			)
+		await pinnedWipes
+			.afterCommit()
+			.catch((error: unknown) =>
+				reportHandledError('wipe-org-transfer-pinned-connections', error),
+			)
 	} catch (error) {
+		reportHandledError('apply-org-transfer-step', error)
 		const failedUndo = await runCompensations(compensations)
 		return notApplied({
 			mode: 'apply',

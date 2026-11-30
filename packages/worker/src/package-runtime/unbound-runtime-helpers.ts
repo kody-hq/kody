@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parseModuleSource } from '#worker/module-source.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import {
@@ -342,7 +343,8 @@ async function collectRuntimeImportBindings(
 	let program: unknown
 	try {
 		program = await parseModuleSource(source)
-	} catch {
+	} catch (error) {
+		reportHandledError('collect-runtime-import-bindings-parse', error)
 		return []
 	}
 	const bindings: Array<RuntimeImportBinding> = []

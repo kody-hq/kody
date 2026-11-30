@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { recordMarketingVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
 import { onEmailVerified } from '#worker/identity/email-verified.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
@@ -44,6 +45,10 @@ import {
 	reserveGuestClaim,
 	type GuestAccount,
 } from './guest-accounts.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type GuestClaimErrorCode =
 	| 'already_claimed'
@@ -140,7 +145,10 @@ async function withGuestClaimReservation<T>(
 		}
 		return await claim(attemptId)
 	} catch (error) {
-		await releaseGuestClaim(db, { personId, attemptId }).catch(() => false)
+		await releaseGuestClaim(db, { personId, attemptId }).catch(
+			(error: unknown) =>
+				reportHandledError('release-guest-claim-after-failure', error),
+		)
 		throw error
 	}
 }
@@ -499,10 +507,24 @@ async function moveRunHistory(
 	let afterId: string | null = null
 	let moved = 0
 	for (let page = 0; page < 400; page++) {
-		const batch = await from.exportRunHistoryPage({ afterId, limit: 50 })
+		const batch = await withDeadline(
+			{
+				label: 'from.export_run_history_page',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => from.exportRunHistoryPage({ afterId, limit: 50 }),
+		)
 		if (batch.runs.length > 0) {
 			await beforeWrite()
-			moved += (await to.importRunHistory(batch)).imported
+			moved += (
+				await withDeadline(
+					{
+						label: 'to.import_run_history',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => to.importRunHistory(batch),
+				)
+			).imported
 		}
 		if (!batch.nextAfterId) break
 		afterId = batch.nextAfterId
@@ -864,7 +886,14 @@ export async function guestClaimCounts(
 		),
 		countOr0(
 			'runs',
-			async () => runLogRpc({ env, userId: orgId as never }).countRunHistory(),
+			async () =>
+				withDeadline(
+					{
+						label: 'run_log.count_run_history',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => runLogRpc({ env, userId: orgId as never }).countRunHistory(),
+				),
 			{ quiet: true },
 		),
 	])
