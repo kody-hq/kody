@@ -264,8 +264,13 @@ test('fixture changes that ship change the fingerprint', () => {
 		const electron = repo.commit('electron bump')
 		repo.write('patches/ignore+7.0.5.patch', 'diff\n')
 		const patched = repo.commit('patch a CLI dependency')
-		for (const head of [desktop, cli, electron, patched]) {
-			const result = inRepo(repo.dir, () => compareShipInputs(base, head))
+		for (const [from, head] of [
+			[base, desktop],
+			[desktop, cli],
+			[cli, electron],
+			[electron, patched],
+		]) {
+			const result = inRepo(repo.dir, () => compareShipInputs(from, head))
 			assert.equal(result.changed, true)
 			assert.equal(result.bundledOnly, false)
 		}
