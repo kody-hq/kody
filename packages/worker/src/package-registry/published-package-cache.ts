@@ -1,5 +1,6 @@
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import * as Clock from 'effect/Clock'
-import * as Deferred from 'effect/Deferred'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Option from 'effect/Option'
@@ -43,7 +44,7 @@ export const promiseLruCacheInFlightWaitMs = 5_000
 
 type PromiseLruCacheEntry<T> = {
 	expiresAt: number
-	pending: Deferred.Deferred<T, unknown>
+	pending: Promise<Exit.Exit<T, unknown>>
 	/** Set once `pending` resolves; hits are served from it, not `pending`. */
 	settled: { value: T } | null
 	bytes: number
@@ -267,9 +268,13 @@ export class PromiseLruCache<T> {
 	) {
 		return Effect.gen({ self: this }, function* () {
 			const now = yield* Clock.currentTimeMillis
+			// A Deferred would resume waiters synchronously in the owner's
+			// request, which cannot enter another request's Effect async context.
+			const { promise: pending, resolve: settle } =
+				Promise.withResolvers<Exit.Exit<T, unknown>>()
 			const entry: PromiseLruCacheEntry<T> = {
 				expiresAt: now + this.ttlMs,
-				pending: Deferred.makeUnsafe(),
+				pending,
 				settled: null,
 				bytes: 0,
 				lastUsed: 0,
@@ -280,7 +285,7 @@ export class PromiseLruCache<T> {
 			this.enforceLimit()
 			return yield* work.pipe(
 				Effect.onExit((exit) =>
-					Effect.gen({ self: this }, function* () {
+					Effect.sync(() => {
 						if (Exit.isSuccess(exit) && this.retainSettled) {
 							entry.settled = { value: exit.value }
 							this.recordSize(key, entry, exit.value)
@@ -290,7 +295,7 @@ export class PromiseLruCache<T> {
 						) {
 							this.delete(key)
 						}
-						yield* Deferred.done(entry.pending, exit)
+						settle(exit)
 					}),
 				),
 			)
@@ -356,12 +361,16 @@ export class PromiseLruCache<T> {
 		retried: boolean,
 	): Effect.Effect<T, unknown> {
 		return Effect.gen({ self: this }, function* () {
-			const pending = Deferred.await(entry.pending)
-			const value = yield* (
-				Number.isFinite(this.inFlightWaitMs)
-					? pending.pipe(Effect.timeoutOption(this.inFlightWaitMs))
-					: pending.pipe(Effect.map(Option.some))
-			).pipe(Effect.catchCause(() => Effect.succeed(Option.none())))
+			const value = yield* outbound(
+				'publishedPackageCache.waitForInFlight',
+				() => entry.pending,
+				{ timeout: Duration.millis(this.inFlightWaitMs) },
+			).pipe(
+				Effect.map((exit) =>
+					Exit.isSuccess(exit) ? Option.some(exit.value) : Option.none(),
+				),
+				Effect.catch(() => Effect.succeed(Option.none())),
+			)
 			if (Option.isSome(value)) return value.value
 
 			if (this.cache.get(input.cacheKey) === entry) this.delete(input.cacheKey)

@@ -9,6 +9,7 @@ import {
 	type PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
 /**
@@ -54,15 +55,16 @@ export function personalOrgIdForPerson(user: {
  * (KODY-BF): sequential `credential(key)` opens on a queue consumer re-use
  * one users SELECT without caching across requests or other users.
  */
-const inflightPersonalOrgIds = new WeakMap<
-	D1Database,
-	Map<string, Effect.Effect<OwnerId, unknown>>
->()
+const inflightPersonalOrgIds = createPromiseLruCacheByBinding<OwnerId>({
+	retainSettled: false,
+	ttlMs: Infinity,
+	limit: Infinity,
+})
 
-const personalOrgIdByRequest = new WeakMap<
-	RequestContext,
-	Map<string, Effect.Effect<OwnerId, unknown>>
->()
+const personalOrgIdByRequest = createPromiseLruCacheByBinding<OwnerId>({
+	ttlMs: Infinity,
+	limit: Infinity,
+})
 
 /**
  * Resolve personal org id when only a person id and DB are available (no
@@ -80,26 +82,10 @@ export const loadPersonalOrgIdForPerson = Effect.fn(
 	request?: RequestContext | null,
 ): Effect.fn.Return<OwnerId, unknown> {
 	if (!request) return yield* loadPersonalOrgIdForPersonInflight(db, personId)
-	let byPerson = personalOrgIdByRequest.get(request)
-	if (!byPerson) {
-		byPerson = new Map()
-		personalOrgIdByRequest.set(request, byPerson)
-	}
-	const cached = byPerson.get(personId)
-	if (cached != null) return yield* cached
-	const pending: Effect.Effect<OwnerId, unknown> = yield* Effect.cached(
-		loadPersonalOrgIdForPersonInflight(db, personId).pipe(
-			Effect.onExit((exit) =>
-				Effect.sync(() => {
-					if (exit._tag === 'Failure' && byPerson.get(personId) === pending) {
-						byPerson.delete(personId)
-					}
-				}),
-			),
-		),
-	)
-	byPerson.set(personId, pending)
-	return yield* pending
+	return yield* personalOrgIdByRequest.for(request).getOrCreate({
+		cacheKey: personId,
+		create: () => loadPersonalOrgIdForPersonInflight(db, personId),
+	})
 })
 
 const loadPersonalOrgIdForPersonInflight = Effect.fn(
@@ -108,24 +94,10 @@ const loadPersonalOrgIdForPersonInflight = Effect.fn(
 	db: D1Database,
 	personId: PersonId,
 ): Effect.fn.Return<OwnerId, unknown> {
-	let inflight = inflightPersonalOrgIds.get(db)
-	if (!inflight) {
-		inflight = new Map()
-		inflightPersonalOrgIds.set(db, inflight)
-	}
-	const existing = inflight.get(personId)
-	if (existing != null) return yield* existing
-	const pending: Effect.Effect<OwnerId, unknown> = yield* Effect.cached(
-		readPersonalOrgIdForPerson(db, personId).pipe(
-			Effect.ensuring(
-				Effect.sync(() => {
-					if (inflight.get(personId) === pending) inflight.delete(personId)
-				}),
-			),
-		),
-	)
-	inflight.set(personId, pending)
-	return yield* pending
+	return yield* inflightPersonalOrgIds.for(db).getOrCreate({
+		cacheKey: personId,
+		create: () => readPersonalOrgIdForPerson(db, personId),
+	})
 })
 
 /**
@@ -137,7 +109,7 @@ export function forgetPersonalOrgIdForPerson(
 	db: D1Database,
 	personId: PersonId,
 ) {
-	inflightPersonalOrgIds.get(db)?.delete(personId)
+	inflightPersonalOrgIds.for(db).delete(personId)
 }
 
 const readPersonalOrgIdForPerson = Effect.fn(
