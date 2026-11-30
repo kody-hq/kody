@@ -124,7 +124,6 @@ test('tracked dangling or escaping symlinks are rejected unless .kodyignore excl
 			},
 		)
 
-		// Unignored symlink pointing outside the package is rejected with the outside-the-repo wording.
 		await rm(join(root, 'src/dangling'))
 		const outsideTarget = join(outside, 'secret.txt')
 		await writeFile(outsideTarget, 'outside\n')

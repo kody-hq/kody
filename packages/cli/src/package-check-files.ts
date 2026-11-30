@@ -59,7 +59,8 @@ async function gitTopLevel(root: string): Promise<string | null> {
 }
 
 function isMissingPathError(error: unknown) {
-	return (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
+	const code = (error as NodeJS.ErrnoException | null)?.code
+	return code === 'ENOENT' || code === 'ENOTDIR'
 }
 
 async function walkFiles(root: string, dir = root): Promise<Array<string>> {
