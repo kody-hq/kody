@@ -37,6 +37,7 @@ import { adminRepoPushQueueCostCapability } from './admin-repo-push-queue-cost.t
 import { adminPackageAppHostMigrationOwnerNoticeCapability } from './admin-package-app-host-migration-owner-notice.ts'
 import { adminPackageCodemodApplyCapability } from './admin-package-codemod-apply.ts'
 import { adminPackageCodemodDryRunCapability } from './admin-package-codemod-dry-run.ts'
+import { adminPackageCodemodKodyCommitReportCapability } from './admin-package-codemod-kody-commit-report.ts'
 import { adminPackageCodemodOwnerNoticeCapability } from './admin-package-codemod-owner-notice.ts'
 import { adminPackageCodemodRevertCapability } from './admin-package-codemod-revert.ts'
 import { adminPackageCodemodScanCapability } from './admin-package-codemod-scan.ts'
@@ -244,6 +245,7 @@ export const adminDomain = defineDomain({
 		adminPackageCodemodDryRunCapability,
 		adminPackageCodemodApplyCapability,
 		adminPackageCodemodRevertCapability,
+		adminPackageCodemodKodyCommitReportCapability,
 		adminPackageCodemodOwnerNoticeCapability,
 		adminPackageAppHostMigrationOwnerNoticeCapability,
 		adminPublishedImportableArtifactBackfillCapability,

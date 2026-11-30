@@ -1,4 +1,7 @@
 /** @jsxImportSource @emotion/react */
+import { useHotkeys } from '@tanstack/react-hotkeys'
+import { appHotkeys } from '../commands/hotkeys.ts'
+import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { ContextMenuSurface } from '../components/context-menu-surface.tsx'
 import { createPortal } from 'react-dom'
 import { useCallback, useContext, useRef, useState } from 'react'
@@ -37,6 +40,7 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 
 	const dialog = useRef<HTMLDialogElement>(null)
 	const viewport = useRef<HTMLDivElement>(null)
+	const surface = useRef<HTMLDivElement>(null)
 	const image = useRef<HTMLImageElement>(null)
 	const [size, setSize] = useState({ width: 0, height: 0 })
 	const [bounds, setBounds] = useState({ width: 0, height: 0 })
@@ -153,6 +157,30 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 		setFullscreen((value) => !value)
 	}
 
+	useHotkeys(
+		[
+			{
+				hotkey: appHotkeys['image.zoomIn'],
+				callback: () => zoom(scale * 1.25),
+			},
+			{
+				hotkey: appHotkeys['image.zoomInEquals'],
+				callback: () => zoom(scale * 1.25),
+			},
+			{
+				hotkey: appHotkeys['image.zoomOut'],
+				callback: () => zoom(scale / 1.25),
+			},
+			{ hotkey: appHotkeys['image.fit'], callback: () => resetFit() },
+			{ hotkey: appHotkeys['image.actual'], callback: () => zoom(1) },
+			{
+				hotkey: appHotkeys['image.fullscreen'],
+				callback: () => toggleFullscreen(),
+			},
+		],
+		{ target: surface },
+	)
+
 	function resetFit() {
 		anchor.current = null
 		setMode('fit')
@@ -192,16 +220,7 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 			}}
 		>
 			<div
-				onKeyDown={(event) => {
-					if (event.ctrlKey || event.metaKey || event.altKey) return
-					if (event.key === '+' || event.key === '=') zoom(scale * 1.25)
-					else if (event.key === '-') zoom(scale / 1.25)
-					else if (event.key === '0') resetFit()
-					else if (event.key === '1') zoom(1)
-					else if (event.key.toLowerCase() === 'f') void toggleFullscreen()
-					else return
-					event.preventDefault()
-				}}
+				ref={surface}
 				css={{
 					flex: 1,
 					minHeight: 0,
@@ -446,6 +465,7 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 	)
 	return (
 		<>
+			<ShortcutContext id="image" />
 			{/* oxlint-disable-next-line kody-custom/no-raw-dialog -- full-screen image viewer owns its own chrome and keyboard paging. */}
 			<dialog
 				ref={dialogRef}

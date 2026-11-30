@@ -39,6 +39,11 @@ import {
 } from '#worker/package-runtime/package-app-authority.ts'
 import { assertPackageSourceOverwriteAllowed } from './source-safety-policy.ts'
 import {
+	describeKodyAuthoredCommit,
+	describeMergeBeforePush,
+	getKodyAuthoredPublishedCommit,
+} from '#worker/package-codemods/kody-commit.ts'
+import {
 	createInlinePublishHeavyWork,
 	type PublishHeavyWork,
 } from './publish-work.ts'
@@ -486,12 +491,25 @@ export async function publishFromExternalRef(input: {
 		})
 		if (!isFastForward && !input.allowForce) {
 			await input.releaseCloneGitObjects?.()
+			const kodyCommit =
+				source.entity_kind === 'package'
+					? await getKodyAuthoredPublishedCommit(input.env.APP_DB, {
+							userId: source.user_id,
+							packageId: source.entity_id,
+							publishedCommit: source.published_commit,
+						})
+					: null
 			return {
 				status: 'not_fast_forward',
 				previous_commit: source.published_commit,
 				published_commit: input.newCommit,
-				message:
-					'The external Artifacts HEAD is not a descendant of the current published commit. Retry only after satisfying the package source safety gate and setting allow_force with explicit destructive overwrite confirmation.',
+				message: [
+					`The external Artifacts HEAD is not a descendant of the current published commit ${source.published_commit}.`,
+					kodyCommit
+						? describeKodyAuthoredCommit(kodyCommit)
+						: describeMergeBeforePush(source.published_commit),
+					'Replacing it instead needs the package source safety gate and allow_force with explicit destructive overwrite confirmation.',
+				].join(' '),
 			}
 		}
 		if (!isFastForward) {

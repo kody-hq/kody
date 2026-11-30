@@ -4,11 +4,13 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import type * as KodyCommit from '#worker/package-codemods/kody-commit.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { KODY_DESCRIPTION_MAX_LENGTH } from '#worker/package-registry/types.ts'
 
 const mockModule = vi.hoisted(() => ({
+	getKodyAuthoredPublishedCommit: vi.fn(async () => null as unknown),
 	getSavedPackageById: vi.fn(),
 	resolveSavedPackageRef: vi.fn(),
 	getEntitySourceByIdForUser: vi.fn(),
@@ -18,6 +20,11 @@ const mockModule = vi.hoisted(() => ({
 	createStubSavedPackage: vi.fn(),
 	resolvePackageOwnerContext: vi.fn(),
 	listServerRefs: vi.fn(),
+}))
+
+vi.mock('#worker/package-codemods/kody-commit.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof KodyCommit>()),
+	getKodyAuthoredPublishedCommit: mockModule.getKodyAuthoredPublishedCommit,
 }))
 
 vi.mock('#worker/repo/isomorphic-git-lazy.ts', () => ({

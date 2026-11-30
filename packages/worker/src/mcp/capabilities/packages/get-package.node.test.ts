@@ -3,10 +3,12 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import type * as KodyCommit from '#worker/package-codemods/kody-commit.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import type * as SecretsService from '#mcp/secrets/service.ts'
 
 const mockModule = vi.hoisted(() => ({
+	getKodyAuthoredPublishedCommit: vi.fn(async () => null as unknown),
 	getSavedPackageWithCommunityProvenanceById: vi.fn(),
 	loadPackageSourceBySourceId: vi.fn(),
 	loadServingPackageSourceBySourceId: vi.fn(),
@@ -15,6 +17,11 @@ const mockModule = vi.hoisted(() => ({
 	listPackageSecretsByPackageIds: vi.fn<
 		typeof SecretsService.listPackageSecretsByPackageIds
 	>(async () => new Map()),
+}))
+
+vi.mock('#worker/package-codemods/kody-commit.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof KodyCommit>()),
+	getKodyAuthoredPublishedCommit: mockModule.getKodyAuthoredPublishedCommit,
 }))
 
 vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
@@ -501,5 +508,21 @@ test('packageGet reports the serving commit apart from a commit held for approva
 		serving_commit: 'commit-held',
 		held_commit: null,
 		approval_url: null,
+		kody_commit: null,
+	})
+
+	mockModule.getKodyAuthoredPublishedCommit.mockResolvedValueOnce({
+		commit: 'commit-held',
+		codemod_id: '0014-seal-credential-stamps',
+		written_at: '2026-10-16T00:00:00.000Z',
+	})
+	expect(await getPackage()).toMatchObject({
+		kody_commit: {
+			commit: 'commit-held',
+			codemod_id: '0014-seal-credential-stamps',
+			message: expect.stringContaining(
+				'git merge --allow-unrelated-histories commit-held',
+			),
+		},
 	})
 })

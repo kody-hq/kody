@@ -1,4 +1,7 @@
 /** @jsxImportSource @emotion/react */
+import { useHotkeys } from '@tanstack/react-hotkeys'
+import { appHotkeys } from '../commands/hotkeys.ts'
+import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { fieldDescriptionCss } from '#universal/styles/style-primitives.ts'
 import { Button } from '../components/button.tsx'
 import { uiState, uiContext, sendUiEvent } from '#client/ui-actor.ts'
@@ -381,6 +384,43 @@ export function AccountAvatarEditor({
 	const maximum = box ? maxScale(box) : 1
 	const canZoom = maximum - cover > 0.001
 	const busy = status === 'decoding' || status === 'applying'
+	function pan(x: number, y: number) {
+		const current = bounds()
+		if (current)
+			updateTransform(panBy(current, geometry.current.transform, x, y))
+	}
+	useHotkeys(
+		[
+			{ hotkey: appHotkeys['avatar.panLeft'], callback: () => pan(panStep, 0) },
+			{
+				hotkey: appHotkeys['avatar.panRight'],
+				callback: () => pan(-panStep, 0),
+			},
+			{ hotkey: appHotkeys['avatar.panUp'], callback: () => pan(0, panStep) },
+			{
+				hotkey: appHotkeys['avatar.panDown'],
+				callback: () => pan(0, -panStep),
+			},
+			{
+				hotkey: appHotkeys['avatar.zoomIn'],
+				callback: () => zoom(transform.scale * zoomStep),
+			},
+			{
+				hotkey: appHotkeys['avatar.zoomInEquals'],
+				callback: () => zoom(transform.scale * zoomStep),
+			},
+			{
+				hotkey: appHotkeys['avatar.zoomOut'],
+				callback: () => zoom(transform.scale / zoomStep),
+			},
+			{
+				hotkey: appHotkeys['avatar.zoomOutUnderscore'],
+				callback: () => zoom(transform.scale / zoomStep),
+			},
+		],
+		// The zoom slider keeps its own arrow keys.
+		{ target: dialog, enabled: status === 'ready' },
+	)
 	return (
 		// oxlint-disable-next-line kody-custom/no-raw-dialog -- crop editor captures arrow and zoom keys on the dialog itself.
 		<dialog
@@ -393,33 +433,8 @@ export function AccountAvatarEditor({
 				event.preventDefault()
 				close()
 			}}
-			onKeyDown={(event) => {
-				if (
-					status !== 'ready' ||
-					(event.target instanceof HTMLInputElement &&
-						event.target.type === 'range')
-				)
-					return
-				const directions: Record<string, [number, number]> = {
-					ArrowLeft: [panStep, 0],
-					ArrowRight: [-panStep, 0],
-					ArrowUp: [0, panStep],
-					ArrowDown: [0, -panStep],
-				}
-				const delta = directions[event.key]
-				const current = bounds()
-				if (delta && current) {
-					event.preventDefault()
-					updateTransform(panBy(current, geometry.current.transform, ...delta))
-				} else if (event.key === '+' || event.key === '=') {
-					event.preventDefault()
-					zoom(transform.scale * zoomStep)
-				} else if (event.key === '-' || event.key === '_') {
-					event.preventDefault()
-					zoom(transform.scale / zoomStep)
-				}
-			}}
 		>
+			<ShortcutContext id="avatar" />
 			<div css={editorShellCss}>
 				<div css={editorCopyCss}>
 					<h3 id="avatar-editor-title" css={editorTitleCss}>

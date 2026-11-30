@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { ShortcutContext } from '../commands/shortcut-context.tsx'
+import { appHotkeys } from '../commands/hotkeys.ts'
 import {
 	useExternalInstanceSync,
 	useResourceLifetime,
@@ -349,11 +351,10 @@ export function WorkspacePageEditor({
 			setCommentRect(null)
 		}
 	}
-	useHotkey('Mod+Alt+M', commentSelection, {
+	useHotkey(appHotkeys['editor.comment'], commentSelection, {
 		target: canvas,
 		ignoreInputs: false,
 		enabled: !!onComment && !!collaboration,
-		meta: { name: 'Comment on selection' },
 	})
 	useResourceLifetime(() => {
 		if (!editor || !onComment || !collaboration) return () => {}
@@ -671,6 +672,7 @@ export function WorkspacePageEditor({
 					/>
 				)}
 				<div ref={canvas} css={documentCss}>
+					<ShortcutContext id="editor" />
 					{editor ? (
 						<EditorContent editor={editor} />
 					) : (

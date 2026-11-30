@@ -10,12 +10,13 @@ import {
 import { HotkeysProvider, useHotkey, useHotkeys } from '@tanstack/react-hotkeys'
 import { useLocation, useRouter } from '@tanstack/react-router'
 import { useShellData } from '../routes/__root.tsx'
-import { commandHotkeys, navigationHotkeys } from './hotkeys.ts'
+import { appHotkeys, navigationHotkeys } from './hotkeys.ts'
 import { ShortcutProvider } from './shortcut-provider.tsx'
 import { commandCatalog } from './catalog.ts'
 import { toast } from '#client/toast.ts'
 import { CommandContext } from './context.tsx'
 import { CommandDialog } from './dialog.tsx'
+import { ShortcutsDialog } from './shortcuts-dialog.tsx'
 import type { Command } from './model.ts'
 import { renderIcon } from '../components/icon.tsx'
 import { colors } from '#universal/styles/tokens.ts'
@@ -35,6 +36,7 @@ function CommandController({ children }: { children: ReactNode }) {
 	const { session } = useShellData()
 	const pathname = useLocation({ select: (location) => location.pathname })
 	const [open, setOpen] = useState(false)
+	const [shortcuts, setShortcuts] = useState(false)
 	const [registrations, setRegistrations] = useState<Record<string, Command[]>>(
 		{},
 	)
@@ -51,10 +53,32 @@ function CommandController({ children }: { children: ReactNode }) {
 		() => ({ open: () => setOpen(true), register }),
 		[register],
 	)
-	useHotkey(commandHotkeys['commands.open'], () => setOpen((value) => !value), {
+	useHotkey(appHotkeys['commands.open'], () => setOpen((value) => !value), {
 		requireReset: true,
 		enabled: !open,
 		ignoreInputs: 'auto',
+	})
+	useHotkey(
+		appHotkeys['shortcuts.open'],
+		() => {
+			// A modal dialog or fullscreen viewer covers everything outside it.
+			if (
+				!document.fullscreenElement &&
+				!document.querySelector('dialog:modal')
+			)
+				setShortcuts(true)
+		},
+		{ requireReset: true },
+	)
+	// The page's own search field when it has one, otherwise search and commands.
+	useHotkey(appHotkeys['search.focus'], () => {
+		const field = [
+			...document.querySelectorAll<HTMLInputElement>(
+				'main input[type="search"], main input[role="searchbox"]',
+			),
+		].find((input) => input.getClientRects().length > 0 && !input.disabled)
+		if (field) field.focus()
+		else setOpen(true)
 	})
 	const router = useRouter()
 	const slug =
@@ -68,14 +92,15 @@ function CommandController({ children }: { children: ReactNode }) {
 				(item) => item.kind === 'page' && item.title === title,
 			)
 			return {
-				hotkey: commandHotkeys[id],
+				hotkey: appHotkeys[id],
 				callback: () => {
 					if (command?.href)
 						void router
 							.navigate({ href: command.href })
 							.catch((error) => toast.error(String(error)))
 				},
-				options: { enabled: Boolean(command) && !open, ignoreInputs: true },
+				// Rebound chords with a modifier stay out of text fields too.
+				options: { enabled: Boolean(command), ignoreInputs: true },
 			}
 		}),
 	)
@@ -93,8 +118,15 @@ function CommandController({ children }: { children: ReactNode }) {
 						pathname={pathname}
 						pageCommands={Object.values(registrations).flat()}
 						onClose={() => setOpen(false)}
+						onShortcuts={() => {
+							setOpen(false)
+							setShortcuts(true)
+						}}
 					/>
 				</HotkeysProvider>
+			) : null}
+			{shortcuts ? (
+				<ShortcutsDialog onClose={() => setShortcuts(false)} />
 			) : null}
 		</CommandContext>
 	)
