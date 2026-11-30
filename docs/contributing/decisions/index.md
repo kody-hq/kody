@@ -52,6 +52,8 @@ Add new steering records to the steering list, not a catch-all numbered dump.
 
 ## Steering list
 
+- [0105: Promise + required helpers + lint, not Effect](./0105-promise-helpers-lint-not-effect.md)
+
 - [0104: Package apps act as a hidden publisher profile](./0104-package-apps-act-as-a-publisher-profile.md)
 
 - [0103: One general marketing opt-in](./0103-marketing-opt-in.md)
