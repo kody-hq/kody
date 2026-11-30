@@ -581,8 +581,12 @@ function hasMultipleSqlStatements(query: string) {
 }
 
 /**
- * True when `query` is a single SELECT / EXPLAIN / schema PRAGMA that the
- * read-only storage.sql contract accepts. Mutating SQL (and multi-statement
+ * True when `query` is a single SELECT (including `WITH ... SELECT`) /
+ * EXPLAIN / schema PRAGMA that the read-only storage.sql contract accepts.
+ * SQLite only lets WITH lead SELECT, INSERT, UPDATE, DELETE, or REPLACE, so a
+ * WITH statement is a read when no unquoted DML verb follows it. DO SQL has
+ * no `sqlite3_stmt_readonly` and refuses `PRAGMA query_only`, so the check
+ * classifies the statement text. Mutating SQL (and multi-statement
  * batches) return false even when the caller passed `writable: true`.
  * Comments before the statement do not change the answer.
  *
@@ -597,6 +601,7 @@ export function isReadOnlyStorageSqlQuery(query: string) {
 		return false
 	}
 	const normalized = maskSqlLiteralsAndComments(trimmed).trim().toLowerCase()
+	if (/^with[^a-z0-9_]/.test(normalized)) return !isStorageSqlWrite(trimmed)
 	return readOnlyStorageSqlPrefixes.some((prefix) =>
 		normalized.startsWith(prefix),
 	)
@@ -633,7 +638,7 @@ export function storageSqlNeedsWriteEntitlement(query: string) {
 }
 
 export const readOnlyStorageSqlDeniedMessage =
-	'Read-only storage.sql only allows a single SELECT, EXPLAIN, or schema PRAGMA statement. Pass writable: true to allow multi-statement or mutating queries.'
+	'Read-only storage.sql only allows a single SELECT (including WITH ... SELECT), EXPLAIN, or schema PRAGMA statement. Pass writable: true to allow multi-statement or mutating queries.'
 
 export function assertStorageSqlAllowed(
 	query: string,
