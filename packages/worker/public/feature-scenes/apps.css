@@ -329,24 +329,6 @@
 	animation: none !important;
 }
 
-/* Dark ink on the accent clears 4.5:1 in both themes; white on this purple does not. */
-.feature-detail .pw .pw-apx-form .run {
-	min-height: 44px;
-	margin-top: 0.35em;
-	border: 1px solid color-mix(in oklab, var(--pw-accent) 70%, #14080e);
-	background: var(--pw-accent);
-	color: #14080e;
-	font-weight: 750;
-}
-
-.feature-detail .pw .pw-apx-form .run:hover {
-	box-shadow: 0 0 0 0.2em color-mix(in oklab, var(--pw-accent) 35%, transparent);
-}
-
-.pw .pw-apx-detail .run:hover {
-	border-color: var(--pw-accent);
-}
-
 .pw .pw-apx-records,
 .pw .pw-apx-detail {
 	padding: 0.4em 0.85em 0;
@@ -378,7 +360,6 @@
 	margin-top: 0.7em;
 }
 
-.pw .pw-apx-detail .run,
 .pw .pw-apx-action-quiet {
 	border: 1px solid var(--pw-line);
 	background: var(--pw-surface);

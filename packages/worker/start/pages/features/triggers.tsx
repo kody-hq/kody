@@ -1,3 +1,4 @@
+import { Button } from '../../components/button.tsx'
 import { publicAsset } from '../../public-assets.ts'
 import { useState } from 'react'
 import { SiteLink } from '../../components/site-link.tsx'
@@ -58,7 +59,9 @@ export function TriggersFeature() {
 					</p>
 					<FeatureCtaLink href="/onboarding">Connect your agent</FeatureCtaLink>
 					<div className="controls trg-examples" aria-label="Example trigger">
-						<button
+						<Button
+							size="sm"
+							variant={selected === 'purchase' ? 'primary' : 'secondary'}
 							type="button"
 							aria-pressed={selected === 'purchase'}
 							onClick={() => {
@@ -68,8 +71,10 @@ export function TriggersFeature() {
 							}}
 						>
 							A purchase
-						</button>
-						<button
+						</Button>
+						<Button
+							size="sm"
+							variant={selected === 'issue' ? 'primary' : 'secondary'}
 							type="button"
 							aria-pressed={selected === 'issue'}
 							onClick={() => {
@@ -79,8 +84,10 @@ export function TriggersFeature() {
 							}}
 						>
 							An issue
-						</button>
-						<button
+						</Button>
+						<Button
+							size="sm"
+							variant={selected === 'email' ? 'primary' : 'secondary'}
 							type="button"
 							aria-pressed={selected === 'email'}
 							onClick={() => {
@@ -90,8 +97,10 @@ export function TriggersFeature() {
 							}}
 						>
 							An email
-						</button>
-						<button
+						</Button>
+						<Button
+							size="sm"
+							variant={selected === 'schedule' ? 'primary' : 'secondary'}
 							type="button"
 							aria-pressed={selected === 'schedule'}
 							onClick={() => {
@@ -101,7 +110,7 @@ export function TriggersFeature() {
 							}}
 						>
 							A daily check
-						</button>
+						</Button>
 					</div>
 					<div className="controls trg-run">
 						{selected === 'email' && (
@@ -130,16 +139,16 @@ export function TriggersFeature() {
 								Show a flake
 							</label>
 						)}
-						<button
+						<Button
+							size="sm"
 							type="button"
-							className="run"
 							onClick={() => {
 								setRan(true)
 								setHeroShot((shot) => shot + 1)
 							}}
 						>
 							Run example
-						</button>
+						</Button>
 					</div>
 					<p className="result" id="trigger-detail" aria-live="polite">
 						{ran ? detail : 'Run the example to follow the event.'}
@@ -171,6 +180,7 @@ export function TriggersFeature() {
 						piece of work.
 					</p>
 					<div className="pt-signal-list" aria-label="Starting signal">
+						{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- selectable signal list row */}
 						<button
 							type="button"
 							aria-pressed={signal === 'webhook'}
@@ -182,6 +192,7 @@ export function TriggersFeature() {
 							<strong>Your tools can call it.</strong>
 							<span>A system sends a webhook.</span>
 						</button>
+						{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- selectable signal list row */}
 						<button
 							type="button"
 							aria-pressed={signal === 'inbox'}
@@ -193,6 +204,7 @@ export function TriggersFeature() {
 							<strong>Your inbox can start it.</strong>
 							<span>Route mail by sender or plus-tag.</span>
 						</button>
+						{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- selectable signal list row */}
 						<button
 							type="button"
 							aria-pressed={signal === 'package'}
@@ -204,6 +216,7 @@ export function TriggersFeature() {
 							<strong>Your packages can pass it on.</strong>
 							<span>React to an event in your account.</span>
 						</button>
+						{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- selectable signal list row */}
 						<button
 							type="button"
 							aria-pressed={signal === 'clock'}
@@ -252,7 +265,8 @@ export function TriggersFeature() {
 							/>{' '}
 							Include a flaky test in this example
 						</label>
-						<button
+						<Button
+							size="sm"
 							type="button"
 							onClick={() => {
 								setScanResult(scanFlake ? 'flake' : 'clean')
@@ -260,7 +274,7 @@ export function TriggersFeature() {
 							}}
 						>
 							Run example scan
-						</button>
+						</Button>
 					</div>
 					<p id="pt-scan-result" className="pt-status" aria-live="polite">
 						{scanResult === 'flake'

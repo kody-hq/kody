@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../../components/button.tsx'
 import { publicAsset } from '../../public-assets.ts'
 import { useState } from 'react'
 import { SiteLink } from '../../components/site-link.tsx'
@@ -112,7 +113,9 @@ export function PackagesFeature() {
 							{packageTabs.map((label) => {
 								const next = tabFromLabel(label)
 								return (
-									<button
+									<Button
+										size="xs"
+										variant={tab === next ? 'primary' : 'secondary'}
 										key={label}
 										type="button"
 										aria-pressed={tab === next}
@@ -122,7 +125,7 @@ export function PackagesFeature() {
 										}}
 									>
 										{label}
-									</button>
+									</Button>
 								)
 							})}
 						</div>
@@ -182,7 +185,9 @@ export function PackagesFeature() {
 							/>{' '}
 							Include open questions
 						</label>
-						<button
+						<Button
+							size="sm"
+							variant="secondary"
 							type="button"
 							onClick={() => {
 								setPreviewed(true)
@@ -196,8 +201,9 @@ export function PackagesFeature() {
 							}}
 						>
 							Preview proposed change
-						</button>
-						<button
+						</Button>
+						<Button
+							size="sm"
 							type="button"
 							disabled={!previewed || questions === live}
 							onClick={() => {
@@ -208,7 +214,7 @@ export function PackagesFeature() {
 							}}
 						>
 							Publish example change
-						</button>
+						</Button>
 					</div>
 					<p id="pt-publish-status" className="pt-status" aria-live="polite">
 						{status}
@@ -240,7 +246,9 @@ export function PackagesFeature() {
 						they should own and change their own copy.
 					</p>
 					<div className="controls">
-						<button
+						<Button
+							size="sm"
+							variant={sharing === 'share' ? 'primary' : 'secondary'}
 							type="button"
 							aria-pressed={sharing === 'share'}
 							onClick={() => {
@@ -249,8 +257,10 @@ export function PackagesFeature() {
 							}}
 						>
 							Share access
-						</button>
-						<button
+						</Button>
+						<Button
+							size="sm"
+							variant={sharing === 'fork' ? 'primary' : 'secondary'}
 							type="button"
 							aria-pressed={sharing === 'fork'}
 							onClick={() => {
@@ -259,7 +269,7 @@ export function PackagesFeature() {
 							}}
 						>
 							Make a copy
-						</button>
+						</Button>
 					</div>
 					<div hidden={sharing === 'fork'}>
 						<label htmlFor="pt-access">Access level</label>
@@ -280,7 +290,9 @@ export function PackagesFeature() {
 							</option>
 						</Select>
 					</div>
-					<button
+					<Button
+						size="sm"
+						variant="secondary"
 						type="button"
 						hidden={sharing !== 'fork'}
 						onClick={() => {
@@ -290,7 +302,7 @@ export function PackagesFeature() {
 						}}
 					>
 						Change the copy’s focus
-					</button>
+					</Button>
 					<p className="visually-hidden" aria-live="polite">
 						{forkArtStatus}
 					</p>

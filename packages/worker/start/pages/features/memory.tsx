@@ -1,3 +1,4 @@
+import { Button } from '../../components/button.tsx'
 import { publicAsset } from '../../public-assets.ts'
 import { useState } from 'react'
 import { SiteLink } from '../../components/site-link.tsx'
@@ -76,7 +77,9 @@ export function MemoryFeature() {
 					</p>
 					<FeatureCtaLink href="/onboarding">Connect your agent</FeatureCtaLink>
 					<div className="controls" aria-label="Example agent">
-						<button
+						<Button
+							size="sm"
+							variant={!nextAgent ? 'primary' : 'secondary'}
 							type="button"
 							aria-pressed={!nextAgent}
 							onClick={() => {
@@ -85,8 +88,10 @@ export function MemoryFeature() {
 							}}
 						>
 							Save in one agent
-						</button>
-						<button
+						</Button>
+						<Button
+							size="sm"
+							variant={nextAgent ? 'primary' : 'secondary'}
 							type="button"
 							aria-pressed={nextAgent}
 							onClick={() => {
@@ -95,7 +100,7 @@ export function MemoryFeature() {
 							}}
 						>
 							Try another agent
-						</button>
+						</Button>
 					</div>
 				</div>
 				<div className="memory-stack">
@@ -125,7 +130,9 @@ export function MemoryFeature() {
 							conversation.
 						</p>
 						<div className="controls" aria-label="Choose an example memory">
-							<button
+							<Button
+								size="sm"
+								variant={note === 'writing' ? 'primary' : 'secondary'}
 								type="button"
 								aria-pressed={note === 'writing'}
 								onClick={() => {
@@ -133,8 +140,10 @@ export function MemoryFeature() {
 								}}
 							>
 								Writing
-							</button>
-							<button
+							</Button>
+							<Button
+								size="sm"
+								variant={note === 'projects' ? 'primary' : 'secondary'}
 								type="button"
 								aria-pressed={note === 'projects'}
 								onClick={() => {
@@ -142,8 +151,10 @@ export function MemoryFeature() {
 								}}
 							>
 								Projects
-							</button>
-							<button
+							</Button>
+							<Button
+								size="sm"
+								variant={note === 'people' ? 'primary' : 'secondary'}
 								type="button"
 								aria-pressed={note === 'people'}
 								onClick={() => {
@@ -151,7 +162,7 @@ export function MemoryFeature() {
 								}}
 							>
 								People
-							</button>
+							</Button>
 						</div>
 						<details className="ms-details">
 							<summary>How does the right note surface?</summary>
@@ -199,9 +210,9 @@ export function MemoryFeature() {
 							memories first, then tells you what changed.
 						</p>
 						<div className="controls">
-							<button
+							<Button
+								size="sm"
 								type="button"
-								className="run"
 								id="ms-update"
 								disabled={updated}
 								onClick={() => {
@@ -210,8 +221,10 @@ export function MemoryFeature() {
 								}}
 							>
 								Make updates more detailed
-							</button>
-							<button
+							</Button>
+							<Button
+								size="sm"
+								variant="secondary"
 								type="button"
 								id="ms-reset"
 								onClick={() => {
@@ -220,7 +233,7 @@ export function MemoryFeature() {
 								}}
 							>
 								Reset example
-							</button>
+							</Button>
 						</div>
 						<p>
 							Search your memories, remove what you no longer need, or download
