@@ -119,7 +119,7 @@ earlier attempts, and keep the brief positive.
 
 Round 4 was the first fair fight. Until then we'd compared Effect against main,
 and rewriting any code carefully tends to improve it. Mike's ask for a baseline
-with the same telemetry and explicit errors became round 4's Promise arm. So two
+with the same telemetry and explicit errors became round 4's Promise arm: two
 builders rebuilt the same background jobs, one in Effect and one in plain
 Promises held to the same production bar, and neither knew the other existed.
 Other agents planted bugs and made follow-up changes, and a judge that built
@@ -145,11 +145,12 @@ technical-direction calls like this after their own rigorous investigation
 instead of leaning on my taste. My job is to set the bar, push back when
 something smells off, and read what comes back.
 
-Round 7 took it to the code we actually ship. Effect's checks caught about 5 and
-a half of 9 planted bugs (one was a partial catch), and the Promise lint rules
-caught 5. All of those were caught by static checks, and four of them were the
-same bugs in both. Effect's schema decoding found two real bugs on main, and we
-kept that lesson by putting zod decoding at every edge where input arrives
+Round 7 took it to the code we actually ship. Effect's checks caught 4 of 9
+planted bugs outright, plus half credit for three caught only by accident
+(unused imports and the like), for 5.5. The Promise lint rules caught the same
+four, plus two by accident, for 5. All of those were static checks. Effect's
+schema decoding found two real bugs on main, and we kept that lesson by putting
+zod decoding at every edge where input arrives
 ([#5542](https://github.com/kody-hq/kody/pull/5542)). Effect also added about
 168 KB gzip per Worker that loads it at startup, against 1.7 KB for the Promise
 helpers.
@@ -386,8 +387,9 @@ And that wasn't the only kind of bug the conversion introduced:
   between users.
 
 Every one of these was caught before merge. The scan, the tests, and the fix
-sessions did their jobs. But none of them were caught by the type checker.
-Catching this kind of thing at compile time was what I wanted Effect for.
+sessions did their jobs. But plain `tsc` didn't catch any of them. Effect's
+language service might have caught some, but the converters never ran it, and
+nobody worked through its findings.
 
 ## The scores
 
@@ -432,7 +434,10 @@ the Effect hunter: a cross-org cache-key leak, a password-reset comparison that
 breaks when two events land in the same millisecond, a check-then-act race on
 usage, and an RPC for "last used" tracking that blocked the request. To be fair
 to the Effect hunter, it found one the main hunter missed: a quota-read failure
-that surfaced as a raw error.
+that surfaced as a raw error. The hunters also reported findings that matched no
+planted bug (32 findings from the main hunter and 25 from the Effect hunter in
+all). Those would have fed the skipped operational-quality section, so nobody
+verified them, and they don't count for either side.
 
 ### Hidden follow-up specs
 
@@ -496,7 +501,7 @@ But Kody's priority is what agents are good at, because agents write Kody's
 code. This test says that today, agents write and review plain async/await
 better than they write and review Effect. The whole argument for Effect was that
 it would make mistakes harder. For my agents, it made a new class of mistakes
-easier, and the type checker didn't see them.
+easier, and plain TypeScript didn't see them.
 
 Here's the big caveat: this measured agents writing Effect in November 2026. It
 doesn't tell you what Effect is capable of in the hands of expert humans. If
@@ -528,11 +533,13 @@ are:
 
 So what #5702 really measured was agents doing a fast, mostly mechanical
 migration with none of the expert setup. That's a real gap, and it's one more
-reason for the caveat above. But the earlier rounds that did apply the expert
-setup (rounds 2 to 4, 6 and 7) still came out against Effect.
+reason for the caveat above. These gaps mostly bear on the bug-prevention and
+operational sections. I don't know how much they'd have changed the outcome, but
+they're exactly where Effect is supposed to shine. The earlier rounds that
+applied most of the experts' advice (rounds 2 to 7) still came out against
+Effect overall, even though round 5 found two bugs only Effect's rules caught.
 
-Thank you, Mike and Moishi. This is the kind of pushback that made every round
-of this better.
+Thank you, Mike and Moishi. This is exactly the kind of pushback I want.
 
 ## Where my challenge was right
 
@@ -588,8 +595,8 @@ plus the round 5 bug fixes ([#5501](https://github.com/kody-hq/kody/pull/5501),
 [#5503](https://github.com/kody-hq/kody/pull/5503)). The full migration taught
 us a few more things about our own platform, and those fixes are merged now.
 Devin, which ran the migration, found or wrote up all five. CodeRabbit caught
-the size limit and tightened the new lint rule, and the blind hunter found the
-bugs behind the new regression tests:
+the size limit and tightened the new lint rule, and the planted-bug round is
+where the new regression tests came from:
 
 - [#5710](https://github.com/kody-hq/kody/pull/5710) adds a decision record to
   Kody's contributing docs: Promise plus required helpers plus lint, not Effect.
@@ -606,12 +613,11 @@ bugs behind the new regression tests:
   docs with Cloudflare's real Worker size limit (64 MiB uncompressed), which
   Wrangler number to read, and how much headroom we have today.
 - [#5714](https://github.com/kody-hq/kody/pull/5714) adds regression tests for
-  five bug classes the blind hunter found just by reading code: cross-org MCP
-  auth cache isolation, a permanent push 4xx that's sent once instead of
-  retried, the publish in-flight count restored when something throws, org
-  transfer rolled back atomically, and exactly one success when concurrent meter
-  consumes hit the limit. Each test passes on main and fails when its planted
-  bug is put back.
+  five of the planted bug classes: cross-org MCP auth cache isolation, a
+  permanent push 4xx that's sent once instead of retried, the publish in-flight
+  count restored when something throws, org transfer rolled back atomically, and
+  exactly one success when concurrent meter consumes hit the limit. Each test
+  passes on main and fails when its planted bug is put back.
 - [#5715](https://github.com/kody-hq/kody/pull/5715) makes `no-floating-promise`
   a lint error across all deployed server code. It fixed about 309 floating
   promises, and 201 fire-and-forget audit writes now stay alive after the
@@ -667,9 +673,10 @@ limits still passed.
 
 The numbers made it clear, but the reason I'm comfortable with it is the bugs.
 Agents made more mistakes writing Effect and found fewer mistakes reading it,
-and the mistakes they made were invisible to the type checker. #5702 didn't use
-the expert setup, but the rounds that did still came out against Effect. That
-says nothing about Effect's ceiling with expert humans.
+and the mistakes they made were invisible to plain TypeScript. #5702 didn't use
+the expert setup, but the earlier rounds that applied most of the experts'
+advice still came out against Effect overall. That says nothing about Effect's
+ceiling with expert humans.
 
 ## What I'd tell you
 
@@ -687,6 +694,8 @@ learned:
   bugs you know are there.
 - Don't trust a slice to tell you about the whole. And don't trust a twelve-week
   plan from an agent either. Ask what it would take to do it in a day.
+- Give the agents the tool's own feedback loop. Effect's language service never
+  ran in our converters' loop, and that's a fair hole in #5702.
 - Steal the good ideas. Most of what I wanted from Effect turned out to be a few
   patterns we could keep without switching runtimes.
 
@@ -706,12 +715,18 @@ file and the answer key were kept with the experiment's working files rather
 than committed to the repo, so this appendix is the published copy. Times are
 Mountain Time.
 
+A quick cast list. Devin's lead session ran the full migration: it wrote the
+plan, the rubric, and the answer key, and every converter, fixer, planter,
+hunter, follow-up writer, and the judge was a fresh child session of it. My own
+assistant agent passed messages between us. In the earlier rounds, each builder,
+hunter, and judge was its own fresh session too.
+
 ### The frozen rubric, word for word
 
 The lead Devin session wrote the rubric at 10:01 AM on November 29, five minutes
 after I said "go" and before any conversion code existed, and froze it there. I
 didn't edit it, and neither did my assistant agent. The weights came from the
-plan I'd said "go" to, which my agent proposed. "SHA0" means main at
+plan I'd said "go" to, which the lead session proposed. "SHA0" means main at
 `18d54158f`, the baseline commit.
 
 ```text
@@ -755,10 +770,8 @@ close with evidence.
 ```
 
 The hard stops in the plan were Cloudflare's limits (as we understood them then)
-and a 5-minute ceiling on `effect:check`. The size stop used the old 10 MiB
-compressed limit. The real limit is 64 MiB uncompressed, with no compressed
-limit at all ([#5712](https://github.com/kody-hq/kody/pull/5712)). No hard-stop
-result changes either way.
+and a 5-minute ceiling on `effect:check`. (The size stop used Cloudflare's old
+limit. See [How runtime cost was measured](#how-runtime-cost-was-measured).)
 
 ### How each rubric rule was applied
 
@@ -1058,16 +1071,17 @@ at 9:24 PM.
 - **Startup CPU, origin, platform, and runtime.** The median of three samples
   from `node tools/check-worker-startup-time.ts`, which profiles
   `wrangler check startup`. Origin profiles the Vite-built slim entry that
-  deploy uploads. Only the first three samples count.
+  deploy uploads.
 - **Startup CPU, jobs and push-queue.**
   `wrangler check startup --config wrangler.jsonc --env production`, three runs
   each, median.
 - **`effect:check` time.** Timed under `taskset -c 0-3`, as a stand-in for a
   4-vCPU CI runner.
 
-As I mentioned above, the size hard stop used Cloudflare's old 10 MiB compressed
-limit. The real limit is 64 MiB uncompressed (Wrangler's Total Upload), and
-nothing about the hard-stop results changes with the right number.
+The size hard stop used Cloudflare's old 10 MiB compressed limit. The real limit
+is 64 MiB uncompressed (Wrangler's Total Upload), with no compressed limit at
+all ([#5712](https://github.com/kody-hq/kody/pull/5712)), and nothing about the
+hard-stop results changes with the right number.
 
 ### Every round, from the first slice to #5702
 
@@ -1115,8 +1129,9 @@ porting the boundary wins to Promise code.
 `ManagedRuntime` per isolate, convert shared helpers once instead of wrapping
 them, use a stable Turnstile idempotency key, scope `effect:check`, measure a
 tree-shaken bundle, and judge on properties instead of line counts.
-[@mikearnaldi](https://github.com/mikearnaldi) asked a question that changed the
-whole design:
+[@mikearnaldi](https://github.com/mikearnaldi)
+[asked a question on #5461](https://github.com/kody-hq/kody/pull/5461) that
+changed the whole design:
 
 > is it actually the same behaviour? the Effect code is fully observable with
 > granular telemetry at every function, it is type safe over the boundaries and
@@ -1151,8 +1166,8 @@ which is why `effect:check` patches a private copy of TypeScript. Verdict: don't
 adopt broadly yet, since most of the property wins can land in Promise code for
 a fraction of the cost.
 
-All three rounds so far had the same weakness: one builder, grading its own
-work, against main. That's what round 4 fixed.
+Rounds 1 to 3 all had one builder grading its own work against main, which isn't
+a fair fight. Round 4 is where we fixed that.
 
 #### Round 4: Effect against an equally careful Promise build
 
@@ -1207,12 +1222,12 @@ surfaced needed a failing test and a tag for how it surfaced (type error,
 language service, exhaustive mapping, scope release, schema decode, timeout
 requirement, ported test, or plain reading).
 
-The control was new: a blind bug hunter on main at `43a10d26`, same scope, never
-told about Effect or the trial, using static review, property tests, fault
-injection, and clock manipulation. The matching rules were fixed in advance: the
-same root cause in the same function counts once, only a repro or verified proof
-counts, and Effect gets credit only for bugs its machinery surfaced, not for
-plain reading during the migration.
+This time we had a control: a blind bug hunter on main at `43a10d26`, same
+scope, never told about Effect or the trial, using static review, property
+tests, fault injection, and clock manipulation. The matching rules were fixed in
+advance: the same root cause in the same function counts once, only a repro or
+verified proof counts, and Effect gets credit only for bugs its machinery
+surfaced, not for plain reading during the migration.
 
 Effect confirmed 3 bugs on main: an org audit outbox that deleted a row before
 emitting its event (exhaustive error mapping), an inbound reconcile that double
