@@ -561,7 +561,9 @@ test('column separators share one width that drags, steps, resets, and persists'
 	await page.locator('[data-workspace-item="a"]').click()
 	const columns = page.locator('[data-file-column-browser] > nav')
 	const widths = () =>
-		columns.evaluateAll((navs) => navs.map((nav) => nav.offsetWidth))
+		columns.evaluateAll((navs) =>
+			navs.map((nav) => (nav as HTMLElement).offsetWidth),
+		)
 	await expect.poll(widths).toEqual([220, 220])
 	const separator = page.getByRole('separator', {
 		name: 'Resize Workspace root column',
@@ -599,7 +601,9 @@ test('column separators share one width that drags, steps, resets, and persists'
 	await page.reload()
 	await expect
 		.poll(() =>
-			columns.evaluateAll((navs) => navs.map((nav) => nav.offsetWidth)),
+			columns.evaluateAll((navs) =>
+				navs.map((nav) => (nav as HTMLElement).offsetWidth),
+			),
 		)
 		.toEqual([236])
 	await page.locator('[data-workspace-item="a"]').click()
