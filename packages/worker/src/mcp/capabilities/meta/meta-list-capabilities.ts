@@ -4,6 +4,7 @@ import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { buildDomainIndexMatches } from '#mcp/tools/search-domain-index.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 const capabilitySummarySchema = z.object({
 	name: z.string(),
@@ -137,7 +138,13 @@ export const metaListCapabilitiesCapability = defineDomainCapability(
 									env: ctx.env,
 									userId: ownerId,
 									packageId: ctx.callerContext.storageContext?.packageId,
-								}).catch(() => [])
+								}).catch((refsError: unknown) => {
+									reportHandledError(
+										'meta-list-capabilities-mcp-server-refs',
+										refsError,
+									)
+									return []
+								})
 							).map((ref) => ref.serverId),
 						),
 					)

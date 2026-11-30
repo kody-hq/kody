@@ -187,6 +187,7 @@ async function readResponseBodyWithTruncation(
 					totalBytes += remaining
 				}
 				truncated = true
+				// A failed cancel only means the upstream is already gone.
 				void reader.cancel().catch(() => {})
 				break
 			}
@@ -194,6 +195,7 @@ async function readResponseBodyWithTruncation(
 			chunks.push(value)
 		}
 	} catch (error) {
+		// A failed cancel only means the upstream is already gone.
 		void reader.cancel().catch(() => {})
 		throw error
 	}

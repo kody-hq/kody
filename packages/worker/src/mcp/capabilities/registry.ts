@@ -18,6 +18,7 @@ import { listEnabledMcpServerRefsCached } from '#worker/mcp-client/settings-serv
 import type { McpServerSnapshot } from '#worker/mcp-client/types.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { isolateMemo } from '#worker/isolate-memo.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 /**
  * Building the builtin registry loads every domain module (Zod schema
@@ -130,9 +131,11 @@ async function loadEnabledMcpServerRefs(input: {
 			serverId: ref.serverId,
 			name: ref.name,
 		}))
-	} catch {
+	} catch (error) {
+		reportHandledError('load-enabled-mcp-server-refs', error)
 		// A missing/unavailable settings table must not break builtin
 		// capabilities; the caller just sees no MCP server domains.
+		// Hot: every registry build reads this, so a failure logs once per build.
 		return []
 	}
 }
@@ -154,8 +157,10 @@ async function loadMcpServerSnapshots(input: {
 					(server) => server.serverId === ref.serverId,
 				) ?? null,
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('load-mcp-server-snapshots', error)
 		// A hub that cannot be reached must not break builtin capabilities.
+		// Hot: every registry build reads this, so a failure logs once per build.
 		return input.refs.map(() => null)
 	}
 }

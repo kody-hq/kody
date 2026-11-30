@@ -275,7 +275,8 @@ export const executeCapability = defineDomainCapability(
 				ctx.waitUntil?.(
 					execution.then(
 						() => undefined,
-						() => undefined,
+						// Marks this waitUntil copy handled; awaiting execution below surfaces the error.
+						() => {},
 					),
 				)
 				result = await execution

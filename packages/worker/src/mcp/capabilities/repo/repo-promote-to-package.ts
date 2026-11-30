@@ -45,6 +45,7 @@ import { deleteUserRepo } from '#worker/repo/user-repos.ts'
 import { publishCommunityListing } from '#worker/community/service.ts'
 import { resolveOwnedUserRepo } from './resolve-user-repo.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 const repoIdentitySchema = z
 	.object({
@@ -174,7 +175,12 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 			if (!checkRun.ok) {
 				await session
 					.discardSession({ sessionId, userId: owner.ownerUserId })
-					.catch(() => undefined)
+					.catch((discardError: unknown) =>
+						reportHandledError(
+							'repo-promote-to-package-checks-failed-discard-session',
+							discardError,
+						),
+					)
 				const checksError = createRepoChecksError(
 					checkRun.results,
 					'Publish checks failed for the package-shaped plain repo.',
@@ -235,7 +241,12 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 				})
 				await session
 					.discardSession({ sessionId, userId: owner.ownerUserId })
-					.catch(() => undefined)
+					.catch((discardError: unknown) =>
+						reportHandledError(
+							'repo-promote-to-package-revert-discard-session',
+							discardError,
+						),
+					)
 			}
 			let publishResult: Awaited<ReturnType<typeof session.publishSession>>
 			let recoveredAfterFinalize = false
@@ -257,7 +268,13 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 				const liveSource = await getEntitySourceById(
 					ctx.env.APP_DB,
 					source.id,
-				).catch(() => null)
+				).catch((sourceError: unknown) => {
+					reportHandledError(
+						'repo-promote-to-package-live-source-read',
+						sourceError,
+					)
+					return null
+				})
 				const finalizedCommit = liveSource?.published_commit?.trim() || null
 				const finalizedSnapshot = finalizedCommit
 					? await readPublishedSourceSnapshot({
@@ -315,7 +332,12 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 				packageId,
 				userId: owner.ownerUserId,
 				embedText: buildSavedPackageEmbedText(manifest),
-			}).catch(() => undefined)
+			}).catch((vectorError: unknown) =>
+				reportHandledError(
+					'repo-promote-to-package-vector-upsert',
+					vectorError,
+				),
+			)
 			// publishSession records the first publish, and a second audit row
 			// would emit `package.created` twice. A publish that threw after
 			// finalize may have stopped before that row. The publish's own
@@ -381,6 +403,7 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 						packageId,
 					})
 				} catch (error) {
+					reportHandledError('repo-promote-to-package-community-listing', error)
 					listingMessage = `Promoted to a public package, but listing on /community failed: ${getErrorMessage(error)}. Retry communityPublish for package_id ${packageId}.`
 				}
 			}

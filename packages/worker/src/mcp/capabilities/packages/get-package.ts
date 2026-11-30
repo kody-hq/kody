@@ -43,6 +43,7 @@ import {
 	packageResource,
 } from '#worker/authorization/authorize.ts'
 import { packageDetailSchema } from './shared.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export const getPackageCapability = defineDomainCapability(
 	capabilityDomainNames.packages,
@@ -160,7 +161,10 @@ export const getPackageCapability = defineDomainCapability(
 				db: ctx.env.APP_DB,
 				orgId: owner.ownerUserId,
 				request,
-			}).catch(() => false)
+			}).catch((flagError: unknown) => {
+				reportHandledError('package-get-credential-suppliers-flag', flagError)
+				return false
+			})
 			const credentialNeeds = await describePackageCredentialNeeds({
 				env: ctx.env,
 				request,
@@ -184,7 +188,13 @@ export const getPackageCapability = defineDomainCapability(
 						userId: owner.ownerUserId,
 						sourceId: saved.sourceId,
 						publishedCommit,
-					}).catch(() => [])
+					}).catch((provenanceError: unknown) => {
+						reportHandledError(
+							'package-get-provenance-artifacts',
+							provenanceError,
+						)
+						return []
+					})
 				: []
 			const runsAs = saved.hasApp
 				? await loadPackageAppRunsAs({

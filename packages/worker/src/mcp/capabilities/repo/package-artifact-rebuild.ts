@@ -35,6 +35,7 @@ import {
 	isTransientDurableObjectResetError,
 } from '#worker/durable-object-reset-retry.ts'
 import { isUserCodeError, UserCodeError } from '#worker/user-code-error.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 /**
  * Same-session rebuild RPCs hit one Durable Object, which serializes
@@ -677,7 +678,13 @@ export async function rebuildPublishedPackageArtifactsViaRepoSession(input: {
 				// A reset breaks the original stub. Read the checkpoint on a fresh one.
 				const sizes = await repoSessionRpc(input.env, input.rpcSessionId)
 					.getLinkedPublishArtifactSizes(diagnosticsId)
-					.catch(() => null)
+					.catch((sizesError: unknown) => {
+						reportHandledError(
+							'rebuild-published-package-artifacts-sizes-read',
+							sizesError,
+						)
+						return null
+					})
 				throw new Error(uploadedBuildPersistLimitMessage(sizes), {
 					cause: error,
 				})
