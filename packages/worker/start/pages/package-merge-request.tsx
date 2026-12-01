@@ -254,7 +254,7 @@ export function PackageMergeRequestDetailRoute(props: {
 				description={`Merge request for ${data.package.name}.`}
 				currentHref={currentHref}
 			/>
-			<main data-testid="package-merge-request-detail" css={detailCss}>
+			<div data-testid="package-merge-request-detail" css={detailCss}>
 				{request.kody_migration ? (
 					<Badge data-testid="package-merge-request-kody-migration-badge">
 						Kody migration
@@ -424,7 +424,7 @@ export function PackageMergeRequestDetailRoute(props: {
 				>
 					Back to merge requests
 				</Button>
-			</main>
+			</div>
 		</AccountManagementShell>
 	)
 }

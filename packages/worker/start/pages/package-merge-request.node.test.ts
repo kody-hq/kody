@@ -59,3 +59,12 @@ test('description heading stays visible while its field label is visually hidden
 	expect(html).toContain('<h2')
 	expect(label).toContain('class=')
 })
+
+test('merge request detail does not add a nested main landmark', async () => {
+	const html = await renderDetail()
+
+	expect(html).toMatch(/<div[^>]*data-testid="package-merge-request-detail"/u)
+	expect(html).not.toMatch(
+		/<main[^>]*data-testid="package-merge-request-detail"/u,
+	)
+})
