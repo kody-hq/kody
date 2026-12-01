@@ -1635,26 +1635,46 @@ export async function runBundledModuleWithRegistry(
 				ensureRunRecordStarted({ env, handle: runRecordHandle }),
 				ensureRunRecordStarted({ env, handle: contextRunRecord }),
 			])
-			if (runRecordHandle && routed.deferred.contextId) {
-				await withDeadline(
-					{
-						label: 'session.attach_parent_run_record',
-						timeoutMs: outboundTimeoutMs.durableObject,
-					},
-					() =>
-						sessionStub(env, routed.deferred!.contextId!).attachParentRunRecord(
+			if (runRecordHandle) {
+				let attached = false
+				if (routed.deferred.contextId) {
+					try {
+						await withDeadline(
 							{
-								runId: routed.deferred!.runId,
-								parentRunRecord: runRecordHandle,
+								label: 'session.attach_parent_run_record',
+								timeoutMs: outboundTimeoutMs.durableObject,
 							},
+							() =>
+								sessionStub(
+									env,
+									routed.deferred!.contextId!,
+								).attachParentRunRecord({
+									runId: routed.deferred!.runId,
+									parentRunRecord: runRecordHandle,
+								}),
+						)
+						attached = true
+					} catch (attachError: unknown) {
+						reportHandledError(
+							'run-kody-registry-attach-parent-run-record',
+							attachError,
+						)
+					}
+				}
+				if (attached) {
+					runRecordFinished = true
+				} else {
+					await finishObservedRun({
+						status: 'error',
+						error: Object.assign(
+							new Error(
+								'Deferred execution-context run could not attach its parent run record for terminal settlement.',
+							),
+							{ name: 'ExecutionContextAttachFailed' },
 						),
-				).catch((attachError: unknown) =>
-					reportHandledError(
-						'run-kody-registry-attach-parent-run-record',
-						attachError,
-					),
-				)
-				runRecordFinished = true
+						logs: routed.result.logs ?? [],
+					})
+				}
 			}
 			const { result } = routed
 			return withRunId({

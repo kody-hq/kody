@@ -622,49 +622,65 @@ export async function invokeSavedPackageModule(input: {
 		}
 		case 'completed': {
 			const deferredContextRun = outcome.deferredContextRun
+			let parentAttached = false
+			if (deferredContextRun && claimed.handle) {
+				await ensureRunRecordStarted({
+					env: input.env,
+					handle: claimed.handle,
+				})
+				if (deferredContextRun.contextId) {
+					try {
+						await withDeadline(
+							{
+								label: 'session.attach_parent_run_record',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() =>
+								sessionStub(
+									input.env,
+									deferredContextRun.contextId!,
+								).attachParentRunRecord({
+									runId: deferredContextRun.runId,
+									parentRunRecord: claimed.handle!,
+								}),
+						)
+						parentAttached = true
+					} catch (attachError: unknown) {
+						reportHandledError(
+							'package-invocation-attach-parent-run-record',
+							attachError,
+						)
+					}
+				}
+			}
+			const finishDeferredParentAsError = Boolean(
+				deferredContextRun && claimed.handle && !parentAttached,
+			)
 			try {
 				const finished = await finishPackageInvocationRecord({
 					env: input.env,
 					userId: input.actor.orgId,
-					handle: deferredContextRun ? null : claimed.handle,
+					handle: deferredContextRun
+						? finishDeferredParentAsError
+							? claimed.handle
+							: null
+						: claimed.handle,
 					invocationId: claimed.invocationId,
 					claimUpdatedAt: claimed.claimUpdatedAt,
 					ledgerStatus: 'completed',
 					responseJson: boundedResponseJson(outcome.response),
-					status: 'success',
+					status: finishDeferredParentAsError ? 'error' : 'success',
+					...(finishDeferredParentAsError
+						? {
+								error: new Error(
+									'Deferred execution-context run could not attach its parent run record for terminal settlement.',
+								),
+							}
+						: {}),
 					logs: outcome.logs,
 					result: outcome.result,
 					waitUntil: input.waitUntil,
 				})
-				if (
-					deferredContextRun &&
-					claimed.handle &&
-					deferredContextRun.contextId
-				) {
-					await ensureRunRecordStarted({
-						env: input.env,
-						handle: claimed.handle,
-					})
-					await withDeadline(
-						{
-							label: 'session.attach_parent_run_record',
-							timeoutMs: outboundTimeoutMs.durableObject,
-						},
-						() =>
-							sessionStub(
-								input.env,
-								deferredContextRun.contextId!,
-							).attachParentRunRecord({
-								runId: deferredContextRun.runId,
-								parentRunRecord: claimed.handle!,
-							}),
-					).catch((attachError: unknown) =>
-						reportHandledError(
-							'package-invocation-attach-parent-run-record',
-							attachError,
-						),
-					)
-				}
 				if (finished.ledgerUpdated) return outcome.response
 				return finished.record
 					? resolveLedgerRecord(finished.record)
@@ -690,11 +706,22 @@ export async function invokeSavedPackageModule(input: {
 					const staged = await stagePackageInvocationResultRecord({
 						env: input.env,
 						userId: input.actor.orgId,
-						handle: claimed.handle,
+						handle: deferredContextRun
+							? finishDeferredParentAsError
+								? claimed.handle
+								: null
+							: claimed.handle,
 						invocationId: claimed.invocationId,
 						claimUpdatedAt: claimed.claimUpdatedAt,
 						responseJson,
-						status: 'success',
+						status: finishDeferredParentAsError ? 'error' : 'success',
+						...(finishDeferredParentAsError
+							? {
+									error: new Error(
+										'Deferred execution-context run could not attach its parent run record for terminal settlement.',
+									),
+								}
+							: {}),
 						logs: outcome.logs,
 						result: outcome.result,
 						waitUntil: input.waitUntil,

@@ -2170,14 +2170,16 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				await this.#finishAttachedParentRunRecord(input.runId, outcome.input)
 				return { attached: true }
 			}
-			return { attached: true }
+			if (run.state === 'active') {
+				return { attached: true }
+			}
 		}
 		if (this.#stillQueued(input.runId)) {
 			return { attached: true }
 		}
-		// Run already left `queued` (expired, cancelled, or dropped) before
-		// attachment arrived: finish the parent record as an error so it never
-		// stays stuck in `running`.
+		// Run already left `queued` (expired, rejected, cancelled, or dropped)
+		// before attachment arrived: finish the parent record as an error so it
+		// never stays stuck in `running`.
 		const historyRow = this.ctx.storage.sql
 			.exec<{ error_summary: string | null; cancel_reason: string | null }>(
 				`SELECT error_summary, cancel_reason FROM history WHERE run_id = ? ORDER BY attempt DESC LIMIT 1`,
@@ -2207,7 +2209,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	) {
 		const row = this.ctx.storage.sql
 			.exec<{ handle_json: string }>(
-				`DELETE FROM parent_run_records WHERE run_id = ? RETURNING handle_json`,
+				`SELECT handle_json FROM parent_run_records WHERE run_id = ?`,
 				runId,
 			)
 			.toArray()[0]
@@ -2218,7 +2220,34 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				parentHandle.context.metadata ?? {},
 			)
 		}
-		await this.#writeRunRecord(parentHandle, input)
+		let finished = false
+		try {
+			finished = await finishRunRecord({
+				env: this.env,
+				handle: parentHandle,
+				...input,
+			})
+		} catch (error) {
+			console.warn('execution-context-parent-run-record-finish-error', {
+				runId,
+				parentRunId: parentHandle.id,
+				status: input.status,
+				error: error instanceof Error ? error.message : String(error),
+			})
+			return
+		}
+		if (!finished) {
+			console.warn('execution-context-parent-run-record-finish-missed', {
+				runId,
+				parentRunId: parentHandle.id,
+				status: input.status,
+			})
+			return
+		}
+		this.ctx.storage.sql.exec(
+			`DELETE FROM parent_run_records WHERE run_id = ?`,
+			runId,
+		)
 		const jobId = parentHandle.context.jobId
 		if (jobId && parentHandle.userId && this.env.APP_DB) {
 			const nowIso = new Date().toISOString()

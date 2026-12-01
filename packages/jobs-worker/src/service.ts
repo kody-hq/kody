@@ -109,6 +109,7 @@ export class JobsService
 		job: JobRecord
 		claimToken: string
 		scheduledFor: string
+		preserveLastRun?: boolean
 	}): Promise<boolean> {
 		return jobsStore(this.env).finalizeClaimedJob(input)
 	}
@@ -142,6 +143,7 @@ export class JobsService
 		nextRunAt: string
 		scheduleJson: string
 		timezone: string
+		preserveLastRun?: boolean
 	}): Promise<boolean> {
 		return jobsStore(this.env).recordJobRunNowOutcome(input)
 	}

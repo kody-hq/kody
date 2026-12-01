@@ -1529,20 +1529,22 @@ export async function runJobNow(input: {
 			})
 			// Outcome only: the run can take minutes, and saving the row read
 			// before it would undo a turn-off, edit, or publish made meanwhile.
-			// Deferred execution-context runs settle lastRunStatus/lastRunAt when
-			// the context run reaches its terminal state.
-			if (!(outcome.execution.ok && outcome.execution.deferred)) {
-				await jobsData(input.env).recordJobRunNowOutcome({
-					userId: input.userId,
-					jobId: input.jobId,
-					lastRunAt: outcome.finishedAt,
-					lastRunStatus: updated.lastRunStatus,
-					updatedAt: updated.updatedAt,
-					nextRunAt: updated.nextRunAt,
-					scheduleJson: JSON.stringify(row.record.schedule),
-					timezone: row.record.timezone,
-				})
-			}
+			// Deferred execution-context runs advance nextRunAt immediately while
+			// preserving lastRunStatus/lastRunAt for terminal context settlement.
+			const deferred = Boolean(
+				outcome.execution.ok && outcome.execution.deferred,
+			)
+			await jobsData(input.env).recordJobRunNowOutcome({
+				userId: input.userId,
+				jobId: input.jobId,
+				lastRunAt: outcome.finishedAt,
+				lastRunStatus: updated.lastRunStatus,
+				updatedAt: updated.updatedAt,
+				nextRunAt: updated.nextRunAt,
+				scheduleJson: JSON.stringify(row.record.schedule),
+				timezone: row.record.timezone,
+				...(deferred ? { preserveLastRun: true } : {}),
+			})
 			const current = await jobsData(input.env).getJobById({
 				userId: input.userId,
 				jobId: input.jobId,
@@ -2100,11 +2102,16 @@ async function runDueJobsForUserUnderLease(
 							`Scheduled job "${row.id}" produced no final job state.`,
 						)
 					}
+					const deferred = Boolean(
+						scheduledOutcome.execution.ok &&
+						scheduledOutcome.execution.deferred,
+					)
 					const finalized = await jobsData(input.env).finalizeClaimedJob({
 						userId: input.userId,
 						job: updated,
 						claimToken,
 						scheduledFor: row.claimed_scheduled_for,
+						...(deferred ? { preserveLastRun: true } : {}),
 					})
 					if (!finalized) {
 						// Ordinary edits clear claim_token; lease reclaim can

@@ -125,7 +125,11 @@ function isReadOnlyCapabilityProxyCall(
 	const capability = Object.hasOwn(staticRegistry.capabilityMap, name)
 		? staticRegistry.capabilityMap[name]
 		: undefined
-	return capability?.readOnly === true
+	if (capability?.readOnly !== true) return false
+	return !operationNeedsAccountWriteLease({
+		readOnly: true,
+		permission: capability.orgPermission,
+	})
 }
 
 function operationNeedsAccountWriteLease(resolved: {

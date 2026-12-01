@@ -87,6 +87,7 @@ export type JobsStore = {
 		job: JobRecord
 		claimToken: string
 		scheduledFor: string
+		preserveLastRun?: boolean
 	}): Promise<boolean>
 	retryClaimedJob(input: {
 		userId: string
@@ -115,6 +116,7 @@ export type JobsStore = {
 		nextRunAt: string
 		scheduleJson: string
 		timezone: string
+		preserveLastRun?: boolean
 	}): Promise<boolean>
 	/**
 	 * Narrow `published_commit` rewrite guarded by the expected previous
