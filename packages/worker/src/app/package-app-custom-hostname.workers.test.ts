@@ -264,7 +264,7 @@ test('anonymous and signed-in outsiders are not redirected to an app custom host
 	)
 })
 
-test('a verified app custom hostname serves at / behind the same host-only handoff', async () => {
+test('a private app on its verified custom hostname serves at / behind the same host-only handoff', async () => {
 	silenceExpectedConsoleErrors([
 		'Package app handler failed:',
 		'package-app-http-error',

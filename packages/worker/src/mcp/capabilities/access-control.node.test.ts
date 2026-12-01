@@ -23,6 +23,7 @@ import {
 	callerFeatureFlagEvaluationFailure,
 	callerFeatureFlagEvaluationTtlMs,
 	resolveCallerFeatureFlags,
+	siteAccessActorTriggerOf,
 	type CallerFeatureFlags,
 } from './access-control.ts'
 import type { BuiltCapabilityRegistry } from './build-capability-registry.ts'
@@ -690,4 +691,49 @@ test('workspace file capabilities are hidden and denied when Files is off', asyn
 		).rejects.toThrow(/files-workspace/)
 	}
 	expect(filtered.capabilityMap.example_open).toBeTruthy()
+})
+
+test('a package app acting as its publisher profile keeps site-admin capabilities for the live role check', () => {
+	const adminOnly = {
+		...createCapability('admin_example'),
+		requiredRole: 'admin' as const,
+	}
+	const publisherId = personIdFromStored(
+		testStableUserIdFromEmail('publisher@example.com'),
+	)
+	// The bridge's caller (createRunsAsCallerContext) carries no site roles.
+	const appCaller = (profileId: string | null) =>
+		createMcpCallerContext({
+			source: { kind: 'package-app' },
+			executionOrigin: 'background',
+			baseUrl: 'https://example.com',
+			user: {
+				userId: publisherId,
+				email: 'publisher@example.com',
+				username: 'publisher',
+				displayName: 'publisher',
+			},
+			orgBinding: { org: { id: 'org-acme', slug: 'acme' }, role: 'owner' },
+			profileId,
+			profileOrgId: 'org-acme',
+		})
+
+	// The publisher's live role and the profile's site-role grant are checked
+	// on each call (triggered-site-access.ts), so the filter keeps the
+	// capability instead of failing on the roleless caller.
+	const viaProfile = appCaller('profile-app')
+	expect(siteAccessActorTriggerOf(viaProfile)).toEqual({
+		type: 'package-app',
+		credentialId: null,
+	})
+	expect(callerCanAccessCapability(viaProfile, adminOnly)).toBe(true)
+	expect(
+		filterCapabilityRegistryForCaller(createRegistry([adminOnly]), viaProfile)
+			.capabilityMap.admin_example,
+	).toBeDefined()
+
+	// Without a profile there is nothing to check the role against: hidden.
+	const noProfile = appCaller(null)
+	expect(siteAccessActorTriggerOf(noProfile)).toBeNull()
+	expect(callerCanAccessCapability(noProfile, adminOnly)).toBe(false)
 })

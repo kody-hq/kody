@@ -17,8 +17,12 @@ Cloudflare for SaaS to route the hostname and issue its certificate.
 
 There are two kinds of binding:
 
-- **App** (`binding_kind: "app"`): one internet-visible (public) app, served at
-  the root of the hostname, for example `https://apps.example.com/`.
+- **App** (`binding_kind: "app"`): one app, served at the root of the hostname,
+  for example `https://apps.example.com/`. An internet-visible app serves to
+  anyone. A private app stays behind Kody sign-in with the same access rules as
+  its `kody.run` host: signed-out visitors get the same sign-in page, and people
+  without access are refused. Turning internet visibility off keeps the domain
+  and switches it to sign-in only.
 - **Org** (`binding_kind: "org"`): the organization's private apps, served at
   `https://apps.example.com/{package-name}` (`/packages/{package-name}` serves
   the same app).

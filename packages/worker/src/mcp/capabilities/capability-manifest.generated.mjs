@@ -55398,7 +55398,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageAppCustomHostnameAdd",
 					"domain": "orgs",
-					"description": "Register a custom hostname for this organization’s package apps (Cloudflare for SaaS). App-level hostnames apply to one internet-visible public app and serve it at the host root. Org-level hostnames apply to private apps and serve them at /packages/{kodyId} on the custom host. Only org admins on a paid plan may add domains. Hostnames under Kody’s own domains (for example kody.codes, kody.run) and workers.dev are rejected. The result includes setup: the exact DNS records (all DNS only, proxy off) and plain steps. Kody re-checks pending hostnames automatically every few minutes, so there is no need to loop on packageAppCustomHostnameSync. Optional ssl_method=txt pre-validates the certificate via TXT before traffic switches. Guide: guide:package_app_custom_domains.",
+					"description": "Register a custom hostname for this organization’s package apps (Cloudflare for SaaS). App-level hostnames apply to one app and serve it at the host root: anyone for an internet-visible app, and behind Kody sign-in with the same access as its kody.run host for a private app. Org-level hostnames apply to private apps and serve them at /packages/{kodyId} on the custom host. Only org admins on a paid plan may add domains. Hostnames under Kody’s own domains (for example kody.codes, kody.run) and workers.dev are rejected. The result includes setup: the exact DNS records (all DNS only, proxy off) and plain steps. Kody re-checks pending hostnames automatically every few minutes, so there is no need to loop on packageAppCustomHostnameSync. Optional ssl_method=txt pre-validates the certificate via TXT before traffic switches. Guide: guide:package_app_custom_domains.",
 					"keywords": [
 						"custom domain",
 						"hostname",
@@ -55431,7 +55431,7 @@ export const capabilityManifest = {
 									"app",
 									"org"
 								],
-								"description": "app = one public internet-visible app; org = private apps."
+								"description": "app = one app at the host root (public or private); org = private apps."
 							},
 							"package_id": {
 								"description": "Required when binding_kind is app.",
@@ -55794,7 +55794,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageAppCustomHostnameAddInput = {\n\t/** Customer hostname to register. */\n\thostname: string\n\t/** app = one public internet-visible app; org = private apps. */\n\tbinding_kind: \"app\" | \"org\"\n\t/** Required when binding_kind is app. */\n\tpackage_id?: string\n\t/** Cloudflare SSL validation method. Default http. Use txt for pre-validation before switching traffic. */\n\tssl_method?: \"http\" | \"txt\"\n}",
+					"inputTypeDefinition": "type PackageAppCustomHostnameAddInput = {\n\t/** Customer hostname to register. */\n\thostname: string\n\t/** app = one app at the host root (public or private); org = private apps. */\n\tbinding_kind: \"app\" | \"org\"\n\t/** Required when binding_kind is app. */\n\tpackage_id?: string\n\t/** Cloudflare SSL validation method. Default http. Use txt for pre-validation before switching traffic. */\n\tssl_method?: \"http\" | \"txt\"\n}",
 					"outputTypeDefinition": "type PackageAppCustomHostnameAddOutput = {\n\thostname: {\n\tid: string\n\thostname: string\n\tbinding_kind: \"app\" | \"org\"\n\tpackage_id: string | null\n\torg_id: string | null\n\thostname_status: string\n\tssl_status: string\n\tverified_at: string | null\n\tdns_missing_since: string | null\n\tverification: {\n\townership_verification: {\n\ttype: string\n\tname: string\n\tvalue: string\n} | null\n\tssl_validation_records: Array<{\n\ttype: string\n\tname: string\n\tvalue: string\n}>\n}\n\t/** pending (Kody re-checks automatically), active, or needs_attention (Kody stopped re-checking; fix DNS and sync). */\n\tstatus: {\n\tstate: \"pending\" | \"active\" | \"needs_attention\"\n\treason: string | null\n}\n\tneeds_attention_at: string | null\n\tcreated_at: string\n\tupdated_at: string\n}\n\tdns: {\n\ttype: \"CNAME\"\n\tname: string\n\ttarget: string | null\n}\n\tverification: {\n\townership_verification: {\n\ttype: string\n\tname: string\n\tvalue: string\n} | null\n\tssl_validation_records: Array<{\n\ttype: string\n\tname: string\n\tvalue: string\n}>\n}\n\t/** DNS records and steps to finish setup. Kody re-checks pending hostnames automatically. */\n\tsetup: {\n\t/** Every DNS record to publish, exactly as shown. */\n\trecords: Array<{\n\ttype: \"CNAME\" | \"TXT\"\n\t/** Fully qualified record name. */\n\tname: string\n\t/** Record name without your domain (@ for the root). Most DNS provider forms want this. */\n\trelative_name: string\n\tvalue: string\n\t/** Publish as DNS only. Proxied records never validate. */\n\tproxy: \"dns_only\"\n\tpurpose: \"routing\" | \"ownership\" | \"certificate\"\n}>\n\t/** Plain step-by-step instructions. */\n\tsteps: Array<string>\n\t/** Short notes for common DNS providers. */\n\tprovider_notes: Array<string>\n}\n\tbilling_note: string | null\n}"
 				},
 				{

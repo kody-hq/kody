@@ -102,11 +102,18 @@ function cfHostnameResponse(
 	)
 }
 
-test('add rejects app-level hostnames for non-internet-visible packages', async () => {
+test('add binds an app-level hostname to a private package app', async () => {
 	const db = createDb()
 	await db
 		.prepare(
 			`INSERT INTO orgs (id, slug, suspended_at, deleted_at, plan, stripe_plan) VALUES ('org-1', 'acme', NULL, NULL, 'free', 'pro')`,
+		)
+		.run()
+	await db
+		.prepare(
+			`INSERT INTO saved_packages (
+				id, user_id, name, kody_id, is_internet_visible, deleted_at
+			) VALUES ('pkg-1', 'org-1', '@acme/demo', 'demo', 0, NULL)`,
 		)
 		.run()
 	vi.spyOn(packageRepo, 'getSavedPackageById').mockResolvedValue({
@@ -117,20 +124,22 @@ test('add rejects app-level hostnames for non-internet-visible packages', async 
 	} as Awaited<ReturnType<typeof packageRepo.getSavedPackageById>>)
 
 	const fetcher = {
-		fetch: vi.fn(async () => cfHostnameResponse()),
+		fetch: vi.fn(async () =>
+			cfHostnameResponse({ id: 'cf-app', hostname: 'app.example.com' }),
+		),
 	} as unknown as Fetcher
 
-	await expect(
-		addPackageAppCustomHostname({
-			env: { ...createEnv(db), fetcher } as unknown as Env,
-			orgId: 'org-1',
-			createdByUserId: 'person-1',
-			bindingKind: 'app',
-			hostname: 'app.example.com',
-			packageId: 'pkg-1',
-		}),
-	).rejects.toThrow(PackageAppCustomHostnameError)
-	expect(fetcher.fetch).not.toHaveBeenCalled()
+	const added = await addPackageAppCustomHostname({
+		env: { ...createEnv(db), fetcher } as unknown as Env,
+		orgId: 'org-1',
+		createdByUserId: 'person-1',
+		bindingKind: 'app',
+		hostname: 'app.example.com',
+		packageId: 'pkg-1',
+	})
+	expect(added.hostname.binding_kind).toBe('app')
+	expect(added.hostname.package_id).toBe('pkg-1')
+	expect(fetcher.fetch).toHaveBeenCalled()
 })
 
 test('add rejects hostnames under Kody-owned domains before calling Cloudflare', async () => {

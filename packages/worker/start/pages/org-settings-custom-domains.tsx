@@ -114,7 +114,7 @@ export function OrgSettingsCustomDomains({
 									</div>
 									<span css={identityDetailCss}>
 										{row.bindingKind === 'app'
-											? 'One public app at /'
+											? 'One app at /'
 											: 'Private apps at /packages/…'}
 									</span>
 									{row.status.reason ? (
@@ -226,9 +226,7 @@ export function OrgSettingsCustomDomains({
 							}
 						>
 							<option value="org">Org (private apps at /packages/…)</option>
-							<option value="app">
-								App (one public internet-visible app at /)
-							</option>
+							<option value="app">App (one app at /)</option>
 						</Select>
 					</Field>
 					{bindingKind === 'app' ? (
