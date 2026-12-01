@@ -24,8 +24,7 @@ test('a native handler that drifts from its outputSchema fails under the test ha
 	const drifted = await api.call('GET', '/v1/tokens/current', { token })
 	expect(drifted.status).toBe(500)
 	expect(consoleError).toHaveBeenCalledWith(
-		'open-api-operation-failed',
-		'tokenGetCurrent',
+		expect.stringContaining('"event":"open-api-operation-failed"'),
 		expect.objectContaining({
 			message: expect.stringContaining(
 				'Native operation "tokenGetCurrent" returned a response that does not match its documented outputSchema',
@@ -56,8 +55,7 @@ test('bootstrap redeem fails under the test harness when login_org is dropped', 
 	})
 	expect(redeemed.status).toBe(500)
 	expect(consoleError).toHaveBeenCalledWith(
-		'open-api-request-failed',
-		'/v1/tokens/bootstrap/redeem',
+		expect.stringContaining('"event":"open-api-request-failed"'),
 		expect.objectContaining({
 			message: expect.stringContaining(
 				'Native operation "cliCredentialBootstrapRedeem" returned a response that does not match its documented outputSchema (login_org',

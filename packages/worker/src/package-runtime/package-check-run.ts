@@ -113,6 +113,7 @@ async function findExistingPackage(input: {
 			userId: input.userId,
 			ownerScope: input.ownerScope,
 			args: { kody_id: getPackageNameLeaf(input.packageName) },
+			caller: null,
 		})
 		return {
 			packageId: existing.packageId,

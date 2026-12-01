@@ -1,0 +1,59 @@
+import * as Sentry from '@sentry/cloudflare'
+import { apiRequestIdHeader } from '@kody-internal/shared/api-request-progress.ts'
+import { ApiError } from './errors.ts'
+import { currentApiRequestId } from './request-progress.ts'
+
+const reported = new WeakSet<object>()
+
+/**
+ * Report a 5xx answer once per error: one structured log line with the edge's
+ * request id, plus a Sentry event when the error was not Kody's own
+ * `ApiError`. Puts the request id on the response so the caller can quote it.
+ */
+export function reportApiServerError(input: {
+	label: 'open-api-operation-failed' | 'open-api-request-failed'
+	apiError: ApiError
+	error: unknown
+	operationId?: string
+	path?: string
+}) {
+	const { apiError, error } = input
+	if (apiError.status < 500) return
+	const requestId = currentApiRequestId()
+	if (requestId) apiError.headers[apiRequestIdHeader] = requestId
+	if (reported.has(apiError) || (isObject(error) && reported.has(error))) {
+		return
+	}
+	reported.add(apiError)
+	if (isObject(error)) reported.add(error)
+	const unexpected = !(error instanceof ApiError)
+	console.error(
+		JSON.stringify({
+			event: input.label,
+			requestId,
+			operationId: input.operationId ?? null,
+			path: input.path ?? null,
+			status: apiError.status,
+			code: apiError.code,
+			errorName: error instanceof Error ? error.name : typeof error,
+			errorMessage: error instanceof Error ? error.message : String(error),
+		}),
+		...(unexpected ? [error] : []),
+	)
+	if (!unexpected) return
+	Sentry.withScope((scope) => {
+		if (requestId) scope.setTag('request_id', requestId)
+		if (input.operationId) scope.setTag('operation', input.operationId)
+		scope.setContext('open_api', {
+			requestId,
+			operationId: input.operationId ?? null,
+			path: input.path ?? null,
+			status: apiError.status,
+		})
+		Sentry.captureException(error)
+	})
+}
+
+function isObject(value: unknown): value is object {
+	return typeof value === 'object' && value !== null
+}

@@ -48,6 +48,10 @@ import {
 } from '#worker/authorization/authorize.ts'
 import { packageDetailSchema } from './shared.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	describePackageInOtherOrgs,
+	findReadablePackageInOtherOrgs,
+} from '#worker/package-registry/other-org-package-hint.ts'
 
 export const getPackageCapability = defineDomainCapability(
 	capabilityDomainNames.packages,
@@ -110,7 +114,14 @@ export const getPackageCapability = defineDomainCapability(
 						}),
 					)
 				}
-				throw new McpCallerError('Saved package not found for this user.')
+				const elsewhere = await findReadablePackageInOtherOrgs({
+					env: ctx.env,
+					request,
+					lookup: { packageId: args.package_id },
+				})
+				throw new McpCallerError(
+					`Saved package not found for this user.${describePackageInOtherOrgs(elsewhere)}`,
+				)
 			}
 			await authorize(
 				{ env: ctx.env, request },
