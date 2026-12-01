@@ -2437,17 +2437,21 @@ class RunLogBase extends DurableObject<Env> {
 			consider(Date.parse(oldestFinished.started_at) + retentionMs)
 		}
 
-		const oldestDayCount = this.sql
-			.exec<{ day: string }>(`SELECT MIN(day) AS day FROM run_day_counts`)
-			.toArray()[0]
-		if (oldestDayCount?.day) {
-			// Prune deletes day < (now - retention).day, so day D first becomes
-			// eligible at the start of D+1 plus retention (not D midnight).
-			consider(
-				Date.parse(`${oldestDayCount.day}T00:00:00.000Z`) +
-					24 * 60 * 60 * 1000 +
-					retentionMs,
-			)
+		// Imported runs write location counts without day counts, so both
+		// tables set a deadline.
+		for (const table of ['run_day_counts', 'run_location_day_counts']) {
+			const oldestDayCount = this.sql
+				.exec<{ day: string }>(`SELECT MIN(day) AS day FROM ${table}`)
+				.toArray()[0]
+			if (oldestDayCount?.day) {
+				// Prune deletes day < (now - retention).day, so day D first becomes
+				// eligible at the start of D+1 plus retention (not D midnight).
+				consider(
+					Date.parse(`${oldestDayCount.day}T00:00:00.000Z`) +
+						24 * 60 * 60 * 1000 +
+						retentionMs,
+				)
+			}
 		}
 
 		// One index seek per terminal status. `status != ?` or `status IN (...)`

@@ -81,6 +81,15 @@ function emptyRow(
 	}
 }
 
+/** Mixed reasons for one context read as neutral "was unavailable". */
+function mergeFallbackReason(
+	current: RunLocationFallbackReason | null,
+	reason: string,
+): RunLocationFallbackReason {
+	const next = fallbackReason(reason)
+	return current === null || current === next ? next : 'unavailable'
+}
+
 function fallbackReason(reason: string): RunLocationFallbackReason {
 	if (reason === 'busy') return 'busy'
 	if (reason === 'rejected' || reason === 'paused') return 'declined'
@@ -118,7 +127,7 @@ export function buildRunLocations(input: {
 	const cloud = emptyRow('cloud', 'cloud', 'Kody cloud')
 	const fallbackSources = new Map<
 		string,
-		{ name: string; count: number; reason: string }
+		{ name: string; count: number; reason: RunLocationFallbackReason | null }
 	>()
 	for (const count of input.counts) {
 		const row =
@@ -136,15 +145,19 @@ export function buildRunLocations(input: {
 		const source = contexts.get(count.fallbackFrom)
 		if (source) {
 			source.fellBackToCloud += count.count
-			source.fallbackReason ??= fallbackReason(count.fallbackReason)
+			source.fallbackReason = mergeFallbackReason(
+				source.fallbackReason,
+				count.fallbackReason,
+			)
 		}
 		cloud.fallbackRuns += count.count
 		const tally = fallbackSources.get(count.fallbackFrom) ?? {
 			name: source?.name ?? count.fallbackFrom,
 			count: 0,
-			reason: count.fallbackReason,
+			reason: null,
 		}
 		tally.count += count.count
+		tally.reason = mergeFallbackReason(tally.reason, count.fallbackReason)
 		fallbackSources.set(count.fallbackFrom, tally)
 	}
 	const sources = [...fallbackSources.values()]
@@ -152,7 +165,7 @@ export function buildRunLocations(input: {
 	const [onlySource] = sources
 	if (onlySource && sources.length === 1) {
 		cloud.fallbackFromName = onlySource.name
-		cloud.fallbackReason = fallbackReason(onlySource.reason)
+		cloud.fallbackReason = onlySource.reason
 	}
 	const sorted = [...contexts.values()].sort(
 		(a, b) => b.runs - a.runs || a.name.localeCompare(b.name),

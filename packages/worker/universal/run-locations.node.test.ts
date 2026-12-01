@@ -68,12 +68,12 @@ test('fallbacks count on cloud and note the context that passed', () => {
 		fallbackRuns: 4,
 		fallbackSources: 1,
 		fallbackFromName: 'alpha',
-		fallbackReason: 'offline',
+		fallbackReason: 'unavailable',
 	})
 	expect(locations.contexts[0]).toMatchObject({
 		runs: 2,
 		fellBackToCloud: 4,
-		fallbackReason: 'offline',
+		fallbackReason: 'unavailable',
 	})
 	expect(locations.totalRuns).toBe(11)
 })
@@ -150,6 +150,42 @@ test('fallback reasons without their own wording read as unavailable', () => {
 		fallbackReason: 'unavailable',
 	})
 	expect(locations.cloud.fallbackReason).toBe('unavailable')
+})
+
+test('mixed fallback reasons from one context read as unavailable', () => {
+	const locations = buildRunLocations({
+		contexts: [{ id: 'ctx-a', name: 'alpha', offline: false }],
+		counts: [
+			count('cloud', 3, { fallbackFrom: 'ctx-a', fallbackReason: 'offline' }),
+			count('cloud', 1, { fallbackFrom: 'ctx-a', fallbackReason: 'busy' }),
+			count('cloud', 2, {
+				fallbackFrom: 'ctx-a',
+				fallbackReason: 'offline',
+				status: 'error',
+			}),
+		],
+	})
+	expect(locations.contexts[0]).toMatchObject({
+		fellBackToCloud: 6,
+		fallbackReason: 'unavailable',
+	})
+	expect(locations.cloud).toMatchObject({
+		fallbackRuns: 6,
+		fallbackFromName: 'alpha',
+		fallbackReason: 'unavailable',
+	})
+})
+
+test('one shared fallback reason keeps its own wording', () => {
+	const locations = buildRunLocations({
+		contexts: [{ id: 'ctx-a', name: 'alpha', offline: false }],
+		counts: [
+			count('cloud', 1, { fallbackFrom: 'ctx-a', fallbackReason: 'rejected' }),
+			count('cloud', 1, { fallbackFrom: 'ctx-a', fallbackReason: 'paused' }),
+		],
+	})
+	expect(locations.contexts[0]?.fallbackReason).toBe('declined')
+	expect(locations.cloud.fallbackReason).toBe('declined')
 })
 
 test('retired contexts keep their fallbacks regardless of row order', () => {
