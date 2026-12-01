@@ -145,9 +145,18 @@ test('addressed invite: listed and revocable on Members, accepted from Waiting',
 	await page.goto(`/@${orgSlug}/-/members`)
 	await waitForClientHydration(page)
 
-	// Create and revoke an org member invite link from the default Invite link tab.
-	await page.getByTestId('org-invite-link-open-create').click()
+	// Create an org member invite link from the default Invite link tab:
+	// opening focuses Role, Cancel returns focus to Create invite link, and an
+	// email invite does not clear the one-time URL until the link is revoked.
+	const openCreateButton = page.getByTestId('org-invite-link-open-create')
+	await openCreateButton.click()
 	const linkForm = page.getByTestId('org-invite-link-form')
+	await expect(linkForm.getByLabel('Invite link role')).toBeFocused()
+	await linkForm.getByRole('button', { name: 'Cancel' }).click()
+	await expect(openCreateButton).toBeFocused()
+
+	await openCreateButton.click()
+	await expect(linkForm.getByLabel('Invite link role')).toBeFocused()
 	await linkForm.getByLabel('Label (optional)').fill('Onboarding link')
 	await linkForm.getByText('Teams, domains, and use limit').click()
 	await linkForm.getByLabel('Allowed email domains').fill('acme.com')
@@ -157,8 +166,6 @@ test('addressed invite: listed and revocable on Members, accepted from Waiting',
 		.getByTestId('org-invite-link')
 		.filter({ hasText: 'Onboarding link' })
 	await expect(createdRow).toContainText('Domains acme.com')
-	await createdRow.getByRole('button', { name: 'Revoke' }).click()
-	await expect(createdRow).toHaveCount(0)
 
 	await page.getByRole('tab', { name: 'Email or username' }).click()
 	const form = page.getByTestId('org-invite-form')
@@ -169,6 +176,12 @@ test('addressed invite: listed and revocable on Members, accepted from Waiting',
 			page.getByTestId('org-invite').filter({ hasText: invitee }),
 		).toContainText('Pending')
 	}
+
+	await page.getByRole('tab', { name: 'Invite link' }).click()
+	await expect(page.getByTestId('invite-link-url')).toBeVisible()
+	await createdRow.getByRole('button', { name: 'Revoke' }).click()
+	await expect(createdRow).toHaveCount(0)
+	await expect(page.getByTestId('invite-link-url')).toHaveCount(0)
 	const mistaken = page
 		.getByTestId('org-invite')
 		.filter({ hasText: `nobody-${runId}@example.com` })

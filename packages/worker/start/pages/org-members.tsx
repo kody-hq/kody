@@ -102,8 +102,7 @@ function OrgMembersContent({
 			'owner' | 'admin' | 'member' | 'billing'
 		>('member'),
 		[invitePrompt, setInvitePrompt] = useState<string | null>(null),
-		[confirmed, setConfirmed] = useState<string | null>(null),
-		[inviteRevision, setInviteRevision] = useState(0)
+		[confirmed, setConfirmed] = useState<string | null>(null)
 	const args = { orgSlug: data.org.slug }
 	const members = useListWindow(data.members, (member) =>
 		[member.displayName, member.username, member.roleLabel].join(' '),
@@ -305,7 +304,6 @@ function OrgMembersContent({
 			</AccountManagementPanel>
 			{data.canManage ? (
 				<OrgMembersInviteLinks
-					clearRevision={inviteRevision}
 					links={data.inviteLinks}
 					teams={data.teams}
 					slug={data.org.slug}
@@ -318,7 +316,6 @@ function OrgMembersContent({
 							onSubmit={(event) => {
 								event.preventDefault()
 								setInvitePrompt(null)
-								setInviteRevision((value) => value + 1)
 								post(
 									() =>
 										inviteMutation.mutateAsync({

@@ -31,7 +31,7 @@ import {
 } from '#universal/styles/tokens.ts'
 import type { CSSObject } from '@emotion/react'
 import type { QueryKey } from '@tanstack/react-query'
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { useInviteHandoff } from '../use-invite-handoff.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
@@ -55,10 +55,8 @@ export function OrgMembersInviteLinks({
 	slug,
 	queryKey,
 	onMessage,
-	clearRevision,
 	emailTabContent,
 }: {
-	clearRevision: number
 	links: ReadonlyArray<OrgInviteLinkView>
 	teams: ReadonlyArray<OrgMembersTeamOption>
 	slug: string
@@ -68,6 +66,7 @@ export function OrgMembersInviteLinks({
 }) {
 	const [activeTab, setActiveTab] = useState<'link' | 'email'>('link')
 	const [formOpen, setFormOpen] = useState(false)
+	const [creatingLink, setCreatingLink] = useState(false)
 	const [role, setRole] = useState<'member' | 'billing'>('member')
 	const [label, setLabel] = useState('')
 	const [selectedTeamIds, setSelectedTeamIds] = useState<Array<string>>([])
@@ -78,10 +77,7 @@ export function OrgMembersInviteLinks({
 		id: string
 		url: string
 		copied: boolean
-		revision: number
 	}>(links)
-	const activeCopiedLink =
-		copiedLink?.revision === clearRevision ? copiedLink : null
 	const createMutation = useOrgPeopleMutation(
 		queryKey,
 		createOrganizationInviteLink,
@@ -91,7 +87,9 @@ export function OrgMembersInviteLinks({
 		revokeOrganizationInviteLink,
 	)
 	const capture = useSubmitterScope()
-	const creating = createMutation.isPending
+	const creatingLinkRef = useRef(false)
+	const pendingFocusRef = useRef<'role' | 'open-create' | null>(null)
+	const creating = creatingLink || createMutation.isPending
 	const pending = creating || revokeMutation.isPending
 
 	function resetFormFields() {
@@ -103,9 +101,19 @@ export function OrgMembersInviteLinks({
 		setDays('7')
 	}
 
+	function openForm() {
+		pendingFocusRef.current = 'role'
+		setFormOpen(true)
+	}
+
 	function closeForm() {
 		setFormOpen(false)
 		resetFormFields()
+	}
+
+	function cancelForm() {
+		pendingFocusRef.current = 'open-create'
+		closeForm()
 	}
 
 	function toggleTeam(teamId: string) {
@@ -117,6 +125,9 @@ export function OrgMembersInviteLinks({
 	}
 
 	async function createLink() {
+		if (creatingLinkRef.current || pending) return
+		creatingLinkRef.current = true
+		setCreatingLink(true)
 		const active = capture()
 		onMessage('', 'info')
 		try {
@@ -137,7 +148,6 @@ export function OrgMembersInviteLinks({
 				id: result.inviteLink.id,
 				url,
 				copied,
-				revision: clearRevision,
 			})
 			closeForm()
 			onMessage(
@@ -154,6 +164,9 @@ export function OrgMembersInviteLinks({
 						: 'Unable to create invite link.',
 					'error',
 				)
+		} finally {
+			creatingLinkRef.current = false
+			if (active()) setCreatingLink(false)
 		}
 	}
 
@@ -184,12 +197,18 @@ export function OrgMembersInviteLinks({
 			actions={
 				activeTab === 'link' && !formOpen ? (
 					<Button
+						ref={(node: HTMLButtonElement | null) => {
+							if (node && pendingFocusRef.current === 'open-create') {
+								pendingFocusRef.current = null
+								node.focus()
+							}
+						}}
 						type="button"
 						disabled={pending}
 						variant="primary"
 						size="sm"
 						data-testid="org-invite-link-open-create"
-						onClick={() => setFormOpen(true)}
+						onClick={openForm}
 					>
 						{renderIcon('plus', { size: '1.05rem' })}
 						Create invite link
@@ -207,21 +226,24 @@ export function OrgMembersInviteLinks({
 					<Tab name="email">Email or username</Tab>
 				</TabList>
 				<TabPanel name="link" css={tabPanelCss}>
-					{activeCopiedLink ? (
+					{copiedLink ? (
 						<Stack gap="xs">
 							<div css={copiedLinkCss} data-testid="invite-link-url">
-								<code css={copiedLinkCodeCss}>{activeCopiedLink.url}</code>
+								<code css={copiedLinkCodeCss}>{copiedLink.url}</code>
 								<Button
 									type="button"
 									variant="primary"
 									size="sm"
 									onClick={async () => {
+										const { id: linkId, url } = copiedLink
 										const active = capture()
-										const copied = await copyText(activeCopiedLink.url)
+										const copied = await copyText(url)
 										if (active()) {
 											if (copied) {
 												setCopiedLink((current) =>
-													current ? { ...current, copied: true } : current,
+													current?.id === linkId
+														? { ...current, copied: true }
+														: current,
 												)
 											}
 											onMessage(
@@ -238,8 +260,8 @@ export function OrgMembersInviteLinks({
 								</Button>
 							</div>
 							<p css={smallMutedCss}>
-								{activeCopiedLink.copied ? 'Copied just now. ' : ''}Kody only
-								stores a hash, so copy it before you leave this page.
+								{copiedLink.copied ? 'Copied just now. ' : ''}Kody only stores a
+								hash, so copy it before you leave this page.
 							</p>
 						</Stack>
 					) : null}
@@ -306,6 +328,12 @@ export function OrgMembersInviteLinks({
 							<Inline gap="md" align="end">
 								<Field label="Role">
 									<Select
+										ref={(node: HTMLSelectElement | null) => {
+											if (node && pendingFocusRef.current === 'role') {
+												pendingFocusRef.current = null
+												node.focus()
+											}
+										}}
 										value={role}
 										aria-label="Invite link role"
 										css={roleSelectCss}
@@ -412,7 +440,7 @@ export function OrgMembersInviteLinks({
 									type="button"
 									disabled={creating}
 									variant="secondary"
-									onClick={closeForm}
+									onClick={cancelForm}
 								>
 									Cancel
 								</Button>
