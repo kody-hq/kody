@@ -868,7 +868,12 @@ export async function handleWebhookIngressRequest(
 			? [declared.replay.deliveryIdHeader]
 			: []),
 		webhookIdempotencyKeyHeader,
-	]
+	].filter(
+		// The verified bearer token never reaches package code, even when a
+		// replay header names `Authorization`.
+		(header) =>
+			!oidcVerification || header.trim().toLowerCase() !== 'authorization',
+	)
 	const safeHeaders = collectSafeWebhookHeaders(request, extraAllowedHeaders)
 	const requestParams = buildWebhookExportParams({
 		packageKodyId: savedPackage.kodyId,
