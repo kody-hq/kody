@@ -7,6 +7,7 @@ import type * as LocalExecutePackageGraphModule from './local-execute-package-gr
 import type * as PackageImportResolutionModule from './package-import-resolution.ts'
 import {
 	assertPackageGraphWithinServedLimit,
+	measurePackageGraphModules,
 	maxServedGraphBytes,
 	runIsolatedLocalExecutePackageGraphBuild,
 	serveLocalExecutePackageGraph,
@@ -468,7 +469,6 @@ export default async () => [${exportsImported.join(', ')}]`
 	expect(error.details).toEqual({
 		byteSize: expect.any(Number),
 		limitBytes: maxServedGraphBytes,
-		gzippedByteSize: expect.any(Number),
 		gzippedLimitBytes: 30 * 1024 * 1024,
 		largestModules: expect.arrayContaining(
 			exportsImported.map((name) => ({
@@ -484,12 +484,13 @@ export default async () => [${exportsImported.join(', ')}]`
 test('a graph whose gzipped bytes would not fit one RPC value fails with the size error', () => {
 	addPackage('@acme/hub')
 	const graph = unsignedGraphFor(['kody:@acme/hub/run'])
+	const sizes = measurePackageGraphModules(graph)
 
 	expect(() =>
-		assertPackageGraphWithinServedLimit(graph, 30 * 1024 * 1024),
+		assertPackageGraphWithinServedLimit(graph, sizes, 30 * 1024 * 1024),
 	).not.toThrow()
 	expect(() =>
-		assertPackageGraphWithinServedLimit(graph, 31 * 1024 * 1024),
+		assertPackageGraphWithinServedLimit(graph, sizes, 31 * 1024 * 1024),
 	).toThrow(
 		expect.objectContaining({
 			code: 'package_graph_too_large',

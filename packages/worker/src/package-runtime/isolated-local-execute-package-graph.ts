@@ -410,36 +410,49 @@ function formatMiB(bytes: number) {
 	return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`
 }
 
-/**
- * Refuses a graph over {@link maxServedGraphBytes} with its size, the limit,
- * and its largest modules, so the caller knows what to shrink.
- */
-export function assertPackageGraphWithinServedLimit(
+type PackageGraphModuleSize = { name: string; byteSize: number }
+
+export function measurePackageGraphModules(
 	graph: UnsignedLocalExecutePackageGraph,
-	gzippedByteSize = 0,
-) {
+): Array<PackageGraphModuleSize> {
 	const encoder = new TextEncoder()
-	const sizes = graph.modules.map((module) => ({
+	return graph.modules.map((module) => ({
 		name: module.name,
 		byteSize:
 			module.esModule !== undefined
 				? encoder.encode(module.esModule).byteLength
 				: (module.wasm.base64?.length ?? 0),
 	}))
+}
+
+/**
+ * Refuses a graph over {@link maxServedGraphBytes} of module text, or over
+ * {@link maxGzippedGraphBytes} once gzipped, with its size, the limits, and
+ * its largest modules, so the caller knows what to shrink.
+ */
+export function assertPackageGraphWithinServedLimit(
+	graph: UnsignedLocalExecutePackageGraph,
+	sizes: Array<PackageGraphModuleSize>,
+	gzippedByteSize?: number,
+) {
 	const byteSize = sizes.reduce((total, module) => total + module.byteSize, 0)
 	if (
 		byteSize <= maxServedGraphBytes &&
-		gzippedByteSize <= maxGzippedGraphBytes
+		(gzippedByteSize ?? 0) <= maxGzippedGraphBytes
 	) {
 		return
 	}
-	const largestModules = sizes
+	const largestModules = [...sizes]
 		.sort((left, right) => right.byteSize - left.byteSize)
 		.slice(0, largestModulesListed)
 	throw new LocalExecutePackageGraphError(
 		'package_graph_too_large',
 		`The local execute package graph for ${packageNamesForImports(graph.imports).join(', ')} ` +
-			`is ${formatMiB(byteSize)} of module text (${formatMiB(gzippedByteSize)} gzipped), over the limit for one graph ` +
+			`is ${formatMiB(byteSize)} of module text` +
+			(gzippedByteSize === undefined
+				? ''
+				: ` (${formatMiB(gzippedByteSize)} gzipped)`) +
+			', over the limit for one graph ' +
 			`(${formatMiB(maxServedGraphBytes)} of module text, ${formatMiB(maxGzippedGraphBytes)} gzipped). ` +
 			`Largest modules: ${largestModules
 				.map((module) => `${module.name} (${formatMiB(module.byteSize)})`)
@@ -452,7 +465,7 @@ export function assertPackageGraphWithinServedLimit(
 			details: {
 				byteSize,
 				limitBytes: maxServedGraphBytes,
-				gzippedByteSize,
+				...(gzippedByteSize === undefined ? {} : { gzippedByteSize }),
 				gzippedLimitBytes: maxGzippedGraphBytes,
 				largestModules,
 			},
@@ -503,9 +516,14 @@ export async function runIsolatedLocalExecutePackageGraphBuild(
 		)
 		// Check module text before gzip so an oversized graph is named, not
 		// lost to an isolate reset while it serializes.
-		assertPackageGraphWithinServedLimit(graph)
+		const moduleSizes = measurePackageGraphModules(graph)
+		assertPackageGraphWithinServedLimit(graph, moduleSizes)
 		gzippedGraph = await gzipPackageGraph(graph)
-		assertPackageGraphWithinServedLimit(graph, gzippedGraph.byteLength)
+		assertPackageGraphWithinServedLimit(
+			graph,
+			moduleSizes,
+			gzippedGraph.byteLength,
+		)
 	} catch (error) {
 		if (error instanceof LocalExecutePackageGraphError) {
 			return {
