@@ -13,10 +13,9 @@ declare module '@tanstack/react-hotkeys' {
 }
 
 /**
- * Every named keyboard shortcut in the app. `scope` is the shortcut context:
- * a shortcut works while a `ShortcutContext` with that id is mounted, and
- * the keyboard shortcuts dialog groups by it. Shortcuts without a scope are
- * global.
+ * Registry of rebindable app shortcuts. See
+ * {@link ../../../../docs/contributing/keyboard-shortcuts.md} for registration
+ * and scope rules.
  */
 export const appHotkeys = defineAppHotkeys({
 	'commands.open': {

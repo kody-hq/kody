@@ -15,8 +15,10 @@ A route shares its query options between its loader and component. The loader
 uses `loadPageQuery`; the component reads the same entry with `usePageQuery`. A
 normal stale cache hit can render immediately and refresh in the background. A
 cache miss or required authorization check keeps the committed page visible
-until the destination is ready. Permission failures render the appropriate error
-page instead of retaining unauthorized cached content.
+until the destination is ready. A not-found result (including when a read uses
+it to deny access) goes to the route's not-found UI even if the cache still
+holds data; [`usePageQuery`](../../packages/worker/start/page-query.ts) throws
+that result on background reads too.
 
 [`page-query.ts`](../../packages/worker/start/page-query.ts) contains those
 policies. [Web app rendering and server state](./tanstack-start.md) explains

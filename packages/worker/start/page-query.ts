@@ -13,10 +13,10 @@ import { isNotFound } from '@tanstack/react-router'
 import type { ResolvedDocumentHead } from '#universal/document-head.ts'
 
 export type PageQueryPolicy<TInput = unknown> = {
-	/** How long this resource can be reused without another read. */
+	/** How long Query considers the data fresh. */
 	staleTime?: number
 	gcTime?: number
-	/** Entry must verify permissions even when an earlier preload is available. */
+	/** Entry requires a recent server read for this query key. */
 	freshAuthorization?: boolean | ((input: TInput) => boolean)
 }
 
@@ -77,7 +77,7 @@ export function createPageQuery<TInput, TData>(
 		})
 }
 
-/** Permission failures must replace a cached page, even on a background read. */
+/** Surface not-found errors from background reads even when data is cached. */
 export function usePageQuery<TData, TKey extends QueryKey>(
 	options: UseSuspenseQueryOptions<TData, Error, TData, TKey>,
 ) {
@@ -101,7 +101,7 @@ export async function trackPageRead<TData>(
 	times.inFlight = sentAt
 	try {
 		const data = await read()
-		// A canceled read never reaches the cache.
+		// Do not mark an aborted read as a completed read.
 		if (!signal.aborted) times.arrived = sentAt
 		return data
 	} finally {
@@ -110,8 +110,8 @@ export async function trackPageRead<TData>(
 }
 
 /**
- * Whether the server authorized this read moments ago: `fetching` when that
- * read is still in flight, `cached` when its result is in the cache.
+ * Whether this query has a recent server read: `fetching` while it is in
+ * flight, `cached` when a successful result is available for reuse.
  */
 export function recentAuthorizedRead(
 	client: QueryClient,
@@ -138,7 +138,7 @@ export function recentAuthorizedRead(
 	return null
 }
 
-/** Recheck access before reusing pages whose permissions can change independently of actor identity. */
+/** Apply the page's freshness and authorization policy to a navigation or preload. */
 export async function ensurePageQuery<TData, TKey extends QueryKey>(
 	client: QueryClient,
 	options: FetchQueryOptions<TData, Error, TData, TKey>,
@@ -157,8 +157,8 @@ export async function ensurePageQuery<TData, TKey extends QueryKey>(
 			return client.fetchQuery({ ...options, staleTime: Infinity })
 		}
 		if (preload) {
-			// The page on screen already holds this read. Hovering a link back
-			// to it, such as a filter or view link, must not start another.
+			// Hovering a link back to the mounted page uses ordinary freshness
+			// rules instead of forcing another authorization read.
 			const mounted = client
 				.getQueryCache()
 				.find({ queryKey: options.queryKey, exact: true })
@@ -181,7 +181,7 @@ export async function ensurePageQuery<TData, TKey extends QueryKey>(
 	return client.ensureQueryData({ ...options, revalidateIfStale: true })
 }
 
-/** Router keeps the head fallback and exact cache reference, never a second page payload. */
+/** Return a head fallback and, when present, its Query key instead of the page payload. */
 export async function loadPageQuery<
 	TData extends object,
 	TKey extends QueryKey,

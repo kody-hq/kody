@@ -250,7 +250,7 @@ async function overviewContext(slug: string) {
 	return { ...input, slug: input.binding.org.slug ?? slug }
 }
 
-/** The Overview cards that decide the first paint. Billing and skills load separately. */
+/** Overview data awaited by the route loader: repositories, upcoming jobs, and run history. */
 export const loadOrgOverview = createServerFn({ method: 'GET' })
 	.validator(slugInput)
 	.handler(async ({ data }) => {
@@ -301,7 +301,7 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 		}
 	})
 
-/** Overview billing card: null when the viewer lacks billing:read. */
+/** Independent Overview billing read; returns `{ billing: null }` if access is denied or no summary is available. */
 export const loadOrgOverviewBilling = createServerFn({ method: 'GET' })
 	.validator(slugInput)
 	.handler(async ({ data }) => {
@@ -317,7 +317,7 @@ export const loadOrgOverviewBilling = createServerFn({ method: 'GET' })
 		}
 	})
 
-/** Overview skills card. */
+/** Independent Overview read for skill usage metrics. */
 export const loadOrgOverviewSkills = createServerFn({ method: 'GET' })
 	.validator(slugInput)
 	.handler(async ({ data }) => {

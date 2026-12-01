@@ -26,9 +26,9 @@ where applicable. The organizations routes share
 
 A fresh cache hit needs no payload request. An ordinary stale cache hit renders
 the retained data and revalidates in the background. A cache miss waits for the
-payload. Explicit invalidation waits for authoritative data unless an optimistic
-write is still pending. Query receives its own cancellation signal, so canceling
-one navigation does not abort a read needed by another observer.
+payload. Explicit invalidation waits for authoritative data, even during an
+optimistic write. Query receives its own cancellation signal, so canceling one
+navigation does not abort a read needed by another observer.
 
 Private navigation also verifies identity in a blocking root loader,
 concurrently with the destination loaders. Router waits for that gate before
@@ -36,17 +36,20 @@ committing. Every data RPC independently authorizes its own read. The root check
 protects cached data without forcing cold reads to wait for a separate round
 trip. That same verification request checks access to the destination
 organization, so an authorized warm navigation can reuse its cached payload
-without a second permission request. Permission-sensitive queries use
-`freshAuthorization` to require a foreground server check. A read sent within
-the last five seconds (`freshAuthorizationWindowMs`) counts as that check so a
-hover preload satisfies the click; see
-[`page-query.ts`](../../packages/worker/start/page-query.ts) for preload and
-cancellation behavior. A permission revoked inside that window can therefore
-still show the page once. This is a deliberate security cost, so a warm private
-navigation is not a promise of zero server requests. Server functions
-independently enforce access. Presentation-only Credentials, Jobs, and Values
-filters reuse the committed page authorization. Known static public pages skip
-that verification request.
+without a second permission request unless the query has its own authorization
+policy. On navigation, a query with `freshAuthorization` can reuse a read for
+the exact key sent less than five seconds ago (`freshAuthorizationWindowMs`). It
+awaits a qualifying in-flight read (including a hover preload) or uses its
+cached result. Without a qualifying read, or after explicit invalidation,
+navigation waits for a server read. The
+[page-query tests](../../packages/worker/start/page-query.node.test.ts) cover
+reuse, invalidation, and cancellation of older in-flight reads. A permission
+revoked after a successful read can leave that result eligible for reuse within
+the window. The [root loader](../../packages/worker/start/routes/__root.tsx)
+still runs its separate access check on private navigations that require session
+verification. Server functions independently enforce access. Presentation-only
+Credentials, Jobs, and Values filters reuse the committed page authorization.
+Known static public pages skip that verification request.
 
 The app disables Query's default focus and reconnect refetches. Its
 [`activation handler`](../../packages/worker/start/refresh-on-activation.ts)
@@ -54,6 +57,27 @@ checks identity before refreshing private data. Query options declare
 `meta.actorKey`, so refresh and permission invalidation cover resource queries
 without a registry of page or domain names. This avoids returning a new
 account's data into a previous account's mounted document.
+
+### Workspace Overview
+
+The
+[Overview route](../../packages/worker/start/routes/_app.@{$orgSlug}_.-.overview.tsx)
+awaits `loadOrgOverview` for repositories, upcoming jobs, and the execution
+summary, charts, and recent runs. Billing and skill metrics use separate
+queries. The browser loader starts those reads alongside the main query; server
+rendering does not wait for them. The mounted
+[`WorkspaceOverview`](../../packages/worker/start/pages/workspace-overview.tsx)
+can display the core data while billing and skills load or retry independently.
+
+The
+[Overview server functions](../../packages/worker/start/server/org-management.ts)
+require a workspace role for all three reads. The main read
+[checks org-wide `job:read`](../../packages/worker/src/app/run-history-access.ts)
+before loading run history. When that check denies access, the page shows an
+access notice instead of the run history. The
+[billing summary loader](../../packages/worker/src/app/handlers/org-usage.ts)
+checks `billing:read` and returns a null summary on denial, so the billing
+section is omitted.
 
 ## Writes
 
