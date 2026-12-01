@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import type * as sourceSafetyPolicyModule from '#worker/repo/source-safety-policy.ts'
 import type * as packageRegistryRepoModule from '#worker/package-registry/repo.ts'
+import type * as sourceSyncModule from '#worker/repo/source-sync.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	isEntitlementLimitError,
@@ -13,7 +14,7 @@ import {
 } from '#worker/entitlements/errors.ts'
 import { planLimits } from '#universal/plans.ts'
 import { maxRepoSourceFileBytes } from '#worker/repo/large-file-policy.ts'
-import { PackagePublishLockedError } from '#worker/package-registry/package-publish-lock.ts'
+import { PackageMergeRequestReadyError } from '#worker/repo/source-sync.ts'
 import {
 	createRepoChecksError,
 	RepoChecksFailedError,
@@ -51,6 +52,7 @@ const mockModule = vi.hoisted(() => ({
 	realInsertSavedPackage: null as
 		| null
 		| typeof packageRegistryRepoModule.insertSavedPackage,
+	openPackageMergeRequest: vi.fn(),
 }))
 
 vi.mock('#worker/repo/source-service.ts', () => ({
@@ -58,9 +60,18 @@ vi.mock('#worker/repo/source-service.ts', () => ({
 		mockModule.ensureEntitySource(...args),
 }))
 
-vi.mock('#worker/repo/source-sync.ts', () => ({
-	syncArtifactSourceSnapshot: (...args: Array<unknown>) =>
-		mockModule.syncArtifactSourceSnapshot(...args),
+vi.mock('#worker/repo/source-sync.ts', async (importOriginal) => {
+	const actual = await importOriginal<typeof sourceSyncModule>()
+	return {
+		...actual,
+		syncArtifactSourceSnapshot: (...args: Array<unknown>) =>
+			mockModule.syncArtifactSourceSnapshot(...args),
+	}
+})
+
+vi.mock('#worker/app/package-merge-requests.ts', () => ({
+	openPackageMergeRequest: (...args: Array<unknown>) =>
+		mockModule.openPackageMergeRequest(...args),
 }))
 
 vi.mock('#worker/package-registry/service.ts', () => ({
@@ -321,10 +332,12 @@ async function setup({
 		mockModule.loadPriorPackageManifestContent,
 		mockModule.insertSavedPackage,
 		mockModule.loadHeldForApproval,
+		mockModule.openPackageMergeRequest,
 	]) {
 		mock.mockReset()
 	}
 	mockModule.loadHeldForApproval.mockResolvedValue(null)
+	mockModule.openPackageMergeRequest.mockResolvedValue({ id: 'request-1' })
 	mockModule.ensureEntitySource.mockImplementation(async (input) => ({
 		...sourceRow(input),
 		bootstrapAccess: null,
@@ -824,7 +837,7 @@ test('packageSave maps failed publish checks to McpCallerError (live and DO RPC 
 	)
 })
 
-test('packageSave lock approval keeps the stored kody id during a rename', async () => {
+test('packageSave opens a merge request with the stored kody id during a rename', async () => {
 	const { save } = await setup({
 		savedPackages: (userId) => [
 			savedPackageRow(userId, 'package-existing', 'current-package', {
@@ -835,27 +848,36 @@ test('packageSave lock approval keeps the stored kody id during a rename', async
 		],
 	})
 	mockModule.syncArtifactSourceSnapshot.mockRejectedValue(
-		new PackagePublishLockedError({
+		new PackageMergeRequestReadyError({
 			packageId: 'package-existing',
 			packageName: '@planned/current-package',
 			pendingCommit: 'abc1234',
 			currentPublishedCommit: 'def5678',
+			branch: 'changes/session-1',
+			title: 'Changes from repo session',
+			credentialNotice: null,
 		}),
 	)
 
-	const error = await rejection(
-		save({
-			package_id: 'package-existing',
-			confirm_destructive_overwrite: true,
-			files: buildPackageFiles('renamed-package'),
+	const result = (await save({
+		package_id: 'package-existing',
+		confirm_destructive_overwrite: true,
+		files: buildPackageFiles('renamed-package'),
+	})) as Record<string, unknown>
+
+	expect(result).toMatchObject({
+		status: 'merge_request_opened',
+		request_id: 'request-1',
+		merge_request_url: expect.stringContaining('/@planned/current-package/'),
+	})
+	expect(String(result.merge_request_url)).not.toContain('/renamed-package/')
+	expect(mockModule.openPackageMergeRequest).toHaveBeenCalledWith(
+		expect.objectContaining({
+			packageId: 'package-existing',
+			branch: 'changes/session-1',
+			title: 'Changes from repo session',
 		}),
 	)
-
-	expect(error).toBeInstanceOf(Error)
-	expect((error as Error).message).toContain(
-		'https://example.com/@planned/current-package/approve-publish?commit=abc1234',
-	)
-	expect((error as Error).message).not.toContain('/renamed-package/')
 })
 
 test('packageSave rejects a file over the per-file repo size limit with hosting guidance', async () => {

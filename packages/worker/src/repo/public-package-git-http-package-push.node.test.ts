@@ -10,6 +10,10 @@ import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
 
 const noted = vi.hoisted(() => [] as Array<unknown>)
 
+vi.mock('#worker/package-registry/repo.ts', () => ({
+	getSavedPackageById: async () => ({ lockedAt: null }),
+}))
+
 vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
 	notePackageAppPublishRequester: async (input: {
 		scope: unknown
