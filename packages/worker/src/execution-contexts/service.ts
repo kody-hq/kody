@@ -38,12 +38,12 @@ import {
 	chainIsTooLong,
 	getChain,
 	getExecutionContext,
-	getExecutionContexts,
 	listLiveOrgExecutionContexts,
 	listOrgExecutionContexts,
 	listOrgExecutionContextsPage,
 	type ExecutionContextListPosition,
 	type StoredChain,
+	loadChainContexts,
 	loadContextAccess,
 	loadContextsAccess,
 	parseCapabilities,
@@ -574,10 +574,9 @@ export async function chainView(caller: ExecutionContextCaller) {
 	const contextIds = chain.entries.flatMap((entry) =>
 		entry.kind === 'context' ? [entry.id] : [],
 	)
-	const rowsById = await getExecutionContexts(db, contextIds)
-	const accessById = await loadContextsAccess(
+	const { rowsById, accessById } = await loadChainContexts(
 		db,
-		[...rowsById.values()],
+		contextIds,
 		caller,
 	)
 	const entries = chain.entries.map((entry) => {

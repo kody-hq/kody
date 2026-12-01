@@ -149,6 +149,21 @@ export async function getExecutionContexts(
 	return byId
 }
 
+/**
+ * Rows and execute access for a chain's context ids in a constant number of
+ * D1 round trips, for every caller that walks or shows a chain. Missing ids
+ * have no row and no access.
+ */
+export async function loadChainContexts(
+	db: D1Database,
+	contextIds: ReadonlyArray<string>,
+	input: { userId: string; orgId: string },
+) {
+	const rowsById = await getExecutionContexts(db, [...new Set(contextIds)])
+	const accessById = await loadContextsAccess(db, [...rowsById.values()], input)
+	return { rowsById, accessById }
+}
+
 export async function getExecutionContextByThumbprint(
 	db: D1Database,
 	thumbprint: string,
