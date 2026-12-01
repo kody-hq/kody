@@ -334,9 +334,11 @@ function parseRecordedCheckSummary(
 ): PackageCodemodRunItemResult['checkSummary'] {
 	if (json == null) return null
 	const parsed = parseJsonText(json)
-	return parsed.kind === 'ok'
-		? (parsed.value as PackageCodemodRunItemResult['checkSummary'])
-		: null
+	if (parsed.kind === 'ok') {
+		return parsed.value as PackageCodemodRunItemResult['checkSummary']
+	}
+	reportHandledError('package-codemod-recorded-check-summary', parsed.message)
+	return null
 }
 
 function toPublicItem(item: PersistedItemResult): PackageCodemodRunItemResult {
