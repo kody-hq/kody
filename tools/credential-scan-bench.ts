@@ -36,8 +36,9 @@ export function generateServerModule(bytes: number): string {
 function benchFiles(bytes: number): Record<string, string> {
 	return {
 		'package.json': JSON.stringify({
-			name: '@bench/credential-scan',
+			name: '@bench/credential-scan-bench',
 			exports: { '.': './src/index.ts' },
+			kody: { id: 'credential-scan-bench', description: 'Scan benchmark.' },
 		}),
 		'src/index.ts': generateServerModule(bytes),
 	}
