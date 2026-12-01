@@ -6,15 +6,20 @@ import {
 	buildD1ReplicaReadDataPoint,
 	type D1ReplicaRetryReason,
 } from '#worker/d1-replica-read-events.ts'
-import { getRequestContext } from '#worker/request-context.ts'
+import {
+	getRequestContext,
+	shareRequestContext,
+} from '#worker/request-context.ts'
 
 /**
- * Feature flag that lets browser GET/HEAD page loads and GET server functions
- * read `APP_DB` from the nearest D1 read replica.
+ * Feature flag that lets read-only requests read `APP_DB` from the nearest D1
+ * read replica: plain GET/HEAD pages, GET server functions, POST server
+ * functions that opt in, and read-only `/mcp` calls.
  *
- * See `docs/contributing/app-performance.md` ("Replica reads") for opt-in
- * rules, `kody_d1` read-your-writes bookmarks, and primary retries, and
- * `d1-replica-read-events.ts` for Analytics Engine telemetry.
+ * See `docs/contributing/performance/d1-timing-and-replica-reads.md` for
+ * opt-in rules, `kody_d1` read-your-writes bookmarks, the MCP consistency
+ * model, and primary retries, and `d1-replica-read-events.ts` for Analytics
+ * Engine telemetry.
  */
 export const d1ReplicaReadsFlagKey = 'd1-replica-reads'
 export const d1FreshReadCookieName = 'kody_d1'
@@ -154,16 +159,52 @@ function isRead(request: Request) {
 	return request.method === 'GET' || request.method === 'HEAD'
 }
 
+/** Largest POST body kept in memory so the request can run again. */
+const replayableBodyBytes = 64 * 1024
+
+/** A POST whose declared body is small enough to replay on the primary. */
+function isReplayablePost(request: Request) {
+	if (request.method !== 'POST') return false
+	const length = request.headers.get('content-length')
+	if (length === null || !/^\d+$/.test(length)) return false
+	return Number(length) <= replayableBodyBytes
+}
+
+/**
+ * Which requests may read a replica once their code opts in:
+ * - `page`: GET and HEAD documents.
+ * - `server-function`: GET server functions, and POST server functions with
+ *   a small body (kept for a rerun on the primary).
+ * - `mcp`: `/mcp` POSTs with a small body. No cookie applies, so the
+ *   session starts on the primary (see the MCP consistency model in
+ *   `d1-timing-and-replica-reads.md`).
+ */
+export type D1ReplicaRequestClass = 'page' | 'server-function' | 'mcp'
+
+function startFor(request: Request, requestClass: D1ReplicaRequestClass) {
+	if (requestClass === 'mcp')
+		return isReplayablePost(request) ? 'first-primary' : null
+	if (
+		isRead(request) ||
+		(requestClass === 'server-function' && isReplayablePost(request))
+	)
+		return startFromCookie(readCookie(request, d1FreshReadCookieName))
+	return null
+}
+
 /** Decide, before the request reads anything, how it may read `APP_DB`. */
-export function beginD1ReplicaReads(request: Request, env: Env) {
+export function beginD1ReplicaReads(
+	request: Request,
+	env: Env,
+	requestClass: D1ReplicaRequestClass = 'page',
+) {
 	const context = getRequestContext(request)
 	if (!context || !realDatabases.has(env)) return
 	const rollout = currentRollout(env)
-	const selected = isRead(request) && inRollout(request, rollout)
+	const start = startFor(request, requestClass)
+	const selected = start !== null && inRollout(request, rollout)
 	context.d1ReplicaReads = {
-		start: selected
-			? startFromCookie(readCookie(request, d1FreshReadCookieName))
-			: null,
+		start: selected ? start : null,
 		allowed: false,
 		...(selected && env.WRANGLER_IS_LOCAL_DEV !== 'true'
 			? {
@@ -178,12 +219,14 @@ export function beginD1ReplicaReads(request: Request, env: Env) {
 
 /**
  * Opt the current request in. Call it only where a stale read cannot decide
- * what gets written: a page with no server handler of its own, or a GET
- * server function. Token links, OAuth callbacks, and webhooks never call it.
+ * what gets written: a page with no server handler of its own, a GET server
+ * function, a POST server function that only reads, or a read-only MCP call.
+ * Token links, OAuth callbacks, and webhooks never call it. A request that
+ * already wrote keeps reading the primary, so it sees its own write.
  */
 export function allowReplicaReads(request?: Request) {
 	const state = getRequestContext(request)?.d1ReplicaReads
-	if (state?.start) state.allowed = true
+	if (state?.start && !state.wrote) state.allowed = true
 }
 
 type StatementMethod = 'first' | 'all' | 'run' | 'raw'
@@ -401,7 +444,9 @@ export async function d1FreshReadSetCookie(
 	const state = getRequestContext(request)?.d1ReplicaReads
 	const real = realDatabases.get(env)
 	if (!state || !real) return undefined
-	if (isRead(request) && !state.wrote) return undefined
+	// A POST that opted in and read a replica without writing has nothing
+	// to bookmark; any other POST may have written outside this binding.
+	if (!state.wrote && (isRead(request) || state.replicaRead)) return undefined
 	// On a new Worker instance the flag may not have loaded yet, and the next
 	// page load could already read a replica, so an unknown flag counts as on.
 	// Never wait for the flag: its read may not settle.
@@ -443,16 +488,24 @@ function takePrimaryRetry(request: Request) {
 /**
  * Render a request, rerunning it on the primary if it tried to write after
  * reading a replica or if a replica read failed, then record replica-read
- * telemetry. Only GET and HEAD requests read replicas, so a rerun has no body
- * to replay.
+ * telemetry. A selected POST is cloned before the first render, so the rerun
+ * gets the same body; the first render never ran the refused write.
  */
 export async function renderWithReplicaReads(
 	request: Request,
-	render: () => Promise<Response>,
+	render: (attempt: Request) => Promise<Response>,
 ): Promise<Response> {
 	let status = 500
 	try {
-		const response = await renderWithPrimaryRetry(request, render)
+		const state = getRequestContext(request)?.d1ReplicaReads
+		const replay =
+			state?.start && !isRead(request) ? (request.clone() as Request) : null
+		if (replay) shareRequestContext(request, replay)
+		const response = await renderWithPrimaryRetry(
+			request,
+			() => render(request),
+			() => render(replay ?? request),
+		)
 		status = response.status
 		return response
 	} finally {
@@ -478,21 +531,41 @@ function recordD1ReplicaRead(request: Request, status: number) {
 	}
 }
 
+/**
+ * Read a response that still reads `APP_DB` while its body streams (an MCP
+ * SSE reply runs its tool after the headers) to the end before returning it,
+ * so a failed replica read or a refused write can still rerun the request.
+ * Responses of requests that read the primary pass through.
+ */
+export async function settleReplicaReadResponse(
+	response: Response,
+): Promise<Response> {
+	const state = getRequestContext()?.d1ReplicaReads
+	if (!state?.allowed || !response.body) return response
+	const body = await response.arrayBuffer()
+	return new Response(body, {
+		status: response.status,
+		statusText: response.statusText,
+		headers: response.headers,
+	})
+}
+
 async function renderWithPrimaryRetry(
 	request: Request,
 	render: () => Promise<Response>,
+	rerender: () => Promise<Response>,
 ): Promise<Response> {
 	let response: Response
 	try {
 		response = await render()
 	} catch (error) {
 		if (!takePrimaryRetry(request)) throw error
-		return render()
+		return rerender()
 	}
 	if (takePrimaryRetry(request)) {
 		// Cancel discards the stale render; the retry below answers.
 		void response.body?.cancel().catch(() => {})
-		return render()
+		return rerender()
 	}
 	const state = getRequestContext(request)?.d1ReplicaReads
 	if (state) state.responded = true
