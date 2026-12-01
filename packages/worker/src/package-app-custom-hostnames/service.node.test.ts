@@ -10,7 +10,6 @@ import {
 	addPackageAppCustomHostname,
 	deletePackageAppCustomHostname,
 	listPackageAppCustomHostnames,
-	PackageAppCustomHostnameError,
 	syncPackageAppCustomHostname,
 } from './service.ts'
 

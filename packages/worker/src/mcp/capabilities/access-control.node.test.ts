@@ -1,5 +1,8 @@
 import { filesDomain } from './files/domain.ts'
-import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import {
@@ -698,6 +701,7 @@ test('a package app acting as its publisher profile keeps site-admin capabilitie
 		...createCapability('admin_example'),
 		requiredRole: 'admin' as const,
 	}
+	const acmeOrgId = ownerIdFromStored('org-acme')
 	const publisherId = personIdFromStored(
 		testStableUserIdFromEmail('publisher@example.com'),
 	)
@@ -713,9 +717,9 @@ test('a package app acting as its publisher profile keeps site-admin capabilitie
 				username: 'publisher',
 				displayName: 'publisher',
 			},
-			orgBinding: { org: { id: 'org-acme', slug: 'acme' }, role: 'owner' },
+			orgBinding: { org: { id: acmeOrgId, slug: 'acme' }, role: 'owner' },
 			profileId,
-			profileOrgId: 'org-acme',
+			profileOrgId: acmeOrgId,
 		})
 
 	// The publisher's live role and the profile's site-role grant are checked
