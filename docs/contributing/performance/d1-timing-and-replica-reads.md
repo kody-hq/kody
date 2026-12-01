@@ -84,5 +84,6 @@ that has caught up to that read's bookmark.
   another session). One primary read buys read-your-writes for every client, and
   the call's later reads still use a caught-up replica.
 - **Bookkeeping.** Connection stamps, session analytics, the first-search stamp,
-  and the search rate-limit slot use `runOnD1Primary`, so they neither send a
-  read-only call back to the primary nor decide anything from a replica.
+  the search rate-limit slot, and the platform integration required-hosts repair
+  use `runOnD1Primary`, so they neither send a read-only call back to the
+  primary nor decide anything from a replica.
