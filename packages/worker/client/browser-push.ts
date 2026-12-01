@@ -108,18 +108,25 @@ export async function refreshBrowserPushSubscription(
 	)
 	const subscription = await registration?.pushManager.getSubscription()
 	if (!subscription) return null
+	const pending = pendingRenewal()
+	const retrying = pending?.endpoint === subscription.endpoint
 	if (sameKey(subscription, applicationServerKey(vapidPublicKey))) {
 		// Only retry a renewal this browser started, so a subscription another
 		// account here owns, or a removed device, is not claimed again.
-		return pendingRenewal() === subscription.endpoint &&
-			!registeredEndpoints.includes(subscription.endpoint)
-			? subscriptionKeys(subscription)
+		return retrying && !registeredEndpoints.includes(subscription.endpoint)
+			? { ...subscriptionKeys(subscription), ...pending.replaces }
 			: null
 	}
-	const replacesEndpoint = subscription.endpoint
+	// The server only knows the endpoint from before an unsaved renewal.
+	const replacesEndpoint =
+		(retrying ? pending.replaces.replacesEndpoint : undefined) ??
+		subscription.endpoint
 	const renewed = await subscribeThisBrowser(vapidPublicKey)
 	try {
-		localStorage.setItem(pendingRenewalKey, renewed.endpoint)
+		localStorage.setItem(
+			pendingRenewalKey,
+			JSON.stringify({ endpoint: renewed.endpoint, replacesEndpoint }),
+		)
 	} catch {
 		// Without storage a failed renewal waits for Turn on this browser.
 	}
@@ -128,9 +135,30 @@ export async function refreshBrowserPushSubscription(
 
 const pendingRenewalKey = 'kody-browser-push-renewal'
 
-function pendingRenewal() {
+function pendingRenewal(): {
+	endpoint: string
+	replaces: { replacesEndpoint?: string }
+} | null {
 	try {
-		return localStorage.getItem(pendingRenewalKey)
+		const value: unknown = JSON.parse(
+			localStorage.getItem(pendingRenewalKey) ?? 'null',
+		)
+		if (
+			!value ||
+			typeof value !== 'object' ||
+			!('endpoint' in value) ||
+			typeof value.endpoint !== 'string'
+		) {
+			return null
+		}
+		const replacesEndpoint =
+			'replacesEndpoint' in value && typeof value.replacesEndpoint === 'string'
+				? value.replacesEndpoint
+				: undefined
+		return {
+			endpoint: value.endpoint,
+			replaces: replacesEndpoint ? { replacesEndpoint } : {},
+		}
 	} catch {
 		return null
 	}
