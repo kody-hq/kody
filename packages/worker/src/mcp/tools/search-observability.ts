@@ -58,6 +58,12 @@ export type SearchObservabilityPoint = {
 	jevInputTokens?: number
 	/** Summed completion/output tokens; -1 when unused or omitted. */
 	jevOutputTokens?: number
+	/** `search-confident-match-detail` cohort of the session's ranked search. */
+	metricsCohort?: 'on' | 'off' | null
+	/** `search_followup_entity_lookups`: entity detail after a ranked search. */
+	followupEntityLookup?: boolean
+	/** `search_calls_per_session`: search calls so far in this session. */
+	sessionSearchCalls?: number
 }
 
 const searchTop1TypeCodes = {
@@ -101,9 +107,13 @@ export function recordSearchObservabilityEvent(
 				input.task ?? '',
 				input.responseTrimmed ? 'trimmed' : 'intact',
 				input.offline ? 'offline' : 'online',
-				'n/a', // blob6 reserved (formerly the jev-search-rerank flag cohort); keep positions stable.
+				// blob6: search-confident-match-detail cohort (was the retired Jev flag cohort).
+				input.metricsCohort
+					? `confident-match-detail:${input.metricsCohort}`
+					: 'n/a',
 				input.jevOutcome ?? '',
 				input.jevErrorReason ?? '',
+				input.followupEntityLookup ? 'followup' : '',
 			],
 			doubles: [
 				input.durationMs,
@@ -128,6 +138,7 @@ export function recordSearchObservabilityEvent(
 				input.jevAiCallCount ?? -1,
 				input.jevInputTokens ?? -1,
 				input.jevOutputTokens ?? -1,
+				input.sessionSearchCalls ?? 0,
 			],
 		})
 	} catch (error) {

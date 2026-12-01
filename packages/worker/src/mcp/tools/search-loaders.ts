@@ -18,6 +18,7 @@ import {
 } from '#worker/authorization/authorize.ts'
 
 import { buildSavedPackageSearchRows } from './search-package-rows.ts'
+import { loadCachedSearchPackageRows } from './search-result-cache.ts'
 import type {
 	LoadedPackageRows,
 	OptionalSearchRowsResult,
@@ -102,15 +103,22 @@ export async function loadSearchRowsAndRegistry(input: {
 								{ userId: ownerId },
 							),
 						})
-						return await buildSavedPackageSearchRows({
-							env: input.env,
+						const records = savedPackages.filter(
+							(pkg) =>
+								(input.includeHiddenPackages ? true : !pkg.hidden) &&
+								reveal(pkg),
+						)
+						return await loadCachedSearchPackageRows({
+							ownerId,
 							baseUrl: input.callerContext.baseUrl,
-							userId: ownerId,
-							records: savedPackages.filter(
-								(pkg) =>
-									(input.includeHiddenPackages ? true : !pkg.hidden) &&
-									reveal(pkg),
-							),
+							records,
+							build: () =>
+								buildSavedPackageSearchRows({
+									env: input.env,
+									baseUrl: input.callerContext.baseUrl,
+									userId: ownerId,
+									records,
+								}),
 						})
 					},
 					loadUserSecrets: async () => {

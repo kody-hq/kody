@@ -1,7 +1,10 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
-import { callerHasRole } from '#mcp/capabilities/access-control.ts'
+import {
+	callerHasRole,
+	resolveCallerFeatureFlags,
+} from '#mcp/capabilities/access-control.ts'
 import { buildMemoryRetrievalQuery } from '#mcp/tools/memory-tool-context.ts'
 import { getPackageAppBaseUrl } from '#worker/app-base-url.ts'
 import { resolvePublicUsername } from '#worker/identity/user-lookup.ts'
@@ -11,6 +14,13 @@ import {
 } from '#worker/vectorize/embedding.ts'
 
 import { consumeSearchRateLimit } from '#worker/search-rate-limit.ts'
+import {
+	rankedSearchCacheKey,
+	readRankedSearchResult,
+	searchCatalogVersion,
+	writeRankedSearchResult,
+} from './search-result-cache.ts'
+import { searchConfidentMatchDetailFlagKey } from '#universal/feature-flags/registry.ts'
 import { getUserPlan } from '#worker/entitlements/service.ts'
 import { isPaidPlan, type PlanName } from '#universal/plans.ts'
 import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
@@ -41,6 +51,8 @@ export type SearchListExecutionResult = {
 	memorySettlement: SearchMemoryEnrichmentSettlement
 	phaseTimings: Partial<SearchPhaseTimings>
 	capabilityGuidance?: string
+	/** Rows the ranking used, for exact-match entity detail. */
+	searchRows?: Awaited<ReturnType<typeof loadSearchRowsAndRegistry>>
 }
 
 type ExecuteSearchListInput = {
@@ -88,13 +100,19 @@ export async function executeSearchList(
 				})
 			: Promise.resolve('free')
 	const rateLimitStart = performance.now()
-	// Abuse ceiling only (not an entitlement): reject before embeddings / Jev.
-	await consumeSearchRateLimit({
+	// Abuse ceiling only (not an entitlement). The atomic check-and-record
+	// overlaps the username and identity reads below and is awaited before
+	// any embedding or Jev spend, so an over-limit caller is still rejected.
+	const rateLimitPromise = consumeSearchRateLimit({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		email: entitlementEmail,
+	}).finally(() => {
+		phaseTimings.rateLimitMs = elapsedMs(rateLimitStart)
 	})
-	phaseTimings.rateLimitMs = elapsedMs(rateLimitStart)
+	// Observed below; this only keeps an early identity failure from leaving
+	// the rate-limit rejection unhandled.
+	rateLimitPromise.catch(() => {})
 	const domainFilter = input.domain?.trim() || undefined
 	const usernameStart = performance.now()
 	// Team-bound search must label packages with the org slug, not the actor
@@ -153,6 +171,7 @@ export async function executeSearchList(
 	}
 	// Includes the exact-identity registry preload so it is not unaccounted.
 	phaseTimings.identityResolutionMs = elapsedMs(identityStart)
+	await rateLimitPromise
 	const memoryContextRetrievalQuery = buildMemoryRetrievalQuery(
 		input.memoryContext,
 	)
@@ -227,27 +246,71 @@ export async function executeSearchList(
 		phaseTimings.rowAndRegistryLoadMs = elapsedMs(rowAndRegistryLoadStart)
 		return rows
 	})
-	const [searchRows, jevPlan] = await Promise.all([rowsPromise, jevPlanPromise])
+	const confidentMatchDetailPromise = resolveCallerFeatureFlags(
+		input.env,
+		input.callerContext,
+	).then(
+		(flags) => flags[searchConfidentMatchDetailFlagKey] === true,
+		(flagError: unknown) => {
+			reportHandledError('execute-search-list-confident-match-flag', flagError)
+			return false
+		},
+	)
+	const [searchRows, jevPlan, confidentMatchDetail] = await Promise.all([
+		rowsPromise,
+		jevPlanPromise,
+		confidentMatchDetailPromise,
+	])
 	input.signal?.throwIfAborted()
 	warnings = searchRows.warnings
 	const jevRerankPlanEligible = isPaidPlan(jevPlan)
 	const searchUnifiedStart = performance.now()
-	const rankedPromise = searchUnified({
-		env: input.env,
-		query: input.query,
-		limit: input.limit,
-		userId: input.userId ?? undefined,
-		registry: searchRows.registry,
-		optionalRows: searchRows,
-		embedText: embeddingCache.embedText,
-		...(domainFilter ? { domain: domainFilter } : {}),
-		...(callerHasRole(input.callerContext, 'admin')
-			? { includeAdminGuides: true }
-			: {}),
-		...(jevRerankPlanEligible ? { jevRerankPlanEligible: true } : {}),
-		...(input.signal ? { signal: input.signal } : {}),
-	})
+	const includeAdminGuides = callerHasRole(input.callerContext, 'admin')
+	const personId = input.callerContext.user?.userId
+	const rankedCacheKey =
+		input.userId && personId
+			? rankedSearchCacheKey({
+					personId,
+					orgId: input.callerContext.request?.org.id ?? input.userId,
+					ownerId: input.userId,
+					query: normalizedQuery,
+					limit: input.limit,
+					domain: domainFilter ?? null,
+					includeHiddenPackages: input.includeHiddenPackages,
+					includeAdminGuides,
+					jevRerankPlanEligible,
+					confidentMatchDetail,
+					catalogVersion: await searchCatalogVersion({
+						rows: searchRows,
+						capabilityNames: Object.keys(searchRows.registry.capabilitySpecs),
+					}),
+				})
+			: null
+	const cachedRanked = rankedCacheKey
+		? await readRankedSearchResult(rankedCacheKey)
+		: null
+	if (cachedRanked) phaseTimings.rankedResultCacheHit = true
+	const rankedPromise = cachedRanked
+		? Promise.resolve(cachedRanked)
+		: searchUnified({
+				env: input.env,
+				query: input.query,
+				limit: input.limit,
+				userId: input.userId ?? undefined,
+				registry: searchRows.registry,
+				optionalRows: searchRows,
+				embedText: embeddingCache.embedText,
+				...(domainFilter ? { domain: domainFilter } : {}),
+				...(includeAdminGuides ? { includeAdminGuides: true } : {}),
+				...(jevRerankPlanEligible ? { jevRerankPlanEligible: true } : {}),
+				...(confidentMatchDetail ? { confidentMatchDetail: true } : {}),
+				...(input.signal ? { signal: input.signal } : {}),
+			})
 	result = await rankedPromise
+	if (rankedCacheKey && !cachedRanked) {
+		writeRankedSearchResult(rankedCacheKey, result)
+	}
+	phaseTimings.confidentMatchDetail = confidentMatchDetail
 	input.signal?.throwIfAborted()
 	phaseTimings.searchUnifiedMs = elapsedMs(searchUnifiedStart)
 	capabilityGuidance = result.guidance
@@ -277,6 +340,7 @@ export async function executeSearchList(
 		warnings,
 		memorySettlement,
 		phaseTimings,
+		searchRows,
 		...(capabilityGuidance ? { capabilityGuidance } : {}),
 	}
 }
