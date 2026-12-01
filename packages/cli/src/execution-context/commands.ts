@@ -889,8 +889,8 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 		const workersDir = contextWorkersDir(input.apiUrl, context.ecid)
 		const reaped = reapLeftoverWorkers(workersDir)
 		if (reaped.length > 0) {
-			input.write(
-				`Stopped ${reaped.length} local worker(s) left running by an earlier daemon for this context.\n`,
+			log(
+				`Stopped ${reaped.length} local worker(s) left running by an earlier daemon for this context.`,
 			)
 		}
 		const workerTracker = createLocalWorkerTracker(workersDir)
@@ -1236,8 +1236,8 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 				stop === 'revoked' ? 'revoked' : 'deleted',
 			)
 			if (manager) disableOwnService({ manager, ecid })
-			input.write(
-				`${reason}. Stopping for good${manager ? ' and disabling the service' : ''}. Register again with: kody connect --name <name>\n`,
+			log(
+				`${reason}. Stopping for good${manager ? ' and disabling the service' : ''}. Register again with: kody connect --name <name>`,
 			)
 		}
 		return stayStoppedExitCode
