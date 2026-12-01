@@ -138,7 +138,7 @@ function formatTable(
 	results: Array<{ parse: PhaseResult; scan: PhaseResult }>,
 ) {
 	const lines = [
-		'| Module | AST nodes | Parse CPU ms | Node count walk CPU ms | Credential scan CPU ms | Scan walk CPU ms | Scan wall ms | Scan peak RSS MiB |',
+		'| Module | AST nodes | Parse CPU ms | Node count walk CPU ms | Credential scan CPU ms | Scan walk CPU ms (scan minus two parses) | Scan wall ms | Scan peak RSS MiB |',
 		'| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
 	]
 	for (const { parse, scan } of results) {
@@ -147,7 +147,7 @@ function formatTable(
 			? `${scan.cpuMs} (refused)`
 			: String(scan.cpuMs)
 		lines.push(
-			`| ${label} | ${parse.astNodes} | ${parse.cpuMs} | ${parse.countWalkCpuMs} | ${scanCpu} | ${scan.refused ? 'none' : Math.max(0, scan.cpuMs - parse.cpuMs)} | ${scan.wallMs} | ${scan.peakRssMiB} |`,
+			`| ${label} | ${parse.astNodes} | ${parse.cpuMs} | ${parse.countWalkCpuMs} | ${scanCpu} | ${scan.refused ? 'none' : Math.max(0, scan.cpuMs - 2 * parse.cpuMs)} | ${scan.wallMs} | ${scan.peakRssMiB} |`,
 		)
 	}
 	return lines.join('\n')
