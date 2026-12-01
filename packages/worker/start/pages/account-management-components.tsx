@@ -68,6 +68,7 @@ const accountSectionCss: CSSObject = {
 	padding: `clamp(${spacing.md}, 2vw, ${spacing.lg})`,
 	scrollMarginTop: '5.5rem',
 	display: 'grid',
+	gridTemplateColumns: 'minmax(0, 1fr)',
 	gap: spacing.md,
 }
 

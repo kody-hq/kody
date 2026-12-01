@@ -1,7 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
-import { surfaceCardCss } from '#universal/styles/surface.ts'
 import { whereItWentSectionId } from '#universal/org-pages.ts'
 import { useState } from 'react'
 import { AreaChart } from '../charts/area-chart.tsx'
@@ -177,14 +176,16 @@ export function WhereItWentPanel({
 				</ul>
 			)}
 			{hiddenCount > 0 ? (
-				<button
-					type="button"
-					data-where-it-went-show-all
-					onClick={() => setShowAll(true)}
-					css={showAllCss}
-				>
-					Show all ({formatIntegerNumber(packageRows.length)} packages)
-				</button>
+				<Inline>
+					<Button
+						type="button"
+						variant="secondary"
+						data-where-it-went-show-all
+						onClick={() => setShowAll(true)}
+					>
+						Show all ({formatIntegerNumber(packageRows.length)} packages)
+					</Button>
+				</Inline>
 			) : null}
 		</AccountManagementPanel>
 	)
@@ -405,6 +406,7 @@ const listCss = {
 	padding: 0,
 	listStyle: 'none',
 	display: 'grid',
+	gridTemplateColumns: 'minmax(0, 1fr)',
 	gap: spacing.sm,
 }
 
@@ -444,16 +446,8 @@ const metaCss = {
 
 const expandCss = {
 	display: 'grid',
+	gridTemplateColumns: 'minmax(0, 1fr)',
 	gap: spacing.sm,
 	paddingTop: spacing.sm,
 	paddingBottom: spacing.xs,
-}
-
-const showAllCss = {
-	marginTop: spacing.sm,
-	padding: `${spacing.xs} ${spacing.md}`,
-	...surfaceCardCss,
-	color: colors.text,
-	cursor: 'pointer',
-	fontSize: typography.fontSize.sm,
 }
