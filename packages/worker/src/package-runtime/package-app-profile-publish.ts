@@ -188,9 +188,10 @@ export async function reconcilePackageAppProfile(input: {
 		userId: orgId,
 		packageId,
 	})
+	const own = packageSourceFiles({ source, files: input.files })
 	const scan = await scanPackageAppForProfile({
 		manifest,
-		sourceFiles: input.files,
+		sourceFiles: own.files,
 		appPackageId: packageId,
 		loadPackage: createSavedPackageClosureLoader({
 			env,
@@ -211,7 +212,6 @@ export async function reconcilePackageAppProfile(input: {
 				: null
 	// Stored credential needs still describe the serving version until this
 	// one serves, so read this version's needs from the app entry's reachable files.
-	const own = packageSourceFiles({ source, files: input.files })
 	const appReachable = await collectAppEntryReachableFiles({
 		files: own.files,
 		manifest,
@@ -430,16 +430,40 @@ async function auditAddedProfileGrants(input: {
  * hold every one live; a missing one fails the approval, naming it. Visitors
  * never reach this: only people who may approve the package do.
  */
-function grantMatchKey(grant: RequestedProfileGrant) {
-	return `${grant.resourceType}\u0000${grant.resourceId}\u0000${[...grant.permissions].sort().join(',')}`
-}
-
 function filterGrantsToAllowed(
 	recorded: ReadonlyArray<RequestedProfileGrant>,
 	allowed: ReadonlyArray<RequestedProfileGrant>,
 ): Array<RequestedProfileGrant> {
-	const allowedKeys = new Set(allowed.map(grantMatchKey))
-	return recorded.filter((grant) => allowedKeys.has(grantMatchKey(grant)))
+	const allowedPermissionsByResource = new Map<string, Set<string>>()
+	for (const grant of allowed) {
+		const key = `${grant.resourceType}\u0000${grant.resourceId}`
+		let perms = allowedPermissionsByResource.get(key)
+		if (!perms) {
+			perms = new Set<string>()
+			allowedPermissionsByResource.set(key, perms)
+		}
+		for (const permission of grant.permissions) {
+			perms.add(permission)
+		}
+	}
+	const filtered: Array<RequestedProfileGrant> = []
+	for (const grant of recorded) {
+		const allowedPerms = allowedPermissionsByResource.get(
+			`${grant.resourceType}\u0000${grant.resourceId}`,
+		)
+		if (!allowedPerms) continue
+		const kept = grant.permissions.filter((permission) =>
+			allowedPerms.has(permission),
+		)
+		if (kept.length > 0) {
+			filtered.push({
+				resourceType: grant.resourceType,
+				resourceId: grant.resourceId,
+				permissions: kept,
+			})
+		}
+	}
+	return filtered
 }
 
 export async function applyApprovedPackageAppProfileGrants(input: {

@@ -1,5 +1,6 @@
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import type { PackageAppAnonymousRealtimeMode } from '#worker/package-registry/types.ts'
+import type { RequestedProfileGrant } from '#worker/profiles/rules.ts'
 
 /**
  * Why a package reaches a credential. `need` fills a declared
@@ -190,6 +191,32 @@ export function capabilitySetsEqual(
 	rightFingerprint: string,
 ) {
 	return leftFingerprint === rightFingerprint
+}
+
+/**
+ * Extract the non-site-role profile grants from a computed capability set so
+ * approval and carry-forward grant application both apply only the reviewed
+ * app-entry grant set.
+ */
+export function extractAllowedProfileGrants(
+	capabilitySet: CapabilitySet,
+): Array<RequestedProfileGrant> {
+	return capabilitySet.entries.flatMap((entry) =>
+		entry.kind === 'profile-grant' &&
+		entry.profileGrant &&
+		entry.profileGrant.resourceType !== 'site_role'
+			? [
+					{
+						resourceType: entry.profileGrant
+							.resourceType as RequestedProfileGrant['resourceType'],
+						resourceId: entry.profileGrant.resourceId,
+						permissions: [
+							...entry.profileGrant.permissions,
+						] as RequestedProfileGrant['permissions'],
+					},
+				]
+			: [],
+	)
 }
 
 /**

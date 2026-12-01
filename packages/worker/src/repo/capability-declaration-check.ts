@@ -45,17 +45,45 @@ export function declaredPackageCapabilities(
 	return new Set(declaredCapabilitiesOf(manifest))
 }
 
+function readManifestMetaFromFiles(sourceFiles: Record<string, string>): {
+	name: string
+	exports?: AuthoredPackageJson['exports']
+} {
+	const raw = sourceFiles['package.json']
+	if (typeof raw !== 'string') return { name: '' }
+	try {
+		const parsed = JSON.parse(raw) as {
+			name?: unknown
+			exports?: AuthoredPackageJson['exports']
+		}
+		return {
+			name: typeof parsed?.name === 'string' ? parsed.name : '',
+			exports:
+				parsed?.exports && typeof parsed.exports === 'object'
+					? parsed.exports
+					: undefined,
+		}
+	} catch {
+		return { name: '' }
+	}
+}
+
 export async function findCapabilityDeclarationGaps(input: {
-	manifest: Pick<AuthoredPackageJson, 'kody'> & { name?: string }
+	manifest: Pick<AuthoredPackageJson, 'kody'> & {
+		name?: string
+		exports?: AuthoredPackageJson['exports']
+	}
 	sourceFiles: Record<string, string>
 }): Promise<Array<CapabilityDeclarationFinding>> {
 	const declared = declaredPackageCapabilities(input.manifest)
 	const findings: Array<CapabilityDeclarationFinding> = []
+	const fromPackageJson = readManifestMetaFromFiles(input.sourceFiles)
 	const appReachable = await collectAppEntryReachableFiles({
 		files: input.sourceFiles,
 		manifest: {
-			name: input.manifest.name ?? '',
+			name: input.manifest.name || fromPackageJson.name,
 			kody: input.manifest.kody,
+			exports: input.manifest.exports ?? fromPackageJson.exports,
 		},
 	})
 	const filesToScan = appReachable

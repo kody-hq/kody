@@ -72,6 +72,10 @@ export async function scanPackageAppImportClosure(input: {
 			unresolvedImports += 1
 			return []
 		}
+		if (parsed.parseError) {
+			unresolvedImports += 1
+			return []
+		}
 		unresolvedImports += parsed.dynamicImportExpressions.filter(
 			(node) => node.literalSpecifier == null,
 		).length

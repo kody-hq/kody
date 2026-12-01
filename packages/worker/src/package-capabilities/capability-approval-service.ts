@@ -17,6 +17,7 @@ import {
 import {
 	buildCapabilitySet,
 	capabilitySetsEqual,
+	extractAllowedProfileGrants,
 	type CapabilitySet,
 } from './capability-set.ts'
 import {
@@ -177,26 +178,7 @@ export async function approvePackageCapabilitySet(input: {
 	// commits published before this fix cannot apply stale over-grants.
 	const { applyApprovedPackageAppProfileGrants } =
 		await import('#worker/package-runtime/package-app-profile-publish.ts')
-	type AllowedGrant = NonNullable<
-		Parameters<typeof applyApprovedPackageAppProfileGrants>[0]['allowedGrants']
-	>[number]
-	const allowedGrants: Array<AllowedGrant> =
-		summary.capabilitySet.entries.flatMap((entry) =>
-			entry.kind === 'profile-grant' &&
-			entry.profileGrant &&
-			entry.profileGrant.resourceType !== 'site_role'
-				? [
-						{
-							resourceType: entry.profileGrant
-								.resourceType as AllowedGrant['resourceType'],
-							resourceId: entry.profileGrant.resourceId,
-							permissions: [
-								...entry.profileGrant.permissions,
-							] as AllowedGrant['permissions'],
-						},
-					]
-				: [],
-		)
+	const allowedGrants = extractAllowedProfileGrants(summary.capabilitySet)
 	const applied = await applyApprovedPackageAppProfileGrants({
 		env: input.env,
 		orgId: input.ownerUserId,

@@ -91,7 +91,11 @@ export function resolveAppEntryConfig(input: {
  */
 export async function collectAppEntryReachableFiles(input: {
 	files: Record<string, string>
-	manifest?: Pick<AuthoredPackageJson, 'kody' | 'name'> | null
+	manifest?:
+		| (Pick<AuthoredPackageJson, 'kody' | 'name'> & {
+				exports?: AuthoredPackageJson['exports']
+		  })
+		| null
 	entryPoint?: string | null
 	importNodesCache?: ModuleImportNodesCache
 }): Promise<AppEntryReachableFiles | null> {
@@ -173,8 +177,12 @@ async function resolveTransitiveStaticKodyDependencies(input: {
 	rootPackageId?: string | null
 	rootPackageName?: string | null
 	initialSpecifiers: ReadonlyArray<string>
-}): Promise<Array<BundleArtifactDependency>> {
+}): Promise<{
+	dependencies: Array<BundleArtifactDependency>
+	reachableFilesBySourceId: Map<string, Record<string, string>>
+}> {
 	const dependencies = new Map<string, BundleArtifactDependency>()
+	const reachableFilesBySourceId = new Map<string, Record<string, string>>()
 	const loadedPackages = new Map<
 		string,
 		{
@@ -283,9 +291,17 @@ async function resolveTransitiveStaticKodyDependencies(input: {
 			includeTypeOnly: false,
 		})
 		const reachableFiles: Record<string, string> = {}
+		let mergedDepFiles = reachableFilesBySourceId.get(dep.sourceId)
+		if (!mergedDepFiles) {
+			mergedDepFiles = {}
+			reachableFilesBySourceId.set(dep.sourceId, mergedDepFiles)
+		}
 		for (const path of reachable) {
 			const source = dep.files[path]
-			if (typeof source === 'string') reachableFiles[path] = source
+			if (typeof source === 'string') {
+				reachableFiles[path] = source
+				mergedDepFiles[path] = source
+			}
 		}
 		const nestedSpecifiers =
 			await collectStaticKodySpecifiersFromFiles(reachableFiles)
@@ -294,10 +310,53 @@ async function resolveTransitiveStaticKodyDependencies(input: {
 		}
 	}
 
-	return [...dependencies.values()].sort((left, right) => {
-		const leftKey = left.packageName ?? left.kodyId
-		const rightKey = right.packageName ?? right.kodyId
-		return leftKey.localeCompare(rightKey)
+	return {
+		dependencies: [...dependencies.values()].sort((left, right) => {
+			const leftKey = left.packageName ?? left.kodyId
+			const rightKey = right.packageName ?? right.kodyId
+			return leftKey.localeCompare(rightKey)
+		}),
+		reachableFilesBySourceId,
+	}
+}
+
+/**
+ * Resolve transitive `kody:@` package dependencies and their reachable files
+ * strictly from an app's entry import graph. Never reads
+ * `package.json#kody.dependencies` and never scans files unreachable from
+ * `kody.app.entry`.
+ */
+export async function resolveAppEntryKodyDependenciesWithFiles(input: {
+	env: Env
+	baseUrl: string
+	userId: string
+	rootPackageId?: string | null
+	manifest: AuthoredPackageJson
+	files: Record<string, string>
+}): Promise<{
+	dependencies: Array<BundleArtifactDependency>
+	reachableFilesBySourceId: Map<string, Record<string, string>>
+}> {
+	const reachable = await collectAppEntryReachableFiles({
+		files: input.files,
+		manifest: input.manifest,
+	})
+	if (!reachable || reachable.reachablePaths.size === 0) {
+		return { dependencies: [], reachableFilesBySourceId: new Map() }
+	}
+	const initialSpecifiers = await collectStaticKodySpecifiersFromFiles(
+		reachable.reachableFiles,
+	)
+	if (initialSpecifiers.length === 0) {
+		return { dependencies: [], reachableFilesBySourceId: new Map() }
+	}
+	return await resolveTransitiveStaticKodyDependencies({
+		env: input.env,
+		baseUrl: input.baseUrl,
+		userId: input.userId,
+		rootPackageId: input.rootPackageId,
+		rootPackageName: input.manifest.name,
+		initialSpecifiers,
 	})
 }
 
@@ -314,23 +373,8 @@ export async function resolveAppEntryKodyDependencies(input: {
 	manifest: AuthoredPackageJson
 	files: Record<string, string>
 }): Promise<Array<BundleArtifactDependency>> {
-	const reachable = await collectAppEntryReachableFiles({
-		files: input.files,
-		manifest: input.manifest,
-	})
-	if (!reachable || reachable.reachablePaths.size === 0) return []
-	const initialSpecifiers = await collectStaticKodySpecifiersFromFiles(
-		reachable.reachableFiles,
-	)
-	if (initialSpecifiers.length === 0) return []
-	return await resolveTransitiveStaticKodyDependencies({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		userId: input.userId,
-		rootPackageId: input.rootPackageId,
-		rootPackageName: input.manifest.name,
-		initialSpecifiers,
-	})
+	const result = await resolveAppEntryKodyDependenciesWithFiles(input)
+	return result.dependencies
 }
 
 /**
@@ -354,7 +398,7 @@ export async function resolveNonAppPackageStaticKodyDependencies(input: {
 	const initialSpecifiers =
 		await collectStaticKodySpecifiersFromFiles(scannableFiles)
 	if (initialSpecifiers.length === 0) return []
-	return await resolveTransitiveStaticKodyDependencies({
+	const result = await resolveTransitiveStaticKodyDependencies({
 		env: input.env,
 		baseUrl: input.baseUrl,
 		userId: input.userId,
@@ -362,4 +406,5 @@ export async function resolveNonAppPackageStaticKodyDependencies(input: {
 		rootPackageName: input.manifest.name,
 		initialSpecifiers,
 	})
+	return result.dependencies
 }

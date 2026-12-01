@@ -693,3 +693,99 @@ test('non-app packages keep their whole-package static import dependencies', asy
 		},
 	])
 })
+
+test('filterProfileGrantsForAppGraph filters package:execute and storage permissions individually', () => {
+	const filtered = filterProfileGrantsForAppGraph({
+		hasApp: true,
+		grants: [
+			{
+				resourceType: 'package',
+				resourceId: 'pkg-app',
+				permissions: ['package:read', 'package:write', 'package:execute'],
+			},
+			{
+				resourceType: 'package',
+				resourceId: 'pkg-admin-tools',
+				permissions: ['package:read', 'package:write', 'package:execute'],
+			},
+			{
+				resourceType: 'package',
+				resourceId: 'pkg-helper',
+				permissions: ['package:read', 'package:execute'],
+			},
+		],
+		dependencies: [
+			{
+				sourceId: 'src-helper',
+				publishedCommit: 'commit-helper-1',
+				kodyId: 'helper',
+				packageName: '@acme/helper',
+				packageId: 'pkg-helper',
+			},
+		],
+		entries: [
+			{
+				kind: 'storage',
+				storageId: 'pkg-app',
+				hosts: [],
+				via: ['app'],
+			},
+		],
+	})
+
+	expect(filtered).toEqual([
+		{
+			resourceType: 'package',
+			resourceId: 'pkg-app',
+			permissions: ['package:read', 'package:write'],
+		},
+		{
+			resourceType: 'package',
+			resourceId: 'pkg-helper',
+			permissions: ['package:execute'],
+		},
+	])
+})
+
+test('scanPackageAppImportClosure counts syntax parse failures as unresolved imports', async () => {
+	const manifest = makeManifest('@acme/broken-app', {
+		app: { entry: './src/app.ts', capabilities: [] },
+	})
+	const result = await scanPackageAppImportClosure({
+		appPackageId: 'pkg-broken-app',
+		manifest,
+		appFiles: {
+			'package.json': JSON.stringify(manifest),
+			'src/app.ts': 'export default function ( { broken syntax\n',
+		},
+		loadPackage: async () => null,
+	})
+	expect(result.unresolvedImports).toBeGreaterThanOrEqual(1)
+})
+
+test('findCapabilityDeclarationGaps recovers package name from package.json for self-export traversal', async () => {
+	const { findCapabilityDeclarationGaps } =
+		await import('#worker/repo/capability-declaration-check.ts')
+	const manifest = makeManifest(
+		'@acme/self-export-app',
+		{
+			app: { entry: './src/app.ts', capabilities: [] },
+		},
+		{
+			'.': './src/index.ts',
+			'./shared': './src/shared.ts',
+		},
+	)
+	const gaps = await findCapabilityDeclarationGaps({
+		manifest: { kody: manifest.kody },
+		sourceFiles: {
+			'package.json': JSON.stringify(manifest),
+			'src/app.ts': `import { run } from 'kody:@acme/self-export-app/shared'\nexport default { fetch: () => new Response(String(run())) }\n`,
+			'src/shared.ts': `import { kody } from 'kody:runtime'\nexport const run = () => kody.secretList({})\n`,
+			'src/job.ts': `import { kody } from 'kody:runtime'\nexport const job = () => kody.repoList({})\n`,
+		},
+	})
+	expect(gaps).toEqual([
+		{ kind: 'undeclared', path: 'src/shared.ts', names: ['secretList'] },
+	])
+})
