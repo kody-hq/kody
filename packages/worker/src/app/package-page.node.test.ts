@@ -211,6 +211,17 @@ test('loadPackagePage applies the owner / community / public visibility matrix',
 	})
 })
 
+test('owner profile lookup rejection remains observable after early handling', async () => {
+	mockModule.readAuthenticatedAppUser.mockResolvedValue(ownerUser)
+	mockModule.loadAccountPackageDetail.mockResolvedValue(ownerPackageDetail)
+	mockModule.getUserSocialRowByUsername.mockRejectedValueOnce(
+		new Error('profile lookup failed'),
+	)
+	resolvesTo('package')
+
+	await expect(load()).rejects.toThrow('profile lookup failed')
+})
+
 test('loadPackagePage does not send anonymous visitors to an unpublished listing rename', async () => {
 	const listingLag = {
 		listingId: 'listing-1',

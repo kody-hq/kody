@@ -577,6 +577,8 @@ async function resolvePackagePageForViewer(
 					username: target.username,
 					listing: null,
 				})
+		// Handle rejection now while preserving it for the await below.
+		void ownerProfilePublicPromise?.catch(() => {})
 		const [listing, ownerPackage] = await Promise.all([
 			target.listingId
 				? loadCommunityDetailData(
