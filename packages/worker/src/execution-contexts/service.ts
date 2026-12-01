@@ -857,6 +857,19 @@ export async function updateContext(
 			message: `Host commands can only be turned on from the machine itself: run \`kody context commands on --context ${row.name}\` there, or use the Kody desktop app. Turning them off works from anywhere.`,
 		})
 	}
+	const maxConcurrent = input.grant?.limits?.maxConcurrent
+	if (
+		maxConcurrent !== undefined &&
+		maxConcurrent !== parseGrant(row).limits.maxConcurrent &&
+		!canManageContext(access) &&
+		!isOrgOwner(caller)
+	) {
+		throw new ExecutionContextError({
+			status: 403,
+			code: 'not_granted',
+			message: `Changing how many runs ${row.name} takes at once needs Manage on it.`,
+		})
+	}
 	const db = caller.env.APP_DB
 	if (input.teamId !== undefined) {
 		if (!canManageContext(access) && !isOrgOwner(caller)) {
@@ -2272,11 +2285,8 @@ export async function daemonConfig(
 	if (input.maxConcurrent !== undefined) {
 		await updateContext(caller, row.id, {
 			grant: {
-				limits: {
-					...parseGrant(row).limits,
-					maxConcurrent: input.maxConcurrent,
-				},
-			},
+				limits: { maxConcurrent: input.maxConcurrent },
+			} as Partial<EcpGrant>,
 		})
 	}
 	let autoUpdate: unknown = undefined

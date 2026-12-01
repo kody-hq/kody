@@ -364,6 +364,27 @@ test('the website/API can turn commands off but never on', async () => {
 	)
 })
 
+test('changing how many runs a context takes at once needs Manage, not Contribute', async () => {
+	const s = setup()
+	const owner = s.callerFor(operator)
+	await setSharing(owner, 'ec_mac', {
+		add: [
+			{ subject: { type: 'user', id: 'user_friend' }, preset: 'contribute' },
+		],
+	})
+	await expect(
+		updateContext(s.callerFor('user_friend'), 'ec_mac', {
+			grant: { limits: { maxConcurrent: 8 } } as never,
+		}),
+	).rejects.toMatchObject({ code: 'not_granted' })
+	await updateContext(owner, 'ec_mac', {
+		grant: { limits: { maxConcurrent: 4 } } as never,
+	})
+	const row = await getExecutionContext(s.db, 'ec_mac')
+	expect(parseGrant(row!).limits.maxConcurrent).toBe(4)
+	expect(parseGrant(row!).limits.timeoutMsExplicit).toBeUndefined()
+})
+
 test('fitAuditDetail keeps command_started detail under the audit cut as valid JSON', async () => {
 	const { fitAuditDetail } = await import('./commands.ts')
 	const fitted = fitAuditDetail({
