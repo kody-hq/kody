@@ -567,6 +567,17 @@ export function FileComments({
 	const selected = threads.find((thread) => thread.id === activeId)
 	const hasSelected = !!selected
 	useExternalInstanceSync(() => {
+		// A dialog opened over the page (keyboard shortcuts, confirmations) keeps
+		// focus. Posting settles after it opens, and pulling focus back here would
+		// leave the dialog open with its keys landing in the rail.
+		const active = document.activeElement
+		if (
+			active?.closest('[role="dialog"], [role="alertdialog"], dialog') &&
+			!root.current?.contains(active)
+		) {
+			focusCreated.current = null
+			return
+		}
 		if (hasSelected && focusCreated.current === activeId) {
 			root.current
 				?.querySelector<HTMLElement>('[aria-label="Reply to discussion"]')
