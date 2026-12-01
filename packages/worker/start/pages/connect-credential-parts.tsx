@@ -108,7 +108,7 @@ export function renderMatches(input: {
 	)
 }
 /** The kind chooser: each option keeps the link's prefill. */
-export function renderKindList(input: {
+function renderKindList(input: {
 	kinds: ReadonlyArray<CredentialKind>
 	selected: CredentialKind | null
 	href: string
