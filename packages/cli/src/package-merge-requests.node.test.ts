@@ -29,7 +29,7 @@ test('package mr merge uses the current request pins and prints owner guidance',
 		.fn()
 		.mockResolvedValueOnce({
 			headCommit: 'head-1',
-			baseCommit: 'base-1',
+			current_base_commit: 'base-1',
 		})
 		.mockResolvedValueOnce({
 			status: 'owner_must_merge',
@@ -61,7 +61,10 @@ test('package mr merge explains when a locked package has never been published',
 	}
 	const call = vi
 		.fn()
-		.mockResolvedValueOnce({ headCommit: 'head-1', baseCommit: 'base-1' })
+		.mockResolvedValueOnce({
+			headCommit: 'head-1',
+			current_base_commit: 'base-1',
+		})
 		.mockResolvedValueOnce(result)
 	const output = await runPackageMergeRequestPlan({
 		plan: {

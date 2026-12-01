@@ -884,7 +884,7 @@ export async function listPackageMergeRequestsForPackage(input: {
 	actorUserId: string
 	status?: PackageMergeRequestStatus
 }) {
-	await loadPackageAccess({
+	const access = await loadPackageAccess({
 		...input,
 		permission: 'package:read',
 	})
@@ -924,8 +924,10 @@ export async function getPackageMergeRequestForPackage(input: {
 		throw new PackageMergeRequestError('Merge request not found.', 'not_found')
 	}
 	const live = await liveRequest({ env: input.env, request })
+	const git = await sourceGit({ env: input.env, package: access.savedPackage })
 	return {
 		...live,
+		current_base_commit: git.head.commit,
 		kody_migration: await kodyMigrationLabel(input.env, live),
 		canEditDescription:
 			request.requestedByUserId === input.actorUserId ||
@@ -1279,7 +1281,7 @@ export async function mergePackageMergeRequest(input: {
 	if (
 		request.status !== 'open' ||
 		request.headCommit !== input.expectedHeadCommit ||
-		request.baseCommit !== input.expectedBaseCommit
+		git.head.commit !== input.expectedBaseCommit
 	) {
 		return {
 			status: 'stale',

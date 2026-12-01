@@ -2612,6 +2612,7 @@ export type PackageMergeRequestDetailLoaderData = {
 		publishedCommit: string | null
 	}
 	request: PackageMergeRequestReviewData
+	currentBaseCommit: string
 	diff: {
 		files: Array<AccountPackagePublishDiffFile>
 		omittedCount: number

@@ -207,7 +207,7 @@ export function PackageMergeRequestDetailRoute(props: {
 					packageId: data.package.id,
 					requestId: request.id,
 					expectedHeadCommit: request.headCommit,
-					expectedBaseCommit: request.baseCommit,
+					expectedBaseCommit: data.currentBaseCommit,
 					...(credentialNeedsApproved ? { credentialNeedsApproved: true } : {}),
 				},
 			})

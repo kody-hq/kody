@@ -158,13 +158,13 @@ export async function runPackageMergeRequestPlan(input: {
 				request_id: plan.requestId,
 			})) as {
 				headCommit: string
-				baseCommit: string
+				current_base_commit: string
 			}
 			const result = (await call('packageMergeRequestMerge', {
 				...params,
 				request_id: plan.requestId,
 				expected_head_commit: request.headCommit,
-				expected_base_commit: request.baseCommit,
+				expected_base_commit: request.current_base_commit,
 			})) as {
 				status?: string
 				merged_commit?: string

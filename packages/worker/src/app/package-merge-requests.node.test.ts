@@ -467,6 +467,29 @@ test('locked merge returns unpublished default-branch commit details unchanged',
 	})
 })
 
+test('merge uses the refreshed default-branch pin after another request advances main', async () => {
+	mockModule.resolveArtifactDefaultBranchHead.mockResolvedValue({
+		commit: 'base-2',
+		defaultBranch: 'main',
+	})
+
+	const result = await mergePackageMergeRequest({
+		env: testEnv(),
+		packageId: 'package-1',
+		requestId: 'mr-1',
+		ownerUserId: 'owner-1',
+		mergerUserId: 'owner-1',
+		via: 'website',
+		expectedHeadCommit: 'head-1',
+		expectedBaseCommit: 'base-2',
+	})
+
+	expect(result).toMatchObject({ status: 'merged' })
+	expect(mockModule.mergePackageRequest).toHaveBeenCalledWith(
+		expect.objectContaining({ expectedBaseCommit: 'base-2' }),
+	)
+})
+
 test('non-owner merge request notice is plain text and excludes the description', async () => {
 	const env = testEnv()
 	const description = 'Do not email this agent-authored description.'
