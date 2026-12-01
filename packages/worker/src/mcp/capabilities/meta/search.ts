@@ -100,7 +100,7 @@ const searchOutputSchema = z.object({
 		.array(z.string())
 		.optional()
 		.describe(
-			'With search-confident-match-detail on: entity refs Jev judged very likely exactly what was searched for. Pass one to search({ entity }) for its full detail.',
+			'With search-confident-match-detail on: entity refs Jev judged very likely exactly what was searched for. Open one with the entity argument of the MCP search tool, search({ entity: ref }), for its full detail.',
 		),
 	memories: memoryResultSchema.optional(),
 	telemetry: z
