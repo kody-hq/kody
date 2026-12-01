@@ -128,6 +128,8 @@ const orgScopedCommands = new Set<CommandName>([
 	'app',
 	'billing',
 	'auth',
+	'secret',
+	'run',
 ])
 
 /**
@@ -582,7 +584,7 @@ async function dispatch(
 		typeof parsed.values.org === 'string' ? parsed.values.org : undefined
 	if (orgFlag !== undefined && !orgScopedCommands.has(parsed.command)) {
 		throw new Error(
-			`\`--org\` is not used with \`kody ${parsed.command}\`. Use it with login, logout, whoami, search, api, package, execute, dev, app, or auth.`,
+			`\`--org\` is not used with \`kody ${parsed.command}\`. Use it with login, logout, whoami, search, api, package, execute, dev, app, auth, secret, or run.`,
 		)
 	}
 	// Version checks must work without opening the user's keychain.

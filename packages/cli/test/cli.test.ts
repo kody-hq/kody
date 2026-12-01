@@ -696,6 +696,18 @@ test('--org selects an org for org-scoped commands and rejects a blank slug', as
 			})
 			assert.equal(wrongCommand, 1)
 			assert.match(stderr, /`--org` is not used with `kody install`/)
+
+			for (const command of ['secret', 'run']) {
+				stderr = ''
+				const orgScoped = await runCli([command, '--org', 'acme'], {
+					stderr: (text) => {
+						stderr += text
+					},
+				})
+				assert.equal(orgScoped, 1)
+				assert.doesNotMatch(stderr, /is not used with/)
+				assert.match(stderr, new RegExp(`Usage: kody ${command}`))
+			}
 		})
 	} finally {
 		if (previousMcpUrl === undefined) delete process.env.KODY_MCP_URL
