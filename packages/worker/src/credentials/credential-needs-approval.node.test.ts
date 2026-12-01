@@ -15,7 +15,8 @@ const mocks = vi.hoisted(() => ({
 	computeError: null as Error | null,
 	source: null as EntitySourceRow | null,
 	publishFromExternalRef: vi.fn(),
-	persistUploadedPublishBuild: vi.fn(),
+	stageUploadedPublishBuild: vi.fn(),
+	persistUploaded: vi.fn(),
 	advanceServingCommit: vi.fn(),
 	publishSession: vi.fn(),
 	liveSessionIds: new Set<string>(),
@@ -51,11 +52,26 @@ vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
 	repoSessionRpc: () => ({
 		publishFromExternalRef: (...args: Array<unknown>) =>
 			mocks.publishFromExternalRef(...args),
-		persistUploadedPublishBuild: (...args: Array<unknown>) =>
-			mocks.persistUploadedPublishBuild(...args),
+		stageUploadedPublishBuild: (...args: Array<unknown>) =>
+			mocks.stageUploadedPublishBuild(...args),
 		publishSession: (...args: Array<unknown>) => mocks.publishSession(...args),
 	}),
 }))
+
+vi.mock(
+	'#worker/repo/isolated-artifact-rebuild.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<
+			typeof import('#worker/repo/isolated-artifact-rebuild.ts')
+		>()),
+		createIsolatedArtifactRebuildRunner: () => ({
+			persistUploaded: (...args: Array<unknown>) =>
+				mocks.persistUploaded(...args),
+			touch: async () => {},
+			discard: async () => {},
+		}),
+	}),
+)
 
 vi.mock('#worker/package-capabilities/serving-commit-advance.ts', () => ({
 	advanceServingCommit: (...args: Array<unknown>) =>
@@ -156,7 +172,8 @@ beforeEach(() => {
 	mocks.after = []
 	mocks.computeError = null
 	mocks.publishFromExternalRef.mockReset()
-	mocks.persistUploadedPublishBuild.mockReset()
+	mocks.stageUploadedPublishBuild.mockReset()
+	mocks.persistUploaded.mockReset()
 	mocks.advanceServingCommit.mockReset()
 	mocks.publishSession.mockReset()
 	mocks.liveSessionIds.clear()
@@ -696,9 +713,24 @@ test('approval resumes the sealed upload for a paused commit instead of rebuildi
 			status: 'already_published',
 			published_commit: 'commit-paused',
 		})
-	mocks.persistUploadedPublishBuild
+	const uploadedTarget = {
+		kind: 'module',
+		bundleKind: 'module',
+		artifactName: '.',
+		entryPoint: 'src/index.ts',
+	}
+	mocks.stageUploadedPublishBuild.mockResolvedValue({
+		ok: true,
+		stagingKey: 'repo-artifact-rebuild-staging:v1:owner:stage',
+		targets: [{ target: uploadedTarget, uploadedBytes: 1 }],
+	})
+	mocks.persistUploaded
 		.mockRejectedValueOnce(new Error('artifact storage unavailable'))
-		.mockResolvedValueOnce({ ok: true, targetCount: 1 })
+		.mockResolvedValueOnce({
+			ok: true,
+			message: 'stored',
+			results: [{ ok: true, message: 'stored', target: uploadedTarget }],
+		})
 	const approve = () =>
 		approveCredentialNeedsRequest({
 			env: t.env,
@@ -726,7 +758,7 @@ test('approval resumes the sealed upload for a paused commit instead of rebuildi
 			requestedByUserId: 'person-publisher',
 		}),
 	)
-	expect(mocks.persistUploadedPublishBuild).toHaveBeenLastCalledWith(
+	expect(mocks.stageUploadedPublishBuild).toHaveBeenLastCalledWith(
 		expect.objectContaining({
 			buildId: 'pb_local',
 			publishedCommit: 'commit-paused',
