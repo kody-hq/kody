@@ -147,7 +147,7 @@ test('serial hops reuse one connection and the run summary splits Kody time from
 		request.on('end', () => {
 			response.setHeader(
 				'Server-Timing',
-				'auth;dur=30, lease;dur=20, run_access;dur=5, authorize;dur=0, accountState;dur=10, operation;dur=8, dispatch;dur=7',
+				'auth;dur=30, lease;dur=20, lease_session;dur=4, run_access;dur=5, authorize;dur=0, accountState;dur=10, operation;dur=8, dispatch;dur=7',
 			)
 			response.end('{"ok":true}')
 		})
@@ -192,7 +192,7 @@ test('serial hops reuse one connection and the run summary splits Kody time from
 	assert.match(line, /1 new connection\(s\)/)
 	assert.match(
 		line,
-		/Kody p50 48 ms \(lease 20, access 5, account 10, dispatch 7\)/,
+		/Kody p50 48 ms \(lease 20 with 4 in session, access 5, account 10, dispatch 7\)/,
 	)
 	assert.match(
 		line,

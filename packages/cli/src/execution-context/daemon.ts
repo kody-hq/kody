@@ -67,6 +67,7 @@ export type HopSample = {
 	/** Sum of Kody's top-level Server-Timing phases; absent when none were sent. */
 	serverMs?: number
 	leaseMs?: number
+	leaseSessionMs?: number
 	accessMs?: number
 	accountMs?: number
 	dispatchMs?: number
@@ -115,6 +116,7 @@ function hopSample(response: Response, ms: number): HopSample {
 	}
 	const named = {
 		leaseMs: 'lease',
+		leaseSessionMs: 'lease_session',
 		accessMs: 'run_access',
 		dispatchMs: 'dispatch',
 	} as const
@@ -158,6 +160,7 @@ export function summarizeHops(stats: RunHopStats) {
 				: Math.max(0, sample.ms - sample.serverMs),
 		),
 		hopLeaseP50Ms: p50((sample) => sample.leaseMs),
+		hopLeaseSessionP50Ms: p50((sample) => sample.leaseSessionMs),
 		hopAccessP50Ms: p50((sample) => sample.accessMs),
 		hopAccountP50Ms: p50((sample) => sample.accountMs),
 		hopDispatchP50Ms: p50((sample) => sample.dispatchMs),
@@ -185,7 +188,7 @@ export function hopSummaryLogLine(
 	}
 	if (summary.hopServerP50Ms !== undefined) {
 		parts.push(
-			`Kody p50 ${summary.hopServerP50Ms} ms (lease ${summary.hopLeaseP50Ms ?? '-'}, access ${summary.hopAccessP50Ms ?? '-'}, account ${summary.hopAccountP50Ms ?? '-'}, dispatch ${summary.hopDispatchP50Ms ?? '-'}), wire p50 ${summary.hopWireP50Ms} ms`,
+			`Kody p50 ${summary.hopServerP50Ms} ms (lease ${summary.hopLeaseP50Ms ?? '-'} with ${summary.hopLeaseSessionP50Ms ?? '-'} in session, access ${summary.hopAccessP50Ms ?? '-'}, account ${summary.hopAccountP50Ms ?? '-'}, dispatch ${summary.hopDispatchP50Ms ?? '-'}), wire p50 ${summary.hopWireP50Ms} ms`,
 		)
 	}
 	const slowest = (stats.samples ?? []).reduce<HopSample | undefined>(

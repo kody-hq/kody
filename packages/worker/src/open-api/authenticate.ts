@@ -482,6 +482,10 @@ async function authenticateWithExecutionContextLease(input: {
 		)
 	}
 	const { lease } = verdict
+	input.serverTiming?.push({
+		name: 'lease_session',
+		durationMs: verdict.sessionMs,
+	})
 	rememberRunLease(lease)
 	const accessLost = async (message: string) => {
 		input.waitUntil(

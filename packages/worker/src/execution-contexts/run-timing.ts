@@ -22,6 +22,7 @@ const timingFields = [
 	'hopServerP50Ms',
 	'hopWireP50Ms',
 	'hopLeaseP50Ms',
+	'hopLeaseSessionP50Ms',
 	'hopAccessP50Ms',
 	'hopAccountP50Ms',
 	'hopDispatchP50Ms',

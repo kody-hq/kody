@@ -294,8 +294,9 @@ export type EcpRunTiming = {
 	/** Median of Kody's Server-Timing total, and of client time minus it (network). */
 	hopServerP50Ms?: number
 	hopWireP50Ms?: number
-	/** Median Server-Timing phases: lease check, run access, account state, dispatch. */
+	/** Median Server-Timing phases: lease check (and its time inside the session), run access, account state, dispatch. */
 	hopLeaseP50Ms?: number
+	hopLeaseSessionP50Ms?: number
 	hopAccessP50Ms?: number
 	hopAccountP50Ms?: number
 	hopDispatchP50Ms?: number
