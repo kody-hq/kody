@@ -259,20 +259,11 @@ export function useSecretEditor(input: {
 					allowedHosts: nextHosts.length > 0 ? nextHosts : [''],
 				})
 			},
-			addAllowedPackage: (packageId: string) => {
-				if (editorState.allowedPackages.includes(packageId)) return
-				setEditorState({
-					...editorState,
-					allowedPackages: [...editorState.allowedPackages, packageId],
-				})
-			},
-			removeAllowedPackage: (packageId: string) =>
-				setEditorState({
-					...editorState,
-					allowedPackages: editorState.allowedPackages.filter(
-						(candidate) => candidate !== packageId,
-					),
-				}),
+			setAllowedPackages: (allowedPackages: Array<string>) =>
+				setEditorState((current) => ({
+					...current,
+					allowedPackages,
+				})),
 		},
 	}
 }
