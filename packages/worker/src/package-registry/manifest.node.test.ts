@@ -1378,6 +1378,7 @@ test('oidc-jwt verification validates at publish and projects as its own scheme'
 	rejects({ ...oidc, jwksUrl: 'https://user:pass@idp.acme.dev/jwks' })
 	rejects({ ...oidc, jwksUrl: 'https://idp.acme.dev/jwks#keys' })
 	rejects({ ...oidc, issuer: 'https://idp.acme.dev#tenant' })
+	rejects({ ...oidc, issuer: 'https://idp.acme.dev#' })
 	rejects({ ...oidc, jwksUrl: '' })
 	rejects({ ...oidc, jwksUrl: 'not a url' })
 	const fragmentAudience = {

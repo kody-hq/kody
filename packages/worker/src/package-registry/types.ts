@@ -567,7 +567,7 @@ function absoluteHttpsUrlSchema(
 					url.protocol === 'https:' &&
 					!url.username &&
 					!url.password &&
-					(allowFragment || !url.hash)
+					(allowFragment || !value.includes('#'))
 				)
 			},
 			{
