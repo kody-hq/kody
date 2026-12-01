@@ -31,7 +31,7 @@ import {
 	AccountPageHeader,
 } from './account-management-components.tsx'
 import { ExecutionChainPanel } from './execution-context-chain.tsx'
-import { ExecutionContextDetail } from './execution-context-detail.tsx'
+import { ExecutionContextDetailPage } from './execution-context-detail.tsx'
 import {
 	RecordTable,
 	RecordTableSearch,
@@ -179,10 +179,6 @@ function EnabledPage(props: {
 		(payload.selected && payload.selected.id === selectedId
 			? payload.selected
 			: contexts.find((context) => context.id === selectedId)) ?? null
-	const shown =
-		selected && !filtered.some((context) => context.id === selected.id)
-			? [selected, ...filtered]
-			: filtered
 	const note = unutilizedNote(payload.unutilized)
 	const listPath = orgResourcePath(payload.orgSlug, 'execution-contexts')
 	function pageHref(cursor: string | null) {
@@ -195,6 +191,18 @@ function EnabledPage(props: {
 	const register = registerCopy({
 		orgSlug: payload.personalOrg ? null : payload.orgSlug,
 	})
+
+	if (selected) {
+		return (
+			<ExecutionContextDetailPage
+				orgSlug={payload.orgSlug}
+				context={selected}
+				chain={payload.chain}
+				contexts={chainPanelContexts}
+				currentHref={currentHref}
+			/>
+		)
+	}
 
 	function setSearch(key: 'q' | 'status', value: string) {
 		return router.navigate({
@@ -239,21 +247,9 @@ function EnabledPage(props: {
 				</AccountManagementMessage>
 			) : null}
 			<RecordTable
-				mode="expand"
+				mode="none"
 				ariaLabel="Execution contexts"
-				selectedId={selected ? selected.id : null}
-				recordLoading={false}
-				record={
-					selected ? (
-						<ExecutionContextDetail
-							orgSlug={payload.orgSlug}
-							context={selected}
-							chain={payload.chain}
-							contexts={chainPanelContexts}
-						/>
-					) : undefined
-				}
-				countLabel={`${shown.length} of ${contexts.length} shown`}
+				countLabel={`${filtered.length} of ${contexts.length} shown`}
 				emptyLabel={
 					contexts.length === 0
 						? desktop
@@ -290,12 +286,9 @@ function EnabledPage(props: {
 					{ key: 'chains', label: 'Chains' },
 					{ key: 'exposes', label: 'Exposes' },
 				]}
-				rows={shown.map((context) => ({
+				rows={filtered.map((context) => ({
 					id: context.id,
-					href:
-						selected?.id === context.id
-							? links.buildListHref(search, currentHref)
-							: links.buildDetailHref(context.id, search, currentHref),
+					href: links.buildDetailHref(context.id, search, currentHref),
 					cells: {
 						name: context.name,
 						status: displayStatusLabel(contextDisplayStatus(context)),
