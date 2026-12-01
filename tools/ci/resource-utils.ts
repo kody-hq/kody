@@ -46,7 +46,9 @@ export type CloudflareQueue = {
 }
 
 const cloudflareApiRetryMaxAttempts = 4
-const cloudflareApiRetryBaseDelayMs = 250
+// Cloudflare edge 503s ("no healthy upstream") last seconds, not
+// milliseconds; the backoff has to outlast one.
+const cloudflareApiRetryBaseDelayMs = 2_000
 
 function sleep(ms: number) {
 	return new Promise<void>((resolve) => setTimeout(resolve, ms))

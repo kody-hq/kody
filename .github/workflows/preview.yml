@@ -278,7 +278,24 @@ jobs:
 
             node tools/ci/sync-worker-secrets.ts --env "" --name "$mock_worker_name" --config "$dir/wrangler.jsonc" --set "MOCK_API_TOKEN=$MOCK_API_TOKEN"
 
-            node ./wrangler-env.ts deploy --env preview --name "$mock_worker_name" --config "$dir/wrangler.jsonc" 2>&1 | tee "$deploy_log"
+            deploy_attempts=3
+            deploy_delay_seconds=10
+            for attempt in $(seq 1 "$deploy_attempts"); do
+              set +e
+              node ./wrangler-env.ts deploy --env preview --name "$mock_worker_name" --config "$dir/wrangler.jsonc" 2>&1 | tee "$deploy_log"
+              deploy_status="${PIPESTATUS[0]}"
+              set -e
+              if [ "$deploy_status" -eq 0 ]; then
+                break
+              fi
+              if [ "$attempt" -eq "$deploy_attempts" ] || ! node tools/ci/retry-classifiers.ts deploy "$deploy_log"; then
+                echo "Mock Worker $service deploy failed." >&2
+                exit "$deploy_status"
+              fi
+              echo "Retryable Cloudflare deploy failure detected; retrying in ${deploy_delay_seconds}s."
+              sleep "$deploy_delay_seconds"
+              deploy_delay_seconds=$((deploy_delay_seconds * 2))
+            done
 
             mock_url="$(node -e 'const fs = require("node:fs"); const text = fs.readFileSync(process.argv[1], "utf8").replace(/\u001b\[[0-9;]*m/g, ""); const worker = process.argv[2]; const escaped = worker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); const workerUrlRegex = new RegExp(`https://(?:[a-zA-Z0-9-]+\\.)?${escaped}\\.[a-zA-Z0-9._-]+\\.workers\\.dev`, "g"); const matches = text.match(workerUrlRegex); process.stdout.write(matches?.at(-1) ?? "")' "$deploy_log" "$mock_worker_name")"
             if [ -z "$mock_url" ]; then

@@ -6,6 +6,7 @@ import { expect, test } from 'vitest'
 const require = createRequire(import.meta.url)
 const {
 	githubApiErrorStatus,
+	githubRateLimitWaitMs,
 	isRetryableGithubApiError,
 	isRetryableGithubNetworkError,
 	withGithubApiRetry,
@@ -13,6 +14,7 @@ const {
 	join(dirname(fileURLToPath(import.meta.url)), 'github-api-retry.cjs'),
 ) as {
 	githubApiErrorStatus: (error: unknown) => number | undefined
+	githubRateLimitWaitMs: (error: unknown, nowMs?: number) => number | undefined
 	isRetryableGithubApiError: (error: unknown) => boolean
 	isRetryableGithubNetworkError: (error: unknown) => boolean
 	withGithubApiRetry: <T>(
@@ -155,4 +157,56 @@ test('withGithubApiRetry exhausts attempts on persistent 5xx', async () => {
 		),
 	).rejects.toMatchObject({ status: 504 })
 	expect(attempts).toBe(3)
+})
+
+function rateLimitError(status: number, headers: Record<string, string>) {
+	const error = new Error(
+		'API rate limit exceeded for installation.',
+	) as Error & {
+		status: number
+		response: { status: number; headers: Record<string, string> }
+	}
+	error.name = 'HttpError'
+	error.status = status
+	error.response = { status, headers }
+	return error
+}
+
+test('a GitHub rate limit waits for the time it names, then succeeds', async () => {
+	const delays: Array<number> = []
+	let calls = 0
+	await expect(
+		withGithubApiRetry(
+			async () => {
+				calls += 1
+				if (calls === 1) throw rateLimitError(403, { 'retry-after': '7' })
+				return 'ok'
+			},
+			{ sleep: async (ms) => void delays.push(ms) },
+		),
+	).resolves.toBe('ok')
+	expect(delays).toEqual([7_000])
+})
+
+test('a GitHub rate limit reads x-ratelimit-reset when retry-after is missing', () => {
+	const error = rateLimitError(403, {
+		'x-ratelimit-remaining': '0',
+		'x-ratelimit-reset': '1030',
+	})
+	expect(githubRateLimitWaitMs(error, 1_000_000)).toBe(30_000)
+})
+
+test('a GitHub rate limit that resets too far away fails right away', () => {
+	const error = rateLimitError(403, {
+		'x-ratelimit-remaining': '0',
+		'x-ratelimit-reset': String(Math.floor(Date.now() / 1_000) + 3_600),
+	})
+	expect(isRetryableGithubApiError(error)).toBe(false)
+})
+
+test('a rate-limit message without headers retries with the normal backoff', () => {
+	const error = rateLimitError(403, {})
+	expect(githubRateLimitWaitMs(error)).toBe(1_000)
+	expect(isRetryableGithubApiError(error)).toBe(true)
+	expect(githubRateLimitWaitMs(httpError(403, 'Forbidden'))).toBeUndefined()
 })
