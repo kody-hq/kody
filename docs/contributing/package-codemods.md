@@ -175,6 +175,14 @@ was killed (out of CPU or memory), so it halves the page size (minimum 1). Each
 finished step then doubles it back toward the requested `limit`. The step
 result's `limit` reports the page size that step used.
 
+Each step also has a work budget (15 seconds and 8 MiB of loaded published
+source). Once a step passes either one it stops taking packages and returns
+`nextCursor` at the last package it finished, so a page of large packages ends
+early instead of running the API isolate out of CPU or memory. A retried page
+returns the items an earlier attempt already recorded, and every step result
+carries `runSummary`, the ledger's counts by status for the whole run. Read the
+fleet total from `runSummary` on the page with `nextCursor` null.
+
 ### Modes
 
 | Mode      | Behavior                                                                                                                                                                                                                                                                                                                          |

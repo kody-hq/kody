@@ -1715,7 +1715,8 @@ test('a package whose earlier attempts never finished is recorded as failed and 
 		codemodId: explicitWebhookUrlSecretVerificationCodemodId,
 		runId: result.runId,
 	})
-	expect(retried.items).toEqual([])
+	expect(retried.items).toEqual(result.items)
+	expect(retried.runSummary).toEqual({ failed: 1 })
 	expect(mocks.loadPackageSourceBySourceId).not.toHaveBeenCalled()
 })
 
@@ -1807,4 +1808,40 @@ test('a step after one that was killed halves the page, then grows back', async 
 		limit: 8,
 		open: false,
 	})
+})
+
+test('a step stops at its time budget and the next step resumes after the last finished package', async () => {
+	setupMocks()
+	const { env } = createEnv()
+	mocks.listSavedPackagesByUserId.mockResolvedValue(
+		Array.from({ length: 5 }, (_, index) => savedPackage(`pkg-slow-${index}`)),
+	)
+	let now = 0
+	const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+	mockSourcesByIdWith(() => {
+		now += 6_000
+		return cleanFiles()
+	})
+	try {
+		const first = await step(env, { limit: 10 })
+		expect(first.items.map((item) => item.packageId)).toEqual([
+			'pkg-slow-0',
+			'pkg-slow-1',
+			'pkg-slow-2',
+		])
+		expect(first.nextCursor).toBe('pkg-slow-2')
+		const second = await step(env, {
+			runId: first.runId,
+			cursor: first.nextCursor,
+			limit: 10,
+		})
+		expect(second.items.map((item) => item.packageId)).toEqual([
+			'pkg-slow-3',
+			'pkg-slow-4',
+		])
+		expect(second.nextCursor).toBeNull()
+		expect(second.runSummary).toEqual({ clean: 5 })
+	} finally {
+		clock.mockRestore()
+	}
 })

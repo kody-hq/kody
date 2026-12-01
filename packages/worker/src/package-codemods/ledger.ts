@@ -592,19 +592,36 @@ export async function listPackageCodemodRunItems(
 	return (rows.results ?? []).map(mapItemRow)
 }
 
-export async function hasPackageCodemodRunItemForPackage(
+export async function getPackageCodemodRunItemForPackage(
 	db: D1Database,
 	input: { runId: string; packageId: string },
-): Promise<boolean> {
+): Promise<PackageCodemodRunItemRecord | null> {
 	const row = await db
 		.prepare(
-			`SELECT 1 AS found FROM package_codemod_run_items
+			`SELECT ${itemSelectColumns} FROM package_codemod_run_items
 			WHERE run_id = ? AND package_id = ?
 			LIMIT 1`,
 		)
 		.bind(input.runId, input.packageId)
-		.first<{ found: number }>()
-	return row != null
+		.first<Record<string, unknown>>()
+	return row == null ? null : mapItemRow(row)
+}
+
+export async function countPackageCodemodRunItemsByStatus(
+	db: D1Database,
+	runId: string,
+): Promise<Record<string, number>> {
+	const rows = await db
+		.prepare(
+			`SELECT status, COUNT(*) AS count FROM package_codemod_run_items
+			WHERE run_id = ?
+			GROUP BY status`,
+		)
+		.bind(runId)
+		.all<{ status: string; count: number }>()
+	return Object.fromEntries(
+		(rows.results ?? []).map((row) => [row.status, Number(row.count)]),
+	)
 }
 
 export async function getPackageCodemodRunItemById(
