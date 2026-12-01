@@ -17,8 +17,8 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
  *    A build that exceeds the isolate's memory or CPU limits fails only its
  *    own request, with an error that names the packages.
  * 4. The isolate answers with the graph gzipped, the bytes the cache
- *    stores. Durable Object RPC caps one value at 32 MiB, and a graph that
- *    imports several large exports passed that as a plain object.
+ *    stores. Durable Object RPC caps one value at 32 MiB, and graph module
+ *    text repeats enough that gzip keeps it far below that.
  * 5. The API isolate stores the gzipped graph under the key. KV caches a
  *    missing key where it was read, so a write from the Durable Object's
  *    location stayed invisible to the next reads here for up to a minute.
@@ -69,8 +69,7 @@ const maxCachedGraphBytes = 20 * 1024 * 1024
 /**
  * Most module text one graph serves. The API isolate decodes, signs, and
  * serializes the whole graph, so it briefly holds about three copies in the
- * 128 MB isolate every other API request shares. This is the most it served
- * before, when the 32 MiB RPC value cap bounded the graph.
+ * 128 MB isolate every other API request shares.
  */
 export const maxServedGraphBytes = 32 * 1024 * 1024
 const largestModulesListed = 5
