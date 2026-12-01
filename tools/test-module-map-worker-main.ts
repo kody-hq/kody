@@ -18,7 +18,7 @@ function normalizeRel(root: string, absPath: string) {
 	return relative(root, absPath).replaceAll('\\', '/')
 }
 
-export function resolveRepoImport(
+function resolveRepoImport(
 	root: string,
 	fromRelPath: string,
 	specifier: string,
