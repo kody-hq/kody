@@ -10,6 +10,10 @@ import {
 	createRuntimeModuleSource,
 } from './runtime-source-modules.ts'
 import { createPackageStorageHelperPrelude } from '#worker/storage-runner.ts'
+import {
+	readInlinedBindingNames,
+	readPackageBoundBindings,
+} from './rewrite-inlined-local-runtime.ts'
 
 const storageSymbol = Symbol.for('kody.runtimeStorage')
 const globalAny = globalThis as unknown as Record<symbol, unknown>
@@ -120,4 +124,32 @@ test('the execute prelude factory builds a read-only handle on request', () => {
 	expect(prelude).toContain('options.readOnly === true')
 	expect(prelude).toContain('readOnly: true')
 	expect(prelude).toContain('writable: false')
+})
+
+test('inlined-runtime repair keeps every spelling of the read-only storage binding', () => {
+	for (const options of [
+		'{ readOnly: true }',
+		'{ readOnly: !0 }',
+		'{ readOnly: ! 0 }',
+		'{ "readOnly": true }',
+		"{ 'readOnly': !0 }",
+	]) {
+		const preamble = [
+			'var packageStorage = __kodyCreatePackageBoundStorage("pkg-1");',
+			`var readOnlyPackageStorage = __kodyCreatePackageBoundStorage("pkg-1", ${options});`,
+		].join('\n')
+		expect(readPackageBoundBindings(preamble), options).toEqual([
+			expect.objectContaining({ name: 'packageStorage', packageId: 'pkg-1' }),
+			expect.objectContaining({
+				name: 'readOnlyPackageStorage',
+				packageId: 'pkg-1',
+				readOnly: true,
+			}),
+		])
+		expect(readPackageBoundBindings(preamble)[0]).not.toHaveProperty('readOnly')
+		expect(readInlinedBindingNames(preamble)).toMatchObject({
+			packageStorage: 'packageStorage',
+			readOnlyPackageStorage: 'readOnlyPackageStorage',
+		})
+	}
 })

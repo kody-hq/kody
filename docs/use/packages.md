@@ -659,8 +659,9 @@ When every storage use in the app entry's import graph is
 only and the app grant holds `package:read` without `package:write`. The app
 worker then rejects every write to that bucket, from any handle. Any other
 storage use in the app graph (`packageStorage()`, `storageQuery`,
-`storageExport`, computed `kody[...]` access, a bracket key, or a file that does
-not parse) keeps the approval at read and write.
+`storageExport`, computed `kody[...]` access, a bracket key other than
+`["readOnlyPackageStorage"]`, or a file that does not parse) keeps the approval
+at read and write.
 
 The read-only limit applies only to the app. Jobs, webhooks, exports, and ad hoc
 execute calls on the same package keep full read and write on the same bucket

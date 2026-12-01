@@ -253,13 +253,10 @@ export function isStorageSqlWrite(query: string) {
 }
 
 const readOnlyStorageSqlPrefixes = [
-	'select',
-	'explain',
-	'pragma table_info(',
-	'pragma index_list(',
-	'pragma index_info(',
-	'pragma database_list',
-	'pragma table_list',
+	/^select(?![a-z0-9_])/,
+	/^explain(?![a-z0-9_])/,
+	/^pragma\s+(?:table_info|index_list|index_info)\s*\(/,
+	/^pragma\s+(?:database_list|table_list)(?![a-z0-9_])/,
 ] as const
 
 /** True when `query` holds more than one statement (quoted `;` ignored). */
@@ -289,7 +286,5 @@ export function isReadOnlyStorageSqlQuery(query: string) {
 	}
 	const normalized = maskSqlLiteralsAndComments(trimmed).trim().toLowerCase()
 	if (/^with[^a-z0-9_]/.test(normalized)) return !isStorageSqlWrite(trimmed)
-	return readOnlyStorageSqlPrefixes.some((prefix) =>
-		normalized.startsWith(prefix),
-	)
+	return readOnlyStorageSqlPrefixes.some((prefix) => prefix.test(normalized))
 }

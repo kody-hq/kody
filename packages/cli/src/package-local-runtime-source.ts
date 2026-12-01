@@ -114,6 +114,7 @@ export function packageStorage() {
 /** Read-only handle: get, list, and read-only SQL. The mock rejects writes. */
 export function readOnlyPackageStorage() {
 	return {
+		id: 'package:' + encodeURIComponent(packageContext.packageId),
 		readOnly: true,
 		async get(key) {
 			const result = await __kodyCall(['kody', '__mockPackageStorageGet'], [{ key: String(key), readOnly: true }]);

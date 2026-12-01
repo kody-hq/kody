@@ -4436,7 +4436,8 @@ async function resolvePackageAppSourceFiles(input: {
  * Buckets the app grant recorded for this commit lets the app read but not
  * write. Publish records that grant from the app entry graph's capability
  * set, so this is the scanner's answer: only proven `readOnlyPackageStorage()`
- * use drops `package:write`. No recorded grant means no read-only bucket.
+ * use drops `package:write`. No recorded grant means no read-only bucket. A
+ * failed lookup throws so a read-only app never builds without its limits.
  */
 async function loadPackageAppReadOnlyStorageIds(input: {
 	env: Env
@@ -4459,10 +4460,8 @@ async function loadPackageAppReadOnlyStorageIds(input: {
 		})
 		return readOnlyPackageStorageIdsOf(grants ?? [])
 	} catch (error) {
-		if (!/no such table/i.test(String(error))) {
-			console.warn('package-app-read-only-storage-load-failed', error)
-		}
-		return []
+		if (/no such table/i.test(String(error))) return []
+		throw error
 	}
 }
 

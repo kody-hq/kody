@@ -282,7 +282,7 @@ export function readPackageBoundBindings(
 	const bindings: Array<PackageBoundBinding & { index: number }> = []
 	for (const { kind, rhs } of packageBoundFactoryPatterns) {
 		const pattern = new RegExp(
-			`(?:(?:var|let|const)\\s+)?([A-Za-z_$][\\w$]*)\\s*=\\s*${rhs.source}\\s*["']([^"']+)["']\\s*(,\\s*\\{\\s*readOnly\\s*:\\s*(?:true|!0)\\s*\\})?`,
+			`(?:(?:var|let|const)\\s+)?([A-Za-z_$][\\w$]*)\\s*=\\s*${rhs.source}\\s*["']([^"']+)["']\\s*(,\\s*\\{\\s*(?:readOnly|"readOnly"|'readOnly')\\s*:\\s*(?:true|!\\s*0)\\s*\\})?`,
 			'g',
 		)
 		for (const match of preambleSource.matchAll(pattern)) {
@@ -486,6 +486,10 @@ export function readInlinedBindingNames(preambleSource: string) {
 			packageBoundBindings.filter((binding) => !binding.readOnly),
 			'packageStorage',
 		) ?? 'packageStorage'
+	const readOnlyPackageStorage = lastBindingNameForKind(
+		packageBoundBindings.filter((binding) => binding.readOnly),
+		'packageStorage',
+	)
 	const packageSecrets =
 		lastBindingNameForKind(packageBoundBindings, 'packageSecrets') ??
 		'packageSecrets'
@@ -517,6 +521,7 @@ export function readInlinedBindingNames(preambleSource: string) {
 		) ?? null
 	return {
 		packageStorage,
+		readOnlyPackageStorage,
 		packageSecrets,
 		createAuthenticatedFetch,
 		oauthClientCredentials,
@@ -800,6 +805,7 @@ function createInlinedRuntimeReplacementPreamble(input: {
 }) {
 	const {
 		packageStorage,
+		readOnlyPackageStorage,
 		packageSecrets,
 		createAuthenticatedFetch,
 		oauthClientCredentials,
@@ -810,7 +816,7 @@ function createInlinedRuntimeReplacementPreamble(input: {
 	const facadeDefaultObject = `{
 	createAuthenticatedFetch: ${createAuthenticatedFetch},
 	oauthClientCredentials: ${oauthClientCredentials},
-	packageStorage: ${packageStorage},
+	packageStorage: ${packageStorage},${readOnlyPackageStorage ? `\n\treadOnlyPackageStorage: ${readOnlyPackageStorage},` : ''}
 	packageSecrets: ${packageSecrets},
 	secretHeaders,
 	kody,
