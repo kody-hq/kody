@@ -71,6 +71,7 @@ const previewDerivedNameSuffixes = [
 	'-community-assets',
 	'-repo-session-blobs',
 	'-operator-backups',
+	'-recap-archive',
 	'-email-blobs',
 	'-push-queue',
 	'-highlight',

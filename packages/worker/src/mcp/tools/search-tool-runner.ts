@@ -16,6 +16,7 @@ import {
 import * as Sentry from '@sentry/cloudflare'
 import { getPackageAppBaseUrl } from '#worker/app-base-url.ts'
 import { stampFirstSearch } from '#worker/identity/activation-stamps.ts'
+import { recordRecapEvent } from '#worker/usage/record-recap-event.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { resolvePublicUsername } from '#worker/identity/user-lookup.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -135,7 +136,15 @@ const maxFirstSearchStampedUsers = 1_000
 async function stampFirstSearchIfAuthenticated(
 	env: Env,
 	userId: OwnerId | null,
+	recap: { orgId: string | null; actorUserId: string | null | undefined },
 ) {
+	if (recap.orgId && recap.actorUserId) {
+		recordRecapEvent(env, {
+			orgId: recap.orgId,
+			actorUserId: recap.actorUserId,
+			eventType: 'search',
+		})
+	}
 	if (!userId) return
 	const db = env.APP_DB
 	if (!db) return
@@ -334,7 +343,10 @@ async function runSearchToolWithoutGuestBlock(input: {
 			const startStampAndOnboarding = () =>
 				(async () => {
 					const stampStart = performance.now()
-					await stampFirstSearchIfAuthenticated(env, personOwnerId)
+					await stampFirstSearchIfAuthenticated(env, personOwnerId, {
+						orgId: userId,
+						actorUserId: callerUserId,
+					})
 					endToEndPhaseTimings.firstSearchStampMs = elapsedMs(stampStart)
 					const onboardingStart = performance.now()
 					try {
@@ -546,7 +558,10 @@ async function runSearchToolWithoutGuestBlock(input: {
 			signal.throwIfAborted()
 			if (batchResults.some((entry) => entry.ok)) {
 				const stampStart = performance.now()
-				await stampFirstSearchIfAuthenticated(env, personOwnerId)
+				await stampFirstSearchIfAuthenticated(env, personOwnerId, {
+					orgId: userId,
+					actorUserId: callerUserId,
+				})
 				endToEndPhaseTimings.firstSearchStampMs = elapsedMs(stampStart)
 			}
 			return {
@@ -566,7 +581,10 @@ async function runSearchToolWithoutGuestBlock(input: {
 		endToEndPhaseTimings.entityResolveMs = elapsedMs(entityResolveStart)
 		signal.throwIfAborted()
 		const stampStart = performance.now()
-		await stampFirstSearchIfAuthenticated(env, personOwnerId)
+		await stampFirstSearchIfAuthenticated(env, personOwnerId, {
+			orgId: userId,
+			actorUserId: callerUserId,
+		})
 		endToEndPhaseTimings.firstSearchStampMs = elapsedMs(stampStart)
 		return {
 			mode: 'entity' as const,

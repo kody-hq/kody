@@ -3078,6 +3078,7 @@ export async function writeGeneratedWranglerConfig({
 	fileBlobsBucketName,
 	packageWasmBucketName,
 	operatorBackupsBucketName,
+	recapArchiveBucketName,
 	artifactsNamespace,
 	workerVars,
 	queueBindings,
@@ -3104,6 +3105,7 @@ export async function writeGeneratedWranglerConfig({
 	fileBlobsBucketName: string
 	packageWasmBucketName: string
 	operatorBackupsBucketName: string
+	recapArchiveBucketName: string
 	/** When set, rewrites env ARTIFACTS binding + ARTIFACTS_NAMESPACE var. */
 	artifactsNamespace?: string
 	mainEntryPath?: string
@@ -3309,6 +3311,23 @@ export async function writeGeneratedWranglerConfig({
 		baseConfigPath,
 		envName,
 	})
+	// Origin-only: the platform worker shares this writer but not the bucket.
+	if (
+		r2Buckets.some(
+			(entry) =>
+				!!entry &&
+				typeof entry === 'object' &&
+				(entry as Record<string, unknown>).binding === 'RECAP_ARCHIVE',
+		)
+	) {
+		setGeneratedR2BucketName({
+			r2Buckets,
+			binding: 'RECAP_ARCHIVE',
+			bucketName: recapArchiveBucketName,
+			baseConfigPath,
+			envName,
+		})
+	}
 
 	const existingVars = (targetEnv as Record<string, unknown>).vars
 	if (

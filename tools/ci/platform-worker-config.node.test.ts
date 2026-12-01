@@ -162,6 +162,7 @@ function buildMainGeneratedConfig(envName: string) {
 			'MCP_PROTOCOL_EVENTS',
 			'EXECUTE_INTERPRETABLE_EVENTS',
 			'MCP_SEARCH_EVENTS',
+			'RECAP_EVENTS',
 			'ONBOARDING_FUNNEL_EVENTS',
 		].map((binding) => ({
 			binding,

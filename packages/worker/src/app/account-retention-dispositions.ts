@@ -86,6 +86,12 @@ export const accountRetentionDispositions: ReadonlyArray<AccountRetentionDisposi
 				'Per-user durable storage bucket ownership is current state for backup, export, and deletion enumeration; it is removed only by account deletion.',
 		},
 		{
+			table: 'recap_monthly_rollups',
+			kind: 'durable_forever',
+			reason:
+				'Per person and per org monthly recap summaries (counts, active days, own package and integration names) feed the yearly recap and are kept until account deletion. The raw activity behind them lives in the RECAP_ARCHIVE R2 bucket for the current calendar year only.',
+		},
+		{
 			table: 'credit_wallets',
 			kind: 'durable_forever',
 			reason:

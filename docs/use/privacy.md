@@ -409,6 +409,12 @@ cleanup periods:
 - Feature-flag exposure records: 90 days
 - Daily entitlement counters: 400 days
 - Monthly usage rollups: 24 months
+- Monthly recap summaries (per person and per org: activity counts, active days,
+  and names of your own packages and connected integrations, never content):
+  until account deletion
+- Hourly activity counts behind the recap summaries: the current calendar year,
+  removed once that year's recap is built, and eligible for removal from March 1
+  of the next year at the latest
 - Durable Object duration attribution: until account deletion
 - Stripe webhook event records: 30 days
 - Non-current published bundle artifacts: at least 30 days, then eligible for

@@ -629,6 +629,10 @@
 					"binding": "OPERATOR_BACKUPS",
 					"bucket_name": "kody-operator-backups",
 				},
+				{
+					"binding": "RECAP_ARCHIVE",
+					"bucket_name": "kody-recap-archive",
+				},
 			],
 			"vectorize": [
 				{
@@ -724,6 +728,10 @@
 				{
 					"binding": "MCP_SEARCH_EVENTS",
 					"dataset": "kody_mcp_search_events",
+				},
+				{
+					"binding": "RECAP_EVENTS",
+					"dataset": "kody_recap_events",
 				},
 				{
 					"binding": "D1_REPLICA_READ_EVENTS",
@@ -1228,6 +1236,10 @@
 					"binding": "OPERATOR_BACKUPS",
 					"bucket_name": "kody-preview-operator-backups",
 				},
+				{
+					"binding": "RECAP_ARCHIVE",
+					"bucket_name": "kody-preview-recap-archive",
+				},
 			],
 			"vectorize": [
 				{
@@ -1323,6 +1335,10 @@
 				{
 					"binding": "MCP_SEARCH_EVENTS",
 					"dataset": "kody_mcp_search_events_preview",
+				},
+				{
+					"binding": "RECAP_EVENTS",
+					"dataset": "kody_recap_events_preview",
 				},
 				{
 					"binding": "D1_REPLICA_READ_EVENTS",
@@ -1654,6 +1670,10 @@
 				{
 					"binding": "OPERATOR_BACKUPS",
 					"bucket_name": "kody-preview-operator-backups",
+				},
+				{
+					"binding": "RECAP_ARCHIVE",
+					"bucket_name": "kody-preview-recap-archive",
 				},
 			],
 			"images": {
