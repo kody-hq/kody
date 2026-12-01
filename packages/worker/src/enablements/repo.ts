@@ -710,6 +710,93 @@ export async function narrowMigratedEmailCatchAll(input: {
 	return (result.meta.changes ?? 0) > 0
 }
 
+/** The approval snapshot stored on an enablement; null when none is on record. */
+export async function readEnablementApprovalJson(input: {
+	db: D1Database
+	orgId: string
+	id: string
+}): Promise<string | null> {
+	const row = await input.db
+		.prepare(
+			`SELECT approval_json FROM enablements WHERE id = ? AND org_id = ?`,
+		)
+		.bind(input.id, input.orgId)
+		.first<{ approval_json: string | null }>()
+	return row?.approval_json ?? null
+}
+
+export function buildSetEnablementApprovalStatement(input: {
+	db: D1Database
+	orgId: string
+	id: string
+	approvalJson: string | null
+}) {
+	return input.db
+		.prepare(
+			`UPDATE enablements SET approval_json = ? WHERE id = ? AND org_id = ?`,
+		)
+		.bind(input.approvalJson, input.id, input.orgId)
+}
+
+/**
+ * One enabler's off enablements of a trigger instance, most recently turned
+ * off first, with their approval snapshot (null when none is on record).
+ */
+export async function listOffEnablementsForEnabler(input: {
+	db: D1Database
+	orgId: string
+	triggerKind: EnablementTriggerKind
+	instanceId: string
+	triggerName: string
+	enablerUserId: string
+}): Promise<
+	Array<{ enablement: EnablementRecord; approvalJson: string | null }>
+> {
+	const result = await input.db
+		.prepare(
+			`SELECT ${enablementColumns}, approval_json FROM enablements
+			 WHERE org_id = ? AND trigger_kind = ? AND instance_id = ?
+			   AND trigger_name = ? AND enabler_user_id = ? AND state = 'off'
+			 ORDER BY disabled_at DESC, updated_at DESC, id`,
+		)
+		.bind(
+			input.orgId,
+			input.triggerKind,
+			input.instanceId,
+			input.triggerName,
+			input.enablerUserId,
+		)
+		.all<EnablementRow & { approval_json: string | null }>()
+	return (result.results ?? []).map((row) => ({
+		enablement: toRecord(row),
+		approvalJson: row.approval_json,
+	}))
+}
+
+/**
+ * Turn an off enablement back on as it was (same id, enabler, scopes, and
+ * sender). Changes no row unless it is off. Throws the one-live unique error
+ * when another live row holds the webhook URL or email sender.
+ */
+export function buildReenableEnablementStatement(input: {
+	db: D1Database
+	orgId: string
+	id: string
+	now?: string
+}) {
+	const now = input.now ?? new Date().toISOString()
+	return input.db
+		.prepare(
+			`UPDATE enablements
+			 SET state = 'on', disabled_at = NULL, enabled_at = ?, updated_at = ?,
+			     paused_reason = NULL, paused_permission = NULL,
+			     paused_resource_type = NULL, paused_resource_id = NULL,
+			     paused_credential_id = NULL, paused_at = NULL
+			 WHERE id = ? AND org_id = ? AND state = 'off'`,
+		)
+		.bind(now, now, input.id, input.orgId)
+}
+
 export async function disableEnablement(input: {
 	db: D1Database
 	orgId: string

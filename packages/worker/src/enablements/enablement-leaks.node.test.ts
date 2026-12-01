@@ -73,10 +73,14 @@ import {
 } from './repo.ts'
 import { type EnablementAudience, planEnablementRuns } from './run-gate.ts'
 import {
+	disableEnablementForCaller,
 	enableTriggerForCaller,
 	runNewEnablementPlans,
 	TriggerEnablementError,
 } from './service.ts'
+import { recordEnablementApproval } from './approval-snapshot.ts'
+import { buildWriteCredentialMappingStatement } from '#worker/credentials/credential-mappings.ts'
+import { deleteWebhookEndpoint } from '#worker/webhooks/repo.ts'
 
 const scheduledAudits = vi.hoisted(() => [] as Array<Promise<unknown>>)
 
@@ -585,6 +589,7 @@ async function setup() {
 			insertAccount(db, input),
 		runs,
 		grant,
+		sessionFor,
 		enable,
 		enableWebhook,
 		sendEmail,
@@ -1499,6 +1504,218 @@ test('enablementEnable refuses a webhook with no enablement and points at Approv
 	})
 	expect((await t.enable('owner', 'webhook', 'incoming')).id).toBe(owners.id)
 	expect(await webhookEnablements()).toBe(1)
+})
+
+async function setupDisabledApprovedWebhook() {
+	const t = await setup()
+	await t.db
+		.prepare(
+			`INSERT INTO webhook_endpoints (
+				id, user_id, package_id, webhook_name, url_secret_hash,
+				url_secret_encrypted, created_at, rotated_at
+			) VALUES ('endpoint-re', ?, 'pkg-shared', 'incoming', 'hash', 'ciphertext', ?, ?)`,
+		)
+		.bind(t.orgId, now, now)
+		.run()
+	const savedPackage = await getSavedPackageById(t.db, {
+		userId: t.orgId,
+		packageId: 'pkg-shared',
+	})
+	if (!savedPackage) throw new Error('pkg-shared is missing')
+	const approved = await t.enableWebhook('bea', 'endpoint-re')
+	const request = await t.sessionFor('bea')
+	await recordEnablementApproval({
+		env: t.env,
+		baseUrl: 'https://kody.example',
+		request,
+		savedPackage,
+		enablement: approved,
+	})
+	await disableEnablementForCaller({
+		env: t.env,
+		request,
+		enablementId: approved.id,
+		baseUrl: 'https://kody.example',
+	})
+	return { t, approved }
+}
+
+test('enablementEnable turns a disabled webhook back on when nothing changed since its approval', async () => {
+	const { t, approved } = await setupDisabledApprovedWebhook()
+	const reenabled = await t.enable('bea', 'webhook', 'incoming')
+	expect(reenabled).toMatchObject({
+		id: approved.id,
+		state: 'on',
+		instanceId: 'endpoint-re',
+		disabledAt: null,
+	})
+	expect((await t.enable('bea', 'webhook', 'incoming')).id).toBe(approved.id)
+	const { results } = await t.env.AUDIT_DB.prepare(
+		`SELECT details_json FROM org_audit_events
+		 WHERE action = 'enablement.toggled' AND resource_id = ? ORDER BY rowid`,
+	)
+		.bind(approved.id)
+		.all<{ details_json: string }>()
+	expect(
+		results
+			.map(
+				(row) =>
+					JSON.parse(row.details_json) as { to: string; reason: string | null },
+			)
+			.at(-1),
+	).toMatchObject({
+		to: 'on',
+		reason: 'Turned back on unchanged since its approval.',
+	})
+})
+
+test.each([
+	{
+		change: 'a rotated URL',
+		expected: 'Its URL was rotated or re-minted',
+		apply: async (t: Awaited<ReturnType<typeof setup>>) => {
+			await t.db
+				.prepare(
+					`UPDATE webhook_endpoints SET url_secret_hash = 'hash-2' WHERE id = 'endpoint-re'`,
+				)
+				.run()
+		},
+	},
+	{
+		change: 'different credentials',
+		expected: 'The credentials picked for "github" changed',
+		apply: async (
+			t: Awaited<ReturnType<typeof setup>>,
+			enablementId: string,
+		) => {
+			await buildWriteCredentialMappingStatement({
+				db: t.db,
+				orgId: t.orgId,
+				packageId: 'pkg-shared',
+				needKey: 'github',
+				target: {
+					target: 'enablement',
+					enablementId,
+					personId: String(t.people.bea.userId),
+				},
+				credentialIds: ['credential-other'],
+				updatedByUserId: String(t.people.bea.userId),
+				now,
+			}).run()
+		},
+	},
+	{
+		change: 'a different destination',
+		expected: 'The destination its URL is applied to changed',
+		apply: async (t: Awaited<ReturnType<typeof setup>>) => {
+			await t.db
+				.prepare(
+					`INSERT INTO webhook_apply_destination_grants (
+						user_id, webhook_endpoint_id, destination_fingerprint, destination_json,
+						package_id, webhook_name, approved_at
+					) VALUES (?, 'endpoint-re', 'fp-new', '{}', 'pkg-shared', 'incoming', ?)`,
+				)
+				.bind(t.orgId, now)
+				.run()
+		},
+	},
+	{
+		change: 'a package version that calls more capabilities',
+		expected: 'The package now calls "secretList"',
+		apply: async () => {
+			const base = mocks.loadPackageManifestBySourceId.getMockImplementation()!
+			mocks.loadPackageManifestBySourceId.mockImplementation(
+				async (input: { sourceId: string }) => {
+					const loaded = await base(input)
+					return {
+						...loaded,
+						manifest: {
+							...loaded.manifest,
+							kody: { ...loaded.manifest.kody, capabilities: ['secretList'] },
+						},
+					}
+				},
+			)
+		},
+	},
+])(
+	'enablementEnable still requires Approve after $change',
+	async ({ apply, expected }) => {
+		const { t, approved } = await setupDisabledApprovedWebhook()
+		await apply(t, approved.id)
+		const refused = await t.enable('bea', 'webhook', 'incoming').then(
+			() => null,
+			(error: unknown) => error,
+		)
+		expect(refused).toMatchObject({ code: 'webhook_approval_required' })
+		expect((refused as Error).message).toContain(expected)
+		expect((refused as Error).message).toContain(
+			'approve-credentials?enable=webhook%3Aincoming',
+		)
+		expect(await t.enablement(approved.id)).toMatchObject({ state: 'off' })
+	},
+)
+
+test('enablementEnable still requires Approve with narrower scopes than the approval', async () => {
+	const { t, approved } = await setupDisabledApprovedWebhook()
+	await expect(
+		t.enable('bea', 'webhook', 'incoming', ['package:execute']),
+	).rejects.toThrow('approved with an unscoped credential')
+	expect(await t.enablement(approved.id)).toMatchObject({ state: 'off' })
+})
+
+test('a revoked webhook approval cannot be turned back on with enablementEnable', async () => {
+	const { t, approved } = await setupDisabledApprovedWebhook()
+	await deleteWebhookEndpoint({
+		db: t.db,
+		userId: t.orgId,
+		endpointId: 'endpoint-re',
+	})
+	const row = await t.db
+		.prepare(`SELECT approval_json FROM enablements WHERE id = ?`)
+		.bind(approved.id)
+		.first<{ approval_json: string | null }>()
+	expect(row?.approval_json).toBeNull()
+	await expect(t.enable('bea', 'webhook', 'incoming')).rejects.toMatchObject({
+		code: 'webhook_not_minted',
+	})
+})
+
+test('enablementEnable turns a disabled email sender rule back on when nothing changed', async () => {
+	const t = await setup()
+	const savedPackage = await getSavedPackageById(t.db, {
+		userId: t.orgId,
+		packageId: 'pkg-shared',
+	})
+	if (!savedPackage) throw new Error('pkg-shared is missing')
+	const approved = await t.enable('bea', 'subscription', emailTopic)
+	const request = await t.sessionFor('bea')
+	await recordEnablementApproval({
+		env: t.env,
+		baseUrl: 'https://kody.example',
+		request,
+		savedPackage,
+		enablement: approved,
+	})
+	await disableEnablementForCaller({
+		env: t.env,
+		request,
+		enablementId: approved.id,
+		baseUrl: 'https://kody.example',
+	})
+	const reenabled = await enableTriggerForCaller({
+		env: t.env,
+		baseUrl: 'https://kody.example',
+		request,
+		packageIdOrKodyId: 'pkg-shared',
+		kind: 'subscription',
+		name: emailTopic,
+	})
+	expect(reenabled).toMatchObject({
+		id: approved.id,
+		state: 'on',
+		senderKind: 'member',
+	})
 })
 
 test('enablementEnable refuses inbound email and points at Approve', async () => {

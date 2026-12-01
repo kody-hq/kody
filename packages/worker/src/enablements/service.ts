@@ -34,6 +34,7 @@ import {
 	webhookHmacVerification,
 } from '#worker/package-registry/manifest.ts'
 import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
+import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import {
 	buildCredentialApprovalHref,
@@ -63,7 +64,16 @@ import {
 	listEnablementsForOrg,
 	narrowMigratedEmailCatchAll,
 	rebindProfilePausedEnablement,
+	buildReenableEnablementStatement,
+	listOffEnablementsForEnabler,
 } from './repo.ts'
+import {
+	captureEnablementApproval,
+	describeApprovalChanges,
+	isApprovalGatedTrigger,
+	parseEnablementApproval,
+	recordEnablementApproval,
+} from './approval-snapshot.ts'
 import {
 	canonicalizeEnablementSender,
 	isCompleteEnablementSender,
@@ -798,14 +808,27 @@ export async function enableTriggerWithJobForCaller(input: {
 	)
 	const topic = input.name.trim()
 	if (input.kind === 'subscription' && isInboundEmailApprovalTopic(topic)) {
+		const reenabled = await reenableApprovedEnablement({
+			env: input.env,
+			baseUrl: input.baseUrl,
+			request: input.request,
+			savedPackage,
+			kind: 'subscription',
+			triggerName: topic,
+			instanceId: savedPackage.id,
+			cause: input.cause ?? null,
+		})
+		if ('enablement' in reenabled) {
+			return { enablement: reenabled.enablement, job: null }
+		}
 		throw new TriggerEnablementError(
 			'email_approval_required',
-			emailApprovalRequiredMessage({
+			`${emailApprovalRequiredMessage({
 				baseUrl: input.baseUrl,
 				orgSlug: input.request.org.slug,
 				kodyId: savedPackage.kodyId,
 				topic,
-			}),
+			})}${reenabled.refusal ? ` ${reenabled.refusal}` : ''}`,
 		)
 	}
 	const plan = await planTriggerEnablementForCaller({
@@ -826,19 +849,33 @@ export async function enableTriggerWithJobForCaller(input: {
 		return { enablement: plan.enablement, job }
 	}
 	if (input.kind === 'webhook') {
+		const reenabled = await reenableApprovedEnablement({
+			env: input.env,
+			baseUrl: input.baseUrl,
+			request: input.request,
+			savedPackage,
+			kind: 'webhook',
+			triggerName: plan.triggerName,
+			instanceId: plan.instanceId,
+			cause: input.cause ?? null,
+		})
+		if ('enablement' in reenabled) {
+			return { enablement: reenabled.enablement, job: null }
+		}
 		const approvalUrl = buildWebhookApprovalUrl({
 			baseUrl: input.baseUrl,
 			orgSlug: input.request.org.slug,
 			packageKodyId: savedPackage.kodyId,
 			webhookName: input.name.trim(),
 		})
+		const where = approvalUrl
+			? ` at ${approvalUrl}`
+			: ` from package "${savedPackage.kodyId}"'s Credentials page`
 		throw new TriggerEnablementError(
 			'webhook_approval_required',
-			`Webhook "${input.name.trim()}" is not approved yet. A webhook's first turn-on needs a person to Approve it${
-				approvalUrl
-					? ` at ${approvalUrl}`
-					: ` from package "${savedPackage.kodyId}"'s Credentials page`
-			}; enablementEnable cannot do it.`,
+			reenabled.refusal
+				? `Webhook "${input.name.trim()}" needs a new approval: ${reenabled.refusal} Approve it again${where}.`
+				: `Webhook "${input.name.trim()}" is not approved yet. A webhook's first turn-on needs a person to Approve it${where}; enablementEnable cannot do it.`,
 		)
 	}
 	const toggle = planEnablementToggle({
@@ -874,6 +911,152 @@ export async function enableTriggerWithJobForCaller(input: {
 		cause: input.cause ?? null,
 	})
 	return { enablement: created, job }
+}
+
+function sentence(parts: ReadonlyArray<string>) {
+	const text = parts.join('; ')
+	return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`
+}
+
+/**
+ * Scopes the caller lacks that the enablement was approved with. A scoped
+ * credential cannot turn on what an unscoped one approved.
+ */
+function missingApprovalScopes(
+	approved: EnablementRecord['enablerScopes'],
+	caller: RequestContext['credential']['scopes'],
+): Array<string> | 'unscoped' | null {
+	if (caller == null) return null
+	if (approved == null) return 'unscoped'
+	const missing = approved.filter((scope) => !caller.includes(scope))
+	return missing.length > 0 ? missing : null
+}
+
+/**
+ * Turns the caller's own off, approval-gated enablement back on when nothing
+ * changed since its approval: same URL, sender, destinations, credential
+ * picks, package capabilities and needs, and scopes the caller still holds.
+ * Returns the enablement, or `refusal` saying what changed (null when the
+ * caller has no approved enablement to turn back on).
+ */
+async function reenableApprovedEnablement(input: {
+	env: Env
+	baseUrl: string
+	request: RequestContext
+	savedPackage: SavedPackageRecord
+	kind: EnablementTriggerKind
+	triggerName: string
+	instanceId: string
+	cause: OrgAuditCause | null
+}): Promise<{ enablement: EnablementRecord } | { refusal: string | null }> {
+	const actor = requireActor(input.request)
+	const db = input.env.APP_DB
+	const orgId = input.savedPackage.userId
+	const offRows = await listOffEnablementsForEnabler({
+		db,
+		orgId,
+		triggerKind: input.kind,
+		instanceId: input.instanceId,
+		triggerName: input.triggerName,
+		enablerUserId: String(actor.userId),
+	})
+	let candidate = offRows[0]
+	if (input.kind === 'subscription') {
+		// One row per sender, most recent first; a sender someone else holds
+		// live now cannot come back.
+		const bySender = new Map<string, (typeof offRows)[number]>()
+		for (const row of offRows) {
+			const { senderKind, senderValue } = row.enablement
+			if (!senderKind) continue
+			const key = JSON.stringify([senderKind, senderValue ?? null])
+			if (bySender.has(key)) continue
+			const live = await findLiveEmailSenderEnablement({
+				db,
+				orgId,
+				instanceId: input.instanceId,
+				triggerName: input.triggerName,
+				senderKind,
+				senderValue: senderValue ?? null,
+			})
+			if (!live) bySender.set(key, row)
+		}
+		if (bySender.size > 1) {
+			return {
+				refusal:
+					'You turned off several sender rules for it, so enablementEnable cannot tell which one to turn back on.',
+			}
+		}
+		candidate = [...bySender.values()][0]
+	}
+	if (!candidate) return { refusal: null }
+	const approved = parseEnablementApproval(candidate.approvalJson)
+	if (!approved) {
+		return {
+			refusal:
+				'No approval is on record for it: it was approved before Kody recorded approvals, or its approval was revoked.',
+		}
+	}
+	const changes: Array<string> = []
+	const missing = missingApprovalScopes(
+		candidate.enablement.enablerScopes,
+		input.request.credential.scopes,
+	)
+	if (missing === 'unscoped') {
+		changes.push(
+			'it was approved with an unscoped credential and you are calling with a scoped one',
+		)
+	} else if (missing) {
+		changes.push(
+			`your credential lacks ${missing.map((scope) => `"${scope}"`).join(', ')}, which it was approved with`,
+		)
+	}
+	const current = await captureEnablementApproval({
+		env: input.env,
+		baseUrl: input.baseUrl,
+		request: input.request,
+		savedPackage: input.savedPackage,
+		enablement: candidate.enablement,
+	})
+	changes.push(...describeApprovalChanges(approved, current))
+	if (changes.length > 0) return { refusal: sentence(changes) }
+	const toggle = planEnablementToggle({
+		env: input.env,
+		request: input.request,
+		enablement: candidate.enablement,
+		from: 'off',
+		to: 'on',
+		reason: 'Turned back on unchanged since its approval.',
+		cause: input.cause,
+	})
+	try {
+		await db.batch([
+			buildReenableEnablementStatement({
+				db,
+				orgId,
+				id: candidate.enablement.id,
+			}),
+			...plannedEnablementToggleStatements(toggle, { onlyIfChanged: true }),
+		])
+	} catch (error) {
+		if (isWebhookOneLiveConflict(error)) {
+			throw webhookOtherEnablerError(input.triggerName)
+		}
+		if (isEmailSenderOneLiveConflict(error)) {
+			throw new TriggerEnablementError(
+				'email_sender_conflict',
+				emailSenderEnablementConflictMessage,
+			)
+		}
+		throw error
+	}
+	await deliverPlannedEnablementToggle(toggle)
+	const reenabled = await getEnablementById({
+		db,
+		orgId,
+		id: candidate.enablement.id,
+	})
+	if (!reenabled) throw new Error('Unable to read the re-enabled enablement.')
+	return { enablement: reenabled }
 }
 
 async function armCronJobWithOutcome(input: {
@@ -977,6 +1160,11 @@ export async function disableEnablementForCaller(input: {
 	reason?: string | null
 	/** Set when a package run turns the trigger off. */
 	cause?: OrgAuditCause | null
+	/**
+	 * Lets an enabler's webhook or email rule come back with enablementEnable:
+	 * the off row keeps what it ran with. Omit to record nothing.
+	 */
+	baseUrl?: string
 }): Promise<EnablementRecord> {
 	const actor = requireActor(input.request)
 	const db = input.env.APP_DB
@@ -1015,6 +1203,30 @@ export async function disableEnablementForCaller(input: {
 	await deliverPlannedEnablementToggle(toggle)
 	const updated = await getEnablementById({ db, orgId, id: enablement.id })
 	if (!updated) throw notFound
+	if (input.baseUrl && isApprovalGatedTrigger(enablement)) {
+		// Best-effort: without a fresh record, turning it back on needs Approve.
+		try {
+			const savedPackage = await getSavedPackageById(db, {
+				userId: orgId,
+				packageId: enablement.packageId,
+			})
+			if (savedPackage) {
+				await recordEnablementApproval({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					request: input.request,
+					savedPackage,
+					enablement,
+					keepPackage: true,
+				})
+			}
+		} catch (error) {
+			console.error('enablement disable: recording its approval failed', {
+				enablementId: enablement.id,
+				error: error instanceof Error ? error.message : String(error),
+			})
+		}
+	}
 	return updated
 }
 

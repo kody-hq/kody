@@ -155,8 +155,11 @@ package declares, joined with its minted state, one card per webhook:
   `webhookUrlApply` (same handle) or paste the new URL into the provider. The
   card shows “Previous URL active until …” during that overlap.
 - **Turn off** is available from the package's Triggers tab. The URL remains
-  minted but answers 404. Turn it back on by Approving the same URL again; the
-  HMAC secret stays the same.
+  minted but answers 404. Turn it back on from the same toggle or with
+  `enablementEnable`: no new approval is needed while its URL, credential picks,
+  apply destination, and the package's capabilities and credential needs match
+  what was approved. Otherwise Approve the same URL again; the refusal says what
+  changed. The HMAC secret stays the same.
 
 Rotate changes the URL secret, not whether the webhook is on. A webhook with no
 enablement or a paused enablement answers 409 `enablement_not_on` with its
@@ -862,12 +865,14 @@ webhook declaration per export.
 Republishing a package that removes or renames a webhook deactivates that
 ingress (unknown name → 404). Turn a webhook off with `enablementDisable`
 without deleting the mint; the URL answers 404 before rate limiting and without
-recording a delivery. Turn it back on by Approving that same URL again; the HMAC
-secret is unchanged. Rotate the URL secret with `webhookUrlRotate` when a
-credential may have leaked, then call `webhookUrlApply` again with the same
-handle so providers get the new URL. The
-[settings card](#manage-webhook-urls-in-package-settings) describes the 24-hour
-/ first-accepted-delivery overlap. Changing `verification.secretName` or
+recording a delivery. Its enabler turns it back on with `enablementEnable` when
+nothing changed since Approve (same URL, credential picks, apply destination,
+package capabilities and needs, and scopes); otherwise Approve that same URL
+again. Deleting the URL revokes the approval. The HMAC secret is unchanged.
+Rotate the URL secret with `webhookUrlRotate` when a credential may have leaked,
+then call `webhookUrlApply` again with the same handle so providers get the new
+URL. The [settings card](#manage-webhook-urls-in-package-settings) describes the
+24-hour / first-accepted-delivery overlap. Changing `verification.secretName` or
 rotating the secret value it names keeps the previous signing key valid for the
 same 24-hour window (a delivery that verifies under the new key retires it
 early). A webhook that declares HMAC still never falls back to the URL secret.

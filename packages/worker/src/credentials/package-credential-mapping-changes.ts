@@ -19,6 +19,11 @@ import {
 	type NewTriggerEnablementPlan,
 } from '#worker/enablements/service.ts'
 import {
+	isApprovalGatedTrigger,
+	recordEnablementApproval,
+} from '#worker/enablements/approval-snapshot.ts'
+import { getEnablementById } from '#worker/enablements/repo.ts'
+import {
 	commitOrgAuditOutbox,
 	orgAuditOutboxInsertStatement,
 	orgAuditWriterFromRequest,
@@ -574,6 +579,38 @@ function changeTargetKey(change: ResolvedMappingChange) {
  * was resolved, or nothing is written and it throws
  * `MappingChangedSinceResolve`. `also` statements join the same batch.
  */
+/**
+ * Best-effort, after the write commits: without a record, turning the trigger
+ * back on after enablementDisable needs Approve again.
+ */
+async function recordApprovals(
+	scope: PackageMappingScope,
+	enablementIds: ReadonlyArray<string>,
+) {
+	for (const id of enablementIds) {
+		try {
+			const enablement = await getEnablementById({
+				db: scope.env.APP_DB,
+				orgId: scope.savedPackage.userId,
+				id,
+			})
+			if (!enablement || enablement.state === 'off') continue
+			await recordEnablementApproval({
+				env: scope.env,
+				baseUrl: scope.baseUrl,
+				request: scope.request,
+				savedPackage: scope.savedPackage,
+				enablement,
+			})
+		} catch (error) {
+			console.error('credential mapping: recording an approval failed', {
+				enablementId: id,
+				error: error instanceof Error ? error.message : String(error),
+			})
+		}
+	}
+}
+
 export async function writeMappingChanges(
 	scope: PackageMappingScope,
 	resolved: ReadonlyArray<ResolvedMappingChange>,
@@ -629,7 +666,11 @@ export async function writeMappingChanges(
 	}
 	const db = scope.env.APP_DB
 	const audit = orgAuditWriterFromRequest(scope.env, scope.request)
+	// Approval-gated enablements this write turned on or mapped, whose approval
+	// is recorded once it commits.
+	let approvedEnablementIds: Array<string> = []
 	const commitMappingWrite = async () => {
+		const gatedIds = new Set<string>()
 		const newEnablements: Array<NewTriggerEnablementPlan> = []
 		const enabledIds = new Map<DeclaredTrigger, string>()
 		const guards: Array<D1PreparedStatement> = []
@@ -681,6 +722,14 @@ export async function writeMappingChanges(
 			}
 			if (createInstance) newInstanceIds.set(trigger, enablementId)
 			else enabledIds.set(trigger, enablementId)
+			if (
+				isApprovalGatedTrigger({
+					triggerKind: trigger.kind,
+					triggerName: trigger.name,
+				})
+			) {
+				gatedIds.add(enablementId)
+			}
 			return enablementId
 		}
 		for (const entry of enable) {
@@ -699,6 +748,16 @@ export async function writeMappingChanges(
 				}
 			}
 			if (!rowTarget) continue
+			if (
+				rowTarget.target === 'enablement' &&
+				change.trigger &&
+				isApprovalGatedTrigger({
+					triggerKind: change.trigger.kind,
+					triggerName: change.trigger.name,
+				})
+			) {
+				gatedIds.add(rowTarget.enablementId)
+			}
 			// A trigger that was off at resolve may have been turned on and mapped
 			// since; its adopted enablement must still have no row.
 			if (options.requireUnchanged) {
@@ -768,6 +827,7 @@ export async function writeMappingChanges(
 			}
 			throw error
 		}
+		approvedEnablementIds = [...gatedIds]
 		if (statements.length > 0) noteCredentialMappingWritesCommitted(db)
 		for (const plan of auditPlans) {
 			await commitOrgAuditOutbox({ ...audit, appDb: db }, plan)
@@ -797,6 +857,7 @@ export async function writeMappingChanges(
 					error: error instanceof Error ? error.message : String(error),
 				})
 			}
+			await recordApprovals(scope, approvedEnablementIds)
 			return
 		} catch (error) {
 			if (!(error instanceof EmailSenderInsertAdopted)) throw error

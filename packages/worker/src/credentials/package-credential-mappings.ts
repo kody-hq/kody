@@ -281,7 +281,7 @@ function storedView(
 	}
 }
 
-function effectiveMapping(
+export function effectiveMapping(
 	scope: PackageMappingScope,
 	need: SavedCredentialNeed,
 	input: { trigger: CredentialMappingRow | null; createUrl: string },

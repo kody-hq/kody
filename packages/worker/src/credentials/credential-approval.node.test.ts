@@ -468,6 +468,17 @@ test('an enable-only proposal turns a minted webhook on at Approve, once', async
 	})
 	expect(outcome.status).toBe('approved')
 	expect(outcome.view.enable[0]!.willEnable).toBe(false)
+	// Approve records what was approved, so enablementDisable then
+	// enablementEnable can bring it back without approving it again.
+	const recorded = await t.db
+		.prepare(
+			`SELECT approval_json FROM enablements WHERE trigger_kind = 'webhook'`,
+		)
+		.first<{ approval_json: string | null }>()
+	expect(JSON.parse(recorded?.approval_json ?? 'null')).toMatchObject({
+		v: 1,
+		live: { url: 'hash' },
+	})
 	expect(await t.enablementCount()).toBe(1)
 	const enabled = await t.db
 		.prepare(

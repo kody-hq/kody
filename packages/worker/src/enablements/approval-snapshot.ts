@@ -1,0 +1,353 @@
+/**
+ * What a person approved when an approval-gated enablement turned on: a
+ * webhook URL or an inbound-email sender rule. enablementEnable turns an off
+ * row back on without a new approval only while the current state still
+ * matches, and otherwise says what changed.
+ *
+ * `package` is pinned at approval: the package version's capabilities,
+ * credential needs, machine needs, and trigger declaration. `live` is what the
+ * enablement ran with: the minted URL, apply destinations, sender, and
+ * credential picks. It is refreshed when the enabler turns the enablement off,
+ * since changes made while it ran were already allowed then.
+ */
+import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import { isInboundEmailApprovalTopic } from '#universal/credential-contracts.ts'
+import { loadCredentialMappings } from '#worker/credentials/credential-mappings.ts'
+import {
+	effectiveMapping,
+	loadPackageMappingScope,
+} from '#worker/credentials/package-credential-mappings.ts'
+import {
+	listPackageSubscriptions,
+	listPackageWebhooks,
+} from '#worker/package-registry/manifest.ts'
+import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
+import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
+import { getWebhookEndpointByIdForUser } from '#worker/webhooks/repo.ts'
+import {
+	buildSetEnablementApprovalStatement,
+	readEnablementApprovalJson,
+} from './repo.ts'
+import type { EnablementRecord, EnablementTriggerKind } from './types.ts'
+
+type ApprovalPackage = {
+	capabilities: Array<string>
+	needs: Record<string, string>
+	machine: Record<string, string>
+	trigger: string | null
+}
+
+type ApprovalLive = {
+	url: string | null
+	destinations: Array<string>
+	sender: string | null
+	credentials: Record<string, string>
+}
+
+export type EnablementApprovalSnapshot = {
+	v: 1
+	package: ApprovalPackage
+	live: ApprovalLive
+}
+
+/** Webhooks and inbound-email sender rules turn on only through Approve. */
+export function isApprovalGatedTrigger(input: {
+	triggerKind: EnablementTriggerKind
+	triggerName: string
+}) {
+	return (
+		input.triggerKind === 'webhook' ||
+		(input.triggerKind === 'subscription' &&
+			isInboundEmailApprovalTopic(input.triggerName))
+	)
+}
+
+function stableJson(value: unknown): string {
+	if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`
+	if (value && typeof value === 'object') {
+		const entries = Object.entries(value)
+			.filter(([, entry]) => entry !== undefined)
+			.sort(([left], [right]) => left.localeCompare(right))
+		return `{${entries
+			.map(([key, entry]) => `${JSON.stringify(key)}:${stableJson(entry)}`)
+			.join(',')}}`
+	}
+	return JSON.stringify(value ?? null)
+}
+
+/** Descriptions are copy; a reworded need asks for nothing new. */
+function withoutDescription(value: object) {
+	const { description: _description, ...rest } = value as {
+		description?: unknown
+	}
+	return stableJson(rest)
+}
+
+async function listApprovedDestinations(input: {
+	db: D1Database
+	orgId: string
+	endpointId: string
+}) {
+	const result = await input.db
+		.prepare(
+			`SELECT destination_fingerprint FROM webhook_apply_destination_grants
+			WHERE user_id = ? AND webhook_endpoint_id = ?
+			ORDER BY destination_fingerprint`,
+		)
+		.bind(input.orgId, input.endpointId)
+		.all<{ destination_fingerprint: string }>()
+	return (result.results ?? []).map((row) => row.destination_fingerprint)
+}
+
+/**
+ * The current state of `enablement` as its enabler sees it. `request` must
+ * act as the enabler: credential picks are what they can Use.
+ */
+export async function captureEnablementApproval(input: {
+	env: Env
+	baseUrl: string
+	request: RequestContext
+	savedPackage: SavedPackageRecord
+	enablement: EnablementRecord
+}): Promise<EnablementApprovalSnapshot> {
+	const { env, savedPackage, enablement } = input
+	const db = env.APP_DB
+	const orgId = savedPackage.userId
+	const webhook = enablement.triggerKind === 'webhook'
+	const [{ manifest }, scope, enablementRows, endpoint, destinations] =
+		await Promise.all([
+			loadPackageManifestBySourceId({
+				env,
+				baseUrl: input.baseUrl,
+				userId: orgId,
+				sourceId: savedPackage.sourceId,
+			}),
+			loadPackageMappingScope({
+				env,
+				baseUrl: input.baseUrl,
+				request: input.request,
+				savedPackage,
+				canManage: false,
+			}),
+			loadCredentialMappings({
+				db,
+				orgId,
+				packageId: savedPackage.id,
+				personId: String(enablement.enablerUserId),
+				enablementIds: [enablement.id],
+			}),
+			webhook
+				? getWebhookEndpointByIdForUser({
+						db,
+						userId: orgId,
+						endpointId: enablement.instanceId,
+					})
+				: null,
+			webhook
+				? listApprovedDestinations({
+						db,
+						orgId,
+						endpointId: enablement.instanceId,
+					})
+				: [],
+		])
+	const triggerRows = enablementRows.filter(
+		(row) =>
+			row.target.target === 'enablement' &&
+			row.target.enablementId === enablement.id,
+	)
+	const credentials: Record<string, string> = {}
+	for (const need of scope.needs) {
+		const trigger = triggerRows.find((row) => row.needKey === need.key) ?? null
+		const effective = effectiveMapping(scope, need, { trigger, createUrl: '' })
+		credentials[need.key] = stableJson({
+			trigger: trigger?.credentialIds ?? null,
+			status: effective.status,
+			ids: effective.credentials.map((credential) => credential.id),
+		})
+	}
+	for (const row of triggerRows) {
+		credentials[row.needKey] ??= stableJson({ trigger: row.credentialIds })
+	}
+	const declaration = webhook
+		? listPackageWebhooks(manifest).find(
+				(entry) => entry.name === enablement.triggerName,
+			)
+		: listPackageSubscriptions(manifest).find(
+				(entry) => entry.topic === enablement.triggerName,
+			)
+	return {
+		v: 1,
+		package: {
+			capabilities: [...new Set(manifest.kody.capabilities ?? [])].sort(),
+			needs: Object.fromEntries(
+				scope.needs.map((need) => [need.key, withoutDescription(need)]),
+			),
+			machine: Object.fromEntries(
+				Object.entries(manifest.kody.machine ?? {}).map(([key, entry]) => [
+					key,
+					withoutDescription(entry),
+				]),
+			),
+			trigger: declaration ? withoutDescription(declaration) : null,
+		},
+		live: {
+			url: webhook ? (endpoint?.urlSecretHash ?? null) : null,
+			destinations,
+			sender: enablement.senderKind
+				? stableJson([enablement.senderKind, enablement.senderValue ?? null])
+				: null,
+			credentials,
+		},
+	}
+}
+
+export function parseEnablementApproval(
+	json: string | null,
+): EnablementApprovalSnapshot | null {
+	if (!json) return null
+	try {
+		const parsed = JSON.parse(json) as Partial<EnablementApprovalSnapshot>
+		if (parsed?.v === 1 && parsed.package && parsed.live) {
+			return parsed as EnablementApprovalSnapshot
+		}
+	} catch {}
+	return null
+}
+
+/**
+ * Records what the enabler approved for an approval-gated enablement. With
+ * `keepPackage`, an approval already on record keeps its package part, so a
+ * version published since still counts as a change. Does nothing when
+ * `request` is not the enabler.
+ */
+export async function recordEnablementApproval(input: {
+	env: Env
+	baseUrl: string
+	request: RequestContext
+	savedPackage: SavedPackageRecord
+	enablement: EnablementRecord
+	keepPackage?: boolean
+}) {
+	const { enablement } = input
+	if (!isApprovalGatedTrigger(enablement)) return
+	if (
+		String(enablement.enablerUserId) !== String(input.request.actor?.userId)
+	) {
+		return
+	}
+	const db = input.env.APP_DB
+	const current = await captureEnablementApproval(input)
+	const stored = input.keepPackage
+		? parseEnablementApproval(
+				await readEnablementApprovalJson({
+					db,
+					orgId: enablement.orgId,
+					id: enablement.id,
+				}),
+			)
+		: null
+	const snapshot: EnablementApprovalSnapshot = stored
+		? { ...current, package: stored.package }
+		: current
+	await buildSetEnablementApprovalStatement({
+		db,
+		orgId: enablement.orgId,
+		id: enablement.id,
+		approvalJson: JSON.stringify(snapshot),
+	}).run()
+}
+
+function quoteList(values: ReadonlyArray<string>) {
+	return values.map((value) => `"${value}"`).join(', ')
+}
+
+function changedKeys(
+	approved: Record<string, string>,
+	current: Record<string, string>,
+	options: { includeRemoved: boolean },
+) {
+	const added: Array<string> = []
+	const changed: Array<string> = []
+	for (const [key, value] of Object.entries(current)) {
+		if (!Object.hasOwn(approved, key)) added.push(key)
+		else if (approved[key] !== value) changed.push(key)
+	}
+	if (options.includeRemoved) {
+		for (const key of Object.keys(approved)) {
+			if (!Object.hasOwn(current, key)) changed.push(key)
+		}
+	}
+	return { added: added.sort(), changed: changed.sort() }
+}
+
+/**
+ * What differs between an approval and the current state, in plain words.
+ * Empty when nothing changed. A package that now asks for less is not a
+ * change; one that asks for more, or for something different, is.
+ */
+export function describeApprovalChanges(
+	approved: EnablementApprovalSnapshot,
+	current: EnablementApprovalSnapshot,
+): Array<string> {
+	const changes: Array<string> = []
+	if (approved.live.url !== current.live.url) {
+		changes.push('its URL was rotated or re-minted')
+	}
+	if (approved.live.sender !== current.live.sender) {
+		changes.push('its sender changed')
+	}
+	if (
+		stableJson(approved.live.destinations) !==
+		stableJson(current.live.destinations)
+	) {
+		changes.push('the destination its URL is applied to changed')
+	}
+	const credentials = changedKeys(
+		approved.live.credentials,
+		current.live.credentials,
+		{ includeRemoved: true },
+	)
+	const credentialKeys = [...credentials.added, ...credentials.changed].sort()
+	if (credentialKeys.length > 0) {
+		changes.push(
+			`the credentials picked for ${quoteList(credentialKeys)} changed`,
+		)
+	}
+	const addedCapabilities = current.package.capabilities.filter(
+		(name) => !approved.package.capabilities.includes(name),
+	)
+	if (addedCapabilities.length > 0) {
+		changes.push(
+			`the package now calls ${quoteList(addedCapabilities)}, which the approval did not cover`,
+		)
+	}
+	const needs = changedKeys(approved.package.needs, current.package.needs, {
+		includeRemoved: false,
+	})
+	if (needs.added.length > 0) {
+		changes.push(`the package now needs credential ${quoteList(needs.added)}`)
+	}
+	if (needs.changed.length > 0) {
+		changes.push(
+			`the package changed what credential ${quoteList(needs.changed)} accepts`,
+		)
+	}
+	const machine = changedKeys(
+		approved.package.machine,
+		current.package.machine,
+		{
+			includeRemoved: false,
+		},
+	)
+	const machineKeys = [...machine.added, ...machine.changed].sort()
+	if (machineKeys.length > 0) {
+		changes.push(
+			`the package now needs machine access ${quoteList(machineKeys)}`,
+		)
+	}
+	if (approved.package.trigger !== current.package.trigger) {
+		changes.push('the package changed how it declares this trigger')
+	}
+	return changes
+}
