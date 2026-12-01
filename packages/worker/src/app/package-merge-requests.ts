@@ -1086,21 +1086,25 @@ export async function rejectPackageMergeRequest(input: {
 	if (!request || request.status !== 'open') {
 		throw new PackageMergeRequestError('Merge request is not open.', 'not_open')
 	}
-	if (request.requestedByUserId === input.actorUserId) {
-		return await closePackageMergeRequest(input)
+	let savedPackage: SavedPackageRecord
+	try {
+		savedPackage = (
+			await loadPackageAccess({
+				...input,
+				permission: 'package:publish',
+			})
+		).savedPackage
+	} catch (error) {
+		if (
+			request.requestedByUserId === input.actorUserId &&
+			error instanceof PackageMergeRequestError &&
+			error.code === 'permission_denied'
+		) {
+			return await closePackageMergeRequest(input)
+		}
+		throw error
 	}
-	await loadPackageAccess({
-		...input,
-		permission: 'package:publish',
-	})
 	const reason = normalizedReason(input.reason)
-	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
-		userId: input.ownerUserId as OwnerId,
-		packageId: input.packageId,
-	})
-	if (!savedPackage) {
-		throw new PackageMergeRequestError('Package not found.', 'not_found')
-	}
 	const git = await sourceGit({
 		env: input.env,
 		package: savedPackage,

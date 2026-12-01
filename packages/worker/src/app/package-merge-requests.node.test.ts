@@ -391,7 +391,7 @@ test('live request does not close while its hidden merge ref exists', async () =
 	expect(mockModule.refreshPackageMergeRequestHead).not.toHaveBeenCalled()
 })
 
-test('publishers may reject while an opener may close their own request', async () => {
+test('publishers may reject while an opener without publish may close their request', async () => {
 	const env = testEnv()
 	mockModule.authorize.mockImplementation(async (_ctx, permission) => {
 		if (permission === 'package:publish') throw new Error('denied')
@@ -450,6 +450,7 @@ test('publishers may reject while an opener may close their own request', async 
 	expect(mockModule.resolvePackageMergeRequest).not.toHaveBeenCalled()
 	mockModule.resolvePackageMergeRequest.mockClear()
 	mockModule.deleteMergeRequestBranch.mockResolvedValue(undefined)
+	mockModule.authorize.mockRejectedValueOnce(new Error('denied'))
 	await rejectPackageMergeRequest({
 		env,
 		ownerUserId: 'owner-1',
@@ -463,6 +464,26 @@ test('publishers may reject while an opener may close their own request', async 
 		expect.objectContaining({
 			status: 'closed',
 			rejectReason: 'closing my request',
+		}),
+	)
+})
+
+test('a publisher who opened a request can reject it', async () => {
+	const env = testEnv()
+	await rejectPackageMergeRequest({
+		env,
+		ownerUserId: 'owner-1',
+		packageId: 'package-1',
+		actorUserId: 'opener-1',
+		requestId: 'mr-1',
+		reason: 'rejecting my own request',
+	})
+
+	expect(mockModule.resolvePackageMergeRequest).toHaveBeenCalledWith(
+		env.APP_DB,
+		expect.objectContaining({
+			status: 'rejected',
+			rejectReason: 'rejecting my own request',
 		}),
 	)
 })
