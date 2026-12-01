@@ -22,6 +22,7 @@ import { ensureShellCapability } from './machine-capabilities.ts'
 import {
 	type ExecutionContextCaller,
 	setSharing,
+	daemonConfig,
 	updateContext,
 } from './service.ts'
 import { getExecutionContext, loadContextAccess, parseGrant } from './store.ts'
@@ -377,9 +378,7 @@ test('changing how many runs a context takes at once needs Manage, not Contribut
 			grant: { limits: { maxConcurrent: 8 } } as never,
 		}),
 	).rejects.toMatchObject({ code: 'not_granted' })
-	await updateContext(owner, 'ec_mac', {
-		grant: { limits: { maxConcurrent: 4 } } as never,
-	})
+	await daemonConfig(owner, 'ec_mac', { maxConcurrent: 4 })
 	const row = await getExecutionContext(s.db, 'ec_mac')
 	expect(parseGrant(row!).limits.maxConcurrent).toBe(4)
 	expect(parseGrant(row!).limits.timeoutMsExplicit).toBeUndefined()
