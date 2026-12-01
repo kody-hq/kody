@@ -90,6 +90,7 @@ const mockModule = vi.hoisted(() => {
 			commit: candidate,
 		})),
 		isRepoSessionRebaseStoppedMessage: vi.fn(() => false),
+		reportHandledError: vi.fn(),
 	}
 })
 
@@ -141,6 +142,10 @@ vi.mock('./entity-sources.ts', () => ({
 vi.mock('./repo-session-caller-error.ts', () => ({
 	isRepoSessionRebaseStoppedMessage: (...args: Array<unknown>) =>
 		callMock(mockModule.isRepoSessionRebaseStoppedMessage, args),
+}))
+vi.mock('#worker/outbound/typed-failure.ts', () => ({
+	reportHandledError: (...args: Array<unknown>) =>
+		callMock(mockModule.reportHandledError, args),
 }))
 
 const { deletePackageSourceBranch, runPackageMergeEngine } =
@@ -482,6 +487,47 @@ test('merge keeps a topic branch that advanced after the reviewed head', async (
 	})
 	expect(mockModule.refs.get('refs/heads/agent/change')).toBe('head-2')
 	expect(mockModule.refs.has('refs/heads/kody/merge/mr-1')).toBe(false)
+})
+
+test('merge succeeds and reports a failed deletion of the reviewed topic branch', async () => {
+	const push = mockModule.pushPackageRef.getMockImplementation()
+	if (!push) throw new Error('Expected a package ref push mock.')
+	mockModule.pushPackageRef.mockImplementation(async (input) => {
+		if (input.delete && input.remoteRef === 'refs/heads/agent/change') {
+			throw new Error('Topic branch deletion failed.')
+		}
+		await push(input)
+	})
+	const env = { APP_DB: {} } as Env
+	const result = await runPackageMergeEngine({
+		env,
+		request: baseRequest,
+		publish: async ({ beforeFinalize, commit }) => {
+			await beforeFinalize()
+			return {
+				status: 'published',
+				previous_commit: 'base-1',
+				published_commit: commit,
+				manifest: {} as never,
+				checks: [],
+			} as never
+		},
+	})
+
+	expect(result).toEqual({
+		status: 'merged',
+		merged_commit: 'merge-1',
+		published_commit: 'merge-1',
+	})
+	expect(mockModule.refs.get('refs/heads/agent/change')).toBe('head-1')
+	expect(mockModule.reportHandledError).toHaveBeenCalledWith(
+		'merge-request-branch-cleanup',
+		expect.any(Error),
+	)
+	expect(mockModule.resolvePackageMergeRequest).toHaveBeenCalledWith(
+		env.APP_DB,
+		expect.objectContaining({ status: 'merged' }),
+	)
 })
 
 test('clean website merge allows locked publish and does not require a credential row', async () => {

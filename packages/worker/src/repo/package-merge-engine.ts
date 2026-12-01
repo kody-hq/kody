@@ -23,6 +23,7 @@ import { createPackageMergeCandidate } from './package-merge-git.ts'
 import type { PackageMergeRequestResult } from './package-merge-result.ts'
 import { getEntitySourceById } from './entity-sources.ts'
 import { isRepoSessionRebaseStoppedMessage } from './repo-session-caller-error.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 type RawGitPushInput = Parameters<IsomorphicGit['git']['push']>[0]
 
@@ -599,19 +600,22 @@ export async function runPackageMergeEngine(input: {
 			},
 		})
 	} catch (error) {
+		reportHandledError('merge-request-branch-cleanup', error)
 		if (!branchDeletionSkipped) {
-			const currentBranchCommit = await refOid({
-				remote: info.remote,
-				token,
-				ref: topicRef,
-			})
-			if (
-				currentBranchCommit &&
-				currentBranchCommit !== request.expectedHeadCommit
-			) {
-				branchKeptNewerCommits = true
-			} else if (currentBranchCommit) {
-				throw error
+			try {
+				const currentBranchCommit = await refOid({
+					remote: info.remote,
+					token,
+					ref: topicRef,
+				})
+				if (
+					currentBranchCommit &&
+					currentBranchCommit !== request.expectedHeadCommit
+				) {
+					branchKeptNewerCommits = true
+				}
+			} catch (lookupError) {
+				reportHandledError('merge-request-branch-cleanup', lookupError)
 			}
 		}
 	}

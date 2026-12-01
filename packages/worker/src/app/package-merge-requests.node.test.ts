@@ -98,6 +98,7 @@ const mockModule = vi.hoisted(() => {
 		refreshPackageMergeRequestHead: vi.fn(async () => true),
 		resolvePackageMergeRequest: vi.fn(async () => true),
 		updatePackageMergeRequestDraft: vi.fn(async () => true),
+		updatePackageCodemodRunItem: vi.fn(async () => undefined),
 		decidePackagePushRef: vi.fn(() => null),
 		getAppBaseUrl: vi.fn(() => 'https://kody.test'),
 		loadOrgOwnerRecipientEmails: vi.fn(async () => ownerRecipients),
@@ -155,6 +156,10 @@ vi.mock('#worker/request-context/request-context.ts', () => ({
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageById: (...args: Array<unknown>) =>
 		callMock(mockModule.getSavedPackageById, args),
+}))
+vi.mock('#worker/package-codemods/ledger.ts', () => ({
+	updatePackageCodemodRunItem: (...args: Array<unknown>) =>
+		callMock(mockModule.updatePackageCodemodRunItem, args),
 }))
 vi.mock('#worker/repo/entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
@@ -241,6 +246,9 @@ function testEnv() {
 									username: 'owner',
 									email: 'owner@example.com',
 								}
+							}
+							if (query.includes('FROM package_codemod_run_items AS items')) {
+								return { id: 'item-1', revert_of_run_id: null }
 							}
 							if (
 								query.includes('FROM org_memberships') &&
@@ -485,6 +493,31 @@ test('a publisher who opened a request can reject it', async () => {
 			status: 'rejected',
 			rejectReason: 'rejecting my own request',
 		}),
+	)
+})
+
+test('a merged codemod request records its ledger item as applied', async () => {
+	const env = testEnv()
+	mockModule.getPackageMergeRequest.mockResolvedValue({
+		...mockModule.request,
+		requestedByUserId: 'kody',
+		codemodId: 'codemod-1',
+	})
+
+	await mergePackageMergeRequest({
+		env,
+		packageId: 'package-1',
+		requestId: 'mr-1',
+		ownerUserId: 'owner-1',
+		mergerUserId: 'owner-1',
+		via: 'website',
+		expectedHeadCommit: 'head-1',
+		expectedBaseCommit: 'base-1',
+	})
+
+	expect(mockModule.updatePackageCodemodRunItem).toHaveBeenCalledWith(
+		env.APP_DB,
+		expect.objectContaining({ id: 'item-1', status: 'applied' }),
 	)
 })
 
