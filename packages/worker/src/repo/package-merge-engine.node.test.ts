@@ -24,7 +24,7 @@ const mockModule = vi.hoisted(() => {
 			userId: 'org-1',
 			lockedAt: null as string | null,
 		})),
-		resolvePackageMergeRequest: vi.fn(async () => true),
+		resolvePackageMergeRequest: vi.fn(async (..._args: Array<unknown>) => true),
 		pushPackageRef: vi.fn(
 			async (input: {
 				ref: string

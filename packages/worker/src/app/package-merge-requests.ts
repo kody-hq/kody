@@ -1301,6 +1301,7 @@ export async function listPackageChangesForAuthorizedPage(input: {
 				env: input.env,
 				request,
 				savedPackage,
+				defaultBranchCommit: git.head.commit,
 				refs,
 			})
 		}),

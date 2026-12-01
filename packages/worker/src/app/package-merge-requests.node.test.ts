@@ -96,7 +96,7 @@ const mockModule = vi.hoisted(() => {
 		insertPackageMergeRequest: vi.fn(async () => request),
 		listPackageMergeRequests: vi.fn(async () => [request]),
 		refreshPackageMergeRequestHead: vi.fn(async () => true),
-		resolvePackageMergeRequest: vi.fn(async () => true),
+		resolvePackageMergeRequest: vi.fn(async (..._args: Array<unknown>) => true),
 		updatePackageMergeRequestDraft: vi.fn(async () => true),
 		updatePackageCodemodRunItem: vi.fn(async () => undefined),
 		decidePackagePushRef: vi.fn(() => null),
@@ -526,7 +526,7 @@ test('a merged codemod request records its ledger item as applied', async () => 
 		...mockModule.request,
 		requestedByUserId: 'kody',
 		codemodId: 'codemod-1',
-	})
+	} as never)
 
 	await mergePackageMergeRequest({
 		env,
