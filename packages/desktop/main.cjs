@@ -19,6 +19,11 @@ const {
 globalThis.performance ??= require('node:perf_hooks').performance
 const { DesktopPresence } = require('./presence.cjs')
 const { isDebInstall, startUpdates, finishQuit } = require('./updates.cjs')
+const {
+	architectureMismatch,
+	createSwapRecord,
+	nativeDownloadUrl,
+} = require('./architecture.cjs')
 const { browserLogin } = require('./browser-login.cjs')
 const {
 	approvalNavigation,
@@ -103,6 +108,29 @@ ipcMain.on('kody:navigation-initial-state', (event) => {
 	const window = BrowserWindow.fromWebContents(event.sender)
 	const navigation = windows.get(window)?.navigation
 	event.returnValue = navigation?.accepts(event) ? navigation.snapshot() : null
+})
+let architecture
+function architectureState() {
+	if (!architecture) return null
+	return {
+		platform: architecture.platform,
+		arch: architecture.arch,
+		native: architecture.native,
+		status: updates?.architecture ?? 'manual',
+		downloadUrl: nativeDownloadUrl(appOrigin, architecture),
+	}
+}
+function architectureChanged() {
+	for (const window of windows.keys())
+		if (!window.isDestroyed())
+			window.webContents.send('kody:architecture-state', architectureState())
+}
+ipcMain.on('kody:architecture-initial-state', (event) => {
+	event.returnValue = navigationFor(event) ? architectureState() : null
+})
+ipcMain.handle('kody:architecture-download', (event) => {
+	const state = navigationFor(event) ? architectureState() : null
+	if (state) void shell.openExternal(state.downloadUrl).catch(() => {})
 })
 ipcMain.handle('kody:navigation', (event, command) => {
 	const navigation = navigationFor(event)
@@ -1011,11 +1039,21 @@ else {
 		.then(async () => {
 			if (process.platform === 'darwin')
 				app.dock.setIcon(join(__dirname, 'assets/icon.png'))
+			architecture = architectureMismatch({
+				translated: app.runningUnderARM64Translation,
+			})
 			updates = startUpdates({
 				app,
 				updater: require('electron-updater').autoUpdater,
 				dialog,
 				changed: updateMenu,
+				architecture: architecture && {
+					mismatch: architecture,
+					record: createSwapRecord(
+						join(app.getPath('userData'), 'architecture-swap.json'),
+					),
+				},
+				architectureChanged,
 			})
 			configurePermissions(session.fromPartition('persist:kody'))
 			loadState()

@@ -60,6 +60,16 @@ if (process.isMainFrame && location.origin === origin) {
 				return () => ipcRenderer.removeListener('kody:machine-menu', listener)
 			},
 		},
+		architecture: {
+			initialState: ipcRenderer.sendSync('kody:architecture-initial-state'),
+			download: () => ipcRenderer.invoke('kody:architecture-download'),
+			onChange: (callback) => {
+				const listener = (_event, state) => callback(state)
+				ipcRenderer.on('kody:architecture-state', listener)
+				return () =>
+					ipcRenderer.removeListener('kody:architecture-state', listener)
+			},
+		},
 		navigation: {
 			initialState: ipcRenderer.sendSync('kody:navigation-initial-state'),
 			getState: () => ipcRenderer.invoke('kody:navigation', 'state'),

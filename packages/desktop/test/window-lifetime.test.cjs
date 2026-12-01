@@ -162,6 +162,7 @@ function fixture(platform = 'darwin', background = false) {
 			},
 			net: { fetch: async () => windowProbe ?? { ok: false } },
 		},
+		'./architecture.cjs': require('../architecture.cjs'),
 		'./updates.cjs': { startUpdates() {}, finishQuit: async () => app.quit() },
 		'./browser-login.cjs': {
 			browserLogin() {
