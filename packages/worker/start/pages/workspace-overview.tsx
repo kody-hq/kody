@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { stackCss } from '../components/layout.tsx'
+import { Stack } from '../components/layout.tsx'
 import { SkillMetricsPanel } from './skill-metrics.tsx'
 import type { SkillMetrics } from '#universal/skill-metrics.ts'
 import { EntityExplainer, resolveEntityExplainer } from './entity-explainer.tsx'
@@ -67,7 +67,7 @@ export function WorkspaceOverview({ data }: { data: OverviewData }) {
 					{explainer ? <EntityExplainer copy={explainer} /> : null}
 				</div>
 				{runHistory ? (
-					<section aria-labelledby="execution-summary" css={stackCss('md')}>
+					<Stack as="section" gap="md" aria-labelledby="execution-summary">
 						<h2 id="execution-summary" css={headingCss}>
 							Executions <span css={mutedCss}>Last 7 days</span>
 						</h2>
@@ -129,7 +129,7 @@ export function WorkspaceOverview({ data }: { data: OverviewData }) {
 								</SiteLink>
 							))}
 						</div>
-					</section>
+					</Stack>
 				) : (
 					<RunHistoryAccessNotice orgSlug={data.slug} />
 				)}
