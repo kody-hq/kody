@@ -199,7 +199,7 @@ function myPermissions(access: ContextAccess) {
 	return permissions
 }
 
-async function liveStatus(env: Env, row: ExecutionContextRow) {
+export async function liveStatus(env: Env, row: ExecutionContextRow) {
 	if (row.revoked_at)
 		return {
 			status: 'revoked' as const,

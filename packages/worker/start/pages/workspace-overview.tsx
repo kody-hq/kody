@@ -4,6 +4,7 @@ import { SkillMetricsPanel } from './skill-metrics.tsx'
 import type { SkillMetrics } from '#universal/skill-metrics.ts'
 import { EntityExplainer, resolveEntityExplainer } from './entity-explainer.tsx'
 import { WorkspaceCharts } from './workspace-charts.tsx'
+import { WorkspaceRunLocations } from './workspace-run-locations.tsx'
 import type { WorkspaceBilling } from '#universal/workspace-charts.ts'
 import type { CSSObject } from '@emotion/react'
 import type {
@@ -151,6 +152,12 @@ export function WorkspaceOverview({
 					billing={billing ?? null}
 					base={base}
 				/>
+				{runHistory ? (
+					<WorkspaceRunLocations
+						locations={runHistory.locations}
+						orgSlug={data.slug}
+					/>
+				) : null}
 				<div css={columnsCss}>
 					<div css={stackCss}>
 						<section css={panelCss} aria-labelledby="recent-repositories">

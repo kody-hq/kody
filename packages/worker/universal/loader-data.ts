@@ -4,6 +4,7 @@ import type {
 	SessionInsightsView,
 } from './session-analytics.ts'
 import type { PackageAppCpuSummary } from './package-app-cpu-samples.ts'
+import type { RunLocation } from './run-locations.ts'
 import type { OwnerPackageSecurityAuditView } from './package-security-audit-rubric.ts'
 import type {
 	BlogCategorySlug,
@@ -3065,6 +3066,8 @@ export type AccountActivityRunListItem = {
 	entry: 'invoke' | 'code' | null
 	/** Stable LOADER worker id (UWD graph identity) from run metadata. */
 	workerId: string | null
+	/** Where the run finished: Kody cloud, an execution context, or CLI --local. */
+	ranOn: RunLocation
 	/**
 	 * Who started the run. Null for legacy rows (UI shows Unknown) or when
 	 * begin had no request context.
@@ -3127,6 +3130,9 @@ type AccountActivityLoaderData = {
 	statusFilter: AccountActivityStatusFilter
 	surfaceFilter: AccountActivitySurfaceFilter
 	triageFilter: AccountActivityTriageFilter
+	ranOnFilter: string
+	/** Registered execution contexts for the Ran on filter. */
+	ranOnContexts: Array<{ id: string; name: string }>
 	summary: AccountActivitySummary
 	runs: Array<AccountActivityRunListItem>
 	nextCursor: string | null
