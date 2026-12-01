@@ -772,3 +772,34 @@ test('distinct personal org resolves export identity and splits oauth vs invento
 		{ id: 'grant-person-1', clientId: 'client' },
 	])
 })
+
+test('account export includes own recap monthly rollups only', async () => {
+	const { sqlite, db } = createMigratedDbWithUser()
+	const insert = sqlite.prepare(
+		`INSERT INTO recap_monthly_rollups (user_id, subject_kind, month, source, executes)
+		VALUES (?, ?, ?, 'events', ?)`,
+	)
+	insert.run('user-aaa', 'user', '2026-12', 4)
+	insert.run('user-aaa', 'org', '2026-12', 9)
+	insert.run('user-bbb', 'user', '2026-12', 1)
+	const env = { APP_DB: db } as Env
+
+	const rows = d1Table(await exportFor(env), 'recap_monthly_rollups').rows
+	expect(rows).toHaveLength(2)
+	expect(rows).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({ subject_kind: 'user', executes: 4 }),
+			expect.objectContaining({ subject_kind: 'org', executes: 9 }),
+		]),
+	)
+
+	const page = await readAccountExportSection({
+		env,
+		dbUserId: 1,
+		mcpUserId: ownerIdFromStored('user-aaa'),
+		section: 'd1_table',
+		table: 'recap_monthly_rollups',
+	})
+	expect(page.warnings ?? []).toEqual([])
+	expect(page.items).toHaveLength(2)
+})

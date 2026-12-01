@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS recap_monthly_rollups (
 	top_json TEXT,
 	updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
 	PRIMARY KEY (user_id, subject_kind, month)
-) WITHOUT ROWID;
+);
 
 CREATE INDEX IF NOT EXISTS idx_recap_monthly_rollups_month
 ON recap_monthly_rollups(month);
