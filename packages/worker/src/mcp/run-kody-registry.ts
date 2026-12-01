@@ -1531,12 +1531,19 @@ export async function runBundledModuleWithRegistry(
 		}
 		if (
 			(routed.kind === 'cloud' || routed.kind === 'done') &&
-			routed.metadata &&
-			parentContext
+			routed.metadata
 		) {
-			parentContext.metadata = {
-				...parentContext.metadata,
-				executionContext: routed.metadata,
+			if (parentContext) {
+				parentContext.metadata = {
+					...parentContext.metadata,
+					executionContext: routed.metadata,
+				}
+			}
+			if (runRecordHandle && runRecordHandle.context !== parentContext) {
+				runRecordHandle.context.metadata = {
+					...runRecordHandle.context.metadata,
+					executionContext: routed.metadata,
+				}
 			}
 		}
 		if (routed.kind !== 'done') {
