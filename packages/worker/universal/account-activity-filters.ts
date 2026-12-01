@@ -55,7 +55,7 @@ export type AccountActivityRanOnFilter = string
 
 const accountActivityRanOnFilterPattern = /^[A-Za-z0-9_-]{1,128}$/
 
-export function isAccountActivityRanOnFilter(
+function isAccountActivityRanOnFilter(
 	value: string | null | undefined,
 ): value is AccountActivityRanOnFilter {
 	return (

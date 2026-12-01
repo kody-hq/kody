@@ -22,7 +22,7 @@ export type RegisteredRunContext = {
 	offline: boolean
 }
 
-export type RunLocationFallbackReason = 'offline' | 'busy' | 'declined'
+type RunLocationFallbackReason = 'offline' | 'busy' | 'declined'
 
 export type RunLocationRow = {
 	kind: 'context' | 'local' | 'cloud'
@@ -52,7 +52,7 @@ export type RunLocations = {
 }
 
 /** Contexts shown before the "Show N more" expander. */
-export const runLocationsVisibleContexts = 5
+const runLocationsVisibleContexts = 5
 
 /** Error share at or above this is shown in the danger color. */
 export const runLocationsDangerErrorRate = 0.1
