@@ -5,6 +5,7 @@ import {
 } from '#worker/server-timing.ts'
 import type { D1ReplicaReadState } from '#worker/d1-replica-reads.ts'
 import type { D1RoundTripTotals } from '#worker/d1-round-trip-timing.ts'
+import type { RoundTripTotals } from '#worker/binding-round-trip-timing.ts'
 
 /**
  * Per-request scratch space shared by every loader that runs for one HTTP
@@ -24,6 +25,8 @@ export type RequestContext = {
 	memo: Map<string, Promise<unknown>>
 	/** Filled by `d1-round-trip-timing.ts` as the request reads D1. */
 	d1?: D1RoundTripTotals
+	/** Filled by `binding-round-trip-timing.ts` as the request waits on bindings. */
+	roundTrips?: RoundTripTotals
 	/** Set by `d1-replica-reads.ts` at the HTTP boundary. */
 	d1ReplicaReads?: D1ReplicaReadState
 }
@@ -45,6 +48,11 @@ export function runWithRequestContext<Result>(
 	run: () => Result,
 ): Result {
 	return requestContextStorage.run(ensureRequestContext(request), run)
+}
+
+/** Let a copy of `request` (a body kept for a rerun) find the same context. */
+export function shareRequestContext(request: Request, copy: Request) {
+	requestContexts.set(copy, ensureRequestContext(request))
 }
 
 /**

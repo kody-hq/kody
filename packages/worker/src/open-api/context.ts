@@ -8,6 +8,7 @@ import type { ApiTokenRecord } from '#worker/api-tokens/service.ts'
 import type { CapabilityOpenApiPrincipal } from '#mcp/capabilities/types.ts'
 import type { CredentialCallMap } from '#worker/credentials/credential-call-map.ts'
 import type { ExecutionContextRunPackages } from '#worker/execution-contexts/run-packages.ts'
+import type { AutomationInternalHandler } from '#worker/execution-contexts/automation-settings.ts'
 
 /**
  * Who is calling the Open API.
@@ -49,6 +50,10 @@ export type ApiPrincipal =
 			callMap?: CredentialCallMap | null
 			/** Saved packages Kody served to this run; absent for ad hoc code. */
 			packages?: ExecutionContextRunPackages
+			/** Declared non-exported automation handler authorized for this run only. */
+			automationHandler?: AutomationInternalHandler | null
+			/** Server-authoritative package name owning this automation run. */
+			automationPackageName?: string | null
 	  }
 
 export function toCapabilityOpenApiPrincipal(

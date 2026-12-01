@@ -33,9 +33,10 @@ on your local network, or a tool installed there.
 
 A run on your machine has the same permissions and credentials as the same run
 on Kody cloud: the same token scopes, credential picks, package capabilities,
-org grants, Kody APIs, and workflows (a nested `execute` runs on Kody cloud).
-The context's runtime allowlist, if you set one, narrows what runs on it may
-call. Three things are added, and only when you allow them:
+org grants, Kody APIs, workflows, and nested `execute` (which follows your chain
+just like any other `execute`). The context's runtime allowlist, if you set one,
+narrows what runs on it may call. Three things are added, and only when you
+allow them:
 
 - **Host folders.** Folders you allow with `kody context policy allow` (and that
   the context's server grant includes) are mounted for the run.
@@ -291,8 +292,8 @@ service disables itself instead of restarting. Remove the leftover service with
 A run on an execution context does not use your Worker compute allowance: the
 code runs in workerd on your machine, not in a Kody cloud Dynamic Worker. When a
 run falls back to Kody cloud, it counts like any other cloud run (one unit the
-first time that worker runs on a UTC day). Anything the run calls that runs on
-Kody cloud, such as a nested `execute`, counts on Kody cloud.
+first time that worker runs on a UTC day). Nested `execute` follows your chain
+too, so it only counts on Kody cloud when it falls back or pins `"cloud"`.
 
 ## The chain and cloud fallback
 
@@ -300,6 +301,13 @@ Your chain is the ordered list of places Kody tries for your runs: up to eight
 contexts, with Kody cloud last if included. Kody walks the chain and uses the
 first entry that can take the run. It skips an entry when it is offline, busy,
 you lost access to it, or it lacks what the run `requires`.
+
+Unset automations (jobs, webhooks, subscriptions, and workflow steps with no
+`execution` setting) follow the acting person's chain too. If every machine in
+the chain is offline or busy, an unset automation runs on Kody cloud right away,
+even when the person's stored chain is strict. An explicit `execution` setting
+(a named `context`, an explicit `chain` without `"cloud"`, or `requires`) keeps
+strict behavior, including `whenOffline`.
 
 A machine counts as offline as soon as its heartbeat goes quiet: the daemon
 pings every 30 seconds, and a context whose last ping is older than 45 seconds

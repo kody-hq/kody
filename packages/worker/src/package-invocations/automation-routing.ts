@@ -6,7 +6,10 @@ import {
 	packageExportSpecifier,
 	resolveAutomationRouting,
 } from '#worker/execution-contexts/automation-settings.ts'
-import { declaredAutomationHandler } from '#worker/execution-contexts/automation-handler.ts'
+import {
+	automationExecutionUsesContext,
+	declaredAutomationHandler,
+} from '#worker/execution-contexts/automation-handler.ts'
 import { normalizePackageExportKey } from '#worker/package-registry/manifest.ts'
 import { loadInvokeManifestBySourceId } from './module-artifacts.ts'
 
@@ -29,8 +32,9 @@ export async function loadDeclaredAutomation(input: {
 }
 
 /**
- * Execution setting for a declared package automation: the API/UI override,
- * else the manifest's `execution`. Null runs on Kody cloud as before.
+ * Execution routing for a declared package automation: the API/UI override,
+ * else the manifest's `execution`, else unset (follows the acting person's
+ * chain). Returns null only for an explicit `{ context: "cloud" }` pin.
  */
 export async function resolvePackageAutomationRouting(input: {
 	env: Env
@@ -40,6 +44,7 @@ export async function resolvePackageAutomationRouting(input: {
 	target: AutomationExecutionTarget
 }): Promise<AutomationRouting | null> {
 	if (input.target.kind === 'workflow') {
+		if (!automationExecutionUsesContext(input.target.execution)) return null
 		const { manifest } = await loadInvokeManifestBySourceId({
 			env: input.env,
 			userId: input.orgId,
@@ -48,6 +53,7 @@ export async function resolvePackageAutomationRouting(input: {
 		return {
 			setting: input.target.execution,
 			needsResult: true,
+			packageName: manifest.name,
 			contextCode: buildExecuteInvokePassthroughSource(
 				packageExportSpecifier(
 					manifest.name,
@@ -75,5 +81,7 @@ export async function resolvePackageAutomationRouting(input: {
 		declared: declared.declared,
 		packageName: declared.packageName,
 		exportKey: declared.exportKey,
+		handlerPath: declared.handlerPath,
+		name: input.target.name,
 	})
 }

@@ -970,7 +970,7 @@ export async function deleteSavedPackageProjection(input: {
 						error,
 					})
 				}
-				await deleteSavedPackageVector(input.env, input.packageId)
+				await deleteSavedPackageVector(input.env, input.packageId, input.userId)
 				invalidateInvokeContractFreshness({
 					userId: input.userId,
 					packageIdOrKodyIds: [

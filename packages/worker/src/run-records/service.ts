@@ -1,3 +1,4 @@
+import { timeBindingCalls } from '#worker/binding-round-trip-timing.ts'
 import type { SkillReadEvent } from '#universal/skill-metrics.ts'
 import {
 	buildWorkspaceRunCharts,
@@ -309,8 +310,9 @@ export function runLogRpc(input: { env: Env; userId: OwnerId }): RunLogRpc {
 	if (!namespace) {
 		throw new Error('RUN_LOG Durable Object binding is not configured.')
 	}
-	return namespace.get(
-		namespace.idFromName(runLogDurableObjectName(input.userId)),
+	return timeBindingCalls(
+		'RUN_LOG',
+		namespace.get(namespace.idFromName(runLogDurableObjectName(input.userId))),
 	) as unknown as RunLogRpc
 }
 

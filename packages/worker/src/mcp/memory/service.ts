@@ -403,7 +403,11 @@ export async function deleteMemory(
 					action: memoryAuditActions.deleted,
 				})
 				try {
-					await deleteMemoryVector(input.env as Env, input.memoryId)
+					await deleteMemoryVector(
+						input.env as Env,
+						input.memoryId,
+						input.userId,
+					)
 				} catch (error) {
 					console.warn(
 						'memory-vector-sync-failed',

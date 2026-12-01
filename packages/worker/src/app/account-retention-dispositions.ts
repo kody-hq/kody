@@ -20,6 +20,29 @@ export const accountRetentionDispositions: ReadonlyArray<AccountRetentionDisposi
 			table: 'agent_package_conversation_uses',
 			kind: 'scheduled_policy',
 		},
+		{ table: 'credential_attribution_log', kind: 'scheduled_policy' },
+		{ table: 'usage_attribution_daily', kind: 'scheduled_policy' },
+		{ table: 'durable_object_duration_daily', kind: 'scheduled_policy' },
+		{
+			table: 'durable_object_duration_coverage_daily',
+			kind: 'scheduled_policy',
+		},
+		{
+			table: 'package_app_visitor_attribution_daily',
+			kind: 'scheduled_policy',
+		},
+		{
+			table: 'email_delivery_alert_events',
+			kind: 'alternate_cleanup',
+			reason:
+				'Hashed provider bounce and complaint rows feed the delivery alert window; the email delivery alert lane prunes rows older than 7 days.',
+		},
+		{
+			table: 'community_activity_events',
+			kind: 'durable_forever',
+			reason:
+				'Community profile activity feeds read these rows on the request path; they are removed with the listing or the actor account, not by age.',
+		},
 		{
 			table: 'package_merge_requests',
 			kind: 'durable_forever',
@@ -67,12 +90,6 @@ export const accountRetentionDispositions: ReadonlyArray<AccountRetentionDisposi
 			kind: 'durable_forever',
 			reason:
 				'Per-user durable storage bucket ownership is current state for backup, export, and deletion enumeration; it is removed only by account deletion.',
-		},
-		{
-			table: 'durable_object_duration_daily',
-			kind: 'durable_forever',
-			reason:
-				'Per-user daily Durable Object active-time estimates are usage history (like usage_rollups) removed only by account deletion.',
 		},
 		{
 			table: 'credit_wallets',

@@ -88,11 +88,11 @@ Both shapes accept:
   fresh run
 - `params`: optional JSON object passed to the workflow body
 
-`exportName` workflows also accept `execution`, which runs each step on one of
-your [execution contexts](./execution-contexts.md) instead of Kody cloud. It
-takes the same `context`, `fallback`, `chain`, and `requires` fields as an
-execute run (see [Execute](./execute.md#execution-contexts)), and needs the
-execution contexts experiment on for the caller:
+`exportName` workflows follow your [execution contexts](./execution-contexts.md)
+chain by default when the execution contexts experiment is on (falling back to
+Kody cloud immediately if every context is offline or busy). Pass `execution` to
+override placement with the same `context`, `fallback`, `chain`, and `requires`
+fields as an execute run (see [Execute](./execute.md#execution-contexts)):
 
 ```ts
 import { workflows } from 'kody:runtime'

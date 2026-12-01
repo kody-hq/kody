@@ -60,7 +60,7 @@ test('a published source is skipped on retry unless it lacked Linux', () => {
 				latest: { ...latest, body: legacyNotes('a'.repeat(40), platforms) },
 				sha: 'a'.repeat(40),
 			}),
-			{ version: '0.1.6', release: true },
+			{ version: '0.1.6', release: true, source: 'a'.repeat(40) },
 		)
 })
 

@@ -12,6 +12,8 @@ import {
 	type AutomationExecution,
 	automationQueueExpiresAt,
 } from './automation-execution-schema.ts'
+import type { AutomationInternalHandler } from './automation-settings.ts'
+import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
 import {
 	automationHandlerNotExportedFix,
 	automationHandlerNotExportedReason,
@@ -26,9 +28,14 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 
 export type AutomationRouting = {
-	setting: AutomationExecution
-	/** Module the context runs: imports the package export and calls it. */
+	/** Explicit execution setting, or null to follow the acting person's chain. */
+	setting: AutomationExecution | null
+	/** Module the context runs: imports the package export or declared handler and calls it. */
 	contextCode: string | null
+	/** Non-exported declared handler authorized for this run only. */
+	internalHandler?: AutomationInternalHandler | null
+	/** Server-authoritative package name owning this automation run. */
+	packageName?: string | null
 	/**
 	 * The automation's own run when its caller owns that record (keyed
 	 * invocations). The context run gets a child record under it.
@@ -56,7 +63,9 @@ export async function routeAutomationRun(input: {
 }) {
 	const request = input.callerContext.request
 	const actor = request?.actor ?? null
+	const { setting } = input.routing
 	if (!request || !actor || !input.runRecord) {
+		if (!setting) return { kind: 'cloud' as const, metadata: null }
 		throw new ExecutionContextError({
 			status: 409,
 			code: 'no_execution_context_available',
@@ -70,6 +79,7 @@ export async function routeAutomationRun(input: {
 		request.org.id,
 	)
 	if (!enabled) {
+		if (!setting) return { kind: 'cloud' as const, metadata: null }
 		throw new ExecutionContextError({
 			status: 403,
 			code: 'feature_disabled',
@@ -77,8 +87,8 @@ export async function routeAutomationRun(input: {
 				'This automation asks for an execution context, but the execution-contexts feature flag is off for the person it runs as, so it did not run. Remove its execution setting to run on Kody cloud.',
 		})
 	}
-	const { setting } = input.routing
 	if (input.routing.contextCode === null) {
+		if (!setting) return { kind: 'cloud' as const, metadata: null }
 		throw new ExecutionContextError({
 			status: 409,
 			code: 'invalid_request',
@@ -105,12 +115,14 @@ export async function routeAutomationRun(input: {
 						: null,
 					profileId: request.credential.profileId ?? null,
 				},
-				args: {
-					...(setting.context ? { context: setting.context } : {}),
-					...(setting.fallback ? { fallback: setting.fallback } : {}),
-					...(setting.chain ? { chain: setting.chain } : {}),
-					...(setting.requires ? { requires: setting.requires } : {}),
-				},
+				args: setting
+					? {
+							...(setting.context ? { context: setting.context } : {}),
+							...(setting.fallback ? { fallback: setting.fallback } : {}),
+							...(setting.chain ? { chain: setting.chain } : {}),
+							...(setting.requires ? { requires: setting.requires } : {}),
+						}
+					: {},
 				runId: input.runRecord!.id,
 				runRecord: input.runRecord,
 				code: input.routing.contextCode,
@@ -120,10 +132,18 @@ export async function routeAutomationRun(input: {
 				waitMs: input.waitMs,
 				...(input.signal ? { signal: input.signal } : {}),
 				queue:
-					setting.whenOffline === 'queue'
+					setting?.whenOffline === 'queue'
 						? { expiresAt: automationQueueExpiresAt(setting) }
 						: null,
 				unknownChainRef: 'skip',
+				allowCloudFallbackOnStrictChain: setting === null,
+				automationDefaultTimeoutMs: backgroundExecutorTimeoutMs,
+				...(input.routing.internalHandler
+					? { automationHandler: input.routing.internalHandler }
+					: {}),
+				...(input.routing.packageName
+					? { automationPackageName: input.routing.packageName }
+					: {}),
 			}),
 	)
 }
@@ -159,6 +179,7 @@ export async function runAutomationOnContext(input: {
 			kind: 'done'
 			result: { result: unknown; error?: string; logs?: Array<string> }
 			deferred?: ContextRunDeferral
+			metadata?: ExecutionContextRunMetadata
 	  }
 > {
 	let routed: Awaited<ReturnType<typeof routeAutomationRun>>
@@ -192,9 +213,17 @@ export async function runAutomationOnContext(input: {
 						? content.error
 						: (firstText(routed.result.content) ??
 							`The run on ${routed.metadata.name} failed.`)
-				return { kind: 'done', result: { result: undefined, error, logs } }
+				return {
+					kind: 'done',
+					result: { result: undefined, error, logs },
+					metadata: routed.metadata,
+				}
 			}
-			return { kind: 'done', result: { result: content.result, logs } }
+			return {
+				kind: 'done',
+				result: { result: content.result, logs },
+				metadata: routed.metadata,
+			}
 		}
 		case 'pending': {
 			const context = routed.metadata.name ?? routed.metadata.id ?? 'context'
@@ -213,6 +242,7 @@ export async function runAutomationOnContext(input: {
 					context,
 					...(routed.metadata.id ? { contextId: routed.metadata.id } : {}),
 				},
+				metadata: routed.metadata,
 			}
 		}
 		case 'queued': {
@@ -236,6 +266,7 @@ export async function runAutomationOnContext(input: {
 					context: routed.contextName,
 					expiresAt,
 				},
+				metadata: routed.metadata,
 			}
 		}
 	}

@@ -43,7 +43,11 @@ import { jobsService } from '#worker/jobs/jobs-data.ts'
 import { jobVectorId } from '#mcp/jobs-vectorize.ts'
 import { memoryVectorId } from '#mcp/memory/memory-vectorize.ts'
 import { savedPackageVectorId } from '#worker/package-registry/repo.ts'
-import { getCapabilityVectorIndex } from '#worker/vectorize/embedding.ts'
+import {
+	deleteVectorsByIds as deleteVectorsFromIndexes,
+	hasVectorIndex,
+} from '#worker/vectorize/vector-index-resolver.ts'
+import { userVectorNamespace } from '#worker/vectorize/vector-namespaces.ts'
 import { cleanupAllUserArtifactRepos } from '#worker/repo/artifact-repo-cleanup.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { mcpClientHubDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
@@ -1250,14 +1254,14 @@ async function purgePackageRealtimeSessions(input: {
 
 async function deleteVectorsByIds(input: {
 	env: Env
+	ownerId: OwnerId
 	ids: ReadonlyArray<string>
 	warnings: Array<string>
 }): Promise<number> {
 	if (input.ids.length === 0) return 0
-	const index = getCapabilityVectorIndex(input.env)
-	if (!index) {
+	if (!hasVectorIndex(input.env)) {
 		input.warnings.push(
-			`CAPABILITY_VECTOR_INDEX binding was unavailable; ${input.ids.length} user vector(s) were not removed.`,
+			`Capability vector index binding was unavailable; ${input.ids.length} user vector(s) were not removed.`,
 		)
 		return 0
 	}
@@ -1266,7 +1270,10 @@ async function deleteVectorsByIds(input: {
 	for (let offset = 0; offset < input.ids.length; offset += batchSize) {
 		const batch = input.ids.slice(offset, offset + batchSize)
 		try {
-			await index.deleteByIds(batch)
+			await deleteVectorsFromIndexes(input.env, {
+				ids: batch,
+				namespace: userVectorNamespace(input.ownerId),
+			})
 			deleted += batch.length
 		} catch (error) {
 			const message = getErrorMessage(error)
@@ -1544,6 +1551,7 @@ export async function purgeOwnerOutOfBandSurfaces(input: {
 
 	result.deletedVectors = await deleteVectorsByIds({
 		env: input.env,
+		ownerId: input.ownerId,
 		ids: inventory.vectorIds,
 		warnings,
 	})
@@ -1905,6 +1913,7 @@ export async function deleteUserAccount(input: {
 
 	result.deletedVectors = await deleteVectorsByIds({
 		env: input.env,
+		ownerId: input.mcpUserId,
 		ids: inventory.vectorIds,
 		warnings,
 	})

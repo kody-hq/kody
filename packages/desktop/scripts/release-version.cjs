@@ -84,9 +84,10 @@ function planVersion({
 			latest = release
 	}
 	let version = current
+	let source = null
 	if (latest) {
 		const published = versionFromTag(latest.tag_name)
-		const source = latest.body?.match(
+		source = latest.body?.match(
 			/^Source: https:\/\/github\.com\/kody-hq\/kody\/commit\/([a-f0-9]{40})\nPlatforms: (mac|mac-win|all)$/,
 		)?.[1]
 		if (!source)
@@ -114,7 +115,7 @@ function planVersion({
 		}
 	}
 	stableVersion(version)
-	return { version, release: true }
+	return { version, release: true, source }
 }
 
 function applyVersion(version) {
@@ -143,7 +144,7 @@ if (require.main === module) {
 		appendFileSync(
 			process.env.GITHUB_OUTPUT,
 			Object.entries(plan)
-				.map(([key, value]) => `${key}=${value}\n`)
+				.map(([key, value]) => `${key}=${value ?? ''}\n`)
 				.join(''),
 		)
 	}

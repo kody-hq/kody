@@ -73,11 +73,16 @@ export const checkPackagePublishCommit = createServerFn({ method: 'POST' })
 			{ withWebsiteRead },
 			{ checkAccountPackagePublishCommit },
 			{ setResponseStatus },
+			{ allowReplicaReads },
 		] = await Promise.all([
 			import('./mutation-context.ts'),
 			import('../../src/app/account-package-publish-lock.ts'),
 			import('@tanstack/react-start/server'),
+			import('../../src/d1-replica-reads.ts'),
 		])
+		// Only reads, and the page decides nothing from it without a later
+		// mutation that rereads the primary.
+		allowReplicaReads()
 		return withWebsiteRead({}, async (context) => {
 			const result = await checkAccountPackagePublishCommit({
 				...context,
