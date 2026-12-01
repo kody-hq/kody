@@ -6,6 +6,7 @@ import {
 	type EcpPublishBuildSource,
 	type EcpRunRequestBody,
 	sha256Base64Url,
+	ecpDefaultGrant,
 	ecpHostOperatorOnlyFeature,
 	ecpTypeScriptSourceFeature,
 	ecpPublishBuildFeature,
@@ -33,6 +34,7 @@ import type {
 	ExecutionContextLease,
 	ExecutionContextRunResult,
 } from './session-do.ts'
+import type { AutomationInternalHandler } from './automation-settings.ts'
 import type { ExecutionContextRunTiming } from './run-timing.ts'
 import { runChainShapeError, type ExecuteRequirement } from './chain-rules.ts'
 import {
@@ -286,6 +288,11 @@ export function planTargets(input: {
 	chain: Array<{ kind: 'context'; id: string } | { kind: 'cloud' }>
 	strict: boolean
 	requires: ReadonlyArray<ExecuteRequirement>
+	/**
+	 * Unset automations always fall back to Kody cloud immediately when no
+	 * context in the chain can take the run, even when the stored chain is strict.
+	 */
+	allowCloudFallbackOnStrictChain?: boolean
 }): Array<{ kind: 'context'; id: string } | { kind: 'cloud' }> {
 	const cloudAllowed = input.requires.length === 0
 	const targets: Array<{ kind: 'context'; id: string } | { kind: 'cloud' }> = []
@@ -304,7 +311,12 @@ export function planTargets(input: {
 		targets.push(entry)
 	}
 	const chainHasCloud = input.chain.some((entry) => entry.kind === 'cloud')
-	if (cloudAllowed && (chainHasCloud || (!input.strict && !input.named))) {
+	if (
+		cloudAllowed &&
+		(chainHasCloud ||
+			(!input.named &&
+				(!input.strict || input.allowCloudFallbackOnStrictChain === true)))
+	) {
 		targets.push({ kind: 'cloud' })
 	}
 	return targets
@@ -452,6 +464,21 @@ export async function routeExecute(input: {
 		source: EcpPublishBuildSource
 		limits: { timeoutMs: number; memoryMb: number }
 	} | null
+	/**
+	 * Unset automations fall back to Kody cloud immediately even when the
+	 * actor's stored chain is strict.
+	 */
+	allowCloudFallbackOnStrictChain?: boolean
+	/**
+	 * Default timeout (ms) for an automation run on the operator's own context
+	 * when the grant's `timeoutMs` was not explicitly set.
+	 */
+	automationDefaultTimeoutMs?: number | null
+	/**
+	 * Declared non-exported automation handler authorized for this run only.
+	 */
+	automationHandler?: AutomationInternalHandler | null
+	automationPackageName?: string | null
 }): Promise<RoutingOutcome> {
 	const requires = [...new Set(input.args.requires ?? [])]
 	const db = input.env.APP_DB
@@ -500,6 +527,8 @@ export async function routeExecute(input: {
 		chain: chain.entries,
 		strict: chain.strict,
 		requires,
+		allowCloudFallbackOnStrictChain:
+			input.allowCloudFallbackOnStrictChain === true && !input.args.chain,
 	})
 	const attempts: Array<RoutingAttempt> = [
 		...(namedMissing ? [namedMissing] : []),
@@ -620,8 +649,15 @@ export async function routeExecute(input: {
 			continue
 		}
 		const now = Date.now()
-		const deadline =
-			now + (input.publishBuild?.limits.timeoutMs ?? grant.limits.timeoutMs)
+		const hasExplicitTimeout =
+			grant.limits.timeoutMsExplicit === true ||
+			grant.limits.timeoutMs !== ecpDefaultGrant.limits.timeoutMs
+		const effectiveTimeoutMs =
+			input.publishBuild?.limits.timeoutMs ??
+			(!sharedRun && input.automationDefaultTimeoutMs && !hasExplicitTimeout
+				? input.automationDefaultTimeoutMs
+				: grant.limits.timeoutMs)
+		const deadline = now + effectiveTimeoutMs
 		const lease: ExecutionContextLease = {
 			runId: input.runId,
 			ecid: row.id,
@@ -638,6 +674,12 @@ export async function routeExecute(input: {
 			deadline,
 			sharedRun,
 			credentials: credentialCallMapToJson(input.credentials),
+			...(input.automationHandler
+				? { automationHandler: input.automationHandler }
+				: {}),
+			...(input.automationPackageName
+				? { automationPackageName: input.automationPackageName }
+				: {}),
 		}
 		const request: EcpRunRequestBody = {
 			runId: input.runId,
@@ -664,8 +706,7 @@ export async function routeExecute(input: {
 				? {}
 				: credentialPicks(input.credentials),
 			limits: {
-				timeoutMs:
-					input.publishBuild?.limits.timeoutMs ?? grant.limits.timeoutMs,
+				timeoutMs: effectiveTimeoutMs,
 				maxResultBytes: grant.payload.maxResultBytes,
 				memoryMb: input.publishBuild?.limits.memoryMb ?? grant.limits.memoryMb,
 			},
