@@ -55,15 +55,20 @@ export type ContextRunExecutor = (input: {
 export type RunHopStats = {
 	count: number
 	totalMs: number
-	/** Per-hop breakdown, capped at {@link maxHopSamples} per run. */
+	/** Slowest hop, new connections, and connect time across every hop. */
+	maxMs?: number
+	newConnections?: number
+	connectMs?: number
+	/** Per-hop breakdown for medians, capped at {@link maxHopSamples} per run. */
 	samples?: Array<HopSample>
 }
 
 /** One CapabilityProxy hop: client wall time, connection use, and Kody's Server-Timing phases. */
 export type HopSample = {
 	ms: number
-	newConnection: boolean
-	connectMs: number
+	/** Absent when the hop failed before a response arrived. */
+	newConnection?: boolean
+	connectMs?: number
 	/** Sum of Kody's top-level Server-Timing phases; absent when none were sent. */
 	serverMs?: number
 	leaseMs?: number
@@ -110,7 +115,11 @@ function hopSample(response: Response, ms: number): HopSample {
 		newConnection: transport?.newConnection ?? false,
 		connectMs: Math.round(transport?.connectMs ?? 0),
 	}
-	const phases = serverTopLevelPhases.filter((name) => timing.has(name))
+	// On writes, `operation` runs inside `write_lease`, so only the lease counts.
+	const phases = serverTopLevelPhases.filter(
+		(name) =>
+			timing.has(name) && !(name === 'operation' && timing.has('write_lease')),
+	)
 	if (phases.length > 0) {
 		sample.serverMs = phases.reduce((sum, name) => sum + timing.get(name)!, 0)
 	}
@@ -147,12 +156,13 @@ export function summarizeHops(stats: RunHopStats) {
 		median(
 			samples.map(pick).filter((value): value is number => value !== undefined),
 		)
-	const opened = samples.filter((sample) => sample.newConnection)
 	const summary = {
 		hopP50Ms: p50((sample) => sample.ms),
-		hopMaxMs: Math.round(Math.max(...samples.map((sample) => sample.ms))),
-		hopNewConnections: opened.length,
-		hopConnectMs: opened.reduce((sum, sample) => sum + sample.connectMs, 0),
+		hopMaxMs: Math.round(
+			stats.maxMs ?? Math.max(...samples.map((sample) => sample.ms)),
+		),
+		hopNewConnections: stats.newConnections ?? 0,
+		hopConnectMs: Math.round(stats.connectMs ?? 0),
 		hopServerP50Ms: p50((sample) => sample.serverMs),
 		hopWireP50Ms: p50((sample) =>
 			sample.serverMs === undefined
@@ -197,7 +207,7 @@ export function hopSummaryLogLine(
 	)
 	if (slowest && (stats.samples?.length ?? 0) > 1) {
 		parts.push(
-			`slowest ${Math.round(slowest.ms)} ms (Kody ${slowest.serverMs ?? '-'}, lease ${slowest.leaseMs ?? '-'}, ${slowest.newConnection ? 'new' : 'reused'} connection)`,
+			`slowest ${Math.round(slowest.ms)} ms (Kody ${slowest.serverMs ?? '-'}, lease ${slowest.leaseMs ?? '-'}, ${slowest.newConnection === undefined ? 'no response' : slowest.newConnection ? 'new connection' : 'reused connection'})`,
 		)
 	}
 	return `${parts.join('; ')}.`
@@ -255,12 +265,15 @@ export function runScopedFetch(input: {
 				const ms = Math.max(0, performance.now() - hopStartedAt)
 				input.hopStats.count += 1
 				input.hopStats.totalMs += ms
-				if (response) {
-					const samples = (input.hopStats.samples ??= [])
-					if (samples.length < maxHopSamples) {
-						samples.push(hopSample(response, ms))
-					}
+				const sample = response ? hopSample(response, ms) : { ms }
+				const stats = input.hopStats
+				stats.maxMs = Math.max(stats.maxMs ?? 0, ms)
+				if (sample.newConnection) {
+					stats.newConnections = (stats.newConnections ?? 0) + 1
+					stats.connectMs = (stats.connectMs ?? 0) + (sample.connectMs ?? 0)
 				}
+				const samples = (stats.samples ??= [])
+				if (samples.length < maxHopSamples) samples.push(sample)
 			}
 		}
 	}
