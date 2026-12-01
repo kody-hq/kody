@@ -23722,6 +23722,138 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminOrgSeatQuantityReportOutput = {\n\tsyncs: {\n\tsince: string\n\tevents: number\n\torgs: number\n\tchanges: Array<{\n\tpreviousQuantity: number\n\tnextQuantity: number\n\torgs: number\n}>\n}\n\tstripe?: {\n\tchecked: number\n\tmatching: number\n\tmismatched: number\n\tskipped: number\n\tmismatches: Array<{\n\tstripeQuantity: number\n\tliveSeats: number\n\torgs: number\n}>\n\tnextOffset: number | null\n}\n}"
 				},
 				{
+					"name": "adminRecapRollupReport",
+					"domain": "admin",
+					"description": "Read aggregate recap rollup coverage (row, person, org, and month counts by source, plus NULL counts per field) to verify the recap backfill. Counts only, no ids or names. Read-only.",
+					"keywords": [
+						"admin",
+						"recap",
+						"rollup",
+						"wrapped",
+						"backfill",
+						"report"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"rows": {
+								"type": "integer",
+								"minimum": -9007199254740991,
+								"maximum": 9007199254740991
+							},
+							"users": {
+								"type": "integer",
+								"minimum": -9007199254740991,
+								"maximum": 9007199254740991
+							},
+							"orgs": {
+								"type": "integer",
+								"minimum": -9007199254740991,
+								"maximum": 9007199254740991
+							},
+							"months": {
+								"type": "integer",
+								"minimum": -9007199254740991,
+								"maximum": 9007199254740991
+							},
+							"firstMonth": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"lastMonth": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"bySource": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"source": {
+											"type": "string"
+										},
+										"rows": {
+											"type": "integer",
+											"minimum": -9007199254740991,
+											"maximum": 9007199254740991
+										},
+										"users": {
+											"type": "integer",
+											"minimum": -9007199254740991,
+											"maximum": 9007199254740991
+										},
+										"orgs": {
+											"type": "integer",
+											"minimum": -9007199254740991,
+											"maximum": 9007199254740991
+										}
+									},
+									"required": [
+										"source",
+										"rows",
+										"users",
+										"orgs"
+									],
+									"additionalProperties": false
+								}
+							},
+							"emptyFields": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"field": {
+											"type": "string"
+										},
+										"nullRows": {
+											"type": "integer",
+											"minimum": -9007199254740991,
+											"maximum": 9007199254740991
+										}
+									},
+									"required": [
+										"field",
+										"nullRows"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"rows",
+							"users",
+							"orgs",
+							"months",
+							"firstMonth",
+							"lastMonth",
+							"bySource",
+							"emptyFields"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminRecapRollupReportInput = Record<string, never>",
+					"outputTypeDefinition": "type AdminRecapRollupReportOutput = {\n\trows: number\n\tusers: number\n\torgs: number\n\tmonths: number\n\tfirstMonth: string | null\n\tlastMonth: string | null\n\tbySource: Array<{\n\tsource: string\n\trows: number\n\tusers: number\n\torgs: number\n}>\n\temptyFields: Array<{\n\tfield: string\n\tnullRows: number\n}>\n}"
+				},
+				{
 					"name": "adminOrgLimitOverridesSet",
 					"domain": "admin",
 					"description": "Set, change, or remove admin limit overrides on any org (daily, weekly, and monthly caps). An override only raises: the enforced limit is the larger of the plan limit and the override. Takes effect on the next counted check. Credits and billing are unchanged. Every change writes an org audit event with the admin, old and new values, and the reason.",
