@@ -1,5 +1,9 @@
 /** @jsxImportSource @emotion/react */
 import { WorkspaceEmptyFolder } from '../workspace-empty-folder.tsx'
+import {
+	getButtonCss,
+	getSquircleCss,
+} from '#universal/styles/style-primitives.ts'
 import { Button } from '../../components/button.tsx'
 import { WorkspaceFileStatus } from '../workspace-file-status.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
@@ -8,6 +12,20 @@ import { LoadingIndicator } from '../../components/loading-indicator.tsx'
 import { useState } from 'react'
 import { useExternalInstanceSync } from '../../lib/primitives.ts'
 import { zipDirectory } from '#universal/zip-directory.ts'
+
+const downloadLinkCss = {
+	...getButtonCss({ variant: 'secondary', size: 'lg' }),
+	display: 'inline-flex',
+	alignItems: 'center',
+	gap: spacing.sm,
+	minHeight: 28,
+	padding: `${spacing.xs} ${spacing.sm}`,
+	...getSquircleCss('xs'),
+	fontSize: 12,
+	whiteSpace: 'nowrap',
+	textDecoration: 'none',
+	flexShrink: 0,
+} as const
 
 type Entry = ReturnType<typeof zipDirectory>[number]
 const size = (bytes: number) =>
@@ -152,15 +170,9 @@ export default function ZipFileViewer({
 						</Button>
 					</span>
 				))}
-				<Button
-					href={download}
-					reloadDocument
-					variant="secondary"
-					size="xs"
-					css={{ marginLeft: 'auto' }}
-				>
+				<a href={download} css={{ ...downloadLinkCss, marginLeft: 'auto' }}>
 					Download ZIP
-				</Button>
+				</a>
 			</nav>
 			{rows.size ? (
 				// oxlint-disable-next-line kody-custom/no-raw-table -- dense archive listing with full-row buttons.
