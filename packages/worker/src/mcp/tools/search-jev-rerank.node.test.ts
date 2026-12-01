@@ -824,6 +824,38 @@ test('necessity runs Jev on a tight or mixed 15-wide view and scores the wider r
 	expect(mixedRun).toHaveBeenCalled()
 })
 
+test('a Jev Score of 2.5 or more marks an exact match from confidence 0.5 up, and a lower Score never does', async () => {
+	const answers: Record<string, { score: number; confidence: number }> = {
+		c0: { score: 2.6, confidence: 0.58 },
+		c1: { score: 2.4, confidence: 0.9 },
+		c2: { score: 2.6, confidence: 0.5 },
+		c3: { score: 2.6, confidence: 0.49 },
+		c4: { score: 2.5, confidence: 0.9 },
+	}
+	const run = vi.fn(
+		(_model: string, input: { questions: Record<string, unknown> }) =>
+			Promise.resolve({
+				answers: scoreAnswersForQuestions(
+					input.questions,
+					(key) => answers[key] ?? { score: 1, confidence: 0.9 },
+				),
+			}),
+	)
+	const tight = withFinalScores(
+		makeCandidates(jevSearchWideRecallLimit),
+		(index) => 1 - index * (jevSearchNecessityTightScoreGap / 4),
+	)
+	const result = await rerank(run, { candidates: tight, limit: 15 })
+	expect(result.outcome).toBe('applied')
+	expect(result.scored?.slice(0, 5)).toMatchObject([
+		{ score: 2.6, confidence: 0.58, exactMatch: true },
+		{ score: 2.6, confidence: 0.5, exactMatch: true },
+		{ score: 2.6, confidence: 0.49, exactMatch: false },
+		{ score: 2.5, confidence: 0.9, exactMatch: true },
+		{ score: 2.4, confidence: 0.9, exactMatch: false },
+	])
+})
+
 test('evaluateJevSearchNecessity: mixed kinds run Jev only when the top gap is not wide', () => {
 	const mixedWithGap = (gap: number) =>
 		makeCandidates(12).map((candidate, index) => ({

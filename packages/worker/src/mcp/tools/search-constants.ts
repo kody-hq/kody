@@ -13,7 +13,7 @@ export const topCapabilityInlineCallShapeCount = 3
  * have to cover the query words, which keeps wrong-package marks out.
  */
 export const confidentMatchMinJevScore = 2.5
-export const confidentMatchMinJevConfidence = 0.6
+export const confidentMatchMinJevConfidence = 0.5
 
 /**
  * When Jev skips on a clear winner, the hybrid top hit counts as an exact
