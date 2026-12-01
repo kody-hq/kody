@@ -186,7 +186,7 @@ test('locked cells always send, unavailable cells never do, and optional cells f
 	).toEqual(new Set(['email', 'app']))
 })
 
-test('a preference read failure falls back to the catalog default', async () => {
+test('a preference read failure keeps locked cells on and turns optional cells off', async () => {
 	consoleWarn.mockImplementation(() => {})
 	const { sqlite, db } = createDb()
 	sqlite.exec('DROP TABLE notification_preferences')
@@ -196,14 +196,20 @@ test('a preference read failure falls back to the catalog default', async () => 
 			kind: 'connect_agent',
 			channel: 'email',
 		}),
-	).toBe(true)
+	).toBe(false)
 	expect(
 		await isNotificationEnabled(db, {
 			userId,
-			kind: 'payment_receipts',
+			kind: 'password_reset',
 			channel: 'email',
 		}),
-	).toBe(false)
+	).toBe(true)
+	expect(
+		await enabledNotificationChannels(db, {
+			userId,
+			kind: 'payment_problems',
+		}),
+	).toEqual(new Set(['email', 'app']))
 	expect(consoleWarn).toHaveBeenCalledWith(
 		'notification-preference-read-failed',
 		expect.any(Error),

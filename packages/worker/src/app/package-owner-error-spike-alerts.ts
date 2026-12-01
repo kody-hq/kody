@@ -2,7 +2,10 @@ import type { BrowserPushEnv } from '#worker/push/deliver.ts'
 import { buildPackageOwnerErrorSpikeEmail } from '#app/email/messages.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
 import { joinAppUrl } from '#worker/app-base-url.ts'
-import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
+import {
+	sendGatedTransactionalEmail,
+	skippedByNotificationPreference,
+} from '#worker/email/transactional-send-policy.ts'
 import {
 	loadOrgOwnerRecipientEmails,
 	loadOrgSlug,
@@ -134,7 +137,7 @@ async function notifyPackageOwnerErrorSpike(input: {
 						text: email.text,
 					},
 				})
-				if (sendResult.ok) {
+				if (sendResult.ok || skippedByNotificationPreference(sendResult)) {
 					delivered += 1
 				} else {
 					console.warn('package-owner-error-spike-email-skipped', {

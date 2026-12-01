@@ -5,7 +5,10 @@ import {
 	buildUserErrorRateEmail,
 	type UserErrorRateEmailRun,
 } from '#app/email/messages.ts'
-import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
+import {
+	sendGatedTransactionalEmail,
+	skippedByNotificationPreference,
+} from '#worker/email/transactional-send-policy.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
 import { routes } from '#universal/routes.ts'
 import { observeOnlyUsageEventTypes } from '#universal/usage-event-types.ts'
@@ -296,7 +299,8 @@ async function sendOneUserErrorRateEmail(input: {
 		console.warn('user-error-rate-email-send-failed', error)
 		return false
 	}
-	if (!sendResult.ok) {
+	// Email off still counts as sent this month: a Browser push may have gone out.
+	if (!sendResult.ok && !skippedByNotificationPreference(sendResult)) {
 		console.warn('user-error-rate-email-send-skipped', {
 			reason: sendResult.error ?? 'unconfigured',
 		})

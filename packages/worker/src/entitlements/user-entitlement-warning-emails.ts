@@ -3,7 +3,10 @@ import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { loadOrgUsageWarningsEnabled } from '#worker/orgs/usage-warnings.ts'
-import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
+import {
+	sendGatedTransactionalEmail,
+	skippedByNotificationPreference,
+} from '#worker/email/transactional-send-policy.ts'
 import {
 	buildUserEntitlementWarningEmail,
 	type UserEntitlementWarningKind,
@@ -438,6 +441,11 @@ async function sendThresholdEmailIfNeeded(input: {
 					})
 				} catch (error) {
 					console.warn('user-entitlement-warning-send-failed', error)
+					return
+				}
+				if (skippedByNotificationPreference(sendResult)) {
+					// Email off: the Browser push (if any) still claims this warning.
+					anySent = true
 					return
 				}
 				if (!sendResult.ok) {

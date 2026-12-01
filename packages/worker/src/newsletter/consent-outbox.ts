@@ -1,4 +1,5 @@
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { setNotificationPreferences } from '#worker/notifications/preferences.ts'
 import { firstPartyOrgIds } from '#worker/first-party-orgs.ts'
 import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocations/admin-package-subscriptions.ts'
 import {
@@ -174,6 +175,14 @@ export async function recordMarketingVerifiedAccount(input: {
 				.bind(row.email)
 				.first<{ confirmed_at: string }>()
 			if (signup) {
+				// The newsletter send gate reads this row, so the inherited
+				// opt-in must land here too.
+				await setNotificationPreferences(input.env.APP_DB, {
+					userId: input.stableUserId,
+					changes: [{ kind: 'newsletter', channel: 'email', enabled: true }],
+					source: 'newsletter_page',
+					now: new Date(signup.confirmed_at),
+				})
 				await recordMarketingConsentChange({
 					env: input.env,
 					stableUserId: input.stableUserId,

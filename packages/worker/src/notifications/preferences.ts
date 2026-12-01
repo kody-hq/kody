@@ -59,8 +59,8 @@ export async function loadStoredNotificationPreferences(
 
 /**
  * The one check every notification path uses before it delivers. Locked
- * cells skip storage entirely; a storage failure falls back to the default
- * so a preference outage cannot drop or spam a notice.
+ * cells skip storage entirely; a storage failure turns optional cells off,
+ * since the stored choice may be off.
  */
 export async function isNotificationEnabled(
 	db: D1Database,
@@ -88,7 +88,7 @@ export async function isNotificationEnabled(
 		)
 	} catch (error) {
 		console.warn('notification-preference-read-failed', error)
-		return cell === 'on'
+		return false
 	}
 }
 
@@ -97,11 +97,16 @@ export async function enabledNotificationChannels(
 	db: D1Database,
 	input: { userId: string; kind: NotificationKind },
 ): Promise<Set<NotificationChannel>> {
-	let stored: StoredPreferences = new Map()
+	let stored: StoredPreferences
 	try {
 		stored = await loadStoredNotificationPreferences(db, input.userId)
 	} catch (error) {
 		console.warn('notification-preference-read-failed', error)
+		return new Set(
+			notificationChannels.filter(
+				(channel) => notificationCellDefault(input.kind, channel) === 'locked',
+			),
+		)
 	}
 	return new Set(
 		notificationChannels.filter((channel) =>
@@ -121,7 +126,7 @@ export async function findNotificationRecipientUserId(
 ): Promise<string | null> {
 	const row = await db
 		.prepare(
-			`SELECT stable_user_id FROM users WHERE email = ?${andLiveDeletedAtSql()} LIMIT 1`,
+			`SELECT stable_user_id FROM users WHERE lower(email) = ?${andLiveDeletedAtSql()} LIMIT 1`,
 		)
 		.bind(email.trim().toLowerCase())
 		.first<{ stable_user_id: string }>()

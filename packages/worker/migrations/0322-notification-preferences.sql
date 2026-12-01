@@ -50,9 +50,9 @@ DROP TABLE user_tips_email_opt_outs;
 INSERT INTO notification_preferences (user_id, kind, channel, enabled, source, updated_at)
 SELECT stable_user_id, 'newsletter', 'email', marketing_email_opt_in,
 	COALESCE(marketing_email_opt_in_source, 'settings'),
-	marketing_email_opt_in_updated_at
+	COALESCE(marketing_email_opt_in_updated_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 FROM users
-WHERE marketing_email_opt_in_updated_at IS NOT NULL
+WHERE marketing_email_opt_in_updated_at IS NOT NULL OR marketing_email_opt_in = 1
 ON CONFLICT (user_id, kind, channel) DO NOTHING;
 
 -- A verified account with no choice of its own but a confirmed public

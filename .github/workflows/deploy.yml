@@ -1673,8 +1673,9 @@ jobs:
             toJSON(secrets.STATUS_INCIDENT_EVENT_SECRET) }},
             "STRIPE_SECRET_KEY": ${{ toJSON(secrets.STRIPE_SECRET_KEY) }},
             "STRIPE_WEBHOOK_SECRET": ${{ toJSON(secrets.STRIPE_WEBHOOK_SECRET)
-            }}, "YOUTUBE_DATA_API_KEY": ${{ toJSON(secrets.YOUTUBE_DATA_API_KEY)
-            }}}
+            }}, "VAPID_PRIVATE_KEY": ${{ toJSON(secrets.VAPID_PRIVATE_KEY) }},
+            "VAPID_SUBJECT": ${{ toJSON(secrets.VAPID_SUBJECT) }},
+            "YOUTUBE_DATA_API_KEY": ${{ toJSON(secrets.YOUTUBE_DATA_API_KEY) }}}
         run: |
           if [ ! -f tools/ci/collect-wrangler-logs.ts ]; then exit 0; fi
           node tools/ci/collect-wrangler-logs.ts --from "$HOME/.config/.wrangler/logs" --out "$RUNNER_TEMP/wrangler-logs"

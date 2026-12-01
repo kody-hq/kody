@@ -224,6 +224,13 @@ type CloudflareConfig = {
 	apiToken?: string
 }
 
+/** True when the send was skipped only because every recipient turned this email off. */
+export function skippedByNotificationPreference(
+	result: GatedTransactionalSendResult,
+) {
+	return 'code' in result && result.code === 'notification_preference_off'
+}
+
 export type GatedTransactionalSendResult =
 	| Awaited<ReturnType<typeof sendCloudflareEmail>>
 	| {
@@ -368,7 +375,11 @@ async function applyNotificationPreferences(input: {
 		try {
 			userId = await findNotificationRecipientUserId(input.db, recipient)
 		} catch (error) {
+			// Without the account, its choice is unknown: locked email still
+			// sends, optional email waits for the next send.
 			console.warn('notification-recipient-lookup-failed', error)
+			if (!emailOptional) kept.push(recipient)
+			continue
 		}
 		if (pushEnv && userId) {
 			await deliverBrowserNotification(pushEnv, {

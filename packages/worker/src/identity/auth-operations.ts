@@ -455,12 +455,20 @@ export async function authenticateWebsite({
 				body !== null &&
 				(body as Record<string, unknown>).marketingEmailOptIn === true
 			) {
-				await setNotificationPreferences(env.APP_DB, {
-					userId: stableUserId,
-					changes: [{ kind: 'newsletter', channel: 'email', enabled: true }],
-					source: 'signup',
-					now: new Date(createdAt),
-				})
+				try {
+					await setNotificationPreferences(env.APP_DB, {
+						userId: stableUserId,
+						changes: [{ kind: 'newsletter', channel: 'email', enabled: true }],
+						source: 'signup',
+						now: new Date(createdAt),
+					})
+				} catch (error) {
+					// Undo the half-made account so a retry signs up from scratch.
+					await env.APP_DB.prepare('DELETE FROM users WHERE id = ?')
+						.bind(createdUser.id)
+						.run()
+					throw error
+				}
 			}
 		} catch (error) {
 			const uniqueField = getUniqueConstraintField(error)

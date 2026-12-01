@@ -6,7 +6,10 @@ import {
 	buildKeepPackageEmail,
 	buildSecondAgentEmail,
 } from '#app/email/messages.ts'
-import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
+import {
+	sendGatedTransactionalEmail,
+	skippedByNotificationPreference,
+} from '#worker/email/transactional-send-policy.ts'
 import {
 	normalizeReferralCode,
 	referralSharePath,
@@ -42,7 +45,8 @@ import {
 	tipsUnsubscribeHeaders,
 	tipsUnsubscribeLabel,
 } from '#worker/usage/tips-unsubscribe.ts'
-import { isNotificationEnabled } from '#worker/notifications/preferences.ts'
+import { enabledNotificationChannels } from '#worker/notifications/preferences.ts'
+import type { NotificationKind } from '#universal/notification-catalog.ts'
 import { getOrgById } from '#worker/orgs/repo.ts'
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -323,10 +327,9 @@ async function evaluateAndMaybeSendOneUser(input: {
 		}
 		if (
 			decision.template != null &&
-			!(await isNotificationEnabled(input.env.APP_DB, {
+			!(await campaignDelivers(input.env.APP_DB, {
 				userId: input.user.stable_user_id,
 				kind: campaignKindForTemplate(decision.template),
-				channel: 'email',
 			}))
 		) {
 			await persistDecision({
@@ -481,7 +484,7 @@ async function sendClaimedCampaignEmail(input: {
 		})
 		return false
 	}
-	if (!sendResult.ok) {
+	if (!sendResult.ok && !skippedByNotificationPreference(sendResult)) {
 		console.warn('usage-campaign-send-skipped', {
 			state: input.decision.state,
 			reason: sendResult.error ?? 'unconfigured',
@@ -504,6 +507,15 @@ async function sendClaimedCampaignEmail(input: {
 		sent: true,
 	})
 	return true
+}
+
+/** A campaign goes out when the person has its Email or Browser channel on. */
+async function campaignDelivers(
+	db: D1Database,
+	input: { userId: string; kind: NotificationKind },
+) {
+	const channels = await enabledNotificationChannels(db, input)
+	return channels.has('email') || channels.has('browser')
 }
 
 async function persistDecision(input: {
