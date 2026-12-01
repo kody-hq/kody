@@ -1710,12 +1710,20 @@ test('a package whose earlier attempts never finished is recorded as failed and 
 	const attemptKey = `package-codemod-attempt:${result.runId}:${pkg.id}`
 	expect(deleteSpy).toHaveBeenCalledWith(attemptKey)
 
+	// The ledger clips oversized summaries, so a replayed row may hold text
+	// that is not valid JSON.
+	await env.APP_DB.prepare(
+		'UPDATE package_codemod_run_items SET check_summary_json = ? WHERE run_id = ?',
+	)
+		.bind('{"ok":false,"newFailures":["clipped', result.runId)
+		.run()
 	const retried = await step(env, {
 		mode: 'dry-run',
 		codemodId: explicitWebhookUrlSecretVerificationCodemodId,
 		runId: result.runId,
 	})
-	expect(retried.items).toEqual([])
+	expect(retried.items).toEqual(result.items)
+	expect(retried.runSummary).toEqual({ failed: 1 })
 	expect(mocks.loadPackageSourceBySourceId).not.toHaveBeenCalled()
 })
 
@@ -1755,6 +1763,15 @@ test('an apply whose publish errors but landed the transform is recorded as appl
 		error: null,
 	})
 	expect(mocks.refreshSavedPackageProjection).toHaveBeenCalledTimes(1)
+
+	const retried = await step(env, {
+		mode: 'apply',
+		runId: landed.runId,
+		filters: { packageIds: [pkg.id] },
+	})
+	expect(retried.items).toEqual(landed.items)
+	expect(retried.runSummary).toEqual({ applied: 1 })
+	expect(mocks.syncArtifactSourceSnapshot).toHaveBeenCalledTimes(1)
 
 	published = before
 	mocks.syncArtifactSourceSnapshot.mockImplementationOnce(async () => {
@@ -1807,4 +1824,57 @@ test('a step after one that was killed halves the page, then grows back', async 
 		limit: 8,
 		open: false,
 	})
+})
+
+test('a step counts source bytes as UTF-8 for its source budget', async () => {
+	setupMocks()
+	const { env } = createEnv()
+	mocks.listSavedPackagesByUserId.mockResolvedValue(
+		Array.from({ length: 3 }, (_, index) => savedPackage(`pkg-wide-${index}`)),
+	)
+	// Two bytes per character, so each package loads 6 MiB of source.
+	const wide = 'é'.repeat(3 * 1024 * 1024)
+	mockSourcesByIdWith(() => ({ ...cleanFiles(), 'notes.txt': wide }))
+	const first = await step(env, { limit: 10 })
+	expect(first.items.map((item) => item.packageId)).toEqual([
+		'pkg-wide-0',
+		'pkg-wide-1',
+	])
+	expect(first.nextCursor).toBe('pkg-wide-1')
+})
+
+test('a step stops at its time budget and the next step resumes after the last finished package', async () => {
+	setupMocks()
+	const { env } = createEnv()
+	mocks.listSavedPackagesByUserId.mockResolvedValue(
+		Array.from({ length: 5 }, (_, index) => savedPackage(`pkg-slow-${index}`)),
+	)
+	let now = 0
+	const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+	mockSourcesByIdWith(() => {
+		now += 6_000
+		return cleanFiles()
+	})
+	try {
+		const first = await step(env, { limit: 10 })
+		expect(first.items.map((item) => item.packageId)).toEqual([
+			'pkg-slow-0',
+			'pkg-slow-1',
+			'pkg-slow-2',
+		])
+		expect(first.nextCursor).toBe('pkg-slow-2')
+		const second = await step(env, {
+			runId: first.runId,
+			cursor: first.nextCursor,
+			limit: 10,
+		})
+		expect(second.items.map((item) => item.packageId)).toEqual([
+			'pkg-slow-3',
+			'pkg-slow-4',
+		])
+		expect(second.nextCursor).toBeNull()
+		expect(second.runSummary).toEqual({ clean: 5 })
+	} finally {
+		clock.mockRestore()
+	}
 })

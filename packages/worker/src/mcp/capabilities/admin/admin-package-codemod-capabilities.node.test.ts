@@ -64,6 +64,7 @@ function stepResult(
 		items: [],
 		nextCursor,
 		summary: {},
+		runSummary: {},
 		limit: 5,
 	}
 }

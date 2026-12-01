@@ -72,7 +72,15 @@ export const packageCodemodStepResultSchema = z.object({
 		.int()
 		.positive()
 		.describe(
-			'Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit.',
+			'Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished.',
+		),
+	runSummary: z
+		.partialRecord(
+			packageCodemodItemStatusSchema,
+			z.number().int().nonnegative(),
+		)
+		.describe(
+			'Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried.',
 		),
 	nextStep: z
 		.string()

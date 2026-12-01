@@ -1,4 +1,5 @@
 import { nextState } from '@kody-internal/shared/state-machine.ts'
+import { utf8ByteLength } from '@kody-internal/shared/backup-restore-safety.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -35,8 +36,10 @@ import {
 	updatePackageCodemodRunItem,
 	updatePackageCodemodRunFilters,
 	updatePackageCodemodRunStatus,
+	type PackageCodemodRunItemRecord,
 	type PackageCodemodRunRecord,
-	hasPackageCodemodRunItemForPackage,
+	countPackageCodemodRunItemsByStatus,
+	getPackageCodemodRunItemForPackage,
 } from './ledger.ts'
 import { getPackageCodemodById } from './registry.ts'
 import { packageCodemodRunState } from './package-codemod-run-state.ts'
@@ -54,7 +57,10 @@ import type {
 	PackageCodemodContext,
 	PackageCodemodFinding,
 } from './types.ts'
-import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	parseJsonText,
+	reportHandledError,
+} from '#worker/outbound/typed-failure.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -116,7 +122,11 @@ export type PackageCodemodRunStepResult = {
 	summary: Partial<Record<PackageCodemodItemStatus, number>>
 	/** Page size this step used; can be below the requested limit. */
 	limit: number
+	/** Item counts by status for the whole run so far, read from the ledger. */
+	runSummary: Partial<Record<PackageCodemodItemStatus, number>>
 }
+
+type PackageCodemodPageResult = Omit<PackageCodemodRunStepResult, 'runSummary'>
 
 type PersistedItemResult = PackageCodemodRunItemResult & {
 	revertSnapshotKey?: string | null
@@ -130,6 +140,14 @@ const heavyDefaultStepLimit = 5
 const heavyMaxStepLimit = 10
 const fleetScanPageSize = 50
 const maxFleetPagesPerStep = 5
+/**
+ * Per-step work budget. A step stops taking new packages once it has spent
+ * this long or loaded this much published source, and returns a cursor at the
+ * last package it finished, so one step never outgrows the API isolate's CPU
+ * or memory no matter how large the packages on its page are.
+ */
+export const packageCodemodStepTimeBudgetMs = 15_000
+export const packageCodemodStepSourceByteBudget = 8 * 1024 * 1024
 const revertSnapshotTtlSeconds = 90 * 24 * 60 * 60
 
 type CodemodRevertSnapshot = {
@@ -284,6 +302,43 @@ function emptyItemResult(input: {
 		revertSnapshotKey: input.revertSnapshotKey ?? null,
 		ownerDetail: input.ownerDetail ?? null,
 	}
+}
+
+function sourceByteLength(files: Record<string, string>) {
+	let bytes = 0
+	for (const content of Object.values(files)) bytes += utf8ByteLength(content)
+	return bytes
+}
+
+function recordedItemToPublicItem(
+	record: PackageCodemodRunItemRecord,
+): PackageCodemodRunItemResult {
+	return {
+		itemId: record.id,
+		userId: record.userId,
+		packageId: record.packageId,
+		kodyId: record.kodyId,
+		status: record.status as PackageCodemodItemStatus,
+		changedPaths: record.changedPaths,
+		findings: record.findings,
+		beforeCommit: record.beforeCommit,
+		afterCommit: record.afterCommit,
+		checkSummary: parseRecordedCheckSummary(record.checkSummaryJson),
+		error: record.error,
+	}
+}
+
+// The ledger clips oversized summaries, so a stored value may not parse.
+function parseRecordedCheckSummary(
+	json: string | null,
+): PackageCodemodRunItemResult['checkSummary'] {
+	if (json == null) return null
+	const parsed = parseJsonText(json)
+	if (parsed.kind === 'ok') {
+		return parsed.value as PackageCodemodRunItemResult['checkSummary']
+	}
+	reportHandledError('package-codemod-recorded-check-summary', parsed.message)
+	return null
 }
 
 function toPublicItem(item: PersistedItemResult): PackageCodemodRunItemResult {
@@ -969,6 +1024,7 @@ async function processPackageForMode(input: {
 	runId: string
 	waitUntil?: (promise: Promise<unknown>) => void
 	subscriptionCache: ReturnType<typeof createPackageCodemodSubscriptionCache>
+	chargeSourceBytes: (bytes: number) => void
 }): Promise<PersistedItemResult> {
 	const loaded = await loadPackageSourceBySourceId({
 		env: input.env,
@@ -976,6 +1032,7 @@ async function processPackageForMode(input: {
 		userId: input.savedPackage.userId,
 		sourceId: input.savedPackage.sourceId,
 	})
+	input.chargeSourceBytes(sourceByteLength(loaded.files))
 	const publishedCommit = loaded.source.published_commit
 	if (publishedCommit == null) {
 		return emptyItemResult({
@@ -1274,7 +1331,7 @@ async function processRevertStep(input: {
 	limit: number
 	waitUntil?: (promise: Promise<unknown>) => void
 	subscriptionCache: ReturnType<typeof createPackageCodemodSubscriptionCache>
-}): Promise<PackageCodemodRunStepResult> {
+}): Promise<PackageCodemodPageResult> {
 	if (!input.run.revertOfRunId) {
 		throw new Error('revert mode requires revertOfRunId on the run.')
 	}
@@ -1768,7 +1825,7 @@ async function closeAdaptiveStepLimit(input: {
 	)
 }
 
-export async function runPackageCodemodStep(input: {
+type PackageCodemodStepInput = {
 	env: Env
 	baseUrl: string
 	initiatedByUserId: string
@@ -1781,7 +1838,22 @@ export async function runPackageCodemodStep(input: {
 	limit?: number
 	revertOfRunId?: string
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<PackageCodemodRunStepResult> {
+}
+
+export async function runPackageCodemodStep(
+	input: PackageCodemodStepInput,
+): Promise<PackageCodemodRunStepResult> {
+	const page = await runPackageCodemodPage(input)
+	const runSummary = (await countPackageCodemodRunItemsByStatus(
+		input.env.APP_DB,
+		page.runId,
+	)) as PackageCodemodRunStepResult['runSummary']
+	return { ...page, runSummary }
+}
+
+async function runPackageCodemodPage(
+	input: PackageCodemodStepInput,
+): Promise<PackageCodemodPageResult> {
 	const codemod = getPackageCodemodById(input.codemodId)
 	if (!codemod) {
 		throw new McpCallerError(`Unknown package codemod "${input.codemodId}".`)
@@ -1842,27 +1914,48 @@ export async function runPackageCodemodStep(input: {
 		})
 		const filters = input.filters ?? parseStoredFiltersJson(run.filtersJson)
 		const excluded = new Set(filters.excludePackageIds ?? [])
-		const { packages, nextCursor } = await listCandidatePackages({
-			env: input.env,
-			scope: input.scope,
-			filters,
-			cursor: input.cursor ?? null,
-			limit: stepLimit,
-		})
+		const { packages, nextCursor: listedNextCursor } =
+			await listCandidatePackages({
+				env: input.env,
+				scope: input.scope,
+				filters,
+				cursor: input.cursor ?? null,
+				limit: stepLimit,
+			})
 		const items: Array<PackageCodemodRunItemResult> = []
 		const summary: Partial<Record<PackageCodemodItemStatus, number>> = {}
+		const startedAt = Date.now()
+		let sourceBytes = 0
+		const chargeSourceBytes = (bytes: number) => {
+			sourceBytes += bytes
+		}
+		let lastFinishedPackageId: string | null = null
+		let budgetCursor: string | null = null
 		for (const savedPackage of packages) {
+			if (
+				lastFinishedPackageId != null &&
+				(Date.now() - startedAt >= packageCodemodStepTimeBudgetMs ||
+					sourceBytes >= packageCodemodStepSourceByteBudget)
+			) {
+				budgetCursor = lastFinishedPackageId
+				break
+			}
+			lastFinishedPackageId = savedPackage.id
 			let result: PersistedItemResult
 			// Read-only modes only: an interrupted apply may already have
 			// published, so it must not be recorded as a plain failure.
 			const tracksAttempts = input.mode !== 'apply'
-			if (
-				tracksAttempts &&
-				(await hasPackageCodemodRunItemForPackage(input.env.APP_DB, {
-					runId: run.id,
-					packageId: savedPackage.id,
-				}))
-			) {
+			// Any recorded item means an earlier attempt finished this package.
+			const recorded = await getPackageCodemodRunItemForPackage(
+				input.env.APP_DB,
+				{ runId: run.id, packageId: savedPackage.id },
+			)
+			if (recorded != null) {
+				// A retried page returns what an earlier attempt recorded, so a
+				// pager that counts items still sees every package once.
+				const item = recordedItemToPublicItem(recorded)
+				items.push(item)
+				incrementSummary(summary, item.status)
 				continue
 			}
 			if (excluded.has(savedPackage.id)) {
@@ -1915,6 +2008,7 @@ export async function runPackageCodemodStep(input: {
 					runId: run.id,
 					waitUntil: input.waitUntil,
 					subscriptionCache,
+					chargeSourceBytes,
 				})
 			} catch (error) {
 				reportHandledError('run-package-codemod-step-item', error)
@@ -1942,6 +2036,7 @@ export async function runPackageCodemodStep(input: {
 			runId: run.id,
 			limit: stepLimit,
 		})
+		const nextCursor = budgetCursor ?? listedNextCursor
 		if (nextCursor == null) {
 			nextState(packageCodemodRunState, run.status, { type: 'COMPLETE' })
 			await updatePackageCodemodRunStatus(input.env.APP_DB, {
