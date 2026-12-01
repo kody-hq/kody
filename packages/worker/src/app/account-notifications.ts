@@ -83,8 +83,18 @@ export async function registerBrowserPushSubscription(input: {
 	if (!isAllowedPushEndpoint(input.endpoint)) {
 		throw new Error('This browser uses a push service Kody does not support.')
 	}
+	const replaced =
+		input.replacesEndpoint && input.replacesEndpoint !== input.endpoint
+			? await input.env.APP_DB.prepare(
+					'SELECT enabled FROM browser_push_subscriptions WHERE user_id = ? AND endpoint = ?',
+				)
+					.bind(input.userId, input.replacesEndpoint)
+					.first<{ enabled: number }>()
+			: null
 	const device = await saveBrowserPushSubscription(input.env.APP_DB, {
 		userId: input.userId,
+		// A renewal keeps the device switch the user set.
+		enabled: replaced ? replaced.enabled === 1 : true,
 		endpoint: input.endpoint,
 		p256dh: input.p256dh,
 		auth: input.auth,

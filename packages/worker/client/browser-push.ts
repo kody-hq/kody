@@ -72,6 +72,10 @@ export async function subscribeThisBrowser(
 		userVisibleOnly: true,
 		applicationServerKey: key,
 	})
+	return subscriptionKeys(subscription)
+}
+
+function subscriptionKeys(subscription: PushSubscription): BrowserPushKeys {
 	const json = subscription.toJSON()
 	if (!json.endpoint || !json.keys?.p256dh || !json.keys.auth) {
 		throw new Error('This browser returned an incomplete push subscription.')
@@ -86,11 +90,13 @@ export async function subscribeThisBrowser(
 /**
  * After the server key changes, a browser's old subscription stops receiving
  * push. When permission is already granted, subscribe again with the current
- * key (no prompt) and return the new keys plus the endpoint they replace.
+ * key (no prompt) and return the new keys plus the endpoint they replace. A
+ * current-key subscription the server does not list is returned as is.
  */
 export async function refreshBrowserPushSubscription(
 	vapidPublicKey: string,
-): Promise<(BrowserPushKeys & { replacesEndpoint: string }) | null> {
+	registeredEndpoints: ReadonlyArray<string>,
+): Promise<(BrowserPushKeys & { replacesEndpoint?: string }) | null> {
 	if (
 		browserPushSupport() !== 'supported' ||
 		Notification.permission !== 'granted'
@@ -101,14 +107,42 @@ export async function refreshBrowserPushSubscription(
 		browserPushWorkerPath,
 	)
 	const subscription = await registration?.pushManager.getSubscription()
-	if (
-		!subscription ||
-		sameKey(subscription, applicationServerKey(vapidPublicKey))
-	) {
-		return null
+	if (!subscription) return null
+	if (sameKey(subscription, applicationServerKey(vapidPublicKey))) {
+		// Only retry a renewal this browser started, so a subscription another
+		// account here owns, or a removed device, is not claimed again.
+		return pendingRenewal() === subscription.endpoint &&
+			!registeredEndpoints.includes(subscription.endpoint)
+			? subscriptionKeys(subscription)
+			: null
 	}
 	const replacesEndpoint = subscription.endpoint
-	return { ...(await subscribeThisBrowser(vapidPublicKey)), replacesEndpoint }
+	const renewed = await subscribeThisBrowser(vapidPublicKey)
+	try {
+		localStorage.setItem(pendingRenewalKey, renewed.endpoint)
+	} catch {
+		// Without storage a failed renewal waits for Turn on this browser.
+	}
+	return { ...renewed, replacesEndpoint }
+}
+
+const pendingRenewalKey = 'kody-browser-push-renewal'
+
+function pendingRenewal() {
+	try {
+		return localStorage.getItem(pendingRenewalKey)
+	} catch {
+		return null
+	}
+}
+
+/** Call once the server has saved a renewed subscription. */
+export function finishBrowserPushRenewal() {
+	try {
+		localStorage.removeItem(pendingRenewalKey)
+	} catch {
+		// Storage can be unavailable; the next load just checks again.
+	}
 }
 
 function sameKey(subscription: PushSubscription, key: Uint8Array) {

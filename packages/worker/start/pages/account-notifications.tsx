@@ -18,6 +18,7 @@ import {
 import {
 	browserPushSupport,
 	currentBrowserPushEndpoint,
+	finishBrowserPushRenewal,
 	refreshBrowserPushSubscription,
 	subscribeThisBrowser,
 	type BrowserPushSupport,
@@ -277,6 +278,7 @@ type CellChange = {
 	readonly kind: NotificationKind
 	readonly channel: NotificationChannel
 	readonly value: 'on' | 'off'
+	readonly previous: 'on' | 'off'
 }
 
 function applyCells(
@@ -299,10 +301,7 @@ function revertCells(
 		settings,
 		changes
 			.filter(({ kind, channel, value }) => settings[kind]?.[channel] === value)
-			.map((change) => ({
-				...change,
-				value: change.value === 'on' ? 'off' : 'on',
-			})),
+			.map((change) => ({ ...change, value: change.previous })),
 	)
 }
 
@@ -345,10 +344,14 @@ export function AccountNotificationsPage({
 				if (!active) return
 				setCurrentEndpoint(endpoint)
 				const refreshed = payload.vapidPublicKey
-					? await refreshBrowserPushSubscription(payload.vapidPublicKey)
+					? await refreshBrowserPushSubscription(
+							payload.vapidPublicKey,
+							payload.devices.map((device) => device.endpoint),
+						)
 					: null
 				if (!refreshed || !active) return
 				const result = await subscribeBrowserPush({ data: refreshed })
+				finishBrowserPushRenewal()
 				if (!active) return
 				setCurrentEndpoint(refreshed.endpoint)
 				setDevices((current) => [
@@ -360,13 +363,15 @@ export function AccountNotificationsPage({
 					result.device,
 				])
 			})
-			.catch(() => {
-				if (active) setCurrentEndpoint(null)
+			.catch((error: unknown) => {
+				if (!active) return
+				setCurrentEndpoint(null)
+				reportError(error, 'Unable to renew notifications for this browser.')
 			})
 		return () => {
 			active = false
 		}
-	}, [payload.vapidPublicKey])
+	}, [payload.vapidPublicKey, payload.devices])
 
 	function reportError(error: unknown, fallback: string) {
 		setFeedback(
@@ -411,7 +416,14 @@ export function AccountNotificationsPage({
 		const permission = wantsThisBrowser
 			? Notification.requestPermission()
 			: null
-		const change = [{ kind, channel, value: enabled ? 'on' : 'off' }] as const
+		const change = [
+			{
+				kind,
+				channel,
+				value: enabled ? 'on' : 'off',
+				previous: enabled ? 'off' : 'on',
+			},
+		] as const
 		setSettings((current) => applyCells(current, change))
 		try {
 			await setNotificationPreference({ data: { kind, channel, enabled } })
@@ -433,12 +445,12 @@ export function AccountNotificationsPage({
 		setFeedback(null)
 		const value = enabled ? 'on' : 'off'
 		const change = category.kinds.flatMap((kind) =>
-			notificationChannels
-				.filter((channel) => {
-					const cell = settings[kind.id]?.[channel]
-					return cell === 'on' || cell === 'off'
-				})
-				.map((channel) => ({ kind: kind.id, channel, value }) as const),
+			notificationChannels.flatMap((channel) => {
+				const previous = settings[kind.id]?.[channel]
+				return previous === 'on' || previous === 'off'
+					? [{ kind: kind.id, channel, value, previous } as const]
+					: []
+			}),
 		)
 		setSettings((current) => applyCells(current, change))
 		try {

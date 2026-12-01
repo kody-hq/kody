@@ -58,21 +58,23 @@ export async function saveBrowserPushSubscription(
 		p256dh: string
 		auth: string
 		label: string
+		enabled?: boolean
 		now?: Date
 	},
 ): Promise<BrowserPushDevice> {
+	const enabled = input.enabled === false ? 0 : 1
 	const now = (input.now ?? new Date()).toISOString()
 	const row = await db
 		.prepare(
 			`INSERT INTO browser_push_subscriptions
 				(id, user_id, endpoint, p256dh, auth, label, enabled, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT (endpoint) DO UPDATE SET
 				user_id = excluded.user_id,
 				p256dh = excluded.p256dh,
 				auth = excluded.auth,
 				label = excluded.label,
-				enabled = 1,
+				enabled = excluded.enabled,
 				updated_at = excluded.updated_at
 			 RETURNING *`,
 		)
@@ -83,6 +85,7 @@ export async function saveBrowserPushSubscription(
 			input.p256dh,
 			input.auth,
 			input.label.slice(0, 120),
+			enabled,
 			now,
 			now,
 		)
