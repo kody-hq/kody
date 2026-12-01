@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
+import { stackCss } from '../components/layout.tsx'
 import { publicAsset } from '../public-assets.ts'
 import type { CSSProperties } from 'react'
 import { SiteLink } from '../components/site-link.tsx'
@@ -130,30 +131,30 @@ export function WithAgentRoute({ agent }: { agent: WithAgent }) {
 function renderStep(step: WithAgentStep, index: number) {
 	return (
 		<li key={index}>
-			<p>{step.text}</p>
-			{step.prompt ? (
-				<div css={stepPromptCss}>{renderPromptButton()}</div>
-			) : null}
-			{step.link ? (
-				<SiteLink href={step.link.href} css={stepLinkCss}>
-					{step.link.label} <span aria-hidden="true">↗</span>
-				</SiteLink>
-			) : null}
-			{step.code ? (
-				<div css={codeRowCss}>
-					<pre>
-						<code>{step.code}</code>
-					</pre>
-					<CopyTextButton
-						value={step.code}
-						variant="ghost"
-						size="sm"
-						idleLabel="Copy"
-						copiedLabel="Copied"
-						ariaLabel={`Copy step ${index + 1}`}
-					/>
-				</div>
-			) : null}
+			<div css={stepBodyCss}>
+				<p>{step.text}</p>
+				{step.prompt ? <div>{renderPromptButton()}</div> : null}
+				{step.link ? (
+					<SiteLink href={step.link.href} css={stepLinkCss}>
+						{step.link.label} <span aria-hidden="true">↗</span>
+					</SiteLink>
+				) : null}
+				{step.code ? (
+					<div css={codeRowCss}>
+						<pre>
+							<code>{step.code}</code>
+						</pre>
+						<CopyTextButton
+							value={step.code}
+							variant="ghost"
+							size="sm"
+							idleLabel="Copy"
+							copiedLabel="Copied"
+							ariaLabel={`Copy step ${index + 1}`}
+						/>
+					</div>
+				) : null}
+			</div>
 		</li>
 	)
 }
@@ -197,6 +198,8 @@ const agentMaskCss = {
 const pageCss = {
 	maxWidth: '50rem',
 	marginInline: 'auto',
+	display: 'grid',
+	gap: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
 	padding: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) ${pageGutter} clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 }
 
@@ -204,8 +207,9 @@ const headCss = {
 	...pageHeadCss,
 	display: 'grid',
 	justifyItems: 'center',
+	gap: spacing.lg,
 	'& h1': {
-		margin: `${spacing.lg} 0 0`,
+		margin: 0,
 		fontSize: 'clamp(2.1rem, 5vw, 3.2rem)',
 		fontWeight: 760,
 		letterSpacing: '-0.028em',
@@ -214,7 +218,7 @@ const headCss = {
 	},
 	'& h1 em': { fontStyle: 'normal', color: colors.primaryText },
 	'& > p': {
-		margin: `${spacing.md} 0 0`,
+		margin: 0,
 		maxWidth: '38rem',
 		fontSize: '1.1rem',
 		lineHeight: 1.55,
@@ -234,7 +238,6 @@ const videoCss = {
 	position: 'relative' as const,
 	width: '100%',
 	aspectRatio: '16 / 9',
-	marginTop: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
 	backgroundColor: '#000',
 	border: `1px solid ${colors.border}`,
 	borderRadius: '1.25rem',
@@ -250,19 +253,19 @@ const sectionHeadingCss = {
 }
 
 const sectionCss = {
-	marginTop: `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.lg}))`,
+	...stackCss('lg'),
 	'& h2': sectionHeadingCss,
 }
 
 const connectCss = {
-	marginTop: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
+	...stackCss('lg'),
 	padding: `clamp(${spacing.lg}, 3vw, ${spacing.xl})`,
 	border: `1px solid ${colors.border}`,
 	borderRadius: '1.25rem',
 	background: colors.surface,
 	'& h2': sectionHeadingCss,
 	'& ol': {
-		margin: `${spacing.lg} 0 0`,
+		margin: 0,
 		paddingLeft: spacing.lg,
 		display: 'grid',
 		// An auto track sizes to the longest command, so the field and Copy
@@ -282,7 +285,6 @@ const primaryActionCss = {
 	display: 'grid',
 	justifyItems: 'start',
 	gap: spacing.md,
-	marginTop: spacing.lg,
 	'& p': {
 		margin: 0,
 		maxWidth: '38rem',
@@ -297,7 +299,7 @@ const primaryActionButtonCss = {
 }
 
 const alternativeTitleCss = {
-	margin: `${spacing.lg} 0 0`,
+	margin: 0,
 	paddingTop: spacing.lg,
 	borderTop: `1px solid ${colors.border}`,
 	fontSize: '1rem',
@@ -307,7 +309,6 @@ const alternativeTitleCss = {
 
 const stepLinkCss = {
 	display: 'inline-block',
-	marginTop: spacing.sm,
 	fontWeight: 600,
 	color: colors.primaryText,
 	textDecoration: 'none',
@@ -319,7 +320,7 @@ const codeRowCss = {
 	gridTemplateColumns: 'minmax(0, 1fr) auto',
 	alignItems: 'start',
 	gap: spacing.sm,
-	marginTop: spacing.sm,
+	justifySelf: 'stretch',
 	minWidth: 0,
 	'& pre': {
 		minWidth: 0,
@@ -334,14 +335,12 @@ const codeRowCss = {
 	},
 }
 
+const stepBodyCss = stackCss('sm', 'start')
+
 const genericNoteCss = {
-	margin: `${spacing.sm} 0 0`,
+	margin: 0,
 	color: colors.textMuted,
 	lineHeight: 1.55,
-}
-
-const stepPromptCss = {
-	marginTop: spacing.sm,
 }
 
 const promptCss = {
@@ -349,21 +348,20 @@ const promptCss = {
 	flexWrap: 'wrap' as const,
 	alignItems: 'center',
 	gap: `${spacing.md} ${spacing.md}`,
-	marginTop: spacing.lg,
 	paddingTop: spacing.lg,
 	borderTop: `1px solid ${colors.border}`,
 	'& p': { margin: 0, color: colors.textMuted },
 }
 
 const moreCss = {
-	margin: `${spacing.md} 0 0`,
+	margin: 0,
 	fontSize: '0.95rem',
 	'& a': { color: colors.primaryText, fontWeight: 550 },
 }
 
 const primitivesCss = {
 	listStyle: 'none',
-	margin: `${spacing.lg} 0 0`,
+	margin: 0,
 	padding: 0,
 	display: 'grid',
 	gap: `${spacing.md} ${spacing.lg}`,
@@ -376,21 +374,22 @@ const primitivesCss = {
 		textDecoration: 'none',
 		'&:hover': { color: colors.primaryText },
 	},
+	'& li': stackCss('xs'),
 	'& p': {
-		margin: `${spacing.xs} 0 0`,
+		margin: 0,
 		color: colors.textMuted,
 		lineHeight: 1.5,
 	},
 }
 
 const teamLeadCss = {
-	margin: `${spacing.sm} 0 0`,
+	margin: 0,
 	color: colors.textMuted,
 }
 
 const othersCss = {
 	listStyle: 'none',
-	margin: `${spacing.lg} 0 0`,
+	margin: 0,
 	padding: 0,
 	display: 'flex',
 	flexWrap: 'wrap' as const,

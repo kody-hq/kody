@@ -144,7 +144,6 @@ export function SlackPage() {
 					<Button
 						size="sm"
 						variant="secondary"
-						className="run-button"
 						type="button"
 						disabled={included.length === 0}
 						onClick={() => {
@@ -280,13 +279,16 @@ const pageCss = {
 		outline: '3px solid light-dark(#b87930, var(--color-field-border))',
 		outlineOffset: '4px',
 	},
+	'& .hero': {
+		display: 'grid',
+		gap: spacing.xl,
+		paddingBottom: spacing['2xl'],
+	},
 	'& .hero-copy': {
 		display: 'flex',
 		alignItems: 'center',
 		justifyContent: 'space-between',
 		gap: spacing['2xl'],
-		marginTop: spacing.xl,
-		marginBottom: spacing['2xl'],
 	},
 	'& .hero-copy p': {
 		maxWidth: '620px',
@@ -315,16 +317,19 @@ const pageCss = {
 		gridTemplateColumns: '300px minmax(0, 1fr)',
 	},
 	'& .sources': {
+		display: 'grid',
+		alignContent: 'start',
+		gap: spacing.md,
 		padding: spacing.lg,
 		background: 'light-dark(#edf0e9, var(--color-surface))',
 		borderRight: '1px solid light-dark(#ccd5d2, var(--color-border))',
 	},
-	'& .sources h2': { fontSize: '1.25rem', marginBottom: spacing.sm },
+	'& .sources h2': { fontSize: '1.25rem' },
 	'& .sources p': {
 		fontSize: '0.85rem',
 		color: 'light-dark(#51645d, var(--color-text-muted))',
 	},
-	'& .source-list': { display: 'grid', gap: spacing.sm, marginTop: spacing.lg },
+	'& .source-list': { display: 'grid', gap: spacing.sm },
 	'& .source-list button': {
 		display: 'flex',
 		alignItems: 'center',
@@ -356,7 +361,6 @@ const pageCss = {
 		placeItems: 'center',
 		borderRadius: '3px',
 	},
-	'& .rule': { marginTop: spacing.lg },
 	'& .channel': {
 		minWidth: 0,
 		display: 'flex',
@@ -392,7 +396,13 @@ const pageCss = {
 		fontSize: '1.5rem',
 		fontWeight: 700,
 	},
-	'& .message-content': { minWidth: 0, fontSize: '0.9rem' },
+	'& .message-content': {
+		display: 'grid',
+		alignContent: 'start',
+		gap: spacing.md,
+		minWidth: 0,
+		fontSize: '0.9rem',
+	},
 	'& .app-label': {
 		fontSize: '0.65rem',
 		background: 'light-dark(#e7eae4, var(--color-background))',
@@ -400,19 +410,25 @@ const pageCss = {
 		marginLeft: spacing.sm,
 		borderRadius: '3px',
 	},
-	'& .message-title': { marginTop: spacing.md, fontWeight: 600 },
-	'& .message ul': { padding: 0, listStyle: 'none', margin: `${spacing.md} 0` },
+	'& .message-title': { fontWeight: 600 },
+	'& .message ul': {
+		display: 'grid',
+		gap: spacing.lg,
+		padding: 0,
+		listStyle: 'none',
+		margin: 0,
+	},
 	'& .message li': {
 		paddingLeft: spacing.md,
 		borderLeft: '3px solid light-dark(#bad480, var(--color-border))',
-		marginBottom: spacing.lg,
+		display: 'grid',
+		gap: spacing.xs,
 	},
-	'& .message li p': { lineHeight: 1.5, marginTop: spacing.xs },
+	'& .message li p': { lineHeight: 1.5 },
 	'& .source-reference': {
 		display: 'block',
 		color: 'light-dark(#31695c, var(--color-text-muted))',
 		fontSize: '0.75rem',
-		marginTop: spacing.sm,
 		overflowWrap: 'anywhere' as const,
 	},
 	'& .preview-footer': {
@@ -428,8 +444,14 @@ const pageCss = {
 		gap: `${spacing.xl} calc(${spacing['2xl']} + ${spacing.md})`,
 		paddingBlock: `calc(${spacing['2xl']} + ${spacing.xl})`,
 	},
-	'& .checkpoint-copy p': { marginTop: spacing.md, color: colors.textMuted },
-	'& .run-button': { marginTop: spacing.lg },
+	'& .checkpoint-copy': {
+		display: 'grid',
+		gap: spacing.md,
+		alignContent: 'start',
+		justifyItems: 'start',
+	},
+	'& .checkpoint-copy > *': { margin: 0 },
+	'& .checkpoint-copy p': { color: colors.textMuted },
 	'& .run-log': {
 		borderTop: `2px solid ${colors.text}`,
 		paddingTop: spacing.sm,
@@ -458,6 +480,8 @@ const pageCss = {
 		color: colors.textMuted,
 	},
 	'& .build': {
+		display: 'grid',
+		gap: spacing.xl,
 		borderTop: `1px solid ${colors.border}`,
 		paddingBlock: spacing['2xl'],
 	},
@@ -465,7 +489,7 @@ const pageCss = {
 		listStyle: 'none',
 		counterReset: 'step',
 		padding: 0,
-		margin: `${spacing.xl} 0 0`,
+		margin: 0,
 	},
 	'& .build li': {
 		counterIncrement: 'step',
@@ -489,7 +513,13 @@ const pageCss = {
 		gap: `calc(${spacing['2xl']} + ${spacing.md})`,
 		paddingBlock: `${spacing.xl} calc(${spacing['2xl']} + ${spacing.md})`,
 	},
-	'& .choice p': { marginBottom: spacing.md, color: colors.textMuted },
+	'& .choice > div, & .start > div:first-of-type': {
+		display: 'grid',
+		gap: spacing.md,
+		alignContent: 'start',
+		justifyItems: 'start',
+	},
+	'& .choice p': { color: colors.textMuted },
 	'& .start': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1fr',
@@ -499,14 +529,16 @@ const pageCss = {
 		scrollMarginTop: '6rem',
 	},
 	'& .start p': {
-		marginBlock: `${spacing.md} ${spacing.lg}`,
 		color: colors.textMuted,
 	},
 	'& .prompt': {
+		display: 'grid',
+		gap: spacing.lg,
+		justifyItems: 'start',
 		borderLeft: '3px solid light-dark(#315c4d, var(--color-border))',
 		paddingLeft: spacing.lg,
 	},
-	'& blockquote': { margin: `0 0 ${spacing.lg}`, lineHeight: 1.75 },
+	'& blockquote': { margin: 0, lineHeight: 1.75 },
 	'& .reading': {
 		display: 'flex',
 		flexWrap: 'wrap' as const,
@@ -536,7 +568,6 @@ const pageCss = {
 		'& .source-list': {
 			gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
 			gap: spacing.xs,
-			marginTop: spacing.md,
 		},
 		'& .source-list button': {
 			flexDirection: 'column' as const,
@@ -545,7 +576,6 @@ const pageCss = {
 			padding: spacing.sm,
 			gap: spacing.sm,
 		},
-		'& .rule': { marginTop: spacing.md },
 		'& .message': { padding: spacing.lg, gap: spacing.sm },
 		'& .message-content': { fontSize: '0.8rem' },
 		'& .channel-heading': { padding: `${spacing.md} ${spacing.lg}` },

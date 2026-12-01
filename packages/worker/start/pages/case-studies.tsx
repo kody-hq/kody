@@ -71,12 +71,16 @@ export function CaseStudiesRoute() {
 }
 
 const pageCss: CSSObject = {
+	display: 'grid',
+	gap: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
 	maxWidth: articleMeasure,
 	marginInline: 'auto',
 	padding: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) ${pageGutter} clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 }
 
 const headCss: CSSObject = {
+	display: 'grid',
+	gap: spacing.md,
 	...pageHeadCss,
 	'& h1': {
 		margin: 0,
@@ -87,7 +91,7 @@ const headCss: CSSObject = {
 		textWrap: 'balance' as const,
 	},
 	'& > p': {
-		margin: `${spacing.md} 0 0`,
+		margin: '0 auto',
 		maxWidth: '36rem',
 		fontSize: '1.05rem',
 		lineHeight: 1.55,
@@ -104,7 +108,6 @@ const headCss: CSSObject = {
 }
 
 const listCss: CSSObject = {
-	marginTop: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
 	display: 'grid',
 	gap: `clamp(${spacing['2xl']}, 5vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
 }
@@ -138,6 +141,8 @@ const attributionCss: CSSObject = {
 }
 
 const quoteCss: CSSObject = {
+	display: 'grid',
+	gap: spacing.md,
 	margin: 0,
 	padding: 0,
 	border: 'none',
@@ -147,13 +152,10 @@ const quoteCss: CSSObject = {
 		lineHeight: 1.65,
 		color: colors.text,
 	},
-	'& > p + p': {
-		marginTop: spacing.md,
-	},
 }
 
 const footCss: CSSObject = {
-	marginTop: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
+	margin: 0,
 }
 
 const backLinkCss: CSSObject = {

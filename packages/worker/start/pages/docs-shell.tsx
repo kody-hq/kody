@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { stackCss } from '../components/layout.tsx'
 import {
 	closeDetails,
 	useCloseOnNavigation,
@@ -398,7 +399,7 @@ const docsPagerNextLinkCss = mergeCss(docsPagerLinkCss, {
 
 export const docListCss = {
 	listStyle: 'none',
-	margin: `${spacing.sm} 0 0`,
+	margin: 0,
 	padding: 0,
 	'& li + li': {
 		borderTop: `1px solid ${colors.border}`,
@@ -406,7 +407,8 @@ export const docListCss = {
 } satisfies CSSObject
 
 const docListLinkCss = {
-	display: 'block',
+	display: 'grid',
+	gap: spacing.xs,
 	padding: `${spacing.md} 0`,
 	textDecoration: 'none',
 	color: 'inherit',
@@ -431,15 +433,16 @@ const docListMetaCss = {
 
 const docListSummaryCss = {
 	display: 'block',
-	marginTop: spacing.xs,
 	color: colors.textMuted,
 	fontSize: '0.95rem',
 	lineHeight: 1.5,
 	maxWidth: '62ch',
 } satisfies CSSObject
 
+export const docsGroupCss = stackCss('sm')
+
 export const docsGroupHeadingCss = {
-	margin: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']}) 0 0`,
+	margin: 0,
 	fontSize: '1.05rem',
 	fontWeight: 720,
 	letterSpacing: '0.04em',
