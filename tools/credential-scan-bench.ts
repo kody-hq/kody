@@ -3,12 +3,12 @@ import process from 'node:process'
 import {
 	parseModule,
 	walkAst,
-} from '../packages/worker/src/credentials/module-placeholder-scan.ts'
+} from '#worker/credentials/module-placeholder-scan.ts'
 import {
 	credentialScanMaxAstNodes,
 	planCredentialTreeScan,
 	scanCredentialTreeChunk,
-} from '../packages/worker/src/repo/credential-pattern-check.ts'
+} from '#worker/repo/credential-pattern-check.ts'
 import { isExecutedDirectly } from './node-runtime.ts'
 
 const KiB = 1024

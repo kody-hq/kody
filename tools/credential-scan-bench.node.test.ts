@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { parseModule } from '../packages/worker/src/credentials/module-placeholder-scan.ts'
+import { parseModule } from '#worker/credentials/module-placeholder-scan.ts'
 import { generateServerModule } from './credential-scan-bench.ts'
 
 test('a generated bench module reaches its size and parses', async () => {
