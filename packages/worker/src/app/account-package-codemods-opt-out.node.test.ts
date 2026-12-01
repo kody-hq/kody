@@ -1,4 +1,3 @@
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 
@@ -20,11 +19,13 @@ const { setAccountPackageCodemodsOptOut } =
 	await import('./account-package-codemods-opt-out.ts')
 
 const user = {
-	userId: ownerIdFromStored('owner-1'),
+	userId: 1,
 	username: 'owner',
 	displayName: 'Owner',
 	email: 'owner@example.com',
-} as NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+} as unknown as NonNullable<
+	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+>
 
 beforeEach(() => {
 	vi.clearAllMocks()

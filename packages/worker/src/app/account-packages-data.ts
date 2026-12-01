@@ -211,7 +211,7 @@ function toListItem(
 		hasApp: record.hasApp,
 		sourceId: record.sourceId,
 		lockedAt: record.lockedAt,
-		codemodsOptedOutAt: record.codemodsOptedOutAt,
+		codemodsOptedOutAt: record.codemodsOptedOutAt ?? null,
 		createdAt: record.createdAt,
 		updatedAt: record.updatedAt,
 		hidden: record.hidden,

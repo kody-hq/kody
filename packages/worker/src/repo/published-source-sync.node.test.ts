@@ -37,34 +37,24 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('./artifacts.ts', () => ({
-	buildArtifactsGitAuth: (...args: Array<unknown>) =>
-		mocks.buildArtifactsGitAuth(...args),
-	buildAuthenticatedArtifactsRemote: (...args: Array<unknown>) =>
-		mocks.buildAuthenticatedArtifactsRemote(...args),
-	hasArtifactsAccess: (...args: Array<unknown>) =>
-		mocks.hasArtifactsAccess(...args),
-	isSnapshotOnlyArtifactsRemote: (...args: Array<unknown>) =>
-		mocks.isSnapshotOnlyArtifactsRemote(...args),
-	resolveArtifactSourceRepo: (...args: Array<unknown>) =>
-		mocks.resolveArtifactSourceRepo(...args),
+	buildArtifactsGitAuth: mocks.buildArtifactsGitAuth,
+	buildAuthenticatedArtifactsRemote: mocks.buildAuthenticatedArtifactsRemote,
+	hasArtifactsAccess: mocks.hasArtifactsAccess,
+	isSnapshotOnlyArtifactsRemote: mocks.isSnapshotOnlyArtifactsRemote,
+	resolveArtifactSourceRepo: mocks.resolveArtifactSourceRepo,
 }))
 vi.mock('./artifacts-git-retry.ts', () => ({
-	runArtifactsGitWithRetry: (...args: Array<unknown>) =>
-		mocks.runArtifactsGitWithRetry(...args),
-	wrapArtifactsGitHttpError: (...args: Array<unknown>) =>
-		mocks.wrapArtifactsGitHttpError(...args),
+	runArtifactsGitWithRetry: mocks.runArtifactsGitWithRetry,
+	wrapArtifactsGitHttpError: mocks.wrapArtifactsGitHttpError,
 }))
 vi.mock('./ephemeral-git-workspace.ts', () => ({
-	createEphemeralGitWorkspace: (...args: Array<unknown>) =>
-		mocks.createEphemeralGitWorkspace(...args),
+	createEphemeralGitWorkspace: mocks.createEphemeralGitWorkspace,
 }))
 vi.mock('./entity-sources.ts', () => ({
-	getEntitySourceById: (...args: Array<unknown>) =>
-		mocks.getEntitySourceById(...args),
+	getEntitySourceById: mocks.getEntitySourceById,
 }))
 vi.mock('./isomorphic-git-lazy.ts', () => ({
-	loadIsomorphicGit: (...args: Array<unknown>) =>
-		mocks.loadIsomorphicGit(...args),
+	loadIsomorphicGit: mocks.loadIsomorphicGit,
 }))
 
 const { writePackageCodemodBranch } = await import('./published-source-sync.ts')

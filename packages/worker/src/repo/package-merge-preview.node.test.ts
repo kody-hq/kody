@@ -19,28 +19,21 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('./artifacts.ts', () => ({
-	buildArtifactsGitAuth: (...args: Array<unknown>) =>
-		mocks.buildArtifactsGitAuth(...args),
-	buildAuthenticatedArtifactsRemote: (...args: Array<unknown>) =>
-		mocks.buildAuthenticatedArtifactsRemote(...args),
-	resolveArtifactSourceRepo: (...args: Array<unknown>) =>
-		mocks.resolveArtifactSourceRepo(...args),
+	buildArtifactsGitAuth: mocks.buildArtifactsGitAuth,
+	buildAuthenticatedArtifactsRemote: mocks.buildAuthenticatedArtifactsRemote,
+	resolveArtifactSourceRepo: mocks.resolveArtifactSourceRepo,
 }))
 vi.mock('./ephemeral-git-workspace.ts', () => ({
-	createEphemeralGitWorkspace: (...args: Array<unknown>) =>
-		mocks.createEphemeralGitWorkspace(...args),
+	createEphemeralGitWorkspace: mocks.createEphemeralGitWorkspace,
 }))
 vi.mock('#worker/isomorphic-git-load.ts', () => ({
-	loadIsomorphicGit: (...args: Array<unknown>) =>
-		mocks.loadIsomorphicGit(...args),
+	loadIsomorphicGit: mocks.loadIsomorphicGit,
 }))
 vi.mock('./package-merge-git.ts', () => ({
-	createPackageMergeCandidate: (...args: Array<unknown>) =>
-		mocks.createPackageMergeCandidate(...args),
+	createPackageMergeCandidate: mocks.createPackageMergeCandidate,
 }))
 vi.mock('./repo-session-caller-error.ts', () => ({
-	isRepoSessionRebaseStoppedMessage: (...args: Array<unknown>) =>
-		mocks.isRepoSessionRebaseStoppedMessage(...args),
+	isRepoSessionRebaseStoppedMessage: mocks.isRepoSessionRebaseStoppedMessage,
 }))
 
 const { readPackageMergeCandidateTree } =

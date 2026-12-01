@@ -159,7 +159,7 @@ async function review(
 	}
 	const diffAvailable = publishedFiles !== null && candidateFiles !== null
 	const diff = diffAvailable
-		? await buildPublishCommitDiff(publishedFiles, candidateFiles)
+		? await buildPublishCommitDiff(publishedFiles ?? {}, candidateFiles ?? {})
 		: { files: [], omittedCount: 0 }
 	return {
 		kind: 'detail',
