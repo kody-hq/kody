@@ -158,7 +158,6 @@ export function BusinessRoute() {
 												aria-label="Client interface"
 											>
 												{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- segmented tab inside the illustrated client app */}
-												{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- segmented tab inside the illustrated client app */}
 												<button
 													data-mode="app"
 													type="button"
@@ -169,7 +168,6 @@ export function BusinessRoute() {
 												>
 													App
 												</button>
-												{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- segmented tab inside the illustrated client app */}
 												{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- segmented tab inside the illustrated client app */}
 												<button
 													data-mode="agent"
