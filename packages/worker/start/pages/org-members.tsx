@@ -304,16 +304,14 @@ function OrgMembersContent({
 				<ListWindowMore window={members} />
 			</AccountManagementPanel>
 			{data.canManage ? (
-				<>
-					<OrgMembersInviteLinks
-						clearRevision={inviteRevision}
-						links={data.inviteLinks}
-						teams={data.teams}
-						slug={data.org.slug}
-						queryKey={queryKey}
-						onMessage={(text, tone) => setMessage({ text, tone })}
-					/>
-					<AccountManagementPanel title="Invite by email or username">
+				<OrgMembersInviteLinks
+					clearRevision={inviteRevision}
+					links={data.inviteLinks}
+					teams={data.teams}
+					slug={data.org.slug}
+					queryKey={queryKey}
+					onMessage={(text, tone) => setMessage({ text, tone })}
+					emailTabContent={
 						<form
 							data-testid="org-invite-form"
 							css={formCss}
@@ -386,8 +384,8 @@ function OrgMembersContent({
 								</Button>
 							</div>
 						</form>
-					</AccountManagementPanel>
-				</>
+					}
+				/>
 			) : null}
 			{data.canManage && data.invites.length > 0 ? (
 				<AccountManagementPanel title="Pending invites">
