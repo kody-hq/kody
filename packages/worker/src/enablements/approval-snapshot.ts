@@ -7,8 +7,11 @@
  * `package` is pinned at approval: the package version's capabilities,
  * credential needs, machine needs, and trigger declaration. `live` is what the
  * enablement ran with: the minted URL, apply destinations, sender, and
- * credential picks. It is refreshed when the enabler turns the enablement off,
- * since changes made while it ran were already allowed then.
+ * credential picks (recorded at Approve and on each mapping write). When the
+ * enabler turns a live enablement off, the URL, destinations, and sender are
+ * refreshed, since changes made while it ran were already allowed then.
+ * Credential picks are not: they depend on what the caller's credential can
+ * Use, so they stay as approved.
  */
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { isInboundEmailApprovalTopic } from '#universal/credential-contracts.ts'
@@ -212,14 +215,19 @@ export function parseEnablementApproval(
 			return parsed as EnablementApprovalSnapshot
 		}
 	} catch {}
+	console.warn(
+		'enablement approval: unreadable approval_json; treating it as missing',
+	)
 	return null
 }
 
 /**
  * Records what the enabler approved for an approval-gated enablement. With
- * `keepPackage`, an approval already on record keeps its package part, so a
- * version published since still counts as a change. Does nothing when
- * `request` is not the enabler.
+ * `refreshRecorded`, only an approval already on record is updated: its URL,
+ * destinations, and sender become current, and its package part and
+ * credential picks stay as approved, so a version published since or a
+ * different credential still counts as a change. Does nothing when `request`
+ * is not the enabler.
  */
 export async function recordEnablementApproval(input: {
 	env: Env
@@ -227,7 +235,7 @@ export async function recordEnablementApproval(input: {
 	request: RequestContext
 	savedPackage: SavedPackageRecord
 	enablement: EnablementRecord
-	keepPackage?: boolean
+	refreshRecorded?: boolean
 }) {
 	const { enablement } = input
 	if (!isApprovalGatedTrigger(enablement)) return
@@ -237,8 +245,7 @@ export async function recordEnablementApproval(input: {
 		return
 	}
 	const db = input.env.APP_DB
-	const current = await captureEnablementApproval(input)
-	const stored = input.keepPackage
+	const stored = input.refreshRecorded
 		? parseEnablementApproval(
 				await readEnablementApprovalJson({
 					db,
@@ -247,8 +254,14 @@ export async function recordEnablementApproval(input: {
 				}),
 			)
 		: null
+	if (input.refreshRecorded && !stored) return
+	const current = await captureEnablementApproval(input)
 	const snapshot: EnablementApprovalSnapshot = stored
-		? { ...current, package: stored.package }
+		? {
+				...current,
+				package: stored.package,
+				live: { ...current.live, credentials: stored.live.credentials },
+			}
 		: current
 	await buildSetEnablementApprovalStatement({
 		db,
@@ -265,18 +278,12 @@ function quoteList(values: ReadonlyArray<string>) {
 function changedKeys(
 	approved: Record<string, string>,
 	current: Record<string, string>,
-	options: { includeRemoved: boolean },
 ) {
 	const added: Array<string> = []
 	const changed: Array<string> = []
 	for (const [key, value] of Object.entries(current)) {
 		if (!Object.hasOwn(approved, key)) added.push(key)
 		else if (approved[key] !== value) changed.push(key)
-	}
-	if (options.includeRemoved) {
-		for (const key of Object.keys(approved)) {
-			if (!Object.hasOwn(current, key)) changed.push(key)
-		}
 	}
 	return { added: added.sort(), changed: changed.sort() }
 }
@@ -303,12 +310,16 @@ export function describeApprovalChanges(
 	) {
 		changes.push('the destination its URL is applied to changed')
 	}
+	const needs = changedKeys(approved.package.needs, current.package.needs)
+	// A pick that is gone with its need asks for nothing new; a pick for a new
+	// need is reported as that need.
 	const credentials = changedKeys(
 		approved.live.credentials,
 		current.live.credentials,
-		{ includeRemoved: true },
 	)
-	const credentialKeys = [...credentials.added, ...credentials.changed].sort()
+	const credentialKeys = [...credentials.added, ...credentials.changed]
+		.filter((key) => !needs.added.includes(key))
+		.sort()
 	if (credentialKeys.length > 0) {
 		changes.push(
 			`the credentials picked for ${quoteList(credentialKeys)} changed`,
@@ -322,9 +333,6 @@ export function describeApprovalChanges(
 			`the package now calls ${quoteList(addedCapabilities)}, which the approval did not cover`,
 		)
 	}
-	const needs = changedKeys(approved.package.needs, current.package.needs, {
-		includeRemoved: false,
-	})
 	if (needs.added.length > 0) {
 		changes.push(`the package now needs credential ${quoteList(needs.added)}`)
 	}
@@ -333,13 +341,7 @@ export function describeApprovalChanges(
 			`the package changed what credential ${quoteList(needs.changed)} accepts`,
 		)
 	}
-	const machine = changedKeys(
-		approved.package.machine,
-		current.package.machine,
-		{
-			includeRemoved: false,
-		},
-	)
+	const machine = changedKeys(approved.package.machine, current.package.machine)
 	const machineKeys = [...machine.added, ...machine.changed].sort()
 	if (machineKeys.length > 0) {
 		changes.push(

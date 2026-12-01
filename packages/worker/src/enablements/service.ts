@@ -1203,7 +1203,13 @@ export async function disableEnablementForCaller(input: {
 	await deliverPlannedEnablementToggle(toggle)
 	const updated = await getEnablementById({ db, orgId, id: enablement.id })
 	if (!updated) throw notFound
-	if (input.baseUrl && isApprovalGatedTrigger(enablement)) {
+	// Only a turn-off of a live row refreshes its record: one already off keeps
+	// what it last ran with, so changes made while off still need Approve.
+	if (
+		input.baseUrl &&
+		enablement.state !== 'off' &&
+		isApprovalGatedTrigger(enablement)
+	) {
 		// Best-effort: without a fresh record, turning it back on needs Approve.
 		try {
 			const savedPackage = await getSavedPackageById(db, {
@@ -1217,7 +1223,7 @@ export async function disableEnablementForCaller(input: {
 					request: input.request,
 					savedPackage,
 					enablement,
-					keepPackage: true,
+					refreshRecorded: true,
 				})
 			}
 		} catch (error) {
