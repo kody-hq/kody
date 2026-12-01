@@ -1541,6 +1541,68 @@ test('a daemon another daemon replaced stands down instead of flapping', async (
 	assert.equal(tickets, 1, 'no reconnect loop')
 })
 
+test('a drain waits for a run whose slot was released to report before closing', async () => {
+	SilentSocket.instances = []
+	const runId = 'run_released_drain'
+	const { signed, serverKeys } = await serverFrames([
+		welcome,
+		{
+			t: 'run.request',
+			body: {
+				runId,
+				deadline: Date.now() + 50,
+				acceptBy: Date.now() + 5_000,
+				requestedBy: { userId: 'user_requester', handle: 'requester' },
+				source: { kind: 'code', code: 'export default () => 1', sha256: 'x' },
+				params: {},
+				credentialPicks: {},
+				limits: { timeoutMs: 50, maxResultBytes: 102_400, memoryMb: 512 },
+				grantVersion: 1,
+				apiUrl: 'https://api.kody.test',
+			},
+		},
+		{ t: 'run.commit', body: { runId } },
+	])
+	ServerSocket.frames = signed
+	const drain = new AbortController()
+	const activity = { runs: 0 }
+	let finishedAt = 0
+	let finishExecutor = () => {}
+	const { input } = await daemonInput({
+		serverKeys,
+		closeSettleMs: 20,
+		drainSignal: drain.signal,
+		activity,
+		WebSocketImpl: ServerSocket as unknown as typeof WebSocket,
+		execute: () =>
+			new Promise((resolve) => {
+				finishExecutor = () => {
+					finishedAt = Date.now()
+					resolve({ isError: true, content: [] })
+				}
+			}),
+	})
+	let sawRunning = false
+	const poll = setInterval(() => {
+		if (activity.runs > 0) sawRunning = true
+		if (sawRunning && activity.runs === 0 && !drain.signal.aborted) {
+			drain.abort()
+			setTimeout(() => finishExecutor(), 100)
+		}
+	}, 5)
+	const giveUp = setTimeout(() => finishExecutor(), 5_000)
+	const closed = await runDaemonConnection(input)
+	const closedAt = Date.now()
+	clearInterval(poll)
+	clearTimeout(giveUp)
+	assert.deepEqual(closed, { code: 1000, reason: 'shutdown' })
+	assert.ok(drain.signal.aborted, 'the slot was released before the drain')
+	assert.ok(
+		finishedAt > 0 && closedAt >= finishedAt,
+		'the connection stayed open until the executor settled',
+	)
+})
+
 test('an update drain holds the connection while background commands run', async () => {
 	SilentSocket.instances = []
 	const { signed, serverKeys } = await serverFrames([welcome])

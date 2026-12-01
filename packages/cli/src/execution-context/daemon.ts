@@ -302,6 +302,8 @@ type HeldRun = {
  */
 type DaemonRunState = {
 	runs: Map<string, HeldRun>
+	/** Runs whose executor has not settled yet, including ones whose slot was already released. */
+	executing: Set<string>
 	/** Finished runs whose `run.result` Kody has not acked yet. */
 	results: Map<string, { body: Record<string, unknown>; expiresAt: number }>
 	hostFs: EffectiveFs
@@ -317,6 +319,7 @@ type DaemonRunState = {
 function daemonRunState(): DaemonRunState {
 	return {
 		runs: new Map(),
+		executing: new Set(),
 		results: new Map(),
 		hostFs: emptyEffectiveFs,
 		grantFs: [],
@@ -546,6 +549,7 @@ export async function runDaemonConnection(
 			Math.max(0, run.request.deadline - Date.now()),
 		)
 		const hopStats: RunHopStats = { count: 0, totalMs: 0 }
+		state.executing.add(run.request.runId)
 		let result: Awaited<ReturnType<ContextRunExecutor>>
 		try {
 			if (input.fs) state.hostFs = await effectiveFsNow()
@@ -581,6 +585,7 @@ export async function runDaemonConnection(
 			}
 		} finally {
 			clearTimeout(timer)
+			state.executing.delete(run.request.runId)
 		}
 		const endedAt = Date.now()
 		const { timing: executorTiming, ...outcome } = result
@@ -897,6 +902,8 @@ export async function runDaemonConnection(
 		closeWhenDrained = () => {
 			if (!input.drainSignal?.aborted) return
 			if ([...runs.values()].some((run) => run.committed)) return
+			// A released run still reports its result before the socket closes.
+			if (state.executing.size > 0) return
 			// Results from before a drop go out after the welcome.
 			if (!welcomed && pruneResults(state) > 0) return
 			if (input.drainHold?.()) {
@@ -1014,7 +1021,8 @@ async function reconnectLoop(
 	let offlineMs = 0
 	const maxOfflineMs = input.maxOfflineMs ?? Number.POSITIVE_INFINITY
 	// A drain still reconnects to report runs a dropped socket left behind.
-	const holding = () => state.runs.size > 0 || pruneResults(state) > 0
+	const holding = () =>
+		state.runs.size > 0 || state.executing.size > 0 || pruneResults(state) > 0
 	const stopping = () =>
 		input.signal?.aborted || (input.drainSignal?.aborted && !holding())
 	while (!stopping()) {
