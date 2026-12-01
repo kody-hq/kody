@@ -35,6 +35,8 @@ type GraphRequest = { code?: string; imports?: Array<string> }
 const graphRequests: Array<GraphRequest> = []
 /** When true, the fake origin drops every root alias (forces the error path). */
 let omitAliases = false
+/** Published exports whose graph the fake origin refuses as too large. */
+const tooLargeImports = new Set<string>()
 let apiUrl = ''
 let server: Server
 let root = ''
@@ -80,6 +82,22 @@ before(async () => {
 			const roots = staticKodyImports(code)
 			for (const specifier of roots) {
 				const source = published[specifier]
+				if (tooLargeImports.has(specifier)) {
+					send(400, {
+						error: {
+							code: 'package_graph_too_large',
+							message: `The local execute package graph for ${specifier} is 40.0 MiB of module text, over the 32.0 MiB limit for one graph.`,
+							details: {
+								byteSize: 40 * 1024 * 1024,
+								limitBytes: 32 * 1024 * 1024,
+								largestModules: [
+									{ name: 'dep.js', byteSize: 40 * 1024 * 1024 },
+								],
+							},
+						},
+					})
+					return
+				}
 				if (source === undefined) {
 					send(400, {
 						error: {
@@ -155,6 +173,7 @@ after(async () => {
 beforeEach(() => {
 	graphRequests.length = 0
 	omitAliases = false
+	tooLargeImports.clear()
 })
 
 async function run(args: Array<string>) {
@@ -268,5 +287,29 @@ test(
 		assert.match(error.message, /never ran/)
 		assert.match(error.message, /not an auth/i)
 		assert.match(result.stderr, /never ran/)
+	},
+)
+
+test(
+	'a local export whose published graph is too large fails with the size error instead of running unbound',
+	{ timeout: 180_000 },
+	async () => {
+		tooLargeImports.add('kody:@local/demo/helper')
+		const result = await run([
+			'--local',
+			'--target',
+			'prod',
+			'--file',
+			'entry-partial.ts',
+		])
+		assert.equal(result.code, 1)
+		const error = JSON.parse(result.stdout).structuredContent.error
+		assert.equal(error.code, 'package_graph_too_large')
+		assert.equal(error.moduleRan, false)
+		assert.equal(error.limitBytes, 32 * 1024 * 1024)
+		assert.deepEqual(error.largestModules, [
+			{ name: 'dep.js', byteSize: 40 * 1024 * 1024 },
+		])
+		assert.match(error.message, /over the 32\.0 MiB limit/)
 	},
 )

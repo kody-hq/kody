@@ -117,16 +117,20 @@ export class LocalExecutePackageGraphError extends Error {
 		| 'package_import_unpublished'
 		| 'unsupported_dynamic_package_import'
 		| 'package_graph_resource_limit'
+		| 'package_graph_too_large'
 		| 'package_wasm_blocked'
+	/** Structured detail for the client, sent as the API error's `details`. */
+	readonly details: Record<string, unknown> | undefined
 
 	constructor(
 		code: LocalExecutePackageGraphError['code'],
 		message: string,
-		options?: ErrorOptions,
+		options?: ErrorOptions & { details?: Record<string, unknown> },
 	) {
 		super(message, options)
 		this.name = 'LocalExecutePackageGraphError'
 		this.code = code
+		this.details = options?.details
 	}
 }
 

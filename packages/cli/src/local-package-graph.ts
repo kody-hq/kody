@@ -921,6 +921,14 @@ function rewritePackageBindingsLiteral(
 
 function isPackageGraphResolutionError(error: unknown): boolean {
 	if (!(error instanceof LocalPackageGraphError)) return false
+	// The export is published but its graph cannot be served: say so instead
+	// of running without its bindings.
+	if (
+		error.code === 'package_graph_too_large' ||
+		error.code === 'package_graph_resource_limit'
+	) {
+		return false
+	}
 	return (
 		error.code === 'package_import_unresolved' ||
 		error.code === 'package_import_unpublished' ||
@@ -1199,7 +1207,7 @@ function describePackageGraphFailure(
 		return new LocalPackageGraphError(
 			failure?.message ??
 				`Could not resolve saved package import(s) for local bundling (${importList}).${detail}`,
-			{ status, code },
+			{ status, code, details: failure?.details ?? null },
 		)
 	}
 	return new LocalPackageGraphError(
@@ -1219,9 +1227,11 @@ async function readJson(response: Response): Promise<unknown> {
 	}
 }
 
-function readErrorBody(
-	body: unknown,
-): { code: string | null; message: string } | null {
+function readErrorBody(body: unknown): {
+	code: string | null
+	message: string
+	details?: Record<string, unknown>
+} | null {
 	if (!isRecord(body) || body.error == null) return null
 	const { error } = body
 	if (typeof error === 'string') return { code: null, message: error }
@@ -1234,6 +1244,7 @@ function readErrorBody(
 		return {
 			code,
 			message: preferActionableInvalidParametersMessage(error, message),
+			...(isRecord(error.details) ? { details: error.details } : {}),
 		}
 	}
 	return { code: null, message: String(error) }
