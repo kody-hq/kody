@@ -101,7 +101,8 @@ export async function trackPageRead<TData>(
 	times.inFlight = sentAt
 	try {
 		const data = await read()
-		// Do not mark an aborted read as a completed read.
+		// An aborted read can leave older data in Query's cache. Do not let
+		// recentAuthorizedRead treat that data as freshly authorized.
 		if (!signal.aborted) times.arrived = sentAt
 		return data
 	} finally {
