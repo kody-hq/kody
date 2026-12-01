@@ -5,7 +5,7 @@
  * reloads the rest only after an attempt that waited (Sentry KODY-J2).
  */
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createCountingD1 } from '#worker/test-support/counting-d1.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -17,6 +17,14 @@ const operator = 'user_operator'
 const member = 'user_member'
 const now = '2026-11-06T00:00:00.000Z'
 const past = '2020-01-01T00:00:00.000Z'
+
+// Chain loads go stale by age, so a slow test run must not cross that line.
+beforeEach(() => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+})
+afterEach(() => {
+	vi.useRealTimers()
+})
 
 function setup() {
 	const sqlite = new DatabaseSync(':memory:', {
@@ -332,31 +340,26 @@ test('a context paused while an earlier attempt waited is skipped as paused', as
 	insertContext(sqlite, { id: 'ec_b' })
 	setChain(sqlite, operator, ['ec_a', 'ec_b', null])
 	const dispatched: Array<string> = []
-	vi.useFakeTimers({ toFake: ['Date'] })
-	try {
-		const outcome = await routeWithSessions(env, async (ecid) => {
-			dispatched.push(ecid)
-			sqlite
-				.prepare(`UPDATE execution_contexts SET paused_at = ? WHERE id = ?`)
-				.run(now, 'ec_b')
-			// The context took the offer and never answered it.
-			vi.advanceTimersByTime(10_000)
-			return { outcome: 'timeout' }
-		})
+	const outcome = await routeWithSessions(env, async (ecid) => {
+		dispatched.push(ecid)
+		sqlite
+			.prepare(`UPDATE execution_contexts SET paused_at = ? WHERE id = ?`)
+			.run(now, 'ec_b')
+		// The context took the offer and never answered it.
+		vi.advanceTimersByTime(10_000)
+		return { outcome: 'timeout' }
+	})
 
-		expect(dispatched).toEqual(['ec_a'])
-		expect(outcome.kind).toBe('cloud')
-		expect(
-			outcome.metadata?.attempts.map(({ target, outcome }) => ({
-				target,
-				outcome,
-			})),
-		).toEqual([
-			{ target: 'ec_a', outcome: 'timeout' },
-			{ target: 'ec_b', outcome: 'paused' },
-		])
-		expect(counting.statements.filter(isContextRowRead)).toHaveLength(2)
-	} finally {
-		vi.useRealTimers()
-	}
+	expect(dispatched).toEqual(['ec_a'])
+	expect(outcome.kind).toBe('cloud')
+	expect(
+		outcome.metadata?.attempts.map(({ target, outcome }) => ({
+			target,
+			outcome,
+		})),
+	).toEqual([
+		{ target: 'ec_a', outcome: 'timeout' },
+		{ target: 'ec_b', outcome: 'paused' },
+	])
+	expect(counting.statements.filter(isContextRowRead)).toHaveLength(2)
 })
