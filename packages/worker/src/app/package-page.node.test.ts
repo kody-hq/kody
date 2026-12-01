@@ -16,6 +16,7 @@ const mockModule = vi.hoisted(() => ({
 	loadCommunityDetailData: vi.fn(),
 	loadAccountPackageDetail: vi.fn(),
 	getUserSocialRowByUsername: vi.fn(),
+	reportHandledError: vi.fn(),
 	loadPublicPackageSecurityAudit: vi.fn(
 		async (..._args: Array<unknown>) => null as unknown,
 	),
@@ -51,6 +52,11 @@ vi.mock('#worker/community/profile-repo.ts', () => ({
 vi.mock('#worker/package-capabilities/security-audit-state.ts', () => ({
 	loadPublicPackageSecurityAudit: (...args: Array<unknown>) =>
 		mockModule.loadPublicPackageSecurityAudit(...args),
+}))
+
+vi.mock('#worker/outbound/typed-failure.ts', () => ({
+	reportHandledError: (...args: Array<unknown>) =>
+		mockModule.reportHandledError(...args),
 }))
 
 const { loadPackagePage } = await import('./package-page.ts')
@@ -214,12 +220,34 @@ test('loadPackagePage applies the owner / community / public visibility matrix',
 test('owner profile lookup rejection remains observable after early handling', async () => {
 	mockModule.readAuthenticatedAppUser.mockResolvedValue(ownerUser)
 	mockModule.loadAccountPackageDetail.mockResolvedValue(ownerPackageDetail)
-	mockModule.getUserSocialRowByUsername.mockRejectedValueOnce(
-		new Error('profile lookup failed'),
-	)
+	const profileError = new Error('profile lookup failed')
+	mockModule.getUserSocialRowByUsername.mockRejectedValueOnce(profileError)
 	resolvesTo('package')
 
 	await expect(load()).rejects.toThrow('profile lookup failed')
+	expect(mockModule.reportHandledError).toHaveBeenCalledWith(
+		'package-page-owner-profile',
+		profileError,
+	)
+})
+
+test('reports early owner profile failure when package detail loading rejects first', async () => {
+	mockModule.readAuthenticatedAppUser.mockResolvedValue(ownerUser)
+	mockModule.loadAccountPackageDetail.mockRejectedValueOnce(
+		new Error('package detail failed'),
+	)
+	const profileError = new Error('profile lookup failed')
+	mockModule.getUserSocialRowByUsername.mockRejectedValueOnce(profileError)
+	mockModule.reportHandledError.mockClear()
+	resolvesTo('package')
+
+	await expect(load()).rejects.toThrow('package detail failed')
+	await vi.waitFor(() => {
+		expect(mockModule.reportHandledError).toHaveBeenCalledWith(
+			'package-page-owner-profile',
+			profileError,
+		)
+	})
 })
 
 test('loadPackagePage does not send anonymous visitors to an unpublished listing rename', async () => {
