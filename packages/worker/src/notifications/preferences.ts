@@ -151,8 +151,10 @@ export async function setNotificationPreferences(
 		changes: ReadonlyArray<NotificationPreferenceChange>
 		source: NotificationPreferenceSource
 		now?: Date
+		/** Leave a cell the account already set; only fill missing rows. */
+		keepExisting?: boolean
 	},
-) {
+): Promise<number> {
 	for (const change of input.changes) {
 		if (!isOptionalNotificationCell(change.kind, change.channel)) {
 			throw new Error(
@@ -160,18 +162,21 @@ export async function setNotificationPreferences(
 			)
 		}
 	}
-	if (input.changes.length === 0) return
+	if (input.changes.length === 0) return 0
 	const updatedAt = (input.now ?? new Date()).toISOString()
-	await db.batch(
+	const conflict = input.keepExisting
+		? 'DO NOTHING'
+		: `DO UPDATE SET
+						enabled = excluded.enabled,
+						source = excluded.source,
+						updated_at = excluded.updated_at`
+	const results = await db.batch(
 		input.changes.map((change) =>
 			db
 				.prepare(
 					`INSERT INTO notification_preferences (user_id, kind, channel, enabled, source, updated_at)
 					 VALUES (?, ?, ?, ?, ?, ?)
-					 ON CONFLICT (user_id, kind, channel) DO UPDATE SET
-						enabled = excluded.enabled,
-						source = excluded.source,
-						updated_at = excluded.updated_at`,
+					 ON CONFLICT (user_id, kind, channel) ${conflict}`,
 				)
 				.bind(
 					input.userId,
@@ -183,6 +188,7 @@ export async function setNotificationPreferences(
 				),
 		),
 	)
+	return results.reduce((sum, result) => sum + (result.meta?.changes ?? 0), 0)
 }
 
 /** The category switch: sets every optional cell in the category. */

@@ -177,12 +177,15 @@ export async function recordMarketingVerifiedAccount(input: {
 			if (signup) {
 				// The newsletter send gate reads this row, so the inherited
 				// opt-in must land here too.
-				await setNotificationPreferences(input.env.APP_DB, {
+				const inherited = await setNotificationPreferences(input.env.APP_DB, {
 					userId: input.stableUserId,
 					changes: [{ kind: 'newsletter', channel: 'email', enabled: true }],
 					source: 'newsletter_page',
 					now: new Date(signup.confirmed_at),
+					// A choice the account saved since the read above wins.
+					keepExisting: true,
 				})
+				if (inherited === 0) return
 				await recordMarketingConsentChange({
 					env: input.env,
 					stableUserId: input.stableUserId,
