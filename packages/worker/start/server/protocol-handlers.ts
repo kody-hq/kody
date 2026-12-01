@@ -112,12 +112,13 @@ export const openaiAppsChallengeHttp = () =>
 export const appleAppSiteAssociationHttp = () =>
 	createAppleAppSiteAssociationHandler()()
 
-export const desktopDownloadHttp = ({
+export const desktopDownloadHttp = async <T>({
 	request,
+	next,
 }: {
 	request: Request
-	params: {}
-}) => createDesktopDownloadHandler()({ request })
+	next: () => T
+}) => (await createDesktopDownloadHandler()({ request })) ?? next()
 
 export const healthHttp = ({ request }: { request: Request; params: {} }) =>
 	createHealthHandler(getStartRequestEnv())({ request })

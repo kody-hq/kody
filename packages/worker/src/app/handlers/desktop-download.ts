@@ -3,7 +3,7 @@ import {
 	desktopAssetDownloadUrl,
 	desktopInstallerAsset,
 	desktopReleasesLatestUrl,
-	detectDesktopDownloadTarget,
+	explicitDesktopDownloadTarget,
 	versionFromDesktopLatestLocation,
 } from '#app/desktop-download.ts'
 
@@ -32,14 +32,12 @@ export function createDesktopDownloadHandler(
 		if (url.searchParams.get('page') === '1') {
 			return redirect(desktopReleasesLatestUrl, fallbackRedirectHeaders)
 		}
-		const target = detectDesktopDownloadTarget({
-			userAgent: request.headers.get('user-agent'),
+		const target = explicitDesktopDownloadTarget({
 			platform: url.searchParams.get('platform') ?? url.searchParams.get('os'),
 			arch: url.searchParams.get('arch'),
 		})
-		if (!target) {
-			return redirect(desktopReleasesLatestUrl, fallbackRedirectHeaders)
-		}
+		// Without both overrides the page picks the build in the browser.
+		if (!target) return null
 		const version = await fetchLatestVersion().catch((error: unknown) => {
 			reportHandledError('desktop-download-latest-version-fetch', error)
 			return null
