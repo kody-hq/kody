@@ -65,15 +65,18 @@ export async function resolveOwnedPackageSource(input: {
 				}),
 			)
 		}
-		const elsewhere = input.caller
-			? await findReadablePackageInOtherOrgs({
-					env: input.caller.env,
-					request: input.caller.request,
-					lookup: input.args.package_id
-						? { packageId: input.args.package_id }
-						: { kodyId: requestedKodyId ?? '' },
-				})
-			: []
+		// An explicit @scope names one package; another org's package of the
+		// same leaf is a different package.
+		const elsewhere =
+			input.caller && !input.args.kody_id?.trim().startsWith('@')
+				? await findReadablePackageInOtherOrgs({
+						env: input.caller.env,
+						request: input.caller.request,
+						lookup: input.args.package_id
+							? { packageId: input.args.package_id }
+							: { kodyId: requestedKodyId ?? '' },
+					})
+				: []
 		throw new McpCallerError(
 			`Saved package "${missingId}" was not found in @${input.ownerScope}, the org this connection is bound to. packageList lists the saved packages @${input.ownerScope} owns with their package_id; to use a package another org owns, bind the connection to that org.${describePackageInOtherOrgs(elsewhere)}`,
 		)
