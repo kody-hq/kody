@@ -273,6 +273,7 @@ const backLinkCss = {
 	justifySelf: 'start',
 	display: 'inline-flex',
 	alignItems: 'center',
+	minHeight: '1.5rem',
 	gap: spacing.sm,
 	fontSize: typography.fontSize.sm,
 	fontWeight: typography.fontWeight.semibold,
@@ -396,6 +397,7 @@ const navRowCss = {
 
 const actionsCss = {
 	gridArea: 'actions',
+	position: 'relative' as const,
 	marginTop: spacing.lg,
 	display: 'flex',
 	alignItems: 'center',
