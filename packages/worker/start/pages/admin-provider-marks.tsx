@@ -576,6 +576,7 @@ export function AdminProviderMarksRoute({
 											: null}
 										<div css={markGridCss}>
 											{group.marks.map((item) => (
+												// oxlint-disable-next-line kody-custom/prefer-shared-button -- selectable icon tile in a grid, not an action button
 												<button
 													key={item.slug}
 													type="button"

@@ -221,6 +221,8 @@ export function RecordChips(props: {
 	items: Array<string>
 	active?: boolean
 	empty?: string
+	/** Show at most this many chips, then a "+N more" chip naming the rest in its title. */
+	max?: number
 }) {
 	{
 		if (props.items.length === 0) {
@@ -228,6 +230,9 @@ export function RecordChips(props: {
 				<span css={{ color: colors.textMuted }}>{props.empty}</span>
 			) : null
 		}
+		const shown =
+			props.max == null ? props.items : props.items.slice(0, props.max)
+		const hidden = props.items.slice(shown.length)
 		return (
 			<span
 				css={{
@@ -237,11 +242,16 @@ export function RecordChips(props: {
 					overflow: 'hidden',
 				}}
 			>
-				{props.items.map((item) => (
+				{shown.map((item) => (
 					<span key={item} css={props.active ? activeChipCss : chipCss}>
 						{item}
 					</span>
 				))}
+				{hidden.length ? (
+					<span css={chipCss} title={hidden.join(', ')}>
+						+{hidden.length} more
+					</span>
+				) : null}
 			</span>
 		)
 	}

@@ -154,6 +154,7 @@ export function Tab({
 	const context = useTabs()
 	const selected = context.active === name
 	return (
+		// oxlint-disable-next-line kody-custom/prefer-shared-button -- tab trigger primitive owns its element and tab styles
 		<button
 			{...props}
 			type="button"

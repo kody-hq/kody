@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Inline, stackCss } from '../components/layout.tsx'
 import { orgSlugFromPathname } from '#universal/org-pages.ts'
 import { useCallback, useId, useRef, useState } from 'react'
 import { useHotkeys, formatForDisplay } from '@tanstack/react-hotkeys'
@@ -463,16 +464,16 @@ export function CommandDialog({
 			closedby="any"
 		>
 			{confirmation ? (
-				<div css={{ padding: spacing.lg }}>
+				<div css={[{ padding: spacing.lg }, stackCss('md')]}>
 					<h2
 						ref={confirmationHeadingRef}
 						tabIndex={-1}
-						css={{ fontSize: 18, marginTop: 0 }}
+						css={{ fontSize: 18, margin: 0 }}
 					>
 						{confirmation.title}
 					</h2>
-					<p>{confirmation.confirm}</p>
-					<div css={{ display: 'flex', gap: spacing.sm }}>
+					<p css={{ margin: 0 }}>{confirmation.confirm}</p>
+					<Inline gap="sm">
 						<Button
 							variant="secondary"
 							size="xs"
@@ -491,7 +492,7 @@ export function CommandDialog({
 						>
 							Cancel
 						</Button>
-					</div>
+					</Inline>
 				</div>
 			) : (
 				<>

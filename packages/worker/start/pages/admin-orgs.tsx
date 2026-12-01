@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Inline } from '../components/layout.tsx'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
@@ -538,6 +539,14 @@ export function AdminOrgsPage(props: {
 			replace: true,
 		})
 	}
+	function goToPage(page: number) {
+		const url = new URL(props.currentHref, 'http://localhost')
+		url.searchParams.set('page', String(page))
+		void router.navigate({
+			href: `${url.pathname}${url.search}`,
+			replace: true,
+		})
+	}
 	return (
 		<AccountManagementShell layout="list" currentHref={props.currentHref}>
 			<AdminPageHeader
@@ -615,49 +624,38 @@ export function AdminOrgsPage(props: {
 				}))}
 			/>
 			{props.payload.total > props.payload.pageSize ? (
-				<div
-					css={{
-						display: 'flex',
-						justifyContent: 'space-between',
-						color: colors.textMuted,
-						padding: spacing.sm,
-					}}
+				<Inline
+					justify="between"
+					css={{ color: colors.textMuted, padding: spacing.sm }}
 				>
-					<span>Page {props.payload.page}</span>
-					<div css={{ display: 'flex', gap: spacing.sm }}>
-						<button
+					<span>
+						Page {props.payload.page} of{' '}
+						{Math.ceil(props.payload.total / props.payload.pageSize)}
+					</span>
+					<Inline gap="sm">
+						<Button
 							type="button"
+							variant="secondary"
+							size="sm"
 							disabled={props.payload.page <= 1}
-							onClick={() => {
-								const url = new URL(props.currentHref, 'http://localhost')
-								url.searchParams.set('page', String(props.payload.page - 1))
-								void router.navigate({
-									href: `${url.pathname}${url.search}`,
-									replace: true,
-								})
-							}}
+							onClick={() => goToPage(props.payload.page - 1)}
 						>
 							Previous
-						</button>
-						<button
+						</Button>
+						<Button
 							type="button"
+							variant="secondary"
+							size="sm"
 							disabled={
 								props.payload.page * props.payload.pageSize >=
 								props.payload.total
 							}
-							onClick={() => {
-								const url = new URL(props.currentHref, 'http://localhost')
-								url.searchParams.set('page', String(props.payload.page + 1))
-								void router.navigate({
-									href: `${url.pathname}${url.search}`,
-									replace: true,
-								})
-							}}
+							onClick={() => goToPage(props.payload.page + 1)}
 						>
 							Next
-						</button>
-					</div>
-				</div>
+						</Button>
+					</Inline>
+				</Inline>
 			) : null}
 			<AdminOrgSeatSyncPanel currentHref={props.currentHref} />
 		</AccountManagementShell>
@@ -801,40 +799,12 @@ export function AdminOrgDetailPage(props: {
 				)}
 			</AccountManagementPanel>
 			<AccountManagementPanel title="Seats & members">
-				<p>
+				<p css={{ margin: 0 }}>
 					{data.seats.live} {data.seats.live === 1 ? 'seat' : 'seats'} (owners
 					and members) · {data.seats.billingOnly} billing-only{' '}
 					{data.seats.billingOnly === 1 ? 'member' : 'members'}
 				</p>
-				<RecordTable
-					mode="none"
-					ariaLabel="Organization members"
-					columns={[
-						{ key: 'username', label: 'Username', primary: true },
-						{ key: 'role', label: 'Role' },
-						{ key: 'joined', label: 'Joined' },
-						{ key: 'budget', label: 'Effective budget', align: 'end' },
-						{ key: 'state', label: 'State' },
-					]}
-					rows={data.members.map((member) => ({
-						id: member.stableUserId,
-						href: adminMemberUserHref(member),
-						cells: {
-							username: member.username,
-							role: formatAdminOrganizationRole(member.role),
-							joined: <TimestampValue value={member.joinedAt} />,
-							budget:
-								member.effectiveBudgetMicroUsd == null
-									? '—'
-									: formatMicroUsd(member.effectiveBudgetMicroUsd),
-							state: member.userDeletedAt
-								? 'Deleted user'
-								: member.membershipDeletedAt
-									? 'Membership removed'
-									: 'Live',
-						},
-					}))}
-				/>
+				<AdminOrgMembersTable members={data.members} />
 			</AccountManagementPanel>
 			<AccountManagementPanel title="Budgets">
 				<MetadataGrid
@@ -884,7 +854,7 @@ export function AdminOrgDetailPage(props: {
 				/>
 			</AccountManagementPanel>
 			<AccountManagementPanel title="Credits">
-				<p>
+				<p css={{ margin: 0 }}>
 					Balance: {formatMicroUsd(data.wallet.balanceMicroUsd)} ·{' '}
 					{data.wallet.unlocked ? 'Unlocked' : 'Locked'}
 				</p>
@@ -932,6 +902,82 @@ export function AdminOrgDetailPage(props: {
 }
 
 /** Deleted users only resolve on the users page with `status=deleted`. */
+const adminOrgMembersPageSize = 25
+
+function AdminOrgMembersTable(props: { members: AdminOrgDetail['members'] }) {
+	const [query, setQuery] = useState('')
+	const [page, setPage] = useState(0)
+	const large = props.members.length > adminOrgMembersPageSize
+	return (
+		<RecordTable
+			mode="none"
+			ariaLabel="Organization members"
+			emptyLabel={props.members.length ? 'No members match.' : 'No members.'}
+			columns={[
+				{ key: 'username', label: 'Username', primary: true },
+				{ key: 'role', label: 'Role' },
+				{ key: 'joined', label: 'Joined', searchable: false },
+				{
+					key: 'budget',
+					label: 'Effective budget',
+					align: 'end',
+					searchable: false,
+				},
+				{ key: 'state', label: 'State' },
+			]}
+			dataControls={
+				large
+					? {
+							state: {
+								globalFilter: query.trim(),
+								columnFilters: [],
+								sorting: [],
+								pagination: {
+									pageIndex: page,
+									pageSize: adminOrgMembersPageSize,
+								},
+							},
+							onStateChange: (patch) => {
+								if (patch.pagination) setPage(patch.pagination.pageIndex)
+							},
+						}
+					: undefined
+			}
+			toolbar={
+				large ? (
+					<RecordTableSearch
+						label="Search members"
+						placeholder="Search username, role, or state"
+						value={query}
+						onInput={(value) => {
+							setQuery(value)
+							setPage(0)
+						}}
+					/>
+				) : undefined
+			}
+			rows={props.members.map((member) => ({
+				id: member.stableUserId,
+				href: adminMemberUserHref(member),
+				cells: {
+					username: member.username,
+					role: formatAdminOrganizationRole(member.role),
+					joined: <TimestampValue value={member.joinedAt} />,
+					budget:
+						member.effectiveBudgetMicroUsd == null
+							? '—'
+							: formatMicroUsd(member.effectiveBudgetMicroUsd),
+					state: member.userDeletedAt
+						? 'Deleted user'
+						: member.membershipDeletedAt
+							? 'Membership removed'
+							: 'Live',
+				},
+			}))}
+		/>
+	)
+}
+
 function adminMemberUserHref(member: {
 	stableUserId: string
 	userDeletedAt: string | null
