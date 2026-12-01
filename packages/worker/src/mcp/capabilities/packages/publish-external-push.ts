@@ -698,7 +698,9 @@ function buildOriginField(
 			origin: 'cloud' as const,
 			context_name: null,
 			fell_back_to_cloud: cloudRouting.fellBackToCloud,
-			...(cloudRouting.reason ? { fallback_reason: cloudRouting.reason } : {}),
+			...(cloudRouting.fellBackToCloud && cloudRouting.reason
+				? { fallback_reason: cloudRouting.reason }
+				: {}),
 			...(cloudRouting.attempts.length > 0
 				? { attempts: cloudRouting.attempts }
 				: {}),
@@ -1387,7 +1389,7 @@ async function runExternalPublishAttempt(input: {
 						extras: alreadyPublishedExtras,
 						phaseTimings,
 						uploadedBuild: input.uploadedBuild,
-						cloudRouting: input.cloudRouting,
+						cloudRouting: artifactsRebuilt ? input.cloudRouting : null,
 					}),
 				}
 				await reportCapabilityProgress(input.reportProgress, {
