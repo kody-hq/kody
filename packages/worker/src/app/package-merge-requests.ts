@@ -518,6 +518,7 @@ async function liveRequest(input: {
 		env: input.env,
 		request: input.request,
 		savedPackage,
+		defaultBranchCommit: git.head.commit,
 		refs,
 	})
 }
@@ -526,6 +527,7 @@ async function liveRequestWithRefs(input: {
 	env: Env
 	request: PackageMergeRequest
 	savedPackage: SavedPackageRecord
+	defaultBranchCommit: string
 	refs: Awaited<ReturnType<typeof listArtifactServerRefs>>
 }): Promise<PackageMergeRequest> {
 	if (input.request.status !== 'open') return input.request
@@ -533,7 +535,8 @@ async function liveRequestWithRefs(input: {
 	const branch = input.refs.find((ref) => ref.ref === branchRef)
 	if (!branch?.oid) {
 		const mergeRef = `refs/heads/kody/merge/${input.request.id}`
-		if (input.refs.some((ref) => ref.ref === mergeRef && ref.oid)) {
+		const merge = input.refs.find((ref) => ref.ref === mergeRef)
+		if (merge?.oid === input.defaultBranchCommit) {
 			return input.request
 		}
 		await resolvePackageMergeRequest(input.env.APP_DB, {

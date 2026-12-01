@@ -383,7 +383,8 @@ test('merge request lookup is scoped to the requested package', async () => {
 
 test('live request does not close while its hidden merge ref exists', async () => {
 	mockModule.listArtifactServerRefs.mockResolvedValue([
-		{ ref: 'refs/heads/kody/merge/mr-1', oid: 'merge-1' },
+		{ ref: 'refs/heads/main', oid: 'base-1' },
+		{ ref: 'refs/heads/kody/merge/mr-1', oid: 'base-1' },
 	])
 
 	const result = await getPackageMergeRequestForPackage({
@@ -397,6 +398,29 @@ test('live request does not close while its hidden merge ref exists', async () =
 	expect(result.status).toBe('open')
 	expect(mockModule.resolvePackageMergeRequest).not.toHaveBeenCalled()
 	expect(mockModule.refreshPackageMergeRequestHead).not.toHaveBeenCalled()
+})
+
+test('live request closes when its hidden merge ref is not the current main', async () => {
+	mockModule.listArtifactServerRefs.mockResolvedValue([
+		{ ref: 'refs/heads/main', oid: 'base-1' },
+		{ ref: 'refs/heads/kody/merge/mr-1', oid: 'merge-1' },
+	])
+
+	await getPackageMergeRequestForPackage({
+		env: testEnv(),
+		ownerUserId: 'owner-1',
+		packageId: 'package-1',
+		actorUserId: 'owner-1',
+		requestId: 'mr-1',
+	})
+
+	expect(mockModule.resolvePackageMergeRequest).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.objectContaining({
+			status: 'closed',
+			rejectReason: 'branch deleted',
+		}),
+	)
 })
 
 test('publishers may reject while an opener without publish may close their request', async () => {
