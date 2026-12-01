@@ -129,6 +129,7 @@ export const capabilitySearchEntityPlugin = {
 			limit: Math.max(1, Object.keys(specs).length),
 			detail: false,
 			specs,
+			callerNamespace: input.userId ?? null,
 			...(input.sharedQueryVector
 				? { queryVector: input.sharedQueryVector }
 				: {}),

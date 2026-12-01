@@ -17,6 +17,7 @@ import * as Sentry from '@sentry/cloudflare'
 import { getPackageAppBaseUrl } from '#worker/app-base-url.ts'
 import { stampFirstSearch } from '#worker/identity/activation-stamps.ts'
 import { recordRecapEvent } from '#worker/usage/record-recap-event.ts'
+import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { resolvePublicUsername } from '#worker/identity/user-lookup.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { McpRegistrationAgent } from '#mcp/mcp-registration-agent.ts'
@@ -138,8 +139,12 @@ async function stampFirstSearchIfAuthenticated(
 	// Await the write. List-mode search builds the leftover-steps notice in
 	// the same request, and waitUntil would leave first_search_at unset so
 	// the notice still says Step 2 is left after this search completed it.
+	// The stamp is a conditional UPDATE the primary row decides, so it runs
+	// there even when the search reads a replica.
 	try {
-		await stampFirstSearch(db, { stableUserId: userId }, env)
+		await runOnD1Primary(() =>
+			stampFirstSearch(db, { stableUserId: userId }, env),
+		)
 	} catch (error: unknown) {
 		console.warn('activation-stamp-search-failed', error)
 	}

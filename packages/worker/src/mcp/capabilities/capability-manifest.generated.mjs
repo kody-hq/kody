@@ -15388,6 +15388,202 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminCredentialAttributionLogReportOutput = {\n\tsinceDay: string\n\ttotals: Array<{\n\tkind: string\n\tsurface: string\n\tpattern: string\n\trows: number\n\tobservations: number\n\towners: number\n\tcredentials: number\n}>\n\t/** Largest groups first, capped. */\n\tpackages: Array<{\n\tkind: string\n\tsurface: string\n\tpattern: string\n\trunPackageId: string\n\tboundPackageId: string\n\tchangedIntrinsics: string\n\tobservations: number\n\towners: number\n\tcredentials: number\n\tfirstSeenAt: string\n\tlastSeenAt: string\n}>\n\tpackagesTruncated: boolean\n}"
 				},
 				{
+					"name": "adminAppDbStorageReport",
+					"domain": "admin",
+					"description": "Read-only APP_DB storage report: total D1 file size, the largest tables by bytes, and how close the database is to the 2 GB and 4 GB storage alerts and the 4.5 GB disaster recovery refusal. Uses dbstat when D1 allows it, otherwise estimates table bytes from row counts and sampled row lengths and says so. Table names and sizes only. Writes nothing.",
+					"keywords": [
+						"admin",
+						"d1",
+						"app_db",
+						"storage",
+						"size",
+						"tables"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"limit": {
+								"description": "Largest tables to return (default 20, max 100).",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 100
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"measuredAt": {
+								"type": "string"
+							},
+							"totalBytes": {
+								"anyOf": [
+									{
+										"type": "number",
+										"minimum": 0
+									},
+									{
+										"type": "null"
+									}
+								],
+								"description": "D1 database file size in bytes."
+							},
+							"totalSource": {
+								"type": "string",
+								"enum": [
+									"d1_meta_size_after",
+									"unavailable"
+								]
+							},
+							"tableSizeSource": {
+								"type": "string",
+								"enum": [
+									"dbstat",
+									"estimated"
+								],
+								"description": "dbstat: page bytes per table including indexes. estimated: row count times average sampled row length, without indexes (D1 refused dbstat)."
+							},
+							"dbstatError": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"tableCount": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"tables": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"name": {
+											"type": "string"
+										},
+										"bytes": {
+											"type": "number",
+											"minimum": 0
+										},
+										"rows": {
+											"anyOf": [
+												{
+													"type": "integer",
+													"minimum": 0,
+													"maximum": 9007199254740991
+												},
+												{
+													"type": "null"
+												}
+											]
+										}
+									},
+									"required": [
+										"name",
+										"bytes",
+										"rows"
+									],
+									"additionalProperties": false
+								},
+								"description": "Largest tables first."
+							},
+							"thresholds": {
+								"type": "object",
+								"properties": {
+									"warnBytes": {
+										"type": "number",
+										"minimum": 0
+									},
+									"actBytes": {
+										"type": "number",
+										"minimum": 0
+									},
+									"drRefusalBytes": {
+										"type": "number",
+										"minimum": 0
+									}
+								},
+								"required": [
+									"warnBytes",
+									"actBytes",
+									"drRefusalBytes"
+								],
+								"additionalProperties": false
+							},
+							"percentOf": {
+								"type": "object",
+								"properties": {
+									"warn": {
+										"anyOf": [
+											{
+												"type": "number",
+												"minimum": 0
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"act": {
+										"anyOf": [
+											{
+												"type": "number",
+												"minimum": 0
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"drRefusal": {
+										"anyOf": [
+											{
+												"type": "number",
+												"minimum": 0
+											},
+											{
+												"type": "null"
+											}
+										]
+									}
+								},
+								"required": [
+									"warn",
+									"act",
+									"drRefusal"
+								],
+								"additionalProperties": false
+							}
+						},
+						"required": [
+							"measuredAt",
+							"totalBytes",
+							"totalSource",
+							"tableSizeSource",
+							"dbstatError",
+							"tableCount",
+							"tables",
+							"thresholds",
+							"percentOf"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminAppDbStorageReportInput = {\n\t/** Largest tables to return (default 20, max 100). */\n\tlimit?: number\n}",
+					"outputTypeDefinition": "type AdminAppDbStorageReportOutput = {\n\tmeasuredAt: string\n\t/** D1 database file size in bytes. */\n\ttotalBytes: number | null\n\ttotalSource: \"d1_meta_size_after\" | \"unavailable\"\n\t/** dbstat: page bytes per table including indexes. estimated: row count times average sampled row length, without indexes (D1 refused dbstat). */\n\ttableSizeSource: \"dbstat\" | \"estimated\"\n\tdbstatError: string | null\n\ttableCount: number\n\t/** Largest tables first. */\n\ttables: Array<{\n\tname: string\n\tbytes: number\n\trows: number | null\n}>\n\tthresholds: {\n\twarnBytes: number\n\tactBytes: number\n\tdrRefusalBytes: number\n}\n\tpercentOf: {\n\twarn: number | null\n\tact: number | null\n\tdrRefusal: number | null\n}\n}"
+				},
+				{
 					"name": "adminListedPackageCredentialUseDetail",
 					"domain": "admin",
 					"description": "Read-only detail for one package on a credential's allowed packages list: which credentials list it and whether each has the same owner as the package, and, in the stored bundles that read fetch through the global object, how many refer to a listed credential by placeholder, to any credential by placeholder, or call a credential client. Counts and booleans only: no source text, names or values. Writes nothing. Resume with nextOffset until null and add the counts.",
@@ -59013,7 +59209,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageSubscriptionsList",
 					"domain": "packages",
-					"description": "List package.json#kody.subscriptions entries for the packages you can read in the org this connection is bound to, optionally filtered by exact event topic. Use this to discover package event handlers such as email receipt, delivery-update, repo.pushed / repo.created / repo.deleted Artifacts lifecycle notifiers, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, community.fork.upstream_updated fork notifiers, follow.published / follow.pushed follow notifiers, resource change events (credential.*, package.*, job.*, trigger.updated, membership.*, memory.*), admin platform-feedback, admin community-activity, admin community-listing-published, admin status-incident, admin fleet.package_owner_error_spike, admin fleet.users_affected.elevated, admin fleet.users_affected.resolved, admin fleet.entitlement.crossed, admin session.stuck_pattern.crossed, admin session.category.merged, admin auth.denial.burst, admin email.delivery.burst, admin d1.replica_reads.alert, admin user.created / user.deleted / user.guest_claimed, admin user.email_verification.failed, admin user.email_verification.stalled, admin user.email_outbound.paused, or admin email.system-message.sent notification subscribers before debugging dispatch or building fan-out. Admin-only topics carry only their documented payload, and declaring one does not grant delivery; dispatch checks the package owner role fresh at delivery time (a few admin topics, such as d1.replica_reads.alert, also reach packages owned by the trusted first-party orgs).",
+					"description": "List package.json#kody.subscriptions entries for the packages you can read in the org this connection is bound to, optionally filtered by exact event topic. Use this to discover package event handlers such as email receipt, delivery-update, repo.pushed / repo.created / repo.deleted Artifacts lifecycle notifiers, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, community.fork.upstream_updated fork notifiers, follow.published / follow.pushed follow notifiers, resource change events (credential.*, package.*, job.*, trigger.updated, membership.*, memory.*), admin platform-feedback, admin community-activity, admin community-listing-published, admin status-incident, admin fleet.package_owner_error_spike, admin fleet.users_affected.elevated, admin fleet.users_affected.resolved, admin fleet.entitlement.crossed, admin session.stuck_pattern.crossed, admin session.category.merged, admin auth.denial.burst, admin email.delivery.burst, admin d1.replica_reads.alert, admin ops.alert, admin user.created / user.deleted / user.guest_claimed, admin user.email_verification.failed, admin user.email_verification.stalled, admin user.email_outbound.paused, or admin email.system-message.sent notification subscribers before debugging dispatch or building fan-out. Admin-only topics carry only their documented payload, and declaring one does not grant delivery; dispatch checks the package owner role fresh at delivery time (a few admin topics, such as d1.replica_reads.alert and ops.alert, also reach packages owned by the trusted first-party orgs).",
 					"keywords": [
 						"package",
 						"package.json#kody.subscriptions",
@@ -59096,6 +59292,8 @@ export const capabilityManifest = {
 						"email delivery burst",
 						"d1.replica_reads.alert",
 						"d1 replica alert",
+						"ops.alert",
+						"ops alert",
 						"account created",
 						"account deleted",
 						"integration.auth.failed",
@@ -59120,7 +59318,7 @@ export const capabilityManifest = {
 						"type": "object",
 						"properties": {
 							"topic": {
-								"description": "Optional exact event topic filter such as \"email.message.received\", \"repo.pushed\", \"run.error.recorded\", \"integration.auth.failed\", \"integration.auth.succeeded\", \"mcp.server.disconnected\", \"community.fork.upstream_updated\", \"follow.published\", \"follow.pushed\", \"credential.rotated\", \"package.updated\", \"membership.created\", \"platform.feedback.submitted\", \"community.activity.recorded\", \"community.listing.published\", \"status.incident.opened\", \"fleet.package_owner_error_spike\", \"fleet.users_affected.elevated\", \"fleet.users_affected.resolved\", \"fleet.entitlement.crossed\", \"session.stuck_pattern.crossed\", \"session.category.merged\", \"auth.denial.burst\", \"email.delivery.burst\", \"d1.replica_reads.alert\", \"user.created\", \"user.deleted\", \"user.guest_claimed\", \"user.email_verification.failed\", \"user.email_verification.stalled\", \"user.email_outbound.paused\", or \"email.system-message.sent\".",
+								"description": "Optional exact event topic filter such as \"email.message.received\", \"repo.pushed\", \"run.error.recorded\", \"integration.auth.failed\", \"integration.auth.succeeded\", \"mcp.server.disconnected\", \"community.fork.upstream_updated\", \"follow.published\", \"follow.pushed\", \"credential.rotated\", \"package.updated\", \"membership.created\", \"platform.feedback.submitted\", \"community.activity.recorded\", \"community.listing.published\", \"status.incident.opened\", \"fleet.package_owner_error_spike\", \"fleet.users_affected.elevated\", \"fleet.users_affected.resolved\", \"fleet.entitlement.crossed\", \"session.stuck_pattern.crossed\", \"session.category.merged\", \"auth.denial.burst\", \"email.delivery.burst\", \"d1.replica_reads.alert\", \"ops.alert\", \"user.created\", \"user.deleted\", \"user.guest_claimed\", \"user.email_verification.failed\", \"user.email_verification.stalled\", \"user.email_outbound.paused\", or \"email.system-message.sent\".",
 								"type": "string",
 								"minLength": 1
 							}
@@ -59196,7 +59394,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageSubscriptionsListInput = {\n\t/** Optional exact event topic filter such as \"email.message.received\", \"repo.pushed\", \"run.error.recorded\", \"integration.auth.failed\", \"integration.auth.succeeded\", \"mcp.server.disconnected\", \"community.fork.upstream_updated\", \"follow.published\", \"follow.pushed\", \"credential.rotated\", \"package.updated\", \"membership.created\", \"platform.feedback.submitted\", \"community.activity.recorded\", \"community.listing.published\", \"status.incident.opened\", \"fleet.package_owner_error_spike\", \"fleet.users_affected.elevated\", \"fleet.users_affected.resolved\", \"fleet.entitlement.crossed\", \"session.stuck_pattern.crossed\", \"session.category.merged\", \"auth.denial.burst\", \"email.delivery.burst\", \"d1.replica_reads.alert\", \"user.created\", \"user.deleted\", \"user.guest_claimed\", \"user.email_verification.failed\", \"user.email_verification.stalled\", \"user.email_outbound.paused\", or \"email.system-message.sent\". */\n\ttopic?: string\n}",
+					"inputTypeDefinition": "type PackageSubscriptionsListInput = {\n\t/** Optional exact event topic filter such as \"email.message.received\", \"repo.pushed\", \"run.error.recorded\", \"integration.auth.failed\", \"integration.auth.succeeded\", \"mcp.server.disconnected\", \"community.fork.upstream_updated\", \"follow.published\", \"follow.pushed\", \"credential.rotated\", \"package.updated\", \"membership.created\", \"platform.feedback.submitted\", \"community.activity.recorded\", \"community.listing.published\", \"status.incident.opened\", \"fleet.package_owner_error_spike\", \"fleet.users_affected.elevated\", \"fleet.users_affected.resolved\", \"fleet.entitlement.crossed\", \"session.stuck_pattern.crossed\", \"session.category.merged\", \"auth.denial.burst\", \"email.delivery.burst\", \"d1.replica_reads.alert\", \"ops.alert\", \"user.created\", \"user.deleted\", \"user.guest_claimed\", \"user.email_verification.failed\", \"user.email_verification.stalled\", \"user.email_outbound.paused\", or \"email.system-message.sent\". */\n\ttopic?: string\n}",
 					"outputTypeDefinition": "type PackageSubscriptionsListOutput = {\n\tsubscriptions: Array<{\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf (same value as `kody_id`). */\n\tslug: string\n\tname: string\n\ttopic: string\n\thandler: string\n\tdescription: string | null\n\tfilters: Record<string, unknown> | null\n}>\n}"
 				},
 				{

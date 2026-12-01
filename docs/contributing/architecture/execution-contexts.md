@@ -236,11 +236,13 @@ Tests: `packages/cli/test/host-commands.test.ts` (process manager, real
 commands), `packages/cli/test/execution-context.test.ts` (real daemon and
 workerd against a fake ECP server), and
 `packages/worker/src/execution-contexts/commands.node.test.ts` (authorization,
-denials, sharing, audit). CI runs the CLI ones on Linux, macOS, Windows x64, and
-Windows ARM (`host-commands` jobs in `validate.yml`). On main pushes, Validate
+denials, sharing, audit). PR Validate runs the CLI ones on Linux, macOS, and
+Windows x64 (`host-commands` jobs in `validate.yml`). On main pushes, Validate
 skips the macOS jobs and `macos-main.yml` runs them outside the deploy gate, so
 a macOS runner shortage cannot hold production. A failure there opens the "main:
-macOS host commands failing" issue.
+macOS host commands failing" issue. Windows on Arm runs only on main pushes, in
+`windows-arm-main.yml`, also outside the deploy gate; a failure there becomes a
+factory card.
 
 ### Machine access data model
 

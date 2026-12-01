@@ -1,0 +1,25 @@
+name: CLI Windows tests
+description: >-
+  Windows paths, shells, keyring, and installers (kody daemon, host folders,
+  Task Scheduler, workerd binary) for the CLI and desktop. The full suites run
+  once, on Linux. Run after actions/checkout, in a job that sets
+  NPM_CONFIG_SCRIPT_SHELL to Git Bash.
+runs:
+  using: composite
+  steps:
+    - name: ⎔ Setup node
+      uses: actions/setup-node@v6
+      with:
+        node-version: 26
+        cache: npm
+
+    - name: 📥 Install deps
+      uses: ./.github/actions/npm-ci
+
+    - name: 🧪 CLI Windows tests
+      shell: bash
+      run: npm run test:windows -w @kodycodes/cli
+
+    - name: Desktop Windows tests
+      shell: bash
+      run: npm run test:windows -w @kodycodes/desktop

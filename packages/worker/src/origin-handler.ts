@@ -1,4 +1,11 @@
 import * as Sentry from '@sentry/cloudflare'
+import {
+	beginD1ReplicaReads,
+	installD1ReplicaReads,
+	renderWithReplicaReads,
+} from '#worker/d1-replica-reads.ts'
+import { runWithDeferredWork } from '#worker/deferred-work.ts'
+import { runWithRequestContext } from '#worker/request-context.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { OAuthProvider } from '@cloudflare/workers-oauth-provider'
 import { getWorkerSentryOptions } from './sentry-options.ts'
@@ -474,15 +481,25 @@ const oauthProvidersByResource = new Map<string, OAuthProvider>()
 
 const mcpApiHandler = {
 	async fetch(request: Request, env: Env, ctx: ExecutionContext) {
-		return handleMcpRequest({
-			request,
-			env,
-			ctx,
-			fetchMcp: (mcpRequest, mcpEnv, mcpContext) =>
-				loadLegacyMcpFetch().then((fetchLegacy) =>
-					fetchLegacy(mcpRequest, mcpEnv, mcpContext),
-				),
-		})
+		installD1ReplicaReads(env)
+		return runWithDeferredWork(
+			(promise) => ctx.waitUntil(promise),
+			() =>
+				runWithRequestContext(request, () => {
+					beginD1ReplicaReads(request, env, 'mcp')
+					return renderWithReplicaReads(request, (attempt) =>
+						handleMcpRequest({
+							request: attempt,
+							env,
+							ctx,
+							fetchMcp: (mcpRequest, mcpEnv, mcpContext) =>
+								loadLegacyMcpFetch().then((fetchLegacy) =>
+									fetchLegacy(mcpRequest, mcpEnv, mcpContext),
+								),
+						}),
+					)
+				}),
+		)
 	},
 } satisfies ExportedHandler<Env>
 

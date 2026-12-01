@@ -78,7 +78,8 @@ jobs:
         ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
           startsWith(github.event.label.name, 'preview-flag:') ||
           startsWith(github.event.label.name, 'preview-plan:') ||
-          startsWith(github.event.label.name, 'preview-seed:'))) ||
+          startsWith(github.event.label.name, 'preview-seed:') ||
+          github.event.label.name == 'preview-vectorize-split')) ||
       (github.event_name == 'workflow_dispatch' &&
         inputs.action == 'deploy')
     steps:
@@ -175,6 +176,10 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           APP_WORKER_NAME: ${{ steps.names.outputs.worker_name }}
+          # Decision 0047: the label deploys this preview with the Vectorize split on.
+          PREVIEW_VECTORIZE_LAYOUT:
+            ${{ contains(github.event.pull_request.labels.*.name,
+            'preview-vectorize-split') && 'split' || '' }}
         run: |
           set -euo pipefail
           node tools/ci/preview-resources.ts ensure --worker-name "$APP_WORKER_NAME" --out-config packages/worker/wrangler-preview.generated.json | tee -a "$GITHUB_OUTPUT"

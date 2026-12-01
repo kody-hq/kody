@@ -24,7 +24,11 @@ import {
 	writeGeneratedWranglerConfig,
 } from './resource-utils.ts'
 import { parseProductionQueueResources } from './production-queue-resources.ts'
-import { ensureExistingVectorizeMetadataIndexes } from './vectorize-resources.ts'
+import {
+	ensureExistingVectorizeMetadataIndexes,
+	ensureVectorizeIndex,
+} from './vectorize-resources.ts'
+import { applyVectorIndexLayout } from './vectorize-split-config.ts'
 import { defaultProductionEntryPath } from '../check-origin-production-exports.ts'
 import { isExecutedDirectly } from '../node-runtime.ts'
 import {
@@ -984,6 +988,30 @@ async function ensureProductionResources(options: CliOptions) {
 		},
 	})
 
+	// Decision 0047 split: keep and ensure CAPABILITY_VECTOR_INDEX_<n> only
+	// once the committed layout leaves `single`. A newly created split index
+	// is empty, so it asks for the same forced reindex as a new metadata index.
+	const splitVectorIndexesCreated: Array<string> = []
+	{
+		const generatedConfig = parseJsonc<Record<string, unknown>>(
+			await readFile(generatedConfigPath, 'utf8'),
+		)
+		const vectorLayout = applyVectorIndexLayout({
+			config: generatedConfig,
+			envName: 'production',
+		})
+		for (const name of vectorLayout.splitIndexNames) {
+			const ensured = await ensureVectorizeIndex({ ...queueClient, name })
+			if (ensured.created) splitVectorIndexesCreated.push(name)
+		}
+		await writeFile(
+			generatedConfigPath,
+			`${JSON.stringify(generatedConfig, null, '\t')}\n`,
+			'utf8',
+		)
+		console.error(`Capability vector index layout: ${vectorLayout.layout}`)
+	}
+
 	let bootstrapConfigPath = ''
 	if (deployPlan.runOriginBootstrap) {
 		const generatedConfig = parseJsonc<Record<string, unknown>>(
@@ -1043,7 +1071,7 @@ async function ensureProductionResources(options: CliOptions) {
 		`capability_vector_index_name=${bindings.capabilityVectorIndexName}`,
 	)
 	console.log(
-		`capability_vector_reindex_required=${capabilityVectorMetadata.created.length > 0 ? 'true' : 'false'}`,
+		`capability_vector_reindex_required=${capabilityVectorMetadata.created.length > 0 || splitVectorIndexesCreated.length > 0 ? 'true' : 'false'}`,
 	)
 	console.log(`d1_database_name=${d1.name}`)
 	console.log(`d1_database_id=${d1.id}`)

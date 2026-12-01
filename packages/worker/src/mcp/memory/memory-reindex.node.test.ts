@@ -10,7 +10,6 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 const mockModule = vi.hoisted(() => ({
 	embedTextForVectorize: vi.fn(),
 	embedTextsForVectorize: vi.fn(),
-	getCapabilityVectorIndex: vi.fn(),
 	isCapabilitySearchOffline: vi.fn(),
 	listMemoriesPage: vi.fn(),
 }))
@@ -20,8 +19,6 @@ vi.mock('#worker/vectorize/embedding.ts', () => ({
 		mockModule.embedTextForVectorize(...args),
 	embedTextsForVectorize: (...args: Array<unknown>) =>
 		mockModule.embedTextsForVectorize(...args),
-	getCapabilityVectorIndex: (...args: Array<unknown>) =>
-		mockModule.getCapabilityVectorIndex(...args),
 	isCapabilitySearchOffline: (...args: Array<unknown>) =>
 		mockModule.isCapabilitySearchOffline(...args),
 }))
@@ -31,8 +28,14 @@ vi.mock('./repo.ts', () => ({
 		mockModule.listMemoriesPage(...args),
 }))
 
+const vectorIndex: { current: unknown } = { current: undefined }
+
+function envWithIndex() {
+	return { APP_DB: {}, CAPABILITY_VECTOR_INDEX: vectorIndex.current } as Env
+}
+
 function mockOnlineVectorIndex(upsert: unknown) {
-	mockModule.getCapabilityVectorIndex.mockReturnValue({ upsert })
+	vectorIndex.current = { upsert }
 	mockModule.isCapabilitySearchOffline.mockReturnValue(false)
 }
 
@@ -75,7 +78,7 @@ test('memory reindex walks keyset pages and merges the page results', async () =
 		buildMemoryRow('memory-last'),
 	])
 
-	await expect(reindexMemoryVectors({ APP_DB: {} } as Env)).resolves.toEqual({
+	await expect(reindexMemoryVectors(envWithIndex())).resolves.toEqual({
 		upserted: 201,
 		complete: true,
 		afterId: null,
@@ -104,7 +107,7 @@ test('memory reindex retries transient D1 export page errors then surfaces exhau
 	mockOnlineVectorIndex(upsert)
 	mockModule.embedTextsForVectorize.mockResolvedValue([[0.1]])
 	mockModule.listMemoriesPage.mockResolvedValueOnce([])
-	await expect(reindexMemoryVectors({ APP_DB: {} } as Env)).resolves.toEqual({
+	await expect(reindexMemoryVectors(envWithIndex())).resolves.toEqual({
 		upserted: 0,
 		complete: true,
 		afterId: null,
@@ -117,7 +120,7 @@ test('memory reindex retries transient D1 export page errors then surfaces exhau
 
 	vi.useFakeTimers()
 	try {
-		const recoverPromise = reindexMemoryVectors({ APP_DB: {} } as Env)
+		const recoverPromise = reindexMemoryVectors(envWithIndex())
 		await vi.advanceTimersByTimeAsync(d1LockRetryBaseDelayMs)
 		await expect(recoverPromise).resolves.toEqual({
 			upserted: 1,
@@ -135,7 +138,7 @@ test('memory reindex retries transient D1 export page errors then surfaces exhau
 
 	vi.useFakeTimers()
 	try {
-		const exhaustedPromise = reindexMemoryVectors({ APP_DB: {} } as Env)
+		const exhaustedPromise = reindexMemoryVectors(envWithIndex())
 		// Attach before advancing timers so the rejection is not unhandled.
 		// oxlint-disable-next-line vitest/valid-expect
 		const expectation = expect(exhaustedPromise).rejects.toThrow(

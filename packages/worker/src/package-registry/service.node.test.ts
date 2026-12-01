@@ -693,6 +693,7 @@ test('deleteSavedPackageProjection resyncs the job manager after removing packag
 	expect(mockModule.deleteSavedPackageVector).toHaveBeenCalledWith(
 		env,
 		'package-1',
+		'user-1',
 	)
 	expect(mockModule.syncJobManagerAlarm).toHaveBeenCalledWith({
 		env,
@@ -772,6 +773,7 @@ test('deleteSavedPackageProjection continues best-effort cleanup when dependent 
 	expect(mockModule.deleteSavedPackageVector).toHaveBeenCalledWith(
 		env,
 		'package-1',
+		'user-1',
 	)
 	expect(mockModule.syncJobManagerAlarm).not.toHaveBeenCalled()
 	// The swallowed entity source cleanup failure is still logged.
@@ -785,6 +787,7 @@ test('deleteSavedPackageProjection continues best-effort cleanup when dependent 
 	expect(mockModule.deleteSavedPackageVector).toHaveBeenCalledWith(
 		env,
 		'package-1',
+		'user-1',
 	)
 	expect(mockModule.syncJobManagerAlarm).not.toHaveBeenCalled()
 	expect(consoleError).toHaveBeenCalledWith(
