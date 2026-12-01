@@ -21,7 +21,6 @@ import {
 } from '#mcp/secrets/allowed-packages.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { stampFirstIntegration } from '#worker/identity/activation-stamps.ts'
-import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import {
 	allowedPackagesAuditChange,
 	credentialAuditActions,
@@ -311,16 +310,12 @@ async function refreshPlatformIntegrationRequiredHosts(
 	) {
 		return joined
 	}
-	// A union the primary row decides, so a read on a replica (search, a page)
-	// repairs the row there instead of rerunning on the primary.
-	await runOnD1Primary(() =>
-		addPlatformIntegrationRequiredHosts({
-			db,
-			userId: joined.connection.userId,
-			name: joined.connection.name,
-			hosts: joined.app.requiredHosts,
-		}),
-	)
+	await addPlatformIntegrationRequiredHosts({
+		db,
+		userId: joined.connection.userId,
+		name: joined.connection.name,
+		hosts: joined.app.requiredHosts,
+	})
 	return {
 		...joined,
 		connection: {
