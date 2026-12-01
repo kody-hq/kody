@@ -78,7 +78,7 @@ test("Kody's own 5xx ApiError is logged with the request id but not sent to Sent
 	const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
 	const apiError = new ApiError({
 		status: 502,
-		code: 'upstream_error',
+		code: 'internal_error',
 		message: 'Upstream failed.',
 	})
 	await runWithApiRequestProgress({ env, requestId }, async () => {
@@ -95,7 +95,7 @@ test("Kody's own 5xx ApiError is logged with the request id but not sent to Sent
 			requestId,
 			path: '/v1/publish/builds',
 			status: 502,
-			code: 'upstream_error',
+			code: 'internal_error',
 		}),
 	])
 	expect(sentry.captureException).not.toHaveBeenCalled()
