@@ -39,6 +39,9 @@ type Row = { id: string; user_id: string; name: string; kody_id: string }
 function createEnv(rows: Array<Row>) {
 	const queries: Array<{ sql: string; binds: Array<unknown> }> = []
 	const db = {
+		async batch(statements: Array<{ all(): Promise<unknown> }>) {
+			return await Promise.all(statements.map((statement) => statement.all()))
+		},
 		prepare(sql: string) {
 			return {
 				bind(...binds: Array<unknown>) {
@@ -177,4 +180,27 @@ test('says nothing to a credential held to its own org, such as an API token', a
 	})
 	expect(names).toEqual([])
 	expect(queries).toEqual([])
+})
+
+test('splits a long org list across queries under the D1 parameter limit', async () => {
+	const orgs = Array.from({ length: 150 }, (_, index) =>
+		ownerIdFromStored(`org-${index}`),
+	)
+	mocks.listOrgsForPerson.mockResolvedValue([
+		{ id: personalOrg },
+		...orgs.map((id) => ({ id })),
+	])
+	mocks.readable.add(`${orgs[140]}:pkg-late`)
+	const { env, queries } = createEnv([
+		{ id: 'pkg-late', user_id: orgs[140]!, name: '@late/crm', kody_id: 'crm' },
+	])
+	const names = await findReadablePackageInOtherOrgs({
+		env,
+		request: sessionRequestContext('user-1'),
+		lookup: { kodyId: 'crm' },
+	})
+	expect(names).toEqual(['@late/crm'])
+	expect(queries.length).toBe(2)
+	for (const query of queries)
+		expect(query.binds.length).toBeLessThanOrEqual(100)
 })

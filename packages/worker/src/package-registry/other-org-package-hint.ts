@@ -7,11 +7,13 @@ import {
 	computeEffectivePermissions,
 	packageResource,
 } from '#worker/authorization/authorize.ts'
+import { allInChunks } from '#worker/d1-chunked-reads.ts'
 import { listOrgsForPerson, loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
 const maxOrgsNamed = 3
+const orgIdsPerQuery = 90
 
 /**
  * Credentials the person can bind to another org themselves. An API token,
@@ -46,15 +48,22 @@ export async function findReadablePackageInOtherOrgs(input: {
 		'packageId' in input.lookup
 			? ['id', input.lookup.packageId]
 			: ['kody_id', input.lookup.kodyId]
-	const rows = await input.env.APP_DB.prepare(
-		`SELECT id, user_id, name FROM saved_packages
-		WHERE ${column} = ? AND user_id IN (${orgIds.map(() => '?').join(', ')})${andLiveDeletedAtSql()}
-		ORDER BY name`,
+	const rows = (
+		await allInChunks<{ id: string; user_id: string; name: string }, string>(
+			input.env.APP_DB,
+			orgIds,
+			orgIdsPerQuery,
+			(chunk) =>
+				input.env.APP_DB.prepare(
+					`SELECT id, user_id, name FROM saved_packages
+				WHERE ${column} = ? AND user_id IN (${chunk.map(() => '?').join(', ')})${andLiveDeletedAtSql()}`,
+				).bind(value, ...chunk),
+		)
+	).sort((left, right) =>
+		left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
 	)
-		.bind(value, ...orgIds)
-		.all<{ id: string; user_id: string; name: string }>()
 	const readable: Array<string> = []
-	for (const row of rows.results ?? []) {
+	for (const row of rows) {
 		if (readable.length >= maxOrgsNamed) break
 		const binding = await loadOrgBindingForOrg(
 			input.env.APP_DB,
