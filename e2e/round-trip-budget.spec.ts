@@ -10,6 +10,12 @@ import {
 import { expect, test } from './playwright-utils.ts'
 
 const projectRoot = path.resolve(import.meta.dirname, '..')
+// Seeded packages have no stored source, which these pages read. Measure them
+// with `npm run app-perf -- budget --package` against a real package.
+const needsPackageSource = new Set([
+	'/@{package}/credentials',
+	'/@{package}/triggers',
+])
 
 // Every route in tools/app-perf/routes.txt, signed in as an account with about
 // 200 packages and 70 jobs, must stay within its sequential round-trip budget.
@@ -49,10 +55,12 @@ test('every page stays within its round-trip depth budget on a large account', a
 	const results = await measureRouteDepths({
 		origin,
 		cookie,
-		routes: await readRoutes(
-			path.join(projectRoot, 'tools/app-perf/routes.txt'),
-			{ org: user.username, package: `${user.username}/perf-pkg-000` },
-		),
+		routes: (
+			await readRoutes(path.join(projectRoot, 'tools/app-perf/routes.txt'), {
+				org: user.username,
+				package: `${user.username}/perf-pkg-000`,
+			})
+		).filter((route) => !needsPackageSource.has(route.pattern)),
 	})
 	console.log(formatDepthTable(results))
 	const over = overBudget(results)

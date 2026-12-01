@@ -83,13 +83,22 @@ export async function readRoutes(
 
 function parseRoundTripTrace(header: string | null) {
 	const match = header?.match(/^depth=(\d+); ms=(\d+); chain="(.*)"$/)
-	if (!match) return { depth: 0, ms: 0, chain: '' }
+	if (!match) return undefined
 	return { depth: Number(match[1]), ms: Number(match[2]), chain: match[3]! }
+}
+
+/** Routes that answer something other than 200 by design. */
+const expectedStatuses: Record<string, number> = {
+	'/@{org}/-/secrets': 302,
+	'/@{org}/-/mcp-servers': 302,
 }
 
 export type RouteDepth = {
 	route: string
 	status: number
+	expectedStatus: number
+	/** False when the response had no readable `x-kody-round-trips` trace. */
+	traced: boolean
 	depth: number
 	ms: number
 	chain: string
@@ -115,27 +124,43 @@ export async function measureRouteDepths(input: {
 			})
 			await response.arrayBuffer()
 		}
+		const trace = parseRoundTripTrace(
+			response.headers.get(roundTripTraceHeaderName),
+		)
 		results.push({
 			route: route.pattern,
 			status: response.status,
-			...parseRoundTripTrace(response.headers.get(roundTripTraceHeaderName)),
+			expectedStatus: expectedStatuses[route.pattern] ?? 200,
+			traced: Boolean(trace),
+			...(trace ?? { depth: 0, ms: 0, chain: '' }),
 			budget: roundTripBudgets[route.pattern] ?? defaultRoundTripBudget,
 		})
 	}
 	return results
 }
 
+/** Routes that answered the wrong status, had no trace, or went over budget. */
 export function overBudget(results: ReadonlyArray<RouteDepth>) {
-	return results.filter((result) => result.depth > result.budget)
+	return results.filter(
+		(result) =>
+			result.status !== result.expectedStatus ||
+			!result.traced ||
+			result.depth > result.budget,
+	)
+}
+
+function describeResult(result: RouteDepth) {
+	if (result.status !== result.expectedStatus) {
+		return `${result.route}: answered ${result.status}, expected ${result.expectedStatus}, so its depth was not measured.`
+	}
+	if (!result.traced) {
+		return `${result.route}: no x-kody-round-trips header. The trace runs only on dev, preview, and test workers.`
+	}
+	return `${result.route}: depth ${result.depth} is over its budget of ${result.budget} (tools/app-perf/round-trip-budget.ts).\n  chain: ${result.chain}`
 }
 
 export function describeOverBudget(results: ReadonlyArray<RouteDepth>) {
-	return results
-		.map(
-			(result) =>
-				`${result.route}: depth ${result.depth} is over its budget of ${result.budget} (tools/app-perf/round-trip-budget.ts).\n  chain: ${result.chain}`,
-		)
-		.join('\n')
+	return results.map(describeResult).join('\n')
 }
 
 export function formatDepthTable(results: ReadonlyArray<RouteDepth>) {

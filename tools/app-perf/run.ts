@@ -85,6 +85,7 @@ async function budget(options: Options, argv: Array<string>) {
 			routes: { type: 'string', default: path.join(here, 'routes.txt') },
 		},
 	})
+	if (!values.org) throw new Error('budget needs --org <slug>.')
 	const results = await measureRouteDepths({
 		origin: options.origin,
 		cookie: await readCookie(options.cookieFile, options.origin),
