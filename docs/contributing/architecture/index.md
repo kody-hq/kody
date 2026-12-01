@@ -91,6 +91,9 @@ wrote during that fetch) so the next cron can skip the synthetic.
   Cloudflare-measured Worker Loader CPU and Durable Object duration), the
   `recordUsage()` helper contract, the D1 rollup table, and the usage-state
   campaign machine.
+- [Recap rollups](./recap-rollups.md): long-term monthly activity summaries per
+  person and per org (`recap_monthly_rollups`, `RECAP_ARCHIVE`, `RECAP_EVENTS`)
+  kept separate from billing rollups.
 - [Worker startup budget](./startup-budget.md): what counts toward Cloudflare's
   startup CPU limit, how to profile it with `wrangler check startup`, the
   lazy-loading rules for capability domains and heavy libraries, and the

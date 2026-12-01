@@ -68,10 +68,10 @@ export const jevSearchNecessityViewSize = defaultSearchLimit
 export const jevSearchNecessitySmallPoolMax = 8
 
 /**
- * Necessity: pools from smallMax+1 through this size run Jev only when
- * top scores are tight or the top slice mixes entity kinds / parent
- * package + export clash; otherwise `skipped-clear-winner`. Larger pools
- * always run.
+ * Necessity: pools from smallMax+1 through this size run Jev when top scores
+ * are tight, or when the top slice mixes entity kinds or clashes a parent
+ * package with its export under {@link jevSearchNecessityWideScoreGap};
+ * otherwise `skipped-clear-winner`. Larger pools always run.
  */
 export const jevSearchNecessityMediumPoolMax = 20
 

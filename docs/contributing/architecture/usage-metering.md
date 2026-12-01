@@ -462,19 +462,22 @@ worker id to claim and does not emit `dynamic_worker_day`.
 `createStableDynamicWorkerId` in `packages/worker/src/mcp/dynamic-worker-id.ts`
 mints the execute-sandbox worker id. The hash is the sandbox-contract version
 (`dynamicWorkerCacheKeyVersion`, bumped only when the executor or identity
-contract changes), the `LOADER` binding name, the acting `userId` and
-`storageContext`, compatibility date/flags, the main module name, and the module
-graph (agent code plus the generated executor harness).
+contract changes), the in-worker runtime security version
+(`dynamicWorkerRuntimeVersion`, bumped only when a security-relevant change must
+evict already-loaded isolates), the `LOADER` binding name, the acting `userId`
+and `storageContext`, compatibility date/flags, the main module name, the
+user-owned modules (`stripKodyRuntimeModules`, omitting Kody runtime modules),
+and a minimal main-module fingerprint (`normalizedCode`, sorted provider names,
+and `shadowGlobalThis`) rather than the generated executor harness text.
 
-Timeout, `allowOutboundFetch`, and the excluded fetch hostname are baked into
-that harness text, so they are not hashed again. Execute `params`,
-`packageContext`, live MCP connect/tool metadata, and the unstamped
+Execute `params`, `packageContext`, `timeoutMs`, `timeoutMessage`,
+`excludedHostname`, live MCP connect/tool metadata, and the unstamped
 `packageSecrets` binding (present only when that evaluate's package id is set)
 arrive on `evaluate` RPC and are not part of the key: the same user and module
 graph reuse one isolate when only those per-call values change. Deploy SHA
 (`APP_COMMIT_SHA`), email, and other request-only `gatewayProps` fields are also
-omitted, so a parent deploy remints ids only when the harness or module graph
-actually changes.
+omitted, so ordinary harness/runtime deploys keep warm isolates alive until
+`dynamicWorkerRuntimeVersion` or `dynamicWorkerCacheKeyVersion` is bumped.
 
 `userId` and `storageContext` stay in the key because `LOADER.get` reuses the
 first factory's WorkerCode for a given id, including the `KodyFetchGateway`
@@ -816,23 +819,32 @@ Production dataset `kody_mcp_search_events` (preview:
 `kody_mcp_search_events_preview`). Binding `MCP_SEARCH_EVENTS` on origin and
 platform (where MCP search runs). Schema:
 
-| Field     | Value                                     |
-| --------- | ----------------------------------------- |
-| `index1`  | `mcp_search` (shared sampling population) |
-| `blob1`   | `success` or `failure`                    |
-| `blob2`   | `list`, `entity`, or `entity-batch`       |
-| `blob3`   | intent task name, or empty                |
-| `blob4`   | `trimmed` or `intact`                     |
-| `blob5`   | `offline` or `online`                     |
-| `double1` | `durationMs`                              |
-| `double2` | `unaccountedMs`                           |
-| `double3` | `loadAndRankMs`                           |
-| `double4` | `waitingItemsMs`                          |
-| `double5` | `memoryEnrichmentMs`                      |
-| `double6` | `rowAndRegistryLoadMs`                    |
-| `double7` | reserved (always -1)                      |
-| `double8` | intent confidence (`-1` when unknown)     |
-| `double9` | `trimmedMatchCount`                       |
+| Field                 | Value                                                                                                                                                                  |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `index1`              | `mcp_search` (shared sampling population)                                                                                                                              |
+| `blob1`               | `success` or `failure`                                                                                                                                                 |
+| `blob2`               | `list`, `entity`, or `entity-batch`                                                                                                                                    |
+| `blob3`               | intent task name, or empty                                                                                                                                             |
+| `blob4`               | `trimmed` or `intact`                                                                                                                                                  |
+| `blob5`               | `offline` or `online`                                                                                                                                                  |
+| `blob6`               | `search-confident-match-detail` cohort (`confident-match-detail:on`/`off`, or `n/a`)                                                                                   |
+| `blob7`               | `jevOutcome` (or empty)                                                                                                                                                |
+| `blob8`               | `jevErrorReason` (or empty)                                                                                                                                            |
+| `blob9`               | `followup` for a follow-up `search({ entity })` in the same conversation, or empty                                                                                     |
+| `double1`             | `durationMs`                                                                                                                                                           |
+| `double2`             | `unaccountedMs`                                                                                                                                                        |
+| `double3`             | `loadAndRankMs`                                                                                                                                                        |
+| `double4`             | `waitingItemsMs`                                                                                                                                                       |
+| `double5`             | `memoryEnrichmentMs`                                                                                                                                                   |
+| `double6`             | `rowAndRegistryLoadMs`                                                                                                                                                 |
+| `double7`             | reserved (always -1)                                                                                                                                                   |
+| `double8`             | intent confidence (`-1` when unknown)                                                                                                                                  |
+| `double9`             | `trimmedMatchCount`                                                                                                                                                    |
+| `double10`–`double18` | Jev counts, mean confidence, duration, top-1 type code, AI call count, and token counts (`-1` if absent)                                                               |
+| `double19`            | running per-session search call count (`0` before a conversation's first ranked search, and on non-ranked list calls such as domain browse and exact package identity) |
+
+Session-level cohort and follow-up lookup tracking (`blob6`, `blob9`,
+`double19`) lives in `packages/worker/src/mcp/tools/search-session-metrics.ts`.
 
 No user, query, conversation, or request identity. Recording is a no-op without
 the binding. Query with `_sample_interval` weights:
@@ -850,77 +862,11 @@ WHERE timestamp > NOW() - INTERVAL '1' HOUR
 
 ## Recap rollups
 
-Long-term monthly summaries per person and per org for a future yearly recap.
-Separate from billing `usage_rollups` (24 months, unchanged). Code:
-`packages/worker/src/usage/recap-*.ts` and `record-recap-event.ts`.
-
-**Storage (split).**
-
-| Data                         | Home                                     | Retention                                                                          |
-| ---------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------- |
-| Monthly rollups              | D1 `recap_monthly_rollups` (APP_DB)      | Until account deletion                                                             |
-| Current-year hourly activity | R2 `RECAP_ARCHIVE` under `recap-raw/v1/` | The calendar year; pruned once its recap is built, eligible from March 1 next year |
-| Recap-only events            | Analytics Engine `RECAP_EVENTS`          | About 90 days (AE window)                                                          |
-
-D1 holds the rollups because account export, account deletion, fleet
-enumeration, and a future recap read need indexed rows; one row is a few hundred
-bytes, so a year is a few kilobytes per person. The raw year lives in R2 so it
-never grows APP_DB. Analytics Engine only feeds both inside its window.
-
-**Recap events.** `recordRecapEvent()` writes the closed `RecapEventType` union
-(`packages/worker/universal/recap-event-types.ts`): `search`, `package_publish`,
-`app_open`, `credential_connect`. These are user actions nothing bills, so they
-never enter `USAGE_EVENTS` or `usage_rollups`. Production dataset
-`kody_recap_events` (preview: `kody_recap_events_preview`), bound on origin and
-platform. Schema: `index1` org id, `blob1` org id, `blob2` event type, `blob3`
-actor person id, `blob4` entity id (package id or integration slug, empty for
-search), `double1` = 1. No query text, source, emails, secret values, or
-conversation text. Writes need both an org and an actor, are synchronous, never
-throw, and no-op without the binding.
-
-Chokepoints: MCP `search` completion (`search-tool-runner.ts`), package publish
-(`package-registry/service.ts`), signed-in package app session creation (handoff
-in `package-app-origin.ts`, OAuth host auth in
-`package-app-oauth-host-auth.ts`), and new integration connections
-(`integrations/service.ts`).
-
-**Fields.** Counts: `executes`, `package_runs` (`package_export`), `job_runs`,
-`workflow_runs`, `git_pushes`, `emails_sent` from `USAGE_EVENTS`; `searches`,
-`publishes`, `app_opens`, `credentials_connected` from `RECAP_EVENTS` (NULL for
-months before `2026-12`, never invented). Interactive shape: `active_days`,
-`busiest_day`, `busiest_day_events`, `longest_streak_days` count only events
-with an actor person (automation counts toward org totals, not streaks).
-`top_json` holds at most five of the subject's own package names (a package the
-event's org owns) and integration slugs, each with a count. Lifetime firsts stay
-on the `users` activation stamps. Org rows cover all activity in the org; person
-rows cover activity the person performed. A person and their personal org share
-an id, so the key is `(user_id, subject_kind, month)`.
-
-**Lane.** `recap_rollups` runs hourly at minute 40. Each run:
-
-1. Recomputes the current month (and the previous month during its first seven
-   days) from Analytics Engine. A recompute, not an increment, so reruns are
-   idempotent.
-2. Backfills up to four older months (24 months back), newest first. A month
-   fully inside the AE window (85 days) rebuilds from events; older months copy
-   per-org counts from `usage_rollups` with person rows, shape fields, and
-   recap-event counts left NULL. A `usage_rollups` row never overwrites an
-   `events` row. Each finished month writes a marker under
-   `recap-state/v2/backfill/` in `RECAP_ARCHIVE`, so the backfill resumes and
-   never repeats.
-3. Archives finished UTC days still in the AE window to
-   `recap-raw/v1/{year}/{user|org}/{id}/{day}.ndjson` (hourly counts: event
-   type, org or interactive flag, package or integration id, count), 500 puts
-   per run, resuming after the last written key, with a done marker per day.
-4. Prunes raw years listed in `recapWrappedBuiltYears` or past March 1 of the
-   next year (the earliest point a year becomes eligible), 5000 deletes per run
-   until the year is empty.
-
-Account deletion and org hard purge delete the D1 rows (`data-targets.ts`) and
-every archive object for the id (`deleteRecapArchiveForSubject`). Account export
-includes the D1 rows. The raw archive is excluded: it is a short-lived
-correction buffer of hourly ids and counts (no content), pruned once its year's
-recap is built, and eligible for pruning from March 1 of the next year.
+Long-term monthly activity summaries per person and per org
+(`recap_monthly_rollups` in D1, hourly `RECAP_ARCHIVE` in R2, and `RECAP_EVENTS`
+in Analytics Engine) are kept separate from billing `usage_rollups`. See
+[Recap rollups](./recap-rollups.md) for storage, event chokepoints, rollup
+fields, the hourly `recap_rollups` lane, and account deletion/export rules.
 
 ## Onboarding funnel
 

@@ -2,7 +2,7 @@
  * Long-term monthly recap rollups (`recap_monthly_rollups`) for a future
  * yearly recap. Separate from billing `usage_rollups` (24 months): one
  * compact row per person and per org per UTC month, kept until account
- * deletion. See `docs/contributing/architecture/usage-metering.md#recap-rollups`.
+ * deletion. See `docs/contributing/architecture/recap-rollups.md`.
  *
  * Sources, in order of preference:
  * - `events`: usage events (`USAGE_EVENTS`) plus recap-only events

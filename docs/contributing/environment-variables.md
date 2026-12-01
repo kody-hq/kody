@@ -417,6 +417,13 @@ Worker bindings (see `packages/worker/wrangler.jsonc`):
   `packages/worker/src/vectorize/embedding.ts`). The **`test`** Wrangler
   environment omits this binding so `npm run test` and e2e use the deterministic
   offline fusion path (`offline: true` in search results).
+- **`CAPABILITY_VECTOR_INDEX_LAYOUT`** and **`CAPABILITY_VECTOR_INDEX_0`–`15`**
+  — Worker var (`single` default, `backfill`, or `split`) and 16 sharded
+  Vectorize bindings resolved exclusively through
+  `packages/worker/src/vectorize/vector-index-resolver.ts`. Deploy tooling omits
+  the split bindings while the layout is `single`; see
+  [ADR 0047](./decisions/0047-vectorize-per-user-namespaces-until-5k-users.md#addendum-2026-11-30-split-built-off-by-default)
+  for the switch-on runbook.
 - **`AI`** — Workers AI binding used by production and preview capability,
   memory, job, and saved-package embedding calls, and by ranked MCP search Jev
   Score (`typesafe/jev`) for paid plans. Local dev and tests do not require it

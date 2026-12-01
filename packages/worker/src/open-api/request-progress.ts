@@ -25,8 +25,9 @@ function progressKv(env: Env) {
 }
 
 /**
- * Bind the edge's request id for this `KodyApi` request so long operations
- * can record their step with {@link recordApiRequestProgress}.
+ * Bind the edge's request id for this `KodyApi` request so long operations can
+ * record their step with {@link recordApiRequestProgress} (when progress KV is
+ * bound) and error handlers can read {@link currentApiRequestId}.
  */
 export async function runWithApiRequestProgress<T>(
 	input: { env: Env; requestId: string | null },

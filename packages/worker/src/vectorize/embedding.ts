@@ -4,11 +4,10 @@ import { hasVectorIndex } from './vector-index-resolver.ts'
 
 /**
  * Workers AI embedding for every corpus stored in the capability vector index
- * set (see `vector-index-resolver.ts`) (builtin capabilities, saved packages,
- * memories, jobs). Lives outside `#mcp/*` because non-MCP subsystems — the
- * package registry, community search, job reindexing — embed and query the same
- * index, and used to reach into `#mcp/capabilities/capability-search.ts` to do
- * it.
+ * set (builtin capabilities, saved packages, memories, jobs; index resolution
+ * lives in `vector-index-resolver.ts`). Lives outside `#mcp/*` because non-MCP
+ * subsystems — the package registry, community search, job reindexing — share
+ * the same embedding path.
  *
  * The `CAPABILITY_` name prefix refers to that shared binding, not to builtin
  * capabilities specifically.
