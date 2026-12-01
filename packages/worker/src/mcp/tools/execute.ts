@@ -7,8 +7,7 @@ import { walletGuardActorUserId } from '#worker/wallet-guard/enforce.ts'
 import { attachGuestResultBlock } from '#worker/guest/guest-result-block.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { ExecutionContextError } from '#worker/execution-contexts/errors.ts'
-import { loadOrgUsageWarningsEnabled } from '#worker/orgs/usage-warnings.ts'
-import { isNotificationEnabled } from '#worker/notifications/preferences.ts'
+import { planLimitAgentHeadsUpEnabled } from '#worker/notifications/plan-limit-heads-up.ts'
 import {
 	computeIncludeHeadsUpClaimTtlSeconds,
 	computeIncludeHeadsUpKvKey,
@@ -1867,16 +1866,10 @@ async function resolveComputeIncludeHeadsUp(input: {
 		const now = input.claimed?.claimedAt ?? new Date()
 		const key = computeIncludeHeadsUpKvKey(ownerId, now)
 		if (await kv.get(key)) return []
-		if (!(await loadOrgUsageWarningsEnabled(input.env.APP_DB, ownerId))) {
-			return []
-		}
-		const personId = input.callerContext.user?.userId
 		if (
-			!personId ||
-			!(await isNotificationEnabled(input.env.APP_DB, {
-				userId: personId,
-				kind: 'plan_limits',
-				channel: 'agent',
+			!(await planLimitAgentHeadsUpEnabled(input.env.APP_DB, {
+				orgId: ownerId,
+				userId: input.callerContext.user?.userId,
 			}))
 		) {
 			return []
