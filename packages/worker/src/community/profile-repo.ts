@@ -1,4 +1,5 @@
 import { d1ContainsLikePattern } from '#worker/d1-like-pattern.ts'
+import { allInChunks } from '#worker/d1-chunked-reads.ts'
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import { utcSqliteTimestamp } from '@kody-internal/shared/date-keys.ts'
 import { parseTagsJson } from '@kody-internal/shared/tags-json.ts'
@@ -422,9 +423,18 @@ export async function listPublicProfilePackages(
 			sourcePublishedCommit: string | null
 		}
 	>()
-	for (const idChunk of chunkArray(packageIds, maxSqlBindingsPerChunk)) {
-		const placeholders = idChunk.map(() => '?').join(', ')
-		const listingRows = await db
+	const listingRows = await allInChunks<
+		{
+			id: string
+			package_id: string
+			kody_id: string | null
+			published_at: string
+			pinned_commit: string
+			source_published_commit: string | null
+		},
+		string
+	>(db, packageIds, maxSqlBindingsPerChunk, (idChunk) =>
+		db
 			.prepare(
 				`SELECT cl.id, cl.package_id, cl.kody_id, cl.published_at, cl.pinned_commit,
 					es.published_commit AS source_published_commit
@@ -439,29 +449,21 @@ export async function listPublicProfilePackages(
 					AND es.entity_id = sp.id
 				WHERE cl.owner_user_id = ?
 					AND cl.status = 'active'
-					AND cl.package_id IN (${placeholders})${andLiveDeletedAtSql('cl')}${andLiveDeletedAtSql('sp')}${andLiveDeletedAtSql('es')}`,
+					AND cl.package_id IN (${idChunk.map(() => '?').join(', ')})${andLiveDeletedAtSql('cl')}${andLiveDeletedAtSql('sp')}${andLiveDeletedAtSql('es')}`,
 			)
-			.bind(input.ownerStableUserId, ...idChunk)
-			.all<{
-				id: string
-				package_id: string
-				kody_id: string | null
-				published_at: string
-				pinned_commit: string
-				source_published_commit: string | null
-			}>()
-		for (const listingRow of listingRows.results ?? []) {
-			listingByPackageId.set(listingRow.package_id, {
-				id: listingRow.id,
-				kodyId: listingRow.kody_id,
-				publishedAt: String(listingRow.published_at),
-				pinnedCommit: String(listingRow.pinned_commit),
-				sourcePublishedCommit:
-					listingRow.source_published_commit == null
-						? null
-						: String(listingRow.source_published_commit),
-			})
-		}
+			.bind(input.ownerStableUserId, ...idChunk),
+	)
+	for (const listingRow of listingRows) {
+		listingByPackageId.set(listingRow.package_id, {
+			id: listingRow.id,
+			kodyId: listingRow.kody_id,
+			publishedAt: String(listingRow.published_at),
+			pinnedCommit: String(listingRow.pinned_commit),
+			sourcePublishedCommit:
+				listingRow.source_published_commit == null
+					? null
+					: String(listingRow.source_published_commit),
+		})
 	}
 
 	return packages.map((pkg) => {
@@ -587,20 +589,22 @@ export async function countWebhooksByPackageId(
 ): Promise<Map<string, number>> {
 	const counts = new Map<string, number>()
 	if (input.packageIds.length === 0) return counts
-	for (const idChunk of chunkArray(input.packageIds, maxSqlBindingsPerChunk)) {
-		const placeholders = idChunk.map(() => '?').join(', ')
-		const rows = await db
-			.prepare(
-				`SELECT package_id, COUNT(*) AS count
-				FROM webhook_endpoints
-				WHERE user_id = ? AND package_id IN (${placeholders})${andLiveDeletedAtSql()}
-				GROUP BY package_id`,
-			)
-			.bind(input.ownerStableUserId, ...idChunk)
-			.all<{ package_id: string; count: number }>()
-		for (const row of rows.results ?? []) {
-			counts.set(String(row.package_id), Number(row.count ?? 0))
-		}
+	const rows = await allInChunks<{ package_id: string; count: number }, string>(
+		db,
+		input.packageIds,
+		maxSqlBindingsPerChunk,
+		(idChunk) =>
+			db
+				.prepare(
+					`SELECT package_id, COUNT(*) AS count
+					FROM webhook_endpoints
+					WHERE user_id = ? AND package_id IN (${idChunk.map(() => '?').join(', ')})${andLiveDeletedAtSql()}
+					GROUP BY package_id`,
+				)
+				.bind(input.ownerStableUserId, ...idChunk),
+	)
+	for (const row of rows) {
+		counts.set(String(row.package_id), Number(row.count ?? 0))
 	}
 	return counts
 }

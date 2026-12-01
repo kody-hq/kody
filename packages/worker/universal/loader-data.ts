@@ -2986,6 +2986,10 @@ export type AccountJobsLoaderData = {
 	/** True when the bound org is a team workspace (not the viewer's personal org). */
 	teamOrg: boolean
 	jobs: Array<AccountJobListItem>
+	/** 1-based page of `pageSize` jobs, soonest first. */
+	page: number
+	pageSize: number
+	hasNextPage: boolean
 	selectedJob: AccountJobDetail | null
 	selectedJobId: string | null
 	alarm?: AccountJobsAlarm

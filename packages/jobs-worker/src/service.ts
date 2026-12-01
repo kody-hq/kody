@@ -8,6 +8,7 @@ import type {
 import type {
 	JobCountBySourceId,
 	JobRow,
+	JobRowsForUserOptions,
 } from '@kody-internal/shared/jobs/repo.ts'
 import type {
 	JobRecord,
@@ -58,7 +59,9 @@ export class JobsService
 		return jobsStore(this.env).getJobById(input)
 	}
 
-	async listJobsForUser(input: { userId: string }): Promise<Array<JobRow>> {
+	async listJobsForUser(
+		input: { userId: string } & JobRowsForUserOptions,
+	): Promise<Array<JobRow>> {
 		return jobsStore(this.env).listJobsForUser(input)
 	}
 

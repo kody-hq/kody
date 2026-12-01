@@ -1,5 +1,6 @@
 import { getRequestContext } from '#worker/request-context.ts'
 import type { ServerTimingEntry } from '#worker/server-timing.ts'
+import { beginRoundTrip } from '#worker/binding-round-trip-timing.ts'
 
 /**
  * Measurement only: what a request's D1 round trips cost as the Worker sees
@@ -60,12 +61,25 @@ function servedByToken(meta: D1Meta) {
 		.join('-')
 }
 
-function timed<Result>(roundTrip: Promise<Result>): Promise<Result> {
+const tablePattern = /\b(?:from|into|update|join)\s+["`[]?([a-z_]\w*)/i
+
+/** `D1 <first table>`: a name for the deepest-chain trace, never SQL text. */
+function d1Label(query: string | undefined) {
+	const table = query ? tablePattern.exec(query)?.[1] : undefined
+	return table ? `D1 ${table}` : 'D1'
+}
+
+function timed<Result>(
+	roundTrip: Promise<Result>,
+	label: () => string,
+): Promise<Result> {
 	const totals = totalsForCurrentRequest()
 	if (!totals) return roundTrip
 	const startedAt = Date.now()
+	const settle = beginRoundTrip(null, label)
 	return roundTrip.then(
 		(result) => {
+			settle()
 			const wallMs = Date.now() - startedAt
 			totals.calls += 1
 			totals.wallMs += wallMs
@@ -81,6 +95,7 @@ function timed<Result>(roundTrip: Promise<Result>): Promise<Result> {
 			return result
 		},
 		(error: unknown) => {
+			settle()
 			totals.calls += 1
 			totals.wallMs += Date.now() - startedAt
 			throw error
@@ -88,7 +103,11 @@ function timed<Result>(roundTrip: Promise<Result>): Promise<Result> {
 	)
 }
 
-function timeStatement(real: D1PreparedStatement): D1PreparedStatement {
+function timeStatement(
+	real: D1PreparedStatement,
+	query?: string,
+): D1PreparedStatement {
+	const label = () => d1Label(query)
 	const run =
 		(method: 'first' | 'all' | 'run' | 'raw') =>
 		(...args: Array<unknown>) =>
@@ -96,9 +115,11 @@ function timeStatement(real: D1PreparedStatement): D1PreparedStatement {
 				(real[method] as (...methodArgs: Array<unknown>) => Promise<unknown>)(
 					...args,
 				),
+				label,
 			)
 	const statement = {
-		bind: (...values: Array<unknown>) => timeStatement(real.bind(...values)),
+		bind: (...values: Array<unknown>) =>
+			timeStatement(real.bind(...values), query),
 		first: run('first'),
 		all: run('all'),
 		run: run('run'),
@@ -112,7 +133,7 @@ function timeQueries<Source extends D1Database | D1DatabaseSession>(
 	real: Source,
 ) {
 	return {
-		prepare: (query: string) => timeStatement(real.prepare(query)),
+		prepare: (query: string) => timeStatement(real.prepare(query), query),
 		batch: (statements: Array<D1PreparedStatement>) =>
 			timed(
 				real.batch(
@@ -120,6 +141,7 @@ function timeQueries<Source extends D1Database | D1DatabaseSession>(
 						(statement) => realStatements.get(statement) ?? statement,
 					),
 				),
+				() => `D1 batch(${statements.length})`,
 			),
 	}
 }
@@ -129,7 +151,7 @@ export function timeD1RoundTrips(real: D1Database): D1Database {
 	if (timedDatabases.has(real)) return real
 	const database = {
 		...timeQueries(real),
-		exec: (query: string) => timed(real.exec(query)),
+		exec: (query: string) => timed(real.exec(query), () => d1Label(query)),
 		dump: () => real.dump(),
 		withSession: (
 			constraintOrBookmark?: D1SessionBookmark | D1SessionConstraint,

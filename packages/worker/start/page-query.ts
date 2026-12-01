@@ -61,19 +61,10 @@ export function createPageQuery<TInput, TData>(
 	return (actorKey: string | null, input: TInput) =>
 		queryOptions({
 			queryKey: ['page', actorKey, resource, input] as const,
-			queryFn: async ({ signal, client, queryKey }) => {
-				const times = readTimesFor(client, queryKey)
-				const sentAt = Date.now()
-				times.inFlight = sentAt
-				try {
-					const data = await read({ data: input, signal })
-					// A canceled read never reaches the cache.
-					if (!signal.aborted) times.arrived = sentAt
-					return data
-				} finally {
-					if (times.inFlight === sentAt) times.inFlight = undefined
-				}
-			},
+			queryFn: ({ signal, client, queryKey }) =>
+				trackPageRead(client, queryKey, signal, () =>
+					read({ data: input, signal }),
+				),
 			staleTime: policy.staleTime ?? 30_000,
 			gcTime: policy.gcTime ?? 5 * 60_000,
 			meta: {
@@ -95,6 +86,58 @@ export function usePageQuery<TData, TKey extends QueryKey>(
 	return result
 }
 
+/**
+ * Run a page read and remember when it was sent, so a navigation moments
+ * later can reuse it under {@link recentAuthorizedRead}.
+ */
+export async function trackPageRead<TData>(
+	client: QueryClient,
+	queryKey: QueryKey,
+	signal: AbortSignal,
+	read: () => Promise<TData>,
+) {
+	const times = readTimesFor(client, queryKey)
+	const sentAt = Date.now()
+	times.inFlight = sentAt
+	try {
+		const data = await read()
+		// A canceled read never reaches the cache.
+		if (!signal.aborted) times.arrived = sentAt
+		return data
+	} finally {
+		if (times.inFlight === sentAt) times.inFlight = undefined
+	}
+}
+
+/**
+ * Whether the server authorized this read moments ago: `fetching` when that
+ * read is still in flight, `cached` when its result is in the cache.
+ */
+export function recentAuthorizedRead(
+	client: QueryClient,
+	queryKey: QueryKey,
+): 'fetching' | 'cached' | null {
+	const state = client.getQueryState(queryKey)
+	if (state?.isInvalidated) return null
+	const times = readTimesByClient.get(client)?.get(hashKey(queryKey))
+	const now = Date.now()
+	const recent = (sentAt: number | undefined) =>
+		sentAt !== undefined && now - sentAt < freshAuthorizationWindowMs
+	if (state?.fetchStatus === 'fetching' && recent(times?.inFlight)) {
+		return 'fetching'
+	}
+	if (
+		state?.fetchStatus === 'idle' &&
+		state.status === 'success' &&
+		recent(times?.arrived) &&
+		// Data restored after a canceled refetch predates the timed read.
+		state.dataUpdatedAt >= (times?.arrived ?? Infinity)
+	) {
+		return 'cached'
+	}
+	return null
+}
+
 /** Recheck access before reusing pages whose permissions can change independently of actor identity. */
 export async function ensurePageQuery<TData, TKey extends QueryKey>(
 	client: QueryClient,
@@ -103,24 +146,15 @@ export async function ensurePageQuery<TData, TKey extends QueryKey>(
 ) {
 	const state = client.getQueryState(options.queryKey)
 	if (options.meta?.freshAuthorization === true) {
-		const times = readTimesByClient.get(client)?.get(hashKey(options.queryKey))
-		const now = Date.now()
-		const recent = (sentAt: number | undefined) =>
-			sentAt !== undefined && now - sentAt < freshAuthorizationWindowMs
-		if (!state?.isInvalidated) {
-			// The server is authorizing this read right now: wait for it. Cached
-			// data from an older read must not answer in its place.
-			if (state?.fetchStatus === 'fetching' && recent(times?.inFlight)) {
-				return client.fetchQuery({ ...options, staleTime: 0 })
-			}
-			// The cached data came from a read the server authorized moments ago.
-			if (
-				state?.fetchStatus === 'idle' &&
-				state.status === 'success' &&
-				recent(times?.arrived)
-			) {
-				return client.fetchQuery({ ...options, staleTime: Infinity })
-			}
+		const recent = recentAuthorizedRead(client, options.queryKey)
+		// The server is authorizing this read right now: wait for it. Cached
+		// data from an older read must not answer in its place.
+		if (recent === 'fetching') {
+			return client.fetchQuery({ ...options, staleTime: 0 })
+		}
+		// The cached data came from a read the server authorized moments ago.
+		if (recent === 'cached') {
+			return client.fetchQuery({ ...options, staleTime: Infinity })
 		}
 		if (preload) {
 			// The page on screen already holds this read. Hovering a link back

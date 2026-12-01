@@ -133,6 +133,7 @@ export const loadJobsPage = createServerFn({ method: 'GET' })
 			orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/),
 			jobId: z.string().optional(),
 			selected: z.string().optional(),
+			page: z.number().int().positive().optional(),
 		}),
 	)
 	.handler(async ({ data: input }) => {
@@ -156,6 +157,7 @@ export const loadJobsPage = createServerFn({ method: 'GET' })
 			env: bindings,
 			user,
 			selectedJobId: input.jobId?.trim() || input.selected?.trim() || null,
+			page: input.page,
 		})
 		const payload = {
 			...data,

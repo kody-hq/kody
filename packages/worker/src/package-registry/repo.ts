@@ -3,7 +3,7 @@ import type {
 	PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { d1ContainsLikePattern } from '#worker/d1-like-pattern.ts'
-import { chunkArray } from '@kody-internal/shared/chunk.ts'
+import { allInChunks } from '#worker/d1-chunked-reads.ts'
 import { parseTagsJson } from '@kody-internal/shared/tags-json.ts'
 import { classifyForkListingRelation } from '#universal/community-listing-ahead.ts'
 import { buildLengthSafeVectorId } from '#worker/vectorize/vector-ids.ts'
@@ -719,22 +719,20 @@ export async function listSavedPackagesBySlugs(
 ): Promise<Array<SavedPackageRecord>> {
 	if (input.slugs.length === 0) return []
 	const uniqueSlugs = [...new Set(input.slugs)]
-	const packages: Array<SavedPackageRecord> = []
-	for (const slugChunk of chunkArray(uniqueSlugs, maxSqlBindingsPerChunk - 1)) {
-		const placeholders = slugChunk.map(() => '?').join(', ')
-		const rows = await db
-			.prepare(
-				`SELECT ${savedPackageSelectColumns}
-				FROM saved_packages
-				WHERE user_id = ? AND ${savedPackageSlugSql} IN (${placeholders})${andLiveDeletedAtSql()}`,
-			)
-			.bind(input.userId, ...slugChunk)
-			.all<Record<string, unknown>>()
-		for (const row of rows.results ?? []) {
-			packages.push(mapSavedPackageRow(row))
-		}
-	}
-	return packages
+	const rows = await allInChunks<Record<string, unknown>, string>(
+		db,
+		uniqueSlugs,
+		maxSqlBindingsPerChunk - 1,
+		(slugChunk) =>
+			db
+				.prepare(
+					`SELECT ${savedPackageSelectColumns}
+					FROM saved_packages
+					WHERE user_id = ? AND ${savedPackageSlugSql} IN (${slugChunk.map(() => '?').join(', ')})${andLiveDeletedAtSql()}`,
+				)
+				.bind(input.userId, ...slugChunk),
+	)
+	return rows.map(mapSavedPackageRow)
 }
 
 export async function listSavedPackagesByIds(
@@ -769,25 +767,20 @@ async function listLiveSavedPackagesByIds(
 	const uniquePackageIds = [...new Set(input.packageIds)]
 	if (uniquePackageIds.length === 0) return []
 	const ownerBindings = input.ownerId === null ? [] : [input.ownerId]
-	const packages: Array<SavedPackageRecord> = []
-	for (const idChunk of chunkArray(
+	const rows = await allInChunks<Record<string, unknown>, string>(
+		db,
 		uniquePackageIds,
 		maxSqlBindingsPerChunk - ownerBindings.length,
-	)) {
-		const placeholders = idChunk.map(() => '?').join(', ')
-		const rows = await db
-			.prepare(
-				`SELECT ${savedPackageSelectColumns}
-				FROM saved_packages
-				WHERE ${ownerBindings.length > 0 ? 'user_id = ? AND ' : ''}id IN (${placeholders})${andLiveDeletedAtSql()}`,
-			)
-			.bind(...ownerBindings, ...idChunk)
-			.all<Record<string, unknown>>()
-		for (const row of rows.results ?? []) {
-			packages.push(mapSavedPackageRow(row))
-		}
-	}
-	return packages
+		(idChunk) =>
+			db
+				.prepare(
+					`SELECT ${savedPackageSelectColumns}
+					FROM saved_packages
+					WHERE ${ownerBindings.length > 0 ? 'user_id = ? AND ' : ''}id IN (${idChunk.map(() => '?').join(', ')})${andLiveDeletedAtSql()}`,
+				)
+				.bind(...ownerBindings, ...idChunk),
+	)
+	return rows.map(mapSavedPackageRow)
 }
 
 export async function listSavedPackageCommunityProvenanceByIds(
@@ -799,26 +792,21 @@ export async function listSavedPackageCommunityProvenanceByIds(
 ): Promise<Array<SavedPackageWithCommunityProvenanceRecord>> {
 	if (input.packageIds.length === 0) return []
 	const uniquePackageIds = [...new Set(input.packageIds)]
-	const packages: Array<SavedPackageWithCommunityProvenanceRecord> = []
-	for (const idChunk of chunkArray(
+	const rows = await allInChunks<Record<string, unknown>, string>(
+		db,
 		uniquePackageIds,
 		maxSqlBindingsPerChunk - 1,
-	)) {
-		const placeholders = idChunk.map(() => '?').join(', ')
-		const rows = await db
-			.prepare(
-				`SELECT ${savedPackageCommunityProvenanceSelectColumns}
-				FROM saved_packages
-				${savedPackageCommunityProvenanceJoins}
-				WHERE saved_packages.user_id = ? AND saved_packages.id IN (${placeholders})${andLiveDeletedAtSql('saved_packages')}`,
-			)
-			.bind(input.userId, ...idChunk)
-			.all<Record<string, unknown>>()
-		for (const row of rows.results ?? []) {
-			packages.push(mapSavedPackageWithCommunityProvenanceRow(row))
-		}
-	}
-	return packages
+		(idChunk) =>
+			db
+				.prepare(
+					`SELECT ${savedPackageCommunityProvenanceSelectColumns}
+					FROM saved_packages
+					${savedPackageCommunityProvenanceJoins}
+					WHERE saved_packages.user_id = ? AND saved_packages.id IN (${idChunk.map(() => '?').join(', ')})${andLiveDeletedAtSql('saved_packages')}`,
+				)
+				.bind(input.userId, ...idChunk),
+	)
+	return rows.map(mapSavedPackageWithCommunityProvenanceRow)
 }
 
 export type SavedPackageSearchSort = 'updated' | 'created' | 'name'

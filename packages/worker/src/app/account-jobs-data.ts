@@ -7,11 +7,14 @@ import {
 	buildJobInspectionOutput,
 	buildJobManagerDebugOutput,
 } from '#mcp/capabilities/jobs/shared.ts'
-import type { JobManagerDebugState } from '#worker/jobs/manager-client.ts'
 import { inspectJobsForUser } from '#worker/jobs/inspect.ts'
-import { requirePackageIdFromJobId } from '#worker/jobs/package-job-id.ts'
+import type { JobManagerDebugState } from '#worker/jobs/manager-client.ts'
+import {
+	packageIdFromJobId,
+	requirePackageIdFromJobId,
+} from '#worker/jobs/package-job-id.ts'
 import type { JobSchedule, JobView } from '#worker/jobs/types.ts'
-import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
+import { listSavedPackagesByIds } from '#worker/package-registry/repo.ts'
 import { listRunRecords } from '#worker/run-records/service.ts'
 import { jobRunTriggerFromRecord } from '#worker/run-records/types.ts'
 import type { HighlightedCode } from '#universal/highlighted-code.ts'
@@ -89,6 +92,10 @@ export type AccountJobsLoaderData = {
 	/** True when the bound org is a team workspace (not the viewer's personal org). */
 	teamOrg: boolean
 	jobs: Array<AccountJobListItem>
+	/** 1-based page of {@link accountJobsPageSize} jobs, soonest first. */
+	page: number
+	pageSize: number
+	hasNextPage: boolean
 	selectedJob: AccountJobDetail | null
 	selectedJobId: string | null
 	alarm?: AccountJobsAlarm
@@ -96,6 +103,7 @@ export type AccountJobsLoaderData = {
 
 const accountJobsBasePath = '/account/jobs'
 const recentRunsLimit = 20
+export const accountJobsPageSize = 100
 
 export function readAccountJobsSelectedJobId(
 	requestUrl: string,
@@ -222,6 +230,8 @@ export async function loadAccountJobsData(input: {
 	env: Env
 	user: AuthenticatedUser
 	selectedJobId: string | null
+	/** 1-based; defaults to the first page. */
+	page?: number
 	serverTiming?: Array<ServerTimingEntry>
 }): Promise<AccountJobsLoaderData> {
 	const userId = ownerIdFromCaller({
@@ -231,28 +241,41 @@ export async function loadAccountJobsData(input: {
 	const personalId = personalOrgIdForPerson(input.user.mcpUser)
 	const teamOrg = userId !== personalId
 	const selectedJobId = input.selectedJobId
-	const [inspection, savedPackages] = await Promise.all([
-		inspectJobsForUser({
-			env: input.env,
-			userId,
-		}),
-		listSavedPackagesByUserId(input.env.APP_DB, { userId }),
-	])
+	const page = Math.max(1, Math.floor(input.page ?? 1))
+	const inspection = await inspectJobsForUser({
+		env: input.env,
+		userId,
+		limit: accountJobsPageSize + 1,
+		offset: (page - 1) * accountJobsPageSize,
+		includeJobId: selectedJobId,
+	})
+	const jobs = inspection.jobs.slice(0, accountJobsPageSize)
+	const selectedRecord = selectedJobId
+		? (jobs.find((job) => job.id === selectedJobId) ??
+			inspection.includedJob ??
+			null)
+		: null
+	const packageIds = [...jobs, ...(selectedRecord ? [selectedRecord] : [])]
+		.map((job) => packageIdFromJobId(job.id))
+		.filter((id) => id !== null)
+	const savedPackages = await listSavedPackagesByIds(input.env.APP_DB, {
+		userId,
+		packageIds,
+	})
 	const packagesById = new Map(
 		savedPackages.map((savedPackage) => [
 			savedPackage.id,
 			{ name: savedPackage.name, kodyId: savedPackage.kodyId },
 		]),
 	)
-	const selectedRecord = selectedJobId
-		? (inspection.jobs.find((job) => job.id === selectedJobId) ?? null)
-		: null
-
 	return {
 		ok: true,
 		username: boundOrgSlugForUrls(input.user),
 		teamOrg,
-		jobs: inspection.jobs.map((job) => toListItem(job, packagesById)),
+		jobs: jobs.map((job) => toListItem(job, packagesById)),
+		page,
+		pageSize: accountJobsPageSize,
+		hasNextPage: inspection.jobs.length > accountJobsPageSize,
 		selectedJob: selectedRecord
 			? await toDetail({
 					env: input.env,
