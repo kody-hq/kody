@@ -72,6 +72,7 @@ export function PackageMergeRequestListRoute(props: {
 			<AccountPageHeader
 				title="Merge requests"
 				description={`Review changes proposed for ${props.data.package.name}.`}
+				currentHref={currentHref}
 			/>
 			<section data-testid="package-merge-requests-list" css={listCss}>
 				<h2 css={sectionHeadingCss}>Open</h2>
@@ -249,6 +250,7 @@ export function PackageMergeRequestDetailRoute(props: {
 			<AccountPageHeader
 				title={request.title}
 				description={`Merge request for ${data.package.name}.`}
+				currentHref={currentHref}
 			/>
 			<main data-testid="package-merge-request-detail" css={detailCss}>
 				{request.kody_migration ? (
