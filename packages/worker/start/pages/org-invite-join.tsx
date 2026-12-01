@@ -15,6 +15,7 @@ import { ErrorAgentPromptButton } from '../components/error-agent-prompt-button.
 import { buildErrorAgentPrompt } from '#universal/error-agent-prompt.ts'
 import { renderIcon } from '../components/icon.tsx'
 import { UserAvatar } from '../components/user-avatar.tsx'
+import { stackCss } from '../components/layout.tsx'
 import type { OrgInviteJoinLoaderData } from '#universal/loader-data.ts'
 import { routes } from '#universal/routes.ts'
 import {
@@ -91,7 +92,7 @@ export function OrgInviteJoinPage({ data }: { data: OrgInviteJoinLoaderData }) {
 					<h1 css={pageTitleCss}>Invite link</h1>
 					<p css={pageDescriptionCss}>This invite link cannot be used.</p>
 				</header>
-				<div css={cardCss}>
+				<div css={[cardCss, stackCss('lg')]}>
 					<p role="alert" css={bodyCss}>
 						{data.error}
 					</p>
@@ -129,7 +130,7 @@ export function OrgInviteJoinPage({ data }: { data: OrgInviteJoinLoaderData }) {
 					{data.alreadyMember ? copy.satisfied : copy.description}
 				</p>
 			</header>
-			<div css={cardCss}>
+			<div css={[cardCss, stackCss('lg')]}>
 				<div css={orgRowCss}>
 					<UserAvatar
 						displayName={name}
@@ -250,7 +251,10 @@ export function OrgInviteJoinPage({ data }: { data: OrgInviteJoinLoaderData }) {
 						</Button>
 					</div>
 				)}
-				<details css={detailsCss} data-testid="org-invite-join-details">
+				<details
+					css={nativeDisclosureCss}
+					data-testid="org-invite-join-details"
+				>
 					<summary>Details</summary>
 					<dl css={detailListCss}>
 						<div>
@@ -291,14 +295,13 @@ const bodyCss: CSSObject = {
 }
 
 const footerCss: CSSObject = {
-	margin: `${spacing.lg} 0 0`,
+	margin: 0,
 }
 
 const orgRowCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
 	gap: spacing.md,
-	marginBottom: spacing.lg,
 }
 
 const orgTextCss: CSSObject = {
@@ -327,25 +330,20 @@ const actionsCss: CSSObject = {
 }
 
 const infoMessageCss: CSSObject = {
-	margin: `0 0 ${spacing.md}`,
+	margin: 0,
 	color: colors.text,
 }
 
 const errorMessageCss: CSSObject = {
-	margin: `0 0 ${spacing.md}`,
+	margin: 0,
 	color: colors.danger,
 }
 
 const noticeCss = {
-	margin: `0 0 ${spacing.lg}`,
+	margin: 0,
 	color: colors.textMuted,
 	fontSize: typography.fontSize.sm,
 	lineHeight: 1.5,
-}
-
-const detailsCss = {
-	...nativeDisclosureCss,
-	marginTop: spacing.lg,
 }
 
 const detailListCss = {

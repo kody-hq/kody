@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { recordSkillPageRead } from '#start/server/skills'
+import { Button } from './button.tsx'
 
 export function SkillReadAcknowledgement({
 	orgSlug,
@@ -44,9 +45,14 @@ function Acknowledge({
 	return read.isError ? (
 		<p role="status">
 			This read couldn't be recorded.{' '}
-			<button type="button" onClick={() => setRetry((n) => n + 1)}>
+			<Button
+				type="button"
+				variant="secondary"
+				size="xs"
+				onClick={() => setRetry((n) => n + 1)}
+			>
 				Retry
-			</button>
+			</Button>
 		</p>
 	) : null
 }

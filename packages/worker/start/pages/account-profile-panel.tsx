@@ -3,6 +3,7 @@ import { Badge } from '../components/badge.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
+import { stackCss } from '../components/layout.tsx'
 import type { FormEvent } from 'react'
 import {
 	handlePermanentNote,
@@ -188,14 +189,17 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 						}}
 					/>
 				</Field>
-				<fieldset css={{ margin: 0, padding: 0, border: 'none' }}>
-					<legend css={fieldLabelCss}>Profile visibility</legend>
+				<fieldset
+					css={[{ margin: 0, padding: 0, border: 'none' }, stackCss('xs')]}
+				>
+					<legend css={[fieldLabelCss, { paddingBlockEnd: spacing.xs }]}>
+						Profile visibility
+					</legend>
 					<label
 						css={{
 							display: 'flex',
 							gap: spacing.sm,
 							alignItems: 'center',
-							marginTop: spacing.sm,
 						}}
 					>
 						<Radio
@@ -213,7 +217,6 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 							display: 'flex',
 							gap: spacing.sm,
 							alignItems: 'center',
-							marginTop: spacing.xs,
 						}}
 					>
 						<Radio
@@ -260,10 +263,7 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 				<details
 					open={emailChangeOpen ? true : undefined}
 					data-testid="account-change-email"
-					css={{
-						...accountDisclosureCss,
-						marginTop: spacing.sm,
-					}}
+					css={accountDisclosureCss}
 					onToggle={onEmailChangeToggle}
 				>
 					<summary>Change email</summary>
@@ -341,7 +341,7 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 					</form>
 				</details>
 			) : (
-				<p css={{ ...fieldDescriptionCss, marginTop: spacing.sm }}>
+				<p css={fieldDescriptionCss}>
 					Verify your current email address before changing it.
 				</p>
 			)}

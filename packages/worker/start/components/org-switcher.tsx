@@ -52,6 +52,7 @@ function LogoutRow({ menu = false }: { menu?: boolean }) {
 		},
 	})
 	const button = (
+		// oxlint-disable-next-line kody-custom/prefer-shared-button -- switcher menu row, rendered inside MenuItem like the other rows
 		<button
 			type="submit"
 			disabled={mutation.isPending}

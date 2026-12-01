@@ -69,6 +69,7 @@ function DeviceSignInLinkForm(props: {
 			{props.children}
 			<p>
 				Using an e-reader or older browser?{' '}
+				{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- inline text link inside a sentence */}
 				<button type="submit" css={[linkButtonResetCss, textLinkCss()]}>
 					Sign in with another device
 				</button>

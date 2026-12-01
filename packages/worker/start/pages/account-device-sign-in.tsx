@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { Alert } from '../components/alert.tsx'
+import { stackCss } from '../components/layout.tsx'
 import { Button } from '../components/button.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 // Top-level `import type` is erased; an inline `{ type X }` would keep a
@@ -175,7 +176,7 @@ function PendingCard(props: {
 					Save
 				</Button>
 			</form>
-			<section css={insetCardCss}>
+			<section css={[insetCardCss, stackCss('sm')]}>
 				<p css={descriptionCss}>
 					This page checks for your approval every {data.refreshSeconds} seconds
 					and signs you in on its own.

@@ -9,6 +9,7 @@ import {
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { Button } from '../components/button.tsx'
 import { SiteLink } from '../components/site-link.tsx'
+import { stackCss } from '../components/layout.tsx'
 import { useHydrated } from '../components/use-hydrated.ts'
 import {
 	formMessageCss,
@@ -226,6 +227,7 @@ export function RestoreAccountPage(props: {
 							) : (
 								<p>
 									Want a fresh start instead?{' '}
+									{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- inline text link inside a sentence */}
 									<button
 										type="button"
 										disabled={busy}
@@ -280,6 +282,7 @@ const cardCss: CSSObject = {
 }
 
 const headCss: CSSObject = {
+	...stackCss('md'),
 	'& h1': {
 		margin: 0,
 		fontSize: 'clamp(1.9rem, 3vw, 2.3rem)',
@@ -287,7 +290,7 @@ const headCss: CSSObject = {
 		letterSpacing: '-0.025em',
 		lineHeight: 1.05,
 	},
-	'& p': { margin: `${spacing.md} 0 0`, color: colors.textMuted },
+	'& p': { margin: 0, color: colors.textMuted },
 	'& strong': { color: colors.text, overflowWrap: 'anywhere' },
 	[mobileMq]: { textAlign: 'center' },
 }
@@ -299,6 +302,7 @@ const actionsCss: CSSObject = {
 }
 
 const footCss: CSSObject = {
+	...stackCss('md'),
 	borderTop: `1px solid ${colors.border}`,
 	paddingTop: spacing.lg,
 	'& p': {
@@ -326,7 +330,6 @@ const confirmRowCss: CSSObject = {
 	flexWrap: 'wrap',
 	justifyContent: 'center',
 	gap: spacing.sm,
-	marginTop: spacing.md,
 }
 
 const linkButtonCss: CSSObject = {
