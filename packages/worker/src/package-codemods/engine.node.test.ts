@@ -993,6 +993,7 @@ test('an in-sync codemod publish failure leaves main unchanged and fails the ite
 		status: 'failed',
 		error: 'Publish checks failed.',
 	})
+	expect(mocks.loadPackageSourceBySourceId).toHaveBeenCalledTimes(2)
 	expect(mocks.fastForwardPackageCodemodBranch).not.toHaveBeenCalled()
 	expect(mocks.openKodyPackageMergeRequest).not.toHaveBeenCalled()
 })
@@ -1719,8 +1720,12 @@ test('an in-sync codemod publish error stays failed even if the branch publish l
 	let published = before
 	mocks.loadPackageSourceBySourceId.mockImplementation(async () => published)
 	mocks.publishFromExternalRef.mockImplementationOnce(async () => {
+		const branchWrite = mocks.writePackageCodemodBranch.mock.calls[0]?.[0] as
+			| { files: Record<string, string> }
+			| undefined
 		published = {
 			...before,
+			files: branchWrite?.files ?? before.files,
 			source: { ...before.source, published_commit: 'commit-landed' },
 		}
 		throw new Error('Durable Object exceeded its CPU time limit and was reset.')
@@ -1730,13 +1735,58 @@ test('an in-sync codemod publish error stays failed even if the branch publish l
 		filters: { packageIds: [pkg.id] },
 	})
 	expect(landed.items[0]).toMatchObject({
-		status: 'failed',
-		afterCommit: null,
-		error: 'Durable Object exceeded its CPU time limit and was reset.',
+		status: 'applied',
+		afterCommit: 'commit-landed',
 	})
-	expect(mocks.loadPackageSourceBySourceId).toHaveBeenCalledOnce()
+	expect(mocks.loadPackageSourceBySourceId).toHaveBeenCalledTimes(2)
 	expect(mocks.fastForwardPackageCodemodBranch).not.toHaveBeenCalled()
-	expect(mocks.refreshSavedPackageProjection).not.toHaveBeenCalled()
+	expect(mocks.openKodyPackageMergeRequest).toHaveBeenCalledOnce()
+	expect(mocks.refreshSavedPackageProjection).toHaveBeenCalledOnce()
+})
+
+test('an in-sync codemod opens a review request when fast-forward fails after publish', async () => {
+	setupMocks()
+	const { env } = createEnv()
+	const pkg = savedPackage('pkg-fast-forward-reset')
+	mockSinglePackage(pkg)
+	const before = loadedSource({
+		files: ambientFiles(),
+		publishedCommit: 'commit-repo-fast-forward',
+		repoId: 'repo-fast-forward',
+		sourceId: pkg.sourceId,
+		userId: pkg.userId,
+	})
+	let published = before
+	mocks.loadPackageSourceBySourceId.mockImplementation(async () => published)
+	mocks.publishFromExternalRef.mockImplementationOnce(async () => {
+		const branchWrite = mocks.writePackageCodemodBranch.mock.calls[0]?.[0] as
+			| { files: Record<string, string> }
+			| undefined
+		published = {
+			...before,
+			files: branchWrite?.files ?? before.files,
+			source: { ...before.source, published_commit: 'commit-landed' },
+		}
+		return {
+			status: 'published',
+			published_commit: 'commit-landed',
+		}
+	})
+	mocks.fastForwardPackageCodemodBranch.mockRejectedValueOnce(
+		new Error('Fast-forward failed.'),
+	)
+
+	const result = await step(env, {
+		mode: 'apply',
+		filters: { packageIds: [pkg.id] },
+	})
+
+	expect(result.items[0]).toMatchObject({
+		status: 'applied',
+		afterCommit: 'commit-landed',
+	})
+	expect(mocks.loadPackageSourceBySourceId).toHaveBeenCalledTimes(2)
+	expect(mocks.openKodyPackageMergeRequest).toHaveBeenCalledOnce()
 })
 
 test('a step after one that was killed halves the page, then grows back', async () => {

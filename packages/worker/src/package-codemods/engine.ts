@@ -1310,22 +1310,32 @@ async function processPackageForMode(input: {
 				publishError = getErrorMessage(error)
 			}
 			if (branchFirstPath && publishError) {
-				return emptyItemResult({
-					itemId: gated.itemId,
-					userId: input.savedPackage.userId,
-					packageId: input.savedPackage.id,
-					kodyId: input.savedPackage.kodyId,
-					status: 'failed',
-					changedPaths: gated.changedPaths,
-					findings: gated.findings,
-					ownerDetail: gated.ownerDetail,
+				const landedCommit = await findLandedPublish({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					savedPackage: input.savedPackage,
 					beforeCommit: publishedCommit,
-					afterCommit,
-					proposedCommit,
-					checkSummary: gated.checkSummary,
-					revertSnapshotKey,
-					error: publishError,
+					transformedFiles: gated.transformedFiles,
 				})
+				afterCommit = landedCommit ?? afterCommit
+				if (!afterCommit) {
+					return emptyItemResult({
+						itemId: gated.itemId,
+						userId: input.savedPackage.userId,
+						packageId: input.savedPackage.id,
+						kodyId: input.savedPackage.kodyId,
+						status: 'failed',
+						changedPaths: gated.changedPaths,
+						findings: gated.findings,
+						ownerDetail: gated.ownerDetail,
+						beforeCommit: publishedCommit,
+						proposedCommit,
+						checkSummary: gated.checkSummary,
+						revertSnapshotKey,
+						error: publishError,
+					})
+				}
+				needsMergeRequest = true
 			}
 			afterCommit ??= await findLandedPublish({
 				env: input.env,
