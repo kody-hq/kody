@@ -2,6 +2,7 @@ import type {
 	RequestContext,
 	RequestCredentialKind,
 } from '@kody-internal/shared/request-context.ts'
+import { getApiTokenRecord } from '#worker/api-tokens/service.ts'
 import {
 	checkPermission,
 	computeEffectivePermissions,
@@ -16,15 +17,30 @@ const maxOrgsNamed = 3
 const orgIdsPerQuery = 90
 
 /**
- * Credentials the person can bind to another org themselves. An API token,
- * package app, webhook, or run is held to the org it was issued for, so it
- * learns nothing about other orgs.
+ * Credentials the person can bind to another org themselves. A user-owned API
+ * token (`kody login`) selects its org per request too. An org-bound API
+ * token, package app, webhook, or run is held to the org it was issued for,
+ * so it learns nothing about other orgs.
  */
 const rebindableCredentialKinds: ReadonlySet<RequestCredentialKind> = new Set([
 	'session',
 	'mcp-oauth',
 	'cli',
 ])
+
+async function credentialCanSelectOtherOrgs(env: Env, request: RequestContext) {
+	const { credential } = request
+	if (rebindableCredentialKinds.has(credential.kind)) return true
+	if (credential.kind !== 'api-token' || !credential.id || !request.actor) {
+		return false
+	}
+	const token = await getApiTokenRecord({
+		db: env.APP_DB,
+		userId: request.actor.userId,
+		tokenId: credential.id,
+	})
+	return token?.org_binding === 'user'
+}
 
 /**
  * For a package lookup that missed in the bound org: the full names of the
@@ -38,7 +54,7 @@ export async function findReadablePackageInOtherOrgs(input: {
 }): Promise<Array<string>> {
 	const actor = input.request?.actor
 	if (!input.request || !actor) return []
-	if (!rebindableCredentialKinds.has(input.request.credential.kind)) return []
+	if (!(await credentialCanSelectOtherOrgs(input.env, input.request))) return []
 	const boundOrgId = input.request.org.id
 	const orgIds = (await listOrgsForPerson(input.env.APP_DB, actor.userId))
 		.map((org) => org.id)

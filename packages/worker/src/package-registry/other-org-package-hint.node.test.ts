@@ -6,6 +6,14 @@ const mocks = vi.hoisted(() => ({
 	listOrgsForPerson: vi.fn(),
 	loadOrgBindingForOrg: vi.fn(),
 	readable: new Set<string>(),
+	tokenOrgBinding: new Map<string, 'user' | 'org'>(),
+}))
+
+vi.mock('#worker/api-tokens/service.ts', () => ({
+	getApiTokenRecord: async (input: { tokenId: string }) => {
+		const orgBinding = mocks.tokenOrgBinding.get(input.tokenId)
+		return orgBinding ? { id: input.tokenId, org_binding: orgBinding } : null
+	},
 }))
 
 vi.mock('#worker/orgs/repo.ts', () => ({
@@ -77,6 +85,7 @@ beforeEach(() => {
 	mocks.listOrgsForPerson.mockReset()
 	mocks.loadOrgBindingForOrg.mockReset()
 	mocks.readable.clear()
+	mocks.tokenOrgBinding.clear()
 	mocks.loadOrgBindingForOrg.mockImplementation(
 		async (_db: unknown, _personId: string, orgId: string) => binding(orgId),
 	)
@@ -160,7 +169,33 @@ test('does not query when the caller has no other org or no request', async () =
 	expect(queries).toHaveLength(0)
 })
 
-test('says nothing to a credential held to its own org, such as an API token', async () => {
+test('names the org package for a user-owned API token, which selects its org per request', async () => {
+	mocks.listOrgsForPerson.mockResolvedValue([
+		{ id: personalOrg },
+		{ id: teamOrg },
+	])
+	mocks.readable.add(`${teamOrg}:pkg-team`)
+	mocks.tokenOrgBinding.set('token-user', 'user')
+	const { env } = createEnv([
+		{ id: 'pkg-team', user_id: teamOrg, name: '@team/crm', kody_id: 'crm' },
+	])
+	const session = sessionRequestContext('user-1')
+	const names = await findReadablePackageInOtherOrgs({
+		env,
+		request: {
+			...session,
+			credential: {
+				...session.credential,
+				kind: 'api-token',
+				id: 'token-user',
+			},
+		},
+		lookup: { kodyId: 'crm' },
+	})
+	expect(names).toEqual(['@team/crm'])
+})
+
+test('says nothing to an org-bound API token', async () => {
 	mocks.listOrgsForPerson.mockResolvedValue([
 		{ id: personalOrg },
 		{ id: teamOrg },
@@ -169,12 +204,13 @@ test('says nothing to a credential held to its own org, such as an API token', a
 	const { env, queries } = createEnv([
 		{ id: 'pkg-team', user_id: teamOrg, name: '@team/crm', kody_id: 'crm' },
 	])
+	mocks.tokenOrgBinding.set('token-org', 'org')
 	const session = sessionRequestContext('user-1')
 	const names = await findReadablePackageInOtherOrgs({
 		env,
 		request: {
 			...session,
-			credential: { ...session.credential, kind: 'api-token' },
+			credential: { ...session.credential, kind: 'api-token', id: 'token-org' },
 		},
 		lookup: { kodyId: 'crm' },
 	})
