@@ -60,6 +60,7 @@ function scope(
 	return {
 		personId: 'person-1',
 		orgId: 'org-1',
+		ownerId: 'person-1',
 		query: 'send email',
 		limit: 15,
 		domain: null,
@@ -119,12 +120,13 @@ function rankedResult(
 	} as SearchUnifiedResult
 }
 
-test('ranked cache key separates org, caller, visibility, plan, flag, and catalog version', () => {
+test('ranked cache key separates org, caller, ranking owner, visibility, plan, flag, and catalog version', () => {
 	const base = rankedSearchCacheKey(scope())
 	expect(rankedSearchCacheKey(scope())).toBe(base)
 	for (const change of [
 		{ personId: 'person-2' },
 		{ orgId: 'org-2' },
+		{ ownerId: 'team-org-1' },
 		{ query: 'send an email' },
 		{ limit: 5 },
 		{ domain: 'email' },
