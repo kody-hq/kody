@@ -250,7 +250,7 @@ test('a chain keeps its order and every skip reason while loading contexts in on
 	).toHaveLength(0)
 })
 
-test('a chain of three contexts costs the same D1 statements as a chain of one', async () => {
+test('a chain of three contexts costs the same D1 round trips and statements as a chain of one', async () => {
 	const statementsFor = async (contextIds: Array<string>) => {
 		const { sqlite, counting, env } = setup()
 		for (const id of contextIds) insertContext(sqlite, { id })
@@ -258,13 +258,69 @@ test('a chain of three contexts costs the same D1 statements as a chain of one',
 		const outcome = await route(env, operator)
 		expect(outcome.kind).toBe('cloud')
 		expect(outcome.metadata?.attempts.map((a) => a.target)).toEqual(contextIds)
-		return counting.statements
+		return { statements: counting.statements, roundTrips: counting.roundTrips }
 	}
 
 	const one = await statementsFor(['ec_a'])
-	const three = await statementsFor(['ec_a', 'ec_b', 'ec_c'])
+	const { statements: three, roundTrips } = await statementsFor([
+		'ec_a',
+		'ec_b',
+		'ec_c',
+	])
 
-	expect(three).toHaveLength(one.length)
+	expect(roundTrips).toBe(one.roundTrips)
+	expect(three).toHaveLength(one.statements.length)
 	expect(three.filter(isContextRowRead)).toHaveLength(1)
 	expect(three.filter(isAttachmentRead)).toHaveLength(1)
+})
+
+test('a context paused while an earlier one was tried is skipped as paused', async () => {
+	const { sqlite, env } = setup()
+	insertContext(sqlite, { id: 'ec_a' })
+	insertContext(sqlite, { id: 'ec_b' })
+	setChain(sqlite, operator, ['ec_a', 'ec_b', null])
+	const dispatched: Array<string> = []
+	const sessions = {
+		idFromName: (ecid: string) => ecid,
+		get: (ecid: string) => ({
+			dispatch: async () => {
+				dispatched.push(ecid)
+				sqlite
+					.prepare(`UPDATE execution_contexts SET paused_at = ? WHERE id = ?`)
+					.run(now, 'ec_b')
+				return { outcome: 'offline' }
+			},
+		}),
+	}
+	const outcome = await routeExecute({
+		env: { ...env, EXECUTION_CONTEXT_SESSION: sessions } as unknown as Env,
+		request: {
+			userId: operator,
+			handle: operator,
+			orgId,
+			orgSlug: 'acme',
+			scopes: null,
+			credentialKind: 'session',
+		},
+		args: {},
+		runId: 'run_1',
+		runRecord: null,
+		code: 'export default async () => 1',
+		params: {},
+		credentials: null,
+		apiUrl: 'https://kody.test',
+		waitMs: 0,
+	})
+
+	expect(dispatched).toEqual(['ec_a'])
+	expect(outcome.kind).toBe('cloud')
+	expect(
+		outcome.metadata?.attempts.map(({ target, outcome }) => ({
+			target,
+			outcome,
+		})),
+	).toEqual([
+		{ target: 'ec_a', outcome: 'offline' },
+		{ target: 'ec_b', outcome: 'paused' },
+	])
 })
