@@ -413,6 +413,8 @@ function noContext(attempts: Array<RoutingAttempt>, message: string): never {
 }
 
 const acceptWindowMs = 10_000
+/** How long one chain load stays fresh enough to authorize later targets. */
+const chainLoadMaxAgeMs = 1_000
 
 /**
  * Picks where an execute runs. Returns `cloud` to let the hosted sandbox
@@ -552,17 +554,22 @@ export async function routeExecute(input: {
 		}
 	}
 	const waitUntil = Date.now() + input.waitMs
-	// Contexts left from `index` on, loaded together. A dispatch attempt can
-	// last long enough for a later context to be paused or unshared, so what
-	// is left reloads after each one.
-	const loadFrom = (index: number) =>
-		loadChainContexts(
+	// Contexts left from `index` on, loaded together. An attempt that waits on
+	// a context (an offered run that timed out, was rejected, or was lost) can
+	// last long enough for a later one to be paused or unshared, so what is
+	// left reloads once the load is older than `chainLoadMaxAgeMs`. Contexts
+	// that answer offline or busy at once share one load.
+	const loadFrom = async (index: number) => {
+		const loadedAt = Date.now()
+		const contexts = await loadChainContexts(
 			db,
 			targets
 				.slice(index)
 				.flatMap((target) => (target.kind === 'context' ? [target.id] : [])),
 			{ userId: input.request.userId, orgId: input.request.orgId },
 		)
+		return { ...contexts, loadedAt }
+	}
 	let loaded: Awaited<ReturnType<typeof loadFrom>> | null = null
 	let lastTried: ExecutionContextRow | null = null
 	let firstOffline: {
@@ -576,7 +583,9 @@ export async function routeExecute(input: {
 		if (target.kind === 'cloud') {
 			return { kind: 'cloud', metadata: metadata(lastTried, true) }
 		}
-		loaded ??= await loadFrom(index)
+		if (!loaded || Date.now() - loaded.loadedAt > chainLoadMaxAgeMs) {
+			loaded = await loadFrom(index)
+		}
 		const { rowsById, accessById } = loaded
 		const row =
 			named && named !== 'cloud' && named.id === target.id
@@ -774,7 +783,6 @@ export async function routeExecute(input: {
 				outcome: dispatched.outcome,
 				...(dispatched.code ? { reason: dispatched.code } : {}),
 			})
-			loaded = null
 			continue
 		}
 		const ranAttempt: RoutingAttempt = {
@@ -857,7 +865,6 @@ export async function routeExecute(input: {
 							)
 							return lostResult()
 						}
-						loaded = null
 						continue
 					}
 					if (!settled.mayHaveStarted) {
