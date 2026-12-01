@@ -193,11 +193,21 @@ turns anything on.
   a cron job it also turns the job's own `enabled` flag on and schedules the
   next tick. You need execute access to the package. A webhook's first turn-on
   goes through Approve instead; `enablementEnable` refuses it with the approval
-  link and only returns a webhook enablement that already exists. A webhook URL
+  link, returns a webhook enablement that already exists, and turns back on one
+  you turned off when nothing changed since its approval (below). A webhook URL
   has at most one live enablement, so a second person's Approve is refused.
 - `enablementList` shows yours (`scope: "mine"`); Owners can list the whole org
   (`scope: "org"`). `enablementDisable` turns one off. A webhook turned off this
-  way answers 404; turn it back on by Approving the same URL again.
+  way answers 404. Its enabler can turn it back on with `enablementEnable`
+  without a new approval while nothing changed since Approve: the same URL,
+  credential picks, apply destination, and package capabilities and credential
+  needs, called with scopes at least as broad as the approval's. An
+  inbound-email sender rule you turned off comes back the same way. Anything
+  else needs Approve again, and the refusal says what changed: a rotated URL,
+  different credentials, a different destination, a package version that asks
+  for more, or a deleted URL (which revokes the approval). Approvals made before
+  Kody started recording them are not on record, so the first turn-on after one
+  is turned off still goes through Approve.
 - If you lose access to the package, the org, or a credential the run uses, the
   enablement pauses and events are dropped. It resumes by itself on the next
   event once access is back.
