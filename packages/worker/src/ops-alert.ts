@@ -10,7 +10,7 @@ import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocatio
 export const opsAlertTopic = 'ops.alert'
 
 export type OpsAlertCard = {
-	/** `ops-alert:<alert>:<incident>`, one card per key. */
+	/** `ops-alert-<alert>-<incident>` (factory create keys allow `[A-Za-z0-9_-]{8,80}`), one card per key. */
 	idempotencyKey: string
 	title: string
 	/** Must start with `Ops alert:`; says the threshold, the current value, and the first thing to do. */
@@ -21,7 +21,7 @@ export type OpsAlertCard = {
 
 export type OpsAlertEvent = {
 	event: typeof opsAlertTopic
-	/** Stable alert family, such as `vectorize.account_count` or `app_db.storage`. */
+	/** Stable alert family in `[a-z0-9_]`, such as `vectorize_accounts` or `app_db_storage`. */
 	alert: string
 	threshold: string
 	current_value: string
@@ -29,6 +29,15 @@ export type OpsAlertEvent = {
 	details: Record<string, unknown>
 	card: OpsAlertCard & { projectId: 'kody'; repoRef: 'kody-hq/kody' }
 	observed_at: string
+}
+
+function opsAlertIdempotencyKey(alert: string, incident: string) {
+	const slug = (value: string) =>
+		value
+			.toLowerCase()
+			.replace(/[^a-z0-9_]+/g, '-')
+			.replace(/^-+|-+$/g, '')
+	return `ops-alert-${slug(alert)}-${slug(incident)}`.slice(0, 80)
 }
 
 export function buildOpsAlertEvent(input: {
@@ -63,7 +72,7 @@ export function buildOpsAlertEvent(input: {
 		card: {
 			projectId: 'kody',
 			repoRef: 'kody-hq/kody',
-			idempotencyKey: `ops-alert:${input.alert}:${input.incident}`,
+			idempotencyKey: opsAlertIdempotencyKey(input.alert, input.incident),
 			title: input.title,
 			body,
 			priority: input.priority ?? 1,
