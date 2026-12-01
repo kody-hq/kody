@@ -127,7 +127,7 @@ async function importPackageRuntime(mockStorage: boolean) {
 			has: (alias: string) => Promise<unknown>
 		}
 		email: unknown
-		events: unknown
+		events: { dispatch: (payload: Record<string, unknown>) => Promise<unknown> }
 		packages: unknown
 	}
 }
@@ -146,9 +146,10 @@ function assertProdUnsupported(error: unknown, exportName: string) {
 	)
 }
 
-test('--target prod refuses working-tree storage, secrets, email, events and packages', async () => {
+test('--target prod refuses working-tree storage, secrets, email and packages; events requires a signed package binding', async () => {
 	const mockRuntime = await importPackageRuntime(true)
 	assert.equal(typeof mockRuntime.packageStorage().get, 'function')
+	assert.equal(typeof mockRuntime.events.dispatch, 'function')
 
 	const runtime = await importPackageRuntime(false)
 	assert.throws(
@@ -167,6 +168,12 @@ test('--target prod refuses working-tree storage, secrets, email, events and pac
 		return true
 	})
 	assert.equal(runtime.email, null)
-	assert.equal(runtime.events, null)
 	assert.equal(runtime.packages, null)
+	await assert.rejects(
+		runtime.events.dispatch({
+			topic: 'friction.filed',
+			idempotencyKey: 'item-1',
+		}),
+		/published package binding/,
+	)
 })

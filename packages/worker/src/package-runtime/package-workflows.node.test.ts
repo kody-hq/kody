@@ -1475,7 +1475,11 @@ test('a durable publish routes its build in its own step and publishes with the 
 		package_id: 'package-1',
 		context: 'laptop',
 	})
-	publishRunMocks.routeDurablePublishBuild.mockResolvedValueOnce('build-1')
+	publishRunMocks.routeDurablePublishBuild.mockResolvedValueOnce({
+		kind: 'context',
+		buildId: 'build-1',
+		contextName: 'laptop',
+	})
 	await run()
 	expect(publishRunMocks.routeDurablePublishBuild).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -1509,25 +1513,52 @@ test('a durable publish routes its build in its own step and publishes with the 
 	})
 })
 
-test('a durable publish routed to Kody cloud publishes without a build id', async () => {
+test('a durable publish routed to Kody cloud publishes without a build id and forwards fallback routing', async () => {
 	const { run, invoke } = await queuePublishRun({ package_id: 'package-1' })
-	publishRunMocks.routeDurablePublishBuild.mockResolvedValueOnce(null)
+	publishRunMocks.routeDurablePublishBuild.mockResolvedValueOnce({
+		kind: 'cloud',
+		via: 'chain',
+		fellBackToCloud: true,
+		reason: 'jaguar: busy',
+		attempts: [{ target: 'ec_1', name: 'jaguar', outcome: 'busy' }],
+	})
 	await run()
 	expect(invoke.mock.calls[0]?.[3]).toEqual({
 		package_id: 'package-1',
+		publish_build_routing: {
+			via: 'chain',
+			fellBackToCloud: true,
+			reason: 'jaguar: busy',
+			attempts: [{ target: 'ec_1', name: 'jaguar', outcome: 'busy' }],
+		},
 		expected_head: 'commit-new',
 	})
 })
 
-test.each([
-	['an uploaded build', { publish_build_id: 'build-uploaded' }],
-	['the cloud named', { context: 'cloud' }],
-])('a durable publish with %s does not route', async (_, params) => {
+test('a durable publish with an uploaded build does not route', async () => {
+	const params = { publish_build_id: 'build-uploaded' }
 	const { run, invoke } = await queuePublishRun(params)
 	await run()
 	expect(publishRunMocks.routeDurablePublishBuild).not.toHaveBeenCalled()
 	expect(invoke.mock.calls[0]?.[3]).toEqual({
 		...params,
+		expected_head: 'commit-new',
+	})
+})
+
+test('a durable publish with cloud named skips routing and records requested_cloud', async () => {
+	const params = { context: 'cloud' }
+	const { run, invoke } = await queuePublishRun(params)
+	await run()
+	expect(publishRunMocks.routeDurablePublishBuild).not.toHaveBeenCalled()
+	expect(invoke.mock.calls[0]?.[3]).toEqual({
+		...params,
+		publish_build_routing: {
+			via: 'requested',
+			fellBackToCloud: false,
+			reason: 'requested_cloud',
+			attempts: [],
+		},
 		expected_head: 'commit-new',
 	})
 })

@@ -338,11 +338,14 @@ async function callKodyPath(input: {
 	}
 	const needsPackageHostTools =
 		typeof name === 'string' &&
-		(name.startsWith('packageStorage') || name.startsWith('packageSecret'))
+		(name.startsWith('packageStorage') ||
+			name.startsWith('packageSecret') ||
+			name === 'packageEventDispatch')
 	const packageHostTools = needsPackageHostTools
 		? await createCapabilityProxyPackageHostTools({
 				env: ctx.env,
 				callerContext: ctx.callerContext,
+				waitUntil: ctx.waitUntil,
 			})
 		: {}
 	const credentialClientTools =
@@ -495,7 +498,7 @@ async function dispatchCapabilityProxyCall(input: {
 		return invokeCapability(() => workflowTools.create(call.args[0] as never))
 	}
 	throw notFound(
-		`Unknown runtime path ${describePath(call.path)}. CapabilityProxy serves kody.*, kody.authenticatedFetch, kody.gatewayFetch, kody.oauthClientCredentials, kody.mcp.<server>.<tool>, kody.packageStorage* / kody.packageSecret*, and workflows.create.`,
+		`Unknown runtime path ${describePath(call.path)}. CapabilityProxy serves kody.*, kody.authenticatedFetch, kody.gatewayFetch, kody.oauthClientCredentials, kody.mcp.<server>.<tool>, kody.packageStorage* / kody.packageSecret* / kody.packageEventDispatch, and workflows.create.`,
 	)
 }
 

@@ -35,6 +35,7 @@ const mockCapabilityPaths = [
 	'kody.packageStorageDelete',
 	'kody.packageStorageList',
 	'kody.packageStorageSql',
+	'kody.packageEventDispatch',
 	// Credential client: fake metadata + handles only (never prod secrets).
 	'kody.credentialClientOpen',
 	'kody.credentialClientOpenAll',

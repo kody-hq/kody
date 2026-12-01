@@ -2224,9 +2224,24 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 		const { packageContext, enqueuedCommit, params } = payload
 		const requestedContext =
 			typeof params?.['context'] === 'string' ? params['context'] : null
+		if (params?.['publish_build_id']) {
+			return payload
+		}
+		if (requestedContext === 'cloud') {
+			return {
+				...payload,
+				params: {
+					...params,
+					publish_build_routing: {
+						via: 'requested',
+						fellBackToCloud: false,
+						reason: 'requested_cloud',
+						attempts: [],
+					},
+				},
+			}
+		}
 		if (
-			params?.['publish_build_id'] ||
-			requestedContext === 'cloud' ||
 			!payload.lineage.actor ||
 			!packageContext?.sourceId ||
 			!enqueuedCommit
@@ -2234,7 +2249,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			return payload
 		}
 		const sourceId = packageContext.sourceId
-		const buildId = await typedStep.do(
+		const routed = await typedStep.do(
 			'route publish build',
 			publishRouteStepDoConfig,
 			async () => {
@@ -2266,8 +2281,38 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				}
 			},
 		)
-		if (typeof buildId !== 'string') return payload
-		return { ...payload, params: { ...params, publish_build_id: buildId } }
+		if (
+			routed &&
+			typeof routed === 'object' &&
+			'kind' in routed &&
+			routed.kind === 'context' &&
+			typeof routed.buildId === 'string'
+		) {
+			return {
+				...payload,
+				params: { ...params, publish_build_id: routed.buildId },
+			}
+		}
+		if (
+			routed &&
+			typeof routed === 'object' &&
+			'kind' in routed &&
+			routed.kind === 'cloud'
+		) {
+			return {
+				...payload,
+				params: {
+					...params,
+					publish_build_routing: {
+						via: routed.via,
+						fellBackToCloud: routed.fellBackToCloud,
+						reason: routed.reason,
+						attempts: routed.attempts,
+					},
+				},
+			}
+		}
+		return payload
 	}
 
 	/**
