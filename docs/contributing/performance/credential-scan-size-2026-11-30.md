@@ -19,7 +19,9 @@ Node process, so one size's heap and parse work do not carry into the next.
   does without the cache.
 - **Scan walk CPU:** an estimate, credential scan CPU minus four parses. A
   one-module tree is parsed four times per scan: module discovery, server
-  reachability, the module index with its node count, and the shared walk.
+  reachability, the module index with its node count, and the shared walk. Each
+  phase loads the parser before its timer starts, so every number is a warm
+  parse.
 - **Peak RSS:** the whole process, so it includes Node and the parser baseline.
   Use it to compare sizes, not as an isolate heap figure.
 
@@ -27,10 +29,10 @@ Local run on the Cloud Agent VM (Node 26):
 
 | Module   | AST nodes | Parse CPU ms | Node count walk CPU ms | Credential scan CPU ms | Scan walk CPU ms (estimate: scan minus four parses) | Scan wall ms | Scan peak RSS MiB |
 | -------- | --------: | -----------: | ---------------------: | ---------------------: | --------------------------------------------------: | -----------: | ----------------: |
-| 250 KiB  |     49012 |          221 |                     51 |                   1585 |                                                 701 |          836 |             226.1 |
-| 1024 KiB |    199357 |          487 |                    287 |                   4040 |                                                2092 |         2431 |             462.2 |
-| 2048 KiB |    398062 |          869 |                    199 |                   7306 |                                                3830 |         4888 |             533.2 |
-| 4096 KiB |    794237 |         1457 |                    313 |         2939 (refused) |                                                none |         1543 |             438.2 |
+| 250 KiB  |     49012 |          232 |                     53 |                   1503 |                                                 575 |          761 |             229.5 |
+| 1024 KiB |    199357 |          597 |                    109 |                   4040 |                                                1652 |         2429 |             463.7 |
+| 2048 KiB |    398062 |          932 |                    170 |                   6927 |                                                3199 |         4481 |               533 |
+| 4096 KiB |    794237 |         2105 |                    307 |         3020 (refused) |                                                none |         1608 |             439.3 |
 
 What the numbers say:
 
@@ -42,7 +44,7 @@ What the numbers say:
   still parses the tree to count nodes, so it costs a few seconds of CPU, but it
   ends with a clear message and never runs out of CPU.
 - 2 MiB of dense server code (398,062 nodes) fits under the cap and costs about
-  7.3 seconds of CPU here. Large trees run in throwaway isolates, which split
+  6.9 seconds of CPU here. Large trees run in throwaway isolates, which split
   the scan into chunks of about 60,000 nodes
   (`isolatedCredentialScanChunkAstNodes`) but never split one module, so this
   module is one isolate walk.

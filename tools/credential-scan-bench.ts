@@ -62,6 +62,8 @@ type PhaseResult = {
 
 async function runPhase(bytes: number, phase: Phase): Promise<PhaseResult> {
 	const files = benchFiles(bytes)
+	// Load the parser before timing so every phase measures warm parses only.
+	await parseModule('export {}')
 	const cpuStart = process.cpuUsage()
 	const wallStart = performance.now()
 	let countWalkCpuMs: number | null = null
