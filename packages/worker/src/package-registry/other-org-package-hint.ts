@@ -10,6 +10,7 @@ import {
 } from '#worker/authorization/authorize.ts'
 import { allInChunks } from '#worker/d1-chunked-reads.ts'
 import { listOrgsForPerson, loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
@@ -47,11 +48,27 @@ async function credentialCanSelectOtherOrgs(env: Env, request: RequestContext) {
  * same package in the caller's other orgs, kept only where the caller could
  * read it with this credential. Never switches the lookup to those orgs.
  */
-export async function findReadablePackageInOtherOrgs(input: {
+export async function findReadablePackageInOtherOrgs(
+	input: OtherOrgLookupInput,
+): Promise<Array<string>> {
+	try {
+		return await readablePackageNamesInOtherOrgs(input)
+	} catch (error) {
+		// The caller still gets the not-found error, without the hint.
+		reportHandledError('package_lookup.other_org_hint', error)
+		return []
+	}
+}
+
+type OtherOrgLookupInput = {
 	env: Env
 	request: RequestContext | null
 	lookup: { packageId: string } | { kodyId: string }
-}): Promise<Array<string>> {
+}
+
+async function readablePackageNamesInOtherOrgs(
+	input: OtherOrgLookupInput,
+): Promise<Array<string>> {
 	const actor = input.request?.actor
 	if (!input.request || !actor) return []
 	if (!(await credentialCanSelectOtherOrgs(input.env, input.request))) return []

@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('#worker/api-tokens/service.ts', () => ({
 	getApiTokenRecord: async (input: { tokenId: string }) => {
+		if (input.tokenId === 'token-broken') throw new Error('D1 read failed')
 		const orgBinding = mocks.tokenOrgBinding.get(input.tokenId)
 		return orgBinding ? { id: input.tokenId, org_binding: orgBinding } : null
 	},
@@ -239,4 +240,26 @@ test('splits a long org list across queries under the D1 parameter limit', async
 	expect(queries.length).toBe(2)
 	for (const query of queries)
 		expect(query.binds.length).toBeLessThanOrEqual(100)
+})
+
+test('a failed read leaves the hint out instead of failing the lookup', async () => {
+	mocks.listOrgsForPerson.mockResolvedValue([
+		{ id: personalOrg },
+		{ id: teamOrg },
+	])
+	const { env } = createEnv([])
+	const session = sessionRequestContext('user-1')
+	const names = await findReadablePackageInOtherOrgs({
+		env,
+		request: {
+			...session,
+			credential: {
+				...session.credential,
+				kind: 'api-token',
+				id: 'token-broken',
+			},
+		},
+		lookup: { kodyId: 'crm' },
+	})
+	expect(names).toEqual([])
 })
