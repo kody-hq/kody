@@ -912,12 +912,14 @@ an id, so the key is `(user_id, subject_kind, month)`.
    `recap-raw/v1/{year}/{user|org}/{id}/{day}.ndjson` (hourly counts: event
    type, org or interactive flag, package or integration id, count), 500 puts
    per run with a resumable offset and a done marker per day.
-4. Prunes raw years listed in `recapWrappedBuiltYears` or past April 1 of the
-   next year, 5000 deletes per run.
+4. Prunes raw years listed in `recapWrappedBuiltYears` or past March 1 of the
+   next year, 5000 deletes per run, so a year is gone by April 1.
 
 Account deletion and org hard purge delete the D1 rows (`data-targets.ts`) and
 every archive object for the id (`deleteRecapArchiveForSubject`). Account export
-includes the D1 rows; the raw archive is excluded because it only restates them.
+includes the D1 rows. The raw archive is excluded: it is a short-lived
+correction buffer of hourly ids and counts (no content), removed by April 1 of
+the next year.
 
 ## Onboarding funnel
 

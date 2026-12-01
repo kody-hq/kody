@@ -114,7 +114,7 @@ async function backfillMonths(input: {
 					month,
 					now: input.now,
 				})
-		if (!result) break
+		if (!result) continue
 		await withDeadline(
 			{ label: 'bucket.put', timeoutMs: outboundTimeoutMs.r2 },
 			() => input.bucket.put(markerKey, JSON.stringify(result)),

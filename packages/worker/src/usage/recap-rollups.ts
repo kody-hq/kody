@@ -14,8 +14,8 @@
 
 import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { recapEventTypes } from '#universal/recap-event-types.ts'
+import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
-	filterLiveUsageRows,
 	queryAnalyticsEngineSql,
 	resolveUsageEventsDataset,
 } from './aggregate-rollups.ts'
@@ -28,6 +28,7 @@ import {
 	type RecapActivityType,
 	type RecapCountColumn,
 	type RecapMonthlyRollup,
+	type RecapSubjectKind,
 } from './recap-rollups-build.ts'
 
 /**
@@ -321,7 +322,15 @@ export async function upsertRecapRollups(input: {
 		.map((column) => `${column} = excluded.${column}`)
 		.join(',\n\t\t')
 	const sql = `INSERT INTO recap_monthly_rollups (${upsertColumns.join(', ')}, updated_at)
-	VALUES (${upsertColumns.map(() => '?').join(', ')}, ?)
+	SELECT ${upsertColumns.map(() => '?').join(', ')}, ?
+	WHERE (? = 'user' AND EXISTS (
+			SELECT 1 FROM users
+			WHERE stable_user_id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}
+		))
+		OR (? = 'org' AND EXISTS (
+			SELECT 1 FROM orgs
+			WHERE id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}
+		))
 	ON CONFLICT(user_id, subject_kind, month) DO UPDATE SET
 		${updates},
 		updated_at = excluded.updated_at
@@ -346,6 +355,10 @@ export async function upsertRecapRollups(input: {
 						rollup.longestStreakDays,
 						rollup.top ? JSON.stringify(rollup.top) : null,
 						updatedAt,
+						rollup.subjectKind,
+						rollup.subjectId,
+						rollup.subjectKind,
+						rollup.subjectId,
 					),
 			)
 		await runD1WithRetry(() => input.db.batch(statements))
@@ -354,17 +367,69 @@ export async function upsertRecapRollups(input: {
 	return written
 }
 
+export function recapSubjectKey(kind: RecapSubjectKind, id: string) {
+	return `${kind}:${id}`
+}
+
+const liveRecapSubjectSql = {
+	user: `SELECT stable_user_id AS id FROM users
+		WHERE deleting_at IS NULL${andLiveDeletedAtSql()}
+			AND stable_user_id IN `,
+	org: `SELECT id FROM orgs
+		WHERE deleting_at IS NULL${andLiveDeletedAtSql()}
+			AND id IN `,
+} as const
+
+/**
+ * Live recap subjects as `recapSubjectKey` values. A person subject must be a
+ * live user and an org subject a live org, so a team org id in an actor field
+ * never becomes a person row and deleted subjects are never written back.
+ */
+export async function filterLiveRecapSubjects(
+	db: D1Database,
+	subjects: ReadonlyArray<{ kind: RecapSubjectKind; id: string }>,
+) {
+	const live = new Set<string>()
+	for (const kind of ['user', 'org'] as const) {
+		const ids = [
+			...new Set(
+				subjects
+					.filter((subject) => subject.kind === kind && subject.id)
+					.map((subject) => subject.id),
+			),
+		]
+		for (let index = 0; index < ids.length; index += 80) {
+			const chunk = ids.slice(index, index + 80)
+			const rows = await runD1WithRetry(() =>
+				db
+					.prepare(
+						`${liveRecapSubjectSql[kind]}(${chunk.map(() => '?').join(', ')})`,
+					)
+					.bind(...chunk)
+					.all<{ id: string }>(),
+			)
+			for (const row of rows.results ?? []) {
+				live.add(recapSubjectKey(kind, row.id))
+			}
+		}
+	}
+	return live
+}
+
 async function liveRollups(
 	db: D1Database,
 	rollups: ReadonlyArray<RecapMonthlyRollup>,
 ) {
-	const live = await filterLiveUsageRows(
+	const live = await filterLiveRecapSubjects(
 		db,
-		rollups.map((rollup) => ({ user_id: rollup.subjectId, rollup })),
+		rollups.map((rollup) => ({
+			kind: rollup.subjectKind,
+			id: rollup.subjectId,
+		})),
 	)
-	return live
-		.filter((row) => row.user_id !== 'system:email')
-		.map((row) => row.rollup)
+	return rollups.filter((rollup) =>
+		live.has(recapSubjectKey(rollup.subjectKind, rollup.subjectId)),
+	)
 }
 
 export type RecapMonthResult = {

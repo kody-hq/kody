@@ -94,15 +94,15 @@ test('archive objects are per subject per day and hold only ids and counts', () 
 	}
 })
 
-test('a raw year is kept through the year and dropped by April 1 next year', () => {
+test('a raw year is kept through the year and pruned from March 1 next year', () => {
 	expect(
 		isRecapArchiveYearPrunable(2026, new Date('2026-12-31T23:00:00Z')),
 	).toBe(false)
 	expect(
-		isRecapArchiveYearPrunable(2026, new Date('2027-03-31T23:59:59Z')),
+		isRecapArchiveYearPrunable(2026, new Date('2027-02-28T23:59:59Z')),
 	).toBe(false)
 	expect(
-		isRecapArchiveYearPrunable(2026, new Date('2027-04-01T00:00:00Z')),
+		isRecapArchiveYearPrunable(2026, new Date('2027-03-01T00:00:00Z')),
 	).toBe(true)
 	const days = recapArchiveCandidateDays(new Date('2027-01-05T00:40:00Z'))
 	expect(days[0]).toBe('2026-10-12')
@@ -122,18 +122,18 @@ test('prune drops only finished years and resumes across runs', async () => {
 	])
 	const early = await pruneRecapArchive({
 		bucket,
-		now: new Date('2027-03-01T00:40:00Z'),
+		now: new Date('2027-02-28T23:40:00Z'),
 	})
 	expect(early).toEqual({ prunedYears: [], deletedObjects: 0 })
 	const partial = await pruneRecapArchive({
 		bucket,
-		now: new Date('2027-04-01T00:40:00Z'),
+		now: new Date('2027-03-01T00:40:00Z'),
 		maxDeletes: 2,
 	})
 	expect(partial).toEqual({ prunedYears: [], deletedObjects: 2 })
 	const rest = await pruneRecapArchive({
 		bucket,
-		now: new Date('2027-04-01T01:40:00Z'),
+		now: new Date('2027-03-01T01:40:00Z'),
 	})
 	expect(rest).toEqual({ prunedYears: [2026], deletedObjects: 2 })
 	expect([...objects.keys()]).toEqual([

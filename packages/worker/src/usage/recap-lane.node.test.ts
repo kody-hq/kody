@@ -51,7 +51,7 @@ test('live months include the previous month during the first week', () => {
 	expect(backfill.at(-1)).toBe('2024-12')
 })
 
-test('without Analytics Engine credentials the lane backfills from usage_rollups only and resumes', async () => {
+test('without Analytics Engine the lane skips recent months and still backfills older ones from usage_rollups', async () => {
 	const { sqlite, db } = createMigratedDb()
 	sqlite
 		.prepare(
@@ -74,8 +74,14 @@ test('without Analytics Engine credentials the lane backfills from usage_rollups
 		expect(first.errors).toEqual([])
 		expect(first.rebuilt).toEqual([])
 		expect(first.archive).toBeNull()
-		// Recent months need Analytics Engine; without it the backfill waits.
-		expect(first.backfilled).toEqual([])
+		// Recent months need Analytics Engine and stay unmarked for a retry;
+		// older months still fill from usage_rollups.
+		expect(first.backfilled.map((result) => result.month)).toEqual([
+			'2026-09',
+			'2026-08',
+			'2026-07',
+			'2026-06',
+		])
 	} finally {
 		vi.unstubAllGlobals()
 	}
@@ -84,11 +90,16 @@ test('without Analytics Engine credentials the lane backfills from usage_rollups
 		[...objects.keys()].filter((key) =>
 			key.startsWith('recap-state/v1/backfill/'),
 		),
-	).toEqual([])
+	).toEqual([
+		'recap-state/v1/backfill/2026-09.json',
+		'recap-state/v1/backfill/2026-08.json',
+		'recap-state/v1/backfill/2026-07.json',
+		'recap-state/v1/backfill/2026-06.json',
+	])
 	const rows = sqlite
 		.prepare(`SELECT COUNT(*) AS n FROM recap_monthly_rollups`)
 		.get() as { n: number }
-	expect(rows.n).toBe(0)
+	expect(rows.n).toBe(1)
 })
 
 test('the lane fills old months from usage_rollups in batches with resumable markers', async () => {

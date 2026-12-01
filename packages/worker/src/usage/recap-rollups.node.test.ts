@@ -25,7 +25,8 @@ function seed() {
 	migrated.sqlite
 		.prepare(
 			`INSERT INTO orgs (id, slug, plan, created_at, updated_at)
-			VALUES ('org-team', 'team', 'free', '2026-01-01', '2026-01-01')`,
+			VALUES ('org-team', 'team', 'free', '2026-01-01', '2026-01-01'),
+				('person-1', 'user-a', 'free', '2026-01-01', '2026-01-01')`,
 		)
 		.run()
 	return migrated
@@ -267,4 +268,19 @@ test('rebuild from events writes person and org rows and names only own packages
 	// The person row sums every org the person acted in that is still live.
 	const person = stored.find((row) => row.subject_kind === 'user')!
 	expect(person).toMatchObject({ user_id: 'person-1', executes: 4 })
+})
+
+test('upsert skips deleted subjects and team org ids posing as people', async () => {
+	const { sqlite, db } = seed()
+	await upsertRecapRollups({
+		db,
+		rollups: [
+			rollup({ subjectKind: 'user', subjectId: 'org-team' }),
+			rollup({ subjectKind: 'org', subjectId: 'org-gone' }),
+			rollup({ subjectKind: 'user', subjectId: 'person-gone' }),
+		],
+		source: 'events',
+		now,
+	})
+	expect(rows(sqlite)).toEqual([])
 })

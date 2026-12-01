@@ -15,8 +15,9 @@
  *
  * Lines hold ids, closed event types, and counts only (no content). A year
  * is dropped by {@link pruneRecapArchive} once that year's recap is built
- * (`recapWrappedBuiltYears`) and in any case on April 1 of the next year, so
- * raw activity is never kept forever. Account deletion removes a subject's
+ * (`recapWrappedBuiltYears`) and in any case starting March 1 of the next
+ * year, so the year is gone by April 1 and raw activity is never kept
+ * forever. Account deletion removes a subject's
  * prefixes for every year ({@link deleteRecapArchiveForSubject}).
  */
 
@@ -24,9 +25,14 @@ import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
-import type { RecapActivityRow } from './recap-rollups-build.ts'
+import type {
+	RecapActivityRow,
+	RecapSubjectKind,
+} from './recap-rollups-build.ts'
 import {
+	filterLiveRecapSubjects,
 	queryRecapActivity,
+	recapSubjectKey,
 	toAnalyticsDateTime,
 	type RecapRollupsEnv,
 } from './recap-rollups.ts'
@@ -39,7 +45,7 @@ export const recapArchiveFirstYear = 2026
 
 /**
  * Years whose recap has been built. Adding a year here lets the prune lane
- * drop that year's raw archive before the April 1 backstop.
+ * drop that year's raw archive before the March 1 backstop.
  */
 export const recapWrappedBuiltYears: ReadonlyArray<number> = []
 
@@ -149,7 +155,7 @@ export function isRecapArchiveYearPrunable(year: number, now: Date) {
 	if (year >= now.getUTCFullYear()) return false
 	return (
 		recapWrappedBuiltYears.includes(year) ||
-		now.getTime() >= Date.UTC(year + 1, 3, 1)
+		now.getTime() >= Date.UTC(year + 1, 2, 1)
 	)
 }
 
@@ -196,6 +202,28 @@ export type RecapArchiveRunResult = {
  * does not fit resumes next run from its saved offset; rewriting an object
  * writes the same bytes, so a retried day is idempotent.
  */
+/**
+ * Analytics Engine still holds events for deleted accounts, so drop objects
+ * whose subject is no longer live before writing them back to R2.
+ */
+async function liveArchiveObjects(
+	db: D1Database,
+	objects: Array<ArchiveObject>,
+) {
+	const subjects = objects.map((object) => {
+		const [kind, id] = object.key
+			.slice(recapRawPrefix.length)
+			.split('/')
+			.slice(1, 3)
+		return { kind: kind as RecapSubjectKind, id: id ?? '' }
+	})
+	const live = await filterLiveRecapSubjects(db, subjects)
+	return objects.filter((_, index) => {
+		const subject = subjects[index]
+		return subject ? live.has(recapSubjectKey(subject.kind, subject.id)) : false
+	})
+}
+
 export async function archiveRecapDays(input: {
 	env: RecapRollupsEnv
 	bucket: RecapArchiveBucket
@@ -232,7 +260,10 @@ export async function archiveRecapDays(input: {
 			grain: 'hour',
 		})
 		if (!rows) return null
-		const objects = buildRecapArchiveObjects(day, rows)
+		const objects = await liveArchiveObjects(
+			input.env.APP_DB,
+			buildRecapArchiveObjects(day, rows),
+		)
 		const progress = await withDeadline(
 			{ label: 'bucket.get', timeoutMs: outboundTimeoutMs.r2 },
 			() => input.bucket.get(dayProgressKey(day)),
@@ -326,8 +357,8 @@ export type RecapArchivePruneResult = {
 }
 
 /**
- * Drop raw years that are done: built into a recap, or past the April 1
- * backstop. Deletes at most `maxDeletes` objects per run and resumes next
+ * Drop raw years that are done: built into a recap, or past the March 1
+ * backstop (a month of hourly runs finishes before April 1). Deletes at most `maxDeletes` objects per run and resumes next
  * run, so a large year never blows a lane's time budget.
  */
 export async function pruneRecapArchive(input: {

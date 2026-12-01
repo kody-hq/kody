@@ -2087,13 +2087,15 @@ export async function deleteUserAccount(input: {
 		}
 	}
 	if (input.env.RECAP_ARCHIVE) {
-		try {
-			await deleteRecapArchiveForSubject({
-				bucket: input.env.RECAP_ARCHIVE,
-				subjectId: input.mcpUserId,
-			})
-		} catch (error) {
-			warnings.push(`Recap archive cleanup failed: ${getErrorMessage(error)}`)
+		for (const subjectId of new Set([input.mcpUserId, personUserId])) {
+			try {
+				await deleteRecapArchiveForSubject({
+					bucket: input.env.RECAP_ARCHIVE,
+					subjectId,
+				})
+			} catch (error) {
+				warnings.push(`Recap archive cleanup failed: ${getErrorMessage(error)}`)
+			}
 		}
 	}
 
