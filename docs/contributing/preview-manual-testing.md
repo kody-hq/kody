@@ -301,6 +301,20 @@ Do not point Playwright at the preview for the repo E2E suite. Local E2E
 (`npm run test:e2e:run`) boots its own worker against `.wrangler/state/e2e`.
 `control-kody browse` is the intentional headed exception for preview UI demos.
 
+## Query preview Worker logs
+
+Use `adminPreviewWorkerLogsQuery` to inspect recent Cloudflare Workers
+Observability events for a PR preview. Start with
+`{ scriptName: "kody-pr-42" }`.
+
+The default is the last 15 minutes and up to 100 events. Set `windowMinutes`
+(1–180), `limit` (1–200), `messageContains`, or `level` to narrow the results.
+The
+[query tests](../../packages/worker/src/mcp/capabilities/admin/admin-preview-worker-logs-query.node.test.ts)
+verify that the capability requires the admin role and accepts only script names
+matching `^kody-pr-\d+$`. The query requires `CLOUDFLARE_ACCOUNT_ID` and
+`CLOUDFLARE_OBSERVABILITY_READ_TOKEN` (Account > Workers Observability: Read).
+
 ## If the script cannot find a preview
 
 - **Draft PR** — preview jobs skip drafts. Mark the PR ready for review, wait

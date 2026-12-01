@@ -60,7 +60,7 @@ export async function inspectJobsForUser(
 	input: {
 		env: Env
 		userId: OwnerId
-		/** Also load this job when it is not on the requested page. */
+		/** Also look up this job independently of the requested page. */
 		includeJobId?: string | null
 	} & JobRowsForUserOptions,
 ): Promise<{

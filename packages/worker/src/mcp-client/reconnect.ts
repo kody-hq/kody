@@ -3,9 +3,9 @@ import { withoutPersistedMcpSession } from './transport-session.ts'
 export type McpVersionNegotiationMode = 'auto' | 'legacy'
 
 /**
- * The SDK probe otherwise inherits the 60s request timeout. A silent probe
- * falls back to `initialize`, so keep it near the hub's 8s settle and 15s
- * discover budgets.
+ * Deadline for `server/discover` version negotiation, separate from the SDK
+ * request timeout. A silent auto-mode probe lets the hub retry with
+ * `initialize`.
  */
 export const mcpVersionProbeTimeoutMs = 10_000
 

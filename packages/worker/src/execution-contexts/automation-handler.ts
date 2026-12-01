@@ -1,7 +1,6 @@
 /**
- * Whether a declared automation can run on an execution context: a context
- * runs package code by importing it, so the handler must be a package
- * export. The run path and the publish checks both read this module.
+ * Find the handler for a declared automation. Jobs and subscriptions use
+ * either a package export or their declared module path for context runs.
  */
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import { normalizePackageExportKey } from '#worker/package-registry/manifest.ts'
@@ -9,11 +8,6 @@ import type { AutomationExecution } from './automation-execution-schema.ts'
 
 type ManifestExports = Record<string, unknown>
 
-/**
- * The export whose runtime target is `path`. A context runs package code by
- * importing it, so a job or subscription handler on a context must also be
- * an export.
- */
 export function exportKeyForPath(exports: ManifestExports, path: string) {
 	const wanted = normalizePath(path)
 	for (const [key, target] of Object.entries(exports)) {
@@ -57,7 +51,6 @@ export const automationHandlerNotExportedReason =
 export const automationHandlerNotExportedFix =
 	'Export the handler from the package, or remove its execution setting.'
 
-/** One declared job, webhook, or subscription and its handler's export. */
 export function declaredAutomationHandler(
 	manifest: AutomationManifest,
 	target: { kind: DeclaredAutomationKind; name: string },

@@ -617,17 +617,17 @@ run with an `execution` setting of the same shape: `context` (with optional
 `fallback: "chain"`) or their own `chain`, plus `requires`. Set it in the
 package manifest (`kody.jobs.<name>.execution`, `kody.webhooks[].execution`,
 `kody.subscriptions.<topic>.execution`) or override it with
-`automationExecutionSet` or in the UI. An override wins over the manifest;
-`{ context: "cloud" }` pins an automation to Kody cloud. An automation that runs
-on a context must have its handler (a job's `entry`, a subscription's `handler`)
-listed under the package's `exports`, because the context imports it;
-`kody dev check` and publish refuse a manifest `execution` that breaks this.
+`automationExecutionSet` or in the UI. An override wins over the manifest; a
+bare `{ context: "cloud" }` pins an automation to Kody cloud. A job's `entry` or
+a subscription's `handler` can run on a context without being listed under
+`exports`. Webhooks name a package export.
 
-By default an automation whose target is offline or busy fails. With
-`whenOffline: "queue"`, a later reachable entry in the chain, Kody cloud
-included, takes the run. The run waits for the machine (for `queueMinutes`,
-default 60, up to 1440) only when nothing later in the chain can take it. Before
-a queued run starts, Kody checks access, the grant, and the flag again.
+If no target can take an explicitly routed run, it fails by default. With
+`whenOffline: "queue"`, Kody can queue the run on an offline or busy machine,
+even when it is the only target. A reachable later target, including Kody cloud,
+takes the run instead. The queue waits for up to `queueMinutes` (default 60, max
+1440). Before a queued run starts, Kody checks access, the grant, and the flag
+again.
 
 ## How to turn it on
 

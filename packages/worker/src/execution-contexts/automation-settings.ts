@@ -1,6 +1,7 @@
 /**
  * Effective execution setting for one automation: the override set from the
- * API, CLI or UI, else the `execution` its package manifest declares.
+ * API, CLI or UI, else the manifest's `execution`, else the acting person's
+ * chain.
  */
 import {
 	type AutomationExecution,
@@ -128,8 +129,6 @@ export async function setAutomationExecutionOverride(
 		.run()
 }
 
-/** `kody:@scope/pkg/<export>`; the root export is the bare package. */
-/** Module a context runs for a package-export automation: call the export with the run's params. */
 export function buildExecuteInvokePassthroughSource(specifier: string): string {
 	return `import action from ${JSON.stringify(specifier)}
 
@@ -138,14 +137,18 @@ export default async function main(params) {
 }`
 }
 
+/** `kody:@scope/pkg/<export>`; the root export is the bare package. */
 export function packageExportSpecifier(packageName: string, exportKey: string) {
 	const key = exportKey.replace(/^\.\/?/, '')
 	return `kody:${packageName}${key ? `/${key}` : ''}`
 }
 
 /**
- * Routing for one automation run, or null for an explicit cloud pin.
- * Unset (`setting: null`) routes through the acting person's chain.
+ * Resolve routing for a declared job, webhook, or subscription.
+ *
+ * A bare cloud pin returns null. Unset (`setting: null`) uses the acting
+ * person's chain. Unexported job and subscription handlers use an internal
+ * specifier when their declared path and name are available.
  */
 export async function resolveAutomationRouting(input: {
 	db: D1Database
