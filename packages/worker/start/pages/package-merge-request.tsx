@@ -23,6 +23,7 @@ import type {
 	PackageMergeRequestsLoaderData,
 } from '#universal/loader-data.ts'
 import { PublishDiffList } from '../components/publish-diff-list.tsx'
+import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
 import {
 	PublishChecksPanel,
 	usePublishCommitChecks,
@@ -267,7 +268,10 @@ export function PackageMergeRequestDetailRoute(props: {
 							onSubmit={(event) => void submitDescription(event)}
 							css={formCss}
 						>
-							<label htmlFor="package-merge-request-description-input">
+							<label
+								htmlFor="package-merge-request-description-input"
+								css={visuallyHiddenCss}
+							>
 								Description
 							</label>
 							<Textarea
