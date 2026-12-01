@@ -370,6 +370,10 @@
 					"dataset": "kody_mcp_search_events",
 				},
 				{
+					"binding": "RECAP_EVENTS",
+					"dataset": "kody_recap_events",
+				},
+				{
 					"binding": "ONBOARDING_FUNNEL_EVENTS",
 					"dataset": "kody_onboarding_funnel_events",
 				},
@@ -616,6 +620,10 @@
 				{
 					"binding": "MCP_SEARCH_EVENTS",
 					"dataset": "kody_mcp_search_events_preview",
+				},
+				{
+					"binding": "RECAP_EVENTS",
+					"dataset": "kody_recap_events_preview",
 				},
 				{
 					"binding": "ONBOARDING_FUNNEL_EVENTS",

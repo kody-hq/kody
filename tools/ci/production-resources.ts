@@ -65,6 +65,7 @@ type ResolvedProductionBindings = {
 	fileBlobsBucketName: string
 	packageWasmBucketName: string
 	operatorBackupsBucketName: string
+	recapArchiveBucketName: string
 	capabilityVectorIndexName: string
 	emailDeliveryQueueName: string
 	emailDeliveryDeadLetterQueueName: string
@@ -512,6 +513,11 @@ async function resolveProductionBindings({
 		binding: 'OPERATOR_BACKUPS',
 		wranglerConfigPath,
 	})
+	const recapArchiveBucketName = readProductionR2BucketName({
+		r2Buckets,
+		binding: 'RECAP_ARCHIVE',
+		wranglerConfigPath,
+	})
 
 	let queueResources: ReturnType<typeof parseProductionQueueResources>
 	try {
@@ -636,6 +642,7 @@ async function resolveProductionBindings({
 		fileBlobsBucketName,
 		packageWasmBucketName,
 		operatorBackupsBucketName,
+		recapArchiveBucketName,
 		committedUserEmailDomain,
 		committedSystemEmailDomain,
 		packageAppHostname,
@@ -713,6 +720,10 @@ async function ensureProductionResources(options: CliOptions) {
 	})
 	const operatorBackups = await ensureR2Bucket({
 		name: bindings.operatorBackupsBucketName,
+		dryRun: options.dryRun,
+	})
+	const recapArchive = await ensureR2Bucket({
+		name: bindings.recapArchiveBucketName,
 		dryRun: options.dryRun,
 	})
 	const communityAssets = await ensureR2Bucket({
@@ -957,6 +968,7 @@ async function ensureProductionResources(options: CliOptions) {
 		fileBlobsBucketName: fileBlobs.name,
 		packageWasmBucketName: packageWasm.name,
 		operatorBackupsBucketName: operatorBackups.name,
+		recapArchiveBucketName: recapArchive.name,
 		workerVars: {
 			APP_BASE_URL: process.env.APP_BASE_URL,
 			APP_LEGACY_HOSTS: process.env.APP_LEGACY_HOSTS,
@@ -1049,6 +1061,7 @@ async function ensureProductionResources(options: CliOptions) {
 	console.log(`email_blobs_bucket_name=${emailBlobs.name}`)
 	console.log(`repo_session_blobs_bucket_name=${repoSessionBlobs.name}`)
 	console.log(`operator_backups_bucket_name=${operatorBackups.name}`)
+	console.log(`recap_archive_bucket_name=${recapArchive.name}`)
 	console.log(`email_delivery_queue_name=${emailDeliveryQueue.name}`)
 	console.log(
 		`email_delivery_dead_letter_queue_name=${emailDeliveryDeadLetterQueue.name}`,
