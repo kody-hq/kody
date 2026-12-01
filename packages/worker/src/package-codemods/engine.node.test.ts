@@ -703,6 +703,41 @@ test('package codemod revert skips when HEAD no longer matches applied afterComm
 	expect(mocks.syncArtifactSourceSnapshot).toHaveBeenCalledTimes(1)
 })
 
+test('protected package codemod revert skips after the published commit drifts', async () => {
+	setupMocks()
+	const { env } = createEnv()
+	const pkg = savedPackage('pkg-revert-protected-drift')
+	mockSinglePackage(pkg)
+
+	const apply = await step(env, { mode: 'apply' })
+	expect(apply.items[0]?.status).toBe('applied')
+
+	const lockedPackage = {
+		...pkg,
+		lockedAt: '2026-08-28T12:00:00.000Z',
+	}
+	mocks.listSavedPackagesByUserId.mockResolvedValue([lockedPackage])
+	mocks.loadPackageSourceBySourceId.mockResolvedValue(
+		loadedSource({
+			files: ambientFiles(),
+			publishedCommit: 'commit-user-moved',
+			repoId: 'repo-revert-protected-drift',
+			sourceId: pkg.sourceId,
+			userId: pkg.userId,
+		}),
+	)
+	mocks.writePackageCodemodBranch.mockClear()
+	mocks.openKodyPackageMergeRequest.mockClear()
+
+	const revert = await step(env, {
+		mode: 'revert',
+		revertOfRunId: apply.runId,
+	})
+	expect(revert.items[0]?.status).toBe('skipped_drift')
+	expect(mocks.writePackageCodemodBranch).not.toHaveBeenCalled()
+	expect(mocks.openKodyPackageMergeRequest).not.toHaveBeenCalled()
+})
+
 test('codemod context takes the scope from the owner, not the saved package name', async () => {
 	setupMocks()
 	const { env } = createEnv()

@@ -1508,6 +1508,16 @@ async function processRevertPackage(input: {
 		})
 	}
 	const locked = isSavedPackageLocked(savedPackage.lockedAt)
+	if (currentPublished !== priorItem.afterCommit) {
+		return emptyItemResult({
+			itemId,
+			userId: priorItem.userId,
+			packageId: priorItem.packageId,
+			kodyId: priorItem.kodyId,
+			status: 'skipped_drift',
+			beforeCommit: priorItem.afterCommit,
+		})
+	}
 	if (!locked) {
 		const head = await withDeadline(
 			{
@@ -1516,10 +1526,7 @@ async function processRevertPackage(input: {
 			},
 			() => resolveArtifactSourceHead(input.env, loaded.source.repo_id),
 		)
-		if (
-			head.commit !== priorItem.afterCommit ||
-			currentPublished !== priorItem.afterCommit
-		) {
+		if (head.commit !== priorItem.afterCommit) {
 			return emptyItemResult({
 				itemId,
 				userId: priorItem.userId,
