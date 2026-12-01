@@ -83,6 +83,6 @@ that has caught up to that read's bookmark.
   Durable Object or KV round trip on every call (and still miss writes from
   another session). One primary read buys read-your-writes for every client, and
   the call's later reads still use a caught-up replica.
-- **Bookkeeping.** Connection stamps, session analytics, and the first-search
-  stamp use `runOnD1Primary`, so they neither send a read-only call back to the
-  primary nor decide anything from a replica.
+- **Bookkeeping.** Connection stamps, session analytics, the first-search stamp,
+  and the search rate-limit slot use `runOnD1Primary`, so they neither send a
+  read-only call back to the primary nor decide anything from a replica.
