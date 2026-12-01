@@ -31,12 +31,12 @@ page budgets; [`/health`](../control-kody.md) shows which commit is live.
 When the `d1-replica-reads` rollout selects a request, its code opts in with
 `allowReplicaReads` where a stale read cannot decide a write:
 
-| Request class                                            | Opts in                                                                             |
-| -------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Plain GET and HEAD pages                                 | [route policy](../../../packages/worker/start/server/route-method-policy.ts)        |
-| GET server functions                                     | [server function entry](../../../packages/worker/start/http-entry.ts)               |
-| POST server functions that only read                     | their handler (for example `checkPackagePublishCommit`)                             |
-| `/mcp` `search`, `tools/list`, `server/discover`, `ping` | [`handleMcpRequest`](../../../packages/worker/src/mcp-auth.ts), stateless lane only |
+| Request class                                            | Opts in                                                                                                                                   |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Plain GET and HEAD pages                                 | [route policy](../../../packages/worker/start/server/route-method-policy.ts)                                                              |
+| GET server functions                                     | [server function entry](../../../packages/worker/start/http-entry.ts)                                                                     |
+| POST server functions that only read                     | their handler, on the reviewed list in the [guard test](../../../packages/worker/start/server/replica-read-server-functions.node.test.ts) |
+| `/mcp` `search`, `tools/list`, `server/discover`, `ping` | [`handleMcpRequest`](../../../packages/worker/src/mcp-auth.ts), stateless lane only                                                       |
 
 Everything else reads the primary: pages with server handlers, mutating server
 functions, `execute`, `api`, legacy-lane (Durable Object) MCP, and any batch
@@ -78,7 +78,11 @@ that has caught up to that read's bookmark.
 - **Across calls.** A write committed by one call is visible to the first read
   of any later call, from any client or session, so a write followed by a read
   in the next call cannot miss it. The cost is one primary read per read-only
-  call.
+  call. That is the chosen tradeoff: without a cookie, the Worker has no
+  bookmark from the client's last write, and a per-session bookmark would need a
+  Durable Object or KV round trip on every call (and still miss writes from
+  another session). One primary read buys read-your-writes for every client, and
+  the call's later reads still use a caught-up replica.
 - **Bookkeeping.** Connection stamps, session analytics, and the first-search
   stamp use `runOnD1Primary`, so they neither send a read-only call back to the
   primary nor decide anything from a replica.
