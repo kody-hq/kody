@@ -271,29 +271,7 @@ export async function sendGatedTransactionalEmail(input: {
 		}
 	}
 
-	const preferenceKind = notificationKindForEmail(input.kind)
-	const recipients = preferenceKind
-		? await applyNotificationPreferences({
-				...input,
-				kind: preferenceKind,
-				recipients: allRecipients,
-			})
-		: allRecipients
-	if (recipients.length === 0) {
-		console.info('transactional-email-held', {
-			kind: input.kind,
-			code: 'notification_preference_off',
-		})
-		return {
-			ok: false,
-			skipped: true,
-			hold: true,
-			error: 'The recipient turned this email off in notification settings.',
-			code: 'notification_preference_off',
-		}
-	}
-
-	for (const recipient of recipients) {
+	for (const recipient of allRecipients) {
 		const gate = await gateTransactionalSend({
 			db: input.db,
 			recipient,
@@ -319,7 +297,32 @@ export async function sendGatedTransactionalEmail(input: {
 		}
 	}
 
-	const result = await sendCloudflareEmail(input.config, input.message)
+	const preferenceKind = notificationKindForEmail(input.kind)
+	const recipients = preferenceKind
+		? await applyNotificationPreferences({
+				...input,
+				kind: preferenceKind,
+				recipients: allRecipients,
+			})
+		: allRecipients
+	if (recipients.length === 0) {
+		console.info('transactional-email-held', {
+			kind: input.kind,
+			code: 'notification_preference_off',
+		})
+		return {
+			ok: false,
+			skipped: true,
+			hold: true,
+			error: 'The recipient turned this email off in notification settings.',
+			code: 'notification_preference_off',
+		}
+	}
+
+	const result = await sendCloudflareEmail(input.config, {
+		...input.message,
+		to: Array.isArray(input.message.to) ? recipients : recipients[0]!,
+	})
 	if (result.ok) {
 		await recordSystemEmailSends({
 			db: input.db,
