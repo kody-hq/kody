@@ -146,11 +146,13 @@ export async function recordMarketingVerifiedAccount(input: {
 }) {
 	try {
 		const row = await input.env.APP_DB.prepare(
-			`SELECT marketing_email_opt_in AS opted_in, marketing_email_opt_in_updated_at AS updated_at,
-				marketing_email_opt_in_source AS source, email_verified_at, email
-			 FROM users
-			 WHERE stable_user_id = ? AND deleted_at IS NULL AND deleting_at IS NULL
-				AND email_verified_at IS NOT NULL`,
+			`SELECT COALESCE(np.enabled, 0) AS opted_in, np.updated_at, np.source,
+				u.email_verified_at, u.email
+			 FROM users u
+			 LEFT JOIN notification_preferences np
+				ON np.user_id = u.stable_user_id AND np.kind = 'newsletter' AND np.channel = 'email'
+			 WHERE u.stable_user_id = ? AND u.deleted_at IS NULL AND u.deleting_at IS NULL
+				AND u.email_verified_at IS NOT NULL`,
 		)
 			.bind(input.stableUserId)
 			.first<{

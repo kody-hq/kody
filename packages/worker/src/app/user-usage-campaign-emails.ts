@@ -38,11 +38,11 @@ import {
 	type UsageCampaignMailTemplate,
 } from '#worker/usage/campaign-states.ts'
 import {
-	isTipsEmailsOptedOut,
 	mintTipsUnsubscribeUrl,
 	tipsUnsubscribeHeaders,
 	tipsUnsubscribeLabel,
 } from '#worker/usage/tips-unsubscribe.ts'
+import { isNotificationEnabled } from '#worker/notifications/preferences.ts'
 import { getOrgById } from '#worker/orgs/repo.ts'
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -322,10 +322,12 @@ async function evaluateAndMaybeSendOneUser(input: {
 			return false
 		}
 		if (
-			await isTipsEmailsOptedOut({
-				db: input.env.APP_DB,
+			decision.template != null &&
+			!(await isNotificationEnabled(input.env.APP_DB, {
 				userId: input.user.stable_user_id,
-			})
+				kind: campaignKindForTemplate(decision.template),
+				channel: 'email',
+			}))
 		) {
 			await persistDecision({
 				db: input.env.APP_DB,
@@ -352,6 +354,18 @@ async function evaluateAndMaybeSendOneUser(input: {
 		})
 		return false
 	}
+}
+
+function campaignKindForTemplate(template: UsageCampaignMailTemplate) {
+	return template === 'verified_no_mcp'
+		? 'connect_agent'
+		: template === 'connected_no_package'
+			? 'keep_package'
+			: template === 'packaged_single_client'
+				? 'second_agent'
+				: template === 'cooling'
+					? 'cooling_home'
+					: 'advocate_referral'
 }
 
 async function sendClaimedCampaignEmail(input: {
@@ -432,20 +446,12 @@ async function sendClaimedCampaignEmail(input: {
 		shareUrl: shareUrl ?? undefined,
 		unsubscribe: unsubscribe?.unsubscribe,
 	})
-	const campaignKind =
-		template === 'verified_no_mcp'
-			? 'connect_agent'
-			: template === 'connected_no_package'
-				? 'keep_package'
-				: template === 'packaged_single_client'
-					? 'second_agent'
-					: template === 'cooling'
-						? 'cooling_home'
-						: 'advocate_referral'
+	const campaignKind = campaignKindForTemplate(template)
 	let sendResult: Awaited<ReturnType<typeof sendGatedTransactionalEmail>>
 	try {
 		sendResult = await sendGatedTransactionalEmail({
 			db: input.env.APP_DB,
+			notificationEnv: input.env,
 			config: {
 				accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
 				apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,

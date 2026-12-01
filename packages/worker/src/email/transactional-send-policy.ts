@@ -24,6 +24,20 @@ import {
 } from './recipient-suppression.ts'
 import { recordSystemEmailSends } from './system-email-sends.ts'
 import {
+	emailKindNotificationKinds,
+	isOptionalNotificationCell,
+	notificationCellDefault,
+	type NotificationKind,
+} from '#universal/notification-catalog.ts'
+import {
+	findNotificationRecipientUserId,
+	isNotificationEnabled,
+} from '#worker/notifications/preferences.ts'
+import {
+	deliverBrowserNotification,
+	type BrowserPushEnv,
+} from '#worker/push/deliver.ts'
+import {
 	transactionalPasswordResetConfirmedKind,
 	transactionalPasswordResetKind,
 } from './verification-delivery.ts'
@@ -53,6 +67,8 @@ export const essentialTransactionalEmailKinds = [
 	'platform_feedback_acknowledgement',
 	'platform_feedback_outcome',
 	'package_owner_notice',
+	'guest_claim_code',
+	'guest_claim_merged',
 ] as const
 
 export const holdableTransactionalEmailKinds = [
@@ -95,6 +111,7 @@ export type TransactionalSendHoldCode =
 	| 'provider_hold'
 	| 'recipient_hard_bounce'
 	| 'recipient_suppressed'
+	| 'notification_preference_off'
 
 export type TransactionalSendGateResult =
 	| { allowed: true }
@@ -236,14 +253,43 @@ export async function sendGatedTransactionalEmail(input: {
 		>
 	now?: Date
 	fetchImpl?: typeof fetch
+	/**
+	 * Bindings for web push. Pass them for every kind that offers the Browser
+	 * channel so a recipient with Browser on also gets a push.
+	 */
+	notificationEnv?: BrowserPushEnv
+	/** Path opened when the browser notification is clicked. */
+	notificationUrl?: string
 }): Promise<GatedTransactionalSendResult> {
-	const recipients = (
+	const allRecipients = (
 		Array.isArray(input.message.to) ? input.message.to : [input.message.to]
 	).filter(Boolean)
-	if (recipients.length === 0) {
+	if (allRecipients.length === 0) {
 		return {
 			ok: false,
 			error: 'Transactional email requires a recipient.',
+		}
+	}
+
+	const preferenceKind = notificationKindForEmail(input.kind)
+	const recipients = preferenceKind
+		? await applyNotificationPreferences({
+				...input,
+				kind: preferenceKind,
+				recipients: allRecipients,
+			})
+		: allRecipients
+	if (recipients.length === 0) {
+		console.info('transactional-email-held', {
+			kind: input.kind,
+			code: 'notification_preference_off',
+		})
+		return {
+			ok: false,
+			skipped: true,
+			hold: true,
+			error: 'The recipient turned this email off in notification settings.',
+			code: 'notification_preference_off',
 		}
 	}
 
@@ -285,6 +331,61 @@ export async function sendGatedTransactionalEmail(input: {
 		})
 	}
 	return result
+}
+
+function notificationKindForEmail(kind: string): NotificationKind | null {
+	const mapped = (emailKindNotificationKinds as Record<string, string>)[kind]
+	return mapped && mapped !== 'required' ? (mapped as NotificationKind) : null
+}
+
+/**
+ * Drops recipients whose account turned this kind's email off, and sends
+ * web push to the accounts with its Browser channel on. Locked email skips
+ * the lookup; an address with no account gets the catalog default.
+ */
+async function applyNotificationPreferences(input: {
+	db: D1Database
+	kind: NotificationKind
+	recipients: Array<string>
+	message: { subject: string }
+	notificationEnv?: BrowserPushEnv
+	notificationUrl?: string
+	fetchImpl?: typeof fetch
+}): Promise<Array<string>> {
+	const emailOptional = isOptionalNotificationCell(input.kind, 'email')
+	const browserOffered = notificationCellDefault(input.kind, 'browser') !== 'na'
+	const pushEnv = browserOffered ? input.notificationEnv : undefined
+	if (!emailOptional && !pushEnv) return input.recipients
+	const kept: Array<string> = []
+	for (const recipient of input.recipients) {
+		let userId: string | null = null
+		try {
+			userId = await findNotificationRecipientUserId(input.db, recipient)
+		} catch (error) {
+			console.warn('notification-recipient-lookup-failed', error)
+		}
+		if (pushEnv && userId) {
+			await deliverBrowserNotification(pushEnv, {
+				userId,
+				kind: input.kind,
+				title: 'Kody',
+				body: input.message.subject,
+				url: input.notificationUrl,
+				fetchImpl: input.fetchImpl,
+			})
+		}
+		const emailOn =
+			!emailOptional ||
+			(userId
+				? await isNotificationEnabled(input.db, {
+						userId,
+						kind: input.kind,
+						channel: 'email',
+					})
+				: notificationCellDefault(input.kind, 'email') === 'on')
+		if (emailOn) kept.push(recipient)
+	}
+	return kept
 }
 
 export { emailProviderHoldMessage, emailRecipientCooldownBlockedMessage }
