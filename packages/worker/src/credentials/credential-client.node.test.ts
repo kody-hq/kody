@@ -621,6 +621,116 @@ test('a need a republish added fails only that call in a trigger run, with an or
 	await expect(open('mail')).resolves.toMatchObject({ name: 'resend-prod' })
 })
 
+test('an execution-context run routed for a trigger reads the same mapping layers as the trigger on cloud', async () => {
+	const t = await setup()
+	const keyA = await t.storeKey({ name: 'resend-a' })
+	const keyB = await t.storeKey({ name: 'resend-b' })
+	const keyC = await t.storeKey({ name: 'resend-c' })
+	const packageId = await t.savePackage({
+		ownerId: t.acmeId,
+		name: '@acme-clients/relay',
+	})
+	const enablementId = 'enablement-bea-relay'
+	const map = (
+		target: CredentialMappingRowTarget,
+		credentialIds: Array<string> | null,
+	) =>
+		runCredentialMappingWrite(
+			t.db,
+			buildWriteCredentialMappingStatement({
+				db: t.db,
+				orgId: t.acmeId,
+				packageId,
+				needKey: 'resend',
+				target,
+				credentialIds,
+				updatedByUserId: t.people.bea.personId,
+				now,
+			}),
+		)
+	const orgBinding = {
+		org: { id: t.acmeId, slug: 'acme-clients' },
+		role: 'owner',
+	} as const
+	const cloudTrigger = deriveRequestContext({
+		user: { userId: t.people.bea.personId },
+		source: {
+			kind: 'platform-event',
+			sourceId: 'subscription-1',
+			enablement: {
+				id: enablementId,
+				enabler: { userId: t.people.bea.personId },
+				role: 'owner',
+			},
+		},
+		orgBinding,
+	})
+	const contextRun = (routedEnablementId: string | null) =>
+		deriveRequestContext({
+			user: { userId: t.people.bea.personId },
+			source: {
+				kind: 'execution-context-run',
+				ecid: 'ec_1',
+				runId: 'run_1',
+				enablementId: routedEnablementId,
+			},
+			orgBinding,
+		})
+	const open = (request: ReturnType<typeof t.requestAs>) =>
+		openCredentialClient(t.contextFor({ request, packageId }), {
+			key: 'resend',
+		})
+	const both = async (expected: { name: string } | { code: string }) => {
+		for (const request of [cloudTrigger, contextRun(enablementId)]) {
+			if ('name' in expected) {
+				await expect(open(request)).resolves.toMatchObject(expected)
+			} else {
+				await expect(open(request)).rejects.toMatchObject({
+					body: { code: expected.code },
+				})
+			}
+		}
+	}
+	mockNeeds([{ key: 'resend' }])
+
+	// Nothing mapped: the same auto-pick refusal on cloud and the context.
+	await both({ code: 'credential_ambiguous' })
+	await map({ target: 'org' }, [keyC])
+	await both({ name: 'resend-c' })
+	await map({ target: 'mine', personId: t.people.bea.personId }, [keyB])
+	await both({ name: 'resend-b' })
+	const trigger = {
+		target: 'enablement',
+		enablementId,
+		personId: t.people.bea.personId,
+	} as const
+	await map(trigger, [keyA])
+	await both({ name: 'resend-a' })
+	// A context run routed for no enablement reads no trigger layer.
+	await expect(open(contextRun(null))).resolves.toMatchObject({
+		name: 'resend-b',
+	})
+	await expect(open(contextRun('enablement-other'))).resolves.toMatchObject({
+		name: 'resend-b',
+	})
+
+	// Mapped to nothing on purpose refuses with the creation link.
+	await map(trigger, [])
+	for (const request of [cloudTrigger, contextRun(enablementId)]) {
+		const unbound = await rejection(open(request))
+		expect(unbound.body).toMatchObject({
+			code: 'credential_unbound',
+			createUrl: expect.stringContaining('/@acme-clients/-/credentials/new'),
+		})
+		expect(unbound.message).toContain('(this trigger)')
+	}
+
+	// A mapped credential that is gone or revoked refuses; nothing else is
+	// auto-picked.
+	await map(trigger, ['credential-revoked'])
+	await both({ code: 'credential_not_found' })
+})
+
 test('a stored mapping stops applying when the need changes or is removed, and a corrupt row reads as unset', async () => {
 	const t = await setup()
 	const keyA = await t.storeKey({ name: 'resend-a' })

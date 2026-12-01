@@ -437,6 +437,8 @@ export async function routeExecute(input: {
 		profileAccess?: EffectivePermissions | null
 		/** That profile's id, carried on the lease so callbacks stay narrowed. */
 		profileId?: string | null
+		/** The trigger enablement the request runs for (`enablementIdOf`). */
+		enablementId?: string | null
 	}
 	args: ExecuteRoutingArgs
 	runId: string
@@ -699,6 +701,9 @@ export async function routeExecute(input: {
 				: {}),
 			...(input.automationPackageName
 				? { automationPackageName: input.automationPackageName }
+				: {}),
+			...(input.request.enablementId && !input.publishBuild
+				? { enablementId: input.request.enablementId }
 				: {}),
 		}
 		const request: EcpRunRequestBody = {
