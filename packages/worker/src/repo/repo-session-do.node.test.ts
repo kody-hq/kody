@@ -1803,7 +1803,7 @@ test('publishSession restores its in-flight count when a publish throws', async 
 	expect(internals.publishesInFlight).toBe(0)
 })
 
-test('protected overwrite commit is parented on the current default branch', async () => {
+test('protected overwrite commit is parented on the session published commit', async () => {
 	consoleWarn.mockImplementation(() => {})
 	consoleError.mockImplementation(() => {})
 	const priorCommit = 'commit-with-canary'
@@ -1886,7 +1886,7 @@ test('protected overwrite commit is parented on the current default branch', asy
 		2,
 		expect.objectContaining({
 			message: 'Publish repo session session-1',
-			parent: ['commit-main'],
+			parent: [priorCommit],
 			disallowEmpty: false,
 		}),
 	)
