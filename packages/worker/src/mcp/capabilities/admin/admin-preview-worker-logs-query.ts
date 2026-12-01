@@ -54,7 +54,7 @@ const inputSchema = z.object({
 		.max(previewWorkerLogsMessageContainsMaxLength)
 		.optional()
 		.describe(
-			'Optional case-insensitive substring filter (for example "handled_error").',
+			'Optional substring filter on $metadata.message (case-sensitive; for example "handled_error").',
 		),
 	level: z
 		.enum(previewWorkerLogLevels)
