@@ -112,7 +112,7 @@ function InfoTip(props: {
 			aria-label={props.label}
 			aria-describedby={props.id}
 		>
-			{renderIcon('information', { size: 16 })}
+			{renderIcon('information', { size: '1rem' })}
 			<Tooltip id={props.id} side="bottom" align={props.align ?? 'start'}>
 				{props.children}
 			</Tooltip>
