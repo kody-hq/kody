@@ -87,6 +87,17 @@ test('a preview reseed without the flag clears the seeded org rows', async () =>
 	).toEqual({ count: 0 })
 })
 
+test('a preview reseed keeps org rows the seed did not write', async () => {
+	const { sqlite, env } = createSeedDb()
+	seedPreview(sqlite, [])
+	const { orgId } = seedTeamOrgIds(teamOrgSlug)
+	sqlite.exec(
+		`INSERT INTO feature_flag_org_overrides (flag_key, org_id, enabled, note) VALUES ('files-workspace', '${orgId}', 1, 'Set by an admin')`,
+	)
+	seedPreview(sqlite, [])
+	expect(await fileLinkEnabled(env, orgId)).toBe(true)
+})
+
 test('sharing links follow the org row, not a member user override', async () => {
 	const { sqlite, env } = createSeedDb()
 	seedPreview(sqlite, ['files-workspace'])

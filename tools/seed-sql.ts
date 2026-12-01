@@ -98,6 +98,8 @@ ON CONFLICT(id) DO UPDATE SET
  * Drop allowlisted preview-seed overrides this seed is not turning on.
  * Preview D1 is reused across deploys, and the upsert only forces flags on.
  */
+const seedFlagOrgOverrideNote = 'Seeded with --enable-flag'
+
 export function buildClearUnrequestedPreviewSeedFlagsSql(input: {
 	email: string
 	enableFlags: ReadonlyArray<string>
@@ -118,7 +120,8 @@ WHERE org_id IN (
 	SELECT org_id FROM org_memberships
 	WHERE user_id = ${storedStableUserIdSql(input.email)} AND role = 'owner'
 )
-	AND flag_key IN (${keys});`.trim()
+	AND flag_key IN (${keys})
+	AND note = ${quoteSqlString(seedFlagOrgOverrideNote)};`.trim()
 }
 
 export function buildSeedFeatureFlagOverrideSql(input: {
@@ -155,7 +158,7 @@ export function buildSeedFeatureFlagOrgOverrideSql(input: {
 			: quoteSqlString(input.orgId)
 	return `
 INSERT INTO feature_flag_org_overrides (flag_key, org_id, enabled, note, updated_by, updated_at)
-SELECT ${quoteSqlString(input.flagKey)}, ${orgId}, 1, 'Seeded with --enable-flag', u.stable_user_id, CURRENT_TIMESTAMP
+SELECT ${quoteSqlString(input.flagKey)}, ${orgId}, 1, ${quoteSqlString(seedFlagOrgOverrideNote)}, u.stable_user_id, CURRENT_TIMESTAMP
 FROM users u
 WHERE u.email = ${quoteSqlString(input.ownerEmail)}
 ON CONFLICT(flag_key, org_id) DO UPDATE SET
