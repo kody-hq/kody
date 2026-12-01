@@ -8,25 +8,9 @@ import { useCallback, useContext, useRef, useState } from 'react'
 import { useLayoutMeasure } from '../lib/primitives.ts'
 import { FileAnchorContext } from './file-anchor-context.ts'
 import { FileAnchorMarker } from './file-anchor-markers.tsx'
+import { Button } from '../components/button.tsx'
 import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 
-const control = {
-	display: 'inline-grid',
-	placeItems: 'center',
-	minWidth: 28,
-	height: 28,
-	border: 0,
-	borderRadius: 5,
-	background: 'transparent',
-	color: colors.text,
-	font: 'inherit',
-	cursor: 'pointer',
-	padding: `0 ${spacing.sm}`,
-	'&:hover': {
-		background: `color-mix(in srgb, ${colors.text} 8%, transparent)`,
-	},
-	'&:disabled': { opacity: 0.4, cursor: 'default' },
-}
 const clamp = (value: number) => Math.min(16, Math.max(0.02, value))
 
 export function ImageViewer({ src, name }: { src: string; name: string }) {
@@ -244,23 +228,26 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 					}}
 				>
 					{pins.size > 0 && (
-						<button
+						<Button
 							type="button"
-							css={control}
+							variant="ghost"
+							size="xs"
 							onClick={() => setShowMarkers((value) => !value)}
 						>
 							{showMarkers ? 'Hide markers' : 'Show markers'}
-						</button>
+						</Button>
 					)}
-					<button
-						css={control}
+					<Button
+						variant="ghost"
+						size="xs"
+						iconOnly
 						aria-label="Zoom out"
 						title="Zoom out (−)"
 						disabled={!size.width || scale <= 0.02}
 						onClick={() => zoom(scale / 1.25)}
 					>
 						−
-					</button>
+					</Button>
 					<output
 						aria-label="Zoom level"
 						css={{
@@ -272,33 +259,39 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 					>
 						{Math.round(scale * 100)}%
 					</output>
-					<button
-						css={control}
+					<Button
+						variant="ghost"
+						size="xs"
+						iconOnly
 						aria-label="Zoom in"
 						title="Zoom in (+)"
 						disabled={!size.width || scale >= 16}
 						onClick={() => zoom(scale * 1.25)}
 					>
 						+
-					</button>
-					<button
-						css={control}
+					</Button>
+					<Button
+						variant="ghost"
+						size="xs"
 						aria-pressed={mode === 'fit'}
 						onClick={resetFit}
 						title="Fit to panel (0)"
 					>
 						Fit
-					</button>
-					<button
-						css={control}
+					</Button>
+					<Button
+						variant="ghost"
+						size="xs"
 						aria-label="Actual size"
 						title="Actual size (1)"
 						onClick={() => zoom(1)}
 					>
 						1:1
-					</button>
-					<button
-						css={control}
+					</Button>
+					<Button
+						variant="ghost"
+						size="xs"
+						iconOnly
 						aria-label={fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
 						title={fullscreen ? 'Exit fullscreen' : 'Fullscreen (F)'}
 						onClick={() => void toggleFullscreen()}
@@ -320,7 +313,7 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 								}
 							/>
 						</svg>
-					</button>
+					</Button>
 				</div>
 				{error && (
 					<p role="status" css={{ margin: spacing.sm }}>

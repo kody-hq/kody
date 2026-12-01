@@ -164,14 +164,17 @@ export function PublicShareActions({
 	return (
 		<>
 			{downloadUrl && (
-				<a
+				<Button
 					href={`${downloadUrl}?download=true`}
-					css={shareActionCss}
+					reloadDocument
+					variant="ghost"
+					size="sm"
+					iconOnly
 					title="Download"
 					aria-label="Download"
 				>
 					<ShareIcon kind="download" />
-				</a>
+				</Button>
 			)}
 			<Button
 				ref={triggerRef}
@@ -210,14 +213,16 @@ export function PublicShareActions({
 						<h2 id="use-kody-title" css={{ fontSize: 17, margin: 0, flex: 1 }}>
 							Use in Kody
 						</h2>
-						<button
-							css={shareActionCss}
+						<Button
+							variant="ghost"
+							size="sm"
+							iconOnly
 							disabled={busy}
 							aria-label="Close use in Kody"
 							onClick={closeDialog}
 						>
 							<ShareIcon kind="close" />
-						</button>
+						</Button>
 					</header>
 					<div
 						css={{
@@ -269,12 +274,13 @@ export function PublicShareActions({
 									{session.isPending ? (
 										<LoadingIndicator inline label="Checking sign-in" />
 									) : session.isError ? (
-										<button
-											css={shareActionCss}
+										<Button
+											variant="secondary"
+											size="sm"
 											onClick={() => void session.refetch()}
 										>
 											Retry sign-in check
-										</button>
+										</Button>
 									) : !session.data ? (
 										<Button
 											href={`/login?redirectTo=${encodeURIComponent(`${currentHref()}&use=true`)}`}
@@ -335,13 +341,14 @@ export function PublicShareActions({
 										paddingTop: spacing.md,
 									}}
 								>
-									<button
-										css={{ ...shareActionCss, paddingInline: 0 }}
+									<Button
+										variant="ghost"
+										size="sm"
 										onClick={() => void copyPrompt()}
 									>
 										<ShareIcon kind="copy" />
 										Copy agent prompt
-									</button>
+									</Button>
 									<p
 										css={{
 											margin: `${spacing.xs} 0 0`,

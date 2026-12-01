@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { WorkspaceEmptyFolder } from './workspace-empty-folder.tsx'
 import type { ReactNode } from 'react'
 import { colors, spacing } from '#universal/styles/tokens.ts'
@@ -341,9 +342,9 @@ export function SharedFileUnavailable() {
 				<p css={{ fontSize: 14, lineHeight: 1.6, color: colors.textMuted }}>
 					Ask the sender for a new link or a direct invitation.
 				</p>
-				<SiteLink href="/login" css={shareActionCss}>
+				<Button href="/login" variant="secondary" size="sm">
 					Sign in to Kody <ShareIcon kind="arrow" />
-				</SiteLink>
+				</Button>
 			</div>
 		</div>
 	)
