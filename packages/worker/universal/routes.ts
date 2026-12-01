@@ -610,6 +610,7 @@ export const routes = {
 	restoreAccount: { href: () => '/restore-account' },
 	account: { href: () => '/account' },
 	accountSecurity: { href: () => '/account/security' },
+	accountNotifications: { href: () => '/account/notifications' },
 	accountData: { href: () => '/account/data' },
 	accountOrganizations: { href: () => '/account/organizations' },
 	accountOrganizationsNew: { href: () => '/account/organizations/new' },

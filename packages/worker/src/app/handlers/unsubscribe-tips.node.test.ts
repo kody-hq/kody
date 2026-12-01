@@ -5,10 +5,18 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testCookieSecret } from '#worker/test-support/auth-provider-harness.ts'
 import { executeUnsubscribeTips } from '#app/handlers/unsubscribe-tips.ts'
-import {
-	createTipsUnsubscribeToken,
-	isTipsEmailsOptedOut,
-} from '#worker/usage/tips-unsubscribe.ts'
+import { createTipsUnsubscribeToken } from '#worker/usage/tips-unsubscribe.ts'
+import { isNotificationEnabled } from '#worker/notifications/preferences.ts'
+import { tipsNotificationKinds } from '#universal/notification-catalog.ts'
+
+async function tipsEmailsOff(db: D1Database, userId: string) {
+	const results = await Promise.all(
+		tipsNotificationKinds.map((kind) =>
+			isNotificationEnabled(db, { userId, kind, channel: 'email' }),
+		),
+	)
+	return results.every((enabled) => !enabled)
+}
 
 function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
@@ -65,9 +73,7 @@ test('unsubscribe-tips operation validates token and applies idempotent opt-out'
 		alreadyOptedOut: false,
 		message: expect.stringContaining('unsubscribed from Kody tips'),
 	})
-	expect(
-		await isTipsEmailsOptedOut({ db, userId: ownerIdFromStored('user-tips') }),
-	).toBe(true)
+	expect(await tipsEmailsOff(db, ownerIdFromStored('user-tips'))).toBe(true)
 
 	const again = await executeUnsubscribeTips({
 		request: new Request(getUrl),

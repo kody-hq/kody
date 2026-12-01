@@ -1,6 +1,9 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { DatabaseSync } from 'node:sqlite'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { notificationTestSchemaSql } from '#worker/test-support/notification-test-schema.ts'
 import type * as cloudflareEmail from '#app/email/cloudflare-email.ts'
 
 const sendCloudflareEmail = vi.fn<typeof cloudflareEmail.sendCloudflareEmail>(
@@ -43,11 +46,25 @@ function createKv() {
 	return { store, puts, kv }
 }
 
+/** Ada has payment receipts on, since receipts default to off. */
+function createAppDb() {
+	const sqlite = new DatabaseSync(':memory:')
+	sqlite.exec(notificationTestSchemaSql)
+	sqlite.exec(`
+		CREATE TABLE users (stable_user_id TEXT PRIMARY KEY, email TEXT, deleted_at TEXT);
+		INSERT INTO users VALUES ('person-ada', 'ada@example.com', NULL);
+		INSERT INTO notification_preferences VALUES
+			('person-ada', 'payment_receipts', 'email', 1, 'settings', '2026-12-01T00:00:00.000Z');
+	`)
+	return createD1FromSqlite(sqlite)
+}
+
 function createEnv(
 	kv?: ReturnType<typeof createKv>['kv'],
 	overrides: Record<string, unknown> = {},
 ) {
 	return {
+		APP_DB: createAppDb(),
 		APP_BASE_URL: 'https://kody.codes/',
 		CLOUDFLARE_ACCOUNT_ID: 'acct',
 		CLOUDFLARE_API_TOKEN: 'token',

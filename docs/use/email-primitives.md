@@ -272,9 +272,9 @@ Inbound storage is quota-gated per user:
   capped per sender per UTC day. Marketing mail (such as What's New in Kody) is
   a separate channel: `adminMarketingEmailSend` sends from `news@` to one
   recipient, uses a dedicated daily counter, and is not available through
-  `adminSystemEmailSend`. Consent is the general marketing opt-in on the user
-  (`marketing_email_opt_in`, off by default); only site admins can list
-  recipients, change consent, or send.
+  `adminSystemEmailSend`. Consent is the account's Kody newsletter Email
+  preference (`notification_preferences`, off by default); only site admins can
+  list recipients, change consent, or send.
 - Outbound sends consume a per-day entitlement. The `max` plan allows 10,000
   send attempts per UTC day.
 - A successful send request has `processing_status: "sent"`. Cloudflare delivery

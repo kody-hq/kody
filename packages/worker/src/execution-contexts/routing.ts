@@ -636,6 +636,7 @@ export async function routeExecute(input: {
 		if (sharedRun) {
 			await refreshContextNotices(db, row, input.request.orgId, {
 				userIds: [input.request.userId],
+				notify: input.env,
 			})
 		}
 		const refusal = grantRefusal({

@@ -1,0 +1,60 @@
+# Notifications
+
+Each person picks which notification kinds reach them on which channel from
+**Account → Notifications** (`/account/notifications`).
+
+## Model
+
+- The catalog lives in `packages/worker/universal/notification-catalog.ts`:
+  categories, kinds, channel copy, and each cell's default. A cell is `on`,
+  `off`, `locked` (always sends, cannot be turned off), or `na` (the kind is not
+  offered on that channel).
+- `notification_preferences` stores one row per person, kind, and channel for
+  optional cells only. A missing row means the catalog default.
+- Channels: `email`, `app`, `browser`, `agent`. Account and security kinds never
+  offer Agent, so codes, reset links, and sign-in secrets cannot reach an agent.
+- Category switches set every optional cell in the category. Locked cells stay
+  on. A category with some optional cells on reads as mixed (`role="checkbox"`,
+  `aria-checked="mixed"`).
+
+## The one check
+
+`isNotificationEnabled` in `packages/worker/src/notifications/preferences.ts` is
+the check every path uses. Locked cells skip storage, unavailable cells are
+always off, and a storage failure falls back to the default.
+
+- Transactional email: `sendGatedTransactionalEmail` maps the email kind to a
+  notification kind, drops recipients with Email off after the existing
+  suppression and cooldown gates, and sends web push to accounts with Browser
+  on. `marketing_confirm` stays required.
+- Newsletter: `sendNewsletterEmail` refuses accounts with the newsletter Email
+  preference off. The tips unsubscribe link and one-click header turn every tips
+  kind's Email off.
+- Agent: machine notices, the onboarding search line, and the execute plan limit
+  heads-up check the Agent channel. Delivery stays once per change per surface
+  and dismissal is unchanged. The heads-up also needs the org's usage warnings
+  switch (`planLimitAgentHeadsUpEnabled`).
+- Machine notices on Email and Browser: when a notice is newly raised,
+  `deliverRaisedMachineNotice` sends the `machine_*` email kinds through
+  `sendGatedTransactionalEmail` to the person the notice is for (the grantee for
+  access warnings, the operator for misconfiguration and open shell), which also
+  sends the web push for accounts with Browser on.
+- App: preferences are stored and checked; native desktop delivery is a
+  follow-up.
+
+The Waiting page is not part of this system.
+
+## Web push
+
+- `packages/worker/src/push/web-push.ts`: VAPID (RFC 8292) and aes128gcm
+  (RFC 8291) on WebCrypto.
+- `VAPID_PRIVATE_KEY` is a base64url 32-byte P-256 scalar Worker secret, with
+  optional `VAPID_SUBJECT`. Production syncs both from GitHub Actions secrets,
+  each preview deploy generates a fresh key, and local dev sets one in
+  `packages/worker/.env` to try push. Without it, browser push is off and the
+  Browsers section says so. Changing the key invalidates every browser
+  subscription; the Notifications page resubscribes this browser on the next
+  visit.
+- `browser_push_subscriptions` holds one row per browser profile with a
+  per-device switch. The Browser column is the account-level switch per kind.
+- `public/push-sw.js` shows the notification and opens same-origin URLs only.

@@ -1,7 +1,11 @@
+import type { BrowserPushEnv } from '#worker/push/deliver.ts'
 import { buildPackageOwnerErrorSpikeEmail } from '#app/email/messages.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
 import { joinAppUrl } from '#worker/app-base-url.ts'
-import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
+import {
+	sendGatedTransactionalEmail,
+	skippedByNotificationPreference,
+} from '#worker/email/transactional-send-policy.ts'
 import {
 	loadOrgOwnerRecipientEmails,
 	loadOrgSlug,
@@ -28,6 +32,7 @@ export type PackageOwnerErrorSpikeAlertResult = Awaited<
  */
 export async function refreshPackageOwnerErrorSpikesAndMaybeAlert(input: {
 	env: PackageOwnerErrorSpikeEnv &
+		BrowserPushEnv &
 		Pick<
 			Env,
 			| 'CLOUDFLARE_ACCOUNT_ID'
@@ -54,6 +59,7 @@ export async function refreshPackageOwnerErrorSpikesAndMaybeAlert(input: {
 
 async function notifyPackageOwnerErrorSpike(input: {
 	env: PackageOwnerErrorSpikeEnv &
+		BrowserPushEnv &
 		Pick<
 			Env,
 			| 'CLOUDFLARE_ACCOUNT_ID'
@@ -115,6 +121,7 @@ async function notifyPackageOwnerErrorSpike(input: {
 			try {
 				const sendResult = await sendGatedTransactionalEmail({
 					db,
+					notificationEnv: input.env,
 					config: {
 						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
 						apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
@@ -130,7 +137,7 @@ async function notifyPackageOwnerErrorSpike(input: {
 						text: email.text,
 					},
 				})
-				if (sendResult.ok) {
+				if (sendResult.ok || skippedByNotificationPreference(sendResult)) {
 					delivered += 1
 				} else {
 					console.warn('package-owner-error-spike-email-skipped', {
