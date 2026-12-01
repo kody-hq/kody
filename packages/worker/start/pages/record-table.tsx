@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { createPortal } from 'react-dom'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import {
@@ -269,7 +270,7 @@ const toolbarCss: CSSObject = {
 	padding: `${spacing.sm} ${spacing.md}`,
 	borderBottom: `1px solid ${colors.borderSubtle}`,
 	// Conditional actions share field sizing so appearing buttons do not grow the row.
-	'& > button': {
+	'& > button:not([data-stack-toggle])': {
 		borderWidth: '1px',
 		fontSize: 'var(--control-font-size, 1rem)',
 		lineHeight: 'var(--control-line-height, 1.2)',
@@ -630,6 +631,7 @@ export function RecordTable(props: RecordTableProps) {
 								css={[headCellCss, ...columnCss(column)]}
 							>
 								{model.getColumn(column.key)!.getCanSort() ? (
+									// oxlint-disable-next-line kody-custom/prefer-shared-button -- column header sort control that inherits the header text style
 									<button
 										type="button"
 										onClick={model
@@ -876,22 +878,23 @@ export function RecordTable(props: RecordTableProps) {
 							{props.countLabel}
 						</p>
 					) : null}
-					<button
+					<Button
 						hidden={virtualMode}
 						type="button"
+						variant="secondary"
+						size="xs"
+						iconOnly
+						data-stack-toggle=""
 						aria-label="Stack rows"
 						aria-pressed={stacked}
 						title={stacked ? 'Show table rows' : 'Stack rows'}
 						onClick={() => setStacked((value) => !value)}
 						css={{
 							marginInlineStart: props.countLabel ? undefined : 'auto',
-							display: virtualMode ? 'none' : 'inline-flex',
-							padding: spacing.xs,
-							border: `1px solid ${colors.border}`,
-							borderRadius: '0.3rem',
-							color: colors.text,
-							background: stacked ? colors.primarySoftest : colors.surface,
-							cursor: 'pointer',
+							display: virtualMode ? 'none' : undefined,
+							'&[aria-pressed="true"]': {
+								backgroundColor: colors.primarySoftest,
+							},
 						}}
 					>
 						<svg
@@ -907,7 +910,7 @@ export function RecordTable(props: RecordTableProps) {
 								d={stacked ? 'M1.5 6h13M1.5 10h13' : 'M1.5 6h13M6 6v8M10.5 6v8'}
 							/>
 						</svg>
-					</button>
+					</Button>
 					{/*
 					 * Out of flow, so announcing the refetch costs no layout.
 					 * Polite because this narrates something the reader started;
