@@ -551,7 +551,11 @@ export const packageWebhookUrlSecretVerificationSchema = z.object({
 	type: z.literal('url-secret'),
 })
 
-function absoluteHttpsUrlSchema(field: string) {
+function absoluteHttpsUrlSchema(
+	field: string,
+	{ allowFragment }: { allowFragment: boolean },
+) {
+	const fragmentRule = allowFragment ? '' : ' or a fragment'
 	return z
 		.string()
 		.min(1)
@@ -559,10 +563,15 @@ function absoluteHttpsUrlSchema(field: string) {
 			(value) => {
 				if (!URL.canParse(value)) return false
 				const url = new URL(value)
-				return url.protocol === 'https:' && !url.username && !url.password
+				return (
+					url.protocol === 'https:' &&
+					!url.username &&
+					!url.password &&
+					(allowFragment || !url.hash)
+				)
 			},
 			{
-				message: `verification.${field} must be an absolute https URL without credentials.`,
+				message: `verification.${field} must be an absolute https URL without credentials${fragmentRule}.`,
 			},
 		)
 }
@@ -578,13 +587,10 @@ function absoluteHttpsUrlSchema(field: string) {
 export const packageWebhookOidcJwtVerificationSchema = z
 	.object({
 		type: z.literal('oidc-jwt'),
-		issuer: absoluteHttpsUrlSchema('issuer'),
-		// Only the JWKS URL is fetched, so only it must be fragment free.
-		jwksUrl: absoluteHttpsUrlSchema('jwksUrl').refine(
-			(value) => !new URL(value).hash,
-			{ message: 'verification.jwksUrl must not include a fragment.' },
-		),
-		audience: absoluteHttpsUrlSchema('audience'),
+		// OIDC issuers never carry a fragment, and the JWKS URL is fetched.
+		issuer: absoluteHttpsUrlSchema('issuer', { allowFragment: false }),
+		jwksUrl: absoluteHttpsUrlSchema('jwksUrl', { allowFragment: false }),
+		audience: absoluteHttpsUrlSchema('audience', { allowFragment: true }),
 		email: z.string().trim().email().max(320).optional(),
 	})
 	.strict()
