@@ -463,11 +463,8 @@ export async function authenticateWebsite({
 						now: new Date(createdAt),
 					})
 				} catch (error) {
-					// Undo the half-made account so a retry signs up from scratch.
-					await env.APP_DB.prepare('DELETE FROM users WHERE id = ?')
-						.bind(createdUser.id)
-						.run()
-					throw error
+					// The account is usable without the newsletter choice; it stays off.
+					console.warn('signup-newsletter-preference-failed', error)
 				}
 			}
 		} catch (error) {
