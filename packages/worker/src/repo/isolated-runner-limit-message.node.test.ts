@@ -73,8 +73,18 @@ test('an in-isolate memory error from an artifact build names the kody:@ cost an
 })
 
 test('the uploaded-build limit message does not send a local builder back to build locally', () => {
-	const message = uploadedBuildPersistLimitMessage()
+	const message = uploadedBuildPersistLimitMessage({
+		batchSize: 8,
+		batch: [
+			{ path: 'src/small.ts (module)', bytes: 2_048 },
+			{ path: 'src/large.ts (module)', bytes: 600_000 },
+		],
+	})
 	expect(message).toContain('Your build was not rebuilt')
+	expect(message).toContain('up to 8 distinct builds per isolate')
+	expect(message).toMatch(
+		/`src\/large\.ts \(module\)` \(586 KiB\), `src\/small\.ts/,
+	)
 	expect(message).not.toContain('--build local')
 	expect(message).not.toContain('--context')
 })

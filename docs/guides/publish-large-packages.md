@@ -123,9 +123,15 @@ What Kody checks before it serves an uploaded build:
   groups. Different exports from the same package are separate artifacts. If
   each bundles the same library, Kody still processes each copy; it does not
   extract shared code from finished bundles. Artifact size includes the
-  transitive modules it carries. If finalization hits a limit, the error lists
-  the largest linked artifacts Kody measured before it stopped. Importing fewer
-  or smaller exports can reduce that work; moving the build again cannot.
+  transitive modules it carries.
+- Kody checks the manifest once, then stores the targets in batches of up to 8
+  distinct builds, each batch in its own isolate, so finalization cost per
+  isolate does not grow with the number of exports. The commit serves only after
+  every batch is stored. A retry of the same publish skips targets already
+  stored for that commit. If one batch still hits a limit, the error names that
+  batch's targets and their uploaded sizes. Making those exports smaller, or
+  importing fewer large `kody:@` exports from them, reduces that work; moving
+  the build again cannot.
 - Uploaded modules may bind only your own package. A build that inlines another
   package's code, binds another package's id, or ships its own module at a
   linked placeholder path is refused.

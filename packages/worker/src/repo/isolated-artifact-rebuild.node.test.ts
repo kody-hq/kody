@@ -288,3 +288,58 @@ test('the reuse scan spreads a 65-artifact package over throwaway isolates and m
 	expect(reset.ok).toBe(false)
 	expect(reset.ok ? '' : reset.message).toContain('memory or CPU limits')
 })
+
+test('persistUploaded runs one batch on a throwaway DO and maps an isolate reset to the caller message', async () => {
+	const runIsolatedUploadedBuildPersist = vi.fn(async () => ({
+		ok: true,
+		message: 'stored',
+		results: [],
+	}))
+	const idFromName = vi.fn((name: string) => ({ name }))
+	const runner = createIsolatedArtifactRebuildRunner({
+		REPO_SESSION: {
+			idFromName,
+			get: () => ({ runIsolatedUploadedBuildPersist }),
+		},
+		BUNDLE_ARTIFACTS_KV: {},
+	} as unknown as Env)
+	if (!runner) throw new Error('expected runner')
+	const target = {
+		kind: 'module' as const,
+		artifactName: '.',
+		entryPoint: 'src/index.ts',
+		bundleKind: 'module' as const,
+	}
+	const request = {
+		stagingKey: `${isolatedArtifactRebuildStagingKeyPrefix}user-1:stage-1`,
+		buildId: 'pb_1',
+		sourceId: 'source-1',
+		userId: ownerIdFromStored('user-1'),
+		publishedCommit: 'commit-1',
+		baseUrl: 'https://kody.test',
+		targets: [target],
+	}
+	await expect(
+		runner.persistUploaded(request, 'batch too big'),
+	).resolves.toEqual({
+		ok: true,
+		message: 'stored',
+		results: [],
+	})
+	expect(runIsolatedUploadedBuildPersist).toHaveBeenCalledWith(request)
+	expect(idFromName).toHaveBeenCalledWith(
+		expect.stringMatching(/^isolated-artifact-rebuild-user-1-/),
+	)
+	runIsolatedUploadedBuildPersist.mockRejectedValueOnce(
+		new Error(
+			"Durable Object's isolate exceeded its memory limit and was reset.",
+		),
+	)
+	await expect(
+		runner.persistUploaded(request, 'batch too big'),
+	).resolves.toEqual({
+		ok: false,
+		message: 'batch too big',
+		results: [{ ok: false, message: 'batch too big', target }],
+	})
+})
