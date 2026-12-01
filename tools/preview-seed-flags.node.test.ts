@@ -1,0 +1,22 @@
+import { expect, test, vi } from 'vitest'
+import { previewSeedFlagKeysFromLabels } from './preview-seed-flags.ts'
+
+test('preview seed flags skip a label whose key is not allowlisted yet', () => {
+	const warn = vi.fn()
+	expect(
+		previewSeedFlagKeysFromLabels(
+			[
+				'preview-flag:execution-contexts',
+				'preview-flag:not-a-real-flag',
+				'preview-flag:execution-contexts',
+				'documentation',
+			],
+			warn,
+		),
+	).toEqual(['execution-contexts'])
+	expect(warn).toHaveBeenCalledOnce()
+	expect(warn.mock.calls[0]?.[0]).toContain('preview-flag:not-a-real-flag')
+	expect(warn.mock.calls[0]?.[0]).toContain(
+		'tools/preview-seed-flag-allowlist.ts',
+	)
+})

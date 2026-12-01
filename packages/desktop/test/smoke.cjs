@@ -47,7 +47,9 @@ async function smoke() {
 			await app.evaluate(({ app }) => app.getPath('userData')),
 			profile,
 		)
-		const page = await app.firstWindow()
+		// The Intel macOS runner can spend most of the default 30s on a cold
+		// Electron start before the first window opens.
+		const page = await app.firstWindow({ timeout: 120_000 })
 		await page.waitForURL('https://kody.codes/**')
 		await page.waitForLoadState('domcontentloaded')
 		const result = await app.evaluate(
