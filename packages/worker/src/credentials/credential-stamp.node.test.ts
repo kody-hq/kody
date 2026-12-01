@@ -936,6 +936,59 @@ test('large prebuilt client asset does not fail stamp and stays cheap to scan', 
 	).toBe(true)
 })
 
+test('a credential use in a skipped client module never reaches the stamp', async () => {
+	// Issue #5374: the stamp scan skips an oversized build output module only
+	// when no server entry imports it. A stamped package may then fill only the
+	// keys its declarations name, so a use the skip hid is refused at run time.
+	const clientModule = (bytes: number) => {
+		const lines = ["import { credential } from 'kody:runtime'"]
+		let size = 0
+		for (let index = 0; size < bytes; index++) {
+			const line = `export function read${index}() { return credential("CLIENT_ONLY_KEY") }`
+			lines.push(line)
+			size += line.length + 1
+		}
+		return lines.join('\n')
+	}
+	const serverEntry = (imports: Array<string>) =>
+		[
+			"import { credential } from 'kody:runtime'",
+			...imports,
+			'export default {',
+			'  async fetch() {',
+			'    await credential("API_KEY")',
+			'    return new Response("ok")',
+			'  },',
+			'}',
+		].join('\n')
+	const largeClient = clientModule(300 * 1024)
+
+	const skipped = await scanCredentialStamp(
+		assetsAppFiles({
+			'src/server.ts': serverEntry([]),
+			'dist/client.js': largeClient,
+		}),
+	)
+	expect(skipped.failures).toEqual([])
+	expect(skipped.keys).toEqual(['API_KEY'])
+
+	const small = await scanCredentialStamp(
+		assetsAppFiles({
+			'src/server.ts': serverEntry([]),
+			'dist/client.js': clientModule(4 * 1024),
+		}),
+	)
+	expect(small.keys).toContain('CLIENT_ONLY_KEY')
+
+	const imported = await scanCredentialStamp(
+		assetsAppFiles({
+			'src/server.ts': serverEntry(["import '../dist/client.js'"]),
+			'dist/client.js': largeClient,
+		}),
+	)
+	expect(imported.keys).toContain('CLIENT_ONLY_KEY')
+})
+
 test('computed |scope= fails the stamp gate and manifest-only secretMounts do not', async () => {
 	const scoped = await scanCredentialStamp({
 		'package.json': manifest(),
