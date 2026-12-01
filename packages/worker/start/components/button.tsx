@@ -26,6 +26,7 @@ export function Button(props: ButtonProps) {
 		const { variant, size, iconOnly, mobileFullWidth, ...linkProps } = props
 		return (
 			<SiteLink
+				data-button=""
 				css={getButtonCss({ variant, size, iconOnly, mobileFullWidth })}
 				{...linkProps}
 			/>
@@ -34,6 +35,7 @@ export function Button(props: ButtonProps) {
 	const { variant, size, iconOnly, mobileFullWidth, ...buttonProps } = props
 	return (
 		<button
+			data-button=""
 			css={getButtonCss({ variant, size, iconOnly, mobileFullWidth })}
 			{...buttonProps}
 		/>
