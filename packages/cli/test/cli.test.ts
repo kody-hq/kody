@@ -26,6 +26,7 @@ import { isPairedApiUrl } from '../src/api-token.js'
 import type { StoredApiToken } from '../src/api-token-store.js'
 import { formatToolResult } from '../src/tool-result.js'
 import { redact } from '../src/redact.js'
+import { localExecuteRunBeginPath } from '../src/local-execute-run-record.js'
 import {
 	createFileBackend,
 	fileStorePath,
@@ -991,9 +992,18 @@ test('execute --local with login (no API token) sends OAuth access token as Bear
 		if (previousMcpUrl === undefined) delete process.env.KODY_MCP_URL
 		else process.env.KODY_MCP_URL = previousMcpUrl
 	}
+	// The --local run record begin goes first with the same bearer as the run.
 	assert.deepEqual(
-		api.requests.map((request) => request.authorization),
-		[`Bearer ${credentials.accessToken}`],
+		api.requests.map((request) => [
+			new URL(request.url, api.apiUrl).pathname.endsWith(
+				localExecuteRunBeginPath,
+			),
+			request.authorization,
+		]),
+		[
+			[true, `Bearer ${credentials.accessToken}`],
+			[false, `Bearer ${credentials.accessToken}`],
+		],
 	)
 	assert.match(stderr, /feature_disabled[\s\S]*local-execute/)
 	assert.equal(stderr.includes(credentials.accessToken), false)
@@ -1050,9 +1060,18 @@ test('execute --local prefers --token over a stored login session', async () => 
 		if (previousMcpUrl === undefined) delete process.env.KODY_MCP_URL
 		else process.env.KODY_MCP_URL = previousMcpUrl
 	}
+	// The --local run record begin goes first with the same bearer as the run.
 	assert.deepEqual(
-		api.requests.map((request) => request.authorization),
-		['Bearer kody_at_explicit'],
+		api.requests.map((request) => [
+			new URL(request.url, api.apiUrl).pathname.endsWith(
+				localExecuteRunBeginPath,
+			),
+			request.authorization,
+		]),
+		[
+			[true, 'Bearer kody_at_explicit'],
+			[false, 'Bearer kody_at_explicit'],
+		],
 	)
 	assert.match(stderr, /feature_disabled/)
 })
