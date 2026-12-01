@@ -117,6 +117,11 @@ placements are the decision, independent of any track's merge state):
   conversation-use signals where reporting-only.
 - **Separate audit D1:** `audit_events` (180-day retention outlives AE's
   window).
+- **Recap rollups:** compact monthly per-person and per-org rows in D1
+  `recap_monthly_rollups` (kept until account deletion, a few kilobytes per
+  person per year); the current calendar year of hourly activity counts in R2
+  `RECAP_ARCHIVE`, never APP_DB. AE `RECAP_EVENTS` only feeds both inside its
+  window.
 - **Vectorize:** per-user namespaces, keeping the `userId` metadata filter as
   defense in depth.
 - **Per-user mailbox DO** for email metadata: planned second wave.

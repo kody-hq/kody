@@ -22,6 +22,12 @@ This project uses the following resources:
     `{worker}-operator-backups`
   - Production and preview deploys ensure the bucket. Written only by admin
     operations such as [org resource transfer](./org-resource-transfer.md).
+- R2 bucket for the current-year recap activity archive
+  - `binding`: `RECAP_ARCHIVE` (origin worker)
+  - `bucket_name`: `kody-recap-archive`; previews use `{worker}-recap-archive`
+  - Production and preview deploys ensure the bucket. Written only by the
+    `recap_rollups` scheduled lane; see
+    [usage metering](./architecture/usage-metering.md#recap-rollups).
 - KV namespace for OAuth/session storage
   - `binding`: `OAUTH_KV`
   - `title`: `<app-name>-oauth`
