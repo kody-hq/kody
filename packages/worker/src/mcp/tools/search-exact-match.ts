@@ -1,4 +1,7 @@
-import { confidentMatchMinHybridGap } from './search-constants.ts'
+import {
+	confidentMatchMinHybridGap,
+	defaultMaxResponseSize,
+} from './search-constants.ts'
 import type { SearchMatch } from './search-format-types.ts'
 import { buildEntityRef } from './search-format-helpers.ts'
 import type { JevScoredCandidate } from './search-jev-rerank.ts'
@@ -143,16 +146,20 @@ function selectMarkedCandidates(input: {
 export const exactMatchDetailDefaultMaxChars = 8_000
 
 /**
- * Exact-match detail sits beside the ranked list. Without a caller
- * `maxResponseSize` it gets its own budget, so a detail never trims ranked
- * matches; with one, it keeps half of that size.
+ * Exact-match detail sits beside the ranked list. At the default response
+ * size or larger it gets its own budget, so a detail never trims ranked
+ * matches; a caller cap below the default keeps detail to half of that cap.
  */
 export function resolveExactMatchDetailBudget(
 	callerMaxResponseSize: number | undefined,
 ): { maxChars: number; countsTowardResponseSize: boolean } {
-	return callerMaxResponseSize == null
+	return callerMaxResponseSize == null ||
+		callerMaxResponseSize >= defaultMaxResponseSize
 		? {
-				maxChars: exactMatchDetailDefaultMaxChars,
+				maxChars: Math.max(
+					exactMatchDetailDefaultMaxChars,
+					Math.floor((callerMaxResponseSize ?? 0) / 2),
+				),
 				countsTowardResponseSize: false,
 			}
 		: {
