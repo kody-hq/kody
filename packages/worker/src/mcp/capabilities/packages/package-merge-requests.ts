@@ -66,6 +66,26 @@ async function packageContext(input: {
 	return { user, request, savedPackage }
 }
 
+async function requirePublishForOtherOpener(input: {
+	env: Env
+	callerContext: Parameters<typeof requireMcpRequest>[0] &
+		Parameters<typeof requireMcpUser>[0]
+	packageId: string
+	ownerUserId: string
+	actorUserId: string
+	requestId: string
+}) {
+	const mergeRequest = await getPackageMergeRequestForPackage(input)
+	if (mergeRequest.requestedByUserId !== input.actorUserId) {
+		await packageContext({
+			env: input.env,
+			callerContext: input.callerContext,
+			packageId: input.packageId,
+			permission: 'package:publish',
+		})
+	}
+}
+
 const packageIdSchema = z.string().trim().min(1)
 const requestIdSchema = z.string().trim().min(1)
 
@@ -276,6 +296,14 @@ export const packageMergeRequestRejectCapability = defineDomainCapability(
 				packageId: args.package_id,
 				permission: ['package:write', 'package:publish'],
 			})
+			await requirePublishForOtherOpener({
+				env: ctx.env,
+				callerContext: ctx.callerContext,
+				packageId: savedPackage.id,
+				ownerUserId: savedPackage.userId,
+				actorUserId: user.userId,
+				requestId: args.request_id,
+			})
 			return await rejectPackageMergeRequest({
 				env: ctx.env,
 				ownerUserId: savedPackage.userId,
@@ -311,6 +339,14 @@ export const packageMergeRequestCloseCapability = defineDomainCapability(
 				callerContext: ctx.callerContext,
 				packageId: args.package_id,
 				permission: ['package:write', 'package:publish'],
+			})
+			await requirePublishForOtherOpener({
+				env: ctx.env,
+				callerContext: ctx.callerContext,
+				packageId: savedPackage.id,
+				ownerUserId: savedPackage.userId,
+				actorUserId: user.userId,
+				requestId: args.request_id,
 			})
 			return await closePackageMergeRequest({
 				env: ctx.env,
