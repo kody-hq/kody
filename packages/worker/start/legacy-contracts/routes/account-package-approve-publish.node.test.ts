@@ -187,12 +187,12 @@ test('approve-publish lists each publish check failure for a commit that cannot 
 })
 
 test('protected merge-request checks explain when checks run and preserve real results', async () => {
+	const mergeRequestsUrl = 'https://kody.test/merge-requests'
 	const protectedRefusal = await renderToString(
 		jsx(PublishChecksPanel, {
 			state: {
 				status: 'unavailable',
-				error:
-					'This package is protected. Open a merge request to publish changes: https://kody.test/merge-requests',
+				error: `This package is protected. Push changes to a branch and open a merge request: ${mergeRequestsUrl}`,
 			},
 			locked: true,
 		}),

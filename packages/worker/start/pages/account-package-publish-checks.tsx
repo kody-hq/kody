@@ -55,9 +55,7 @@ export function PublishChecksPanel(props: {
 	if (
 		props.locked &&
 		props.state.status === 'unavailable' &&
-		props.state.error.startsWith(
-			'This package is protected. Open a merge request to publish changes:',
-		)
+		props.state.error.startsWith('This package is protected.')
 	) {
 		return (
 			<p
