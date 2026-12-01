@@ -74,5 +74,5 @@ test('the trace header names the deepest chain, not parallel side calls', async 
 	expect(roundTripTraceHeader(totals)).toMatch(
 		/^depth=2; ms=\d+; chain="(D1|RUN_LOG) \d+ms > JOBS\.listJobsForUser \d+ms"$/,
 	)
-	expect(roundTripTraceHeader(undefined)).toBeUndefined()
+	expect(roundTripTraceHeader(undefined)).toBe('depth=0; ms=0; chain=""')
 })

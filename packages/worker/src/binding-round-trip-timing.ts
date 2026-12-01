@@ -124,9 +124,11 @@ export const roundTripTraceHeaderName = 'x-kody-round-trips'
 /**
  * Depth, time on the deepest chain, and the calls on it, for dev and preview
  * responses only: D1 labels name tables, which production does not expose.
+ * A request with no round trips reports depth 0, so a missing header means
+ * the trace is off rather than a free page.
  */
 export function roundTripTraceHeader(totals: RoundTripTotals | undefined) {
-	if (!totals || totals.depth === 0) return undefined
+	if (!totals) return 'depth=0; ms=0; chain=""'
 	const ms = totals.chain.reduce((sum, step) => sum + step.ms, 0)
 	const chain = totals.chain
 		.map((step) => `${step.label} ${step.ms}ms`)
