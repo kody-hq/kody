@@ -17,31 +17,36 @@ Node process, so one size's heap and parse work do not carry into the next.
 - **Credential scan CPU:** `planCredentialTreeScan` with the production node
   cap, then `scanCredentialTreeChunk` for every chunk, the same work a publish
   does without the cache.
-- **Scan walk CPU:** credential scan CPU minus parse CPU.
+- **Scan walk CPU:** credential scan CPU minus two parses. The scan parses each
+  module twice: once to build the module index and count nodes, and once for the
+  shared walk.
 - **Peak RSS:** the whole process, so it includes Node and the parser baseline.
   Use it to compare sizes, not as an isolate heap figure.
 
 Local run on the Cloud Agent VM (Node 26):
 
-| Module   | AST nodes | Parse CPU ms | Node count walk CPU ms | Credential scan CPU ms | Scan walk CPU ms | Scan wall ms | Scan peak RSS MiB |
-| -------- | --------: | -----------: | ---------------------: | ---------------------: | ---------------: | -----------: | ----------------: |
-| 250 KiB  |     49012 |          323 |                     84 |                   1598 |             1275 |          946 |               221 |
-| 1024 KiB |    199357 |          712 |                    163 |                   4151 |             3439 |         2914 |               352 |
-| 2048 KiB |    398062 |         1153 |                    239 |                   7593 |             6440 |         5524 |             489.9 |
-| 4096 KiB |    794237 |         1768 |                   1034 |         4338 (refused) |             none |         2292 |             627.4 |
+| Module   | AST nodes | Parse CPU ms | Node count walk CPU ms | Credential scan CPU ms | Scan walk CPU ms (scan minus two parses) | Scan wall ms | Scan peak RSS MiB |
+| -------- | --------: | -----------: | ---------------------: | ---------------------: | ---------------------------------------: | -----------: | ----------------: |
+| 250 KiB  |     49012 |          221 |                     51 |                   1585 |                                     1143 |          836 |             226.1 |
+| 1024 KiB |    199357 |          487 |                    287 |                   4040 |                                     3066 |         2431 |             462.2 |
+| 2048 KiB |    398062 |          869 |                    199 |                   7306 |                                     5568 |         4888 |             533.2 |
+| 4096 KiB |    794237 |         1457 |                    313 |         2939 (refused) |                                     none |         1543 |             438.2 |
 
 What the numbers say:
 
-- Cost is linear in syntax nodes. The scan spends about 33 to 19 ms of CPU per
+- Cost is linear in syntax nodes. The scan spends about 32 to 18 ms of CPU per
   thousand nodes from 250 KiB to 2 MiB, and the walk is most of it.
 - The 4 MiB module is refused by the 450,000 node cap
   (`credentialScanMaxAstNodes`) before any credential walk runs. The refusal
   still parses the tree to count nodes, so it costs a few seconds of CPU, but it
   ends with a clear message and never runs out of CPU.
-- 2 MiB of dense server code (398,062 nodes) fits under the cap with the scan in
-  one chunk. The cap stays where it is: the data shows no cliff below it, and
-  the isolated runner splits a tree with many modules into chunks of at most
-  450,000 nodes.
+- 2 MiB of dense server code (398,062 nodes) fits under the cap and costs about
+  7.3 seconds of CPU here. Large trees run in throwaway isolates, which split
+  the scan into chunks of about 60,000 nodes
+  (`isolatedCredentialScanChunkAstNodes`) but never split one module, so this
+  module is one isolate walk. That stays well under the 32 second isolate CPU
+  limit noted in `repo/checks.ts`. The cap stays where it is: the data shows no
+  cliff below it.
 
 ## Skipped modules at run time
 
