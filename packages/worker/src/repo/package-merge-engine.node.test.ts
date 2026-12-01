@@ -24,6 +24,33 @@ const mockModule = vi.hoisted(() => {
 			userId: 'org-1',
 			lockedAt: null as string | null,
 		})),
+		pushPackageRef: vi.fn(
+			async (input: {
+				ref: string
+				remoteRef?: string
+				delete?: boolean
+				onPrePush?: (input: {
+					remoteRef: { ref: string; oid: string }
+				}) => boolean | Promise<boolean>
+			}) => {
+				if (input.delete) {
+					const ref = input.remoteRef ?? `refs/heads/${input.ref}`
+					const oid =
+						refs.get(ref) ?? '0000000000000000000000000000000000000000'
+					if (
+						input.onPrePush &&
+						!(await input.onPrePush({ remoteRef: { ref, oid } }))
+					) {
+						throw new Error('Push canceled by pre-push callback.')
+					}
+					if (refs.get(ref) === oid) refs.delete(ref)
+				} else if (input.remoteRef) {
+					refs.set(`refs/heads/${input.remoteRef}`, candidate)
+				} else {
+					refs.set(`refs/heads/${input.ref}`, candidate)
+				}
+			},
+		),
 		resolveArtifactSourceRepo: vi.fn(async () => ({
 			info: async () => ({
 				remote: 'https://artifacts.test/repo',
@@ -54,33 +81,7 @@ const mockModule = vi.hoisted(() => {
 				writeRef: vi.fn(async () => undefined),
 				listFiles: vi.fn(async () => []),
 				readBlob: vi.fn(async () => ({ blob: new Uint8Array() })),
-				push: vi.fn(
-					async (input: {
-						ref: string
-						remoteRef?: string
-						delete?: boolean
-						onPrePush?: (input: {
-							remoteRef: { ref: string; oid: string }
-						}) => boolean | Promise<boolean>
-					}) => {
-						if (input.delete) {
-							const ref = input.remoteRef ?? `refs/heads/${input.ref}`
-							const oid =
-								refs.get(ref) ?? '0000000000000000000000000000000000000000'
-							if (
-								input.onPrePush &&
-								!(await input.onPrePush({ remoteRef: { ref, oid } }))
-							) {
-								throw new Error('Push canceled by pre-push callback.')
-							}
-							if (refs.get(ref) === oid) refs.delete(ref)
-						} else if (input.remoteRef) {
-							refs.set(`refs/heads/${input.remoteRef}`, candidate)
-						} else {
-							refs.set(`refs/heads/${input.ref}`, candidate)
-						}
-					},
-				),
+				push: mockModule.pushPackageRef,
 			},
 		})),
 		createPackageMergeCandidate: vi.fn(async () => ({
@@ -137,7 +138,8 @@ vi.mock('./repo-session-caller-error.ts', () => ({
 		callMock(mockModule.isRepoSessionRebaseStoppedMessage, args),
 }))
 
-const { runPackageMergeEngine } = await import('./package-merge-engine.ts')
+const { deletePackageSourceBranch, runPackageMergeEngine } =
+	await import('./package-merge-engine.ts')
 
 const baseRequest = {
 	sessionId: 'source-1',
@@ -199,6 +201,36 @@ test('returns current ref pins without publishing when either pin is stale', asy
 		current_base_commit: 'base-1',
 	})
 	expect(publish).not.toHaveBeenCalled()
+})
+
+test('branch deletion uses the cloned default branch and the remote topic ref', async () => {
+	await deletePackageSourceBranch({
+		env: { APP_DB: {} } as Env,
+		sourceId: 'source-1',
+		ownerUserId: 'org-1',
+		branch: 'agent/change',
+	})
+
+	expect(mockModule.pushPackageRef).toHaveBeenCalledWith(
+		expect.objectContaining({
+			ref: 'main',
+			remoteRef: 'refs/heads/agent/change',
+			delete: true,
+		}),
+	)
+})
+
+test('branch deletion is idempotent when the remote branch is already gone', async () => {
+	mockModule.refs.delete('refs/heads/agent/change')
+
+	await deletePackageSourceBranch({
+		env: { APP_DB: {} } as Env,
+		sourceId: 'source-1',
+		ownerUserId: 'org-1',
+		branch: 'agent/change',
+	})
+
+	expect(mockModule.pushPackageRef).not.toHaveBeenCalled()
 })
 
 test('locked agent merge returns the owner URL before changing repository refs', async () => {

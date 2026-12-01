@@ -89,6 +89,13 @@ export async function deletePackageSourceBranch(input: {
 	const fs = workspace.fs as RawGitPushInput['fs']
 	const { git, http } = await loadIsomorphicGit()
 	const auth = buildArtifactsGitAuth({ token })
+	const remoteRef = `refs/heads/${input.branch}`
+	const refs = await listArtifactServerRefs({
+		remote: info.remote,
+		token,
+		prefix: remoteRef,
+	})
+	if (!refs.some((entry) => entry.ref === remoteRef)) return
 	await withDeadline(
 		{ label: 'git.clone', timeoutMs: outboundTimeoutMs.git },
 		() =>
@@ -113,7 +120,8 @@ export async function deletePackageSourceBranch(input: {
 				http,
 				dir: workspace.dir,
 				remote: 'origin',
-				ref: input.branch,
+				ref: info.defaultBranch || 'main',
+				remoteRef,
 				delete: true,
 				onAuth() {
 					return auth

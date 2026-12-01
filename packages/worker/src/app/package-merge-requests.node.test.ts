@@ -77,9 +77,10 @@ const mockModule = vi.hoisted(() => {
 		listArtifactServerRefs: vi.fn(async () => [
 			{ ref: 'refs/heads/agent/change', oid: 'head-1' },
 		]),
+		deleteMergeRequestBranch: vi.fn(async () => undefined),
 		repoSessionRpc: vi.fn(() => ({
 			mergePackageRequest,
-			deleteMergeRequestBranch: vi.fn(async () => undefined),
+			deleteMergeRequestBranch: mockModule.deleteMergeRequestBranch,
 		})),
 		getPackageMergeRequest: vi.fn(async () => request),
 		getPackageMergeRequestForOwner: vi.fn(async () => request),
@@ -365,6 +366,8 @@ test('publishers may reject while an opener may close their own request', async 
 	).rejects.toMatchObject({ code: 'permission_denied' })
 
 	mockModule.authorize.mockResolvedValue(undefined)
+	mockModule.deleteMergeRequestBranch.mockClear()
+	mockModule.resolvePackageMergeRequest.mockClear()
 	await rejectPackageMergeRequest({
 		env,
 		ownerUserId: 'owner-1',
@@ -373,6 +376,16 @@ test('publishers may reject while an opener may close their own request', async 
 		requestId: 'mr-1',
 		reason: '  needs more work  ',
 	})
+	expect(mockModule.deleteMergeRequestBranch).toHaveBeenCalledWith({
+		sourceId: 'source-1',
+		ownerUserId: 'owner-1',
+		branch: 'agent/change',
+	})
+	expect(
+		mockModule.deleteMergeRequestBranch.mock.invocationCallOrder[0],
+	).toBeLessThan(
+		mockModule.resolvePackageMergeRequest.mock.invocationCallOrder[0]!,
+	)
 	expect(mockModule.resolvePackageMergeRequest).toHaveBeenCalledWith(
 		env.APP_DB,
 		expect.objectContaining({
@@ -381,6 +394,21 @@ test('publishers may reject while an opener may close their own request', async 
 		}),
 	)
 	mockModule.resolvePackageMergeRequest.mockClear()
+	mockModule.deleteMergeRequestBranch.mockRejectedValueOnce(
+		new Error('Branch deletion failed.'),
+	)
+	await expect(
+		rejectPackageMergeRequest({
+			env,
+			ownerUserId: 'owner-1',
+			packageId: 'package-1',
+			actorUserId: 'owner-1',
+			requestId: 'mr-1',
+		}),
+	).rejects.toThrow('Branch deletion failed.')
+	expect(mockModule.resolvePackageMergeRequest).not.toHaveBeenCalled()
+	mockModule.resolvePackageMergeRequest.mockClear()
+	mockModule.deleteMergeRequestBranch.mockResolvedValue(undefined)
 	await rejectPackageMergeRequest({
 		env,
 		ownerUserId: 'owner-1',
