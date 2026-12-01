@@ -35,7 +35,9 @@ export type RunLocationRow = {
 	fellBackToCloud: number
 	/** Cloud row: runs that finished here after a context passed. */
 	fallbackRuns: number
-	/** Cloud row: the context most of those fallbacks came from. */
+	/** Cloud row: how many contexts those fallbacks came from. */
+	fallbackSources: number
+	/** Cloud row: the context those fallbacks came from, when only one. */
 	fallbackFromName: string | null
 	fallbackReason: RunLocationFallbackReason | null
 }
@@ -71,6 +73,7 @@ function emptyRow(
 		offline: false,
 		fellBackToCloud: 0,
 		fallbackRuns: 0,
+		fallbackSources: 0,
 		fallbackFromName: null,
 		fallbackReason: null,
 	}
@@ -135,12 +138,12 @@ export function buildRunLocations(input: {
 		tally.count += count.count
 		fallbackSources.set(count.fallbackFrom, tally)
 	}
-	const topSource = [...fallbackSources.values()].sort(
-		(a, b) => b.count - a.count,
-	)[0]
-	if (topSource) {
-		cloud.fallbackFromName = topSource.name
-		cloud.fallbackReason = fallbackReason(topSource.reason)
+	const sources = [...fallbackSources.values()]
+	cloud.fallbackSources = sources.length
+	const [onlySource] = sources
+	if (onlySource && sources.length === 1) {
+		cloud.fallbackFromName = onlySource.name
+		cloud.fallbackReason = fallbackReason(onlySource.reason)
 	}
 	const sorted = [...contexts.values()].sort(
 		(a, b) => b.runs - a.runs || a.name.localeCompare(b.name),

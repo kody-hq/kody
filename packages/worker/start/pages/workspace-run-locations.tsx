@@ -68,7 +68,11 @@ function rowNote(row: RunLocationRow) {
 		return `${plural(row.fellBackToCloud, 'more', 'more')} finished on Kody cloud after this machine ${fallbackPhrase[row.fallbackReason ?? 'offline']}`
 	}
 	if (row.kind === 'cloud' && row.fallbackRuns > 0) {
-		return `Includes ${row.fallbackRuns.toLocaleString('en-US')} that fell back after ${row.fallbackFromName ?? 'a context'} ${fallbackPhrase[row.fallbackReason ?? 'offline']}`
+		const runs = row.fallbackRuns.toLocaleString('en-US')
+		if (row.fallbackFromName) {
+			return `Includes ${runs} that fell back after ${row.fallbackFromName} ${fallbackPhrase[row.fallbackReason ?? 'offline']}`
+		}
+		return `Includes ${runs} that fell back from ${row.fallbackSources.toLocaleString('en-US')} contexts`
 	}
 	return null
 }

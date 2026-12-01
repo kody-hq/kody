@@ -172,6 +172,21 @@ test('fallback notes, Offline badge, and danger only at 10% or more', async () =
 	expect(html).toMatch(/data-error-rate="muted"[^>]*>9% errors/)
 })
 
+test('cloud fallback note counts contexts when several passed', async () => {
+	const { html } = await render({
+		contexts: [
+			{ id: 'ctx-0', name: 'laptop', offline: true },
+			{ id: 'ctx-1', name: 'build-box', offline: true },
+		],
+		counts: [
+			count('cloud', 2, { fallbackFrom: 'ctx-0', fallbackReason: 'offline' }),
+			count('cloud', 1, { fallbackFrom: 'ctx-1', fallbackReason: 'offline' }),
+		],
+	})
+	expect(html).toContain('Includes 3 that fell back from 2 contexts')
+	expect(html).not.toContain('fell back after laptop')
+})
+
 test('captions match the approved copy', () => {
 	const base = buildRunLocations({ contexts: [], counts: [count('cloud', 1)] })
 	expect(runLocationsCaption(base)).toBe(

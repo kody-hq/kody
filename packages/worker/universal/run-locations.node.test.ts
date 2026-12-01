@@ -66,6 +66,7 @@ test('fallbacks count on cloud and note the context that passed', () => {
 	expect(locations.cloud).toMatchObject({
 		runs: 9,
 		fallbackRuns: 4,
+		fallbackSources: 1,
 		fallbackFromName: 'alpha',
 		fallbackReason: 'offline',
 	})
@@ -75,6 +76,31 @@ test('fallbacks count on cloud and note the context that passed', () => {
 		fallbackReason: 'offline',
 	})
 	expect(locations.totalRuns).toBe(11)
+})
+
+test('fallbacks from several contexts do not name one of them', () => {
+	const locations = buildRunLocations({
+		contexts: [
+			{ id: 'ctx-a', name: 'alpha', offline: true },
+			{ id: 'ctx-b', name: 'bravo', offline: true },
+		],
+		counts: [
+			count('cloud', 2, { fallbackFrom: 'ctx-a', fallbackReason: 'offline' }),
+			count('cloud', 1, { fallbackFrom: 'ctx-b', fallbackReason: 'busy' }),
+		],
+	})
+	expect(locations.cloud).toMatchObject({
+		fallbackRuns: 3,
+		fallbackSources: 2,
+		fallbackFromName: null,
+		fallbackReason: null,
+	})
+	expect(
+		locations.contexts.map((row) => [row.name, row.fellBackToCloud]),
+	).toEqual([
+		['alpha', 2],
+		['bravo', 1],
+	])
 })
 
 test('no registered contexts and no runs yields empty rows', () => {
