@@ -2,6 +2,7 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as EntitlementsService from '#worker/entitlements/service.ts'
 import * as SearchRateLimit from '#worker/search-rate-limit.ts'
+import type * as SearchResultCache from './search-result-cache.ts'
 import {
 	CAPABILITY_EMBEDDING_DIMENSIONS,
 	deterministicEmbedding,
@@ -77,6 +78,10 @@ const mockModule = vi.hoisted(() => {
 		),
 		consumeSearchRateLimit: vi.fn(async (..._args: Array<unknown>) => 'free'),
 		getUserPlan: vi.fn(async (..._args: Array<unknown>) => 'free'),
+		readRankedSearchResult: vi.fn(
+			async (..._args: Array<unknown>): Promise<unknown> => null,
+		),
+		writeRankedSearchResult: vi.fn((..._args: Array<unknown>) => {}),
 	}
 })
 
@@ -123,6 +128,19 @@ vi.mock('#worker/search-rate-limit.ts', async (importOriginal) => {
 		...actual,
 		consumeSearchRateLimit: (...args: Array<unknown>) =>
 			mockModule.consumeSearchRateLimit(...args),
+	}
+})
+
+vi.mock('./search-result-cache.ts', async (importOriginal) => {
+	const actual = await importOriginal<typeof SearchResultCache>()
+	return {
+		...actual,
+		readRankedSearchResult: (
+			...args: Parameters<typeof actual.readRankedSearchResult>
+		) => mockModule.readRankedSearchResult(...args),
+		writeRankedSearchResult: (
+			...args: Parameters<typeof actual.writeRankedSearchResult>
+		) => mockModule.writeRankedSearchResult(...args),
 	}
 })
 
@@ -389,4 +407,21 @@ test('executeSearchList overlaps the rate-limit write with identity reads and re
 	await outcome
 	expect(embed).not.toHaveBeenCalled()
 	expect(mockModule.searchUnified).not.toHaveBeenCalled()
+})
+
+test('executeSearchList serves a repeat ranked search from the cache without ranking again', async () => {
+	const env = { APP_DB: {}, WRANGLER_IS_LOCAL_DEV: 'true' } as unknown as Env
+	await search(env, { conversationId: 'conv-search-cache-miss' })
+	expect(mockModule.searchUnified).toHaveBeenCalledTimes(1)
+	expect(mockModule.writeRankedSearchResult).toHaveBeenCalledTimes(1)
+	const [missKey] = mockModule.writeRankedSearchResult.mock.calls[0] ?? []
+
+	mockModule.searchUnified.mockClear()
+	mockModule.readRankedSearchResult.mockResolvedValueOnce(
+		mockModule.createEmptySearchUnifiedResult(),
+	)
+	const hit = await search(env, { conversationId: 'conv-search-cache-hit' })
+	expect(mockModule.readRankedSearchResult).toHaveBeenLastCalledWith(missKey)
+	expect(mockModule.searchUnified).not.toHaveBeenCalled()
+	expect(hit.phaseTimings.rankedResultCacheHit).toBe(true)
 })

@@ -778,7 +778,10 @@ test('necessity judges the 15-wide view, so a clear winner skips Jev even with a
 })
 
 test('necessity runs Jev on a tight or mixed 15-wide view and scores the wider recall pool', async () => {
-	const answerAll = (_model: string, input: { questions: Record<string, unknown> }) =>
+	const answerAll = (
+		_model: string,
+		input: { questions: Record<string, unknown> },
+	) =>
 		Promise.resolve({
 			answers: scoreAnswersForQuestions(input.questions, (key) => ({
 				score: key === 'c20' ? 3 : 1,

@@ -129,6 +129,8 @@ export type SearchPhaseTimings = {
 	memoryEnrichmentTimedOut?: boolean
 	/** `search-confident-match-detail` cohort for this ranked search. */
 	confidentMatchDetail?: boolean
+	/** Ranked results came from the short-lived ranked result cache. */
+	rankedResultCacheHit?: boolean
 	memoryAcknowledgementTimedOut?: boolean
 	memoryEnrichmentFailed?: boolean
 	memoryAcknowledgementFailed?: boolean

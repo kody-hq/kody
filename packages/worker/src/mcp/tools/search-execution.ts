@@ -14,6 +14,12 @@ import {
 } from '#worker/vectorize/embedding.ts'
 
 import { consumeSearchRateLimit } from '#worker/search-rate-limit.ts'
+import {
+	rankedSearchCacheKey,
+	readRankedSearchResult,
+	searchCatalogVersion,
+	writeRankedSearchResult,
+} from './search-result-cache.ts'
 import { searchConfidentMatchDetailFlagKey } from '#universal/feature-flags/registry.ts'
 import { getUserPlan } from '#worker/entitlements/service.ts'
 import { isPaidPlan, type PlanName } from '#universal/plans.ts'
@@ -257,23 +263,50 @@ export async function executeSearchList(
 	warnings = searchRows.warnings
 	const jevRerankPlanEligible = isPaidPlan(jevPlan)
 	const searchUnifiedStart = performance.now()
-	const rankedPromise = searchUnified({
-		env: input.env,
-		query: input.query,
-		limit: input.limit,
-		userId: input.userId ?? undefined,
-		registry: searchRows.registry,
-		optionalRows: searchRows,
-		embedText: embeddingCache.embedText,
-		...(domainFilter ? { domain: domainFilter } : {}),
-		...(callerHasRole(input.callerContext, 'admin')
-			? { includeAdminGuides: true }
-			: {}),
-		...(jevRerankPlanEligible ? { jevRerankPlanEligible: true } : {}),
-		...(confidentMatchDetail ? { confidentMatchDetail: true } : {}),
-		...(input.signal ? { signal: input.signal } : {}),
-	})
+	const includeAdminGuides = callerHasRole(input.callerContext, 'admin')
+	const personId = input.callerContext.user?.userId
+	const rankedCacheKey =
+		input.userId && personId
+			? rankedSearchCacheKey({
+					personId,
+					orgId: input.callerContext.request?.org.id ?? input.userId,
+					query: normalizedQuery,
+					limit: input.limit,
+					domain: domainFilter ?? null,
+					includeHiddenPackages: input.includeHiddenPackages,
+					includeAdminGuides,
+					jevRerankPlanEligible,
+					confidentMatchDetail,
+					catalogVersion: await searchCatalogVersion({
+						rows: searchRows,
+						capabilityNames: Object.keys(searchRows.registry.capabilitySpecs),
+					}),
+				})
+			: null
+	const cachedRanked = rankedCacheKey
+		? await readRankedSearchResult(rankedCacheKey)
+		: null
+	if (cachedRanked) phaseTimings.rankedResultCacheHit = true
+	const rankedPromise = cachedRanked
+		? Promise.resolve(cachedRanked)
+		: searchUnified({
+				env: input.env,
+				query: input.query,
+				limit: input.limit,
+				userId: input.userId ?? undefined,
+				registry: searchRows.registry,
+				optionalRows: searchRows,
+				embedText: embeddingCache.embedText,
+				...(domainFilter ? { domain: domainFilter } : {}),
+				...(includeAdminGuides ? { includeAdminGuides: true } : {}),
+				...(jevRerankPlanEligible ? { jevRerankPlanEligible: true } : {}),
+				...(confidentMatchDetail ? { confidentMatchDetail: true } : {}),
+				...(input.signal ? { signal: input.signal } : {}),
+			})
 	result = await rankedPromise
+	if (rankedCacheKey && !cachedRanked) {
+		writeRankedSearchResult(rankedCacheKey, result)
+	}
 	phaseTimings.confidentMatchDetail = confidentMatchDetail
 	input.signal?.throwIfAborted()
 	phaseTimings.searchUnifiedMs = elapsedMs(searchUnifiedStart)

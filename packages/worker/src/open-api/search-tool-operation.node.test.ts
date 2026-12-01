@@ -8,9 +8,8 @@ vi.mock('#mcp/tools/search-tool-runner.ts', () => ({
 	runSearchTool: (...args: Array<unknown>) => mockModule.runSearchTool(...args),
 }))
 
-const { searchToolOperationDefinition } = await import(
-	'./search-tool-operation.ts'
-)
+const { searchToolOperationDefinition } =
+	await import('./search-tool-operation.ts')
 
 test('POST /v1/search/tool hands post-response work to ctx.waitUntil instead of awaiting it', async () => {
 	let finishWrite = () => {}

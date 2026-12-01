@@ -30,7 +30,9 @@ import type { JevScoredCandidate } from './search-jev-rerank.ts'
 import type { SearchCandidate } from './search-types.ts'
 
 type PackageSearchMatch = Extract<SearchMatch, { type: 'package' }>
-type PackageActionMatch = NonNullable<PackageSearchMatch['actionMatches']>[number]
+type PackageActionMatch = NonNullable<
+	PackageSearchMatch['actionMatches']
+>[number]
 
 function isDefaultExportName(name: string) {
 	return name === 'default' || name === 'home'

@@ -68,6 +68,10 @@ export async function buildSavedPackageSearchRows(input: {
 						maxChars: 1_000,
 					}),
 				}))
+				// Rows are reused across searches; a failed load retries next time.
+				hydration.catch(() => {
+					hydration = null
+				})
 				return hydration
 			},
 		} satisfies PackageSearchRow

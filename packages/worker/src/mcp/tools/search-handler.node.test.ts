@@ -1229,11 +1229,9 @@ test('ranked search starts Waiting and onboarding beside ranking instead of afte
 	const realRegistry =
 		mockModule.getCapabilityRegistryForContext.getMockImplementation()
 	mockModule.getCapabilityRegistryForContext.mockImplementationOnce(
-		async (...args: Array<unknown>) => {
+		async (input) => {
 			await registryGate
-			return realRegistry
-				? await (realRegistry as (...a: Array<unknown>) => unknown)(...args)
-				: undefined
+			return await realRegistry!(input)
 		},
 	)
 	const pending = handler({
