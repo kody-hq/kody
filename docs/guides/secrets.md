@@ -188,7 +188,9 @@ Providers do not always offer the scope you want. Gmail has a send scope and no
 drafts-only scope. When the token can do more than the job should, publish the
 narrow behavior as a package, lock the package, and lock the integration to it.
 After that, `execute` cannot borrow the token and a later publish cannot quietly
-add a send path. See [Gmail drafts without send](./locked-gmail-drafts.md) and
+add a send path. Push changes to a branch and open a merge request for the owner
+to merge on the website. See
+[Gmail drafts without send](./locked-gmail-drafts.md) and
 [Lock an MCP server to a package](./locked-mcp-server.md) for the same pattern
 on connected tool servers.
 

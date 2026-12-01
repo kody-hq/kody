@@ -27,6 +27,7 @@ import type {
 	AccountPackageListingBehindHint,
 	AccountPackageApprovePublishLoaderData,
 } from '#universal/loader-data.ts'
+import { routes } from '#universal/routes.ts'
 import {
 	PublishChecksPanel,
 	usePublishCommitChecks,
@@ -51,7 +52,9 @@ function approvePublishDetailItems(
 			),
 		},
 		{
-			label: payload.package.lockedAt ? 'Commit to promote' : 'HEAD to publish',
+			label: payload.package.lockedAt
+				? 'Commit in merge request'
+				: 'HEAD to publish',
 			value: <IdValue value={payload.pendingCommit} label="pending commit" />,
 		},
 	)
@@ -84,6 +87,8 @@ function renderListingBehindPrompt(input: {
 
 export function AccountPackageApprovePublishRoute({
 	payload,
+	username,
+	kodyId,
 }: {
 	payload: AccountPackageApprovePublishLoaderData
 	username: string
@@ -97,12 +102,17 @@ export function AccountPackageApprovePublishRoute({
 	const capture = useSubmitterScope()
 	const router = useRouter(),
 		currentHref = useMatchedPageScope().pageLocation.href
+	const mergeRequestsHref = routes.communityPackageMergeRequests.href({
+		username,
+		kodyId,
+	})
 	const [busy, setBusy] = useState(false),
 		[message, setMessage] = useState<string | null>(null)
 	const [promotedListing, setPromotedListing] =
 		useState<AccountPackageListingBehindHint | null>(null)
 	const busyRef = useRef(false)
 	async function promoteCommit() {
+		if (payload.package.lockedAt) return
 		if (!payload.pendingCommit || busyRef.current) return
 		await submit(
 			{
@@ -156,7 +166,10 @@ export function AccountPackageApprovePublishRoute({
 	const detailItems = approvePublishDetailItems(payload)
 	const checks = usePublishCommitChecks({
 		packageId: payload.package.id,
-		commit: nothingToPublish || promotedListing ? null : payload.pendingCommit,
+		commit:
+			nothingToPublish || promotedListing || payload.package.lockedAt
+				? null
+				: payload.pendingCommit,
 		check: checkPackagePublishCommit,
 	})
 	// Promote waits for the preview and stays off while it reports failures.
@@ -181,7 +194,7 @@ export function AccountPackageApprovePublishRoute({
 								: nothingToPublish
 									? 'Nothing to publish'
 									: payload?.package.lockedAt
-										? 'Approve package publish'
+										? 'Review merge requests'
 										: 'Publish HEAD'
 				}
 				description={
@@ -194,7 +207,7 @@ export function AccountPackageApprovePublishRoute({
 								: nothingToPublish
 									? 'No commit is available to publish from this page.'
 									: payload?.package.lockedAt
-										? 'Review the files that changed since the last publish, then promote this commit. The package stays locked.'
+										? 'Push changes to a branch and open a merge request. The owner reviews and merges changes on the website.'
 										: 'Review the files that changed since the last publish, then publish default-branch HEAD. Runtime keeps using the published commit until you do.'
 				}
 				currentHref={currentHref}
@@ -252,7 +265,7 @@ export function AccountPackageApprovePublishRoute({
 						</h2>
 						<p css={{ margin: 0, color: colors.textMuted }}>
 							{payload.package.lockedAt
-								? 'This package is locked. Promoting a commit does not unlock it.'
+								? 'This package protects its default branch. Review merge requests before changes go live.'
 								: 'This package is not locked. Lock it from the package page if you want later publishes to require approval.'}
 						</p>
 					</div>
@@ -295,8 +308,8 @@ export function AccountPackageApprovePublishRoute({
 							data-testid="approve-publish-empty-state"
 							css={{ margin: 0, color: colors.textMuted }}
 						>
-							You are all caught up. Come back here when HEAD moves, or when an
-							agent asks you to approve a locked publish.
+							You are all caught up. Come back here when HEAD moves to publish
+							an unlocked package.
 						</p>
 					) : null}
 					{detailItems.length > 0 ? (
@@ -315,7 +328,15 @@ export function AccountPackageApprovePublishRoute({
 							gap: spacing.xs,
 						}}
 					>
-						{payload.alreadyPublished || !payload.pendingCommit ? (
+						{payload.package.lockedAt ? (
+							<Button
+								href={mergeRequestsHref}
+								variant="primary"
+								css={{ display: 'inline-flex', textDecoration: 'none' }}
+							>
+								Review merge requests
+							</Button>
+						) : payload.alreadyPublished || !payload.pendingCommit ? (
 							<Button
 								href={payload.packageHref}
 								variant="primary"
@@ -332,13 +353,7 @@ export function AccountPackageApprovePublishRoute({
 									variant="primary"
 									onClick={() => void promoteCommit()}
 								>
-									{busy
-										? payload.package.lockedAt
-											? 'Promoting…'
-											: 'Publishing…'
-										: payload.package.lockedAt
-											? 'Promote this commit'
-											: 'Publish HEAD'}
+									{busy ? 'Publishing…' : 'Publish HEAD'}
 								</Button>
 								<Button
 									href={payload.packageHref}

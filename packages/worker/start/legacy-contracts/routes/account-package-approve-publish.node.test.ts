@@ -40,7 +40,7 @@ const loaderData: AccountPackageApprovePublishLoaderData = {
 	},
 }
 
-test('approve-publish SSR renders the promote card without a browser location', async () => {
+test('protected package approval URL directs owners to merge requests', async () => {
 	// Workers SSR has no `location` global. The previous setup-phase read of
 	// `location.pathname` threw and streamed a blank document for the
 	// documented locked-package approval_url.
@@ -55,7 +55,7 @@ test('approve-publish SSR renders the promote card without a browser location', 
 		approvePublishHref,
 	)
 
-	expect(html).toContain('Approve package publish')
+	expect(html).toContain('Review merge requests')
 	expect(html).toContain('data-testid="package-approve-publish-card"')
 	expect(html).toContain('@kodykoala/gmail-drafts')
 	// Commit ids live in a collapsed Details disclosure; the slug is gone.
@@ -72,7 +72,8 @@ test('approve-publish SSR renders the promote card without a browser location', 
 		'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
 	)
 	expect(html).not.toContain('Kody id')
-	expect(html).toContain('Promote this commit')
+	expect(html).toContain('Push changes to a branch and open a merge request.')
+	expect(html).not.toContain('data-testid="approve-package-publish"')
 	expect(html).toContain('Browse published files')
 	expect(html).toContain('data-testid="package-publish-diff"')
 	expect(html).toContain('README.md')
@@ -94,7 +95,6 @@ test('unlocked approve-publish SSR offers Publish HEAD', async () => {
 
 	expect(html).toContain('Publish HEAD')
 	expect(html).toContain('data-testid="approve-package-publish"')
-	expect(html).not.toContain('Promote this commit')
 })
 
 test('approve-publish with nothing pending uses a plain up-to-date title', async () => {
@@ -102,6 +102,7 @@ test('approve-publish with nothing pending uses a plain up-to-date title', async
 		jsx(AccountPackageApprovePublishRoute, {
 			payload: {
 				...loaderData,
+				package: { ...loaderData.package, lockedAt: null },
 				pendingCommit: loaderData.publishedCommit,
 				alreadyPublished: true,
 				pendingIsDefaultHead: true,
@@ -120,7 +121,6 @@ test('approve-publish with nothing pending uses a plain up-to-date title', async
 	expect(html).toContain('data-testid="approve-publish-empty-state"')
 	expect(html).toContain('You are all caught up.')
 	expect(html).not.toContain('Current published commit')
-	expect(html).not.toContain('Commit to promote')
 	expect(html).not.toContain('HEAD to publish')
 	expect(html).not.toContain('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
 	expect(html).toContain('Back to package')
@@ -149,20 +149,22 @@ test('approve-publish for an already-published commit pin does not claim HEAD is
 	expect(html).not.toContain('No unpublished commit is waiting')
 })
 
-test('approve-publish holds Promote while publish checks run for the commit', async () => {
+test('approve-publish holds Publish HEAD while checks run for an unlocked commit', async () => {
 	const html = await renderToString(
 		jsx(AccountPackageApprovePublishRoute, {
-			payload: loaderData,
+			payload: {
+				...loaderData,
+				package: { ...loaderData.package, lockedAt: null },
+			},
 			username: 'kodykoala',
 			kodyId: 'gmail-drafts',
 		}),
 		approvePublishHref,
 	)
 	expect(html).toContain('data-testid="approve-publish-checks-running"')
-	const promote = html.slice(
-		html.lastIndexOf('<button', html.indexOf('Promote this commit')),
-	)
-	expect(promote.slice(0, promote.indexOf('>'))).toContain('disabled')
+	const actionIndex = html.indexOf('data-testid="approve-package-publish"')
+	const publish = html.slice(html.lastIndexOf('<button', actionIndex))
+	expect(publish.slice(0, publish.indexOf('>'))).toContain('disabled')
 })
 
 test('approve-publish lists each publish check failure for a commit that cannot publish', async () => {
@@ -174,7 +176,7 @@ test('approve-publish lists each publish check failure for a commit that cannot 
 				status: 'failed',
 				failedChecks: [{ kind: 'credentials', message: failure }],
 			},
-			locked: true,
+			locked: false,
 		}),
 		approvePublishHref,
 	)

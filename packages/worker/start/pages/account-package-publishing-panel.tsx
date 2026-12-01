@@ -63,7 +63,7 @@ function primaryPublishLabel(packageDetail: AccountPackageDetail) {
 	if (!hasUnpublishedPackageCommit(packageDetail)) {
 		return 'Review publish status'
 	}
-	if (packageDetail.lockedAt) return 'Promote this commit'
+	if (packageDetail.lockedAt) return 'Review merge requests'
 	return 'Publish HEAD'
 }
 
@@ -84,12 +84,12 @@ function publicReleaseIntro(
 	packageDetail: Pick<AccountPackageDetail, 'lockedAt' | 'heldForApproval'>,
 ) {
 	if (packageDetail.lockedAt) {
-		return 'Which version is live? It stays on the last reviewed commit until you publish a newer one.'
+		return 'The last reviewed commit stays live while you review changes in merge requests.'
 	}
 	if (packageDetail.heldForApproval) {
 		return 'Which version is live? The last approved commit. A newer one is built and goes live when you approve its new capabilities.'
 	}
-	return 'Which version is live? The newest published commit. With the publish lock on, it stays on the last reviewed commit until you publish a newer one.'
+	return 'Which version is live? The newest published commit. Protect the default branch when changes should go through merge requests.'
 }
 
 /**
@@ -111,6 +111,11 @@ export function PackagePublishingPanel(input: {
 		username: ownerUsername,
 		kodyId: packageDetail.kodyId,
 	})
+	const mergeRequestsHref = routes.communityPackageMergeRequests.href({
+		username: ownerUsername,
+		kodyId: packageDetail.kodyId,
+	})
+	const publishHref = packageDetail.lockedAt ? mergeRequestsHref : approveHref
 	const needsAction =
 		!packageDetail.pendingCommitKnown ||
 		hasUnpublishedPackageCommit(packageDetail)
@@ -188,7 +193,7 @@ export function PackagePublishingPanel(input: {
 						data-testid="package-publishing-empty"
 					>
 						{packageDetail.lockedAt
-							? 'No unpublished commit is waiting. Publishes stay on this reviewed tree until you promote a newer commit.'
+							? 'No unpublished commit is waiting. Review open merge requests for proposed changes.'
 							: 'No unpublished commit is waiting. Lock publishes if you want agents to ask before going live.'}
 					</p>
 				) : null}
@@ -211,7 +216,7 @@ export function PackagePublishingPanel(input: {
 			>
 				{needsAction ? (
 					<Button
-						href={approveHref}
+						href={publishHref}
 						data-testid="account-approve-publish"
 						variant="primary"
 					>
@@ -219,7 +224,7 @@ export function PackagePublishingPanel(input: {
 					</Button>
 				) : (
 					<SiteLink
-						href={approveHref}
+						href={publishHref}
 						data-testid="account-approve-publish"
 						css={css({
 							color: colors.textMuted,
@@ -239,7 +244,11 @@ export function PackagePublishingPanel(input: {
 						{pickerCommits.map((commit, index) => (
 							<li key={commit.commit}>
 								<SiteLink
-									href={commitApproveHref(approveHref, commit.commit)}
+									href={
+										packageDetail.lockedAt
+											? mergeRequestsHref
+											: commitApproveHref(approveHref, commit.commit)
+									}
 									data-testid="package-release-commit-option"
 									data-commit={commit.commit}
 									css={pickerLinkCss}
@@ -275,7 +284,7 @@ export function PackagePublishingPanel(input: {
 				data-testid="package-public-release-lock"
 			>
 				{packageDetail.lockedAt
-					? 'Publish lock is on. Agents cannot publish without your approval.'
+					? 'The default branch is protected. Review merge requests and merge changes on the website.'
 					: 'Publish lock is off. Click the lock icon above so agents cannot publish without your approval.'}
 			</p>
 		</AccountManagementPanel>

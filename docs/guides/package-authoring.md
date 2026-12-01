@@ -42,9 +42,10 @@ local filesystem and git access:
   — they set local `git config user.email` / `user.name` from `git_author` (the
   signed-in Kody account). Do not invent or guess a git identity. Edit normally
   — binary assets, multi-file refactors, and local build/test loops all work —
-  commit, push, then publish with `packagePublishExternalPush`. If that tool
-  returns `locked`, open the returned `approval_url` so the owner can promote
-  the named commit. Do not treat HEAD as live until `published_commit` moves.
+  commit and push. For an unlocked package, publish with
+  `packagePublishExternalPush`. For a protected package, push a topic branch and
+  open a merge request with `kody package mr open <branch>`; the owner merges it
+  on the website. Do not treat HEAD as live until `published_commit` moves.
   Isolate-limit bundling: `guide:publish_large_packages`. When the OAuth token
   is coarser than the export (Gmail drafts without send), lock after the first
   publish — see [locked-gmail-drafts.md](./locked-gmail-drafts.md).
@@ -132,8 +133,9 @@ import main from 'kody:@scope/id'
 
 Before publish (`guide:package_lifecycle`): session lane — `repoRunChecks` then
 `repoPublishSession`; git lane — local checks, commit, push, then
-`packagePublishExternalPush` (sessions refuse unpublished HEAD). After publish,
-when Node ≥22.19 and the CLI are available, prefer local CLI execute
+`packagePublishExternalPush` for an unlocked package or a merge request for a
+protected package (sessions route protected changes into merge requests). After
+publish, when Node ≥22.19 and the CLI are available, prefer local CLI execute
 (`guide:local_execute`) for exported functions. Smoke each declared surface with
 its matching post-publish check (`guide:package_authoring#verify-your-publish`):
 `appFetch` with `synthetic: true` for package apps,

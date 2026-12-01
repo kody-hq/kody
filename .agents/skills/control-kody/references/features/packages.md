@@ -79,6 +79,7 @@ packages. With apps present, a no-match search keeps
 - A reader can compare history but cannot restore. With package write access,
   **Restore this version**, then **Restore and publish**, creates a new checked
   revision of only that skill directory. Verify binary assets, deleted later
-  files, and unchanged neighboring skills. Publish locks still need approval.
+  files, and unchanged neighboring skills. Protected packages publish through
+  merge requests that the owner merges on the website.
 - Publish another change after opening history. A stale restore must fail.
   Refresh after restoring to verify the revision persisted.

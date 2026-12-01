@@ -52,8 +52,15 @@ export function PublishChecksPanel(props: {
 	state: PublishCommitChecksState
 	locked: boolean
 }) {
+	if (props.locked) {
+		return (
+			<p css={{ margin: 0, color: colors.textMuted }}>
+				Changes to this package go through merge requests.
+			</p>
+		)
+	}
 	const { state } = props
-	const action = props.locked ? 'Promote' : 'Publish'
+	const action = 'Publish'
 	switch (state.status) {
 		case 'idle':
 			return null

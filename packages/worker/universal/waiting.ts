@@ -11,10 +11,7 @@ import {
 	type OnboardingChecklistItemId,
 } from './onboarding-process.ts'
 import { enablementMappingPauseResourceType } from './credential-contracts.ts'
-import {
-	packageApprovePublishHrefFromScope,
-	packageScopeFromNameOrOwner,
-} from './community-links.ts'
+import { packageScopeFromNameOrOwner } from './community-links.ts'
 import { orgResourcePath, orgResourcePathForAccountPath } from './org-pages.ts'
 import { routes } from './routes.ts'
 import { sessionAnalyticsAskTitle } from './session-analytics.ts'
@@ -410,13 +407,13 @@ export function buildWaitingItems(
 		items.push({
 			id: `publish-lock:${pkg.id}`,
 			kind: 'publish-lock',
-			title: `${pkg.name} is locked`,
-			why: 'Agents can push drafts, but published code does not move until you promote a commit or unlock it.',
+			title: `${pkg.name} changes are protected`,
+			why: 'Review and merge a request to publish package changes.',
 			who: 'you',
-			doLabel: 'Review lock',
+			doLabel: 'Review merge requests',
 			href: scope
-				? packageApprovePublishHrefFromScope(scope)
-				: routes.communityPackageApprovePublish.href({
+				? routes.communityPackageMergeRequests.href(scope)
+				: routes.communityPackageMergeRequests.href({
 						username: signals.username,
 						kodyId: pkg.kodyId,
 					}),

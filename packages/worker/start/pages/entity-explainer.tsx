@@ -310,7 +310,7 @@ const entityExplainerDefinitions = [
 		id: 'waiting',
 		question: 'What is waiting?',
 		paragraphs: [
-			'Waiting is the queue of things only you can clear: verify email, reconnect an MCP server, promote a locked-package publish, confirm a pending email change, or finish setup.',
+			'Waiting is the queue of things only you can clear: verify email, reconnect an MCP server, review and merge protected package changes, confirm a pending email change, or finish setup.',
 		],
 		learnMore: [
 			{ href: docHref('organizations'), label: 'Invites and organizations' },
