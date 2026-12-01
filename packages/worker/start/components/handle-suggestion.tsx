@@ -61,6 +61,7 @@ export function HandleSuggestion(props: {
 		<>
 			{' '}
 			Try{' '}
+			{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- inline text link inside a sentence of hint copy */}
 			<button
 				type="button"
 				data-testid="handle-suggestion"

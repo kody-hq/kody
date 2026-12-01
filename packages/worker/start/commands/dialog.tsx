@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Inline, stackCss } from '../components/layout.tsx'
 import { orgSlugFromPathname } from '#universal/org-pages.ts'
 import { useCallback, useId, useRef, useState } from 'react'
 import { useHotkeys, formatForDisplay } from '@tanstack/react-hotkeys'
@@ -8,7 +9,7 @@ import { useJobCommands } from './job-commands.ts'
 import type { SessionInfo } from '#client/session.ts'
 import { searchCommands } from '#start/server/command-search'
 import { toast } from '#client/toast.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { renderIcon } from '../components/icon.tsx'
 import { appHotkeys, menuResultDigits } from './hotkeys.ts'
 import { commandCatalog } from './catalog.ts'
@@ -463,16 +464,16 @@ export function CommandDialog({
 			closedby="any"
 		>
 			{confirmation ? (
-				<div css={{ padding: 24 }}>
+				<div css={[{ padding: spacing.lg }, stackCss('md')]}>
 					<h2
 						ref={confirmationHeadingRef}
 						tabIndex={-1}
-						css={{ fontSize: 18, marginTop: 0 }}
+						css={{ fontSize: 18, margin: 0 }}
 					>
 						{confirmation.title}
 					</h2>
-					<p>{confirmation.confirm}</p>
-					<div css={{ display: 'flex', gap: 8 }}>
+					<p css={{ margin: 0 }}>{confirmation.confirm}</p>
+					<Inline gap="sm">
 						<Button
 							variant="secondary"
 							size="xs"
@@ -491,7 +492,7 @@ export function CommandDialog({
 						>
 							Cancel
 						</Button>
-					</div>
+					</Inline>
 				</div>
 			) : (
 				<>
@@ -499,8 +500,8 @@ export function CommandDialog({
 						css={{
 							display: 'flex',
 							alignItems: 'center',
-							gap: 12,
-							padding: '16px 20px',
+							gap: spacing.md,
+							padding: `${spacing.md} ${spacing.lg}`,
 							borderBottom: `1px solid ${colors.border}`,
 						}}
 					>
@@ -538,8 +539,8 @@ export function CommandDialog({
 					<div
 						css={{
 							display: 'flex',
-							gap: 8,
-							padding: '10px 16px',
+							gap: spacing.sm,
+							padding: `${spacing.sm} ${spacing.md}`,
 							flexWrap: 'wrap',
 							alignItems: 'center',
 							borderBottom: `1px solid ${colors.border}`,
@@ -626,7 +627,7 @@ export function CommandDialog({
 							overflowY: 'auto',
 							maxHeight: 'min(440px, 52dvh)',
 							minHeight: 160,
-							padding: 8,
+							padding: spacing.sm,
 						}}
 					>
 						{rows.map((command, i) => (
@@ -666,7 +667,7 @@ export function CommandDialog({
 										{history[command.id]?.pinned ? (
 											<span
 												aria-label="Favorite"
-												css={{ marginLeft: 6, color: colors.primary }}
+												css={{ marginLeft: spacing.sm, color: colors.primary }}
 											>
 												★
 											</span>
@@ -702,7 +703,7 @@ export function CommandDialog({
 							</div>
 						))}
 						{rows.length === 0 ? (
-							<p css={{ padding: 24, color: colors.textMuted }}>
+							<p css={{ padding: spacing.lg, color: colors.textMuted }}>
 								{favorites
 									? 'No matching favorites. Select a result and use Favorite to save it.'
 									: loading
@@ -747,12 +748,18 @@ export function CommandDialog({
 				</>
 			)}
 			{error ? (
-				<p role="alert" css={{ padding: '0 20px', color: colors.text }}>
+				<p
+					role="alert"
+					css={{ padding: `0 ${spacing.lg}`, color: colors.text }}
+				>
 					{error}
 				</p>
 			) : null}
 			{failures.length ? (
-				<div role="status" css={{ padding: '8px 20px', fontSize: 12 }}>
+				<div
+					role="status"
+					css={{ padding: `${spacing.sm} ${spacing.lg}`, fontSize: 12 }}
+				>
 					Could not search {failures.join(', ')}.{' '}
 					<Button
 						variant="secondary"

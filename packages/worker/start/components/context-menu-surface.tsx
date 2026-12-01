@@ -40,6 +40,7 @@ export function ContextMenuButton({
 }) {
 	const open = useContext(ContextMenuOpener)
 	return (
+		// oxlint-disable-next-line kody-custom/prefer-shared-button -- draggable menu-opener primitive; the caller styles it through className
 		<button
 			type="button"
 			disabled={disabled}

@@ -52,7 +52,12 @@ import {
 	connectStatusContent,
 	connectStatusCss,
 } from './onboarding-wizard-chrome.tsx'
-import { colors, radius, typography } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	radius,
+	typography,
+	spacing,
+} from '#universal/styles/tokens.ts'
 
 type StepNavigationProps = {
 	activeStep: OnboardingWizardStepNumber
@@ -583,13 +588,13 @@ function renderConnectAgentStatus(props: {
 }
 
 const wizardPanelCss: CSSObject = {
-	marginTop: '1rem',
+	marginTop: spacing.md,
 	backgroundColor: colors.surface,
 	border: `1.5px solid ${colors.border}`,
 	borderRadius: radius.card,
-	padding: 'clamp(1.4rem, 3.5vw, 2.2rem)',
+	padding: `clamp(${spacing.lg}, 3.5vw, ${spacing.xl})`,
 	display: 'grid',
-	gap: '1.15rem',
+	gap: spacing.md,
 	minWidth: 0,
 	'& > *': { minWidth: 0 },
 }
@@ -598,7 +603,7 @@ const panelHeadCss: CSSObject = {
 	display: 'flex',
 	justifyContent: 'space-between',
 	alignItems: 'center',
-	gap: '1rem',
+	gap: spacing.md,
 	overflow: 'visible',
 	'@media (max-width: 720px)': {
 		flexDirection: 'column-reverse' as const,
@@ -607,7 +612,7 @@ const panelHeadCss: CSSObject = {
 }
 
 const panelKickerCss: CSSObject = {
-	margin: '0 0 0.35rem',
+	margin: `0 0 ${spacing.xs}`,
 	font: `700 0.78rem/1 ${typography.fontFamilyDisplay}`,
 	textTransform: 'uppercase' as const,
 	letterSpacing: '0.09em',
@@ -617,7 +622,7 @@ const panelKickerCss: CSSObject = {
 const panelTitleRowCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
-	gap: '0.65rem',
+	gap: spacing.sm,
 	flexWrap: 'wrap' as const,
 }
 
@@ -633,7 +638,7 @@ const agentSelectionMetaCss: CSSObject = {
 	display: 'grid',
 	justifyItems: 'start',
 	width: 'fit-content',
-	marginTop: '0.35rem',
+	marginTop: spacing.xs,
 	minHeight: '1.25rem',
 }
 
@@ -657,10 +662,10 @@ const panelArtCss: CSSObject = {
 	width: 'clamp(90px, 11vw, 130px)',
 	height: 'auto',
 	rotate: 'var(--tilt, 0deg)',
-	margin: '-0.4rem 0 -1.4rem',
+	margin: `calc(-1 * ${spacing.sm}) 0 calc(-1 * ${spacing.lg})`,
 	'@media (max-width: 720px)': {
 		width: 'min(34%, 130px)',
-		margin: '-0.4rem 0 0',
+		margin: `calc(-1 * ${spacing.sm}) 0 0`,
 		alignSelf: 'flex-end',
 	},
 }
@@ -684,7 +689,7 @@ const accessWinMadeCss: CSSObject = {
 	margin: 0,
 	width: 'fit-content',
 	maxWidth: '100%',
-	padding: '0.22rem 0.7rem',
+	padding: `${spacing.xs} ${spacing.sm}`,
 	borderRadius: radius.full,
 	border: `1px solid ${colors.border}`,
 	backgroundColor: colors.primarySoft,
@@ -712,7 +717,7 @@ const proofLedeCss: CSSObject = {
 
 const promptBlockCss: CSSObject = {
 	display: 'grid',
-	gap: '0.75rem',
+	gap: spacing.md,
 	width: '100%',
 	maxWidth: '68ch',
 	justifyItems: 'stretch',

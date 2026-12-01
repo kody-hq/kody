@@ -543,7 +543,7 @@ const numericCss: CSSObject = {
 }
 const rowHeaderCss: CSSObject = {
 	display: 'grid',
-	gap: '0.15rem',
+	gap: spacing.xs,
 	fontWeight: typography.fontWeight.medium,
 	minWidth: '10rem',
 }

@@ -139,7 +139,7 @@ function renderPlaceholderFillDiagram() {
 }
 
 const figureCss: CSSObject = {
-	margin: '0 0 1.6rem',
+	margin: `0 0 ${spacing.lg}`,
 	display: 'grid',
 	gap: spacing.sm,
 	'@keyframes kody-diagram-reveal-https': {
@@ -258,14 +258,14 @@ const codeCss: CSSObject = {
 }
 
 const placeholderCss: CSSObject = {
-	padding: '0 0.2em',
+	padding: `0 ${spacing.xs}`,
 	borderRadius: radius.sm,
 	background: colors.primarySoftStrong,
 	color: colors.text,
 }
 
 const maskCss: CSSObject = {
-	padding: '0 0.2em',
+	padding: `0 ${spacing.xs}`,
 	borderRadius: radius.sm,
 	background: colors.text,
 	color: colors.text,
@@ -325,8 +325,8 @@ const wireDotCss: CSSObject = {
 	top: '50%',
 	width: '0.7rem',
 	height: '0.7rem',
-	marginLeft: '-0.35rem',
-	marginTop: '-0.35rem',
+	marginLeft: `calc(-1 * ${spacing.xs})`,
+	marginTop: `calc(-1 * ${spacing.xs})`,
 	borderRadius: radius.full,
 	background: colors.primary,
 	opacity: 0,

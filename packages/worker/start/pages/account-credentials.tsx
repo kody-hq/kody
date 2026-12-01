@@ -1,5 +1,7 @@
 /** @jsxImportSource @emotion/react */
+import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
+import { formatAccessBadge } from '../components/allowed-packages-state.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { validateCredentialSearch } from '../credentials-query.ts'
 import { docHref } from '#universal/docs-nav.ts'
@@ -131,7 +133,7 @@ function hostsLabel(hosts: ReadonlyArray<string>) {
 	const [first, ...rest] = hosts
 	return rest.length > 0 ? `${first} +${rest.length}` : (first ?? '—')
 }
-function packageLabel(
+function renderAccessCell(
 	credential: CredentialListItem,
 	packagesById: ReadonlyMap<
 		string,
@@ -141,13 +143,18 @@ function packageLabel(
 	>,
 ) {
 	const name = (id: string) => packagesById.get(id)?.kodyId ?? id
-	if (credential.packageId)
-		return `Package value · ${name(credential.packageId)}`
-	const [first, ...rest] = credential.lockedToPackageIds
-	if (!first) return '—'
-	return rest.length > 0
-		? `Locked to ${name(first)} +${rest.length}`
-		: `Locked to ${name(first)}`
+	if (credential.packageId) {
+		return (
+			<span css={clampedCellCss}>
+				{`Package value · ${name(credential.packageId)}`}
+			</span>
+		)
+	}
+	const count = credential.lockedToPackageIds.length
+	if (count > 0) {
+		return <Badge tone="neutral">{formatAccessBadge(count)}</Badge>
+	}
+	return <span css={{ color: colors.textMuted }}>Any package</span>
 }
 /**
  * Vault bindings are not a credential kind, so kind, owner, and package-scope
@@ -382,6 +389,7 @@ export function AccountCredentialsRoute({
 								listHref: credentialsRoute.buildListHref(search, currentHref),
 								teamOrg,
 								packagesById,
+								packages,
 								orgSlug,
 								localReads: payload?.selectedLocalReads ?? null,
 								localReadsUnavailableFor:
@@ -516,7 +524,7 @@ export function AccountCredentialsRoute({
 					{ key: 'kind', label: 'Kind' },
 					...(teamOrg ? [{ key: 'owner', label: 'Owner' }] : []),
 					{ key: 'hosts', label: 'Hosts' },
-					{ key: 'package', label: 'Packages' },
+					{ key: 'package', label: 'Access' },
 					{ key: 'status', label: 'Status' },
 				]}
 				rows={shown.map((credential) => ({
@@ -543,11 +551,7 @@ export function AccountCredentialsRoute({
 						hosts: (
 							<span css={clampedCellCss}>{hostsLabel(credential.hosts)}</span>
 						),
-						package: (
-							<span css={clampedCellCss}>
-								{packageLabel(credential, packagesById)}
-							</span>
-						),
+						package: renderAccessCell(credential, packagesById),
 						status: (
 							<span
 								title={credential.statusMessage ?? undefined}

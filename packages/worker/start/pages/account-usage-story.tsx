@@ -190,7 +190,7 @@ const activityTileCss: CSSObject = {
 		boxShadow: 'none',
 	},
 	display: 'grid',
-	gap: '0.25rem',
+	gap: spacing.xs,
 	padding: `${spacing.sm} ${spacing.md}`,
 	minWidth: 0,
 }
@@ -226,7 +226,7 @@ const meterListCss: CSSObject = {
 
 const meterRowCss: CSSObject = {
 	display: 'grid',
-	gap: '0.4rem',
+	gap: spacing.sm,
 }
 
 const meterHeadCss: CSSObject = {

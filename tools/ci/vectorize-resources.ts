@@ -283,13 +283,15 @@ export async function ensureVectorizeIndex(
 ) {
 	if (input.dryRun) {
 		console.error(`[dry-run] ensure Vectorize index: ${input.name}`)
-		return { name: input.name }
+		return { name: input.name, created: false }
 	}
+	let created = false
 	try {
 		if (await vectorizeIndexExists(input, input.name)) {
 			console.error(`Vectorize index exists: ${input.name}`)
 		} else {
 			await createVectorizeIndex(input, input.name)
+			created = true
 		}
 		// Wait even when GET already succeeded: metadata_index/list can still
 		// answer 410 briefly after create/recreate on a recycled preview name.
@@ -302,6 +304,7 @@ export async function ensureVectorizeIndex(
 				/kept returning 404\/410/.test(message)
 			if (!persistentGone) throw error
 			await recreateVectorizeIndexOnce(input)
+			created = true
 			await configureVectorizeIndexWhenReady(input, input.name)
 		}
 	} catch (error) {
@@ -315,7 +318,7 @@ export async function ensureVectorizeIndex(
 			{ cause: error },
 		)
 	}
-	return { name: input.name }
+	return { name: input.name, created }
 }
 
 /**

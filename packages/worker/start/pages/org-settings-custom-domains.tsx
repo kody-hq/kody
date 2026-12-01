@@ -114,7 +114,7 @@ export function OrgSettingsCustomDomains({
 									</div>
 									<span css={identityDetailCss}>
 										{row.bindingKind === 'app'
-											? 'One public app at /'
+											? 'One app at /'
 											: 'Private apps at /packages/…'}
 									</span>
 									{row.status.reason ? (
@@ -226,9 +226,7 @@ export function OrgSettingsCustomDomains({
 							}
 						>
 							<option value="org">Org (private apps at /packages/…)</option>
-							<option value="app">
-								App (one public internet-visible app at /)
-							</option>
+							<option value="app">App (one app at /)</option>
 						</Select>
 					</Field>
 					{bindingKind === 'app' ? (
@@ -279,7 +277,6 @@ const mutedCopyCss: CSSObject = {
 const formCss: CSSObject = {
 	display: 'grid',
 	gap: spacing.lg,
-	marginTop: spacing.md,
 }
 
 const handleValueCss: CSSObject = {
@@ -295,7 +292,7 @@ const identityDetailCss: CSSObject = {
 
 const hostnameListCss: CSSObject = {
 	listStyle: 'none',
-	margin: `${spacing.md} 0 0`,
+	margin: 0,
 	padding: 0,
 	display: 'grid',
 	gap: spacing.md,
@@ -314,7 +311,7 @@ const hostnameRowCss: CSSObject = {
 
 const hostnameMetaCss: CSSObject = {
 	display: 'grid',
-	gap: '0.2rem',
+	gap: spacing.xs,
 	minWidth: 0,
 }
 

@@ -968,7 +968,8 @@ change to these decisions here so future agents do not relitigate them.
   cache (`packages/worker/src/identity/background-mcp-user.ts`), so a triggered
   run that calls a site-admin capability also re-reads the role for the person
   it acts for from D1, and every such call writes an `admin` audit row naming
-  the trigger type and id. See
+  the trigger type and id. A package app's site-admin call is checked the same
+  way against its publisher's live role (ADR 0104). See
   [Site-admin capabilities from triggered runs](./architecture/authorization.md#site-admin-capabilities-from-triggered-runs).
 - **Package inbound webhook replay protection is opt-in.** HMAC over the raw
   body without a `replay` declaration does not bind a timestamp or delivery id,

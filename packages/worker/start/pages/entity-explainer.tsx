@@ -1,16 +1,17 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { useCloseOnNavigation } from '../components/close-on-navigation.ts'
 import { dismissOpenPopoverPanel } from '#client/popover-open.ts'
 import type { CSSObject } from '@emotion/react'
 import { SiteLink } from '../components/site-link.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { docHref } from '#universal/docs-nav.ts'
-import { hoverMq, getSquircleCss } from '#universal/styles/style-primitives.ts'
 import {
 	colors,
 	radius,
 	shadows,
 	typography,
+	spacing,
 } from '#universal/styles/tokens.ts'
 
 type EntityExplainerLink = {
@@ -416,7 +417,10 @@ export function EntityExplainer(props: EntityExplainerProps) {
 		const titleId = `${panelId}-title`
 		return (
 			<>
-				<button
+				<Button
+					size="md"
+					variant="ghost"
+					iconOnly
 					type="button"
 					popoverTarget={panelId}
 					aria-label={copy.question}
@@ -424,7 +428,7 @@ export function EntityExplainer(props: EntityExplainerProps) {
 					css={entityExplainerButtonCss}
 				>
 					{renderIcon('information', { size: '1.35rem' })}
-				</button>
+				</Button>
 				<div
 					ref={closeOnNavigation}
 					id={panelId}
@@ -458,30 +462,8 @@ export function EntityExplainer(props: EntityExplainerProps) {
 }
 
 const entityExplainerButtonCss: CSSObject = {
-	display: 'inline-flex',
-	flex: 'none',
-	alignItems: 'center',
-	justifyContent: 'center',
-	width: '2.75rem',
-	height: '2.75rem',
-	marginInline: '-0.2rem',
-	padding: 0,
-	border: 'none',
-	...getSquircleCss('md'),
-	background: 'transparent',
-	color: colors.textMuted,
-	cursor: 'pointer',
+	marginInline: `calc(-1 * ${spacing.xs})`,
 	anchorName: entityExplainerAnchor,
-	[hoverMq]: {
-		'&:hover': {
-			color: colors.text,
-			backgroundColor: colors.primarySoft,
-		},
-	},
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: '2px',
-	},
 }
 
 const entityExplainerPanelCss: CSSObject = {
@@ -493,9 +475,9 @@ const entityExplainerPanelCss: CSSObject = {
 	width: 'min(28rem, calc(100vw - 2.5rem))',
 	maxHeight: 'min(70dvh, 24rem)',
 	overflow: 'auto',
-	gap: '0.7rem',
-	margin: '0.45rem',
-	padding: '1rem 1.1rem',
+	gap: spacing.sm,
+	margin: spacing.sm,
+	padding: `${spacing.md} ${spacing.md}`,
 	border: `1px solid ${colors.border}`,
 	borderRadius: radius.lg,
 	background: colors.surface,

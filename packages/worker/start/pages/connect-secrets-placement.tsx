@@ -65,7 +65,7 @@ const rowCss: CSSObject = {
 	flexWrap: 'wrap',
 	alignItems: 'baseline',
 	columnGap: spacing.sm,
-	rowGap: '0.15rem',
+	rowGap: spacing.xs,
 }
 const statusCss: CSSObject = {
 	color: colors.textMuted,
@@ -78,7 +78,7 @@ const summaryCss: CSSObject = {
 }
 const warningCss: CSSObject = {
 	display: 'grid',
-	gap: '0.35rem',
+	gap: spacing.xs,
 	padding: spacing.md,
 	borderRadius: radius.md,
 	border: `1px solid ${colors.warning}`,

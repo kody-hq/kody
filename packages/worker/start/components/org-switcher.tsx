@@ -34,7 +34,12 @@ import {
 import { routes } from '#universal/routes.ts'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { signOut } from '#start/server/security-mutations'
-import { colors, radius, transitions } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	radius,
+	transitions,
+	spacing,
+} from '#universal/styles/tokens.ts'
 import { hoverMq } from '#universal/styles/style-primitives.ts'
 function LogoutRow({ menu = false }: { menu?: boolean }) {
 	const queryClient = useQueryClient()
@@ -47,6 +52,7 @@ function LogoutRow({ menu = false }: { menu?: boolean }) {
 		},
 	})
 	const button = (
+		// oxlint-disable-next-line kody-custom/prefer-shared-button -- switcher menu row, rendered inside MenuItem like the other rows
 		<button
 			type="submit"
 			disabled={mutation.isPending}
@@ -428,8 +434,8 @@ const accountMenuButtonCss = {
 
 const accountMenuIdentityCss = {
 	display: 'grid',
-	gap: '0.15rem',
-	padding: '0.5rem 0.6rem 0.6rem',
+	gap: spacing.xs,
+	padding: `${spacing.sm} ${spacing.sm} ${spacing.sm}`,
 	borderBottom: `1px solid ${colors.border}`,
 	minWidth: 0,
 }
@@ -437,5 +443,5 @@ const accountMenuIdentityCss = {
 const switcherAccountListCss = {
 	display: 'grid',
 	gap: '0.1rem',
-	paddingTop: '0.35rem',
+	paddingTop: spacing.xs,
 }

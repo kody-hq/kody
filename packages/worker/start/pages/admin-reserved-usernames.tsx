@@ -23,6 +23,8 @@ import {
 } from './account-management-components.tsx'
 import { Input, Textarea } from '../components/input.tsx'
 type ActionState = 'idle' | 'adding' | 'removing'
+const builtInPreviewCount = 60
+
 export function AdminReservedUsernamesPage(props: {
 	payload: AdminReservedUsernamesLoaderData
 	currentHref: string
@@ -107,10 +109,14 @@ export function AdminReservedUsernamesPage(props: {
 	const pending = false
 	const status: string = 'ready'
 	const isMutating = actionState !== 'idle'
+	const [showAllBuiltIn, setShowAllBuiltIn] = useState(false)
 	const normalizedQuery = builtInQuery.trim().toLowerCase()
-	const visibleBuiltIn = normalizedQuery
+	const matchingBuiltIn = normalizedQuery
 		? builtIn.filter((name) => name.includes(normalizedQuery))
 		: builtIn
+	const visibleBuiltIn = showAllBuiltIn
+		? matchingBuiltIn
+		: matchingBuiltIn.slice(0, builtInPreviewCount)
 	return (
 		<AccountManagementShell
 			layout="list"
@@ -172,7 +178,13 @@ export function AdminReservedUsernamesPage(props: {
 						No registered usernames collide with the effective reserved set.
 					</p>
 				) : null}
-				<div css={{ display: 'grid', gap: spacing.sm }}>
+				<div
+					css={{
+						display: 'grid',
+						gridTemplateColumns: 'minmax(0, 1fr)',
+						gap: spacing.sm,
+					}}
+				>
 					{conflicts.map((conflict) => (
 						<div
 							key={conflict.stableUserId}
@@ -181,6 +193,8 @@ export function AdminReservedUsernamesPage(props: {
 								justifyContent: 'space-between',
 								gap: spacing.md,
 								flexWrap: 'wrap',
+								minWidth: 0,
+								'& > *': { minWidth: 0, maxWidth: '100%' },
 							}}
 						>
 							<strong>{conflict.username}</strong>
@@ -323,7 +337,7 @@ export function AdminReservedUsernamesPage(props: {
 					/>
 				</Field>
 				<p css={{ color: colors.textMuted, margin: 0 }}>
-					{visibleBuiltIn.length} of {builtIn.length} names
+					{matchingBuiltIn.length} of {builtIn.length} names
 				</p>
 				<ul
 					css={{
@@ -347,6 +361,21 @@ export function AdminReservedUsernamesPage(props: {
 						</li>
 					))}
 				</ul>
+				{matchingBuiltIn.length > builtInPreviewCount ? (
+					<div>
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							aria-expanded={showAllBuiltIn}
+							onClick={() => setShowAllBuiltIn((value) => !value)}
+						>
+							{showAllBuiltIn
+								? 'Show fewer'
+								: `Show all (${matchingBuiltIn.length})`}
+						</Button>
+					</div>
+				) : null}
 			</section>
 		</AccountManagementShell>
 	)

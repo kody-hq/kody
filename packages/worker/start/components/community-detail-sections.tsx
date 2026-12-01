@@ -9,7 +9,7 @@ import type { ReactNode } from 'react'
 import { CopyTextButton } from './copy-text-button.tsx'
 import { routes } from '#universal/routes.ts'
 
-import { colors, transitions } from '#universal/styles/tokens.ts'
+import { colors, transitions, spacing } from '#universal/styles/tokens.ts'
 import {
 	getSurfaceCardCss,
 	packageDetailPageCss,
@@ -245,7 +245,7 @@ export const detailArticleCss = packageDetailPageCss
 const backLinkCss = {
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '0.4rem',
+	gap: spacing.sm,
 	fontSize: '0.95rem',
 	fontWeight: 550,
 	color: colors.primaryText,
@@ -256,7 +256,7 @@ const backLinkCss = {
 } satisfies CSSObject
 
 const missingHeadCss = {
-	marginTop: '1.8rem',
+	marginTop: spacing.xl,
 	'& h1': {
 		margin: 0,
 		fontSize: 'clamp(1.7rem, 4vw, 2.4rem)',
@@ -265,7 +265,7 @@ const missingHeadCss = {
 		lineHeight: 1.05,
 	},
 	'& p': {
-		margin: '0.9rem 0 0',
+		margin: `${spacing.md} 0 0`,
 		color: colors.textMuted,
 	},
 } satisfies CSSObject
@@ -279,7 +279,7 @@ const detailSectionCss = {
 		letterSpacing: '-0.016em',
 	},
 	'& > p': {
-		margin: '0.6rem 0 0',
+		margin: `${spacing.sm} 0 0`,
 		color: colors.textMuted,
 		fontSize: '0.98rem',
 		maxWidth: '56ch',
@@ -292,7 +292,7 @@ const detailSectionCss = {
 } satisfies CSSObject
 
 const sectionActionCss = {
-	marginTop: '1.1rem',
+	marginTop: spacing.md,
 } satisfies CSSObject
 
 /** Keeps the hidden status region out of the parent grid until there is content. */
@@ -300,7 +300,7 @@ const liveRegionOnlyCss = { display: 'contents' } satisfies CSSObject
 
 const installStripCss = {
 	display: 'grid',
-	gap: '0.75rem',
+	gap: spacing.md,
 } satisfies CSSObject
 
 const nextStepsCardCss = mergeCss(getSurfaceCardCss(), {
@@ -315,18 +315,18 @@ const nextStepsCardCss = mergeCss(getSurfaceCardCss(), {
 
 const buttonRowCss = {
 	display: 'flex',
-	gap: '0.5rem',
+	gap: spacing.sm,
 	flexWrap: 'wrap' as const,
 } satisfies CSSObject
 
 const errorTextCss = {
-	margin: '0.8rem 0 0',
+	margin: `${spacing.md} 0 0`,
 	color: colors.error,
 	fontSize: '0.95rem',
 } satisfies CSSObject
 
 const mutedTextCss = {
-	margin: '0.8rem 0 0',
+	margin: `${spacing.md} 0 0`,
 	color: colors.textMuted,
 	fontSize: '0.95rem',
 } satisfies CSSObject
@@ -338,8 +338,8 @@ const readmeHeadingRowCss = {
 	display: 'flex',
 	alignItems: 'baseline',
 	justifyContent: 'space-between',
-	gap: '1rem',
-	paddingBottom: '0.9rem',
+	gap: spacing.md,
+	paddingBottom: spacing.md,
 	borderBottom: `1px solid ${colors.border}`,
 	'& > h2': {
 		margin: 0,
@@ -360,7 +360,7 @@ const agentsDocsLinkCss = {
 const readmeProseCss = mergeCss(proseCss, {
 	marginTop: '1.4rem',
 	'& h3': {
-		margin: '1.8rem 0 0',
+		margin: `${spacing.xl} 0 0`,
 		fontSize: '1.15rem',
 		fontWeight: 720,
 		letterSpacing: '-0.01em',
@@ -394,17 +394,17 @@ const reportDisclosureCss = {
 } satisfies CSSObject
 
 const reportFormCss = {
-	marginTop: '1.3rem',
+	marginTop: spacing.lg,
 	maxWidth: '34rem',
 	display: 'grid',
-	gap: '1rem',
+	gap: spacing.md,
 	justifyItems: 'start',
 } satisfies CSSObject
 
 const reportFieldCss = {
 	width: '100%',
 	display: 'grid',
-	gap: '0.45rem',
+	gap: spacing.sm,
 	'& > span': {
 		fontSize: '0.92rem',
 		fontWeight: 600,
@@ -413,7 +413,7 @@ const reportFieldCss = {
 } satisfies CSSObject
 
 const reportLoginNoteCss = {
-	margin: '1.3rem 0 0',
+	margin: `${spacing.lg} 0 0`,
 	color: colors.textMuted,
 	fontSize: '0.98rem',
 } satisfies CSSObject

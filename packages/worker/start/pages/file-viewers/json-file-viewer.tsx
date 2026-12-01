@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../../components/button.tsx'
 import { FileAnchorContext } from '../file-anchor-context.ts'
 import { FileAnchorMarker } from '../file-anchor-markers.tsx'
 import { WorkspaceFileStatus } from '../workspace-file-status.tsx'
@@ -15,25 +16,10 @@ import type {
 	JsonRequest,
 	JsonResponse,
 } from '#universal/json-preview.ts'
-import { colors } from '#universal/styles/tokens.ts'
-import {
-	getButtonCss,
-	getSquircleCss,
-} from '#universal/styles/style-primitives.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { LoadingIndicator } from '../../components/loading-indicator.tsx'
-const control = {
-	...getButtonCss({ variant: 'secondary', size: 'lg' }),
-	padding: '4px 8px',
-	minHeight: 28,
-	fontSize: 12,
-	...getSquircleCss('xs'),
-	boxShadow: 'none',
-	'&[aria-pressed=true]': {
-		background: colors.primarySoft,
-		color: colors.text,
-		fontWeight: 600,
-	},
-	'@media (pointer: coarse)': { minHeight: 36 },
+const pressedCss = {
+	'&[aria-pressed=true]': { background: colors.primarySoft, fontWeight: 600 },
 } as const
 const syntax = {
 	key: 'light-dark(#7b2480, #d9a5e8)',
@@ -284,17 +270,19 @@ export default function JsonFileViewer({
 				css={{
 					display: 'flex',
 					alignItems: 'center',
-					gap: 4,
+					gap: spacing.xs,
 					flexWrap: 'wrap',
 					flexShrink: 0,
-					padding: '5px 12px',
+					padding: `${spacing.xs} ${spacing.md}`,
 					borderBottom: `1px solid ${colors.borderSubtle}`,
 				}}
 			>
 				{(['tree', 'raw'] as const).map((value) => (
-					<button
+					<Button
 						key={value}
-						css={control}
+						variant="secondary"
+						size="xs"
+						css={pressedCss}
 						aria-pressed={mode === value}
 						disabled={value === 'tree' && !!invalid}
 						onClick={() => {
@@ -303,24 +291,20 @@ export default function JsonFileViewer({
 						}}
 					>
 						{value === 'tree' ? 'Tree' : 'Raw'}
-					</button>
+					</Button>
 				))}
 				<span css={{ flex: 1 }} />
-				<a
-					css={{ ...control, textDecoration: 'none' }}
-					href={download}
-					download
-				>
+				<Button variant="secondary" size="xs" href={download} download>
 					Download
-				</a>
+				</Button>
 			</div>
 			{invalid && (
 				<p
 					role="alert"
 					css={{
 						fontSize: 12,
-						margin: '8px 12px',
-						padding: '8px 10px',
+						margin: `${spacing.sm} ${spacing.md}`,
+						padding: `${spacing.sm} ${spacing.sm}`,
 						border: `1px solid ${colors.border}`,
 						borderRadius: 6,
 						color: colors.danger,
@@ -365,7 +349,7 @@ export default function JsonFileViewer({
 										transform: `translateY(${item.start}px)`,
 										height: 26,
 										whiteSpace: 'pre',
-										paddingRight: 16,
+										paddingRight: spacing.md,
 									}}
 								>
 									<span
@@ -374,7 +358,7 @@ export default function JsonFileViewer({
 											display: 'inline-block',
 											width: 56,
 											textAlign: 'right',
-											paddingRight: 16,
+											paddingRight: spacing.md,
 											color: colors.textMuted,
 											userSelect: 'none',
 										}}
@@ -394,10 +378,11 @@ export default function JsonFileViewer({
 						const { node, depth, parent, more } = rows[item.index]!
 						if (more)
 							return (
-								<button
+								<Button
 									key={item.key}
+									variant="secondary"
+									size="xs"
 									css={{
-										...control,
 										position: 'absolute',
 										top: item.start,
 										left: depth * 18 + 12,
@@ -411,7 +396,7 @@ export default function JsonFileViewer({
 										500,
 										node.count - (children.get(node.id)?.length ?? 0),
 									)}
-								</button>
+								</Button>
 							)
 						const open = expanded.has(node.id)
 						return (
@@ -483,7 +468,7 @@ export default function JsonFileViewer({
 									transform: `translateY(${item.start}px)`,
 									height: 26,
 									paddingLeft: 12 + depth * 18,
-									paddingRight: 16,
+									paddingRight: spacing.md,
 									minWidth: '100%',
 									boxSizing: 'border-box',
 									whiteSpace: 'pre',

@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { stackCss } from './layout.tsx'
+import { Button } from './button.tsx'
 import {
 	createContext,
 	useContext,
@@ -13,7 +15,7 @@ import { saveFile } from '#start/server/files'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { detectFileMediaType } from '#universal/file-viewers.ts'
 import { fileByteLimit, fileMediaTypeSchema } from '#universal/files.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { uploadFetch } from './upload-fetch.ts'
 import { renderIcon } from './icon.tsx'
 import { LoadingIndicator } from './loading-indicator.tsx'
@@ -58,15 +60,6 @@ export function useWorkspaceUploads() {
 }
 const activeStatus = (status: Status) =>
 	['queued', 'preparing', 'uploading', 'saving'].includes(status)
-const action = {
-	border: 0,
-	background: 'transparent',
-	color: colors.text,
-	cursor: 'pointer',
-	padding: '4px 7px',
-	borderRadius: 4,
-	'&:hover': { background: colors.borderSubtle },
-}
 export function WorkspaceUploads({ children }: { children: ReactNode }) {
 	const [open, setOpen] = useState(true)
 	const router = useRouter(),
@@ -159,22 +152,15 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 						css={{
 							display: 'flex',
 							alignItems: 'center',
-							gap: 6,
-							padding: '9px 10px',
+							gap: spacing.sm,
+							padding: `${spacing.sm} ${spacing.sm}`,
 						}}
 					>
-						<button
+						<Button
 							type="button"
-							css={{
-								...action,
-								flex: 1,
-								minHeight: 30,
-								display: 'flex',
-								alignItems: 'center',
-								justifyContent: 'space-between',
-								gap: 8,
-								fontWeight: 600,
-							}}
+							variant="ghost"
+							size="sm"
+							css={{ flex: 1, justifyContent: 'space-between' }}
 							aria-label={open ? 'Minimize uploads' : 'Show uploads'}
 							aria-expanded={open}
 							onClick={() => setOpen(!open)}
@@ -183,11 +169,12 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 							{renderIcon(open ? 'chevron-down' : 'chevron-up', {
 								size: '16px',
 							})}
-						</button>
+						</Button>
 						{!running && canClear && (
-							<button
+							<Button
 								type="button"
-								css={action}
+								variant="ghost"
+								size="xs"
 								onClick={() =>
 									setJobs((items) =>
 										items.filter(
@@ -199,7 +186,7 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 								}
 							>
 								Clear
-							</button>
+							</Button>
 						)}
 					</div>
 					{open && (
@@ -214,11 +201,18 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 								<div
 									key={job.id}
 									css={{
-										padding: '10px 12px',
+										...stackCss('xs'),
+										padding: `${spacing.sm} ${spacing.md}`,
 										'& + &': { borderTop: `1px solid ${colors.borderSubtle}` },
 									}}
 								>
-									<div css={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+									<div
+										css={{
+											display: 'flex',
+											gap: spacing.sm,
+											alignItems: 'center',
+										}}
+									>
 										<div css={{ minWidth: 0, flex: 1 }}>
 											<div
 												css={{
@@ -259,19 +253,22 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 											/>
 										)}
 										{activeStatus(job.status) && (
-											<button
-												css={action}
+											<Button
+												variant="ghost"
+												size="xs"
+												iconOnly
 												aria-label={`Cancel ${job.name}`}
 												onClick={() => cancel(job.id)}
 											>
 												×
-											</button>
+											</Button>
 										)}
 										{job.status === 'failed' &&
 											job.file &&
 											job.size <= fileByteLimit && (
-												<button
-													css={action}
+												<Button
+													variant="ghost"
+													size="xs"
 													onClick={() =>
 														patch(job.id, {
 															status: 'queued',
@@ -281,11 +278,14 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 													}
 												>
 													Retry
-												</button>
+												</Button>
 											)}
 										{job.status === 'complete' && (
-											<a
-												css={{ ...action, textDecoration: 'none' }}
+											<Button
+												reloadDocument
+												variant="ghost"
+												size="xs"
+
 												href={`/@${job.org}/-/files?file=${job.id}`}
 												onClick={(event) => {
 													if (
@@ -303,13 +303,13 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 												}}
 											>
 												Open
-											</a>
+											</Button>
 										)}
 									</div>
 									{job.status === 'failed' && job.error && (
 										<p
 											css={{
-												margin: '5px 0 0',
+												margin: 0,
 												color: colors.danger,
 												overflowWrap: 'anywhere',
 											}}
@@ -325,7 +325,6 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 											css={{
 												width: '100%',
 												height: 4,
-												marginTop: 6,
 												accentColor: colors.primary,
 											}}
 										/>

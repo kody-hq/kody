@@ -3334,7 +3334,7 @@ export const capabilityManifest = {
 				{
 					"name": "usageByPackageGet",
 					"domain": "account",
-					"description": "Read the current UTC month past-include credit attribution for the org this connection is bound to (personal or team) by package (Where it went): Worker compute and Rows read credits only — not execute, jobs, or package exports. Optional packageId returns that package’s slice of the same period breakdown. Another org’s internal app that this org’s people visited shows up named as shared by its owner (this org paid for that metered work); in a publisher’s Visitors list, visitors from other orgs are flagged billedToVisitorOrg with no credits charged here. adHocConnections splits Ad hoc worker starts by connection so you can see which agent or token runs the most fresh code.",
+					"description": "Read the current UTC month credit attribution (credits beyond the included amount) for the org this connection is bound to (personal or team) by package (Where it went): Worker compute and Rows read credits only (not execute, jobs, or package exports). Optional packageId returns that package’s slice of the same period breakdown. Another org’s internal app that this org’s people visited shows up named as shared by its owner (this org paid for that metered work); in a publisher’s Visitors list, visitors from other orgs are flagged billedToVisitorOrg with no credits charged here. adHocConnections splits Ad hoc worker starts by connection so you can see which agent or token runs the most fresh code.",
 					"keywords": [
 						"account",
 						"usage",
@@ -15488,6 +15488,202 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminCredentialAttributionLogReportOutput = {\n\tsinceDay: string\n\ttotals: Array<{\n\tkind: string\n\tsurface: string\n\tpattern: string\n\trows: number\n\tobservations: number\n\towners: number\n\tcredentials: number\n}>\n\t/** Largest groups first, capped. */\n\tpackages: Array<{\n\tkind: string\n\tsurface: string\n\tpattern: string\n\trunPackageId: string\n\tboundPackageId: string\n\tchangedIntrinsics: string\n\tobservations: number\n\towners: number\n\tcredentials: number\n\tfirstSeenAt: string\n\tlastSeenAt: string\n}>\n\tpackagesTruncated: boolean\n}"
 				},
 				{
+					"name": "adminAppDbStorageReport",
+					"domain": "admin",
+					"description": "Read-only APP_DB storage report: total D1 file size, the largest tables by bytes, and how close the database is to the 2 GB and 4 GB storage alerts and the 4.5 GB disaster recovery refusal. Uses dbstat when D1 allows it, otherwise estimates table bytes from row counts and sampled row lengths and says so. Table names and sizes only. Writes nothing.",
+					"keywords": [
+						"admin",
+						"d1",
+						"app_db",
+						"storage",
+						"size",
+						"tables"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"limit": {
+								"description": "Largest tables to return (default 20, max 100).",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 100
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"measuredAt": {
+								"type": "string"
+							},
+							"totalBytes": {
+								"anyOf": [
+									{
+										"type": "number",
+										"minimum": 0
+									},
+									{
+										"type": "null"
+									}
+								],
+								"description": "D1 database file size in bytes."
+							},
+							"totalSource": {
+								"type": "string",
+								"enum": [
+									"d1_meta_size_after",
+									"unavailable"
+								]
+							},
+							"tableSizeSource": {
+								"type": "string",
+								"enum": [
+									"dbstat",
+									"estimated"
+								],
+								"description": "dbstat: page bytes per table including indexes. estimated: row count times average sampled row length, without indexes (D1 refused dbstat)."
+							},
+							"dbstatError": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"tableCount": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"tables": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"name": {
+											"type": "string"
+										},
+										"bytes": {
+											"type": "number",
+											"minimum": 0
+										},
+										"rows": {
+											"anyOf": [
+												{
+													"type": "integer",
+													"minimum": 0,
+													"maximum": 9007199254740991
+												},
+												{
+													"type": "null"
+												}
+											]
+										}
+									},
+									"required": [
+										"name",
+										"bytes",
+										"rows"
+									],
+									"additionalProperties": false
+								},
+								"description": "Largest tables first."
+							},
+							"thresholds": {
+								"type": "object",
+								"properties": {
+									"warnBytes": {
+										"type": "number",
+										"minimum": 0
+									},
+									"actBytes": {
+										"type": "number",
+										"minimum": 0
+									},
+									"drRefusalBytes": {
+										"type": "number",
+										"minimum": 0
+									}
+								},
+								"required": [
+									"warnBytes",
+									"actBytes",
+									"drRefusalBytes"
+								],
+								"additionalProperties": false
+							},
+							"percentOf": {
+								"type": "object",
+								"properties": {
+									"warn": {
+										"anyOf": [
+											{
+												"type": "number",
+												"minimum": 0
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"act": {
+										"anyOf": [
+											{
+												"type": "number",
+												"minimum": 0
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"drRefusal": {
+										"anyOf": [
+											{
+												"type": "number",
+												"minimum": 0
+											},
+											{
+												"type": "null"
+											}
+										]
+									}
+								},
+								"required": [
+									"warn",
+									"act",
+									"drRefusal"
+								],
+								"additionalProperties": false
+							}
+						},
+						"required": [
+							"measuredAt",
+							"totalBytes",
+							"totalSource",
+							"tableSizeSource",
+							"dbstatError",
+							"tableCount",
+							"tables",
+							"thresholds",
+							"percentOf"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminAppDbStorageReportInput = {\n\t/** Largest tables to return (default 20, max 100). */\n\tlimit?: number\n}",
+					"outputTypeDefinition": "type AdminAppDbStorageReportOutput = {\n\tmeasuredAt: string\n\t/** D1 database file size in bytes. */\n\ttotalBytes: number | null\n\ttotalSource: \"d1_meta_size_after\" | \"unavailable\"\n\t/** dbstat: page bytes per table including indexes. estimated: row count times average sampled row length, without indexes (D1 refused dbstat). */\n\ttableSizeSource: \"dbstat\" | \"estimated\"\n\tdbstatError: string | null\n\ttableCount: number\n\t/** Largest tables first. */\n\ttables: Array<{\n\tname: string\n\tbytes: number\n\trows: number | null\n}>\n\tthresholds: {\n\twarnBytes: number\n\tactBytes: number\n\tdrRefusalBytes: number\n}\n\tpercentOf: {\n\twarn: number | null\n\tact: number | null\n\tdrRefusal: number | null\n}\n}"
+				},
+				{
 					"name": "adminListedPackageCredentialUseDetail",
 					"domain": "admin",
 					"description": "Read-only detail for one package on a credential's allowed packages list: which credentials list it and whether each has the same owner as the package, and, in the stored bundles that read fetch through the global object, how many refer to a listed credential by placeholder, to any credential by placeholder, or call a credential client. Counts and booleans only: no source text, names or values. Writes nothing. Resume with nextOffset until null and add the counts.",
@@ -22504,7 +22700,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminCreditWalletGet",
 					"domain": "admin",
-					"description": "Deprecated: use adminOrgGet with an org handle. Read one account’s prepaid credit wallet: balance, whether it is on the credit-eligible Pro plan, whether usage past the include runs on credits, and the 20 most recent ledger entries (top-ups, auto-refills, debits, and admin grants with the granting admin and note).",
+					"description": "Deprecated: use adminOrgGet with an org handle. Read one account’s prepaid credit wallet: balance, whether it is on the credit-eligible Pro plan, whether usage beyond your included amount runs on credits, and the 20 most recent ledger entries (top-ups, auto-refills, debits, and admin grants with the granting admin and note).",
 					"keywords": [
 						"admin",
 						"credits",
@@ -22575,7 +22771,7 @@ export const capabilityManifest = {
 							},
 							"unlocked": {
 								"type": "boolean",
-								"description": "True when eligible with a positive balance, so usage past the include runs on credits. False on an eligible wallet means usage past the include stops."
+								"description": "True when eligible with a positive balance, so usage beyond your included amount runs on credits. False on an eligible wallet means usage beyond your included amount stops."
 							},
 							"balanceMicroUsd": {
 								"type": "integer",
@@ -22651,7 +22847,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminCreditWalletGetInput = {\n\t/** Stable users.stable_user_id. */\n\tstableUserId?: string\n\t/** Recipient account email. */\n\temail?: string\n\t/** Recipient username. */\n\tusername?: string\n}",
-					"outputTypeDefinition": "type AdminCreditWalletGetOutput = {\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tplan: \"free\" | \"standard\" | \"pro\" | \"max\"\n\t/** True when the effective plan is Pro and the account is credit-eligible (purchasable Pro subscription or admin eligibility): usage past the Pro include runs on credits (debited, up to the credits ceiling) and stops at the include when the balance is $0 or less. Otherwise the balance is held without being used. */\n\teligible: boolean\n\t/** Admin-set eligibility (adminCreditEligibilitySet). Only counts while the effective plan is Pro. */\n\tadminCreditsEligible: boolean\n\t/** True when eligible with a positive balance, so usage past the include runs on credits. False on an eligible wallet means usage past the include stops. */\n\tunlocked: boolean\n\t/** Balance in micro-USD (1 USD = 1,000,000). May dip below 0. */\n\tbalanceMicroUsd: number\n\trecent: Array<{\n\tid: string\n\tkind: \"top_up\" | \"auto_refill\" | \"admin_grant\" | \"debit\"\n\tamountMicroUsd: number\n\tdescription: string\n\tcreatedAt: string\n\t/** Admin who granted (admin_grant entries only). */\n\tgrantedByUsername: string | null\n\tnote: string | null\n}>\n}"
+					"outputTypeDefinition": "type AdminCreditWalletGetOutput = {\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tplan: \"free\" | \"standard\" | \"pro\" | \"max\"\n\t/** True when the effective plan is Pro and the account is credit-eligible (purchasable Pro subscription or admin eligibility): usage past the Pro include runs on credits (debited, up to the credits ceiling) and stops at the include when the balance is $0 or less. Otherwise the balance is held without being used. */\n\teligible: boolean\n\t/** Admin-set eligibility (adminCreditEligibilitySet). Only counts while the effective plan is Pro. */\n\tadminCreditsEligible: boolean\n\t/** True when eligible with a positive balance, so usage beyond your included amount runs on credits. False on an eligible wallet means usage beyond your included amount stops. */\n\tunlocked: boolean\n\t/** Balance in micro-USD (1 USD = 1,000,000). May dip below 0. */\n\tbalanceMicroUsd: number\n\trecent: Array<{\n\tid: string\n\tkind: \"top_up\" | \"auto_refill\" | \"admin_grant\" | \"debit\"\n\tamountMicroUsd: number\n\tdescription: string\n\tcreatedAt: string\n\t/** Admin who granted (admin_grant entries only). */\n\tgrantedByUsername: string | null\n\tnote: string | null\n}>\n}"
 				},
 				{
 					"name": "adminCreditGrant",
@@ -22757,7 +22953,7 @@ export const capabilityManifest = {
 									},
 									"unlocked": {
 										"type": "boolean",
-										"description": "True when eligible with a positive balance, so usage past the include runs on credits. False on an eligible wallet means usage past the include stops."
+										"description": "True when eligible with a positive balance, so usage beyond your included amount runs on credits. False on an eligible wallet means usage beyond your included amount stops."
 									},
 									"balanceMicroUsd": {
 										"type": "integer",
@@ -22841,7 +23037,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminCreditGrantInput = {\n\t/** Stable users.stable_user_id. */\n\tstableUserId?: string\n\t/** Recipient account email. */\n\temail?: string\n\t/** Recipient username. */\n\tusername?: string\n\t/** Credits to add, in whole US cents (1000 = $10). */\n\tamountCents: number\n\t/** Why the grant was made. Stored on the ledger entry. */\n\tnote?: string\n\t/** Why the grant was made. Defaults to the legacy note. */\n\treason?: string\n}",
-					"outputTypeDefinition": "type AdminCreditGrantOutput = {\n\tentryId: string\n\tamountCents: number\n\twallet: {\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tplan: \"free\" | \"standard\" | \"pro\" | \"max\"\n\t/** True when the effective plan is Pro and the account is credit-eligible (purchasable Pro subscription or admin eligibility): usage past the Pro include runs on credits (debited, up to the credits ceiling) and stops at the include when the balance is $0 or less. Otherwise the balance is held without being used. */\n\teligible: boolean\n\t/** Admin-set eligibility (adminCreditEligibilitySet). Only counts while the effective plan is Pro. */\n\tadminCreditsEligible: boolean\n\t/** True when eligible with a positive balance, so usage past the include runs on credits. False on an eligible wallet means usage past the include stops. */\n\tunlocked: boolean\n\t/** Balance in micro-USD (1 USD = 1,000,000). May dip below 0. */\n\tbalanceMicroUsd: number\n\trecent: Array<{\n\tid: string\n\tkind: \"top_up\" | \"auto_refill\" | \"admin_grant\" | \"debit\"\n\tamountMicroUsd: number\n\tdescription: string\n\tcreatedAt: string\n\t/** Admin who granted (admin_grant entries only). */\n\tgrantedByUsername: string | null\n\tnote: string | null\n}>\n}\n}"
+					"outputTypeDefinition": "type AdminCreditGrantOutput = {\n\tentryId: string\n\tamountCents: number\n\twallet: {\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tplan: \"free\" | \"standard\" | \"pro\" | \"max\"\n\t/** True when the effective plan is Pro and the account is credit-eligible (purchasable Pro subscription or admin eligibility): usage past the Pro include runs on credits (debited, up to the credits ceiling) and stops at the include when the balance is $0 or less. Otherwise the balance is held without being used. */\n\teligible: boolean\n\t/** Admin-set eligibility (adminCreditEligibilitySet). Only counts while the effective plan is Pro. */\n\tadminCreditsEligible: boolean\n\t/** True when eligible with a positive balance, so usage beyond your included amount runs on credits. False on an eligible wallet means usage beyond your included amount stops. */\n\tunlocked: boolean\n\t/** Balance in micro-USD (1 USD = 1,000,000). May dip below 0. */\n\tbalanceMicroUsd: number\n\trecent: Array<{\n\tid: string\n\tkind: \"top_up\" | \"auto_refill\" | \"admin_grant\" | \"debit\"\n\tamountMicroUsd: number\n\tdescription: string\n\tcreatedAt: string\n\t/** Admin who granted (admin_grant entries only). */\n\tgrantedByUsername: string | null\n\tnote: string | null\n}>\n}\n}"
 				},
 				{
 					"name": "adminCreditEligibilitySet",
@@ -22941,7 +23137,7 @@ export const capabilityManifest = {
 									},
 									"unlocked": {
 										"type": "boolean",
-										"description": "True when eligible with a positive balance, so usage past the include runs on credits. False on an eligible wallet means usage past the include stops."
+										"description": "True when eligible with a positive balance, so usage beyond your included amount runs on credits. False on an eligible wallet means usage beyond your included amount stops."
 									},
 									"balanceMicroUsd": {
 										"type": "integer",
@@ -23024,7 +23220,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminCreditEligibilitySetInput = {\n\t/** Stable users.stable_user_id. */\n\tstableUserId?: string\n\t/** Recipient account email. */\n\temail?: string\n\t/** Recipient username. */\n\tusername?: string\n\t/** True turns on admin credit eligibility; false clears it (the balance stays on hold). */\n\tcreditsEligible: boolean\n\t/** Why eligibility changed. Stored on the admin audit event. */\n\tnote?: string\n\t/** Why eligibility changed. Defaults to the legacy note. */\n\treason?: string\n}",
-					"outputTypeDefinition": "type AdminCreditEligibilitySetOutput = {\n\tpreviousAdminCreditsEligible: boolean\n\twallet: {\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tplan: \"free\" | \"standard\" | \"pro\" | \"max\"\n\t/** True when the effective plan is Pro and the account is credit-eligible (purchasable Pro subscription or admin eligibility): usage past the Pro include runs on credits (debited, up to the credits ceiling) and stops at the include when the balance is $0 or less. Otherwise the balance is held without being used. */\n\teligible: boolean\n\t/** Admin-set eligibility (adminCreditEligibilitySet). Only counts while the effective plan is Pro. */\n\tadminCreditsEligible: boolean\n\t/** True when eligible with a positive balance, so usage past the include runs on credits. False on an eligible wallet means usage past the include stops. */\n\tunlocked: boolean\n\t/** Balance in micro-USD (1 USD = 1,000,000). May dip below 0. */\n\tbalanceMicroUsd: number\n\trecent: Array<{\n\tid: string\n\tkind: \"top_up\" | \"auto_refill\" | \"admin_grant\" | \"debit\"\n\tamountMicroUsd: number\n\tdescription: string\n\tcreatedAt: string\n\t/** Admin who granted (admin_grant entries only). */\n\tgrantedByUsername: string | null\n\tnote: string | null\n}>\n}\n}"
+					"outputTypeDefinition": "type AdminCreditEligibilitySetOutput = {\n\tpreviousAdminCreditsEligible: boolean\n\twallet: {\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tplan: \"free\" | \"standard\" | \"pro\" | \"max\"\n\t/** True when the effective plan is Pro and the account is credit-eligible (purchasable Pro subscription or admin eligibility): usage past the Pro include runs on credits (debited, up to the credits ceiling) and stops at the include when the balance is $0 or less. Otherwise the balance is held without being used. */\n\teligible: boolean\n\t/** Admin-set eligibility (adminCreditEligibilitySet). Only counts while the effective plan is Pro. */\n\tadminCreditsEligible: boolean\n\t/** True when eligible with a positive balance, so usage beyond your included amount runs on credits. False on an eligible wallet means usage beyond your included amount stops. */\n\tunlocked: boolean\n\t/** Balance in micro-USD (1 USD = 1,000,000). May dip below 0. */\n\tbalanceMicroUsd: number\n\trecent: Array<{\n\tid: string\n\tkind: \"top_up\" | \"auto_refill\" | \"admin_grant\" | \"debit\"\n\tamountMicroUsd: number\n\tdescription: string\n\tcreatedAt: string\n\t/** Admin who granted (admin_grant entries only). */\n\tgrantedByUsername: string | null\n\tnote: string | null\n}>\n}\n}"
 				},
 				{
 					"name": "adminOrgLimitsGet",
@@ -24647,7 +24843,8 @@ export const capabilityManifest = {
 																"durable_object_rows_read",
 																"durable_object_platform_rows_read",
 																"api_call",
-																"git_push"
+																"git_push",
+																"search_followup_entity_lookup"
 															]
 														},
 														"measure": {
@@ -25182,7 +25379,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminFeatureFlagListInput = Record<string, never>",
-					"outputTypeDefinition": "type AdminFeatureFlagListOutput = {\n\tflags: Array<{\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n\tsuccessMetricNotice?: string\n}>\n}"
+					"outputTypeDefinition": "type AdminFeatureFlagListOutput = {\n\tflags: Array<{\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\" | \"search_followup_entity_lookup\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n\tsuccessMetricNotice?: string\n}>\n}"
 				},
 				{
 					"name": "adminFeatureFlagSet",
@@ -25313,7 +25510,8 @@ export const capabilityManifest = {
 															"durable_object_rows_read",
 															"durable_object_platform_rows_read",
 															"api_call",
-															"git_push"
+															"git_push",
+															"search_followup_entity_lookup"
 														]
 													},
 													"measure": {
@@ -25844,7 +26042,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminFeatureFlagSetInput = {\n\t/** Feature flag key from the code registry. */\n\tkey: string\n\t/** Whether the flag is globally enabled. */\n\tenabled: boolean\n\t/** Optional 0–100 percentage rollout when enabled. Null or omitted means 100% of users once enabled. */\n\trolloutPercent?: number | null\n\t/** Who the flag may turn on for after global/rollout evaluation. `everyone` (default) is unrestricted. `experiments_opt_in` limits to users who opted in at /account/experiments. Per-user overrides still win. Omit to leave the stored audience unchanged. */\n\taudience?: \"everyone\" | \"experiments_opt_in\"\n\t/** Optional operator note stored with the global flag state. */\n\tnote?: string\n}",
-					"outputTypeDefinition": "type AdminFeatureFlagSetOutput = {\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}\n}"
+					"outputTypeDefinition": "type AdminFeatureFlagSetOutput = {\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\" | \"search_followup_entity_lookup\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}\n}"
 				},
 				{
 					"name": "adminFeatureFlagOverride",
@@ -25961,7 +26159,8 @@ export const capabilityManifest = {
 															"durable_object_rows_read",
 															"durable_object_platform_rows_read",
 															"api_call",
-															"git_push"
+															"git_push",
+															"search_followup_entity_lookup"
 														]
 													},
 													"measure": {
@@ -26496,7 +26695,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminFeatureFlagOverrideInput = {\n\t/** Feature flag key from the code registry. */\n\tkey: string\n\t/** Stable users.stable_user_id. */\n\tstableUserId?: string\n\t/** Username for the override target when stableUserId is omitted. */\n\tusername?: string\n\t/** Override enabled state. Required unless clear is true. */\n\tenabled?: boolean\n\t/** When true, remove the per-user override instead of setting it. */\n\tclear?: boolean\n}",
-					"outputTypeDefinition": "type AdminFeatureFlagOverrideOutput = {\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}\n\tcleared: boolean\n}"
+					"outputTypeDefinition": "type AdminFeatureFlagOverrideOutput = {\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\" | \"search_followup_entity_lookup\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}\n\tcleared: boolean\n}"
 				},
 				{
 					"name": "adminFeatureFlagOrgOverride",
@@ -26619,7 +26818,8 @@ export const capabilityManifest = {
 															"durable_object_rows_read",
 															"durable_object_platform_rows_read",
 															"api_call",
-															"git_push"
+															"git_push",
+															"search_followup_entity_lookup"
 														]
 													},
 													"measure": {
@@ -27154,7 +27354,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminFeatureFlagOrgOverrideInput = {\n\t/** Feature flag key from the code registry. */\n\tkey: string\n\t/** Stable organization id (orgs.id) for the org row. */\n\torgId?: string\n\t/** Org slug / handle, with or without \"@\" (for example \"@kody\"), when orgId is omitted. */\n\torg?: string\n\t/** Org row enabled state. Required unless clear is true. */\n\tenabled?: boolean\n\t/** Operator note for why the org row exists. */\n\tnote?: string\n\t/** When true, remove the org row instead of setting it. */\n\tclear?: boolean\n}",
-					"outputTypeDefinition": "type AdminFeatureFlagOrgOverrideOutput = {\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}\n\tcleared: boolean\n}"
+					"outputTypeDefinition": "type AdminFeatureFlagOrgOverrideOutput = {\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\" | \"search_followup_entity_lookup\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}\n\tcleared: boolean\n}"
 				},
 				{
 					"name": "adminFeatureFlagRepoOverride",
@@ -27571,7 +27771,8 @@ export const capabilityManifest = {
 																	"durable_object_rows_read",
 																	"durable_object_platform_rows_read",
 																	"api_call",
-																	"git_push"
+																	"git_push",
+																	"search_followup_entity_lookup"
 																]
 															},
 															"measure": {
@@ -28111,7 +28312,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminFeatureFlagDeleteStaleInput = {\n\t/** Stale feature flag key (listed with stale: true by adminFeatureFlagList). Registry keys are refused. */\n\tkey: string\n\t/** When true, report the rows that would be deleted and keep them. */\n\tdryRun?: boolean\n}",
-					"outputTypeDefinition": "type AdminFeatureFlagDeleteStaleOutput = {\n\tkey: string\n\tdryRun: boolean\n\t/** Rows removed per table, or the rows that would be removed on a dry run. */\n\tdeleted: {\n\tglobal: number\n\tuserOverrides: number\n\torgOverrides: number\n\trepoOverrides: number\n}\n\t/** The flag as adminFeatureFlagList showed it before the delete (global row, user and org overrides). */\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n} | null\n}"
+					"outputTypeDefinition": "type AdminFeatureFlagDeleteStaleOutput = {\n\tkey: string\n\tdryRun: boolean\n\t/** Rows removed per table, or the rows that would be removed on a dry run. */\n\tdeleted: {\n\tglobal: number\n\tuserOverrides: number\n\torgOverrides: number\n\trepoOverrides: number\n}\n\t/** The flag as adminFeatureFlagList showed it before the delete (global row, user and org overrides). */\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\" | \"search_followup_entity_lookup\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n} | null\n}"
 				},
 				{
 					"name": "adminRepoPushQueueCost",
@@ -51760,6 +51961,13 @@ export const capabilityManifest = {
 							"guidance": {
 								"type": "string"
 							},
+							"exactMatchEntities": {
+								"description": "With search-confident-match-detail on: entity refs Jev judged very likely exactly what was searched for. Open one with the entity argument of the MCP search tool, search({ entity: ref }), for its full detail.",
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
 							"memories": {
 								"type": "object",
 								"properties": {
@@ -51956,7 +52164,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type SearchInput = {\n\t/** Natural language description, or a scoped `@owner/leaf` name, current-origin account package URL, owner-matching hosted package URL, or an exact saved-package UUID (`package_id`) when the name is not known. Optional when \"domain\" is provided. */\n\tquery?: string\n\t/** Optional capability domain id (for example \"email\" or \"mcp:linear\"). With \"query\", ranks only that domain's capabilities; without \"query\", lists the domain's capabilities. */\n\tdomain?: string\n\t/** Max number of ranked results to return. Defaults to 15. */\n\tlimit?: number\n\t/** Optional short conversation identifier. Ties related calls together. If you already have a `conversationId` from an earlier response in the same conversation, pass it back unchanged. Otherwise omit this field to receive a server-generated ID, then reuse the returned `conversationId` on subsequent calls - this enables optimizations like reduced response size. Do not invent your own `conversationId`. */\n\tconversationId?: string\n\t/** Optional short, structured task context for memory retrieval. Keep it brief and factual rather than hidden reasoning. If durable memory may need to be written or deleted, agents should later run `metaMemoryVerify` before mutating memory. */\n\tmemoryContext?: {\n\t/** Optional task or goal summary for future memory retrieval. */\n\ttask?: string\n\t/** Optional task or goal summary for future memory retrieval. */\n\tquery?: string\n\t/** Optional short phrases that identify important entities, constraints, or references for future memory retrieval. */\n\tentities?: Array<string>\n\t/** Optional short phrases that identify important entities, constraints, or references for future memory retrieval. */\n\tconstraints?: Array<string>\n}\n\t/** Include hidden packages in search results (hidden packages are excluded by default). */\n\tincludeHiddenPackages?: boolean\n}",
-					"outputTypeDefinition": "type SearchOutput = {\n\tconversationId: string\n\tmatches: Array<unknown>\n\toffline: boolean\n\twarnings: Array<string>\n\t/** Execution-context notices that are new or changed since you last saw them (same shape as execute `notices`). */\n\tnotices?: Array<unknown>\n\tguidance?: string\n\tmemories?: {\n\tsurfaced: Array<unknown>\n\tsuppressedCount: number\n\tretrievalQuery: string\n}\n\t/** List-mode ranked search telemetry. Omitted when Jev never ran (entity-style short circuits, domain overview, domain browse, exact package identity). */\n\ttelemetry?: {\n\t/** Jev Score rerank stage for list-mode ranked search. Present when the ranked path ran or skipped the stage. Omitted for domain overview, domain browse, empty discovery, and exact-package identity. */\n\tjevRerank: {\n\tenabled: boolean\n\toutcome: \"applied\" | \"fallback-error\" | \"fallback-timeout\" | \"fallback-low-confidence\" | \"fallback-empty-after-drop\" | \"skipped-offline\" | \"skipped-no-ai\" | \"skipped-plan\" | \"skipped-small-pool\" | \"skipped-clear-winner\" | \"skipped-empty\"\n\tcandidatesBefore: number\n\tcandidatesAfter: number\n\tdroppedCount: number\n\tmeanConfidence: number | null\n\ttop1Type: string | null\n\t/** Adaptive keep path after Jev Score (`kept-high` | `kept-lowered` | `kept-identity` | `empty`). Present when Score ran and mean confidence cleared the floor. `kept-identity` keeps package name, kody id, or leaf hits when every Score misses the floors. */\n\tkeepPath?: \"kept-high\" | \"kept-lowered\" | \"kept-identity\" | \"empty\"\n\t/** Short reason when outcome is fallback-error (gateway auth/credits, incomplete Score answers). Omitted otherwise. */\n\terrorReason?: string\n\t/** Workers AI model when the Jev stage ran or attempted. Omitted when the flag is off. */\n\tmodel?: \"typesafe/jev\"\n\t/** Number of Score AI.run calls (one per question batch). Present with model. */\n\taiCallCount?: number\n\t/** Summed Workers AI / Gateway token usage across Score batches. Nulls when the binding omitted usage. */\n\tusage?: {\n\tinputTokens: number | null\n\toutputTokens: number | null\n}\n}\n}\n\t/** Exclusive Jev rerank wall time in milliseconds when the ranked path computed the stage. */\n\tphaseTimings?: {\n\tjevRerankMs?: number\n}\n\t/** Request-scoped phase timings. Same shape as execute serverTiming. Not stored. Includes jevRerank when the Jev stage ran on the ranked path. */\n\tserverTiming?: Array<{\n\tname: string\n\tdurationMs: number\n}>\n}"
+					"outputTypeDefinition": "type SearchOutput = {\n\tconversationId: string\n\tmatches: Array<unknown>\n\toffline: boolean\n\twarnings: Array<string>\n\t/** Execution-context notices that are new or changed since you last saw them (same shape as execute `notices`). */\n\tnotices?: Array<unknown>\n\tguidance?: string\n\t/** With search-confident-match-detail on: entity refs Jev judged very likely exactly what was searched for. Open one with the entity argument of the MCP search tool, search({ entity: ref }), for its full detail. */\n\texactMatchEntities?: Array<string>\n\tmemories?: {\n\tsurfaced: Array<unknown>\n\tsuppressedCount: number\n\tretrievalQuery: string\n}\n\t/** List-mode ranked search telemetry. Omitted when Jev never ran (entity-style short circuits, domain overview, domain browse, exact package identity). */\n\ttelemetry?: {\n\t/** Jev Score rerank stage for list-mode ranked search. Present when the ranked path ran or skipped the stage. Omitted for domain overview, domain browse, empty discovery, and exact-package identity. */\n\tjevRerank: {\n\tenabled: boolean\n\toutcome: \"applied\" | \"fallback-error\" | \"fallback-timeout\" | \"fallback-low-confidence\" | \"fallback-empty-after-drop\" | \"skipped-offline\" | \"skipped-no-ai\" | \"skipped-plan\" | \"skipped-small-pool\" | \"skipped-clear-winner\" | \"skipped-empty\"\n\tcandidatesBefore: number\n\tcandidatesAfter: number\n\tdroppedCount: number\n\tmeanConfidence: number | null\n\ttop1Type: string | null\n\t/** Adaptive keep path after Jev Score (`kept-high` | `kept-lowered` | `kept-identity` | `empty`). Present when Score ran and mean confidence cleared the floor. `kept-identity` keeps package name, kody id, or leaf hits when every Score misses the floors. */\n\tkeepPath?: \"kept-high\" | \"kept-lowered\" | \"kept-identity\" | \"empty\"\n\t/** Short reason when outcome is fallback-error (gateway auth/credits, incomplete Score answers). Omitted otherwise. */\n\terrorReason?: string\n\t/** Workers AI model when the Jev stage ran or attempted. Omitted when the flag is off. */\n\tmodel?: \"typesafe/jev\"\n\t/** Number of Score AI.run calls (one per question batch). Present with model. */\n\taiCallCount?: number\n\t/** Summed Workers AI / Gateway token usage across Score batches. Nulls when the binding omitted usage. */\n\tusage?: {\n\tinputTokens: number | null\n\toutputTokens: number | null\n}\n}\n}\n\t/** Exclusive Jev rerank wall time in milliseconds when the ranked path computed the stage. */\n\tphaseTimings?: {\n\tjevRerankMs?: number\n}\n\t/** Request-scoped phase timings. Same shape as execute serverTiming. Not stored. Includes jevRerank when the Jev stage ran on the ranked path. */\n\tserverTiming?: Array<{\n\tname: string\n\tdurationMs: number\n}>\n}"
 				},
 				{
 					"name": "execute",
@@ -55523,7 +55731,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageAppCustomHostnameAdd",
 					"domain": "orgs",
-					"description": "Register a custom hostname for this organization’s package apps (Cloudflare for SaaS). App-level hostnames apply to one internet-visible public app and serve it at the host root. Org-level hostnames apply to private apps and serve them at /packages/{kodyId} on the custom host. Only org admins on a paid plan may add domains. Hostnames under Kody’s own domains (for example kody.codes, kody.run) and workers.dev are rejected. The result includes setup: the exact DNS records (all DNS only, proxy off) and plain steps. Kody re-checks pending hostnames automatically every few minutes, so there is no need to loop on packageAppCustomHostnameSync. Optional ssl_method=txt pre-validates the certificate via TXT before traffic switches. Guide: guide:package_app_custom_domains.",
+					"description": "Register a custom hostname for this organization’s package apps (Cloudflare for SaaS). App-level hostnames apply to one app and serve it at the host root: anyone for an internet-visible app, and behind Kody sign-in with the same access as its kody.run host for a private app. Org-level hostnames apply to private apps and serve them at /packages/{kodyId} on the custom host. Only org admins on a paid plan may add domains. Hostnames under Kody’s own domains (for example kody.codes, kody.run) and workers.dev are rejected. The result includes setup: the exact DNS records (all DNS only, proxy off) and plain steps. Kody re-checks pending hostnames automatically every few minutes, so there is no need to loop on packageAppCustomHostnameSync. Optional ssl_method=txt pre-validates the certificate via TXT before traffic switches. Guide: guide:package_app_custom_domains.",
 					"keywords": [
 						"custom domain",
 						"hostname",
@@ -55556,7 +55764,7 @@ export const capabilityManifest = {
 									"app",
 									"org"
 								],
-								"description": "app = one public internet-visible app; org = private apps."
+								"description": "app = one app at the host root (public or private); org = private apps."
 							},
 							"package_id": {
 								"description": "Required when binding_kind is app.",
@@ -55919,7 +56127,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageAppCustomHostnameAddInput = {\n\t/** Customer hostname to register. */\n\thostname: string\n\t/** app = one public internet-visible app; org = private apps. */\n\tbinding_kind: \"app\" | \"org\"\n\t/** Required when binding_kind is app. */\n\tpackage_id?: string\n\t/** Cloudflare SSL validation method. Default http. Use txt for pre-validation before switching traffic. */\n\tssl_method?: \"http\" | \"txt\"\n}",
+					"inputTypeDefinition": "type PackageAppCustomHostnameAddInput = {\n\t/** Customer hostname to register. */\n\thostname: string\n\t/** app = one app at the host root (public or private); org = private apps. */\n\tbinding_kind: \"app\" | \"org\"\n\t/** Required when binding_kind is app. */\n\tpackage_id?: string\n\t/** Cloudflare SSL validation method. Default http. Use txt for pre-validation before switching traffic. */\n\tssl_method?: \"http\" | \"txt\"\n}",
 					"outputTypeDefinition": "type PackageAppCustomHostnameAddOutput = {\n\thostname: {\n\tid: string\n\thostname: string\n\tbinding_kind: \"app\" | \"org\"\n\tpackage_id: string | null\n\torg_id: string | null\n\thostname_status: string\n\tssl_status: string\n\tverified_at: string | null\n\tdns_missing_since: string | null\n\tverification: {\n\townership_verification: {\n\ttype: string\n\tname: string\n\tvalue: string\n} | null\n\tssl_validation_records: Array<{\n\ttype: string\n\tname: string\n\tvalue: string\n}>\n}\n\t/** pending (Kody re-checks automatically), active, or needs_attention (Kody stopped re-checking; fix DNS and sync). */\n\tstatus: {\n\tstate: \"pending\" | \"active\" | \"needs_attention\"\n\treason: string | null\n}\n\tneeds_attention_at: string | null\n\tcreated_at: string\n\tupdated_at: string\n}\n\tdns: {\n\ttype: \"CNAME\"\n\tname: string\n\ttarget: string | null\n}\n\tverification: {\n\townership_verification: {\n\ttype: string\n\tname: string\n\tvalue: string\n} | null\n\tssl_validation_records: Array<{\n\ttype: string\n\tname: string\n\tvalue: string\n}>\n}\n\t/** DNS records and steps to finish setup. Kody re-checks pending hostnames automatically. */\n\tsetup: {\n\t/** Every DNS record to publish, exactly as shown. */\n\trecords: Array<{\n\ttype: \"CNAME\" | \"TXT\"\n\t/** Fully qualified record name. */\n\tname: string\n\t/** Record name without your domain (@ for the root). Most DNS provider forms want this. */\n\trelative_name: string\n\tvalue: string\n\t/** Publish as DNS only. Proxied records never validate. */\n\tproxy: \"dns_only\"\n\tpurpose: \"routing\" | \"ownership\" | \"certificate\"\n}>\n\t/** Plain step-by-step instructions. */\n\tsteps: Array<string>\n\t/** Short notes for common DNS providers. */\n\tprovider_notes: Array<string>\n}\n\tbilling_note: string | null\n}"
 				},
 				{
@@ -59006,7 +59214,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageSubscriptionsList",
 					"domain": "packages",
-					"description": "List package.json#kody.subscriptions entries for the packages you can read in the org this connection is bound to, optionally filtered by exact event topic. Use this to discover package event handlers such as email receipt, delivery-update, repo.pushed / repo.created / repo.deleted Artifacts lifecycle notifiers, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, community.fork.upstream_updated fork notifiers, follow.published / follow.pushed follow notifiers, resource change events (credential.*, package.*, job.*, trigger.updated, membership.*, memory.*), admin platform-feedback, admin community-activity, admin community-listing-published, admin status-incident, admin fleet.package_owner_error_spike, admin fleet.users_affected.elevated, admin fleet.users_affected.resolved, admin fleet.entitlement.crossed, admin session.stuck_pattern.crossed, admin session.category.merged, admin auth.denial.burst, admin email.delivery.burst, admin d1.replica_reads.alert, admin user.created / user.deleted / user.guest_claimed, admin user.email_verification.failed, admin user.email_verification.stalled, admin user.email_outbound.paused, or admin email.system-message.sent notification subscribers before debugging dispatch or building fan-out. Admin-only topics carry only their documented payload, and declaring one does not grant delivery; dispatch checks the package owner role fresh at delivery time (a few admin topics, such as d1.replica_reads.alert, also reach packages owned by the trusted first-party orgs).",
+					"description": "List package.json#kody.subscriptions entries for the packages you can read in the org this connection is bound to, optionally filtered by exact event topic. Use this to discover package event handlers such as email receipt, delivery-update, repo.pushed / repo.created / repo.deleted Artifacts lifecycle notifiers, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, community.fork.upstream_updated fork notifiers, follow.published / follow.pushed follow notifiers, resource change events (credential.*, package.*, job.*, trigger.updated, membership.*, memory.*), admin platform-feedback, admin community-activity, admin community-listing-published, admin status-incident, admin fleet.package_owner_error_spike, admin fleet.users_affected.elevated, admin fleet.users_affected.resolved, admin fleet.entitlement.crossed, admin session.stuck_pattern.crossed, admin session.category.merged, admin auth.denial.burst, admin email.delivery.burst, admin d1.replica_reads.alert, admin ops.alert, admin user.created / user.deleted / user.guest_claimed, admin user.email_verification.failed, admin user.email_verification.stalled, admin user.email_outbound.paused, or admin email.system-message.sent notification subscribers before debugging dispatch or building fan-out. Admin-only topics carry only their documented payload, and declaring one does not grant delivery; dispatch checks the package owner role fresh at delivery time (a few admin topics, such as d1.replica_reads.alert and ops.alert, also reach packages owned by the trusted first-party orgs).",
 					"keywords": [
 						"package",
 						"package.json#kody.subscriptions",
@@ -59089,6 +59297,8 @@ export const capabilityManifest = {
 						"email delivery burst",
 						"d1.replica_reads.alert",
 						"d1 replica alert",
+						"ops.alert",
+						"ops alert",
 						"account created",
 						"account deleted",
 						"integration.auth.failed",
@@ -59113,7 +59323,7 @@ export const capabilityManifest = {
 						"type": "object",
 						"properties": {
 							"topic": {
-								"description": "Optional exact event topic filter such as \"email.message.received\", \"repo.pushed\", \"run.error.recorded\", \"integration.auth.failed\", \"integration.auth.succeeded\", \"mcp.server.disconnected\", \"community.fork.upstream_updated\", \"follow.published\", \"follow.pushed\", \"credential.rotated\", \"package.updated\", \"membership.created\", \"platform.feedback.submitted\", \"community.activity.recorded\", \"community.listing.published\", \"status.incident.opened\", \"fleet.package_owner_error_spike\", \"fleet.users_affected.elevated\", \"fleet.users_affected.resolved\", \"fleet.entitlement.crossed\", \"session.stuck_pattern.crossed\", \"session.category.merged\", \"auth.denial.burst\", \"email.delivery.burst\", \"d1.replica_reads.alert\", \"user.created\", \"user.deleted\", \"user.guest_claimed\", \"user.email_verification.failed\", \"user.email_verification.stalled\", \"user.email_outbound.paused\", or \"email.system-message.sent\".",
+								"description": "Optional exact event topic filter such as \"email.message.received\", \"repo.pushed\", \"run.error.recorded\", \"integration.auth.failed\", \"integration.auth.succeeded\", \"mcp.server.disconnected\", \"community.fork.upstream_updated\", \"follow.published\", \"follow.pushed\", \"credential.rotated\", \"package.updated\", \"membership.created\", \"platform.feedback.submitted\", \"community.activity.recorded\", \"community.listing.published\", \"status.incident.opened\", \"fleet.package_owner_error_spike\", \"fleet.users_affected.elevated\", \"fleet.users_affected.resolved\", \"fleet.entitlement.crossed\", \"session.stuck_pattern.crossed\", \"session.category.merged\", \"auth.denial.burst\", \"email.delivery.burst\", \"d1.replica_reads.alert\", \"ops.alert\", \"user.created\", \"user.deleted\", \"user.guest_claimed\", \"user.email_verification.failed\", \"user.email_verification.stalled\", \"user.email_outbound.paused\", or \"email.system-message.sent\".",
 								"type": "string",
 								"minLength": 1
 							}
@@ -59189,7 +59399,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageSubscriptionsListInput = {\n\t/** Optional exact event topic filter such as \"email.message.received\", \"repo.pushed\", \"run.error.recorded\", \"integration.auth.failed\", \"integration.auth.succeeded\", \"mcp.server.disconnected\", \"community.fork.upstream_updated\", \"follow.published\", \"follow.pushed\", \"credential.rotated\", \"package.updated\", \"membership.created\", \"platform.feedback.submitted\", \"community.activity.recorded\", \"community.listing.published\", \"status.incident.opened\", \"fleet.package_owner_error_spike\", \"fleet.users_affected.elevated\", \"fleet.users_affected.resolved\", \"fleet.entitlement.crossed\", \"session.stuck_pattern.crossed\", \"session.category.merged\", \"auth.denial.burst\", \"email.delivery.burst\", \"d1.replica_reads.alert\", \"user.created\", \"user.deleted\", \"user.guest_claimed\", \"user.email_verification.failed\", \"user.email_verification.stalled\", \"user.email_outbound.paused\", or \"email.system-message.sent\". */\n\ttopic?: string\n}",
+					"inputTypeDefinition": "type PackageSubscriptionsListInput = {\n\t/** Optional exact event topic filter such as \"email.message.received\", \"repo.pushed\", \"run.error.recorded\", \"integration.auth.failed\", \"integration.auth.succeeded\", \"mcp.server.disconnected\", \"community.fork.upstream_updated\", \"follow.published\", \"follow.pushed\", \"credential.rotated\", \"package.updated\", \"membership.created\", \"platform.feedback.submitted\", \"community.activity.recorded\", \"community.listing.published\", \"status.incident.opened\", \"fleet.package_owner_error_spike\", \"fleet.users_affected.elevated\", \"fleet.users_affected.resolved\", \"fleet.entitlement.crossed\", \"session.stuck_pattern.crossed\", \"session.category.merged\", \"auth.denial.burst\", \"email.delivery.burst\", \"d1.replica_reads.alert\", \"ops.alert\", \"user.created\", \"user.deleted\", \"user.guest_claimed\", \"user.email_verification.failed\", \"user.email_verification.stalled\", \"user.email_outbound.paused\", or \"email.system-message.sent\". */\n\ttopic?: string\n}",
 					"outputTypeDefinition": "type PackageSubscriptionsListOutput = {\n\tsubscriptions: Array<{\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf (same value as `kody_id`). */\n\tslug: string\n\tname: string\n\ttopic: string\n\thandler: string\n\tdescription: string | null\n\tfilters: Record<string, unknown> | null\n}>\n}"
 				},
 				{
@@ -60252,6 +60462,55 @@ export const capabilityManifest = {
 								"description": "Execution context name or id to build this publish on, or \"cloud\" (execution-contexts and publish-offload flags). Overrides the package's kody.publish.execution.context binding and your chain, and never falls back. Without it, a bound package builds only on its bound context, and any other package follows your execution context chain like execute (contexts in order, Kody cloud last unless the chain is strict).",
 								"type": "string",
 								"minLength": 1
+							},
+							"publish_build_routing": {
+								"type": "object",
+								"properties": {
+									"via": {
+										"type": "string"
+									},
+									"fellBackToCloud": {
+										"type": "boolean"
+									},
+									"reason": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"attempts": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"target": {
+													"type": "string"
+												},
+												"name": {
+													"type": "string"
+												},
+												"outcome": {
+													"type": "string"
+												},
+												"reason": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"target",
+												"outcome"
+											],
+											"additionalProperties": false
+										}
+									}
+								},
+								"required": [
+									"via",
+									"fellBackToCloud",
+									"reason",
+									"attempts"
+								],
+								"additionalProperties": false
 							}
 						},
 						"additionalProperties": false
@@ -60660,6 +60919,40 @@ export const capabilityManifest = {
 													"string",
 													"null"
 												]
+											},
+											"fell_back_to_cloud": {
+												"type": "boolean"
+											},
+											"fallback_reason": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"attempts": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"target": {
+															"type": "string"
+														},
+														"name": {
+															"type": "string"
+														},
+														"outcome": {
+															"type": "string"
+														},
+														"reason": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"target",
+														"outcome"
+													],
+													"additionalProperties": false
+												}
 											}
 										},
 										"required": [
@@ -60667,7 +60960,7 @@ export const capabilityManifest = {
 											"context_name"
 										],
 										"additionalProperties": false,
-										"description": "Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context)."
+										"description": "Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud."
 									}
 								},
 								"required": [
@@ -61436,6 +61729,40 @@ export const capabilityManifest = {
 													"string",
 													"null"
 												]
+											},
+											"fell_back_to_cloud": {
+												"type": "boolean"
+											},
+											"fallback_reason": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"attempts": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"target": {
+															"type": "string"
+														},
+														"name": {
+															"type": "string"
+														},
+														"outcome": {
+															"type": "string"
+														},
+														"reason": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"target",
+														"outcome"
+													],
+													"additionalProperties": false
+												}
 											}
 										},
 										"required": [
@@ -61443,7 +61770,7 @@ export const capabilityManifest = {
 											"context_name"
 										],
 										"additionalProperties": false,
-										"description": "Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context)."
+										"description": "Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud."
 									}
 								},
 								"required": [
@@ -61863,6 +62190,40 @@ export const capabilityManifest = {
 													"string",
 													"null"
 												]
+											},
+											"fell_back_to_cloud": {
+												"type": "boolean"
+											},
+											"fallback_reason": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"attempts": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"target": {
+															"type": "string"
+														},
+														"name": {
+															"type": "string"
+														},
+														"outcome": {
+															"type": "string"
+														},
+														"reason": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"target",
+														"outcome"
+													],
+													"additionalProperties": false
+												}
 											}
 										},
 										"required": [
@@ -61870,7 +62231,7 @@ export const capabilityManifest = {
 											"context_name"
 										],
 										"additionalProperties": false,
-										"description": "Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context)."
+										"description": "Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud."
 									}
 								},
 								"required": [
@@ -61972,6 +62333,40 @@ export const capabilityManifest = {
 													"string",
 													"null"
 												]
+											},
+											"fell_back_to_cloud": {
+												"type": "boolean"
+											},
+											"fallback_reason": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"attempts": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"target": {
+															"type": "string"
+														},
+														"name": {
+															"type": "string"
+														},
+														"outcome": {
+															"type": "string"
+														},
+														"reason": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"target",
+														"outcome"
+													],
+													"additionalProperties": false
+												}
 											}
 										},
 										"required": [
@@ -61979,7 +62374,7 @@ export const capabilityManifest = {
 											"context_name"
 										],
 										"additionalProperties": false,
-										"description": "Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context)."
+										"description": "Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud."
 									}
 								},
 								"required": [
@@ -61995,8 +62390,8 @@ export const capabilityManifest = {
 							}
 						]
 					},
-					"inputTypeDefinition": "type PackagePublishExternalPushInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackage_id?: string\n\t/** Package name (`@owner/leaf` or the name leaf). Prefer this when you know the name. */\n\tname?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkody_id?: string\n\tallow_force?: boolean\n\t/** Set to true only when the user explicitly approved destructive overwrite of existing package source history. Promoting publishes replace advertised history with a new root commit (and drop leftover session refs); promotePublished:false stays additive. Restorable backups retain prior content — secret scrub of backups still needs packageDelete or an explicit purge. */\n\tconfirm_destructive_overwrite?: boolean\n\tbaseline_published_commit?: string | null\n\texpected_head?: string\n\t/** Publish offload (publish-offload flag): the id of a publish build whose bundles were built by the Kody CLI or an execution context and uploaded for this exact commit. The server re-runs the cheap checks, verifies the uploaded tree and bundles, and only then serves the commit. Set by `kody package publish --build local|context`; agents should not set it by hand. */\n\tpublish_build_id?: string\n\t/** Execution context name or id to build this publish on, or \"cloud\" (execution-contexts and publish-offload flags). Overrides the package's kody.publish.execution.context binding and your chain, and never falls back. Without it, a bound package builds only on its bound context, and any other package follows your execution context chain like execute (contexts in order, Kody cloud last unless the chain is strict). */\n\tcontext?: string\n}",
-					"outputTypeDefinition": "type PackagePublishExternalPushOutput = {\n\tstatus: \"already_published\"\n\t/** Set when the package has unmappable credentials: explains that changes and publishes are owner-only unless a grant allows them, and how to allow one collaborator. */\n\tunmappable_credentials_notice?: string | null\n\tpublished_commit: string | null\n\t/** True when this already_published result still rebuilt one or more package bundle artifacts (true no-op tip that still repaired leftovers). False when every target was already current. Only present on already_published; a tip move relative to the pre-request tip always returns published. */\n\tartifacts_rebuilt: boolean\n\t/** True when tip already matched HEAD but publish checks were re-run because the stored check/stamp used an older checker version (or a prior attempt never sealed success). False/omitted on a true no-op (same commit, current checker, prior success). */\n\tchecks_rerun?: boolean\n\t/** When checks_rerun is true, explains that same-commit checks were re-validated and the stamp refreshed. Omitted on a true no-op. */\n\tmessage?: string\n\thosted_app_url: string | null\n\ttest_hints?: {\n\tapp?: string\n\tsubscriptions?: Array<{\n\ttopic: string\n\tsnippet: string\n}>\n\tenablements?: {\n\t/** Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email). */\n\tmessage: string\n\ttriggers: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n\treason: \"missing\" | \"paused\"\n\t/** Exact enablementEnable call when applicable; null for Approve-only triggers. */\n\tcall: string | null\n}>\n}\n}\n\t/** Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports. */\n\tstatic_dependents: {\n\t/** Total direct static dependent packages found. */\n\ttotal: number\n\t/** Count of direct static dependent packages with stale bundled snapshots. */\n\tstale: number\n\t/** True when more dependent packages exist than are returned in items. */\n\ttruncated: boolean\n\t/** Bounded direct static dependent package summaries. */\n\titems: Array<{\n\t/** Saved package id of the dependent package. */\n\tpackage_id: string\n\t/** Package name leaf of the dependent package. */\n\tkody_id: string\n\t/** Scoped package.json name of the dependent package. */\n\tname: string\n\t/** Repo-backed source id for the dependent package. */\n\tsource_id: string\n\t/** Current published commit of the dependent package. */\n\tpublished_commit: string | null\n\t/** True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit. */\n\tstale: boolean\n\t/** Number of published bundle artifacts that reference this dependency. */\n\tartifact_count: number\n\t/** Bounded list of dependent bundle entrypoints referencing this dependency. */\n\tentrypoints: Array<string>\n\t/** True when the dependent has more matching entrypoints than returned. */\n\tentrypoints_truncated: boolean\n\t/** Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits. */\n\tbundled_dependency_commit: string | null\n\t/** Current published commit for the referenced dependency package. */\n\tcurrent_dependency_commit: string\n\t/** Agent guidance for this dependent package. */\n\trecommended_action: string\n}>\n\t/** Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically. */\n\trecommended_next_action: string\n}\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish. */\n\tallowed_packages_publish_notice?: string | null\n\t/** Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required. */\n\tlisting?: {\n\tpinnedVersion: string | null\n\tpromotedVersion: string | null\n\tbehind: true\n\tupdateHint: string\n\tupdateUrl: string\n}\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context). */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n}\n} | {\n\tstatus: \"not_fast_forward\"\n\tprevious_commit: string\n\tpublished_commit: string\n\tmessage: string\n} | {\n\tstatus: \"locked\"\n\tprevious_commit: string | null\n\t/** Full 40-character SHA-1 of the HEAD commit that passed checks. Promote it on the website approval page. Do not abbreviate it. */\n\tpending_commit: string\n\t/** Owner page for pending_commit. The commit query is that full 40-character SHA-1. */\n\tapproval_url: string\n\tmessage: string\n} | {\n\tstatus: \"approval_required\"\n\tprevious_commit: string | null\n\t/** HEAD commit that passed checks. The previously published commit keeps serving until the owner approves this one. */\n\tpending_commit: string\n\tapproval_url: string\n\t/** Present when other paused publishes also wait on the owner: one page that approves them together. */\n\tapproval_bundle_url?: string\n\tcredential_need_changes: Array<{\n\tkey: string\n\tchange: \"added\"\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n} | {\n\tkey: string\n\tchange: \"changed\"\n\tbefore: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n}>\n\tmessage: string\n} | {\n\tstatus: \"checks_failed\"\n\tfailed_checks: Array<{\n\tkind: \"manifest\" | \"docs\" | \"skills\" | \"dependencies\" | \"bundle\" | \"typecheck\" | \"lint\" | \"credentials\" | \"capabilities\" | \"smoke\"\n\tok: boolean\n\tmessage: string\n\t/** platform when Kody infrastructure failed the check, not the package; retry instead of editing it. */\n\tfailureOrigin?: \"platform\" | \"author\"\n}>\n\t/** Parsed package.json when available; null when the manifest itself failed validation or was missing. */\n\tmanifest: unknown | null\n\t/** Deprecated and no longer returned: it was an internal check-attempt id that runGet cannot load. Use packageRunResult for a dispatched publish. */\n\trun_id?: string\n} | {\n\tstatus: \"published\"\n\t/** Set when the package has unmappable credentials: explains that changes and publishes are owner-only unless a grant allows them, and how to allow one collaborator. */\n\tunmappable_credentials_notice?: string | null\n\tprevious_commit: string | null\n\tpublished_commit: string\n\tmanifest: unknown\n\tchecks: Array<{\n\tkind: \"manifest\" | \"docs\" | \"skills\" | \"dependencies\" | \"bundle\" | \"typecheck\" | \"lint\" | \"credentials\" | \"capabilities\" | \"smoke\"\n\tok: boolean\n\tmessage: string\n\t/** platform when Kody infrastructure failed the check, not the package; retry instead of editing it. */\n\tfailureOrigin?: \"platform\" | \"author\"\n}>\n\thosted_app_url: string | null\n\ttest_hints?: {\n\tapp?: string\n\tsubscriptions?: Array<{\n\ttopic: string\n\tsnippet: string\n}>\n\tenablements?: {\n\t/** Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email). */\n\tmessage: string\n\ttriggers: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n\treason: \"missing\" | \"paused\"\n\t/** Exact enablementEnable call when applicable; null for Approve-only triggers. */\n\tcall: string | null\n}>\n}\n}\n\t/** Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports. */\n\tstatic_dependents: {\n\t/** Total direct static dependent packages found. */\n\ttotal: number\n\t/** Count of direct static dependent packages with stale bundled snapshots. */\n\tstale: number\n\t/** True when more dependent packages exist than are returned in items. */\n\ttruncated: boolean\n\t/** Bounded direct static dependent package summaries. */\n\titems: Array<{\n\t/** Saved package id of the dependent package. */\n\tpackage_id: string\n\t/** Package name leaf of the dependent package. */\n\tkody_id: string\n\t/** Scoped package.json name of the dependent package. */\n\tname: string\n\t/** Repo-backed source id for the dependent package. */\n\tsource_id: string\n\t/** Current published commit of the dependent package. */\n\tpublished_commit: string | null\n\t/** True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit. */\n\tstale: boolean\n\t/** Number of published bundle artifacts that reference this dependency. */\n\tartifact_count: number\n\t/** Bounded list of dependent bundle entrypoints referencing this dependency. */\n\tentrypoints: Array<string>\n\t/** True when the dependent has more matching entrypoints than returned. */\n\tentrypoints_truncated: boolean\n\t/** Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits. */\n\tbundled_dependency_commit: string | null\n\t/** Current published commit for the referenced dependency package. */\n\tcurrent_dependency_commit: string\n\t/** Agent guidance for this dependent package. */\n\trecommended_action: string\n}>\n\t/** Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically. */\n\trecommended_next_action: string\n}\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish. */\n\tallowed_packages_publish_notice?: string | null\n\t/** Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required. */\n\tlisting?: {\n\tpinnedVersion: string | null\n\tpromotedVersion: string | null\n\tbehind: true\n\tupdateHint: string\n\tupdateUrl: string\n}\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context). */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n}\n} | {\n\tstatus: \"held_for_approval\"\n\tunmappable_credentials_notice?: string | null\n\t/** The package tip before this publish request. */\n\tprevious_commit: string | null\n\t/** The approved commit everyone still runs. */\n\tserving_commit: string\n\t/** The commit this publish built. It serves nobody until the owner approves its capabilities. */\n\theld_commit: string\n\t/** Owner page that approves held_commit and makes it live. */\n\tapproval_url: string\n\tmessage: string\n\thosted_app_url: string | null\n\ttest_hints?: {\n\tapp?: string\n\tsubscriptions?: Array<{\n\ttopic: string\n\tsnippet: string\n}>\n\tenablements?: {\n\t/** Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email). */\n\tmessage: string\n\ttriggers: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n\treason: \"missing\" | \"paused\"\n\t/** Exact enablementEnable call when applicable; null for Approve-only triggers. */\n\tcall: string | null\n}>\n}\n}\n\t/** Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports. */\n\tstatic_dependents: {\n\t/** Total direct static dependent packages found. */\n\ttotal: number\n\t/** Count of direct static dependent packages with stale bundled snapshots. */\n\tstale: number\n\t/** True when more dependent packages exist than are returned in items. */\n\ttruncated: boolean\n\t/** Bounded direct static dependent package summaries. */\n\titems: Array<{\n\t/** Saved package id of the dependent package. */\n\tpackage_id: string\n\t/** Package name leaf of the dependent package. */\n\tkody_id: string\n\t/** Scoped package.json name of the dependent package. */\n\tname: string\n\t/** Repo-backed source id for the dependent package. */\n\tsource_id: string\n\t/** Current published commit of the dependent package. */\n\tpublished_commit: string | null\n\t/** True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit. */\n\tstale: boolean\n\t/** Number of published bundle artifacts that reference this dependency. */\n\tartifact_count: number\n\t/** Bounded list of dependent bundle entrypoints referencing this dependency. */\n\tentrypoints: Array<string>\n\t/** True when the dependent has more matching entrypoints than returned. */\n\tentrypoints_truncated: boolean\n\t/** Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits. */\n\tbundled_dependency_commit: string | null\n\t/** Current published commit for the referenced dependency package. */\n\tcurrent_dependency_commit: string\n\t/** Agent guidance for this dependent package. */\n\trecommended_action: string\n}>\n\t/** Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically. */\n\trecommended_next_action: string\n}\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish. */\n\tallowed_packages_publish_notice?: string | null\n\t/** Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required. */\n\tlisting?: {\n\tpinnedVersion: string | null\n\tpromotedVersion: string | null\n\tbehind: true\n\tupdateHint: string\n\tupdateUrl: string\n}\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context). */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n}\n} | {\n\tstatus: \"dispatched\"\n\tworkflow_id: string\n\tworkflow_name: string\n\tidempotency_key: string\n\trun_status: string | null\n\tmessage: string\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context). */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n}\n}"
+					"inputTypeDefinition": "type PackagePublishExternalPushInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackage_id?: string\n\t/** Package name (`@owner/leaf` or the name leaf). Prefer this when you know the name. */\n\tname?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkody_id?: string\n\tallow_force?: boolean\n\t/** Set to true only when the user explicitly approved destructive overwrite of existing package source history. Promoting publishes replace advertised history with a new root commit (and drop leftover session refs); promotePublished:false stays additive. Restorable backups retain prior content — secret scrub of backups still needs packageDelete or an explicit purge. */\n\tconfirm_destructive_overwrite?: boolean\n\tbaseline_published_commit?: string | null\n\texpected_head?: string\n\t/** Publish offload (publish-offload flag): the id of a publish build whose bundles were built by the Kody CLI or an execution context and uploaded for this exact commit. The server re-runs the cheap checks, verifies the uploaded tree and bundles, and only then serves the commit. Set by `kody package publish --build local|context`; agents should not set it by hand. */\n\tpublish_build_id?: string\n\t/** Execution context name or id to build this publish on, or \"cloud\" (execution-contexts and publish-offload flags). Overrides the package's kody.publish.execution.context binding and your chain, and never falls back. Without it, a bound package builds only on its bound context, and any other package follows your execution context chain like execute (contexts in order, Kody cloud last unless the chain is strict). */\n\tcontext?: string\n\tpublish_build_routing?: {\n\tvia: string\n\tfellBackToCloud: boolean\n\treason: string | null\n\tattempts: Array<{\n\ttarget: string\n\tname?: string\n\toutcome: string\n\treason?: string\n}>\n}\n}",
+					"outputTypeDefinition": "type PackagePublishExternalPushOutput = {\n\tstatus: \"already_published\"\n\t/** Set when the package has unmappable credentials: explains that changes and publishes are owner-only unless a grant allows them, and how to allow one collaborator. */\n\tunmappable_credentials_notice?: string | null\n\tpublished_commit: string | null\n\t/** True when this already_published result still rebuilt one or more package bundle artifacts (true no-op tip that still repaired leftovers). False when every target was already current. Only present on already_published; a tip move relative to the pre-request tip always returns published. */\n\tartifacts_rebuilt: boolean\n\t/** True when tip already matched HEAD but publish checks were re-run because the stored check/stamp used an older checker version (or a prior attempt never sealed success). False/omitted on a true no-op (same commit, current checker, prior success). */\n\tchecks_rerun?: boolean\n\t/** When checks_rerun is true, explains that same-commit checks were re-validated and the stamp refreshed. Omitted on a true no-op. */\n\tmessage?: string\n\thosted_app_url: string | null\n\ttest_hints?: {\n\tapp?: string\n\tsubscriptions?: Array<{\n\ttopic: string\n\tsnippet: string\n}>\n\tenablements?: {\n\t/** Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email). */\n\tmessage: string\n\ttriggers: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n\treason: \"missing\" | \"paused\"\n\t/** Exact enablementEnable call when applicable; null for Approve-only triggers. */\n\tcall: string | null\n}>\n}\n}\n\t/** Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports. */\n\tstatic_dependents: {\n\t/** Total direct static dependent packages found. */\n\ttotal: number\n\t/** Count of direct static dependent packages with stale bundled snapshots. */\n\tstale: number\n\t/** True when more dependent packages exist than are returned in items. */\n\ttruncated: boolean\n\t/** Bounded direct static dependent package summaries. */\n\titems: Array<{\n\t/** Saved package id of the dependent package. */\n\tpackage_id: string\n\t/** Package name leaf of the dependent package. */\n\tkody_id: string\n\t/** Scoped package.json name of the dependent package. */\n\tname: string\n\t/** Repo-backed source id for the dependent package. */\n\tsource_id: string\n\t/** Current published commit of the dependent package. */\n\tpublished_commit: string | null\n\t/** True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit. */\n\tstale: boolean\n\t/** Number of published bundle artifacts that reference this dependency. */\n\tartifact_count: number\n\t/** Bounded list of dependent bundle entrypoints referencing this dependency. */\n\tentrypoints: Array<string>\n\t/** True when the dependent has more matching entrypoints than returned. */\n\tentrypoints_truncated: boolean\n\t/** Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits. */\n\tbundled_dependency_commit: string | null\n\t/** Current published commit for the referenced dependency package. */\n\tcurrent_dependency_commit: string\n\t/** Agent guidance for this dependent package. */\n\trecommended_action: string\n}>\n\t/** Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically. */\n\trecommended_next_action: string\n}\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish. */\n\tallowed_packages_publish_notice?: string | null\n\t/** Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required. */\n\tlisting?: {\n\tpinnedVersion: string | null\n\tpromotedVersion: string | null\n\tbehind: true\n\tupdateHint: string\n\tupdateUrl: string\n}\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud. */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n\tfell_back_to_cloud?: boolean\n\tfallback_reason?: string | null\n\tattempts?: Array<{\n\ttarget: string\n\tname?: string\n\toutcome: string\n\treason?: string\n}>\n}\n} | {\n\tstatus: \"not_fast_forward\"\n\tprevious_commit: string\n\tpublished_commit: string\n\tmessage: string\n} | {\n\tstatus: \"locked\"\n\tprevious_commit: string | null\n\t/** Full 40-character SHA-1 of the HEAD commit that passed checks. Promote it on the website approval page. Do not abbreviate it. */\n\tpending_commit: string\n\t/** Owner page for pending_commit. The commit query is that full 40-character SHA-1. */\n\tapproval_url: string\n\tmessage: string\n} | {\n\tstatus: \"approval_required\"\n\tprevious_commit: string | null\n\t/** HEAD commit that passed checks. The previously published commit keeps serving until the owner approves this one. */\n\tpending_commit: string\n\tapproval_url: string\n\t/** Present when other paused publishes also wait on the owner: one page that approves them together. */\n\tapproval_bundle_url?: string\n\tcredential_need_changes: Array<{\n\tkey: string\n\tchange: \"added\"\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n} | {\n\tkey: string\n\tchange: \"changed\"\n\tbefore: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n}>\n\tmessage: string\n} | {\n\tstatus: \"checks_failed\"\n\tfailed_checks: Array<{\n\tkind: \"manifest\" | \"docs\" | \"skills\" | \"dependencies\" | \"bundle\" | \"typecheck\" | \"lint\" | \"credentials\" | \"capabilities\" | \"smoke\"\n\tok: boolean\n\tmessage: string\n\t/** platform when Kody infrastructure failed the check, not the package; retry instead of editing it. */\n\tfailureOrigin?: \"platform\" | \"author\"\n}>\n\t/** Parsed package.json when available; null when the manifest itself failed validation or was missing. */\n\tmanifest: unknown | null\n\t/** Deprecated and no longer returned: it was an internal check-attempt id that runGet cannot load. Use packageRunResult for a dispatched publish. */\n\trun_id?: string\n} | {\n\tstatus: \"published\"\n\t/** Set when the package has unmappable credentials: explains that changes and publishes are owner-only unless a grant allows them, and how to allow one collaborator. */\n\tunmappable_credentials_notice?: string | null\n\tprevious_commit: string | null\n\tpublished_commit: string\n\tmanifest: unknown\n\tchecks: Array<{\n\tkind: \"manifest\" | \"docs\" | \"skills\" | \"dependencies\" | \"bundle\" | \"typecheck\" | \"lint\" | \"credentials\" | \"capabilities\" | \"smoke\"\n\tok: boolean\n\tmessage: string\n\t/** platform when Kody infrastructure failed the check, not the package; retry instead of editing it. */\n\tfailureOrigin?: \"platform\" | \"author\"\n}>\n\thosted_app_url: string | null\n\ttest_hints?: {\n\tapp?: string\n\tsubscriptions?: Array<{\n\ttopic: string\n\tsnippet: string\n}>\n\tenablements?: {\n\t/** Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email). */\n\tmessage: string\n\ttriggers: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n\treason: \"missing\" | \"paused\"\n\t/** Exact enablementEnable call when applicable; null for Approve-only triggers. */\n\tcall: string | null\n}>\n}\n}\n\t/** Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports. */\n\tstatic_dependents: {\n\t/** Total direct static dependent packages found. */\n\ttotal: number\n\t/** Count of direct static dependent packages with stale bundled snapshots. */\n\tstale: number\n\t/** True when more dependent packages exist than are returned in items. */\n\ttruncated: boolean\n\t/** Bounded direct static dependent package summaries. */\n\titems: Array<{\n\t/** Saved package id of the dependent package. */\n\tpackage_id: string\n\t/** Package name leaf of the dependent package. */\n\tkody_id: string\n\t/** Scoped package.json name of the dependent package. */\n\tname: string\n\t/** Repo-backed source id for the dependent package. */\n\tsource_id: string\n\t/** Current published commit of the dependent package. */\n\tpublished_commit: string | null\n\t/** True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit. */\n\tstale: boolean\n\t/** Number of published bundle artifacts that reference this dependency. */\n\tartifact_count: number\n\t/** Bounded list of dependent bundle entrypoints referencing this dependency. */\n\tentrypoints: Array<string>\n\t/** True when the dependent has more matching entrypoints than returned. */\n\tentrypoints_truncated: boolean\n\t/** Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits. */\n\tbundled_dependency_commit: string | null\n\t/** Current published commit for the referenced dependency package. */\n\tcurrent_dependency_commit: string\n\t/** Agent guidance for this dependent package. */\n\trecommended_action: string\n}>\n\t/** Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically. */\n\trecommended_next_action: string\n}\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish. */\n\tallowed_packages_publish_notice?: string | null\n\t/** Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required. */\n\tlisting?: {\n\tpinnedVersion: string | null\n\tpromotedVersion: string | null\n\tbehind: true\n\tupdateHint: string\n\tupdateUrl: string\n}\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud. */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n\tfell_back_to_cloud?: boolean\n\tfallback_reason?: string | null\n\tattempts?: Array<{\n\ttarget: string\n\tname?: string\n\toutcome: string\n\treason?: string\n}>\n}\n} | {\n\tstatus: \"held_for_approval\"\n\tunmappable_credentials_notice?: string | null\n\t/** The package tip before this publish request. */\n\tprevious_commit: string | null\n\t/** The approved commit everyone still runs. */\n\tserving_commit: string\n\t/** The commit this publish built. It serves nobody until the owner approves its capabilities. */\n\theld_commit: string\n\t/** Owner page that approves held_commit and makes it live. */\n\tapproval_url: string\n\tmessage: string\n\thosted_app_url: string | null\n\ttest_hints?: {\n\tapp?: string\n\tsubscriptions?: Array<{\n\ttopic: string\n\tsnippet: string\n}>\n\tenablements?: {\n\t/** Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email). */\n\tmessage: string\n\ttriggers: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n\treason: \"missing\" | \"paused\"\n\t/** Exact enablementEnable call when applicable; null for Approve-only triggers. */\n\tcall: string | null\n}>\n}\n}\n\t/** Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports. */\n\tstatic_dependents: {\n\t/** Total direct static dependent packages found. */\n\ttotal: number\n\t/** Count of direct static dependent packages with stale bundled snapshots. */\n\tstale: number\n\t/** True when more dependent packages exist than are returned in items. */\n\ttruncated: boolean\n\t/** Bounded direct static dependent package summaries. */\n\titems: Array<{\n\t/** Saved package id of the dependent package. */\n\tpackage_id: string\n\t/** Package name leaf of the dependent package. */\n\tkody_id: string\n\t/** Scoped package.json name of the dependent package. */\n\tname: string\n\t/** Repo-backed source id for the dependent package. */\n\tsource_id: string\n\t/** Current published commit of the dependent package. */\n\tpublished_commit: string | null\n\t/** True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit. */\n\tstale: boolean\n\t/** Number of published bundle artifacts that reference this dependency. */\n\tartifact_count: number\n\t/** Bounded list of dependent bundle entrypoints referencing this dependency. */\n\tentrypoints: Array<string>\n\t/** True when the dependent has more matching entrypoints than returned. */\n\tentrypoints_truncated: boolean\n\t/** Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits. */\n\tbundled_dependency_commit: string | null\n\t/** Current published commit for the referenced dependency package. */\n\tcurrent_dependency_commit: string\n\t/** Agent guidance for this dependent package. */\n\trecommended_action: string\n}>\n\t/** Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically. */\n\trecommended_next_action: string\n}\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish. */\n\tallowed_packages_publish_notice?: string | null\n\t/** Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required. */\n\tlisting?: {\n\tpinnedVersion: string | null\n\tpromotedVersion: string | null\n\tbehind: true\n\tupdateHint: string\n\tupdateUrl: string\n}\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud. */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n\tfell_back_to_cloud?: boolean\n\tfallback_reason?: string | null\n\tattempts?: Array<{\n\ttarget: string\n\tname?: string\n\toutcome: string\n\treason?: string\n}>\n}\n} | {\n\tstatus: \"dispatched\"\n\tworkflow_id: string\n\tworkflow_name: string\n\tidempotency_key: string\n\trun_status: string | null\n\tmessage: string\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud. */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n\tfell_back_to_cloud?: boolean\n\tfallback_reason?: string | null\n\tattempts?: Array<{\n\ttarget: string\n\tname?: string\n\toutcome: string\n\treason?: string\n}>\n}\n}"
 				},
 				{
 					"name": "packagePublishBuildCreate",

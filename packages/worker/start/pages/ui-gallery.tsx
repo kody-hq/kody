@@ -11,6 +11,7 @@ import {
 } from '../components/dialog.tsx'
 import { Field } from '../components/field.tsx'
 import { HandleSuggestion } from '../components/handle-suggestion.tsx'
+import { Inline, Section, Stack, Toolbar } from '../components/layout.tsx'
 import {
 	Input,
 	InputAddon,
@@ -134,6 +135,56 @@ const uiGallerySections: ReadonlyArray<{
 					</Button>
 				</GalleryRow>
 			</>
+		),
+	},
+	{
+		id: 'layout',
+		title: 'Stack, Inline, Section, Toolbar',
+		render: () => (
+			<Stack gap="lg">
+				<GalleryRow label="Stack gap md">
+					<Stack>
+						<p css={{ margin: 0 }}>First sibling</p>
+						<p css={{ margin: 0 }}>Second sibling</p>
+					</Stack>
+				</GalleryRow>
+				<GalleryRow label="Inline">
+					<Inline>
+						<Button type="button">Save</Button>
+						<Button type="button" variant="secondary">
+							Cancel
+						</Button>
+					</Inline>
+				</GalleryRow>
+				<Section
+					title="Visitors"
+					description="A titled block inside a panel."
+					actions={
+						<Button type="button" size="sm" variant="secondary">
+							Export
+						</Button>
+					}
+				>
+					<Toolbar
+						search={
+							<Field label="Search visitors">
+								<Input type="search" placeholder="Search usernames" />
+							</Field>
+						}
+						controls={
+							<>
+								<Button type="button" aria-pressed>
+									Sort by credits
+								</Button>
+								<Button type="button" variant="secondary" aria-pressed={false}>
+									Sort by username
+								</Button>
+							</>
+						}
+						count="Showing 2 of 2 visitors"
+					/>
+				</Section>
+			</Stack>
 		),
 	},
 	{

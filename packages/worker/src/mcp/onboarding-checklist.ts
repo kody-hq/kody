@@ -8,6 +8,7 @@ import {
 	userHasFirstExecute,
 	userHasFirstSearch,
 } from '#worker/identity/activation-stamps.ts'
+import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import type {
 	OnboardingChecklistItem,
 	OnboardingChecklistItemId,
@@ -44,10 +45,16 @@ export async function loadOnboardingAccessWin(
 	personId: OwnerId,
 ): Promise<boolean> {
 	const [firstSearch, execute, memories, savedPackages] = await Promise.all([
-		userHasFirstSearch(env.APP_DB, personId).catch((searchError: unknown) => {
-			reportHandledError('load-onboarding-access-win-first-search', searchError)
-			return false
-		}),
+		// Search stamps `first_search_at` on the primary just before this.
+		runOnD1Primary(() => userHasFirstSearch(env.APP_DB, personId)).catch(
+			(searchError: unknown) => {
+				reportHandledError(
+					'load-onboarding-access-win-first-search',
+					searchError,
+				)
+				return false
+			},
+		),
 		userHasFirstExecute(env.APP_DB, personId).catch((executeError: unknown) => {
 			reportHandledError(
 				'load-onboarding-access-win-first-execute',

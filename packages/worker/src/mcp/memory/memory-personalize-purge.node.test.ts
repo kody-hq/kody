@@ -696,7 +696,7 @@ test('later purge run retries stranded vector cleanup for soft-deleted rows', as
 	expect(result.scannedMemories).toBe(0)
 	expect(result.purged).toBe(0)
 	expect(result.vectorCleanupFailed).toBe(0)
-	expect(deleteMock).toHaveBeenCalledWith(env, memoryId)
+	expect(deleteMock).toHaveBeenCalledWith(env, memoryId, expect.anything())
 	const marked = await db
 		.prepare(
 			`SELECT vector_deleted_at FROM mcp_memories WHERE id = ? AND user_id = ?`,
@@ -884,8 +884,12 @@ test('vector retry prefers older pending rows and skips already-cleaned ones', a
 		memoryLimitPerOrg: 1,
 	})
 	expect(result.vectorCleanupFailed).toBe(0)
-	expect(deleteMock).toHaveBeenCalledWith(env, olderId)
-	expect(deleteMock).not.toHaveBeenCalledWith(env, newerCleanId)
+	expect(deleteMock).toHaveBeenCalledWith(env, olderId, expect.anything())
+	expect(deleteMock).not.toHaveBeenCalledWith(
+		env,
+		newerCleanId,
+		expect.anything(),
+	)
 	const olderMarked = await db
 		.prepare(
 			`SELECT vector_deleted_at FROM mcp_memories WHERE id = ? AND user_id = ?`,
@@ -957,8 +961,16 @@ test('failed vector attempts rotate so newer pending rows are reached', async ()
 		orgIds: [org!.id],
 		memoryLimitPerOrg: 1,
 	})
-	expect(deleteMock).toHaveBeenCalledWith(env, neverAttemptedId)
-	expect(deleteMock).not.toHaveBeenCalledWith(env, stickyFailId)
+	expect(deleteMock).toHaveBeenCalledWith(
+		env,
+		neverAttemptedId,
+		expect.anything(),
+	)
+	expect(deleteMock).not.toHaveBeenCalledWith(
+		env,
+		stickyFailId,
+		expect.anything(),
+	)
 	expect(result.vectorCleanupFailed).toBe(0)
 	const freshMarked = await db
 		.prepare(

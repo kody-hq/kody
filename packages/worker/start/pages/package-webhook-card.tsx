@@ -354,7 +354,6 @@ export function renderPackageWebhookCard(input: {
 			{showMintAnother && webhook.minted ? (
 				<details
 					css={{
-						marginTop: spacing.sm,
 						paddingTop: spacing.sm,
 						borderTop: `1px solid ${colors.border}`,
 					}}

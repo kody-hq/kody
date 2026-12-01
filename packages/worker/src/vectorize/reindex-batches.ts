@@ -1,6 +1,7 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { embedTextsForVectorize } from './embedding.ts'
+import { upsertVectors } from './vector-index-resolver.ts'
 import {
 	hasVectorEmbedFingerprintDb,
 	tryReadVectorEmbedFingerprints,
@@ -80,7 +81,6 @@ export function mergeVectorReindexResults(
 
 export async function reindexVectorCandidates(input: {
 	env: Env
-	index: VectorizeIndex
 	kind: string
 	candidates: ReadonlyArray<VectorReindexCandidate>
 	force?: boolean
@@ -182,7 +182,8 @@ export async function reindexVectorCandidates(input: {
 		}
 
 		try {
-			await input.index.upsert(
+			await upsertVectors(
+				input.env,
 				pending.map((candidate, index_) => ({
 					id: candidate.id,
 					values: embeddings[index_]!,

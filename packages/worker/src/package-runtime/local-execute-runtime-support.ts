@@ -1247,15 +1247,16 @@ export function __kodyCreatePackageBoundStorage(packageId) {
 	};
 }
 
-// Local execute cannot prove which package produced an event (the caller
-// controls the code), so it cannot emit. Run the export on Kody instead.
-export function __kodyCreatePackageBoundEvents() {
+// Package-bound events.dispatch hops to origin with this package's signed
+// binding so origin verifies package identity and kody.emits before delivery.
+export function __kodyCreatePackageBoundEvents(packageId) {
+	const binding = __kodyPackageBinding(packageId) ?? "";
 	return {
-		dispatch: async () => {
-			throw new Error(
-				"events.dispatch is not available in local execute: Kody cannot verify that package code produced the event. Run the package's export on Kody (hosted execute, a job, or a webhook) to emit.",
-			);
-		},
+		dispatch: async (input) =>
+			await kody.packageEventDispatch({
+				...(input ?? {}),
+				packageId: binding,
+			}),
 	};
 }
 
@@ -1272,6 +1273,7 @@ const __kodyBindingScopedKodyCalls = new Set([
 	"packageStorageClear",
 	"packageSecretGet",
 	"packageSecretHas",
+	"packageEventDispatch",
 ]);
 
 export function __kodyCreatePackageBoundFetch(packageId) {

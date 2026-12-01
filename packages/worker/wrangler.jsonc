@@ -635,6 +635,70 @@
 					"binding": "CAPABILITY_VECTOR_INDEX",
 					"index_name": "kody-capabilities-prod",
 				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_0",
+					"index_name": "kody-capabilities-prod-0",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_1",
+					"index_name": "kody-capabilities-prod-1",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_2",
+					"index_name": "kody-capabilities-prod-2",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_3",
+					"index_name": "kody-capabilities-prod-3",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_4",
+					"index_name": "kody-capabilities-prod-4",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_5",
+					"index_name": "kody-capabilities-prod-5",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_6",
+					"index_name": "kody-capabilities-prod-6",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_7",
+					"index_name": "kody-capabilities-prod-7",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_8",
+					"index_name": "kody-capabilities-prod-8",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_9",
+					"index_name": "kody-capabilities-prod-9",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_10",
+					"index_name": "kody-capabilities-prod-10",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_11",
+					"index_name": "kody-capabilities-prod-11",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_12",
+					"index_name": "kody-capabilities-prod-12",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_13",
+					"index_name": "kody-capabilities-prod-13",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_14",
+					"index_name": "kody-capabilities-prod-14",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_15",
+					"index_name": "kody-capabilities-prod-15",
+				},
 			],
 			"analytics_engine_datasets": [
 				{
@@ -688,6 +752,7 @@
 			],
 			"vars": {
 				"SENTRY_ENVIRONMENT": "production",
+				"CAPABILITY_VECTOR_INDEX_LAYOUT": "single",
 				"FILES_INCLUDED_BYTES": "67108864",
 				// JSON number on purpose: buildSentryOptions reads the raw
 				// runtime env and only honors a number here (string secrets
@@ -1169,6 +1234,70 @@
 					"binding": "CAPABILITY_VECTOR_INDEX",
 					"index_name": "kody-capabilities-preview",
 				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_0",
+					"index_name": "kody-capabilities-preview-0",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_1",
+					"index_name": "kody-capabilities-preview-1",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_2",
+					"index_name": "kody-capabilities-preview-2",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_3",
+					"index_name": "kody-capabilities-preview-3",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_4",
+					"index_name": "kody-capabilities-preview-4",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_5",
+					"index_name": "kody-capabilities-preview-5",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_6",
+					"index_name": "kody-capabilities-preview-6",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_7",
+					"index_name": "kody-capabilities-preview-7",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_8",
+					"index_name": "kody-capabilities-preview-8",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_9",
+					"index_name": "kody-capabilities-preview-9",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_10",
+					"index_name": "kody-capabilities-preview-10",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_11",
+					"index_name": "kody-capabilities-preview-11",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_12",
+					"index_name": "kody-capabilities-preview-12",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_13",
+					"index_name": "kody-capabilities-preview-13",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_14",
+					"index_name": "kody-capabilities-preview-14",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_15",
+					"index_name": "kody-capabilities-preview-15",
+				},
 			],
 			"analytics_engine_datasets": [
 				{
@@ -1222,6 +1351,7 @@
 			],
 			"vars": {
 				"SENTRY_ENVIRONMENT": "preview",
+				"CAPABILITY_VECTOR_INDEX_LAYOUT": "single",
 				"FILES_INCLUDED_BYTES": "67108864",
 				"ARTIFACTS_NAMESPACE": "preview",
 				"YOUTUBE_ALLOWED_PLAYLIST_IDS": "PLV5CVI1eNcJhP4nrJt85L7PxHjebFpDfY",

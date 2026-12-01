@@ -2,7 +2,6 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	deterministicEmbedding,
 	embedTextForVectorize,
-	getCapabilityVectorIndex,
 	isCapabilitySearchOffline,
 	type EmbedTextFn,
 } from '#worker/vectorize/embedding.ts'
@@ -13,6 +12,7 @@ import {
 	reciprocalRankFusion,
 	sortIdsByScore,
 } from '#worker/vectorize/scoring.ts'
+import { vectorIndexForRead } from '#worker/vectorize/vector-index-resolver.ts'
 import { userVectorNamespace } from '#worker/vectorize/vector-namespaces.ts'
 import { getRawIdFromPassthroughVectorId } from '#worker/vectorize/vector-ids.ts'
 import { parseJsonStringArray } from '@kody-internal/shared/json-parsing.ts'
@@ -50,8 +50,11 @@ export async function queryMemoryVectorIds(input: {
 	topK: number
 	embedText?: EmbedTextFn
 }): Promise<Array<MemoryVectorHit>> {
-	const index = getCapabilityVectorIndex(input.env)
-	if (!index || !input.userId) return []
+	if (!input.userId) return []
+	const index = vectorIndexForRead(input.env, {
+		namespace: userVectorNamespace(input.userId),
+	})
+	if (!index) return []
 	const queryVector = await (
 		input.embedText ?? ((text) => embedTextForVectorize(input.env, text))
 	)(input.query)
@@ -88,8 +91,11 @@ export async function rankMemoryVectorIdsWithin(input: {
 	memoryIds: ReadonlyArray<string>
 	embedText?: EmbedTextFn
 }): Promise<Array<MemoryVectorHit>> {
-	const index = getCapabilityVectorIndex(input.env)
-	if (!index || !input.userId || input.memoryIds.length === 0) return []
+	if (!input.userId || input.memoryIds.length === 0) return []
+	const index = vectorIndexForRead(input.env, {
+		namespace: userVectorNamespace(input.userId),
+	})
+	if (!index) return []
 	const [queryVector, vectors] = await Promise.all([
 		(input.embedText ?? ((text) => embedTextForVectorize(input.env, text)))(
 			input.query,
@@ -171,7 +177,9 @@ export async function searchMemories(input: {
 		)
 		vectorOrder = sortIdsByScore(ids, (id) => similarityById[id]!)
 	} else {
-		const index = getCapabilityVectorIndex(input.env)!
+		const index = vectorIndexForRead(input.env, {
+			namespace: userVectorNamespace(input.userId),
+		})!
 		const queryVector = await (
 			input.embedText ?? ((text) => embedTextForVectorize(input.env, text))
 		)(query)

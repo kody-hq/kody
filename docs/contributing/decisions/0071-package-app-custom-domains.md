@@ -83,6 +83,20 @@ Cloudflare for SaaS requirement).
   and budget allows; revisit free-tier hostname counts if Cloudflare pricing
   changes.
 
+## Amendment (2026-11-30): private apps can have their own domain
+
+Kent decided on 2026-11-30 that a per-app custom domain no longer requires
+`is_internet_visible`. Decision 3's "per-app domains are for internet-visible
+apps" was a design choice, not a security need. A private app's own domain
+serves through the same path as its `{leaf}--{handle}.kody.run` host
+(`servePackageAppForSession`): the same sign-in handoff, a host-only
+`__Host-kody_pkg_session_*` cookie, and the same authorization for each visitor.
+A signed-out visitor or one without access gets the same response as on
+`kody.run`. Handoff only targets verified hostnames of that app. Resolution
+order (decision 4), verification, certificates, and who may add a domain are
+unchanged. Turning internet visibility off keeps the domain; it serves only to
+signed-in visitors with access from the next request.
+
 ## Later update (2026-10-20)
 
 Subdomain mounts use `/{kodyId}` (legacy `/packages/{kodyId}` still

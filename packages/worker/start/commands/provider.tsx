@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { orgSlugFromPathname } from '#universal/org-pages.ts'
 import {
 	useCallback,
@@ -19,7 +20,6 @@ import { CommandDialog } from './dialog.tsx'
 import { ShortcutsDialog } from './shortcuts-dialog.tsx'
 import type { Command } from './model.ts'
 import { renderIcon } from '../components/icon.tsx'
-import { colors } from '#universal/styles/tokens.ts'
 
 export function CommandProvider({ children }: { children: ReactNode }) {
 	const { session } = useShellData()
@@ -135,33 +135,16 @@ export function CommandTrigger() {
 	const context = useContext(CommandContext)
 	if (!context) return null
 	return (
-		<button
+		<Button
 			type="button"
+			variant="ghost"
+			size="sm"
+			iconOnly
 			aria-label="Search and commands"
 			title="Search and commands"
 			onClick={context.open}
-			css={{
-				display: 'inline-flex',
-				alignItems: 'center',
-				justifyContent: 'center',
-				flexShrink: 0,
-				width: 36,
-				height: 36,
-				border: 0,
-				borderRadius: 8,
-				background: 'transparent',
-				color: colors.text,
-				opacity: 0.6,
-				transition: 'opacity 120ms ease',
-				cursor: 'pointer',
-				'&:hover, &:focus-visible': { opacity: 1 },
-				'&:focus-visible': {
-					outline: `2px solid ${colors.primary}`,
-					outlineOffset: -4,
-				},
-			}}
 		>
 			{renderIcon('search', { size: '18px' })}
-		</button>
+		</Button>
 	)
 }

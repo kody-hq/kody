@@ -32,32 +32,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Release targets from packages/desktop/scripts/release-plan.cjs. Pull
+  # requests skip win arm64 (win x64 covers them); main pushes and manual runs
+  # build every target (packages/desktop/scripts/binaries-plan.cjs).
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+          sparse-checkout: packages/desktop/scripts
+      - id: plan
+        run: node packages/desktop/scripts/binaries-plan.cjs
+
   build:
     name: ${{ matrix.platform }} ${{ matrix.arch }}
+    needs: plan
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - platform: mac
-            arch: arm64
-            runner: macos-15
-          - platform: mac
-            arch: x64
-            runner: macos-15-intel
-          - platform: win
-            arch: x64
-            runner: windows-latest
-          - platform: win
-            arch: arm64
-            runner: windows-11-arm
-          - platform: linux
-            arch: x64
-            runner: ubuntu-24.04
-          - platform: linux
-            arch: arm64
-            runner: ubuntu-24.04-arm
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     defaults:
       run:
         shell: bash

@@ -1,11 +1,18 @@
 import { DatabaseSync } from 'node:sqlite'
 import { consoleError } from '#worker/test-support/console-spies.ts'
+import {
+	auditEventSummaries,
+	logAuditEventSpy,
+} from '#worker/test-support/audit-log-spy.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { expect, test, vi } from 'vitest'
+import { z } from 'zod'
 import type { SurfacePermission } from '#worker/authorization/authorize.ts'
 import { isMcpCallerError } from '#worker/mcp/caller-error.ts'
 import { assertTriggeredRunCanAccessSiteCapability } from '#worker/mcp/capabilities/triggered-site-access.ts'
+import { defineCapability } from '#worker/mcp/capabilities/define-capability.ts'
+import { createMcpCallerContext } from '#mcp/context.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
@@ -683,6 +690,74 @@ test('a site-admin call needs the profile site role and the live role', async ()
 		.prepare('UPDATE profiles SET revoked_at = ? WHERE id = ?')
 		.run(now, profileId)
 	await expect(call()).rejects.toThrow(/was not granted/)
+})
+
+test('an app calls a declared site-admin capability while its publisher is a site admin', async () => {
+	consoleError.mockImplementation(() => {})
+	const t = await setup()
+	const { profileId } = await t.publishAs(t.owner)
+	const runsAs = await t.runsAs()
+	if (runsAs.status !== 'ready') throw new Error('expected ready')
+	t.sqlite
+		.prepare('UPDATE profiles SET site_role = ? WHERE id = ?')
+		.run('admin', profileId)
+	const adminOnly = defineCapability({
+		name: 'adminExampleList',
+		domain: 'meta',
+		description: 'Site-admin capability for package-app tests.',
+		keywords: [],
+		readOnly: true,
+		idempotent: true,
+		destructive: false,
+		orgPermission: 'none',
+		contextRuns: 'deny',
+		requiredRole: 'admin',
+		inputSchema: z.object({}),
+		async handler() {
+			return { ok: true }
+		},
+	})
+	// The same caller the package-app bridge builds: no site roles on it.
+	const callerContext = createMcpCallerContext({
+		baseUrl: 'https://example.com',
+		executionOrigin: 'background',
+		user: {
+			userId: runsAs.personId,
+			email: runsAs.email,
+			username: runsAs.username,
+			displayName: runsAs.displayName,
+		},
+		orgBinding: {
+			org: { id: t.orgId, slug: runsAs.request.org.slug },
+			role: runsAs.role,
+		},
+		source: { kind: 'package-app' },
+		profileId: runsAs.request.credential.profileId ?? null,
+		profileChain: runsAs.request.credential.profileChain ?? null,
+		profileOrgId: runsAs.request.credential.profileOrgId ?? null,
+	})
+	const call = () => adminOnly.handler({}, { env: t.env, callerContext })
+	// Not a site admin: fails closed.
+	await expect(call()).rejects.toThrow(/lacks required role "admin"/)
+
+	// Owner (users.id 1) becomes a site admin (roles.id 2).
+	t.sqlite.exec('INSERT INTO user_roles (user_id, role_id) VALUES (1, 2)')
+	await expect(call()).resolves.toEqual({ ok: true })
+	expect(logAuditEventSpy.mock.calls.at(-1)?.[0]).toMatchObject({
+		category: 'admin',
+		action: 'adminExampleList',
+		result: 'success',
+		reason: expect.stringContaining('trigger=package-app'),
+	})
+
+	// Losing the role denies the next call.
+	t.sqlite.exec('DELETE FROM user_roles WHERE user_id = 1 AND role_id = 2')
+	await expect(call()).rejects.toThrow(/lacks required role "admin"/)
+	expect(auditEventSummaries()).toEqual([
+		'mcp_capability_denied:failure',
+		'adminExampleList:success',
+		'mcp_capability_denied:failure',
+	])
 })
 
 test('a new publisher of an approved public commit keeps only what was approved', async () => {

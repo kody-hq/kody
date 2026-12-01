@@ -45,7 +45,13 @@ test('flags off: cloud, no manifest read, and a named context is refused', async
 	const d = deps({ flagsEnabled: async () => false })
 	await expect(
 		decidePublishRoute({ requestedContext: null, packageRef: 'pkg', deps: d }),
-	).resolves.toEqual({ kind: 'cloud', via: 'flags_off' })
+	).resolves.toEqual({
+		kind: 'cloud',
+		via: 'flags_off',
+		fellBackToCloud: false,
+		reason: 'flags_off',
+		attempts: [],
+	})
 	expect(d.readBoundContext).not.toHaveBeenCalled()
 	await expect(
 		decidePublishRoute({ requestedContext: 'nas', packageRef: 'pkg', deps: d }),
@@ -56,7 +62,13 @@ test('flags off: cloud, no manifest read, and a named context is refused', async
 			packageRef: 'pkg',
 			deps: d,
 		}),
-	).resolves.toEqual({ kind: 'cloud', via: 'requested' })
+	).resolves.toEqual({
+		kind: 'cloud',
+		via: 'requested',
+		fellBackToCloud: false,
+		reason: 'requested_cloud',
+		attempts: [],
+	})
 })
 
 test('a named context overrides the binding and never falls back', async () => {
@@ -116,7 +128,13 @@ test('a binding to cloud builds on Kody cloud without touching the chain', async
 	const d = deps({ readBoundContext: vi.fn(async () => 'cloud') })
 	await expect(
 		decidePublishRoute({ requestedContext: null, packageRef: 'pkg', deps: d }),
-	).resolves.toEqual({ kind: 'cloud', via: 'bound' })
+	).resolves.toEqual({
+		kind: 'cloud',
+		via: 'bound',
+		fellBackToCloud: false,
+		reason: 'bound_cloud',
+		attempts: [],
+	})
 	expect(d.buildOnContext).not.toHaveBeenCalled()
 })
 
@@ -139,7 +157,18 @@ test('unbound packages follow the chain, Kody cloud last', async () => {
 	})
 
 	const fellThrough = deps({
-		buildOnContext: vi.fn(async () => ({ kind: 'cloud' as const })),
+		buildOnContext: vi.fn(async () => ({
+			kind: 'cloud' as const,
+			metadata: {
+				id: 'ec_1',
+				name: 'jaguar',
+				yours: true,
+				fellBackToCloud: true,
+				attempts: [
+					{ target: 'ec_1', name: 'jaguar', outcome: 'busy' as const },
+				],
+			},
+		})),
 	})
 	await expect(
 		decidePublishRoute({
@@ -147,7 +176,13 @@ test('unbound packages follow the chain, Kody cloud last', async () => {
 			packageRef: 'pkg',
 			deps: fellThrough,
 		}),
-	).resolves.toEqual({ kind: 'cloud', via: 'chain' })
+	).resolves.toEqual({
+		kind: 'cloud',
+		via: 'chain',
+		fellBackToCloud: true,
+		reason: 'jaguar: busy',
+		attempts: [{ target: 'ec_1', name: 'jaguar', outcome: 'busy' }],
+	})
 
 	const cloudOnly = deps({ chainMayUseContexts: vi.fn(async () => false) })
 	await expect(
@@ -156,7 +191,13 @@ test('unbound packages follow the chain, Kody cloud last', async () => {
 			packageRef: 'pkg',
 			deps: cloudOnly,
 		}),
-	).resolves.toEqual({ kind: 'cloud', via: 'chain' })
+	).resolves.toEqual({
+		kind: 'cloud',
+		via: 'chain',
+		fellBackToCloud: false,
+		reason: 'no_contexts_in_chain',
+		attempts: [],
+	})
 	expect(cloudOnly.buildOnContext).not.toHaveBeenCalled()
 })
 

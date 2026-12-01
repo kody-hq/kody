@@ -1,3 +1,4 @@
+import { Button } from '../../components/button.tsx'
 import { publicAsset } from '../../public-assets.ts'
 import { useState } from 'react'
 import { SiteLink } from '../../components/site-link.tsx'
@@ -76,7 +77,9 @@ export function CredentialsFeature() {
 					<div className="ms-trip">
 						<SecretsTripScene host={host} sent={sent} shot={tripShot} />
 						<div className="controls" aria-label="Example request">
-							<button
+							<Button
+								size="sm"
+								variant={host === 'approved' ? 'primary' : 'secondary'}
 								type="button"
 								aria-pressed={host === 'approved'}
 								onClick={() => {
@@ -86,8 +89,10 @@ export function CredentialsFeature() {
 								}}
 							>
 								Approved host
-							</button>
-							<button
+							</Button>
+							<Button
+								size="sm"
+								variant={host === 'blocked' ? 'primary' : 'secondary'}
 								type="button"
 								aria-pressed={host === 'blocked'}
 								onClick={() => {
@@ -97,10 +102,10 @@ export function CredentialsFeature() {
 								}}
 							>
 								Unapproved host
-							</button>
-							<button
+							</Button>
+							<Button
+								size="sm"
 								type="button"
-								className="run"
 								id="send-request"
 								onClick={() => {
 									setSent(true)
@@ -108,7 +113,7 @@ export function CredentialsFeature() {
 								}}
 							>
 								Send example request
-							</button>
+							</Button>
 						</div>
 						<p id="secret-result" role="status">
 							{tripResultCopy(host, sent)}
@@ -139,7 +144,9 @@ export function CredentialsFeature() {
 								className="controls"
 								aria-label="Explore credential approvals"
 							>
-								<button
+								<Button
+									size="sm"
+									variant={approval === 'host' ? 'primary' : 'secondary'}
 									type="button"
 									aria-pressed={approval === 'host'}
 									onClick={() => {
@@ -148,8 +155,10 @@ export function CredentialsFeature() {
 									}}
 								>
 									Host approval
-								</button>
-								<button
+								</Button>
+								<Button
+									size="sm"
+									variant={approval === 'package' ? 'primary' : 'secondary'}
 									type="button"
 									aria-pressed={approval === 'package'}
 									onClick={() => {
@@ -158,8 +167,10 @@ export function CredentialsFeature() {
 									}}
 								>
 									Package access
-								</button>
-								<button
+								</Button>
+								<Button
+									size="sm"
+									variant={approval === 'expiry' ? 'primary' : 'secondary'}
 									type="button"
 									aria-pressed={approval === 'expiry'}
 									onClick={() => {
@@ -168,7 +179,7 @@ export function CredentialsFeature() {
 									}}
 								>
 									Expiry
-								</button>
+								</Button>
 							</div>
 							<p id="ms-approval-copy" role="status">
 								{approvals[approval]}

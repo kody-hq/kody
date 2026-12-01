@@ -13,6 +13,7 @@ import {
 	pageGutter,
 	pageHeadCss,
 } from '#universal/styles/style-primitives.ts'
+import { spacing } from '#universal/styles/tokens.ts'
 
 type FaqItem = {
 	id: string
@@ -292,12 +293,12 @@ export function FaqRoute() {
 const faqCss: CSSObject = {
 	maxWidth: layoutMaxWidths.extended,
 	marginInline: 'auto',
-	padding: `clamp(3rem, 7vw, 5.5rem) ${pageGutter} clamp(4rem, 8vw, 6.5rem)`,
+	padding: `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm})) ${pageGutter} clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 }
 
 const faqListCss: CSSObject = {
 	width: 'min(100%, 44rem)',
-	margin: 'clamp(2.5rem, 6vw, 4rem) auto 0',
+	margin: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) auto 0`,
 	display: 'grid',
-	gap: '1.25rem',
+	gap: spacing.lg,
 }

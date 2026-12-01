@@ -8,7 +8,7 @@ import {
 	preparePublicFileCopy,
 	copyPublicFileStep,
 } from '#start/server/public-file-copy'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { useHydrated } from '../components/use-hydrated.ts'
 
@@ -16,9 +16,9 @@ export const shareActionCss = {
 	display: 'inline-flex',
 	alignItems: 'center',
 	justifyContent: 'center',
-	gap: 7,
+	gap: spacing.sm,
 	minHeight: 34,
-	padding: '6px 10px',
+	padding: `${spacing.sm} ${spacing.sm}`,
 	border: 0,
 	borderRadius: 6,
 	font: 'inherit',
@@ -164,21 +164,28 @@ export function PublicShareActions({
 	return (
 		<>
 			{downloadUrl && (
-				<a
+				<Button
 					href={`${downloadUrl}?download=true`}
-					css={shareActionCss}
+					reloadDocument
+					variant="ghost"
+					size="sm"
+					iconOnly
 					title="Download"
 					aria-label="Download"
 				>
 					<ShareIcon kind="download" />
-				</a>
+				</Button>
 			)}
 			<Button
 				ref={triggerRef}
 				disabled={!hydrated}
 				variant="primary"
 				size="lg"
-				css={{ fontSize: 13, padding: '7px 13px', whiteSpace: 'nowrap' }}
+				css={{
+					fontSize: 13,
+					padding: `${spacing.sm} ${spacing.md}`,
+					whiteSpace: 'nowrap',
+				}}
 				onClick={() => {
 					setMessage('')
 					setOpen(true)
@@ -198,28 +205,37 @@ export function PublicShareActions({
 						css={{
 							display: 'flex',
 							alignItems: 'center',
-							gap: 12,
-							padding: '18px 20px',
+							gap: spacing.md,
+							padding: `${spacing.md} ${spacing.lg}`,
 							borderBottom: `1px solid ${colors.border}`,
 						}}
 					>
 						<h2 id="use-kody-title" css={{ fontSize: 17, margin: 0, flex: 1 }}>
 							Use in Kody
 						</h2>
-						<button
-							css={shareActionCss}
+						<Button
+							variant="ghost"
+							size="sm"
+							iconOnly
 							disabled={busy}
 							aria-label="Close use in Kody"
 							onClick={closeDialog}
 						>
 							<ShareIcon kind="close" />
-						</button>
+						</Button>
 					</header>
-					<div css={{ padding: 20, display: 'grid', gap: 18, fontSize: 13 }}>
+					<div
+						css={{
+							padding: spacing.lg,
+							display: 'grid',
+							gap: spacing.md,
+							fontSize: 13,
+						}}
+					>
 						<div
 							css={{
 								display: 'flex',
-								gap: 12,
+								gap: spacing.md,
 								alignItems: 'center',
 								minWidth: 0,
 							}}
@@ -247,7 +263,7 @@ export function PublicShareActions({
 									<strong>Save a copy</strong>
 									<p
 										css={{
-											margin: '6px 0 12px',
+											margin: `${spacing.sm} 0 ${spacing.md}`,
 											color: colors.textMuted,
 											lineHeight: 1.5,
 										}}
@@ -258,12 +274,13 @@ export function PublicShareActions({
 									{session.isPending ? (
 										<LoadingIndicator inline label="Checking sign-in" />
 									) : session.isError ? (
-										<button
-											css={shareActionCss}
+										<Button
+											variant="secondary"
+											size="sm"
 											onClick={() => void session.refetch()}
 										>
 											Retry sign-in check
-										</button>
+										</Button>
 									) : !session.data ? (
 										<Button
 											href={`/login?redirectTo=${encodeURIComponent(`${currentHref()}&use=true`)}`}
@@ -301,7 +318,7 @@ export function PublicShareActions({
 											css={{
 												display: 'block',
 												width: '100%',
-												marginTop: 10,
+												marginTop: spacing.sm,
 												accentColor: colors.primary,
 											}}
 										/>
@@ -321,19 +338,20 @@ export function PublicShareActions({
 								<div
 									css={{
 										borderTop: `1px solid ${colors.border}`,
-										paddingTop: 16,
+										paddingTop: spacing.md,
 									}}
 								>
-									<button
-										css={{ ...shareActionCss, paddingInline: 0 }}
+									<Button
+										variant="ghost"
+										size="sm"
 										onClick={() => void copyPrompt()}
 									>
 										<ShareIcon kind="copy" />
 										Copy agent prompt
-									</button>
+									</Button>
 									<p
 										css={{
-											margin: '4px 0 0',
+											margin: `${spacing.xs} 0 0`,
 											fontSize: 12,
 											color: colors.textMuted,
 										}}

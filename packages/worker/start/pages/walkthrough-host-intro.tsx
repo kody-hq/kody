@@ -11,7 +11,7 @@ import {
 	type WalkthroughHostPick,
 	type WalkthroughHostSlot,
 } from '#universal/walkthrough-hosts.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { getSquircleCss } from '#universal/styles/style-primitives.ts'
 
 /**
@@ -116,7 +116,7 @@ function renderHostSelect(
 
 const pickerCss = {
 	display: 'grid',
-	gap: '0.7rem',
+	gap: spacing.sm,
 } satisfies CSSObject
 
 const pickerLeadCss = {
@@ -161,8 +161,8 @@ const selectCss = {
 	verticalAlign: 'middle' as const,
 	maxWidth: '100%',
 	minHeight: '24px',
-	margin: '0 0.15em',
-	padding: '0.15em calc(0.5em + 16px) 0.15em 1.65em',
+	margin: `0 ${spacing.xs}`,
+	padding: `${spacing.xs} calc(${spacing.sm} + ${spacing.md}) ${spacing.xs} ${spacing.lg}`,
 	border: `1px solid ${colors.border}`,
 	...getSquircleCss('xs'),
 	backgroundColor: colors.surface,

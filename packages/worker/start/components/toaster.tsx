@@ -139,7 +139,7 @@ function toastCardCss(tone: ToastTone): CSSObject {
 
 const toastCopyCss: CSSObject = {
 	display: 'grid',
-	gap: '0.15rem',
+	gap: spacing.xs,
 	minWidth: 0,
 	flex: 1,
 }

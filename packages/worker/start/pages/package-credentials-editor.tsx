@@ -33,16 +33,6 @@ import {
 	renderStored,
 } from './package-credentials-tabs.tsx'
 import { Checkbox, Radio } from '../components/choice-controls.tsx'
-const linkButtonCss = {
-	padding: 0,
-	border: 'none',
-	background: 'none',
-	color: colors.primaryText,
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.semibold,
-	textDecoration: 'underline',
-	cursor: 'pointer',
-}
 const optionCss = {
 	display: 'flex',
 	gap: spacing.xs,
@@ -377,11 +367,12 @@ export function usePackageMappingEditor(
 			>
 				{renderStored(page.orgSlug, input.stored, input.inheritLabel)}
 				{input.editable || input.clearable ? (
-					<button
+					<Button
 						type="button"
+						variant="ghost"
+						size="xs"
 						aria-label={`${input.clearable ? 'Clear' : 'Change'} ${describeMappingTarget(input.target)} for ${input.need.key}`}
 						disabled={open?.saving === true}
-						css={linkButtonCss}
 						onClick={() => {
 							openEditor({
 								key,
@@ -400,7 +391,7 @@ export function usePackageMappingEditor(
 						}}
 					>
 						{input.clearable ? 'Clear' : 'Change'}
-					</button>
+					</Button>
 				) : null}
 			</span>
 		)

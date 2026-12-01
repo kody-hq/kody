@@ -42,6 +42,7 @@ import {
 } from './account-jobs-shared.ts'
 import { WorkspaceScopeNotice } from '../components/workspace-scope-notice.tsx'
 import { SiteLink } from '../components/site-link.tsx'
+import { inlineCss } from '../components/layout.tsx'
 import {
 	AccountManagementMessage,
 	AccountManagementShell,
@@ -408,7 +409,7 @@ export function AccountJobsPage({
 				}
 			/>
 			{payload.page > 1 || payload.hasNextPage ? (
-				<nav aria-label="Jobs pages" css={{ display: 'flex', gap: '1rem' }}>
+				<nav aria-label="Jobs pages" css={inlineCss('md')}>
 					{payload.page > 1 ? (
 						<SiteLink href={jobsPageHref(currentHref, payload.page - 1)}>
 							Previous {payload.pageSize} jobs

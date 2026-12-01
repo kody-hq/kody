@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from './button.tsx'
 import {
 	useCallback,
 	useRef,
@@ -13,7 +14,7 @@ import {
 	useSidebarPreferences,
 	saveSidebarPreferences,
 } from './sidebar-preferences.tsx'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { renderIcon } from './icon.tsx'
 import { ResizeSeparator } from './resize-separator.tsx'
 
@@ -70,21 +71,6 @@ function update(changes: Partial<typeof defaults>) {
 		/* Keep the in-memory preference. */
 	}
 	for (const listener of listeners) listener()
-}
-const control = {
-	display: 'grid',
-	placeItems: 'center',
-	width: 28,
-	height: 28,
-	padding: 0,
-	border: 0,
-	borderRadius: 4,
-	background: 'transparent',
-	color: colors.textMuted,
-	cursor: 'pointer',
-	'&:hover': {
-		background: `color-mix(in srgb, ${colors.text} 8%, transparent)`,
-	},
 }
 export function WorkspaceExplorerLayout({
 	sidebar,
@@ -178,7 +164,7 @@ export function WorkspaceExplorerLayout({
 					position: 'relative',
 					marginInline: 'calc(-1 * var(--workspace-panel-gutter, 0px))',
 					width: 'calc(100% + 2 * var(--workspace-panel-gutter, 0px))',
-					paddingInline: 12,
+					paddingInline: spacing.md,
 					borderBottom: 0,
 					'&::after': {
 						content: '""',
@@ -290,20 +276,17 @@ export function WorkspaceExplorerLayout({
 						display: 'flex',
 						flexDirection: 'column',
 						overflow: 'auto',
-						padding: 8,
-						'& > div:first-of-type': { marginInlineEnd: 24 },
+						padding: spacing.sm,
+						'& > div:first-of-type': { marginInlineEnd: spacing.lg },
 					}}
 				>
 					{sidebar}
 				</div>
-				<button
-					css={{
-						...control,
-						position: 'absolute',
-						right: 7,
-						top: 10,
-						zIndex: 1,
-					}}
+				<Button
+					variant="ghost"
+					size="xs"
+					iconOnly
+					css={{ position: 'absolute', right: 7, top: 10, zIndex: 1 }}
 					aria-label={hidden ? 'Keep file explorer open' : 'Hide file explorer'}
 					title={hidden ? 'Keep file explorer open' : 'Hide file explorer'}
 					onClick={() => {
@@ -316,7 +299,7 @@ export function WorkspaceExplorerLayout({
 					{renderIcon(hidden ? 'sidebar-expand' : 'sidebar-collapse', {
 						size: '16px',
 					})}
-				</button>
+				</Button>
 				<ResizeSeparator
 					label="Resize file explorer"
 					value={width}
@@ -337,13 +320,12 @@ export function WorkspaceExplorerLayout({
 			</aside>
 			{children(
 				hidden && !browsing ? (
-					<button
+					<Button
 						ref={trigger}
-						css={{
-							...control,
-							flexShrink: 0,
-							background: colors.background,
-						}}
+						variant="ghost"
+						size="xs"
+						iconOnly
+						css={{ flexShrink: 0, background: colors.background }}
 						aria-label="Show file explorer"
 						title="Show file explorer"
 						aria-expanded={flyout}
@@ -358,7 +340,7 @@ export function WorkspaceExplorerLayout({
 						onClick={() => reveal()}
 					>
 						{renderIcon('menu', { size: '16px' })}
-					</button>
+					</Button>
 				) : null,
 			)}
 		</div>

@@ -64,6 +64,8 @@ export function PackageWebhookSettings({
 		new Map(),
 	)
 	const [confirmed, setConfirmed] = useState<string | null>(null)
+	const [showAllWebhooks, setShowAllWebhooks] = useState(false)
+	const [showAllOrphaned, setShowAllOrphaned] = useState(false)
 	const mutation = useMutation({
 		mutationKey: ['packageWebhooks', actorKey, username, kodyId],
 		...packageWebhookMutationOptions(queryClient),
@@ -223,7 +225,10 @@ export function PackageWebhookSettings({
 						{webhooks.filter((x) => x.minted).length} minted
 					</p>
 					<div css={{ display: 'grid', gap: spacing.md }}>
-						{webhooks.map((webhook) => (
+						{(showAllWebhooks
+							? webhooks
+							: webhooks.slice(0, webhookPreviewCount)
+						).map((webhook) => (
 							<div key={webhook.id}>
 								{
 									<PackageWebhookCard
@@ -252,6 +257,18 @@ export function PackageWebhookSettings({
 								}
 							</div>
 						))}
+						{!showAllWebhooks && webhooks.length > webhookPreviewCount ? (
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								css={{ justifySelf: 'start' }}
+								data-testid="package-webhook-settings-show-all"
+								onClick={() => setShowAllWebhooks(true)}
+							>
+								Show all ({webhooks.length})
+							</Button>
+						) : null}
 					</div>
 				</>
 			) : null}
@@ -264,7 +281,10 @@ export function PackageWebhookSettings({
 						No longer declared. These URLs were minted for webhooks this package
 						has since removed from <code>package.json</code>. They cannot run.
 					</p>
-					{orphanedEndpoints.map((endpoint) => {
+					{(showAllOrphaned
+						? orphanedEndpoints
+						: orphanedEndpoints.slice(0, webhookPreviewCount)
+					).map((endpoint) => {
 						const armed = confirmed === `${endpoint.endpointId}:remove`
 						const label = endpoint.instanceLabel
 							? `${endpoint.name} (${endpoint.instanceLabel})`
@@ -280,7 +300,7 @@ export function PackageWebhookSettings({
 									gap: spacing.sm,
 								}}
 							>
-								<span>
+								<span css={{ minWidth: 0, overflowWrap: 'anywhere' }}>
 									<code>{label}</code>{' '}
 									<span css={{ color: colors.textMuted }}>
 										{endpoint.handle}
@@ -305,10 +325,25 @@ export function PackageWebhookSettings({
 							</div>
 						)
 					})}
+					{!showAllOrphaned &&
+					orphanedEndpoints.length > webhookPreviewCount ? (
+						<Button
+							type="button"
+							variant="ghost"
+							size="sm"
+							css={{ justifySelf: 'start' }}
+							data-testid="package-webhook-orphaned-show-all"
+							onClick={() => setShowAllOrphaned(true)}
+						>
+							Show all ({orphanedEndpoints.length})
+						</Button>
+					) : null}
 				</div>
 			) : null}
 		</AccountManagementPanel>
 	)
 }
+
+const webhookPreviewCount = 10
 
 const mutationResources = ['loadPackage', 'loadWebhooksPage'] as const

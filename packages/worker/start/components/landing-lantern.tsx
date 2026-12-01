@@ -133,6 +133,7 @@ export function LandingLantern(props: LandingLanternProps) {
 						)
 					}
 					return (
+						// oxlint-disable-next-line kody-custom/prefer-shared-button -- canvas orb hit area
 						<button
 							key={orb.id}
 							type="button"

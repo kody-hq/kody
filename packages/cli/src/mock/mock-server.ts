@@ -418,6 +418,33 @@ async function dispatchCapabilityCall(
 		case 'kody.packageStorageList': {
 			return { entries: packageStorageList(state, ctx.packageId) }
 		}
+		case 'kody.packageEventDispatch': {
+			const input = (args[0] ?? {}) as {
+				topic?: unknown
+				idempotencyKey?: unknown
+			}
+			const topic = typeof input.topic === 'string' ? input.topic.trim() : ''
+			if (!topic) {
+				throw new Error('events.dispatch requires a non-empty topic.')
+			}
+			const idempotencyKey =
+				typeof input.idempotencyKey === 'string'
+					? input.idempotencyKey.trim()
+					: ''
+			if (!idempotencyKey) {
+				throw new Error('events.dispatch requires a non-empty idempotencyKey.')
+			}
+			return {
+				topic,
+				source: {
+					type: 'package',
+					packageId: ctx.packageId,
+					kodyId: ctx.packageId,
+				},
+				idempotencyKey,
+				status: 'delivered_inline',
+			}
+		}
 		case 'kody.__mockPackageStorageSql':
 		case 'kody.packageStorageSql': {
 			const input = (args[0] ?? {}) as {

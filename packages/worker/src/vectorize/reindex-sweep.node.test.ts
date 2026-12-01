@@ -33,8 +33,8 @@ test('reindex sweep helpers page to a deadline and canonicalize capability phase
 	mockModule.embedTextsForVectorize.mockImplementation(
 		async (_env: unknown, texts: Array<string>) => texts.map(() => [0.1]),
 	)
-	const index = { upsert: vi.fn() } as unknown as VectorizeIndex
-	const env = {} as Env
+	const index = { upsert: vi.fn() }
+	const env = { CAPABILITY_VECTOR_INDEX: index } as unknown as Env
 	const id = (prefix: string, n: number) =>
 		`${prefix}-${String(n).padStart(2, '0')}`
 	const candidates = Array.from(
@@ -44,7 +44,6 @@ test('reindex sweep helpers page to a deadline and canonicalize capability phase
 
 	const first = await reindexVectorCandidateList({
 		env,
-		index,
 		kind: 'builtin capability',
 		candidates,
 		deadlineMs: 0,
@@ -57,7 +56,6 @@ test('reindex sweep helpers page to a deadline and canonicalize capability phase
 
 	const second = await reindexVectorCandidateList({
 		env,
-		index,
 		kind: 'builtin capability',
 		candidates,
 		afterId: first.afterId,
@@ -71,7 +69,6 @@ test('reindex sweep helpers page to a deadline and canonicalize capability phase
 	const listed: Array<string | null> = []
 	const pagedFirst = await reindexPagedVectorRows({
 		env,
-		index,
 		kind: 'memory',
 		pageSize: 200,
 		deadlineMs: 0,
@@ -91,7 +88,6 @@ test('reindex sweep helpers page to a deadline and canonicalize capability phase
 
 	const pagedSecond = await reindexPagedVectorRows({
 		env,
-		index,
 		kind: 'memory',
 		pageSize: 200,
 		afterId: pagedFirst.afterId,

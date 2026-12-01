@@ -12,7 +12,7 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import { ExecutionContextError } from './errors.ts'
-import { routeExecute } from './routing.ts'
+import { type ExecutionContextRunMetadata, routeExecute } from './routing.ts'
 
 /** Why a publish build could not run on an execution context. */
 export type RoutePublishBuildFailure =
@@ -84,7 +84,7 @@ export async function routePublishBuild(input: {
 	clock?: DeadlineClock
 }): Promise<
 	| RoutePublishBuildFailure
-	| { kind: 'cloud' }
+	| { kind: 'cloud'; metadata: ExecutionContextRunMetadata | null }
 	| {
 			kind: 'context'
 			result: Extract<
@@ -150,7 +150,7 @@ export async function routePublishBuild(input: {
 	})
 	if (outcome.kind === 'deadline_exceeded') return outcome
 	if (outcome.kind === 'cloud' && input.fallbackToCloud) {
-		return { kind: 'cloud' }
+		return { kind: 'cloud', metadata: outcome.metadata }
 	}
 	if (outcome.kind === 'cloud' || outcome.kind === 'queued') {
 		return { kind: 'no_context_available' }

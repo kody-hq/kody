@@ -19,7 +19,12 @@ import {
 	kodyMarkOutlinedSvgMarkup,
 } from '../brand/kody-mark-path.ts'
 import { kodyLogoOutlinedSvgMarkup } from '../brand/kody-logo.ts'
-import { colors, shadows, transitions } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	shadows,
+	transitions,
+	spacing,
+} from '#universal/styles/tokens.ts'
 import { hoverMq } from '#universal/styles/style-primitives.ts'
 
 type BrandContextMenuProps = {
@@ -425,6 +430,7 @@ export function BrandContextMenu({ children }: BrandContextMenuProps) {
 					style={{ left: coords.x, top: coords.y }}
 				>
 					{copyItems.map((item) => (
+						// oxlint-disable-next-line kody-custom/prefer-shared-button -- menu item owned by the context menu
 						<button key={item.id} {...itemProps(item)} css={textItemCss}>
 							{item.label}
 						</button>
@@ -432,6 +438,7 @@ export function BrandContextMenu({ children }: BrandContextMenuProps) {
 					<div role="separator" css={separatorCss} />
 					{variantItems.map(({ variant, format, row, chip }) => (
 						<div key={variant.id} css={variantRowCss}>
+							{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- menu item owned by the context menu */}
 							<button
 								{...itemProps(row)}
 								aria-label={row.label}
@@ -449,6 +456,7 @@ export function BrandContextMenu({ children }: BrandContextMenuProps) {
 								</span>
 							</button>
 							{chip ? (
+								// oxlint-disable-next-line kody-custom/prefer-shared-button -- menu item owned by the context menu
 								<button
 									{...itemProps(chip)}
 									aria-label={chip.label}
@@ -462,6 +470,7 @@ export function BrandContextMenu({ children }: BrandContextMenuProps) {
 						</div>
 					))}
 					<div role="separator" css={separatorCss} />
+					{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- menu item owned by the context menu */}
 					<button {...itemProps(guideItem)} css={textItemCss}>
 						{guideItem.label}
 					</button>
@@ -479,7 +488,7 @@ const menuCss: CSSObject = {
 	inset: 'auto',
 	width: 'min(21rem, calc(100vw - 1rem))',
 	margin: 0,
-	padding: '0.35rem',
+	padding: spacing.xs,
 	// Only rendered while open, and shown before paint, so a base `display`
 	// never exposes a closed popover; it also keeps the non-popover fallback.
 	display: 'grid',
@@ -525,12 +534,12 @@ const textItemCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
 	minHeight: '2.25rem',
-	padding: '0 0.75rem',
+	padding: `0 ${spacing.md}`,
 }
 
 const separatorCss: CSSObject = {
 	height: '1px',
-	margin: '0.3rem 0.5rem',
+	margin: `${spacing.xs} ${spacing.sm}`,
 	backgroundColor: colors.border,
 }
 
@@ -538,7 +547,7 @@ const variantRowCss: CSSObject = {
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1fr) auto',
 	alignItems: 'center',
-	gap: '0.25rem',
+	gap: spacing.xs,
 }
 
 const variantItemCss: CSSObject = {
@@ -546,9 +555,9 @@ const variantItemCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
 	justifyContent: 'space-between',
-	gap: '0.75rem',
+	gap: spacing.md,
 	minHeight: '3rem',
-	padding: '0.35rem 0.5rem 0.35rem 0.75rem',
+	padding: `${spacing.xs} ${spacing.sm} ${spacing.xs} ${spacing.md}`,
 }
 
 const variantLabelCss: CSSObject = {
@@ -573,8 +582,8 @@ const plateCss: CSSObject = {
 }
 
 const plateShapeCss: Record<BrandVariant['shape'], CSSObject> = {
-	logo: { padding: '0 0.85rem', borderRadius: '999px' },
-	mark: { padding: '0 0.7rem', borderRadius: '999px' },
+	logo: { padding: `0 ${spacing.md}`, borderRadius: '999px' },
+	mark: { padding: `0 ${spacing.sm}`, borderRadius: '999px' },
 	tile: {
 		width: '2.25rem',
 		borderRadius: '9px',
@@ -586,7 +595,7 @@ const chipCss: CSSObject = {
 	...baseItemCss,
 	minWidth: '2.75rem',
 	height: '2rem',
-	padding: '0 0.5rem',
+	padding: `0 ${spacing.sm}`,
 	textAlign: 'center',
 	font: '600 0.7rem/1 ui-monospace, "SF Mono", Menlo, monospace',
 	letterSpacing: '0.06em',

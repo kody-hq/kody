@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import type { ReactNode } from 'react'
+import { spacing } from '#universal/styles/tokens.ts'
 
 export function WorkspaceHeader({
 	children,
@@ -15,18 +16,18 @@ export function WorkspaceHeader({
 				display: 'flex',
 				alignItems: 'center',
 				flexWrap: 'nowrap',
-				gap: 8,
+				gap: spacing.sm,
 				minWidth: 0,
 				minHeight: 36,
 				flexShrink: 0,
 				boxSizing: 'border-box',
 				...(document
-					? { width: '100%', order: -1, paddingBottom: 7 }
-					: { marginBottom: 8, overflowX: 'auto' }),
+					? { width: '100%', order: -1, paddingBottom: spacing.sm }
+					: { marginBottom: spacing.sm, overflowX: 'auto' }),
 				'@media (max-width: 600px)': {
 					flexWrap: 'wrap',
-					rowGap: 4,
-					paddingBlockEnd: 7,
+					rowGap: spacing.xs,
+					paddingBlockEnd: spacing.sm,
 					overflowX: 'visible',
 				},
 			}}

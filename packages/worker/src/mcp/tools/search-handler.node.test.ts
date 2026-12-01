@@ -492,6 +492,14 @@ test('ranked search returns results without waiting the full onboarding notice w
 			query: 'search docs',
 			conversationId: 'conv-onboarding-budget',
 		})
+		for (
+			let tick = 0;
+			tick < 50 && !mockModule.buildOnboardingSearchNotice.mock.calls.length;
+			tick += 1
+		) {
+			await vi.advanceTimersByTimeAsync(0)
+		}
+		expect(mockModule.buildOnboardingSearchNotice).toHaveBeenCalled()
 		await vi.advanceTimersByTimeAsync(SEARCH_ONBOARDING_NOTICE_BUDGET_MS)
 		const response = await pending
 		expect(response.isError).toBeUndefined()
@@ -1049,7 +1057,7 @@ test('search reserves maxResponseSize for memories and still enriches from memor
 	expect(tightResult.telemetry?.trimmedMatchCount).toBeGreaterThan(0)
 	expect(tightResult.matches).toEqual([])
 	expect(tightResult.guidance).toBeUndefined()
-	expect(textOf(tightResponse)).not.toMatch(/inlined export call contract/i)
+	expect(textOf(tightResponse)).not.toMatch(/## Exact match/)
 
 	mockModule.loadRelevantMemoriesForTool.mockClear()
 	mockModule.getCapabilityRegistryForContext.mockResolvedValueOnce({
@@ -1215,4 +1223,36 @@ test('search tool batch sends repeated guide metadata once so requested sections
 			sections: expect.any(Array),
 		}),
 	])
+})
+
+test('ranked search starts Waiting beside ranking and the onboarding stamp only after ranking succeeds', async () => {
+	vi.clearAllMocks()
+	consoleWarn.mockImplementation(() => {})
+	mockModule.deriveWaitingItemsForStableUser.mockResolvedValue([])
+	let releaseRegistry = () => {}
+	const registryGate = new Promise<void>((resolve) => {
+		releaseRegistry = resolve
+	})
+	const handler = await getSearchHandler()
+	const realRegistry =
+		mockModule.getCapabilityRegistryForContext.getMockImplementation()
+	mockModule.getCapabilityRegistryForContext.mockImplementationOnce(
+		async (input) => {
+			await registryGate
+			return await realRegistry!(input)
+		},
+	)
+	const pending = handler({
+		query: 'search docs',
+		conversationId: 'conv-nudges-concurrent',
+	})
+	await vi.waitFor(() => {
+		expect(mockModule.deriveWaitingItemsForStableUser).toHaveBeenCalled()
+	})
+	expect(mockModule.buildOnboardingSearchNotice).not.toHaveBeenCalled()
+	releaseRegistry()
+	const response = await pending
+	expect(response.isError).toBeUndefined()
+	expect(mockModule.buildOnboardingSearchNotice).toHaveBeenCalled()
+	expect(resultOf(response).matches.length).toBeGreaterThan(0)
 })

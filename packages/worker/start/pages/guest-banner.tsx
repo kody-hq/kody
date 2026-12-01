@@ -1,7 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
 import { useNow } from '../lib/use-now.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { noticeCardCss } from './account-management-components.tsx'
 
 export type GuestBannerInfo = {
@@ -61,9 +61,9 @@ export function GuestBanner(props: { guest: GuestBannerInfo }) {
 				display: 'flex',
 				alignItems: 'center',
 				flexWrap: 'wrap',
-				gap: '0.9rem 1.2rem',
-				padding: '0.9rem 1.2rem',
-				marginBottom: '1.25rem',
+				gap: `${spacing.md} ${spacing.md}`,
+				padding: `${spacing.md} ${spacing.md}`,
+				marginBottom: spacing.lg,
 				...(active ? null : { borderColor: colors.warning }),
 			}}
 		>
@@ -82,7 +82,7 @@ export function GuestBanner(props: { guest: GuestBannerInfo }) {
 				<p
 					suppressHydrationWarning
 					css={{
-						margin: '0.2rem 0 0',
+						margin: `${spacing.xs} 0 0`,
 						color: colors.textMuted,
 						fontSize: '0.9rem',
 						lineHeight: 1.5,

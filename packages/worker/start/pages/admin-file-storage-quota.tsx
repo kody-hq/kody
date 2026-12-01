@@ -13,6 +13,7 @@ import {
 
 import { Input } from '../components/input.tsx'
 import { Button } from '../components/button.tsx'
+import { spacing } from '#universal/styles/tokens.ts'
 
 const bytesPerMiB = 1024 * 1024
 
@@ -57,7 +58,7 @@ export function AdminFileStorageQuota({ orgId }: { orgId?: string }) {
 						display: 'flex',
 						flexWrap: 'wrap',
 						alignItems: 'end',
-						gap: 12,
+						gap: spacing.md,
 					}}
 					onSubmit={(event) => {
 						event.preventDefault()

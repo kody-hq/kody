@@ -20,7 +20,7 @@ import type {
 	PackageForkView,
 	PackageForksLoaderData,
 } from '#universal/package-forks.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
 	listCss,
 	mutedCopyCss,
@@ -122,7 +122,7 @@ function renderFork(fork: PackageForkView) {
 					</SiteLink>
 					{fork.isPrivate ? (
 						<Badge
-							css={{ marginInlineStart: '0.5rem' }}
+							css={{ marginInlineStart: spacing.sm }}
 							data-testid="package-fork-private"
 						>
 							{renderIcon('lock', { size: '0.85em' })}
