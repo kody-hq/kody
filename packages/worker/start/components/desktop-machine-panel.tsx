@@ -575,7 +575,7 @@ const statusCss = css({
 	display: 'flex',
 	alignItems: 'center',
 	gap: spacing.sm,
-	margin: '0.2rem 0 0',
+	margin: `${spacing.xs} 0 0`,
 	color: colors.textMuted,
 	fontSize: typography.fontSize.sm,
 })

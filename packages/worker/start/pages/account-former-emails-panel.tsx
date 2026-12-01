@@ -107,7 +107,6 @@ export function AccountFormerEmailsPanel(props: AccountFormerEmailsPanelProps) {
 					display: 'grid',
 					gap: spacing.md,
 					maxWidth: '26rem',
-					marginTop: spacing.sm,
 				}}
 				onSubmit={onReleaseSubmit}
 			>

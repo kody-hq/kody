@@ -64,8 +64,13 @@ test('a run routes as the person who started it and returns the build a context 
 		kind: 'context',
 		via: 'requested',
 		buildId: 'build-1',
+		contextName: 'laptop',
 	})
-	expect(await route({ requestedContext: 'laptop' })).toBe('build-1')
+	expect(await route({ requestedContext: 'laptop' })).toEqual({
+		kind: 'context',
+		buildId: 'build-1',
+		contextName: 'laptop',
+	})
 	expect(mockModule.decidePublishRoute).toHaveBeenCalledWith(
 		expect.objectContaining({
 			requestedContext: 'laptop',
@@ -83,19 +88,40 @@ test('a run routes as the person who started it and returns the build a context 
 	)
 })
 
-test('a run routed to Kody cloud has no build', async () => {
+test('a run routed to Kody cloud returns fallback metadata', async () => {
 	reset()
 	mockModule.decidePublishRoute.mockResolvedValueOnce({
 		kind: 'cloud',
 		via: 'chain',
+		fellBackToCloud: true,
+		reason: 'jaguar: busy',
+		attempts: [{ target: 'ec_1', name: 'jaguar', outcome: 'busy' }],
 	})
-	expect(await route({ requestedContext: null })).toBeNull()
+	expect(await route({ requestedContext: null })).toEqual({
+		kind: 'cloud',
+		via: 'chain',
+		fellBackToCloud: true,
+		reason: 'jaguar: busy',
+		attempts: [{ target: 'ec_1', name: 'jaguar', outcome: 'busy' }],
+	})
 })
 
 test('a run that names the cloud or has no person builds on Kody cloud without routing', async () => {
 	reset()
-	expect(await route({ requestedContext: 'cloud' })).toBeNull()
-	expect(await route({ requestedContext: null, actor: null })).toBeNull()
+	expect(await route({ requestedContext: 'cloud' })).toEqual({
+		kind: 'cloud',
+		via: 'requested',
+		fellBackToCloud: false,
+		reason: 'requested_cloud',
+		attempts: [],
+	})
+	expect(await route({ requestedContext: null, actor: null })).toEqual({
+		kind: 'cloud',
+		via: 'no_actor',
+		fellBackToCloud: false,
+		reason: 'no_actor',
+		attempts: [],
+	})
 	expect(mockModule.decidePublishRoute).not.toHaveBeenCalled()
 	expect(mockModule.getEntitySourceByIdForUser).not.toHaveBeenCalled()
 })

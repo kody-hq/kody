@@ -234,13 +234,11 @@ const actionsCss = {
 	flexWrap: 'wrap' as const,
 	alignItems: 'center',
 	gap: spacing.sm,
-	marginTop: spacing.xs,
 } satisfies CSSObject
 
 const guestCtaCss = {
 	display: 'grid',
 	gap: spacing.sm,
-	marginTop: spacing.xs,
 } satisfies CSSObject
 
 const guestCtaCopyCss = {

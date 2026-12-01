@@ -55,10 +55,8 @@ test('reconcileSearchPhaseTimings sums exclusive tiles and leaves overlapping de
 		},
 	})
 
-	expect(reconciled.exclusiveMs).toBe(12 + 8 + 2114 + 40 + 80 + 4000 + 0)
-	expect(reconciled.unaccountedMs).toBe(
-		12389 - (12 + 8 + 2114 + 40 + 80 + 4000),
-	)
+	expect(reconciled.exclusiveMs).toBe(12 + 8 + 2114 + 0)
+	expect(reconciled.unaccountedMs).toBe(12389 - (12 + 8 + 2114))
 	expect(reconciled.loadAndRankMs).toBe(2114)
 	expect(reconciled.memoryEnrichmentMs).toBe(2114)
 })

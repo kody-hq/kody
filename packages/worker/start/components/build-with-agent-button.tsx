@@ -2,6 +2,7 @@
 import { publicAsset } from '../public-assets.ts'
 import { CopyTextButton } from './copy-text-button.tsx'
 import { buildWithAgentPrompt } from '#universal/build-with-agent.ts'
+import { spacing } from '#universal/styles/tokens.ts'
 
 export function BuildWithAgentButton({
 	business,
@@ -30,12 +31,12 @@ export function BuildWithAgentButton({
 						css={{
 							display: 'flex',
 							alignItems: 'center',
-							gap: '0.6rem',
+							gap: spacing.sm,
 						}}
 					>
 						<span
 							aria-hidden="true"
-							css={{ display: 'inline-flex', gap: '0.25rem' }}
+							css={{ display: 'inline-flex', gap: spacing.xs }}
 						>
 							{['claudecode', 'codex', 'cursor'].map((icon) => (
 								<img

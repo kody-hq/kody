@@ -590,7 +590,7 @@ function FileContent({
 				<div
 					css={[
 						contentToolbarCss,
-						{ padding: '0.4rem 0.65rem', flexShrink: 0 },
+						{ padding: `${spacing.sm} ${spacing.sm}`, flexShrink: 0 },
 					]}
 				>
 					<div css={contentHeadingWrapCss}>
@@ -651,7 +651,10 @@ function FileContent({
 			css={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 }}
 		>
 			<div
-				css={[contentToolbarCss, { padding: '0.4rem 0.65rem', flexShrink: 0 }]}
+				css={[
+					contentToolbarCss,
+					{ padding: `${spacing.sm} ${spacing.sm}`, flexShrink: 0 },
+				]}
 			>
 				{viewAction}
 				<div
@@ -1001,7 +1004,7 @@ const filterInputCss = {
 	width: '100%',
 	minWidth: 0,
 	height: '2.25rem',
-	padding: `0 ${spacing.sm} 0 1.875rem`,
+	padding: `0 ${spacing.sm} 0 ${spacing.xl}`,
 } satisfies CSSObject
 
 const treeScrollCss = {
@@ -1199,7 +1202,7 @@ const markdownCss = {
 		width: 'max-content',
 		maxWidth: '100%',
 		overflowX: 'auto',
-		margin: '1.15rem 0 0',
+		margin: `${spacing.md} 0 0`,
 		borderCollapse: 'collapse',
 		fontSize: typography.fontSize.sm,
 	},
@@ -1221,7 +1224,7 @@ const markdownCss = {
 		display: 'block',
 		maxWidth: '100%',
 		height: 'auto',
-		margin: '1.15rem 0 0',
+		margin: `${spacing.md} 0 0`,
 		borderRadius: radius.md,
 		border: `1px solid ${colors.border}`,
 	},

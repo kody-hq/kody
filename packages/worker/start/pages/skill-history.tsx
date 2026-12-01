@@ -10,7 +10,7 @@ import {
 	loadSkillHistory,
 	restoreSkillVersion,
 } from '#start/server/skill-history'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import { SkillReadAcknowledgement } from '../components/skill-read-acknowledgement.tsx'
 import { Select } from '../components/input.tsx'
@@ -126,16 +126,21 @@ function SkillHistoryView({
 				flexDirection: 'column',
 				minHeight: 0,
 				flex: 1,
-				gap: '0.75rem',
+				gap: spacing.md,
 			}}
 		>
 			{error ? (
 				<p role="alert">
 					{error}{' '}
 					{read.isError ? (
-						<button type="button" onClick={() => void read.refetch()}>
+						<Button
+							type="button"
+							variant="secondary"
+							size="xs"
+							onClick={() => void read.refetch()}
+						>
 							Retry
-						</button>
+						</Button>
 					) : null}
 				</p>
 			) : null}
@@ -170,7 +175,7 @@ function SkillHistoryView({
 							display: 'flex',
 							flexWrap: 'wrap',
 							alignItems: 'center',
-							gap: '0.75rem',
+							gap: spacing.md,
 						}}
 					>
 						<label>
@@ -302,12 +307,12 @@ function SkillHistoryView({
 						>
 							{showChanges ? (
 								result.diffUnavailable ? (
-									<p css={{ padding: '1rem' }}>
+									<p css={{ padding: spacing.md }}>
 										These files have too many changes to compare here. Turn off
 										Show changes to read each version.
 									</p>
 								) : result.binary ? (
-									<p css={{ padding: '1rem' }}>
+									<p css={{ padding: spacing.md }}>
 										Binary file,{' '}
 										{
 											result.files.find((file) => file.path === result.path)
@@ -320,7 +325,7 @@ function SkillHistoryView({
 										aria-label="Skill file changes"
 										css={{
 											margin: 0,
-											padding: '1rem',
+											padding: spacing.md,
 											whiteSpace: 'pre-wrap',
 											overflowWrap: 'anywhere',
 											fontSize: '0.8rem',
@@ -361,7 +366,7 @@ function SkillHistoryView({
 									aria-label="Historical skill file"
 									css={{
 										margin: 0,
-										padding: '1rem',
+										padding: spacing.md,
 										whiteSpace: 'pre-wrap',
 										overflowWrap: 'anywhere',
 										fontSize: '0.8rem',
@@ -370,7 +375,7 @@ function SkillHistoryView({
 									{result.content.text}
 								</pre>
 							) : result.content?.blob ? (
-								<p css={{ padding: '1rem' }}>
+								<p css={{ padding: spacing.md }}>
 									<a
 										href={`data:${result.content.mimeType};base64,${result.content.blob}`}
 										download={result.path.split('/').at(-1)}
@@ -379,7 +384,7 @@ function SkillHistoryView({
 									</a>
 								</p>
 							) : (
-								<p css={{ padding: '1rem' }}>
+								<p css={{ padding: spacing.md }}>
 									This file is absent in the selected version.
 								</p>
 							)}

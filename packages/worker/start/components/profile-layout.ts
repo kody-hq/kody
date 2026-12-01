@@ -3,21 +3,22 @@ import {
 	layoutMaxWidths,
 	pageGutter,
 } from '#universal/styles/style-primitives.ts'
+import { spacing } from '#universal/styles/tokens.ts'
 
 export const profilePageCss = {
 	maxWidth: layoutMaxWidths.extended,
 	marginInline: 'auto',
 	width: '100%',
 	boxSizing: 'border-box' as const,
-	padding: `clamp(2rem, 5vw, 3.5rem) ${pageGutter} clamp(4rem, 8vw, 6.5rem)`,
+	padding: `clamp(${spacing.xl}, 5vw, calc(${spacing['2xl']} + ${spacing.sm})) ${pageGutter} clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 } satisfies CSSObject
 
 export const profileLayoutCss = {
 	display: 'grid',
-	gap: 'clamp(1.75rem, 4vw, 3rem)',
+	gap: `clamp(${spacing.xl}, 4vw, ${spacing['2xl']})`,
 	alignItems: 'start',
 	'@media (min-width: 821px)': {
 		gridTemplateColumns: '17.5rem minmax(0, 1fr)',
-		gap: '2.75rem',
+		gap: spacing['2xl'],
 	},
 } satisfies CSSObject

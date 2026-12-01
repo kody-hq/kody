@@ -116,7 +116,7 @@ const noticeCss = {
 	display: 'flex',
 	gap: spacing.sm,
 	alignItems: 'flex-start',
-	padding: '0.65rem 0.85rem',
+	padding: `${spacing.sm} ${spacing.md}`,
 	borderRadius: radius.card,
 	border: `1.5px solid ${colors.border}`,
 	backgroundColor: colors.background,
@@ -127,7 +127,7 @@ const noticeCss = {
 
 const noticeIconCss = {
 	display: 'inline-flex',
-	paddingTop: '0.15rem',
+	paddingTop: spacing.xs,
 	color: colors.textMuted,
 	flexShrink: 0,
 }
@@ -149,7 +149,7 @@ const itemCss = {
 
 const iconCss = {
 	display: 'inline-flex',
-	paddingTop: '0.2rem',
+	paddingTop: spacing.xs,
 	color: colors.textMuted,
 	flexShrink: 0,
 }

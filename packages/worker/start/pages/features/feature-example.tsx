@@ -1,3 +1,4 @@
+import { Button } from '../../components/button.tsx'
 import { useState, type ReactNode } from 'react'
 
 export type FeatureExampleTab = {
@@ -30,7 +31,9 @@ export function FeatureExample(props: {
 			{props.tabs.length > 1 ? (
 				<div className="fx-tabs" aria-label={props.tabsLabel}>
 					{props.tabs.map((entry) => (
-						<button
+						<Button
+							size="xs"
+							variant={entry.id === tab.id ? 'primary' : 'secondary'}
 							key={entry.id}
 							type="button"
 							aria-pressed={entry.id === tab.id}
@@ -39,7 +42,7 @@ export function FeatureExample(props: {
 							}}
 						>
 							{entry.label}
-						</button>
+						</Button>
 					))}
 				</div>
 			) : null}

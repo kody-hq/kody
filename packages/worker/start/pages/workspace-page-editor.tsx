@@ -78,11 +78,12 @@ import {
 	type ContextAction,
 } from '../components/context-menu-surface.tsx'
 import { BlockPicker, type BlockChoice } from './block-picker.tsx'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 import { workspaceProse } from './workspace-prose.ts'
 import { Input } from '../components/input.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
+import { Button } from '../components/button.tsx'
 
 const MermaidPreview = lazy(() => import('./workspace-mermaid.tsx'))
 
@@ -122,7 +123,7 @@ const control = {
 	background: 'transparent',
 	border: 0,
 	borderRadius: 4,
-	padding: '3px 5px',
+	padding: `${spacing.xs} ${spacing.xs}`,
 	cursor: 'pointer',
 	'&:hover': {
 		background: `color-mix(in srgb, ${colors.text} 7%, transparent)`,
@@ -740,15 +741,11 @@ export function WorkspacePageEditor({
 						))
 					)}
 					{onChange && blocks.length < 250 && (
-						<button
+						<Button
 							type="button"
-							css={{
-								...control,
-								display: 'flex',
-								alignItems: 'center',
-								gap: 7,
-								marginTop: 8,
-							}}
+							variant="ghost"
+							size="xs"
+							css={{ marginTop: spacing.sm }}
 							aria-label="Add block"
 							onClick={(event) =>
 								setPicker({
@@ -761,7 +758,7 @@ export function WorkspacePageEditor({
 						>
 							{renderIcon('plus', { size: '14px' })}
 							Add block
-						</button>
+						</Button>
 					)}
 					{picker && (
 						<BlockPicker
@@ -848,13 +845,14 @@ function WorkspaceLinkBlock({
 				<div contentEditable={false}>
 					<LinkCard title={title} source={source} />
 					{editable && (
-						<button
+						<Button
 							type="button"
-							css={control}
+							variant="ghost"
+							size="xs"
 							onClick={() => setEditing(true)}
 						>
 							Edit link
-						</button>
+						</Button>
 					)}
 				</div>
 			)}
@@ -879,23 +877,25 @@ function WorkspaceLinkBlock({
 						}
 					/>
 					{loadLinkTitle && url?.protocol === 'https:' && (
-						<button
+						<Button
 							type="button"
-							css={control}
+							variant="ghost"
+							size="xs"
 							disabled={fetching}
 							onClick={() => void fetchTitle(url.href)}
 						>
 							{fetching ? 'Fetching title…' : 'Fetch page title'}
-						</button>
+						</Button>
 					)}
 					{url && (
-						<button
+						<Button
 							type="button"
-							css={control}
+							variant="ghost"
+							size="xs"
 							onClick={() => setEditing(false)}
 						>
 							Done
-						</button>
+						</Button>
 					)}
 					{message && <span role="status">{message}</span>}
 				</div>
@@ -956,6 +956,7 @@ function WorkspaceBlockView({
 					data-block-gutter=""
 					className="block-gutter"
 				>
+					{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- block gutter handle sized by the gutter stylesheet */}
 					<button
 						type="button"
 						css={control}
@@ -1019,15 +1020,16 @@ function WorkspaceBlockView({
 									['Remove column', deleteColumn],
 								] as const
 							).map(([label, command]) => (
-								<button
+								<Button
 									key={label}
 									type="button"
-									css={control}
+									variant="ghost"
+									size="xs"
 									onMouseDown={(event) => event.preventDefault()}
 									onClick={() => editTable(command)}
 								>
 									{label}
-								</button>
+								</Button>
 							))}
 						</div>
 					)}
@@ -1283,7 +1285,7 @@ const documentCss: import('@emotion/react').CSSObject = {
 		position: 'absolute',
 		bottom: '100%',
 		left: -2,
-		padding: '1px 5px',
+		padding: `1px ${spacing.xs}`,
 		borderRadius: '3px 3px 3px 0',
 		fontSize: 11,
 		color: '#fff',
@@ -1297,7 +1299,7 @@ const documentCss: import('@emotion/react').CSSObject = {
 	'& .block-row': {
 		display: 'flex',
 		alignItems: 'baseline',
-		gap: 8,
+		gap: spacing.sm,
 		minWidth: 0,
 	},
 	'& .block-text': {
@@ -1328,23 +1330,23 @@ const documentCss: import('@emotion/react').CSSObject = {
 		display: 'flex',
 		flexWrap: 'wrap',
 		alignItems: 'baseline',
-		gap: 6,
+		gap: spacing.sm,
 	},
 	'& .block-link-url': {
 		borderBottom: `1px solid ${colors.border}`,
-		marginBottom: 6,
+		marginBottom: spacing.sm,
 	},
 	'& .block-number': { minWidth: '2ch', textAlign: 'end', userSelect: 'none' },
 	'& .block-contents': {
 		borderInlineStart: `2px solid ${colors.border}`,
-		paddingInlineStart: 12,
+		paddingInlineStart: spacing.md,
 		'& ul': { listStyle: 'none', padding: 0, margin: 0 },
 		'& a': { color: colors.primary },
 	},
 	'& .block-link-card': {
 		display: 'flex',
 		flexDirection: 'column',
-		padding: '8px 12px',
+		padding: `${spacing.sm} ${spacing.md}`,
 		border: `1px solid ${colors.border}`,
 		background: colors.surface,
 		borderRadius: 8,
@@ -1357,10 +1359,12 @@ const documentCss: import('@emotion/react').CSSObject = {
 		border: `1px solid ${colors.border}`,
 		borderRadius: 8,
 		background: colors.surface,
-		padding: '8px 12px',
+		padding: `${spacing.sm} ${spacing.md}`,
 	},
 	'& [data-kind="collapse"] summary': { cursor: 'pointer', fontWeight: 600 },
-	'& [data-kind="collapse"] details > :not(summary)': { marginInlineStart: 16 },
+	'& [data-kind="collapse"] details > :not(summary)': {
+		marginInlineStart: spacing.md,
+	},
 	'& .block-section-title': {
 		font: 'inherit',
 		color: 'inherit',
@@ -1375,7 +1379,7 @@ const documentCss: import('@emotion/react').CSSObject = {
 		'& table': { width: '100%', borderCollapse: 'collapse' },
 		'& th, & td': {
 			border: `1px solid ${colors.border}`,
-			padding: '5px 8px',
+			padding: `${spacing.xs} ${spacing.sm}`,
 			minWidth: 90,
 			textAlign: 'start',
 			verticalAlign: 'top',
@@ -1384,7 +1388,11 @@ const documentCss: import('@emotion/react').CSSObject = {
 		},
 		'& tr:first-of-type > *': { background: colors.surface, fontWeight: 600 },
 	},
-	'& .block-table-actions': { display: 'flex', flexWrap: 'wrap', gap: 4 },
+	'& .block-table-actions': {
+		display: 'flex',
+		flexWrap: 'wrap',
+		gap: spacing.xs,
+	},
 	'& .selectedCell': {
 		background: `color-mix(in srgb, ${colors.primary} 12%, ${colors.surface}) !important`,
 	},
@@ -1436,7 +1444,7 @@ const documentCss: import('@emotion/react').CSSObject = {
 	},
 	'@media (hover: none)': { '& .block-gutter': { opacity: 1 } },
 	'@media (max-width:760px)': {
-		paddingInlineStart: 28,
+		paddingInlineStart: spacing.xl,
 		'& .block-gutter': { insetInlineStart: -30, gap: 0 },
 		'& .block-gutter button': { width: 15 },
 	},

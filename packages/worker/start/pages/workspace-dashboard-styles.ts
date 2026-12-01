@@ -1,6 +1,6 @@
 import { surfaceCardCss } from '#universal/styles/surface.ts'
 import type { CSSObject } from '@emotion/react'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 
 export const dashboardPanelCss: CSSObject = {
 	...surfaceCardCss,
@@ -13,15 +13,15 @@ export const dashboardHeaderCss: CSSObject = {
 	alignItems: 'center',
 	justifyContent: 'space-between',
 	flexWrap: 'wrap',
-	gap: '0.75rem',
-	padding: '1.25rem 1.25rem 0.75rem',
+	gap: spacing.md,
+	padding: `${spacing.lg} ${spacing.lg} ${spacing.md}`,
 }
 
 export const dashboardHeadingCss: CSSObject = {
 	margin: 0,
 	display: 'flex',
 	alignItems: 'center',
-	gap: '0.6rem',
+	gap: spacing.sm,
 	fontSize: '0.9rem',
 	fontWeight: 650,
 	'& svg': { color: colors.textMuted, flexShrink: 0 },

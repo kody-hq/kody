@@ -1,7 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { Menu as BaseMenu } from '@base-ui/react/menu'
 import type { ComponentProps, ReactNode } from 'react'
-import { colors, transitions } from '#universal/styles/tokens.ts'
+import { colors, transitions, spacing } from '#universal/styles/tokens.ts'
 import {
 	overlayItemCss,
 	overlayPopupCss,
@@ -170,13 +170,13 @@ const checkSlotCss = { display: 'inline-block', width: '1rem' }
 
 const separatorCss = {
 	height: 1,
-	margin: '4px 0',
+	margin: `${spacing.xs} 0`,
 	border: 0,
 	background: colors.border,
 }
 
 const groupLabelCss = {
-	padding: '6px 10px 2px',
+	padding: `${spacing.sm} ${spacing.sm} 2px`,
 	fontSize: 12,
 	fontWeight: 600,
 	color: colors.textMuted,

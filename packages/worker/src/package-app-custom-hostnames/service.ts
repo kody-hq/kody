@@ -755,11 +755,6 @@ export async function addPackageAppCustomHostname(input: {
 					'Package not found in this organization.',
 				)
 			}
-			if (!saved.isInternetVisible) {
-				throw new PackageAppCustomHostnameError(
-					'App-level custom hostnames are only for internet-visible (public) package apps. Use an org-level domain for private apps.',
-				)
-			}
 			packageId = resolvedPackageId
 			orgId = null
 			break

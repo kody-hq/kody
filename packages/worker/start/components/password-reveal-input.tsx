@@ -35,7 +35,7 @@ export function PasswordRevealInput({
 				autoCorrect="off"
 				spellCheck={false}
 				autoCapitalize="off"
-				css={{ paddingRight: '4.5rem' }}
+				css={{ paddingRight: `calc(${spacing['2xl']} + ${spacing.lg})` }}
 			/>
 			<Button
 				variant="ghost"

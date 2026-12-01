@@ -210,7 +210,7 @@ export const checkRowCss = {
 	display: 'flex',
 	alignItems: 'flex-start',
 	gap: spacing.sm,
-	padding: '0.7rem 0.9rem',
+	padding: `${spacing.sm} ${spacing.md}`,
 	borderRadius: radius.card,
 	border: `1.5px solid ${colors.border}`,
 	backgroundColor: colors.surface,
@@ -222,14 +222,14 @@ export const checkRowCss = {
 }
 
 export const checkboxCss = {
-	marginTop: '0.2rem',
+	marginTop: spacing.xs,
 	accentColor: colors.primary,
 	flexShrink: 0,
 }
 
 export const checkTextCss = {
 	display: 'grid',
-	gap: '0.15rem',
+	gap: spacing.xs,
 	minWidth: 0,
 }
 

@@ -425,14 +425,16 @@ test('a bare create page leads with the agent prompt, and links open the form di
 	const access = page.getByTestId('connect-credential-package-access')
 	await expect(access.getByLabel('Any package in this org')).toBeChecked()
 	await expect(access.getByRole('combobox')).toHaveCount(0)
-	await access.getByLabel('Only these packages').check()
+	await access.getByLabel('Only selected packages').check()
+	await access.getByRole('button', { name: 'Add packages' }).click()
 	const picker = access.getByRole('combobox', { name: 'Add allowed package' })
 	await picker.fill('exam')
 	await page.keyboard.press('ArrowDown')
 	await page.keyboard.press('Enter')
 	const selected = access.getByRole('list', { name: 'Allowed packages' })
 	await expect(selected).toContainText(created.packageId)
-	await selected.getByRole('button', { name: /^Remove package / }).click()
+	await selected.getByRole('checkbox', { name: /^Select package / }).check()
+	await access.getByRole('button', { name: 'Remove (1)' }).click()
 	await expect(selected).toHaveCount(0)
 
 	// A lock the org does not have stays listed and removable.
@@ -444,11 +446,15 @@ test('a bare create page leads with the agent prompt, and links open the form di
 		0,
 	)
 	await expect(page.getByLabel('Name')).toHaveValue('LOCKED_KEY')
-	await expect(page.getByLabel('Only these packages')).toBeChecked()
+	await expect(page.getByLabel('Only selected packages')).toBeChecked()
 	const missing = page.getByRole('list', { name: 'Allowed packages' })
 	await expect(missing).toContainText('not found in this org')
 	await missing
-		.getByRole('button', { name: 'Remove package pkg_missing' })
+		.getByRole('checkbox', { name: 'Select package pkg_missing' })
+		.check()
+	await page
+		.getByTestId('connect-credential-package-access')
+		.getByRole('button', { name: 'Remove (1)' })
 		.click()
 	await expect(missing).toHaveCount(0)
 

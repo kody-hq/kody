@@ -265,7 +265,7 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 					catalogLogoPath={server.catalogLogoPath}
 					host={host}
 				/>
-				<div css={{ display: 'grid', gap: '0.2rem', minWidth: 0 }}>
+				<div css={{ display: 'grid', gap: spacing.xs, minWidth: 0 }}>
 					<h2 css={{ ...cardTitleCss, overflowWrap: 'anywhere' }}>
 						{server.name}
 					</h2>
@@ -367,7 +367,7 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 						display: 'flex',
 						flexWrap: 'wrap',
 						columnGap: spacing.md,
-						rowGap: '0.2rem',
+						rowGap: spacing.xs,
 						fontSize: typography.fontSize.sm,
 					}}
 				>
@@ -405,7 +405,7 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 									css={{
 										...mcpCodeCss,
 										display: 'block',
-										padding: '0.2rem 0.5rem',
+										padding: `${spacing.xs} ${spacing.sm}`,
 										borderRadius: radius.sm,
 										border: `1px solid ${colors.borderSubtle}`,
 										backgroundColor: colors.background,

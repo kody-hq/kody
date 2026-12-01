@@ -18,7 +18,7 @@ import { useServerFn } from '@tanstack/react-start'
 import { signupConfirmSubmitAgainMessage } from '@kody-internal/shared/handle-permanence.ts'
 import { completeOauthPendingSignup } from '#start/server/auth-mutations'
 import type { CSSObject } from '@emotion/react'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { getSwapLabelCss, hoverMq } from '#universal/styles/style-primitives.ts'
 import { buildAuthLink } from '#client/auth-links.ts'
 import { normalizeRedirectTo } from '#universal/safe-redirect.ts'
@@ -323,13 +323,13 @@ const authPanelCss: CSSObject = {
 	display: 'flex',
 	flexDirection: 'column',
 	justifyContent: 'center',
-	gap: '2rem',
-	padding: 'clamp(1.5rem, 4vw, 3rem)',
+	gap: spacing.xl,
+	padding: `clamp(${spacing.lg}, 4vw, ${spacing['2xl']})`,
 	position: 'relative',
 	backgroundColor: colors.surface,
 	[mobileMq]: {
 		justifyContent: 'flex-start',
-		paddingTop: 'clamp(1.75rem, 6vw, 2.75rem)',
+		paddingTop: `clamp(${spacing.xl}, 6vw, ${spacing['2xl']})`,
 	},
 }
 
@@ -338,7 +338,7 @@ const authCardCss: CSSObject = {
 	marginInline: 'auto',
 	display: 'flex',
 	flexDirection: 'column',
-	gap: '1.7rem',
+	gap: spacing.lg,
 }
 
 const authHeadCss: CSSObject = {
@@ -350,7 +350,7 @@ const authHeadCss: CSSObject = {
 		lineHeight: 1.05,
 	},
 	'& p': {
-		margin: '0.5rem 0 0',
+		margin: `${spacing.sm} 0 0`,
 		color: colors.textMuted,
 	},
 	[mobileMq]: {
@@ -361,13 +361,13 @@ const authHeadCss: CSSObject = {
 const formCss: CSSObject = {
 	display: 'flex',
 	flexDirection: 'column',
-	gap: '1.1rem',
+	gap: spacing.md,
 }
 
 const authSubmitCss = [
 	getSwapLabelCss(),
 	{
-		marginTop: '0.3rem',
+		marginTop: spacing.xs,
 		'&:disabled, &[aria-disabled="true"]': {
 			opacity: 0.7,
 			cursor: 'progress',
@@ -384,7 +384,7 @@ const authSubmitCss = [
 
 const authFootCss: CSSObject = {
 	borderTop: `1px solid ${colors.border}`,
-	paddingTop: '1.3rem',
+	paddingTop: spacing.lg,
 	'& p': {
 		margin: 0,
 		fontSize: '0.95rem',

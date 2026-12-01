@@ -30,6 +30,28 @@ Every component passes native attributes through. Refs are ordinary props (React
 - Pending work: set `disabled` and change the label ("Saving..."). There is no
   `loading` prop.
 
+## Stack, Inline, Section, Toolbar
+
+`packages/worker/start/components/layout.tsx` owns spacing between siblings.
+Children keep `margin: 0`; the parent sets the gap. A wrapper with no gap
+collapses its children together, so reach for these instead of a bare `div`.
+
+- `Stack` stacks children vertically. `gap` takes a spacing token name (`xs`,
+  `sm`, `md`, `lg`, `xl`, `2xl`), default `md`. Use `stackCss(gap)` when the
+  element is already something else (a `form`, a `Field` wrapper).
+- `Inline` is a wrapping row for button groups, toolbars, and meta rows. `gap`
+  default `sm`, plus `align` and `justify`. It wraps by default so narrow widths
+  never push actions off screen.
+- `Section` is a titled block inside a panel: an `h3` (or `h4`), optional
+  description and actions, then children in a `Stack`. Panel titles come from
+  `AccountManagementPanel`; sub-blocks use `Section`, so headings keep one
+  rhythm.
+- `Toolbar` lays out search, sort controls, and a count line above a list or
+  table.
+
+Spacing props never take raw values. The `kody-custom/prefer-spacing-tokens`
+lint rule flags raw rem and px spacing in `css` objects.
+
 ## Field
 
 `start/components/field.tsx`

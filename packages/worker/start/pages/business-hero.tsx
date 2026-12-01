@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { publicAsset } from '../public-assets.ts'
 import { businessCloudMotion } from './business-hero-motion.ts'
 export function BusinessHero() {
@@ -135,9 +136,15 @@ export function BusinessHero() {
 					/>
 				</g>
 			</svg>
-			<button id="toggle-cloud-motion" type="button" hidden>
+			<Button
+				size="xs"
+				variant="secondary"
+				id="toggle-cloud-motion"
+				type="button"
+				hidden
+			>
 				Pause animation
-			</button>
+			</Button>
 		</figure>
 	)
 }

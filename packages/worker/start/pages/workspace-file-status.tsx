@@ -1,6 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 
 export function WorkspaceFileStatus({
 	message,
@@ -12,15 +12,15 @@ export function WorkspaceFileStatus({
 	const control = {
 		fontSize: 12,
 		minHeight: 28,
-		padding: '4px 10px',
+		padding: `${spacing.xs} ${spacing.sm}`,
 	}
 	return (
 		<div
 			css={{
 				display: 'grid',
 				justifyItems: 'center',
-				gap: 12,
-				padding: '28px 16px',
+				gap: spacing.md,
+				padding: `${spacing.xl} ${spacing.md}`,
 				textAlign: 'center',
 			}}
 		>

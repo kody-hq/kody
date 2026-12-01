@@ -203,7 +203,7 @@ function UsageResourceName({
 			css={{
 				display: 'flex',
 				alignItems: 'center',
-				gap: '0.35rem',
+				gap: spacing.xs,
 				minWidth: 0,
 				width: '100%',
 			}}
@@ -245,8 +245,8 @@ function UsageResourceName({
 								...overlayPopupCss,
 								display: 'grid',
 								width: '24rem',
-								gap: '0.55rem',
-								padding: '0.85rem 1rem',
+								gap: spacing.sm,
+								padding: `${spacing.md} ${spacing.md}`,
 							}}
 						>
 							<p css={usageTipBodyCss}>{whatCounts}</p>

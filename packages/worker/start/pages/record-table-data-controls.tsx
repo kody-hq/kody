@@ -10,7 +10,7 @@ import {
 	MenuContent,
 	MenuTrigger,
 } from '../components/menu.tsx'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { Select } from '../components/input.tsx'
 import { Button } from '../components/button.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
@@ -51,7 +51,7 @@ export function RecordTableDataControls({
 		.map(([id]) => id)
 	const selected = model.getSelectedRowModel().rows.map((row) => row.original)
 	return (
-		<div css={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+		<div css={{ display: 'flex', gap: spacing.sm, alignItems: 'center' }}>
 			{options.selection && selectedIds.length ? (
 				<>
 					<span>{selectedIds.length} selected</span>
@@ -126,8 +126,8 @@ export function RecordTablePagination({ model }: { model: Model }) {
 				flexWrap: 'wrap',
 				alignItems: 'center',
 				justifyContent: 'flex-end',
-				gap: '0.5rem',
-				padding: '0.5rem 0.65rem',
+				gap: spacing.sm,
+				padding: `${spacing.sm} ${spacing.sm}`,
 				fontSize: '0.75rem',
 				borderTop: `1px solid ${colors.border}`,
 			}}

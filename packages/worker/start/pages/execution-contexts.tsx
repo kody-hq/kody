@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
+import { Stack } from '../components/layout.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { useDesktopMachine } from '../components/desktop-execution.tsx'
 import { DesktopMachinePanel } from '../components/desktop-machine-panel.tsx'
@@ -103,7 +104,8 @@ export function ExecutionContextsRoute(props: {
 				<DesktopMachinePanel />
 				{!desktop ? (
 					<AccountManagementPanel>
-						<div
+						<Stack
+							gap="sm"
 							data-testid="execution-contexts-flag-off"
 							data-flag="execution-contexts"
 						>
@@ -115,7 +117,7 @@ export function ExecutionContextsRoute(props: {
 								cloud and never reach the machine. When the machine is offline
 								or busy, runs fall back to Kody cloud.
 							</p>
-							<p css={{ margin: '0.5rem 0 0', color: colors.textMuted }}>
+							<p css={{ margin: 0, color: colors.textMuted }}>
 								Read the{' '}
 								<TextLink
 									href={routes.docDetail.href({ slug: 'execution-contexts' })}
@@ -131,7 +133,7 @@ export function ExecutionContextsRoute(props: {
 							<ExperimentOptIn experiment="execution-contexts">
 								Try execution contexts
 							</ExperimentOptIn>
-						</div>
+						</Stack>
 					</AccountManagementPanel>
 				) : null}
 			</AccountManagementShell>

@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../../components/button.tsx'
 import { useState } from 'react'
 import { SiteLink } from '../../components/site-link.tsx'
 import {
@@ -15,7 +16,9 @@ export function SecretsVault() {
 				<div className="ms-vault-scene">
 					<SecretsVaultScene source={source} shot={shot} />
 					<div className="controls" aria-label="Example credential source">
-						<button
+						<Button
+							size="sm"
+							variant={source === 'saved' ? 'primary' : 'secondary'}
 							type="button"
 							aria-pressed={source === 'saved'}
 							onClick={() => {
@@ -24,8 +27,10 @@ export function SecretsVault() {
 							}}
 						>
 							Saved secret
-						</button>
-						<button
+						</Button>
+						<Button
+							size="sm"
+							variant={source === 'vault' ? 'primary' : 'secondary'}
 							type="button"
 							aria-pressed={source === 'vault'}
 							onClick={() => {
@@ -34,7 +39,7 @@ export function SecretsVault() {
 							}}
 						>
 							Custom vault provider
-						</button>
+						</Button>
 					</div>
 					<p id="ms-source-copy" role="status">
 						{source === 'vault'

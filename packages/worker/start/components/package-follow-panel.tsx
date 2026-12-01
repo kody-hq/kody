@@ -535,7 +535,7 @@ const optionCss = {
 	alignItems: 'flex-start',
 	gap: spacing.sm,
 	cursor: 'pointer',
-	'& input': { marginTop: '0.25rem' },
+	'& input': { marginTop: spacing.xs },
 	'&:has(input:disabled)': { cursor: 'not-allowed' },
 }
 

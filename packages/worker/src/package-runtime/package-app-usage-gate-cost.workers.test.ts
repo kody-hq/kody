@@ -113,7 +113,7 @@ test('the usage check leaves the critical path: 0 blocking D1 statements while c
 	})
 })
 
-test('past the include: the first request is served, then the breaker refuses from KV with no D1', async () => {
+test('beyond your included amount: the first request is served, then the breaker refuses from KV with no D1', async () => {
 	resetIsolateState()
 	vi.spyOn(console, 'info').mockImplementation(() => {})
 	const past = await seedProOwner('usage-gate-past', 351)

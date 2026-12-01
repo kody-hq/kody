@@ -2,7 +2,12 @@
 import type { CSSObject } from '@emotion/react'
 import { KodyMark } from './kody-mark.tsx'
 import { SiteLink } from './site-link.tsx'
-import { colors, transitions, typography } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	transitions,
+	typography,
+	spacing,
+} from '#universal/styles/tokens.ts'
 import {
 	layoutMaxWidths,
 	pageGutter,
@@ -84,12 +89,12 @@ const footerStackMq = '@media (max-width: 900px)'
 const footerInnerCss: CSSObject = {
 	maxWidth: layoutMaxWidths.extended,
 	marginInline: 'auto',
-	paddingBlock: '2.2rem',
+	paddingBlock: spacing.xl,
 	paddingInline: pageGutter,
 	display: 'grid',
 	gridTemplateColumns: '1fr auto 1fr',
 	alignItems: 'center',
-	gap: '1.2rem 2rem',
+	gap: `${spacing.md} ${spacing.xl}`,
 	fontSize: '0.92rem',
 	color: colors.textMuted,
 	[footerStackMq]: {
@@ -101,7 +106,7 @@ const footerInnerCss: CSSObject = {
 const brandCss: CSSObject = {
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '0.6rem',
+	gap: spacing.sm,
 	minHeight: '44px',
 	font: `700 1.25rem/1 ${typography.fontFamilyDisplay}`,
 	color: colors.text,
@@ -131,8 +136,8 @@ const footerNavCss: CSSObject = {
 	   Wrapping left the first few links on one row and stacked the rest. */
 	display: 'grid',
 	gridTemplateColumns: 'repeat(5, max-content)',
-	columnGap: '1.4rem',
-	rowGap: '0.35rem',
+	columnGap: spacing.lg,
+	rowGap: spacing.xs,
 	justifySelf: 'end',
 	justifyContent: 'end',
 	'& a': {
@@ -152,13 +157,13 @@ const footerNavCss: CSSObject = {
 		gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${footerLinkColumnMin}), max-content))`,
 		justifySelf: 'center',
 		justifyContent: 'center',
-		columnGap: '1.25rem',
-		rowGap: '0.15rem',
+		columnGap: spacing.lg,
+		rowGap: spacing.xs,
 		'& a': {
 			display: 'flex',
 			alignItems: 'center',
 			minHeight: '44px',
-			padding: '0.55rem 0.75rem',
+			padding: `${spacing.sm} ${spacing.md}`,
 		},
 	},
 }

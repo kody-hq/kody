@@ -228,7 +228,26 @@ export const featureFlagDefinitions = [
 		// Intentionally no successMetric yet: no usage event records installs.
 		// Add one when install is instrumented.
 	},
+	{
+		key: 'search-confident-match-detail',
+		removeWhen:
+			'search_followup_entity_lookups per session drops with the flag on and marked items stay correct; make exact-match detail always on and delete the flag.',
+		reviewBy: '2027-01-31',
+		defaultEnabled: false,
+		description:
+			'In the Jev call ranked search already makes, every item Jev judges very likely exactly what was searched for (its own score and confidence, any entity kind) is marked, and the response includes the full search({ entity }) detail for each marked item. When Jev skips, nothing is marked. Results and ranking do not change. Off by default (no inlined detail); dogfood with org overrides.',
+		successMetric: {
+			eventType: 'search_followup_entity_lookup',
+			measure: 'event_count',
+			goal: 'decrease',
+			hypothesis:
+				'Including full detail for Jev-marked exact matches means fewer follow-up search({ entity }) calls per session without worse results.',
+		},
+	},
 ] as const satisfies ReadonlyArray<FeatureFlagDefinition>
+
+export const searchConfidentMatchDetailFlagKey =
+	'search-confident-match-detail' satisfies FeatureFlagKey
 
 export type FeatureFlagKey = (typeof featureFlagDefinitions)[number]['key']
 

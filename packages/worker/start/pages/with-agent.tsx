@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
+import { stackCss } from '../components/layout.tsx'
 import { publicAsset } from '../public-assets.ts'
 import type { CSSProperties } from 'react'
 import { SiteLink } from '../components/site-link.tsx'
@@ -10,7 +11,7 @@ import { docHref } from '#universal/docs-nav.ts'
 import { landingHomePrimitives } from '#universal/landing-home-copy.ts'
 import { primitiveFeatureHref } from '#universal/primitive-cards.ts'
 import { pageGutter, pageHeadCss } from '#universal/styles/style-primitives.ts'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 import {
 	withAgentHref,
 	withAgentIconSrc,
@@ -130,30 +131,30 @@ export function WithAgentRoute({ agent }: { agent: WithAgent }) {
 function renderStep(step: WithAgentStep, index: number) {
 	return (
 		<li key={index}>
-			<p>{step.text}</p>
-			{step.prompt ? (
-				<div css={stepPromptCss}>{renderPromptButton()}</div>
-			) : null}
-			{step.link ? (
-				<SiteLink href={step.link.href} css={stepLinkCss}>
-					{step.link.label} <span aria-hidden="true">↗</span>
-				</SiteLink>
-			) : null}
-			{step.code ? (
-				<div css={codeRowCss}>
-					<pre>
-						<code>{step.code}</code>
-					</pre>
-					<CopyTextButton
-						value={step.code}
-						variant="ghost"
-						size="sm"
-						idleLabel="Copy"
-						copiedLabel="Copied"
-						ariaLabel={`Copy step ${index + 1}`}
-					/>
-				</div>
-			) : null}
+			<div css={stepBodyCss}>
+				<p>{step.text}</p>
+				{step.prompt ? <div>{renderPromptButton()}</div> : null}
+				{step.link ? (
+					<SiteLink href={step.link.href} css={stepLinkCss}>
+						{step.link.label} <span aria-hidden="true">↗</span>
+					</SiteLink>
+				) : null}
+				{step.code ? (
+					<div css={codeRowCss}>
+						<pre>
+							<code>{step.code}</code>
+						</pre>
+						<CopyTextButton
+							value={step.code}
+							variant="ghost"
+							size="sm"
+							idleLabel="Copy"
+							copiedLabel="Copied"
+							ariaLabel={`Copy step ${index + 1}`}
+						/>
+					</div>
+				) : null}
+			</div>
 		</li>
 	)
 }
@@ -197,15 +198,18 @@ const agentMaskCss = {
 const pageCss = {
 	maxWidth: '50rem',
 	marginInline: 'auto',
-	padding: `clamp(2.5rem, 6vw, 4rem) ${pageGutter} clamp(4rem, 8vw, 6.5rem)`,
+	display: 'grid',
+	gap: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
+	padding: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) ${pageGutter} clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 }
 
 const headCss = {
 	...pageHeadCss,
 	display: 'grid',
 	justifyItems: 'center',
+	gap: spacing.lg,
 	'& h1': {
-		margin: '1.25rem 0 0',
+		margin: 0,
 		fontSize: 'clamp(2.1rem, 5vw, 3.2rem)',
 		fontWeight: 760,
 		letterSpacing: '-0.028em',
@@ -214,7 +218,7 @@ const headCss = {
 	},
 	'& h1 em': { fontStyle: 'normal', color: colors.primaryText },
 	'& > p': {
-		margin: '1rem 0 0',
+		margin: 0,
 		maxWidth: '38rem',
 		fontSize: '1.1rem',
 		lineHeight: 1.55,
@@ -234,7 +238,6 @@ const videoCss = {
 	position: 'relative' as const,
 	width: '100%',
 	aspectRatio: '16 / 9',
-	marginTop: 'clamp(2rem, 5vw, 3rem)',
 	backgroundColor: '#000',
 	border: `1px solid ${colors.border}`,
 	borderRadius: '1.25rem',
@@ -250,25 +253,25 @@ const sectionHeadingCss = {
 }
 
 const sectionCss = {
-	marginTop: 'clamp(3rem, 7vw, 4.5rem)',
+	...stackCss('lg'),
 	'& h2': sectionHeadingCss,
 }
 
 const connectCss = {
-	marginTop: 'clamp(2.5rem, 6vw, 3.5rem)',
-	padding: 'clamp(1.25rem, 3vw, 2rem)',
+	...stackCss('lg'),
+	padding: `clamp(${spacing.lg}, 3vw, ${spacing.xl})`,
 	border: `1px solid ${colors.border}`,
 	borderRadius: '1.25rem',
 	background: colors.surface,
 	'& h2': sectionHeadingCss,
 	'& ol': {
-		margin: '1.25rem 0 0',
-		paddingLeft: '1.4rem',
+		margin: 0,
+		paddingLeft: spacing.lg,
 		display: 'grid',
 		// An auto track sizes to the longest command, so the field and Copy
 		// spill past the card on every /with page that shares this list.
 		gridTemplateColumns: 'minmax(0, 1fr)',
-		gap: '1.1rem',
+		gap: spacing.md,
 		minWidth: 0,
 	},
 	'& li': {
@@ -281,8 +284,7 @@ const connectCss = {
 const primaryActionCss = {
 	display: 'grid',
 	justifyItems: 'start',
-	gap: '0.75rem',
-	marginTop: '1.25rem',
+	gap: spacing.md,
 	'& p': {
 		margin: 0,
 		maxWidth: '38rem',
@@ -297,8 +299,8 @@ const primaryActionButtonCss = {
 }
 
 const alternativeTitleCss = {
-	margin: '1.5rem 0 0',
-	paddingTop: '1.25rem',
+	margin: 0,
+	paddingTop: spacing.lg,
 	borderTop: `1px solid ${colors.border}`,
 	fontSize: '1rem',
 	fontWeight: 650,
@@ -307,7 +309,6 @@ const alternativeTitleCss = {
 
 const stepLinkCss = {
 	display: 'inline-block',
-	marginTop: '0.4rem',
 	fontWeight: 600,
 	color: colors.primaryText,
 	textDecoration: 'none',
@@ -318,13 +319,13 @@ const codeRowCss = {
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1fr) auto',
 	alignItems: 'start',
-	gap: '0.6rem',
-	marginTop: '0.5rem',
+	gap: spacing.sm,
+	justifySelf: 'stretch',
 	minWidth: 0,
 	'& pre': {
 		minWidth: 0,
 		margin: 0,
-		padding: '0.65rem 0.85rem',
+		padding: `${spacing.sm} ${spacing.md}`,
 		overflowX: 'auto' as const,
 		border: `1px solid ${colors.border}`,
 		borderRadius: '0.6rem',
@@ -334,39 +335,36 @@ const codeRowCss = {
 	},
 }
 
+const stepBodyCss = stackCss('sm', 'start')
+
 const genericNoteCss = {
-	margin: '0.6rem 0 0',
+	margin: 0,
 	color: colors.textMuted,
 	lineHeight: 1.55,
-}
-
-const stepPromptCss = {
-	marginTop: '0.6rem',
 }
 
 const promptCss = {
 	display: 'flex',
 	flexWrap: 'wrap' as const,
 	alignItems: 'center',
-	gap: '0.75rem 1rem',
-	marginTop: '1.5rem',
-	paddingTop: '1.25rem',
+	gap: `${spacing.md} ${spacing.md}`,
+	paddingTop: spacing.lg,
 	borderTop: `1px solid ${colors.border}`,
 	'& p': { margin: 0, color: colors.textMuted },
 }
 
 const moreCss = {
-	margin: '1rem 0 0',
+	margin: 0,
 	fontSize: '0.95rem',
 	'& a': { color: colors.primaryText, fontWeight: 550 },
 }
 
 const primitivesCss = {
 	listStyle: 'none',
-	margin: '1.25rem 0 0',
+	margin: 0,
 	padding: 0,
 	display: 'grid',
-	gap: '1rem 1.5rem',
+	gap: `${spacing.md} ${spacing.lg}`,
 	gridTemplateColumns: 'repeat(auto-fit, minmax(14rem, 1fr))',
 	'& a': {
 		fontWeight: 700,
@@ -376,31 +374,32 @@ const primitivesCss = {
 		textDecoration: 'none',
 		'&:hover': { color: colors.primaryText },
 	},
+	'& li': stackCss('xs'),
 	'& p': {
-		margin: '0.3rem 0 0',
+		margin: 0,
 		color: colors.textMuted,
 		lineHeight: 1.5,
 	},
 }
 
 const teamLeadCss = {
-	margin: '0.6rem 0 0',
+	margin: 0,
 	color: colors.textMuted,
 }
 
 const othersCss = {
 	listStyle: 'none',
-	margin: '1.25rem 0 0',
+	margin: 0,
 	padding: 0,
 	display: 'flex',
 	flexWrap: 'wrap' as const,
-	gap: '0.6rem',
+	gap: spacing.sm,
 	'& a': {
 		display: 'inline-flex',
 		alignItems: 'center',
-		gap: '0.5rem',
+		gap: spacing.sm,
 		minHeight: '44px',
-		padding: '0 0.9rem',
+		padding: `0 ${spacing.md}`,
 		border: `1px solid ${colors.border}`,
 		borderRadius: '999px',
 		color: colors.text,

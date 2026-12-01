@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { stackCss } from '../components/layout.tsx'
 import { useState } from 'react'
 import {
 	HotkeysProvider,
@@ -74,7 +75,7 @@ function ShortcutsDialogContent({ onClose }: { onClose: () => void }) {
 				/>
 			) : (
 				<>
-					<section aria-labelledby="shortcuts-global">
+					<section aria-labelledby="shortcuts-global" css={stackCss('xs')}>
 						<h3 id="shortcuts-global" css={sectionTitleCss}>
 							Global
 						</h3>
@@ -153,7 +154,7 @@ function Rows({
 				gridTemplateColumns: columns
 					? 'repeat(auto-fill, minmax(min(240px, 100%), 1fr))'
 					: '1fr',
-				columnGap: 24,
+				columnGap: spacing.lg,
 			}}
 		>
 			{rows.map((row) => (
@@ -205,13 +206,19 @@ function Combo({ hotkey }: { hotkey: Hotkey }) {
 		)
 		.join(' then ')
 	return (
-		<span css={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+		<span
+			css={{ display: 'inline-flex', alignItems: 'center', gap: spacing.xs }}
+		>
 			<span css={visuallyHiddenCss}>{spoken}</span>
 			{steps.map((step, index) => (
 				<span
 					key={index}
 					aria-hidden="true"
-					css={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}
+					css={{
+						display: 'inline-flex',
+						alignItems: 'center',
+						gap: spacing.xs,
+					}}
 				>
 					{index > 0 ? <span css={separatorCss}>then</span> : null}
 					{formatForDisplay(step, { parts: true }).map((label, part) => (
@@ -226,7 +233,7 @@ function Combo({ hotkey }: { hotkey: Hotkey }) {
 }
 
 const sectionTitleCss = {
-	margin: '0 0 4px',
+	margin: 0,
 	fontSize: 12,
 	fontWeight: 600,
 	letterSpacing: '0.04em',
@@ -245,7 +252,7 @@ const summaryCss = {
 	listStyle: 'none',
 	display: 'flex',
 	alignItems: 'center',
-	gap: 8,
+	gap: spacing.sm,
 	minHeight: 44,
 	cursor: 'pointer',
 	fontWeight: 600,
@@ -268,9 +275,9 @@ const rowCss = {
 	display: 'flex',
 	alignItems: 'center',
 	justifyContent: 'space-between',
-	gap: 12,
+	gap: spacing.md,
 	minHeight: 36,
-	padding: '4px 0',
+	padding: `${spacing.xs} 0`,
 	borderBottom: `1px solid ${colors.borderSubtle}`,
 } as const
 
@@ -280,13 +287,13 @@ const keysCss = {
 	flexWrap: 'wrap',
 	alignItems: 'center',
 	justifyContent: 'flex-end',
-	gap: 6,
+	gap: spacing.sm,
 } as const
 
 const keyGroupCss = {
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: 6,
+	gap: spacing.sm,
 } as const
 
 const separatorCss = { color: colors.textMuted, fontSize: 12 } as const
@@ -295,7 +302,7 @@ const footerCss = {
 	display: 'flex',
 	flexWrap: 'wrap',
 	alignItems: 'center',
-	gap: 12,
+	gap: spacing.md,
 	fontSize: 13,
 	color: colors.textMuted,
 } as const
@@ -306,7 +313,7 @@ const kbdCss = {
 	minWidth: 24,
 	height: 24,
 	boxSizing: 'border-box',
-	padding: '0 6px',
+	padding: `0 ${spacing.sm}`,
 	fontFamily: typography.fontFamily,
 	fontSize: 12,
 	fontWeight: 600,

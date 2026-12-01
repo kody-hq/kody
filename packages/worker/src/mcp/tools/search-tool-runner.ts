@@ -64,6 +64,8 @@ import {
 	encodeSearchTop1Type,
 	recordSearchObservabilityEvent,
 } from './search-observability.ts'
+import { observeSearchSessionCall } from './search-session-metrics.ts'
+import { recordUsage } from '#worker/usage/record-usage.ts'
 import {
 	elapsedMs,
 	reconcileSearchPhaseTimings,
@@ -121,6 +123,16 @@ function resolveListGuidance(input: {
 	})
 }
 
+/**
+ * Users this isolate stamped first_search_at for, with the UTC day of the
+ * claim. After a confirmed claim the guarded UPDATE is a no-op and
+ * `touchLastActiveAt` writes at most once per UTC day, so a same-day repeat
+ * skips both D1 round trips. Only a confirmed claim is remembered: a failed
+ * claim reports false too, and the next search must retry it.
+ */
+const firstSearchStampedDayByUserId = new Map<string, string>()
+const maxFirstSearchStampedUsers = 1_000
+
 async function stampFirstSearchIfAuthenticated(
 	env: Env,
 	userId: OwnerId | null,
@@ -136,15 +148,26 @@ async function stampFirstSearchIfAuthenticated(
 	if (!userId) return
 	const db = env.APP_DB
 	if (!db) return
+	const today = new Date().toISOString().slice(0, 10)
+	if (firstSearchStampedDayByUserId.get(userId) === today) return
 	// Await the write. List-mode search builds the leftover-steps notice in
 	// the same request, and waitUntil would leave first_search_at unset so
 	// the notice still says Step 2 is left after this search completed it.
 	// The stamp is a conditional UPDATE the primary row decides, so it runs
 	// there even when the search reads a replica.
 	try {
-		await runOnD1Primary(() =>
+		// 'already-set' only refreshes last_active_at, so today is covered
+		// either way. A failed write is retried on the next search.
+		const status = await runOnD1Primary(() =>
 			stampFirstSearch(db, { stableUserId: userId }, env),
 		)
+		if (status === 'failed') return
+		firstSearchStampedDayByUserId.delete(userId)
+		firstSearchStampedDayByUserId.set(userId, today)
+		if (firstSearchStampedDayByUserId.size > maxFirstSearchStampedUsers) {
+			const oldest = firstSearchStampedDayByUserId.keys().next().value
+			if (oldest !== undefined) firstSearchStampedDayByUserId.delete(oldest)
+		}
 	} catch (error: unknown) {
 		console.warn('activation-stamp-search-failed', error)
 	}
@@ -186,6 +209,7 @@ async function runSearchToolWithoutGuestBlock(input: {
 	mcpAgent?: object
 	/** Receives the closed intent task name for session analytics. */
 	observed: { searchTask: string | null }
+	waitUntil?: (promise: Promise<unknown>) => void
 }) {
 	const { env, callerContext, args } = input
 	const agent = (input.mcpAgent ?? {
@@ -218,6 +242,32 @@ async function runSearchToolWithoutGuestBlock(input: {
 	// (team orgs have no users row for activation columns). Team detection
 	// compares the bound org to the stamped personal org id (#3053).
 	const personOwnerId = callerUserId ? personalOrgId(callerUserId) : null
+	function observeSearchMetrics(
+		kind: 'ranked' | 'entity',
+		confidentMatchDetail?: boolean,
+	) {
+		if (!callerUserId) return {}
+		const observation = observeSearchSessionCall({
+			callerId: callerUserId,
+			conversationId,
+			kind,
+			confidentMatchDetail,
+		})
+		if (observation.followupEntityLookup) {
+			const recorded = recordUsage(env, {
+				userId: callerUserId,
+				eventType: 'search_followup_entity_lookup',
+				outcome: 'success',
+			})
+			if (input.waitUntil) input.waitUntil(recorded)
+			else void recorded
+		}
+		return {
+			metricsCohort: observation.cohort,
+			followupEntityLookup: observation.followupEntityLookup,
+			sessionSearchCalls: observation.searchCalls,
+		}
+	}
 	const personalOrgOwnerId = callerContext.user
 		? personalOrgIdForPerson(callerContext.user)
 		: personOwnerId
@@ -269,6 +319,86 @@ async function runSearchToolWithoutGuestBlock(input: {
 	const searchSpan = async (signal: AbortSignal) => {
 		const query = trimmedQuery
 		if (!args.entity) {
+			// Waiting runs beside ranking under its own budget. The stamp and
+			// onboarding notice start once ranking succeeds (a rejected search
+			// must not complete onboarding) and overlap exact-match detail. The
+			// stamp is still awaited before the notice reads it, so
+			// first_search_at always lands.
+			const onboardingNoticeConversationIds = Array.isArray(
+				statefulAgent.state?.onboardingNoticeConversationIds,
+			)
+				? (statefulAgent.state?.onboardingNoticeConversationIds ?? [])
+				: []
+			const onboardingNoticeLastShownAtMs =
+				typeof statefulAgent.state?.onboardingNoticeLastShownAtMs === 'number'
+					? statefulAgent.state.onboardingNoticeLastShownAtMs
+					: null
+			const withinNoticeCooldown =
+				onboardingNoticeLastShownAtMs !== null &&
+				Date.now() - onboardingNoticeLastShownAtMs < onboardingNoticeCooldownMs
+			const considerOnboardingNotice =
+				personOwnerId !== null &&
+				!withinNoticeCooldown &&
+				!onboardingNoticeConversationIds.includes(conversationId)
+			const startStampAndOnboarding = () =>
+				(async () => {
+					const stampStart = performance.now()
+					await stampFirstSearchIfAuthenticated(env, personOwnerId, {
+						orgId: userId,
+						actorUserId: callerUserId,
+					})
+					endToEndPhaseTimings.firstSearchStampMs = elapsedMs(stampStart)
+					const onboardingStart = performance.now()
+					try {
+						if (!considerOnboardingNotice) return null
+						const settlement = await settleWithBudget(
+							buildOnboardingSearchNotice({
+								env,
+								userId: personalOrgOwnerId ?? personOwnerId,
+								personId: personOwnerId,
+								baseUrl,
+							}),
+							SEARCH_ONBOARDING_NOTICE_BUDGET_MS,
+						)
+						if (settlement.timedOut) {
+							endToEndPhaseTimings.onboardingNoticeTimedOut = true
+						}
+						return settlement.ok ? settlement.value : null
+					} finally {
+						endToEndPhaseTimings.onboardingNoticeMs = elapsedMs(onboardingStart)
+					}
+				})().catch((error: unknown) => {
+					reportHandledError('search-tool-onboarding-notice', error)
+					return null
+				})
+			const mayInjectWaiting =
+				personOwnerId !== null &&
+				trimmedQuery.length > 0 &&
+				!domainFilter &&
+				Boolean(callerUserId)
+			const waitingStart = performance.now()
+			const waitingPromise = mayInjectWaiting
+				? settleWithBudget(
+						deriveWaitingItemsForStableUser({
+							env: env,
+							personId: callerUserId!,
+							orgId: callerContext.request?.org.id ?? null,
+							email: callerContext.user?.email ?? '',
+						}),
+						SEARCH_WAITING_ITEMS_BUDGET_MS,
+					)
+						.then((waiting) => {
+							endToEndPhaseTimings.waitingItemsMs = elapsedMs(waitingStart)
+							if (waiting.timedOut) {
+								endToEndPhaseTimings.waitingItemsTimedOut = true
+							}
+							return waiting
+						})
+						.catch((error: unknown) => {
+							reportHandledError('search-tool-waiting-items', error)
+							return null
+						})
+				: Promise.resolve(null)
 			const execution = await executeSearchList({
 				env: env,
 				callerContext,
@@ -287,100 +417,56 @@ async function runSearchToolWithoutGuestBlock(input: {
 			warnings = execution.warnings
 			Object.assign(endToEndPhaseTimings, execution.phaseTimings)
 			signal.throwIfAborted()
-			const stampStart = performance.now()
-			await stampFirstSearchIfAuthenticated(env, personOwnerId, {
-				orgId: userId,
-				actorUserId: callerUserId,
-			})
-			endToEndPhaseTimings.firstSearchStampMs = elapsedMs(stampStart)
-			const structuredWarnings = [...warnings]
-			const onboardingStart = performance.now()
-			const onboardingNoticeConversationIds = Array.isArray(
-				statefulAgent.state?.onboardingNoticeConversationIds,
-			)
-				? (statefulAgent.state?.onboardingNoticeConversationIds ?? [])
-				: []
-			const onboardingNoticeLastShownAtMs =
-				typeof statefulAgent.state?.onboardingNoticeLastShownAtMs === 'number'
-					? statefulAgent.state.onboardingNoticeLastShownAtMs
-					: null
-			const withinNoticeCooldown =
-				onboardingNoticeLastShownAtMs !== null &&
-				Date.now() - onboardingNoticeLastShownAtMs < onboardingNoticeCooldownMs
-			const considerOnboardingNotice =
-				personOwnerId !== null &&
-				!withinNoticeCooldown &&
-				!onboardingNoticeConversationIds.includes(conversationId)
-			if (considerOnboardingNotice) {
-				const settlement = await settleWithBudget(
-					buildOnboardingSearchNotice({
-						env,
-						userId: personalOrgOwnerId ?? personOwnerId,
-						personId: personOwnerId,
-						baseUrl,
-					}),
-					SEARCH_ONBOARDING_NOTICE_BUDGET_MS,
-				)
-				if (settlement.timedOut) {
-					endToEndPhaseTimings.onboardingNoticeTimedOut = true
+			const stampAndOnboardingPromise = startStampAndOnboarding()
+			const exactMatchDetailStart = performance.now()
+			const exactMatchDetailsPromise = resolveExactMatchDetails({
+				entities: execution.result.exactMatchEntities ?? [],
+				searchRows: execution.searchRows,
+				agent: agent as McpRegistrationAgent,
+				callerContext,
+				userId,
+				username,
+			}).then((details) => {
+				if (details.length > 0) {
+					endToEndPhaseTimings.exactMatchDetailMs = elapsedMs(
+						exactMatchDetailStart,
+					)
 				}
-				signal.throwIfAborted()
-				if (settlement.ok && settlement.value) {
-					structuredWarnings.push(settlement.value)
-					if (typeof statefulAgent.setState === 'function') {
-						statefulAgent.setState({
-							...statefulAgent.state,
-							onboardingNoticeConversationIds: [
-								...onboardingNoticeConversationIds,
-								conversationId,
-							].slice(-maxOnboardingNoticeConversationIds),
-							onboardingNoticeLastShownAtMs: Date.now(),
-						})
-					}
+				return details
+			})
+			const structuredWarnings = [...warnings]
+			const onboardingNotice = await stampAndOnboardingPromise
+			signal.throwIfAborted()
+			if (onboardingNotice) {
+				structuredWarnings.push(onboardingNotice)
+				if (typeof statefulAgent.setState === 'function') {
+					statefulAgent.setState({
+						...statefulAgent.state,
+						onboardingNoticeConversationIds: [
+							...onboardingNoticeConversationIds,
+							conversationId,
+						].slice(-maxOnboardingNoticeConversationIds),
+						onboardingNoticeLastShownAtMs: Date.now(),
+					})
 				}
 			}
-			endToEndPhaseTimings.onboardingNoticeMs = elapsedMs(onboardingStart)
 			const returnsDomainIndex =
 				execution.result.matches.length > 0 &&
 				execution.result.matches.every((match) => match.type === 'domain')
-			const shouldInjectWaiting =
-				personOwnerId !== null &&
-				trimmedQuery.length > 0 &&
-				!domainFilter &&
-				!returnsDomainIndex
-			const waitingStart = performance.now()
 			let waitingMarkdown: string | null = null
 			let waitingStructured: ReturnType<typeof toSearchWaitingStructured> = null
-			if (shouldInjectWaiting && callerUserId) {
-				try {
-					const waiting = await settleWithBudget(
-						deriveWaitingItemsForStableUser({
-							env: env,
-							personId: callerUserId,
-							orgId: callerContext.request?.org.id ?? null,
-							email: callerContext.user?.email ?? '',
-						}),
-						SEARCH_WAITING_ITEMS_BUDGET_MS,
-					)
-					if (waiting.timedOut) endToEndPhaseTimings.waitingItemsTimedOut = true
-					if (waiting.ok) {
-						const origin = baseUrl.replace(/\/+$/, '')
-						waitingMarkdown = formatSearchWaitingMarkdown({
-							items: waiting.value,
-							origin,
-						})
-						waitingStructured = toSearchWaitingStructured({
-							items: waiting.value,
-							origin,
-						})
-					}
-				} catch (error) {
-					reportHandledError('search-tool-waiting-items', error)
-					waitingMarkdown = null
-					waitingStructured = null
-				}
+			const waiting = await waitingPromise
+			if (!returnsDomainIndex && waiting?.ok) {
+				const origin = baseUrl.replace(/\/+$/, '')
+				waitingMarkdown = formatSearchWaitingMarkdown({
+					items: waiting.value,
+					origin,
+				})
+				waitingStructured = toSearchWaitingStructured({
+					items: waiting.value,
+					origin,
+				})
 			}
-			endToEndPhaseTimings.waitingItemsMs = elapsedMs(waitingStart)
 			let appStartersMarkdown: string | null = null
 			let appStartersStructured: SearchAppStartersStructured | null = null
 			if (!domainFilter && isAppCreationSearchQuery(trimmedQuery)) {
@@ -400,6 +486,7 @@ async function runSearchToolWithoutGuestBlock(input: {
 			return {
 				mode: 'list' as const,
 				execution,
+				exactMatchDetails: await exactMatchDetailsPromise,
 				structuredWarnings,
 				waitingMarkdown,
 				waitingStructured,
@@ -510,6 +597,7 @@ async function runSearchToolWithoutGuestBlock(input: {
 			| {
 					mode: 'list'
 					execution: SearchListExecutionResult
+					exactMatchDetails: Array<ExactMatchDetail>
 					structuredWarnings: Array<string>
 					waitingMarkdown: string | null
 					waitingStructured: ReturnType<typeof toSearchWaitingStructured>
@@ -576,6 +664,7 @@ async function runSearchToolWithoutGuestBlock(input: {
 				mode: 'entity',
 				durationMs: timing.durationMs,
 				phaseTimings,
+				...observeSearchMetrics('entity'),
 			})
 			return {
 				content: prependToolMetadataContent(conversationId, [
@@ -674,6 +763,7 @@ async function runSearchToolWithoutGuestBlock(input: {
 				mode: 'entity-batch',
 				durationMs: timing.durationMs,
 				phaseTimings,
+				...(allFailed ? {} : observeSearchMetrics('entity')),
 			})
 			return {
 				content: prependToolMetadataContent(conversationId, [
@@ -700,6 +790,12 @@ async function runSearchToolWithoutGuestBlock(input: {
 		const waitingStructured = outcome.waitingStructured
 		const appStartersMarkdown = outcome.appStartersMarkdown
 		const appStartersStructured = outcome.appStartersStructured
+		const exactMatchDetails = fitExactMatchDetails(
+			outcome.exactMatchDetails,
+			Math.floor(maxResponseSize / 2),
+		)
+		const exactMatchMarkdown =
+			formatExactMatchDetailsMarkdown(exactMatchDetails)
 
 		const payload: {
 			matches: Array<SearchMatch>
@@ -722,7 +818,9 @@ async function runSearchToolWithoutGuestBlock(input: {
 			return total + (total > 0 ? 1 : 0) + block.text.length
 		}, 0)
 		const reservedWaitingChars =
-			(waitingMarkdown?.length ?? 0) + (appStartersMarkdown?.length ?? 0)
+			(waitingMarkdown?.length ?? 0) +
+			(appStartersMarkdown?.length ?? 0) +
+			exactMatchMarkdown.length
 		const formattingStartMs = performance.now()
 		const { payload: trimmedPayload, serialized } = applyMaxResponseSize(
 			payload,
@@ -796,6 +894,14 @@ async function runSearchToolWithoutGuestBlock(input: {
 						guidance: listGuidance,
 					}
 				: {}),
+			...(exactMatchDetails.length > 0
+				? {
+						exactMatchDetails: exactMatchDetails.map((entry) => ({
+							entity: entry.entity,
+							detail: entry.structured,
+						})),
+					}
+				: {}),
 			telemetry: {
 				...execution.result.telemetry,
 				topResultTypes: trimmedPayload.matches
@@ -847,6 +953,14 @@ async function runSearchToolWithoutGuestBlock(input: {
 			mode: 'list',
 			durationMs: timing.durationMs,
 			phaseTimings,
+			// Domain browse and exact package identity never rank (no Jev
+			// telemetry), so they are not ranked searches for the metrics.
+			...(jevTelemetry
+				? observeSearchMetrics(
+						'ranked',
+						execution.phaseTimings.confidentMatchDetail === true,
+					)
+				: {}),
 			task: execution.result.intent.task.name,
 			intentConfidence: execution.result.intent.confidence,
 			responseTrimmed: result.telemetry?.responseTrimmed ?? false,
@@ -883,6 +997,14 @@ async function runSearchToolWithoutGuestBlock(input: {
 					type: 'text',
 					text: truncateSearchText(serialized),
 				},
+				...(exactMatchMarkdown
+					? [
+							{
+								type: 'text' as const,
+								text: truncateSearchText(exactMatchMarkdown),
+							},
+						]
+					: []),
 				...memoryContent,
 			]),
 			structuredContent: {
@@ -967,4 +1089,85 @@ async function recordSearchSkillRead(
 		content,
 		hasManifest: detail.files[`skills/${skillName}/SKILL.md`] !== undefined,
 	})
+}
+
+type ExactMatchDetail = {
+	entity: string
+	markdown: string
+	structured: SearchEntityDetailStructured
+}
+
+const exactMatchDetailBudgetMs = 1_500
+
+async function resolveExactMatchDetails(input: {
+	entities: ReadonlyArray<string>
+	searchRows: SearchListExecutionResult['searchRows']
+	agent: McpRegistrationAgent
+	callerContext: McpCallerContext
+	userId: string | null
+	username: string | null
+}): Promise<Array<ExactMatchDetail>> {
+	const searchRows = input.searchRows
+	if (input.entities.length === 0 || !searchRows) return []
+	const details = Promise.all(
+		input.entities.map(async (entity) => {
+			try {
+				const detail = await resolveEntityDetail({
+					agent: input.agent,
+					callerContext: input.callerContext,
+					userId: input.userId,
+					username: input.username,
+					entity,
+					searchRows,
+				})
+				return {
+					entity,
+					...formatEntityDetailMarkdown(detail, { omitSharedMetadata: true }),
+				}
+			} catch (error) {
+				reportHandledError('search-exact-match-detail', error)
+				return null
+			}
+		}),
+	).then((entries) =>
+		entries.filter((entry): entry is ExactMatchDetail => entry !== null),
+	)
+	let timer: ReturnType<typeof setTimeout> | undefined
+	const budget = new Promise<Array<ExactMatchDetail>>((resolve) => {
+		timer = setTimeout(() => resolve([]), exactMatchDetailBudgetMs)
+	})
+	try {
+		return await Promise.race([details, budget])
+	} finally {
+		clearTimeout(timer)
+	}
+}
+
+/**
+ * Keep marked details in rank order that fit half the response budget, so
+ * exact-match detail never crowds ranked results out. A detail too large to
+ * fit is skipped and later, smaller ones still get a chance.
+ */
+function fitExactMatchDetails(
+	details: ReadonlyArray<ExactMatchDetail>,
+	maxChars: number,
+): Array<ExactMatchDetail> {
+	const kept: Array<ExactMatchDetail> = []
+	for (const entry of details) {
+		const next = [...kept, entry]
+		if (formatExactMatchDetailsMarkdown(next).length > maxChars) continue
+		kept.push(entry)
+	}
+	return kept
+}
+
+function formatExactMatchDetailsMarkdown(
+	details: ReadonlyArray<ExactMatchDetail>,
+): string {
+	return details
+		.map(
+			(entry) =>
+				`## Exact match: \`${entry.entity}\`\n\nThis is very likely exactly what you searched for. Its full detail is below, so you can call it directly.\n\n${entry.markdown}`,
+		)
+		.join('\n\n---\n\n')
 }

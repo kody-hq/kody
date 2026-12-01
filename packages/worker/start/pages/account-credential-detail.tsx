@@ -14,6 +14,10 @@ import {
 	TimestampValue,
 } from './account-management-components.tsx'
 import { CredentialHostsEditor } from './account-credential-hosts-editor.tsx'
+import {
+	CredentialAccessPanel,
+	type CredentialAccessPackageOption,
+} from './account-credential-access-panel.tsx'
 import { CredentialEditAction } from './account-credential-edit.tsx'
 import { CredentialRenameEditor } from './account-credential-rename.tsx'
 import { CredentialFillPlacementEditor } from './account-credential-fill-placement-editor.tsx'
@@ -64,7 +68,7 @@ const codeCss = css({
 })
 const listCss = css({
 	margin: 0,
-	paddingLeft: '1.1rem',
+	paddingLeft: spacing.md,
 	display: 'grid',
 	gap: spacing.xs,
 	color: colors.text,
@@ -411,6 +415,7 @@ export function renderCredentialDetail(input: {
 	listHref: string
 	teamOrg: boolean
 	packagesById: ReadonlyMap<string, { kodyId: string }>
+	packages?: ReadonlyArray<CredentialAccessPackageOption>
 	/** The organization whose credential is being edited. */
 	orgSlug: string
 	localReads?: CredentialLocalReadsView | null
@@ -421,9 +426,9 @@ export function renderCredentialDetail(input: {
 	rawSigningUnavailableFor?: string | null
 }) {
 	const { credential, detail, packagesById } = input
-	const lockedTo = credential.lockedToPackageIds.map((id) =>
-		packageName(id, packagesById),
-	)
+	const accessPackages: ReadonlyArray<CredentialAccessPackageOption> =
+		input.packages ??
+		Array.from(packagesById, ([id, pkg]) => ({ id, kodyId: pkg.kodyId }))
 	const hint = hostsHint(credential)
 	const hasExpiry = credential.kind !== 'oauth' && credential.kind !== 'mcp'
 	const localReads =
@@ -617,16 +622,13 @@ export function renderCredentialDetail(input: {
 					)
 				: null}
 
-			{renderField(
-				'Packages',
-				<p css={{ margin: 0, color: colors.text }}>
-					{credential.packageId
-						? `Belongs to ${packageName(credential.packageId, packagesById)}. Only that package’s runs can use it.`
-						: lockedTo.length > 0
-							? `Locked to ${lockedTo.join(', ')}. Other packages cannot use it.`
-							: 'Not locked to specific packages.'}
-				</p>,
-			)}
+			<CredentialAccessPanel
+				key={`${credential.id}:access`}
+				credential={credential}
+				editOrgSlug={input.editOrgSlug}
+				packages={accessPackages}
+				packagesById={packagesById}
+			/>
 
 			{credential.scope === 'personal' || !input.teamOrg
 				? renderField(

@@ -86,40 +86,6 @@ function formatMatchedTermsNote(
 		.join(', ')}.`
 }
 
-function formatExportCallContractMarkdown(
-	contract: NonNullable<
-		Extract<SearchMatch, { type: 'package' }>['exportCallContract']
-	>,
-) {
-	const lines: Array<string> = [
-		`   Import: ${formatMarkdownInlineCode(contract.importSpecifier)}`,
-	]
-	const truncatedNote = contract.typeDefinitionTruncated
-		? '; use entity detail for the full definition'
-		: ''
-	const typePart = contract.typeDefinition
-		? ` — ${formatMarkdownInlineCode(contract.typeDefinition)}${truncatedNote}`
-		: ''
-	lines.push(`   ${formatMarkdownInlineCode(contract.usage)}${typePart}`)
-	lines.push('   ```ts')
-	for (const exampleLine of contract.executeExample.split('\n')) {
-		lines.push(`   ${exampleLine}`)
-	}
-	lines.push('   ```')
-	if (contract.functions.length > 1) {
-		const functionSummary = contract.functions
-			.map((fn) => {
-				const description = fn.description
-					? ` — ${escapeMarkdownText(formatOneLineSentence(fn.description))}`
-					: ''
-				return `${formatMarkdownInlineCode(fn.name)}${description}`
-			})
-			.join('; ')
-		lines.push(`   Functions: ${functionSummary}`)
-	}
-	return lines.join('\n')
-}
-
 function formatMatchListItem(match: SearchMatch, index: number) {
 	if (match.type === 'domain') {
 		const sample =
@@ -185,10 +151,7 @@ function formatMatchListItem(match: SearchMatch, index: number) {
 				: ''
 		const mainLine = `${String(index + 1)}. **package** ${escapeMarkdownText(match.title)} (${formatMarkdownInlineCode(match.kodyId)}${exportLabel}) — ${escapeMarkdownText(formatOneLineSentence(match.description))} Entity: ${formatMarkdownInlineCode(entityRef)}${actionSummary}${listingAheadNote}`
 		const nextStepLine = `   Next: ${buildPackageListNextStep(match)}`
-		if (!match.exportCallContract) {
-			return `${mainLine}\n${nextStepLine}`
-		}
-		return `${mainLine}\n${formatExportCallContractMarkdown(match.exportCallContract)}\n${nextStepLine}`
+		return `${mainLine}\n${nextStepLine}`
 	}
 	if (match.type === 'integration') {
 		const entityRef = buildEntityRef(match.integrationName, 'integration')
