@@ -13,6 +13,16 @@ inputs:
 runs:
   using: composite
   steps:
+    # hashFiles hashes contents only. Wrangler records migrations by filename,
+    # so a rename that keeps the SQL must still change the key.
+    - name: 🗄️ Hash e2e migration names
+      if: inputs.no_cache != 'true'
+      id: names
+      shell: bash
+      run: |
+        hash=$(ls packages/worker/migrations packages/worker/audit-migrations packages/jobs-worker/migrations | sha256sum | cut -c1-16)
+        echo "hash=$hash" >> "$GITHUB_OUTPUT"
+
     # The key covers every input that decides the migrated schema, so a hit is
     # the same database a fresh migrate:e2e would build. Tests never write it:
     # the save below runs before Playwright starts.
@@ -23,7 +33,8 @@ runs:
       with:
         path: .wrangler/state/e2e/v3/d1
         key:
-          e2e-d1-${{ runner.os }}-${{ hashFiles('packages/worker/migrations/**',
+          e2e-d1-${{ runner.os }}-${{ steps.names.outputs.hash }}-${{
+          hashFiles('packages/worker/migrations/**',
           'packages/worker/audit-migrations/**',
           'packages/jobs-worker/migrations/**',
           'packages/worker/wrangler.jsonc',
