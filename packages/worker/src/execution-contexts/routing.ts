@@ -442,6 +442,7 @@ export async function routeExecute(input: {
 	code: string | null
 	params: unknown
 	conversationId?: string
+	responseLimit?: number
 	credentials: CredentialCallMap | null
 	apiUrl: string
 	waitMs: number
@@ -712,6 +713,9 @@ export async function routeExecute(input: {
 					},
 			params: input.publishBuild ? {} : (input.params ?? {}),
 			...(input.conversationId ? { conversationId: input.conversationId } : {}),
+			...(input.responseLimit !== undefined
+				? { responseLimit: input.responseLimit }
+				: {}),
 			credentialPicks: input.publishBuild
 				? {}
 				: credentialPicks(input.credentials),

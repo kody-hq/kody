@@ -21,6 +21,7 @@ import {
 	withAccountWriteLease,
 } from '#worker/account/deletion-state.ts'
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
+import { isReadOnlyStorageSqlQuery } from '#worker/storage-runner.ts'
 import { redeemCliCredentialBootstrap } from '#worker/api-tokens/cli-credential-bootstrap.ts'
 import {
 	recordUsage,
@@ -88,6 +89,48 @@ import { bootstrapRedeemInputSchema } from './token-operations.ts'
 import { isolateMemoByKey } from '#worker/isolate-memo.ts'
 
 export const openApiDocumentPath = '/openapi.json'
+
+const readOnlyPackageHostToolNames = new Set([
+	'packageStorageGet',
+	'packageStorageList',
+	'packageSecretGet',
+	'packageSecretHas',
+])
+
+function isReadOnlyCapabilityProxyCall(
+	operationId: string,
+	params: Record<string, unknown>,
+	staticRegistry: Awaited<ReturnType<typeof getStaticRegistry>>,
+): boolean {
+	if (operationId !== 'capabilityProxyCall') return false
+	const path = params.path
+	if (!Array.isArray(path) || path.length !== 2 || path[0] !== 'kody') {
+		return false
+	}
+	const name = path[1]
+	if (typeof name !== 'string') return false
+	if (readOnlyPackageHostToolNames.has(name)) return true
+	if (name === 'packageStorageSql') {
+		const args = params.args
+		const first =
+			Array.isArray(args) && args[0] && typeof args[0] === 'object'
+				? (args[0] as { query?: unknown })
+				: null
+		return (
+			first !== null &&
+			typeof first.query === 'string' &&
+			isReadOnlyStorageSqlQuery(first.query)
+		)
+	}
+	const capability = Object.hasOwn(staticRegistry.capabilityMap, name)
+		? staticRegistry.capabilityMap[name]
+		: undefined
+	if (capability?.readOnly !== true) return false
+	return !operationNeedsAccountWriteLease({
+		readOnly: true,
+		permission: capability.orgPermission,
+	})
+}
 
 function operationNeedsAccountWriteLease(resolved: {
 	readOnly: boolean
@@ -331,6 +374,7 @@ async function handleOperation(input: {
 				allowMcpOauth: operationAllowsCliOauth(matchedOperation),
 				allowExecutionContextLease:
 					isCapabilityProxyOperation(matchedOperation),
+				serverTiming,
 			}),
 		)
 	} catch (error) {
@@ -344,12 +388,11 @@ async function handleOperation(input: {
 		throw error
 	}
 	if (input.loopbackExports) ctx.loopbackExports = input.loopbackExports
+	ctx.serverTiming = serverTiming
 	ctx.clientIp = getRequestIp(input.request)
 	ctx.clientCapabilities = readClientCapabilities(input.request.headers)
-	const resolved = resolveApiOperation(
-		matchedOperation,
-		await getStaticRegistry(),
-	)
+	const staticRegistry = await getStaticRegistry()
+	const resolved = resolveApiOperation(matchedOperation, staticRegistry)
 	// Authorize before param parse so under-scoped tokens get 403
 	// insufficient_scope instead of 400 parse errors. CapabilityProxy
 	// preflight failures meter here (one event); invoke still meters the hop
@@ -423,7 +466,13 @@ async function handleOperation(input: {
 				'Server-Timing': formatServerTimingHeader(serverTiming),
 			},
 		})
-	const writes = operationNeedsAccountWriteLease(resolved)
+	const writes =
+		operationNeedsAccountWriteLease(resolved) &&
+		!isReadOnlyCapabilityProxyCall(
+			matchedOperation.operationId,
+			params,
+			staticRegistry,
+		)
 	if (!writes) {
 		await pushServerTiming(serverTiming, 'accountState', () =>
 			assertAccountWritableDb(input.env.APP_DB, userId),
@@ -431,13 +480,15 @@ async function handleOperation(input: {
 		return respond(await run())
 	}
 	return respond(
-		await withAccountWriteLease({
-			db: input.env.APP_DB,
-			stableUserId: userId,
-			holder: `api:${matchedOperation.operationId}`,
-			env: input.env,
-			write: run,
-		}),
+		await pushServerTiming(serverTiming, 'write_lease', () =>
+			withAccountWriteLease({
+				db: input.env.APP_DB,
+				stableUserId: userId,
+				holder: `api:${matchedOperation.operationId}`,
+				env: input.env,
+				write: run,
+			}),
+		),
 	)
 }
 
