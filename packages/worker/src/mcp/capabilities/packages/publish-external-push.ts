@@ -1778,6 +1778,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 						package_id: args.package_id,
 						kody_id: nameInput ?? leftoverKodyIdInput,
 					},
+					caller: { env: ctx.env, request: ctx.callerContext.request },
 				})
 			await authorizePackageWrite(
 				{ env: ctx.env, request: ctx.callerContext.request },

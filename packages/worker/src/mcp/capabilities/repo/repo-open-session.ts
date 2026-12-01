@@ -90,6 +90,7 @@ export const repoOpenSessionCapability = defineDomainCapability(
 				userId: owner.ownerUserId,
 				ownerScope: owner.ownerScope,
 				args,
+				caller: { env: ctx.env, request: ctx.callerContext.request },
 			})
 			if (requested.resolvedTarget.kind === 'package') {
 				await authorizePackageWrite(

@@ -78,6 +78,7 @@ import {
 	type ApiOperation,
 } from './operations.ts'
 import { maxApiRequestBodyBytes } from './api-body-limits.ts'
+import { reportApiServerError } from './report-server-error.ts'
 import {
 	mergeApiParams,
 	readJsonBody,
@@ -477,9 +478,12 @@ async function handleCapabilityProxyGatewayFetchStream(input: {
 	} catch (error) {
 		const apiError = toApiError(error)
 		failureCode = apiError.code
-		if (apiError.status >= 500 && !(error instanceof ApiError)) {
-			console.error('open-api-operation-failed', input.operationId, error)
-		}
+		reportApiServerError({
+			label: 'open-api-operation-failed',
+			apiError,
+			error,
+			operationId: input.operationId,
+		})
 		// Marks Kody's own error so the CLI never mistakes an upstream JSON
 		// error response for a gateway failure.
 		apiError.headers[gatewayFetchErrorHeaderName] = apiError.code
@@ -557,9 +561,12 @@ export async function handleOpenApiRequest(input: {
 		return await handleOperation({ ...input, url })
 	} catch (error) {
 		const apiError = toApiError(error)
-		if (apiError.status >= 500 && !(error instanceof ApiError)) {
-			console.error('open-api-request-failed', url.pathname, error)
-		}
+		reportApiServerError({
+			label: 'open-api-request-failed',
+			apiError,
+			error,
+			path: url.pathname,
+		})
 		// Auth and routing failures on the streaming gateway hop are Kody's
 		// own errors too, so mark them like the handler's.
 		if (url.pathname === '/v1/capability-proxy/gateway-fetch') {

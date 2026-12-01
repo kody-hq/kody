@@ -1,0 +1,118 @@
+import { apiRequestIdHeader } from '@kody-internal/shared/api-request-progress.ts'
+import { afterEach, expect, test, vi } from 'vitest'
+
+const sentry = vi.hoisted(() => ({
+	captureException: vi.fn(),
+	tags: {} as Record<string, string>,
+}))
+
+vi.mock('@sentry/cloudflare', () => ({
+	withScope: (callback: (scope: unknown) => void) =>
+		callback({
+			setTag: (key: string, value: string) => {
+				sentry.tags[key] = value
+			},
+			setContext: () => {},
+		}),
+	captureException: (...args: Array<unknown>) =>
+		sentry.captureException(...args),
+}))
+
+const { ApiError, toApiError } = await import('./errors.ts')
+const { runWithApiRequestProgress } = await import('./request-progress.ts')
+const { reportApiServerError } = await import('./report-server-error.ts')
+
+const requestId = 'req-0123456789abcdef'
+const env = {} as Env
+
+afterEach(() => {
+	vi.restoreAllMocks()
+	sentry.captureException.mockReset()
+	sentry.tags = {}
+})
+
+function loggedEvents(spy: { mock: { calls: Array<Array<unknown>> } }) {
+	return spy.mock.calls.map(
+		(call) => JSON.parse(String(call[0])) as Record<string, unknown>,
+	)
+}
+
+test('an unexpected 500 logs one line and one Sentry event with the request id, and returns the id', async () => {
+	const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+	const error = new Error('publish blew up')
+	const apiError = toApiError(error, { operation: 'packagePublish' })
+	await runWithApiRequestProgress({ env, requestId }, async () => {
+		reportApiServerError({
+			label: 'open-api-operation-failed',
+			apiError,
+			error,
+			operationId: 'packagePublish',
+		})
+		// The request-level catch sees the same failure again.
+		reportApiServerError({
+			label: 'open-api-request-failed',
+			apiError,
+			error: apiError,
+			path: '/v1/operations/packagePublish',
+		})
+	})
+	expect(apiError.status).toBe(500)
+	expect(loggedEvents(spy)).toEqual([
+		expect.objectContaining({
+			event: 'open-api-operation-failed',
+			requestId,
+			operationId: 'packagePublish',
+			status: 500,
+			errorMessage: 'publish blew up',
+		}),
+	])
+	expect(sentry.captureException).toHaveBeenCalledExactlyOnceWith(error)
+	expect(sentry.tags).toEqual({
+		request_id: requestId,
+		operation: 'packagePublish',
+	})
+	expect(apiError.headers[apiRequestIdHeader]).toBe(requestId)
+})
+
+test("Kody's own 5xx ApiError is logged with the request id but not sent to Sentry", async () => {
+	const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+	const apiError = new ApiError({
+		status: 502,
+		code: 'upstream_error',
+		message: 'Upstream failed.',
+	})
+	await runWithApiRequestProgress({ env, requestId }, async () => {
+		reportApiServerError({
+			label: 'open-api-request-failed',
+			apiError,
+			error: apiError,
+			path: '/v1/publish/builds',
+		})
+	})
+	expect(loggedEvents(spy)).toEqual([
+		expect.objectContaining({
+			event: 'open-api-request-failed',
+			requestId,
+			path: '/v1/publish/builds',
+			status: 502,
+			code: 'upstream_error',
+		}),
+	])
+	expect(sentry.captureException).not.toHaveBeenCalled()
+})
+
+test('a 4xx is not reported', () => {
+	const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+	const apiError = new ApiError({
+		status: 404,
+		code: 'not_found',
+		message: 'Nope.',
+	})
+	reportApiServerError({
+		label: 'open-api-request-failed',
+		apiError,
+		error: apiError,
+	})
+	expect(spy).not.toHaveBeenCalled()
+	expect(apiError.headers[apiRequestIdHeader]).toBeUndefined()
+})

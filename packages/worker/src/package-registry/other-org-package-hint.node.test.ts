@@ -1,0 +1,158 @@
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { beforeEach, expect, test, vi } from 'vitest'
+import { sessionRequestContext } from '#worker/test-support/request-context.ts'
+
+const mocks = vi.hoisted(() => ({
+	listOrgsForPerson: vi.fn(),
+	loadOrgBindingForOrg: vi.fn(),
+	readable: new Set<string>(),
+}))
+
+vi.mock('#worker/orgs/repo.ts', () => ({
+	listOrgsForPerson: (...args: Array<unknown>) =>
+		mocks.listOrgsForPerson(...args),
+	loadOrgBindingForOrg: (...args: Array<unknown>) =>
+		mocks.loadOrgBindingForOrg(...args),
+}))
+
+vi.mock('#worker/authorization/authorize.ts', () => ({
+	computeEffectivePermissions: async (input: {
+		request: { org: { id: string } }
+	}) => ({ orgId: input.request.org.id }),
+	checkPermission: (
+		access: { orgId: string },
+		_permission: string,
+		resource: { id: string },
+	) => ({ allowed: mocks.readable.has(`${access.orgId}:${resource.id}`) }),
+	packageResource: (input: { id: string; userId: string }) => input,
+}))
+
+const { describePackageInOtherOrgs, findReadablePackageInOtherOrgs } =
+	await import('./other-org-package-hint.ts')
+
+const personalOrg = ownerIdFromStored('user-1')
+const teamOrg = ownerIdFromStored('org-team')
+const otherTeamOrg = ownerIdFromStored('org-other')
+
+type Row = { id: string; user_id: string; name: string; kody_id: string }
+
+function createEnv(rows: Array<Row>) {
+	const queries: Array<{ sql: string; binds: Array<unknown> }> = []
+	const db = {
+		prepare(sql: string) {
+			return {
+				bind(...binds: Array<unknown>) {
+					queries.push({ sql, binds })
+					return {
+						async all() {
+							const [value, ...orgIds] = binds
+							const byId = sql.includes('WHERE id = ?')
+							return {
+								results: rows.filter(
+									(row) =>
+										(byId ? row.id : row.kody_id) === value &&
+										orgIds.includes(row.user_id),
+								),
+							}
+						},
+					}
+				},
+			}
+		},
+	}
+	return { env: { APP_DB: db } as unknown as Env, queries }
+}
+
+function binding(orgId: string) {
+	return {
+		org: { id: orgId, slug: orgId },
+		role: 'member',
+	}
+}
+
+beforeEach(() => {
+	mocks.listOrgsForPerson.mockReset()
+	mocks.loadOrgBindingForOrg.mockReset()
+	mocks.readable.clear()
+	mocks.loadOrgBindingForOrg.mockImplementation(
+		async (_db: unknown, _personId: string, orgId: string) => binding(orgId),
+	)
+})
+
+test('names the org package the caller can read, and only queries orgs the caller belongs to', async () => {
+	mocks.listOrgsForPerson.mockResolvedValue([
+		{ id: personalOrg },
+		{ id: teamOrg },
+	])
+	mocks.readable.add(`${teamOrg}:pkg-team`)
+	const { env, queries } = createEnv([
+		{ id: 'pkg-team', user_id: teamOrg, name: '@team/crm', kody_id: 'crm' },
+		{
+			id: 'pkg-stranger',
+			user_id: otherTeamOrg,
+			name: '@stranger/crm',
+			kody_id: 'crm',
+		},
+	])
+	const names = await findReadablePackageInOtherOrgs({
+		env,
+		request: sessionRequestContext('user-1'),
+		lookup: { kodyId: 'crm' },
+	})
+	expect(names).toEqual(['@team/crm'])
+	expect(queries).toHaveLength(1)
+	expect(queries[0]?.binds).toEqual(['crm', teamOrg])
+	expect(describePackageInOtherOrgs(names)).toBe(
+		' You can read it in another org you belong to: "@team/crm". Bind the connection to that org to use it; Kody does not switch orgs for you.',
+	)
+})
+
+test('says nothing when the caller cannot read the package in its other org', async () => {
+	mocks.listOrgsForPerson.mockResolvedValue([{ id: teamOrg }])
+	const { env } = createEnv([
+		{ id: 'pkg-team', user_id: teamOrg, name: '@team/crm', kody_id: 'crm' },
+	])
+	const names = await findReadablePackageInOtherOrgs({
+		env,
+		request: sessionRequestContext('user-1'),
+		lookup: { packageId: 'pkg-team' },
+	})
+	expect(names).toEqual([])
+	expect(describePackageInOtherOrgs(names)).toBe('')
+})
+
+test('skips an org the caller no longer has a binding to', async () => {
+	mocks.listOrgsForPerson.mockResolvedValue([{ id: teamOrg }])
+	mocks.readable.add(`${teamOrg}:pkg-team`)
+	mocks.loadOrgBindingForOrg.mockResolvedValue(null)
+	const { env } = createEnv([
+		{ id: 'pkg-team', user_id: teamOrg, name: '@team/crm', kody_id: 'crm' },
+	])
+	expect(
+		await findReadablePackageInOtherOrgs({
+			env,
+			request: sessionRequestContext('user-1'),
+			lookup: { packageId: 'pkg-team' },
+		}),
+	).toEqual([])
+})
+
+test('does not query when the caller has no other org or no request', async () => {
+	mocks.listOrgsForPerson.mockResolvedValue([{ id: personalOrg }])
+	const { env, queries } = createEnv([])
+	expect(
+		await findReadablePackageInOtherOrgs({
+			env,
+			request: sessionRequestContext('user-1'),
+			lookup: { kodyId: 'crm' },
+		}),
+	).toEqual([])
+	expect(
+		await findReadablePackageInOtherOrgs({
+			env,
+			request: null,
+			lookup: { kodyId: 'crm' },
+		}),
+	).toEqual([])
+	expect(queries).toHaveLength(0)
+})

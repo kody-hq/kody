@@ -1,0 +1,78 @@
+import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import {
+	checkPermission,
+	computeEffectivePermissions,
+	packageResource,
+} from '#worker/authorization/authorize.ts'
+import { listOrgsForPerson, loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
+import { deriveRequestContext } from '#worker/request-context/request-context.ts'
+import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+
+const maxOrgsNamed = 3
+
+/**
+ * For a package lookup that missed in the bound org: the full names of the
+ * same package in the caller's other orgs, kept only where the caller could
+ * read it with this credential. Never switches the lookup to those orgs.
+ */
+export async function findReadablePackageInOtherOrgs(input: {
+	env: Env
+	request: RequestContext | null
+	lookup: { packageId: string } | { kodyId: string }
+}): Promise<Array<string>> {
+	const actor = input.request?.actor
+	if (!input.request || !actor) return []
+	const boundOrgId = input.request.org.id
+	const orgIds = (await listOrgsForPerson(input.env.APP_DB, actor.userId))
+		.map((org) => org.id)
+		.filter((orgId) => orgId !== boundOrgId)
+	if (orgIds.length === 0) return []
+	const [column, value] =
+		'packageId' in input.lookup
+			? ['id', input.lookup.packageId]
+			: ['kody_id', input.lookup.kodyId]
+	const rows = await input.env.APP_DB.prepare(
+		`SELECT id, user_id, name FROM saved_packages
+		WHERE ${column} = ? AND user_id IN (${orgIds.map(() => '?').join(', ')})${andLiveDeletedAtSql()}
+		ORDER BY name`,
+	)
+		.bind(value, ...orgIds)
+		.all<{ id: string; user_id: string; name: string }>()
+	const readable: Array<string> = []
+	for (const row of rows.results ?? []) {
+		if (readable.length >= maxOrgsNamed) break
+		const binding = await loadOrgBindingForOrg(
+			input.env.APP_DB,
+			actor.userId,
+			row.user_id,
+		)
+		if (!binding) continue
+		const access = await computeEffectivePermissions({
+			env: input.env,
+			request: deriveRequestContext({
+				user: {
+					userId: actor.userId,
+					...(actor.username ? { username: actor.username } : {}),
+				},
+				source: { kind: 'session' },
+				orgBinding: binding,
+				profileId: input.request.credential.profileId ?? null,
+				scopes: input.request.credential.scopes,
+			}),
+		})
+		const decision = checkPermission(
+			access,
+			'package:read',
+			packageResource({ id: row.id, userId: row.user_id }),
+		)
+		if (decision.allowed) readable.push(row.name)
+	}
+	return readable
+}
+
+/** The sentence to add to a not-found error, or an empty string. */
+export function describePackageInOtherOrgs(names: ReadonlyArray<string>) {
+	if (names.length === 0) return ''
+	const list = names.map((name) => `"${name}"`).join(', ')
+	return ` You can read it in another org you belong to: ${list}. Bind the connection to that org to use it; Kody does not switch orgs for you.`
+}
