@@ -162,7 +162,9 @@ export function WorkspaceOverview({ data }: { data: OverviewData }) {
 													{renderIcon('box', { size: '1.2rem' })}
 												</span>
 												<span css={copyCss}>
-													<strong css={nameCss}>{repo.name}</strong>
+													<strong css={nameCss} title={repo.name}>
+														{repo.name}
+													</strong>
 													<span css={mutedCss}>
 														Updated {formatTimestamp(repo.updatedAt)}
 													</span>
@@ -205,7 +207,9 @@ export function WorkspaceOverview({ data }: { data: OverviewData }) {
 												css={rowCss}
 											>
 												<span css={copyCss}>
-													<strong css={nameCss}>{runDisplayName(run)}</strong>
+													<strong css={nameCss} title={runDisplayName(run)}>
+														{runDisplayName(run)}
+													</strong>
 													<span css={mutedCss}>
 														{formatTimestamp(run.startedAt)}
 													</span>
@@ -260,7 +264,9 @@ export function WorkspaceOverview({ data }: { data: OverviewData }) {
 												css={rowCss}
 											>
 												<span css={copyCss}>
-													<strong css={nameCss}>{job.name}</strong>
+													<strong css={nameCss} title={job.name}>
+														{job.name}
+													</strong>
 													<span css={mutedCss}>
 														{job.dueNow
 															? 'Due now'
@@ -361,7 +367,13 @@ const copyCss: CSSObject = {
 	minWidth: 0,
 	overflowWrap: 'anywhere',
 }
-const nameCss: CSSObject = { fontSize: '0.875rem', fontWeight: 600 }
+const nameCss: CSSObject = {
+	fontSize: '0.875rem',
+	fontWeight: 600,
+	overflow: 'hidden',
+	textOverflow: 'ellipsis',
+	whiteSpace: 'nowrap',
+}
 const iconCss = dashboardIconCss
 const statusCss: CSSObject = {
 	padding: `${spacing.xs} ${spacing.sm}`,

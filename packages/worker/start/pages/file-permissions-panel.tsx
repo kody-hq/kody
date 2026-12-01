@@ -130,6 +130,7 @@ function CustomAccess({
 	)
 }
 const inheritedGrantPreviewCount = 3
+const collaboratorPreviewCount = 8
 
 function InheritedGrantSummary({
 	grants,
@@ -208,6 +209,7 @@ export default function FilePermissionsPanel({
 		staleTime: 0,
 	})
 	const [busy, setBusy] = useState(false)
+	const [showAllPeople, setShowAllPeople] = useState(false)
 	const lock = useRef(false)
 	const [error, setError] = useState('')
 	const [recipient, setRecipient] = useState('')
@@ -439,7 +441,13 @@ export default function FilePermissionsPanel({
 										}}
 									>
 										<h3>People &amp; teams</h3>
-										{data.direct?.collaborators.map((person) => (
+										{(showAllPeople
+											? (data.direct?.collaborators ?? [])
+											: (data.direct?.collaborators ?? []).slice(
+													0,
+													collaboratorPreviewCount,
+												)
+										).map((person) => (
 											<div
 												key={person.grantId}
 												css={{
@@ -464,7 +472,16 @@ export default function FilePermissionsPanel({
 														size={30}
 													/>
 													<div css={{ minWidth: 0 }}>
-														<div>{person.displayName || person.label}</div>
+														<div
+															title={person.displayName || person.label}
+															css={{
+																overflow: 'hidden',
+																textOverflow: 'ellipsis',
+																whiteSpace: 'nowrap',
+															}}
+														>
+															{person.displayName || person.label}
+														</div>
 														<span
 															css={{ color: colors.textMuted, fontSize: 11 }}
 														>
@@ -555,6 +572,18 @@ export default function FilePermissionsPanel({
 												/>
 											</div>
 										))}
+										{!showAllPeople &&
+										(data.direct?.collaborators.length ?? 0) >
+											collaboratorPreviewCount ? (
+											<Button
+												variant="ghost"
+												size="xs"
+												css={{ justifySelf: 'start' }}
+												onClick={() => setShowAllPeople(true)}
+											>
+												Show all ({data.direct?.collaborators.length})
+											</Button>
+										) : null}
 										<form
 											onSubmit={(event) => {
 												event.preventDefault()
