@@ -367,6 +367,7 @@ test('JWKS fetch failures, oversized bodies, and non-public URLs fail closed', a
 	stubJwksFetch([() => new Response('nope', { status: 500 })])
 	expect(await failure(nextJwksUrl())).toBe('oidc_jwks_unavailable')
 
+	consoleWarn.mockClear()
 	const redirectMock = stubJwksFetch([
 		() =>
 			new Response(null, {
