@@ -167,11 +167,19 @@ test('an MCP search reading a replica takes its rate-limit slot and activity sta
 			VALUES ('user-search-replica', '2026-01-01T00:00:00.000Z');
 	`)
 	const sessions: Array<string> = []
+	const sessionReads: Array<string> = []
 	const env = {
 		APP_DB: Object.assign(db, {
-			withSession: (start: string) => {
+			withSession(start: string) {
 				sessions.push(start)
-				return { ...db, getBookmark: () => null }
+				return {
+					...db,
+					prepare(sql: string) {
+						sessionReads.push(sql)
+						return db.prepare(sql)
+					},
+					getBookmark: () => null,
+				}
 			},
 		}),
 	} as unknown as Env
@@ -202,11 +210,16 @@ test('an MCP search reading a replica takes its rate-limit slot and activity sta
 				userId: ownerIdFromStored('user-search-replica'),
 				email: 'user@example.com',
 			})
+			await env.APP_DB.prepare('SELECT last_active_at FROM users').first()
 			return settleReplicaReadResponse(new Response('ok'))
 		})
 	})
 	expect(runs).toBe(1)
 	expect(sessions).toEqual(['first-primary'])
+	expect(sessionReads).toEqual([
+		'SELECT stable_user_id FROM users',
+		'SELECT last_active_at FROM users',
+	])
 	expect(consoleWarn).not.toHaveBeenCalled()
 	expect(
 		sqlite.prepare(`SELECT COUNT(*) AS n FROM _rate_limits`).get(),
