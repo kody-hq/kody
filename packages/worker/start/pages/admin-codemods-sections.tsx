@@ -52,7 +52,7 @@ type DestructiveButtonProps = (
 	onConfirm: () => void,
 ) => Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'onBlur' | 'onClick'>
 function formatChangedPaths(paths: Array<string>) {
-	if (paths.length === 0) return '—'
+	if (paths.length === 0) return 'None'
 	const shown = paths.slice(0, 3).join(', ')
 	return paths.length > 3 ? `${shown} +${paths.length - 3} more` : shown
 }

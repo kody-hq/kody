@@ -120,7 +120,7 @@ type SectionProps = Omit<ComponentProps<'section'>, 'title' | 'ref'> & {
 	ref?: ComponentProps<'section'>['ref']
 }
 
-export const subsectionTitleCss: CSSObject = {
+const subsectionTitleCss: CSSObject = {
 	margin: 0,
 	minWidth: 0,
 	overflowWrap: 'anywhere',
@@ -130,7 +130,7 @@ export const subsectionTitleCss: CSSObject = {
 	color: colors.text,
 }
 
-export const subsectionDescriptionCss: CSSObject = {
+const subsectionDescriptionCss: CSSObject = {
 	margin: 0,
 	color: colors.textMuted,
 	fontSize: typography.fontSize.sm,

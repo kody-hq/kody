@@ -83,7 +83,7 @@ export const usageByPackageGetCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'billing:read',
 		description:
-			'Read the current UTC month credit attribution (credits beyond the included amount) for the org this connection is bound to (personal or team) by package (Where it went): Worker compute and Rows read credits only — not execute, jobs, or package exports. Optional packageId returns that package’s slice of the same period breakdown. Another org’s internal app that this org’s people visited shows up named as shared by its owner (this org paid for that metered work); in a publisher’s Visitors list, visitors from other orgs are flagged billedToVisitorOrg with no credits charged here. adHocConnections splits Ad hoc worker starts by connection so you can see which agent or token runs the most fresh code.',
+			'Read the current UTC month credit attribution (credits beyond the included amount) for the org this connection is bound to (personal or team) by package (Where it went): Worker compute and Rows read credits only (not execute, jobs, or package exports). Optional packageId returns that package’s slice of the same period breakdown. Another org’s internal app that this org’s people visited shows up named as shared by its owner (this org paid for that metered work); in a publisher’s Visitors list, visitors from other orgs are flagged billedToVisitorOrg with no credits charged here. adHocConnections splits Ad hoc worker starts by connection so you can see which agent or token runs the most fresh code.',
 		keywords: [
 			'account',
 			'usage',

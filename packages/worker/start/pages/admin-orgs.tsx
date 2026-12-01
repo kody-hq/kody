@@ -965,7 +965,7 @@ function AdminOrgMembersTable(props: { members: AdminOrgDetail['members'] }) {
 					joined: <TimestampValue value={member.joinedAt} />,
 					budget:
 						member.effectiveBudgetMicroUsd == null
-							? '—'
+							? 'None'
 							: formatMicroUsd(member.effectiveBudgetMicroUsd),
 					state: member.userDeletedAt
 						? 'Deleted user'
