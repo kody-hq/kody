@@ -559,15 +559,10 @@ function absoluteHttpsUrlSchema(field: string) {
 			(value) => {
 				if (!URL.canParse(value)) return false
 				const url = new URL(value)
-				return (
-					url.protocol === 'https:' &&
-					!url.username &&
-					!url.password &&
-					!url.hash
-				)
+				return url.protocol === 'https:' && !url.username && !url.password
 			},
 			{
-				message: `verification.${field} must be an absolute https URL without credentials or a fragment.`,
+				message: `verification.${field} must be an absolute https URL without credentials.`,
 			},
 		)
 }
@@ -584,7 +579,11 @@ export const packageWebhookOidcJwtVerificationSchema = z
 	.object({
 		type: z.literal('oidc-jwt'),
 		issuer: absoluteHttpsUrlSchema('issuer'),
-		jwksUrl: absoluteHttpsUrlSchema('jwksUrl'),
+		// Only the JWKS URL is fetched, so only it must be fragment free.
+		jwksUrl: absoluteHttpsUrlSchema('jwksUrl').refine(
+			(value) => !new URL(value).hash,
+			{ message: 'verification.jwksUrl must not include a fragment.' },
+		),
 		audience: absoluteHttpsUrlSchema('audience'),
 		email: z.string().trim().email().max(320).optional(),
 	})
