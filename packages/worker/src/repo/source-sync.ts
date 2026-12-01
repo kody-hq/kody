@@ -26,10 +26,7 @@ import { PackageCredentialNeedsApprovalError } from '#worker/credentials/credent
 import { storePublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import { storePublishedCredentialStamp } from '#worker/credentials/credential-stamp-store.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
-import {
-	loadLockedSavedPackage,
-	PackagePublishLockedError,
-} from '#worker/package-registry/package-publish-lock.ts'
+import { loadLockedSavedPackage } from '#worker/package-registry/package-publish-lock.ts'
 import { recordPackageAppPublish } from '#worker/package-runtime/package-app-authority.ts'
 import { repoSessionRpc } from './repo-session-rpc.ts'
 import {
@@ -79,8 +76,6 @@ type SyncArtifactSourceInput = {
 	commitMessage?: string
 	/** Request-scoped phase timings; omitted when the caller does not collect. */
 	serverTiming?: Array<ServerTimingEntry>
-	/** Website or platform-owned rewrites may promote a locked package. */
-	allowLockedPublish?: boolean
 	/** Platform-owned rewrites skip the credential needs approval pause. */
 	credentialNeedsApproved?: boolean
 	requestedByUserId?: string | null
@@ -135,23 +130,34 @@ function validateEntitySourceManifest(input: {
 	}
 }
 
-async function assertPackageBootstrapUnlocked(input: {
-	env: Env
-	userId: OwnerId
-	source: EntitySourceRow
-	allowLockedPublish?: boolean
-}): Promise<void> {
-	if (input.source.entity_kind !== 'package') return
-	if (input.allowLockedPublish === true) return
-	const lockedPackage = await loadLockedSavedPackage({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		packageId: input.source.entity_id,
-	})
-	if (!lockedPackage) return
-	throw new Error(
-		`Package "${lockedPackage.name}" is locked. Unlock it on the website before the first published snapshot can be created.`,
-	)
+export class PackageMergeRequestReadyError extends Error {
+	readonly packageId: string
+	readonly packageName: string
+	readonly pendingCommit: string
+	readonly currentPublishedCommit: string | null
+	readonly branch: string
+	readonly title: string
+	readonly credentialNotice: string | null
+
+	constructor(input: {
+		packageId: string
+		packageName: string
+		pendingCommit: string
+		currentPublishedCommit: string | null
+		branch: string
+		title: string
+		credentialNotice: string | null
+	}) {
+		super('Protected package changes are ready for a merge request.')
+		this.name = 'PackageMergeRequestReadyError'
+		this.packageId = input.packageId
+		this.packageName = input.packageName
+		this.pendingCommit = input.pendingCommit
+		this.currentPublishedCommit = input.currentPublishedCommit
+		this.branch = input.branch
+		this.title = input.title
+		this.credentialNotice = input.credentialNotice
+	}
 }
 
 function canSyncArtifactSource(env: Env) {
@@ -202,6 +208,14 @@ export async function syncArtifactSourceSnapshot(
 			'Entity source ownership mismatch: refusing to sync a repo snapshot for another user.',
 		)
 	}
+	const lockedUnpublishedPackage =
+		!source.published_commit && source.entity_kind === 'package'
+			? await loadLockedSavedPackage({
+					db: input.env.APP_DB,
+					userId: input.userId,
+					packageId: source.entity_id,
+				})
+			: null
 	if (source.published_commit && input.existingHeadCommit) {
 		throw new Error(
 			`Source "${source.id}" already has a published commit; existingHeadCommit is only valid for first publish from a forked dest HEAD.`,
@@ -331,13 +345,7 @@ export async function syncArtifactSourceSnapshot(
 	// approval re-runs the publish from it.
 	let keepSession = false
 	try {
-		if (!source.published_commit) {
-			await assertPackageBootstrapUnlocked({
-				env: input.env,
-				userId: input.userId,
-				source,
-				allowLockedPublish: input.allowLockedPublish,
-			})
+		if (!source.published_commit && !lockedUnpublishedPackage) {
 			if (
 				source.entity_kind === 'package' &&
 				input.requestedByUserId !== undefined
@@ -424,6 +432,7 @@ export async function syncArtifactSourceSnapshot(
 			return bootstrapResult.publishedCommit
 		}
 		if (
+			source.published_commit &&
 			input.existingHeadCommit == null &&
 			(await hasSnapshotOnlySourceRemote(input.env, source.repo_id))
 		) {
@@ -531,9 +540,6 @@ export async function syncArtifactSourceSnapshot(
 					...(input.commitMessage !== undefined
 						? { commitMessage: input.commitMessage }
 						: {}),
-					...(input.allowLockedPublish === true
-						? { allowLockedPublish: true }
-						: {}),
 					...(input.credentialNeedsApproved === true
 						? { credentialNeedsApproved: true }
 						: {}),
@@ -548,12 +554,15 @@ export async function syncArtifactSourceSnapshot(
 		switch (publishResult.status) {
 			case 'ok':
 				break
-			case 'locked':
-				throw new PackagePublishLockedError({
+			case 'merge_request_ready':
+				throw new PackageMergeRequestReadyError({
 					packageId: publishResult.packageId,
 					packageName: publishResult.packageName,
 					pendingCommit: publishResult.pendingCommit,
 					currentPublishedCommit: publishResult.currentPublishedCommit,
+					branch: publishResult.branch,
+					title: publishResult.title,
+					credentialNotice: publishResult.credentialNotice,
 				})
 			case 'approval_required':
 				keepSession = true

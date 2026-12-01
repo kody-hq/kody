@@ -31,7 +31,8 @@ test('decidePackagePushRef rejects non-branches, reserved refs, and protected de
 		{
 			ref: 'refs/heads/main',
 			mainProtected: true,
-			reason: 'main is protected',
+			reason:
+				'default branch is protected; push a branch and open a merge request',
 		},
 	] as const
 	for (const item of cases) {
@@ -50,6 +51,18 @@ test('decidePackagePushRef rejects non-branches, reserved refs, and protected de
 			mainProtected: false,
 		}),
 	).toBeNull()
+	expect(
+		decidePackagePushRef({
+			ref: 'refs/heads/trunk',
+			defaultBranch: 'trunk',
+			mainProtected: true,
+		}),
+	).toMatchObject({
+		reason:
+			'default branch is protected; push a branch and open a merge request',
+		guidance:
+			'The trunk branch is protected. Push to a branch, then open a merge request in Kody.',
+	})
 	expect(
 		decidePackagePushRef({
 			ref: 'refs/heads/agent/task',

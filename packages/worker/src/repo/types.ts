@@ -316,14 +316,15 @@ export type RepoSessionPublishResult =
 			repairHint: 'repoRebaseSession'
 	  }
 	| {
-			status: 'locked'
+			status: 'merge_request_ready'
 			sessionId: string
-			message: string
 			publishedCommit: null
 			pendingCommit: string
 			currentPublishedCommit: string | null
 			packageId: string
 			packageName: string
+			branch: string
+			title: string
 			credentialNotice: string | null
 	  }
 	| {
@@ -390,7 +391,7 @@ export type RepoExternalPublishResult =
 			allowed_packages_publish_notice?: string | null
 	  }
 	| {
-			status: 'locked'
+			status: 'protected'
 			previous_commit: string | null
 			pending_commit: string
 			message: string

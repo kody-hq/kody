@@ -1317,26 +1317,25 @@ test('publishExternalPush recovers from transient Durable Object resets', async 
 	}
 })
 
-test('publishExternalPush returns locked with pending_commit and an approval URL', async () => {
+test('publishExternalPush returns an actionable protected-package response', async () => {
 	setupDefaultMocks({
 		publish: {
-			status: 'locked',
+			status: 'protected',
 			previous_commit: 'commit-old',
 			pending_commit: 'commit-new',
-			message: 'Package "@kentcdodds/demo-package" is locked.',
+			message: 'This package is protected.',
 			packageId: 'package-1',
 			packageName: '@kentcdodds/demo-package',
 		},
 	})
 
 	expect(await publish()).toEqual({
-		status: 'locked',
+		status: 'protected',
 		previous_commit: 'commit-old',
 		pending_commit: 'commit-new',
-		approval_url:
-			'https://kody.test/@user/demo-package/approve-publish?commit=commit-new',
+		merge_request_url: 'https://kody.test/@user/demo-package/merge-requests',
 		message:
-			'Package "@kentcdodds/demo-package" is locked. Publishes require approval at https://kody.test/@user/demo-package/approve-publish?commit=commit-new.',
+			'This package is protected. Push a branch, then open a merge request: https://kody.test/@user/demo-package/merge-requests.',
 	})
 	expect(mockModule.rebuildPublishedPackageArtifact).not.toHaveBeenCalled()
 })

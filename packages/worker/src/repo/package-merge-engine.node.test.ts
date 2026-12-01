@@ -142,7 +142,7 @@ const baseRequest = {
 	mergerName: 'Merger',
 	mergerEmail: 'merger@example.com',
 	via: 'agent' as const,
-	allowLockedPublish: false,
+	protectedMainMerge: false,
 	credentialNeedsApproved: false,
 	requestUrl: 'https://kody.test/@owner/package?merge_request=mr-1',
 }
@@ -207,10 +207,7 @@ test('locked agent merge returns the owner URL before changing repository refs',
 	expect(mockModule.createPackageMergeCandidate).not.toHaveBeenCalled()
 })
 
-test.each([
-	['default branch differs from published commit', 'published-1'],
-	['package has never been published', null],
-])('locked merge refuses when %s', async (_description, publishedCommit) => {
+test('locked merge refuses when the default branch differs from the published commit', async () => {
 	mockModule.getSavedPackageById.mockResolvedValue({
 		id: 'package-1',
 		userId: 'org-1',
@@ -222,21 +219,51 @@ test.each([
 		entity_kind: 'package',
 		entity_id: 'package-1',
 		repo_id: 'repo-1',
-		published_commit: publishedCommit,
+		published_commit: 'published-1',
 	})
 	const publish = vi.fn()
 	const result = await runPackageMergeEngine({
 		env: { APP_DB: {} } as Env,
-		request: { ...baseRequest, via: 'website', allowLockedPublish: true },
+		request: { ...baseRequest, via: 'website', protectedMainMerge: true },
 		publish,
 	})
 	expect(result).toEqual({
 		status: 'main_not_published',
 		current_base_commit: 'base-1',
-		published_commit: publishedCommit,
+		published_commit: 'published-1',
 	})
 	expect(mockModule.createPackageMergeCandidate).not.toHaveBeenCalled()
 	expect(publish).not.toHaveBeenCalled()
+})
+
+test('locked package with no published commit can merge through a request', async () => {
+	mockModule.getSavedPackageById.mockResolvedValue({
+		id: 'package-1',
+		userId: 'org-1',
+		lockedAt: '2026-01-01T00:00:00.000Z',
+	})
+	mockModule.getEntitySourceById.mockResolvedValue({
+		id: 'source-1',
+		user_id: 'org-1',
+		entity_kind: 'package',
+		entity_id: 'package-1',
+		repo_id: 'repo-1',
+		published_commit: null,
+	})
+	const publish = vi.fn(async () => ({
+		status: 'published' as const,
+		previous_commit: null,
+		published_commit: 'merge-1',
+		manifest: {} as never,
+		checks: [],
+	}))
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: { ...baseRequest, via: 'website', protectedMainMerge: true },
+		publish,
+	})
+	expect(result).toMatchObject({ status: 'merged', merged_commit: 'merge-1' })
+	expect(publish).toHaveBeenCalled()
 })
 
 test('credential changes block agent merge without publishing or attribution', async () => {
@@ -323,7 +350,7 @@ test('clean website merge allows locked publish and does not require a credentia
 		request: {
 			...baseRequest,
 			via: 'website',
-			allowLockedPublish: true,
+			protectedMainMerge: true,
 			credentialNeedsApproved: true,
 		},
 		publish,

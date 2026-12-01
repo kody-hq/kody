@@ -254,7 +254,6 @@ export type RepoSessionRpc = {
 		rebuildPackageArtifacts?: boolean
 		expectedPackageScope?: string
 		commitMessage?: string
-		allowLockedPublish?: boolean
 		credentialNeedsApproved?: boolean
 		requestedByUserId?: string | null
 		promotePublished?: boolean
@@ -273,7 +272,7 @@ export type RepoSessionRpc = {
 		baseUrl?: string
 		rebuildPackageArtifacts?: boolean
 		expectedPackageScope?: string
-		allowLockedPublish?: boolean
+		protectedMainMerge?: boolean
 		credentialNeedsApproved?: boolean
 		requirePackageDocs?: boolean
 		enforceCredentialStamp?: boolean
@@ -298,7 +297,7 @@ export type RepoSessionRpc = {
 		mergerName: string
 		mergerEmail: string
 		via: 'website' | 'agent'
-		allowLockedPublish: boolean
+		protectedMainMerge: boolean
 		credentialNeedsApproved: boolean
 		requestUrl: string
 	}) => Promise<PackageMergeRequestResult>

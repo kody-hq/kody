@@ -1245,7 +1245,7 @@ test('finalize keeps the snapshot when a concurrent pointer flip already landed'
 	expect(mockModule.deletePublishedSourceSnapshot).not.toHaveBeenCalled()
 })
 
-test('locked package finishes checks then withholds published_commit unless allowLockedPublish', async () => {
+test('protected package finishes checks then withholds published_commit unless merging the request', async () => {
 	setupPublish()
 	mockModule.runRepoChecks.mockResolvedValue(passingChecks)
 	mockModule.loadLockedSavedPackage.mockResolvedValue({
@@ -1270,7 +1270,7 @@ test('locked package finishes checks then withholds published_commit unless allo
 	await expect(
 		publish({ deferBundleCheckToRebuild: true }),
 	).resolves.toMatchObject({
-		status: 'locked',
+		status: 'protected',
 		previous_commit: 'commit-old',
 		pending_commit: 'commit-new',
 		packageId: 'package-1',
@@ -1284,7 +1284,7 @@ test('locked package finishes checks then withholds published_commit unless allo
 
 	mockModule.runRepoChecks.mockClear()
 	const published = await publish({
-		allowLockedPublish: true,
+		protectedMainMerge: true,
 		deferBundleCheckToRebuild: true,
 	})
 	expect(mockModule.runRepoChecks).toHaveBeenCalledWith(

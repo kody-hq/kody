@@ -32,6 +32,8 @@ import { getCommunityListingById } from '#worker/community/repo.ts'
 import { buildMcpUserContextFromGrantProps } from '#worker/mcp-auth-user-context.ts'
 import { isCredentialInvalidatedByStoredPasswordChange } from '#worker/password-change-lockout.ts'
 import { kodyPackageIdPattern } from '#worker/package-registry/types.ts'
+import { getSavedPackageById } from '#worker/package-registry/repo.ts'
+import { isSavedPackageLocked } from '#worker/package-registry/package-publish-lock.ts'
 import { notePackageAppPublishRequester } from '#worker/package-runtime/package-app-authority.ts'
 import {
 	buildAuthenticatedArtifactsRemote,
@@ -890,12 +892,32 @@ async function proxyArtifactsReceivePack(input: {
 				'Kody could not read this push. Push again with a plain `git push` (signed pushes are not supported).',
 			)
 		}
+		const packagePusher = input.target.packagePusher
+		if (!packagePusher) {
+			await cancelReceivePackReader(receivePackRead.reader)
+			return gitResultErrorResponse(
+				gitReceivePackService,
+				'Package Git access is unavailable. Call packageGetGitRemote again.',
+			)
+		}
+		const savedPackage = await getSavedPackageById(input.env.APP_DB, {
+			userId: packagePusher.orgId,
+			packageId: packagePusher.packageId,
+		})
+		if (!savedPackage) {
+			await cancelReceivePackReader(receivePackRead.reader)
+			return gitResultErrorResponse(
+				gitReceivePackService,
+				'Package not found. Call packageGetGitRemote again.',
+			)
+		}
+		const mainProtected = isSavedPackageLocked(savedPackage.lockedAt)
 		const decisions = receivePackRead.parsed.commands.map((command) => ({
 			command,
 			refusal: decidePackagePushRef({
 				ref: command.ref,
 				defaultBranch: input.target.defaultBranch,
-				mainProtected: false,
+				mainProtected,
 			}),
 		}))
 		const firstRefusal = decisions.find((decision) => decision.refusal)?.refusal
@@ -914,7 +936,15 @@ async function proxyArtifactsReceivePack(input: {
 						commands: receivePackRead.parsed.commands,
 						capabilities: receivePackRead.parsed.capabilities,
 						reasonFor: (command) => reasons.get(command) ?? 'push rejected',
-						guidance: firstRefusal.guidance || null,
+						guidance: firstRefusal.guidance
+							? `The ${input.target.defaultBranch} branch is protected. Push to a branch, then open a merge request with \`kody package mr open <branch>\`, or review merge requests at ${new URL(
+									routes.communityPackageMergeRequests.href({
+										username: input.target.username,
+										kodyId: input.target.kodyId,
+									}),
+									input.request.url,
+								).toString()}.`
+							: null,
 					}),
 				),
 				{
@@ -925,6 +955,29 @@ async function proxyArtifactsReceivePack(input: {
 					},
 				},
 			)
+		}
+		const branchPush = receivePackRead.parsed.commands.find((command) => {
+			if (/^0{40}$/.test(command.newOid)) return false
+			if (!command.ref.startsWith('refs/heads/')) return false
+			return command.ref !== `refs/heads/${input.target.defaultBranch}`
+		})
+		if (
+			branchPush &&
+			(receivePackRead.parsed.capabilities.includes('side-band-64k') ||
+				receivePackRead.parsed.capabilities.includes('side-band'))
+		) {
+			const branch = branchPush.ref.slice('refs/heads/'.length)
+			const mergeRequestsUrl = new URL(
+				routes.communityPackageMergeRequests.href({
+					username: input.target.username,
+					kodyId: input.target.kodyId,
+				}),
+				input.request.url,
+			).toString()
+			receivePackRead = {
+				...receivePackRead,
+				mergeRequestMessage: `Open a merge request: kody package mr open ${branch}, or ${mergeRequestsUrl}`,
+			}
 		}
 	}
 
@@ -954,6 +1007,13 @@ async function proxyArtifactsReceivePack(input: {
 			`The artifact repository rejected git-receive-pack (HTTP ${upstream.status}).`,
 		)
 	}
+	const responseBody =
+		receivePackRead?.kind === 'ok' && 'mergeRequestMessage' in receivePackRead
+			? prependReceivePackMessage({
+					body: upstream.body,
+					message: receivePackRead.mergeRequestMessage,
+				})
+			: upstream.body
 	if (pusher && receivePackRead?.kind === 'ok') {
 		const noting = notePushedCommits({
 			db: input.env.APP_DB,
@@ -969,10 +1029,12 @@ async function proxyArtifactsReceivePack(input: {
 		await noting
 	}
 
-	return new Response(upstream.body, {
+	const responseHeaders = filterProxiedResponseHeaders(upstream.headers)
+	if (responseBody !== upstream.body) responseHeaders.delete('Content-Length')
+	return new Response(responseBody, {
 		status: upstream.status,
 		statusText: upstream.statusText,
-		headers: filterProxiedResponseHeaders(upstream.headers),
+		headers: responseHeaders,
 	})
 }
 
@@ -984,6 +1046,7 @@ type ReceivePackBodyRead =
 			prefix: Uint8Array
 			bufferedRemainder: Uint8Array
 			reader: ReadableStreamDefaultReader<Uint8Array> | null
+			mergeRequestMessage?: string
 			parsed: Extract<
 				ReturnType<typeof readReceivePackCommands>,
 				{ kind: 'ok' }
@@ -1112,6 +1175,34 @@ function streamReceivePackPrefixThenReader(
 		},
 		cancel(reason) {
 			return input.reader?.cancel(reason)
+		},
+	})
+}
+
+function prependReceivePackMessage(input: {
+	body: ReadableStream<Uint8Array> | null
+	message: string
+}) {
+	const prefix = gitTextEncoder.encode(
+		encodeGitPktLine(`\x02${input.message}\n`),
+	)
+	const reader = input.body?.getReader() ?? null
+	return new ReadableStream<Uint8Array>({
+		start(controller) {
+			controller.enqueue(prefix)
+			if (!reader) controller.close()
+		},
+		async pull(controller) {
+			if (!reader) return
+			const { done, value } = await reader.read()
+			if (done) {
+				controller.close()
+				return
+			}
+			if (value?.byteLength) controller.enqueue(value)
+		},
+		cancel(reason) {
+			return reader?.cancel(reason)
 		},
 	})
 }

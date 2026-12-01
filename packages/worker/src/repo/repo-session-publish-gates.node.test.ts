@@ -1049,7 +1049,7 @@ test('a publish paused for credential needs keeps the source branch and records 
 	).rejects.toThrow(/no longer holds paused commit commit-other/)
 })
 
-test('a locked package keeps its locked-publish flow without pausing for credential needs', async () => {
+test('a protected package opens a merge-request branch without pausing for credential needs', async () => {
 	setCommonSessionFixtures()
 	const packageFile = { 'package.json': userPackageJson }
 	seedWorkspace(packageFile)
@@ -1065,7 +1065,11 @@ test('a locked package keeps its locked-publish flow without pausing for credent
 
 	await expect(
 		repoSession(createEnv(), state).publishSession(session),
-	).resolves.toMatchObject({ status: 'locked', publishedCommit: null })
+	).resolves.toMatchObject({
+		status: 'merge_request_ready',
+		publishedCommit: null,
+		branch: 'changes/session-1',
+	})
 	expect(needsGate.requireCredentialNeedsApproval).not.toHaveBeenCalled()
 	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 })

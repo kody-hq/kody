@@ -70,10 +70,7 @@ import {
 	moveEntitySourcePublishedCommit,
 } from './entity-sources.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
-import {
-	createPackagePublishLockedError,
-	loadLockedSavedPackage,
-} from '#worker/package-registry/package-publish-lock.ts'
+import { loadLockedSavedPackage } from '#worker/package-registry/package-publish-lock.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import {
@@ -291,7 +288,6 @@ type RepoSessionPublishInput = {
 	rebuildPackageArtifacts?: boolean
 	expectedPackageScope?: string
 	commitMessage?: string
-	allowLockedPublish?: boolean
 	credentialNeedsApproved?: boolean
 	requestedByUserId?: string | null
 	promotePublished?: boolean
@@ -314,7 +310,7 @@ type RepoExternalRefPublishInput = {
 	baseUrl?: string
 	rebuildPackageArtifacts?: boolean
 	expectedPackageScope?: string
-	allowLockedPublish?: boolean
+	protectedMainMerge?: boolean
 	credentialNeedsApproved?: boolean
 	requirePackageDocs?: boolean
 	enforceCredentialStamp?: boolean
@@ -4595,12 +4591,13 @@ class RepoSessionBase extends DurableObject<Env> {
 			})
 		}
 		await this.attachHeadToSessionBranch(sessionBranch)
+		const sessionCommitMessage =
+			input.commitMessage?.trim() || `Publish repo session ${input.sessionId}`
 		// A re-run of a paused publish must publish the commit it paused on, so
 		// it never mints a new history-replacing commit.
 		const sessionHeadCommit =
 			(await this.commitIfDirty(
-				input.commitMessage?.trim() ||
-					`Publish repo session ${input.sessionId}`,
+				sessionCommitMessage,
 				replaceHistory &&
 					!resumingPublishedHead &&
 					input.expectedHeadCommit === undefined
@@ -4670,9 +4667,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			const withCredentialNotice = (message: string) =>
 				credentialNotice ? `${message}\n\n${credentialNotice}` : message
 			const lockedPackage =
-				source.entity_kind === 'package' &&
-				input.allowLockedPublish !== true &&
-				input.promotePublished !== false
+				source.entity_kind === 'package' && input.promotePublished !== false
 					? await loadLockedSavedPackage({
 							db: this.env.APP_DB,
 							userId: input.userId,
@@ -4722,6 +4717,37 @@ class RepoSessionBase extends DurableObject<Env> {
 					credentialNotice,
 				}
 			}
+			if (lockedPackage) {
+				const branch = `changes/${input.sessionId}`
+				await this.pushBranchToRemoteRef({
+					branch: sessionBranch,
+					remoteRef: branch,
+					remote: sessionAccess.remote,
+					token: sessionAccess.token,
+					expectedCommit: publishedCommit,
+					force: true,
+				})
+				await updateRepoSession(this.env, {
+					id: sessionRow.id,
+					userId: sessionRow.user_id,
+					lastCheckpointCommit: publishedCommit,
+					lastCheckpointAt: nowIso(),
+				})
+				return {
+					status: 'merge_request_ready',
+					sessionId: input.sessionId,
+					publishedCommit: null,
+					pendingCommit: publishedCommit,
+					currentPublishedCommit: source.published_commit,
+					packageId: lockedPackage.id,
+					packageName: lockedPackage.name,
+					branch,
+					title:
+						sessionCommitMessage.split(/\r?\n/u, 1)[0]?.trim() ||
+						'Changes from repo session',
+					credentialNotice,
+				}
+			}
 			const forceSourcePush = input.force === true
 			try {
 				await this.pushBranchToRemoteRef({
@@ -4754,24 +4780,6 @@ class RepoSessionBase extends DurableObject<Env> {
 					message: `Pushed session ${input.sessionId} to ${source.repo_id} without promoting published_commit.`,
 				}
 			}
-			if (lockedPackage) {
-				const error = createPackagePublishLockedError({
-					savedPackage: lockedPackage,
-					pendingCommit: publishedCommit,
-					currentPublishedCommit: source.published_commit,
-				})
-				return {
-					status: 'locked',
-					sessionId: input.sessionId,
-					publishedCommit: null,
-					pendingCommit: publishedCommit,
-					currentPublishedCommit: source.published_commit,
-					packageId: lockedPackage.id,
-					packageName: lockedPackage.name,
-					message: error.message,
-					credentialNotice,
-				}
-			}
 			await finalizePublishedEntitySource({
 				env: this.env,
 				source,
@@ -4779,7 +4787,6 @@ class RepoSessionBase extends DurableObject<Env> {
 				work,
 				baseUrl: source.source_root,
 				rebuildPackageArtifacts: input.rebuildPackageArtifacts ?? true,
-				allowLockedPublish: input.allowLockedPublish,
 				actorUserId: input.requestedByUserId ?? undefined,
 				actorProfileId: input.publisherRequest?.credential.profileId ?? null,
 				// Omitted: a platform rewrite of code a person already published.
@@ -5147,7 +5154,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				baseUrl: input.baseUrl ?? source.source_root,
 				rebuildPackageArtifacts: input.rebuildPackageArtifacts ?? true,
 				expectedPackageScope: input.expectedPackageScope,
-				allowLockedPublish: input.allowLockedPublish,
+				protectedMainMerge: input.protectedMainMerge,
 				credentialNeedsApproved: input.credentialNeedsApproved,
 				requirePackageDocs: input.requirePackageDocs,
 				enforceCredentialStamp: input.enforceCredentialStamp,
@@ -5271,7 +5278,7 @@ class RepoSessionBase extends DurableObject<Env> {
 							newCommit: commit,
 							branch,
 							expectedHead: commit,
-							allowLockedPublish: input.allowLockedPublish,
+							protectedMainMerge: input.protectedMainMerge,
 							credentialNeedsApproved: true,
 							requestedByUserId: input.mergerUserId,
 							beforeFinalize,

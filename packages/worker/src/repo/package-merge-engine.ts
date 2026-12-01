@@ -40,7 +40,7 @@ export type PackageMergeEngineInput = {
 	mergerName: string
 	mergerEmail: string
 	via: 'website' | 'agent'
-	allowLockedPublish: boolean
+	protectedMainMerge: boolean
 	credentialNeedsApproved: boolean
 	requestUrl: string
 }
@@ -190,7 +190,8 @@ export async function runPackageMergeEngine(input: {
 	})
 	if (
 		savedPackage.lockedAt &&
-		(!source.published_commit || currentBaseCommit !== source.published_commit)
+		source.published_commit !== null &&
+		currentBaseCommit !== source.published_commit
 	) {
 		return {
 			status: 'main_not_published',

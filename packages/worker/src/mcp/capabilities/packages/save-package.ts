@@ -28,15 +28,15 @@ import {
 } from '#mcp/capabilities/meta/require-user.ts'
 import { ensureEntitySource } from '#worker/repo/source-service.ts'
 import {
-	buildPackagePublishApprovalUrl,
-	createPackagePublishLockedMessage,
-	isPackagePublishLockedError,
-} from '#worker/package-registry/package-publish-lock.ts'
-import {
 	isRepoChecksFailedError,
 	repoChecksFailedCallerMessage,
 } from '#worker/repo/repo-checks-failed-error.ts'
-import { syncArtifactSourceSnapshot } from '#worker/repo/source-sync.ts'
+import {
+	PackageMergeRequestReadyError,
+	syncArtifactSourceSnapshot,
+} from '#worker/repo/source-sync.ts'
+import { openPackageMergeRequest } from '#worker/app/package-merge-requests.ts'
+import { routes } from '#universal/routes.ts'
 import {
 	deleteEntitySource,
 	getEntitySourceByEntity,
@@ -183,6 +183,7 @@ async function rollBackNewPackageSave(input: {
 
 export function buildPackageSaveNextSteps(input: {
 	packageId: string
+	mergeRequestUrl?: string | null
 	pendingSecretApprovalsGuidance?: string | null
 	credentialPatternsNotice?: string | null
 	allowedPackagesPublishNotice?: string | null
@@ -202,7 +203,12 @@ export function buildPackageSaveNextSteps(input: {
 		input.allowedPackagesPublishNotice,
 	].filter((notice): notice is string => Boolean(notice?.trim()))
 	const next = steps.join(' ')
-	return notices.length > 0 ? `${next}\n\n${notices.join('\n\n')}` : next
+	const mergeRequestStep = input.mergeRequestUrl
+		? `Review and merge the proposed changes: ${input.mergeRequestUrl}.`
+		: null
+	return [mergeRequestStep, next, ...(notices.length > 0 ? notices : [])]
+		.filter((step): step is string => Boolean(step))
+		.join('\n\n')
 }
 
 /**
@@ -276,10 +282,12 @@ export const savePackageCapability = defineDomainCapability(
 				),
 			pending_secret_package_approvals: pendingPackageSecretApprovalsSchema,
 			status: z
-				.enum(['published', 'held_for_approval'])
+				.enum(['published', 'held_for_approval', 'merge_request_opened'])
 				.describe(
-					`published: the saved files are live. held_for_approval: ${heldForApprovalStatusDescription}`,
+					`published: the saved files are live. held_for_approval: ${heldForApprovalStatusDescription}. merge_request_opened: the protected package changes are ready for owner review.`,
 				),
+			request_id: z.string().optional(),
+			merge_request_url: z.string().optional(),
 			serving_commit: heldForApprovalStatusShape.serving_commit.optional(),
 			held_commit: heldForApprovalStatusShape.held_commit.optional(),
 			approval_url: heldForApprovalStatusShape.approval_url.optional(),
@@ -461,6 +469,11 @@ export const savePackageCapability = defineDomainCapability(
 				total: 4,
 				message: 'Syncing your package source — filing bits into the vault…',
 			})
+			let mergeRequestOpened: {
+				requestId: string
+				url: string
+				credentialNotice: string | null
+			} | null = null
 			try {
 				await syncArtifactSourceSnapshot({
 					env: ctx.env,
@@ -496,30 +509,39 @@ export const savePackageCapability = defineDomainCapability(
 						{ cause: error },
 					)
 				}
-				if (isPackagePublishLockedError(error)) {
-					throw new McpCallerError(
-						createPackagePublishLockedMessage({
-							packageName: error.packageName,
-							approvalUrl: buildPackagePublishApprovalUrl({
-								baseUrl: ctx.callerContext.baseUrl,
+				if (error instanceof PackageMergeRequestReadyError) {
+					const request = await openPackageMergeRequest({
+						env: ctx.env,
+						ownerUserId: owner.ownerUserId,
+						packageId: error.packageId,
+						actorUserId: user.userId,
+						branch: error.branch,
+						title: error.title,
+					})
+					mergeRequestOpened = {
+						requestId: request.id,
+						url: new URL(
+							routes.communityPackageMergeRequest.href({
 								username: owner.ownerScope,
 								kodyId: existing?.kodyId ?? manifest.kody.id,
-								commit: error.pendingCommit,
+								requestId: request.id,
 							}),
-						}),
-						{ cause: error },
-					)
+							ctx.callerContext.baseUrl,
+						).toString(),
+						credentialNotice: error.credentialNotice,
+					}
+				} else {
+					// Failed publish/repo checks (typecheck, docs, …) are caller
+					// package bugs. Subclass identity may not survive RepoSession
+					// DO RPC on the bootstrap path — match name / JSRPC prefix.
+					// KODY-96.
+					if (isRepoChecksFailedError(error)) {
+						throw new McpCallerError(repoChecksFailedCallerMessage(error), {
+							cause: error,
+						})
+					}
+					throw error
 				}
-				// Failed publish/repo checks (typecheck, docs, …) are caller
-				// package bugs. Subclass identity may not survive RepoSession
-				// DO RPC on the bootstrap path — match name / JSRPC prefix.
-				// KODY-96.
-				if (isRepoChecksFailedError(error)) {
-					throw new McpCallerError(repoChecksFailedCallerMessage(error), {
-						cause: error,
-					})
-				}
-				throw error
 			}
 			if (!existing) {
 				const now = new Date().toISOString()
@@ -691,11 +713,20 @@ export const savePackageCapability = defineDomainCapability(
 				created_at: saved.createdAt,
 				updated_at: saved.updatedAt,
 				pending_secret_package_approvals: pendingSecretApprovals,
-				...(held
-					? { status: 'held_for_approval' as const, ...held }
-					: { status: 'published' as const }),
+				...(mergeRequestOpened
+					? {
+							status: 'merge_request_opened' as const,
+							request_id: mergeRequestOpened.requestId,
+							merge_request_url: mergeRequestOpened.url,
+							message:
+								'Changes are ready in a merge request. The protected package remains unchanged until you merge it.',
+						}
+					: held
+						? { status: 'held_for_approval' as const, ...held }
+						: { status: 'published' as const }),
 				next_steps: buildPackageSaveNextSteps({
 					packageId: saved.id,
+					mergeRequestUrl: mergeRequestOpened?.url,
 					pendingSecretApprovalsGuidance: pendingSecretApprovals
 						? formatPendingPackageSecretApprovalsGuidance(
 								pendingSecretApprovals,

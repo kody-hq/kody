@@ -3,9 +3,6 @@ export type PackagePushRefRefusal = {
 	guidance: string
 }
 
-const protectedDefaultBranchGuidance =
-	'`main` is protected on this package. Push to a branch instead, for example: git push origin HEAD:agent/<short-description>'
-
 export function decidePackagePushRef(input: {
 	ref: string
 	defaultBranch: string
@@ -29,8 +26,9 @@ export function decidePackagePushRef(input: {
 	}
 	if (input.mainProtected && branch === input.defaultBranch) {
 		return {
-			reason: 'main is protected',
-			guidance: protectedDefaultBranchGuidance,
+			reason:
+				'default branch is protected; push a branch and open a merge request',
+			guidance: `The ${input.defaultBranch} branch is protected. Push to a branch, then open a merge request in Kody.`,
 		}
 	}
 	return null

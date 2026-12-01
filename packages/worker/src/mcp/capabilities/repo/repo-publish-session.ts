@@ -24,10 +24,8 @@ import { settleFailedPublishRebuild } from './settle-failed-publish-rebuild.ts'
 import { assertPackagePublishCurrent } from './assert-package-publish-current.ts'
 import { reportCapabilityProgress } from '#mcp/progress.ts'
 import { loadHeldForApprovalPublishStatus } from '#mcp/capabilities/packages/held-for-approval-publish-status.ts'
-import {
-	buildPackagePublishApprovalUrl,
-	createPackagePublishLockedMessage,
-} from '#worker/package-registry/package-publish-lock.ts'
+import { openPackageMergeRequest } from '#worker/app/package-merge-requests.ts'
+import { routes } from '#universal/routes.ts'
 import { absorbCommunityForkUpstream } from '#worker/community/service.ts'
 import { buildPackageCapabilityApprovalUrl } from '#worker/package-capabilities/capability-approval-url.ts'
 import { createCredentialNeedsApprovalMessage } from '#worker/credentials/credential-needs-approval.ts'
@@ -232,39 +230,46 @@ export const repoPublishSessionCapability = defineDomainCapability(
 					...shapedFields,
 				}
 			}
-			if (result.status === 'locked') {
+			if (result.status === 'merge_request_ready') {
 				const savedPackage = await getSavedPackageById(ctx.env.APP_DB, {
 					userId: owner.ownerUserId,
 					packageId: result.packageId,
 				})
 				if (!savedPackage) {
-					throw new Error('Locked package was not found.')
+					throw new Error('Protected package was not found.')
 				}
-				const approvalUrl = buildPackagePublishApprovalUrl({
-					baseUrl: ctx.callerContext.baseUrl,
-					username: owner.ownerScope,
-					kodyId: savedPackage.kodyId,
-					commit: result.pendingCommit,
+				const request = await openPackageMergeRequest({
+					env: ctx.env,
+					ownerUserId: owner.ownerUserId,
+					packageId: result.packageId,
+					actorUserId: owner.actorUserId,
+					branch: result.branch,
+					title: result.title,
 				})
-				const lockedMessage = createPackagePublishLockedMessage({
-					packageName: result.packageName,
-					approvalUrl,
-				})
+				const mergeRequestUrl = new URL(
+					routes.communityPackageMergeRequest.href({
+						username: owner.ownerScope,
+						kodyId: savedPackage.kodyId,
+						requestId: request.id,
+					}),
+					ctx.callerContext.baseUrl,
+				).toString()
 				await reportCapabilityProgress(ctx.reportProgress, {
 					progress: progressTotal,
 					total: progressTotal,
-					message: 'This package is locked — approve the publish in the app.',
+					message: 'Changes are ready for review in a merge request.',
 				})
 				return {
-					status: 'locked' as const,
+					status: 'merge_request_opened' as const,
 					session_id: result.sessionId,
 					published_commit: null,
 					pending_commit: result.pendingCommit,
 					current_published_commit: result.currentPublishedCommit,
-					approval_url: approvalUrl,
+					request_id: request.id,
+					merge_request_url: mergeRequestUrl,
 					message: result.credentialNotice
-						? `${lockedMessage}\n\n${result.credentialNotice}`
-						: lockedMessage,
+						? `Changes are ready in a merge request. Merge them to publish: ${mergeRequestUrl}\n\n${result.credentialNotice}`
+						: `Changes are ready in a merge request. Merge them to publish: ${mergeRequestUrl}`,
 				}
 			}
 			if (result.status === 'approval_required') {

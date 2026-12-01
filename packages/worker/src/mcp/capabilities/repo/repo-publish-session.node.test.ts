@@ -20,6 +20,7 @@ const mockModule = vi.hoisted(() => ({
 	getEntitySourceByIdForUser: vi.fn(),
 	getRepoSessionById: vi.fn(),
 	absorbCommunityForkUpstream: vi.fn(),
+	openPackageMergeRequest: vi.fn(),
 	getSavedPackageById: vi.fn(),
 	refreshSavedPackageProjection: vi.fn(),
 	loadHeldForApprovalPublishStatus: vi.fn(),
@@ -33,6 +34,11 @@ vi.mock('#worker/package-registry/service.ts', () => ({
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageById: (...args: Array<unknown>) =>
 		mockModule.getSavedPackageById(...args),
+}))
+
+vi.mock('#worker/app/package-merge-requests.ts', () => ({
+	openPackageMergeRequest: (...args: Array<unknown>) =>
+		mockModule.openPackageMergeRequest(...args),
 }))
 
 vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
@@ -227,11 +233,14 @@ test('repoPublishSession fails instead of reporting ok when the held state canno
 	).rejects.toThrow('D1 unavailable')
 })
 
-test('repoPublishSession keeps the credential notice on a locked publish', async () => {
+test('repoPublishSession opens a request for protected package changes', async () => {
 	resetMocks()
 	mockModule.getSavedPackageById.mockResolvedValue({
 		id: 'package-1',
 		kodyId: 'demo',
+	})
+	mockModule.openPackageMergeRequest.mockResolvedValue({
+		id: 'mr-1',
 	})
 	const credentialNotice =
 		'Legacy credential patterns remain in src/index.ts (line 3).'
@@ -241,14 +250,15 @@ test('repoPublishSession keeps the credential notice on a locked publish', async
 			source_id: 'source-1',
 		})),
 		publishSession: vi.fn(async () => ({
-			status: 'locked',
+			status: 'merge_request_ready',
 			sessionId: 'session-1',
 			publishedCommit: null,
 			pendingCommit: 'commit-2',
 			currentPublishedCommit: 'commit-1',
 			packageId: 'package-1',
 			packageName: '@user/demo',
-			message: 'Package is locked.',
+			branch: 'changes/session-1',
+			title: 'Changes from repo session',
 			credentialNotice,
 		})),
 	})
@@ -259,10 +269,11 @@ test('repoPublishSession keeps the credential notice on a locked publish', async
 	)
 
 	expect(result).toMatchObject({
-		status: 'locked',
+		status: 'merge_request_opened',
 		pending_commit: 'commit-2',
+		request_id: 'mr-1',
 	})
-	expect(result.message).toMatch(/^Package "@user\/demo" is locked\./)
+	expect(result.message).toContain('merge request')
 	expect(result.message).toContain(`\n\n${credentialNotice}`)
 })
 

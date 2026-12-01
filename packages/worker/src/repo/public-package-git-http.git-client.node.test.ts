@@ -25,9 +25,11 @@ const resolveGitHttpTargetAccess = vi.fn()
 const resolveCommunityPackageUrl = vi.fn()
 const getCommunityListingById = vi.fn()
 const getEntitySourceById = vi.fn()
+const getSavedPackageById = vi.fn()
 const resolveExistingArtifactSourceRepo = vi.fn()
 const checkRateLimit = vi.fn()
 const notePackageAppPublishRequester = vi.fn()
+let packageLockedAt: string | null = null
 
 vi.mock('#worker/api-tokens/service.ts', () => ({
 	authenticateApiToken: (...args: Array<unknown>) =>
@@ -73,6 +75,11 @@ vi.mock('#worker/community/repo.ts', () => ({
 vi.mock('#worker/repo/entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
 		getEntitySourceById(...args),
+}))
+
+vi.mock('#worker/package-registry/repo.ts', () => ({
+	getSavedPackageById: (...args: Array<unknown>) =>
+		getSavedPackageById(...args),
 }))
 
 vi.mock('#worker/repo/artifacts.ts', () => ({
@@ -213,6 +220,12 @@ function clientArgs(protocol: '0' | '2', args: Array<string>) {
 
 function installHandlerMocks() {
 	checkRateLimit.mockResolvedValue({ allowed: true, retryAfterSeconds: null })
+	packageLockedAt = null
+	getSavedPackageById.mockImplementation(async () => ({
+		id: 'pkg-1',
+		userId: ownerIdFromStored('org-1'),
+		lockedAt: packageLockedAt,
+	}))
 	authenticateApiToken.mockResolvedValue({
 		ok: true,
 		record: {
@@ -710,14 +723,28 @@ test.skipIf(!gitAvailable)(
 			)
 			expect(acceptedBodies).toHaveLength(0)
 
+			packageLockedAt = '2026-01-01T00:00:00.000Z'
+			const protectedMainPush = await runGit(
+				['-C', repo, 'push', '--force', 'origin', 'HEAD:refs/heads/main'],
+				{ env, allowFailure: true },
+			)
+			expect(protectedMainPush.code).not.toBe(0)
+			expect(protectedMainPush.stderr).toContain(
+				'! [remote rejected] HEAD -> main (default branch is protected; push a branch and open a merge request)',
+			)
+			expect(acceptedBodies).toHaveLength(0)
+
 			const acceptedPush = await runGit(
 				['-C', repo, 'push', 'origin', 'HEAD:refs/heads/feature'],
 				{ env, allowFailure: true },
 			)
 			expect(acceptedPush.code).toBe(0)
+			expect(acceptedPush.stderr).toContain(
+				'remote: Open a merge request: kody package mr open feature, or https://kody.codes/@kody/cloudflare/merge-requests',
+			)
 			expect(acceptedBodies).toHaveLength(1)
-			expect(clientPushes).toHaveLength(2)
-			const receivedPush = clientPushes[1]!
+			expect(clientPushes).toHaveLength(3)
+			const receivedPush = clientPushes[2]!
 			const decodedClientBody =
 				receivedPush.contentEncoding === 'gzip'
 					? new Uint8Array(gunzipSync(receivedPush.body))

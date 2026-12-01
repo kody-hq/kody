@@ -68,7 +68,7 @@ export type FinalizePublishedSourceInput = {
 	work?: PublishHeavyWork
 	baseUrl?: string
 	rebuildPackageArtifacts?: boolean
-	allowLockedPublish?: boolean
+	protectedMainMerge?: boolean
 	/** Actor who requested the publish; forwarded to listing auto-follow ban checks. */
 	actorUserId?: string
 	/** The profile the publisher ran as; it also gets a creator grant. */
@@ -100,7 +100,8 @@ export async function finalizePublishedEntitySource(
 	const resuming = input.resumeInterruptedFinalize === true
 	if (
 		input.source.entity_kind === 'package' &&
-		input.allowLockedPublish !== true &&
+		input.protectedMainMerge !== true &&
+		input.restoringLiveTree !== true &&
 		!resuming
 	) {
 		const lockedPackage = await loadLockedSavedPackage({
@@ -427,7 +428,8 @@ export async function publishFromExternalRef(input: {
 	runId?: string
 	rebuildPackageArtifacts?: boolean
 	expectedPackageScope?: string
-	allowLockedPublish?: boolean
+	protectedMainMerge?: boolean
+	restoringLiveTree?: boolean
 	/** The owner approved this commit's credential needs (or a platform rewrite). */
 	credentialNeedsApproved?: boolean
 	requirePackageDocs?: boolean
@@ -529,7 +531,7 @@ export async function publishFromExternalRef(input: {
 	}
 	await input.releaseCloneGitObjects?.()
 	const lockedPackage =
-		source.entity_kind === 'package' && input.allowLockedPublish !== true
+		source.entity_kind === 'package' && input.protectedMainMerge !== true
 			? await loadLockedSavedPackage({
 					db: input.env.APP_DB,
 					userId: input.userId,
@@ -538,7 +540,7 @@ export async function publishFromExternalRef(input: {
 			: null
 	// Locked publishes return after checks and never rebuild, so they must
 	// still pay for full callable/importable esbuild. Defer only when rebuild
-	// will run (unlocked, or allowLockedPublish).
+	// will run (unlocked, or protectedMainMerge).
 	const deferBundleCheckToRebuild =
 		input.deferBundleCheckToRebuild === true && lockedPackage == null
 	// Checks run before the locked answer and before any approval request, so
@@ -678,16 +680,12 @@ export async function publishFromExternalRef(input: {
 		}
 	}
 	if (lockedPackage) {
-		const error = createPackagePublishLockedError({
-			savedPackage: lockedPackage,
-			pendingCommit: input.newCommit,
-			currentPublishedCommit: source.published_commit,
-		})
 		return {
-			status: 'locked',
+			status: 'protected',
 			previous_commit: source.published_commit,
 			pending_commit: input.newCommit,
-			message: error.message,
+			message:
+				'This package is protected. Push a branch, then open a merge request in Kody.',
 			packageId: lockedPackage.id,
 			packageName: lockedPackage.name,
 			...publishNotices,
@@ -727,7 +725,7 @@ export async function publishFromExternalRef(input: {
 		work,
 		baseUrl: input.baseUrl,
 		rebuildPackageArtifacts: input.rebuildPackageArtifacts,
-		allowLockedPublish: input.allowLockedPublish,
+		protectedMainMerge: input.protectedMainMerge,
 		actorUserId: input.requestedByUserId ?? undefined,
 		actorProfileId: input.publisherRequest?.credential.profileId ?? null,
 		publisherUnknown: !input.requestedByUserId,
