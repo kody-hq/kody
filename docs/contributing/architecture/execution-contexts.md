@@ -541,7 +541,8 @@ preview (see the TEST ONLY rule below).
   subscriptions and workflow steps) can set its own `context` or `chain`, which
   overrides the default chain. API/MCP/UI overrides beat the manifest.
   Automation context runs use the access of the person the automation runs as.
-  With no setting, automation routing walks that person's chain and appends
+  With no setting, the automation runs in Kody cloud if execution contexts are
+  disabled for that person. When enabled, routing walks their chain and appends
   cloud fallback even for a strict chain. The
   [automation router](../../../packages/worker/src/execution-contexts/automation-settings.ts)
   builds an import from the declared export or, for an unexported job or
