@@ -76,7 +76,9 @@ export function ClaudeIntegrationsPage() {
 							aria-label="Choose an example agent"
 						>
 							{clients.map((name, index) => (
-								<button
+								<Button
+									size="xs"
+									variant={client === index ? 'primary' : 'secondary'}
 									key={name}
 									type="button"
 									aria-pressed={client === index ? 'true' : 'false'}
@@ -85,7 +87,7 @@ export function ClaudeIntegrationsPage() {
 									}}
 								>
 									{name}
-								</button>
+								</Button>
 							))}
 						</div>
 						<div className="agent-window" aria-live="polite">
@@ -163,6 +165,7 @@ export function ClaudeIntegrationsPage() {
 						aria-label="Choose your integration need"
 					>
 						{methods.map((item, index) => (
+							// oxlint-disable-next-line kody-custom/prefer-shared-button -- selectable decision row
 							<button
 								key={item.name}
 								type="button"
@@ -272,7 +275,7 @@ const styles = {
 	'& h2': { fontSize: '2.7rem', lineHeight: 1.12 },
 	'& h3': { fontSize: '1.55rem', lineHeight: 1.25 },
 	'& p': { lineHeight: 1.7 },
-	'& button': { font: 'inherit', cursor: 'pointer' },
+	':where(&) button': { font: 'inherit', cursor: 'pointer' },
 	'& button:focus-visible, & a:focus-visible': {
 		outline: `2px solid ${colors.primaryText}`,
 		outlineOffset: '4px',
@@ -324,19 +327,6 @@ const styles = {
 		flexWrap: 'wrap' as const,
 		gap: spacing.sm,
 		marginBottom: spacing.lg,
-	},
-	'& .agent-picker button': {
-		border: `1px solid ${colors.border}`,
-		borderRadius: '100px',
-		padding: `${spacing.sm} ${spacing.md}`,
-		background: 'transparent',
-		color: colors.textMuted,
-		fontSize: '0.8rem',
-	},
-	'& .agent-picker button[aria-pressed="true"]': {
-		background: colors.primary,
-		color: colors.onPrimary,
-		borderColor: colors.primary,
 	},
 	'& .agent-window': {
 		background: colors.background,

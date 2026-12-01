@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { useState } from 'react'
+import { Button } from './button.tsx'
 import { TextLink } from './text-link.tsx'
 import { SiteLink } from './site-link.tsx'
 /** @jsxRuntime automatic */
@@ -353,8 +355,11 @@ function renderProfilePackagesEmptyCopy(input: {
 		: 'No public repositories to take yet.'
 }
 
+const profilePackagePageSize = 24
+
 export function ProfileContent(props: ProfileContentProps) {
 	const { profile, packages, activity, query, isSelf } = props
+	const [showAllPackages, setShowAllPackages] = useState(false)
 	const filters: ProfilePackageFilters = {
 		query: query ?? '',
 		visibility: props.visibility ?? 'all',
@@ -371,6 +376,10 @@ export function ProfileContent(props: ProfileContentProps) {
 		...filters,
 		query: props.queryAppliedByLoader ? '' : filters.query,
 	})
+	const shownPackages = showAllPackages
+		? visiblePackages
+		: visiblePackages.slice(0, profilePackagePageSize)
+	const hiddenPackageCount = visiblePackages.length - shownPackages.length
 	const showFilters =
 		isSelf || packages.length > 0 || Boolean(query) || toolbarActive
 
@@ -397,7 +406,7 @@ export function ProfileContent(props: ProfileContentProps) {
 					</p>
 				) : (
 					<ul css={packageListCss}>
-						{visiblePackages.map((pkg) => {
+						{shownPackages.map((pkg) => {
 							const packageHref =
 								pkg.canOpenDetail !== false
 									? routes.communityPackage.href({
@@ -413,7 +422,7 @@ export function ProfileContent(props: ProfileContentProps) {
 									})
 								: null
 							return (
-								<li key={pkg.kodyId} css={cardCss}>
+								<li key={pkg.kodyId} css={packageCardCss}>
 									<div css={packageHeadingCss}>
 										<IdentityIconMark
 											name={pkg.name}
@@ -432,7 +441,7 @@ export function ProfileContent(props: ProfileContentProps) {
 													{renderIcon('git-fork', { size: '16px' })}
 												</SiteLink>
 											) : null}
-											<h3 css={packageNameCss}>
+											<h3 css={packageNameCss} title={pkg.name}>
 												{packageHref ? (
 													<SiteLink href={packageHref} css={packageNameLinkCss}>
 														{renderCommunityListingName(pkg.name)}
@@ -466,6 +475,27 @@ export function ProfileContent(props: ProfileContentProps) {
 						})}
 					</ul>
 				)}
+				{hiddenPackageCount > 0 || showAllPackages ? (
+					<div css={packageMoreCss}>
+						<p css={mutedCss} data-testid="profile-packages-count">
+							Showing {shownPackages.length} of {visiblePackages.length}
+						</p>
+						{visiblePackages.length > profilePackagePageSize ? (
+							<Button
+								type="button"
+								size="sm"
+								variant="secondary"
+								aria-expanded={showAllPackages}
+								data-testid="profile-packages-show-all"
+								onClick={() => setShowAllPackages((value) => !value)}
+							>
+								{showAllPackages
+									? 'Show fewer'
+									: `Show all (${visiblePackages.length})`}
+							</Button>
+						) : null}
+					</div>
+				) : null}
 			</section>
 
 			{activity !== null ? (
@@ -529,6 +559,7 @@ const activityActorCss = {
 
 const sectionCss = {
 	display: 'grid',
+	gridTemplateColumns: 'minmax(0, 1fr)',
 	gap: spacing.md,
 } satisfies CSSObject
 
@@ -622,10 +653,16 @@ const sectionTitleCss = {
 
 const packageListCss = {
 	display: 'grid',
+	gridTemplateColumns: 'minmax(0, 1fr)',
 	gap: spacing.md,
 	margin: 0,
 	padding: 0,
 	listStyle: 'none',
+} satisfies CSSObject
+
+const packageCardCss = {
+	...cardCss,
+	gridTemplateColumns: 'minmax(0, 1fr)',
 } satisfies CSSObject
 
 const packageHeadingCss = {
@@ -662,8 +699,18 @@ const packageNameCss = {
 	fontSize: typography.fontSize.base,
 	fontWeight: typography.fontWeight.semibold,
 	color: colors.text,
-	overflowWrap: 'anywhere' as const,
 	minWidth: 0,
+	overflow: 'hidden',
+	textOverflow: 'ellipsis',
+	whiteSpace: 'nowrap' as const,
+} satisfies CSSObject
+
+const packageMoreCss = {
+	display: 'flex',
+	flexWrap: 'wrap' as const,
+	alignItems: 'center',
+	justifyContent: 'space-between',
+	gap: spacing.sm,
 } satisfies CSSObject
 
 const packageNameLinkCss = {

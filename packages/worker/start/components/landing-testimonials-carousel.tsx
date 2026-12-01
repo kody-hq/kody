@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from './button.tsx'
 import { uiState, uiContext, sendUiEvent } from '#client/ui-actor.ts'
 import { createActor } from 'xstate'
 import {
@@ -53,22 +54,28 @@ export function LandingTestimonialsCarousel() {
 			ref={revealRef()}
 		>
 			<div className="landing-testimonials-nav">
-				<button
+				<Button
+					size="sm"
+					variant="secondary"
+					iconOnly
 					type="button"
 					className="landing-testimonials-nav-button"
 					data-direction="prev"
 					aria-label="Previous testimonial"
 				>
 					{renderChevron('prev')}
-				</button>
-				<button
+				</Button>
+				<Button
+					size="sm"
+					variant="secondary"
+					iconOnly
 					type="button"
 					className="landing-testimonials-nav-button"
 					data-direction="next"
 					aria-label="Next testimonial"
 				>
 					{renderChevron('next')}
-				</button>
+				</Button>
 			</div>
 			<div className="landing-testimonials-fade" ref={armFade}>
 				<div className="landing-testimonials-track">

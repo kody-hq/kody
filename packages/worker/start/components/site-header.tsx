@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from './button.tsx'
 import { CommandTrigger } from '../commands/provider.tsx'
 import { DemoIndicator } from './demo-indicator.tsx'
 import { workspaceHomeHref } from '#client/routes/account-rail.ts'
@@ -202,7 +203,10 @@ export function SiteHeader(props: SiteHeaderProps) {
 						</SiteLink>
 					)}
 				</div>
-				<button
+				<Button
+					size="md"
+					variant="secondary"
+					iconOnly
 					type="button"
 					popoverTarget={menuPanelId}
 					aria-label="Menu"
@@ -215,7 +219,7 @@ export function SiteHeader(props: SiteHeaderProps) {
 						<span />
 						<span />
 					</span>
-				</button>
+				</Button>
 				<div
 					ref={closeOnNavigation}
 					id={menuPanelId}
@@ -348,27 +352,8 @@ const navActionsCss: CSSObject = {
 }
 
 const menuToggleCss: CSSObject = {
-	display: 'none',
-	marginLeft: 0,
-	alignItems: 'center',
-	justifyContent: 'center',
-	width: '44px',
-	height: '44px',
-	padding: 0,
-	borderRadius: '12px',
-	border: `1.5px solid ${colors.border}`,
-	background: 'transparent',
-	color: colors.text,
-	cursor: 'pointer',
-	transition: `border-color ${transitions.fast}, background-color ${transitions.fast}, scale ${transitions.fast}`,
-	'&:active': { scale: '0.94' },
-	[hoverMq]: {
-		'&:hover': { borderColor: colors.textMuted },
-	},
-	'@media (prefers-reduced-motion: reduce)': {
-		'&:active': { scale: 'none' },
-	},
-	[headerNavMq]: { display: 'inline-flex' },
+	'&&': { display: 'none' },
+	[headerNavMq]: { '&&': { display: 'inline-flex' } },
 }
 
 /** Three rules that fold into a cross. Transform-only, so it stays composited. */

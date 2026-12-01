@@ -430,6 +430,7 @@ export function BrandContextMenu({ children }: BrandContextMenuProps) {
 					style={{ left: coords.x, top: coords.y }}
 				>
 					{copyItems.map((item) => (
+						// oxlint-disable-next-line kody-custom/prefer-shared-button -- menu item owned by the context menu
 						<button key={item.id} {...itemProps(item)} css={textItemCss}>
 							{item.label}
 						</button>
@@ -437,6 +438,7 @@ export function BrandContextMenu({ children }: BrandContextMenuProps) {
 					<div role="separator" css={separatorCss} />
 					{variantItems.map(({ variant, format, row, chip }) => (
 						<div key={variant.id} css={variantRowCss}>
+							{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- menu item owned by the context menu */}
 							<button
 								{...itemProps(row)}
 								aria-label={row.label}
@@ -454,6 +456,7 @@ export function BrandContextMenu({ children }: BrandContextMenuProps) {
 								</span>
 							</button>
 							{chip ? (
+								// oxlint-disable-next-line kody-custom/prefer-shared-button -- menu item owned by the context menu
 								<button
 									{...itemProps(chip)}
 									aria-label={chip.label}
@@ -467,6 +470,7 @@ export function BrandContextMenu({ children }: BrandContextMenuProps) {
 						</div>
 					))}
 					<div role="separator" css={separatorCss} />
+					{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- menu item owned by the context menu */}
 					<button {...itemProps(guideItem)} css={textItemCss}>
 						{guideItem.label}
 					</button>

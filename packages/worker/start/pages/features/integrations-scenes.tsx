@@ -213,6 +213,7 @@ export function IntegrationsHeroScene(props: {
 				<strong className="pw-int-email">{info.email}</strong>
 				<div className="pw-int-events">
 					{info.events.map((entry) => (
+						// oxlint-disable-next-line kody-custom/prefer-shared-button -- scene choice card hit target
 						<button
 							key={entry.id}
 							type="button"
@@ -242,6 +243,7 @@ export function IntegrationsHeroScene(props: {
 				{(['personal', 'work'] as const).map((id) => {
 					const row = accountInfo(id)
 					return (
+						// oxlint-disable-next-line kody-custom/prefer-shared-button -- scene choice card hit target
 						<button
 							key={id}
 							type="button"
@@ -330,6 +332,7 @@ export function IntegrationsReuseScene(props: {
 					const row = packageInfo(id)
 					const y = packageRowY[id]
 					return (
+						// oxlint-disable-next-line kody-custom/prefer-shared-button -- scene choice card hit target
 						<button
 							key={id}
 							type="button"

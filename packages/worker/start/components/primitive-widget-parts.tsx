@@ -139,6 +139,7 @@ export function choice(options: {
 		)
 	}
 	return (
+		// oxlint-disable-next-line kody-custom/prefer-shared-button -- pick target inside the widget illustration
 		<button
 			type="button"
 			key={key}

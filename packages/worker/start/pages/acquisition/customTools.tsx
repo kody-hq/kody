@@ -101,6 +101,7 @@ export function CustomToolsPage() {
 									aria-label="Choose an example repository"
 								>
 									{(['release', 'empty', 'access'] as const).map((key) => (
+										// oxlint-disable-next-line kody-custom/prefer-shared-button -- option inside the dark editor mock
 										<button
 											key={key}
 											type="button"
@@ -120,6 +121,7 @@ export function CustomToolsPage() {
 									aria-label="Choose a calling agent"
 								>
 									{(['Claude Code', 'Codex'] as const).map((agent) => (
+										// oxlint-disable-next-line kody-custom/prefer-shared-button -- option inside the dark editor mock
 										<button
 											key={agent}
 											type="button"

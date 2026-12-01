@@ -65,6 +65,7 @@ export function ComposioAlternativesPage() {
 					{(
 						Object.keys(architectures) as Array<keyof typeof architectures>
 					).map((key) => (
+						// oxlint-disable-next-line kody-custom/prefer-shared-button -- selectable option row
 						<button
 							key={key}
 							type="button"

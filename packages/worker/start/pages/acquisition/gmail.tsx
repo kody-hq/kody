@@ -80,6 +80,7 @@ export function GmailPage() {
 							aria-label="Example messages"
 						>
 							{threads.map((item, index) => (
+								// oxlint-disable-next-line kody-custom/prefer-shared-button -- selectable thread row
 								<button
 									key={item.sender}
 									type="button"
@@ -114,15 +115,16 @@ export function GmailPage() {
 									</div>
 									<p>{thread.draft}</p>
 									<p className="draft-note">{thread.note}</p>
-									<button
-										className="text-button"
+									<Button
+										size="xs"
+										variant="ghost"
 										type="button"
 										onClick={() => {
 											setShowDraft(false)
 										}}
 									>
 										Back to message
-									</button>
+									</Button>
 								</>
 							) : (
 								<>
@@ -130,15 +132,16 @@ export function GmailPage() {
 										Prepare a reply you can review, with no option for the tool
 										to send it.
 									</p>
-									<button
+									<Button
+										size="sm"
+										variant="secondary"
 										type="button"
-										className="prepare"
 										onClick={() => {
 											setShowDraft(true)
 										}}
 									>
 										Preview a suggested draft <span aria-hidden="true">↗</span>
-									</button>
+									</Button>
 								</>
 							)}
 						</div>
@@ -283,7 +286,7 @@ const pageCss = {
 	'& h1': { fontSize: '3.7rem', lineHeight: 1.05, maxWidth: '640px' },
 	'& h2': { fontSize: '2.25rem', lineHeight: 1.15 },
 	'& p': { lineHeight: 1.7 },
-	'& button': { font: 'inherit', cursor: 'pointer' },
+	':where(&) button': { font: 'inherit', cursor: 'pointer' },
 	'& button:focus-visible, & a:focus-visible': {
 		outline: `3px solid ${colors.primaryText}`,
 		outlineOffset: '4px',
@@ -384,16 +387,6 @@ const pageCss = {
 		fontSize: '0.95rem',
 	},
 	'& .draft-area > p:first-child': { color: colors.textMuted, marginTop: 0 },
-	'& .prepare': {
-		display: 'inline-flex',
-		gap: spacing.lg,
-		padding: `${spacing.md} ${spacing.md}`,
-		border: `1px solid ${colors.primaryText}`,
-		borderRadius: '6px',
-		background: colors.primarySoft,
-		color: colors.primaryText,
-		textAlign: 'left' as const,
-	},
 	'& .draft-heading': {
 		display: 'flex',
 		justifyContent: 'space-between',
@@ -405,14 +398,6 @@ const pageCss = {
 		fontSize: '0.8rem',
 		borderLeft: `2px solid ${colors.primaryText}`,
 		paddingLeft: spacing.md,
-	},
-	'& .text-button': {
-		color: colors.primaryText,
-		border: 0,
-		padding: 0,
-		background: 'transparent',
-		textDecoration: 'underline',
-		textUnderlineOffset: '0.2em',
 	},
 	'& .workspace-foot': {
 		display: 'flex',

@@ -347,6 +347,7 @@ export function McpGatewayPage() {
 						aria-label="Explore the tool call"
 					>
 						{stages.map((item, index) => (
+							// oxlint-disable-next-line kody-custom/prefer-shared-button -- stage step inside the dark trace mock
 							<button
 								key={item.label}
 								type="button"
