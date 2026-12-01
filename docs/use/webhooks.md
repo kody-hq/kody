@@ -790,7 +790,7 @@ publishes a JWKS; there is no per-vendor type.
 - Keys come from `jwksUrl`, cached per `Cache-Control: max-age` (at least 1
   minute, at most 24 hours, 1 hour when absent). A token whose `kid` is not in
   the cached set triggers one refresh, at most once a minute. The JWKS response
-  must be under 64 KB.
+  must be under 64 KB, and Kody reads at most its first 20 keys.
 
 Ingress checks the token before the export runs. A missing, malformed, or
 failing token is refused with 401 and never falls back to the URL secret. The
