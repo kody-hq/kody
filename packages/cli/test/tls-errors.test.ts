@@ -129,29 +129,30 @@ test('a cert Node trusts but the system CA store does not is named as a TLS fail
 			node: [https.certPem],
 			workerd: [],
 		})
+		// The gate refuses a public-only run's local address before trusting this verdict.
+		assert.equal(missingSystemStore.address, '127.0.0.1')
+		const message = missingSystemStore.message ?? ''
 		assert.match(
-			missingSystemStore ?? '',
+			message,
 			/^HTTPS request to 127\.0\.0\.1 failed: its TLS certificate is not trusted by this machine's system CA certificates \(DEPTH_ZERO_SELF_SIGNED_CERT: it is self-signed\)\./,
 		)
-		assert.match(
-			missingSystemStore ?? '',
-			/the runner's system CA certificates may be missing/,
-		)
+		assert.match(message, /the runner's system CA certificates may be missing/)
 		assert.doesNotMatch(
-			missingSystemStore ?? '',
+			message,
 			/private or local network|internal error|BEGIN CERTIFICATE/,
 		)
 		assert.equal(
-			await check({ node: [https.certPem], workerd: [https.certPem] }),
+			(await check({ node: [https.certPem], workerd: [https.certPem] }))
+				.message,
 			null,
 		)
 		assert.match(
-			(await check({ node: [], workerd: [https.certPem] })) ?? '',
+			(await check({ node: [], workerd: [https.certPem] })).message ?? '',
 			/could not be verified \(DEPTH_ZERO_SELF_SIGNED_CERT/,
 		)
 	} finally {
 		await new Promise((resolve) => https.server.close(resolve))
 	}
 	// Nothing listening is not a cert problem, so the egress gate keeps its network message.
-	assert.equal(await check({ node: [], workerd: [] }), null)
+	assert.equal((await check({ node: [], workerd: [] })).message, null)
 })

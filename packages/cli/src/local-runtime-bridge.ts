@@ -173,7 +173,7 @@ export async function startLocalRuntimeBridge(
 					replyJson(400, { message: null })
 					return
 				}
-				replyJson(200, { message: await tlsFailureMessage({ host, port }) })
+				replyJson(200, await tlsFailureMessage({ host, port }))
 			} catch {
 				replyJson(200, { message: null })
 			}

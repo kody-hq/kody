@@ -310,7 +310,11 @@ export default {
 						body: JSON.stringify({ host, port }),
 					});
 					const verdict = await check.json();
-					if (verdict && typeof verdict.message === 'string') {
+					// A public name that resolves to a local address was refused for that, whatever its cert.
+					const resolved = typeof verdict?.address === 'string' ? addressBits(verdict.address) : null;
+					const refusedLocal = refusal === null && policy.mode === 'public' && resolved !== null &&
+						isPrivateHost(resolved.bytes.length === 4 ? resolved.bytes.join('.') : verdict.address);
+					if (verdict && typeof verdict.message === 'string' && !refusedLocal) {
 						return new Response(verdict.message, { status: 502, headers: { [blockedHeader]: '1', 'content-type': 'text/plain; charset=utf-8' } });
 					}
 				} catch {}

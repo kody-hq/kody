@@ -66,13 +66,29 @@ export function certErrorMessage(code: string, host: string) {
 }
 
 /** Node's verdict on a host's certificate, with the CAs this process trusts. */
-export function checkTlsCertificate(input: {
+export async function checkTlsCertificate(input: {
+	host: string
+	port: number
+	timeoutMs?: number
+}): Promise<string | null> {
+	return (await probeTls(input)).code
+}
+
+type TlsProbe = {
+	/** The cert error code, or null when trusted or the handshake never finished. */
+	code: string | null
+	trusted: boolean
+	/** The address the probe connected to. */
+	address: string | null
+}
+
+function probeTls(input: {
 	host: string
 	port: number
 	/** Trust only these CAs instead of Node's defaults. */
 	ca?: Array<string>
 	timeoutMs?: number
-}): Promise<string | null> {
+}): Promise<TlsProbe> {
 	return new Promise((resolve) => {
 		const socket = tls.connect({
 			host: input.host,
@@ -81,14 +97,15 @@ export function checkTlsCertificate(input: {
 			...(isIP(input.host) ? {} : { servername: input.host }),
 			rejectUnauthorized: false,
 		})
-		const done = (code: string | null) => {
+		const done = (code: string | null, trusted = false) => {
+			const address = socket.remoteAddress ?? null
 			socket.destroy()
-			resolve(code)
+			resolve({ code, trusted, address })
 		}
 		socket.setTimeout(input.timeoutMs ?? 5_000, () => done(null))
 		socket.once('error', () => done(null))
 		socket.once('secureConnect', () => {
-			if (socket.authorized) return done(null)
+			if (socket.authorized) return done(null, true)
 			const error = socket.authorizationError as
 				| (Error & { code?: string })
 				| string
@@ -99,41 +116,46 @@ export function checkTlsCertificate(input: {
 				input.host,
 				socket.getPeerCertificate(),
 			) as (Error & { code?: string }) | undefined
-			done(identity?.code ?? code)
+			done(identity?.code ?? code, !identity && !code)
 		})
 	})
 }
 
 /**
- * Why an HTTPS fetch from workerd failed, when a certificate is the reason.
- * Node checks first with its own CAs. When Node trusts the host, the check is
- * repeated with what workerd trusts (the system store plus
- * `extraTrustedCertificates`), because a machine with no system CA store
- * (e.g. a slim Docker image) passes Node's bundled roots but fails in workerd.
+ * Why an HTTPS fetch from workerd failed, when a certificate is the reason,
+ * and the address the host resolved to. Node checks first with its own CAs.
+ * When Node trusts the host, the check is repeated with what workerd trusts
+ * (the system store plus `extraTrustedCertificates`), because a machine with
+ * no system CA store (e.g. a slim Docker image) passes Node's bundled roots
+ * but fails in workerd.
  */
 export async function tlsFailureMessage(input: {
 	host: string
 	port: number
 	trusted?: { node?: Array<string>; workerd?: Array<string> }
-}): Promise<string | null> {
-	const code = await checkTlsCertificate({
+}): Promise<{ message: string | null; address: string | null }> {
+	const node = await probeTls({
 		host: input.host,
 		port: input.port,
 		ca: input.trusted?.node,
 	})
-	if (isCertErrorCode(code)) return certErrorMessage(code, input.host)
-	if (code !== null) return null
+	const none = { message: null, address: node.address }
+	if (isCertErrorCode(node.code)) {
+		return { ...none, message: certErrorMessage(node.code, input.host) }
+	}
+	if (!node.trusted) return none
 	const workerdCas = input.trusted?.workerd ?? workerdTrustedCertificates()
-	if (!workerdCas) return null
-	const systemCode = await checkTlsCertificate({
+	if (!workerdCas) return none
+	const { code } = await probeTls({
 		host: input.host,
 		port: input.port,
 		ca: workerdCas,
 	})
-	if (!isCertErrorCode(systemCode) || !certProblems[systemCode]?.trust) {
-		return null
+	if (!isCertErrorCode(code) || !certProblems[code]?.trust) return none
+	return {
+		...none,
+		message: `HTTPS request to ${input.host} failed: its TLS certificate is not trusted by this machine's system CA certificates (${code}: ${certProblems[code].why}). Kody runs code in workerd, which uses the system certificate store, so the runner's system CA certificates may be missing (for example, no ca-certificates package in a slim Docker image).`,
 	}
-	return `HTTPS request to ${input.host} failed: its TLS certificate is not trusted by this machine's system CA certificates (${systemCode}: ${certProblems[systemCode].why}). Kody runs code in workerd, which uses the system certificate store, so the runner's system CA certificates may be missing (for example, no ca-certificates package in a slim Docker image).`
 }
 
 function workerdTrustedCertificates(): Array<string> | null {
