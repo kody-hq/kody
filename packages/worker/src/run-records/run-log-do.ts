@@ -4511,7 +4511,15 @@ class RunLogBase extends DurableObject<Env> {
 					`INSERT OR IGNORE INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
 					...columns.map((key) => row[key] ?? null),
 				)
-				if (table === 'runs') imported += cursor.rowsWritten > 0 ? 1 : 0
+				if (table !== 'runs' || cursor.rowsWritten === 0) continue
+				imported += 1
+				// The exported marker belongs to the source owner's aggregate.
+				const runId = String(row['id'])
+				this.sql.exec(
+					`UPDATE runs SET counted_location = NULL WHERE id = ?`,
+					runId,
+				)
+				this.syncRunLocationCount(runId)
 			}
 		}
 		return { imported }

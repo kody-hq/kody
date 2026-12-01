@@ -258,3 +258,28 @@ test('kody execute --local begins and finishes a RunLog record that ran on local
 		),
 	).rejects.toThrow('not found')
 })
+
+test('imported runs count on the destination once, even when imported again', async () => {
+	const source = uniqueUserId('import-source')
+	const destination = uniqueUserId('import-destination')
+	await finish(source, { metadata: local })
+	const runs = await runInDurableObject(
+		runLogStub(source),
+		(_instance: RunLog, state) =>
+			state.storage.sql.exec(`SELECT * FROM runs`).toArray(),
+	)
+	await runInDurableObject(
+		runLogStub(destination),
+		async (instance: RunLog) => {
+			expect(await instance.importRunHistory({ runs, logs: [] })).toEqual({
+				imported: 1,
+			})
+			expect(await instance.importRunHistory({ runs, logs: [] })).toEqual({
+				imported: 0,
+			})
+		},
+	)
+	expect(
+		byKey(await loadRunLocationCounts({ env, userId: destination })),
+	).toEqual({ 'local|success||': 1 })
+})
