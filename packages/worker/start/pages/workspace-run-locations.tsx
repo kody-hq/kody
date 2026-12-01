@@ -32,6 +32,7 @@ const fallbackPhrase = {
 	offline: 'was offline',
 	busy: 'was busy',
 	declined: 'declined',
+	unavailable: 'was unavailable',
 } as const
 
 function plural(count: number, one: string, many: string) {
@@ -41,13 +42,13 @@ function plural(count: number, one: string, many: string) {
 /** Caption under the rows; wording depends on contexts and --local runs. */
 export function runLocationsCaption(locations: RunLocations) {
 	const runs = plural(locations.totalRuns, 'top-level run', 'top-level runs')
-	if (locations.hasContexts) {
+	if (locations.hasContexts || locations.contexts.some((row) => row.runs > 0)) {
 		return `${runs}. Contexts are listed by how many ran there. Kody cloud is always last.`
 	}
-	if (locations.local.runs > 0) {
-		return `${runs} on Kody cloud and CLI --local. Add an execution context to run on a machine of yours.`
-	}
-	return `${runs} on Kody cloud. Add an execution context to run on a machine of yours.`
+	const where =
+		locations.local.runs > 0 ? 'Kody cloud and CLI --local' : 'Kody cloud'
+	if (locations.contextsUnavailable) return `${runs} on ${where}.`
+	return `${runs} on ${where}. Add an execution context to run on a machine of yours.`
 }
 
 function rowHref(row: RunLocationRow, orgSlug: string) {
@@ -204,14 +205,54 @@ function LocalCallout() {
 	)
 }
 
+function RunLocationsHeader() {
+	return (
+		<div css={dashboardHeaderCss}>
+			<h2 id="where-runs-happened" css={dashboardHeadingCss}>
+				{renderIcon('server')} Where runs happened
+				<Button
+					type="button"
+					variant="ghost"
+					size="xs"
+					iconOnly
+					aria-label="How runs are counted"
+					aria-describedby="where-runs-happened-counts"
+				>
+					{renderIcon('information')}
+					<Tooltip id="where-runs-happened-counts" side="bottom" align="start">
+						{runLocationsCountsTooltip}
+					</Tooltip>
+				</Button>
+			</h2>
+			<span css={mutedCss}>Last 7 days · UTC</span>
+		</div>
+	)
+}
+
 /** Overview "Where runs happened": contexts by volume, then --local, then cloud. */
 export function WorkspaceRunLocations(props: {
-	locations: RunLocations
+	locations: RunLocations | null
 	orgSlug: string
 }) {
 	// Only the desktop shell can register the machine it runs on.
 	const desktop = useDesktopMachine() != null
-	return <RunLocationsPanel {...props} desktop={desktop} />
+	if (!props.locations) {
+		return (
+			<section css={dashboardPanelCss} aria-labelledby="where-runs-happened">
+				<RunLocationsHeader />
+				<p css={captionCss} data-run-locations-unavailable="">
+					Run locations could not load. Refresh to try again.
+				</p>
+			</section>
+		)
+	}
+	return (
+		<RunLocationsPanel
+			locations={props.locations}
+			orgSlug={props.orgSlug}
+			desktop={desktop}
+		/>
+	)
 }
 
 export function RunLocationsPanel({
@@ -238,31 +279,9 @@ export function RunLocationsPanel({
 	}
 	return (
 		<section css={dashboardPanelCss} aria-labelledby="where-runs-happened">
-			<div css={dashboardHeaderCss}>
-				<h2 id="where-runs-happened" css={dashboardHeadingCss}>
-					{renderIcon('server')} Where runs happened
-					<Button
-						type="button"
-						variant="ghost"
-						size="xs"
-						iconOnly
-						aria-label="How runs are counted"
-						aria-describedby="where-runs-happened-counts"
-					>
-						{renderIcon('information')}
-						<Tooltip
-							id="where-runs-happened-counts"
-							side="bottom"
-							align="start"
-						>
-							{runLocationsCountsTooltip}
-						</Tooltip>
-					</Button>
-				</h2>
-				<span css={mutedCss}>Last 7 days · UTC</span>
-			</div>
+			<RunLocationsHeader />
 			<div css={bodyCss}>
-				{locations.hasContexts ? null : (
+				{locations.hasContexts || locations.contextsUnavailable ? null : (
 					<NoContextsCallout orgSlug={orgSlug} desktop={desktop} />
 				)}
 				{visible.length ? (

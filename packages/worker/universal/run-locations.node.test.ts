@@ -137,3 +137,45 @@ test('the danger threshold starts at exactly 10%', () => {
 	expect(runLocationErrorRate({ runs: 10, errors: 1 })).toBe(0.1)
 	expect(runLocationErrorRate({ runs: 0, errors: 0 })).toBe(0)
 })
+
+test('fallback reasons without their own wording read as unavailable', () => {
+	const locations = buildRunLocations({
+		contexts: [{ id: 'ctx-a', name: 'alpha', offline: false }],
+		counts: [
+			count('cloud', 2, { fallbackFrom: 'ctx-a', fallbackReason: 'timeout' }),
+		],
+	})
+	expect(locations.contexts[0]).toMatchObject({
+		fellBackToCloud: 2,
+		fallbackReason: 'unavailable',
+	})
+	expect(locations.cloud.fallbackReason).toBe('unavailable')
+})
+
+test('retired contexts keep their fallbacks regardless of row order', () => {
+	const locations = buildRunLocations({
+		contexts: [],
+		counts: [
+			count('cloud', 3, { fallbackFrom: 'ctx-gone', fallbackReason: 'busy' }),
+			count('context:ctx-gone', 1, { name: 'retired' }),
+		],
+	})
+	expect(locations.contexts[0]).toMatchObject({
+		name: 'retired',
+		runs: 1,
+		fellBackToCloud: 3,
+		fallbackReason: 'busy',
+	})
+	expect(locations.cloud.fallbackFromName).toBe('retired')
+})
+
+test('an unreadable context list is not treated as no contexts', () => {
+	const locations = buildRunLocations({
+		contexts: null,
+		counts: [count('cloud', 2)],
+	})
+	expect(locations).toMatchObject({
+		hasContexts: false,
+		contextsUnavailable: true,
+	})
+})

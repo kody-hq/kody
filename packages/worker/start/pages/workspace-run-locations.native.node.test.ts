@@ -8,6 +8,7 @@ import {
 import { renderStartPage } from '../test-support/render-start-page.ts'
 import {
 	RunLocationsPanel,
+	WorkspaceRunLocations,
 	runLocationsCaption,
 	runLocationsCountsTooltip,
 } from './workspace-run-locations.tsx'
@@ -191,5 +192,33 @@ test('captions match the approved copy', () => {
 	const base = buildRunLocations({ contexts: [], counts: [count('cloud', 1)] })
 	expect(runLocationsCaption(base)).toBe(
 		'1 top-level run on Kody cloud. Add an execution context to run on a machine of yours.',
+	)
+})
+
+test('unreadable location counts show an unavailable state, not zero totals', async () => {
+	const html = await renderStartPage(
+		jsx(WorkspaceRunLocations, { locations: null, orgSlug: 'acme' }),
+		'/@acme/-/overview',
+	)
+	expect(html).toContain('Where runs happened')
+	expect(html).toContain('data-run-locations-unavailable')
+	expect(html).not.toContain('Kody cloud is always last')
+	expect(html).not.toContain('data-run-locations-callout')
+})
+
+test('an unreadable context list hides the setup call-out and advice', async () => {
+	const { html } = await render({ contexts: null, counts: [count('cloud', 2)] })
+	expect(html).not.toContain('data-run-locations-callout')
+	expect(html).toContain('2 top-level runs on Kody cloud.')
+	expect(html).not.toContain('Add an execution context')
+})
+
+test('retired contexts with runs still use the context caption', () => {
+	const locations = buildRunLocations({
+		contexts: [],
+		counts: [count('context:ctx-gone', 2, { name: 'retired' })],
+	})
+	expect(runLocationsCaption(locations)).toBe(
+		'2 top-level runs. Contexts are listed by how many ran there. Kody cloud is always last.',
 	)
 })

@@ -22,7 +22,7 @@ export type RegisteredRunContext = {
 	offline: boolean
 }
 
-type RunLocationFallbackReason = 'offline' | 'busy' | 'declined'
+type RunLocationFallbackReason = 'offline' | 'busy' | 'declined' | 'unavailable'
 
 export type RunLocationRow = {
 	kind: 'context' | 'local' | 'cloud'
@@ -47,6 +47,8 @@ export type RunLocations = {
 	/** Registered contexts plus any that still have runs, most runs first. */
 	contexts: Array<RunLocationRow>
 	hasContexts: boolean
+	/** The registered context list could not be read, so setup advice is hidden. */
+	contextsUnavailable: boolean
 	local: RunLocationRow
 	cloud: RunLocationRow
 	/** Largest row across every context, local, and cloud. */
@@ -82,16 +84,18 @@ function emptyRow(
 function fallbackReason(reason: string): RunLocationFallbackReason {
 	if (reason === 'busy') return 'busy'
 	if (reason === 'rejected' || reason === 'paused') return 'declined'
-	return 'offline'
+	if (reason === 'offline') return 'offline'
+	return 'unavailable'
 }
 
 /** Folds aggregate rows and registered contexts into the Overview model. */
 export function buildRunLocations(input: {
 	counts: Array<RunLocationCount>
-	contexts: Array<RegisteredRunContext>
+	/** `null` when the registered context list could not be read. */
+	contexts: Array<RegisteredRunContext> | null
 }): RunLocations {
 	const contexts = new Map<string, RunLocationRow>()
-	for (const context of input.contexts) {
+	for (const context of input.contexts ?? []) {
 		contexts.set(context.id, {
 			...emptyRow('context', context.id, context.name),
 			offline: context.offline,
@@ -104,6 +108,11 @@ export function buildRunLocations(input: {
 			contexts.set(id, row)
 		}
 		return row
+	}
+	for (const count of input.counts) {
+		if (count.ranOn.startsWith('context:')) {
+			contextRow(count.ranOn.slice('context:'.length), count.name)
+		}
 	}
 	const local = emptyRow('local', 'local', 'CLI --local')
 	const cloud = emptyRow('cloud', 'cloud', 'Kody cloud')
@@ -152,7 +161,8 @@ export function buildRunLocations(input: {
 	return {
 		totalRuns: all.reduce((sum, row) => sum + row.runs, 0),
 		contexts: sorted,
-		hasContexts: input.contexts.length > 0,
+		hasContexts: (input.contexts?.length ?? 0) > 0,
+		contextsUnavailable: input.contexts === null,
 		local,
 		cloud,
 		maxRuns: Math.max(0, ...all.map((row) => row.runs)),

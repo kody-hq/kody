@@ -41,14 +41,15 @@ export type OverviewRunHistory = {
 	charts: WorkspaceRunCharts
 	summary: AccountActivitySummary
 	runs: Array<AccountActivityRunListItem>
-	locations: RunLocations
+	/** `null` when the location counts could not be read. */
+	locations: RunLocations | null
 }
 
 /** The org's registered execution contexts with live online state. */
 async function loadRegisteredRunContexts(input: {
 	env: Env
 	orgId: string
-}): Promise<Array<RegisteredRunContext>> {
+}): Promise<Array<RegisteredRunContext> | null> {
 	try {
 		const rows = await listLiveOrgExecutionContexts(
 			input.env.APP_DB,
@@ -63,7 +64,7 @@ async function loadRegisteredRunContexts(input: {
 		)
 	} catch (error) {
 		reportHandledError('overview-run-locations-contexts', error)
-		return []
+		return null
 	}
 }
 
@@ -113,7 +114,14 @@ export async function loadOverviewRunHistory(input: {
 			limit: overviewRecentRunsLimit,
 		}),
 		loadWorkspaceRunCharts({ env: input.env, userId: input.userId, now }),
-		loadRunLocationCounts({ env: input.env, userId: input.userId, now }),
+		loadRunLocationCounts({
+			env: input.env,
+			userId: input.userId,
+			now,
+		}).catch((error: unknown) => {
+			reportHandledError('overview-run-locations-counts', error)
+			return null
+		}),
 		loadRegisteredRunContexts({ env: input.env, orgId: input.userId }),
 	])
 	const chartTotals = overviewExecutionTotals(charts)
@@ -130,6 +138,8 @@ export async function loadOverviewRunHistory(input: {
 		runs: page.runs
 			.slice(0, overviewRecentRunsLimit)
 			.map(toActivityRunListItem),
-		locations: buildRunLocations({ counts: locationCounts, contexts }),
+		locations: locationCounts
+			? buildRunLocations({ counts: locationCounts, contexts })
+			: null,
 	}
 }
