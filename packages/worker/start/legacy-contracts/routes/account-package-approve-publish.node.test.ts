@@ -185,3 +185,36 @@ test('approve-publish lists each publish check failure for a commit that cannot 
 	expect(html).toContain('credentials')
 	expect(html).toContain('Credential stamp publish gate')
 })
+
+test('protected merge-request checks explain when checks run and preserve real results', async () => {
+	const protectedRefusal = await renderToString(
+		jsx(PublishChecksPanel, {
+			state: {
+				status: 'unavailable',
+				error:
+					'This package is protected. Open a merge request to publish changes: https://kody.test/merge-requests',
+			},
+			locked: true,
+		}),
+		approvePublishHref,
+	)
+	expect(protectedRefusal).toContain(
+		'data-testid="approve-publish-checks-protected"',
+	)
+	expect(protectedRefusal).toContain(
+		'Checks run on the merge result when you merge.',
+	)
+
+	const realFailure = await renderToString(
+		jsx(PublishChecksPanel, {
+			state: {
+				status: 'failed',
+				failedChecks: [{ kind: 'credentials', message: 'Check failed.' }],
+			},
+			locked: true,
+		}),
+		approvePublishHref,
+	)
+	expect(realFailure).toContain('data-testid="approve-publish-checks-failed"')
+	expect(realFailure).toContain('Check failed.')
+})
