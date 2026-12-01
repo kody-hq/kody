@@ -1216,3 +1216,36 @@ test('search tool batch sends repeated guide metadata once so requested sections
 		}),
 	])
 })
+
+test('ranked search starts Waiting and onboarding beside ranking instead of after it', async () => {
+	vi.clearAllMocks()
+	consoleWarn.mockImplementation(() => {})
+	mockModule.deriveWaitingItemsForStableUser.mockResolvedValue([])
+	let releaseRegistry = () => {}
+	const registryGate = new Promise<void>((resolve) => {
+		releaseRegistry = resolve
+	})
+	const handler = await getSearchHandler()
+	const realRegistry =
+		mockModule.getCapabilityRegistryForContext.getMockImplementation()
+	mockModule.getCapabilityRegistryForContext.mockImplementationOnce(
+		async (...args: Array<unknown>) => {
+			await registryGate
+			return realRegistry
+				? await (realRegistry as (...a: Array<unknown>) => unknown)(...args)
+				: undefined
+		},
+	)
+	const pending = handler({
+		query: 'search docs',
+		conversationId: 'conv-nudges-concurrent',
+	})
+	await vi.waitFor(() => {
+		expect(mockModule.deriveWaitingItemsForStableUser).toHaveBeenCalled()
+		expect(mockModule.buildOnboardingSearchNotice).toHaveBeenCalled()
+	})
+	releaseRegistry()
+	const response = await pending
+	expect(response.isError).toBeUndefined()
+	expect(resultOf(response).matches.length).toBeGreaterThan(0)
+})

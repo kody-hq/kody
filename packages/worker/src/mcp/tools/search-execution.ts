@@ -92,13 +92,19 @@ export async function executeSearchList(
 				})
 			: Promise.resolve('free')
 	const rateLimitStart = performance.now()
-	// Abuse ceiling only (not an entitlement): reject before embeddings / Jev.
-	await consumeSearchRateLimit({
+	// Abuse ceiling only (not an entitlement). The atomic check-and-record
+	// overlaps the username and identity reads below and is awaited before
+	// any embedding or Jev spend, so an over-limit caller is still rejected.
+	const rateLimitPromise = consumeSearchRateLimit({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		email: entitlementEmail,
+	}).finally(() => {
+		phaseTimings.rateLimitMs = elapsedMs(rateLimitStart)
 	})
-	phaseTimings.rateLimitMs = elapsedMs(rateLimitStart)
+	// Observed below; this only keeps an early identity failure from leaving
+	// the rate-limit rejection unhandled.
+	rateLimitPromise.catch(() => {})
 	const domainFilter = input.domain?.trim() || undefined
 	const usernameStart = performance.now()
 	// Team-bound search must label packages with the org slug, not the actor
@@ -157,6 +163,7 @@ export async function executeSearchList(
 	}
 	// Includes the exact-identity registry preload so it is not unaccounted.
 	phaseTimings.identityResolutionMs = elapsedMs(identityStart)
+	await rateLimitPromise
 	const memoryContextRetrievalQuery = buildMemoryRetrievalQuery(
 		input.memoryContext,
 	)

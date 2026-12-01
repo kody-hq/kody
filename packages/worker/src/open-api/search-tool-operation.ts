@@ -31,6 +31,7 @@ export const searchToolOperationDefinition: NativeApiOperationDefinition = {
 			env: ctx.env,
 			callerContext: ctx.callerContext,
 			args,
+			...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
 		})
 		return { ...result, isError: result.isError ?? false }
 	},

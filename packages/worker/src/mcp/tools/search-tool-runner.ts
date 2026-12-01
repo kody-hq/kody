@@ -119,6 +119,16 @@ function resolveListGuidance(input: {
 	})
 }
 
+/**
+ * Users this isolate stamped first_search_at for, with the UTC day of the
+ * claim. After a confirmed claim the guarded UPDATE is a no-op and
+ * `touchLastActiveAt` writes at most once per UTC day, so a same-day repeat
+ * skips both D1 round trips. Only a confirmed claim is remembered: a failed
+ * claim reports false too, and the next search must retry it.
+ */
+const firstSearchStampedDayByUserId = new Map<string, string>()
+const maxFirstSearchStampedUsers = 1_000
+
 async function stampFirstSearchIfAuthenticated(
 	env: Env,
 	userId: OwnerId | null,
@@ -126,11 +136,20 @@ async function stampFirstSearchIfAuthenticated(
 	if (!userId) return
 	const db = env.APP_DB
 	if (!db) return
+	const today = new Date().toISOString().slice(0, 10)
+	if (firstSearchStampedDayByUserId.get(userId) === today) return
 	// Await the write. List-mode search builds the leftover-steps notice in
 	// the same request, and waitUntil would leave first_search_at unset so
 	// the notice still says Step 2 is left after this search completed it.
 	try {
-		await stampFirstSearch(db, { stableUserId: userId }, env)
+		const claimed = await stampFirstSearch(db, { stableUserId: userId }, env)
+		if (!claimed) return
+		firstSearchStampedDayByUserId.delete(userId)
+		firstSearchStampedDayByUserId.set(userId, today)
+		if (firstSearchStampedDayByUserId.size > maxFirstSearchStampedUsers) {
+			const oldest = firstSearchStampedDayByUserId.keys().next().value
+			if (oldest !== undefined) firstSearchStampedDayByUserId.delete(oldest)
+		}
 	} catch (error: unknown) {
 		console.warn('activation-stamp-search-failed', error)
 	}
@@ -255,6 +274,80 @@ async function runSearchToolWithoutGuestBlock(input: {
 	const searchSpan = async (signal: AbortSignal) => {
 		const query = trimmedQuery
 		if (!args.entity) {
+			// Nudges run beside ranking under their own budgets so they never
+			// add to the ranked answer. The stamp is still awaited (before the
+			// onboarding notice reads it) so first_search_at always lands.
+			const onboardingNoticeConversationIds = Array.isArray(
+				statefulAgent.state?.onboardingNoticeConversationIds,
+			)
+				? (statefulAgent.state?.onboardingNoticeConversationIds ?? [])
+				: []
+			const onboardingNoticeLastShownAtMs =
+				typeof statefulAgent.state?.onboardingNoticeLastShownAtMs === 'number'
+					? statefulAgent.state.onboardingNoticeLastShownAtMs
+					: null
+			const withinNoticeCooldown =
+				onboardingNoticeLastShownAtMs !== null &&
+				Date.now() - onboardingNoticeLastShownAtMs < onboardingNoticeCooldownMs
+			const considerOnboardingNotice =
+				personOwnerId !== null &&
+				!withinNoticeCooldown &&
+				!onboardingNoticeConversationIds.includes(conversationId)
+			const stampAndOnboardingPromise = (async () => {
+				const stampStart = performance.now()
+				await stampFirstSearchIfAuthenticated(env, personOwnerId)
+				endToEndPhaseTimings.firstSearchStampMs = elapsedMs(stampStart)
+				const onboardingStart = performance.now()
+				try {
+					if (!considerOnboardingNotice) return null
+					const settlement = await settleWithBudget(
+						buildOnboardingSearchNotice({
+							env,
+							userId: personalOrgOwnerId ?? personOwnerId,
+							personId: personOwnerId,
+							baseUrl,
+						}),
+						SEARCH_ONBOARDING_NOTICE_BUDGET_MS,
+					)
+					if (settlement.timedOut) {
+						endToEndPhaseTimings.onboardingNoticeTimedOut = true
+					}
+					return settlement.ok ? settlement.value : null
+				} finally {
+					endToEndPhaseTimings.onboardingNoticeMs = elapsedMs(onboardingStart)
+				}
+			})().catch((error: unknown) => {
+				reportHandledError('search-tool-onboarding-notice', error)
+				return null
+			})
+			const mayInjectWaiting =
+				personOwnerId !== null &&
+				trimmedQuery.length > 0 &&
+				!domainFilter &&
+				Boolean(callerUserId)
+			const waitingStart = performance.now()
+			const waitingPromise = mayInjectWaiting
+				? settleWithBudget(
+						deriveWaitingItemsForStableUser({
+							env: env,
+							personId: callerUserId!,
+							orgId: callerContext.request?.org.id ?? null,
+							email: callerContext.user?.email ?? '',
+						}),
+						SEARCH_WAITING_ITEMS_BUDGET_MS,
+					)
+						.then((waiting) => {
+							endToEndPhaseTimings.waitingItemsMs = elapsedMs(waitingStart)
+							if (waiting.timedOut) {
+								endToEndPhaseTimings.waitingItemsTimedOut = true
+							}
+							return waiting
+						})
+						.catch((error: unknown) => {
+							reportHandledError('search-tool-waiting-items', error)
+							return null
+						})
+				: Promise.resolve(null)
 			const execution = await executeSearchList({
 				env: env,
 				callerContext,
@@ -273,97 +366,39 @@ async function runSearchToolWithoutGuestBlock(input: {
 			warnings = execution.warnings
 			Object.assign(endToEndPhaseTimings, execution.phaseTimings)
 			signal.throwIfAborted()
-			const stampStart = performance.now()
-			await stampFirstSearchIfAuthenticated(env, personOwnerId)
-			endToEndPhaseTimings.firstSearchStampMs = elapsedMs(stampStart)
 			const structuredWarnings = [...warnings]
-			const onboardingStart = performance.now()
-			const onboardingNoticeConversationIds = Array.isArray(
-				statefulAgent.state?.onboardingNoticeConversationIds,
-			)
-				? (statefulAgent.state?.onboardingNoticeConversationIds ?? [])
-				: []
-			const onboardingNoticeLastShownAtMs =
-				typeof statefulAgent.state?.onboardingNoticeLastShownAtMs === 'number'
-					? statefulAgent.state.onboardingNoticeLastShownAtMs
-					: null
-			const withinNoticeCooldown =
-				onboardingNoticeLastShownAtMs !== null &&
-				Date.now() - onboardingNoticeLastShownAtMs < onboardingNoticeCooldownMs
-			const considerOnboardingNotice =
-				personOwnerId !== null &&
-				!withinNoticeCooldown &&
-				!onboardingNoticeConversationIds.includes(conversationId)
-			if (considerOnboardingNotice) {
-				const settlement = await settleWithBudget(
-					buildOnboardingSearchNotice({
-						env,
-						userId: personalOrgOwnerId ?? personOwnerId,
-						personId: personOwnerId,
-						baseUrl,
-					}),
-					SEARCH_ONBOARDING_NOTICE_BUDGET_MS,
-				)
-				if (settlement.timedOut) {
-					endToEndPhaseTimings.onboardingNoticeTimedOut = true
-				}
-				signal.throwIfAborted()
-				if (settlement.ok && settlement.value) {
-					structuredWarnings.push(settlement.value)
-					if (typeof statefulAgent.setState === 'function') {
-						statefulAgent.setState({
-							...statefulAgent.state,
-							onboardingNoticeConversationIds: [
-								...onboardingNoticeConversationIds,
-								conversationId,
-							].slice(-maxOnboardingNoticeConversationIds),
-							onboardingNoticeLastShownAtMs: Date.now(),
-						})
-					}
+			const onboardingNotice = await stampAndOnboardingPromise
+			signal.throwIfAborted()
+			if (onboardingNotice) {
+				structuredWarnings.push(onboardingNotice)
+				if (typeof statefulAgent.setState === 'function') {
+					statefulAgent.setState({
+						...statefulAgent.state,
+						onboardingNoticeConversationIds: [
+							...onboardingNoticeConversationIds,
+							conversationId,
+						].slice(-maxOnboardingNoticeConversationIds),
+						onboardingNoticeLastShownAtMs: Date.now(),
+					})
 				}
 			}
-			endToEndPhaseTimings.onboardingNoticeMs = elapsedMs(onboardingStart)
 			const returnsDomainIndex =
 				execution.result.matches.length > 0 &&
 				execution.result.matches.every((match) => match.type === 'domain')
-			const shouldInjectWaiting =
-				personOwnerId !== null &&
-				trimmedQuery.length > 0 &&
-				!domainFilter &&
-				!returnsDomainIndex
-			const waitingStart = performance.now()
 			let waitingMarkdown: string | null = null
 			let waitingStructured: ReturnType<typeof toSearchWaitingStructured> = null
-			if (shouldInjectWaiting && callerUserId) {
-				try {
-					const waiting = await settleWithBudget(
-						deriveWaitingItemsForStableUser({
-							env: env,
-							personId: callerUserId,
-							orgId: callerContext.request?.org.id ?? null,
-							email: callerContext.user?.email ?? '',
-						}),
-						SEARCH_WAITING_ITEMS_BUDGET_MS,
-					)
-					if (waiting.timedOut) endToEndPhaseTimings.waitingItemsTimedOut = true
-					if (waiting.ok) {
-						const origin = baseUrl.replace(/\/+$/, '')
-						waitingMarkdown = formatSearchWaitingMarkdown({
-							items: waiting.value,
-							origin,
-						})
-						waitingStructured = toSearchWaitingStructured({
-							items: waiting.value,
-							origin,
-						})
-					}
-				} catch (error) {
-					reportHandledError('search-tool-waiting-items', error)
-					waitingMarkdown = null
-					waitingStructured = null
-				}
+			const waiting = await waitingPromise
+			if (!returnsDomainIndex && waiting?.ok) {
+				const origin = baseUrl.replace(/\/+$/, '')
+				waitingMarkdown = formatSearchWaitingMarkdown({
+					items: waiting.value,
+					origin,
+				})
+				waitingStructured = toSearchWaitingStructured({
+					items: waiting.value,
+					origin,
+				})
 			}
-			endToEndPhaseTimings.waitingItemsMs = elapsedMs(waitingStart)
 			let appStartersMarkdown: string | null = null
 			let appStartersStructured: SearchAppStartersStructured | null = null
 			if (!domainFilter && isAppCreationSearchQuery(trimmedQuery)) {
