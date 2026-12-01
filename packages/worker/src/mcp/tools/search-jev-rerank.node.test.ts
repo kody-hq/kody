@@ -8,6 +8,7 @@ import {
 	jevSearchNecessityMediumPoolMax,
 	jevSearchNecessitySmallPoolMax,
 	jevSearchNecessityTightScoreGap,
+	jevSearchNecessityWideScoreGap,
 	jevSearchNecessityViewSize,
 	jevSearchWideRecallLimit,
 	jevSearchScoreBudgetMs,
@@ -748,8 +749,14 @@ test('rerankSearchCandidatesWithJev skips free plan and clear small pools', asyn
 			final: 1 - index * (jevSearchNecessityTightScoreGap / 2),
 		},
 	}))
-	expect(evaluateJevSearchNecessity(tightMedium)).toEqual({ run: true })
-	expect(evaluateJevSearchNecessity(makeCandidates(21))).toEqual({ run: true })
+	expect(evaluateJevSearchNecessity(tightMedium)).toEqual({
+		run: true,
+		reason: 'tight-gap',
+	})
+	expect(evaluateJevSearchNecessity(makeCandidates(21))).toEqual({
+		run: true,
+		reason: 'large-pool',
+	})
 })
 
 function withFinalScores(
@@ -766,7 +773,7 @@ test('necessity judges the 15-wide view, so a clear winner skips Jev even with a
 	const run = vi.fn()
 	const widePool = withFinalScores(
 		makeCandidates(jevSearchWideRecallLimit),
-		(index) => (index === 0 ? 2 : 0.5 - index * 0.001),
+		(index) => (index === 0 ? 0.68 : 0.5 - index * 0.001),
 	)
 	expect(jevSearchNecessityViewSize).toBe(15)
 	const result = await rerank(run, { candidates: widePool, limit: 15 })
@@ -808,11 +815,38 @@ test('necessity runs Jev on a tight or mixed 15-wide view and scores the wider r
 	const mixedRun = vi.fn(answerAll)
 	const mixed = withFinalScores(
 		makeCandidates(jevSearchWideRecallLimit),
-		(index) => (index === 0 ? 2 : 0.5 - index * 0.001),
+		(index) => (index === 0 ? 0.68 : 0.5 - index * 0.001),
 	).map((candidate, index) =>
 		index === 1 ? { ...candidate, type: 'guide' as const } : candidate,
 	)
 	const mixedResult = await rerank(mixedRun, { candidates: mixed, limit: 15 })
 	expect(mixedResult.outcome).toBe('applied')
 	expect(mixedRun).toHaveBeenCalled()
+})
+
+test('evaluateJevSearchNecessity: mixed kinds run Jev only when the top gap is not wide', () => {
+	const mixedWithGap = (gap: number) =>
+		makeCandidates(12).map((candidate, index) => ({
+			...candidate,
+			type: index === 1 ? ('package' as const) : candidate.type,
+			scoreComponents: {
+				...candidate.scoreComponents,
+				final: index === 0 ? 0.5 + gap : 0.5 - index * 0.01,
+			},
+		}))
+	expect(
+		evaluateJevSearchNecessity(mixedWithGap(jevSearchNecessityWideScoreGap)),
+	).toEqual({ run: false, outcome: 'skipped-clear-winner' })
+	expect(
+		evaluateJevSearchNecessity(
+			mixedWithGap(
+				(jevSearchNecessityTightScoreGap + jevSearchNecessityWideScoreGap) / 2,
+			),
+		),
+	).toEqual({ run: true, reason: 'mixed-kinds' })
+	expect(
+		evaluateJevSearchNecessity(
+			mixedWithGap(jevSearchNecessityTightScoreGap / 2),
+		),
+	).toEqual({ run: true, reason: 'tight-gap' })
 })
