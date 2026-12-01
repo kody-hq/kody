@@ -39302,7 +39302,7 @@ export const capabilityManifest = {
 				{
 					"name": "executionContextUpdate",
 					"domain": "executionContexts",
-					"description": "Rename an execution context or change its grant (files, egress, Kody API runtime allowlist, limits), or turn host commands off (`grant.commands.enabled: false`; turning them on happens only on the machine). Every run on a context uses its requester's credentials exactly as in Kody cloud (requests leave from Kody cloud, so values never reach the machine). Needs Contribute or Manage on it.",
+					"description": "Rename an execution context or change its grant (files, egress, Kody API runtime allowlist, limits), or turn host commands off (`grant.commands.enabled: false`; turning them on happens only on the machine). Every run on a context uses its requester's credentials exactly as in Kody cloud (requests leave from Kody cloud, so values never reach the machine). Needs Contribute or Manage on it; changing `limits.maxConcurrent` needs Manage.",
 					"keywords": [
 						"execution context",
 						"grant",
@@ -40500,7 +40500,7 @@ export const capabilityManifest = {
 				{
 					"name": "executionContextDaemonConfig",
 					"domain": "executionContexts",
-					"description": "Change daemon config remotely: max_concurrent caps runs at once (a server limit, works while offline; the daemon uses the lower of it and its local setting) and auto_update turns automatic CLI updates on or off (needs the daemon online). Host folders and turning host commands on stay machine-side. Omit both to read the current values. Needs the operator or Manage on it.",
+					"description": "Change daemon config remotely: max_concurrent sets how many runs the daemon takes at once (stored by Kody, works while offline; a running daemon applies it live with no restart and runs in flight keep running) and auto_update turns automatic CLI updates on or off (needs the daemon online). Host folders and turning host commands on stay machine-side. Omit both to read the current values. Needs the operator or Manage on it.",
 					"keywords": [
 						"execution context",
 						"daemon",

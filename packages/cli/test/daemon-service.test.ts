@@ -49,7 +49,6 @@ function unitInput(
 		apiUrl,
 		program,
 		paths: service.servicePaths({ apiUrl, ecid, manager }),
-		maxConcurrent: 3,
 		platform:
 			manager === 'systemd'
 				? 'linux'
@@ -94,7 +93,7 @@ test('the systemd unit restarts on crashes, not on a revoke, and holds no secret
 	)
 	assert.match(
 		unit,
-		/ExecStart=".*node(?:\.exe)?" ".*bin\.js" "daemon" "--context" "ec_unit" "--api-url" "https:\/\/api\.kody\.test" "--max-concurrent" "3"/,
+		/ExecStart=".*node(?:\.exe)?" ".*bin\.js" "daemon" "--context" "ec_unit" "--api-url" "https:\/\/api\.kody\.test"$/m,
 	)
 	assertNoSecrets(unit)
 	assert.deepEqual(service.programInUnit(unit, 'systemd'), {
@@ -767,7 +766,6 @@ async function daemonInput(fetchFn: typeof fetch) {
 			ecid: 'ec_test',
 			privateKey: await importContextKey(privateKeyJwk),
 			serverKeys: [],
-			maxConcurrent: 1,
 			client: { name: 'kody-cli', version: '0.0.0' },
 			capabilities: {},
 			execute: async () => ({ isError: false }),
@@ -832,7 +830,7 @@ test('a drained daemon does not connect again', async () => {
 	assert.equal(calls, 0)
 })
 
-test('repair keeps --max-concurrent from a systemd unit, a LaunchAgent plist, and a logon task script', () => {
+test('service units carry no --max-concurrent: Kody sets the run limit', () => {
 	for (const manager of ['systemd', 'launchd', 'taskscheduler'] as const) {
 		const text =
 			manager === 'systemd'
@@ -840,9 +838,8 @@ test('repair keeps --max-concurrent from a systemd unit, a LaunchAgent plist, an
 				: manager === 'launchd'
 					? service.launchdPlist(unitInput(manager))
 					: service.taskSchedulerScript(unitInput(manager))
-		assert.equal(serviceCommands.maxConcurrentInUnit(text), 3, manager)
+		assert.doesNotMatch(text, /max-concurrent/, manager)
 	}
-	assert.equal(serviceCommands.maxConcurrentInUnit(null), undefined)
 })
 
 test('a passphrase context refuses --key-storage keyring for a service', async () => {

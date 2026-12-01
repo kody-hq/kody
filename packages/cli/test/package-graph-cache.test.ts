@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { maxConcurrentRuns } from '../src/execution-context/commands.ts'
 import { createPackageGraphCache } from '../src/execution-context/package-graph-cache.ts'
 import type { LocalPackageGraph } from '../src/local-package-graph.ts'
 
@@ -58,14 +57,4 @@ test('the cache is bounded and evicts the least recently used graph', () => {
 	assert.equal(cache.slot(code(2)).get(), undefined)
 	assert.ok(cache.slot(code(1)).get())
 	assert.ok(cache.slot(code(3)).get())
-})
-
-test('max concurrent runs defaults to 2 and rejects values outside 1..cap', () => {
-	assert.equal(maxConcurrentRuns(undefined), 2)
-	assert.equal(maxConcurrentRuns(''), 2)
-	assert.equal(maxConcurrentRuns('1'), 1)
-	assert.equal(maxConcurrentRuns('4'), 4)
-	for (const bad of ['0', '-1', '1.5', 'two', '1000']) {
-		assert.throws(() => maxConcurrentRuns(bad), /--max-concurrent/)
-	}
 })

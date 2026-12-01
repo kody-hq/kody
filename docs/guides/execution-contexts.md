@@ -329,10 +329,10 @@ A run can also pick where it goes:
 
 ## Busy machines
 
-The machine decides how many runs it takes at once:
-`kody daemon --max-concurrent <n>` or the `KODY_CONTEXT_MAX_CONCURRENT`
-environment variable, from 1 to 8 (default 2). A shared context's grant can
-lower that limit for other people but never raise it.
+Kody decides how many runs a machine takes at once:
+`kody daemon config set max-concurrent <n>` or `executionContextDaemonConfig`
+with `max_concurrent`, from 1 to 8 (default 2). A running daemon applies a
+change live, with no restart, and runs in flight keep running.
 
 When every slot is taken, the machine is busy, and busy works like offline: the
 run moves to the next chain entry or Kody cloud. A run that named one `context`

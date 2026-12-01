@@ -8,6 +8,7 @@ import {
 	ecpProtocolVersion,
 	importEd25519PublicKey,
 	ecpDefaultGrant,
+	ecpMaxConcurrentRunsCap,
 	ecpHostOperatorOnlyFeature,
 	ecpTypeScriptSourceFeature,
 	ecpRunStartAckFeature,
@@ -124,7 +125,6 @@ type DaemonInput = {
 	ecid: string
 	privateKey: EcpCryptoKey
 	serverKeys: Array<EcpPublishedKey>
-	maxConcurrent: number
 	client: { name: string; version: string }
 	capabilities: Record<string, unknown>
 	execute: ContextRunExecutor
@@ -148,8 +148,11 @@ type DaemonInput = {
 	/** While draining, keeps the connection open while this returns true (auto-update waits for background commands). */
 	drainHold?: () => boolean
 	drainHoldPollMs?: number
-	/** Updated with the runs this daemon holds, so callers can wait for idle. */
-	activity?: { runs: number }
+	/**
+	 * Updated with the runs this daemon holds, so callers can wait for idle,
+	 * and with the run limit Kody's grant set (`kody daemon config`).
+	 */
+	activity?: { runs: number; maxConcurrent?: number }
 	/** Capabilities that can change while connected (sent on the next policy change). */
 	extraCapabilities?: () => Record<string, unknown>
 	/**
@@ -299,6 +302,8 @@ type DaemonRunState = {
 	report: ((runId: string) => void) | null
 	/** Connections Kody welcomed so far. */
 	welcomes: number
+	/** Runs at once, from the grant's `limits.maxConcurrent` (the online config). */
+	maxConcurrent: number
 }
 
 function daemonRunState(): DaemonRunState {
@@ -309,6 +314,7 @@ function daemonRunState(): DaemonRunState {
 		grantFs: [],
 		report: null,
 		welcomes: 0,
+		maxConcurrent: ecpDefaultGrant.limits.maxConcurrent,
 	}
 }
 
@@ -369,7 +375,7 @@ export async function runDaemonConnection(
 		return {
 			...input.capabilities,
 			...input.extraCapabilities?.(),
-			maxConcurrent,
+			maxConcurrent: state.maxConcurrent,
 			features: [
 				...base.filter(
 					(feature) =>
@@ -414,17 +420,26 @@ export async function runDaemonConnection(
 	let inSeq = 0
 	let outSeq = 0
 	const runs = state.runs
-	// The grant's limit can only lower what this machine offers.
-	let maxConcurrent = input.maxConcurrent
+	// Kody's grant (the online daemon config) sets how many runs this daemon
+	// takes. It changes live on grant.update; runs in flight keep running.
 	const applyLimits = (grant: unknown) => {
 		const limit = (grant as { limits?: { maxConcurrent?: unknown } } | null)
 			?.limits?.maxConcurrent
-		const previous = maxConcurrent
-		maxConcurrent =
-			typeof limit === 'number' && limit >= 1
-				? Math.min(input.maxConcurrent, Math.floor(limit))
-				: input.maxConcurrent
-		return maxConcurrent !== previous
+		const previous = state.maxConcurrent
+		state.maxConcurrent =
+			typeof limit === 'number' && Number.isFinite(limit) && limit >= 1
+				? Math.min(ecpMaxConcurrentRunsCap, Math.floor(limit))
+				: ecpDefaultGrant.limits.maxConcurrent
+		if (input.activity) input.activity.maxConcurrent = state.maxConcurrent
+		const changed = state.maxConcurrent !== previous
+		if (state.welcomes === 0 || changed) {
+			input.log(
+				changed && state.welcomes > 0
+					? `Kody changed max-concurrent from ${previous} to ${state.maxConcurrent}; taking at most ${state.maxConcurrent} run(s) at once now (${runs.size} in flight keep running).`
+					: `Taking at most ${state.maxConcurrent} run(s) at once (max-concurrent from Kody).`,
+			)
+		}
+		return changed
 	}
 
 	let outbound: Promise<void> = Promise.resolve()
@@ -485,8 +500,9 @@ export async function runDaemonConnection(
 		null
 	const status = () => ({
 		running: runs.size,
-		maxConcurrent,
-		acceptingRuns: !input.drainSignal?.aborted && runs.size < maxConcurrent,
+		maxConcurrent: state.maxConcurrent,
+		acceptingRuns:
+			!input.drainSignal?.aborted && runs.size < state.maxConcurrent,
 	})
 	let closeWhenDrained = () => {}
 	let closeSocket = (_code: number, _reason: string) => {}
@@ -638,7 +654,7 @@ export async function runDaemonConnection(
 				return
 			case 'run.request': {
 				const request = body as unknown as EcpRunRequestBody
-				if (input.drainSignal?.aborted || runs.size >= maxConcurrent) {
+				if (input.drainSignal?.aborted || runs.size >= state.maxConcurrent) {
 					await send('run.reject', { runId, code: 'busy' }, frame.seq)
 					return
 				}

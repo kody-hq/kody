@@ -181,7 +181,6 @@ export type UnitInput = {
 	apiUrl: string
 	program: DaemonProgram
 	paths: ServicePaths
-	maxConcurrent?: number
 	env?: NodeJS.ProcessEnv
 	platform?: NodeJS.Platform
 	/** `kody daemon env` variables plus hand-added ones kept from the old file. */
@@ -198,9 +197,6 @@ function daemonArgs(input: UnitInput) {
 		input.ecid,
 		'--api-url',
 		input.apiUrl,
-		...(input.maxConcurrent === undefined
-			? []
-			: ['--max-concurrent', String(input.maxConcurrent)]),
 	]
 }
 
