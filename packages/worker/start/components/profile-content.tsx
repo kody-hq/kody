@@ -422,7 +422,7 @@ export function ProfileContent(props: ProfileContentProps) {
 									})
 								: null
 							return (
-								<li key={pkg.kodyId} css={cardCss}>
+								<li key={pkg.kodyId} css={packageCardCss}>
 									<div css={packageHeadingCss}>
 										<IdentityIconMark
 											name={pkg.name}
@@ -559,6 +559,7 @@ const activityActorCss = {
 
 const sectionCss = {
 	display: 'grid',
+	gridTemplateColumns: 'minmax(0, 1fr)',
 	gap: spacing.md,
 } satisfies CSSObject
 
@@ -652,10 +653,16 @@ const sectionTitleCss = {
 
 const packageListCss = {
 	display: 'grid',
+	gridTemplateColumns: 'minmax(0, 1fr)',
 	gap: spacing.md,
 	margin: 0,
 	padding: 0,
 	listStyle: 'none',
+} satisfies CSSObject
+
+const packageCardCss = {
+	...cardCss,
+	gridTemplateColumns: 'minmax(0, 1fr)',
 } satisfies CSSObject
 
 const packageHeadingCss = {
