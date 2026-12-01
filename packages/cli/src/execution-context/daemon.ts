@@ -47,6 +47,11 @@ export type ContextRunExecutor = (input: {
 	timing?: Omit<EcpRunTiming, 'queueMs' | 'daemonMs'>
 }>
 
+export type RunHopStats = {
+	count: number
+	totalMs: number
+}
+
 /**
  * Fetch for one run: calls to Kody's API carry the context signature and
  * run id instead of a bearer token, so the API checks the requester's
@@ -58,6 +63,7 @@ export function runScopedFetch(input: {
 	runId: string
 	privateKey: EcpCryptoKey
 	fetchFn?: typeof fetch
+	hopStats?: RunHopStats
 }): typeof fetch {
 	const apiOrigin = new URL(input.apiUrl).origin
 	const base = input.fetchFn ?? fetch
@@ -70,17 +76,26 @@ export function runScopedFetch(input: {
 		request.headers.forEach((value, name) => {
 			if (name !== 'authorization') headers[name] = value
 		})
-		return signedFetch({
-			apiUrl: input.apiUrl,
-			ecid: input.ecid,
-			privateKey: input.privateKey,
-			method: request.method,
-			pathAndQuery: `${url.pathname}${url.search}`,
-			body,
-			runId: input.runId,
-			headers,
-			fetchFn: base,
-		})
+		const isCapabilityHop = url.pathname.startsWith('/v1/capability-proxy/')
+		const hopStartedAt = isCapabilityHop ? Date.now() : 0
+		try {
+			return await signedFetch({
+				apiUrl: input.apiUrl,
+				ecid: input.ecid,
+				privateKey: input.privateKey,
+				method: request.method,
+				pathAndQuery: `${url.pathname}${url.search}`,
+				body,
+				runId: input.runId,
+				headers,
+				fetchFn: base,
+			})
+		} finally {
+			if (isCapabilityHop && input.hopStats) {
+				input.hopStats.count += 1
+				input.hopStats.totalMs += Math.max(0, Date.now() - hopStartedAt)
+			}
+		}
 	}
 }
 
@@ -499,6 +514,7 @@ export async function runDaemonConnection(
 			},
 			Math.max(0, run.request.deadline - Date.now()),
 		)
+		const hopStats: RunHopStats = { count: 0, totalMs: 0 }
 		let result: Awaited<ReturnType<ContextRunExecutor>>
 		try {
 			if (input.fs) state.hostFs = await effectiveFsNow()
@@ -517,6 +533,7 @@ export async function runDaemonConnection(
 					ecid: input.ecid,
 					runId: run.request.runId,
 					privateKey: input.privateKey,
+					hopStats,
 					...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
 				}),
 			})
@@ -548,6 +565,8 @@ export async function runDaemonConnection(
 					}
 				: {}),
 			executeMs: executorTiming?.executeMs ?? endedAt - startedAt,
+			hopCount: hopStats.count,
+			hopMs: Math.round(hopStats.totalMs),
 			daemonMs: endedAt - committedAt,
 		}
 		runs.delete(run.request.runId)

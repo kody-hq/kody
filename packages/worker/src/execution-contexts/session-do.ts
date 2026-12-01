@@ -52,6 +52,10 @@ import {
 	type Ed25519PublicJwk,
 } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import {
+	defaultExecutionResponseLimitBytes,
+	limitExecutionContextRunResult,
+} from '@kody-internal/shared/execution-result-limit.ts'
+import {
 	ensureRunRecordStarted,
 	finishRunRecord,
 } from '#worker/run-records/service.ts'
@@ -497,6 +501,10 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			position INTEGER NOT NULL,
 			expires_at INTEGER NOT NULL,
 			created_at INTEGER NOT NULL
+		)`)
+		sql.exec(`CREATE TABLE IF NOT EXISTS parent_run_records (
+			run_id TEXT PRIMARY KEY,
+			handle_json TEXT NOT NULL
 		)`)
 		sql.exec(`CREATE TABLE IF NOT EXISTS audit (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1431,6 +1439,14 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					error: Object.assign(new Error(message), { name }),
 				})
 			}
+			await this.#finishAttachedParentRunRecord(
+				row.run_id,
+				{
+					status: 'error',
+					error: Object.assign(new Error(message), { name }),
+				},
+				(metadata) => markQueuedAttemptExpired(metadata, reason),
+			)
 			this.#assertQueuedTransition(row.run_id, 'finished')
 			this.ctx.storage.sql.exec(
 				`DELETE FROM queued WHERE run_id = ?`,
@@ -1499,6 +1515,10 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					error: Object.assign(new Error(message), { name }),
 				})
 			}
+			await this.#finishAttachedParentRunRecord(queued.run_id, {
+				status: 'error',
+				error: Object.assign(new Error(message), { name }),
+			})
 			return 'done' as const
 		}
 		const row = await getExecutionContext(this.env.APP_DB, lease.ecid)
@@ -1638,23 +1658,33 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		const name = this.#snapshot()?.name ?? 'The execution context'
 		for (const row of expired) {
 			this.#assertQueuedTransition(row.run_id, 'expired')
-			if (!row.run_record_json) continue
 			const minutes = Math.round((now - row.created_at) / 60_000)
-			const handle = JSON.parse(row.run_record_json) as RunRecordHandle
-			handle.context.metadata = markQueuedAttemptExpired(
-				handle.context.metadata ?? {},
-			)
-			await finishRunRecord({
-				env: this.env,
-				handle,
-				status: 'error',
-				error: Object.assign(
-					new Error(
-						`${name} did not take the queued run within ${minutes} minutes (offline or busy), so it expired without running (execution_context_queue_expired).`,
-					),
-					{ name: 'ExecutionContextQueueExpired' },
+			const expiredError = Object.assign(
+				new Error(
+					`${name} did not take the queued run within ${minutes} minutes (offline or busy), so it expired without running (execution_context_queue_expired).`,
 				),
-			})
+				{ name: 'ExecutionContextQueueExpired' },
+			)
+			if (row.run_record_json) {
+				const handle = JSON.parse(row.run_record_json) as RunRecordHandle
+				handle.context.metadata = markQueuedAttemptExpired(
+					handle.context.metadata ?? {},
+				)
+				await finishRunRecord({
+					env: this.env,
+					handle,
+					status: 'error',
+					error: expiredError,
+				})
+			}
+			await this.#finishAttachedParentRunRecord(
+				row.run_id,
+				{
+					status: 'error',
+					error: expiredError,
+				},
+				(metadata) => markQueuedAttemptExpired(metadata),
+			)
 		}
 	}
 
@@ -1975,7 +2005,6 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		const runId = typeof body.runId === 'string' ? body.runId : ''
 		const run = this.#run(runId)
 		if (!run || run.state !== 'committed') return
-		const lease = JSON.parse(run.lease_json) as ExecutionContextLease
 		const timing = runTiming(body.timing, run.started_at, receivedAt)
 		const result: ExecutionContextRunResult = {
 			isError: body.isError === true,
@@ -1986,12 +2015,18 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					: {},
 			...(timing ? { timing } : {}),
 		}
-		let resultJson = JSON.stringify(result)
-		const resultBytes = new TextEncoder().encode(resultJson).byteLength
-		const limit = Math.min(
-			maxRunResultBytes,
-			lease.runtime ? maxRunResultBytes : maxRunResultBytes,
-		)
+		let boundedResult: ExecutionContextRunResult = result
+		let resultJson = JSON.stringify(boundedResult)
+		let resultBytes = new TextEncoder().encode(resultJson).byteLength
+		const limit = maxRunResultBytes
+		if (resultBytes > limit && !boundedResult.isError) {
+			boundedResult = limitExecutionContextRunResult(
+				boundedResult,
+				defaultExecutionResponseLimitBytes,
+			)
+			resultJson = JSON.stringify(boundedResult)
+			resultBytes = new TextEncoder().encode(resultJson).byteLength
+		}
 		if (resultBytes > limit) {
 			resultJson = JSON.stringify({
 				isError: true,
@@ -2028,44 +2063,183 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		run: RunRow,
 		result: ExecutionContextRunResult | { lost: true } | { cancelled: string },
 	) {
-		if (!run.run_record_json) return
-		const handle = JSON.parse(run.run_record_json) as RunRecordHandle
+		const outcome = this.#runRecordInputForResult(result)
+		if (run.run_record_json) {
+			const handle = JSON.parse(run.run_record_json) as RunRecordHandle
+			if (outcome.timing) {
+				handle.context.metadata = withRunTiming(
+					handle.context.metadata ?? {},
+					outcome.timing,
+				)
+			}
+			await this.#writeRunRecord(handle, outcome.input)
+		}
+		await this.#finishAttachedParentRunRecord(
+			run.run_id,
+			outcome.input,
+			outcome.timing
+				? (metadata) => withRunTiming(metadata, outcome.timing!)
+				: undefined,
+		)
+	}
+
+	#runRecordInputForResult(
+		result: ExecutionContextRunResult | { lost: true } | { cancelled: string },
+	): {
+		input: Omit<Parameters<typeof finishRunRecord>[0], 'env' | 'handle'>
+		timing?: ExecutionContextRunTiming
+	} {
 		if ('lost' in result) {
-			await this.#writeRunRecord(handle, {
-				status: 'error',
-				error: Object.assign(new Error(lostSummary), {
-					name: 'ExecutionContextLost',
-				}),
-			})
-			return
+			return {
+				input: {
+					status: 'error',
+					error: Object.assign(new Error(lostSummary), {
+						name: 'ExecutionContextLost',
+					}),
+				},
+			}
 		}
 		if ('cancelled' in result) {
-			await this.#writeRunRecord(handle, {
-				status: 'error',
-				error: Object.assign(new Error(cancelledSummary(result.cancelled)), {
-					name: 'ExecutionContextRunCancelled',
-				}),
-			})
-			return
-		}
-		if (result.timing) {
-			handle.context.metadata = withRunTiming(
-				handle.context.metadata ?? {},
-				result.timing,
-			)
+			return {
+				input: {
+					status: 'error',
+					error: Object.assign(new Error(cancelledSummary(result.cancelled)), {
+						name: 'ExecutionContextRunCancelled',
+					}),
+				},
+			}
 		}
 		const structured = result.structuredContent
 		const failure = result.isError ? summarizeRunFailure(result) : null
-		await this.#writeRunRecord(handle, {
-			status: failure ? 'error' : 'success',
-			...(failure
-				? {
-						error: Object.assign(new Error(failure.errorSummary), {
-							name: 'ExecutionContextRunFailed',
-						}),
-					}
-				: { result: structured.result }),
+		return {
+			timing: result.timing,
+			input: {
+				status: failure ? 'error' : 'success',
+				...(failure
+					? {
+							error: Object.assign(new Error(failure.errorSummary), {
+								name: 'ExecutionContextRunFailed',
+							}),
+						}
+					: { result: structured.result }),
+			},
+		}
+	}
+
+	/**
+	 * Attach a parent automation run record (job, webhook, subscription) to a
+	 * deferred context run so its terminal outcome updates the parent record
+	 * and job scheduling status when the context run ends.
+	 */
+	async attachParentRunRecord(input: {
+		runId: string
+		parentRunRecord: RunRecordHandle
+	}): Promise<{ attached: boolean }> {
+		this.ctx.storage.sql.exec(
+			`INSERT INTO parent_run_records (run_id, handle_json)
+			 VALUES (?, ?)
+			 ON CONFLICT(run_id) DO UPDATE SET handle_json = excluded.handle_json`,
+			input.runId,
+			JSON.stringify(input.parentRunRecord),
+		)
+		const run = this.#run(input.runId)
+		if (run) {
+			if (run.state === 'succeeded' || run.state === 'failed') {
+				const parsed = JSON.parse(
+					run.result_json ?? '{}',
+				) as ExecutionContextRunResult
+				const outcome = this.#runRecordInputForResult(parsed)
+				await this.#finishAttachedParentRunRecord(
+					input.runId,
+					outcome.input,
+					outcome.timing
+						? (metadata) => withRunTiming(metadata, outcome.timing!)
+						: undefined,
+				)
+				return { attached: true }
+			}
+			if (run.state === 'cancelled') {
+				const outcome = this.#runRecordInputForResult({
+					cancelled: run.cancel_reason ?? 'cancelled',
+				})
+				await this.#finishAttachedParentRunRecord(input.runId, outcome.input)
+				return { attached: true }
+			}
+			if (run.state === 'lost') {
+				const outcome = this.#runRecordInputForResult({ lost: true })
+				await this.#finishAttachedParentRunRecord(input.runId, outcome.input)
+				return { attached: true }
+			}
+			return { attached: true }
+		}
+		if (this.#stillQueued(input.runId)) {
+			return { attached: true }
+		}
+		// Run already left `queued` (expired, cancelled, or dropped) before
+		// attachment arrived: finish the parent record as an error so it never
+		// stays stuck in `running`.
+		const historyRow = this.ctx.storage.sql
+			.exec<{ error_summary: string | null; cancel_reason: string | null }>(
+				`SELECT error_summary, cancel_reason FROM history WHERE run_id = ? ORDER BY attempt DESC LIMIT 1`,
+				input.runId,
+			)
+			.toArray()[0]
+		const message =
+			historyRow?.error_summary ??
+			(historyRow?.cancel_reason
+				? cancelledSummary(historyRow.cancel_reason)
+				: 'Execution context run ended before its terminal result could be attached.')
+		await this.#finishAttachedParentRunRecord(input.runId, {
+			status: 'error',
+			error: Object.assign(new Error(message), {
+				name: 'ExecutionContextRunFailed',
+			}),
 		})
+		return { attached: true }
+	}
+
+	async #finishAttachedParentRunRecord(
+		runId: string,
+		input: Omit<Parameters<typeof finishRunRecord>[0], 'env' | 'handle'>,
+		metadataTransform?: (
+			metadata: Record<string, unknown>,
+		) => Record<string, unknown>,
+	) {
+		const row = this.ctx.storage.sql
+			.exec<{ handle_json: string }>(
+				`DELETE FROM parent_run_records WHERE run_id = ? RETURNING handle_json`,
+				runId,
+			)
+			.toArray()[0]
+		if (!row) return
+		const parentHandle = JSON.parse(row.handle_json) as RunRecordHandle
+		if (metadataTransform) {
+			parentHandle.context.metadata = metadataTransform(
+				parentHandle.context.metadata ?? {},
+			)
+		}
+		await this.#writeRunRecord(parentHandle, input)
+		const jobId = parentHandle.context.jobId
+		if (jobId && parentHandle.userId && this.env.APP_DB) {
+			const nowIso = new Date().toISOString()
+			const jobStatus = input.status === 'error' ? 'error' : 'success'
+			try {
+				await this.env.APP_DB.prepare(
+					`UPDATE jobs
+					 SET last_run_status = ?, last_run_at = ?, updated_at = ?
+					 WHERE id = ? AND user_id = ?`,
+				)
+					.bind(jobStatus, nowIso, nowIso, jobId, parentHandle.userId)
+					.run()
+			} catch (error) {
+				console.warn('execution-context-parent-job-status-update-failed', {
+					jobId,
+					runId,
+					jobStatus,
+					error: error instanceof Error ? error.message : String(error),
+				})
+			}
+		}
 	}
 
 	/** Completes the caller's main run record; a missed write is logged. */
@@ -2242,6 +2416,16 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				}),
 			})
 		}
+		await this.#finishAttachedParentRunRecord(
+			input.runId,
+			{
+				status: 'error',
+				error: Object.assign(new Error(cancelledSummary('user_cancelled')), {
+					name: 'ExecutionContextRunCancelled',
+				}),
+			},
+			(metadata) => markQueuedAttemptExpired(metadata, 'user_cancelled'),
+		)
 		return {
 			status: 'cancelled',
 			queued: true,

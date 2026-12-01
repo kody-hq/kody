@@ -9,6 +9,7 @@ import {
 } from '#worker/caller-disconnect.ts'
 import {
 	claimPackageInvocationRecord,
+	ensureRunRecordStarted,
 	finishPackageInvocationRecord,
 	getPackageInvocationRecord,
 	releasePackageInvocationRecord,
@@ -16,6 +17,12 @@ import {
 	touchPackageInvocationRecord,
 	type PackageInvocationLedgerRecord,
 } from '#worker/run-records/service.ts'
+import { sessionStub } from '#worker/execution-contexts/store.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type {
 	RunRecordContext,
 	RunRecordHandle,
@@ -614,11 +621,12 @@ export async function invokeSavedPackageModule(input: {
 			return outcome.response
 		}
 		case 'completed': {
+			const deferredContextRun = outcome.deferredContextRun
 			try {
 				const finished = await finishPackageInvocationRecord({
 					env: input.env,
 					userId: input.actor.orgId,
-					handle: claimed.handle,
+					handle: deferredContextRun ? null : claimed.handle,
 					invocationId: claimed.invocationId,
 					claimUpdatedAt: claimed.claimUpdatedAt,
 					ledgerStatus: 'completed',
@@ -628,6 +636,35 @@ export async function invokeSavedPackageModule(input: {
 					result: outcome.result,
 					waitUntil: input.waitUntil,
 				})
+				if (
+					deferredContextRun &&
+					claimed.handle &&
+					deferredContextRun.contextId
+				) {
+					await ensureRunRecordStarted({
+						env: input.env,
+						handle: claimed.handle,
+					})
+					await withDeadline(
+						{
+							label: 'session.attach_parent_run_record',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() =>
+							sessionStub(
+								input.env,
+								deferredContextRun.contextId!,
+							).attachParentRunRecord({
+								runId: deferredContextRun.runId,
+								parentRunRecord: claimed.handle!,
+							}),
+					).catch((attachError: unknown) =>
+						reportHandledError(
+							'package-invocation-attach-parent-run-record',
+							attachError,
+						),
+					)
+				}
 				if (finished.ledgerUpdated) return outcome.response
 				return finished.record
 					? resolveLedgerRecord(finished.record)

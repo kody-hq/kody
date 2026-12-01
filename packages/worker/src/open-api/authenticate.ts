@@ -55,6 +55,10 @@ import { isOperatorContextRun } from '#worker/execution-contexts/credential-gran
 import { readClaimedGuestOrgForSlug } from '#worker/guest/guest-accounts.ts'
 import { credentialCallMapFromJson } from '#worker/credentials/credential-call-map.ts'
 import { loadExecutionContextRunAccess } from './execution-context-run-access.ts'
+import {
+	pushServerTiming,
+	type ServerTimingEntry,
+} from '#worker/server-timing.ts'
 
 type McpOauthGrantProps = {
 	userId?: unknown
@@ -410,6 +414,7 @@ async function authenticateWithExecutionContextLease(input: {
 	appOrigin: string
 	waitUntil: (promise: Promise<unknown>) => void
 	runId: string
+	serverTiming?: Array<ServerTimingEntry>
 }): Promise<ApiInvocationContext> {
 	const signature = parseEcpSignatureHeader(
 		input.request.headers.get(ecpSignatureHeader),
@@ -421,19 +426,21 @@ async function authenticateWithExecutionContextLease(input: {
 	const body = new Uint8Array(await input.request.clone().arrayBuffer())
 	const session = sessionStub(input.env, signature.ec)
 	const bodySha256 = await sha256Base64Url(body)
-	const verdict = await withDeadline(
-		{
-			label: 'execution_context.authorize_run_call',
-			timeoutMs: outboundTimeoutMs.durableObject,
-		},
-		async () =>
-			await session.authorizeRunCall({
-				runId: input.runId,
-				signature,
-				method: input.request.method,
-				pathAndQuery: `${url.pathname}${url.search}`,
-				bodySha256,
-			}),
+	const verdict = await pushServerTiming(input.serverTiming, 'lease', () =>
+		withDeadline(
+			{
+				label: 'execution_context.authorize_run_call',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			async () =>
+				await session.authorizeRunCall({
+					runId: input.runId,
+					signature,
+					method: input.request.method,
+					pathAndQuery: `${url.pathname}${url.search}`,
+					bodySha256,
+				}),
+		),
 	)
 	if (!verdict.ok) {
 		throw leaseDenied(
@@ -465,7 +472,9 @@ async function authenticateWithExecutionContextLease(input: {
 			message,
 		})
 	}
-	const access = await loadExecutionContextRunAccess(input.env, lease)
+	const access = await pushServerTiming(input.serverTiming, 'run_access', () =>
+		loadExecutionContextRunAccess(input.env, lease),
+	)
 	if (!access.ok) {
 		throw await accessLost(
 			access.reason === 'requester'
@@ -562,6 +571,8 @@ export async function authenticateApiRequest(input: {
 	 * graph only.
 	 */
 	allowExecutionContextLease?: boolean
+	/** Optional request-scoped Server-Timing collector for auth phases. */
+	serverTiming?: Array<ServerTimingEntry>
 }): Promise<ApiInvocationContext> {
 	const runId = input.request.headers.get(ecpRunHeader)
 	if (runId) {

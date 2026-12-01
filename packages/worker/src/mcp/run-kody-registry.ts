@@ -60,8 +60,15 @@ import {
 	type ExecutionSecretRedactor,
 } from '#mcp/secrets/execution-secret-redactor.ts'
 import type { BuiltCapabilityRegistry } from '#mcp/capabilities/build-capability-registry.ts'
-import { assertCallerCanAccessCapability } from '#mcp/capabilities/access-control.ts'
-import { getCapabilityRegistryForContext } from '#mcp/capabilities/registry.ts'
+import {
+	assertCallerCanAccessCapability,
+	callerCanAccessCapability,
+	resolveCallerFeatureFlags,
+} from '#mcp/capabilities/access-control.ts'
+import {
+	getCapabilityRegistryForContext,
+	getStaticRegistry,
+} from '#mcp/capabilities/registry.ts'
 import type {
 	KodyMcpServerMetadata,
 	KodyResolvedProvider,
@@ -462,6 +469,12 @@ export async function buildKodyToolContext(
 		workflowTools?: PackageWorkflowTools
 		packageEventTools?: RunPackageEventTools
 		skipCapabilityRegistry?: boolean
+		/**
+		 * Fast path for a single non-MCP CapabilityProxy hop: resolves only this
+		 * static capability without loading MCP server snapshots or wrapping the
+		 * full registry.
+		 */
+		singleCapabilityName?: string
 		capabilityRegistry?: BuiltCapabilityRegistry
 		reportProgress?: McpReportProgress
 		waitUntil?: (promise: Promise<unknown>) => void
@@ -474,9 +487,36 @@ export async function buildKodyToolContext(
 	tools: AdditionalKodyTools
 	mcpServers: Array<KodyMcpServerMetadata>
 }> {
-	const capabilityMap = options?.skipCapabilityRegistry
-		? {}
-		: options?.capabilityRegistry
+	let capabilityMap: Record<string, Capability>
+	let mcpServers: Array<KodyMcpServerMetadata>
+	if (options?.skipCapabilityRegistry) {
+		capabilityMap = {}
+		mcpServers = []
+	} else if (options?.singleCapabilityName) {
+		const staticRegistry = await getStaticRegistry()
+		const target = Object.hasOwn(
+			staticRegistry.capabilityMap,
+			options.singleCapabilityName,
+		)
+			? staticRegistry.capabilityMap[options.singleCapabilityName]
+			: undefined
+		if (target) {
+			const featureFlags = target.featureFlag
+				? await resolveCallerFeatureFlags(env, callerContext)
+				: undefined
+			capabilityMap = callerCanAccessCapability(
+				callerContext,
+				target,
+				featureFlags,
+			)
+				? { [options.singleCapabilityName]: target }
+				: {}
+		} else {
+			capabilityMap = {}
+		}
+		mcpServers = []
+	} else {
+		capabilityMap = options?.capabilityRegistry
 			? options.capabilityRegistry.capabilityMap
 			: (
 					await getCapabilityRegistryForContext({
@@ -484,16 +524,15 @@ export async function buildKodyToolContext(
 						callerContext,
 					})
 				).capabilityMap
-	// Closed-world / registry-skipped runs have no kody.mcp capabilities.
-	// Assembling server metadata still lists enabled servers and, on a hub
-	// cache miss, drains connection events into package subscriptions.
-	const mcpServers = options?.skipCapabilityRegistry
-		? []
-		: await buildKodyMcpServerMetadata({
-				env,
-				callerContext,
-				capabilityMap,
-			})
+		// Closed-world / registry-skipped runs have no kody.mcp capabilities.
+		// Assembling server metadata still lists enabled servers and, on a hub
+		// cache miss, drains connection events into package subscriptions.
+		mcpServers = await buildKodyMcpServerMetadata({
+			env,
+			callerContext,
+			capabilityMap,
+		})
+	}
 	const additionalTools = options?.additionalTools ?? {}
 	assertNoCapabilityCollisions(capabilityMap, additionalTools)
 	const capabilityKodyTools = Object.fromEntries(
@@ -1591,6 +1630,38 @@ export async function runBundledModuleWithRegistry(
 			})
 			return withRunId({ result: undefined, error: message, logs: [message] })
 		}
+		if (routed.kind === 'done' && routed.deferred) {
+			await Promise.all([
+				ensureRunRecordStarted({ env, handle: runRecordHandle }),
+				ensureRunRecordStarted({ env, handle: contextRunRecord }),
+			])
+			if (runRecordHandle && routed.deferred.contextId) {
+				await withDeadline(
+					{
+						label: 'session.attach_parent_run_record',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						sessionStub(env, routed.deferred!.contextId!).attachParentRunRecord(
+							{
+								runId: routed.deferred!.runId,
+								parentRunRecord: runRecordHandle,
+							},
+						),
+				).catch((attachError: unknown) =>
+					reportHandledError(
+						'run-kody-registry-attach-parent-run-record',
+						attachError,
+					),
+				)
+				runRecordFinished = true
+			}
+			const { result } = routed
+			return withRunId({
+				...result,
+				executionContext: routed.deferred,
+			})
+		}
 		if (routed.kind === 'done') {
 			await ensureRunRecordStarted({ env, handle: contextRunRecord })
 			const { result } = routed
@@ -1609,7 +1680,6 @@ export async function runBundledModuleWithRegistry(
 			)
 			return withRunId({
 				...result,
-				...(routed.deferred ? { executionContext: routed.deferred } : {}),
 			})
 		}
 	}

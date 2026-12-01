@@ -3,7 +3,10 @@ import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { persistableExecutionArtifacts } from '#mcp/downstream-mcp-result.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { runBundledModuleWithRegistry } from '#mcp/run-kody-registry.ts'
-import type { AutomationRouting } from '#worker/execution-contexts/automation-execution.ts'
+import type {
+	AutomationRouting,
+	ContextRunDeferral,
+} from '#worker/execution-contexts/automation-execution.ts'
 import { resolvePackageAutomationRouting } from './automation-routing.ts'
 import type { AutomationExecutionTarget } from '#worker/execution-contexts/automation-settings.ts'
 import type {
@@ -99,6 +102,7 @@ export type SavedPackageModuleRunOutcome =
 			response: PackageInvocationResponse
 			logs: Array<string>
 			result: unknown
+			deferredContextRun?: ContextRunDeferral
 	  }
 	| {
 			kind: 'failed'
@@ -599,6 +603,9 @@ export async function runSavedPackageModuleOnce(
 			}),
 			logs: executionResult.logs ?? [],
 			result: persistedArtifacts.result,
+			...(executionResult.executionContext
+				? { deferredContextRun: executionResult.executionContext }
+				: {}),
 		}
 	} catch (error) {
 		if (isAccountSuspendedError(error)) {

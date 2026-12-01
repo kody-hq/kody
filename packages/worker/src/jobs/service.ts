@@ -1,4 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import type { ContextRunDeferral } from '#worker/execution-contexts/automation-execution.ts'
 import {
 	servingCommitForSource,
 	toServingSourceView,
@@ -1253,6 +1254,7 @@ export async function executeJobOnce(input: {
 								ok: true,
 								result: result.result,
 								logs: result.logs ?? [],
+								...(result.executionContext ? { deferred: true } : {}),
 							}
 					completedOccurrence = true
 				}
@@ -1348,7 +1350,7 @@ async function runRepoBackedJob(input: {
 	waitUntil?: (promise: Promise<unknown>) => void
 	runRecordHandle?: RunRecordHandle | null
 	idempotencyKey?: string | null
-}): Promise<ExecuteResult> {
+}): Promise<ExecuteResult & { executionContext?: ContextRunDeferral }> {
 	const resolved = await resolvePublishedJobSource({
 		env: input.env,
 		userId: input.job.userId,
@@ -1527,16 +1529,20 @@ export async function runJobNow(input: {
 			})
 			// Outcome only: the run can take minutes, and saving the row read
 			// before it would undo a turn-off, edit, or publish made meanwhile.
-			await jobsData(input.env).recordJobRunNowOutcome({
-				userId: input.userId,
-				jobId: input.jobId,
-				lastRunAt: outcome.finishedAt,
-				lastRunStatus: updated.lastRunStatus,
-				updatedAt: updated.updatedAt,
-				nextRunAt: updated.nextRunAt,
-				scheduleJson: JSON.stringify(row.record.schedule),
-				timezone: row.record.timezone,
-			})
+			// Deferred execution-context runs settle lastRunStatus/lastRunAt when
+			// the context run reaches its terminal state.
+			if (!(outcome.execution.ok && outcome.execution.deferred)) {
+				await jobsData(input.env).recordJobRunNowOutcome({
+					userId: input.userId,
+					jobId: input.jobId,
+					lastRunAt: outcome.finishedAt,
+					lastRunStatus: updated.lastRunStatus,
+					updatedAt: updated.updatedAt,
+					nextRunAt: updated.nextRunAt,
+					scheduleJson: JSON.stringify(row.record.schedule),
+					timezone: row.record.timezone,
+				})
+			}
 			const current = await jobsData(input.env).getJobById({
 				userId: input.userId,
 				jobId: input.jobId,
