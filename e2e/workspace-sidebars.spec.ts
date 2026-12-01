@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { build } from 'esbuild'
 import { resolve } from 'node:path'
+import { spacingTokenCss } from './design-token-css.ts'
 let script: string
 const stubs: Record<string, string> = {
 	'../commands/provider.tsx': `export function CommandTrigger(){return null}`,
@@ -64,7 +65,7 @@ test.beforeEach(async ({ page }) => {
 				? { contentType: 'application/javascript', body: script }
 				: {
 						contentType: 'text/html',
-						body: '<!doctype html><html><head><style>body{margin:0;font:14px system-ui}button{font:inherit}</style></head><body><div id="root"></div><script src="/app.js"></script></body></html>',
+						body: `<!doctype html><html><head><style>${spacingTokenCss}body{margin:0;font:14px system-ui}button{font:inherit}</style></head><body><div id="root"></div><script src="/app.js"></script></body></html>`,
 					},
 		),
 	)
