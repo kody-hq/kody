@@ -98,7 +98,10 @@ export function packageAppProfileNeeds(input: {
 				resourceType: 'package',
 				resourceId: entry.storageId,
 				orgId: input.orgId,
-				permissions: ['package:read', 'package:write'],
+				permissions:
+					entry.storageAccess === 'read'
+						? ['package:read']
+						: ['package:read', 'package:write'],
 				label: `storage of package ${entry.storageId}`,
 			})
 		}
@@ -477,6 +480,22 @@ export async function markPackageAppProfileGrantsApplied(input: {
 }
 
 /** The grants recorded for `commit`, or null when none were recorded for it. */
+/**
+ * Package ids whose storage grant holds `package:read` without
+ * `package:write`: the app version may read those buckets but not write them.
+ */
+export function readOnlyPackageStorageIdsOf(
+	grants: ReadonlyArray<RequestedProfileGrant>,
+): Array<string> {
+	return grants.flatMap((grant) =>
+		grant.resourceType === 'package' &&
+		grant.permissions.includes('package:read') &&
+		!grant.permissions.includes('package:write')
+			? [grant.resourceId]
+			: [],
+	)
+}
+
 export async function loadPackageAppProfileGrantNeeds(input: {
 	db: D1Database
 	orgId: string

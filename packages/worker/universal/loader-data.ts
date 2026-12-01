@@ -2693,6 +2693,8 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 		placement?: string | null
 		via: Array<string>
 		storageId?: string
+		/** `read` when the app only uses `readOnlyPackageStorage()`. */
+		storageAccess?: 'read'
 		/** `kody.app.realtime.anonymous` when kind is realtime. */
 		anonymousRealtime?: 'receive' | 'two-way'
 		/** A grant the app's profile needs, when kind is profile-grant. */
