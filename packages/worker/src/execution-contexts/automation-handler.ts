@@ -8,9 +8,6 @@ import type { AutomationExecution } from './automation-execution-schema.ts'
 
 type ManifestExports = Record<string, unknown>
 
-/**
- * Find the first export whose runtime target matches `path`.
- */
 export function exportKeyForPath(exports: ManifestExports, path: string) {
 	const wanted = normalizePath(path)
 	for (const [key, target] of Object.entries(exports)) {
