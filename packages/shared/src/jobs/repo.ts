@@ -337,7 +337,7 @@ export async function listJobRowsByUserId(
 	}
 	const { results } = await db
 		.prepare(
-			`SELECT * FROM jobs WHERE ${conditions.join(' AND ')} ORDER BY next_run_at ASC, name ASC${page}`,
+			`SELECT * FROM jobs WHERE ${conditions.join(' AND ')} ORDER BY enabled DESC, next_run_at ASC, name ASC${page}`,
 		)
 		.bind(...bindings)
 		.all<Record<string, unknown>>()
