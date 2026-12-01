@@ -1,24 +1,21 @@
 import { buildPublishCommitDiff } from '#app/package-publish-diff.ts'
 import { readArtifactTreeAtCommit } from '#worker/repo/artifact-file.ts'
 import { readPackageMergeCandidateTree } from '#worker/repo/package-merge-preview.ts'
+import { getErrorCauseChain } from '@kody-internal/shared/error-message.ts'
 
 const missingStoredCommitsNote =
 	'The stored commits are unavailable, so this page has no diff.'
 
 function isMissingStoredCommit(error: unknown) {
-	if (
-		error instanceof Error &&
-		'code' in error &&
-		typeof error.code === 'string' &&
-		['NotFoundError', 'ResolveTreeError'].includes(error.code)
-	) {
-		return true
-	}
-	return (
-		error instanceof Error &&
-		/(commit|object).*(not found|missing)|not found.*(commit|object)|404/i.test(
-			error.message,
-		)
+	return getErrorCauseChain(error).some(
+		(cause) =>
+			cause instanceof Error &&
+			(('code' in cause &&
+				typeof cause.code === 'string' &&
+				['NotFoundError', 'ResolveTreeError'].includes(cause.code)) ||
+				/(commit|object).*(not found|missing)|not found.*(commit|object)|404/i.test(
+					cause.message,
+				)),
 	)
 }
 

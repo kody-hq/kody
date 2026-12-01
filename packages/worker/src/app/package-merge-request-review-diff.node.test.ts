@@ -1,4 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest'
+import { wrapArtifactsGitHttpError } from '#worker/repo/artifacts-git-retry.ts'
 
 const mockModule = vi.hoisted(() => ({
 	readArtifactTreeAtCommit: vi.fn(),
@@ -81,6 +82,27 @@ test('merged history diff excludes changes already present at the merge-time bas
 
 test('resolved requests without stored objects render without a diff and explain why', async () => {
 	mockModule.readArtifactTreeAtCommit.mockResolvedValueOnce(null)
+
+	const result = await loadPackageMergeRequestReviewDiff(baseInput)
+
+	expect(result).toEqual({
+		diff: { files: [], omittedCount: 0 },
+		diffAvailable: false,
+		diffUnavailableNote:
+			'The stored commits are unavailable, so this page has no diff.',
+	})
+})
+
+test('wrapped missing commit errors render without a diff', async () => {
+	mockModule.readArtifactTreeAtCommit.mockRejectedValueOnce(
+		wrapArtifactsGitHttpError({
+			operation: 'git fetch',
+			remote: 'https://artifacts.test/repo',
+			error: Object.assign(new Error('Missing commit object'), {
+				code: 'NotFoundError',
+			}),
+		}),
+	)
 
 	const result = await loadPackageMergeRequestReviewDiff(baseInput)
 
