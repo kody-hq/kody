@@ -911,7 +911,7 @@ export async function listPackageMergeRequestsForPackage(input: {
 	actorUserId: string
 	status?: PackageMergeRequestStatus
 }) {
-	const access = await loadPackageAccess({
+	await loadPackageAccess({
 		...input,
 		permission: 'package:read',
 	})

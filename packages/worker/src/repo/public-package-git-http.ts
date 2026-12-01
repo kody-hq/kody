@@ -966,7 +966,6 @@ async function proxyArtifactsReceivePack(input: {
 			(receivePackRead.parsed.capabilities.includes('side-band-64k') ||
 				receivePackRead.parsed.capabilities.includes('side-band'))
 		) {
-			const branch = branchPush.ref.slice('refs/heads/'.length)
 			const mergeRequestsUrl = new URL(
 				routes.communityPackageMergeRequests.href({
 					username: input.target.username,
