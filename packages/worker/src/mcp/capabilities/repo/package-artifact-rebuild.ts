@@ -24,18 +24,19 @@ import {
 import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/package-artifact-targets.ts'
 import {
 	createIsolatedArtifactRebuildRunner,
+	uploadedBuildPersistChunkSize,
 	isolatedArtifactRebuildChunkConcurrency,
 	runIsolatedArtifactRebuildWaves,
 } from '#worker/repo/isolated-artifact-rebuild.ts'
 import { advanceServingCommit } from '#worker/package-capabilities/serving-commit-advance.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
+import { finishPublishBuild } from '#worker/publish-offload/store.ts'
 import { uploadedBuildPersistLimitMessage } from '#worker/repo/isolated-runner-limit-message.ts'
 import {
 	isDurableObjectIsolateResourceLimitResetError,
 	isTransientDurableObjectResetError,
 } from '#worker/durable-object-reset-retry.ts'
 import { isUserCodeError, UserCodeError } from '#worker/user-code-error.ts'
-import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -665,6 +666,134 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 	})
 }
 
+function uploadedBuildTargetKey(target: PublishedPackageArtifactBuildTarget) {
+	return JSON.stringify([
+		target.kind,
+		target.bundleKind,
+		target.artifactName ?? null,
+		target.entryPoint,
+	])
+}
+
+/**
+ * Publish offload commit: verify the sealed upload once on the publish
+ * session, store its targets in bounded batches, each in its own throwaway
+ * isolate (`uploadedBuildPersistChunkSize` distinct builds), then mark the
+ * build committed and advance `serving_commit`. Stored targets are skipped
+ * on a retry, so a failed batch resumes instead of starting over.
+ */
+async function persistUploadedBuildInBatches(input: {
+	env: Env
+	rpcSessionId: string
+	repoSessionId?: string
+	sourceId: string
+	userId: OwnerId
+	publishedCommit: string
+	baseUrl: string
+	buildId: string
+}): Promise<RebuildPublishedPackageArtifactsResult> {
+	const runner = createIsolatedArtifactRebuildRunner(input.env)
+	if (!runner) {
+		throw new Error(
+			'Storing an uploaded build needs the REPO_SESSION and BUNDLE_ARTIFACTS_KV bindings.',
+		)
+	}
+	const staged = await withDeadline(
+		{
+			label: 'repo_session.stage_uploaded_publish_build',
+			timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+		},
+		() =>
+			repoSessionRpc(input.env, input.rpcSessionId).stageUploadedPublishBuild({
+				...(input.repoSessionId ? { sessionId: input.repoSessionId } : {}),
+				sourceId: input.sourceId,
+				userId: input.userId,
+				publishedCommit: input.publishedCommit,
+				buildId: input.buildId,
+			}),
+	)
+	if (!staged.ok) throw new UserCodeError(staged.message)
+	const uploadedBytes = new Map(
+		staged.targets.map(({ target, uploadedBytes }) => [
+			uploadedBuildTargetKey(target),
+			uploadedBytes,
+		]),
+	)
+	const failed: Array<{
+		target: PublishedPackageArtifactBuildTarget
+		error: unknown
+	}> = []
+	try {
+		await runIsolatedArtifactRebuildWaves({
+			targets: staged.targets.map(({ target }) => target),
+			chunkSize: uploadedBuildPersistChunkSize,
+			runChunk: (targets) =>
+				runner.persistUploaded(
+					{
+						stagingKey: staged.stagingKey,
+						buildId: input.buildId,
+						sourceId: input.sourceId,
+						userId: input.userId,
+						publishedCommit: input.publishedCommit,
+						baseUrl: input.baseUrl,
+						targets,
+					},
+					uploadedBuildPersistLimitMessage({
+						batchSize: uploadedBuildPersistChunkSize,
+						batch: targets.map((target) => ({
+							path: `${target.entryPoint} (${target.bundleKind})`,
+							bytes: uploadedBytes.get(uploadedBuildTargetKey(target)) ?? 0,
+						})),
+					}),
+				),
+			beforeNextWave: () => runner.touch(staged.stagingKey),
+			recordChunk: (targets, result) => {
+				if (result.status === 'rejected') {
+					for (const target of targets) {
+						failed.push({ target, error: result.reason })
+					}
+					return true
+				}
+				const before = failed.length
+				for (const targetResult of result.value.results) {
+					if (targetResult.ok) continue
+					failed.push(rebuildFailureFromTargetResult(targetResult))
+				}
+				if (!result.value.ok && failed.length === before) {
+					for (const target of targets) {
+						failed.push({ target, error: new Error(result.value.message) })
+					}
+				}
+				return failed.length > before
+			},
+		})
+	} finally {
+		await runner.discard(staged.stagingKey)
+	}
+	const firstFailure = failed[0]
+	if (firstFailure) {
+		// One cause, as the publisher sees it: a rejected upload, an isolate
+		// limit naming the batch, or a storage failure. The build stays
+		// sealed unless it was rejected, and stored targets are kept.
+		throw firstFailure.error instanceof Error
+			? firstFailure.error
+			: new Error(getErrorMessage(firstFailure.error))
+	}
+	await finishPublishBuild({
+		db: input.env.APP_DB,
+		buildId: input.buildId,
+		status: 'committed',
+	})
+	// Every target is stored: the commit is complete enough to serve.
+	await advanceServingCommit({
+		env: input.env,
+		sourceId: input.sourceId,
+		userId: input.userId,
+		commit: input.publishedCommit,
+	})
+	return { rebuiltTargetCount: staged.targets.length }
+}
+
 export async function rebuildPublishedPackageArtifactsViaRepoSession(input: {
 	env: Env
 	rpcSessionId: string
@@ -687,58 +816,10 @@ export async function rebuildPublishedPackageArtifactsViaRepoSession(input: {
 	}
 }): Promise<RebuildPublishedPackageArtifactsResult> {
 	if (input.uploadedBuild) {
-		const diagnosticsId = crypto.randomUUID()
-		const persisted = await withDeadline(
-			{
-				label: 'repo_session.persist_uploaded_publish_build',
-				timeoutMs: outboundTimeoutMs.durableObject,
-			},
-			() =>
-				repoSessionRpc(
-					input.env,
-					input.rpcSessionId,
-				).persistUploadedPublishBuild({
-					...(input.repoSessionId ? { sessionId: input.repoSessionId } : {}),
-					sourceId: input.sourceId,
-					userId: input.userId,
-					publishedCommit: input.publishedCommit,
-					buildId: input.uploadedBuild!.buildId,
-					baseUrl: input.baseUrl,
-					diagnosticsId,
-				}),
-		).catch(async (error: unknown) => {
-			if (!isDurableObjectIsolateResourceLimitResetError(error)) throw error
-			// A reset breaks the original stub. Read the checkpoint on a fresh one.
-			const sizes = await withDeadline(
-				{
-					label: 'repo_session.get_linked_publish_artifact_sizes',
-					timeoutMs: outboundTimeoutMs.durableObject,
-				},
-				() =>
-					repoSessionRpc(
-						input.env,
-						input.rpcSessionId,
-					).getLinkedPublishArtifactSizes(diagnosticsId),
-			).catch((sizesError: unknown) => {
-				reportHandledError(
-					'rebuild-published-package-artifacts-sizes-read',
-					sizesError,
-				)
-				return null
-			})
-			throw new Error(uploadedBuildPersistLimitMessage(sizes), {
-				cause: error,
-			})
+		return await persistUploadedBuildInBatches({
+			...input,
+			buildId: input.uploadedBuild.buildId,
 		})
-		if (!persisted.ok) throw new UserCodeError(persisted.message)
-		// Every target is written: the commit is complete enough to serve.
-		await advanceServingCommit({
-			env: input.env,
-			sourceId: input.sourceId,
-			userId: input.userId,
-			commit: input.publishedCommit,
-		})
-		return { rebuiltTargetCount: persisted.targetCount }
 	}
 	let lastTransientError: unknown = null
 	let attempt = 0

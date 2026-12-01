@@ -60,6 +60,15 @@ export const isolatedArtifactRebuildChunkSize = 4
 export const isolatedArtifactRebuildChunkConcurrency = 2
 
 /**
+ * Distinct builds one throwaway isolate stores when committing an uploaded
+ * (local or context) build. Nothing is built there, only read, verified,
+ * linked, hashed, and written, so a batch can be larger than a rebuild
+ * chunk. Each batch holds its own modules plus the linked `kody:@` modules
+ * it imports, so the limit is per batch, never per package.
+ */
+export const uploadedBuildPersistChunkSize = 8
+
+/**
  * Targets one throwaway isolate compares with the published commit. Each one
  * loads its whole current artifact, which is megabytes for an app bundle.
  */
@@ -104,6 +113,17 @@ export type IsolatedArtifactReuseScanRequest = {
 	stagingKey: string
 	userId: OwnerId
 	source: Pick<EntitySourceRow, 'id' | 'manifest_path' | 'source_root'>
+	targets: Array<PublishedPackageArtifactBuildTarget>
+}
+
+/** One batch of an uploaded build's commit step; see persist-uploaded.ts. */
+export type IsolatedUploadedBuildPersistRequest = {
+	stagingKey: string
+	buildId: string
+	sourceId: string
+	userId: OwnerId
+	publishedCommit: string
+	baseUrl: string
 	targets: Array<PublishedPackageArtifactBuildTarget>
 }
 
@@ -159,6 +179,9 @@ type IsolatedArtifactRebuildStub = {
 	runIsolatedArtifactReuseScan(
 		input: IsolatedArtifactReuseScanRequest,
 	): Promise<IsolatedArtifactReuseScanOutcome>
+	runIsolatedUploadedBuildPersist(
+		input: IsolatedUploadedBuildPersistRequest,
+	): Promise<IsolatedArtifactRebuildOutcome>
 }
 
 export type IsolatedArtifactRebuildRunner = {
@@ -169,6 +192,14 @@ export type IsolatedArtifactRebuildRunner = {
 	touch(stagingKey: string): Promise<void>
 	run(
 		request: IsolatedArtifactRebuildRequest,
+	): Promise<IsolatedArtifactRebuildOutcome>
+	/**
+	 * Store one batch of an uploaded build. `limitMessage` is the result
+	 * message when the batch still hits the isolate limits on its own.
+	 */
+	persistUploaded(
+		request: IsolatedUploadedBuildPersistRequest,
+		limitMessage: string,
 	): Promise<IsolatedArtifactRebuildOutcome>
 	/** Stage `sourceFiles` for {@link buildCheck}; returns the staging key. */
 	stage(input: {
@@ -242,6 +273,7 @@ export function createIsolatedArtifactRebuildRunner(
 		call: (
 			stub: IsolatedArtifactRebuildStub,
 		) => Promise<IsolatedArtifactRebuildOutcome>,
+		limitMessage?: string,
 	): Promise<IsolatedArtifactRebuildOutcome> {
 		const stub = throwawayStub(request.userId)
 		try {
@@ -249,9 +281,10 @@ export function createIsolatedArtifactRebuildRunner(
 		} catch (error) {
 			if (isDurableObjectResourceLimitResetError(error)) {
 				const message =
+					limitMessage ??
 					`Artifact rebuild for ${describeTargets(request.targets)} ` +
-					"exceeded the isolated rebuild runner's memory or CPU limits " +
-					`even on its own. ${isolatedRunnerResourceLimitAdvice()} ${publishOutsideCloudAdvice()}`
+						"exceeded the isolated rebuild runner's memory or CPU limits " +
+						`even on its own. ${isolatedRunnerResourceLimitAdvice()} ${publishOutsideCloudAdvice()}`
 				return {
 					ok: false,
 					message,
@@ -282,6 +315,20 @@ export function createIsolatedArtifactRebuildRunner(
 					},
 					() => stub.runIsolatedArtifactRebuild(request),
 				),
+			)
+		},
+		async persistUploaded(request, limitMessage) {
+			return await runInThrowawayIsolate(
+				request,
+				(stub) =>
+					withDeadline(
+						{
+							label: 'stub.run_isolated_uploaded_build_persist',
+							timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+						},
+						() => stub.runIsolatedUploadedBuildPersist(request),
+					),
+				limitMessage,
 			)
 		},
 		async stage(input) {
@@ -373,6 +420,7 @@ export function createIsolatedArtifactRebuildRunner(
  */
 export function chunkArtifactTargetsPerIsolate(
 	targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>,
+	chunkSize = isolatedArtifactRebuildChunkSize,
 ) {
 	const sameBuild = new Map<
 		string,
@@ -384,10 +432,9 @@ export function chunkArtifactTargetsPerIsolate(
 		if (group) group.push(target)
 		else sameBuild.set(key, [target])
 	}
-	return chunkArray(
-		[...sameBuild.values()],
-		isolatedArtifactRebuildChunkSize,
-	).map((groups) => groups.flat())
+	return chunkArray([...sameBuild.values()], chunkSize).map((groups) =>
+		groups.flat(),
+	)
 }
 
 /**
@@ -399,6 +446,8 @@ export function chunkArtifactTargetsPerIsolate(
  */
 export async function runIsolatedArtifactRebuildWaves(input: {
 	targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>
+	/** Distinct builds per isolate; defaults to `isolatedArtifactRebuildChunkSize`. */
+	chunkSize?: number
 	runChunk(
 		targets: Array<PublishedPackageArtifactBuildTarget>,
 	): Promise<IsolatedArtifactRebuildOutcome>
@@ -409,7 +458,10 @@ export async function runIsolatedArtifactRebuildWaves(input: {
 		result: PromiseSettledResult<IsolatedArtifactRebuildOutcome>,
 	): boolean
 }) {
-	const isolateChunks = chunkArtifactTargetsPerIsolate(input.targets)
+	const isolateChunks = chunkArtifactTargetsPerIsolate(
+		input.targets,
+		input.chunkSize,
+	)
 	const waves = chunkArray(
 		isolateChunks,
 		isolatedArtifactRebuildChunkConcurrency,

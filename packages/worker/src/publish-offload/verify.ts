@@ -126,6 +126,31 @@ function targetKey(target: {
 }
 
 /** Exactly the targets the server derives from the manifest, no more. */
+/**
+ * The uploaded entries for one batch of `expected` targets. The whole set
+ * was matched once by {@link matchUploadedTargets}; a batch only needs its
+ * own entries, and a missing one still fails.
+ */
+export function selectUploadedTargets(input: {
+	expected: ReadonlyArray<PublishedPackageArtifactBuildTarget>
+	uploaded: ReadonlyArray<PublishBuildTargetEntry>
+}) {
+	const wanted = new Set(
+		input.expected.map((target) =>
+			targetKey({
+				kind: target.kind,
+				bundleKind: target.bundleKind,
+				artifactName: target.artifactName ?? null,
+				entryPoint: target.entryPoint,
+			}),
+		),
+	)
+	return matchUploadedTargets({
+		expected: input.expected,
+		uploaded: input.uploaded.filter((target) => wanted.has(targetKey(target))),
+	})
+}
+
 export function matchUploadedTargets(input: {
 	expected: ReadonlyArray<PublishedPackageArtifactBuildTarget>
 	uploaded: ReadonlyArray<PublishBuildTargetEntry>
