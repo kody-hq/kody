@@ -35,7 +35,8 @@ Local run on the Cloud Agent VM (Node 26):
 What the numbers say:
 
 - Cost is linear in syntax nodes. The scan spends about 32 to 18 ms of CPU per
-  thousand nodes from 250 KiB to 2 MiB, and the walk is most of it.
+  thousand nodes from 250 KiB to 2 MiB, and parsing and the walk each take about
+  half of it.
 - The 4 MiB module is refused by the 450,000 node cap
   (`credentialScanMaxAstNodes`) before any credential walk runs. The refusal
   still parses the tree to count nodes, so it costs a few seconds of CPU, but it
@@ -44,9 +45,11 @@ What the numbers say:
   7.3 seconds of CPU here. Large trees run in throwaway isolates, which split
   the scan into chunks of about 60,000 nodes
   (`isolatedCredentialScanChunkAstNodes`) but never split one module, so this
-  module is one isolate walk. That stays well under the 32 second isolate CPU
-  limit noted in `repo/checks.ts`. The cap stays where it is: the data shows no
-  cliff below it.
+  module is one isolate walk.
+- These are local Node timings. The isolated scanner in `repo/checks.ts` budgets
+  planning and walking separately, so the totals here do not measure production
+  isolate CPU headroom. They show how cost grows with size. The cap stays where
+  it is: cost grows linearly up to it with no cliff.
 
 ## Skipped modules at run time
 
