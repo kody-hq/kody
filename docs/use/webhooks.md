@@ -155,11 +155,12 @@ package declares, joined with its minted state, one card per webhook:
   `webhookUrlApply` (same handle) or paste the new URL into the provider. The
   card shows “Previous URL active until …” during that overlap.
 - **Turn off** is available from the package's Triggers tab. The URL remains
-  minted but answers 404. Turn it back on from the same toggle or with
-  `enablementEnable`: no new approval is needed while its URL, credential picks,
-  apply destination, and the package's capabilities and credential needs match
-  what was approved. Otherwise Approve the same URL again; the refusal says what
-  changed. The HMAC secret stays the same.
+  minted but answers 404. Its enabler can turn it back on with
+  `enablementEnable` (for example from a package app's toggle): no new approval
+  is needed while its URL, credential picks, apply destination, and the
+  package's capabilities and credential needs match what was approved. Otherwise
+  Approve the same URL again; the refusal says what changed. The HMAC secret
+  stays the same.
 
 Rotate changes the URL secret, not whether the webhook is on. A webhook with no
 enablement or a paused enablement answers 409 `enablement_not_on` with its

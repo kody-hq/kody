@@ -345,9 +345,9 @@ export function renderPackageWebhookCard(input: {
 			{webhook.minted ? (
 				<p css={descriptionCss}>
 					Turning it off on Triggers makes this URL answer 404. Turn it back on
-					from Triggers while nothing changed since you approved it; otherwise
-					Approve the same URL again. Removing the declaration from the package
-					manifest retires the ingress.{' '}
+					by Approving the same URL, or with enablementEnable while nothing
+					changed since you approved it. Removing the declaration from the
+					package manifest retires the ingress.{' '}
 					<TextLink href={webhooksDocHref}>Inbound webhooks docs</TextLink>
 				</p>
 			) : null}
