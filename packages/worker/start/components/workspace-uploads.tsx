@@ -60,15 +60,6 @@ export function useWorkspaceUploads() {
 }
 const activeStatus = (status: Status) =>
 	['queued', 'preparing', 'uploading', 'saving'].includes(status)
-const openLinkCss = {
-	border: 0,
-	background: 'transparent',
-	color: colors.text,
-	cursor: 'pointer',
-	padding: `${spacing.xs} ${spacing.sm}`,
-	borderRadius: 4,
-	'&:hover': { background: colors.borderSubtle },
-}
 export function WorkspaceUploads({ children }: { children: ReactNode }) {
 	const [open, setOpen] = useState(true)
 	const router = useRouter(),
@@ -290,8 +281,11 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 												</Button>
 											)}
 										{job.status === 'complete' && (
-											<a
-												css={{ ...openLinkCss, textDecoration: 'none' }}
+											<Button
+												reloadDocument
+												variant="ghost"
+												size="xs"
+
 												href={`/@${job.org}/-/files?file=${job.id}`}
 												onClick={(event) => {
 													if (
@@ -309,7 +303,7 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 												}}
 											>
 												Open
-											</a>
+											</Button>
 										)}
 									</div>
 									{job.status === 'failed' && job.error && (

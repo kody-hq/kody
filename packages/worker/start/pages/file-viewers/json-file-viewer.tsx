@@ -1,8 +1,4 @@
 /** @jsxImportSource @emotion/react */
-import {
-	getButtonCss,
-	getSquircleCss,
-} from '#universal/styles/style-primitives.ts'
 import { Button } from '../../components/button.tsx'
 import { FileAnchorContext } from '../file-anchor-context.ts'
 import { FileAnchorMarker } from '../file-anchor-markers.tsx'
@@ -22,15 +18,6 @@ import type {
 } from '#universal/json-preview.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { LoadingIndicator } from '../../components/loading-indicator.tsx'
-const downloadLinkCss = {
-	...getButtonCss({ variant: 'secondary', size: 'lg' }),
-	padding: `${spacing.xs} ${spacing.sm}`,
-	minHeight: 28,
-	fontSize: 12,
-	...getSquircleCss('xs'),
-	boxShadow: 'none',
-	'@media (pointer: coarse)': { minHeight: 36 },
-} as const
 const pressedCss = {
 	'&[aria-pressed=true]': { background: colors.primarySoft, fontWeight: 600 },
 } as const
@@ -307,9 +294,9 @@ export default function JsonFileViewer({
 					</Button>
 				))}
 				<span css={{ flex: 1 }} />
-				<a css={downloadLinkCss} href={download} download>
+				<Button variant="secondary" size="xs" href={download} download>
 					Download
-				</a>
+				</Button>
 			</div>
 			{invalid && (
 				<p
