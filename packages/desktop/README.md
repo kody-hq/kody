@@ -232,7 +232,9 @@ machine.
 
 The **Desktop binaries** workflow runs on main and pull requests when desktop,
 CLI, shared code, or dependency manifests change. It can also be run manually
-from GitHub Actions. Each OS and architecture builds on a matching runner.
+from GitHub Actions. Each OS and architecture builds on a matching runner. Pull
+requests skip win arm64 (win x64 covers Windows there); main pushes and manual
+runs build every target (`packages/desktop/scripts/binaries-plan.cjs`).
 
 Each job builds the workspace CLI, runs desktop tests, builds the installer, and
 runs that packaged Electron executable in Node mode to check its CLI and native
