@@ -51,7 +51,6 @@ export const automationHandlerNotExportedReason =
 export const automationHandlerNotExportedFix =
 	'Export the handler from the package, or remove its execution setting.'
 
-/** Read a declaration's execution setting and handler references. */
 export function declaredAutomationHandler(
 	manifest: AutomationManifest,
 	target: { kind: DeclaredAutomationKind; name: string },
