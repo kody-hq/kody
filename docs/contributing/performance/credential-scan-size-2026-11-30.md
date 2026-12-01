@@ -17,20 +17,20 @@ Node process, so one size's heap and parse work do not carry into the next.
 - **Credential scan CPU:** `planCredentialTreeScan` with the production node
   cap, then `scanCredentialTreeChunk` for every chunk, the same work a publish
   does without the cache.
-- **Scan walk CPU:** credential scan CPU minus two parses. The scan parses each
-  module twice: once to build the module index and count nodes, and once for the
-  shared walk.
+- **Scan walk CPU:** an estimate, credential scan CPU minus four parses. A
+  one-module tree is parsed four times per scan: module discovery, server
+  reachability, the module index with its node count, and the shared walk.
 - **Peak RSS:** the whole process, so it includes Node and the parser baseline.
   Use it to compare sizes, not as an isolate heap figure.
 
 Local run on the Cloud Agent VM (Node 26):
 
-| Module   | AST nodes | Parse CPU ms | Node count walk CPU ms | Credential scan CPU ms | Scan walk CPU ms (scan minus two parses) | Scan wall ms | Scan peak RSS MiB |
-| -------- | --------: | -----------: | ---------------------: | ---------------------: | ---------------------------------------: | -----------: | ----------------: |
-| 250 KiB  |     49012 |          221 |                     51 |                   1585 |                                     1143 |          836 |             226.1 |
-| 1024 KiB |    199357 |          487 |                    287 |                   4040 |                                     3066 |         2431 |             462.2 |
-| 2048 KiB |    398062 |          869 |                    199 |                   7306 |                                     5568 |         4888 |             533.2 |
-| 4096 KiB |    794237 |         1457 |                    313 |         2939 (refused) |                                     none |         1543 |             438.2 |
+| Module   | AST nodes | Parse CPU ms | Node count walk CPU ms | Credential scan CPU ms | Scan walk CPU ms (estimate: scan minus four parses) | Scan wall ms | Scan peak RSS MiB |
+| -------- | --------: | -----------: | ---------------------: | ---------------------: | --------------------------------------------------: | -----------: | ----------------: |
+| 250 KiB  |     49012 |          221 |                     51 |                   1585 |                                                 701 |          836 |             226.1 |
+| 1024 KiB |    199357 |          487 |                    287 |                   4040 |                                                2092 |         2431 |             462.2 |
+| 2048 KiB |    398062 |          869 |                    199 |                   7306 |                                                3830 |         4888 |             533.2 |
+| 4096 KiB |    794237 |         1457 |                    313 |         2939 (refused) |                                                none |         1543 |             438.2 |
 
 What the numbers say:
 
