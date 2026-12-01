@@ -78,7 +78,8 @@ jobs:
         ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
           startsWith(github.event.label.name, 'preview-flag:') ||
           startsWith(github.event.label.name, 'preview-plan:') ||
-          startsWith(github.event.label.name, 'preview-seed:'))) ||
+          startsWith(github.event.label.name, 'preview-seed:') ||
+          github.event.label.name == 'preview-vectorize-split')) ||
       (github.event_name == 'workflow_dispatch' &&
         inputs.action == 'deploy')
     steps:
