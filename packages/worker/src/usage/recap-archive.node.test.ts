@@ -129,7 +129,7 @@ test('prune drops only finished years and resumes across runs', async () => {
 		'recap-raw/v1/2026/org/org-1/2026-12-01.ndjson',
 		'recap-raw/v1/2026/user/person-1/2026-12-01.ndjson',
 		'recap-raw/v1/2026/user/person-1/2026-12-02.ndjson',
-		'recap-state/v1/archive/2026/2026-12-01.json',
+		'recap-state/v2/archive/2026/2026-12-01.json',
 		'recap-raw/v1/2027/org/org-1/2027-01-01.ndjson',
 	])
 	const early = await pruneRecapArchive({
@@ -150,6 +150,24 @@ test('prune drops only finished years and resumes across runs', async () => {
 	expect(rest).toEqual({ prunedYears: [2026], deletedObjects: 2 })
 	expect([...objects.keys()]).toEqual([
 		'recap-raw/v1/2027/org/org-1/2027-01-01.ndjson',
+	])
+})
+
+test('prune clears retired first-deploy state so days re-archive', async () => {
+	const { bucket, objects } = memoryBucket([
+		'recap-state/v1/backfill/2026-09.json',
+		'recap-state/v1/archive/2026/2026-11-30.json',
+		'recap-state/v2/archive/2026/2026-11-30.json',
+		'recap-raw/v1/2026/org/org-1/2026-11-30.ndjson',
+	])
+	const result = await pruneRecapArchive({
+		bucket,
+		now: new Date('2026-12-02T08:40:00Z'),
+	})
+	expect(result).toEqual({ prunedYears: [], deletedObjects: 2 })
+	expect([...objects.keys()]).toEqual([
+		'recap-state/v2/archive/2026/2026-11-30.json',
+		'recap-raw/v1/2026/org/org-1/2026-11-30.ndjson',
 	])
 })
 

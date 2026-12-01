@@ -37,7 +37,10 @@ import {
 } from './recap-rollups.ts'
 
 export const recapRawPrefix = 'recap-raw/v1/'
-const recapStatePrefix = 'recap-state/v1/'
+export const recapStatePrefix = 'recap-state/v2/'
+
+/** State from the first deploy, when package runs were archived without package ids. */
+const retiredRecapStatePrefixes = ['recap-state/v1/']
 
 /** First year the archive holds. */
 export const recapArchiveFirstYear = 2026
@@ -389,6 +392,16 @@ export async function pruneRecapArchive(input: {
 }): Promise<RecapArchivePruneResult> {
 	const result: RecapArchivePruneResult = { prunedYears: [], deletedObjects: 0 }
 	let remaining = input.maxDeletes ?? 5000
+	for (const prefix of retiredRecapStatePrefixes) {
+		const page = await withDeadline(
+			{ label: 'bucket.list', timeoutMs: outboundTimeoutMs.r2 },
+			() => input.bucket.list({ prefix, limit: Math.min(1000, remaining) }),
+		)
+		const keys = page.objects.map((object) => object.key)
+		if (keys.length === 0) continue
+		result.deletedObjects += await deleteKeys(input.bucket, keys)
+		remaining -= keys.length
+	}
 	for (
 		let year = recapArchiveFirstYear;
 		year < input.now.getUTCFullYear() && remaining > 0;

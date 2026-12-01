@@ -906,7 +906,7 @@ an id, so the key is `(user_id, subject_kind, month)`.
    per-org counts from `usage_rollups` with person rows, shape fields, and
    recap-event counts left NULL. A `usage_rollups` row never overwrites an
    `events` row. Each finished month writes a marker under
-   `recap-state/v1/backfill/` in `RECAP_ARCHIVE`, so the backfill resumes and
+   `recap-state/v2/backfill/` in `RECAP_ARCHIVE`, so the backfill resumes and
    never repeats.
 3. Archives finished UTC days still in the AE window to
    `recap-raw/v1/{year}/{user|org}/{id}/{day}.ndjson` (hourly counts: event

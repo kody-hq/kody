@@ -89,7 +89,10 @@ function bucketExpression(grain: RecapAnalyticsWindow['grain']) {
 		: 'toStartOfDay(timestamp)'
 }
 
-/** Recap-counted usage events, grouped by org, actor, type, package, bucket. */
+/**
+ * Recap-counted usage events, grouped by org, actor, type, package, bucket.
+ * `package_export` carries its package id in `entityId` (blob3).
+ */
 export function buildRecapUsageActivityQuery(
 	dataset: string,
 	window: RecapAnalyticsWindow,
@@ -99,7 +102,7 @@ SELECT
 	blob1 AS org_id,
 	blob10 AS actor_user_id,
 	blob2 AS event_type,
-	blob9 AS entity_id,
+	if(blob2 = 'package_export', blob3, '') AS entity_id,
 	${bucketExpression(window.grain)} AS bucket,
 	sum(_sample_interval) AS event_count
 FROM ${dataset}

@@ -3,8 +3,10 @@ import {
 	createMigratedDb,
 	insertTestUser,
 } from '#worker/test-support/account-export.ts'
+import { usageEventBlobIndexes } from './record-usage.ts'
 import {
 	backfillRecapMonthFromUsageRollups,
+	buildRecapUsageActivityQuery,
 	rebuildRecapMonthFromEvents,
 	upsertRecapRollups,
 } from './recap-rollups.ts'
@@ -283,4 +285,20 @@ test('upsert skips deleted subjects and team org ids posing as people', async ()
 		now,
 	})
 	expect(rows(sqlite)).toEqual([])
+})
+
+test('usage query reads columns from the usage event blob positions', () => {
+	const blob = (field: keyof typeof usageEventBlobIndexes) =>
+		`blob${usageEventBlobIndexes[field] + 1}`
+	const query = buildRecapUsageActivityQuery('kody_usage_events', {
+		start: '2026-12-01 00:00:00',
+		end: '2027-01-01 00:00:00',
+		grain: 'hour',
+	})
+	expect(query).toContain(`${blob('userId')} AS org_id`)
+	expect(query).toContain(`${blob('actorUserId')} AS actor_user_id`)
+	expect(query).toContain(`${blob('eventType')} AS event_type`)
+	expect(query).toContain(
+		`if(${blob('eventType')} = 'package_export', ${blob('entityId')}, '') AS entity_id`,
+	)
 })
