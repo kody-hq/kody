@@ -47,6 +47,7 @@ import { backfillStorageBucketEstimates } from '#worker/storage-buckets/estimate
 import { refreshAdminInsightsRunLogSnapshot } from '#worker/admin/insights-runlog-snapshot.ts'
 import { refreshFleetPackageErrorRateSnapshot } from '#worker/usage/fleet-package-error-rate.ts'
 import { aggregateUsageRollups } from '#worker/usage/aggregate-rollups.ts'
+import { runRecapRollupsLane } from '#worker/usage/recap-lane.ts'
 import { aggregateConnectionUsageDaily } from '#worker/usage/connection-usage-rollup.ts'
 import { aggregateCreditAttributionDaily } from '#worker/usage/credit-attribution.ts'
 import { runDurableObjectDurationAttribution } from '#worker/usage/durable-object-duration-attribution.ts'
@@ -284,6 +285,11 @@ export async function runScheduledLane(input: {
 				creditDebits,
 			}
 		}
+		case 'recap_rollups':
+			return runRecapRollupsLane({
+				env: input.env,
+				now: input.scheduledAt,
+			})
 		case 'durable_object_duration_attribution':
 			return runDurableObjectDurationAttribution({
 				env: input.env,

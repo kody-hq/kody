@@ -19,6 +19,7 @@ export const scheduledLaneNames = [
 	'unverified_account_purge',
 	'soft_delete_purge',
 	'usage_aggregation',
+	'recap_rollups',
 	'durable_object_duration_attribution',
 	'auth_denial_alert',
 	'dlq_depth_alert',
@@ -191,6 +192,11 @@ export function shouldRunUsageAggregationCron(now: Date) {
  * Hourly at minute 20: Cloudflare's per-object Durable Object analytics lag
  * a few minutes, and minute 0 already carries the heavier usage lanes.
  */
+/** Hourly at :40, clear of usage aggregation (:00) and DO attribution (:20). */
+export function shouldRunRecapRollupsCron(now: Date) {
+	return now.getUTCMinutes() === 40
+}
+
 export function shouldRunDurableObjectDurationAttributionCron(now: Date) {
 	return now.getUTCMinutes() === 20
 }
@@ -357,6 +363,9 @@ export function getScheduledLaneCadence(
 	}
 	if (shouldRunUsageAggregationCron(scheduledAt)) {
 		lanes.push('usage_aggregation')
+	}
+	if (shouldRunRecapRollupsCron(scheduledAt)) {
+		lanes.push('recap_rollups')
 	}
 	if (shouldRunDurableObjectDurationAttributionCron(scheduledAt)) {
 		lanes.push('durable_object_duration_attribution')

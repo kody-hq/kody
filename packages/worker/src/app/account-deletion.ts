@@ -85,6 +85,7 @@ import {
 	deleteAccountEmailBlobPrefixes,
 } from '#app/account-r2-prefix-cleanup.ts'
 import { deleteOrgTransferBackupsForOwner } from '#worker/org-transfer/backup.ts'
+import { deleteRecapArchiveForSubject } from '#worker/usage/recap-archive.ts'
 import {
 	listMcpAgentSessionsForUser,
 	type McpAgentSession,
@@ -1701,6 +1702,16 @@ export async function purgeOwnerOutOfBandSurfaces(input: {
 			)
 		}
 	}
+	if (input.env.RECAP_ARCHIVE) {
+		try {
+			await deleteRecapArchiveForSubject({
+				bucket: input.env.RECAP_ARCHIVE,
+				subjectId: input.ownerId,
+			})
+		} catch (error) {
+			warnings.push(`Recap archive cleanup failed: ${getErrorMessage(error)}`)
+		}
+	}
 
 	if (emailCleanup.emailCleanupComplete && warnings.length === 0) {
 		result.clearedDurableObjects.mailboxes = await purgeMailbox({
@@ -2064,6 +2075,16 @@ export async function deleteUserAccount(input: {
 			warnings.push(
 				`Org transfer backup cleanup failed: ${getErrorMessage(error)}`,
 			)
+		}
+	}
+	if (input.env.RECAP_ARCHIVE) {
+		try {
+			await deleteRecapArchiveForSubject({
+				bucket: input.env.RECAP_ARCHIVE,
+				subjectId: input.mcpUserId,
+			})
+		} catch (error) {
+			warnings.push(`Recap archive cleanup failed: ${getErrorMessage(error)}`)
 		}
 	}
 

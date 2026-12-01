@@ -20,6 +20,14 @@ test('scheduled lanes use their intended cadences', () => {
 	expect(
 		getScheduledLaneCadence(new Date('2026-09-02T12:00:00.000Z')),
 	).not.toContain('durable_object_duration_attribution')
+	expect(
+		getScheduledLaneCadence(new Date('2026-09-02T12:40:00.000Z')),
+	).toContain('recap_rollups')
+	for (const minute of ['00', '20', '41']) {
+		expect(
+			getScheduledLaneCadence(new Date(`2026-09-02T12:${minute}:00.000Z`)),
+		).not.toContain('recap_rollups')
+	}
 	for (const minute of ['00', '05', '25', '55']) {
 		expect(
 			getScheduledLaneCadence(new Date(`2026-10-15T12:${minute}:00Z`)),

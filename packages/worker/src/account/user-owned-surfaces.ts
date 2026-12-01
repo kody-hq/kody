@@ -72,6 +72,7 @@ export type UserOwnedR2Surface = {
 		| 'identity_icon'
 		| 'user_avatar'
 		| 'org_transfer_backup'
+		| 'recap_raw_archive'
 	sourceTable: string
 	sourceColumn?: string
 	keyTemplate?: string
@@ -81,7 +82,11 @@ export type UserOwnedR2Surface = {
 			binding: 'EMAIL_BLOBS' | 'COMMUNITY_ASSETS' | 'FILE_BLOBS'
 			export: 'chunked_bytes'
 	  }
-	| { binding: 'OPERATOR_BACKUPS'; export: 'exclude'; excludeReason: string }
+	| {
+			binding: 'OPERATOR_BACKUPS' | 'RECAP_ARCHIVE'
+			export: 'exclude'
+			excludeReason: string
+	  }
 )
 
 export type UserOwnedWorkflowSurface = {
@@ -395,6 +400,17 @@ export const accountUserOwnedR2Surfaces: ReadonlyArray<UserOwnedR2Surface> = [
 			'Operator rollback snapshot of rows the owner already exports from D1; values stay ciphertext.',
 		notes:
 			'Written by adminOrgResourceTransfer apply. Account deletion and org hard purge delete every backup naming the owner as source or target (deleteOrgTransferBackupsForOwner).',
+	},
+	{
+		id: 'recap_raw_archive',
+		binding: 'RECAP_ARCHIVE',
+		sourceTable: 'recap_monthly_rollups',
+		keyTemplate: 'recap-raw/v1/{year}/{user|org}/{subjectId}/{day}.ndjson',
+		export: 'exclude',
+		excludeReason:
+			'Hourly activity counts (ids, event types, counts; no content) kept only for the current calendar year; the export includes the recap_monthly_rollups rows they summarize.',
+		notes:
+			'Written by the recap_rollups lane. Account deletion and org hard purge delete every year prefix for the id (deleteRecapArchiveForSubject); the lane prunes a year once its recap is built, at the latest April 1 of the next year.',
 	},
 ] as const
 

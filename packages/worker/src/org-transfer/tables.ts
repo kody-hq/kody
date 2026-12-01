@@ -279,6 +279,7 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	jwt_sign_any_host_destinations: keep(
 		'Fill-host counts for any-host secretJwtSign JWTs stay with the org that sent them.',
 	),
+	recap_monthly_rollups: keep(usageHistory),
 	usage_rollups: keep(usageHistory),
 	user_email_claims: keep(personOwned),
 	user_mcp_oauth_clients: keep(personOwned),

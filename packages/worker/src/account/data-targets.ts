@@ -228,6 +228,7 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		columns: ['actor_user_id'],
 	},
 	{ kind: 'user_id', table: 'usage_attribution_daily' },
+	{ kind: 'user_id', table: 'recap_monthly_rollups' },
 	{
 		kind: 'user_columns',
 		table: 'package_app_run_consents',
