@@ -35,6 +35,7 @@ export const scheduledLaneNames = [
 	'job_schedule_watchdog',
 	'fleet_users_affected_alert',
 	'd1_replica_read_alert',
+	'app_db_storage_alert',
 	'org_audit_outbox',
 	'package_app_custom_hostnames_reconcile',
 	'follow_maintenance',
@@ -312,6 +313,11 @@ export function shouldRunD1ReplicaReadAlertCron(now: Date) {
 	return now.getUTCMinutes() % 5 === 0
 }
 
+/** Hourly at minute 30, see `app-db-storage-alert.ts`. */
+export function shouldRunAppDbStorageAlertCron(now: Date) {
+	return now.getUTCMinutes() >= 30 && now.getUTCMinutes() < 35
+}
+
 /**
  * One-time reminder for the package app host migration: the lane only runs
  * from 2026-12-03 00:00 UTC (fresh fleet scan, then the mail) for one week.
@@ -408,6 +414,9 @@ export function getScheduledLaneCadence(
 	}
 	if (shouldRunD1ReplicaReadAlertCron(scheduledAt)) {
 		lanes.push('d1_replica_read_alert')
+	}
+	if (shouldRunAppDbStorageAlertCron(scheduledAt)) {
+		lanes.push('app_db_storage_alert')
 	}
 	return lanes
 }

@@ -1024,6 +1024,13 @@ GROUP BY username, package, disposition
   at least 200 reads, reach 50, or 3 document routes fail; one incident key per
   sustained spike and a 60-minute cooldown in `ops-alert:d1-replica-reads:v1`.
   See [Admin events](../../guides/admin-events.md#d1replica_readsalert-admins).
+- **APP_DB storage** (hourly at minute 30, `app_db_storage_alert`): reads the D1
+  file size (`meta.size_after`) and the largest tables through
+  `readAppDbStorageReport`, and fans an `ops.alert` (alert `app_db_storage`)
+  with a factory card at 2 GB and at 4 GB, leaving 500 MB before disaster
+  recovery refuses a 4.5 GB `file_size`. One card per threshold; the cooldown
+  keeps a stable size from refiling every scan. `adminAppDbStorageReport`
+  returns the same numbers on demand.
 - **Fleet users affected** (every 15 minutes, `fleet_users_affected_alert`):
   distinct actors with ≥1 errored package-runtime event vs active actors in the
   window, compared to a trailing 7-day median of 15-minute samples. Elevates
