@@ -537,11 +537,11 @@ Current retention policies:
   `durable_object_duration_coverage_daily` is the fleet-level attributed vs
   total companion (no user data). Both keep 24 calendar months by `day`
   (`usageDailyRetentionMonths`, the `usage_rollups` window).
-- `usage_attribution_daily`: per owner, UTC day, package, meter, actor, and
-  automation source. Billing reads it (budget gate, package app spend, credit
-  attribution) only for the current UTC month, so the general retention lane
-  keeps 24 calendar months by `day`, the same history window as `usage_rollups`.
-  Deleted and exported with the account.
+- `usage_attribution_daily` and `package_app_visitor_attribution_daily`: per
+  owner, UTC day, package, meter, actor, and automation source. Billing reads it
+  (budget gate, package app spend, credit attribution) only for the current UTC
+  month, so the general retention lane keeps 24 calendar months by `day`, the
+  same history window as `usage_rollups`. Deleted and exported with the account.
 - `credential_attribution_log`: daily deduplicated credential attribution
   refusals and changed-intrinsics observations. Its only reader is
   `adminCredentialAttributionLogReport` (at most 31 days); billing and
@@ -571,6 +571,12 @@ Current retention policies:
   and auth-denial alerts use that binding; the hourly retention lane prunes rows
   after 180 days. Audit events are not user-owned and remain independent of
   account deletion/export.
+- `email_delivery_alert_events`: hashed provider bounce and complaint rows for
+  the delivery alert window; the email delivery alert lane prunes rows older
+  than 7 days (`emailDeliveryAlertEventRetentionDays`).
+- `community_activity_events`: listing published and updated rows that community
+  profile feeds read on the request path. No age retention; removed with the
+  listing or the actor account and exported with the actor.
 - `stripe_webhook_events`: platform Stripe webhook idempotency rows keep 30 days
   by `processed_at`. They are not user-owned and remain independent of account
   deletion/export.

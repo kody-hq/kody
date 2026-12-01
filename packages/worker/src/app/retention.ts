@@ -51,6 +51,7 @@ const usageDailyTables = [
 	'usage_attribution_daily',
 	'durable_object_duration_daily',
 	'durable_object_duration_coverage_daily',
+	'package_app_visitor_attribution_daily',
 ] as const
 type UsageDailyTable = (typeof usageDailyTables)[number]
 
@@ -768,6 +769,7 @@ export async function pruneRetention(input: {
 			usage_attribution_daily: 0,
 			durable_object_duration_daily: 0,
 			durable_object_duration_coverage_daily: 0,
+			package_app_visitor_attribution_daily: 0,
 		},
 		profiles: 0,
 		batchesPerTable: {},

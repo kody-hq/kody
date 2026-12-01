@@ -2,10 +2,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import {
 	credentialAttributionLogRetentionDays,
+	getRetentionPolicyCoverage,
 	pruneCredentialAttributionLogForRetention,
 	pruneUsageDailyForRetention,
 	usageDailyRetentionMonths,
 } from './retention.ts'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 
 const now = new Date('2026-11-30T12:00:00.000Z')
@@ -86,4 +88,34 @@ test('daily usage keeps 24 calendar months, so the current billing month is neve
 		'2026-11-01',
 		'2026-11-30',
 	])
+})
+
+test('every APP_DB *_events and *_daily table has a retention policy or a stated disposition', () => {
+	const sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	const tables = (
+		sqlite
+			.prepare(
+				`SELECT name FROM sqlite_schema
+				WHERE type = 'table'
+					AND (name LIKE '%\\_events' ESCAPE '\\' OR name LIKE '%\\_daily' ESCAPE '\\')
+				ORDER BY name`,
+			)
+			.all() as Array<{ name: string }>
+	).map((row) => row.name)
+	expect(tables).toEqual([
+		'community_activity_events',
+		'credential_local_read_events',
+		'credential_raw_signing_events',
+		'durable_object_duration_coverage_daily',
+		'durable_object_duration_daily',
+		'email_delivery_alert_events',
+		'package_app_visitor_attribution_daily',
+		'stripe_webhook_events',
+		'system_email_delivery_events',
+		'usage_attribution_daily',
+		'usage_connection_daily',
+	])
+	const covered = getRetentionPolicyCoverage()
+	expect(tables.filter((table) => !covered.has(table))).toEqual([])
 })

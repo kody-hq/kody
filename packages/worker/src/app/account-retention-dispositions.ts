@@ -28,6 +28,22 @@ export const accountRetentionDispositions: ReadonlyArray<AccountRetentionDisposi
 			kind: 'scheduled_policy',
 		},
 		{
+			table: 'package_app_visitor_attribution_daily',
+			kind: 'scheduled_policy',
+		},
+		{
+			table: 'email_delivery_alert_events',
+			kind: 'alternate_cleanup',
+			reason:
+				'Hashed provider bounce and complaint rows feed the delivery alert window; the email delivery alert lane prunes rows older than 7 days.',
+		},
+		{
+			table: 'community_activity_events',
+			kind: 'durable_forever',
+			reason:
+				'Community profile activity feeds read these rows on the request path; they are removed with the listing or the actor account, not by age.',
+		},
+		{
 			table: 'system_email_delivery_events',
 			kind: 'alternate_cleanup',
 			reason:

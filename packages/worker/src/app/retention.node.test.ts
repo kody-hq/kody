@@ -127,6 +127,7 @@ function createRetentionDb() {
 		CREATE TABLE usage_attribution_daily (day TEXT NOT NULL);
 		CREATE TABLE durable_object_duration_daily (day TEXT NOT NULL);
 		CREATE TABLE durable_object_duration_coverage_daily (day TEXT NOT NULL);
+		CREATE TABLE package_app_visitor_attribution_daily (day TEXT NOT NULL);
 		CREATE TABLE platform_feedback (
 			id TEXT PRIMARY KEY NOT NULL,
 			submitter_user_id TEXT NOT NULL,
