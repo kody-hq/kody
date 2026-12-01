@@ -144,12 +144,10 @@ test('exported account tables keep a rowid for export keyset paging', () => {
 		exportedTables.add(matchFor(target).table)
 	}
 	const withoutRowid = [...exportedTables].filter((table) => {
-		const row = db
-			.prepare(
-				`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`,
-			)
-			.get(table) as { sql?: string } | undefined
-		return /\bWITHOUT\s+ROWID\b/i.test(row?.sql ?? '')
+		const tableList = db
+			.prepare('SELECT wr FROM pragma_table_list WHERE name = ?')
+			.get(table) as { wr?: number } | undefined
+		return tableList?.wr === 1
 	})
 	// accountExportSection pages d1_table rows by rowid (export.ts).
 	expect(withoutRowid).toEqual([])
