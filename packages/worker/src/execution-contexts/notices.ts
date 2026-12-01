@@ -225,13 +225,25 @@ export async function recordOpenShell(
 		await clear(db, key)
 		return false
 	}
-	if (await readRow(db, key)) return false
-	await write(db, key, {
-		fingerprint: openShellFingerprint,
-		detail: {},
-		raise: true,
-	})
-	return true
+	const now = new Date().toISOString()
+	const result = await db
+		.prepare(
+			`INSERT INTO execution_context_notices
+				(context_id, org_id, kind, subject_user_id, fingerprint, detail_json, raised_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, '{}', ?, ?)
+			 ON CONFLICT (context_id, org_id, kind, subject_user_id) DO NOTHING`,
+		)
+		.bind(
+			key.contextId,
+			key.orgId,
+			key.kind,
+			key.subject,
+			openShellFingerprint,
+			now,
+			now,
+		)
+		.run()
+	return (result.meta?.changes ?? 0) > 0
 }
 
 /** Only the subject dismisses, and only the fingerprint they saw. */
