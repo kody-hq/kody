@@ -349,6 +349,7 @@ export async function resolvePackageMergeRequest(
 		resolvedByUserId?: string | null
 		rejectReason?: string | null
 		mergedCommit?: string | null
+		baseCommit?: string
 		now?: string
 	},
 ): Promise<boolean> {
@@ -356,6 +357,7 @@ export async function resolvePackageMergeRequest(
 		.prepare(
 			`UPDATE package_merge_requests
 			SET status = ?, reject_reason = ?, resolved_by_user_id = ?,
+				base_commit = COALESCE(?, base_commit),
 				merged_commit = ?, resolved_at = ?
 			WHERE id = ? AND package_id = ? AND owner_user_id = ? AND status = 'open'`,
 		)
@@ -363,6 +365,7 @@ export async function resolvePackageMergeRequest(
 			input.status,
 			input.rejectReason ?? null,
 			input.resolvedByUserId ?? null,
+			input.baseCommit ?? null,
 			input.mergedCommit ?? null,
 			input.now ?? new Date().toISOString(),
 			input.id,

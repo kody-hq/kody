@@ -443,6 +443,7 @@ test('merge resolves the request before deleting its topic branch', async () => 
 			ownerUserId: 'org-1',
 			status: 'merged',
 			mergedCommit: 'merge-1',
+			baseCommit: 'base-1',
 		}),
 	)
 	const topicDeletionIndex = mockModule.pushPackageRef.mock.calls.findIndex(

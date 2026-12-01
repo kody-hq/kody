@@ -557,6 +557,13 @@ test('merge uses the refreshed default-branch pin after another request advances
 	expect(mockModule.mergePackageRequest).toHaveBeenCalledWith(
 		expect.objectContaining({ expectedBaseCommit: 'base-2' }),
 	)
+	expect(mockModule.resolvePackageMergeRequest).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.objectContaining({
+			status: 'merged',
+			baseCommit: 'base-2',
+		}),
+	)
 })
 
 test('website merge acknowledges an upstream commit contained in the merged tree', async () => {

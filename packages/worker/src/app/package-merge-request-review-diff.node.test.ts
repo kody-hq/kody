@@ -54,6 +54,31 @@ test('resolved requests diff their stored base and merge commit OIDs', async () 
 	expect(result.diffAvailable).toBe(true)
 })
 
+test('merged history diff excludes changes already present at the merge-time base', async () => {
+	const mergeTimeBase = 'main-after-other-request'
+	mockModule.readArtifactTreeAtCommit.mockImplementation(
+		async ({ commit }: { commit: string }) =>
+			commit === mergeTimeBase
+				? {
+						'earlier-request.ts': 'already merged',
+						'session-change.ts': 'before',
+					}
+				: {
+						'earlier-request.ts': 'already merged',
+						'session-change.ts': 'after',
+					},
+	)
+
+	const result = await loadPackageMergeRequestReviewDiff({
+		...baseInput,
+		baseCommit: mergeTimeBase,
+	})
+
+	expect(result.diff.files.map((file) => file.path)).toEqual([
+		'session-change.ts',
+	])
+})
+
 test('resolved requests without stored objects render without a diff and explain why', async () => {
 	mockModule.readArtifactTreeAtCommit.mockResolvedValueOnce(null)
 

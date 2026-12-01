@@ -127,3 +127,41 @@ test('merge request repo scopes reads and allows only one open request per branc
 		reject_reason: 'closed',
 	})
 })
+
+test('resolving a merged request records the base used for the merge', async () => {
+	const { sqlite, db } = createDb()
+	await insertPackageMergeRequest(db, {
+		id: 'request-merge-base',
+		packageId: 'package-1',
+		ownerUserId: 'owner-1',
+		branch: 'agent/fix',
+		baseCommit: 'opening-base',
+		headCommit: 'head-1',
+		title: 'Fix it',
+		description: '',
+		requestedByUserId: 'person-1',
+	})
+
+	await expect(
+		resolvePackageMergeRequest(db, {
+			id: 'request-merge-base',
+			packageId: 'package-1',
+			ownerUserId: 'owner-1',
+			status: 'merged',
+			mergedCommit: 'merged-1',
+			baseCommit: 'merge-time-base',
+		}),
+	).resolves.toBe(true)
+	expect(
+		sqlite
+			.prepare(
+				`SELECT base_commit, merged_commit, status
+				FROM package_merge_requests WHERE id = 'request-merge-base'`,
+			)
+			.get(),
+	).toEqual({
+		base_commit: 'merge-time-base',
+		merged_commit: 'merged-1',
+		status: 'merged',
+	})
+})
