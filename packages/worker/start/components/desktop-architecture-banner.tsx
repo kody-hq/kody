@@ -1,6 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { useSyncExternalStore } from 'react'
-import { shadows, spacing } from '#universal/styles/tokens.ts'
+import { colors, radius, shadows, spacing } from '#universal/styles/tokens.ts'
 import type { DesktopArchitectureState } from '../desktop-shell.ts'
 import { Alert } from './alert.tsx'
 import { Button } from './button.tsx'
@@ -24,9 +24,7 @@ export function DesktopArchitectureBanner() {
 	const running = architectureName(state.platform, state.arch)
 	const native = architectureName(state.platform, state.native)
 	return (
-		<Alert
-			role="status"
-			data-testid="desktop-architecture-banner"
+		<div
 			css={{
 				position: 'fixed',
 				insetInline: spacing.md,
@@ -34,32 +32,41 @@ export function DesktopArchitectureBanner() {
 				zIndex: 100,
 				maxWidth: '40rem',
 				marginInline: 'auto',
-				display: 'flex',
-				flexWrap: 'wrap',
-				alignItems: 'center',
-				gap: spacing.sm,
+				borderRadius: radius.md,
+				backgroundColor: colors.surface,
 				boxShadow: shadows.md,
 			}}
 		>
-			<span css={{ flex: '1 1 16rem' }}>
-				This is the {running} build of Kody, and this computer runs {native}{' '}
-				apps natively. Install the {native} build to run at full speed.
-			</span>
-			<Button
-				variant="primary"
-				size="sm"
-				href={state.downloadUrl}
-				reloadDocument
-				onClick={(event) => {
-					const bridge = window.kodyDesktop?.architecture
-					if (!bridge) return
-					event.preventDefault()
-					void bridge.download()
+			<Alert
+				role="status"
+				data-testid="desktop-architecture-banner"
+				css={{
+					display: 'flex',
+					flexWrap: 'wrap',
+					alignItems: 'center',
+					gap: spacing.sm,
 				}}
 			>
-				Download for {native}
-			</Button>
-		</Alert>
+				<span css={{ flex: '1 1 16rem' }}>
+					This is the {running} build of Kody, and this computer runs {native}{' '}
+					apps natively. Install the {native} build to run at full speed.
+				</span>
+				<Button
+					variant="primary"
+					size="sm"
+					href={state.downloadUrl}
+					reloadDocument
+					onClick={(event) => {
+						const bridge = window.kodyDesktop?.architecture
+						if (!bridge) return
+						event.preventDefault()
+						void bridge.download()
+					}}
+				>
+					Download for {native}
+				</Button>
+			</Alert>
+		</div>
 	)
 }
 
