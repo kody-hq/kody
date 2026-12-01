@@ -672,9 +672,6 @@ export const packageSearchEntityPlugin = {
 			hidden: match.hidden,
 			...(exportSubpath ? { exportSubpath } : {}),
 			...(match.listingAhead === true ? { listingAhead: true as const } : {}),
-			...(match.exportCallContract
-				? { exportCallContract: match.exportCallContract }
-				: {}),
 			hostedUrl:
 				match.hasApp && username
 					? buildPackageHostedUrl({

@@ -1,15 +1,11 @@
 import {
-	exportCallContractMinScoreGap,
-	exportCallContractMinTopScore,
+	exactMatchHybridMinScoreGap,
+	exactMatchHybridMinTopScore,
 } from './search-constants.ts'
-import { finalScoreForMatch } from './search-export-call-contract.ts'
 import type { SearchMatch } from './search-format-types.ts'
 import { buildEntityRef } from './search-format-helpers.ts'
 import type { JevScoredCandidate } from './search-jev-rerank.ts'
 import type { JevSearchRerankOutcome, SearchCandidate } from './search-types.ts'
-
-/** Most exact-match items that get full entity detail in one ranked search. */
-export const maxExactMatchDetails = 3
 
 /** The `search({ entity })` ref for a match; null for domain index rows. */
 export function exactMatchEntityRef(match: SearchMatch): string | null {
@@ -29,6 +25,15 @@ export function exactMatchEntityRef(match: SearchMatch): string | null {
 		default:
 			return null
 	}
+}
+
+function finalScoreForMatch(
+	rankedCandidates: ReadonlyArray<SearchCandidate>,
+	match: SearchMatch | undefined,
+): number | null {
+	if (!match) return null
+	const candidate = rankedCandidates.find((entry) => entry.match === match)
+	return candidate?.scoreComponents.final ?? null
 }
 
 function candidateKey(candidate: SearchCandidate): string {
@@ -70,16 +75,14 @@ export function selectExactMatchEntities(input: {
 			top &&
 			top.type !== 'domain' &&
 			topScore != null &&
-			topScore >= exportCallContractMinTopScore &&
-			topScore - (secondScore ?? 0) >= exportCallContractMinScoreGap
+			topScore >= exactMatchHybridMinTopScore &&
+			topScore - (secondScore ?? 0) >= exactMatchHybridMinScoreGap
 		) {
 			exactMatches.push(top)
 		}
 	}
-	return exactMatches
-		.flatMap((match) => {
-			const ref = exactMatchEntityRef(match)
-			return ref ? [ref] : []
-		})
-		.slice(0, maxExactMatchDetails)
+	return exactMatches.flatMap((match) => {
+		const ref = exactMatchEntityRef(match)
+		return ref ? [ref] : []
+	})
 }

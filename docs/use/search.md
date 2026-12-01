@@ -29,18 +29,18 @@ include a compact inlined call shape (runtime accessor plus a
 whitespace-collapsed input type, truncated when long) so you can often call from
 **execute** without an immediate entity round trip. Prefer short task phrases
 over keyword lists. Prefer a matching **package export** hit over only the
-parent package when it fits. High-confidence top export hits may also inline the
-call contract (import specifier, usage, execute example, and signature/types —
-the same substance as `entity: package:{id}#{subpath}`); use it when present,
-otherwise open `entity` for the full contract.
+parent package when it fits. With `search-confident-match-detail` on, items
+judged very likely exactly what you searched for also carry their full entity
+detail (see below); use it when present, otherwise open `entity` for the full
+contract.
 
 Major MCP clients typically load **either** the markdown `content` **or**
 `structuredContent` into the model (not both). List-mode search therefore keeps
 those channels **semantically equivalent** for actionable fields (entity refs,
-why-matched terms, inlined call contracts, notices, and recommended next step)
-so content-preferring and structured-preferring hosts both get a one-shot
-execute path. Presentation differs; substance does not. Markdown never defers to
-structured for call details.
+why-matched terms, call shapes, exact-match detail, notices, and recommended
+next step) so content-preferring and structured-preferring hosts both get a
+one-shot execute path. Presentation differs; substance does not. Markdown never
+defers to structured for call details.
 
 ### Broad queries return domain overviews
 
@@ -133,11 +133,10 @@ cache hit sets `phaseTimings.rankedResultCacheHit: true`.
 With `search-confident-match-detail` on, the same Jev call also marks every item
 it judges very likely exactly what was searched for (that item's own Score and
 confidence, any entity kind). The response includes the full
-`search({ entity })` detail for each marked item (up to 3) in
-`exactMatchDetails` and as an "Exact match" markdown block, so the next step is
-usually a direct `execute`. When Jev skips, only a clear hybrid winner (score
-and gap floors) is marked. Marking never changes which results appear or their
-order.
+`search({ entity })` detail for each marked item in `exactMatchDetails` and as
+an "Exact match" markdown block, so the next step is usually a direct `execute`.
+When Jev skips, only a clear hybrid winner (score and gap floors) is marked.
+Marking never changes which results appear or their order.
 
 Ranked list-mode structured content includes **`telemetry.jevRerank`**
 (`applied`, `skipped-*`, or `fallback-*`) and **`phaseTimings.jevRerankMs`**.

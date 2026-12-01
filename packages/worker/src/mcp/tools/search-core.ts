@@ -21,7 +21,6 @@ import { toCapabilitySearchMatch } from './search-entity-plugins/capability.ts'
 import { hydrateTopPackageMatches } from './search-entity-plugins/package.ts'
 import type { SearchMatch } from './search-format.ts'
 import { selectExactMatchEntities } from './search-exact-match.ts'
-import { attachHighConfidenceExportCallContract } from './search-export-call-contract.ts'
 import { attachTopCapabilityCallShapes } from './search-related-capabilities.ts'
 import {
 	buildCandidateBaseScore,
@@ -414,14 +413,6 @@ export async function searchUnified(input: {
 				...(jevRerank.scored ? { jevScored: jevRerank.scored } : {}),
 			})
 		: []
-	if (!input.confidentMatchDetail) {
-		attachHighConfidenceExportCallContract({
-			matches,
-			rankedCandidates: reranked,
-			jevOutcome: jevRerank.outcome,
-			jevMeanConfidence: jevRerank.meanConfidence,
-		})
-	}
 	const rerankingMs = elapsedMs(rerankingStart)
 
 	return {

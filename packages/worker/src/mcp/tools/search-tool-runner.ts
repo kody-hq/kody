@@ -761,7 +761,10 @@ async function runSearchToolWithoutGuestBlock(input: {
 		const waitingStructured = outcome.waitingStructured
 		const appStartersMarkdown = outcome.appStartersMarkdown
 		const appStartersStructured = outcome.appStartersStructured
-		const exactMatchDetails = outcome.exactMatchDetails
+		const exactMatchDetails = fitExactMatchDetails(
+			outcome.exactMatchDetails,
+			Math.floor(maxResponseSize / 2),
+		)
 		const exactMatchMarkdown =
 			formatExactMatchDetailsMarkdown(exactMatchDetails)
 
@@ -1105,6 +1108,23 @@ async function resolveExactMatchDetails(input: {
 	} finally {
 		clearTimeout(timer)
 	}
+}
+
+/**
+ * Keep marked details in rank order while their markdown fits half the
+ * response budget, so exact-match detail never crowds ranked results out.
+ */
+function fitExactMatchDetails(
+	details: ReadonlyArray<ExactMatchDetail>,
+	maxChars: number,
+): Array<ExactMatchDetail> {
+	const kept: Array<ExactMatchDetail> = []
+	for (const entry of details) {
+		const next = [...kept, entry]
+		if (formatExactMatchDetailsMarkdown(next).length > maxChars) break
+		kept.push(entry)
+	}
+	return kept
 }
 
 function formatExactMatchDetailsMarkdown(

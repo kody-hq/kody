@@ -251,7 +251,7 @@ function identityTokensMatchQuery(
  * Package name, kody id, or name leaf equals one query term or a contiguous
  * run of query terms of any length. Description and tag overlap does not count.
  * Export rows inherit the parent identity and stay dropped, so a weak export
- * cannot crowd out the package or receive an inlined call contract.
+ * cannot crowd out the package.
  */
 export function hybridCandidateMatchesIdentityTerm(
 	candidate: SearchCandidate,

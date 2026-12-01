@@ -7,23 +7,12 @@ export const domainBrowseDefaultLimit = 100
 export const defaultMaxResponseSize = 4_000
 export const topCapabilityInlineCallShapeCount = 3
 /**
- * Max length for an inlined package-export type definition on a high-
- * confidence ranked hit (same budget family as capability call shapes).
+ * When Jev did not run, the top hit counts as an exact match only when its
+ * hybrid `scoreComponents.final` clears this floor...
  */
-export const inlineExportCallContractTypeMaxLength = 500
-/**
- * Hybrid `scoreComponents.final` gap (top1 − top2) at or above which a
- * top package-export hit may receive an inlined call contract. Below
- * this (or missing top2 treated as clear) still requires a score floor.
- */
-export const exportCallContractMinScoreGap = 0.15
-/** Minimum top-1 hybrid final score to inline an export call contract. */
-export const exportCallContractMinTopScore = 0.45
-/**
- * When Jev applied, meanConfidence at or above this may inline the top
- * export call contract (also requires the top hit to be an export).
- */
-export const exportCallContractMinJevMeanConfidence = 0.7
+export const exactMatchHybridMinTopScore = 0.45
+/** ...and leads the second hit by at least this gap. */
+export const exactMatchHybridMinScoreGap = 0.15
 /**
  * `search-confident-match-detail`: the top item's own Jev Score (0 to 3) and
  * confidence must clear these to count as a confident exact match.

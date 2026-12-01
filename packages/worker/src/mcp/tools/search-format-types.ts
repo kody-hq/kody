@@ -292,22 +292,6 @@ export type SlimSearchMatch =
 				score: number
 				matchedTerms: Array<string>
 			}>
-			/**
-			 * Present on high-confidence top export hits: import path +
-			 * signature/types (same substance as entity export detail).
-			 */
-			exportCallContract?: {
-				importSpecifier: string
-				usage: string
-				executeExample: string
-				typeDefinition: string | null
-				typeDefinitionTruncated?: boolean
-				functions: Array<{
-					name: string
-					description: string | null
-					typeDefinition: string | null
-				}>
-			}
 			nextStep?: string
 			listingAhead?: true
 	  }
@@ -716,24 +700,6 @@ export type SearchMatch =
 			 */
 			exportSubpath?: string
 			actionMatches?: Array<PackageActionMatch>
-			/**
-			 * High-confidence top export hits may inline the call contract
-			 * (import + signature/types) so agents can execute without an
-			 * entity round-trip. Omitted when top-2 is ambiguous or scores
-			 * are weak.
-			 */
-			exportCallContract?: {
-				importSpecifier: string
-				usage: string
-				executeExample: string
-				typeDefinition: string | null
-				typeDefinitionTruncated?: boolean
-				functions: Array<{
-					name: string
-					description: string | null
-					typeDefinition: string | null
-				}>
-			}
 			/** Present only when the source community listing pin moved past this fork. */
 			listingAhead?: true
 	  }

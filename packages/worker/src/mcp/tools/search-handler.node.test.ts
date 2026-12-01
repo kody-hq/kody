@@ -1049,7 +1049,7 @@ test('search reserves maxResponseSize for memories and still enriches from memor
 	expect(tightResult.telemetry?.trimmedMatchCount).toBeGreaterThan(0)
 	expect(tightResult.matches).toEqual([])
 	expect(tightResult.guidance).toBeUndefined()
-	expect(textOf(tightResponse)).not.toMatch(/inlined export call contract/i)
+	expect(textOf(tightResponse)).not.toMatch(/## Exact match/)
 
 	mockModule.loadRelevantMemoriesForTool.mockClear()
 	mockModule.getCapabilityRegistryForContext.mockResolvedValueOnce({
