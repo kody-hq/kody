@@ -33,7 +33,10 @@ import {
 } from './types.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
-import { ensureSavedPackageInternetVisibleColumn } from '#worker/package-registry/internet-visible-column-test-schema.ts'
+import {
+	ensureSavedPackageCodemodsOptedOutAtColumn,
+	ensureSavedPackageInternetVisibleColumn,
+} from '#worker/package-registry/internet-visible-column-test-schema.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
 import {
 	consoleError,
@@ -172,6 +175,7 @@ async function ensureSchema(db: D1Database) {
 		)
 		.run()
 	await ensureSavedPackageInternetVisibleColumn(db)
+	await ensureSavedPackageCodemodsOptedOutAtColumn(db)
 	for (const [table, slugColumn] of [
 		['package_slug_redirects', 'old_slug'],
 		['package_kody_id_redirects', 'old_kody_id'],
