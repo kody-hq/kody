@@ -136,3 +136,19 @@ test('hydration still loads the source when the Cache API is absent', async () =
 	await hydrateFresh(makeRecord('2026-11-30T00:00:00Z'))
 	expect(loadSource).toHaveBeenCalledTimes(2)
 })
+
+test('a publish between source reads skips the shared write', async () => {
+	const memory = makeMemoryCaches()
+	vi.stubGlobal('caches', memory)
+	loadSource.mockImplementation(() =>
+		Promise.resolve({
+			source: { published_commit: 'commit-newer' },
+			manifest: {},
+			files: {},
+		}),
+	)
+	await hydrateFresh(makeRecord('2026-11-30T00:00:00Z'))
+	expect(memory.store.size).toBe(0)
+	await hydrateFresh(makeRecord('2026-11-30T00:00:00Z'))
+	expect(loadSource).toHaveBeenCalledTimes(2)
+})
