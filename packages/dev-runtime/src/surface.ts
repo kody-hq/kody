@@ -53,6 +53,12 @@ export const kodyDevWontDo: ReadonlyArray<KodyDevUnsupportedEntry> = [
 		title:
 			"Won't do: storage, secrets, email, events and packages on --target prod",
 		docs: `${packageAppsDoc}#wont-do-storage-secrets-email-events-and-packages-on---target-prod`,
-		exports: ['packageStorage', 'packageSecrets', 'email', 'packages'],
+		exports: [
+			'packageStorage',
+			'readOnlyPackageStorage',
+			'packageSecrets',
+			'email',
+			'packages',
+		],
 	},
 ]

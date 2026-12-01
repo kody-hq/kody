@@ -106,8 +106,15 @@ import {
 } from '#mcp/fetch-gateway.ts'
 import { buildPackageStorageId } from '#worker/storage-ids.ts'
 import {
+	loadPackageAppProfileGrantNeeds,
+	readOnlyPackageStorageIdsOf,
+} from '#worker/package-runtime/package-app-profile.ts'
+import {
+	assertPackageStorageReadOnlySql,
 	createPackageStorageAccessDeniedMessage,
 	createPackageStorageOwnerOnlyMessage,
+	isReadOnlyPackageStorageCall,
+	packageStorageReadOnlyWriteMessage,
 	createStorageBytesEntitlementRunCache,
 	writeStorageWithinEntitlement,
 	storageSqlNeedsWriteEntitlement,
@@ -1196,7 +1203,32 @@ function createRuntime(runtimeBridge, packageContext, packageApps, mcpServerName
 		storage: undefined,
 		__kodyPackageSecrets: (secretsPackageId) =>
 			createPackageSecretsProxy(runtimeBridge, secretsPackageId),
-		__kodyPackageStorage: (storagePackageId) => ({
+		__kodyPackageStorage: (storagePackageId, storageOptions = {}) => storageOptions.readOnly === true ? ({
+			id: 'package:' + encodeURIComponent(storagePackageId),
+			readOnly: true,
+			get: async (key) =>
+				(
+					await runtimeBridge.packageStorageGet({
+						packageId: storagePackageId,
+						key,
+						readOnly: true,
+					})
+				).value,
+			list: async (options = {}) =>
+				await runtimeBridge.packageStorageList({
+					...options,
+					packageId: storagePackageId,
+					readOnly: true,
+				}),
+			sql: async (query, params = []) =>
+				await runtimeBridge.packageStorageSql({
+					packageId: storagePackageId,
+					query,
+					params,
+					writable: false,
+					readOnly: true,
+				}),
+		}) : ({
 			id: 'package:' + encodeURIComponent(storagePackageId),
 			get: async (key) =>
 				(
@@ -1747,6 +1779,13 @@ type PackageAppRuntimeBridgeProps = {
 	publishedCommit: string | null
 	packageStorageGrantIds: Array<string>
 	/**
+	 * Granted buckets this app version may only read: its recorded app grant
+	 * holds `package:read` without `package:write` (the app entry graph only
+	 * uses `readOnlyPackageStorage()`). Every write to them is rejected, from
+	 * any handle.
+	 */
+	readOnlyPackageStorageIds?: Array<string>
+	/**
 	 * Request-scoped credential-client binding shared with KodyFetchGateway.
 	 * Minted per request, never stored on the cached template.
 	 */
@@ -2182,6 +2221,23 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			throw new Error(createPackageStorageOwnerOnlyMessage(packageId))
 		}
 		return packageId
+	}
+
+	/**
+	 * Read-only storage: a call from a `readOnlyPackageStorage()` handle, or
+	 * any call on a bucket this app version's grant only lets it read.
+	 */
+	private isPackageStorageReadOnly(packageId: string, input: unknown) {
+		return (
+			isReadOnlyPackageStorageCall(input) ||
+			(this.ctx.props.readOnlyPackageStorageIds ?? []).includes(packageId)
+		)
+	}
+
+	private assertPackageStorageWritable(packageId: string, input: unknown) {
+		if (this.isPackageStorageReadOnly(packageId, input)) {
+			throw new Error(packageStorageReadOnlyWriteMessage)
+		}
 	}
 
 	/**
@@ -2980,7 +3036,11 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		})
 	}
 
-	async packageStorageGet(input: { packageId: string; key: string }) {
+	async packageStorageGet(input: {
+		packageId: string
+		key: string
+		readOnly?: boolean
+	}) {
 		return await this.packageStorageGetAs(null, input)
 	}
 
@@ -2989,6 +3049,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		prefix?: string | null
 		pageSize?: number
 		startAfter?: string | null
+		readOnly?: boolean
 	}) {
 		return await this.packageStorageListAs(null, input)
 	}
@@ -2998,6 +3059,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		query: string
 		params?: Array<unknown>
 		writable?: boolean
+		readOnly?: boolean
 	}) {
 		return await this.packageStorageSqlAs(null, input)
 	}
@@ -3006,15 +3068,20 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		packageId: string
 		key: string
 		value: unknown
+		readOnly?: boolean
 	}) {
 		return await this.packageStorageSetAs(null, input)
 	}
 
-	async packageStorageDelete(input: { packageId: string; key: string }) {
+	async packageStorageDelete(input: {
+		packageId: string
+		key: string
+		readOnly?: boolean
+	}) {
 		return await this.packageStorageDeleteAs(null, input)
 	}
 
-	async packageStorageClear(input: { packageId: string }) {
+	async packageStorageClear(input: { packageId: string; readOnly?: boolean }) {
 		return await this.packageStorageClearAs(null, input)
 	}
 
@@ -3050,6 +3117,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			prefix?: string | null
 			pageSize?: number
 			startAfter?: string | null
+			readOnly?: boolean
 			packageAppVisitorUserId?: string
 			packageAppVisitorProfileId?: string
 			billedOrgId?: OwnerId
@@ -3136,6 +3204,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			query: string
 			params?: Array<unknown>
 			writable?: boolean
+			readOnly?: boolean
 			packageAppVisitorUserId?: string
 			packageAppVisitorProfileId?: string
 			billedOrgId?: OwnerId
@@ -3145,11 +3214,13 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			input.packageId,
 			boundPackageId,
 		)
+		const readOnly = this.isPackageStorageReadOnly(packageId, input)
+		if (readOnly) assertPackageStorageReadOnlySql(input.query)
 		return await this.sqlQueryWithEntitlement({
 			storageId: buildPackageStorageId(packageId),
 			query: input.query,
 			params: input.params,
-			writable: input.writable ?? false,
+			writable: readOnly ? false : (input.writable ?? false),
 			packageAppVisitorUserId: input.packageAppVisitorUserId,
 			packageAppVisitorProfileId: input.packageAppVisitorProfileId,
 			billedOrgId: input.billedOrgId,
@@ -3162,6 +3233,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			packageId: string
 			key: string
 			value: unknown
+			readOnly?: boolean
 			packageAppVisitorUserId?: string
 			packageAppVisitorProfileId?: string
 			billedOrgId?: OwnerId
@@ -3171,6 +3243,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			input.packageId,
 			boundPackageId,
 		)
+		this.assertPackageStorageWritable(packageId, input)
 		return await this.setValueWithEntitlement({
 			storageId: buildPackageStorageId(packageId),
 			key: input.key,
@@ -3183,12 +3256,13 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 
 	private async packageStorageDeleteAs(
 		boundPackageId: string | null,
-		input: { packageId: string; key: string },
+		input: { packageId: string; key: string; readOnly?: boolean },
 	) {
 		const packageId = this.resolvePackageStorageOwner(
 			input.packageId,
 			boundPackageId,
 		)
+		this.assertPackageStorageWritable(packageId, input)
 		return await this.getStorageRunner(
 			buildPackageStorageId(packageId),
 		).deleteValue({
@@ -3198,12 +3272,13 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 
 	private async packageStorageClearAs(
 		boundPackageId: string | null,
-		input: { packageId: string },
+		input: { packageId: string; readOnly?: boolean },
 	) {
 		const packageId = this.resolvePackageStorageOwner(
 			input.packageId,
 			boundPackageId,
 		)
+		this.assertPackageStorageWritable(packageId, input)
 		return await this.getStorageRunner(
 			buildPackageStorageId(packageId),
 		).clearStorage()
@@ -4357,6 +4432,40 @@ async function resolvePackageAppSourceFiles(input: {
 	return await input.loadSourceFiles()
 }
 
+/**
+ * Buckets the app grant recorded for this commit lets the app read but not
+ * write. Publish records that grant from the app entry graph's capability
+ * set, so this is the scanner's answer: only proven `readOnlyPackageStorage()`
+ * use drops `package:write`. No recorded grant means no read-only bucket.
+ */
+async function loadPackageAppReadOnlyStorageIds(input: {
+	env: Env
+	orgId: string
+	packageId: string
+	publishedCommit: string | null
+}): Promise<Array<string>> {
+	if (
+		!input.publishedCommit ||
+		typeof input.env.APP_DB?.prepare !== 'function'
+	) {
+		return []
+	}
+	try {
+		const grants = await loadPackageAppProfileGrantNeeds({
+			db: input.env.APP_DB,
+			orgId: input.orgId,
+			packageId: input.packageId,
+			commit: input.publishedCommit,
+		})
+		return readOnlyPackageStorageIdsOf(grants ?? [])
+	} catch (error) {
+		if (!/no such table/i.test(String(error))) {
+			console.warn('package-app-read-only-storage-load-failed', error)
+		}
+		return []
+	}
+}
+
 async function buildPackageAppWorkerOptionsUncached(
 	input: {
 		env: Env
@@ -4410,6 +4519,12 @@ async function buildPackageAppWorkerOptionsUncached(
 			console.warn('package-app-capability-allowance-load-failed', error)
 		}
 		return [] as Array<string>
+	})
+	const readOnlyStorageIdsPending = loadPackageAppReadOnlyStorageIds({
+		env: input.env,
+		orgId: input.userId,
+		packageId: input.savedPackage.id,
+		publishedCommit: input.savedPackage.publishedCommit,
 	})
 	const published = await pushServerTiming(
 		input.serverTiming,
@@ -4585,6 +4700,9 @@ async function buildPackageAppWorkerOptionsUncached(
 			sourceId: input.savedPackage.sourceId,
 			publishedCommit: input.savedPackage.publishedCommit,
 			packageStorageGrantIds,
+			readOnlyPackageStorageIds: (await readOnlyStorageIdsPending).filter(
+				(id) => packageStorageGrantIds.includes(id),
+			),
 			credentialClientBinding: '',
 			packageSecretRefKey,
 			packageBindingToken,

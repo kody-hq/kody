@@ -1219,10 +1219,37 @@ async function __kodyGatewayFetchCall(input, init, packageBinding) {
 	);
 }
 
-export function __kodyCreatePackageBoundStorage(packageId) {
+export function __kodyCreatePackageBoundStorage(packageId, options) {
 	// The binding (not the id) goes on the wire; origin maps it back to the
 	// package after checking it was signed for this org and actor.
 	const binding = __kodyPackageBinding(packageId) ?? "";
+	if (options?.readOnly === true) {
+		// readOnlyPackageStorage(): no write methods, and origin rejects any
+		// write the readOnly flag rides on.
+		return function readOnlyPackageStorage() {
+			return {
+				id: "package:" + encodeURIComponent(packageId),
+				readOnly: true,
+				get: async (key) =>
+					(await kody.packageStorageGet({ key, packageId: binding, readOnly: true }))
+						.value,
+				list: async (listOptions = {}) =>
+					await kody.packageStorageList({
+						...listOptions,
+						packageId: binding,
+						readOnly: true,
+					}),
+				sql: async (query, params = []) =>
+					await kody.packageStorageSql({
+						query,
+						params,
+						writable: false,
+						readOnly: true,
+						packageId: binding,
+					}),
+			};
+		};
+	}
 	return function packageStorage() {
 		return {
 			id: "package:" + encodeURIComponent(packageId),
@@ -1397,6 +1424,13 @@ export function packageStorage() {
 	);
 }
 
+export function readOnlyPackageStorage() {
+	throw new Error(
+		"readOnlyPackageStorage() requires package provenance: this module was not bundled from a saved package and the run has no package context. " +
+			"Read a package's data from that package's own module (statically import kody:@scope/package/export).",
+	);
+}
+
 function __kodyPackageSecretsUnavailable() {
 	throw new Error(
 		"packageSecrets is not available in this execution context. It is bound for stamped saved-package modules and saved-package runtime contexts.",
@@ -1416,6 +1450,7 @@ const __kodyLocalRuntimeDefault = Object.freeze({
 	hasScope,
 	hasVisitorCredential,
 	packageStorage,
+	readOnlyPackageStorage,
 	createAuthenticatedFetch,
 	secretHeaders,
 	oauthClientCredentials,
