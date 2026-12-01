@@ -285,16 +285,18 @@ const pageCss: CSSObject = {
 }
 
 const headCss: CSSObject = {
+	display: 'grid',
+	gap: spacing.md,
 	...pageHeadCss,
 	'& > p': {
 		...pageHeadCss['& > p'],
+		margin: '0 auto',
 		maxWidth: '44ch',
 	},
 }
 
 const eyebrowCss: CSSObject = {
 	...pageEyebrowCss,
-	marginBottom: spacing.md,
 }
 
 const sectionCss: CSSObject = {

@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { useState } from 'react'
+import { stackCss } from './layout.tsx'
 import { Button } from './button.tsx'
 import { TextLink } from './text-link.tsx'
 import { SiteLink } from './site-link.tsx'
@@ -384,7 +385,7 @@ export function ProfileContent(props: ProfileContentProps) {
 		isSelf || packages.length > 0 || Boolean(query) || toolbarActive
 
 	return (
-		<div data-testid="profile-frame">
+		<div data-testid="profile-frame" css={profileFrameCss}>
 			<section css={sectionCss} data-testid="profile-packages">
 				{showFilters
 					? renderProfilePackageFilters({
@@ -632,10 +633,9 @@ const filterLinkCss = {
 	},
 } satisfies CSSObject
 
-const activitySectionCss = {
-	...sectionCss,
-	marginTop: spacing.xl,
-} satisfies CSSObject
+const profileFrameCss = stackCss('xl')
+
+const activitySectionCss = sectionCss
 
 const emptyCss = {
 	margin: 0,

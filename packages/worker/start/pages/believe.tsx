@@ -117,12 +117,16 @@ export function BelieveRoute() {
 }
 
 const pageCss = {
+	display: 'grid',
+	gap: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
 	maxWidth: articleMeasure,
 	marginInline: 'auto',
 	padding: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) ${pageGutter} clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 }
 
 const headCss = {
+	display: 'grid',
+	gap: spacing.md,
 	...pageHeadCss,
 	'& h1': {
 		margin: 0,
@@ -133,7 +137,7 @@ const headCss = {
 		textWrap: 'balance' as const,
 	},
 	'& > p': {
-		margin: `${spacing.md} 0 0`,
+		margin: '0 auto',
 		maxWidth: '36rem',
 		fontSize: '1.05rem',
 		lineHeight: 1.55,
@@ -143,13 +147,15 @@ const headCss = {
 
 const listCss = {
 	listStyle: 'none',
-	margin: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.sm})) 0 0`,
+	margin: 0,
 	padding: 0,
 	display: 'grid',
 	gap: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
 }
 
 const beliefCss = {
+	display: 'grid',
+	gap: spacing.md,
 	margin: 0,
 }
 
@@ -181,7 +187,7 @@ const bodyCss = {
 }
 
 const inProductCss = {
-	margin: `${spacing.md} 0 0`,
+	margin: 0,
 	paddingLeft: spacing.md,
 	borderLeft: `2px solid ${colors.primaryText}`,
 	fontSize: '0.98rem',
@@ -203,7 +209,7 @@ const inProductCss = {
 }
 
 const footCss = {
-	marginTop: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
+	margin: 0,
 }
 
 const backLinkCss = {

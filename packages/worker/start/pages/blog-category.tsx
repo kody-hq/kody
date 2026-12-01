@@ -14,6 +14,8 @@ import {
 	blogBackLinkCss,
 	blogInlineLinkCss,
 	blogListingHeadCss,
+	blogPageStackCss,
+	blogSectionCss,
 	blogSectionTitleCss,
 } from './blog-parts.tsx'
 import {
@@ -27,7 +29,13 @@ import { spacing } from '#universal/styles/tokens.ts'
 export function BlogCategoryRoute({ data }: { data: BlogCategoryLoaderData }) {
 	const technical = isTechnicalBlogCategory(data.slug)
 	return (
-		<section css={technical ? [pageCss, blogTechnicalThemeCss] : pageCss}>
+		<section
+			css={
+				technical
+					? [pageCss, blogPageStackCss, blogTechnicalThemeCss]
+					: [pageCss, blogPageStackCss]
+			}
+		>
 			{technical ? (
 				<BlogTechnicalBreadcrumb current="archive" />
 			) : (
@@ -55,7 +63,11 @@ export function BlogCategoryRoute({ data }: { data: BlogCategoryLoaderData }) {
 			<BlogCategoryNav categories={data.categories} active={data.slug} />
 
 			{groupByYear(data.posts).map(([year, posts]) => (
-				<section key={year} aria-labelledby={`blog-year-${year}`}>
+				<section
+					key={year}
+					aria-labelledby={`blog-year-${year}`}
+					css={blogSectionCss}
+				>
 					<h2 id={`blog-year-${year}`} css={blogSectionTitleCss}>
 						{year}
 					</h2>

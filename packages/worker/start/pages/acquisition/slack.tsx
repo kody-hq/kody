@@ -144,7 +144,6 @@ export function SlackPage() {
 					<Button
 						size="sm"
 						variant="secondary"
-						className="run-button"
 						type="button"
 						disabled={included.length === 0}
 						onClick={() => {
@@ -428,8 +427,13 @@ const pageCss = {
 		gap: `${spacing.xl} calc(${spacing['2xl']} + ${spacing.md})`,
 		paddingBlock: `calc(${spacing['2xl']} + ${spacing.xl})`,
 	},
-	'& .checkpoint-copy p': { marginTop: spacing.md, color: colors.textMuted },
-	'& .run-button': { marginTop: spacing.lg },
+	'& .checkpoint-copy': {
+		display: 'grid',
+		gap: spacing.md,
+		justifyItems: 'start',
+	},
+	'& .checkpoint-copy > *': { margin: 0 },
+	'& .checkpoint-copy p': { color: colors.textMuted },
 	'& .run-log': {
 		borderTop: `2px solid ${colors.text}`,
 		paddingTop: spacing.sm,

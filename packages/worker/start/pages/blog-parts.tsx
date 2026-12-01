@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import type { CSSObject } from '@emotion/react'
+import { stackCss } from '../components/layout.tsx'
 import { formatBlogPostDate } from '#universal/blog-display.ts'
 import { getBlogCategory } from '#universal/blog-taxonomy.ts'
 import type {
@@ -119,7 +120,7 @@ export function BlogPostList({
 								: postLinkCss
 						}
 					>
-						<div>
+						<div css={blogPostTextCss}>
 							<p css={blogMetaCss}>
 								{eyebrow
 									? `${eyebrow(post, index)} · ${blogPostMetaText(post, { category: false })}`
@@ -152,8 +153,18 @@ export const blogMetaCss = {
 	fontSize: '0.88rem',
 } satisfies CSSObject
 
+export const blogPageStackCss = {
+	display: 'grid',
+	gridTemplateColumns: 'minmax(0, 1fr)',
+	gap: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
+} satisfies CSSObject
+
+export const blogSectionCss = stackCss('md')
+
+export const blogPostTextCss = stackCss('xs')
+
 export const blogSectionTitleCss = {
-	margin: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.sm})) 0 ${spacing.md}`,
+	margin: 0,
 	color: colors.textMuted,
 	fontSize: '0.82rem',
 	fontWeight: 650,
@@ -163,7 +174,7 @@ export const blogSectionTitleCss = {
 
 export const blogInlineLinkCss = {
 	display: 'inline-flex',
-	marginTop: spacing.md,
+	justifySelf: 'start',
 	fontSize: '0.95rem',
 	fontWeight: 550,
 } satisfies CSSObject
@@ -173,7 +184,6 @@ const categoryNavCss = {
 	display: 'flex',
 	alignItems: 'center',
 	gap: spacing.lg,
-	marginTop: `clamp(${spacing.xl}, 4vw, ${spacing.xl})`,
 	borderBottom: `1px solid ${colors.border}`,
 	overflowX: 'auto' as const,
 	scrollbarWidth: 'none' as const,
@@ -260,7 +270,7 @@ const postThumbnailCss = {
 } satisfies CSSObject
 
 export const postTitleCss = {
-	margin: `${spacing.xs} 0 0`,
+	margin: 0,
 	fontSize: '1.3rem',
 	fontWeight: 720,
 	letterSpacing: '-0.016em',
@@ -270,7 +280,7 @@ export const postTitleCss = {
 } satisfies CSSObject
 
 export const postDescriptionCss = {
-	margin: `${spacing.sm} 0 0`,
+	margin: 0,
 	color: colors.textMuted,
 	fontSize: '0.98rem',
 	maxWidth: '58ch',
@@ -279,6 +289,7 @@ export const postDescriptionCss = {
 
 export const blogBackLinkCss = {
 	display: 'inline-flex',
+	justifySelf: 'start',
 	alignItems: 'center',
 	gap: spacing.sm,
 	fontSize: '0.95rem',
@@ -294,13 +305,15 @@ export const blogBackLinkCss = {
 export const blogListingHeadCss = {
 	...pageHeadCss,
 	textAlign: 'left' as const,
-	marginTop: spacing.lg,
+	display: 'grid',
+	justifyItems: 'start',
+	gap: spacing.md,
 	'& h1': {
 		...pageHeadCss['& h1'],
 		fontSize: 'clamp(2.1rem, 5vw, 3rem)',
 	},
 	'& > p': {
 		...pageHeadCss['& > p'],
-		marginInline: 0,
+		margin: 0,
 	},
 } satisfies CSSObject

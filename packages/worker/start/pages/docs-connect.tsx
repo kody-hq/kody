@@ -11,6 +11,7 @@ import {
 import { SiteLink } from '../components/site-link.tsx'
 import {
 	docListCss,
+	docsGroupCss,
 	docsGroupHeadingCss,
 	renderDocListItem,
 	renderDocsShell,
@@ -64,13 +65,13 @@ export function DocsConnectRoute({
 
 				{guides !== null ? (
 					<>
-						<section>
+						<section css={docsGroupCss}>
 							<h2 css={docsGroupHeadingCss}>Providers</h2>
 							<ul css={docListCss}>
 								{guides.map((guide, index) => renderDocListItem(guide, index))}
 							</ul>
 						</section>
-						<section>
+						<section css={docsGroupCss}>
 							<h2 css={docsGroupHeadingCss}>Related</h2>
 							<ul css={docListCss}>
 								<li data-rise style={{ '--rise': '2' } as CSSProperties}>
@@ -107,6 +108,9 @@ export function DocsConnectRoute({
 }
 
 const connectPageCss = {
+	display: 'grid',
+	gridTemplateColumns: 'minmax(0, 1fr)',
+	gap: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
 	maxWidth: articleMeasure,
 	minWidth: 0,
 	padding: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) 0 clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
@@ -127,16 +131,18 @@ const connectHintCss = {
 } satisfies CSSObject
 
 const connectHeadCss = {
+	display: 'grid',
+	gap: spacing.sm,
 	...pageHeadCss,
 	textAlign: 'left' as const,
 	'& h1': {
 		...pageHeadCss['& h1'],
-		margin: `${spacing.sm} 0 0`,
+		margin: 0,
 		fontSize: 'clamp(2.1rem, 5vw, 3rem)',
 	},
 	'& > p': {
 		...pageHeadCss['& > p'],
-		margin: `${spacing.md} 0 0`,
+		margin: 0,
 	},
 	'& > p:first-of-type': connectEyebrowCss,
 	'& > p:last-of-type': connectHintCss,
@@ -148,7 +154,8 @@ const connectHeadCss = {
 } satisfies CSSObject
 
 const relatedLinkCss = {
-	display: 'block',
+	display: 'grid',
+	gap: spacing.xs,
 	padding: `${spacing.md} 0`,
 	textDecoration: 'none',
 	color: 'inherit',
@@ -162,7 +169,6 @@ const relatedLinkCss = {
 
 const relatedSummaryCss = {
 	display: 'block',
-	marginTop: spacing.xs,
 	color: colors.textMuted,
 	fontSize: '0.95rem',
 	lineHeight: 1.5,

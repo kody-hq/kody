@@ -22,6 +22,9 @@ import {
 	BlogPostList,
 	blogInlineLinkCss,
 	blogMetaCss,
+	blogPageStackCss,
+	blogPostTextCss,
+	blogSectionCss,
 	blogPostMetaText,
 	blogSectionTitleCss,
 	postDescriptionCss,
@@ -30,7 +33,7 @@ import {
 export function BlogRoute({ data }: { data: BlogLoaderData }) {
 	const featured = data.featured
 	return (
-		<section css={blogPageCss}>
+		<section css={[blogPageCss, blogPageStackCss]}>
 			<header css={blogHeadCss}>
 				<h1 data-rise style={{ '--rise': '0' } as CSSProperties}>
 					Notes from the <em>eucalyptus</em>
@@ -57,7 +60,7 @@ export function BlogRoute({ data }: { data: BlogLoaderData }) {
 			) : null}
 
 			{data.series.length > 0 ? (
-				<section aria-labelledby="blog-series-heading">
+				<section aria-labelledby="blog-series-heading" css={blogSectionCss}>
 					<h2 id="blog-series-heading" css={blogSectionTitleCss}>
 						Series
 					</h2>
@@ -79,7 +82,7 @@ export function BlogRoute({ data }: { data: BlogLoaderData }) {
 			) : null}
 
 			{data.latest.length > 0 ? (
-				<section aria-labelledby="blog-latest-heading">
+				<section aria-labelledby="blog-latest-heading" css={blogSectionCss}>
 					<h2 id="blog-latest-heading" css={blogSectionTitleCss}>
 						Latest
 					</h2>
@@ -88,7 +91,7 @@ export function BlogRoute({ data }: { data: BlogLoaderData }) {
 			) : null}
 
 			{data.updates.length > 0 ? (
-				<section aria-labelledby="blog-updates-heading">
+				<section aria-labelledby="blog-updates-heading" css={blogSectionCss}>
 					<h2 id="blog-updates-heading" css={blogSectionTitleCss}>
 						Product updates
 					</h2>
@@ -120,7 +123,7 @@ function renderFeaturedPostItem(post: BlogPostSummaryLoaderData) {
 				href={routes.blogPost.href({ slug: post.slug })}
 				css={featuredLinkCss}
 			>
-				<div>
+				<div css={blogPostTextCss}>
 					<p css={blogMetaCss}>{blogPostMetaText(post)}</p>
 					<h2 css={featuredTitleCss}>{post.title}</h2>
 					<p css={postDescriptionCss}>{post.description}</p>
@@ -160,14 +163,16 @@ const blogHeadCss = {
 		inset: '-70% -30% -200%',
 		background: `radial-gradient(ellipse 48% 60% at 72% 36%, oklch(from ${colors.text} l c h / 0.05), transparent 72%)`,
 	},
+	display: 'grid',
+	justifyItems: 'start',
+	gap: spacing.md,
 	'& > p': {
 		...pageHeadCss['& > p'],
-		marginInline: 0,
+		margin: 0,
 	},
 } satisfies CSSObject
 
 const rssLinkCss = {
-	marginTop: spacing.md,
 	display: 'inline-flex',
 	fontSize: '0.92rem',
 	fontWeight: 550,
@@ -180,14 +185,14 @@ const rssLinkCss = {
 } satisfies CSSObject
 
 const listStatusCss = {
-	margin: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']}) 0 0`,
+	margin: 0,
 	color: colors.textMuted,
 	fontSize: '0.98rem',
 } satisfies CSSObject
 
 const featuredListCss = {
 	listStyle: 'none',
-	margin: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']}) 0 0`,
+	margin: 0,
 	padding: 0,
 } satisfies CSSObject
 
@@ -201,7 +206,7 @@ const seriesListCss = {
 
 const seriesCardCss = {
 	...getSurfaceCardCss(),
-	display: 'block',
+	...blogPostTextCss,
 	padding: `clamp(${spacing.md}, 3vw, ${spacing.lg})`,
 	textDecoration: 'none',
 	color: 'inherit',

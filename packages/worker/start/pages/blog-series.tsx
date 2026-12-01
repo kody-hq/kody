@@ -11,13 +11,14 @@ import {
 	blogBackLinkCss,
 	blogInlineLinkCss,
 	blogListingHeadCss,
+	blogPageStackCss,
 } from './blog-parts.tsx'
 
 /** Every part of a series in reading order (oldest first). */
 export function BlogSeriesRoute({ data }: { data: BlogSeriesLoaderData }) {
 	const first = data.posts[0]
 	return (
-		<section css={pageCss}>
+		<section css={[pageCss, blogPageStackCss]}>
 			<SiteLink href={routes.blog.href()} css={blogBackLinkCss}>
 				← Blog
 			</SiteLink>
@@ -39,12 +40,10 @@ export function BlogSeriesRoute({ data }: { data: BlogSeriesLoaderData }) {
 					</TextLink>
 				) : null}
 			</header>
-			<div css={listCss}>
-				<BlogPostList
-					posts={data.posts}
-					eyebrow={(_post, index) => `Part ${index + 1}`}
-				/>
-			</div>
+			<BlogPostList
+				posts={data.posts}
+				eyebrow={(_post, index) => `Part ${index + 1}`}
+			/>
 		</section>
 	)
 }
@@ -56,14 +55,10 @@ const pageCss = {
 } satisfies CSSObject
 
 const eyebrowCss = {
-	margin: `0 0 ${spacing.sm}`,
+	margin: 0,
 	color: colors.textMuted,
 	fontSize: '0.82rem',
 	fontWeight: 650,
 	letterSpacing: '0.08em',
 	textTransform: 'uppercase' as const,
-} satisfies CSSObject
-
-const listCss = {
-	marginTop: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
 } satisfies CSSObject
