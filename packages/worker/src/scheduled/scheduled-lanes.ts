@@ -1,6 +1,7 @@
 import { runSessionAnalyticsMaintenance } from '#worker/session-analytics/weekly.ts'
 import { pruneExpiredGuestAccounts } from '#worker/guest/guest-account-purge.ts'
 import { checkD1ReplicaReadsAndAlert } from '#worker/d1-replica-read-alert.ts'
+import { checkVectorizeAccountsAndAlert } from '#worker/vectorize/vectorize-account-alert.ts'
 import { runPackageAppHostMigrationReminder } from '#worker/package-codemods/host-migration-reminder.ts'
 import { reconcileSecondAgentStandardGifts } from '#worker/entitlements/second-agent-gift-reconciliation.ts'
 import * as Sentry from '@sentry/cloudflare'
@@ -419,6 +420,11 @@ export async function runScheduledLane(input: {
 			})
 		case 'd1_replica_read_alert':
 			return checkD1ReplicaReadsAndAlert({
+				env: input.env,
+				now: input.scheduledAt,
+			})
+		case 'vectorize_account_alert':
+			return checkVectorizeAccountsAndAlert({
 				env: input.env,
 				now: input.scheduledAt,
 			})
