@@ -1710,6 +1710,13 @@ test('a package whose earlier attempts never finished is recorded as failed and 
 	const attemptKey = `package-codemod-attempt:${result.runId}:${pkg.id}`
 	expect(deleteSpy).toHaveBeenCalledWith(attemptKey)
 
+	// The ledger clips oversized summaries, so a replayed row may hold text
+	// that is not valid JSON.
+	await env.APP_DB.prepare(
+		'UPDATE package_codemod_run_items SET check_summary_json = ? WHERE run_id = ?',
+	)
+		.bind('{"ok":false,"newFailures":["clipped', result.runId)
+		.run()
 	const retried = await step(env, {
 		mode: 'dry-run',
 		codemodId: explicitWebhookUrlSecretVerificationCodemodId,
@@ -1756,6 +1763,15 @@ test('an apply whose publish errors but landed the transform is recorded as appl
 		error: null,
 	})
 	expect(mocks.refreshSavedPackageProjection).toHaveBeenCalledTimes(1)
+
+	const retried = await step(env, {
+		mode: 'apply',
+		runId: landed.runId,
+		filters: { packageIds: [pkg.id] },
+	})
+	expect(retried.items).toEqual(landed.items)
+	expect(retried.runSummary).toEqual({ applied: 1 })
+	expect(mocks.syncArtifactSourceSnapshot).toHaveBeenCalledTimes(1)
 
 	published = before
 	mocks.syncArtifactSourceSnapshot.mockImplementationOnce(async () => {
@@ -1808,6 +1824,23 @@ test('a step after one that was killed halves the page, then grows back', async 
 		limit: 8,
 		open: false,
 	})
+})
+
+test('a step counts source bytes as UTF-8 for its source budget', async () => {
+	setupMocks()
+	const { env } = createEnv()
+	mocks.listSavedPackagesByUserId.mockResolvedValue(
+		Array.from({ length: 3 }, (_, index) => savedPackage(`pkg-wide-${index}`)),
+	)
+	// Two bytes per character, so each package loads 6 MiB of source.
+	const wide = 'é'.repeat(3 * 1024 * 1024)
+	mockSourcesByIdWith(() => ({ ...cleanFiles(), 'notes.txt': wide }))
+	const first = await step(env, { limit: 10 })
+	expect(first.items.map((item) => item.packageId)).toEqual([
+		'pkg-wide-0',
+		'pkg-wide-1',
+	])
+	expect(first.nextCursor).toBe('pkg-wide-1')
 })
 
 test('a step stops at its time budget and the next step resumes after the last finished package', async () => {

@@ -607,14 +607,21 @@ export async function getPackageCodemodRunItemForPackage(
 	return row == null ? null : mapItemRow(row)
 }
 
+/** Counts each package once, by its latest item, so retried items are not double counted. */
 export async function countPackageCodemodRunItemsByStatus(
 	db: D1Database,
 	runId: string,
 ): Promise<Record<string, number>> {
 	const rows = await db
 		.prepare(
-			`SELECT status, COUNT(*) AS count FROM package_codemod_run_items
-			WHERE run_id = ?
+			`SELECT status, COUNT(*) AS count FROM (
+				SELECT status, ROW_NUMBER() OVER (
+					PARTITION BY package_id ORDER BY created_at DESC, rowid DESC
+				) AS attempt_rank
+				FROM package_codemod_run_items
+				WHERE run_id = ?
+			)
+			WHERE attempt_rank = 1
 			GROUP BY status`,
 		)
 		.bind(runId)

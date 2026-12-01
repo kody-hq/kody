@@ -1,4 +1,5 @@
 import { nextState } from '@kody-internal/shared/state-machine.ts'
+import { utf8ByteLength } from '@kody-internal/shared/backup-restore-safety.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -56,7 +57,10 @@ import type {
 	PackageCodemodContext,
 	PackageCodemodFinding,
 } from './types.ts'
-import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	parseJsonText,
+	reportHandledError,
+} from '#worker/outbound/typed-failure.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -302,7 +306,7 @@ function emptyItemResult(input: {
 
 function sourceByteLength(files: Record<string, string>) {
 	let bytes = 0
-	for (const content of Object.values(files)) bytes += content.length
+	for (const content of Object.values(files)) bytes += utf8ByteLength(content)
 	return bytes
 }
 
@@ -319,14 +323,20 @@ function recordedItemToPublicItem(
 		findings: record.findings,
 		beforeCommit: record.beforeCommit,
 		afterCommit: record.afterCommit,
-		checkSummary:
-			record.checkSummaryJson == null
-				? null
-				: (JSON.parse(
-						record.checkSummaryJson,
-					) as PackageCodemodRunItemResult['checkSummary']),
+		checkSummary: parseRecordedCheckSummary(record.checkSummaryJson),
 		error: record.error,
 	}
+}
+
+// The ledger clips oversized summaries, so a stored value may not parse.
+function parseRecordedCheckSummary(
+	json: string | null,
+): PackageCodemodRunItemResult['checkSummary'] {
+	if (json == null) return null
+	const parsed = parseJsonText(json)
+	return parsed.kind === 'ok'
+		? (parsed.value as PackageCodemodRunItemResult['checkSummary'])
+		: null
 }
 
 function toPublicItem(item: PersistedItemResult): PackageCodemodRunItemResult {
@@ -1933,12 +1943,11 @@ async function runPackageCodemodPage(
 			// Read-only modes only: an interrupted apply may already have
 			// published, so it must not be recorded as a plain failure.
 			const tracksAttempts = input.mode !== 'apply'
-			const recorded = tracksAttempts
-				? await getPackageCodemodRunItemForPackage(input.env.APP_DB, {
-						runId: run.id,
-						packageId: savedPackage.id,
-					})
-				: null
+			// Any recorded item means an earlier attempt finished this package.
+			const recorded = await getPackageCodemodRunItemForPackage(
+				input.env.APP_DB,
+				{ runId: run.id, packageId: savedPackage.id },
+			)
 			if (recorded != null) {
 				// A retried page returns what an earlier attempt recorded, so a
 				// pager that counts items still sees every package once.
