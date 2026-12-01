@@ -29,6 +29,7 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 
+import { defaultSearchLimit } from './search-constants.ts'
 import type { JevSearchRerankOutcome, SearchCandidate } from './search-types.ts'
 import {
 	extractMeaningfulSearchTokens,
@@ -41,11 +42,19 @@ export type { JevSearchRerankOutcome }
 export const jevSearchCandidateCap = 40
 
 /**
- * When flag + paid plan are eligible, plugins fetch at least this many
- * hybrid candidates (still Vectorize-capped at 100) before heuristic
- * rerank + optional Jev.
+ * On paid plans, plugins fetch at least this many hybrid candidates (still
+ * Vectorize-capped at 100) so Jev has a wide pool when necessity says it
+ * should run. Necessity itself judges only the normal page view
+ * ({@link jevSearchNecessityViewSize}).
  */
 export const jevSearchWideRecallLimit = 50
+
+/**
+ * Necessity judges the top of the hybrid order at the normal page size
+ * (`defaultSearchLimit`), never the widened recall pool. Otherwise every
+ * paid search would look like a large pool and always pay for Jev.
+ */
+export const jevSearchNecessityViewSize = defaultSearchLimit
 
 /**
  * Necessity: pools this size or smaller skip Jev (`skipped-small-pool`).
@@ -148,6 +157,11 @@ export type JevSearchRerankResult = {
 	droppedCount: number
 	meanConfidence: number | null
 	top1Type: SearchCandidate['type'] | null
+	/**
+	 * Per-item Jev Score answers for the returned candidates, in order.
+	 * Present only when `outcome` is `applied` from Score order.
+	 */
+	scored?: Array<JevScoredCandidate>
 	/**
 	 * Adaptive keep path after Jev Score sort. Present when Score ran and
 	 * mean confidence cleared the floor (`applied` or
@@ -839,7 +853,12 @@ export async function rerankSearchCandidatesWithJev(input: {
 	if (candidatesBefore === 0) return emptyResult('skipped-empty', attempted)
 	if (input.offline) return emptyResult('skipped-offline', attempted)
 
-	const necessity = evaluateJevSearchNecessity(hybridCandidates)
+	const necessity = evaluateJevSearchNecessity(
+		hybridCandidates.slice(
+			0,
+			Math.max(input.limit, jevSearchNecessityViewSize),
+		),
+	)
 	if (!necessity.run) return emptyResult(necessity.outcome)
 
 	const runtime = input.env as unknown as JevRuntimeEnv
@@ -991,11 +1010,11 @@ export async function rerankSearchCandidatesWithJev(input: {
 				usage,
 			}
 		}
-		const candidates = kept
-			.slice(0, Math.max(1, input.limit))
-			.map((entry) => entry.candidate)
+		const keptPage = kept.slice(0, Math.max(1, input.limit))
+		const candidates = keptPage.map((entry) => entry.candidate)
 		return {
 			candidates,
+			scored: keptPage,
 			outcome: 'applied',
 			durationMs: performance.now() - startedAt,
 			candidatesBefore,

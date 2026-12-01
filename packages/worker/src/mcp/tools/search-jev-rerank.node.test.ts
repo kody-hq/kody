@@ -8,6 +8,8 @@ import {
 	jevSearchNecessityMediumPoolMax,
 	jevSearchNecessitySmallPoolMax,
 	jevSearchNecessityTightScoreGap,
+	jevSearchNecessityViewSize,
+	jevSearchWideRecallLimit,
 	jevSearchScoreBudgetMs,
 	jevSearchScoreQuestionBatchSize,
 	rerankSearchCandidatesWithJev,
@@ -748,4 +750,62 @@ test('rerankSearchCandidatesWithJev skips free plan and clear small pools', asyn
 	}))
 	expect(evaluateJevSearchNecessity(tightMedium)).toEqual({ run: true })
 	expect(evaluateJevSearchNecessity(makeCandidates(21))).toEqual({ run: true })
+})
+
+function withFinalScores(
+	candidates: Array<SearchCandidate>,
+	finalAt: (index: number) => number,
+): Array<SearchCandidate> {
+	return candidates.map((candidate, index) => ({
+		...candidate,
+		scoreComponents: { ...candidate.scoreComponents, final: finalAt(index) },
+	}))
+}
+
+test('necessity judges the 15-wide view, so a clear winner skips Jev even with a 50-wide recall pool', async () => {
+	const run = vi.fn()
+	const widePool = withFinalScores(
+		makeCandidates(jevSearchWideRecallLimit),
+		(index) => (index === 0 ? 2 : 0.5 - index * 0.001),
+	)
+	expect(jevSearchNecessityViewSize).toBe(15)
+	const result = await rerank(run, { candidates: widePool, limit: 15 })
+	expect(result.outcome).toBe('skipped-clear-winner')
+	expect(result.candidatesBefore).toBe(jevSearchWideRecallLimit)
+	expect(result.candidates).toHaveLength(15)
+	expect(result.candidates[0]?.id).toBe('card-0')
+	expect(run).not.toHaveBeenCalled()
+})
+
+test('necessity runs Jev on a tight or mixed 15-wide view and scores the wider recall pool', async () => {
+	const answerAll = (_model: string, input: { questions: Record<string, unknown> }) =>
+		Promise.resolve({
+			answers: scoreAnswersForQuestions(input.questions, (key) => ({
+				score: key === 'c20' ? 3 : 1,
+				confidence: 0.9,
+			})),
+		})
+
+	const tightRun = vi.fn(answerAll)
+	const tight = withFinalScores(
+		makeCandidates(jevSearchWideRecallLimit),
+		(index) => 1 - index * (jevSearchNecessityTightScoreGap / 4),
+	)
+	const tightResult = await rerank(tightRun, { candidates: tight, limit: 15 })
+	expect(tightResult.outcome).toBe('applied')
+	expect(tightRun).toHaveBeenCalled()
+	// Card 20 sits outside the 15-wide view; wide recall lets Jev promote it.
+	expect(tightResult.candidates[0]?.id).toBe('card-20')
+	expect(tightResult.scored?.[0]).toMatchObject({ score: 3, confidence: 0.9 })
+
+	const mixedRun = vi.fn(answerAll)
+	const mixed = withFinalScores(
+		makeCandidates(jevSearchWideRecallLimit),
+		(index) => (index === 0 ? 2 : 0.5 - index * 0.001),
+	).map((candidate, index) =>
+		index === 1 ? { ...candidate, type: 'guide' as const } : candidate,
+	)
+	const mixedResult = await rerank(mixedRun, { candidates: mixed, limit: 15 })
+	expect(mixedResult.outcome).toBe('applied')
+	expect(mixedRun).toHaveBeenCalled()
 })
