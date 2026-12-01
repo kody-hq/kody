@@ -550,11 +550,19 @@ export async function routeExecute(input: {
 			metadata: attempts.length > 0 ? metadata(null, true) : null,
 		}
 	}
-	const { rowsById, accessById } = await loadChainContexts(
-		db,
-		targets.flatMap((target) => (target.kind === 'context' ? [target.id] : [])),
-		{ userId: input.request.userId, orgId: input.request.orgId },
-	)
+	const waitUntil = Date.now() + input.waitMs
+	// Contexts left from `index` on, loaded together. A dispatch attempt can
+	// last long enough for a later context to be paused or unshared, so what
+	// is left reloads after each one.
+	const loadFrom = (index: number) =>
+		loadChainContexts(
+			db,
+			targets
+				.slice(index)
+				.flatMap((target) => (target.kind === 'context' ? [target.id] : [])),
+			{ userId: input.request.userId, orgId: input.request.orgId },
+		)
+	let loaded: Awaited<ReturnType<typeof loadFrom>> | null = null
 	let lastTried: ExecutionContextRow | null = null
 	let firstOffline: {
 		row: ExecutionContextRow
@@ -562,12 +570,13 @@ export async function routeExecute(input: {
 		lease: ExecutionContextLease
 		requires: Array<ExecuteRequirement>
 	} | null = null
-	const waitUntil = Date.now() + input.waitMs
 	let unsettledLoss: (() => Promise<RoutingOutcome>) | null = null
-	for (const target of targets) {
+	for (const [index, target] of targets.entries()) {
 		if (target.kind === 'cloud') {
 			return { kind: 'cloud', metadata: metadata(lastTried, true) }
 		}
+		loaded ??= await loadFrom(index)
+		const { rowsById, accessById } = loaded
 		const row =
 			named && named !== 'cloud' && named.id === target.id
 				? named
@@ -761,6 +770,7 @@ export async function routeExecute(input: {
 				outcome: dispatched.outcome,
 				...(dispatched.code ? { reason: dispatched.code } : {}),
 			})
+			loaded = null
 			continue
 		}
 		const ranAttempt: RoutingAttempt = {
@@ -843,6 +853,7 @@ export async function routeExecute(input: {
 							)
 							return lostResult()
 						}
+						loaded = null
 						continue
 					}
 					if (!settled.mayHaveStarted) {
