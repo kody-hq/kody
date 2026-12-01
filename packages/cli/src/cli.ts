@@ -35,7 +35,7 @@ import {
 	loadCredentialStore,
 	loadCredentials,
 } from './store.js'
-import { formatToolResult } from './tool-result.js'
+import { formatToolResult, type ToolCallResult } from './tool-result.js'
 import { publishCliExitCode, publishRefusalMessage } from './publish-exit.js'
 import { resolveLocalExecuteBearer } from './local-execute-auth.js'
 import { assertNoUnknownCliOptions } from './unknown-cli-option.js'
@@ -1424,37 +1424,63 @@ async function dispatch(
 						...(org ? { org } : {}),
 					})
 				}
+				const reportLocalRun = async <T extends ToolCallResult>(
+					token: string,
+					run: () => Promise<T>,
+				): Promise<T> =>
+					target === 'mock'
+						? await run()
+						: await (
+								await import('./local-execute-run-record.js')
+							).withLocalExecuteRunRecord(
+								{
+									apiUrl,
+									token,
+									...(org ? { org } : {}),
+									...(typeof args.conversationId === 'string'
+										? { conversationId: args.conversationId }
+										: {}),
+									onWarning: (message) => writeErr(`${message}\n`),
+								},
+								run,
+							)
 				if (localPackageRun) {
+					const packageRun = localPackageRun
 					const { buildLocalPackageContext, runLocalPackageModule } =
 						await import('./local-package-run.js')
-					const result = await runLocalPackageModule({
-						modulePath: localPackageRun.modulePath,
-						params: args.params,
-						token:
-							mockToken ??
-							(await resolveLocalExecuteBearer({
-								tokenValues,
-								mcpUrl,
+					const packageToken =
+						mockToken ??
+						(await resolveLocalExecuteBearer({
+							tokenValues,
+							mcpUrl,
+							apiUrl,
+							purpose: 'execute local package export',
+							...(org ? { org } : {}),
+						}))
+					const result = await reportLocalRun(
+						packageToken,
+						async () =>
+							await runLocalPackageModule({
+								modulePath: packageRun.modulePath,
+								params: args.params,
+								token: packageToken,
 								apiUrl,
-								purpose: 'execute local package export',
+								target,
+								packageContext: buildLocalPackageContext({
+									kodyId: packageRun.kodyId,
+									hostedUrl: 'http://127.0.0.1:0',
+								}),
+								packageRoot: packageRun.packageRoot,
 								...(org ? { org } : {}),
-							})),
-						apiUrl,
-						target,
-						packageContext: buildLocalPackageContext({
-							kodyId: localPackageRun.kodyId,
-							hostedUrl: 'http://127.0.0.1:0',
-						}),
-						packageRoot: localPackageRun.packageRoot,
-						...(org ? { org } : {}),
-						...(mockDepResolve ? { depResolve: mockDepResolve } : {}),
-						...(passthroughHosts.length > 0 && target === 'mock'
-							? { passthroughHosts }
-							: {}),
-						allowPrivateNetwork:
-							parsed.values['allow-private-network'] === true,
-						onStatus: (message) => writeErr(`${message}\n`),
-					})
+								...(mockDepResolve ? { depResolve: mockDepResolve } : {}),
+								...(passthroughHosts.length > 0 && target === 'mock'
+									? { passthroughHosts }
+									: {}),
+								allowPrivateNetwork:
+									parsed.values['allow-private-network'] === true,
+								onStatus: (message) => writeErr(`${message}\n`),
+							}),
+					)
 					write(formatToolResult(result, json))
 					return result.isError ? 1 : 0
 				}
@@ -1512,22 +1538,7 @@ async function dispatch(
 						onStatus: (message) => writeErr(`${message}\n`),
 					})
 				const result = localToken
-					? target === 'mock'
-						? await runLocal()
-						: await (
-								await import('./local-execute-run-record.js')
-							).withLocalExecuteRunRecord(
-								{
-									apiUrl,
-									token: localToken,
-									...(org ? { org } : {}),
-									...(typeof args.conversationId === 'string'
-										? { conversationId: args.conversationId }
-										: {}),
-									onWarning: (message) => writeErr(`${message}\n`),
-								},
-								runLocal,
-							)
+					? await reportLocalRun(localToken, runLocal)
 					: cloudToken
 						? await (
 								await import('./remote-execute.js')

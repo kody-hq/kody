@@ -6,6 +6,9 @@ import type { ToolCallResult } from './tool-result.js'
 export const localExecuteRunBeginPath = 'v1/local-execute/runs'
 export const localExecuteRunFinishPath = 'v1/local-execute/runs/finish'
 
+/** A stalled reporting call must not hold up the local command. */
+export const localExecuteRunReportTimeoutMs = 10_000
+
 export type LocalExecuteRunRecordClient = {
 	apiUrl: string
 	token: string
@@ -23,24 +26,35 @@ async function post(
 ): Promise<Record<string, unknown>> {
 	const url = capabilityProxyUrl(client.apiUrl, path)
 	if (client.org) url.searchParams.set('org', client.org)
-	const response = await (client.fetchFn ?? fetch)(url, {
-		method: 'POST',
-		headers: {
-			accept: 'application/json',
-			'content-type': 'application/json',
-			authorization: `Bearer ${client.token}`,
-			'user-agent': `${cliName}/${readPackageVersion()}`,
-		},
-		body: JSON.stringify(body),
-	})
-	const json = (await response.json().catch(() => null)) as Record<
-		string,
-		unknown
-	> | null
-	if (!response.ok || !json) {
-		throw new Error(`${path} answered ${response.status}`)
+	const controller = new AbortController()
+	const timer = setTimeout(
+		() => controller.abort(new Error(`${path} timed out`)),
+		localExecuteRunReportTimeoutMs,
+	)
+	try {
+		const response = await (client.fetchFn ?? fetch)(url, {
+			method: 'POST',
+			headers: {
+				accept: 'application/json',
+				'content-type': 'application/json',
+				authorization: `Bearer ${client.token}`,
+				'user-agent': `${cliName}/${readPackageVersion()}`,
+			},
+			body: JSON.stringify(body),
+			signal: controller.signal,
+		})
+		const json = (await response.json().catch(() => null)) as Record<
+			string,
+			unknown
+		> | null
+		if (controller.signal.aborted) throw controller.signal.reason
+		if (!response.ok || !json) {
+			throw new Error(`${path} answered ${response.status}`)
+		}
+		return json
+	} finally {
+		clearTimeout(timer)
 	}
-	return json
 }
 
 function resultErrorMessage(result: ToolCallResult): string | undefined {
