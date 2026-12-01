@@ -38,18 +38,15 @@ local filesystem and git access:
   the name leaf as `name`) to register a stub saved package and mint a
   short-lived authenticated remote in one call (for existing packages, omit
   `create` and pass the scoped name, or `package_id` when the name is not
-  known). Run the returned `setup_commands` to clone into a temporary directory.
-  They set `git config user.email` and `user.name` from `git_author` for the
-  signed-in Kody account. Binary assets, multi-file refactors, and local
-  build/test loops all work. Commit and push. Publish unlocked packages with
-  `packagePublishExternalPush`. For protected packages, push a branch and open a
-  merge request with
-  `kody package mr open <package-id> --branch <branch> --title "<title>"`, or
-  use the package's merge-request list URL; the owner merges it on the website.
-  `published_commit` confirms publication. Isolate-limit bundling:
-  `guide:publish_large_packages`. When the OAuth token is coarser than the
-  export (Gmail drafts without send), lock after the first publish — see
-  [locked-gmail-drafts.md](./locked-gmail-drafts.md).
+  known). Use `setup_commands` to clone; they set the signed-in account's
+  `git_author` identity. Binary assets and multi-file refactors work. Commit and
+  push. Publish unlocked packages with `packagePublishExternalPush`. For
+  protected packages, push a branch and open a merge request with
+  `kody package mr open <package-id> --branch <branch> --title "<title>"`; the
+  owner merges it on the website. `published_commit` confirms publication.
+  Isolate-limit bundling: `guide:publish_large_packages`. When the OAuth token
+  is coarser than the export (Gmail drafts without send), lock after the first
+  publish — see [locked-gmail-drafts.md](./locked-gmail-drafts.md).
 - **Tool-only lane.** Without local filesystem/git access (MCP-only agents such
   as ChatGPT / Claude / Grok mobile apps), create with `packageSave` (complete
   UTF-8 text file set; no binary files) and edit through repo sessions
@@ -134,8 +131,7 @@ import main from 'kody:@scope/id'
 
 Before publish (`guide:package_lifecycle`): session lane — `repoRunChecks` then
 `repoPublishSession`; git lane — local checks, commit, push, then
-`packagePublishExternalPush` for an unlocked package or a merge request for a
-protected package (sessions route protected changes into merge requests). After
+`packagePublishExternalPush` if unlocked, or a merge request if protected. After
 publish, when Node ≥22.19 and the CLI are available, prefer local CLI execute
 (`guide:local_execute`) for exported functions. Smoke each declared surface with
 its matching post-publish check (`guide:package_authoring#verify-your-publish`):

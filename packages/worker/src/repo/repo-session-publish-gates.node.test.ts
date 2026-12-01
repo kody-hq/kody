@@ -128,6 +128,7 @@ vi.mock('./isomorphic-git-lazy.ts', () => ({
 				mockModule.rawCommit(...args),
 			readBlob: mockModule.readBlob,
 			fetch: mockModule.rawFetch,
+			isDescendent: vi.fn(async () => true),
 			merge: mockModule.rawMerge,
 			checkout: mockModule.rawCheckout,
 			resolveRef: (...args: Parameters<typeof git.resolveRef>) =>
