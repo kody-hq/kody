@@ -15,6 +15,7 @@ export const previewSeedFlagAllowlist = [
 	'package-credential-suppliers',
 	'publish-offload',
 	'repo-push-queue',
+	'search-confident-match-detail',
 ] as const satisfies ReadonlyArray<FeatureFlagKey>
 
 export type PreviewSeedFlagKey = (typeof previewSeedFlagAllowlist)[number]
