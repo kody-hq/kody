@@ -33,6 +33,7 @@ import {
 	confidentMatchMinJevConfidence,
 	confidentMatchMinJevScore,
 	defaultSearchLimit,
+	confidentMatchMinHybridGap,
 } from './search-constants.ts'
 import type { JevSearchRerankOutcome, SearchCandidate } from './search-types.ts'
 import {
@@ -87,7 +88,7 @@ export const jevSearchNecessityTightScoreGap = 0.12
  * export, so Jev is skipped (`skipped-clear-winner`). Gaps between the tight
  * and wide floors still run Jev for those two triggers.
  */
-export const jevSearchNecessityWideScoreGap = 0.25
+export const jevSearchNecessityWideScoreGap = confidentMatchMinHybridGap
 
 /** Mean Jev confidence below this falls back to hybrid order. */
 export const jevSearchMinMeanConfidence = 0.45
@@ -835,10 +836,14 @@ export async function rerankSearchCandidatesWithJev(
 	return {
 		...result,
 		hybridTopGap: hybridTopScoreGap(view),
-		...(result.model && necessity.run
+		...(jevWasCalled(result.outcome) && necessity.run
 			? { necessityReason: necessity.reason }
 			: {}),
 	}
+}
+
+function jevWasCalled(outcome: JevSearchRerankOutcome): boolean {
+	return outcome === 'applied' || outcome.startsWith('fallback-')
 }
 
 async function rerankWithJev(input: {

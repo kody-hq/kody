@@ -831,7 +831,7 @@ test('evaluateJevSearchNecessity: mixed kinds run Jev only when the top gap is n
 			type: index === 1 ? ('package' as const) : candidate.type,
 			scoreComponents: {
 				...candidate.scoreComponents,
-				final: index === 0 ? 0.5 + gap : 0.5 - index * 0.01,
+				final: index === 0 ? 0.5 + gap : 0.5 - (index - 1) * 0.01,
 			},
 		}))
 	expect(
