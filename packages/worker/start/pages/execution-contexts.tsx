@@ -181,6 +181,8 @@ function EnabledPage(props: {
 			: contexts.find((context) => context.id === selectedId)) ?? null
 	const note = unutilizedNote(payload.unutilized)
 	const listPath = orgResourcePath(payload.orgSlug, 'execution-contexts')
+	const listQuery = new URLSearchParams(search).toString()
+	const listHref = listQuery ? `${listPath}?${listQuery}` : listPath
 	function pageHref(cursor: string | null) {
 		const params = new URLSearchParams(search)
 		if (cursor) params.set('cursor', cursor)
@@ -195,10 +197,13 @@ function EnabledPage(props: {
 	if (selected) {
 		return (
 			<ExecutionContextDetailPage
+				key={selected.id}
 				orgSlug={payload.orgSlug}
 				context={selected}
 				chain={payload.chain}
 				contexts={chainPanelContexts}
+				accessLabel={accessLabel(selected, payload.chain)}
+				backHref={listHref}
 				currentHref={currentHref}
 			/>
 		)

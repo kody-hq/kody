@@ -141,6 +141,8 @@ export function ExecutionContextDetailPage(props: {
 	context: ExecutionContextListItem
 	chain: ExecutionChain
 	contexts: ReadonlyArray<ExecutionContextListItem>
+	accessLabel: string
+	backHref: string
 	currentHref: string
 }) {
 	const { context, orgSlug } = props
@@ -164,10 +166,7 @@ export function ExecutionContextDetailPage(props: {
 	return (
 		<AccountManagementShell layout="detail" currentHref={props.currentHref}>
 			<Stack gap="sm">
-				<TextLink
-					href={orgResourcePath(orgSlug, 'execution-contexts')}
-					data-testid="execution-context-back"
-				>
+				<TextLink href={props.backHref} data-testid="execution-context-back">
 					Back to execution contexts
 				</TextLink>
 				<AccountPageHeader
@@ -220,7 +219,7 @@ export function ExecutionContextDetailPage(props: {
 						</Fact>
 						<Fact label="Owned by">@{context.ownerOrg.slug}</Fact>
 						<Fact label="Your access" testId="context-chain-usage">
-							{yourAccessLabel(context, position)}
+							{context.status === 'revoked' ? 'Revoked' : props.accessLabel}
 						</Fact>
 						<Fact label="Exposes">
 							{grantSummaryDetail(context.grantSummary)}
@@ -303,17 +302,6 @@ function Fact(props: { label: string; testId?: string; children: ReactNode }) {
 			</dd>
 		</div>
 	)
-}
-
-function yourAccessLabel(
-	context: ExecutionContextListItem,
-	position: number | null,
-) {
-	if (context.status === 'revoked') return 'Revoked'
-	if (position !== null) return `${ordinal(position)} in your chain`
-	if (context.isOperator) return 'Yours'
-	if (context.chainUsage.chainCount === 0) return 'Not in any chain'
-	return 'Not in your chain'
 }
 
 function DeleteControls(props: {
@@ -635,6 +623,7 @@ function useDaemonControls(props: {
 	const paused = context.paused ?? null
 	const online = context.status === 'online'
 	const serviceManaged = Boolean(context.capabilities?.service)
+	const showPauseForm = confirmingPause && visible && canPause && !paused
 
 	async function run(action: DaemonAction) {
 		setBusy(action)
@@ -678,7 +667,7 @@ function useDaemonControls(props: {
 		}
 	}
 
-	const headerActions = !visible ? null : confirmingPause ? null : (
+	const headerActions = !visible ? null : showPauseForm ? null : (
 		<Inline gap="sm">
 			{paused && canResume ? (
 				<Button
@@ -739,7 +728,7 @@ function useDaemonControls(props: {
 		</Inline>
 	)
 
-	const pauseForm = confirmingPause ? (
+	const pauseForm = showPauseForm ? (
 		<Inline gap="sm" align="end">
 			<label css={{ display: 'grid', gap: spacing.xs, flex: '1 1 16rem' }}>
 				<span>Reason (optional, shown on the context)</span>
