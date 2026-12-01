@@ -171,12 +171,13 @@ export async function runPackageMergeRequestPlan(input: {
 				request_url?: string
 				current_base_commit?: string | null
 				published_commit?: string | null
+				branch_kept_newer_commits?: boolean
 			}
 			const text =
 				result.status === 'owner_must_merge'
 					? `This merge must be completed by a package owner: ${result.request_url ?? ''}\n`
 					: result.status === 'merged'
-						? `Merged ${plan.requestId} at ${result.merged_commit ?? 'unknown commit'}.\n`
+						? `Merged ${plan.requestId} at ${result.merged_commit ?? 'unknown commit'}.${result.branch_kept_newer_commits ? ` Newer commits remain on ${plan.branch}.` : ''}\n`
 						: result.status === 'main_not_published'
 							? `The locked package's default branch is not its published commit. Current default-branch tip: ${result.current_base_commit ?? 'missing'}; published commit: ${result.published_commit ?? 'never published'}.\n`
 							: `${result.status ?? 'Merge did not complete.'}\n`

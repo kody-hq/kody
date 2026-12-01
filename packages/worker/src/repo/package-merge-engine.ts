@@ -552,22 +552,61 @@ export async function runPackageMergeEngine(input: {
 		throw new Error(publishResult.message)
 	}
 
-	for (const branch of [request.branch, hiddenBranch]) {
+	let branchKeptNewerCommits = false
+	let branchDeletionSkipped = false
+	try {
 		await git.push({
 			fs,
 			http,
 			dir: workspace.dir,
 			remote: 'origin',
-			ref: branch,
+			ref: request.branch,
+			remoteRef: topicRef,
 			delete: true,
+			onPrePush({ remoteRef }) {
+				if (remoteRef.oid === request.expectedHeadCommit) return true
+				branchDeletionSkipped = true
+				branchKeptNewerCommits = remoteRef.oid !== '0'.repeat(40)
+				return false
+			},
 			onAuth() {
 				return auth
 			},
 		})
+	} catch (error) {
+		if (!branchDeletionSkipped) {
+			const currentBranchCommit = await refOid({
+				remote: info.remote,
+				token,
+				ref: topicRef,
+			})
+			if (
+				currentBranchCommit &&
+				currentBranchCommit !== request.expectedHeadCommit
+			) {
+				branchKeptNewerCommits = true
+			} else if (currentBranchCommit) {
+				throw error
+			}
+		}
 	}
+	await git.push({
+		fs,
+		http,
+		dir: workspace.dir,
+		remote: 'origin',
+		ref: hiddenBranch,
+		delete: true,
+		onAuth() {
+			return auth
+		},
+	})
 	return {
 		status: 'merged',
 		merged_commit: candidateCommit,
 		published_commit: publishResult.published_commit ?? candidateCommit,
+		...(branchKeptNewerCommits
+			? { branch_kept_newer_commits: true as const }
+			: {}),
 	}
 }

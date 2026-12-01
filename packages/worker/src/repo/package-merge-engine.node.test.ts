@@ -59,9 +59,21 @@ const mockModule = vi.hoisted(() => {
 						ref: string
 						remoteRef?: string
 						delete?: boolean
+						onPrePush?: (input: {
+							remoteRef: { ref: string; oid: string }
+						}) => boolean | Promise<boolean>
 					}) => {
 						if (input.delete) {
-							refs.delete(`refs/heads/${input.ref}`)
+							const ref = input.remoteRef ?? `refs/heads/${input.ref}`
+							const oid =
+								refs.get(ref) ?? '0000000000000000000000000000000000000000'
+							if (
+								input.onPrePush &&
+								!(await input.onPrePush({ remoteRef: { ref, oid } }))
+							) {
+								throw new Error('Push canceled by pre-push callback.')
+							}
+							if (refs.get(ref) === oid) refs.delete(ref)
 						} else if (input.remoteRef) {
 							refs.set(`refs/heads/${input.remoteRef}`, candidate)
 						} else {
@@ -326,6 +338,33 @@ test('failed finalize can retry from the merged main commit and records merger a
 		}),
 	)
 	expect(mockModule.refs.has('refs/heads/agent/change')).toBe(false)
+	expect(mockModule.refs.has('refs/heads/kody/merge/mr-1')).toBe(false)
+})
+
+test('merge keeps a topic branch that advanced after the reviewed head', async () => {
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: baseRequest,
+		publish: async ({ beforeFinalize }) => {
+			await beforeFinalize()
+			mockModule.refs.set('refs/heads/agent/change', 'head-2')
+			return {
+				status: 'published',
+				previous_commit: 'base-1',
+				published_commit: 'merge-1',
+				manifest: {} as never,
+				checks: [],
+			}
+		},
+	})
+
+	expect(result).toEqual({
+		status: 'merged',
+		merged_commit: 'merge-1',
+		published_commit: 'merge-1',
+		branch_kept_newer_commits: true,
+	})
+	expect(mockModule.refs.get('refs/heads/agent/change')).toBe('head-2')
 	expect(mockModule.refs.has('refs/heads/kody/merge/mr-1')).toBe(false)
 })
 

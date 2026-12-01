@@ -430,7 +430,7 @@ function MergeResultNotice(props: {
 	let message: string
 	switch (props.result.status) {
 		case 'merged':
-			message = `Merged as ${shortCommit(props.result.merged_commit)} and published.`
+			message = `Merged as ${shortCommit(props.result.merged_commit)} and published.${props.result.branch_kept_newer_commits ? ' Newer commits remain on the topic branch.' : ''}`
 			break
 		case 'stale':
 			message =

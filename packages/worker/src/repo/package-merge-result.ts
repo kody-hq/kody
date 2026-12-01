@@ -11,6 +11,7 @@ export type PackageMergeRequestResult =
 			status: 'merged'
 			merged_commit: string
 			published_commit: string
+			branch_kept_newer_commits?: true
 	  }
 	| { status: 'conflict' }
 	| { status: 'checks_failed'; checks: PackageMergeCheckSummary }
