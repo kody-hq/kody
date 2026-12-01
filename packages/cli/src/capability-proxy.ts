@@ -167,7 +167,7 @@ export type CapabilityProxyFetchOptions = {
  * fetch-shaped sender for CapabilityProxy built on `node:http(s)`: keep-alive
  * across the session, package-graph and proxied calls, `timeoutMs` as the
  * only idle limit, and `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` when Node's
- * env-proxy opt-in is set. Bodies are strings; responses are buffered.
+ * env-proxy opt-in is set. Bodies are strings or bytes; responses are buffered.
  */
 export function createCapabilityProxyFetch(
 	options: CapabilityProxyFetchOptions = {},
@@ -196,8 +196,15 @@ export function createCapabilityProxyFetch(
 			)
 		}
 		const body = init.body
-		if (body !== undefined && body !== null && typeof body !== 'string') {
-			throw new TypeError('CapabilityProxy requests send string bodies.')
+		if (
+			body !== undefined &&
+			body !== null &&
+			typeof body !== 'string' &&
+			!(body instanceof Uint8Array)
+		) {
+			throw new TypeError(
+				'CapabilityProxy requests send string or byte bodies.',
+			)
 		}
 		return new Promise<Response>((resolve, reject) => {
 			const request = transport.request(
@@ -339,7 +346,13 @@ function toResponse(response: IncomingMessage, body: Buffer): Response {
 
 let defaultCapabilityProxyFetch: typeof fetch | null = null
 
-function capabilityProxyFetch(): typeof fetch {
+/**
+ * The shared `node:http(s)` keep-alive sender. Every request gets its own
+ * socket when the pool has none free, so parallel POSTs never queue behind
+ * one another (Node 26.5 global fetch sent them one at a time on one HTTP/2
+ * session).
+ */
+export function capabilityProxyFetch(): typeof fetch {
 	defaultCapabilityProxyFetch ??= createCapabilityProxyFetch()
 	return defaultCapabilityProxyFetch
 }

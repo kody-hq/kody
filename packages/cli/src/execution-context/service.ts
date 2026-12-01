@@ -336,7 +336,7 @@ ${Object.entries(env)
 	<key>ExitTimeOut</key>
 	<integer>90</integer>
 	<key>ProcessType</key>
-	<string>Background</string>
+	<string>Interactive</string>
 	<key>StandardOutPath</key>
 	<string>${xml(input.paths.logPath)}</string>
 	<key>StandardErrorPath</key>

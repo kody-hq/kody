@@ -691,9 +691,10 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 		]
 		const recentLog: Array<string> = []
 		const log = (line: string) => {
-			recentLog.push(`${new Date().toISOString()} ${line}`)
+			const stamped = daemonLogLine(line)
+			recentLog.push(stamped)
 			if (recentLog.length > daemonLogBufferLines) recentLog.shift()
-			input.write(`${line}\n`)
+			input.write(`${stamped}\n`)
 		}
 		if (ignoredMaxConcurrent || process.env.KODY_CONTEXT_MAX_CONCURRENT) {
 			log(
@@ -1688,6 +1689,11 @@ async function runPolicyCommand(
 }
 
 const daemonLogBufferLines = 500
+
+/** One daemon log line: ISO-8601 time first, so `kody daemon logs` reads as a timeline. */
+export function daemonLogLine(line: string, now = new Date()) {
+	return `${now.toISOString()} ${line}`
+}
 
 /** Last lines of the service log, or of this process's own log lines. */
 function recentDaemonLog(

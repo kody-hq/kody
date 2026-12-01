@@ -1,3 +1,4 @@
+import { capabilityProxyFetch } from '../capability-proxy.js'
 import type { HostCommandFinished, HostCommands } from './host-commands.js'
 import { type EffectiveFs, emptyEffectiveFs, fsFeatures } from './fs-access.js'
 import {
@@ -65,13 +66,19 @@ export function runScopedFetch(input: {
 	privateKey: EcpCryptoKey
 	fetchFn?: typeof fetch
 	hopStats?: RunHopStats
+	/** Aborts every hop still in flight when the run is cancelled or ends. */
+	signal?: AbortSignal
 }): typeof fetch {
 	const apiOrigin = new URL(input.apiUrl).origin
-	const base = input.fetchFn ?? fetch
+	const base = input.fetchFn ?? capabilityProxyFetch()
 	return async (resource, init) => {
 		const request = new Request(resource, init)
+		const signal = input.signal
+			? AbortSignal.any([input.signal, request.signal])
+			: request.signal
 		const url = new URL(request.url)
-		if (url.origin !== apiOrigin) return base(request)
+		if (url.origin !== apiOrigin)
+			return (input.fetchFn ?? fetch)(request, { signal })
 		const body = new Uint8Array(await request.arrayBuffer())
 		const headers: Record<string, string> = {}
 		request.headers.forEach((value, name) => {
@@ -90,6 +97,7 @@ export function runScopedFetch(input: {
 				runId: input.runId,
 				headers,
 				fetchFn: base,
+				signal,
 			})
 		} finally {
 			if (isCapabilityHop && input.hopStats) {
@@ -519,6 +527,12 @@ export async function runDaemonConnection(
 			)
 	}
 
+	/** A cancelled or timed-out run stops counting against max-concurrent at once. */
+	const releaseSlot = (runId: string) => {
+		runs.delete(runId)
+		if (input.activity) input.activity.runs = runs.size
+	}
+
 	const startRun = async (run: HeldRun) => {
 		const startedAt = Date.now()
 		const committedAt = run.committedAt ?? startedAt
@@ -527,6 +541,7 @@ export async function runDaemonConnection(
 			() => {
 				deadlineHit = true
 				run.abort.abort()
+				releaseSlot(run.request.runId)
 			},
 			Math.max(0, run.request.deadline - Date.now()),
 		)
@@ -550,6 +565,7 @@ export async function runDaemonConnection(
 					runId: run.request.runId,
 					privateKey: input.privateKey,
 					hopStats,
+					signal: run.abort.signal,
 					...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
 				}),
 			})
@@ -585,8 +601,7 @@ export async function runDaemonConnection(
 			hopMs: Math.round(hopStats.totalMs),
 			daemonMs: endedAt - committedAt,
 		}
-		runs.delete(run.request.runId)
-		if (input.activity) input.activity.runs = runs.size
+		releaseSlot(run.request.runId)
 		state.results.set(run.request.runId, {
 			body: {
 				runId: run.request.runId,
@@ -694,10 +709,8 @@ export async function runDaemonConnection(
 			}
 			case 'run.abort':
 			case 'run.cancel': {
-				const run = runs.get(runId)
-				run?.abort.abort()
-				if (!run?.committed) runs.delete(runId)
-				if (input.activity) input.activity.runs = runs.size
+				runs.get(runId)?.abort.abort()
+				releaseSlot(runId)
 				if (frame.t === 'run.cancel')
 					await send('run.cancel.ack', { runId }, frame.seq)
 				return

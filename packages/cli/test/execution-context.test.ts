@@ -726,6 +726,83 @@ test('a run the local deadline stops reports cancelReason deadline, not a code e
 	assert.equal(result?.body.cancelReason, 'deadline')
 })
 
+test('a run past its deadline frees its slot while its executor is still draining', async () => {
+	SilentSocket.instances = []
+	const runId = 'run_draining'
+	const { signed, serverKeys } = await serverFrames([
+		welcome,
+		{
+			t: 'run.request',
+			body: {
+				runId,
+				deadline: Date.now() + 50,
+				acceptBy: Date.now() + 5_000,
+				requestedBy: { userId: 'user_requester', handle: 'requester' },
+				source: { kind: 'code', code: 'export default () => 1', sha256: 'x' },
+				params: {},
+				credentialPicks: {},
+				limits: { timeoutMs: 50, maxResultBytes: 102_400, memoryMb: 512 },
+				grantVersion: 1,
+				apiUrl: 'https://api.kody.test',
+			},
+		},
+		{ t: 'run.commit', body: { runId } },
+	])
+	ServerSocket.frames = signed
+	const abort = new AbortController()
+	const activity = { runs: 0 }
+	let started = false
+	let finishExecutor = () => {}
+	let hopSignal: AbortSignal | null = null
+	const { input } = await daemonInput({
+		serverKeys,
+		signal: abort.signal,
+		activity,
+		WebSocketImpl: ServerSocket as unknown as typeof WebSocket,
+		execute: ({ fetchFn }: { fetchFn: typeof fetch }) => {
+			started = true
+			// A leftover hop that never settles on its own.
+			void fetchFn('https://api.kody.test/v1/capability-proxy/call', {
+				method: 'POST',
+				body: '{}',
+			}).catch(() => {})
+			return new Promise((resolve) => {
+				finishExecutor = () => resolve({ isError: true, content: [] })
+			})
+		},
+		fetchFn: (async (resource: unknown, init?: RequestInit) => {
+			if (!String(resource).includes('/v1/capability-proxy/')) {
+				return Response.json({
+					ticket: 'ticket_1',
+					expiresAt: '2099-01-01T00:00:00.000Z',
+				})
+			}
+			hopSignal = init?.signal ?? null
+			return await new Promise<Response>(() => {})
+		}) as unknown as typeof fetch,
+	})
+	let sawRunning = false
+	let freedWhileDraining = false
+	const poll = setInterval(() => {
+		if (activity.runs > 0) sawRunning = true
+		if (sawRunning && started && activity.runs === 0) {
+			freedWhileDraining = true
+			finishExecutor()
+			abort.abort()
+		}
+	}, 5)
+	const giveUp = setTimeout(() => {
+		finishExecutor()
+		abort.abort()
+	}, 5_000)
+	await runDaemonConnection(input)
+	clearInterval(poll)
+	clearTimeout(giveUp)
+	assert.ok(sawRunning)
+	assert.ok(freedWhileDraining, 'the slot stayed held until hops drained')
+	assert.equal((hopSignal as AbortSignal | null)?.aborted, true)
+})
+
 test('hello tells Kody which runs this daemon still holds after a reconnect', async () => {
 	SilentSocket.instances = []
 	const { signed, serverKeys } = await serverFrames([welcome])
