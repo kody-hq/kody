@@ -207,6 +207,7 @@ export function WorkspaceGallery({
 						const file = files[item.index]!
 						const active = selectedId === file.id
 						return (
+							// oxlint-disable-next-line kody-custom/prefer-shared-button -- gallery tile is the selectable item
 							<button
 								key={item.key}
 								type="button"
