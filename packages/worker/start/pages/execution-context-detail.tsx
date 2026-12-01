@@ -279,13 +279,21 @@ export function ExecutionContextDetailPage(props: {
 const factGridCss = css({
 	display: 'grid',
 	gridTemplateColumns: 'repeat(auto-fit, minmax(10rem, 1fr))',
+	alignItems: 'start',
 	gap: spacing.md,
 	margin: 0,
 })
 
 function Fact(props: { label: string; testId?: string; children: ReactNode }) {
 	return (
-		<div css={{ display: 'grid', gap: spacing.xs, minWidth: 0 }}>
+		<div
+			css={{
+				display: 'grid',
+				gap: spacing.xs,
+				alignContent: 'start',
+				minWidth: 0,
+			}}
+		>
 			<dt css={smallMutedCss}>{props.label}</dt>
 			<dd
 				data-testid={props.testId}
@@ -1437,7 +1445,7 @@ function SharingPanel(props: {
 			<h3 id="context-sharing-title" css={subheadingCss}>
 				Who can use it
 			</h3>
-			<p css={mutedCss}>{sharingSummary(sharing, props.orgSlug)}</p>
+			<p css={smallMutedCss}>{sharingSummary(sharing, props.orgSlug)}</p>
 			{sharing.accessRoster ? (
 				<AccessRosterPanel roster={sharing.accessRoster} />
 			) : null}
@@ -1474,8 +1482,8 @@ function SharingPanel(props: {
 					) : (
 						<Button
 							type="button"
-							variant="secondary"
-							size="sm"
+							variant="ghost"
+							size="xs"
 							onClick={() => setConfirmRemove(allMembersKey)}
 						>
 							Remove
@@ -1521,8 +1529,8 @@ function SharingPanel(props: {
 							) : (
 								<Button
 									type="button"
-									variant="secondary"
-									size="sm"
+									variant="ghost"
+									size="xs"
 									onClick={() => setConfirmRemove(grant.grantId)}
 								>
 									Remove
@@ -1533,92 +1541,99 @@ function SharingPanel(props: {
 				</ul>
 			) : null}
 			{canAdd ? (
-				<form
-					css={{ display: 'grid', gap: spacing.sm }}
-					onSubmit={(event) => {
-						event.preventDefault()
-						void share()
-					}}
-				>
-					{copy.paragraphs.map((paragraph) => (
-						<p key={paragraph} css={{ margin: 0 }}>
-							{paragraph}
-						</p>
-					))}
-					{copy.lan ? <p css={{ margin: 0 }}>{copy.lan}</p> : null}
-					{sharing.grants.length === 0 ? (
-						<p css={mutedCss}>{copy.firstShareRuntimeNote}</p>
-					) : null}
-					<p css={mutedCss}>{copy.noInviteLinksNote}</p>
-					<div
-						css={{
-							display: 'flex',
-							flexWrap: 'wrap',
-							gap: spacing.sm,
-							alignItems: 'end',
+				<details css={accountDisclosureCss} data-testid="context-share-form">
+					<summary>Share {context.name}</summary>
+					<form
+						css={{ display: 'grid', gap: spacing.sm }}
+						onSubmit={(event) => {
+							event.preventDefault()
+							void share()
 						}}
 					>
-						<label css={{ display: 'grid', gap: 2 }}>
-							Share with
-							<Select
-								value={kind}
-								css={[target, selectCss]}
-								onChange={(event) => setKind(event.target.value as typeof kind)}
-							>
-								<option value="user">A person</option>
-								<option value="team">A team</option>
-								<option value="org">Everyone in @{props.orgSlug}</option>
-							</Select>
-						</label>
-						{kind === 'org' ? null : (
-							<label css={{ display: 'grid', gap: 2 }}>
-								{kind === 'user' ? 'Username' : 'Team slug'}
-								<Input
-									value={value}
-									required
-									css={target}
-									onChange={(event) => setValue(event.target.value)}
-								/>
-							</label>
-						)}
-						<label css={{ display: 'grid', gap: 2 }}>
-							Access
-							<Select
-								value={preset}
-								css={[target, selectCss]}
-								onChange={(event) =>
-									setPreset(event.target.value as ExecutionContextPreset)
-								}
-							>
-								{(['use', 'contribute', 'manage'] as const).map((item) => (
-									<option key={item} value={item}>
-										{presetLabels[item]}
-									</option>
-								))}
-							</Select>
-						</label>
-						<Button type="submit" variant="primary" size="sm" disabled={busy}>
-							{excessWarning === `${kind}:${value}` ? 'Share anyway' : 'Share'}
-						</Button>
-					</div>
-					{excessWarning === `${kind}:${value}` ? (
-						<p
-							role="alert"
-							data-testid="context-share-excess-warning"
-							css={{ margin: 0 }}
+						{copy.paragraphs.map((paragraph) => (
+							<p key={paragraph} css={{ margin: 0 }}>
+								{paragraph}
+							</p>
+						))}
+						{copy.lan ? <p css={{ margin: 0 }}>{copy.lan}</p> : null}
+						{sharing.grants.length === 0 ? (
+							<p css={mutedCss}>{copy.firstShareRuntimeNote}</p>
+						) : null}
+						<p css={mutedCss}>{copy.noInviteLinksNote}</p>
+						<div
+							css={{
+								display: 'flex',
+								flexWrap: 'wrap',
+								gap: spacing.sm,
+								alignItems: 'end',
+							}}
 						>
-							{context.name} is logged in as an account that can do things{' '}
-							{kind === 'team' ? 'some members of this team' : 'this person'}{' '}
-							can't do with their own access. Their runs still use only their
-							own access, but anyone with host access on the machine acts with
-							its login. See the{' '}
-							<a href="/docs/execution-contexts#shared-box-best-practices">
-								shared-box best practices
-							</a>
-							.
-						</p>
-					) : null}
-				</form>
+							<label css={{ display: 'grid', gap: 2 }}>
+								Share with
+								<Select
+									value={kind}
+									css={[target, selectCss]}
+									onChange={(event) =>
+										setKind(event.target.value as typeof kind)
+									}
+								>
+									<option value="user">A person</option>
+									<option value="team">A team</option>
+									<option value="org">Everyone in @{props.orgSlug}</option>
+								</Select>
+							</label>
+							{kind === 'org' ? null : (
+								<label css={{ display: 'grid', gap: 2 }}>
+									{kind === 'user' ? 'Username' : 'Team slug'}
+									<Input
+										value={value}
+										required
+										css={target}
+										onChange={(event) => setValue(event.target.value)}
+									/>
+								</label>
+							)}
+							<label css={{ display: 'grid', gap: 2 }}>
+								Access
+								<Select
+									value={preset}
+									css={[target, selectCss]}
+									onChange={(event) =>
+										setPreset(event.target.value as ExecutionContextPreset)
+									}
+								>
+									{(['use', 'contribute', 'manage'] as const).map((item) => (
+										<option key={item} value={item}>
+											{presetLabels[item]}
+										</option>
+									))}
+								</Select>
+							</label>
+							<Button type="submit" variant="primary" size="sm" disabled={busy}>
+								{excessWarning === `${kind}:${value}`
+									? 'Share anyway'
+									: 'Share'}
+							</Button>
+						</div>
+						{excessWarning === `${kind}:${value}` ? (
+							<p
+								role="alert"
+								data-testid="context-share-excess-warning"
+								css={{ margin: 0 }}
+							>
+								{context.name} is logged in as an account that can do things{' '}
+								{kind === 'team' ? 'some members of this team' : 'this person'}{' '}
+								can't do with their own access. Their runs still use only their
+								own access, but anyone with host access on the machine acts with
+								its login. See the{' '}
+								<a href="/docs/execution-contexts#shared-box-best-practices">
+									shared-box best practices
+								</a>
+								.
+							</p>
+						) : null}
+					</form>
+				</details>
 			) : (
 				<p css={mutedCss}>{copy.ownerWithoutManageNote}</p>
 			)}
