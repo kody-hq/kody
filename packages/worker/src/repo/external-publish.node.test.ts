@@ -526,7 +526,7 @@ test('same-commit republish re-runs checks when stored checker version is stale'
 	expect(mockModule.recordPackageAppPublisher).not.toHaveBeenCalled()
 })
 
-test('publishing a drifted codemod ref without a requester preserves the app publisher', async () => {
+test('publishing an external ref without a requester preserves the app publisher', async () => {
 	setupPublish()
 	mockModule.runRepoChecks.mockResolvedValue(passingChecks)
 	let appPublisher: string | null = 'existing-publisher'
@@ -541,7 +541,7 @@ test('publishing a drifted codemod ref without a requester preserves the app pub
 		return true
 	})
 
-	await publish({ branch: 'kody/codemod-test' })
+	await publish()
 
 	expect(appPublisher).toBe('existing-publisher')
 	expect(mockModule.recordPackageAppPublisher).not.toHaveBeenCalled()
