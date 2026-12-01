@@ -710,6 +710,11 @@ function ChoiceControlsDemo() {
 					onCheckedChange={() => {}}
 					disabled
 				/>
+				<Switch
+					aria-label="Some on"
+					checked="mixed"
+					onCheckedChange={() => {}}
+				/>
 			</GalleryRow>
 		</>
 	)
