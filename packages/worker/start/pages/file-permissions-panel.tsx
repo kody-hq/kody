@@ -66,6 +66,12 @@ const disclosureCss: CSSObject = {
 	'& > summary': { cursor: 'pointer' },
 	'&[open] > summary': { marginBottom: spacing.sm },
 }
+/** Combobox input changes that mean the person edited or cleared the text. */
+const recipientEditReasons = new Set([
+	'input-change',
+	'input-clear',
+	'clear-press',
+])
 const rowCss: CSSObject = {
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1fr) auto',
@@ -154,22 +160,19 @@ function AccessSelect({
 
 function CustomPermissions({
 	label,
-	permissions,
+	selected,
 	disabled,
+	onSelectedChange,
 	onSave,
 	onCancel,
 }: {
 	label: string
-	permissions: string[]
+	selected: FilePermission[]
 	disabled: boolean
+	onSelectedChange: (permissions: FilePermission[]) => void
 	onSave: (permissions: FilePermission[]) => void
 	onCancel: () => void
 }) {
-	const [selected, setSelected] = useState<FilePermission[]>(
-		filePermissionOptions
-			.filter((option) => permissions.includes(option.permission))
-			.map((option) => option.permission),
-	)
 	return (
 		<fieldset
 			disabled={disabled}
@@ -182,10 +185,10 @@ function CustomPermissions({
 						<Checkbox
 							checked={selected.includes(option.permission)}
 							onChange={(event) =>
-								setSelected((current) =>
+								onSelectedChange(
 									event.target.checked
-										? [...current, option.permission]
-										: current.filter(
+										? [...selected, option.permission]
+										: selected.filter(
 												(permission) => permission !== option.permission,
 											),
 								)
@@ -275,6 +278,7 @@ export default function FilePermissionsPanel({
 	const [recipientKey, setRecipientKey] = useState(0)
 	const [preset, setPreset] = useState<Preset>('read')
 	const [customFor, setCustomFor] = useState('')
+	const [customDraft, setCustomDraft] = useState<FilePermission[]>([])
 	const [inviteLink, setInviteLink] = useState('')
 	const [publicLink, setPublicLink] = useState('')
 	const [signedAssetLink, setSignedAssetLink] = useState('')
@@ -283,7 +287,7 @@ export default function FilePermissionsPanel({
 	const [tab, setTab] = useState<'sharing' | 'details'>('sharing')
 	const [confirmRotate, setConfirmRotate] = useState(false)
 	async function mutate(work: () => Promise<unknown>) {
-		if (lock.current) return
+		if (lock.current) return false
 		lock.current = true
 		setBusy(true)
 		setError('')
@@ -291,12 +295,14 @@ export default function FilePermissionsPanel({
 			await work()
 			await query.refetch({ throwOnError: true })
 			onAccessChange()
+			return true
 		} catch (cause) {
 			setError(
 				cause instanceof Error
 					? cause.message
 					: 'Could not update access. Try again.',
 			)
+			return false
 		} finally {
 			lock.current = false
 			setBusy(false)
@@ -316,7 +322,7 @@ export default function FilePermissionsPanel({
 			'orgSlug' | 'fileId'
 		>,
 	) {
-		void mutate(() =>
+		return mutate(() =>
 			changeFileCollaborator({ data: { orgSlug, fileId: item.id, ...data } }),
 		)
 	}
@@ -377,11 +383,12 @@ export default function FilePermissionsPanel({
 		}) ?? []),
 	]
 	const shareTarget = recipient || (inviteEmail ? `email:${inviteEmail}` : '')
-	const publicOn = Boolean(data?.publicLinkEnabled && !restrictedParent)
+	const publicOn = Boolean(data?.publicLinkEnabled)
 	const link = publicOn ? (data?.publicLink ?? publicLink) : ''
+	const servingLink = restrictedParent ? '' : link
 	const assetSettings = data?.assetSettings ?? defaultFileAssetSettings
-	const publicAssetLink = link
-		? `${link.replace('/shared-files/', '/shared-file-assets/')}/${item.id}?asset=1`
+	const publicAssetLink = servingLink
+		? `${servingLink.replace('/shared-files/', '/shared-file-assets/')}/${item.id}?asset=1`
 		: ''
 	const parentName = data?.ancestors[0]?.name ?? 'Files'
 	return (
@@ -617,59 +624,83 @@ export default function FilePermissionsPanel({
 																</div>
 															</div>
 														</div>
-														<AccessSelect
-															label={`Access for ${person.label}`}
-															value={
-																person.preset === 'use'
-																	? 'read'
-																	: (person.preset ?? 'custom')
-															}
-															disabled={busy}
-															onChange={(next) => {
-																if (next === 'customize') {
-																	setCustomFor(person.grantId)
-																	return
+														<div
+															css={{
+																display: 'flex',
+																alignItems: 'center',
+																gap: spacing.xs,
+															}}
+														>
+															<AccessSelect
+																label={`Access for ${person.label}`}
+																value={
+																	person.preset === 'use'
+																		? 'read'
+																		: (person.preset ?? 'custom')
 																}
-																if (next === 'remove') {
-																	changeCollaborator({
+																disabled={busy}
+																onChange={(next) => {
+																	if (next === 'customize') {
+																		setCustomFor(person.grantId)
+																		setCustomDraft(
+																			filePermissionOptions
+																				.filter((option) =>
+																					person.permissions.includes(
+																						option.permission,
+																					),
+																				)
+																				.map((option) => option.permission),
+																		)
+																		return
+																	}
+																	void changeCollaborator({
+																		subjectType,
+																		subjectId: person.subjectId,
+																		preset: next as Preset,
+																	})
+																}}
+															>
+																<option value="customize">
+																	Custom permissions
+																</option>
+															</AccessSelect>
+															<Button
+																type="button"
+																variant="ghost"
+																size="sm"
+																iconOnly
+																aria-label={`Remove access for ${person.label}`}
+																disabled={busy}
+																onClick={() =>
+																	void changeCollaborator({
 																		subjectType,
 																		subjectId: person.subjectId,
 																		preset: 'read',
 																		remove: true,
 																		grantId: person.grantId,
 																	})
-																	return
 																}
-																changeCollaborator({
-																	subjectType,
-																	subjectId: person.subjectId,
-																	preset: next as Preset,
-																})
-															}}
-														>
-															<option value="customize">
-																Custom permissions
-															</option>
-															<option value="remove">Remove access</option>
-														</AccessSelect>
+															>
+																{renderIcon('close', { size: '14px' })}
+															</Button>
+														</div>
 													</div>
 													{customFor === person.grantId && (
 														<CustomPermissions
-															key={
-																person.grantId + person.permissions.join(',')
-															}
 															label={person.label}
-															permissions={person.permissions}
+															selected={customDraft}
 															disabled={busy}
+															onSelectedChange={setCustomDraft}
 															onCancel={() => setCustomFor('')}
-															onSave={(permissions) => {
-																setCustomFor('')
-																changeCollaborator({
+															onSave={(permissions) =>
+																void changeCollaborator({
 																	subjectType,
 																	subjectId: person.subjectId,
 																	permissions,
+																}).then((saved) => {
+																	if (saved) setCustomFor('')
 																})
-															}}
+															}
 														/>
 													)}
 												</li>
@@ -785,16 +816,9 @@ export default function FilePermissionsPanel({
 												options={recipientOptions}
 												disabled={busy}
 												onChange={setRecipient}
-												onInputValueChange={(value) => {
+												onInputValueChange={(value, reason) => {
 													setRecipientText(value)
-													if (
-														recipient &&
-														value !==
-															recipientOptions.find(
-																(option) => option.id === recipient,
-															)?.label
-													)
-														setRecipient('')
+													if (recipientEditReasons.has(reason)) setRecipient('')
 												}}
 											/>
 										</div>
@@ -870,15 +894,17 @@ export default function FilePermissionsPanel({
 												Public link
 											</span>
 											<span css={mutedCss}>
-												{restrictedParent
-													? `Blocked because ${restrictedParent.name} only allows people and teams added there`
-													: 'Anyone with the link can view'}
+												{!restrictedParent
+													? 'Anyone with the link can view'
+													: publicOn
+														? `This link cannot serve requests while ${restrictedParent.name} only allows people and teams added there. Turn it off to revoke it.`
+														: `Blocked because ${restrictedParent.name} only allows people and teams added there`}
 											</span>
 										</div>
 										<Switch
 											aria-label="Public link"
 											checked={publicOn}
-											disabled={busy || !!restrictedParent}
+											disabled={busy || (!publicOn && !!restrictedParent)}
 											onCheckedChange={setPublic}
 										/>
 									</div>
@@ -895,6 +921,7 @@ export default function FilePermissionsPanel({
 										</p>
 									)}
 									{publicOn &&
+										!restrictedParent &&
 										(link ? (
 											<CopyField
 												label="Public link URL"
@@ -932,7 +959,7 @@ export default function FilePermissionsPanel({
 												</Button>
 											</div>
 										))}
-									{confirmRotate && (
+									{confirmRotate && !restrictedParent && (
 										<div
 											role="group"
 											aria-label="Replace public link"

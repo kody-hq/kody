@@ -34,7 +34,7 @@ type ComboboxProps = {
 	disabled?: boolean
 	onChange: (value: string) => void
 	/** Typed text, so callers can offer an option built from it. */
-	onInputValueChange?: (value: string) => void
+	onInputValueChange?: (value: string, reason: string) => void
 }
 
 function matchesOption(option: ComboboxOption, query: string) {
@@ -141,7 +141,9 @@ export function Combobox(props: ComboboxProps) {
 					itemToStringValue={(option) => option.id}
 					isItemEqualToValue={(option, value) => option.id === value.id}
 					filter={matchesOption}
-					onInputValueChange={props.onInputValueChange}
+					onInputValueChange={(value, details) =>
+						props.onInputValueChange?.(value, details.reason)
+					}
 					disabled={props.disabled}
 				>
 					<BaseCombobox.Input
