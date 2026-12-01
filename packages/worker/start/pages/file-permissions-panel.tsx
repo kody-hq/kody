@@ -435,7 +435,6 @@ export default function FilePermissionsPanel({
 										hidden={tab !== 'sharing'}
 										css={{
 											...panelSectionCss,
-											gap: 0,
 											borderBottom: `1px solid ${colors.border}`,
 											paddingBottom: spacing.lg,
 										}}
@@ -455,7 +454,6 @@ export default function FilePermissionsPanel({
 													gridTemplateColumns: 'minmax(0, 1fr) auto auto',
 													alignItems: 'center',
 													gap: spacing.sm,
-													paddingBlock: spacing.sm,
 												}}
 											>
 												<div
