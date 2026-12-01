@@ -28,15 +28,26 @@ page budgets; [`/health`](../control-kody.md) shows which commit is live.
 
 ## Write paths and replica reads
 
-When the `d1-replica-reads` rollout selects a browser request, the
-[document route policy](../../../packages/worker/start/server/route-method-policy.ts)
-and [server function entry point](../../../packages/worker/start/http-entry.ts)
-opt plain pages and server functions into replica reads. The
-[`APP_DB` wrapper](../../../packages/worker/src/d1-replica-reads.ts) restricts
-that opt-in to GET and HEAD. The
+When the `d1-replica-reads` rollout selects a request, its code opts in with
+`allowReplicaReads` where a stale read cannot decide a write:
+
+| Request class                                            | Opts in                                                                             |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Plain GET and HEAD pages                                 | [route policy](../../../packages/worker/start/server/route-method-policy.ts)        |
+| GET server functions                                     | [server function entry](../../../packages/worker/start/http-entry.ts)               |
+| POST server functions that only read                     | their handler (for example `checkPackagePublishCommit`)                             |
+| `/mcp` `search`, `tools/list`, `server/discover`, `ping` | [`handleMcpRequest`](../../../packages/worker/src/mcp-auth.ts), stateless lane only |
+
+Everything else reads the primary: pages with server handlers, mutating server
+functions, `execute`, `api`, legacy-lane (Durable Object) MCP, and any batch
+with a write. A POST is eligible only with a `content-length` of 64 KiB or less:
+[`renderWithReplicaReads`](../../../packages/worker/src/d1-replica-reads.ts)
+clones it before the first run so a primary rerun gets the same body. The
 [replica routing tests](../../../packages/worker/src/d1-replica-reads.node.test.ts)
-verify that non-opted-in GETs and POST, PUT, PATCH, and DELETE use the primary
-even while a page can still see stale membership.
+verify that non-opted-in requests use the primary even while a page can still
+see stale membership, and the
+[coverage tests](../../../packages/worker/src/d1-replica-reads-coverage.node.test.ts)
+cover POST server functions and MCP calls.
 
 - **Use POST for writes.** Until the render returns its response, a failed
   replica read or a write attempted after a replica read causes a rerender on
@@ -52,3 +63,22 @@ even while a page can still see stale membership.
   [same-browser test](../../../packages/worker/src/d1-replica-reads.node.test.ts)
   verifies that the bookmarked read sees the write while an unbookmarked read
   can lag until replication catches up.
+
+### MCP consistency model
+
+MCP clients send no cookies, so `/mcp` calls cannot carry a `kody_d1` bookmark.
+Instead every selected MCP call starts its D1 session with `first-primary`: the
+first read goes to the primary and later reads in the call only use a replica
+that has caught up to that read's bookmark.
+
+- **Within a call.** A read-only call that writes throws before the write runs
+  and reruns on the primary (an SSE reply is read to the end first, see
+  `settleReplicaReadResponse`). A write tool never opts in, so it reads and
+  writes the primary.
+- **Across calls.** A write committed by one call is visible to the first read
+  of any later call, from any client or session, so a write followed by a read
+  in the next call cannot miss it. The cost is one primary read per read-only
+  call.
+- **Bookkeeping.** Connection stamps, session analytics, and the first-search
+  stamp use `runOnD1Primary`, so they neither send a read-only call back to the
+  primary nor decide anything from a replica.
