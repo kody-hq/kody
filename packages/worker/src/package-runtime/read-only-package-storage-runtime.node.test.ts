@@ -134,6 +134,8 @@ test('inlined-runtime repair keeps every spelling of the read-only storage bindi
 		'{ "readOnly": true }',
 		"{ 'readOnly': !0 }",
 		'{ readOnly: true, }',
+		'{ /* keep */ readOnly: true }',
+		'{\n\t// keep\n\treadOnly: !0,\n}',
 	]) {
 		const preamble = [
 			'var packageStorage = __kodyCreatePackageBoundStorage("pkg-1");',
@@ -153,4 +155,10 @@ test('inlined-runtime repair keeps every spelling of the read-only storage bindi
 			readOnlyPackageStorage: 'readOnlyPackageStorage',
 		})
 	}
+})
+
+test('inlined-runtime repair keeps storage with unknown options writable', () => {
+	const preamble =
+		'var store = __kodyCreatePackageBoundStorage("pkg-1", { readOnly: false });'
+	expect(readPackageBoundBindings(preamble)[0]).not.toHaveProperty('readOnly')
 })

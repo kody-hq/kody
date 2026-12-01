@@ -268,6 +268,17 @@ const sharedRuntimeExportFactoryPatterns: ReadonlyArray<{
 	},
 ]
 
+/** `, { readOnly: true }` in any spelling the publish verifier accepts. */
+function isReadOnlyStorageOptionsSource(source: string | undefined) {
+	if (!source) return false
+	const withoutComments = source
+		.replace(/\/\*[\s\S]*?\*\//g, ' ')
+		.replace(/\/\/[^\n]*/g, ' ')
+	return /^,\s*\{\s*(?:readOnly|"readOnly"|'readOnly')\s*:\s*(?:true|!\s*0)\s*,?\s*\}$/.test(
+		withoutComments,
+	)
+}
+
 /**
  * Every package-stamped factory assignment in the removed preamble, in source
  * order. Multi-facade graphs bind dependency storage/secrets before the root;
@@ -282,7 +293,7 @@ export function readPackageBoundBindings(
 	const bindings: Array<PackageBoundBinding & { index: number }> = []
 	for (const { kind, rhs } of packageBoundFactoryPatterns) {
 		const pattern = new RegExp(
-			`(?:(?:var|let|const)\\s+)?([A-Za-z_$][\\w$]*)\\s*=\\s*${rhs.source}\\s*["']([^"']+)["']\\s*(,\\s*\\{\\s*(?:readOnly|"readOnly"|'readOnly')\\s*:\\s*(?:true|!\\s*0)\\s*,?\\s*\\})?`,
+			`(?:(?:var|let|const)\\s+)?([A-Za-z_$][\\w$]*)\\s*=\\s*${rhs.source}\\s*["']([^"']+)["']\\s*(,\\s*\\{[^{}]*\\})?`,
 			'g',
 		)
 		for (const match of preambleSource.matchAll(pattern)) {
@@ -293,7 +304,8 @@ export function readPackageBoundBindings(
 				kind,
 				name,
 				packageId,
-				...(kind === 'packageStorage' && match[3]
+				...(kind === 'packageStorage' &&
+				isReadOnlyStorageOptionsSource(match[3])
 					? { readOnly: true as const }
 					: {}),
 				index: match.index ?? 0,
