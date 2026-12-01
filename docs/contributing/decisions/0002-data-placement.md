@@ -135,6 +135,28 @@ ceiling to watch); expand/contract discipline means moved D1 tables stay
 dual-written until production verification, with retirement migrations in
 follow-ups.
 
+APP_DB storage homes for append-only and log-like families (Nov 2026). Each
+family has one home and one retention policy; none needed a move, because every
+one is either read on the request path or billing path (D1), or only read for
+short-term reporting where pruning in place is cheaper than a new home:
+
+| Family                                                                    | Home | Retention                                                 | Why it stays                                                            |
+| ------------------------------------------------------------------------- | ---- | --------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `credential_attribution_log`                                              | D1   | 31 UTC days, general retention lane                       | Read only by the 31-day admin report; billing never reads it.           |
+| `usage_attribution_daily`                                                 | D1   | 24 months by `day`                                        | Billing reads the current month on the request path.                    |
+| `durable_object_duration_daily`, `durable_object_duration_coverage_daily` | D1   | 24 months by `day`                                        | Usage history beside `usage_rollups`; hourly rewrites need SQL upserts. |
+| `usage_connection_daily`                                                  | D1   | 14 days, usage aggregation lane                           | Rewritten hourly from Analytics Engine.                                 |
+| `credential_local_read_events`, `credential_raw_signing_events`           | D1   | 90 days, general retention lane                           | Owner-facing audit reads and account export.                            |
+| `system_email_*`                                                          | D1   | 90 days and 5,000 messages, `system_email_retention` lane | Operator mailbox with R2-before-row deletion.                           |
+| `session_analytics_counts`, `_package_counts`, `_label_stats`             | D1   | 400 days, `sweepSessionAnalytics`                         | Opted-in org reporting needs SQL group-bys over a year.                 |
+| `session_analytics_open_sessions`, `session_analytics_links`              | D1   | Closed on idle or max age by the sweep                    | Short-lived request-path state.                                         |
+| `session_analytics_categories`, `_fix_marks`, `orgs.session_analytics`    | D1   | None (configuration)                                      | Org settings, removed with the org.                                     |
+
+The scheduled `app_db_storage_alert` lane files an `ops.alert` card at 2 GB and
+at 4 GB (500 MB of headroom before disaster recovery refuses a 4.5 GB
+`file_size`), and the read-only `adminAppDbStorageReport` capability returns the
+total size and the largest tables.
+
 Revisit if Cloudflare materially changes the constraints (multi-writer or larger
 D1, DO enumeration, AE retention/latency), or if a per-user DO becomes a
 measured throughput bottleneck on an owner's own request path.

@@ -535,7 +535,18 @@ Current retention policies:
   Cloudflare-measured active milliseconds (absolute; the hourly attribution lane
   rewrites yesterday and today). Deleted and exported with the account.
   `durable_object_duration_coverage_daily` is the fleet-level attributed vs
-  total companion (no user data).
+  total companion (no user data). Both keep 24 calendar months by `day`
+  (`usageDailyRetentionMonths`, the `usage_rollups` window).
+- `usage_attribution_daily`: per owner, UTC day, package, meter, actor, and
+  automation source. Billing reads it (budget gate, package app spend, credit
+  attribution) only for the current UTC month, so the general retention lane
+  keeps 24 calendar months by `day`, the same history window as `usage_rollups`.
+  Deleted and exported with the account.
+- `credential_attribution_log`: daily deduplicated credential attribution
+  refusals and changed-intrinsics observations. Its only reader is
+  `adminCredentialAttributionLogReport` (at most 31 days); billing and
+  entitlements never read it. The general retention lane keeps 31 UTC days
+  (`credentialAttributionLogRetentionDays`).
 - `credit_wallets`: one prepaid credit wallet per owner id (`user_id` is the org
   id; personal orgs reuse `stable_user_id`). Balance in micro-USD, auto-refill
   settings and saved card id, notice opt-outs.
