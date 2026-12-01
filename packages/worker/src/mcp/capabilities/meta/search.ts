@@ -71,7 +71,7 @@ const jevRerankTelemetrySchema = z
 			)
 			.optional()
 			.describe(
-				'Per-item Jev answers for the kept pool in Jev order, before provider collapse and trimming. Entity kind and numbers only.',
+				'Per-item Jev answers for the kept page (up to the requested limit) in Jev order, before provider collapse and trimming. `exactMatch` is the Jev threshold judgment; a returned mark also needs the flag and query-word coverage. Entity kind and numbers only.',
 			),
 		errorReason: z
 			.string()

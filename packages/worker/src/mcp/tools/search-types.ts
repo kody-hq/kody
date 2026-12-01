@@ -109,9 +109,11 @@ export type SearchTelemetry = {
 			| 'mixed-kinds'
 			| 'parent-export-clash'
 		/**
-		 * Per-item Jev answers for the kept pool in Jev order, before provider
-		 * collapse and response trimming (so not index-aligned with matches). Kind
-		 * and numbers only, so no package names or query text are recorded.
+		 * Per-item Jev answers for the kept page (up to the requested limit) in
+		 * Jev order, before provider collapse and response trimming (so not
+		 * index-aligned with matches). `exactMatch` is Jev's threshold judgment;
+		 * a returned mark also needs the flag and query-word coverage. Kind and
+		 * numbers only, so no package names or query text are recorded.
 		 */
 		items?: Array<{
 			type: SearchMatch['type']
