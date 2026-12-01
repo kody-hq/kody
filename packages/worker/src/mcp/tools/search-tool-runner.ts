@@ -395,6 +395,22 @@ async function runSearchToolWithoutGuestBlock(input: {
 			warnings = execution.warnings
 			Object.assign(endToEndPhaseTimings, execution.phaseTimings)
 			signal.throwIfAborted()
+			const exactMatchDetailStart = performance.now()
+			const exactMatchDetailsPromise = resolveExactMatchDetails({
+				entities: execution.result.exactMatchEntities ?? [],
+				searchRows: execution.searchRows,
+				agent: agent as McpRegistrationAgent,
+				callerContext,
+				userId,
+				username,
+			}).then((details) => {
+				if (details.length > 0) {
+					endToEndPhaseTimings.exactMatchDetailMs = elapsedMs(
+						exactMatchDetailStart,
+					)
+				}
+				return details
+			})
 			const structuredWarnings = [...warnings]
 			const onboardingNotice = await stampAndOnboardingPromise
 			signal.throwIfAborted()
@@ -447,6 +463,7 @@ async function runSearchToolWithoutGuestBlock(input: {
 			return {
 				mode: 'list' as const,
 				execution,
+				exactMatchDetails: await exactMatchDetailsPromise,
 				structuredWarnings,
 				waitingMarkdown,
 				waitingStructured,
@@ -551,6 +568,7 @@ async function runSearchToolWithoutGuestBlock(input: {
 			| {
 					mode: 'list'
 					execution: SearchListExecutionResult
+					exactMatchDetails: Array<ExactMatchDetail>
 					structuredWarnings: Array<string>
 					waitingMarkdown: string | null
 					waitingStructured: ReturnType<typeof toSearchWaitingStructured>
@@ -743,6 +761,9 @@ async function runSearchToolWithoutGuestBlock(input: {
 		const waitingStructured = outcome.waitingStructured
 		const appStartersMarkdown = outcome.appStartersMarkdown
 		const appStartersStructured = outcome.appStartersStructured
+		const exactMatchDetails = outcome.exactMatchDetails
+		const exactMatchMarkdown =
+			formatExactMatchDetailsMarkdown(exactMatchDetails)
 
 		const payload: {
 			matches: Array<SearchMatch>
@@ -765,7 +786,9 @@ async function runSearchToolWithoutGuestBlock(input: {
 			return total + (total > 0 ? 1 : 0) + block.text.length
 		}, 0)
 		const reservedWaitingChars =
-			(waitingMarkdown?.length ?? 0) + (appStartersMarkdown?.length ?? 0)
+			(waitingMarkdown?.length ?? 0) +
+			(appStartersMarkdown?.length ?? 0) +
+			exactMatchMarkdown.length
 		const formattingStartMs = performance.now()
 		const { payload: trimmedPayload, serialized } = applyMaxResponseSize(
 			payload,
@@ -837,6 +860,14 @@ async function runSearchToolWithoutGuestBlock(input: {
 			...(listGuidance
 				? {
 						guidance: listGuidance,
+					}
+				: {}),
+			...(exactMatchDetails.length > 0
+				? {
+						exactMatchDetails: exactMatchDetails.map((entry) => ({
+							entity: entry.entity,
+							detail: entry.structured,
+						})),
 					}
 				: {}),
 			telemetry: {
@@ -930,6 +961,14 @@ async function runSearchToolWithoutGuestBlock(input: {
 					type: 'text',
 					text: truncateSearchText(serialized),
 				},
+				...(exactMatchMarkdown
+					? [
+							{
+								type: 'text' as const,
+								text: truncateSearchText(exactMatchMarkdown),
+							},
+						]
+					: []),
 				...memoryContent,
 			]),
 			structuredContent: {
@@ -1014,4 +1053,67 @@ async function recordSearchSkillRead(
 		content,
 		hasManifest: detail.files[`skills/${skillName}/SKILL.md`] !== undefined,
 	})
+}
+
+type ExactMatchDetail = {
+	entity: string
+	markdown: string
+	structured: SearchEntityDetailStructured
+}
+
+const exactMatchDetailBudgetMs = 1_500
+
+async function resolveExactMatchDetails(input: {
+	entities: ReadonlyArray<string>
+	searchRows: SearchListExecutionResult['searchRows']
+	agent: McpRegistrationAgent
+	callerContext: McpCallerContext
+	userId: string | null
+	username: string | null
+}): Promise<Array<ExactMatchDetail>> {
+	const searchRows = input.searchRows
+	if (input.entities.length === 0 || !searchRows) return []
+	const details = Promise.all(
+		input.entities.map(async (entity) => {
+			try {
+				const detail = await resolveEntityDetail({
+					agent: input.agent,
+					callerContext: input.callerContext,
+					userId: input.userId,
+					username: input.username,
+					entity,
+					searchRows,
+				})
+				return {
+					entity,
+					...formatEntityDetailMarkdown(detail, { omitSharedMetadata: true }),
+				}
+			} catch (error) {
+				reportHandledError('search-exact-match-detail', error)
+				return null
+			}
+		}),
+	).then((entries) =>
+		entries.filter((entry): entry is ExactMatchDetail => entry !== null),
+	)
+	let timer: ReturnType<typeof setTimeout> | undefined
+	const budget = new Promise<Array<ExactMatchDetail>>((resolve) => {
+		timer = setTimeout(() => resolve([]), exactMatchDetailBudgetMs)
+	})
+	try {
+		return await Promise.race([details, budget])
+	} finally {
+		clearTimeout(timer)
+	}
+}
+
+function formatExactMatchDetailsMarkdown(
+	details: ReadonlyArray<ExactMatchDetail>,
+): string {
+	return details
+		.map(
+			(entry) =>
+				`## Exact match: \`${entry.entity}\`\n\nThis is very likely exactly what you searched for. Its full detail is below, so you can call it directly.\n\n${entry.markdown}`,
+		)
+		.join('\n\n---\n\n')
 }

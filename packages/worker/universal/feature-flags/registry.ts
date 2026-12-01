@@ -231,17 +231,17 @@ export const featureFlagDefinitions = [
 	{
 		key: 'search-confident-match-detail',
 		removeWhen:
-			'search_followup_entity_lookups per session drops with the flag on and top results hold; make the per-item Jev rule the only path and delete the flag.',
+			'search_followup_entity_lookups per session drops with the flag on and marked items stay correct; make the Jev exact-match detail the only path, delete the export call contract gate, and delete the flag.',
 		reviewBy: '2027-01-31',
 		defaultEnabled: false,
 		description:
-			'Ranked search inlines the full export call contract when the top hit is a confident exact match: the top item Jev score and confidence (from the Jev call search already makes), or a clear hybrid winner when Jev skips. A top parent package with one clear winning export is promoted to that export. Off by default; dogfood with org overrides. When off, the existing pool-wide mean confidence gate decides.',
+			'In the Jev call ranked search already makes, every item Jev judges very likely exactly what was searched for (its own score and confidence, any entity kind) is marked, and the response includes the full search({ entity }) detail for each marked item. When Jev skips, only a clear hybrid winner is marked. Results and ranking do not change. Off by default; dogfood with org overrides. When off, the existing export call contract gate decides.',
 		successMetric: {
 			eventType: 'search_followup_entity_lookup',
 			measure: 'event_count',
 			goal: 'decrease',
 			hypothesis:
-				'Inlining detail on confident exact matches means fewer follow-up search({ entity }) calls per session without worse top results.',
+				'Including full detail for Jev-marked exact matches means fewer follow-up search({ entity }) calls per session without worse results.',
 		},
 	},
 ] as const satisfies ReadonlyArray<FeatureFlagDefinition>

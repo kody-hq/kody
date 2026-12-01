@@ -65,6 +65,11 @@ export type PackageActionMatch = {
 
 export type SearchResultStructuredContent = {
 	matches: Array<SlimSearchMatch>
+	/** Full entity detail for matches Jev marked as exactly what was searched for. */
+	exactMatchDetails?: Array<{
+		entity: string
+		detail: SearchEntityDetailStructured
+	}>
 	offline: boolean
 	warnings: Array<string>
 	guidance?: string

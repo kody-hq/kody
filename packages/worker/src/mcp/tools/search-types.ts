@@ -114,6 +114,8 @@ export type SearchTelemetry = {
 }
 
 export type SearchPhaseTimings = {
+	/** Full entity detail for exact-match items (`search-confident-match-detail`). */
+	exactMatchDetailMs?: number
 	queryUnderstandingMs: number
 	candidateGenerationMs: number
 	rerankingMs: number
@@ -174,6 +176,8 @@ export type SearchUnifiedResult = {
 	telemetry: SearchTelemetry
 	phaseTimings: SearchPhaseTimings
 	guidance?: string
+	/** `search-confident-match-detail`: refs of matches marked exact. */
+	exactMatchEntities?: Array<string>
 }
 
 export type BuildSavedPackageSearchRowsResult = {

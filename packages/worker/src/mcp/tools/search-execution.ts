@@ -51,6 +51,8 @@ export type SearchListExecutionResult = {
 	memorySettlement: SearchMemoryEnrichmentSettlement
 	phaseTimings: Partial<SearchPhaseTimings>
 	capabilityGuidance?: string
+	/** Rows the ranking used, for exact-match entity detail. */
+	searchRows?: Awaited<ReturnType<typeof loadSearchRowsAndRegistry>>
 }
 
 type ExecuteSearchListInput = {
@@ -337,6 +339,7 @@ export async function executeSearchList(
 		warnings,
 		memorySettlement,
 		phaseTimings,
+		searchRows,
 		...(capabilityGuidance ? { capabilityGuidance } : {}),
 	}
 }

@@ -29,7 +29,11 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 
-import { defaultSearchLimit } from './search-constants.ts'
+import {
+	confidentMatchMinJevConfidence,
+	confidentMatchMinJevScore,
+	defaultSearchLimit,
+} from './search-constants.ts'
 import type { JevSearchRerankOutcome, SearchCandidate } from './search-types.ts'
 import {
 	extractMeaningfulSearchTokens,
@@ -182,6 +186,8 @@ export type JevScoredCandidate = {
 	candidate: SearchCandidate
 	score: number
 	confidence: number
+	/** Jev judged this item very likely exactly what was searched for. */
+	exactMatch?: boolean
 }
 
 /**
@@ -963,6 +969,9 @@ export async function rerankSearchCandidatesWithJev(input: {
 				candidate,
 				score: parsed.scores[index]!,
 				confidence: parsed.confidences[index]!,
+				exactMatch:
+					parsed.scores[index]! >= confidentMatchMinJevScore &&
+					parsed.confidences[index]! >= confidentMatchMinJevConfidence,
 			}))
 			.sort((left, right) => {
 				const scoreDiff = right.score - left.score

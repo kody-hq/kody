@@ -799,7 +799,11 @@ test('necessity runs Jev on a tight or mixed 15-wide view and scores the wider r
 	expect(tightRun).toHaveBeenCalled()
 	// Card 20 sits outside the 15-wide view; wide recall lets Jev promote it.
 	expect(tightResult.candidates[0]?.id).toBe('card-20')
-	expect(tightResult.scored?.[0]).toMatchObject({ score: 3, confidence: 0.9 })
+	expect(tightResult.scored?.[0]).toMatchObject({
+		score: 3,
+		confidence: 0.9,
+		exactMatch: true,
+	})
 
 	const mixedRun = vi.fn(answerAll)
 	const mixed = withFinalScores(

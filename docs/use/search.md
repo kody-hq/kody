@@ -130,11 +130,14 @@ rows (with any source already loaded for ranking) are reused for up to 5 minutes
 under the same kind of version. Entity-detail lookups never use either cache. A
 cache hit sets `phaseTimings.rankedResultCacheHit: true`.
 
-With `search-confident-match-detail` on, the inlined export call contract is
-gated on the top item's own Jev Score and confidence (or the hybrid score and
-gap floors when Jev skipped), and a top parent package with one clear winning
-export is promoted to that export. A different export of the same package next
-in line keeps the result skinny: open it with `search({ entity })`.
+With `search-confident-match-detail` on, the same Jev call also marks every item
+it judges very likely exactly what was searched for (that item's own Score and
+confidence, any entity kind). The response includes the full
+`search({ entity })` detail for each marked item (up to 3) in
+`exactMatchDetails` and as an "Exact match" markdown block, so the next step is
+usually a direct `execute`. When Jev skips, only a clear hybrid winner (score
+and gap floors) is marked. Marking never changes which results appear or their
+order.
 
 Ranked list-mode structured content includes **`telemetry.jevRerank`**
 (`applied`, `skipped-*`, or `fallback-*`) and **`phaseTimings.jevRerankMs`**.
@@ -184,7 +187,7 @@ usage-catalog quota. A high-ceiling per-user abuse rate limit (burst + daily) is
 checked before embeddings / Jev (it overlaps the account lookups): free 80/min
 and 1_000/day, standard 160/min and 5_000/day, pro 200/min and 10_000/day, max
 240/min and 25_000/day. When that trips, structured content includes a
-`rateLimit` object (`code: "rate_limited"`) so agents can back off — not an
+`rateLimit` object (`code: "rate_limited"`) so agents can back off, not an
 `entitlement` upgrade hint.
 
 Search responses also return top-level **`timing`** metadata with
