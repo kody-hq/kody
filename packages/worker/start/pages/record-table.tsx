@@ -409,6 +409,9 @@ const primaryCellCss: CSSObject = {
 }
 
 const rowLinkCss: CSSObject = {
+	display: 'inline-flex',
+	alignItems: 'center',
+	minHeight: '24px',
 	color: colors.text,
 	textDecoration: 'none',
 	'&:hover': { textDecoration: 'underline' },

@@ -192,7 +192,7 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 				<fieldset
 					css={[{ margin: 0, padding: 0, border: 'none' }, stackCss('xs')]}
 				>
-					<legend css={[fieldLabelCss, { paddingBlockEnd: spacing.xs }]}>
+					<legend css={[fieldLabelCss, { marginBlockEnd: spacing.sm }]}>
 						Profile visibility
 					</legend>
 					<label

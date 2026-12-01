@@ -134,9 +134,9 @@ export function WorkspaceCharts({
 						</SiteLink>
 					</div>
 					<div css={billingGridCss}>
-						<div>
+						<div css={spendColumnCss}>
 							{spendRows.length > 0 ? (
-								<p css={{ ...noteCss, marginTop: 0 }}>
+								<p css={noteCss}>
 									{spend.month} ·{' '}
 									{formatOnCreditsMicroUsd(spend.totalCreditsMicroUsd)} beyond
 									included usage
@@ -169,7 +169,7 @@ export function WorkspaceCharts({
 							css={{ display: 'grid', gap: spacing.sm, alignContent: 'start' }}
 						>
 							{billing.includedCompute.map((meter) => (
-								<div key={meter.resource}>
+								<div key={meter.resource} css={spendColumnCss}>
 									<div css={labelCss}>
 										<span>{meter.label}</span>
 										<span>
@@ -236,6 +236,9 @@ const headerCss = dashboardHeaderCss
 const headingCss = dashboardHeadingCss
 const mutedCss: CSSObject = { fontSize: '0.8rem', color: colors.textMuted }
 const bodyCss: CSSObject = {
+	display: 'grid',
+	gridTemplateColumns: 'minmax(0, 1fr)',
+	gap: spacing.md,
 	padding: `${spacing.md} ${spacing.lg} ${spacing.lg}`,
 }
 const billingGridCss: CSSObject = {
@@ -251,9 +254,16 @@ const legendCss: CSSObject = {
 	flexWrap: 'wrap',
 	fontSize: '0.8rem',
 }
+const spendColumnCss: CSSObject = {
+	display: 'grid',
+	gridTemplateColumns: 'minmax(0, 1fr)',
+	alignContent: 'start',
+	gap: spacing.sm,
+	minWidth: 0,
+}
 const noteCss: CSSObject = {
 	...mutedCss,
-	margin: `${spacing.sm} 0 0`,
+	margin: 0,
 	lineHeight: 1.4,
 }
 const labelCss: CSSObject = {

@@ -36,7 +36,7 @@ export function OrgVisibilityFieldset(props: {
 	const baseId = props.testId ?? 'org-visibility'
 	return (
 		<fieldset css={fieldsetCss} data-testid={props.testId}>
-			<legend css={fieldLabelCss}>Page visibility</legend>
+			<legend css={[fieldLabelCss, legendCss]}>Page visibility</legend>
 			{options.map((option) => {
 				// The note describes the radio instead of labelling it, so its
 				// copy ("name, photo") does not match label lookups like "Name".
@@ -85,6 +85,9 @@ const fieldsetCss = {
 	display: 'grid',
 	gap: spacing.sm,
 } satisfies CSSObject
+
+// A legend is not a grid item, so the fieldset gap does not space it.
+const legendCss = { marginBlockEnd: spacing.sm } satisfies CSSObject
 
 const optionCss = {
 	display: 'flex',

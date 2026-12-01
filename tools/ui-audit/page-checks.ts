@@ -51,6 +51,8 @@ function collectPageFindings(config: AuditConfig): PageAuditResult {
 		if (Number(style.opacity) === 0) return false
 		if (element.closest('[aria-hidden="true"], [inert]')) return false
 		if (element.getClientRects().length === 0) return false
+		// Content of a closed <details> keeps a box but is not rendered.
+		if (!element.checkVisibility()) return false
 		return !isVisuallyHidden(rect, style)
 	}
 
@@ -212,6 +214,13 @@ function collectPageFindings(config: AuditConfig): PageAuditResult {
 			const a = toBox(previous.getBoundingClientRect())
 			const b = toBox(next.getBoundingClientRect())
 			if (b.y < a.y + a.height / 2) continue
+			// Padding and borders on the touching edges are visible space.
+			const edgeSpace =
+				parseFloat(getComputedStyle(previous).paddingBottom) +
+				parseFloat(getComputedStyle(previous).borderBottomWidth) +
+				parseFloat(getComputedStyle(next).paddingTop) +
+				parseFloat(getComputedStyle(next).borderTopWidth)
+			if (edgeSpace >= config.zeroGapPx) continue
 			if (boxesTouchVertically(a, b, config.zeroGapPx)) {
 				add(
 					'zero-gap',
@@ -257,7 +266,8 @@ function collectPageFindings(config: AuditConfig): PageAuditResult {
 	}
 	for (const card of cards) {
 		const overflowX = getComputedStyle(card).overflowX
-		if (overflowX === 'auto' || overflowX === 'scroll') continue
+		// Scrollers scroll on purpose; hidden or clip cards crop decoration.
+		if (overflowX !== 'visible') continue
 		const by = overflowsBy(card.scrollWidth, card.clientWidth)
 		if (by > config.overflowTolerancePx) {
 			add(

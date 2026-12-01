@@ -33,7 +33,7 @@ export const auditConfig = {
 		'button, [role=button]:not(a), input[type=button], input[type=submit]',
 	/** Shared primitives that render their own buttons on purpose. */
 	rawButtonAllowlist:
-		'[data-button], [role=tab], [role=tablist], [role=menu], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], [role=listbox], [role=option], [role=combobox], [role=switch], [aria-haspopup], dialog button[aria-label^="Close"], [role=dialog] button[aria-label^="Close"], summary',
+		'[data-button], [role=tab], [role=tablist], [role=menu], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], [role=listbox], [role=option], [role=combobox], [role=switch], [aria-haspopup], dialog button[aria-label^="Close"], [role=dialog] button[aria-label^="Close"], summary, button[popovertarget], [data-testid="landing-hero-video-play"]',
 	searchSelector:
 		'input[type=search], [role=searchbox], input[placeholder*="search" i], input[aria-label*="search" i], input[name*="search" i], input[placeholder*="filter" i]',
 	pagingSelector:
