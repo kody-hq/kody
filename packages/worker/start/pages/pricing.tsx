@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { stackCss } from '../components/layout.tsx'
 import { Button } from '../components/button.tsx'
 import type { CSSObject } from '@emotion/react'
 import { SiteLink } from '../components/site-link.tsx'
@@ -226,7 +227,7 @@ export function PricingPage({ isSignedIn }: { isSignedIn: boolean }) {
 					css={teamsInviteCss}
 					ref={revealRef(180)}
 				>
-					<div>
+					<div css={stackCss('sm')}>
 						<h2 id="plan-teams" css={planTitleCss}>
 							Teams / Enterprise
 						</h2>
@@ -557,7 +558,6 @@ const teamsInviteCss: CSSObject = {
 
 const teamsInviteCopyCss: CSSObject = {
 	...planCopyCss,
-	marginTop: spacing.sm,
 	maxWidth: '62ch',
 }
 
@@ -573,6 +573,7 @@ const teamsInviteButtonCss: CSSObject = {
 /* One honest table, no marketing checkmarks. Spec-sheet measure - narrow
    enough that the eye never loses the row between label and value. */
 const limitsCss: CSSObject = {
+	...stackCss('lg'),
 	width: 'min(100%, 44rem)',
 	margin: `clamp(calc(${spacing['2xl']} + ${spacing.sm}), 8vw, calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm})) auto 0`,
 }
@@ -586,7 +587,6 @@ const limitsTitleCss: CSSObject = {
 }
 
 const limitsScrollCss: CSSObject = {
-	marginTop: spacing.xl,
 	overflowX: 'auto' as const,
 }
 
@@ -596,7 +596,7 @@ const limitsCtaCss: CSSObject = {
 }
 
 const limitsFootnoteCss: CSSObject = {
-	margin: `${spacing.md} 0 0`,
+	margin: 0,
 	color: colors.textMuted,
 	font: `450 0.88rem/1.45 ${typography.fontFamilyBody}`,
 }
