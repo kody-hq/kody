@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Stack } from '../components/layout.tsx'
 import { SkillMetricsPanel } from './skill-metrics.tsx'
 import type { SkillMetrics } from '#universal/skill-metrics.ts'
 import { EntityExplainer, resolveEntityExplainer } from './entity-explainer.tsx'
@@ -66,7 +67,7 @@ export function WorkspaceOverview({ data }: { data: OverviewData }) {
 					{explainer ? <EntityExplainer copy={explainer} /> : null}
 				</div>
 				{runHistory ? (
-					<section aria-labelledby="execution-summary">
+					<Stack as="section" gap="md" aria-labelledby="execution-summary">
 						<h2 id="execution-summary" css={headingCss}>
 							Executions <span css={mutedCss}>Last 7 days</span>
 						</h2>
@@ -128,7 +129,7 @@ export function WorkspaceOverview({ data }: { data: OverviewData }) {
 								</SiteLink>
 							))}
 						</div>
-					</section>
+					</Stack>
 				) : (
 					<RunHistoryAccessNotice orgSlug={data.slug} />
 				)}
@@ -161,7 +162,9 @@ export function WorkspaceOverview({ data }: { data: OverviewData }) {
 													{renderIcon('box', { size: '1.2rem' })}
 												</span>
 												<span css={copyCss}>
-													<strong css={nameCss}>{repo.name}</strong>
+													<strong css={nameCss} title={repo.name}>
+														{repo.name}
+													</strong>
 													<span css={mutedCss}>
 														Updated {formatTimestamp(repo.updatedAt)}
 													</span>
@@ -204,7 +207,9 @@ export function WorkspaceOverview({ data }: { data: OverviewData }) {
 												css={rowCss}
 											>
 												<span css={copyCss}>
-													<strong css={nameCss}>{runDisplayName(run)}</strong>
+													<strong css={nameCss} title={runDisplayName(run)}>
+														{runDisplayName(run)}
+													</strong>
 													<span css={mutedCss}>
 														{formatTimestamp(run.startedAt)}
 													</span>
@@ -259,7 +264,9 @@ export function WorkspaceOverview({ data }: { data: OverviewData }) {
 												css={rowCss}
 											>
 												<span css={copyCss}>
-													<strong css={nameCss}>{job.name}</strong>
+													<strong css={nameCss} title={job.name}>
+														{job.name}
+													</strong>
 													<span css={mutedCss}>
 														{job.dueNow
 															? 'Due now'
@@ -315,7 +322,6 @@ const summaryCss: CSSObject = {
 	display: 'grid',
 	gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 16rem), 1fr))',
 	gap: spacing.md,
-	marginTop: spacing.md,
 	'@media (max-width: 600px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
 }
 const metricCopyCss: CSSObject = {
@@ -361,7 +367,13 @@ const copyCss: CSSObject = {
 	minWidth: 0,
 	overflowWrap: 'anywhere',
 }
-const nameCss: CSSObject = { fontSize: '0.875rem', fontWeight: 600 }
+const nameCss: CSSObject = {
+	fontSize: '0.875rem',
+	fontWeight: 600,
+	overflow: 'hidden',
+	textOverflow: 'ellipsis',
+	whiteSpace: 'nowrap',
+}
 const iconCss = dashboardIconCss
 const statusCss: CSSObject = {
 	padding: `${spacing.xs} ${spacing.sm}`,

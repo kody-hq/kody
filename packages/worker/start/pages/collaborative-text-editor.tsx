@@ -341,6 +341,7 @@ export function CollaborativeTextEditor({
 			{markers.map(({ top, ids }) => {
 				const active = ids.indexOf(activeThreadId ?? '')
 				return (
+					// oxlint-disable-next-line kody-custom/prefer-shared-button -- comment marker in the editor gutter
 					<button
 						key={ids[0]}
 						type="button"

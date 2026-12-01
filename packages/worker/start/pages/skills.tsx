@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { useMemo, useState } from 'react'
 import { SkillReadAcknowledgement } from '../components/skill-read-acknowledgement.tsx'
 import { SkillMetricsPanel } from './skill-metrics.tsx'
@@ -213,33 +214,20 @@ export function SkillsPage({
 							</p>
 						</div>
 						{selected.files.length > 1 && historySkill !== selected.uri ? (
-							<button
+							<Button
 								type="button"
+								variant={filesOpen ? 'secondary' : 'ghost'}
+								size="xs"
 								aria-label="Toggle skill files"
 								aria-expanded={filesOpen}
 								title="Show or hide supporting files"
 								onClick={() => setFilesOpen((open) => !open)}
-								css={{
-									display: 'inline-flex',
-									alignItems: 'center',
-									gap: spacing.xs,
-									padding: `${spacing.xs} ${spacing.sm}`,
-									fontSize: '0.75rem',
-									border: `1px solid ${colors.border}`,
-									borderRadius: '0.35rem',
-									background: filesOpen
-										? colors.primarySoftest
-										: colors.surface,
-									color: colors.text,
-									cursor: 'pointer',
-									whiteSpace: 'nowrap',
-								}}
 							>
 								{renderIcon('folder', { size: '14' })}Files (
 								{selected.files.length})
-							</button>
+							</Button>
 						) : null}
-						<button
+						<Button
 							type="button"
 							aria-expanded={historySkill === selected.uri}
 							onClick={() =>
@@ -247,17 +235,11 @@ export function SkillsPage({
 									historySkill === selected.uri ? null : selected.uri,
 								)
 							}
-							css={{
-								padding: `${spacing.xs} ${spacing.sm}`,
-								border: `1px solid ${colors.border}`,
-								borderRadius: '0.35rem',
-								color: colors.text,
-								background: colors.surface,
-								cursor: 'pointer',
-							}}
+							variant="secondary"
+							size="xs"
 						>
 							History
-						</button>
+						</Button>
 					</header>
 					{historySkill !== selected.uri ? (
 						<SkillReadAcknowledgement
@@ -458,14 +440,16 @@ export function SkillsPage({
 								<option value="unread">Unread · 30d</option>
 							</RecordTableSelect>
 							{search.package || search.activity !== 'all' || query ? (
-								<button
+								<Button
+									variant="ghost"
+									size="sm"
 									type="button"
 									onClick={() =>
 										onFilter({ package: '', activity: 'all', q: '', page: 1 })
 									}
 								>
 									Clear filters
-								</button>
+								</Button>
 							) : null}
 						</>
 					}

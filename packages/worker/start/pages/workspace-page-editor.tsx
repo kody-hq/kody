@@ -83,6 +83,7 @@ import { workspaceProse } from './workspace-prose.ts'
 import { Input } from '../components/input.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
+import { Button } from '../components/button.tsx'
 
 const MermaidPreview = lazy(() => import('./workspace-mermaid.tsx'))
 
@@ -740,15 +741,11 @@ export function WorkspacePageEditor({
 						))
 					)}
 					{onChange && blocks.length < 250 && (
-						<button
+						<Button
 							type="button"
-							css={{
-								...control,
-								display: 'flex',
-								alignItems: 'center',
-								gap: spacing.sm,
-								marginTop: spacing.sm,
-							}}
+							variant="ghost"
+							size="xs"
+							css={{ marginTop: spacing.sm }}
 							aria-label="Add block"
 							onClick={(event) =>
 								setPicker({
@@ -761,7 +758,7 @@ export function WorkspacePageEditor({
 						>
 							{renderIcon('plus', { size: '14px' })}
 							Add block
-						</button>
+						</Button>
 					)}
 					{picker && (
 						<BlockPicker
@@ -848,13 +845,14 @@ function WorkspaceLinkBlock({
 				<div contentEditable={false}>
 					<LinkCard title={title} source={source} />
 					{editable && (
-						<button
+						<Button
 							type="button"
-							css={control}
+							variant="ghost"
+							size="xs"
 							onClick={() => setEditing(true)}
 						>
 							Edit link
-						</button>
+						</Button>
 					)}
 				</div>
 			)}
@@ -879,23 +877,25 @@ function WorkspaceLinkBlock({
 						}
 					/>
 					{loadLinkTitle && url?.protocol === 'https:' && (
-						<button
+						<Button
 							type="button"
-							css={control}
+							variant="ghost"
+							size="xs"
 							disabled={fetching}
 							onClick={() => void fetchTitle(url.href)}
 						>
 							{fetching ? 'Fetching title…' : 'Fetch page title'}
-						</button>
+						</Button>
 					)}
 					{url && (
-						<button
+						<Button
 							type="button"
-							css={control}
+							variant="ghost"
+							size="xs"
 							onClick={() => setEditing(false)}
 						>
 							Done
-						</button>
+						</Button>
 					)}
 					{message && <span role="status">{message}</span>}
 				</div>
@@ -956,6 +956,7 @@ function WorkspaceBlockView({
 					data-block-gutter=""
 					className="block-gutter"
 				>
+					{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- block gutter handle sized by the gutter stylesheet */}
 					<button
 						type="button"
 						css={control}
@@ -1019,15 +1020,16 @@ function WorkspaceBlockView({
 									['Remove column', deleteColumn],
 								] as const
 							).map(([label, command]) => (
-								<button
+								<Button
 									key={label}
 									type="button"
-									css={control}
+									variant="ghost"
+									size="xs"
 									onMouseDown={(event) => event.preventDefault()}
 									onClick={() => editTable(command)}
 								>
 									{label}
-								</button>
+								</Button>
 							))}
 						</div>
 					)}

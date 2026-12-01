@@ -166,13 +166,14 @@ function Page() {
 								{ mode: 'list', label: 'List view', icon: 'view-list' },
 							] as const
 						).map(({ mode, label, icon }) => (
-							<button
+							<Button
 								key={mode}
 								type="button"
 								aria-label={label}
 								title={label}
 								aria-pressed={view === mode}
-								css={viewButtonCss(view === mode)}
+								variant={view === mode ? 'secondary' : 'ghost'}
+								iconOnly
 								onClick={() => {
 									try {
 										localStorage.setItem('kody.apps.view', mode)
@@ -186,7 +187,7 @@ function Page() {
 								}}
 							>
 								{renderIcon(icon, { size: '1rem' })}
-							</button>
+							</Button>
 						))}
 					</fieldset>
 				</div>
@@ -343,7 +344,7 @@ const controlLabelCss = css({
 const searchLabelCss = css(controlLabelCss, { flex: '1 1 220px' })
 const viewCss = css({
 	display: 'flex',
-	gap: 0,
+	gap: spacing.xs,
 	border: 0,
 	margin: 0,
 	padding: 0,
@@ -354,22 +355,6 @@ const viewCss = css({
 		marginBottom: spacing.sm,
 	},
 })
-const viewButtonCss = (active: boolean) =>
-	css({
-		border: `1px solid ${colors.border}`,
-		borderRadius: 0,
-		width: 38,
-		height: 38,
-		display: 'grid',
-		placeItems: 'center',
-		'&:first-of-type': { borderRadius: '6px 0 0 6px' },
-		'&:last-of-type': { borderRadius: '0 6px 6px 0' },
-		'& + &': { marginLeft: -1 },
-		background: active ? colors.primarySoft : colors.surface,
-		color: colors.text,
-		cursor: 'pointer',
-		fontWeight: active ? 700 : 400,
-	})
 const listCss = css(gridCss, { gridTemplateColumns: '1fr', gap: spacing.sm })
 const iconGridCss = css(gridCss, {
 	gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 180px), 1fr))',

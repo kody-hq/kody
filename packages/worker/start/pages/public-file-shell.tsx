@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { stackCss } from '../components/layout.tsx'
+import { Button } from '../components/button.tsx'
 import { WorkspaceEmptyFolder } from './workspace-empty-folder.tsx'
 import type { ReactNode } from 'react'
 import { colors, spacing } from '#universal/styles/tokens.ts'
@@ -188,6 +190,7 @@ export function PublicFileShell({
 				{directory ? (
 					<div
 						css={{
+							...stackCss('lg'),
 							width: '100%',
 							maxWidth: 1040,
 							boxSizing: 'border-box',
@@ -200,7 +203,6 @@ export function PublicFileShell({
 								display: 'flex',
 								gap: spacing.md,
 								alignItems: 'center',
-								marginBottom: spacing.lg,
 							}}
 						>
 							<ShareIcon kind="folder" />
@@ -261,7 +263,7 @@ export function PublicFileShell({
 							css={{
 								color: colors.textMuted,
 								fontSize: 12,
-								marginTop: spacing.lg,
+								margin: 0,
 							}}
 						>
 							Shared by @{scope.orgSlug}
@@ -327,7 +329,13 @@ export function SharedFileUnavailable() {
 				boxSizing: 'border-box',
 			}}
 		>
-			<div css={{ maxWidth: 360, textAlign: 'center' }}>
+			<div
+				css={{
+					...stackCss('md', 'center'),
+					maxWidth: 360,
+					textAlign: 'center',
+				}}
+			>
 				<span
 					aria-label="Kody"
 					css={{ display: 'inline-block', width: 96, height: 28 }}
@@ -335,15 +343,22 @@ export function SharedFileUnavailable() {
 						__html: kodyLogoOutlinedSvgMarkup('currentColor'),
 					}}
 				/>
-				<h1 css={{ fontSize: 22, marginTop: spacing.xl }}>
+				<h1 css={{ fontSize: 22, margin: `${spacing.md} 0 0` }}>
 					This link is unavailable
 				</h1>
-				<p css={{ fontSize: 14, lineHeight: 1.6, color: colors.textMuted }}>
+				<p
+					css={{
+						fontSize: 14,
+						lineHeight: 1.6,
+						color: colors.textMuted,
+						margin: 0,
+					}}
+				>
 					Ask the sender for a new link or a direct invitation.
 				</p>
-				<SiteLink href="/login" css={shareActionCss}>
+				<Button href="/login" variant="secondary" size="sm">
 					Sign in to Kody <ShareIcon kind="arrow" />
-				</SiteLink>
+				</Button>
 			</div>
 		</div>
 	)

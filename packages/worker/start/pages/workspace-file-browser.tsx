@@ -594,6 +594,7 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 							flex: '1 1 440px',
 							display: 'flex',
 							flexDirection: 'column',
+							gap: spacing.md,
 							minHeight: 0,
 							minWidth: 320,
 							padding: fullPreview ? 0 : 16,
@@ -607,7 +608,6 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 									display: 'flex',
 									alignItems: 'center',
 									gap: spacing.sm,
-									marginBottom: spacing.md,
 									flexShrink: 0,
 								}}
 							>

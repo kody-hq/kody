@@ -22,6 +22,9 @@ import {
 } from '#universal/file-collaboration.ts'
 import { UserAvatar } from '../components/user-avatar.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
+import { Button } from '../components/button.tsx'
+import { Stack } from '../components/layout.tsx'
+import { getButtonCss } from '#universal/styles/style-primitives.ts'
 import {
 	ContextMenuSurface,
 	ContextMenuButton,
@@ -410,6 +413,7 @@ function CommentComposer({
 					}}
 				>
 					{candidates.map((name, index) => (
+						// oxlint-disable-next-line kody-custom/prefer-shared-button -- listbox option row
 						<button
 							key={name}
 							id={`${mentionId}-${index}`}
@@ -440,11 +444,14 @@ function CommentComposer({
 					paddingTop: spacing.xs,
 				}}
 			>
-				<button
+				<Button
+					variant="ghost"
+					size="xs"
+					iconOnly
 					type="button"
 					aria-label="Mention someone"
 					title="Mention someone"
-					css={commentButtonCss}
+
 					disabled={sending}
 					onClick={() => {
 						const start = input.current?.selectionStart ?? value.length
@@ -454,15 +461,17 @@ function CommentComposer({
 					}}
 				>
 					@
-				</button>
+				</Button>
 				<span css={{ fontSize: 10, color: colors.textMuted }}>
 					{formatForDisplay('Mod+Enter')}
 				</span>
 				<span css={{ flex: 1 }} />
 				{onCancel && (
-					<button
+					<Button
+						variant="ghost"
+						size="xs"
 						type="button"
-						css={commentButtonCss}
+
 						onClick={() => {
 							try {
 								localStorage.removeItem(draftKey)
@@ -471,27 +480,23 @@ function CommentComposer({
 						}}
 					>
 						Cancel
-					</button>
+					</Button>
 				)}
-				<button
+				<Button
 					type="submit"
+					variant={value.trim() ? 'primary' : 'ghost'}
+					size="xs"
+					iconOnly
 					aria-label={submitLabel}
 					title={submitLabel}
 					disabled={!value.trim() || sending}
-					css={{
-						...commentButtonCss,
-						padding: spacing.xs,
-						minHeight: 25,
-						color: value.trim() ? colors.text : colors.textMuted,
-						background: value.trim() ? colors.primarySoft : 'transparent',
-					}}
 				>
 					{sending ? (
 						<LoadingIndicator inline label="Sending comment" />
 					) : (
 						<CommentIcon kind="send" />
 					)}
-				</button>
+				</Button>
 			</div>
 		</form>
 	)
@@ -807,13 +812,16 @@ export function FileComments({
 				}}
 			>
 				{(selected || composing) && (
-					<button
-						css={commentButtonCss}
+					<Button
+						variant="ghost"
+						size="xs"
+						iconOnly
+
 						aria-label="All discussions"
 						onClick={onBack}
 					>
 						<CommentIcon kind="back" />
-					</button>
+					</Button>
 				)}
 				<strong css={{ fontSize: 12, flex: 1 }}>
 					Comments
@@ -848,31 +856,40 @@ export function FileComments({
 					/>
 				) : selected && visible.length > 1 ? (
 					<>
-						<button
-							css={commentButtonCss}
+						<Button
+							variant="ghost"
+							size="xs"
+							iconOnly
+
 							aria-label="Previous discussion"
 							disabled={index <= 0}
 							onClick={() => step(-1)}
 						>
 							<CommentIcon kind="up" />
-						</button>
-						<button
-							css={commentButtonCss}
+						</Button>
+						<Button
+							variant="ghost"
+							size="xs"
+							iconOnly
+
 							aria-label="Next discussion"
 							disabled={index < 0 || index >= visible.length - 1}
 							onClick={() => step(1)}
 						>
 							<CommentIcon kind="down" />
-						</button>
+						</Button>
 					</>
 				) : null}
-				<button
-					css={commentButtonCss}
+				<Button
+					variant="ghost"
+					size="xs"
+					iconOnly
+
 					aria-label="Close comments"
 					onClick={onClose}
 				>
 					<CommentIcon kind="close" />
-				</button>
+				</Button>
 			</div>
 			{notice && (
 				<div
@@ -887,8 +904,10 @@ export function FileComments({
 					}}
 				>
 					{notice.name}
-					<button
-						css={commentButtonCss}
+					<Button
+						variant="ghost"
+						size="xs"
+
 						onClick={() => {
 							const thread = threads.find((thread) => thread.id === notice.id)
 							if (thread)
@@ -907,7 +926,7 @@ export function FileComments({
 						}}
 					>
 						Undo
-					</button>
+					</Button>
 				</div>
 			)}
 			<div
@@ -929,6 +948,7 @@ export function FileComments({
 						}}
 					>
 						{context.kind !== 'file' && (
+							// oxlint-disable-next-line kody-custom/prefer-shared-button -- quoted context block is the hit target
 							<button
 								css={{
 									...commentButtonCss,
@@ -1008,8 +1028,10 @@ export function FileComments({
 									resolved={!!selected.resolvedAt}
 								/>
 								{moreComments && (
-									<button
-										css={commentButtonCss}
+									<Button
+										variant="ghost"
+										size="xs"
+
 										disabled={loading}
 										onClick={() => void more(loadComments)}
 									>
@@ -1018,7 +1040,7 @@ export function FileComments({
 										) : (
 											'More replies'
 										)}
-									</button>
+									</Button>
 								)}
 							</>
 						)}
@@ -1056,13 +1078,14 @@ export function FileComments({
 							)}
 					</div>
 				) : (
-					<>
+					<Stack gap="md">
 						<div css={{ display: 'grid', gap: spacing.xs }}>
 							{visible.map((thread) => {
 								const replies = byThread.get(thread.id) ?? [],
 									first = replies[0],
 									last = replies.at(-1)
 								return (
+									// oxlint-disable-next-line kody-custom/prefer-shared-button -- discussion list row hit target
 									<button
 										key={thread.id}
 										aria-label={`Open discussion by ${thread.createdBy.name}${thread.anchor.kind === 'video' || thread.anchor.kind === 'audio' ? ` at ${videoTime(thread.anchor.timeMs, true)}` : ''}${unread.has(thread.id) ? ', unread' : ''}`}
@@ -1200,8 +1223,10 @@ export function FileComments({
 							</div>
 						)}
 						{moreThreads && (
-							<button
-								css={commentButtonCss}
+							<Button
+								variant="ghost"
+								size="xs"
+
 								disabled={loading}
 								onClick={() => void more(loadThreads)}
 							>
@@ -1210,23 +1235,19 @@ export function FileComments({
 								) : (
 									'Load more discussions'
 								)}
-							</button>
+							</Button>
 						)}
 						{canComment && (
-							<button
-								css={{
-									...commentButtonCss,
-									margin: `${spacing.md} 0`,
-									width: '100%',
-									background: colors.primarySoft,
-									fontWeight: 600,
-								}}
+							<Button
+								variant="secondary"
+								size="sm"
+								css={{ width: '100%' }}
 								onClick={onNew}
 							>
 								<CommentIcon /> Add a comment
-							</button>
+							</Button>
 						)}
-					</>
+					</Stack>
 				)}
 			</div>
 			{(error || commandError) && (
@@ -1395,8 +1416,11 @@ function ThreadComments({
 										)}
 										<span css={{ flex: 1 }} />
 										{index === 0 && canComment && (
-											<button
-												css={commentButtonCss}
+											<Button
+												variant="ghost"
+												size="xs"
+												iconOnly
+
 												className="comment-actions"
 												disabled={busy || resolving}
 												aria-label={
@@ -1412,18 +1436,18 @@ function ThreadComments({
 												) : (
 													<CommentIcon kind="check" />
 												)}
-											</button>
+											</Button>
 										)}
 										{!comment.deletedAt && (
 											<ContextMenuButton
 												className="comment-actions"
 												label={`Actions for comment by ${comment.author.name}`}
 												disabled={busy || resolving}
-												css={{
-													...commentButtonCss,
-													minHeight: 22,
-													padding: `0 ${spacing.xs}`,
-												}}
+												css={getButtonCss({
+													variant: 'ghost',
+													size: 'xs',
+													iconOnly: true,
+												})}
 											>
 												<CommentIcon kind="more" />
 											</ContextMenuButton>

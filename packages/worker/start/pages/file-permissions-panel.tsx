@@ -38,32 +38,14 @@ import { SiteLink } from '../components/site-link.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { Input, Select } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
+import { Button } from '../components/button.tsx'
+import { inlineCss, stackCss } from '../components/layout.tsx'
+import { getButtonCss } from '#universal/styles/style-primitives.ts'
 
-const button = {
-	border: 0,
-	background: 'transparent',
-	color: colors.text,
-	padding: `${spacing.sm} ${spacing.sm}`,
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	gap: spacing.sm,
-	minHeight: 32,
-	textDecoration: 'none',
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: 2,
-	},
-	'@media (pointer: coarse)': { minHeight: 40 },
-	borderRadius: 5,
-	font: 'inherit',
-	cursor: 'pointer',
-	whiteSpace: 'nowrap',
-	flexShrink: 0,
-	'&:hover': { background: colors.borderSubtle },
-	'&:disabled': { opacity: 0.45, cursor: 'default' },
+const panelSectionCss = {
+	...stackCss('sm'),
 	'&[hidden]': { display: 'none' },
-} as const
+}
 const linkField = {
 	display: 'flex',
 	flexWrap: 'wrap' as const,
@@ -134,18 +116,46 @@ function CustomAccess({
 						{option.label}
 					</label>
 				))}
-				<button
+				<Button
 					type="button"
-					css={button}
+					variant="ghost"
+					size="sm"
 					disabled={!selected.includes('file:read')}
 					onClick={() => onSave(selected)}
 				>
 					Save custom permissions
-				</button>
+				</Button>
 			</fieldset>
 		</details>
 	)
 }
+const inheritedGrantPreviewCount = 3
+const collaboratorPreviewCount = 8
+
+function InheritedGrantSummary({
+	grants,
+}: {
+	grants: ReadonlyArray<{ label: string; preset?: string | null }>
+}) {
+	const [showAll, setShowAll] = useState(false)
+	const labels = grants.map(
+		(person) => `${person.label} (${person.preset ?? 'custom'})`,
+	)
+	const hidden = labels.length - inheritedGrantPreviewCount
+	return (
+		<p css={{ overflowWrap: 'anywhere' }}>
+			{showAll || hidden <= 0
+				? labels.join(', ')
+				: `${labels.slice(0, inheritedGrantPreviewCount).join(', ')}, and ${hidden} more`}{' '}
+			{hidden > 0 && !showAll ? (
+				<Button variant="ghost" size="xs" onClick={() => setShowAll(true)}>
+					Show all ({labels.length})
+				</Button>
+			) : null}
+		</p>
+	)
+}
+
 function AccessSelect({
 	value,
 	disabled,
@@ -199,6 +209,7 @@ export default function FilePermissionsPanel({
 		staleTime: 0,
 	})
 	const [busy, setBusy] = useState(false)
+	const [showAllPeople, setShowAllPeople] = useState(false)
 	const lock = useRef(false)
 	const [error, setError] = useState('')
 	const [recipient, setRecipient] = useState('')
@@ -306,9 +317,15 @@ export default function FilePermissionsPanel({
 						{item.name}
 					</h2>
 				</div>
-				<button aria-label="Close details" css={button} onClick={onClose}>
+				<Button
+					variant="ghost"
+					size="sm"
+					iconOnly
+					aria-label="Close details"
+					onClick={onClose}
+				>
 					{renderIcon('close', { size: '16px' })}
-				</button>
+				</Button>
 			</header>
 			<Tabs
 				variant="underline"
@@ -341,12 +358,12 @@ export default function FilePermissionsPanel({
 						gap: spacing.md,
 						fontSize: 13,
 						'& h3': {
-							margin: `0 0 ${spacing.md}`,
+							margin: 0,
 							fontSize: 13,
 							fontWeight: 650,
 						},
 						'& p': {
-							margin: `${spacing.sm} 0`,
+							margin: 0,
 							color: colors.textMuted,
 							fontSize: 12,
 							lineHeight: 1.5,
@@ -358,14 +375,22 @@ export default function FilePermissionsPanel({
 					) : query.isError ? (
 						<div role="alert">
 							Could not load permissions.{' '}
-							<button css={button} onClick={() => void query.refetch()}>
+							<Button
+								variant="ghost"
+								size="sm"
+								onClick={() => void query.refetch()}
+							>
 								Retry
-							</button>
+							</Button>
 						</div>
 					) : (
 						data && (
 							<>
-								<section aria-label="File details" hidden={tab !== 'details'}>
+								<section
+									aria-label="File details"
+									hidden={tab !== 'details'}
+									css={panelSectionCss}
+								>
 									<dl
 										css={{
 											margin: 0,
@@ -409,12 +434,19 @@ export default function FilePermissionsPanel({
 										aria-label="People and teams"
 										hidden={tab !== 'sharing'}
 										css={{
+											...panelSectionCss,
 											borderBottom: `1px solid ${colors.border}`,
 											paddingBottom: spacing.lg,
 										}}
 									>
 										<h3>People &amp; teams</h3>
-										{data.direct?.collaborators.map((person) => (
+										{(showAllPeople
+											? (data.direct?.collaborators ?? [])
+											: (data.direct?.collaborators ?? []).slice(
+													0,
+													collaboratorPreviewCount,
+												)
+										).map((person) => (
 											<div
 												key={person.grantId}
 												css={{
@@ -422,7 +454,6 @@ export default function FilePermissionsPanel({
 													gridTemplateColumns: 'minmax(0, 1fr) auto auto',
 													alignItems: 'center',
 													gap: spacing.sm,
-													paddingBlock: spacing.sm,
 												}}
 											>
 												<div
@@ -439,7 +470,16 @@ export default function FilePermissionsPanel({
 														size={30}
 													/>
 													<div css={{ minWidth: 0 }}>
-														<div>{person.displayName || person.label}</div>
+														<div
+															title={person.displayName || person.label}
+															css={{
+																overflow: 'hidden',
+																textOverflow: 'ellipsis',
+																whiteSpace: 'nowrap',
+															}}
+														>
+															{person.displayName || person.label}
+														</div>
 														<span
 															css={{ color: colors.textMuted, fontSize: 11 }}
 														>
@@ -480,8 +520,9 @@ export default function FilePermissionsPanel({
 														)
 													}
 												/>
-												<button
-													css={button}
+												<Button
+													variant="ghost"
+													size="sm"
 													disabled={busy}
 													aria-label={`Remove access for ${person.label}`}
 													onClick={() =>
@@ -504,7 +545,7 @@ export default function FilePermissionsPanel({
 													}
 												>
 													×
-												</button>
+												</Button>
 												<CustomAccess
 													key={person.grantId + person.permissions.join(',')}
 													label={person.label}
@@ -529,6 +570,18 @@ export default function FilePermissionsPanel({
 												/>
 											</div>
 										))}
+										{!showAllPeople &&
+										(data.direct?.collaborators.length ?? 0) >
+											collaboratorPreviewCount ? (
+											<Button
+												variant="ghost"
+												size="xs"
+												css={{ justifySelf: 'start' }}
+												onClick={() => setShowAllPeople(true)}
+											>
+												Show all ({data.direct?.collaborators.length})
+											</Button>
+										) : null}
 										<form
 											onSubmit={(event) => {
 												event.preventDefault()
@@ -565,9 +618,8 @@ export default function FilePermissionsPanel({
 												})
 											}}
 											css={{
-												marginTop: spacing.md,
-												display: 'grid',
-												gap: spacing.sm,
+												...stackCss('sm'),
+												paddingTop: spacing.sm,
 											}}
 										>
 											{recipientOptions.length > 1 && (
@@ -610,21 +662,18 @@ export default function FilePermissionsPanel({
 													disabled={busy}
 													onChange={setPreset}
 												/>
-												<button
-													css={{
-														...button,
-														marginLeft: 'auto',
-														background: colors.primarySoft,
-													}}
+												<Button
+													size="sm"
+													css={{ marginLeft: 'auto' }}
 													disabled={busy || (!recipient && !inviteEmail.trim())}
 													type="submit"
 												>
 													{recipient ? 'Add' : 'Create invite'}
-												</button>
+												</Button>
 											</div>
 										</form>
 										{inviteLink && (
-											<div css={{ marginTop: spacing.md }}>
+											<div css={[stackCss('sm'), { paddingTop: spacing.sm }]}>
 												<div css={linkField}>
 													<Input
 														aria-label="Invitation link"
@@ -632,22 +681,17 @@ export default function FilePermissionsPanel({
 														value={new URL(inviteLink, location.origin).href}
 														css={linkInput}
 													/>
-													<button
-														css={button}
+													<Button
+														variant="ghost"
+														size="sm"
 														onClick={() => void copy(inviteLink)}
 													>
 														{copied === inviteLink
 															? 'Copied'
 															: 'Copy invitation link'}
-													</button>
+													</Button>
 												</div>
-												<p
-													css={{
-														margin: `${spacing.sm} 0 0`,
-														color: colors.textMuted,
-														fontSize: 12,
-													}}
-												>
+												<p>
 													Send this link to the invited person. They must accept
 													before receiving access.
 												</p>
@@ -669,8 +713,9 @@ export default function FilePermissionsPanel({
 														Pending invitation
 													</div>
 												</div>
-												<button
-													css={button}
+												<Button
+													variant="ghost"
+													size="sm"
 													disabled={busy}
 													onClick={() =>
 														void mutate(() =>
@@ -685,12 +730,16 @@ export default function FilePermissionsPanel({
 													}
 												>
 													Revoke
-												</button>
+												</Button>
 											</div>
 										))}
 									</section>
 								)}
-								<section aria-label="General access" hidden={tab !== 'sharing'}>
+								<section
+									aria-label="General access"
+									hidden={tab !== 'sharing'}
+									css={panelSectionCss}
+								>
 									<h3>General access</h3>
 									<Select
 										aria-label="General access"
@@ -752,26 +801,20 @@ export default function FilePermissionsPanel({
 										<section
 											aria-label="Inherited access"
 											hidden={tab !== 'sharing'}
+											css={panelSectionCss}
 										>
 											<h3>Inherited access</h3>
 											{data.ancestors
 												.filter((parent) => parent.grants.length)
 												.map((parent) => (
-													<div key={parent.id} css={{ marginTop: spacing.sm }}>
+													<div key={parent.id} css={stackCss('xs')}>
 														<SiteLink
 															href={`/@${orgSlug}/-/files?file=${parent.id}`}
 															onClick={onClose}
 														>
 															{parent.name}
 														</SiteLink>
-														<p>
-															{parent.grants
-																.map(
-																	(person) =>
-																		`${person.label} (${person.preset ?? 'custom'})`,
-																)
-																.join(', ')}
-														</p>
+														<InheritedGrantSummary grants={parent.grants} />
 													</div>
 												))}
 											<p>
@@ -785,6 +828,7 @@ export default function FilePermissionsPanel({
 										aria-label="Public link"
 										hidden={tab !== 'sharing'}
 										css={{
+											...panelSectionCss,
 											borderTop: `1px solid ${colors.border}`,
 											paddingTop: spacing.lg,
 										}}
@@ -806,32 +850,35 @@ export default function FilePermissionsPanel({
 															? 'Shared by parent'
 															: 'Not public'}
 											</span>
-											<button
-												css={button}
-												hidden={!!link}
-												disabled={busy || !!restrictedParent}
-												onClick={() =>
-													data.publicLinkEnabled
-														? setConfirmRotate(true)
-														: void mutate(async () => {
-																const result = await setFilePublicLink({
-																	data: {
-																		orgSlug,
-																		fileId: item.id,
-																		enabled: true,
-																	},
+											{!link && (
+												<Button
+													variant="ghost"
+													size="sm"
+													disabled={busy || !!restrictedParent}
+													onClick={() =>
+														data.publicLinkEnabled
+															? setConfirmRotate(true)
+															: void mutate(async () => {
+																	const result = await setFilePublicLink({
+																		data: {
+																			orgSlug,
+																			fileId: item.id,
+																			enabled: true,
+																		},
+																	})
+																	setPublicLink(result.href ?? '')
 																})
-																setPublicLink(result.href ?? '')
-															})
-												}
-											>
-												{data.publicLinkEnabled
-													? 'Replace link'
-													: 'Create public link'}
-											</button>
+													}
+												>
+													{data.publicLinkEnabled
+														? 'Replace link'
+														: 'Create public link'}
+												</Button>
+											)}
 											{data.publicLinkEnabled && (
-												<button
-													css={button}
+												<Button
+													variant="ghost"
+													size="sm"
 													disabled={busy}
 													onClick={() =>
 														void mutate(async () => {
@@ -847,7 +894,7 @@ export default function FilePermissionsPanel({
 													}
 												>
 													Revoke
-												</button>
+												</Button>
 											)}
 										</div>
 										<p>
@@ -878,28 +925,26 @@ export default function FilePermissionsPanel({
 													value={new URL(link, location.origin).href}
 													css={linkInput}
 												/>
-												<button css={button} onClick={() => void copy(link)}>
+												<Button
+													variant="ghost"
+													size="sm"
+													onClick={() => void copy(link)}
+												>
 													{copied === link ? 'Copied' : 'Copy public link'}
-												</button>
+												</Button>
 											</div>
 										)}
 										{link && (
-											<div
-												css={{
-													display: 'flex',
-													alignItems: 'center',
-													gap: spacing.sm,
-													marginTop: spacing.sm,
-												}}
-											>
-												<SiteLink
+											<div css={inlineCss('sm')}>
+												<Button
 													href={link}
 													target="_blank"
 													rel="noreferrer"
-													css={button}
+													variant="ghost"
+													size="sm"
 												>
 													Preview public view ↗
-												</SiteLink>
+												</Button>
 												<ContextMenuSurface
 													resolve={() => [
 														{
@@ -912,7 +957,11 @@ export default function FilePermissionsPanel({
 												>
 													<ContextMenuButton
 														label="Public link settings"
-														css={button}
+														css={getButtonCss({
+															variant: 'ghost',
+															size: 'sm',
+															iconOnly: true,
+														})}
 													>
 														•••
 													</ContextMenuButton>
@@ -927,35 +976,39 @@ export default function FilePermissionsPanel({
 													padding: spacing.md,
 													background: colors.background,
 													borderRadius: 6,
-													marginTop: spacing.sm,
+													...stackCss('sm'),
 												}}
 											>
 												<p>The existing link will stop working.</p>
-												<button
-													css={button}
-													disabled={busy}
-													onClick={() =>
-														void mutate(async () => {
-															const result = await setFilePublicLink({
-																data: {
-																	orgSlug,
-																	fileId: item.id,
-																	enabled: true,
-																},
+												<div css={inlineCss('sm')}>
+													<Button
+														variant="danger"
+														size="sm"
+														disabled={busy}
+														onClick={() =>
+															void mutate(async () => {
+																const result = await setFilePublicLink({
+																	data: {
+																		orgSlug,
+																		fileId: item.id,
+																		enabled: true,
+																	},
+																})
+																setPublicLink(result.href ?? '')
+																setConfirmRotate(false)
 															})
-															setPublicLink(result.href ?? '')
-															setConfirmRotate(false)
-														})
-													}
-												>
-													Replace link
-												</button>
-												<button
-													css={button}
-													onClick={() => setConfirmRotate(false)}
-												>
-													Cancel
-												</button>
+														}
+													>
+														Replace link
+													</Button>
+													<Button
+														variant="secondary"
+														size="sm"
+														onClick={() => setConfirmRotate(false)}
+													>
+														Cancel
+													</Button>
+												</div>
 											</div>
 										)}
 									</section>
@@ -967,6 +1020,7 @@ export default function FilePermissionsPanel({
 											aria-label="Asset URLs"
 											hidden={tab !== 'sharing'}
 											css={{
+												...panelSectionCss,
 												borderTop: `1px solid ${colors.border}`,
 												paddingTop: spacing.lg,
 											}}
@@ -988,14 +1042,15 @@ export default function FilePermissionsPanel({
 															new URL(publicAssetLink, location.origin).href
 														}
 													/>
-													<button
-														css={button}
+													<Button
+														variant="ghost"
+														size="sm"
 														onClick={() => void copy(publicAssetLink)}
 													>
 														{copied === publicAssetLink
 															? 'Copied'
 															: 'Copy asset URL'}
-													</button>
+													</Button>
 												</div>
 											) : (
 												<p>Create a public link to get a public asset URL.</p>
@@ -1072,9 +1127,9 @@ export default function FilePermissionsPanel({
 														<option value="attachment">Download</option>
 													</Select>
 												</label>
-												<button css={button} disabled={busy}>
+												<Button variant="ghost" size="sm" disabled={busy}>
 													Save asset settings
-												</button>
+												</Button>
 											</form>
 											<form
 												css={linkField}
@@ -1103,9 +1158,9 @@ export default function FilePermissionsPanel({
 														<option value="1440">24 hours</option>
 													</Select>
 												</label>
-												<button css={button} disabled={busy}>
+												<Button variant="ghost" size="sm" disabled={busy}>
 													Create signed URL
-												</button>
+												</Button>
 											</form>
 											{signedAssetLink && (
 												<div css={linkField}>
@@ -1117,14 +1172,15 @@ export default function FilePermissionsPanel({
 															new URL(signedAssetLink, location.origin).href
 														}
 													/>
-													<button
-														css={button}
+													<Button
+														variant="ghost"
+														size="sm"
 														onClick={() => void copy(signedAssetLink)}
 													>
 														{copied === signedAssetLink
 															? 'Copied'
 															: 'Copy signed URL'}
-													</button>
+													</Button>
 												</div>
 											)}
 										</section>
@@ -1138,7 +1194,7 @@ export default function FilePermissionsPanel({
 							css={{
 								color: colors.danger,
 								overflowWrap: 'anywhere',
-								margin: `${spacing.md} 0 0`,
+								margin: 0,
 							}}
 						>
 							{error}
@@ -1158,24 +1214,18 @@ export default function FilePermissionsPanel({
 					flexShrink: 0,
 				}}
 			>
-				<button
-					css={button}
+				<Button
+					variant="ghost"
+					size="sm"
 					onClick={() => void copy(`/@${orgSlug}/-/files?file=${item.id}`)}
 				>
 					{copied === `/@${orgSlug}/-/files?file=${item.id}`
 						? 'Copied'
 						: 'Copy internal link'}
-				</button>
-				<button
-					css={{
-						...button,
-						background: colors.primarySoftest,
-						color: colors.primaryText,
-					}}
-					onClick={onClose}
-				>
+				</Button>
+				<Button size="sm" onClick={onClose}>
 					Done
-				</button>
+				</Button>
 			</footer>
 		</Dialog>
 	)

@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from './button.tsx'
 import {
 	useCallback,
 	useRef,
@@ -70,21 +71,6 @@ function update(changes: Partial<typeof defaults>) {
 		/* Keep the in-memory preference. */
 	}
 	for (const listener of listeners) listener()
-}
-const control = {
-	display: 'grid',
-	placeItems: 'center',
-	width: 28,
-	height: 28,
-	padding: 0,
-	border: 0,
-	borderRadius: 4,
-	background: 'transparent',
-	color: colors.textMuted,
-	cursor: 'pointer',
-	'&:hover': {
-		background: `color-mix(in srgb, ${colors.text} 8%, transparent)`,
-	},
 }
 export function WorkspaceExplorerLayout({
 	sidebar,
@@ -296,14 +282,11 @@ export function WorkspaceExplorerLayout({
 				>
 					{sidebar}
 				</div>
-				<button
-					css={{
-						...control,
-						position: 'absolute',
-						right: 7,
-						top: 10,
-						zIndex: 1,
-					}}
+				<Button
+					variant="ghost"
+					size="xs"
+					iconOnly
+					css={{ position: 'absolute', right: 7, top: 10, zIndex: 1 }}
 					aria-label={hidden ? 'Keep file explorer open' : 'Hide file explorer'}
 					title={hidden ? 'Keep file explorer open' : 'Hide file explorer'}
 					onClick={() => {
@@ -316,7 +299,7 @@ export function WorkspaceExplorerLayout({
 					{renderIcon(hidden ? 'sidebar-expand' : 'sidebar-collapse', {
 						size: '16px',
 					})}
-				</button>
+				</Button>
 				<ResizeSeparator
 					label="Resize file explorer"
 					value={width}
@@ -337,13 +320,12 @@ export function WorkspaceExplorerLayout({
 			</aside>
 			{children(
 				hidden && !browsing ? (
-					<button
+					<Button
 						ref={trigger}
-						css={{
-							...control,
-							flexShrink: 0,
-							background: colors.background,
-						}}
+						variant="ghost"
+						size="xs"
+						iconOnly
+						css={{ flexShrink: 0, background: colors.background }}
 						aria-label="Show file explorer"
 						title="Show file explorer"
 						aria-expanded={flyout}
@@ -358,7 +340,7 @@ export function WorkspaceExplorerLayout({
 						onClick={() => reveal()}
 					>
 						{renderIcon('menu', { size: '16px' })}
-					</button>
+					</Button>
 				) : null,
 			)}
 		</div>

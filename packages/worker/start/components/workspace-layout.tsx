@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { WorkspaceUploads } from './workspace-uploads.tsx'
+import { Button } from './button.tsx'
 import { useWorkspaceRail } from './use-workspace-rail.ts'
 import { CommandTrigger } from '../commands/provider.tsx'
 import { Outlet, useMatches } from '@tanstack/react-router'
@@ -440,7 +441,9 @@ export function WorkspaceLayout() {
 										boxSizing: 'border-box',
 									}}
 								>
-									<button
+									<Button
+										variant="ghost"
+										size="xs"
 										ref={rail.toggle}
 										onClick={() => rail.setMode('compact')}
 										aria-label="Hide sidebar"
@@ -450,8 +453,10 @@ export function WorkspaceLayout() {
 									>
 										{renderIcon('sidebar-collapse', { size: '12px' })}
 										<span data-rail-label>Hide</span>
-									</button>
-									<button
+									</Button>
+									<Button
+										variant="ghost"
+										size="xs"
 										css={sidebarModeButton}
 										onClick={() => rail.setMode('auto')}
 										aria-label="Automatic sidebar"
@@ -460,8 +465,10 @@ export function WorkspaceLayout() {
 									>
 										{renderIcon('sidebar-auto', { size: '12px' })}
 										Auto
-									</button>
-									<button
+									</Button>
+									<Button
+										variant="ghost"
+										size="xs"
 										onClick={() => rail.setMode('show')}
 										aria-label="Keep sidebar open"
 										aria-pressed={rail.mode === 'show'}
@@ -471,7 +478,7 @@ export function WorkspaceLayout() {
 									>
 										{renderIcon('lock', { size: '12px' })}
 										Keep open
-									</button>
+									</Button>
 								</div>
 							</div>
 						</div>
@@ -532,23 +539,7 @@ export function WorkspaceLayout() {
 }
 
 const sidebarModeButton = {
-	display: 'flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	gap: spacing.xs,
 	minWidth: 0,
-	height: 28,
-	padding: `0 ${spacing.sm}`,
-	border: 0,
-	borderRadius: 5,
-	background: 'transparent',
-	color: colors.text,
-	cursor: 'pointer',
-	whiteSpace: 'nowrap',
-	fontSize: 12,
-	'&:hover': { background: colors.primarySoftest, color: colors.text },
-	'&[aria-pressed=true]': {
-		color: colors.text,
-		background: colors.primarySoft,
-	},
+	paddingInline: spacing.sm,
+	'&[aria-pressed=true]': { background: colors.primarySoft },
 } as const
