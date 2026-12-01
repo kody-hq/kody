@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { stackCss } from '../components/layout.tsx'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { formatFindings } from '#client/routes/admin-codemods-shared.ts'
@@ -50,6 +51,12 @@ type DestructiveButtonProps = (
 	id: string,
 	onConfirm: () => void,
 ) => Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'onBlur' | 'onClick'>
+function formatChangedPaths(paths: Array<string>) {
+	if (paths.length === 0) return '—'
+	const shown = paths.slice(0, 3).join(', ')
+	return paths.length > 3 ? `${shown} +${paths.length - 3} more` : shown
+}
+
 export function renderCodemodItemsTable(input: {
 	ariaLabel: string
 	emptyLabel?: string
@@ -69,8 +76,11 @@ export function renderCodemodItemsTable(input: {
 					userId: <span css={clampedCellCss}>{item.userId}</span>,
 					status: item.status,
 					changedPaths: (
-						<span css={clampedCellCss}>
-							{item.changedPaths.join(', ') || '—'}
+						<span
+							css={clampedCellCss}
+							title={item.changedPaths.join('\n') || undefined}
+						>
+							{formatChangedPaths(item.changedPaths)}
 						</span>
 					),
 					findings: formatFindings(item.findings),
@@ -102,13 +112,13 @@ export function renderRegisteredCodemodsPanel(
 					}}
 				>
 					{codemods.map((codemod) => (
-						<li key={codemod.id}>
+						<li key={codemod.id} css={stackCss('xs')}>
 							<code css={{ fontSize: typography.fontSize.sm }}>
 								{codemod.id}
 							</code>
 							<p
 								css={{
-									margin: `${spacing.xs} 0 0`,
+									margin: 0,
 									color: colors.textMuted,
 								}}
 							>

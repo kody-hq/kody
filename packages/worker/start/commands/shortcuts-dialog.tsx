@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { stackCss } from '../components/layout.tsx'
 import { useState } from 'react'
 import {
 	HotkeysProvider,
@@ -74,7 +75,7 @@ function ShortcutsDialogContent({ onClose }: { onClose: () => void }) {
 				/>
 			) : (
 				<>
-					<section aria-labelledby="shortcuts-global">
+					<section aria-labelledby="shortcuts-global" css={stackCss('xs')}>
 						<h3 id="shortcuts-global" css={sectionTitleCss}>
 							Global
 						</h3>
@@ -232,7 +233,7 @@ function Combo({ hotkey }: { hotkey: Hotkey }) {
 }
 
 const sectionTitleCss = {
-	margin: `0 0 ${spacing.xs}`,
+	margin: 0,
 	fontSize: 12,
 	fontWeight: 600,
 	letterSpacing: '0.04em',

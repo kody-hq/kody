@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { stackCss } from '../components/layout.tsx'
 import { useState } from 'react'
 import { Button } from '../components/button.tsx'
 import {
@@ -76,7 +77,10 @@ export function ShortcutSettings({
 		},
 	})
 	return (
-		<section css={{ padding: spacing.lg }} aria-label="Customize shortcuts">
+		<section
+			css={[{ padding: spacing.lg }, stackCss('sm')]}
+			aria-label="Customize shortcuts"
+		>
 			<div
 				css={{
 					display: 'flex',
@@ -97,21 +101,29 @@ export function ShortcutSettings({
 					{backLabel}
 				</Button>
 			</div>
-			<p css={{ fontSize: 12, color: colors.textMuted }}>
+			<p css={{ margin: 0, fontSize: 12, color: colors.textMuted }}>
 				Record a shortcut or a two-key sequence. Enter saves, Escape cancels,
 				Backspace clears.
 			</p>
-			{error ? <p role="alert">{error}</p> : null}
+			{error ? (
+				<p role="alert" css={{ margin: 0 }}>
+					{error}
+				</p>
+			) : null}
 			<div
 				css={{
 					display: 'grid',
-					gap: spacing.sm,
+					gap: spacing.md,
 					maxHeight: '50dvh',
 					overflowY: 'auto',
 				}}
 			>
 				{groups.map((group) => (
-					<section key={group.title} aria-label={group.title}>
+					<section
+						key={group.title}
+						aria-label={group.title}
+						css={stackCss('xs')}
+					>
 						<h3 css={groupTitleCss}>{group.title}</h3>
 						{group.items.map(({ appHotkey, isCustom }) => (
 							<div
@@ -179,7 +191,7 @@ export function ShortcutSettings({
 }
 
 const groupTitleCss = {
-	margin: `${spacing.md} 0 ${spacing.xs}`,
+	margin: 0,
 	fontSize: 12,
 	fontWeight: 600,
 	letterSpacing: '0.04em',
