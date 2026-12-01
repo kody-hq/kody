@@ -69,12 +69,15 @@ export function certErrorMessage(code: string, host: string) {
 export function checkTlsCertificate(input: {
 	host: string
 	port: number
+	/** Trust only these CAs instead of Node's defaults. */
+	ca?: Array<string>
 	timeoutMs?: number
 }): Promise<string | null> {
 	return new Promise((resolve) => {
 		const socket = tls.connect({
 			host: input.host,
 			port: input.port,
+			...(input.ca ? { ca: input.ca } : {}),
 			...(isIP(input.host) ? {} : { servername: input.host }),
 			rejectUnauthorized: false,
 		})
@@ -99,6 +102,52 @@ export function checkTlsCertificate(input: {
 			done(identity?.code ?? code)
 		})
 	})
+}
+
+/**
+ * Why an HTTPS fetch from workerd failed, when a certificate is the reason.
+ * Node checks first with its own CAs. When Node trusts the host, the check is
+ * repeated with what workerd trusts (the system store plus
+ * `extraTrustedCertificates`), because a machine with no system CA store
+ * (e.g. a slim Docker image) passes Node's bundled roots but fails in workerd.
+ */
+export async function tlsFailureMessage(input: {
+	host: string
+	port: number
+	trusted?: { node?: Array<string>; workerd?: Array<string> }
+}): Promise<string | null> {
+	const code = await checkTlsCertificate({
+		host: input.host,
+		port: input.port,
+		ca: input.trusted?.node,
+	})
+	if (isCertErrorCode(code)) return certErrorMessage(code, input.host)
+	if (code !== null) return null
+	const workerdCas = input.trusted?.workerd ?? workerdTrustedCertificates()
+	if (!workerdCas) return null
+	const systemCode = await checkTlsCertificate({
+		host: input.host,
+		port: input.port,
+		ca: workerdCas,
+	})
+	if (!isCertErrorCode(systemCode) || !certProblems[systemCode]?.trust) {
+		return null
+	}
+	return `HTTPS request to ${input.host} failed: its TLS certificate is not trusted by this machine's system CA certificates (${systemCode}: ${certProblems[systemCode].why}). Kody runs code in workerd, which uses the system certificate store, so the runner's system CA certificates may be missing (for example, no ca-certificates package in a slim Docker image).`
+}
+
+function workerdTrustedCertificates(): Array<string> | null {
+	const get = (
+		tls as unknown as {
+			getCACertificates?: (type: 'system') => Array<string>
+		}
+	).getCACertificates
+	if (typeof get !== 'function') return null
+	try {
+		return [...new Set([...get('system'), ...extraTrustedCertificates()])]
+	} catch {
+		return null
+	}
 }
 
 /**

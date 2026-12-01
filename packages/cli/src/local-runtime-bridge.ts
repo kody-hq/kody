@@ -26,8 +26,7 @@ import {
 import {
 	certErrorCode,
 	certErrorMessage,
-	checkTlsCertificate,
-	isCertErrorCode,
+	tlsFailureMessage,
 } from './tls-errors.js'
 
 const localBridgeCallPath = '/call'
@@ -174,10 +173,7 @@ export async function startLocalRuntimeBridge(
 					replyJson(400, { message: null })
 					return
 				}
-				const code = await checkTlsCertificate({ host, port })
-				replyJson(200, {
-					message: isCertErrorCode(code) ? certErrorMessage(code, host) : null,
-				})
+				replyJson(200, { message: await tlsFailureMessage({ host, port }) })
 			} catch {
 				replyJson(200, { message: null })
 			}

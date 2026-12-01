@@ -301,7 +301,7 @@ export default {
 				: await fetch(request);
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
-			// workerd hides TLS failures behind "internal error"; ask Node which cert check failed.
+			// workerd hides TLS failures behind "internal error"; ask Node which cert check failed, with Node's CAs and with workerd's.
 			if (url.protocol === 'https:' && env.KODY_BRIDGE) {
 				try {
 					const check = await env.KODY_BRIDGE.fetch('http://kody-bridge${localBridgeTlsCheckPath}', {
