@@ -38,7 +38,7 @@ const certProblems: Record<string, { why: string; trust: boolean }> = {
 	},
 }
 
-export function isCertErrorCode(code: unknown): code is string {
+function isCertErrorCode(code: unknown): code is string {
 	return typeof code === 'string' && code in certProblems
 }
 
