@@ -407,8 +407,10 @@ export async function searchUnified(input: {
 	})
 	const exactMatchEntities = input.confidentMatchDetail
 		? selectExactMatchEntities({
+				query: intent.normalizedQuery,
 				matches,
 				rankedCandidates: reranked,
+				hybridCandidates: hybridReranked,
 				jevOutcome: jevRerank.outcome,
 				...(jevRerank.scored ? { jevScored: jevRerank.scored } : {}),
 			})
@@ -435,6 +437,22 @@ export async function searchUnified(input: {
 				meanConfidence: jevRerank.meanConfidence,
 				top1Type: jevRerank.top1Type,
 				...(jevRerank.keepPath ? { keepPath: jevRerank.keepPath } : {}),
+				...(jevRerank.hybridTopGap != null
+					? { hybridTopGap: roundJevTelemetry(jevRerank.hybridTopGap) }
+					: {}),
+				...(jevRerank.necessityReason
+					? { necessityReason: jevRerank.necessityReason }
+					: {}),
+				...(jevRerank.scored
+					? {
+							items: jevRerank.scored.map((entry) => ({
+								type: entry.candidate.type,
+								score: roundJevTelemetry(entry.score),
+								confidence: roundJevTelemetry(entry.confidence),
+								exactMatch: entry.exactMatch === true,
+							})),
+						}
+					: {}),
 				...(jevRerank.errorReason
 					? { errorReason: jevRerank.errorReason }
 					: {}),
@@ -492,4 +510,9 @@ export async function searchPackages(input: {
 		matches: result.matches,
 		offline: result.offline,
 	}
+}
+
+/** Telemetry numbers: three decimals keep them readable and comparable. */
+function roundJevTelemetry(value: number): number {
+	return Math.round(value * 1000) / 1000
 }

@@ -238,6 +238,12 @@ vi.mock('#worker/package-registry/source.ts', async () => {
 			sourceMocks.loadPackageSourceBySourceId(...args),
 		loadServingPackageSourceBySourceId: (...args: Array<unknown>) =>
 			sourceMocks.loadPackageSourceBySourceId(...args),
+		loadPackageSourceRowForUser: () =>
+			Promise.resolve({
+				published_commit: 'commit-1',
+				manifest_path: 'package.json',
+				source_root: '/',
+			}),
 	}
 })
 

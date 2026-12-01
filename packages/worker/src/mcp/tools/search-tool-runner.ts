@@ -7,6 +7,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { listRecommendedAppStarters } from '#worker/app-starters/service.ts'
+import { resolveExactMatchDetailBudget } from './search-exact-match.ts'
 import {
 	formatSearchAppStartersMarkdown,
 	isAppCreationSearchQuery,
@@ -790,9 +791,10 @@ async function runSearchToolWithoutGuestBlock(input: {
 		const waitingStructured = outcome.waitingStructured
 		const appStartersMarkdown = outcome.appStartersMarkdown
 		const appStartersStructured = outcome.appStartersStructured
+		const exactMatchBudget = resolveExactMatchDetailBudget(args.maxResponseSize)
 		const exactMatchDetails = fitExactMatchDetails(
 			outcome.exactMatchDetails,
-			Math.floor(maxResponseSize / 2),
+			exactMatchBudget.maxChars,
 		)
 		const exactMatchMarkdown =
 			formatExactMatchDetailsMarkdown(exactMatchDetails)
@@ -820,7 +822,9 @@ async function runSearchToolWithoutGuestBlock(input: {
 		const reservedWaitingChars =
 			(waitingMarkdown?.length ?? 0) +
 			(appStartersMarkdown?.length ?? 0) +
-			exactMatchMarkdown.length
+			(exactMatchBudget.countsTowardResponseSize
+				? exactMatchMarkdown.length
+				: 0)
 		const formattingStartMs = performance.now()
 		const { payload: trimmedPayload, serialized } = applyMaxResponseSize(
 			payload,

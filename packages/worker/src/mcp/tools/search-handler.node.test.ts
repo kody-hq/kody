@@ -492,12 +492,14 @@ test('ranked search returns results without waiting the full onboarding notice w
 			query: 'search docs',
 			conversationId: 'conv-onboarding-budget',
 		})
+		// setImmediate is not faked, so loaded CI runners can finish the async
+		// work before the notice starts without moving the fake clock.
 		for (
 			let tick = 0;
-			tick < 50 && !mockModule.buildOnboardingSearchNotice.mock.calls.length;
+			tick < 2_000 && !mockModule.buildOnboardingSearchNotice.mock.calls.length;
 			tick += 1
 		) {
-			await vi.advanceTimersByTimeAsync(0)
+			await new Promise((resolve) => setImmediate(resolve))
 		}
 		expect(mockModule.buildOnboardingSearchNotice).toHaveBeenCalled()
 		await vi.advanceTimersByTimeAsync(SEARCH_ONBOARDING_NOTICE_BUDGET_MS)
