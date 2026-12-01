@@ -592,6 +592,7 @@ export async function listPackageCodemodRunItems(
 	return (rows.results ?? []).map(mapItemRow)
 }
 
+/** The package's latest item in the run, the same one the run totals count. */
 export async function getPackageCodemodRunItemForPackage(
 	db: D1Database,
 	input: { runId: string; packageId: string },
@@ -600,6 +601,7 @@ export async function getPackageCodemodRunItemForPackage(
 		.prepare(
 			`SELECT ${itemSelectColumns} FROM package_codemod_run_items
 			WHERE run_id = ? AND package_id = ?
+			ORDER BY created_at DESC, rowid DESC
 			LIMIT 1`,
 		)
 		.bind(input.runId, input.packageId)

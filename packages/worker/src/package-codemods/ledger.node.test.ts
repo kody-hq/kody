@@ -5,6 +5,7 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	countPackageCodemodRunItemsByStatus,
+	getPackageCodemodRunItemForPackage,
 	createPackageCodemodRun,
 	getPackageCodemodRunById,
 	getPackageCodemodRunItemById,
@@ -307,4 +308,12 @@ test('package codemod run totals count each package once, by its latest item', a
 		reverted: 1,
 		failed: 1,
 	})
+	expect(
+		(
+			await getPackageCodemodRunItemForPackage(db, {
+				runId: 'run-revert',
+				packageId: 'pkg-1',
+			})
+		)?.status,
+	).toBe('reverted')
 })
