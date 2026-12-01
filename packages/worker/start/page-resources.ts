@@ -2,6 +2,7 @@
 import type * as account_collections from '#start/server/account-collections'
 import type * as account_page from '#start/server/account-page'
 import type * as account_security from '#start/server/account-security'
+import type * as notification_settings from '#start/server/notification-settings'
 import type * as action_page from '#start/server/action-page'
 import type * as admin_codemods from '#start/server/admin-codemods'
 import type * as admin_community_reports from '#start/server/admin-community-reports'
@@ -44,6 +45,7 @@ export type PageResource =
 	| keyof typeof account_collections
 	| keyof typeof account_page
 	| keyof typeof account_security
+	| keyof typeof notification_settings
 	| keyof typeof action_page
 	| keyof typeof admin_codemods
 	| keyof typeof admin_community_reports
