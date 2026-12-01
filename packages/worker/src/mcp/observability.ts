@@ -39,7 +39,7 @@ import {
 	isPrivateVisibilityChangeConfirmationMessage,
 } from '#worker/repo/source-safety-policy.ts'
 import { isUserStorageSqlCallerMessage } from '#worker/storage-sql-caller-error.ts'
-import { isIntegrationTokenRefreshCallerMessage } from '#worker/integrations/token-refresh.ts'
+import { isIntegrationTokenRefreshCallerMessage } from '#worker/integrations/token-refresh-caller-error.ts'
 import { isUserCodeError } from '#worker/user-code-error.ts'
 import { isMcpCallerError } from './caller-error.ts'
 

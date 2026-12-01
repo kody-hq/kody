@@ -8,6 +8,7 @@ import {
 	sharedTestExclude,
 } from './vitest-shared.ts'
 import { harfbuzzWorker } from './tools/vite-harfbuzz-worker.ts'
+import { workerMainExportTrackerPlugin } from './tools/test-module-map-worker-main.ts'
 
 // The pool restarts a Wrangler config read per test file, and each read logs
 // "Using secrets defined in packages/worker/.env" at the default log level.
@@ -35,6 +36,9 @@ export default mergeConfig(
 	sharedProjectConfig,
 	defineProject({
 		plugins: [
+			...(process.env.KODY_TEST_MODULE_MAP_OUT
+				? [workerMainExportTrackerPlugin(rootDir)]
+				: []),
 			harfbuzzWorker(),
 			cloudflareTest({
 				remoteBindings: false,

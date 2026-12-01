@@ -49,6 +49,19 @@ export function largeAccountJobId(packageId: string, index: number) {
 	return `package-job:${packageId}:${encodeURIComponent(`perf-job-${index}`)}`
 }
 
+export function largeAccountPackageSourceInfo(ownerId: string, index: number) {
+	const name = `perf-pkg-${String(index).padStart(3, '0')}`
+	return {
+		packageId: seedId('pkg', ownerId, index),
+		sourceId: seedId('src', ownerId, index),
+		repoId: seedId('repo', ownerId, index),
+		publishedCommit: seedId('commit', ownerId, index).slice(0, 40),
+		name,
+		manifestPath: 'package.json',
+		sourceRoot: '/',
+	}
+}
+
 /** Every 10th package is public with a community listing; every 6th has a webhook. */
 export function buildLargeAccountAppSql(input: {
 	ownerId: string
@@ -59,12 +72,22 @@ export function buildLargeAccountAppSql(input: {
 	const statements: Array<string> = []
 	const packageIds = largeAccountPackageIds(input.ownerId, input.shape.packages)
 	packageIds.forEach((packageId, index) => {
-		const name = `perf-pkg-${String(index).padStart(3, '0')}`
-		const sourceId = seedId('src', input.ownerId, index)
+		const {
+			sourceId,
+			repoId,
+			publishedCommit,
+			name,
+			manifestPath,
+			sourceRoot,
+		} = largeAccountPackageSourceInfo(input.ownerId, index)
 		const isPublic = index % 10 === 0
 		const updatedAt = new Date(
 			input.now.getTime() - index * 60_000,
 		).toISOString()
+		statements.push(
+			`INSERT OR REPLACE INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id, published_commit, indexed_commit, manifest_path, source_root, created_at, updated_at)
+VALUES (${quoteSqlString(sourceId)}, ${owner}, 'package', ${quoteSqlString(packageId)}, ${quoteSqlString(repoId)}, ${quoteSqlString(publishedCommit)}, ${quoteSqlString(publishedCommit)}, ${quoteSqlString(manifestPath)}, ${quoteSqlString(sourceRoot)}, ${quoteSqlString(updatedAt)}, ${quoteSqlString(updatedAt)});`,
+		)
 		statements.push(
 			`INSERT OR REPLACE INTO saved_packages (id, user_id, name, kody_id, description, tags_json, search_text, source_id, has_app, has_skills, hidden, is_private, is_internet_visible, created_at, updated_at)
 VALUES (${quoteSqlString(packageId)}, ${owner}, ${quoteSqlString(name)}, ${quoteSqlString(name)}, 'Large account perf fixture', '[]', ${quoteSqlString(name)}, ${quoteSqlString(sourceId)}, ${index % 4 === 0 ? 1 : 0}, ${index % 5 === 0 ? 1 : 0}, 0, ${isPublic ? 0 : 1}, ${isPublic ? 1 : 0}, ${quoteSqlString(updatedAt)}, ${quoteSqlString(updatedAt)});`,
@@ -72,7 +95,7 @@ VALUES (${quoteSqlString(packageId)}, ${owner}, ${quoteSqlString(name)}, ${quote
 		if (isPublic) {
 			statements.push(
 				`INSERT OR REPLACE INTO community_listings (id, owner_user_id, package_id, source_id, kody_id, name, description, license, pinned_commit, status)
-VALUES (${quoteSqlString(seedId('listing', input.ownerId, index))}, ${owner}, ${quoteSqlString(packageId)}, ${quoteSqlString(sourceId)}, ${quoteSqlString(name)}, ${quoteSqlString(name)}, 'Large account perf fixture', 'MIT', ${quoteSqlString(seedId('commit', input.ownerId, index).slice(0, 40))}, 'active');`,
+VALUES (${quoteSqlString(seedId('listing', input.ownerId, index))}, ${owner}, ${quoteSqlString(packageId)}, ${quoteSqlString(sourceId)}, ${quoteSqlString(name)}, ${quoteSqlString(name)}, 'Large account perf fixture', 'MIT', ${quoteSqlString(publishedCommit)}, 'active');`,
 			)
 		}
 		if (index % 6 === 0) {
@@ -84,6 +107,78 @@ VALUES (${quoteSqlString(seedId('webhook', input.ownerId, index))}, ${owner}, ${
 		}
 	})
 	return statements.join('\n')
+}
+
+/**
+ * KV entries for `BUNDLE_ARTIFACTS_KV` matching the `entity_sources` rows
+ * inserted by `buildLargeAccountAppSql`, so package pages that read published
+ * source/manifest snapshots (`/credentials`, `/triggers`) render without
+ * calling Artifacts git.
+ */
+export function buildLargeAccountBundleArtifactsKvEntries(input: {
+	ownerId: string
+	shape: LargeAccountShape
+	now: Date
+}): Array<{ key: string; value: string }> {
+	const entries: Array<{ key: string; value: string }> = []
+	for (let index = 0; index < input.shape.packages; index += 1) {
+		const {
+			packageId,
+			sourceId,
+			repoId,
+			publishedCommit,
+			name,
+			manifestPath,
+			sourceRoot,
+		} = largeAccountPackageSourceInfo(input.ownerId, index)
+		const createdAt = new Date(
+			input.now.getTime() - index * 60_000,
+		).toISOString()
+		const manifestContent = JSON.stringify(
+			{
+				name: `@perf/${name}`,
+				exports: { '.': './src/index.ts' },
+				kody: {
+					id: name,
+					description: 'Large account perf fixture',
+				},
+			},
+			null,
+			2,
+		)
+		const entryContent =
+			'export default async function main() {\n\treturn { ok: true }\n}\n'
+		entries.push({
+			key: `source-snapshot:v1:${sourceId}:${publishedCommit}`,
+			value: JSON.stringify({
+				version: 1,
+				sourceId,
+				repoId,
+				entityKind: 'package',
+				entityId: packageId,
+				publishedCommit,
+				manifestPath,
+				sourceRoot,
+				files: {
+					[manifestPath]: manifestContent,
+					'src/index.ts': entryContent,
+				},
+				createdAt,
+			}),
+		})
+		entries.push({
+			key: `source-manifest-snapshot:v1:${sourceId}:${publishedCommit}`,
+			value: JSON.stringify({
+				version: 1,
+				sourceId,
+				publishedCommit,
+				manifestPath,
+				manifestContent,
+				createdAt,
+			}),
+		})
+	}
+	return entries
 }
 
 export function buildLargeAccountJobsSql(input: {
@@ -269,6 +364,43 @@ function runSql(input: {
 	}
 }
 
+function runKvBulkPut(input: {
+	binding: 'BUNDLE_ARTIFACTS_KV'
+	persistTo: string
+	wranglerEnv: string
+	entries: ReadonlyArray<{ key: string; value: string }>
+}) {
+	if (input.entries.length === 0) return
+	const dir = mkdtempSync(path.join(tmpdir(), 'kody-app-perf-kv-'))
+	const file = path.join(dir, 'kv-bulk.json')
+	try {
+		writeFileSync(file, JSON.stringify(input.entries))
+		const result = spawnSync(
+			resolveLocalBinary('wrangler'),
+			[
+				'kv',
+				'bulk',
+				'put',
+				file,
+				'--binding',
+				input.binding,
+				'--local',
+				'--persist-to',
+				input.persistTo,
+				'--env',
+				input.wranglerEnv,
+				'--config',
+				'packages/worker/wrangler.jsonc',
+			],
+			{ stdio: 'inherit' },
+		)
+		if (result.status !== 0)
+			throw new Error(`wrangler kv bulk put ${input.binding} failed`)
+	} finally {
+		rmSync(dir, { recursive: true, force: true })
+	}
+}
+
 async function devServerRunning() {
 	for (let port = 3742; port <= 3751; port += 1) {
 		try {
@@ -326,6 +458,12 @@ async function main() {
 		persistTo,
 		wranglerEnv,
 		sql: buildLargeAccountAppSql({ ownerId, shape, now }),
+	})
+	runKvBulkPut({
+		binding: 'BUNDLE_ARTIFACTS_KV',
+		persistTo,
+		wranglerEnv,
+		entries: buildLargeAccountBundleArtifactsKvEntries({ ownerId, shape, now }),
 	})
 	runSql({
 		binding: 'JOBS_DB',
