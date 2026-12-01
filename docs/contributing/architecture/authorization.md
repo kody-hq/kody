@@ -437,10 +437,12 @@ admin. `defineCapability` adds two steps when `shouldDeferSiteAccessToActor`
   cached for up to a minute and name the org's identity, so they are not trusted
   on their own. The actor must hold the role or permission right now and must
   not be suspended or deleted. A run with no actor (a trigger nobody turned on)
-  is refused. Package-app and unattended runs still fail closed on the caller's
-  roles. Attribution helpers (`resolveActingAdminPerson`) also prefer
-  `request.actor` when access is deferred so grants and audit rows name the
-  enabler or clicker, not the org.
+  is refused. A package app acting as its publisher profile defers the same way
+  to its publisher's live role, and also needs the profile's site-role grant
+  ([ADR 0104](../decisions/0104-package-apps-act-as-a-publisher-profile.md)).
+  Unattended runs still fail closed on the caller's roles. Attribution helpers
+  (`resolveActingAdminPerson`) also prefer `request.actor` when access is
+  deferred so grants and audit rows name the enabler or clicker, not the org.
 - every call that passes writes one `admin` audit row, on success or failure,
   whose action is the capability name and whose reason is
   `trigger=<job|webhook|subscription|email|run-now|package-app|unattended>;trigger_id=<id>;actor=<stable id>;package_id=<id>`,
@@ -454,8 +456,10 @@ admin. `defineCapability` adds two steps when `shouldDeferSiteAccessToActor`
 
 Both steps live in
 `packages/worker/src/mcp/capabilities/triggered-site-access.ts`. Interactive
-calls skip those two steps and use the usual role check. Package app visitors
-carry no site roles and are refused on the caller role check.
+calls skip those two steps and use the usual role check. A package app caller
+carries no site roles. With a publisher profile it takes the deferred path above
+(the publisher's live role plus the profile's site-role grant). Without one it
+is refused on the caller role check.
 
 API tokens carry org-permission scopes (`org:execute`, `package:read`, …).
 `authorize` step 4 narrows the compiled role by `credential.scopes`. There is no

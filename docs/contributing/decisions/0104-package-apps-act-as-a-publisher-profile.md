@@ -80,6 +80,20 @@ Kent decided on 2026-11-28:
    that person. The column was dropped (migration 0312) after a one-off
    site-admin report listed the apps that switched.
 
+### Amendment (2026-11-30): site-admin capabilities follow the publisher
+
+Kent confirmed on 2026-11-30 that this is not a special case: an app is a
+profile derived from its publisher, so it can use the subset of what the
+publisher can do, including site-admin capabilities when the publisher is a site
+admin. There is no separate admin opt-in and no rule that the visitor must be an
+admin. The app gets a site-admin capability only when it declares it in
+`kody.app.capabilities`, its profile holds the site-role grant from publish
+(decision 4), and the publisher holds the role live. The bridge's caller carries
+no site roles; `shouldDeferSiteAccessToActor` defers the check to
+`assertTriggeredRunCanAccessSiteCapability`, which re-reads the publisher's
+roles on every call, and each call writes an `admin` audit row with
+`trigger=package-app`. Losing the role denies the next call.
+
 ### Why org-level surface grants stay within the ADR 0092 allowlist
 
 A capability's surface check is org-wide, but a profile passes it through any
