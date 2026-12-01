@@ -13,6 +13,12 @@ import {
 	recordServerTiming,
 } from '../src/request-context.ts'
 import { d1RoundTripServerTiming } from '../src/d1-round-trip-timing.ts'
+import { isNonProductionRuntime } from '../src/app/deployment-env.ts'
+import {
+	roundTripServerTiming,
+	roundTripTraceHeader,
+	roundTripTraceHeaderName,
+} from '../src/binding-round-trip-timing.ts'
 import { logDocumentErrors } from '../src/app/document-error-log.ts'
 import { applyServerTimingHeader } from '../src/server-timing.ts'
 
@@ -72,11 +78,17 @@ export async function renderNativeDocument(
 	)
 	applyServerTimingHeader(
 		secured.headers,
-		collectServerTiming(
-			request,
-			d1RoundTripServerTiming(getRequestContext(request)?.d1),
-		),
+		collectServerTiming(request, [
+			...d1RoundTripServerTiming(getRequestContext(request)?.d1),
+			...roundTripServerTiming(getRequestContext(request)?.roundTrips),
+		]),
 	)
+	if (isNonProductionRuntime(env)) {
+		secured.headers.set(
+			roundTripTraceHeaderName,
+			roundTripTraceHeader(getRequestContext(request)?.roundTrips),
+		)
+	}
 	return secured
 }
 

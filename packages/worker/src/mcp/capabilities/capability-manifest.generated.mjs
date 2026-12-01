@@ -40254,7 +40254,7 @@ export const capabilityManifest = {
 				{
 					"name": "automationExecutionGet",
 					"domain": "executionContexts",
-					"description": "Where a job, package webhook, or subscription runs: the `execution` its package declares, any override set here, and the effective setting (override wins). effective null runs on Kody cloud. contextRunnable false means its handler is not a package export, so it cannot run on an execution context.",
+					"description": "Where a job, package webhook, or subscription runs: the `execution` its package declares, any override set here, and the effective setting (override wins). effective null follows the acting person's execution chain (contexts in order, then Kody cloud).",
 					"keywords": [
 						"execution context",
 						"automation",
@@ -52121,6 +52121,40 @@ export const capabilityManifest = {
 								"type": "string",
 								"minLength": 1,
 								"maxLength": 256
+							},
+							"context": {
+								"description": "Execution context to run on: its id (ec_...) or name, or \"cloud\". A named context never falls back unless fallback is \"chain\". Omit to use your fallback chain.",
+								"type": "string",
+								"minLength": 1
+							},
+							"fallback": {
+								"description": "\"chain\" lets a named context that cannot take the run fall back to your chain.",
+								"type": "string",
+								"enum": [
+									"chain"
+								]
+							},
+							"requires": {
+								"description": "Local access the run needs (\"fs\", \"lan\"). Kody cloud is skipped when this is set.",
+								"maxItems": 2,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"enum": [
+										"fs",
+										"lan"
+									]
+								}
+							},
+							"chain": {
+								"description": "This run's own ordered chain, replacing your default chain: up to 8 context ids or names, with \"cloud\" allowed only last. Leaving out \"cloud\" means the run fails instead of falling back to Kody cloud. Entries that are offline, unusable, lack `requires`, are busy (at their concurrent-run limit), or belong to another person when the run can use credentials (a credentials map, a secret or integration placeholder, a kody:runtime credential helper or credentialed call, or any kody: package the code imports, directly or through other packages, that can use one) are skipped before the code starts; if none qualifies the error lists each one and why. On your own contexts a run uses your credentials exactly as in Kody cloud (requests leave from Kody cloud).",
+								"minItems": 1,
+								"maxItems": 9,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1
+								}
 							}
 						},
 						"required": [
@@ -52176,6 +52210,13 @@ export const capabilityManifest = {
 								"type": "array",
 								"items": {}
 							},
+							"warnings": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"ranOn": {},
 							"serverTiming": {
 								"type": "array",
 								"items": {
@@ -52204,8 +52245,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type ExecuteInput = {\n\t/** Single ESM module string with imports/exports and a default export to execute. */\n\tcode: string\n\t/** JSON object passed as the first argument to the default export. Put varying capability args here so the same `code` graph is reused. */\n\tparams?: Record<string, unknown>\n\t/** Soft cap on the size of the value returned from the module default export. */\n\tresponseLimit?: number\n\t/** Optional short conversation identifier. Ties related calls together. If you already have a `conversationId` from an earlier response in the same conversation, pass it back unchanged. Otherwise omit this field to receive a server-generated ID, then reuse the returned `conversationId` on subsequent calls - this enables optimizations like reduced response size. Do not invent your own `conversationId`. */\n\tconversationId?: string\n\t/** Optional short, structured task context for memory retrieval. Keep it brief and factual rather than hidden reasoning. If durable memory may need to be written or deleted, agents should later run `metaMemoryVerify` before mutating memory. */\n\tmemoryContext?: {\n\t/** Optional task or goal summary for future memory retrieval. */\n\ttask?: string\n\t/** Optional task or goal summary for future memory retrieval. */\n\tquery?: string\n\t/** Optional short phrases that identify important entities, constraints, or references for future memory retrieval. */\n\tentities?: Array<string>\n\t/** Optional short phrases that identify important entities, constraints, or references for future memory retrieval. */\n\tconstraints?: Array<string>\n}\n\t/** Optional caller-supplied idempotency key (max 256 chars). When set, replay a finished or in-progress run with the same key instead of starting another sandbox. Omit it for ordinary calls; those runs are still kept in Activity. */\n\tidempotencyKey?: string\n}",
-					"outputTypeDefinition": "type ExecuteOutput = {\n\tok: boolean\n\tconversationId: string\n\trunId?: string\n\treplayed?: boolean\n\tinProgress?: boolean\n\tstatus?: \"running\" | \"success\" | \"error\"\n\treturnedBytes?: number\n\ttruncated?: boolean\n\tnote?: string\n\tresult?: unknown\n\terror?: string\n\terrorDetails?: unknown\n\tentitlement?: unknown\n\tlogs: Array<unknown>\n\tserverTiming?: Array<{\n\tname: string\n\tdurationMs: number\n}>\n}"
+					"inputTypeDefinition": "type ExecuteInput = {\n\t/** Single ESM module string with imports/exports and a default export to execute. */\n\tcode: string\n\t/** JSON object passed as the first argument to the default export. Put varying capability args here so the same `code` graph is reused. */\n\tparams?: Record<string, unknown>\n\t/** Soft cap on the size of the value returned from the module default export. */\n\tresponseLimit?: number\n\t/** Optional short conversation identifier. Ties related calls together. If you already have a `conversationId` from an earlier response in the same conversation, pass it back unchanged. Otherwise omit this field to receive a server-generated ID, then reuse the returned `conversationId` on subsequent calls - this enables optimizations like reduced response size. Do not invent your own `conversationId`. */\n\tconversationId?: string\n\t/** Optional short, structured task context for memory retrieval. Keep it brief and factual rather than hidden reasoning. If durable memory may need to be written or deleted, agents should later run `metaMemoryVerify` before mutating memory. */\n\tmemoryContext?: {\n\t/** Optional task or goal summary for future memory retrieval. */\n\ttask?: string\n\t/** Optional task or goal summary for future memory retrieval. */\n\tquery?: string\n\t/** Optional short phrases that identify important entities, constraints, or references for future memory retrieval. */\n\tentities?: Array<string>\n\t/** Optional short phrases that identify important entities, constraints, or references for future memory retrieval. */\n\tconstraints?: Array<string>\n}\n\t/** Optional caller-supplied idempotency key (max 256 chars). When set, replay a finished or in-progress run with the same key instead of starting another sandbox. Omit it for ordinary calls; those runs are still kept in Activity. */\n\tidempotencyKey?: string\n\t/** Execution context to run on: its id (ec_...) or name, or \"cloud\". A named context never falls back unless fallback is \"chain\". Omit to use your fallback chain. */\n\tcontext?: string\n\t/** \"chain\" lets a named context that cannot take the run fall back to your chain. */\n\tfallback?: \"chain\"\n\t/** Local access the run needs (\"fs\", \"lan\"). Kody cloud is skipped when this is set. */\n\trequires?: Array<\"fs\" | \"lan\">\n\t/** This run's own ordered chain, replacing your default chain: up to 8 context ids or names, with \"cloud\" allowed only last. Leaving out \"cloud\" means the run fails instead of falling back to Kody cloud. Entries that are offline, unusable, lack `requires`, are busy (at their concurrent-run limit), or belong to another person when the run can use credentials (a credentials map, a secret or integration placeholder, a kody:runtime credential helper or credentialed call, or any kody: package the code imports, directly or through other packages, that can use one) are skipped before the code starts; if none qualifies the error lists each one and why. On your own contexts a run uses your credentials exactly as in Kody cloud (requests leave from Kody cloud). */\n\tchain?: Array<string>\n}",
+					"outputTypeDefinition": "type ExecuteOutput = {\n\tok: boolean\n\tconversationId: string\n\trunId?: string\n\treplayed?: boolean\n\tinProgress?: boolean\n\tstatus?: \"running\" | \"success\" | \"error\"\n\treturnedBytes?: number\n\ttruncated?: boolean\n\tnote?: string\n\tresult?: unknown\n\terror?: string\n\terrorDetails?: unknown\n\tentitlement?: unknown\n\tlogs: Array<unknown>\n\twarnings?: Array<string>\n\tranOn?: unknown\n\tserverTiming?: Array<{\n\tname: string\n\tdurationMs: number\n}>\n}"
 				},
 				{
 					"name": "metaListCapabilities",

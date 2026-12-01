@@ -5,10 +5,7 @@
  */
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import { normalizePackageExportKey } from '#worker/package-registry/manifest.ts'
-import {
-	type AutomationExecution,
-	parseAutomationExecution,
-} from './automation-execution-schema.ts'
+import type { AutomationExecution } from './automation-execution-schema.ts'
 
 type ManifestExports = Record<string, unknown>
 
@@ -48,8 +45,10 @@ type DeclaredAutomationKind = 'job' | 'webhook' | 'subscription'
 export type DeclaredAutomationHandler = {
 	found: boolean
 	declared: unknown
-	/** The handler's package export, or null when it is not one. */
+	/** The handler's package export, or null when it is not a public export. */
 	exportKey: string | null
+	/** The handler's declared package module path (for jobs and subscriptions). */
+	handlerPath: string | null
 }
 
 export const automationHandlerNotExportedReason =
@@ -73,6 +72,7 @@ export function declaredAutomationHandler(
 				found: Boolean(webhook),
 				declared: webhook?.execution ?? null,
 				exportKey: webhook ? normalizePackageExportKey(webhook.export) : null,
+				handlerPath: null,
 			}
 		}
 		case 'subscription': {
@@ -83,6 +83,7 @@ export function declaredAutomationHandler(
 				exportKey: subscription
 					? exportKeyForPath(exports, subscription.handler)
 					: null,
+				handlerPath: subscription ? subscription.handler : null,
 			}
 		}
 		case 'job': {
@@ -91,59 +92,20 @@ export function declaredAutomationHandler(
 				found: Boolean(job),
 				declared: job?.execution ?? null,
 				exportKey: job ? exportKeyForPath(exports, job.entry) : null,
+				handlerPath: job ? job.entry : null,
 			}
 		}
 	}
 }
 
-/** False for no setting and for an explicit cloud pin; both run on Kody cloud. */
+/**
+ * True when an automation routes through execution contexts: unset follows
+ * the acting person's chain, and any explicit setting other than a bare
+ * `{ context: "cloud" }` pin routes through contexts.
+ */
 export function automationExecutionUsesContext(
 	setting: AutomationExecution | null,
-): setting is AutomationExecution {
-	if (!setting) return false
+): boolean {
+	if (!setting) return true
 	return !(setting.context === 'cloud' && !setting.requires?.length)
-}
-
-/**
- * Publish check: every declared automation whose own `execution` routes it to
- * a context but whose handler no context can import. Such a run always fails.
- */
-export function contextAutomationsWithoutExportedHandler(
-	manifest: AutomationManifest,
-): Array<string> {
-	const targets: Array<{
-		kind: DeclaredAutomationKind
-		name: string
-		field: string
-	}> = [
-		...Object.keys(manifest.kody.jobs ?? {}).map((name) => ({
-			kind: 'job' as const,
-			name,
-			field: `kody.jobs.${name}`,
-		})),
-		...(manifest.kody.webhooks ?? []).map((webhook, index) => ({
-			kind: 'webhook' as const,
-			name: webhook.name,
-			field: `kody.webhooks[${index}] ("${webhook.name}")`,
-		})),
-		...Object.keys(manifest.kody.subscriptions ?? {}).map((topic) => ({
-			kind: 'subscription' as const,
-			name: topic,
-			field: `kody.subscriptions[${JSON.stringify(topic)}]`,
-		})),
-	]
-	return targets.flatMap((target) => {
-		const handler = declaredAutomationHandler(manifest, target)
-		if (handler.exportKey !== null) return []
-		if (
-			!automationExecutionUsesContext(
-				parseAutomationExecution(handler.declared),
-			)
-		) {
-			return []
-		}
-		return [
-			`${target.field} asks for an execution context, but ${automationHandlerNotExportedReason} and every run would fail. ${automationHandlerNotExportedFix}`,
-		]
-	})
 }

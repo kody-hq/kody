@@ -205,6 +205,12 @@ export const localExecutePackageGraphOperationDefinitions: Record<
 							actorUserId: ctx.callerContext.request?.actor?.userId ?? null,
 							code,
 							request: ctx.callerContext.request,
+							...(ctx.principal.kind === 'execution-context-run' &&
+							ctx.principal.automationHandler
+								? {
+										internalAutomationHandler: ctx.principal.automationHandler,
+									}
+								: {}),
 						}),
 				)
 				assertClientCanLoadPackageGraph({

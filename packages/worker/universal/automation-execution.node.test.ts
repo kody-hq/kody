@@ -6,8 +6,14 @@ import {
 	emptyAutomationExecutionForm,
 } from './automation-execution.ts'
 
-test('cloud form saves an explicit cloud setting that loads back as cloud', () => {
-	expect(automationExecutionFromForm(emptyAutomationExecutionForm())).toEqual({
+test('default form saves null and cloud form saves an explicit cloud setting', () => {
+	expect(automationExecutionFromForm(emptyAutomationExecutionForm())).toBeNull()
+	expect(
+		automationExecutionFromForm({
+			...emptyAutomationExecutionForm(),
+			mode: 'cloud',
+		}),
+	).toEqual({
 		context: 'cloud',
 	})
 	expect(automationExecutionFormFrom({ context: 'cloud' })).toMatchObject({
@@ -51,7 +57,7 @@ test('chain form keeps order, caps at eight contexts, and puts cloud last', () =
 })
 
 test('describes settings in plain words', () => {
-	expect(describeAutomationExecution(null)).toBe('Kody cloud')
+	expect(describeAutomationExecution(null)).toBe('Follows your chain')
 	expect(
 		describeAutomationExecution({ context: 'id-1' }, () => 'Studio Mac'),
 	).toBe('Studio Mac only · fails when offline')

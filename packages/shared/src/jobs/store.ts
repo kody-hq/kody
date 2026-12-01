@@ -28,6 +28,7 @@ import {
 	updateJobRowCallerContextJson,
 	type JobCountBySourceId,
 	type JobRow,
+	type JobRowsForUserOptions,
 } from './repo.ts'
 import type { JobRecord } from './types.ts'
 
@@ -56,7 +57,10 @@ export type JobsStore = {
 		callerContextJson: string
 	}): Promise<boolean>
 	getJobById(input: { userId: string; jobId: string }): Promise<JobRow | null>
-	listJobsForUser(input: { userId: string }): Promise<Array<JobRow>>
+	/** Soonest first. Options filter to runnable jobs and page in SQL. */
+	listJobsForUser(
+		input: { userId: string } & JobRowsForUserOptions,
+	): Promise<Array<JobRow>>
 	listJobsPage(input: {
 		afterId: string | null
 		limit: number
@@ -203,7 +207,8 @@ export function createD1JobsStore(db: D1Database): JobsStore {
 		},
 		updateJob: (input) => updateJobRow({ db, ...input }),
 		getJobById: (input) => getJobRowById(db, input.userId, input.jobId),
-		listJobsForUser: (input) => listJobRowsByUserId(db, input.userId),
+		listJobsForUser: ({ userId, ...options }) =>
+			listJobRowsByUserId(db, userId, options),
 		listJobsPage: (input) => listJobRowsPage(db, input),
 		listDueJobs: (input) => listDueJobRows(db, input.userId, input.nowIso),
 		getNextRunnableJob: (input) =>

@@ -229,7 +229,9 @@ function readMetadataString(
 	return typeof value === 'string' && value.trim() ? value : null
 }
 
-function toListItem(run: RunRecord): AccountActivityRunListItem {
+export function toActivityRunListItem(
+	run: RunRecord,
+): AccountActivityRunListItem {
 	return {
 		id: run.id,
 		surface: run.surface,
@@ -258,7 +260,7 @@ async function toDetail(
 	serverTiming?: Array<ServerTimingEntry>,
 ): Promise<AccountActivityRunDetail> {
 	return {
-		...toListItem(run),
+		...toActivityRunListItem(run),
 		kodyId: run.kodyId,
 		sourceId: run.sourceId,
 		publishedCommit: run.publishedCommit,
@@ -286,7 +288,7 @@ async function toDetail(
 	}
 }
 
-function summarySince(now: Date) {
+export function activitySummarySince(now: Date) {
 	return new Date(now.getTime() - accountActivitySummaryWindowMs).toISOString()
 }
 
@@ -315,7 +317,7 @@ export async function loadAccountActivityData(input: {
 		triageFilter,
 		cursor,
 	} = input
-	const since = summarySince(now)
+	const since = activitySummarySince(now)
 
 	const [summary, page, selectedRecord, toggleChanges, packageAppPerformance] =
 		await Promise.all([
@@ -374,7 +376,7 @@ export async function loadAccountActivityData(input: {
 			resolved: summary.resolved,
 			running: summary.running,
 		},
-		runs: page.runs.map(toListItem),
+		runs: page.runs.map(toActivityRunListItem),
 		nextCursor: page.nextCursor,
 		selectedRun: selectedRecord
 			? await toDetail(

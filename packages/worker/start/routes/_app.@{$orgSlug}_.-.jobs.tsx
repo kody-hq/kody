@@ -16,16 +16,24 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/jobs')({
 		orgScope: { section: 'jobs' },
 		presentationSearchKeys: ['q', 'view'],
 	},
-	validateSearch: collectionSearch,
+	validateSearch: (search: Record<string, unknown>) => {
+		const page = Number(search.page)
+		return {
+			...collectionSearch(search),
+			page: Number.isInteger(page) && page > 1 ? page : undefined,
+		}
+	},
 	search: { middlewares: [stripSearchParams({ view: 'active' })] },
 	loaderDeps: ({ search }) => ({
 		selected: search.selected,
+		page: search.page,
 	}),
 	beforeLoad: ({ params, search }) => ({
 		pageQueryInput: {
 			orgSlug: params.orgSlug,
 			jobId: undefined,
 			selected: search.selected,
+			page: search.page,
 		},
 	}),
 	shouldReload: ({ context }) => !context.inPlaceNavigation,

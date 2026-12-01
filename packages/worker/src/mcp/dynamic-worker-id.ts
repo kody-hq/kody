@@ -7,9 +7,29 @@ export const dynamicWorkerIdPrefix = 'kody-'
 
 /**
  * Sandbox-contract / cache-key version. Bump only when the executor harness
- * or LOADER identity contract changes — not on every parent commit.
+ * or LOADER identity contract changes (not on every parent commit).
  */
 export const dynamicWorkerCacheKeyVersion = 7
+
+/**
+ * In-worker runtime security version for executor Dynamic Workers.
+ * Bump only when a security-relevant change must evict already-loaded
+ * isolates; ordinary runtime/harness changes keep warm isolates alive.
+ */
+export const dynamicWorkerRuntimeVersion = 1
+
+/**
+ * In-worker runtime security version for package app Dynamic Workers.
+ * Bump only when a security-relevant change must evict already-loaded
+ * package app isolates.
+ */
+export const packageAppRuntimeVersion = 1
+
+/**
+ * Billing / cap version for {@link createPackageAppBillingId}. Bump only
+ * when the package app billing identity contract itself changes.
+ */
+export const packageAppBillingKeyVersion = 1
 
 export type DynamicWorkerIdOptions = {
 	compatibilityDate: string
@@ -40,9 +60,13 @@ export async function createStableDynamicWorkerId(input: {
 	storageContext: StorageContext | null
 	workerOptions: DynamicWorkerIdOptions
 	cacheKeyVersion?: number
+	runtimeVersion?: number
 }) {
 	const hash = sha256CanonicalJsonBase64Url({
 		version: input.cacheKeyVersion ?? dynamicWorkerCacheKeyVersion,
+		...(input.runtimeVersion !== undefined
+			? { runtimeVersion: input.runtimeVersion }
+			: {}),
 		binding: 'LOADER',
 		userId: input.userId,
 		storageContext: input.storageContext,
@@ -88,6 +112,35 @@ export async function createDynamicWorkerBillingId(input: {
 		modules: input.userModules,
 	})
 	return `${dynamicWorkerIdPrefix}${hash.slice(0, 43)}`
+}
+
+/**
+ * Key for unique-worker-day billing on package apps.
+ *
+ * Built only from what the package owner controls: owner, storage context,
+ * package id, published commit, and the user's own modules. Mount, origin,
+ * org slug, app_fetch vs browser surface, compat settings, and Kody runtime
+ * or harness modules are excluded so deploys and multi-mount traffic do not
+ * mint extra billed units for unchanged user code.
+ * Permanent: a platform billing identity contract, not a legacy path.
+ */
+export async function createPackageAppBillingId(input: {
+	userId: string
+	storageContext: StorageContext | null
+	packageId: string
+	publishedCommit: string
+	userModules: WorkerLoaderModules
+}) {
+	const hash = sha256CanonicalJsonBase64Url({
+		version: packageAppBillingKeyVersion,
+		binding: 'APP_LOADER:billing',
+		userId: input.userId,
+		storageContext: input.storageContext,
+		packageId: input.packageId,
+		publishedCommit: input.publishedCommit,
+		modules: input.userModules,
+	})
+	return `package-app-${hash.slice(0, 43)}`
 }
 
 /**

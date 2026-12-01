@@ -18,6 +18,13 @@ import {
 	type ProbeEvent,
 	type RouteMeasurement,
 } from './analysis.ts'
+import {
+	describeOverBudget,
+	formatDepthTable,
+	measureRouteDepths,
+	overBudget,
+	readRoutes,
+} from './round-trip-budget.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const usage = `Usage: npm run app-perf -- <command> [options]
@@ -29,6 +36,8 @@ const usage = `Usage: npm run app-perf -- <command> [options]
             <before.json> <after.json>
   nav       Requests sent on hover and on click, and click-to-URL time, in Chromium
             <path> <path> [...]   links are followed in order from the first path
+  budget    Sequential round-trip depth per route against tools/app-perf/round-trip-budget.ts
+            --org <slug> [--package <org>/<name>] [--routes <file>]
   bundle    Gzip size of what every page downloads, and what a route chunk adds
             [--assets dist/client/assets] [--max-entry-kb <n>] [chunk-name-part ...]
 
@@ -54,29 +63,6 @@ async function readCookie(file: string, origin: string) {
 	return session.cookieHeader
 }
 
-async function readRoutes(
-	file: string,
-	values: Record<string, string | undefined>,
-) {
-	const routes: Array<{ path: string; anonymous: boolean }> = []
-	for (const raw of (await readFile(file, 'utf8')).split('\n')) {
-		const line = raw.trim()
-		if (!line || line.startsWith('#')) continue
-		let skipped = false
-		const filled = line.replace(/\{(\w+)\}/g, (_match, name: string) => {
-			const value = values[name]
-			if (!value) skipped = true
-			return value ?? ''
-		})
-		if (skipped) continue
-		routes.push({
-			path: filled.replace(/^!/, ''),
-			anonymous: filled.startsWith('!'),
-		})
-	}
-	return routes
-}
-
 async function dumpProbe(origin: string) {
 	const response = await fetch(`${origin}/__perf/dump`)
 	if (!response.headers.get('content-type')?.includes('application/json')) {
@@ -88,6 +74,31 @@ async function dumpProbe(origin: string) {
 		url: string
 		events: Array<ProbeEvent>
 	}>
+}
+
+async function budget(options: Options, argv: Array<string>) {
+	const { values } = parseArgs({
+		args: argv,
+		options: {
+			org: { type: 'string' },
+			package: { type: 'string' },
+			routes: { type: 'string', default: path.join(here, 'routes.txt') },
+		},
+	})
+	if (!values.org) throw new Error('budget needs --org <slug>.')
+	const results = await measureRouteDepths({
+		origin: options.origin,
+		cookie: await readCookie(options.cookieFile, options.origin),
+		routes: await readRoutes(values.routes, {
+			org: values.org,
+			package: values.package,
+		}),
+	})
+	console.log(formatDepthTable(results))
+	const over = overBudget(results)
+	if (over.length === 0) return
+	console.error(describeOverBudget(over))
+	process.exitCode = 1
 }
 
 async function ssr(options: Options, argv: Array<string>) {
@@ -352,6 +363,7 @@ export async function main(argv = process.argv.slice(2)) {
 	if (command === 'compare') return compare(rest)
 	if (command === 'nav') return nav(options, rest)
 	if (command === 'bundle') return bundle(rest)
+	if (command === 'budget') return budget(options, rest)
 	console.log(usage)
 	if (command && command !== 'help') process.exitCode = 1
 }

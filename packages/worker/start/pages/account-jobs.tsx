@@ -41,6 +41,7 @@ import {
 	type AccountJobsMessageTone,
 } from './account-jobs-shared.ts'
 import { WorkspaceScopeNotice } from '../components/workspace-scope-notice.tsx'
+import { SiteLink } from '../components/site-link.tsx'
 import {
 	AccountManagementMessage,
 	AccountManagementShell,
@@ -252,6 +253,7 @@ export function AccountJobsPage({
 		filteredCount: filteredJobs.length,
 		view,
 		search,
+		page: payload.page,
 	})
 	const detail =
 		selectedJob && selectedJob.id === selectedId ? selectedJob : null
@@ -405,6 +407,20 @@ export function AccountJobsPage({
 							: null
 				}
 			/>
+			{payload.page > 1 || payload.hasNextPage ? (
+				<nav aria-label="Jobs pages" css={{ display: 'flex', gap: '1rem' }}>
+					{payload.page > 1 ? (
+						<SiteLink href={jobsPageHref(currentHref, payload.page - 1)}>
+							Previous {payload.pageSize} jobs
+						</SiteLink>
+					) : null}
+					{payload.hasNextPage ? (
+						<SiteLink href={jobsPageHref(currentHref, payload.page + 1)}>
+							Next {payload.pageSize} jobs
+						</SiteLink>
+					) : null}
+				</nav>
+			) : null}
 		</AccountManagementShell>
 	)
 }
@@ -422,4 +438,12 @@ function optimisticJobs(
 		jobs: data.jobs.map(update),
 		selectedJob: data.selectedJob && update(data.selectedJob),
 	}
+}
+
+function jobsPageHref(currentHref: string, page: number) {
+	const url = new URL(currentHref, 'http://localhost')
+	url.searchParams.delete('selected')
+	if (page > 1) url.searchParams.set('page', String(page))
+	else url.searchParams.delete('page')
+	return `${url.pathname}${url.search}`
 }
