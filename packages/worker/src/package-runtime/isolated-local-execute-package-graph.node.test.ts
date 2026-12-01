@@ -459,7 +459,7 @@ export default async () => [${exportsImported.join(', ')}]`
 	expect(error.code).toBe('package_graph_too_large')
 	expect(error.message).toContain('@acme/hub')
 	expect(error.message).toContain('35.5 MiB of module text')
-	expect(error.message).toContain('32.0 MiB limit')
+	expect(error.message).toContain('(32.0 MiB of module text, 30.0 MiB gzipped)')
 	expect(error.message).toContain(
 		'.__kody_packages__/pkg-hub/.__published_bundle__/alpha/index.js (8.9 MiB)',
 	)
@@ -467,6 +467,8 @@ export default async () => [${exportsImported.join(', ')}]`
 	expect(error.details).toEqual({
 		byteSize: expect.any(Number),
 		limitBytes: maxServedGraphBytes,
+		gzippedByteSize: expect.any(Number),
+		gzippedLimitBytes: 30 * 1024 * 1024,
 		largestModules: expect.arrayContaining(
 			exportsImported.map((name) => ({
 				name: `.__kody_packages__/pkg-hub/.__published_bundle__/${name}/index.js`,

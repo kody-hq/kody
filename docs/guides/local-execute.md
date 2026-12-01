@@ -245,10 +245,11 @@ directly.
   runtime or the account UI.
 - Package-graph prep that exceeds the throwaway isolate's memory or CPU returns
   `400 package_graph_resource_limit` (the error names the packages). A graph
-  over 32 MiB of module text returns `400 package_graph_too_large` with its
-  size, the limit, and its largest modules; each imported export carries its own
-  published bundle, so import only the exports the run needs. A served graph
-  missing a reachable static relative import is `500 internal_error`. See
+  over 32 MiB of module text (or 30 MiB gzipped) returns
+  `400 package_graph_too_large` with its size, the limit, and its largest
+  modules; each imported export carries its own published bundle, so import only
+  the exports the run needs. A served graph missing a reachable static relative
+  import is `500 internal_error`. See
   [Open API architecture](../contributing/architecture/open-api.md).
 - The module imports `kody:@…`. Keep `--local`.
 - Auth priority for `--local` (and every other command): `--token` /

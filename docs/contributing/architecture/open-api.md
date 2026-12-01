@@ -244,7 +244,7 @@ module and does not silently hop to `kody.execute`. See
   Isolate memory or CPU limits fail only that request with
   `400 package_graph_resource_limit`. The isolate answers with the graph gzipped
   (the bytes the cache stores), so no graph crosses Durable Object RPC as one
-  large value. A graph over 32 MiB of module text fails with
+  large value. A graph over 32 MiB of module text, or 30 MiB gzipped, fails with
   `400 package_graph_too_large` (size, limit, largest modules in `details`),
   because the API isolate decodes, signs, and re-serializes the whole graph. A
   graph is served only when every reachable static relative import names a

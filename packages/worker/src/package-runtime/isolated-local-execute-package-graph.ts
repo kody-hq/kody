@@ -17,8 +17,8 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
  *    A build that exceeds the isolate's memory or CPU limits fails only its
  *    own request, with an error that names the packages.
  * 4. The isolate answers with the graph gzipped, the bytes the cache
- *    stores. Durable Object RPC caps one value at 32 MiB, and graph module
- *    text repeats enough that gzip keeps it far below that.
+ *    stores. Durable Object RPC caps one value at 32 MiB, so the isolate
+ *    refuses a graph whose gzipped bytes would not fit.
  * 5. The API isolate stores the gzipped graph under the key. KV caches a
  *    missing key where it was read, so a write from the Durable Object's
  *    location stayed invisible to the next reads here for up to a minute.
@@ -72,6 +72,8 @@ const maxCachedGraphBytes = 20 * 1024 * 1024
  * 128 MB isolate every other API request shares.
  */
 export const maxServedGraphBytes = 32 * 1024 * 1024
+/** Headroom below the 32 MiB Durable Object RPC value cap. */
+const maxGzippedGraphBytes = 30 * 1024 * 1024
 const largestModulesListed = 5
 
 const unsignedGraphSchema = z.object({
@@ -414,6 +416,7 @@ function formatMiB(bytes: number) {
  */
 export function assertPackageGraphWithinServedLimit(
 	graph: UnsignedLocalExecutePackageGraph,
+	gzippedByteSize: number,
 ) {
 	const encoder = new TextEncoder()
 	const sizes = graph.modules.map((module) => ({
@@ -424,14 +427,20 @@ export function assertPackageGraphWithinServedLimit(
 				: (module.wasm.base64?.length ?? 0),
 	}))
 	const byteSize = sizes.reduce((total, module) => total + module.byteSize, 0)
-	if (byteSize <= maxServedGraphBytes) return
+	if (
+		byteSize <= maxServedGraphBytes &&
+		gzippedByteSize <= maxGzippedGraphBytes
+	) {
+		return
+	}
 	const largestModules = sizes
 		.sort((left, right) => right.byteSize - left.byteSize)
 		.slice(0, largestModulesListed)
 	throw new LocalExecutePackageGraphError(
 		'package_graph_too_large',
 		`The local execute package graph for ${packageNamesForImports(graph.imports).join(', ')} ` +
-			`is ${formatMiB(byteSize)} of module text, over the ${formatMiB(maxServedGraphBytes)} limit for one graph. ` +
+			`is ${formatMiB(byteSize)} of module text (${formatMiB(gzippedByteSize)} gzipped), over the limit for one graph ` +
+			`(${formatMiB(maxServedGraphBytes)} of module text, ${formatMiB(maxGzippedGraphBytes)} gzipped). ` +
 			`Largest modules: ${largestModules
 				.map((module) => `${module.name} (${formatMiB(module.byteSize)})`)
 				.join(', ')}. ` +
@@ -443,6 +452,8 @@ export function assertPackageGraphWithinServedLimit(
 			details: {
 				byteSize,
 				limitBytes: maxServedGraphBytes,
+				gzippedByteSize,
+				gzippedLimitBytes: maxGzippedGraphBytes,
 				largestModules,
 			},
 		},
@@ -490,8 +501,8 @@ export async function runIsolatedLocalExecutePackageGraphBuild(
 						: {}),
 				}),
 		)
-		assertPackageGraphWithinServedLimit(graph)
 		gzippedGraph = await gzipPackageGraph(graph)
+		assertPackageGraphWithinServedLimit(graph, gzippedGraph.byteLength)
 	} catch (error) {
 		if (error instanceof LocalExecutePackageGraphError) {
 			return {
