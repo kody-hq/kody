@@ -456,8 +456,10 @@ admin. `defineCapability` adds two steps when `shouldDeferSiteAccessToActor`
 
 Both steps live in
 `packages/worker/src/mcp/capabilities/triggered-site-access.ts`. Interactive
-calls skip those two steps and use the usual role check. Package app visitors
-carry no site roles and are refused on the caller role check.
+calls skip those two steps and use the usual role check. A package app caller
+carries no site roles. With a publisher profile it takes the deferred path above
+(the publisher's live role plus the profile's site-role grant). Without one it
+is refused on the caller role check.
 
 API tokens carry org-permission scopes (`org:execute`, `package:read`, …).
 `authorize` step 4 narrows the compiled role by `credential.scopes`. There is no
