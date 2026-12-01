@@ -21,7 +21,7 @@ import { seedStableUserIdFromEmail } from '../seed-sql.ts'
 
 const usage = `Usage: node tools/app-perf/seed-large-account.ts [--email kody@example.com]
   [--packages 200] [--jobs 70] [--runs 2000] [--ledger 25000] [--projections 600]
-  [--persist-to .wrangler/state] [--skip-run-log]`
+  [--persist-to .wrangler/state] [--wrangler-env production] [--skip-run-log]`
 
 export type LargeAccountShape = {
 	packages: number
@@ -231,7 +231,12 @@ export function seedRunLog(input: {
 	db.exec('COMMIT')
 }
 
-function runSql(input: { binding: string; sql: string; persistTo: string }) {
+function runSql(input: {
+	binding: string
+	sql: string
+	persistTo: string
+	wranglerEnv: string
+}) {
 	const dir = mkdtempSync(path.join(tmpdir(), 'kody-perf-seed-'))
 	try {
 		const file = path.join(dir, 'seed.sql')
@@ -246,9 +251,12 @@ function runSql(input: { binding: string; sql: string; persistTo: string }) {
 				'--persist-to',
 				input.persistTo,
 				'--env',
-				'production',
+				input.wranglerEnv,
 				'--config',
-				'packages/worker/wrangler.jsonc',
+				// Local migrations apply JOBS_DB from the jobs worker config.
+				input.binding === 'JOBS_DB'
+					? 'packages/jobs-worker/wrangler.jsonc'
+					: 'packages/worker/wrangler.jsonc',
 				'--file',
 				file,
 			],
@@ -285,6 +293,7 @@ async function main() {
 			ledger: { type: 'string', default: '25000' },
 			projections: { type: 'string', default: '600' },
 			'persist-to': { type: 'string', default: '.wrangler/state' },
+			'wrangler-env': { type: 'string', default: 'production' },
 			'skip-run-log': { type: 'boolean', default: false },
 			help: { type: 'boolean', default: false },
 		},
@@ -310,15 +319,18 @@ async function main() {
 	}
 	const ownerId = seedStableUserIdFromEmail(values.email)
 	const persistTo = values['persist-to']
+	const wranglerEnv = values['wrangler-env']
 	const now = new Date()
 	runSql({
 		binding: 'APP_DB',
 		persistTo,
+		wranglerEnv,
 		sql: buildLargeAccountAppSql({ ownerId, shape, now }),
 	})
 	runSql({
 		binding: 'JOBS_DB',
 		persistTo,
+		wranglerEnv,
 		sql: buildLargeAccountJobsSql({ ownerId, shape, now }),
 	})
 	console.log(
