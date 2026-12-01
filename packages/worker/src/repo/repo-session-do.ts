@@ -4591,11 +4591,19 @@ class RepoSessionBase extends DurableObject<Env> {
 			})
 		}
 		await this.attachHeadToSessionBranch(sessionBranch)
+		const lockedPackage =
+			source.entity_kind === 'package' && input.promotePublished !== false
+				? await loadLockedSavedPackage({
+						db: this.env.APP_DB,
+						userId: input.userId,
+						packageId: source.entity_id,
+					})
+				: null
 		const sessionCommitMessage =
 			input.commitMessage?.trim() || `Publish repo session ${input.sessionId}`
 		// A re-run of a paused publish must publish the commit it paused on, so
 		// it never mints a new history-replacing commit.
-		const sessionHeadCommit =
+		let sessionHeadCommit =
 			(await this.commitIfDirty(
 				sessionCommitMessage,
 				replaceHistory &&
@@ -4604,6 +4612,56 @@ class RepoSessionBase extends DurableObject<Env> {
 					? { replaceHistory: true }
 					: undefined,
 			)) ?? (await this.getHeadCommit())
+		if (lockedPackage && sessionHeadCommit) {
+			const sourceHead = await withDeadline(
+				{
+					label: 'artifacts.source_head',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => resolveArtifactSourceHead(this.env, source.repo_id),
+			)
+			if (!sourceHead.commit) {
+				throw new Error('Protected package default branch has no tip.')
+			}
+			const { git, http } = await loadIsomorphicGit()
+			const auth = buildArtifactsGitAuth({ token: sessionAccess.token })
+			const { fetchHead } = await withDeadline(
+				{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+				() =>
+					git.fetch({
+						fs: this.rawGitFileSystem,
+						http,
+						dir: repoSessionWorkspacePrefix,
+						remote: 'origin',
+						ref: sourceHead.branch,
+						singleBranch: true,
+						onAuth() {
+							return auth
+						},
+					}),
+			)
+			if (!fetchHead) {
+				throw new Error(
+					`Protected package default branch "${sourceHead.branch}" could not be fetched.`,
+				)
+			}
+			const descendsFromDefaultBranch = await git.isDescendent({
+				fs: this.rawGitFileSystem,
+				dir: repoSessionWorkspacePrefix,
+				oid: sessionHeadCommit,
+				ancestor: fetchHead,
+			})
+			if (!descendsFromDefaultBranch) {
+				sessionHeadCommit = await git.commit({
+					fs: this.rawGitFileSystem,
+					dir: repoSessionWorkspacePrefix,
+					message: sessionCommitMessage,
+					author: sessionCommitAuthor,
+					parent: [fetchHead],
+					allowEmpty: true,
+				})
+			}
+		}
 		if (
 			input.expectedHeadCommit !== undefined &&
 			(sessionHeadCommit ?? sessionRow.base_commit) !== input.expectedHeadCommit
@@ -4666,14 +4724,6 @@ class RepoSessionBase extends DurableObject<Env> {
 					.join('\n\n') || null
 			const withCredentialNotice = (message: string) =>
 				credentialNotice ? `${message}\n\n${credentialNotice}` : message
-			const lockedPackage =
-				source.entity_kind === 'package' && input.promotePublished !== false
-					? await loadLockedSavedPackage({
-							db: this.env.APP_DB,
-							userId: input.userId,
-							packageId: source.entity_id,
-						})
-					: null
 			// The pause runs before the source branch moves, so the published commit
 			// stays at HEAD and new sessions open as usual. The session (and its
 			// pushed branch) holds the paused commit until approval re-runs it. A

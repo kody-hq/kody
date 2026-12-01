@@ -36,6 +36,20 @@ import {
 	setCommonSessionFixtures,
 } from '#worker/test-support/repo-session-do.ts'
 
+const mockIsDescendent = vi.hoisted(() => vi.fn(async () => true))
+const mockLoadLockedSavedPackage = vi.hoisted(() =>
+	vi.fn(async (_input: unknown): Promise<unknown> => null),
+)
+
+vi.mock(
+	'#worker/package-registry/package-publish-lock.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<object>()),
+		loadLockedSavedPackage: (...args: Array<unknown>) =>
+			mockLoadLockedSavedPackage(...args),
+	}),
+)
+
 vi.mock('cloudflare:workers', async (importOriginal) => {
 	const actual = await importOriginal<typeof CloudflareWorkers>()
 	return {
@@ -136,6 +150,8 @@ vi.mock('./isomorphic-git-lazy.ts', () => ({
 				mockModule.rawCommit(...args),
 			readBlob: mockModule.readBlob,
 			fetch: mockModule.rawFetch,
+			isDescendent: (...args: Parameters<typeof git.isDescendent>) =>
+				mockIsDescendent(...args),
 			merge: mockModule.rawMerge,
 			checkout: mockModule.rawCheckout,
 			resolveRef: (...args: Parameters<typeof git.resolveRef>) =>
@@ -1785,6 +1801,95 @@ test('publishSession restores its in-flight count when a publish throws', async 
 		repo.publishSession({ ...session, force: true }),
 	).resolves.toMatchObject({ status: 'ok', publishedCommit: 'commit-next' })
 	expect(internals.publishesInFlight).toBe(0)
+})
+
+test('protected overwrite commit is parented on the current default branch', async () => {
+	consoleWarn.mockImplementation(() => {})
+	consoleError.mockImplementation(() => {})
+	const priorCommit = 'commit-with-canary'
+	preparePublish(priorCommit, {
+		'package.json': userPackageJson,
+		'src/index.ts': 'export const ready = true\n',
+		'.git/config': '',
+	})
+	mockModule.getEntitySourceById.mockResolvedValue(
+		sourceRow({
+			entity_kind: 'package',
+			entity_id: 'package-1',
+			repo_id: 'source-repo',
+			published_commit: priorCommit,
+		}),
+	)
+	mockModule.getRepoSessionById.mockResolvedValue(
+		sessionRow({
+			session_branch: 'sessions/sourcesync-canary',
+			base_commit: priorCommit,
+			last_checkpoint_commit: priorCommit,
+		}),
+	)
+	mockModule.loadPublishedSourceSnapshot.mockResolvedValue(
+		publishedSnapshot(
+			{
+				'package.json': userPackageJson,
+				'src/index.ts': 'export const prior = true\n',
+			},
+			{
+				repoId: 'source-repo',
+				publishedCommit: priorCommit,
+				createdAt: '2026-09-28T00:00:00.000Z',
+			},
+		),
+	)
+	mockLoadLockedSavedPackage.mockResolvedValueOnce({
+		id: 'package-1',
+		name: '@user/package',
+	})
+	mockModule.resolveArtifactSourceHead.mockResolvedValueOnce({
+		branch: 'main',
+		commit: 'commit-main',
+	})
+	mockModule.rawFetch.mockResolvedValueOnce({
+		defaultBranch: 'refs/heads/main',
+		fetchHead: 'commit-main',
+		fetchHeadDescription: "branch 'main' of origin",
+	} as never)
+	mockIsDescendent.mockResolvedValueOnce(false)
+	mockModule.rawCommit
+		.mockReset()
+		.mockImplementationOnce(async () => {
+			mockModule.gitState.headCommit = 'commit-orphan-root'
+			return 'commit-orphan-root'
+		})
+		.mockImplementationOnce(async () => {
+			mockModule.gitState.headCommit = 'commit-parented'
+			return 'commit-parented'
+		})
+	mockModule.git.push.mockImplementation(async (input) => {
+		const remoteRef =
+			(input as unknown as { remoteRef?: string }).remoteRef ?? input?.ref
+		if (remoteRef) {
+			mockModule.gitState.remoteRefs.set(
+				`refs/heads/${remoteRef}`,
+				mockModule.gitState.headCommit,
+			)
+		}
+		return { ok: true, refs: {} }
+	})
+
+	const result = await publish({ destructiveOverwriteConfirmed: true })
+
+	expect(result).toMatchObject({
+		status: 'merge_request_ready',
+		pendingCommit: 'commit-parented',
+	})
+	expect(mockModule.rawCommit).toHaveBeenNthCalledWith(
+		2,
+		expect.objectContaining({
+			message: 'Publish repo session session-1',
+			parent: ['commit-main'],
+			allowEmpty: true,
+		}),
+	)
 })
 
 test('confirmed destructive overwrite replaces history with an orphan root commit and deletes the session ref', async () => {
