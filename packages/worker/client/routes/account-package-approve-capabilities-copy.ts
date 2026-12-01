@@ -72,13 +72,6 @@ export const noCapabilitiesMessage =
 export type UnboundNeed =
 	AccountPackageApproveCapabilitiesLoaderData['unboundNeeds'][number]
 
-/** Whether the bound entries are only part of what the tree declares. */
-export function unboundNeedsIntro(hasBoundCredentials: boolean) {
-	return hasBoundCredentials
-		? 'It also declares these credentials, which nothing fills yet. Approving does not bind them.'
-		: 'It declares these credentials, but none has a credential bound yet. Approving does not bind them.'
-}
-
 function declaringDependency(item: { from?: string; via: Array<string> }) {
 	if (item.from) return item.from
 	return item.via.length > 1 ? (item.via.at(-1) ?? null) : null
@@ -218,7 +211,7 @@ export function storageSummary(entry: CapabilityEntry) {
 		: 'This package can save and read its own data.'
 }
 
-const credentialValuesNote = 'Credential values never appear here.'
+const credentialValuesNote = 'Credential values are never shown.'
 
 function sentence(text: string) {
 	const trimmed = text.trim()
@@ -229,19 +222,23 @@ function sentence(text: string) {
 /**
  * Page title and lead copy follow what is actually waiting. Public / internet
  * visibility is mentioned only when a went_public request is pending or the
- * page is the capability-set pin for internet-visible serving.
+ * page is the capability-set pin for internet-visible serving. A went_public
+ * request folded into the main Approve reads as that pin.
  */
 export function approveCapabilitiesPageCopy(
 	payload: AccountPackageApproveCapabilitiesLoaderData,
 ) {
 	const pending = payload.pendingApprovals
+	const unfolded = pending.filter(
+		(approval) => approval.id !== payload.goPublicRequestId,
+	)
 	const hasWentPublic = pending.some(
 		(approval) => approval.reason === 'went_public',
 	)
 	const hasCredentialNeeds = pending.some(
 		(approval) => approval.reason === 'credential_needs_changed',
 	)
-	if (pending.length > 0 && hasCredentialNeeds && !hasWentPublic) {
+	if (unfolded.length > 0 && hasCredentialNeeds && !hasWentPublic) {
 		const changeLines = pending.flatMap((approval) => approval.changes)
 		const what =
 			changeLines.length > 0
@@ -253,41 +250,59 @@ export function approveCapabilitiesPageCopy(
 			mentionInternet: false,
 		}
 	}
-	if (pending.length > 0 && hasWentPublic) {
+	if (unfolded.length > 0 && hasWentPublic) {
 		return {
 			title: 'Approve package changes',
 			description: hasCredentialNeeds
-				? `Review the credential and internet-visibility changes below. ${credentialValuesNote}`
+				? `Review the credential and internet-visibility changes, then approve each one. ${credentialValuesNote}`
 				: `Approving turns on internet-visible serving for this package. ${credentialValuesNote}`,
+			mentionInternet: true,
+		}
+	}
+	if (payload.goPublicRequestId) {
+		return {
+			title: 'Approve internet-visible capabilities',
+			description: payload.fingerprintMatchesApproval
+				? `Check what this package can use, then approve once. That turns on internet-visible serving. ${credentialValuesNote}`
+				: `Check what this package can use, then approve once. That records the capability set and turns on internet-visible serving. ${credentialValuesNote}`,
 			mentionInternet: true,
 		}
 	}
 	if (payload.package.isInternetVisible) {
 		return {
 			title: 'Approve internet-visible capabilities',
-			description: `${payload.package.name} is served on the public internet. Check what it can use before you re-approve. ${credentialValuesNote}`,
+			description: `${payload.package.name} is served on the public internet. Check what it can use, then approve once to record the capability set. ${credentialValuesNote}`,
 			mentionInternet: true,
 		}
 	}
 	return {
 		title: 'Approve internet-visible capabilities',
-		description: `Before ${payload.package.name} is served on the public internet, check what it can use. ${credentialValuesNote}`,
+		description: `Check what this package can use, then approve once to record the capability set it may use on the public internet. ${credentialValuesNote}`,
 		mentionInternet: true,
 	}
 }
 
-export function credentialsSectionIntro(input: {
+/** Heading of the decision bar: how many approvals wait on the owner. */
+export function decisionHeading(count: number) {
+	if (count === 0) return 'Nothing waits for you'
+	return count === 1 ? '1 decision waits' : `${String(count)} decisions wait`
+}
+
+/** Lede under "What this package may do". */
+export function capabilityListLede(input: {
 	isInternetVisible: boolean
 	mentionInternet: boolean
+	hasUnboundNeeds: boolean
 }) {
 	// Entries are the currently published capability set. On credential-needs-only
-	// review, do not attribute them to the paused publish (shown above) or imply
-	// they are already reachable via public requests.
-	if (!input.mentionInternet) {
-		return 'The previously published version can use these.'
-	}
-	if (input.isInternetVisible) {
-		return 'It is internet-visible, so requests from anyone can run code that uses these.'
-	}
-	return 'Once it is internet-visible, requests from anyone can run code that uses these.'
+	// review, do not attribute them to the paused publish or imply they are
+	// already reachable via public requests.
+	const lede = !input.mentionInternet
+		? 'The previously published version can use these.'
+		: input.isInternetVisible
+			? 'The published version has this access. It is internet-visible, so requests from anyone can run code that uses it.'
+			: 'The published version will have this access.'
+	return input.hasUnboundNeeds
+		? `${lede} Approving does not connect the credentials it still needs.`
+		: lede
 }
