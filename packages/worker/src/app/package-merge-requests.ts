@@ -11,7 +11,10 @@ import { buildMcpUserContextFromGrantProps } from '#worker/mcp-auth-user-context
 import { authorize, packageResource } from '#worker/authorization/authorize.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
-import { getSavedPackageById } from '#worker/package-registry/repo.ts'
+import {
+	getSavedPackageById,
+	getSavedPackageByIdInAnyOrg,
+} from '#worker/package-registry/repo.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import {
 	listArtifactServerRefs,
@@ -38,12 +41,18 @@ import { updatePackageCodemodRunItem } from '#worker/package-codemods/ledger.ts'
 import { decidePackagePushRef } from '#worker/repo/package-push-ref-policy.ts'
 import type { PackageMergeRequestResult } from '#worker/repo/package-merge-result.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
+import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { packageHrefFromScope } from '#universal/community-links.ts'
+import {
+	findProtectedMainOwnerPersonId,
+	migrateProtectedMainPackage,
+} from '#worker/repo/protected-main-migration.ts'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	loadOrgOwnerRecipientEmails,
 	loadOrgSlug,
+	loadOrgUsernameFallback,
 } from '#worker/orgs/owner-emails.ts'
 
 export class PackageMergeRequestError extends Error {
@@ -67,6 +76,125 @@ export class PackageMergeRequestError extends Error {
 	) {
 		super(message)
 		this.code = code
+	}
+}
+
+export async function runProtectedMainMigrationForPackage(input: {
+	env: Env
+	packageId: string
+	dryRun?: boolean
+}) {
+	try {
+		return await migrateProtectedMainPackage({
+			env: input.env,
+			packageId: input.packageId,
+			dryRun: input.dryRun === true,
+			openMergeRequest: async (requestInput) => {
+				const savedPackage = await getSavedPackageById(input.env.APP_DB, {
+					userId: requestInput.ownerUserId as OwnerId,
+					packageId: requestInput.packageId,
+				})
+				if (!savedPackage) {
+					throw new PackageMergeRequestError('Package not found.', 'not_found')
+				}
+				const ownerPersonId = await findProtectedMainOwnerPersonId(
+					input.env.APP_DB,
+					requestInput.ownerUserId,
+				)
+				let request: PackageMergeRequest
+				const existing = await getPackageMergeRequestForBranch(
+					input.env.APP_DB,
+					{
+						packageId: requestInput.packageId,
+						ownerUserId: requestInput.ownerUserId,
+						branch: requestInput.branch,
+					},
+				)
+				if (existing) {
+					await refreshPackageMergeRequestHead(input.env.APP_DB, {
+						id: existing.id,
+						packageId: existing.packageId,
+						ownerUserId: existing.ownerUserId,
+						headCommit: requestInput.headCommit,
+						baseCommit: requestInput.baseCommit,
+					})
+					await updatePackageMergeRequestDraft(input.env.APP_DB, {
+						id: existing.id,
+						packageId: existing.packageId,
+						ownerUserId: existing.ownerUserId,
+						title: requestInput.title,
+						description: requestInput.description,
+					})
+					request =
+						(await getPackageMergeRequest(input.env.APP_DB, {
+							id: existing.id,
+							packageId: existing.packageId,
+							ownerUserId: existing.ownerUserId,
+						})) ?? existing
+				} else {
+					try {
+						request = await openPackageMergeRequest({
+							env: input.env,
+							ownerUserId: requestInput.ownerUserId,
+							packageId: requestInput.packageId,
+							actorUserId: requestInput.actorUserId,
+							branch: requestInput.branch,
+							title: requestInput.title,
+							description: requestInput.description,
+							baseCommit: requestInput.baseCommit,
+						})
+					} catch (error) {
+						if (
+							!(error instanceof PackageMergeRequestError) ||
+							error.code !== 'permission_denied' ||
+							!ownerPersonId ||
+							ownerPersonId === requestInput.actorUserId
+						) {
+							throw error
+						}
+						request = await openPackageMergeRequest({
+							env: input.env,
+							ownerUserId: requestInput.ownerUserId,
+							packageId: requestInput.packageId,
+							actorUserId: ownerPersonId,
+							branch: requestInput.branch,
+							title: requestInput.title,
+							description: requestInput.description,
+							baseCommit: requestInput.baseCommit,
+						})
+					}
+				}
+				const fallbackUsername =
+					(await loadOrgUsernameFallback(
+						input.env.APP_DB,
+						requestInput.ownerUserId,
+					)) ??
+					(await loadOrgSlug(input.env.APP_DB, requestInput.ownerUserId)) ??
+					'packages'
+				return {
+					id: request.id,
+					url: await packageMergeRequestUrl({
+						env: input.env,
+						savedPackage,
+						ownerUserId: requestInput.ownerUserId,
+						fallbackUsername,
+						requestId: request.id,
+					}),
+				}
+			},
+		})
+	} catch (error) {
+		const savedPackage = await getSavedPackageByIdInAnyOrg(
+			input.env.APP_DB,
+			input.packageId,
+		)
+		return {
+			packageId: input.packageId,
+			ownerUserId: savedPackage?.userId ?? '',
+			sourceId: savedPackage?.sourceId ?? '',
+			outcome: 'failed' as const,
+			error: getErrorMessage(error),
+		}
 	}
 }
 
@@ -669,6 +797,7 @@ export async function openPackageMergeRequest(input: {
 	title: string
 	description?: string
 	codemodId?: string | null
+	baseCommit?: string | null
 }) {
 	const access = await loadPackageAccess({
 		...input,
@@ -700,7 +829,7 @@ export async function openPackageMergeRequest(input: {
 		packageId: input.packageId,
 		ownerUserId: access.savedPackage.userId,
 		branch,
-		baseCommit: git.head.commit,
+		baseCommit: input.baseCommit ?? git.head.commit,
 		headCommit: branchHead,
 		title: input.title.trim(),
 		description: input.description?.trim() ?? '',
@@ -1178,7 +1307,7 @@ export async function mergePackageMergeRequest(input: {
 					merger.email?.trim() ||
 					`${input.mergerUserId}@users.noreply.kody.com`,
 				via: input.via,
-				allowLockedPublish: input.via === 'website',
+				protectedMainMerge: input.via === 'website',
 				credentialNeedsApproved: input.credentialNeedsApproved === true,
 				requestUrl: url,
 			}),

@@ -96,7 +96,7 @@ export type PublishedCommitRefRepairResult = {
 
 type GitApi = Awaited<ReturnType<typeof loadIsomorphicGit>>
 
-type RemoteInspection = {
+export type RemoteInspection = {
 	remote: string
 	token: string
 	defaultBranch: string
@@ -129,7 +129,7 @@ export function isPublishedCommitAdvertised(input: {
 	)
 }
 
-async function inspectRemote(input: {
+export async function inspectRemote(input: {
 	env: Env
 	source: EntitySourceRow
 	publishedCommit: string
@@ -400,7 +400,7 @@ async function applyRepair(input: {
 		rebuildPackageArtifacts: false,
 		// Repair re-points the already published tree; a package lock blocks
 		// new content, not restoring what is already live.
-		allowLockedPublish: true,
+		restoringLiveTree: true,
 	})
 	await input.rebuildArtifacts({
 		sourceId: live.id,

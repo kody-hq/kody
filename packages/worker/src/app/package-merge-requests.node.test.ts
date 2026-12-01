@@ -113,7 +113,8 @@ vi.mock('cloudflare:workers', async (importOriginal) => ({
 	...(await importOriginal<object>()),
 	waitUntil: (...args: Array<unknown>) => callMock(mockModule.waitUntil, args),
 }))
-vi.mock('@sentry/cloudflare', () => ({
+vi.mock('@sentry/cloudflare', async (importOriginal) => ({
+	...(await importOriginal<object>()),
 	captureException: (...args: Array<unknown>) =>
 		callMock(mockModule.captureException, args),
 }))
@@ -416,7 +417,7 @@ test('locked agent merge returns owner guidance but website merge allows locked 
 	expect(mockModule.mergePackageRequest).toHaveBeenCalledWith(
 		expect.objectContaining({
 			via: 'website',
-			allowLockedPublish: true,
+			protectedMainMerge: true,
 			mergerUserId: 'owner-1',
 		}),
 	)
