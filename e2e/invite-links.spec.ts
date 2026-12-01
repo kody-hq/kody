@@ -144,6 +144,23 @@ test('addressed invite: listed and revocable on Members, accepted from Waiting',
 	await login({ email: owner.email, password: owner.password, mode: 'login' })
 	await page.goto(`/@${orgSlug}/-/members`)
 	await waitForClientHydration(page)
+
+	// Create and revoke an org member invite link from the default Invite link tab.
+	await page.getByTestId('org-invite-link-open-create').click()
+	const linkForm = page.getByTestId('org-invite-link-form')
+	await linkForm.getByLabel('Label (optional)').fill('Onboarding link')
+	await linkForm.getByText('Teams, domains, and use limit').click()
+	await linkForm.getByLabel('Allowed email domains').fill('acme.com')
+	await linkForm.getByTestId('org-invite-link-copy').click()
+	await expect(page.getByTestId('invite-link-url')).toBeVisible()
+	const createdRow = page
+		.getByTestId('org-invite-link')
+		.filter({ hasText: 'Onboarding link' })
+	await expect(createdRow).toContainText('Domains acme.com')
+	await createdRow.getByRole('button', { name: 'Revoke' }).click()
+	await expect(createdRow).toHaveCount(0)
+
+	await page.getByRole('tab', { name: 'Email or username' }).click()
 	const form = page.getByTestId('org-invite-form')
 	for (const invitee of [recipient.email, `nobody-${runId}@example.com`]) {
 		await form.getByLabel('Email or username').fill(invitee)
