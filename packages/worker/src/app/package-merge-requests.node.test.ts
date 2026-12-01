@@ -644,6 +644,28 @@ test('merge uses the refreshed default-branch pin after another request advances
 	)
 })
 
+test('finish-publishing retry preserves the stored base when main equals the merge', async () => {
+	mockModule.resolveArtifactDefaultBranchHead.mockResolvedValue({
+		commit: 'merge-1',
+		defaultBranch: 'main',
+	})
+	const env = testEnv()
+
+	await mergePackageMergeRequest({
+		env,
+		packageId: 'package-1',
+		requestId: 'mr-1',
+		ownerUserId: 'owner-1',
+		mergerUserId: 'owner-1',
+		via: 'website',
+		expectedHeadCommit: 'head-1',
+		expectedBaseCommit: 'merge-1',
+	})
+
+	const resolveInput = mockModule.resolvePackageMergeRequest.mock.calls[0]?.[1]
+	expect(resolveInput).not.toHaveProperty('baseCommit')
+})
+
 test('website merge acknowledges an upstream commit contained in the merged tree', async () => {
 	const env = testEnv()
 	mockModule.savedPackage.lockedAt = '2026-01-01T00:00:00.000Z'

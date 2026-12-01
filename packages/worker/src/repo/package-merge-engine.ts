@@ -570,7 +570,9 @@ export async function runPackageMergeEngine(input: {
 		status: 'merged',
 		resolvedByUserId: request.mergerUserId,
 		mergedCommit: candidateCommit,
-		baseCommit: request.expectedBaseCommit,
+		...(request.expectedBaseCommit !== candidateCommit
+			? { baseCommit: request.expectedBaseCommit }
+			: {}),
 	})
 	if (!requestResolved) {
 		throw new Error(

@@ -462,6 +462,30 @@ test('merge resolves the request before deleting its topic branch', async () => 
 	)
 })
 
+test('finish-publishing retry preserves the stored base when main equals candidate', async () => {
+	setFreshRefs()
+	mockModule.candidate = 'base-1'
+	const env = { APP_DB: {} } as Env
+
+	await runPackageMergeEngine({
+		env,
+		request: baseRequest,
+		publish: async ({ beforeFinalize, commit }) => {
+			await beforeFinalize()
+			return {
+				status: 'published',
+				previous_commit: 'base-1',
+				published_commit: commit,
+				manifest: {} as never,
+				checks: [],
+			} as never
+		},
+	})
+
+	const resolveInput = mockModule.resolvePackageMergeRequest.mock.calls[0]?.[1]
+	expect(resolveInput).not.toHaveProperty('baseCommit')
+})
+
 test('merge keeps a topic branch that advanced after the reviewed head', async () => {
 	const result = await runPackageMergeEngine({
 		env: { APP_DB: {} } as Env,

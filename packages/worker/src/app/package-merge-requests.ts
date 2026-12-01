@@ -1464,7 +1464,9 @@ export async function mergePackageMergeRequest(input: {
 			status: 'merged',
 			resolvedByUserId: input.mergerUserId,
 			mergedCommit: result.merged_commit,
-			baseCommit: input.expectedBaseCommit,
+			...(input.expectedBaseCommit !== result.merged_commit
+				? { baseCommit: input.expectedBaseCommit }
+				: {}),
 		})
 		const merged = await getPackageMergeRequest(input.env.APP_DB, {
 			id: request.id,
