@@ -29,7 +29,6 @@ function sampleLink(
 test('renders unified Invite people panel with tabs, top Create invite link action, and compact link rows', async () => {
 	const html = await renderStartPage(
 		createElement(OrgMembersInviteLinks, {
-			clearRevision: 0,
 			slug: 'acme',
 			queryKey: ['org-members', 'acme'],
 			onMessage: () => {},
@@ -81,7 +80,6 @@ test('renders unified Invite people panel with tabs, top Create invite link acti
 test('renders empty state when there are no active invite links', async () => {
 	const html = await renderStartPage(
 		createElement(OrgMembersInviteLinks, {
-			clearRevision: 0,
 			slug: 'acme',
 			queryKey: ['org-members', 'acme'],
 			onMessage: () => {},
