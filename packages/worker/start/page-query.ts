@@ -139,7 +139,10 @@ export function recentAuthorizedRead(
 	return null
 }
 
-/** Apply the page's freshness and authorization policy to a navigation or preload. */
+/**
+ * Apply the page's freshness and authorization policy to a navigation or
+ * preload. Access can change even when the actor stays the same.
+ */
 export async function ensurePageQuery<TData, TKey extends QueryKey>(
 	client: QueryClient,
 	options: FetchQueryOptions<TData, Error, TData, TKey>,
