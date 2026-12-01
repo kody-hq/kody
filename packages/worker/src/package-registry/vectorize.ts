@@ -1,7 +1,6 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	embedTextForVectorize,
-	getCapabilityVectorIndex,
 	isCapabilitySearchOffline,
 } from '#worker/vectorize/embedding.ts'
 import {
@@ -9,6 +8,11 @@ import {
 	shouldSkipVectorEmbed,
 	tryDeleteVectorEmbedFingerprint,
 } from '#worker/vectorize/embed-fingerprints.ts'
+import {
+	deleteVectorsByIds,
+	hasVectorIndex,
+	upsertVectors,
+} from '#worker/vectorize/vector-index-resolver.ts'
 import { userVectorNamespace } from '#worker/vectorize/vector-namespaces.ts'
 import { savedPackageVectorId } from './repo.ts'
 
@@ -20,8 +24,7 @@ export async function upsertSavedPackageVector(
 		embedText: string
 	},
 ) {
-	const index = getCapabilityVectorIndex(env)
-	if (!index || isCapabilitySearchOffline(env)) return
+	if (!hasVectorIndex(env) || isCapabilitySearchOffline(env)) return
 	const vectorId = savedPackageVectorId(input.packageId)
 	const namespace = userVectorNamespace(input.userId)
 	const metadata = {
@@ -40,7 +43,7 @@ export async function upsertSavedPackageVector(
 		return
 	}
 	const values = await embedTextForVectorize(env, input.embedText)
-	await index.upsert([
+	await upsertVectors(env, [
 		{
 			id: vectorId,
 			values,
@@ -57,10 +60,16 @@ export async function upsertSavedPackageVector(
 	})
 }
 
-export async function deleteSavedPackageVector(env: Env, packageId: string) {
+export async function deleteSavedPackageVector(
+	env: Env,
+	packageId: string,
+	ownerId: OwnerId,
+) {
 	const vectorId = savedPackageVectorId(packageId)
 	await tryDeleteVectorEmbedFingerprint({ env, vectorId })
-	const index = getCapabilityVectorIndex(env)
-	if (!index || isCapabilitySearchOffline(env)) return
-	await index.deleteByIds([vectorId])
+	if (!hasVectorIndex(env) || isCapabilitySearchOffline(env)) return
+	await deleteVectorsByIds(env, {
+		ids: [vectorId],
+		namespace: userVectorNamespace(ownerId),
+	})
 }

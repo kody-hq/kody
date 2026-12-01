@@ -42,6 +42,10 @@ import {
 	deleteVectorizeIndex,
 	ensureVectorizeIndex,
 } from './vectorize-resources.ts'
+import {
+	applyVectorIndexLayout,
+	splitVectorIndexCount,
+} from './vectorize-split-config.ts'
 
 type Command = 'ensure' | 'cleanup' | 'reset-d1'
 
@@ -59,7 +63,7 @@ export type PreviewResourceKind =
  * workflow resolves (`kody-pr-<number>` for pull requests, `kody-branch-<slug>`
  * for manual branch previews) plus a lowercase kebab suffix: `-runtime`,
  * `-platform`, `-jobs`, `-highlight`, `-push-queue`, `-api`, `-mock-<service>`, `-db`, `-audit-db`,
- * `-jobs-db`, `-vectors`, `-oauth-kv`, `-bundle-artifacts-kv`, `-community-assets`, `-email-blobs`,
+ * `-jobs-db`, `-vectors`, `-vectors-<shard>`, `-oauth-kv`, `-bundle-artifacts-kv`, `-community-assets`, `-email-blobs`,
  * `-repo-session-blobs`, `-operator-backups`, and one queue plus dead-letter queue for each origin
  * producer preview provisions (`tools/ci/preview-queue-plan.ts`;
  * `truncateWithSuffix` may shorten the base but keeps this shape). The
@@ -195,6 +199,15 @@ export function buildPreviewResourceNames(workerName: string) {
 		vectorizeIndexSuffix,
 		maxLen,
 	)
+	const splitVectorizeIndexNames = Array.from(
+		{ length: splitVectorIndexCount },
+		(_, shard) =>
+			truncateWithSuffix(
+				workerName,
+				`${vectorizeIndexSuffix}-${shard}`,
+				maxLen,
+			),
+	)
 	const oauthKvTitle = truncateWithSuffix(workerName, oauthKvSuffix, maxLen)
 	const bundleArtifactsKvTitle = truncateWithSuffix(
 		workerName,
@@ -249,6 +262,11 @@ export function buildPreviewResourceNames(workerName: string) {
 		jobsD1DatabaseName,
 		/** Per-preview `CAPABILITY_VECTOR_INDEX` shared by origin, platform, and runtime. */
 		vectorizeIndexName,
+		/**
+		 * Per-preview `CAPABILITY_VECTOR_INDEX_<shard>` (decision 0047 split).
+		 * Created only when the preview layout is not `single`.
+		 */
+		splitVectorizeIndexNames,
 		oauthKvTitle,
 		bundleArtifactsKvTitle,
 		communityAssetsBucketName,
@@ -559,6 +577,7 @@ async function ensurePreviewResources(options: CliOptions) {
 		auditD1DatabaseName,
 		jobsD1DatabaseName,
 		vectorizeIndexName,
+		splitVectorizeIndexNames,
 		oauthKvTitle,
 		bundleArtifactsKvTitle,
 		communityAssetsBucketName,
@@ -756,6 +775,21 @@ async function ensurePreviewResources(options: CliOptions) {
 	)
 	stripOriginDurableObjectMigrations(generatedConfig, 'preview')
 	setPreviewVectorizeIndexName(generatedConfig, vectorizeIndexName)
+	// PREVIEW_VECTORIZE_LAYOUT comes from the `preview-vectorize-split` label.
+	const vectorLayout = applyVectorIndexLayout({
+		config: generatedConfig,
+		envName: 'preview',
+		layoutOverride: process.env.PREVIEW_VECTORIZE_LAYOUT,
+		splitIndexName: (shard) => {
+			const name = splitVectorizeIndexNames[shard]
+			if (!name)
+				fail(`No preview split Vectorize index name for shard ${shard}.`)
+			return name
+		},
+	})
+	for (const name of vectorLayout.splitIndexNames) {
+		await ensureVectorizeIndex({ ...queueClient, name })
+	}
 	await writeFile(
 		generatedConfigPath,
 		`${JSON.stringify(generatedConfig, null, '\t')}\n`,
@@ -772,6 +806,7 @@ async function ensurePreviewResources(options: CliOptions) {
 	console.log(`audit_d1_database_id=${auditD1.id}`)
 	console.log(`jobs_d1_database_name=${jobsD1DatabaseName}`)
 	console.log(`vectorize_index_name=${vectorizeIndexName}`)
+	console.log(`vectorize_layout=${vectorLayout.layout}`)
 	console.log(`oauth_kv_title=${oauthKv.title}`)
 	console.log(`oauth_kv_id=${oauthKv.id}`)
 	console.log(`bundle_artifacts_kv_title=${bundleArtifactsKv.title}`)
@@ -860,6 +895,7 @@ export async function cleanupPreviewResources(options: PreviewCleanupOptions) {
 		auditD1DatabaseName,
 		jobsD1DatabaseName,
 		vectorizeIndexName,
+		splitVectorizeIndexNames,
 		oauthKvTitle,
 		bundleArtifactsKvTitle,
 		communityAssetsBucketName,
@@ -878,6 +914,7 @@ export async function cleanupPreviewResources(options: PreviewCleanupOptions) {
 		[auditD1DatabaseName, 'd1'] as const,
 		[jobsD1DatabaseName, 'd1'] as const,
 		[vectorizeIndexName, 'vectorize'] as const,
+		...splitVectorizeIndexNames.map((name) => [name, 'vectorize'] as const),
 		[oauthKvTitle, 'kv'] as const,
 		[bundleArtifactsKvTitle, 'kv'] as const,
 		[communityAssetsBucketName, 'r2'] as const,
@@ -999,12 +1036,11 @@ export async function cleanupPreviewResources(options: PreviewCleanupOptions) {
 			})
 		})
 	}
-	await attempt(`vectorize ${vectorizeIndexName}`, async () => {
-		await deletePreviewVectorizeIndex({
-			...queueClient,
-			name: vectorizeIndexName,
+	for (const name of [vectorizeIndexName, ...splitVectorizeIndexNames]) {
+		await attempt(`vectorize ${name}`, async () => {
+			await deletePreviewVectorizeIndex({ ...queueClient, name })
 		})
-	})
+	}
 	await attempt(`artifacts ${artifactsNamespace}`, async () => {
 		await deletePreviewArtifactsNamespace({
 			namespace: artifactsNamespace,

@@ -916,7 +916,7 @@ export async function syncPackageJobsForPackage(input: {
 						name: row.name,
 						action: jobAuditActions.deleted,
 					})
-					await deleteJobVector(input.env, row.id)
+					await deleteJobVector(input.env, row.id, input.userId)
 					schedulerStateChanged = true
 				}
 			} finally {
