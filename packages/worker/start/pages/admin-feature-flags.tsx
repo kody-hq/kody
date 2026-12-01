@@ -223,9 +223,9 @@ function matchesFlagSearch(flag: AdminFeatureFlag, query: string): boolean {
 }
 
 function parseSelectedFlagKey(currentHref: string): string | null {
-	const value =
-		URL.parse(currentHref, 'https://kody.local')?.searchParams.get('flag') ??
-		null
+	const value = new URL(currentHref, 'https://kody.local').searchParams.get(
+		'flag',
+	)
 	return value ? value : null
 }
 
