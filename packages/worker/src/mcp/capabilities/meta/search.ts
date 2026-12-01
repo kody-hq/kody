@@ -51,6 +51,7 @@ const jevRerankTelemetrySchema = z
 			),
 		hybridTopGap: z
 			.number()
+			.nullable()
 			.optional()
 			.describe(
 				'Hybrid top-1/top-2 `final` gap on the necessity view. Omitted under two candidates.',
