@@ -20,6 +20,7 @@ import {
 	updatePackageCodemodRunFilters,
 } from './ledger.ts'
 import type * as Registry from './registry.ts'
+import type { PackageCodemod } from './types.ts'
 
 const mocks = vi.hoisted(() => ({
 	listSavedPackagesByUserId: vi.fn(),
@@ -41,6 +42,27 @@ const mocks = vi.hoisted(() => ({
 	getPackageScopeByUserId: vi.fn(
 		async (_db: D1Database, userId: string) => userId,
 	),
+}))
+
+const branchFixtureCodemod = vi.hoisted((): PackageCodemod => ({
+	id: 'test-branch-fixture',
+	description: 'Fixture for the branch-based codemod lane.',
+	detect: (files) =>
+		files['index.ts']?.includes('// branch fixture')
+			? []
+			: [{ path: 'index.ts', message: 'Missing branch fixture marker.' }],
+	transform: (files) => {
+		const source = files['index.ts'] ?? ''
+		if (source.includes('// branch fixture')) {
+			return { files, changed: false, changedPaths: [], needsManual: [] }
+		}
+		return {
+			files: { ...files, 'index.ts': `${source}// branch fixture\n` },
+			changed: true,
+			changedPaths: ['index.ts'],
+			needsManual: [],
+		}
+	},
 }))
 
 vi.mock('#worker/package-registry/user-scope.ts', () => ({
@@ -87,7 +109,13 @@ vi.mock('#worker/repo/checks.ts', async (importOriginal) => ({
 }))
 vi.mock('./registry.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof Registry>()
-	return actual
+	return {
+		...actual,
+		getPackageCodemodById: (id: string) =>
+			id === branchFixtureCodemod.id
+				? branchFixtureCodemod
+				: actual.getPackageCodemodById(id),
+	}
 })
 vi.mock('./subscription-events.ts', () => ({
 	packageCodemodAppliedTopic: 'package.codemod.applied',
@@ -1490,6 +1518,188 @@ test('apply skips packages opted out of Kody migrations', async () => {
 	expect(mocks.writePackageCodemodBranch).not.toHaveBeenCalled()
 })
 
+test('published-only codemod transforms use the protected branch lane', async () => {
+	setupMocks()
+	const { env } = createEnv()
+	const pkg = savedPackage('pkg-branch-migration')
+	mocks.listSavedPackagesByUserId.mockResolvedValue([pkg])
+	mocks.loadPackageSourceBySourceId.mockResolvedValue(
+		loadedSource({
+			files: cleanFiles(),
+			publishedCommit: 'commit-published-old',
+			repoId: 'repo-branch-migration',
+			sourceId: pkg.sourceId,
+			userId: pkg.userId,
+		}),
+	)
+	mocks.resolveArtifactSourceHead.mockResolvedValue({
+		branch: 'main',
+		commit: 'commit-head-moved',
+	})
+
+	const applied = await step(env, {
+		mode: 'apply',
+		codemodId: branchFixtureCodemod.id,
+	})
+
+	expect(applied.items[0]).toMatchObject({
+		status: 'applied',
+		afterCommit: 'commit-after',
+	})
+	expect(mocks.writePackageCodemodBranch).toHaveBeenCalledWith(
+		expect.objectContaining({
+			expectedPublishedCommit: 'commit-published-old',
+		}),
+	)
+	expect(mocks.publishFromExternalRef).toHaveBeenCalledOnce()
+	expect(mocks.fastForwardPackageCodemodBranch).not.toHaveBeenCalled()
+	expect(mocks.openKodyPackageMergeRequest).toHaveBeenCalledOnce()
+	expect(mocks.syncArtifactSourceSnapshot).not.toHaveBeenCalled()
+})
+
+test.each(['aligned', 'drifted'] as const)(
+	'protected published-only codemods use a merge request when %s',
+	async (alignment) => {
+		setupMocks()
+		const { env } = createEnv()
+		const pkg = {
+			...savedPackage(`pkg-locked-${alignment}`),
+			lockedAt: '2026-10-12T00:00:00.000Z',
+		}
+		const publishedCommit = `commit-${alignment}`
+		mocks.listSavedPackagesByUserId.mockResolvedValue([pkg])
+		mocks.loadPackageSourceBySourceId.mockResolvedValue(
+			loadedSource({
+				files: cleanFiles(),
+				publishedCommit,
+				repoId: `repo-locked-${alignment}`,
+				sourceId: pkg.sourceId,
+				userId: pkg.userId,
+			}),
+		)
+		mocks.resolveArtifactSourceHead.mockResolvedValue({
+			branch: 'main',
+			commit: alignment === 'aligned' ? publishedCommit : 'commit-head-moved',
+		})
+
+		const result = await step(env, {
+			mode: 'apply',
+			codemodId: branchFixtureCodemod.id,
+		})
+
+		expect(result.items[0]).toMatchObject({
+			status: 'proposed',
+			packageId: pkg.id,
+		})
+		expect(mocks.writePackageCodemodBranch).toHaveBeenCalledWith(
+			expect.objectContaining({ expectedPublishedCommit: publishedCommit }),
+		)
+		expect(mocks.openKodyPackageMergeRequest).toHaveBeenCalledOnce()
+		expect(mocks.publishFromExternalRef).not.toHaveBeenCalled()
+		expect(mocks.fastForwardPackageCodemodBranch).not.toHaveBeenCalled()
+	},
+)
+
+test('a drifted codemod revert waits for the default branch to catch up', async () => {
+	setupMocks()
+	const { env } = createEnv()
+	const pkg = savedPackage('pkg-drifted-revert')
+	mocks.listSavedPackagesByUserId.mockResolvedValue([pkg])
+	mocks.loadPackageSourceBySourceId.mockResolvedValue(
+		loadedSource({
+			files: cleanFiles(),
+			publishedCommit: 'commit-before',
+			repoId: 'repo-drifted-revert',
+			sourceId: pkg.sourceId,
+			userId: pkg.userId,
+		}),
+	)
+	mocks.resolveArtifactSourceHead.mockResolvedValue({
+		branch: 'main',
+		commit: 'commit-head-moved',
+	})
+	const applied = await step(env, {
+		mode: 'apply',
+		codemodId: branchFixtureCodemod.id,
+	})
+	expect(applied.items[0]?.status).toBe('applied')
+	mocks.loadPackageSourceBySourceId.mockResolvedValue(
+		loadedSource({
+			files: cleanFiles(),
+			publishedCommit: 'commit-after',
+			repoId: 'repo-drifted-revert',
+			sourceId: pkg.sourceId,
+			userId: pkg.userId,
+		}),
+	)
+
+	const reverted = await step(env, {
+		mode: 'revert',
+		codemodId: branchFixtureCodemod.id,
+		revertOfRunId: applied.runId,
+	})
+
+	expect(reverted.items[0]?.status).toBe('skipped_drift')
+	expect(mocks.writePackageCodemodBranch).toHaveBeenCalledOnce()
+	expect(mocks.publishFromExternalRef).toHaveBeenCalledOnce()
+})
+
+test('an aligned published-only codemod reverts through a branch', async () => {
+	setupMocks()
+	const { env } = createEnv()
+	const pkg = savedPackage('pkg-aligned-revert')
+	mocks.listSavedPackagesByUserId.mockResolvedValue([pkg])
+	mocks.loadPackageSourceBySourceId.mockResolvedValue(
+		loadedSource({
+			files: cleanFiles(),
+			publishedCommit: 'commit-aligned',
+			repoId: 'repo-aligned-revert',
+			sourceId: pkg.sourceId,
+			userId: pkg.userId,
+		}),
+	)
+	mocks.resolveArtifactSourceHead.mockResolvedValue({
+		branch: 'main',
+		commit: 'commit-aligned',
+	})
+	const applied = await step(env, {
+		mode: 'apply',
+		codemodId: branchFixtureCodemod.id,
+	})
+	expect(applied.items[0]?.status).toBe('applied')
+	mocks.resolveArtifactSourceHead.mockResolvedValue({
+		branch: 'main',
+		commit: 'commit-after',
+	})
+	mocks.loadPackageSourceBySourceId.mockResolvedValue(
+		loadedSource({
+			files: cleanFiles(),
+			publishedCommit: 'commit-after',
+			repoId: 'repo-aligned-revert',
+			sourceId: pkg.sourceId,
+			userId: pkg.userId,
+		}),
+	)
+	mocks.publishFromExternalRef.mockResolvedValueOnce({
+		status: 'published',
+		published_commit: 'commit-reverted',
+	})
+
+	const reverted = await step(env, {
+		mode: 'revert',
+		codemodId: branchFixtureCodemod.id,
+		revertOfRunId: applied.runId,
+	})
+
+	expect(reverted.items[0]).toMatchObject({
+		status: 'reverted',
+		afterCommit: 'commit-reverted',
+	})
+	expect(mocks.writePackageCodemodBranch).toHaveBeenCalledTimes(2)
+	expect(mocks.publishFromExternalRef).toHaveBeenCalledTimes(2)
+	expect(mocks.openKodyPackageMergeRequest).toHaveBeenCalledOnce()
+})
+
 async function seedOwnersMidDeletion(db: D1Database) {
 	// Legacy deletion: fenced with deleting_at, never finished.
 	await db
@@ -1696,16 +1906,24 @@ test('a package whose earlier attempts never finished is recorded as failed and 
 	const attemptKey = `package-codemod-attempt:${result.runId}:${pkg.id}`
 	expect(deleteSpy).toHaveBeenCalledWith(attemptKey)
 
+	// The ledger clips oversized summaries, so a replayed row may hold text
+	// that is not valid JSON.
+	await env.APP_DB.prepare(
+		'UPDATE package_codemod_run_items SET check_summary_json = ? WHERE run_id = ?',
+	)
+		.bind('{"ok":false,"newFailures":["clipped', result.runId)
+		.run()
 	const retried = await step(env, {
 		mode: 'dry-run',
 		codemodId: explicitWebhookUrlSecretVerificationCodemodId,
 		runId: result.runId,
 	})
-	expect(retried.items).toEqual([])
+	expect(retried.items).toEqual(result.items)
+	expect(retried.runSummary).toEqual({ failed: 1 })
 	expect(mocks.loadPackageSourceBySourceId).not.toHaveBeenCalled()
 })
 
-test('an in-sync codemod publish error stays failed even if the branch publish landed', async () => {
+test('a publish error is reconciled only when the transformed tree landed', async () => {
 	setupMocks()
 	const { env } = createEnv()
 	const pkg = savedPackage('pkg-reset')
@@ -1742,6 +1960,34 @@ test('an in-sync codemod publish error stays failed even if the branch publish l
 	expect(mocks.fastForwardPackageCodemodBranch).not.toHaveBeenCalled()
 	expect(mocks.openKodyPackageMergeRequest).toHaveBeenCalledOnce()
 	expect(mocks.refreshSavedPackageProjection).toHaveBeenCalledOnce()
+
+	const retried = await step(env, {
+		mode: 'apply',
+		runId: landed.runId,
+		filters: { packageIds: [pkg.id] },
+	})
+	expect(retried.items[0]).toMatchObject({
+		status: 'applied',
+		afterCommit: 'commit-landed',
+	})
+	expect(retried.runSummary).toEqual({ applied: 1 })
+	expect(mocks.publishFromExternalRef).toHaveBeenCalledOnce()
+
+	published = before
+	mocks.publishFromExternalRef.mockImplementationOnce(async () => {
+		published = {
+			...before,
+			files: { 'unrelated.txt': 'another tree' },
+			source: { ...before.source, published_commit: 'commit-other' },
+		}
+		throw new Error('Durable Object exceeded its CPU time limit and was reset.')
+	})
+	const notOurs = await step(env, {
+		mode: 'apply',
+		filters: { packageIds: [pkg.id] },
+	})
+	expect(notOurs.items[0]).toMatchObject({ status: 'failed' })
+	expect(notOurs.items[0]?.error).toMatch(/was reset/)
 })
 
 test('an in-sync codemod opens a review request when fast-forward fails after publish', async () => {
@@ -1824,4 +2070,57 @@ test('a step after one that was killed halves the page, then grows back', async 
 		limit: 8,
 		open: false,
 	})
+})
+
+test('a step counts source bytes as UTF-8 for its source budget', async () => {
+	setupMocks()
+	const { env } = createEnv()
+	mocks.listSavedPackagesByUserId.mockResolvedValue(
+		Array.from({ length: 3 }, (_, index) => savedPackage(`pkg-wide-${index}`)),
+	)
+	// Two bytes per character, so each package loads 6 MiB of source.
+	const wide = 'é'.repeat(3 * 1024 * 1024)
+	mockSourcesByIdWith(() => ({ ...cleanFiles(), 'notes.txt': wide }))
+	const first = await step(env, { limit: 10 })
+	expect(first.items.map((item) => item.packageId)).toEqual([
+		'pkg-wide-0',
+		'pkg-wide-1',
+	])
+	expect(first.nextCursor).toBe('pkg-wide-1')
+})
+
+test('a step stops at its time budget and the next step resumes after the last finished package', async () => {
+	setupMocks()
+	const { env } = createEnv()
+	mocks.listSavedPackagesByUserId.mockResolvedValue(
+		Array.from({ length: 5 }, (_, index) => savedPackage(`pkg-slow-${index}`)),
+	)
+	let now = 0
+	const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+	mockSourcesByIdWith(() => {
+		now += 6_000
+		return cleanFiles()
+	})
+	try {
+		const first = await step(env, { limit: 10 })
+		expect(first.items.map((item) => item.packageId)).toEqual([
+			'pkg-slow-0',
+			'pkg-slow-1',
+			'pkg-slow-2',
+		])
+		expect(first.nextCursor).toBe('pkg-slow-2')
+		const second = await step(env, {
+			runId: first.runId,
+			cursor: first.nextCursor,
+			limit: 10,
+		})
+		expect(second.items.map((item) => item.packageId)).toEqual([
+			'pkg-slow-3',
+			'pkg-slow-4',
+		])
+		expect(second.nextCursor).toBeNull()
+		expect(second.runSummary).toEqual({ clean: 5 })
+	} finally {
+		clock.mockRestore()
+	}
 })

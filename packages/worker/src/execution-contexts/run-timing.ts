@@ -13,6 +13,8 @@ const timingFields = [
 	'setupMs',
 	'packageGraphMs',
 	'executeMs',
+	'hopCount',
+	'hopMs',
 	'daemonMs',
 ] as const
 

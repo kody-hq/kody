@@ -27,18 +27,6 @@ export function parseCommaSeparatedIds(value: string): Array<string> {
 		.filter((part) => part.length > 0)
 }
 
-export function mergeSummaryCounts(
-	left: Record<string, number>,
-	right: Partial<Record<string, number>>,
-) {
-	const next = { ...left }
-	for (const [status, count] of Object.entries(right)) {
-		if (typeof count !== 'number') continue
-		next[status] = (next[status] ?? 0) + count
-	}
-	return next
-}
-
 export function formatSummaryCounts(summary: Record<string, number>) {
 	const entries = Object.entries(summary).sort(([left], [right]) =>
 		left.localeCompare(right),

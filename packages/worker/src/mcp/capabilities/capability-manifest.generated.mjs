@@ -12799,7 +12799,34 @@ export const capabilityManifest = {
 								"type": "integer",
 								"exclusiveMinimum": 0,
 								"maximum": 9007199254740991,
-								"description": "Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit."
+								"description": "Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished."
+							},
+							"runSummary": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string",
+									"enum": [
+										"detected",
+										"clean",
+										"dry_run_ok",
+										"dry_run_new_failures",
+										"needs_manual",
+										"skipped_drift",
+										"skipped_unpublished",
+										"skipped_opted_out",
+										"applied",
+										"proposed",
+										"declined",
+										"reverted",
+										"failed"
+									]
+								},
+								"additionalProperties": {
+									"type": "integer",
+									"minimum": 0,
+									"maximum": 9007199254740991
+								},
+								"description": "Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried."
 							},
 							"nextStep": {
 								"type": "string",
@@ -12814,12 +12841,13 @@ export const capabilityManifest = {
 							"nextCursor",
 							"summary",
 							"limit",
+							"runSummary",
 							"nextStep"
 						],
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminPackageCodemodScanInput = {\n\t/** Registered package codemod id. */\n\tcodemodId: string\n\t/** Optional saved package ids to limit the run (same as filters.packageIds). A continuation inherits the run's ids; different ids are rejected, so omit runId and cursor to start a new run for other packages. */\n\tpackageIds?: Array<string>\n\t/** Existing run id to continue; required with cursor when paging. */\n\trunId?: string\n\t/** Opaque pagination cursor from a previous nextCursor value. */\n\tcursor?: string\n\t/** Max packages to process in this step. Scan: default 20, max 50. Dry-run, apply, and revert are check-heavy: default 5, max 10 (higher values are clamped). One apply/dry-run/revert page per execute or workflow sandbox. */\n\tlimit?: number\n\t/** Optional fleet filters for canary or partial runs. */\n\tfilters?: {\n\t/** Optional user ids to canary or limit a fleet run. */\n\tuserIds?: Array<string>\n\t/** Optional saved package ids to limit a fleet run. */\n\tpackageIds?: Array<string>\n\t/** Optional saved package ids to record as needs_manual (operator excluded) instead of processing. */\n\texcludePackageIds?: Array<string>\n\t/** Keep the run to packages the credential-need enforcement can reach: team-org packages, personal-org packages in an org that grants access, unadopted community forks, and internet-visible packages. */\n\tscope?: \"credential-need-enforcement\"\n}\n}",
-					"outputTypeDefinition": "type AdminPackageCodemodScanOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"skipped_opted_out\" | \"applied\" | \"proposed\" | \"declined\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tproposedCommit?: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. */\n\tlimit: number\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
+					"outputTypeDefinition": "type AdminPackageCodemodScanOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"skipped_opted_out\" | \"applied\" | \"proposed\" | \"declined\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tproposedCommit?: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished. */\n\tlimit: number\n\t/** Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried. */\n\trunSummary: Record<string, number>\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
 				},
 				{
 					"name": "adminPackageCodemodDryRun",
@@ -13105,7 +13133,34 @@ export const capabilityManifest = {
 								"type": "integer",
 								"exclusiveMinimum": 0,
 								"maximum": 9007199254740991,
-								"description": "Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit."
+								"description": "Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished."
+							},
+							"runSummary": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string",
+									"enum": [
+										"detected",
+										"clean",
+										"dry_run_ok",
+										"dry_run_new_failures",
+										"needs_manual",
+										"skipped_drift",
+										"skipped_unpublished",
+										"skipped_opted_out",
+										"applied",
+										"proposed",
+										"declined",
+										"reverted",
+										"failed"
+									]
+								},
+								"additionalProperties": {
+									"type": "integer",
+									"minimum": 0,
+									"maximum": 9007199254740991
+								},
+								"description": "Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried."
 							},
 							"nextStep": {
 								"type": "string",
@@ -13120,12 +13175,13 @@ export const capabilityManifest = {
 							"nextCursor",
 							"summary",
 							"limit",
+							"runSummary",
 							"nextStep"
 						],
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminPackageCodemodDryRunInput = {\n\t/** Registered package codemod id. */\n\tcodemodId: string\n\t/** Optional saved package ids to limit the run (same as filters.packageIds). A continuation inherits the run's ids; different ids are rejected, so omit runId and cursor to start a new run for other packages. */\n\tpackageIds?: Array<string>\n\t/** Existing run id to continue; required with cursor when paging. */\n\trunId?: string\n\t/** Opaque pagination cursor from a previous nextCursor value. */\n\tcursor?: string\n\t/** Max packages to process in this step. Scan: default 20, max 50. Dry-run, apply, and revert are check-heavy: default 5, max 10 (higher values are clamped). One apply/dry-run/revert page per execute or workflow sandbox. */\n\tlimit?: number\n\t/** Optional fleet filters for canary or partial runs. */\n\tfilters?: {\n\t/** Optional user ids to canary or limit a fleet run. */\n\tuserIds?: Array<string>\n\t/** Optional saved package ids to limit a fleet run. */\n\tpackageIds?: Array<string>\n\t/** Optional saved package ids to record as needs_manual (operator excluded) instead of processing. */\n\texcludePackageIds?: Array<string>\n\t/** Keep the run to packages the credential-need enforcement can reach: team-org packages, personal-org packages in an org that grants access, unadopted community forks, and internet-visible packages. */\n\tscope?: \"credential-need-enforcement\"\n}\n}",
-					"outputTypeDefinition": "type AdminPackageCodemodDryRunOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"skipped_opted_out\" | \"applied\" | \"proposed\" | \"declined\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tproposedCommit?: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. */\n\tlimit: number\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
+					"outputTypeDefinition": "type AdminPackageCodemodDryRunOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"skipped_opted_out\" | \"applied\" | \"proposed\" | \"declined\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tproposedCommit?: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished. */\n\tlimit: number\n\t/** Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried. */\n\trunSummary: Record<string, number>\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
 				},
 				{
 					"name": "adminPackageCodemodApply",
@@ -13411,7 +13467,34 @@ export const capabilityManifest = {
 								"type": "integer",
 								"exclusiveMinimum": 0,
 								"maximum": 9007199254740991,
-								"description": "Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit."
+								"description": "Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished."
+							},
+							"runSummary": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string",
+									"enum": [
+										"detected",
+										"clean",
+										"dry_run_ok",
+										"dry_run_new_failures",
+										"needs_manual",
+										"skipped_drift",
+										"skipped_unpublished",
+										"skipped_opted_out",
+										"applied",
+										"proposed",
+										"declined",
+										"reverted",
+										"failed"
+									]
+								},
+								"additionalProperties": {
+									"type": "integer",
+									"minimum": 0,
+									"maximum": 9007199254740991
+								},
+								"description": "Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried."
 							},
 							"nextStep": {
 								"type": "string",
@@ -13426,12 +13509,13 @@ export const capabilityManifest = {
 							"nextCursor",
 							"summary",
 							"limit",
+							"runSummary",
 							"nextStep"
 						],
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminPackageCodemodApplyInput = {\n\t/** Registered package codemod id. */\n\tcodemodId: string\n\t/** Optional saved package ids to limit the run (same as filters.packageIds). A continuation inherits the run's ids; different ids are rejected, so omit runId and cursor to start a new run for other packages. */\n\tpackageIds?: Array<string>\n\t/** Existing run id to continue; required with cursor when paging. */\n\trunId?: string\n\t/** Opaque pagination cursor from a previous nextCursor value. */\n\tcursor?: string\n\t/** Max packages to process in this step. Scan: default 20, max 50. Dry-run, apply, and revert are check-heavy: default 5, max 10 (higher values are clamped). One apply/dry-run/revert page per execute or workflow sandbox. */\n\tlimit?: number\n\t/** Optional fleet filters for canary or partial runs. */\n\tfilters?: {\n\t/** Optional user ids to canary or limit a fleet run. */\n\tuserIds?: Array<string>\n\t/** Optional saved package ids to limit a fleet run. */\n\tpackageIds?: Array<string>\n\t/** Optional saved package ids to record as needs_manual (operator excluded) instead of processing. */\n\texcludePackageIds?: Array<string>\n\t/** Keep the run to packages the credential-need enforcement can reach: team-org packages, personal-org packages in an org that grants access, unadopted community forks, and internet-visible packages. */\n\tscope?: \"credential-need-enforcement\"\n}\n}",
-					"outputTypeDefinition": "type AdminPackageCodemodApplyOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"skipped_opted_out\" | \"applied\" | \"proposed\" | \"declined\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tproposedCommit?: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. */\n\tlimit: number\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
+					"outputTypeDefinition": "type AdminPackageCodemodApplyOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"skipped_opted_out\" | \"applied\" | \"proposed\" | \"declined\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tproposedCommit?: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished. */\n\tlimit: number\n\t/** Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried. */\n\trunSummary: Record<string, number>\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
 				},
 				{
 					"name": "adminPackageCodemodRevert",
@@ -13709,7 +13793,34 @@ export const capabilityManifest = {
 								"type": "integer",
 								"exclusiveMinimum": 0,
 								"maximum": 9007199254740991,
-								"description": "Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit."
+								"description": "Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished."
+							},
+							"runSummary": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string",
+									"enum": [
+										"detected",
+										"clean",
+										"dry_run_ok",
+										"dry_run_new_failures",
+										"needs_manual",
+										"skipped_drift",
+										"skipped_unpublished",
+										"skipped_opted_out",
+										"applied",
+										"proposed",
+										"declined",
+										"reverted",
+										"failed"
+									]
+								},
+								"additionalProperties": {
+									"type": "integer",
+									"minimum": 0,
+									"maximum": 9007199254740991
+								},
+								"description": "Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried."
 							},
 							"nextStep": {
 								"type": "string",
@@ -13724,12 +13835,13 @@ export const capabilityManifest = {
 							"nextCursor",
 							"summary",
 							"limit",
+							"runSummary",
 							"nextStep"
 						],
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminPackageCodemodRevertInput = {\n\t/** Prior apply run id whose applied items should be reverted. */\n\trevertOfRunId: string\n\t/** Existing revert run id to continue; required with cursor when paging. */\n\trunId?: string\n\t/** Opaque pagination cursor from a previous nextCursor value. */\n\tcursor?: string\n\t/** Max items to revert in this step (default 5, max 10). Reverts republish packages: one page per execute or workflow sandbox. */\n\tlimit?: number\n\t/** Optional fleet filters for canary or partial runs. */\n\tfilters?: {\n\t/** Optional user ids to canary or limit a fleet run. */\n\tuserIds?: Array<string>\n\t/** Optional saved package ids to limit a fleet run. */\n\tpackageIds?: Array<string>\n\t/** Optional saved package ids to record as needs_manual (operator excluded) instead of processing. */\n\texcludePackageIds?: Array<string>\n\t/** Keep the run to packages the credential-need enforcement can reach: team-org packages, personal-org packages in an org that grants access, unadopted community forks, and internet-visible packages. */\n\tscope?: \"credential-need-enforcement\"\n}\n}",
-					"outputTypeDefinition": "type AdminPackageCodemodRevertOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"skipped_opted_out\" | \"applied\" | \"proposed\" | \"declined\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tproposedCommit?: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. */\n\tlimit: number\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
+					"outputTypeDefinition": "type AdminPackageCodemodRevertOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"skipped_opted_out\" | \"applied\" | \"proposed\" | \"declined\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tproposedCommit?: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished. */\n\tlimit: number\n\t/** Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried. */\n\trunSummary: Record<string, number>\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
 				},
 				{
 					"name": "adminPackageCodemodKodyCommitReport",
@@ -19815,7 +19927,34 @@ export const capabilityManifest = {
 								"type": "integer",
 								"exclusiveMinimum": 0,
 								"maximum": 9007199254740991,
-								"description": "Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit."
+								"description": "Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished."
+							},
+							"runSummary": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string",
+									"enum": [
+										"detected",
+										"clean",
+										"dry_run_ok",
+										"dry_run_new_failures",
+										"needs_manual",
+										"skipped_drift",
+										"skipped_unpublished",
+										"skipped_opted_out",
+										"applied",
+										"proposed",
+										"declined",
+										"reverted",
+										"failed"
+									]
+								},
+								"additionalProperties": {
+									"type": "integer",
+									"minimum": 0,
+									"maximum": 9007199254740991
+								},
+								"description": "Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried."
 							},
 							"nextStep": {
 								"type": "string",
@@ -19830,12 +19969,13 @@ export const capabilityManifest = {
 							"nextCursor",
 							"summary",
 							"limit",
+							"runSummary",
 							"nextStep"
 						],
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminCredentialStampMigrateInput = {\n\t/** When true (default), dry-run the conversion codemod without writing. Set false to apply: republish converted published trees that stay seal-ready after transform + checks. */\n\tdryRun?: boolean\n\t/** Optional canary: only these saved package ids. */\n\tpackageIds?: Array<string>\n\t/** Existing run id to continue; required with cursor when paging. */\n\trunId?: string\n\t/** Opaque pagination cursor from a previous nextCursor value. */\n\tcursor?: string\n\t/** Max packages this step (default 5, max 10). One page per execute/sandbox. */\n\tlimit?: number\n\t/** Optional fleet filters for canary or partial runs. */\n\tfilters?: {\n\tuserIds?: Array<string>\n\tpackageIds?: Array<string>\n}\n}",
-					"outputTypeDefinition": "type AdminCredentialStampMigrateOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"skipped_opted_out\" | \"applied\" | \"proposed\" | \"declined\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tproposedCommit?: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. */\n\tlimit: number\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
+					"outputTypeDefinition": "type AdminCredentialStampMigrateOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"skipped_opted_out\" | \"applied\" | \"proposed\" | \"declined\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tproposedCommit?: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished. */\n\tlimit: number\n\t/** Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried. */\n\trunSummary: Record<string, number>\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
 				},
 				{
 					"name": "adminJobOwnerEnablementBackfill",
@@ -34737,6 +34877,180 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type AdminPackageAppCustomHostnameRemoveInput = {\n\t/** Customer hostname to take down, for example apps.example.com. */\n\thostname: string\n\t/** Audit reason for the takedown (abuse report, phishing, etc.), at least 10 characters. */\n\treason: string\n}",
 					"outputTypeDefinition": "type AdminPackageAppCustomHostnameRemoveOutput = {\n\tok: true\n\tid: string\n\thostname: string\n\tbinding_kind: \"app\" | \"org\"\n\torg_id: string | null\n\tpackage_id: string | null\n\thostname_status: string\n}"
+				},
+				{
+					"name": "adminPreviewWorkerLogsQuery",
+					"domain": "admin",
+					"description": "Read-only query of recent Cloudflare Workers Observability logs for a PR preview Worker (strictly matching ^kody-pr-\\d+$). Bounded time window and result count. Fails closed when CLOUDFLARE_OBSERVABILITY_READ_TOKEN is not configured. Writes nothing.",
+					"keywords": [
+						"admin",
+						"preview",
+						"worker",
+						"logs",
+						"observability",
+						"handled_error",
+						"tail"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"scriptName": {
+								"type": "string",
+								"pattern": "^kody-pr-\\d+$",
+								"description": "PR preview Worker script name, strictly matching ^kody-pr-\\d+$ (for example \"kody-pr-5750\"). Production and staging Workers are rejected."
+							},
+							"windowMinutes": {
+								"description": "Lookback window in minutes ending now (default 15, max 180).",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 180
+							},
+							"limit": {
+								"description": "Maximum log events to return (default 100, max 200).",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 200
+							},
+							"messageContains": {
+								"description": "Optional substring filter on $metadata.message (case-sensitive; for example \"handled_error\").",
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 200
+							},
+							"level": {
+								"description": "Optional log level filter (debug, info, log, warn, error).",
+								"type": "string",
+								"enum": [
+									"debug",
+									"info",
+									"log",
+									"warn",
+									"error"
+								]
+							}
+						},
+						"required": [
+							"scriptName"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"ok": {
+								"type": "boolean"
+							},
+							"configured": {
+								"type": "boolean"
+							},
+							"error": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"scriptName": {
+								"type": "string"
+							},
+							"window": {
+								"type": "object",
+								"properties": {
+									"from": {
+										"type": "string"
+									},
+									"to": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"from",
+									"to"
+								],
+								"additionalProperties": false
+							},
+							"totalReturned": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"truncated": {
+								"type": "boolean"
+							},
+							"events": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"timestamp": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"level": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"message": {
+											"type": "string"
+										},
+										"requestId": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"outcome": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"statusCode": {
+											"type": [
+												"number",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"timestamp",
+										"level",
+										"message",
+										"requestId",
+										"outcome",
+										"statusCode"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"ok",
+							"configured",
+							"error",
+							"scriptName",
+							"window",
+							"totalReturned",
+							"truncated",
+							"events"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminPreviewWorkerLogsQueryInput = {\n\t/** PR preview Worker script name, strictly matching ^kody-pr-\\d+$ (for example \"kody-pr-5750\"). Production and staging Workers are rejected. */\n\tscriptName: string\n\t/** Lookback window in minutes ending now (default 15, max 180). */\n\twindowMinutes?: number\n\t/** Maximum log events to return (default 100, max 200). */\n\tlimit?: number\n\t/** Optional substring filter on $metadata.message (case-sensitive; for example \"handled_error\"). */\n\tmessageContains?: string\n\t/** Optional log level filter (debug, info, log, warn, error). */\n\tlevel?: \"debug\" | \"info\" | \"log\" | \"warn\" | \"error\"\n}",
+					"outputTypeDefinition": "type AdminPreviewWorkerLogsQueryOutput = {\n\tok: boolean\n\tconfigured: boolean\n\terror: string | null\n\tscriptName: string\n\twindow: {\n\tfrom: string\n\tto: string\n}\n\ttotalReturned: number\n\ttruncated: boolean\n\tevents: Array<{\n\ttimestamp: string | null\n\tlevel: string | null\n\tmessage: string\n\trequestId: string | null\n\toutcome: string | null\n\tstatusCode: number | null\n}>\n}"
 				}
 			]
 		},

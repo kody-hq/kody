@@ -23,6 +23,7 @@ import {
 	assertNativeOutputMatchesSchema,
 	shouldCheckNativeOutput,
 } from './native-output-check.ts'
+import { reportApiServerError } from './report-server-error.ts'
 
 /**
  * CapabilityProxy native routes (`org:execute`). Their observe-only
@@ -204,9 +205,12 @@ export async function invokeApiOperation(input: {
 	} catch (error) {
 		const apiError = toApiError(error, { operation: operation.operationId })
 		failureCode = apiError.code
-		if (apiError.status >= 500 && !(error instanceof ApiError)) {
-			console.error('open-api-operation-failed', operation.operationId, error)
-		}
+		reportApiServerError({
+			label: 'open-api-operation-failed',
+			apiError,
+			error,
+			operationId: operation.operationId,
+		})
 		throw apiError
 	} finally {
 		const baseEntityId = resolveUsageEntityId(operation, params)

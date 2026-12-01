@@ -211,6 +211,7 @@ export const getGitRemoteCapability = defineDomainCapability(
 						package_id: args.package_id,
 						kody_id: requestedKodyId,
 					},
+					caller: { env: ctx.env, request: ctx.callerContext.request },
 				})
 			const pkg = { id: packageId, userId, label: name }
 			const resource = packageResource(pkg)

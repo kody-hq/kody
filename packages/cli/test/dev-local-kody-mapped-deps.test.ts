@@ -16,12 +16,12 @@ import {
 	writeFile,
 } from 'node:fs/promises'
 import { request } from 'node:http'
-import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { resolveDevAuth } from '../src/dev-command.js'
+import { defaultDevPort, reserveDevPort } from '../src/dev/dev-port.js'
 import {
 	createLocalKodyUpstream,
 	startLocalKody,
@@ -69,14 +69,6 @@ function packageFiles(input: {
 		'src/index.ts': input.source,
 		...input.files,
 	}
-}
-
-async function freePort() {
-	const server = createServer()
-	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-	const { port } = server.address() as AddressInfo
-	await new Promise((resolve) => server.close(resolve))
-	return port
 }
 
 function get(url: string, host: string) {
@@ -144,7 +136,13 @@ test(
 			'.kody/deps.json': `${JSON.stringify({ '@danj/audible-auth': '../auth' })}\n`,
 		})
 		const manifest = await loadPackageManifest(appRoot)
-		const port = await freePort()
+		// Pick the port the way `kody dev` does. An OS-assigned ephemeral port
+		// can be taken by a local Kody child process before the app binds it.
+		const port = await reserveDevPort({
+			host: '127.0.0.1',
+			port: defaultDevPort(manifest.kodyId),
+			explicit: false,
+		})
 		const auth = await resolveDevAuth({
 			target: 'mock',
 			token: 'mock',

@@ -12,6 +12,7 @@ import {
 	resolveIntegrationRefreshTokenForLease,
 	resolveUserOauthAppClientSecret,
 } from './credentials.ts'
+import { integrationTokenRefreshCallerMarker } from './token-refresh-caller-error.ts'
 import {
 	claimIntegrationTokenRefreshLease,
 	releaseIntegrationTokenRefreshLease,
@@ -116,19 +117,6 @@ export class IntegrationTokenRefreshCallerError extends Error {
 		this.httpStatus = httpStatus ?? null
 		this.integration = integration ?? null
 	}
-}
-
-/**
- * Trailing marker on every `IntegrationTokenRefreshCallerError` message. MCP
- * observability and Sentry `beforeSend` match this so reconnectable OAuth
- * state stays on structured `mcp-event` logs and out of Sentry — without
- * over-matching unrelated "Integration …" strings elsewhere.
- */
-export const integrationTokenRefreshCallerMarker =
-	'(integrationTokenRefresh caller state)'
-
-export function isIntegrationTokenRefreshCallerMessage(message: string) {
-	return message.includes(integrationTokenRefreshCallerMarker)
 }
 
 function callerRefreshError(

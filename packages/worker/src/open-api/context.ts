@@ -9,6 +9,7 @@ import type { CapabilityOpenApiPrincipal } from '#mcp/capabilities/types.ts'
 import type { CredentialCallMap } from '#worker/credentials/credential-call-map.ts'
 import type { ExecutionContextRunPackages } from '#worker/execution-contexts/run-packages.ts'
 import type { AutomationInternalHandler } from '#worker/execution-contexts/automation-settings.ts'
+import type { ServerTimingEntry } from '#worker/server-timing.ts'
 
 /**
  * Who is calling the Open API.
@@ -88,6 +89,8 @@ export type ApiInvocationContext = {
 	clientCapabilities?: ReadonlySet<string>
 	/** Worker entrypoint exports for hosted execute loopback. */
 	loopbackExports?: Cloudflare.Exports
+	/** Request-scoped Server-Timing entries emitted on the HTTP response. */
+	serverTiming?: Array<ServerTimingEntry>
 	/** Memoized per invocation; resolves on first flag-gated check. */
 	getFeatureFlags: () => Promise<CallerFeatureFlags>
 }

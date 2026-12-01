@@ -173,7 +173,9 @@ export function isRetryableNpmInstallFailure(logText: string) {
 }
 
 const wranglerDeployRetryMaxAttempts = 4
-const wranglerDeployRetryBaseDelayMs = 1_000
+// Cloudflare edge 503s ("no healthy upstream") last seconds; the backoff has
+// to outlast one.
+const wranglerDeployRetryBaseDelayMs = 2_000
 export const wranglerD1MigrationsRetryMaxAttempts = 3
 export const wranglerD1MigrationsRetryBaseDelayMs = 10_000
 

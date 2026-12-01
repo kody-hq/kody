@@ -1,9 +1,14 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	buildPendingCommunityForkLookupMessage,
 	findPendingCommunityForkForLookup,
 } from '#worker/community/pending-fork-lookup.ts'
+import {
+	describePackageInOtherOrgs,
+	findReadablePackageInOtherOrgs,
+} from '#worker/package-registry/other-org-package-hint.ts'
 import { getEntitySourceByIdForUser } from '#worker/repo/entity-sources.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import {
@@ -13,6 +18,12 @@ import {
 } from './owned-package-lookup.ts'
 
 export type PackageSourceIdentity = PackageIdentity
+
+/** The caller to check for the package in its other orgs on a miss, or null. */
+export type PackageLookupCaller = {
+	env: Env
+	request: RequestContext | null
+} | null
 
 /**
  * Resolve a saved package and its repo source in the org that owns the
@@ -24,6 +35,7 @@ export async function resolveOwnedPackageSource(input: {
 	userId: OwnerId
 	ownerScope: string
 	args: PackageSourceIdentity
+	caller: PackageLookupCaller
 }): Promise<{
 	packageId: string
 	userId: OwnerId
@@ -53,8 +65,20 @@ export async function resolveOwnedPackageSource(input: {
 				}),
 			)
 		}
+		// An explicit @scope names one package; another org's package of the
+		// same leaf is a different package.
+		const elsewhere =
+			input.caller && !input.args.kody_id?.trim().startsWith('@')
+				? await findReadablePackageInOtherOrgs({
+						env: input.caller.env,
+						request: input.caller.request,
+						lookup: input.args.package_id
+							? { packageId: input.args.package_id }
+							: { kodyId: requestedKodyId ?? '' },
+					})
+				: []
 		throw new McpCallerError(
-			`Saved package "${missingId}" was not found in @${input.ownerScope}, the org this connection is bound to. packageList lists the saved packages @${input.ownerScope} owns with their package_id; to use a package another org owns, bind the connection to that org.`,
+			`Saved package "${missingId}" was not found in @${input.ownerScope}, the org this connection is bound to. packageList lists the saved packages @${input.ownerScope} owns with their package_id; to use a package another org owns, bind the connection to that org.${describePackageInOtherOrgs(elsewhere)}`,
 		)
 	}
 	const source = await getEntitySourceByIdForUser(input.db, {

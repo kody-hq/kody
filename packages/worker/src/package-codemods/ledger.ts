@@ -603,19 +603,45 @@ export async function listPackageCodemodRunItems(
 	return (rows.results ?? []).map(mapItemRow)
 }
 
-export async function hasPackageCodemodRunItemForPackage(
+/** The package's latest item in the run, the same one the run totals count. */
+export async function getPackageCodemodRunItemForPackage(
 	db: D1Database,
 	input: { runId: string; packageId: string },
-): Promise<boolean> {
+): Promise<PackageCodemodRunItemRecord | null> {
 	const row = await db
 		.prepare(
-			`SELECT 1 AS found FROM package_codemod_run_items
+			`SELECT ${itemSelectColumns} FROM package_codemod_run_items
 			WHERE run_id = ? AND package_id = ?
+			ORDER BY created_at DESC, rowid DESC
 			LIMIT 1`,
 		)
 		.bind(input.runId, input.packageId)
-		.first<{ found: number }>()
-	return row != null
+		.first<Record<string, unknown>>()
+	return row == null ? null : mapItemRow(row)
+}
+
+/** Counts each package once, by its latest item, so retried items are not double counted. */
+export async function countPackageCodemodRunItemsByStatus(
+	db: D1Database,
+	runId: string,
+): Promise<Record<string, number>> {
+	const rows = await db
+		.prepare(
+			`SELECT status, COUNT(*) AS count FROM (
+				SELECT status, ROW_NUMBER() OVER (
+					PARTITION BY package_id ORDER BY created_at DESC, rowid DESC
+				) AS attempt_rank
+				FROM package_codemod_run_items
+				WHERE run_id = ?
+			)
+			WHERE attempt_rank = 1
+			GROUP BY status`,
+		)
+		.bind(runId)
+		.all<{ status: string; count: number }>()
+	return Object.fromEntries(
+		(rows.results ?? []).map((row) => [row.status, Number(row.count)]),
+	)
 }
 
 export async function getLatestPackageCodemodRunItemForCodemod(

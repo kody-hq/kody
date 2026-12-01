@@ -361,6 +361,10 @@ export const EnvSchema = object({
 	// Does not exist yet (#3612). Not CLOUDFLARE_API_TOKEN. Optional so deploys
 	// succeed before the token is minted.
 	CLOUDFLARE_CUSTOM_HOSTNAMES_API_TOKEN: optionalNonEmptyStringSchema,
+	// Account Workers Observability Read only, for adminPreviewWorkerLogsQuery.
+	// Never falls back to CLOUDFLARE_API_TOKEN. Optional so deploys succeed
+	// before the token is minted.
+	CLOUDFLARE_OBSERVABILITY_READ_TOKEN: optionalNonEmptyStringSchema,
 	// Cloudflare for SaaS zone that owns package-app custom hostnames. Use a
 	// staging copy for proof. Never assume the production kody.run zone.
 	PACKAGE_APP_ZONE_ID: optionalNonEmptyStringSchema,

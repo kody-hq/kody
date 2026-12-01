@@ -7,6 +7,7 @@ import {
 } from './admin-marketing.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { adminAuditLogQueryCapability } from './admin-audit-log-query.ts'
+import { adminPreviewWorkerLogsQueryCapability } from './admin-preview-worker-logs-query.ts'
 import { adminCommunityActivityListCapability } from './admin-community-activity-list.ts'
 import { adminCreditEligibilitySetCapability } from './admin-credit-eligibility-set.ts'
 import { adminCreditGrantCapability } from './admin-credit-grant.ts'
@@ -341,5 +342,6 @@ export const adminDomain = defineDomain({
 		adminOrgResourceTransferCapability,
 		adminOrgRestoreCapability,
 		adminPackageAppCustomHostnameRemoveCapability,
+		adminPreviewWorkerLogsQueryCapability,
 	],
 })

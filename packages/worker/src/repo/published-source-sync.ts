@@ -284,19 +284,6 @@ export async function writePackageCodemodBranch(input: {
 		force: true,
 		onAuth,
 	})
-	try {
-		await git.push({
-			fs: workspace.fs,
-			http,
-			dir: workspace.dir,
-			remote: 'origin',
-			ref: 'kody-published',
-			delete: true,
-			onAuth,
-		})
-	} catch (error) {
-		reportHandledError('delete-leftover-kody-published-ref', error)
-	}
 	return commit
 }
 

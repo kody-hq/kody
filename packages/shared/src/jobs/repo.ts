@@ -632,31 +632,54 @@ export async function finalizeClaimedJobRow(input: {
 	job: JobRecord
 	claimToken: string
 	scheduledFor: string
+	preserveLastRun?: boolean
 }): Promise<boolean> {
 	const serialized = serializeJob(input.job)
-	const result = await input.db
-		.prepare(
-			`UPDATE jobs SET
-				enabled = ?, updated_at = ?, last_run_at = ?, last_run_status = ?,
-				next_run_at = ?,
-				claim_token = NULL, running_since = NULL, lease_expires_at = NULL,
-				claimed_scheduled_for = NULL, retry_scheduled_for = NULL,
-				retry_count = 0, last_completed_scheduled_for = ?, disabled_reason = ?
-			WHERE id = ? AND user_id = ? AND claim_token = ?`,
-		)
-		.bind(
-			serialized.enabled,
-			serialized.updated_at,
-			serialized.last_run_at,
-			serialized.last_run_status,
-			serialized.next_run_at,
-			input.scheduledFor,
-			serialized.disabled_reason,
-			serialized.id,
-			input.userId,
-			input.claimToken,
-		)
-		.run()
+	const result = input.preserveLastRun
+		? await input.db
+				.prepare(
+					`UPDATE jobs SET
+						enabled = ?, updated_at = ?,
+						next_run_at = ?,
+						claim_token = NULL, running_since = NULL, lease_expires_at = NULL,
+						claimed_scheduled_for = NULL, retry_scheduled_for = NULL,
+						retry_count = 0, last_completed_scheduled_for = ?, disabled_reason = ?
+					WHERE id = ? AND user_id = ? AND claim_token = ?`,
+				)
+				.bind(
+					serialized.enabled,
+					serialized.updated_at,
+					serialized.next_run_at,
+					input.scheduledFor,
+					serialized.disabled_reason,
+					serialized.id,
+					input.userId,
+					input.claimToken,
+				)
+				.run()
+		: await input.db
+				.prepare(
+					`UPDATE jobs SET
+						enabled = ?, updated_at = ?, last_run_at = ?, last_run_status = ?,
+						next_run_at = ?,
+						claim_token = NULL, running_since = NULL, lease_expires_at = NULL,
+						claimed_scheduled_for = NULL, retry_scheduled_for = NULL,
+						retry_count = 0, last_completed_scheduled_for = ?, disabled_reason = ?
+					WHERE id = ? AND user_id = ? AND claim_token = ?`,
+				)
+				.bind(
+					serialized.enabled,
+					serialized.updated_at,
+					serialized.last_run_at,
+					serialized.last_run_status,
+					serialized.next_run_at,
+					input.scheduledFor,
+					serialized.disabled_reason,
+					serialized.id,
+					input.userId,
+					input.claimToken,
+				)
+				.run()
 	return (result.meta.changes ?? 0) > 0
 }
 
@@ -711,28 +734,49 @@ export async function recordJobRunNowOutcomeRow(input: {
 	nextRunAt: string
 	scheduleJson: string
 	timezone: string
+	preserveLastRun?: boolean
 }) {
-	const result = await input.db
-		.prepare(
-			`UPDATE jobs SET
-				last_run_at = ?, last_run_status = ?, updated_at = ?,
-				next_run_at = CASE
-					WHEN schedule_json = ? AND timezone = ? THEN ?
-					ELSE next_run_at
-				END
-			WHERE id = ? AND user_id = ?`,
-		)
-		.bind(
-			input.lastRunAt,
-			input.lastRunStatus ?? null,
-			input.updatedAt,
-			input.scheduleJson,
-			input.timezone,
-			input.nextRunAt,
-			input.jobId,
-			input.userId,
-		)
-		.run()
+	const result = input.preserveLastRun
+		? await input.db
+				.prepare(
+					`UPDATE jobs SET
+						updated_at = ?,
+						next_run_at = CASE
+							WHEN schedule_json = ? AND timezone = ? THEN ?
+							ELSE next_run_at
+						END
+					WHERE id = ? AND user_id = ?`,
+				)
+				.bind(
+					input.updatedAt,
+					input.scheduleJson,
+					input.timezone,
+					input.nextRunAt,
+					input.jobId,
+					input.userId,
+				)
+				.run()
+		: await input.db
+				.prepare(
+					`UPDATE jobs SET
+						last_run_at = ?, last_run_status = ?, updated_at = ?,
+						next_run_at = CASE
+							WHEN schedule_json = ? AND timezone = ? THEN ?
+							ELSE next_run_at
+						END
+					WHERE id = ? AND user_id = ?`,
+				)
+				.bind(
+					input.lastRunAt,
+					input.lastRunStatus ?? null,
+					input.updatedAt,
+					input.scheduleJson,
+					input.timezone,
+					input.nextRunAt,
+					input.jobId,
+					input.userId,
+				)
+				.run()
 	return (result.meta.changes ?? 0) > 0
 }
 
@@ -755,6 +799,31 @@ export async function refreshPackageJobRowIdentity(input: {
 			input.sourceId,
 			input.publishedCommit,
 			input.callerContextJson,
+			input.updatedAt,
+			input.jobId,
+			input.userId,
+		)
+		.run()
+	return (result.meta.changes ?? 0) > 0
+}
+
+export async function recordDeferredJobTerminalStatusRow(input: {
+	db: D1Database
+	userId: string
+	jobId: string
+	lastRunStatus: 'success' | 'error'
+	lastRunAt: string
+	updatedAt: string
+}) {
+	const result = await input.db
+		.prepare(
+			`UPDATE jobs SET
+				last_run_status = ?, last_run_at = ?, updated_at = ?
+			WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
+		)
+		.bind(
+			input.lastRunStatus,
+			input.lastRunAt,
 			input.updatedAt,
 			input.jobId,
 			input.userId,

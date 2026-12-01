@@ -1,4 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import type { ContextRunDeferral } from '#worker/execution-contexts/automation-execution.ts'
 import {
 	servingCommitForSource,
 	toServingSourceView,
@@ -1253,6 +1254,7 @@ export async function executeJobOnce(input: {
 								ok: true,
 								result: result.result,
 								logs: result.logs ?? [],
+								...(result.executionContext ? { deferred: true } : {}),
 							}
 					completedOccurrence = true
 				}
@@ -1348,7 +1350,7 @@ async function runRepoBackedJob(input: {
 	waitUntil?: (promise: Promise<unknown>) => void
 	runRecordHandle?: RunRecordHandle | null
 	idempotencyKey?: string | null
-}): Promise<ExecuteResult> {
+}): Promise<ExecuteResult & { executionContext?: ContextRunDeferral }> {
 	const resolved = await resolvePublishedJobSource({
 		env: input.env,
 		userId: input.job.userId,
@@ -1527,6 +1529,11 @@ export async function runJobNow(input: {
 			})
 			// Outcome only: the run can take minutes, and saving the row read
 			// before it would undo a turn-off, edit, or publish made meanwhile.
+			// Deferred execution-context runs advance nextRunAt immediately while
+			// preserving lastRunStatus/lastRunAt for terminal context settlement.
+			const deferred = Boolean(
+				outcome.execution.ok && outcome.execution.deferred,
+			)
 			await jobsData(input.env).recordJobRunNowOutcome({
 				userId: input.userId,
 				jobId: input.jobId,
@@ -1536,6 +1543,7 @@ export async function runJobNow(input: {
 				nextRunAt: updated.nextRunAt,
 				scheduleJson: JSON.stringify(row.record.schedule),
 				timezone: row.record.timezone,
+				...(deferred ? { preserveLastRun: true } : {}),
 			})
 			const current = await jobsData(input.env).getJobById({
 				userId: input.userId,
@@ -1911,7 +1919,9 @@ async function executeClaimedScheduledJobRun(input: {
 				reportHandledError('read-retained-job-run-record', error)
 				return null
 			})
-			if (!retained || retained.run.status === 'running') {
+			const deferred =
+				outcome.execution.ok && outcome.execution.deferred === true
+			if (!deferred && (!retained || retained.run.status === 'running')) {
 				await finishRunRecord({
 					env: input.env,
 					handle: claim.handle,
@@ -2094,11 +2104,16 @@ async function runDueJobsForUserUnderLease(
 							`Scheduled job "${row.id}" produced no final job state.`,
 						)
 					}
+					const deferred = Boolean(
+						scheduledOutcome.execution.ok &&
+						scheduledOutcome.execution.deferred,
+					)
 					const finalized = await jobsData(input.env).finalizeClaimedJob({
 						userId: input.userId,
 						job: updated,
 						claimToken,
 						scheduledFor: row.claimed_scheduled_for,
+						...(deferred ? { preserveLastRun: true } : {}),
 					})
 					if (!finalized) {
 						// Ordinary edits clear claim_token; lease reclaim can

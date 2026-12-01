@@ -59,28 +59,31 @@ async function readRunAccess(
 	env: Env,
 	lease: RunAccessLease,
 ): Promise<ExecutionContextRunAccess> {
-	const authContext = await buildMcpUserContextFromGrantProps(env, {
-		userId: lease.requester.userId,
-	})
+	const [authContext, context] = await Promise.all([
+		buildMcpUserContextFromGrantProps(env, {
+			userId: lease.requester.userId,
+		}),
+		getExecutionContext(env.APP_DB, lease.ecid),
+	])
 	if (!authContext || authContext.suspended || !authContext.emailVerified) {
 		return { ok: false, reason: 'requester' }
 	}
-	const [orgBinding, context] = await Promise.all([
+	if (!context) return { ok: false, reason: 'org' }
+	const [orgBinding, access, profileChain] = await Promise.all([
 		loadOrgBindingForOrg(env.APP_DB, authContext.user.userId, lease.orgId),
-		getExecutionContext(env.APP_DB, lease.ecid),
+		loadContextAccess(env.APP_DB, context, {
+			userId: authContext.user.userId,
+			orgId: lease.orgId,
+		}),
+		lease.profileId
+			? loadProfileChain(env.APP_DB, {
+					orgId: lease.orgId,
+					profileId: lease.profileId,
+				})
+			: Promise.resolve(null),
 	])
-	if (!orgBinding || !context) return { ok: false, reason: 'org' }
-	const access = await loadContextAccess(env.APP_DB, context, {
-		userId: authContext.user.userId,
-		orgId: lease.orgId,
-	})
+	if (!orgBinding) return { ok: false, reason: 'org' }
 	if (!access.usable) return { ok: false, reason: 'context' }
-	const profileChain = lease.profileId
-		? await loadProfileChain(env.APP_DB, {
-				orgId: lease.orgId,
-				profileId: lease.profileId,
-			})
-		: null
 	return { ok: true, authContext, orgBinding, context, profileChain }
 }
 

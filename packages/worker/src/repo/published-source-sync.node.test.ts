@@ -149,10 +149,7 @@ test('writes a Kody branch commit parented by published_commit without updating 
 			force: true,
 		}),
 	)
-	expect(mocks.git.push).toHaveBeenNthCalledWith(
-		2,
-		expect.objectContaining({ ref: 'kody-published', delete: true }),
-	)
+	expect(mocks.git.push).toHaveBeenCalledTimes(1)
 	expect(
 		mocks.git.push.mock.calls.some(
 			([input]) =>

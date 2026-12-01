@@ -241,8 +241,9 @@ const primaryScope = new AsyncLocalStorage<true>()
 
 /**
  * Run `work` against the primary whatever the request reads from. Only for
- * a write nothing in the response depends on and no permission gates, such
- * as telemetry; it does not make the request run again.
+ * a write no replica read decides: telemetry, or a check-and-record whose
+ * outcome the primary statement decides by itself (a rate-limit slot, a
+ * write-once stamp). It does not make the request run again.
  */
 export function runOnD1Primary<Result>(work: () => Result): Result {
 	return primaryScope.run(true, work)

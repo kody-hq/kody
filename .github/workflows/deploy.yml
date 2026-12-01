@@ -886,6 +886,8 @@ jobs:
           OIDC_SIGNING_KEY_ID: ${{ secrets.OIDC_SIGNING_KEY_ID }}
           CLOUDFLARE_CUSTOM_HOSTNAMES_API_TOKEN:
             ${{ secrets.CLOUDFLARE_CUSTOM_HOSTNAMES_API_TOKEN }}
+          CLOUDFLARE_OBSERVABILITY_READ_TOKEN:
+            ${{ secrets.CLOUDFLARE_OBSERVABILITY_READ_TOKEN }}
           PACKAGE_APP_TICKET_KEYS: ${{ secrets.PACKAGE_APP_TICKET_KEYS }}
         run: >
           node tools/ci/sync-worker-secrets.ts --env production --config
@@ -908,6 +910,7 @@ jobs:
           --set-from-env-optional YOUTUBE_DATA_API_KEY --set-from-env
           OIDC_SIGNING_PRIVATE_KEY_PEM --set-from-env OIDC_SIGNING_KEY_ID
           --set-from-env-optional CLOUDFLARE_CUSTOM_HOSTNAMES_API_TOKEN
+          --set-from-env-optional CLOUDFLARE_OBSERVABILITY_READ_TOKEN
           --set-from-env-optional PACKAGE_APP_TICKET_KEYS
 
       # Runtime-lane secret allowlist (ADR 0016): only the secrets the
@@ -993,6 +996,8 @@ jobs:
           OIDC_SIGNING_KEY_ID: ${{ secrets.OIDC_SIGNING_KEY_ID }}
           CLOUDFLARE_CUSTOM_HOSTNAMES_API_TOKEN:
             ${{ secrets.CLOUDFLARE_CUSTOM_HOSTNAMES_API_TOKEN }}
+          CLOUDFLARE_OBSERVABILITY_READ_TOKEN:
+            ${{ secrets.CLOUDFLARE_OBSERVABILITY_READ_TOKEN }}
           ECP_FRAME_SIGNING_KEYS: ${{ secrets.ECP_FRAME_SIGNING_KEYS }}
         run: >
           node tools/ci/sync-worker-secrets.ts
@@ -1015,6 +1020,7 @@ jobs:
           --set-from-env-optional STATUS_INCIDENT_EVENT_SECRET --set-from-env
           OIDC_SIGNING_PRIVATE_KEY_PEM --set-from-env OIDC_SIGNING_KEY_ID
           --set-from-env-optional CLOUDFLARE_CUSTOM_HOSTNAMES_API_TOKEN
+          --set-from-env-optional CLOUDFLARE_OBSERVABILITY_READ_TOKEN
           --set-from-env-optional ECP_FRAME_SIGNING_KEYS
 
       - name: 🗄️ Apply D1 Migrations
@@ -1625,6 +1631,8 @@ jobs:
             toJSON(secrets.CLOUDFLARE_APP_API_TOKEN) }},
             "CLOUDFLARE_CUSTOM_HOSTNAMES_API_TOKEN": ${{
             toJSON(secrets.CLOUDFLARE_CUSTOM_HOSTNAMES_API_TOKEN) }},
+            "CLOUDFLARE_OBSERVABILITY_READ_TOKEN": ${{
+            toJSON(secrets.CLOUDFLARE_OBSERVABILITY_READ_TOKEN) }},
             "CLOUDFLARE_RUNTIME_API_TOKEN": ${{
             toJSON(secrets.CLOUDFLARE_RUNTIME_API_TOKEN) }}, "COOKIE_SECRET":
             ${{ toJSON(secrets.COOKIE_SECRET) }}, "DISCORD_BOT_TOKEN": ${{

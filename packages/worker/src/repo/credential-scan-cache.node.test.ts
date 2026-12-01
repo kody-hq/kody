@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
 import { expect, test } from 'vitest'
 import {
 	buildCredentialPatternCheck,
@@ -253,36 +253,88 @@ test('a module that becomes server reachable, a new module, and a changed packag
 })
 
 /**
+ * Collect the scanner source files reachable from `repo/credential-pattern-check.ts`
+ * within the scanner modules (`credentials/`, `package-codemods/`, `module-source.ts`,
+ * and `repo/credential-pattern-check.ts`). Deriving from the import graph keeps
+ * unrelated files in `src/credentials/` from forcing a cache version bump while
+ * still catching any new scanner helper imported by the walk.
+ */
+function scannerSourcePaths() {
+	const workerSource = resolve(import.meta.dirname, '..')
+	const seen = new Set<string>()
+	const inScannerScope = (absPath: string) => {
+		const rel = relative(workerSource, absPath).replaceAll('\\', '/')
+		return (
+			rel.startsWith('credentials/') ||
+			rel.startsWith('package-codemods/') ||
+			rel === 'repo/credential-pattern-check.ts' ||
+			rel === 'module-source.ts'
+		)
+	}
+	const resolveSpec = (fromFile: string, specifier: string) => {
+		let candidate: string | null = null
+		if (specifier.startsWith('#worker/')) {
+			candidate = join(workerSource, specifier.slice('#worker/'.length))
+		} else if (specifier.startsWith('.')) {
+			candidate = resolve(dirname(fromFile), specifier)
+		}
+		if (!candidate) return null
+		for (const path of [candidate, `${candidate}.ts`]) {
+			if (existsSync(path) && statSync(path).isFile() && inScannerScope(path)) {
+				return path
+			}
+		}
+		return null
+	}
+	const importSpecRe =
+		/\b(?:import|export)\s+(?!type\b)(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g
+	const walk = (filePath: string) => {
+		if (seen.has(filePath)) return
+		seen.add(filePath)
+		const source = readFileSync(filePath, 'utf8')
+		for (const match of source.matchAll(importSpecRe)) {
+			const next = resolveSpec(filePath, match[1]!)
+			if (next) walk(next)
+		}
+	}
+	walk(join(workerSource, 'repo/credential-pattern-check.ts'))
+	walk(join(workerSource, 'module-source.ts'))
+	return [...seen].sort()
+}
+
+/**
  * The sources whose behavior a cached module result depends on. A change to
  * any of them can change what a walk finds, so it must come with a new
  * `credentialScanCacheVersion`: record the new fingerprint next to it here.
  */
 function scannerSourceFingerprint() {
-	const workerSource = join(import.meta.dirname, '..')
-	const credentialsDirectory = join(workerSource, 'credentials')
-	const paths = [
-		...readdirSync(credentialsDirectory)
-			.filter((name) => name.endsWith('.ts') && !name.includes('.test.'))
-			.map((name) => join(credentialsDirectory, name)),
-		join(
-			workerSource,
-			'package-codemods/codemods/0010-detect-legacy-credential-patterns.ts',
-		),
-		join(
-			workerSource,
-			'package-codemods/codemods/0013-infer-credential-names.ts',
-		),
-		join(workerSource, 'repo/credential-pattern-check.ts'),
-		join(workerSource, 'module-source.ts'),
-	].sort()
 	const hash = createHash('sha256')
-	for (const path of paths) hash.update(readFileSync(path))
+	for (const path of scannerSourcePaths()) hash.update(readFileSync(path))
 	return hash.digest('hex').slice(0, 16)
 }
+
+test('the fingerprint covers scanner dependencies and excludes unrelated credential files', () => {
+	const workerSource = resolve(import.meta.dirname, '..')
+	const relPaths = scannerSourcePaths().map((path) =>
+		relative(workerSource, path).replaceAll('\\', '/'),
+	)
+	expect(relPaths).toContain('credentials/module-placeholder-scan.ts')
+	expect(relPaths).toContain('credentials/credential-stamp.ts')
+	expect(relPaths).toContain('credentials/credential-inventory-scan.ts')
+	expect(relPaths).toContain('repo/credential-pattern-check.ts')
+	expect(relPaths).toContain('module-source.ts')
+	expect(relPaths).toContain(
+		'package-codemods/codemods/0010-detect-legacy-credential-patterns.ts',
+	)
+	expect(relPaths).toContain(
+		'package-codemods/codemods/0013-infer-credential-names.ts',
+	)
+	expect(relPaths).not.toContain('credentials/allowed-packages-grant.ts')
+})
 
 test('the cache version is raised whenever the scanner sources change', () => {
 	expect({
 		version: credentialScanCacheVersion,
 		fingerprint: scannerSourceFingerprint(),
-	}).toEqual({ version: 10, fingerprint: '5053af5af01f0e7c' })
+	}).toEqual({ version: 10, fingerprint: 'e438ebcb9cd8f241' })
 })

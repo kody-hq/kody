@@ -44,6 +44,7 @@ import {
 import { runWithRequestPermissions } from '#worker/authorization/authorize.ts'
 import { buildExecuteAttributionMetadata } from '#worker/run-records/execute-attribution.ts'
 import { executeToolDescription } from '#mcp/instructions/execute-tool-description.ts'
+import { limitExecutionContextRunResult } from '@kody-internal/shared/execution-result-limit.ts'
 import {
 	defaultExecutionResponseLimitBytes,
 	formatLimitedExecutionOutput,
@@ -290,7 +291,7 @@ export const executeToolOutputSchema = {
 		.unknown()
 		.optional()
 		.describe(
-			'Where the run happened, on every routed response (input errors before routing may omit it): { kind: "cloud" | "context", id: "cloud" | context id, name: "Kody cloud" | context name, yours?, timing?, attempts, fellBackToCloud, workerUnits? }. workerUnits is the Worker compute units charged by the worker of this call: 0 on an execution context or when that worker already ran today, 1 when Kody cloud started it today; omitted while a cloud run is still in progress. attempts lists contexts that passed on it (offline, busy, skipped, or lost: it dropped before it started the run, so the run moved to the next target) with reasons. timing (ms, context runs that reported it): queueMs, setupMs (packageGraphMs, packageGraphCached), executeMs and daemonMs on the machine, serverMs on Kody, transitMs = serverMs - daemonMs for dispatch plus return.',
+			'Where the run happened, on every routed response (input errors before routing may omit it): { kind: "cloud" | "context", id: "cloud" | context id, name: "Kody cloud" | context name, yours?, timing?, attempts, fellBackToCloud, workerUnits? }. workerUnits is the Worker compute units charged by the worker of this call: 0 on an execution context or when that worker already ran today, 1 when Kody cloud started it today; omitted while a cloud run is still in progress. attempts lists contexts that passed on it (offline, busy, skipped, or lost: it dropped before it started the run, so the run moved to the next target) with reasons. timing (ms, context runs that reported it): queueMs, setupMs (packageGraphMs, packageGraphCached), executeMs, hopCount, hopMs, and daemonMs on the machine, serverMs on Kody, transitMs = serverMs - daemonMs for dispatch plus return.',
 		),
 	executionContext: z
 		.unknown()
@@ -950,6 +951,7 @@ async function runExecuteToolCallUnobserved(input: {
 			code: moduleCode,
 			params,
 			conversationId: resolvedConversationId,
+			...(responseLimit !== undefined ? { responseLimit } : {}),
 			credentials: normalizedCallMap,
 			waitMs: remainingTransportBudgetMs({
 				startedAtMs: timingStart.startedAtMs,
@@ -1018,20 +1020,24 @@ async function runExecuteToolCallUnobserved(input: {
 				callerContext,
 				ranOnContext.ranOnFields.ranOn,
 			)
+			const boundedResult = limitExecutionContextRunResult(
+				routed.result,
+				responseLimit ?? defaultExecutionResponseLimitBytes,
+			)
 			return {
 				content: prependToolMetadataContent(resolvedConversationId, [
-					...(routed.result.content as Array<ContentBlock>),
+					...(boundedResult.content as Array<ContentBlock>),
 					...ranOnContext.ranOnContent,
 				]),
 				structuredContent: {
-					...routed.result.structuredContent,
+					...boundedResult.structuredContent,
 					conversationId: resolvedConversationId,
 					timing,
 					...(claimedRunHandle ? { runId: claimedRunHandle.id } : {}),
 					...ranOnContext.ranOnFields,
 					...(notices.length > 0 ? { notices } : {}),
 				},
-				isError: routed.result.isError,
+				isError: boundedResult.isError,
 			}
 		}
 		if (deferAdmission) {

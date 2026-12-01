@@ -50,6 +50,8 @@ import {
 	authorizeLocalExecutePackageBinding,
 	createCapabilityProxyPackageHostTools,
 } from './capability-proxy-package-grants.ts'
+import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
+import { pushServerTiming } from '#worker/server-timing.ts'
 
 /**
  * CapabilityProxy: the cloud half of local execute (`kody execute --local`,
@@ -289,6 +291,23 @@ async function refreshMcpServerTools(
 	}
 }
 
+const packageHostToolNames = new Set([
+	'packageStorageGet',
+	'packageStorageList',
+	'packageStorageSql',
+	'packageStorageSet',
+	'packageStorageDelete',
+	'packageStorageClear',
+	'packageSecretGet',
+	'packageSecretHas',
+	'packageEventDispatch',
+])
+
+const workflowPackageContextCache = new PromiseLruCache<PackageContextOptions>({
+	ttlMs: 60_000,
+	limit: 256,
+})
+
 async function resolveContextRunWorkflowPackageContext(
 	ctx: ApiInvocationContext,
 ): Promise<PackageContextOptions> {
@@ -300,16 +319,28 @@ async function resolveContextRunWorkflowPackageContext(
 	if (!packageName) return null
 	const ownerId = ownerIdFromCaller(ctx.callerContext)
 	if (!ownerId) return null
-	const saved = await getSavedPackageByName(ctx.env.APP_DB, {
-		userId: ownerId,
-		name: packageName,
+	const cacheKey = JSON.stringify([
+		ctx.principal.ecid,
+		ctx.principal.runId,
+		ctx.principal.deadline,
+		ownerId,
+		packageName,
+	])
+	return await workflowPackageContextCache.getOrCreate({
+		cacheKey,
+		create: async () => {
+			const saved = await getSavedPackageByName(ctx.env.APP_DB, {
+				userId: ownerId,
+				name: packageName,
+			})
+			if (!saved) return null
+			return {
+				packageId: saved.id,
+				kodyId: saved.kodyId,
+				sourceId: saved.sourceId,
+			}
+		},
 	})
-	if (!saved) return null
-	return {
-		packageId: saved.id,
-		kodyId: saved.kodyId,
-		sourceId: saved.sourceId,
-	}
 }
 
 async function callKodyPath(input: {
@@ -322,32 +353,53 @@ async function callKodyPath(input: {
 	const { ctx, path, args, redactor, callMap } = input
 	const [, name] = path
 	if (path.length === 2 && name === 'authenticatedFetch') {
-		return invokeCapability(() =>
-			runCapabilityProxyAuthenticatedFetch({ ctx, args }),
+		return pushServerTiming(ctx.serverTiming, 'dispatch', () =>
+			invokeCapability(() =>
+				runCapabilityProxyAuthenticatedFetch({ ctx, args }),
+			),
 		)
 	}
 	if (path.length === 2 && name === 'gatewayFetch') {
-		return invokeCapability(() =>
-			runCapabilityProxyGatewayFetch({ ctx, args, callMap }),
+		return pushServerTiming(ctx.serverTiming, 'dispatch', () =>
+			invokeCapability(() =>
+				runCapabilityProxyGatewayFetch({ ctx, args, callMap }),
+			),
 		)
 	}
 	if (path.length === 2 && name === 'oauthClientCredentials') {
-		return invokeCapability(() =>
-			runCapabilityProxyOauthClientCredentials({ ctx, args }),
+		return pushServerTiming(ctx.serverTiming, 'dispatch', () =>
+			invokeCapability(() =>
+				runCapabilityProxyOauthClientCredentials({ ctx, args }),
+			),
 		)
 	}
-	const needsPackageHostTools =
+	if (
+		path.length === 2 &&
 		typeof name === 'string' &&
-		(name.startsWith('packageStorage') ||
-			name.startsWith('packageSecret') ||
-			name === 'packageEventDispatch')
-	const packageHostTools = needsPackageHostTools
-		? await createCapabilityProxyPackageHostTools({
-				env: ctx.env,
-				callerContext: ctx.callerContext,
-				waitUntil: ctx.waitUntil,
-			})
-		: {}
+		packageHostToolNames.has(name)
+	) {
+		const packageHostTools = await pushServerTiming(
+			ctx.serverTiming,
+			'pkg_host_tools',
+			() =>
+				createCapabilityProxyPackageHostTools({
+					env: ctx.env,
+					callerContext: ctx.callerContext,
+					waitUntil: ctx.waitUntil,
+				}),
+		)
+		const tool = Object.hasOwn(packageHostTools, name)
+			? packageHostTools[name]
+			: undefined
+		if (!tool) {
+			throw notFound(
+				`Unknown runtime function kody.${path.slice(1).join('.')}.`,
+			)
+		}
+		return pushServerTiming(ctx.serverTiming, 'dispatch', () =>
+			invokeCapability(() => tool(args[0])),
+		)
+	}
 	const credentialClientTools =
 		typeof name === 'string' && name.startsWith('credentialClient')
 			? createCapabilityProxyCredentialClientTools(ctx, callMap)
@@ -364,28 +416,38 @@ async function callKodyPath(input: {
 	const workflowPackageContext = needsWorkflowPackageContext
 		? await resolveContextRunWorkflowPackageContext(ctx)
 		: null
+	const singleCapabilityName =
+		path.length === 2 && typeof name === 'string' && name !== 'mcp'
+			? name
+			: undefined
 	const loadToolContext = () =>
-		buildKodyToolContext(ctx.env, ctx.callerContext, {
-			...(localPackageStamp ? { localPackageStamp } : {}),
-			trackSecretInputValue: (value) => redactor.track(value),
-			additionalTools: packageHostTools,
-			workflowTools: createWorkflowTools({
-				env: ctx.env,
-				callerContext: ctx.callerContext,
-				packageContext: workflowPackageContext,
+		pushServerTiming(ctx.serverTiming, 'tool_ctx', () =>
+			buildKodyToolContext(ctx.env, ctx.callerContext, {
+				...(localPackageStamp ? { localPackageStamp } : {}),
+				trackSecretInputValue: (value) => redactor.track(value),
+				...(singleCapabilityName ? { singleCapabilityName } : {}),
+				...(needsWorkflowPackageContext
+					? {
+							workflowTools: createWorkflowTools({
+								env: ctx.env,
+								callerContext: ctx.callerContext,
+								packageContext: workflowPackageContext,
+							}),
+						}
+					: {}),
+				openApiPrincipal: toCapabilityOpenApiPrincipal(ctx.principal),
+				localExecuteHop: true,
+				...(ctx.callerContext.request
+					? {
+							credentialClientBinding: capabilityProxyCredentialClientBinding(
+								ctx.callerContext.request,
+							),
+						}
+					: {}),
+				...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
+				...(credentialClientTools ? { credentialClientTools } : {}),
 			}),
-			openApiPrincipal: toCapabilityOpenApiPrincipal(ctx.principal),
-			localExecuteHop: true,
-			...(ctx.callerContext.request
-				? {
-						credentialClientBinding: capabilityProxyCredentialClientBinding(
-							ctx.callerContext.request,
-						),
-					}
-				: {}),
-			...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
-			...(credentialClientTools ? { credentialClientTools } : {}),
-		})
+		)
 	const { tools, mcpServers } = await loadToolContext()
 	if (path[1] === 'mcp') {
 		const [, , serverName, toolName] = path
@@ -442,13 +504,17 @@ async function callKodyPath(input: {
 			)
 		}
 		const found = tool
-		return invokeCapability(() => found(args[0]))
+		return pushServerTiming(ctx.serverTiming, 'dispatch', () =>
+			invokeCapability(() => found(args[0])),
+		)
 	}
 	const tool = name && Object.hasOwn(tools, name) ? tools[name] : undefined
 	if (path.length !== 2 || !tool) {
 		throw notFound(`Unknown runtime function kody.${path.slice(1).join('.')}.`)
 	}
-	return invokeCapability(() => tool(args[0]))
+	return pushServerTiming(ctx.serverTiming, 'dispatch', () =>
+		invokeCapability(() => tool(args[0])),
+	)
 }
 
 async function dispatchCapabilityProxyCall(input: {

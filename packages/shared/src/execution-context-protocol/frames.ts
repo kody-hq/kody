@@ -245,6 +245,8 @@ export type EcpRunRequestBody = {
 	source: EcpRunSource
 	params: unknown
 	conversationId?: string
+	/** Soft cap on the serialized result value, matching cloud `execute`. */
+	responseLimit?: number
 	credentialPicks: Record<string, Array<string>>
 	limits: { timeoutMs: number; maxResultBytes: number; memoryMb: number }
 	grantVersion: number
@@ -279,6 +281,10 @@ export type EcpRunTiming = {
 	packageGraphMs?: number
 	packageGraphCached?: boolean
 	executeMs: number
+	/** Number of CapabilityProxy HTTP hops made during the run. */
+	hopCount?: number
+	/** Total wall-clock ms spent waiting on CapabilityProxy HTTP hops. */
+	hopMs?: number
 	/** run.commit received until the result was sent. */
 	daemonMs: number
 }

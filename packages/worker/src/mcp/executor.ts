@@ -83,7 +83,7 @@ import {
 } from '#worker/entitlements/errors.ts'
 import { buildIntegrationReconnectHref } from '#universal/connection-trouble.ts'
 import { buildCredentialCreateHref } from '#universal/credential-contracts.ts'
-import { isIntegrationTokenRefreshCallerMessage } from '#worker/integrations/token-refresh.ts'
+import { isIntegrationTokenRefreshCallerMessage } from '#worker/integrations/token-refresh-caller-error.ts'
 import type {
 	KodyMcpServerMetadata,
 	KodyResolvedProvider,
@@ -152,9 +152,19 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 type WorkerLoopbackExports = Exclude<typeof workerExports, undefined>
 
-export { runWithDynamicWorkerEvaluationBudget } from '#worker/dynamic-worker-evaluation-budget.ts'
+import {
+	defaultExecutionResponseLimitBytes,
+	formatLimitedExecutionOutput,
+	limitExecutionResultValue,
+	stringifyExecutionValueForOutput,
+} from '@kody-internal/shared/execution-result-limit.ts'
 
-export const defaultExecutionResponseLimitBytes = 102_400
+export {
+	defaultExecutionResponseLimitBytes,
+	formatLimitedExecutionOutput,
+	limitExecutionResultValue,
+}
+export { runWithDynamicWorkerEvaluationBudget } from '#worker/dynamic-worker-evaluation-budget.ts'
 const maxSupportedExecutorTimeoutMs = 2_147_483_647
 const dynamicWorkerMainModule = 'executor.js'
 const hostEvaluationDrainGraceMs = 100
@@ -2377,94 +2387,4 @@ function extractFirstUrl(message: string) {
 		}
 	}
 	return null
-}
-
-export function limitExecutionResultValue(
-	value: unknown,
-	responseLimitBytes: number,
-) {
-	if (typeof value === 'string') {
-		const returnedBytes = getUtf8ByteLength(value)
-		if (returnedBytes <= responseLimitBytes) {
-			return {
-				value,
-				displayText: value,
-				returnedBytes,
-				truncated: false,
-			} as const
-		}
-		const note = `Returned value was ${returnedBytes.toLocaleString()} bytes, exceeding responseLimit ${responseLimitBytes.toLocaleString()} bytes; output was truncated. Project fields before returning.`
-		return {
-			value: truncateUtf8String(value, responseLimitBytes),
-			returnedBytes,
-			truncated: true,
-			note,
-		} as const
-	}
-
-	const compactSerialized = JSON.stringify(value) ?? 'undefined'
-	const returnedBytes = getUtf8ByteLength(compactSerialized)
-
-	if (returnedBytes <= responseLimitBytes) {
-		return {
-			value,
-			displayText: JSON.stringify(value, null, 2) ?? 'undefined',
-			returnedBytes,
-			truncated: false,
-		} as const
-	}
-
-	const note = `Returned value was ${returnedBytes.toLocaleString()} bytes, exceeding responseLimit ${responseLimitBytes.toLocaleString()} bytes; output was truncated. Project fields before returning.`
-	const truncatedValue = {
-		truncated: true,
-		type: describeExecutionValue(value),
-	}
-
-	return {
-		value: truncatedValue,
-		displayText: JSON.stringify(truncatedValue, null, 2) ?? 'undefined',
-		returnedBytes,
-		truncated: true,
-		note,
-	} as const
-}
-
-export function formatLimitedExecutionOutput(input: {
-	value: unknown
-	truncated: boolean
-	note?: string
-	displayText?: string
-}) {
-	const text =
-		input.displayText ?? stringifyExecutionValueForOutput(input.value)
-	if (!input.truncated) return text
-	return `${text}\n\n--- TRUNCATED ---\n${input.note}`
-}
-
-function stringifyExecutionValueForOutput(value: unknown) {
-	if (typeof value === 'string') return value
-	return JSON.stringify(value, null, 2) ?? 'undefined'
-}
-
-function truncateUtf8String(value: string, maxBytes: number) {
-	const encoder = new TextEncoder()
-	let usedBytes = 0
-	let result = ''
-	for (const character of value) {
-		const characterBytes = encoder.encode(character).byteLength
-		if (usedBytes + characterBytes > maxBytes) break
-		result += character
-		usedBytes += characterBytes
-	}
-	return result
-}
-
-function getUtf8ByteLength(value: string) {
-	return new TextEncoder().encode(value).byteLength
-}
-
-function describeExecutionValue(value: unknown) {
-	if (value === null) return 'null'
-	if (Array.isArray(value)) return 'array'
-	return typeof value
 }

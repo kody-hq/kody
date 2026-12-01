@@ -15,6 +15,7 @@ import {
 	listJobRowsByUserId,
 	listJobRowsPage,
 	listJobStorageIdRowsForUser,
+	recordDeferredJobTerminalStatusRow,
 	recordJobRunNowOutcomeRow,
 	refreshPackageJobRowIdentity,
 	repairPackageJobRowPublishedCommit,
@@ -87,6 +88,7 @@ export type JobsStore = {
 		job: JobRecord
 		claimToken: string
 		scheduledFor: string
+		preserveLastRun?: boolean
 	}): Promise<boolean>
 	retryClaimedJob(input: {
 		userId: string
@@ -115,6 +117,14 @@ export type JobsStore = {
 		nextRunAt: string
 		scheduleJson: string
 		timezone: string
+		preserveLastRun?: boolean
+	}): Promise<boolean>
+	recordDeferredJobTerminalStatus(input: {
+		userId: string
+		jobId: string
+		lastRunStatus: 'success' | 'error'
+		lastRunAt: string
+		updatedAt: string
 	}): Promise<boolean>
 	/**
 	 * Narrow `published_commit` rewrite guarded by the expected previous
@@ -228,6 +238,8 @@ export function createD1JobsStore(db: D1Database): JobsStore {
 			refreshPackageJobRowIdentity({ db, ...input }),
 		recordJobRunNowOutcome: (input) =>
 			recordJobRunNowOutcomeRow({ db, ...input }),
+		recordDeferredJobTerminalStatus: (input) =>
+			recordDeferredJobTerminalStatusRow({ db, ...input }),
 		repairPackageJobPublishedCommit: (input) =>
 			repairPackageJobRowPublishedCommit({ db, ...input }),
 		updateJobCallerContextJson: (input) =>

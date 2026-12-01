@@ -56,7 +56,7 @@ test('ensureD1Database retries transient creates and reconciles already-existing
 	).resolves.toEqual({ name: 'kody-audit', id: 'database-uuid' })
 	expect(run).toHaveBeenCalledTimes(2)
 	expect(list).toHaveBeenCalledTimes(4)
-	expect(delays).toEqual([250, 1_000, 1_000])
+	expect(delays).toEqual([2_000, 1_000, 1_000])
 })
 
 test('ensureD1Database never guesses an ID when an existing database is not listed', async () => {
@@ -115,7 +115,7 @@ test('ensureR2Bucket retries Cloudflare API flakes and accepts an already-create
 		}),
 	).resolves.toEqual({ name: 'kody-email-blobs' })
 	expect(run).toHaveBeenCalledTimes(2)
-	expect(delays).toEqual([250])
+	expect(delays).toEqual([2_000])
 })
 
 function namespaceNotFound() {
