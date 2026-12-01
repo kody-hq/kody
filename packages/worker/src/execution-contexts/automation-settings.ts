@@ -129,7 +129,6 @@ export async function setAutomationExecutionOverride(
 		.run()
 }
 
-/** Module a context runs to call the handler with the run's params. */
 export function buildExecuteInvokePassthroughSource(specifier: string): string {
 	return `import action from ${JSON.stringify(specifier)}
 
