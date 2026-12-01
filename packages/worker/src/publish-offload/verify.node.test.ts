@@ -410,6 +410,25 @@ test('binding checks accept the bundler output for the package itself', async ()
 	})
 })
 
+test('binding checks accept readOnlyPackageStorage for the package itself', async () => {
+	for (const options of ['{ readOnly: true }', '{ readOnly: !0 }']) {
+		const source = [
+			'import { __kodyCreatePackageBoundStorage } from "./.__kody_virtual__/runtime.js";',
+			`var readOnlyPackageStorage = __kodyCreatePackageBoundStorage("pkg-1", ${options});`,
+			'export default 1;',
+		].join('\n')
+		const uploaded = await uploadedTarget({ 'index.js': source })
+		await expect(
+			verifyUploadedTargetModules({
+				uploaded,
+				modules: { 'index.js': source },
+				ownPackageId: 'pkg-1',
+				linkedImports: new Map(),
+			}),
+		).resolves.toMatchObject({ referencedLinkedImports: new Set() })
+	}
+})
+
 const linkedNotes = '.__kody_linked__/@them__notes/list.js'
 const linkedImports = new Map([[linkedNotes, 'kody:@them/notes/list']])
 
@@ -456,6 +475,17 @@ for (const [label, modules, message] of [
 			].join('\n'),
 		},
 		/package "pkg-them", not this package/,
+	],
+	[
+		'a storage creator with options other than { readOnly: true }',
+		{
+			'index.js': [
+				'import { __kodyCreatePackageBoundStorage } from "./.__kody_virtual__/runtime.js";',
+				'var readOnlyPackageStorage = __kodyCreatePackageBoundStorage("pkg-1", { readOnly: false });',
+				'export default async () => await readOnlyPackageStorage().get("x");',
+			].join('\n'),
+		},
+		/a computed package id, not this package/,
 	],
 	[
 		"another package's runtime facade",

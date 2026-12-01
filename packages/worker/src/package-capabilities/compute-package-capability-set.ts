@@ -54,7 +54,8 @@ import {
 } from './dependency-snapshot.ts'
 import {
 	publishedPackageUsesStorage,
-	sourceFilesUsePackageStorage,
+	sourceFilesPackageStorageAccess,
+	type PackageStorageAccess,
 } from './package-storage-use.ts'
 import {
 	declaresAny,
@@ -417,6 +418,15 @@ export function filterProfileGrantsForAppGraph(input: {
 			entry.kind === 'storage' && entry.storageId ? [entry.storageId] : [],
 		),
 	)
+	const readOnlyStorageIds = new Set(
+		input.entries.flatMap((entry) =>
+			entry.kind === 'storage' &&
+			entry.storageId &&
+			entry.storageAccess === 'read'
+				? [entry.storageId]
+				: [],
+		),
+	)
 	const filtered: Array<RequestedProfileGrant> = []
 	for (const grant of input.grants) {
 		if (grant.resourceType === 'package') {
@@ -425,6 +435,12 @@ export function filterProfileGrantsForAppGraph(input: {
 					return allowedDependencyPackageIds.has(grant.resourceId)
 				}
 				if (packageStoragePermissions.has(permission)) {
+					if (
+						permission === 'package:write' &&
+						readOnlyStorageIds.has(grant.resourceId)
+					) {
+						return false
+					}
 					return allowedStorageIds.has(grant.resourceId)
 				}
 				return true
@@ -709,7 +725,7 @@ async function appendPackageCapabilityEntries(input: {
 	/** Scoped source files for storage detection (for example app-entry reachable files). */
 	storageFiles?: Record<string, string>
 }): Promise<void> {
-	const [loaded, usesStorage] = await Promise.all([
+	const [loaded, storageAccess] = await Promise.all([
 		input.loadedManifest
 			? Promise.resolve({ manifest: input.loadedManifest })
 			: loadPackageManifestBySourceId({
@@ -719,13 +735,15 @@ async function appendPackageCapabilityEntries(input: {
 					sourceId: input.sourceId,
 					commit: input.publishedCommit,
 				}),
+		// Only the app entry graph can prove read-only storage. Whole-package
+		// scans (jobs, webhooks, exports) always keep read and write.
 		input.storageFiles
-			? sourceFilesUsePackageStorage(input.storageFiles)
+			? sourceFilesPackageStorageAccess(input.storageFiles)
 			: publishedPackageUsesStorage({
 					env: input.env,
 					sourceId: input.sourceId,
 					publishedCommit: input.publishedCommit,
-				}),
+				}).then((uses): PackageStorageAccess | null => (uses ? 'write' : null)),
 	])
 	for (const field of selfPublishCapabilityManifestFields) {
 		if (declaresAny(loaded.manifest.kody[field])) {
@@ -742,10 +760,11 @@ async function appendPackageCapabilityEntries(input: {
 			via: input.via,
 		})
 	}
-	if (usesStorage) {
+	if (storageAccess) {
 		input.entries.push({
 			kind: 'storage',
 			storageId: input.packageId,
+			...(storageAccess === 'read' ? { storageAccess: 'read' as const } : {}),
 			hosts: [],
 			via: input.via,
 		})

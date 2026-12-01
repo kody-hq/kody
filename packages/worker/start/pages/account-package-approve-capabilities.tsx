@@ -21,6 +21,7 @@ import {
 	reachingDependency,
 	selfPublishReasonText,
 	storageSummary,
+	storageTitle,
 	unboundNeedState,
 	unboundNeedSummary,
 } from '#client/routes/account-package-approve-capabilities-copy.ts'
@@ -546,8 +547,10 @@ export function AccountPackageApproveCapabilitiesRoute({
 									<CapabilityCard
 										key={entry.storageId}
 										testId="package-approve-capabilities-storage"
-										title="Package storage"
-										kind="Storage"
+										title={storageTitle(entry)}
+										kind={
+											entry.storageAccess === 'read' ? 'Read only' : 'Storage'
+										}
 									>
 										<p css={smallMutedCss}>{storageSummary(entry)}</p>
 									</CapabilityCard>

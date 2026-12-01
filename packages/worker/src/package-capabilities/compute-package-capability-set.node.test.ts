@@ -507,3 +507,46 @@ test('the fingerprint ignores account credentials the package does not declare',
 
 	expect((await t.compute()).capabilitySet.fingerprint).toBe(before)
 })
+
+test('an app entry graph that only uses readOnlyPackageStorage() lists read-only storage', async () => {
+	const app = { app: { entry: './app/router.ts' } }
+	const reader = await setup({
+		kody: app,
+		files: {
+			'app/router.ts':
+				"import { readOnlyPackageStorage } from 'kody:runtime'\nexport default { fetch: async () => Response.json(await readOnlyPackageStorage().get('x')) }",
+			'src/job.ts':
+				"import { packageStorage } from 'kody:runtime'\nexport default () => packageStorage().set('x', 1)",
+		},
+	})
+	expect((await reader.compute()).capabilitySet.entries).toEqual([
+		expect.objectContaining({
+			kind: 'storage',
+			storageId: reader.savedPackage.id,
+			storageAccess: 'read',
+		}),
+	])
+
+	const mixed = await setup({
+		kody: app,
+		files: {
+			'app/router.ts':
+				"import { readOnlyPackageStorage, packageStorage } from 'kody:runtime'\nexport default { fetch: async () => { await packageStorage().set('x', 1); return Response.json(await readOnlyPackageStorage().get('x')) } }",
+		},
+	})
+	const [entry] = (await mixed.compute()).capabilitySet.entries
+	expect(entry).toMatchObject({ kind: 'storage' })
+	expect(entry?.storageAccess).toBeUndefined()
+})
+
+test('a package without an app keeps read and write even when it only uses readOnlyPackageStorage()', async () => {
+	const t = await setup({
+		files: {
+			'src/job.ts':
+				"import { readOnlyPackageStorage } from 'kody:runtime'\nexport default () => readOnlyPackageStorage().get('x')",
+		},
+	})
+	const [entry] = (await t.compute()).capabilitySet.entries
+	expect(entry).toMatchObject({ kind: 'storage', storageId: t.savedPackage.id })
+	expect(entry?.storageAccess).toBeUndefined()
+})

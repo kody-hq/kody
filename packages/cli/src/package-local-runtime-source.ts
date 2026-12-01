@@ -110,9 +110,35 @@ export function packageStorage() {
 		},
 	};
 }
+
+/** Read-only handle: get, list, and read-only SQL. The mock rejects writes. */
+export function readOnlyPackageStorage() {
+	return {
+		id: 'package:' + encodeURIComponent(packageContext.packageId),
+		readOnly: true,
+		async get(key) {
+			const result = await __kodyCall(['kody', '__mockPackageStorageGet'], [{ key: String(key), readOnly: true }]);
+			return result?.value ?? null;
+		},
+		async list() {
+			const result = await __kodyCall(['kody', '__mockPackageStorageList'], [{ readOnly: true }]);
+			return result?.entries ?? [];
+		},
+		async sql(query, bindings = []) {
+			return await __kodyCall(
+				['kody', '__mockPackageStorageSql'],
+				[{ query: String(query), bindings: Array.isArray(bindings) ? bindings : [], readOnly: true }],
+			);
+		},
+	};
+}
 `
 		: `
 export function packageStorage() {
+	throw new Error(${JSON.stringify(prodPackageStorageUnsupportedMessage)});
+}
+
+export function readOnlyPackageStorage() {
 	throw new Error(${JSON.stringify(prodPackageStorageUnsupportedMessage)});
 }
 `
@@ -371,6 +397,7 @@ const __kodyRuntimeDefault = Object.freeze({
 	hasScope,
 	hasVisitorCredential,
 	packageStorage,
+	readOnlyPackageStorage,
 	createAuthenticatedFetch,
 	secretHeaders,
 	oauthClientCredentials,

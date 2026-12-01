@@ -570,7 +570,11 @@ function readApprovedEntries(json: string | null): Array<CapabilitySetEntry> {
 }
 
 function describeCapabilityEntry(entry: CapabilitySetEntry) {
-	if (entry.kind === 'storage') return 'Package storage'
+	if (entry.kind === 'storage') {
+		return entry.storageAccess === 'read'
+			? 'Package storage, read only'
+			: 'Package storage'
+	}
 	if (entry.kind === 'profile-grant') {
 		return `The app may use ${(entry.profileGrant?.permissions ?? []).join(', ')} on ${entry.profileGrant?.resourceType ?? 'resource'} ${entry.profileGrant?.resourceId ?? ''}`
 	}
@@ -588,6 +592,7 @@ function capabilityEntrySignature(entry: CapabilitySetEntry) {
 		entry.hosts.map((host) => host.toLowerCase()).sort(),
 		entry.placement ?? null,
 		entry.storageId ?? null,
+		entry.storageAccess ?? null,
 		entry.anonymousRealtime ?? null,
 		entry.profileGrant ?? null,
 		entry.via,

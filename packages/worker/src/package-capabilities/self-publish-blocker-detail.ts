@@ -97,6 +97,8 @@ function patternLabel(pattern: PackageStorageDetectionPattern) {
 	switch (pattern) {
 		case 'packageStorage':
 			return 'packageStorage'
+		case 'readOnlyPackageStorage':
+			return 'readOnlyPackageStorage'
 		case 'storageQuery':
 			return 'storageQuery'
 		case 'storageExport':

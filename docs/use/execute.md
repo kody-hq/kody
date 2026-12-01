@@ -382,7 +382,10 @@ static import of that package's export so its stamp does the reading and
 writing. See [Package storage](./packages.md#package-storage).
 
 `packageStorage()` exposes `get` / `set` / `list` / `sql` / `delete` / `clear` /
-`id`. `sql(...)` returns a result object, not the row array directly:
+`id`. `readOnlyPackageStorage()` reaches the same bucket with only `get` /
+`list` / `sql` (one read statement) / `id`, and rejects writes; see
+[Read-only package storage](./packages.md#read-only-package-storage). `sql(...)`
+returns a result object, not the row array directly:
 
 ```ts
 import { packageStorage } from 'kody:runtime'

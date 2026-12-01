@@ -189,6 +189,8 @@ type PackageBoundBinding = {
 	kind: PackageBoundBindingKind
 	name: string
 	packageId: string
+	/** `readOnlyPackageStorage`: the storage factory's `{ readOnly: true }`. */
+	readOnly?: true
 }
 
 const packageBoundFactoryPatterns: ReadonlyArray<{
@@ -266,6 +268,17 @@ const sharedRuntimeExportFactoryPatterns: ReadonlyArray<{
 	},
 ]
 
+/** `, { readOnly: true }` in any spelling the publish verifier accepts. */
+function isReadOnlyStorageOptionsSource(source: string | undefined) {
+	if (!source) return false
+	const withoutComments = source
+		.replace(/\/\*[\s\S]*?\*\//g, ' ')
+		.replace(/\/\/[^\n]*/g, ' ')
+	return /^,\s*\{\s*(?:readOnly|"readOnly"|'readOnly')\s*:\s*(?:true|!\s*0)\s*,?\s*\}$/.test(
+		withoutComments,
+	)
+}
+
 /**
  * Every package-stamped factory assignment in the removed preamble, in source
  * order. Multi-facade graphs bind dependency storage/secrets before the root;
@@ -280,22 +293,27 @@ export function readPackageBoundBindings(
 	const bindings: Array<PackageBoundBinding & { index: number }> = []
 	for (const { kind, rhs } of packageBoundFactoryPatterns) {
 		const pattern = new RegExp(
-			`(?:(?:var|let|const)\\s+)?([A-Za-z_$][\\w$]*)\\s*=\\s*${rhs.source}\\s*["']([^"']+)["']`,
+			`(?:(?:var|let|const)\\s+)?([A-Za-z_$][\\w$]*)\\s*=\\s*${rhs.source}\\s*["']([^"']+)["']\\s*(,\\s*\\{[^{}]*\\})?`,
 			'g',
 		)
 		for (const match of preambleSource.matchAll(pattern)) {
 			const name = match[1]
 			const packageId = match[2]
 			if (!name || !packageId) continue
-			bindings.push({ kind, name, packageId, index: match.index ?? 0 })
+			bindings.push({
+				kind,
+				name,
+				packageId,
+				...(kind === 'packageStorage' &&
+				isReadOnlyStorageOptionsSource(match[3])
+					? { readOnly: true as const }
+					: {}),
+				index: match.index ?? 0,
+			})
 		}
 	}
 	bindings.sort((left, right) => left.index - right.index)
-	return bindings.map(({ kind, name, packageId }) => ({
-		kind,
-		name,
-		packageId,
-	}))
+	return bindings.map(({ index: _index, ...binding }) => binding)
 }
 
 /**
@@ -476,8 +494,14 @@ function lastBindingNameForKind(
 export function readInlinedBindingNames(preambleSource: string) {
 	const packageBoundBindings = readPackageBoundBindings(preambleSource)
 	const packageStorage =
-		lastBindingNameForKind(packageBoundBindings, 'packageStorage') ??
-		'packageStorage'
+		lastBindingNameForKind(
+			packageBoundBindings.filter((binding) => !binding.readOnly),
+			'packageStorage',
+		) ?? 'packageStorage'
+	const readOnlyPackageStorage = lastBindingNameForKind(
+		packageBoundBindings.filter((binding) => binding.readOnly),
+		'packageStorage',
+	)
 	const packageSecrets =
 		lastBindingNameForKind(packageBoundBindings, 'packageSecrets') ??
 		'packageSecrets'
@@ -509,6 +533,7 @@ export function readInlinedBindingNames(preambleSource: string) {
 		) ?? null
 	return {
 		packageStorage,
+		readOnlyPackageStorage,
 		packageSecrets,
 		createAuthenticatedFetch,
 		oauthClientCredentials,
@@ -792,6 +817,7 @@ function createInlinedRuntimeReplacementPreamble(input: {
 }) {
 	const {
 		packageStorage,
+		readOnlyPackageStorage,
 		packageSecrets,
 		createAuthenticatedFetch,
 		oauthClientCredentials,
@@ -802,7 +828,7 @@ function createInlinedRuntimeReplacementPreamble(input: {
 	const facadeDefaultObject = `{
 	createAuthenticatedFetch: ${createAuthenticatedFetch},
 	oauthClientCredentials: ${oauthClientCredentials},
-	packageStorage: ${packageStorage},
+	packageStorage: ${packageStorage},${readOnlyPackageStorage ? `\n\treadOnlyPackageStorage: ${readOnlyPackageStorage},` : ''}
 	packageSecrets: ${packageSecrets},
 	secretHeaders,
 	kody,
@@ -892,7 +918,7 @@ function createInlinedRuntimeReplacementPreamble(input: {
 			switch (binding.kind) {
 				case 'packageStorage':
 					packageBoundLines.push(
-						`var ${binding.name} = ${factory.__kodyCreatePackageBoundStorage}(${idLiteral});`,
+						`var ${binding.name} = ${factory.__kodyCreatePackageBoundStorage}(${idLiteral}${binding.readOnly ? ', { readOnly: true }' : ''});`,
 					)
 					break
 				case 'packageSecrets':

@@ -206,9 +206,21 @@ export function selfPublishReasonText(
 
 export function storageSummary(entry: CapabilityEntry) {
 	const dependency = reachingDependency(entry)
+	if (entry.storageAccess === 'read') {
+		return dependency
+			? `Its dependency ${dependency} can read its own data. The app cannot save or change it.`
+			: 'This package can read its own data. The app cannot save or change it.'
+	}
 	return dependency
 		? `Its dependency ${dependency} can save and read its own data.`
 		: 'This package can save and read its own data.'
+}
+
+/** Approval card title for a storage entry. */
+export function storageTitle(entry: CapabilityEntry) {
+	return entry.storageAccess === 'read'
+		? 'Package storage (read only)'
+		: 'Package storage'
 }
 
 const credentialValuesNote = 'Credential values are never shown.'
