@@ -62,10 +62,11 @@ account's data into a previous account's mounted document.
 
 The
 [Overview route](../../packages/worker/start/routes/_app.@{$orgSlug}_.-.overview.tsx)
-awaits `loadOrgOverview` for repositories, upcoming jobs, and the execution
-summary, charts, and recent runs. Billing and skill metrics use separate
-queries. The browser loader starts those reads alongside the main query; server
-rendering does not wait for them. The mounted
+starts the independent billing and skill metrics reads in the browser without
+waiting for `loadOrgOverview`. The route loader awaits only `loadOrgOverview`,
+which supplies repositories, upcoming jobs, and the execution summary, charts,
+and recent runs. The server loader does not start the billing or skill metrics
+reads. The mounted
 [`WorkspaceOverview`](../../packages/worker/start/pages/workspace-overview.tsx)
 can display the core data while billing and skills load or retry independently.
 
@@ -149,8 +150,10 @@ and permission revocation.
 `npm run build` verifies Redact in both bundles and rejects Kody's retired
 renderer and client router. `npm run validate` runs the complete local gate. SSR
 Query dehydration includes successful and pending queries, preserving streaming,
-and excludes settled errors such as authorization redirects. Auxiliary protected
-reads start only after their parent resource authorizes.
+and excludes settled errors such as authorization redirects. A protected read
+that depends on a parent resource's authorization waits for that check.
+Independently authorized reads, such as the three Overview reads, can start
+together.
 
 Passing that gate does not replace authenticated preview testing or matched
 production performance measurements.
