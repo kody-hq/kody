@@ -33,7 +33,13 @@ function candidateKey(candidate: SearchCandidate): string {
 }
 
 function singular(token: string): string {
-	return token.length > 3 && token.endsWith('s') ? token.slice(0, -1) : token
+	if (token.length <= 3) return token
+	if (token.endsWith('ies')) return `${token.slice(0, -3)}y`
+	if (/(?:s|x|z|ch|sh)es$/.test(token)) return token.slice(0, -2)
+	if (token.endsWith('s') && !/(?:ss|us|is)$/.test(token)) {
+		return token.slice(0, -1)
+	}
+	return token
 }
 
 /**
@@ -59,10 +65,14 @@ export function coversQueryTokens(
 	return queryTokens.every((token) => itemTokens.has(singular(token)))
 }
 
-function isClearHybridWinner(ranked: ReadonlyArray<SearchCandidate>): boolean {
+/** `hybrid` is the full hybrid pool, so a `limit: 1` page still sees its runner-up. */
+function isClearHybridWinner(
+	ranked: ReadonlyArray<SearchCandidate>,
+	hybrid: ReadonlyArray<SearchCandidate>,
+): boolean {
 	const top = ranked[0]
-	if (!top) return false
-	const runnerUp = ranked[1]
+	if (!top || hybrid[0] !== top) return false
+	const runnerUp = hybrid[1]
 	const gap = runnerUp
 		? top.scoreComponents.final - runnerUp.scoreComponents.final
 		: Number.POSITIVE_INFINITY
@@ -81,6 +91,8 @@ export function selectExactMatchEntities(input: {
 	query: string
 	matches: ReadonlyArray<SearchMatch>
 	rankedCandidates: ReadonlyArray<SearchCandidate>
+	/** Full hybrid pool before the page limit (defaults to rankedCandidates). */
+	hybridCandidates?: ReadonlyArray<SearchCandidate>
 	jevOutcome: JevSearchRerankOutcome
 	jevScored?: ReadonlyArray<JevScoredCandidate>
 }): Array<string> {
@@ -102,6 +114,7 @@ export function selectExactMatchEntities(input: {
 
 function selectMarkedCandidates(input: {
 	rankedCandidates: ReadonlyArray<SearchCandidate>
+	hybridCandidates?: ReadonlyArray<SearchCandidate>
 	jevOutcome: JevSearchRerankOutcome
 	jevScored?: ReadonlyArray<JevScoredCandidate>
 }): Array<SearchCandidate> {
@@ -113,7 +126,10 @@ function selectMarkedCandidates(input: {
 	if (
 		(input.jevOutcome === 'skipped-clear-winner' ||
 			input.jevOutcome === 'skipped-small-pool') &&
-		isClearHybridWinner(input.rankedCandidates)
+		isClearHybridWinner(
+			input.rankedCandidates,
+			input.hybridCandidates ?? input.rankedCandidates,
+		)
 	) {
 		return input.rankedCandidates.slice(0, 1)
 	}

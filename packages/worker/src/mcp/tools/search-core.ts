@@ -410,6 +410,7 @@ export async function searchUnified(input: {
 				query: intent.normalizedQuery,
 				matches,
 				rankedCandidates: reranked,
+				hybridCandidates: hybridReranked,
 				jevOutcome: jevRerank.outcome,
 				...(jevRerank.scored ? { jevScored: jevRerank.scored } : {}),
 			})

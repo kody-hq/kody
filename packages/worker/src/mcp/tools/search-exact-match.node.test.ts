@@ -204,3 +204,38 @@ test('a skipped Jev marks only a clear hybrid top hit that covers the query', ()
 		}),
 	).toEqual([])
 })
+
+test('a one-result page still checks the hybrid runner-up', () => {
+	const top = candidate(
+		packageMatch('google', './calendar'),
+		0.8,
+		'List and create Google Calendar events',
+	)
+	const close = candidate(packageMatch('notion', './pages'), 0.7)
+	expect(
+		selectExactMatchEntities({
+			query: 'calendar events',
+			matches: [top.match],
+			rankedCandidates: [top],
+			hybridCandidates: [top, close],
+			jevOutcome: 'skipped-clear-winner',
+		}),
+	).toEqual([])
+})
+
+test('plural query words match singular item words', () => {
+	const feedback = candidate(
+		capabilityMatch('feedbackList'),
+		0.9,
+		'List feedback with status and categories',
+	)
+	const runnerUp = candidate(packageMatch('notion', './pages'), 0.2)
+	expect(
+		selectExactMatchEntities({
+			query: 'list feedback statuses categories',
+			matches: [feedback.match, runnerUp.match],
+			rankedCandidates: [feedback, runnerUp],
+			jevOutcome: 'skipped-clear-winner',
+		}),
+	).toEqual(['capability:feedbackList'])
+})
