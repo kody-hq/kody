@@ -10,11 +10,13 @@ import {
 import { isExecutedDirectly } from './node-runtime.ts'
 import {
 	buildClearUnrequestedPreviewSeedFlagsSql,
+	buildSeedFeatureFlagOrgOverrideSql,
 	buildSeedFeatureFlagOverrideSql,
 	buildSeedIntegrationSql,
 	buildSeedSavedPackagesSql,
 	buildSeedTeamOrgSql,
 	buildSeedUserSql,
+	seedTeamOrgIds,
 } from './seed-sql.ts'
 import { parsePlanName, planNames, type PlanName } from '#universal/plans.ts'
 import { usernameFromEmail } from '../packages/worker/src/identity/username.ts'
@@ -350,14 +352,29 @@ export function buildSeedSql(
 						email: account.email,
 						flagKey,
 					}),
+					buildSeedFeatureFlagOrgOverrideSql({
+						ownerEmail: account.email,
+						flagKey,
+					}),
 				)
 			}
 			return parts
 		})
 		.join('\n')
-	return options.teamOrg
-		? `${accountSql}\n${buildSeedTeamOrgSql(options.teamOrg)}`
-		: accountSql
+	const { teamOrg } = options
+	if (!teamOrg) return accountSql
+	const { orgId } = seedTeamOrgIds(teamOrg.slug)
+	return [
+		accountSql,
+		buildSeedTeamOrgSql(teamOrg),
+		...(options.enableFlags ?? []).map((flagKey) =>
+			buildSeedFeatureFlagOrgOverrideSql({
+				ownerEmail: teamOrg.ownerEmail,
+				flagKey,
+				orgId,
+			}),
+		),
+	].join('\n')
 }
 
 /**
