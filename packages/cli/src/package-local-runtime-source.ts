@@ -175,11 +175,25 @@ export const packageSecrets = {
 };
 export const packageContext = Object.freeze(${ctxLiteral});
 export const email = null;
-export const events = null;
 
 // Signed binding from package-graph only (never a bare package UUID). Origin
 // verifies via authorizeLocalExecutePackageBinding.
 const __kodyPackageBinding = ${packageBindingLiteral};
+
+export const events = {
+	dispatch: async (payload) => {
+		${
+			input.mockStorage
+				? `return await __kodyCall(['kody', 'packageEventDispatch'], [payload ?? {}]);`
+				: `if (!__kodyPackageBinding) {
+			throw new Error(
+				'events.dispatch requires a published package binding. Publish the package first or call an export from the saved package.',
+			);
+		}
+		return await __kodyCall(['kody', 'packageEventDispatch'], [{ ...(payload ?? {}), packageId: __kodyPackageBinding }]);`
+		}
+	},
+};
 
 const __kodyNullBodyStatuses = new Set([204, 205, 304]);
 

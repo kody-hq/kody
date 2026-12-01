@@ -8,6 +8,7 @@ import {
 	radius,
 	transitions,
 	typography,
+	spacing,
 } from '#universal/styles/tokens.ts'
 import { hoverMq } from '#universal/styles/style-primitives.ts'
 
@@ -100,7 +101,7 @@ export function SwitcherPopup({
 				display: 'grid',
 				width,
 				maxHeight: 'var(--available-height)',
-				padding: '0.5rem',
+				padding: spacing.sm,
 			}}
 		>
 			{children}
@@ -110,8 +111,8 @@ export function SwitcherPopup({
 
 export const switcherEyebrowCss = {
 	margin: 0,
-	padding: '0.35rem 0.6rem 0.3rem',
-	[headerNavMq]: { paddingInline: '0.85rem' },
+	padding: `${spacing.xs} ${spacing.sm} ${spacing.xs}`,
+	[headerNavMq]: { paddingInline: spacing.md },
 	fontSize: typography.fontSize.xs,
 	fontWeight: 650,
 	letterSpacing: '0.06em',
@@ -121,7 +122,7 @@ export const switcherEyebrowCss = {
 
 export const switcherListCss = {
 	display: 'grid',
-	gap: '0.15rem',
+	gap: spacing.xs,
 	listStyle: 'none',
 	margin: 0,
 	padding: 0,
@@ -129,19 +130,19 @@ export const switcherListCss = {
 
 export const switcherActionsCss = {
 	display: 'grid',
-	gap: '0.15rem',
-	marginTop: '0.35rem',
-	paddingTop: '0.4rem',
+	gap: spacing.xs,
+	marginTop: spacing.xs,
+	paddingTop: spacing.sm,
 	borderTop: `1px solid ${colors.border}`,
 }
 
 export const switcherRowCss = {
 	display: 'flex',
 	alignItems: 'center',
-	gap: '0.7rem',
+	gap: spacing.sm,
 	minHeight: '44px',
-	padding: '0.4rem 0.6rem',
-	[headerNavMq]: { paddingInline: '0.85rem' },
+	padding: `${spacing.sm} ${spacing.sm}`,
+	[headerNavMq]: { paddingInline: spacing.md },
 	boxSizing: 'border-box' as const,
 	borderRadius: '12px',
 	color: colors.text,
@@ -203,7 +204,7 @@ export const switcherRowDetailCss = {
 const switcherCountCss = {
 	flexShrink: 0,
 	minWidth: '1.4rem',
-	padding: '0.1rem 0.45rem',
+	padding: `0.1rem ${spacing.sm}`,
 	boxSizing: 'border-box' as const,
 	borderRadius: radius.full,
 	backgroundColor: colors.primary,

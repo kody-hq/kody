@@ -121,7 +121,7 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 								props.onValueChange(event.currentTarget.value)
 							}}
 							css={{
-								paddingRight: '4.5rem',
+								paddingRight: `calc(${spacing['2xl']} + ${spacing.lg})`,
 							}}
 						/>
 					) : (
@@ -138,7 +138,7 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 								props.onValueChange(event.currentTarget.value)
 							}}
 							css={{
-								paddingRight: '4.5rem',
+								paddingRight: `calc(${spacing['2xl']} + ${spacing.lg})`,
 							}}
 						/>
 					)}

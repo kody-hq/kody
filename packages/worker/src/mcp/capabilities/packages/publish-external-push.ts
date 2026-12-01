@@ -126,6 +126,22 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
+const publishBuildRoutingAttemptSchema = z.object({
+	target: z.string(),
+	name: z.string().optional(),
+	outcome: z.string(),
+	reason: z.string().optional(),
+})
+
+const publishBuildRoutingInputSchema = z.object({
+	via: z.string(),
+	fellBackToCloud: z.boolean(),
+	reason: z.string().nullable(),
+	attempts: z.array(publishBuildRoutingAttemptSchema),
+})
+
+type PublishBuildCloudRouting = z.infer<typeof publishBuildRoutingInputSchema>
+
 const inputSchema = z.object({
 	package_id: z.string().min(1).optional().describe(packageIdLookupDescription),
 	name: z.string().min(1).optional().describe(packageNameLookupDescription),
@@ -161,6 +177,11 @@ const inputSchema = z.object({
 		.describe(
 			'Execution context name or id to build this publish on, or "cloud" (execution-contexts and publish-offload flags). Overrides the package\'s kody.publish.execution.context binding and your chain, and never falls back. Without it, a bound package builds only on its bound context, and any other package follows your execution context chain like execute (contexts in order, Kody cloud last unless the chain is strict).',
 		),
+	/**
+	 * Internal durable handoff: routing decision when the durable publish built
+	 * on Kody cloud. Stamped by the publish workflow; agents must not set it.
+	 */
+	publish_build_routing: publishBuildRoutingInputSchema.optional(),
 })
 
 const externalPublishRetryDelaysMs = [100, 500] as const
@@ -169,9 +190,12 @@ const publishBuildOriginSchema = z
 	.object({
 		origin: z.enum(['cloud', 'cli', 'context']),
 		context_name: z.string().nullable(),
+		fell_back_to_cloud: z.boolean().optional(),
+		fallback_reason: z.string().nullable().optional(),
+		attempts: z.array(publishBuildRoutingAttemptSchema).optional(),
 	})
 	.describe(
-		"Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context).",
+		"Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud.",
 	)
 
 /**
@@ -642,15 +666,33 @@ const outputSchema = z.discriminatedUnion('status', [
 
 type PublishExternalPushResult = z.infer<typeof outputSchema>
 
-/** Only builds made outside the cloud (publish-offload) say where they ran. */
+/** Builds report where they ran and any chain fallback reason. */
 function buildOriginField(
 	uploadedBuild: UploadedPublishBuildRef | null | undefined,
+	cloudRouting?: PublishBuildCloudRouting | null,
 ) {
-	if (!showBuildOrigin || !uploadedBuild) return {}
+	if (!showBuildOrigin) return {}
+	if (uploadedBuild) {
+		return {
+			build_origin: {
+				origin: uploadedBuild.origin,
+				context_name: uploadedBuild.contextName ?? null,
+				fell_back_to_cloud: false,
+			},
+		}
+	}
+	if (!cloudRouting) return {}
 	return {
 		build_origin: {
-			origin: uploadedBuild.origin,
-			context_name: uploadedBuild.contextName ?? null,
+			origin: 'cloud' as const,
+			context_name: null,
+			fell_back_to_cloud: cloudRouting.fellBackToCloud,
+			...(cloudRouting.fellBackToCloud && cloudRouting.reason
+				? { fallback_reason: cloudRouting.reason }
+				: {}),
+			...(cloudRouting.attempts.length > 0
+				? { attempts: cloudRouting.attempts }
+				: {}),
 		},
 	}
 }
@@ -677,6 +719,7 @@ function publishRecordedFields(input: {
 	}
 	phaseTimings: PublishPhaseTimings
 	uploadedBuild: UploadedPublishBuildRef | null | undefined
+	cloudRouting?: PublishBuildCloudRouting | null
 }) {
 	const { extras } = input
 	return {
@@ -687,7 +730,7 @@ function publishRecordedFields(input: {
 		allowed_packages_publish_notice: extras.allowed_packages_publish_notice,
 		...(extras.listing ? { listing: extras.listing } : {}),
 		phase_timings: input.phaseTimings,
-		...buildOriginField(input.uploadedBuild),
+		...buildOriginField(input.uploadedBuild, input.cloudRouting),
 	}
 }
 
@@ -1080,6 +1123,8 @@ async function runExternalPublishAttempt(input: {
 	durableReentry?: boolean
 	/** Publish offload: persist this verified upload instead of rebuilding. */
 	uploadedBuild?: UploadedPublishBuildRef | null
+	/** Durable publish cloud routing metadata (when built on Kody cloud). */
+	cloudRouting?: PublishBuildCloudRouting | null
 }): Promise<Exclude<PublishExternalPushResult, { status: 'dispatched' }>> {
 	const assertCurrent = (commit: string) =>
 		assertPackagePublishCurrent({
@@ -1333,6 +1378,7 @@ async function runExternalPublishAttempt(input: {
 						extras: alreadyPublishedExtras,
 						phaseTimings,
 						uploadedBuild: input.uploadedBuild,
+						cloudRouting: artifactsRebuilt ? input.cloudRouting : null,
 					}),
 				}
 				await reportCapabilityProgress(input.reportProgress, {
@@ -1609,6 +1655,7 @@ async function runExternalPublishAttempt(input: {
 					dependentsMs,
 				}),
 				uploadedBuild: input.uploadedBuild,
+				cloudRouting: input.cloudRouting,
 			})
 			if (publishedExtras.held) {
 				return {
@@ -1811,6 +1858,9 @@ export const publishExternalPushCapability = defineDomainCapability(
 				approvalViewer: optionalApprovalViewerForCaller(ctx),
 				reportProgress: ctx.reportProgress,
 				durableReentry,
+				cloudRouting: durableReentry
+					? (args.publish_build_routing ?? null)
+					: null,
 				uploadedBuild: publishBuildId
 					? await resolveUploadedPublishBuildForPublish({
 							db: ctx.env.APP_DB,

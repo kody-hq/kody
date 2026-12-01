@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Stack } from '../components/layout.tsx'
 import { SkillMetricsPanel } from './skill-metrics.tsx'
 import type { SkillMetrics } from '#universal/skill-metrics.ts'
 import { EntityExplainer, resolveEntityExplainer } from './entity-explainer.tsx'
@@ -12,6 +13,7 @@ import type {
 import type { PublicProfilePackageItem } from '#universal/community-public-types.ts'
 import { AccountManagementShell } from './account-management-components.tsx'
 import { SiteLink } from '../components/site-link.tsx'
+import { Button } from '../components/button.tsx'
 import { RunHistoryAccessNotice } from '../components/run-history-access-notice.tsx'
 import { formatTimestamp } from '../components/local-timestamp.tsx'
 import { renderIcon } from '../components/icon.tsx'
@@ -27,7 +29,7 @@ import {
 	dashboardLinkCss,
 	dashboardIconCss,
 } from './workspace-dashboard-styles.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 
 type OverviewData = {
 	/** Null when the viewer lacks org-wide job:read. */
@@ -63,14 +65,14 @@ export function WorkspaceOverview({
 				data-workspace-overview
 				data-testid="workspace-dashboard"
 			>
-				<div css={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+				<div css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}>
 					<h1 css={{ margin: 0, fontSize: '1.5rem', lineHeight: 1.3 }}>
 						Overview
 					</h1>
 					{explainer ? <EntityExplainer copy={explainer} /> : null}
 				</div>
 				{runHistory ? (
-					<section aria-labelledby="execution-summary">
+					<Stack as="section" gap="md" aria-labelledby="execution-summary">
 						<h2 id="execution-summary" css={headingCss}>
 							Executions <span css={mutedCss}>Last 7 days</span>
 						</h2>
@@ -132,7 +134,7 @@ export function WorkspaceOverview({
 								</SiteLink>
 							))}
 						</div>
-					</section>
+					</Stack>
 				) : (
 					<RunHistoryAccessNotice orgSlug={data.slug} />
 				)}
@@ -168,7 +170,9 @@ export function WorkspaceOverview({
 													{renderIcon('box', { size: '1.2rem' })}
 												</span>
 												<span css={copyCss}>
-													<strong css={nameCss}>{repo.name}</strong>
+													<strong css={nameCss} title={repo.name}>
+														{repo.name}
+													</strong>
 													<span css={mutedCss}>
 														Updated {formatTimestamp(repo.updatedAt)}
 													</span>
@@ -211,7 +215,9 @@ export function WorkspaceOverview({
 												css={rowCss}
 											>
 												<span css={copyCss}>
-													<strong css={nameCss}>{runDisplayName(run)}</strong>
+													<strong css={nameCss} title={runDisplayName(run)}>
+														{runDisplayName(run)}
+													</strong>
 													<span css={mutedCss}>
 														{formatTimestamp(run.startedAt)}
 													</span>
@@ -277,7 +283,9 @@ export function WorkspaceOverview({
 												css={rowCss}
 											>
 												<span css={copyCss}>
-													<strong css={nameCss}>{job.name}</strong>
+													<strong css={nameCss} title={job.name}>
+														{job.name}
+													</strong>
 													<span css={mutedCss}>
 														{job.dueNow
 															? 'Due now'
@@ -302,7 +310,7 @@ export function WorkspaceOverview({
 
 const dashboardCss: CSSObject = {
 	display: 'grid',
-	gap: '1.25rem',
+	gap: spacing.lg,
 	'& a:focus-visible': {
 		outline: `2px solid ${colors.primary}`,
 		outlineOffset: 3,
@@ -312,10 +320,10 @@ const columnsCss: CSSObject = {
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1.6fr) minmax(16rem, 1fr)',
 	alignItems: 'start',
-	gap: '1.25rem',
+	gap: spacing.lg,
 	'@media (max-width: 1100px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
 }
-const stackCss: CSSObject = { display: 'grid', gap: '1.25rem', minWidth: 0 }
+const stackCss: CSSObject = { display: 'grid', gap: spacing.lg, minWidth: 0 }
 const headingCss: CSSObject = {
 	...dashboardHeadingCss,
 	flexWrap: 'wrap',
@@ -332,27 +340,26 @@ const hintCss: CSSObject = {
 const summaryCss: CSSObject = {
 	display: 'grid',
 	gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 16rem), 1fr))',
-	gap: '0.75rem',
-	marginTop: '0.75rem',
+	gap: spacing.md,
 	'@media (max-width: 600px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
 }
 const metricCopyCss: CSSObject = {
 	display: 'grid',
-	gap: '0.35rem',
+	gap: spacing.xs,
 	minWidth: 0,
 }
 const metricCss: CSSObject = {
 	...dashboardPanelCss,
 	display: 'flex',
 	alignItems: 'center',
-	gap: '1rem',
-	padding: '1.25rem',
+	gap: spacing.md,
+	padding: spacing.lg,
 	color: colors.text,
 	textDecoration: 'none',
 	'&:hover': {
 		borderColor: `color-mix(in srgb, ${colors.primary} 20%, transparent)`,
 	},
-	'@media (max-width: 600px)': { padding: '1rem', gap: '0.75rem' },
+	'@media (max-width: 600px)': { padding: spacing.md, gap: spacing.md },
 }
 const panelCss = dashboardPanelCss
 const panelHeaderCss = dashboardHeaderCss
@@ -365,24 +372,30 @@ const listCss: CSSObject = {
 }
 const rowCss: CSSObject = {
 	display: 'flex',
-	gap: '0.75rem',
+	gap: spacing.md,
 	alignItems: 'center',
-	padding: '1rem 1.25rem',
+	padding: `${spacing.md} ${spacing.lg}`,
 	color: colors.text,
 	textDecoration: 'none',
 	'&:hover': { background: colors.primarySoftest },
 }
 const copyCss: CSSObject = {
 	display: 'grid',
-	gap: '0.15rem',
+	gap: spacing.xs,
 	flex: 1,
 	minWidth: 0,
 	overflowWrap: 'anywhere',
 }
-const nameCss: CSSObject = { fontSize: '0.875rem', fontWeight: 600 }
+const nameCss: CSSObject = {
+	fontSize: '0.875rem',
+	fontWeight: 600,
+	overflow: 'hidden',
+	textOverflow: 'ellipsis',
+	whiteSpace: 'nowrap',
+}
 const iconCss = dashboardIconCss
 const statusCss: CSSObject = {
-	padding: '0.3rem 0.55rem',
+	padding: `${spacing.xs} ${spacing.sm}`,
 	borderRadius: '0.5rem',
 	fontSize: '0.8rem',
 	fontWeight: 550,
@@ -390,10 +403,10 @@ const statusCss: CSSObject = {
 }
 const emptyCss: CSSObject = {
 	margin: 0,
-	padding: '0.8rem',
+	padding: spacing.md,
 	fontSize: '0.875rem',
 	color: colors.textMuted,
-	'& p': { margin: '0 0 0.5rem' },
+	'& p': { margin: `0 0 ${spacing.sm}` },
 }
 
 function OverviewCardError({
@@ -407,9 +420,9 @@ function OverviewCardError({
 		<section css={panelCss} aria-label={label} role="alert">
 			<p css={emptyCss}>
 				{label} could not load.{' '}
-				<button type="button" onClick={retry}>
+				<Button type="button" variant="ghost" size="xs" onClick={retry}>
 					Try again
-				</button>
+				</Button>
 			</p>
 		</section>
 	)

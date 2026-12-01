@@ -68,6 +68,11 @@ export async function buildSavedPackageSearchRows(input: {
 						maxChars: 1_000,
 					}),
 				}))
+				// Rows are reused across searches; a failed load retries next time.
+				hydration.catch((error: unknown) => {
+					hydration = null
+					console.warn('search-package-source-load-failed', error)
+				})
 				return hydration
 			},
 		} satisfies PackageSearchRow

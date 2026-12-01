@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { SiteLink } from '../../components/site-link.tsx'
 import { CopyTextButton } from '../../components/copy-text-button.tsx'
 import { customTools } from '#universal/acquisition/customTools.ts'
+import { spacing } from '#universal/styles/tokens.ts'
 const cases = {
 	release: {
 		input: 'acme/website',
@@ -100,6 +101,7 @@ export function CustomToolsPage() {
 									aria-label="Choose an example repository"
 								>
 									{(['release', 'empty', 'access'] as const).map((key) => (
+										// oxlint-disable-next-line kody-custom/prefer-shared-button -- option inside the dark editor mock
 										<button
 											key={key}
 											type="button"
@@ -119,6 +121,7 @@ export function CustomToolsPage() {
 									aria-label="Choose a calling agent"
 								>
 									{(['Claude Code', 'Codex'] as const).map((agent) => (
+										// oxlint-disable-next-line kody-custom/prefer-shared-button -- option inside the dark editor mock
 										<button
 											key={agent}
 											type="button"
@@ -273,7 +276,7 @@ const toolCss = {
 	'& .tool-wrap': {
 		maxWidth: '1200px',
 		margin: 'auto',
-		padding: '64px 40px 48px',
+		padding: `calc(${spacing['2xl']} + ${spacing.md}) ${spacing['2xl']} ${spacing['2xl']}`,
 	},
 	'& h1, & h2, & h3, & p': { margin: 0 },
 	'& h1, & h2, & h3': { fontFamily: 'var(--font-display)' },
@@ -293,57 +296,57 @@ const toolCss = {
 	'& .tool-hero': {
 		display: 'grid',
 		gridTemplateColumns: '1.25fr 1fr',
-		gap: '64px',
+		gap: `calc(${spacing['2xl']} + ${spacing.md})`,
 		alignItems: 'center',
-		paddingBottom: '90px',
+		paddingBottom: `calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm})`,
 	},
 	'& .tool-lead': {
 		fontSize: '23px',
 		lineHeight: '1.45',
-		margin: '28px 0 16px',
+		margin: `${spacing.xl} 0 ${spacing.md}`,
 		maxWidth: '470px',
 	},
 	'& .tool-hero p:not(.tool-lead)': { maxWidth: '490px' },
 	'& .tool-actions': {
 		display: 'flex',
-		gap: '20px',
+		gap: spacing.lg,
 		flexWrap: 'wrap',
 		alignItems: 'center',
-		marginTop: '30px',
+		marginTop: spacing.xl,
 	},
 	'& .tool-button': {
 		display: 'inline-flex',
 		background: 'light-dark(#244638, var(--color-primary))',
 		color: 'light-dark(#fff, var(--color-on-primary))',
 		textDecoration: 'none',
-		padding: '13px 20px',
+		padding: `${spacing.md} ${spacing.lg}`,
 		borderRadius: '5px',
 		fontWeight: 600,
 	},
-	'& .tool-sketch': { paddingTop: '30px' },
+	'& .tool-sketch': { paddingTop: spacing.xl },
 	'& .tool-request': {
 		borderLeft: '3px solid light-dark(#bf633f, var(--color-border))',
-		padding: '12px 20px',
+		padding: `${spacing.md} ${spacing.lg}`,
 		fontSize: '21px',
 	},
 	'& .tool-connector': {
 		textAlign: 'center',
 		fontSize: '29px',
-		padding: '8px',
+		padding: spacing.sm,
 	},
 	'& .tool-package': {
 		background: 'light-dark(#e0e7cc, var(--color-background))',
 		border: '1px solid light-dark(#abbc96, var(--color-border))',
-		padding: '26px',
+		padding: spacing.lg,
 		display: 'grid',
-		gap: '12px',
+		gap: spacing.md,
 		borderRadius: '5px',
 	},
 	'& .tool-package span': { fontSize: '24px', fontWeight: 600 },
 	'& code': { fontFamily: 'var(--font-mono, monospace)', fontSize: '13px' },
-	'& .tool-callers': { display: 'flex', gap: '8px', flexWrap: 'wrap' },
+	'& .tool-callers': { display: 'flex', gap: spacing.sm, flexWrap: 'wrap' },
 	'& .tool-callers span': {
-		padding: '8px 12px',
+		padding: `${spacing.sm} ${spacing.md}`,
 		border: '1px solid light-dark(#c8ccc0, var(--color-border))',
 		borderRadius: '4px',
 		fontSize: '13px',
@@ -351,15 +354,15 @@ const toolCss = {
 	'& .tool-caption': {
 		fontSize: '13px',
 		color: 'light-dark(#58655b, var(--color-text-muted))',
-		marginTop: '14px',
+		marginTop: spacing.md,
 	},
 	'& .tool-workbench': { scrollMarginTop: '40px' },
 	'& .tool-workbench-heading': {
 		display: 'flex',
 		alignItems: 'end',
 		justifyContent: 'space-between',
-		gap: '40px',
-		marginBottom: '30px',
+		gap: spacing['2xl'],
+		marginBottom: spacing.xl,
 	},
 	'& .tool-workbench-heading p': {
 		maxWidth: '370px',
@@ -375,8 +378,8 @@ const toolCss = {
 	'& .tool-editor-bar': {
 		display: 'flex',
 		justifyContent: 'space-between',
-		gap: '15px',
-		padding: '17px 26px',
+		gap: spacing.md,
+		padding: `${spacing.md} ${spacing.lg}`,
 		borderBottom: '1px solid light-dark(#46534c, var(--color-border))',
 		fontSize: '13px',
 	},
@@ -389,16 +392,20 @@ const toolCss = {
 		gridTemplateColumns: '0.8fr 1.2fr',
 	},
 	'& .tool-input': {
-		padding: '30px',
+		padding: spacing.xl,
 		borderRight: '1px solid light-dark(#46534c, var(--color-border))',
 	},
-	'& .tool-options': { display: 'grid', gap: '7px', margin: '13px 0 30px' },
+	'& .tool-options': {
+		display: 'grid',
+		gap: spacing.sm,
+		margin: `${spacing.md} 0 ${spacing.xl}`,
+	},
 	'& .tool-editor button': {
 		font: 'inherit',
 		fontSize: '13px',
 		color: 'light-dark(#eff3e9, var(--color-text))',
 		background: 'transparent',
-		padding: '10px 12px',
+		padding: `${spacing.sm} ${spacing.md}`,
 		border: '1px solid light-dark(#718074, var(--color-border))',
 		borderRadius: '4px',
 		cursor: 'pointer',
@@ -411,18 +418,18 @@ const toolCss = {
 	},
 	'& .tool-call-options': {
 		display: 'flex',
-		gap: '8px',
-		marginTop: '12px',
+		gap: spacing.sm,
+		marginTop: spacing.md,
 		flexWrap: 'wrap',
 	},
 	'& .tool-call-message': {
-		marginTop: '18px',
+		marginTop: spacing.md,
 		fontSize: '13px',
 		color: 'light-dark(#c3cfc3, var(--color-text))',
 	},
-	'& .tool-output': { padding: '30px', minWidth: 0 },
+	'& .tool-output': { padding: spacing.xl, minWidth: 0 },
 	'& .tool-output pre': {
-		margin: '26px 0',
+		margin: `${spacing.lg} 0`,
 		whiteSpace: 'pre-wrap',
 		overflowWrap: 'anywhere',
 		lineHeight: '1.9',
@@ -436,36 +443,36 @@ const toolCss = {
 	'& .tool-contract': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1fr',
-		gap: '80px',
-		padding: '85px 0',
+		gap: `calc(${spacing['2xl']} + ${spacing.xl})`,
+		padding: `calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm}) 0`,
 		borderBottom: '1px solid light-dark(#cbd0c3, var(--color-border))',
 	},
-	'& .tool-contract p': { margin: '24px 0', maxWidth: '460px' },
+	'& .tool-contract p': { margin: `${spacing.lg} 0`, maxWidth: '460px' },
 	'& dl': { margin: 0 },
 	'& dl > div': {
-		padding: '17px 0',
+		padding: `${spacing.md} 0`,
 		borderTop: '1px solid light-dark(#cbd0c3, var(--color-border))',
 	},
 	'& dt': { fontWeight: 700, fontSize: '16px' },
 	'& dd': {
-		margin: '7px 0 0',
+		margin: `${spacing.sm} 0 0`,
 		color: 'light-dark(#4b594f, var(--color-text-muted))',
 		fontSize: '15px',
 	},
-	'& .tool-lifecycle': { padding: '65px 0' },
+	'& .tool-lifecycle': { padding: `calc(${spacing['2xl']} + ${spacing.md}) 0` },
 	'& .tool-lifecycle ol': {
 		display: 'grid',
 		gridTemplateColumns: 'repeat(3, 1fr)',
-		gap: '36px',
+		gap: spacing.xl,
 		padding: 0,
 		listStyle: 'none',
-		margin: '35px 0',
+		margin: `${spacing.xl} 0`,
 	},
 	'& .tool-lifecycle li': {
 		borderTop: '3px solid light-dark(#8b9c73, var(--color-border))',
-		paddingTop: '20px',
+		paddingTop: spacing.lg,
 	},
-	'& .tool-lifecycle li p': { marginTop: '12px', fontSize: '15px' },
+	'& .tool-lifecycle li p': { marginTop: spacing.md, fontSize: '15px' },
 	'& .tool-runtime': {
 		maxWidth: '760px',
 		fontSize: '14px',
@@ -474,52 +481,52 @@ const toolCss = {
 	'& .tool-start': {
 		display: 'grid',
 		gridTemplateColumns: '0.8fr 1.2fr',
-		gap: '50px',
+		gap: spacing['2xl'],
 		background: 'light-dark(#e0e7cc, var(--color-background))',
-		padding: '45px',
+		padding: spacing['2xl'],
 		borderRadius: '6px',
 		scrollMarginTop: '40px',
 	},
-	'& .tool-start p': { margin: '20px 0' },
+	'& .tool-start p': { margin: `${spacing.lg} 0` },
 	'& .tool-prompt': {
 		borderLeft: '1px solid light-dark(#a5b28f, var(--color-border))',
-		paddingLeft: '35px',
+		paddingLeft: spacing.xl,
 	},
 	'& .tool-prompt p': { marginTop: 0 },
 	'& .tool-next': {
 		display: 'flex',
-		gap: '20px 30px',
+		gap: `${spacing.lg} ${spacing.xl}`,
 		flexWrap: 'wrap',
-		paddingTop: '36px',
+		paddingTop: spacing.xl,
 		fontSize: '14px',
 	},
 	'@media (max-width: 800px)': {
-		'& .tool-wrap': { padding: '40px 22px' },
+		'& .tool-wrap': { padding: `${spacing['2xl']} ${spacing.lg}` },
 		'& h1': { fontSize: '40px' },
 		'& h2': { fontSize: '30px' },
 		'& .tool-hero, & .tool-contract, & .tool-start': {
 			gridTemplateColumns: '1fr',
-			gap: '30px',
+			gap: spacing.xl,
 		},
-		'& .tool-hero': { paddingBottom: '50px' },
+		'& .tool-hero': { paddingBottom: spacing['2xl'] },
 		'& .tool-sketch': { maxWidth: '480px', paddingTop: 0 },
 		'& .tool-workbench-heading': { display: 'block' },
-		'& .tool-workbench-heading p': { marginTop: '20px' },
+		'& .tool-workbench-heading p': { marginTop: spacing.lg },
 		'& .tool-editor-grid': { gridTemplateColumns: '1fr' },
 		'& .tool-input': {
 			borderRight: 0,
 			borderBottom: '1px solid light-dark(#46534c, var(--color-border))',
-			padding: '23px',
+			padding: spacing.lg,
 		},
-		'& .tool-output': { padding: '23px' },
-		'& .tool-contract': { padding: '50px 0' },
-		'& .tool-lifecycle ol': { gridTemplateColumns: '1fr', gap: '24px' },
-		'& .tool-start': { padding: '27px' },
+		'& .tool-output': { padding: spacing.lg },
+		'& .tool-contract': { padding: `${spacing['2xl']} 0` },
+		'& .tool-lifecycle ol': { gridTemplateColumns: '1fr', gap: spacing.lg },
+		'& .tool-start': { padding: spacing.lg },
 		'& .tool-prompt': {
 			borderLeft: 0,
 			borderTop: '1px solid light-dark(#a5b28f, var(--color-border))',
 			paddingLeft: 0,
-			paddingTop: '25px',
+			paddingTop: spacing.lg,
 		},
 	},
 } as const

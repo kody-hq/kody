@@ -1,9 +1,10 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { appHotkeys } from '../commands/hotkeys.ts'
 import type { RefObject } from 'react'
 import { formatForDisplay, useHotkeys } from '@tanstack/react-hotkeys'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { useHydrated } from '../components/use-hydrated.ts'
 export function WorkspaceViewControls({
 	view,
@@ -15,26 +16,6 @@ export function WorkspaceViewControls({
 	browserRoot: RefObject<HTMLElement | null>
 }) {
 	const shortcutsReady = useHydrated()
-	const hover = colors.borderSubtle
-	const iconButton = {
-		display: 'inline-grid',
-		placeItems: 'center',
-		width: 28,
-		height: 28,
-		padding: 0,
-		border: 0,
-		borderRadius: 4,
-		color: colors.textMuted,
-		cursor: 'pointer',
-		'@media (hover: hover)': {
-			'&:hover': { background: hover, color: colors.text },
-		},
-		'@media (pointer: coarse)': { width: 36, height: 36 },
-		'&:focus-visible': {
-			outline: `2px solid ${colors.primary}`,
-			outlineOffset: 2,
-		},
-	}
 
 	useHotkeys(
 		[
@@ -65,8 +46,11 @@ export function WorkspaceViewControls({
 		>
 			<ShortcutContext id="files" />
 			{(['columns', 'icons', 'list', 'gallery'] as const).map((mode) => (
-				<button
+				<Button
 					key={mode}
+					variant={view === mode ? 'secondary' : 'ghost'}
+					size="xs"
+					iconOnly
 					title={
 						(mode === 'columns'
 							? 'Columns'
@@ -108,11 +92,6 @@ export function WorkspaceViewControls({
 									: 'Control+Alt+4 Meta+Alt+4'
 					}
 					onClick={() => changeView(mode)}
-					css={{
-						...iconButton,
-						background: view === mode ? hover : 'transparent',
-						color: view === mode ? colors.text : colors.textMuted,
-					}}
 				>
 					<svg
 						aria-hidden
@@ -144,7 +123,7 @@ export function WorkspaceViewControls({
 							</>
 						)}
 					</svg>
-				</button>
+				</Button>
 			))}
 		</div>
 	)
@@ -163,7 +142,7 @@ export function ThumbnailSizeControl({
 			css={{
 				display: 'inline-flex',
 				alignItems: 'center',
-				gap: 6,
+				gap: spacing.sm,
 				color: colors.textMuted,
 				flexShrink: 0,
 			}}

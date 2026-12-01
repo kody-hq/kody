@@ -2,7 +2,7 @@ import {
 	layoutMaxWidths,
 	pageGutter,
 } from '#universal/styles/style-primitives.ts'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 
 /**
  * Shared layout for illustrated 404 / 500 pages. Keep the two pages on
@@ -13,11 +13,11 @@ export const illustratedErrorPageCss = {
 	width: '100%',
 	maxWidth: layoutMaxWidths.narrow,
 	marginInline: 'auto',
-	padding: `clamp(2rem, 6vw, 4rem) ${pageGutter} clamp(3rem, 8vw, 5rem)`,
+	padding: `clamp(${spacing.xl}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) ${pageGutter} clamp(${spacing['2xl']}, 8vw, calc(${spacing['2xl']} + ${spacing.xl}))`,
 	display: 'grid',
 	justifyItems: 'center',
 	textAlign: 'center' as const,
-	gap: '1rem',
+	gap: spacing.md,
 }
 
 export const illustratedErrorImageCss = {
@@ -38,7 +38,7 @@ export const illustratedErrorTallImageCss = {
 }
 
 export const illustratedErrorHeadingCss = {
-	margin: '0.4rem 0 0',
+	margin: `${spacing.sm} 0 0`,
 	font: `700 clamp(1.6rem, 4vw, 2.1rem)/1.15 ${typography.fontFamilyDisplay}`,
 	letterSpacing: '-0.02em',
 	color: colors.text,
@@ -58,6 +58,6 @@ export const illustratedErrorActionsCss = {
 	display: 'flex',
 	flexWrap: 'wrap' as const,
 	justifyContent: 'center',
-	gap: '0.7rem',
-	marginTop: '0.6rem',
+	gap: spacing.sm,
+	marginTop: spacing.sm,
 }

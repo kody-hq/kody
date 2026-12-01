@@ -4,15 +4,16 @@ import { useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import { useHotkeys } from '@tanstack/react-hotkeys'
 import { appHotkeys, mediaSeekDigits } from '../../commands/hotkeys.ts'
 import { ShortcutContext } from '../../commands/shortcut-context.tsx'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { videoTime, type FileThread } from '#universal/file-collaboration.ts'
 import { CommentIcon } from '../file-comments.tsx'
+import { Button } from '../../components/button.tsx'
 
-const button = {
+const markerButtonCss = {
 	background: 'transparent',
 	border: 0,
 	borderRadius: 5,
-	padding: '5px 8px',
+	padding: `${spacing.xs} ${spacing.sm}`,
 	color: 'inherit',
 	cursor: 'pointer',
 	font: 'inherit',
@@ -297,13 +298,13 @@ export function VideoCommentPlayer({
 						background: '#101114',
 					}}
 				/>
-				<div css={{ padding: '8px 12px 10px' }}>
+				<div css={{ padding: `${spacing.sm} ${spacing.md} ${spacing.sm}` }}>
 					<div
 						css={{
 							position: 'relative',
 							display: 'grid',
-							marginInline: 7,
-							paddingTop: 24,
+							marginInline: spacing.sm,
+							paddingTop: spacing.lg,
 						}}
 					>
 						<input
@@ -322,7 +323,7 @@ export function VideoCommentPlayer({
 							}}
 							css={{
 								width: 'calc(100% + 14px)',
-								margin: '0 -7px',
+								margin: `0 calc(-1 * ${spacing.sm})`,
 								height: 20,
 								accentColor: colors.primary,
 								cursor: 'pointer',
@@ -338,6 +339,7 @@ export function VideoCommentPlayer({
 									const thread = group[(index + 1) % group.length]!
 									const label = `Jump to ${group.length === 1 ? 'comment' : `${group.length} comments`} at ${videoTime(at, true)}`
 									return (
+										// oxlint-disable-next-line kody-custom/prefer-shared-button -- timeline marker positioned over the scrubber
 										<button
 											key={at}
 											type="button"
@@ -350,7 +352,7 @@ export function VideoCommentPlayer({
 												onSelect(thread)
 											}}
 											css={{
-												...button,
+												...markerButtonCss,
 												position: 'absolute',
 												top: 0,
 												left: `${(at / duration) * 100}%`,
@@ -375,14 +377,16 @@ export function VideoCommentPlayer({
 						css={{
 							display: 'flex',
 							alignItems: 'center',
-							gap: 5,
+							gap: spacing.xs,
 							flexWrap: 'wrap',
 							fontSize: 12,
 						}}
 					>
-						<button
+						<Button
 							type="button"
-							css={button}
+							variant="ghost"
+							size="xs"
+							iconOnly
 							disabled={!duration}
 							onClick={togglePlayback}
 							aria-label={playing ? 'Pause' : 'Play'}
@@ -400,7 +404,7 @@ export function VideoCommentPlayer({
 									d={playing ? 'M4 3h3v10H4zm5 0h3v10H9z' : 'M5 3l8 5-8 5z'}
 								/>
 							</svg>
-						</button>
+						</Button>
 						<span
 							css={{
 								color: colors.textMuted,
@@ -418,47 +422,54 @@ export function VideoCommentPlayer({
 							</span>
 						)}
 						<div css={{ flex: 1 }} />
-						<button type="button" css={button} onClick={toggleMuted}>
+						<Button
+							type="button"
+							variant="ghost"
+							size="xs"
+							onClick={toggleMuted}
+						>
 							{muted ? 'Unmute' : 'Mute'}
-						</button>
+						</Button>
 						{markers.size > 0 && (
-							<button
+							<Button
 								type="button"
-								css={button}
+								variant="ghost"
+								size="xs"
 								onClick={() => setShowMarkers((value) => !value)}
 							>
 								{showMarkers ? 'Hide markers' : 'Show markers'}
-							</button>
+							</Button>
 						)}
 						{onComment && (
-							<button
+							<Button
 								type="button"
-								css={{
-									...button,
-									display: 'inline-flex',
-									gap: 6,
-									alignItems: 'center',
-									color: colors.primary,
-									background: colors.primarySoft,
-									fontWeight: 600,
-									fontVariantNumeric: 'tabular-nums',
-								}}
+								size="xs"
+								css={{ fontVariantNumeric: 'tabular-nums' }}
 								disabled={!duration}
 								onClick={comment}
 							>
 								<CommentIcon /> Comment at {videoTime(time)}
-							</button>
+							</Button>
 						)}
 						{!audio && (
-							<button type="button" css={button} onClick={toggleFullscreen}>
+							<Button
+								type="button"
+								variant="ghost"
+								size="xs"
+								onClick={toggleFullscreen}
+							>
 								Fullscreen
-							</button>
+							</Button>
 						)}
 					</div>
 					{error && (
 						<p
 							role="status"
-							css={{ color: colors.danger, margin: '6px 8px 0', fontSize: 12 }}
+							css={{
+								color: colors.danger,
+								margin: `${spacing.sm} ${spacing.sm} 0`,
+								fontSize: 12,
+							}}
 						>
 							{error}
 						</p>

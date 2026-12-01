@@ -2,7 +2,7 @@
 import { publicAsset } from '../../public-assets.ts'
 import { SiteLink } from '../../components/site-link.tsx'
 import { acquisitionPageMeta } from '#universal/acquisition/metadata.ts'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 const everyday = [
 	{
 		key: 'gmail',
@@ -202,7 +202,7 @@ export function UseCasesPage() {
 const styles = {
 	maxWidth: '74rem',
 	margin: '0 auto',
-	padding: '4.5rem 1.5rem 5rem',
+	padding: `calc(${spacing['2xl']} + ${spacing.lg}) ${spacing.lg} calc(${spacing['2xl']} + ${spacing.xl})`,
 	color: colors.text,
 	'& h1, & h2, & h3': {
 		fontFamily: typography.fontFamilyDisplay,
@@ -218,20 +218,20 @@ const styles = {
 	'& .opening': {
 		display: 'grid',
 		gridTemplateColumns: '1.15fr 1fr',
-		gap: '5rem',
+		gap: `calc(${spacing['2xl']} + ${spacing.xl})`,
 		alignItems: 'end',
-		marginBottom: '3.5rem',
+		marginBottom: `calc(${spacing['2xl']} + ${spacing.sm})`,
 	},
 	'& h1': { fontSize: '4rem', lineHeight: 1.06, maxWidth: '16ch' },
 	'& .opening p': {
 		fontSize: '1.15rem',
-		margin: '0 0 1.5rem',
+		margin: `0 0 ${spacing.lg}`,
 		maxWidth: '35ch',
 	},
 	'& nav': {
 		display: 'flex',
 		flexWrap: 'wrap',
-		gap: '1rem 1.5rem',
+		gap: `${spacing.md} ${spacing.lg}`,
 		fontSize: '.85rem',
 	},
 	'& nav a': { textDecoration: 'underline', textUnderlineOffset: '5px' },
@@ -243,21 +243,24 @@ const styles = {
 		overflow: 'hidden',
 	},
 	'& .feature-copy': {
-		padding: '3rem',
+		padding: spacing['2xl'],
 		display: 'flex',
 		flexDirection: 'column',
 		alignItems: 'start',
 	},
 	'& .feature h2': { fontSize: '2.6rem', lineHeight: 1.15 },
-	'& .feature p': { maxWidth: '34ch', margin: '1.5rem 0 2.5rem' },
+	'& .feature p': {
+		maxWidth: '34ch',
+		margin: `${spacing.lg} 0 ${spacing['2xl']}`,
+	},
 	'& .feature-link': {
 		marginTop: 'auto',
 		display: 'flex',
-		gap: '1.5rem',
+		gap: spacing.lg,
 		fontWeight: 600,
 	},
 	'& .workflow': {
-		padding: '2rem 2.5rem',
+		padding: `${spacing.xl} ${spacing['2xl']}`,
 		background: 'light-dark(#d3dfc8, #19241e)',
 		display: 'flex',
 		flexDirection: 'column',
@@ -265,7 +268,7 @@ const styles = {
 	},
 	'& .workflow-source, & .workflow-output, & .saved-tool': {
 		display: 'flex',
-		gap: '1rem',
+		gap: spacing.md,
 		alignItems: 'center',
 	},
 	'& .workflow strong, & .workflow span span': { display: 'block' },
@@ -273,7 +276,7 @@ const styles = {
 		display: 'block',
 		fontSize: '.8rem',
 		color: colors.textMuted,
-		marginTop: '.3rem',
+		marginTop: spacing.xs,
 	},
 	'& .node-icon': {
 		fontFamily: typography.fontFamilyMono,
@@ -281,13 +284,16 @@ const styles = {
 		width: '36px',
 		textAlign: 'center',
 	},
-	'& .connector': { margin: '.65rem 0 .65rem 1rem', color: colors.textMuted },
+	'& .connector': {
+		margin: `${spacing.sm} 0 ${spacing.sm} ${spacing.md}`,
+		color: colors.textMuted,
+	},
 	'& .saved-tool': {
 		background: colors.surface,
 		border: `1px solid ${colors.border}`,
-		padding: '1.1rem',
+		padding: spacing.md,
 		borderRadius: '8px',
-		marginLeft: '-1.1rem',
+		marginLeft: `calc(-1 * ${spacing.md})`,
 	},
 	'& .code-mark': {
 		marginLeft: 'auto',
@@ -297,21 +303,21 @@ const styles = {
 	'& .workflow small': {
 		fontSize: '.7rem',
 		color: colors.textMuted,
-		marginTop: '1.5rem',
+		marginTop: spacing.lg,
 	},
-	'& .everyday': { padding: '4.5rem 0' },
-	'& .everyday > h2': { fontSize: '2rem', marginBottom: '2rem' },
+	'& .everyday': { padding: `calc(${spacing['2xl']} + ${spacing.lg}) 0` },
+	'& .everyday > h2': { fontSize: '2rem', marginBottom: spacing.xl },
 	'& .tasks': {
 		display: 'grid',
 		gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-		gap: '2.5rem',
+		gap: spacing['2xl'],
 	},
 	'& .tasks > a': {
 		display: 'flex',
 		flexDirection: 'column',
 		alignItems: 'start',
 		borderTop: `1px solid ${colors.border}`,
-		paddingTop: '1.5rem',
+		paddingTop: spacing.lg,
 	},
 	'& .task-icon': {
 		width: '48px',
@@ -320,7 +326,7 @@ const styles = {
 		placeItems: 'center',
 		fontSize: '1.8rem',
 		borderRadius: '12px',
-		marginBottom: '1.5rem',
+		marginBottom: spacing.lg,
 	},
 	'& .mail .task-icon': {
 		background: 'light-dark(#f3dfcb, #3e2a1c)',
@@ -335,7 +341,7 @@ const styles = {
 		color: 'light-dark(#526625, #c4d894)',
 	},
 	'& h3': { fontSize: '1.35rem', lineHeight: 1.3 },
-	'& .tasks p': { margin: '1rem 0 1.5rem' },
+	'& .tasks p': { margin: `${spacing.md} 0 ${spacing.lg}` },
 	'& .task-link': {
 		marginTop: 'auto',
 		fontSize: '.85rem',
@@ -345,27 +351,27 @@ const styles = {
 	'& .agent-tools': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1.3fr',
-		gap: '5rem',
-		padding: '3rem 0 4rem',
+		gap: `calc(${spacing['2xl']} + ${spacing.xl})`,
+		padding: `${spacing['2xl']} 0 calc(${spacing['2xl']} + ${spacing.md})`,
 		borderTop: `1px solid ${colors.border}`,
 	},
 	'& .tools-heading h2': {
 		fontSize: '2.5rem',
 		lineHeight: 1.15,
-		marginTop: '1.5rem',
+		marginTop: spacing.lg,
 	},
 	'& .tools-heading p': { maxWidth: '30ch' },
 	'& .tool-list a': {
 		display: 'flex',
 		justifyContent: 'space-between',
 		alignItems: 'center',
-		gap: '1.5rem',
-		padding: '1.5rem 0',
+		gap: spacing.lg,
+		padding: `${spacing.lg} 0`,
 		borderBottom: `1px solid ${colors.border}`,
 	},
 	'& .tool-list a:first-child': { paddingTop: 0 },
 	'& .tool-list p': {
-		margin: '.5rem 0 0',
+		margin: `${spacing.sm} 0 0`,
 		maxWidth: '38ch',
 		fontSize: '.95rem',
 	},
@@ -374,44 +380,44 @@ const styles = {
 		display: 'flex',
 		alignItems: 'center',
 		justifyContent: 'space-between',
-		gap: '2rem',
-		padding: '2rem 0',
+		gap: spacing.xl,
+		padding: `${spacing.xl} 0`,
 		borderTop: `1px solid ${colors.border}`,
 	},
 	'& .comparisons h2': { fontSize: '1.2rem', color: colors.textMuted },
-	'& .comparisons > div': { display: 'flex', gap: '2rem' },
+	'& .comparisons > div': { display: 'flex', gap: spacing.xl },
 	'@media (hover: hover) and (pointer: fine)': {
 		'& a:hover h3, & nav a:hover, & .comparisons a:hover, & .feature:hover .feature-link':
 			{ color: colors.primaryText },
 	},
 	'@media (max-width: 800px)': {
-		'& .opening': { gap: '2rem' },
+		'& .opening': { gap: spacing.xl },
 		'& h1': { fontSize: '3rem' },
-		'& .feature-copy': { padding: '2rem' },
+		'& .feature-copy': { padding: spacing.xl },
 		'& .feature h2': { fontSize: '2rem' },
-		'& .workflow': { padding: '2rem' },
-		'& .tasks': { gap: '1.5rem' },
-		'& .agent-tools': { gap: '2.5rem' },
+		'& .workflow': { padding: spacing.xl },
+		'& .tasks': { gap: spacing.lg },
+		'& .agent-tools': { gap: spacing['2xl'] },
 	},
 	'@media (max-width: 600px)': {
-		padding: '2.5rem 1.25rem',
+		padding: `${spacing['2xl']} ${spacing.lg}`,
 		'& .opening, & .feature, & .tasks, & .agent-tools': {
 			gridTemplateColumns: '1fr',
 		},
 		'& h1': { fontSize: '2.8rem' },
-		'& .opening': { gap: '1.5rem', marginBottom: '2rem' },
+		'& .opening': { gap: spacing.lg, marginBottom: spacing.xl },
 		'& .opening p': { fontSize: '1rem' },
-		'& .feature-copy': { padding: '1.75rem' },
-		'& .feature p': { margin: '1rem 0 1.5rem' },
-		'& .workflow': { padding: '1.75rem 2rem' },
-		'& .everyday': { padding: '3rem 0' },
-		'& .tasks': { gap: '2rem' },
-		'& .task-icon': { marginBottom: '1rem' },
+		'& .feature-copy': { padding: spacing.xl },
+		'& .feature p': { margin: `${spacing.md} 0 ${spacing.lg}` },
+		'& .workflow': { padding: `${spacing.xl} ${spacing.xl}` },
+		'& .everyday': { padding: `${spacing['2xl']} 0` },
+		'& .tasks': { gap: spacing.xl },
+		'& .task-icon': { marginBottom: spacing.md },
 		'& .tools-heading h2': { fontSize: '2rem' },
 		'& .comparisons, & .comparisons > div': {
 			flexDirection: 'column',
 			alignItems: 'start',
-			gap: '1.25rem',
+			gap: spacing.lg,
 		},
 	},
 } as const

@@ -25,7 +25,7 @@ import {
 	inlineSpinnerCss,
 	visuallyHiddenCss,
 } from '#universal/styles/style-primitives.ts'
-import { colors, mq, typography } from '#universal/styles/tokens.ts'
+import { colors, mq, typography, spacing } from '#universal/styles/tokens.ts'
 
 const OTHER_ACCOUNT_FORK_TOOLTIP =
 	'This was built by another user. Verify it before using.'
@@ -497,9 +497,9 @@ function IconControl({
 
 /**
  * The group sits at the right edge of the tab row on desktop, so tooltips
- * open leftward from the control's right edge. On mobile the group starts at
- * the left gutter, so they open rightward instead. Centered tooltips ran off
- * the viewport in both places.
+ * open leftward from the control's right edge. On mobile the controls drop
+ * their positioning so tooltips anchor to the group's left gutter and never
+ * run past the viewport. Centered tooltips ran off the viewport in both places.
  */
 const edgeTooltipProps = {
 	align: 'end',
@@ -507,7 +507,7 @@ const edgeTooltipProps = {
 		[mq.mobile]: {
 			left: 0,
 			right: 'auto',
-			'&::after': { left: '1rem', right: 'auto' },
+			'&::after': { display: 'none' },
 		},
 	},
 } as const
@@ -519,8 +519,13 @@ const edgeTooltipProps = {
  */
 const packageActionCss = {
 	position: 'relative' as const,
+	// A transform would make the control the tooltip's containing block again.
+	[mq.mobile]: {
+		position: 'static' as const,
+		'&:not(:disabled):hover, &:not(:disabled):active': { transform: 'none' },
+	},
 	minHeight: '1.875rem',
-	padding: '0.5rem 0.95rem',
+	padding: `${spacing.sm} ${spacing.md}`,
 	font: `650 0.875rem/1 ${typography.fontFamilyDisplay}`,
 	'& > span:not([role="tooltip"])': {
 		color: 'inherit',

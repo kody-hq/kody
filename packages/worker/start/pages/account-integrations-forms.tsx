@@ -412,7 +412,6 @@ export function RotateCredentialsForm(props: {
 				css={{
 					display: 'grid',
 					gap: spacing.md,
-					marginTop: spacing.sm,
 				}}
 			>
 				<Field label="Client ID (optional to keep current)">

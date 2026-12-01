@@ -16,7 +16,12 @@ import { honeypotFieldName } from '#universal/public-form-protection.ts'
 import { passwordManagerIgnoreProps } from '#client/password-manager-ignore.ts'
 import { renderIcon } from '../components/icon.tsx'
 import { turnstileWidgetClassName } from '#client/public-form-protection.ts'
-import { colors, transitions, typography } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	transitions,
+	typography,
+	spacing,
+} from '#universal/styles/tokens.ts'
 import {
 	fieldCss,
 	fieldLabelCss,
@@ -351,8 +356,8 @@ const authVisualCss: CSSObject = {
 	display: 'flex',
 	flexDirection: 'column' as const,
 	justifyContent: 'space-between',
-	gap: '2rem',
-	padding: 'clamp(1.5rem, 3vw, 2.5rem)',
+	gap: spacing.xl,
+	padding: `clamp(${spacing.lg}, 3vw, ${spacing['2xl']})`,
 	borderRight: `1px solid ${colors.border}`,
 	backgroundColor: colors.background,
 	overflow: 'hidden',
@@ -383,7 +388,7 @@ const authVisualCss: CSSObject = {
 const brandBaseCss: CSSObject = {
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '0.6rem',
+	gap: spacing.sm,
 	font: `700 1.25rem/1 ${typography.fontFamilyDisplay}`,
 	color: colors.text,
 	textDecoration: 'none',
@@ -427,14 +432,14 @@ const authStageWrapCss: CSSObject = {
 }
 
 const authGreetingCss: CSSObject = {
-	margin: '1.6rem auto 0',
+	margin: `${spacing.lg} auto 0`,
 	font: `800 clamp(1.7rem, 2.4vw, 2.1rem)/1.1 ${typography.fontFamilyDisplay}`,
 	letterSpacing: '-0.02em',
 	color: colors.text,
 }
 
 const authGreetingSubCss: CSSObject = {
-	margin: '0.7rem auto 0',
+	margin: `${spacing.sm} auto 0`,
 	color: colors.textMuted,
 	maxWidth: '34ch',
 }
@@ -450,7 +455,7 @@ const authFactCss: CSSObject = {
 const authFormCss: CSSObject = {
 	display: 'flex',
 	flexDirection: 'column' as const,
-	gap: '1.1rem',
+	gap: spacing.md,
 }
 
 /* Fields sit on the lighter surface, so they take the canvas tone and read
@@ -478,7 +483,7 @@ const signupConsentCss: CSSObject = {
 const rememberCss: CSSObject = {
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '0.6rem',
+	gap: spacing.sm,
 	fontSize: '0.95rem',
 	color: colors.text,
 	cursor: 'pointer',
@@ -521,7 +526,7 @@ export const formMessageCss: CSSObject = {
 const authSubmitCss = [
 	getSwapLabelCss(),
 	{
-		marginTop: '0.3rem',
+		marginTop: spacing.xs,
 		'&:disabled, &[aria-disabled="true"]': {
 			opacity: 0.7,
 			cursor: 'progress',

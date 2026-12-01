@@ -62,6 +62,7 @@ export function Switch({
 }: SwitchProps) {
 	const fieldProps = useFieldControl(props)
 	return (
+		// oxlint-disable-next-line kody-custom/prefer-shared-button -- switch primitive owns its element and track style
 		<button
 			type="button"
 			role="switch"

@@ -4,7 +4,7 @@ import { Button } from '../components/button.tsx'
 import { Dialog } from '../components/dialog.tsx'
 import { useState } from 'react'
 import type { FileMetadata } from '#universal/files.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { readFileMovePreview } from '#start/server/file-collaboration'
 import { Input, Select } from '../components/input.tsx'
 
@@ -97,7 +97,7 @@ export function FileActionDialog({
 				css={{
 					display: 'grid',
 					gridTemplateColumns: 'minmax(0, 1fr)',
-					gap: 14,
+					gap: spacing.md,
 				}}
 			>
 				<div>
@@ -105,7 +105,7 @@ export function FileActionDialog({
 					{action === 'move' && (
 						<p
 							css={{
-								margin: '4px 0 0',
+								margin: `${spacing.xs} 0 0`,
 								color: colors.textMuted,
 								fontSize: 13,
 								overflowWrap: 'anywhere',
@@ -173,7 +173,7 @@ export function FileActionDialog({
 								role="status"
 								css={{
 									margin: 0,
-									padding: '8px 10px',
+									padding: `${spacing.sm} ${spacing.sm}`,
 									border: `1px solid ${colors.border}`,
 									borderRadius: 6,
 								}}
@@ -192,7 +192,9 @@ export function FileActionDialog({
 						{message}
 					</p>
 				)}
-				<div css={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+				<div
+					css={{ display: 'flex', gap: spacing.sm, justifyContent: 'flex-end' }}
+				>
 					<Button type="button" variant="secondary" size="lg" onClick={onClose}>
 						Cancel
 					</Button>

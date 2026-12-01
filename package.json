@@ -124,7 +124,8 @@
     "desktop:dev": "npm run build --workspace @kodycodes/cli && npm start --workspace @kodycodes/desktop",
     "desktop:pack": "npm run build --workspace @kodycodes/cli && npm run pack --workspace @kodycodes/desktop",
     "desktop:validate": "npm run validate --workspace @kodycodes/desktop",
-    "viewers:measure": "node tools/measure-file-viewers.ts"
+    "viewers:measure": "node tools/measure-file-viewers.ts",
+    "ui-audit": "node tools/ui-audit/run.ts"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.13.0",

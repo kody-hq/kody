@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { stackCss } from '../components/layout.tsx'
 import { useState } from 'react'
 import { Button } from '../components/button.tsx'
 import {
@@ -8,7 +9,7 @@ import {
 	formatForDisplay,
 	type AppHotkeyId,
 } from '@tanstack/react-hotkeys'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { shortcutContexts } from './shortcut-catalog.ts'
 
 /** Rebinds any app hotkey. Changes persist through `ShortcutProvider`. */
@@ -76,7 +77,10 @@ export function ShortcutSettings({
 		},
 	})
 	return (
-		<section css={{ padding: 20 }} aria-label="Customize shortcuts">
+		<section
+			css={[{ padding: spacing.lg }, stackCss('sm')]}
+			aria-label="Customize shortcuts"
+		>
 			<div
 				css={{
 					display: 'flex',
@@ -97,23 +101,36 @@ export function ShortcutSettings({
 					{backLabel}
 				</Button>
 			</div>
-			<p css={{ fontSize: 12, color: colors.textMuted }}>
+			<p css={{ margin: 0, fontSize: 12, color: colors.textMuted }}>
 				Record a shortcut or a two-key sequence. Enter saves, Escape cancels,
 				Backspace clears.
 			</p>
-			{error ? <p role="alert">{error}</p> : null}
+			{error ? (
+				<p role="alert" css={{ margin: 0 }}>
+					{error}
+				</p>
+			) : null}
 			<div
-				css={{ display: 'grid', gap: 8, maxHeight: '50dvh', overflowY: 'auto' }}
+				css={{
+					display: 'grid',
+					gap: spacing.md,
+					maxHeight: '50dvh',
+					overflowY: 'auto',
+				}}
 			>
 				{groups.map((group) => (
-					<section key={group.title} aria-label={group.title}>
+					<section
+						key={group.title}
+						aria-label={group.title}
+						css={stackCss('xs')}
+					>
 						<h3 css={groupTitleCss}>{group.title}</h3>
 						{group.items.map(({ appHotkey, isCustom }) => (
 							<div
 								key={appHotkey.id}
 								css={{
 									display: 'flex',
-									gap: 8,
+									gap: spacing.sm,
 									alignItems: 'center',
 									minHeight: 32,
 								}}
@@ -174,7 +191,7 @@ export function ShortcutSettings({
 }
 
 const groupTitleCss = {
-	margin: '12px 0 4px',
+	margin: 0,
 	fontSize: 12,
 	fontWeight: 600,
 	letterSpacing: '0.04em',

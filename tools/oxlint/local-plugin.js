@@ -930,6 +930,122 @@ const noRawButtonStyleRule = {
 	},
 }
 
+const SPACING_PROPERTY_PATTERN =
+	/^(?:gap|rowGap|columnGap|row-gap|column-gap|margin|padding)(?:[A-Z][A-Za-z]*|-[a-z-]+)?$/
+const RAW_LENGTH_PATTERN = /(-?\d*\.?\d+)(rem|em|px)\b/g
+// 1px and 2px hairlines (border compensation, focus offsets) sit below the
+// smallest token, so they stay literal.
+const HAIRLINE_PX = 2
+
+function isStartOrClientSource(filename) {
+	return (
+		/\/packages\/worker\/(start|client)\//.test(filename) &&
+		!/\.test\.tsx?$/.test(filename)
+	)
+}
+
+function rawSpacingLengths(text) {
+	const found = []
+	for (const match of text.matchAll(RAW_LENGTH_PATTERN)) {
+		const amount = Math.abs(Number(match[1]))
+		const px = match[2] === 'px' ? amount : amount * 16
+		if (px > HAIRLINE_PX) found.push(match[0])
+	}
+	return found
+}
+
+function rawSpacingValues(value) {
+	if (value.type === 'Literal') {
+		if (typeof value.value === 'number') {
+			return Math.abs(value.value) > HAIRLINE_PX ? [String(value.value)] : []
+		}
+		return typeof value.value === 'string' ? rawSpacingLengths(value.value) : []
+	}
+	if (
+		value.type === 'UnaryExpression' &&
+		value.operator === '-' &&
+		value.argument.type === 'Literal'
+	) {
+		return rawSpacingValues(value.argument).map((raw) => `-${raw}`)
+	}
+	if (value.type === 'TemplateLiteral') {
+		return value.quasis.flatMap((quasi) =>
+			rawSpacingLengths(quasi.value.cooked ?? quasi.value.raw),
+		)
+	}
+	return []
+}
+
+// `shift({ padding: 8 })` or `useVirtualizer({ gap: 8 })` take numbers, not
+// CSS. Only `css({ ... })` call arguments are style objects.
+function isOptionsObject(object) {
+	const call = object?.parent
+	if (call?.type !== 'CallExpression' || !call.arguments.includes(object)) {
+		return false
+	}
+	return !(call.callee.type === 'Identifier' && call.callee.name === 'css')
+}
+
+const preferSpacingTokensRule = {
+	meta: {
+		type: 'problem',
+		docs: {
+			description:
+				'Spacing in Emotion css objects comes from the spacing tokens or a Stack/Inline gap, not raw rem or px values.',
+		},
+		schema: [],
+		messages: {
+			useToken:
+				'Use spacing tokens (spacing.xs to spacing["2xl"]) or Stack/Inline gap for spacing between siblings instead of {{value}} on {{property}}. See docs/contributing/ui-components.md.',
+		},
+	},
+	createOnce(context) {
+		return {
+			Property(node) {
+				const property = propertyName(node)
+				if (!property || !SPACING_PROPERTY_PATTERN.test(property)) return
+				if (!isStartOrClientSource(context.filename)) return
+				if (isOptionsObject(node.parent)) return
+				const [value] = rawSpacingValues(node.value)
+				if (value === undefined) return
+				context.report({
+					node: node.value,
+					messageId: 'useToken',
+					data: { value, property },
+				})
+			},
+		}
+	},
+}
+
+const preferSharedButtonRule = {
+	meta: {
+		type: 'problem',
+		docs: {
+			description:
+				'Actions render through the shared squircle <Button> so they share size, focus ring, and variants.',
+		},
+		schema: [],
+		messages: {
+			useButton:
+				'Render <Button> from start/components/button.tsx for actions (variant="ghost" for quiet ones, iconOnly for icons). For a row hit target or a control a shared primitive owns, disable this rule on the line and say why.',
+		},
+	},
+	createOnce(context) {
+		return {
+			JSXOpeningElement(node) {
+				if (node.name.type !== 'JSXIdentifier' || node.name.name !== 'button') {
+					return
+				}
+				const filename = context.filename
+				if (!isStartOrClientSource(filename)) return
+				if (filename.endsWith('/start/components/button.tsx')) return
+				context.report({ node, messageId: 'useButton' })
+			},
+		}
+	},
+}
+
 const NON_PRODUCTION_PATH_PATTERN =
 	/(?:^|\/)(?:test|tests|__tests__|test-support|e2e|fixtures|mock-servers)\/|(?:\.|-)(?:test|spec|fixture)\.[^/]+$|-test-support\.[^/]+$|(?:^|\/)vitest[^/]*\.[^/]+$|(?:^|\/)tools\/vitest-[^/]+$/
 const TEST_HOOK_NAME_PATTERN = /[a-z0-9](?:ForTests?|ForTesting)$/
@@ -1199,6 +1315,8 @@ const plugin = {
 		'no-nonretryable-error-name': noNonRetryableErrorNameRule,
 		'no-oversized-guide-section': noOversizedGuideSectionRule,
 		'no-raw-button-style': noRawButtonStyleRule,
+		'prefer-shared-button': preferSharedButtonRule,
+		'prefer-spacing-tokens': preferSpacingTokensRule,
 		'no-bare-effect': noBareEffectRule,
 		'no-raw-dialog': noRawDialogRule,
 		'no-raw-overlay': noRawOverlayRule,

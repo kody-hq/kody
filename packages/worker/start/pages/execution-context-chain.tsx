@@ -398,6 +398,7 @@ export function ExecutionChainPanel(props: {
 								dropOn(entry.id)
 							}}
 						>
+							{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- drag handle with a grab affordance, not an action */}
 							<button
 								type="button"
 								css={handleCss}

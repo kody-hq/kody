@@ -33,7 +33,7 @@ import {
 	type CommunityListingSort,
 } from '#universal/community-search.ts'
 import type { CommunityIndexGroup } from '#universal/loader-data.ts'
-import { colors, transitions } from '#universal/styles/tokens.ts'
+import { colors, transitions, spacing } from '#universal/styles/tokens.ts'
 import {
 	getSurfaceCardCss,
 	visuallyHiddenCss,
@@ -432,17 +432,17 @@ export function CommunityListingsContent(props: CommunityListingsContentProps) {
 /* ---------- styles ---------- */
 
 const browseToolbarCss = {
-	margin: 'clamp(2.2rem, 5vw, 3.5rem) 0 0',
+	margin: `clamp(${spacing.xl}, 5vw, calc(${spacing['2xl']} + ${spacing.sm})) 0 0`,
 	display: 'flex',
 	flexDirection: 'column' as const,
-	gap: '0.9rem',
+	gap: spacing.md,
 } satisfies CSSObject
 
 const categoryNavCss = {
 	display: 'flex',
 	flexWrap: 'wrap' as const,
 	alignItems: 'center',
-	gap: '0.4rem',
+	gap: spacing.sm,
 	'& a': {
 		display: 'inline-flex',
 		alignItems: 'center',
@@ -450,7 +450,7 @@ const categoryNavCss = {
 		backgroundColor: colors.surface,
 		border: `1.5px solid ${colors.border}`,
 		...getSquircleCss('sm'),
-		padding: '0.35rem 0.85rem',
+		padding: `${spacing.xs} ${spacing.md}`,
 	},
 } satisfies CSSObject
 
@@ -458,15 +458,15 @@ const sortToolbarCss = {
 	display: 'flex',
 	alignItems: 'center',
 	justifyContent: 'space-between',
-	gap: '0.8rem 1.2rem',
+	gap: `${spacing.md} ${spacing.md}`,
 	flexWrap: 'wrap' as const,
 } satisfies CSSObject
 
 const overviewCss = {
 	display: 'flex',
 	flexDirection: 'column' as const,
-	gap: 'clamp(1.8rem, 4vw, 2.6rem)',
-	marginTop: '1rem',
+	gap: `clamp(${spacing.xl}, 4vw, ${spacing['2xl']})`,
+	marginTop: spacing.md,
 } satisfies CSSObject
 
 const overviewSectionCss = {
@@ -477,9 +477,9 @@ const overviewHeadCss = {
 	display: 'flex',
 	alignItems: 'flex-end',
 	justifyContent: 'space-between',
-	gap: '0.8rem 1.2rem',
+	gap: `${spacing.md} ${spacing.md}`,
 	flexWrap: 'wrap' as const,
-	marginBottom: '0.85rem',
+	marginBottom: spacing.md,
 } satisfies CSSObject
 
 const overviewTitleCss = {
@@ -490,7 +490,7 @@ const overviewTitleCss = {
 } satisfies CSSObject
 
 const overviewHintCss = {
-	margin: '0.25rem 0 0',
+	margin: `${spacing.xs} 0 0`,
 	color: colors.textMuted,
 	fontSize: '0.88rem',
 } satisfies CSSObject
@@ -515,7 +515,7 @@ const sortGroupCss = {
 	backgroundColor: colors.surface,
 	border: `1.5px solid ${colors.border}`,
 	...getSquircleCss('md'),
-	padding: '0.2rem',
+	padding: spacing.xs,
 } satisfies CSSObject
 
 const sortLinkCss = {
@@ -523,7 +523,7 @@ const sortLinkCss = {
 	alignItems: 'center',
 	justifyContent: 'center',
 	minHeight: '44px',
-	padding: '0.3rem 0.95rem',
+	padding: `${spacing.xs} ${spacing.md}`,
 	...getSquircleCss('sm'),
 	color: colors.textMuted,
 	fontSize: '0.88rem',
@@ -542,11 +542,11 @@ const sortLinkCss = {
 
 const listingGridCss = {
 	listStyle: 'none',
-	margin: '1rem 0 0',
+	margin: `${spacing.md} 0 0`,
 	padding: 0,
 	display: 'grid',
 	gridTemplateColumns: 'repeat(auto-fill, minmax(min(19rem, 100%), 1fr))',
-	gap: '1rem',
+	gap: spacing.md,
 } satisfies CSSObject
 
 /* Surface card with green hover border + lift; whole card is the target via
@@ -569,7 +569,7 @@ const listingCardCss = mergeCss(getSurfaceCardCss({ interactive: true }), {
 const listingHeadCss = {
 	display: 'flex',
 	alignItems: 'flex-start',
-	gap: '0.7rem',
+	gap: spacing.sm,
 } satisfies CSSObject
 
 const listingTitleBlockCss = {
@@ -577,7 +577,7 @@ const listingTitleBlockCss = {
 	flex: 1,
 	display: 'flex',
 	flexDirection: 'column' as const,
-	gap: '0.4rem',
+	gap: spacing.sm,
 } satisfies CSSObject
 
 const listingNameCss = {
@@ -609,7 +609,7 @@ const listingBadgeGroupCss = {
 	display: 'flex',
 	alignItems: 'center',
 	flexWrap: 'wrap' as const,
-	gap: '0.35rem',
+	gap: spacing.xs,
 } satisfies CSSObject
 
 const listingDescriptionCss = {
@@ -627,7 +627,7 @@ const communityTagListCss = {
 	padding: 0,
 	display: 'flex',
 	flexWrap: 'wrap' as const,
-	gap: '0.35rem',
+	gap: spacing.xs,
 } satisfies CSSObject
 
 const communityTagPillCss = getBadgeCss('neutral')
@@ -635,11 +635,11 @@ const communityTagPillCss = getBadgeCss('neutral')
 /* Stats sit on the card floor, over a top hairline. */
 const statsCss = {
 	margin: 'auto 0 0',
-	paddingTop: '0.8rem',
+	paddingTop: spacing.md,
 	borderTop: `1px solid ${colors.border}`,
 	display: 'flex',
 	flexWrap: 'wrap' as const,
-	gap: '0.3rem 1.1rem',
+	gap: `${spacing.xs} ${spacing.md}`,
 	fontSize: '0.88rem',
 	color: colors.textMuted,
 	'& span': {

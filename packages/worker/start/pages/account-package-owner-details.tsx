@@ -31,10 +31,7 @@ import {
 	ForkOutdatedCopyButton,
 } from '../components/fork-outdated-copy-button.tsx'
 import { renderIcon } from '../components/icon.tsx'
-import {
-	getSquircleCss,
-	visuallyHiddenCss,
-} from '#universal/styles/style-primitives.ts'
+import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
 import {
 	AccountManagementPanel,
 	accountDisclosureCss,
@@ -73,7 +70,7 @@ function PackageAppLinks(props: { openHref: string | null }) {
 const packageAppLinkCss = {
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '0.35rem',
+	gap: spacing.xs,
 	color: colors.primaryText,
 	fontWeight: typography.fontWeight.semibold,
 	textDecoration: 'none',
@@ -291,13 +288,15 @@ export function AccountPackageOwnerDetails(props: {
 								testId="account-package-listing-fork-ahead"
 							/>
 						) : null}
-						<button
+						<Button
 							type="button"
+							variant={locked ? 'primary' : 'secondary'}
+							size="xs"
+							iconOnly
 							disabled={lockInFlight}
 							title={locked ? 'Unlock publishes' : 'Lock publishes'}
 							data-testid="account-package-lock-toggle"
 							data-locked={locked ? 'true' : 'false'}
-							css={packageLockToggleCss}
 							onClick={() => onToggleLock()}
 						>
 							{packageLockGlyph(locked)}
@@ -306,7 +305,7 @@ export function AccountPackageOwnerDetails(props: {
 									? `Unlock publishes for ${packageDetail.name}`
 									: `Lock publishes for ${packageDetail.name}`}
 							</span>
-						</button>
+						</Button>
 					</>
 				}
 			>
@@ -722,7 +721,7 @@ function PackageOwnerDataWarning(props: {
 					<p css={{ margin: 0, fontWeight: typography.fontWeight.semibold }}>
 						Anyone with the URL could use these as the person this app runs as:
 					</p>
-					<ul css={{ margin: 0, paddingInlineStart: '1.25rem' }}>
+					<ul css={{ margin: 0, paddingInlineStart: spacing.lg }}>
 						{exposure.items.map((item) => (
 							<li
 								key={`${item.kind}:${item.name}:${item.detail ?? ''}`}
@@ -763,39 +762,6 @@ function PackageOwnerDataWarning(props: {
 function packageLockGlyph(locked: boolean) {
 	return renderIcon(locked ? 'lock' : 'lock-unlocked', { size: '1em' })
 }
-
-const packageLockToggleCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	width: '1.85rem',
-	height: '1.85rem',
-	padding: 0,
-	border: `1px solid ${colors.border}`,
-	...getSquircleCss('xs'),
-	backgroundColor: 'transparent',
-	color: colors.textMuted,
-	cursor: 'pointer',
-	flexShrink: 0,
-	'&:hover': {
-		color: colors.primaryText,
-		borderColor: colors.primaryText,
-	},
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: '2px',
-	},
-	'&[data-locked="true"]': {
-		color: colors.primary,
-		borderColor: colors.primary,
-		backgroundColor: `oklch(from ${colors.primary} l c h / 0.13)`,
-		'&:hover': {
-			color: colors.primaryText,
-			borderColor: colors.primaryText,
-			backgroundColor: `oklch(from ${colors.primary} l c h / 0.2)`,
-		},
-	},
-} satisfies CSSObject
 
 /** Same rhythm as the tab panel, so nested groups line up with top-level cards. */
 const settingsStackCss = {

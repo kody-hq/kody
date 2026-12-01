@@ -70,6 +70,7 @@ export function PackageSecurityAuditField({
 					No security audit performed. Publish this package to audit it.
 				</p>
 			) : audit.status === 'not_audited' ? (
+				// oxlint-disable-next-line kody-custom/prefer-shared-button -- the field value itself, styled as the same text link as the audited row's anchor
 				<button
 					type="button"
 					data-testid="package-security-audit-open"

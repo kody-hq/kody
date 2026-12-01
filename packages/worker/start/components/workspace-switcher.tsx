@@ -22,7 +22,12 @@ import {
 	type OrgSwitcherEntry,
 } from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
-import { colors, transitions, typography } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	transitions,
+	typography,
+	spacing,
+} from '#universal/styles/tokens.ts'
 import { hoverMq } from '#universal/styles/style-primitives.ts'
 import { UserAvatar } from './user-avatar.tsx'
 
@@ -220,8 +225,8 @@ export function WorkspaceSwitcher(
 
 const headingCss = {
 	display: 'grid',
-	gap: '0.3rem',
-	padding: '0 0 0.6rem',
+	gap: spacing.xs,
+	padding: `0 0 ${spacing.sm}`,
 	margin: 0,
 	minWidth: 0,
 }
@@ -229,11 +234,11 @@ const headingCss = {
 const triggerCss = {
 	display: 'flex',
 	alignItems: 'center',
-	gap: '0.5rem',
+	gap: spacing.sm,
 	width: '100%',
 	minWidth: 0,
 	minHeight: '44px',
-	padding: '0.3rem 0.5rem 0.3rem 0.4rem',
+	padding: `${spacing.xs} ${spacing.sm} ${spacing.xs} ${spacing.sm}`,
 	boxSizing: 'border-box' as const,
 	borderRadius: '12px',
 	border: `1px solid color-mix(in srgb, ${colors.border} 30%, ${colors.surface})`,

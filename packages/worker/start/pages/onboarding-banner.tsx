@@ -3,7 +3,7 @@ import { Button } from '../components/button.tsx'
 import { publicAsset } from '../public-assets.ts'
 import type { OnboardingChecklistLoaderData } from '#universal/loader-data.ts'
 import { noticeCardCss } from './account-management-components.tsx'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { onboardingPath } from '#client/routes/onboarding-redirect.ts'
 import {
 	getFirstUndoneChecklistItemLabel,
@@ -36,8 +36,8 @@ export function renderOnboardingBanner(options?: OnboardingBannerOptions) {
 				display: 'flex',
 				alignItems: 'center',
 				flexWrap: 'wrap',
-				gap: '1.2rem',
-				padding: '0.9rem 1.2rem',
+				gap: spacing.md,
+				padding: `${spacing.md} ${spacing.md}`,
 			}}
 		>
 			<img
@@ -54,7 +54,7 @@ export function renderOnboardingBanner(options?: OnboardingBannerOptions) {
 					alignSelf: 'flex-end',
 					// The mascot is a cutout: it stands on the banner's bottom
 					// edge rather than floating inside it.
-					marginBottom: '-0.9rem',
+					marginBottom: `calc(-1 * ${spacing.md})`,
 				}}
 			/>
 			<div css={{ flex: 1, minWidth: 0 }}>
@@ -71,7 +71,7 @@ export function renderOnboardingBanner(options?: OnboardingBannerOptions) {
 				</h2>
 				<p
 					css={{
-						margin: '0.2rem 0 0',
+						margin: `${spacing.xs} 0 0`,
 						color: colors.textMuted,
 						fontSize: '0.95rem',
 						lineHeight: 1.5,
@@ -86,7 +86,11 @@ export function renderOnboardingBanner(options?: OnboardingBannerOptions) {
 				href={onboardingPath}
 				variant="primary"
 				size="lg"
-				css={{ flex: 'none', fontSize: '0.95rem', padding: '0.8rem 1.35rem' }}
+				css={{
+					flex: 'none',
+					fontSize: '0.95rem',
+					padding: `${spacing.md} ${spacing.lg}`,
+				}}
 			>
 				{showChecklistProgress ? 'Continue onboarding' : 'Connect your agent'}
 			</Button>

@@ -735,7 +735,7 @@ const packageContextCss: CSSObject = {
 	color: colors.primaryText,
 	backgroundColor: colors.primarySoft,
 	borderRadius: radius.full,
-	padding: '0.2rem 0.7rem',
+	padding: `${spacing.xs} ${spacing.sm}`,
 }
 
 const heroHeadingCss: CSSObject = {

@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../../components/button.tsx'
 import { PrimitiveWidgetFrame } from '../../components/primitive-widget-parts.tsx'
 import { useState, type ReactNode } from 'react'
 import {
@@ -55,10 +56,11 @@ function controlButton(options: {
 	onPress: () => void
 }) {
 	return (
-		<button
+		<Button
+			size="xs"
+			variant={options.pressed ? 'primary' : 'secondary'}
 			key={options.label}
 			type="button"
-			className="demo-control"
 			aria-pressed={
 				options.pressed === undefined
 					? undefined
@@ -69,7 +71,7 @@ function controlButton(options: {
 			onClick={options.onPress}
 		>
 			{options.label}
-		</button>
+		</Button>
 	)
 }
 

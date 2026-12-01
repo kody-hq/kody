@@ -333,7 +333,7 @@ const titleCss: CSSObject = {
 	...pageTitleCss,
 	display: 'flex',
 	alignItems: 'center',
-	gap: '0.35em',
+	gap: spacing.xs,
 }
 
 const connectButtonCss: CSSObject = {

@@ -7,7 +7,7 @@ import {
 	pageGutter,
 	pageHeadCss,
 } from '#universal/styles/style-primitives.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 
 type Belief = {
 	id: string
@@ -117,12 +117,16 @@ export function BelieveRoute() {
 }
 
 const pageCss = {
+	display: 'grid',
+	gap: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
 	maxWidth: articleMeasure,
 	marginInline: 'auto',
-	padding: `clamp(2.5rem, 6vw, 4rem) ${pageGutter} clamp(4rem, 8vw, 6.5rem)`,
+	padding: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) ${pageGutter} clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 }
 
 const headCss = {
+	display: 'grid',
+	gap: spacing.md,
 	...pageHeadCss,
 	'& h1': {
 		margin: 0,
@@ -133,7 +137,7 @@ const headCss = {
 		textWrap: 'balance' as const,
 	},
 	'& > p': {
-		margin: '0.85rem 0 0',
+		margin: '0 auto',
 		maxWidth: '36rem',
 		fontSize: '1.05rem',
 		lineHeight: 1.55,
@@ -143,21 +147,23 @@ const headCss = {
 
 const listCss = {
 	listStyle: 'none',
-	margin: 'clamp(2.5rem, 6vw, 3.5rem) 0 0',
+	margin: 0,
 	padding: 0,
 	display: 'grid',
-	gap: 'clamp(2.25rem, 5vw, 3rem)',
+	gap: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
 }
 
 const beliefCss = {
+	display: 'grid',
+	gap: spacing.md,
 	margin: 0,
 }
 
 const beliefTitleCss = {
 	display: 'flex',
 	alignItems: 'baseline',
-	gap: '0.75rem',
-	margin: '0 0 0.6rem',
+	gap: spacing.md,
+	margin: `0 0 ${spacing.sm}`,
 	fontSize: '1.5rem',
 	fontWeight: 700,
 	letterSpacing: '-0.02em',
@@ -181,8 +187,8 @@ const bodyCss = {
 }
 
 const inProductCss = {
-	margin: '0.85rem 0 0',
-	paddingLeft: '0.9rem',
+	margin: 0,
+	paddingLeft: spacing.md,
 	borderLeft: `2px solid ${colors.primaryText}`,
 	fontSize: '0.98rem',
 	lineHeight: 1.6,
@@ -203,7 +209,7 @@ const inProductCss = {
 }
 
 const footCss = {
-	marginTop: 'clamp(2.5rem, 6vw, 3.5rem)',
+	margin: 0,
 }
 
 const backLinkCss = {

@@ -1,12 +1,12 @@
 /** @jsxImportSource @emotion/react */
 import { Global, type CSSObject } from '@emotion/react'
 import { useState, useSyncExternalStore } from 'react'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 import { toast } from '#client/toast.ts'
 import type { DesktopNavigationState, DesktopShell } from '../desktop-shell.ts'
-import { SiteLink } from './site-link.tsx'
 import { renderIcon } from './icon.tsx'
 import { Input } from './input.tsx'
+import { Button } from './button.tsx'
 
 const toolbarHeight = 32
 
@@ -84,7 +84,7 @@ export function DesktopNavigation({ homeHref }: { homeHref: string }) {
 					zIndex: 100,
 					display: 'flex',
 					alignItems: 'center',
-					gap: 4,
+					gap: spacing.xs,
 					paddingInline: integratedTitlebar ? '88px 16px' : '16px',
 					background: colors.surface,
 					borderBottom: `1px solid ${colors.borderSubtle}`,
@@ -95,36 +95,45 @@ export function DesktopNavigation({ homeHref }: { homeHref: string }) {
 					userSelect: 'none',
 				}}
 			>
-				<button
+				<Button
 					type="button"
 					aria-label="Back"
 					title="Back"
 					disabled={!state?.canGoBack}
-					css={buttonCss}
+					variant="ghost"
+					size="xs"
+					iconOnly
+					css={noDragCss}
 					onClick={() => void navigate('back')}
 				>
 					{renderIcon('arrow-left', { size: '12px' })}
-				</button>
-				<button
+				</Button>
+				<Button
 					type="button"
 					aria-label="Forward"
 					title="Forward"
 					disabled={!state?.canGoForward}
-					css={buttonCss}
+					variant="ghost"
+					size="xs"
+					iconOnly
+					css={noDragCss}
 					onClick={() => void navigate('forward')}
 				>
 					<span css={{ display: 'flex', transform: 'rotate(180deg)' }}>
 						{renderIcon('arrow-left', { size: '12px' })}
 					</span>
-				</button>
-				<SiteLink
+				</Button>
+				<Button
 					href={homeHref}
 					aria-label="Home"
 					title="Home"
-					css={buttonCss}
+					variant="ghost"
+					size="xs"
+					iconOnly
+					css={noDragCss}
 				>
 					{renderIcon('home', { size: '12px' })}
-				</SiteLink>
+				</Button>
 				<div
 					onKeyDown={(event) => {
 						if (event.key === 'Escape') setAddressOpen(false)
@@ -133,16 +142,19 @@ export function DesktopNavigation({ homeHref }: { homeHref: string }) {
 						WebkitAppRegion: 'no-drag',
 					}}
 				>
-					<button
+					<Button
 						type="button"
 						aria-label="Page address"
 						title="Page address"
 						aria-expanded={addressOpen}
-						css={buttonCss}
+						variant="ghost"
+						size="xs"
+						iconOnly
+						css={noDragCss}
 						onClick={() => setAddressOpen(!addressOpen)}
 					>
 						{renderIcon('link', { size: '12px' })}
-					</button>
+					</Button>
 					{addressOpen ? (
 						<div
 							onKeyDown={(event) => {
@@ -158,9 +170,9 @@ export function DesktopNavigation({ homeHref }: { homeHref: string }) {
 								border: `1px solid ${colors.border}`,
 								borderRadius: 12,
 								boxShadow: '0 8px 28px #0002',
-								padding: 12,
+								padding: spacing.md,
 								display: 'flex',
-								gap: 8,
+								gap: spacing.sm,
 								flexWrap: 'wrap',
 							}}
 						>
@@ -175,20 +187,24 @@ export function DesktopNavigation({ homeHref }: { homeHref: string }) {
 									width: '100%',
 								}}
 							/>
-							<button
+							<Button
 								type="button"
-								css={textButtonCss}
+								variant="ghost"
+								size="xs"
+								css={noDragCss}
 								onClick={() => void navigate('copyAddress')}
 							>
 								Copy
-							</button>
-							<button
+							</Button>
+							<Button
 								type="button"
-								css={textButtonCss}
+								variant="ghost"
+								size="xs"
+								css={noDragCss}
 								onClick={() => void navigate('openInBrowser')}
 							>
 								Open in browser
-							</button>
+							</Button>
 						</div>
 					) : null}
 				</div>
@@ -196,33 +212,7 @@ export function DesktopNavigation({ homeHref }: { homeHref: string }) {
 		</>
 	)
 }
-const buttonCss: CSSObject = {
-	WebkitAppRegion: 'no-drag',
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	width: 28,
-	height: 28,
-	padding: 0,
-	border: 0,
-	borderRadius: 7,
-	background: 'transparent',
-	color: 'inherit',
-	cursor: 'pointer',
-	'&:hover:not(:disabled)': { background: colors.primarySoft },
-	'&:disabled': { opacity: 0.3, cursor: 'default' },
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: 2,
-	},
-}
-const textButtonCss: CSSObject = {
-	...buttonCss,
-	width: 'auto',
-	paddingInline: 10,
-	fontFamily: 'inherit',
-	fontSize: 13,
-}
+const noDragCss: CSSObject = { WebkitAppRegion: 'no-drag' }
 
 type NavigationSnapshot = {
 	shell: DesktopShell | null

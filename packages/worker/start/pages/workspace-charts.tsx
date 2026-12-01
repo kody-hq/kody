@@ -13,7 +13,7 @@ import {
 	type WorkspaceRunCharts,
 	workspaceChartsPartialSince,
 } from '#universal/workspace-charts.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { chartColor } from '#client/charts/chart-theme.ts'
 import { formatOnCreditsMicroUsd } from '#universal/usage-presentation.ts'
 import {
@@ -82,7 +82,7 @@ export function WorkspaceCharts({
 												height: 8,
 												borderRadius: 2,
 												background: entry.color,
-												marginRight: 6,
+												marginRight: spacing.sm,
 											}}
 										/>
 										{entry.label}
@@ -134,9 +134,9 @@ export function WorkspaceCharts({
 						</SiteLink>
 					</div>
 					<div css={billingGridCss}>
-						<div>
+						<div css={spendColumnCss}>
 							{spendRows.length > 0 ? (
-								<p css={{ ...noteCss, marginTop: 0 }}>
+								<p css={noteCss}>
 									{spend.month} ·{' '}
 									{formatOnCreditsMicroUsd(spend.totalCreditsMicroUsd)} beyond
 									included usage
@@ -166,10 +166,10 @@ export function WorkspaceCharts({
 							) : null}
 						</div>
 						<div
-							css={{ display: 'grid', gap: '0.6rem', alignContent: 'start' }}
+							css={{ display: 'grid', gap: spacing.sm, alignContent: 'start' }}
 						>
 							{billing.includedCompute.map((meter) => (
-								<div key={meter.resource}>
+								<div key={meter.resource} css={spendColumnCss}>
 									<div css={labelCss}>
 										<span>{meter.label}</span>
 										<span>
@@ -210,7 +210,7 @@ export function WorkspaceCharts({
 									css={{
 										...barLinkCss,
 										borderLeft: `3px solid ${chartColor.amber}`,
-										paddingLeft: '0.75rem',
+										paddingLeft: spacing.md,
 									}}
 								>
 									<strong>{billing.creditsAlarm.title}</strong>
@@ -228,42 +228,54 @@ export function WorkspaceCharts({
 const gridCss: CSSObject = {
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1.5fr) minmax(0, 1fr)',
-	gap: '1.25rem',
+	gap: spacing.lg,
 	'@media (max-width: 1100px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
 }
 const panelCss = dashboardPanelCss
 const headerCss = dashboardHeaderCss
 const headingCss = dashboardHeadingCss
 const mutedCss: CSSObject = { fontSize: '0.8rem', color: colors.textMuted }
-const bodyCss: CSSObject = { padding: '0.75rem 1.25rem 1.25rem' }
+const bodyCss: CSSObject = {
+	display: 'grid',
+	gridTemplateColumns: 'minmax(0, 1fr)',
+	gap: spacing.md,
+	padding: `${spacing.md} ${spacing.lg} ${spacing.lg}`,
+}
 const billingGridCss: CSSObject = {
 	...bodyCss,
 	display: 'grid',
-	gap: '1rem',
+	gap: spacing.md,
 	gridTemplateColumns: 'minmax(0, 1.5fr) minmax(0, 1fr)',
 	'@media (max-width: 700px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
 }
 const legendCss: CSSObject = {
 	display: 'flex',
-	gap: '1rem',
+	gap: spacing.md,
 	flexWrap: 'wrap',
 	fontSize: '0.8rem',
 }
+const spendColumnCss: CSSObject = {
+	display: 'grid',
+	gridTemplateColumns: 'minmax(0, 1fr)',
+	alignContent: 'start',
+	gap: spacing.sm,
+	minWidth: 0,
+}
 const noteCss: CSSObject = {
 	...mutedCss,
-	margin: '0.5rem 0 0',
+	margin: 0,
 	lineHeight: 1.4,
 }
 const labelCss: CSSObject = {
 	display: 'flex',
 	justifyContent: 'space-between',
-	gap: '0.75rem',
+	gap: spacing.md,
 	fontSize: '0.85rem',
 	alignItems: 'baseline',
 }
 const barLinkCss: CSSObject = {
 	display: 'grid',
-	gap: '0.4rem',
+	gap: spacing.sm,
 	textDecoration: 'none',
 	color: colors.text,
 	'&:hover': { color: colors.primaryText },
@@ -274,11 +286,11 @@ const trackCss: CSSObject = {
 	borderRadius: 4,
 	overflow: 'hidden',
 	background: colors.border,
-	marginTop: '0.4rem',
+	marginTop: spacing.sm,
 }
 const fillCss: CSSObject = { display: 'block', height: '100%', borderRadius: 4 }
 const emptyCss: CSSObject = {
-	margin: '0.5rem 0',
+	margin: `${spacing.sm} 0`,
 	fontSize: '0.875rem',
 	color: colors.textMuted,
 }

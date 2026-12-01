@@ -458,14 +458,14 @@ function renderListingHead(input: {
 const listingHeadCss = {
 	display: 'flex',
 	alignItems: 'flex-start',
-	gap: '1.1rem',
+	gap: spacing.md,
 }
 
 const listingBadgeGroupCss = {
 	display: 'flex',
 	alignItems: 'center',
 	flexWrap: 'wrap' as const,
-	gap: '0.35rem',
+	gap: spacing.xs,
 }
 
 function buildPromoteToPackagePrompt(kodyId: string) {
@@ -526,13 +526,13 @@ function renderPlainRepoOwnerHints(input: {
 const plainRepoHintsCss = {
 	display: 'flex',
 	flexDirection: 'column' as const,
-	gap: '0.65rem',
+	gap: spacing.sm,
 }
 
 const plainRepoPromoteCss = {
 	border: `1px solid ${colors.border}`,
 	borderRadius: '0.55rem',
-	padding: '0.55rem 0.75rem',
+	padding: `${spacing.sm} ${spacing.md}`,
 	backgroundColor: colors.surface,
 }
 
@@ -546,10 +546,10 @@ const plainRepoPromoteSummaryCss = {
 }
 
 const plainRepoPromptPanelCss = {
-	marginTop: '0.65rem',
+	marginTop: spacing.sm,
 	display: 'flex',
 	flexDirection: 'column' as const,
-	gap: '0.55rem',
+	gap: spacing.sm,
 }
 
 const plainRepoHintTextCss = {
@@ -571,7 +571,7 @@ const plainRepoHintTextCss = {
 
 const plainRepoPromptCss = {
 	margin: 0,
-	padding: '0.65rem 0.75rem',
+	padding: `${spacing.sm} ${spacing.md}`,
 	borderRadius: '0.45rem',
 	backgroundColor: colors.background,
 	border: `1px solid ${colors.border}`,
@@ -588,7 +588,7 @@ const topicsCss = {
 	display: 'flex',
 	flexWrap: 'wrap' as const,
 	alignItems: 'baseline',
-	gap: '0.2rem 0.5rem',
+	gap: `${spacing.xs} ${spacing.sm}`,
 	fontSize: '0.92rem',
 	lineHeight: 1.5,
 	color: colors.textMuted,
@@ -609,16 +609,16 @@ const detailCategoryLinkCss = {
 }
 
 const metaCss = {
-	margin: '1.6rem 0 0',
-	padding: '1rem 0',
+	margin: `${spacing.lg} 0 0`,
+	padding: `${spacing.md} 0`,
 	borderBlock: `1px solid ${colors.border}`,
 	display: 'flex',
 	flexWrap: 'wrap' as const,
-	gap: '0.5rem 2rem',
+	gap: `${spacing.sm} ${spacing.xl}`,
 	fontSize: '0.92rem',
 	'& > div': {
 		display: 'flex',
-		gap: '0.45rem',
+		gap: spacing.sm,
 		alignItems: 'baseline',
 	},
 	'& dt': {

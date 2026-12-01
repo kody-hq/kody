@@ -6,8 +6,8 @@ import { passwordManagerIgnoreProps } from '#client/password-manager-ignore.ts'
 import type { AccountSecretDetail } from '#universal/loader-data.ts'
 import { Combobox, type ComboboxOption } from '../components/combobox.tsx'
 import { AllowedPackagesPicker } from '../components/allowed-packages-picker.tsx'
+import { Section } from '../components/layout.tsx'
 import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
-import { fieldLabelCss } from '#universal/styles/style-primitives.ts'
 import { SecretEditorFields } from './secret-editor-fields.tsx'
 import {
 	MetadataGrid,
@@ -47,8 +47,7 @@ export type SecretEditorProps = {
 	updateAllowedHost: (index: number, value: string) => void
 	addAllowedHost: () => void
 	removeAllowedHost: (index: number) => void
-	addAllowedPackage: (packageId: string) => void
-	removeAllowedPackage: (packageId: string) => void
+	setAllowedPackages: (packageIds: Array<string>) => void
 	/** Inline editors close without saving. */
 	onCancel?: () => void
 }
@@ -80,8 +79,7 @@ export function SecretEditor(props: SecretEditorProps) {
 		updateAllowedHost,
 		addAllowedHost,
 		removeAllowedHost,
-		addAllowedPackage,
-		removeAllowedPackage,
+		setAllowedPackages,
 		onCancel,
 	} = props
 	return (
@@ -227,17 +225,10 @@ export function SecretEditor(props: SecretEditorProps) {
 			/>
 
 			{editorState.scope === 'user' ? (
-				<div css={{ display: 'grid', gap: spacing.sm }}>
-					<div css={{ display: 'grid', gap: spacing.xs }}>
-						<span css={fieldLabelCss}>Allowed packages</span>
-						<p css={{ margin: 0, color: colors.textMuted }}>
-							Self-authored and adopted packages can already read and use this
-							secret. Add a package here to grant an unadopted community fork,
-							or to let any package update or delete this secret. Sending the
-							secret to a site still needs a host under Advanced details. That
-							is never automatic, including for packages you wrote.
-						</p>
-					</div>
+				<Section
+					title="Access"
+					description="Self-authored and adopted packages can already read and use this secret. Choose selected packages to grant an unadopted community fork, or to let a package update or delete this secret. Sending the secret to a site still needs a host under Advanced details."
+				>
 					<AllowedPackagesPicker
 						id="secret-allowed-package"
 						placeholder="Search saved packages"
@@ -246,10 +237,9 @@ export function SecretEditor(props: SecretEditorProps) {
 						unknownLabel="Unknown package"
 						emptyText="No extra package grants. Self-authored and adopted packages can still read and use this secret."
 						allSelectedText="All saved packages are already allowed."
-						onAdd={addAllowedPackage}
-						onRemove={removeAllowedPackage}
+						onChange={setAllowedPackages}
 					/>
-				</div>
+				</Section>
 			) : null}
 
 			{selectedSecret ? (

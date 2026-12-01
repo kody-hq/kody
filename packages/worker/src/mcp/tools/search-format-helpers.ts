@@ -149,9 +149,6 @@ export function buildPackageListNextStep(
 		match.listingAhead === true ? ` ${listingAheadSearchNotice}` : ''
 	const entityRef = buildEntityRef(match.kodyId, 'package', exportSubpath)
 	if (exportSubpath) {
-		if (match.exportCallContract) {
-			return `Use the inlined export call contract above from \`execute\`. Inspect search({ entity: ${JSON.stringify(entityRef)} }) only if you need referenced types or the full package.${listingAheadSuffix}`
-		}
 		if (primaryUsage) {
 			return `Use ${primaryUsage}; inspect search({ entity: ${JSON.stringify(entityRef)} }) only if you need the full export contract.${listingAheadSuffix}`
 		}
