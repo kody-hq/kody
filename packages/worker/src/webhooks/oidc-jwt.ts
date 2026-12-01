@@ -109,7 +109,8 @@ export async function verifyWebhookOidcJwt(input: {
 		) {
 			jwks = await loadJwks(jwksUrl, input.nowMs, true)
 		}
-	} catch {
+	} catch (error) {
+		console.warn('webhook-oidc-jwt-jwks-unavailable', { jwksUrl, error })
 		return { ok: false, error: 'oidc_jwks_unavailable' }
 	}
 	const candidates = jwks.keys.filter((key) => isCompatibleKey(key, alg, kid))
@@ -285,7 +286,8 @@ async function fetchJwks(url: string, nowMs: number): Promise<CachedJwks> {
 		async (signal) => {
 			const response = await fetch(validated, {
 				headers: { accept: 'application/json' },
-				redirect: 'error',
+				// Workers reject `redirect: 'error'`; a 3xx is not ok and fails below.
+				redirect: 'manual',
 				signal,
 			})
 			if (!response.ok || !response.body) {

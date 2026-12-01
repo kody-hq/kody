@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type { PackageWebhookOidcJwtVerificationEntry } from '#worker/package-registry/manifest.ts'
 import {
 	verifyWebhookOidcJwt,
@@ -351,6 +352,7 @@ test('JWKS cache honors max-age with a floor, and refetches after it expires', a
 })
 
 test('JWKS fetch failures, oversized bodies, and non-public URLs fail closed', async () => {
+	consoleWarn.mockImplementation(() => {})
 	const key = await rsaKey('k')
 	const token = await signJwt(key, validClaims())
 	const failure = async (jwksUrl: string) => {
@@ -364,6 +366,21 @@ test('JWKS fetch failures, oversized bodies, and non-public URLs fail closed', a
 
 	stubJwksFetch([() => new Response('nope', { status: 500 })])
 	expect(await failure(nextJwksUrl())).toBe('oidc_jwks_unavailable')
+
+	const redirectMock = stubJwksFetch([
+		() =>
+			new Response(null, {
+				status: 302,
+				headers: { location: 'https://evil.acme.dev/jwks' },
+			}),
+	])
+	expect(await failure(nextJwksUrl())).toBe('oidc_jwks_unavailable')
+	expect(redirectMock).toHaveBeenCalledOnce()
+	expect(redirectMock.mock.calls[0]?.[1]).toMatchObject({ redirect: 'manual' })
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'webhook-oidc-jwt-jwks-unavailable',
+		expect.objectContaining({ error: expect.any(Error) }),
+	)
 
 	stubJwksFetch([
 		() =>
