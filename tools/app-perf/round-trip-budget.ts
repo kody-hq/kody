@@ -12,9 +12,9 @@
 import { readFile } from 'node:fs/promises'
 
 /** Signed-out pages and routes not listed below. */
-export const defaultRoundTripBudget = 8
+const defaultRoundTripBudget = 8
 
-export const roundTripBudgets: Record<string, number> = {
+const roundTripBudgets: Record<string, number> = {
 	'!/@{org}': 7,
 	'/': 6,
 	'/community': 10,
@@ -52,7 +52,7 @@ export const roundTripBudgets: Record<string, number> = {
 	'/@{package}/triggers': 22,
 }
 
-export const roundTripTraceHeaderName = 'x-kody-round-trips'
+const roundTripTraceHeaderName = 'x-kody-round-trips'
 
 export type RouteLine = { path: string; anonymous: boolean; pattern: string }
 
@@ -81,7 +81,7 @@ export async function readRoutes(
 	return routes
 }
 
-export function parseRoundTripTrace(header: string | null) {
+function parseRoundTripTrace(header: string | null) {
 	const match = header?.match(/^depth=(\d+); ms=(\d+); chain="(.*)"$/)
 	if (!match) return { depth: 0, ms: 0, chain: '' }
 	return { depth: Number(match[1]), ms: Number(match[2]), chain: match[3]! }
