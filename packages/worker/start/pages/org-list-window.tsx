@@ -71,6 +71,7 @@ export function ListWindowMore(props: { window: ListWindow }): ReactNode {
 				type="button"
 				variant="secondary"
 				size="sm"
+				css={{ justifySelf: 'start' }}
 				onClick={() => list.setShowAll(true)}
 			>
 				Show all ({list.matched.length})
@@ -83,6 +84,7 @@ export function ListWindowMore(props: { window: ListWindow }): ReactNode {
 				type="button"
 				variant="ghost"
 				size="sm"
+				css={{ justifySelf: 'start' }}
 				onClick={() => list.setShowAll(false)}
 			>
 				Show fewer
