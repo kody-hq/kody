@@ -634,6 +634,39 @@ export default async function listItems() {
 }
 ```
 
+### Read-only package storage
+
+A package app that only reads its data should use `readOnlyPackageStorage()`
+from `kody:runtime`. It reaches the same bucket as `packageStorage()` but has
+only `get`, `list`, `sql`, `id`, and `readOnly: true`. `sql(...)` runs one read
+statement (`SELECT`, `WITH ... SELECT`, `EXPLAIN`, or a schema `PRAGMA`). `set`,
+`delete`, and `clear` do not exist on the handle, and every write is rejected
+with: "This package storage handle is read-only, so writes are not allowed."
+
+```ts
+import { readOnlyPackageStorage } from 'kody:runtime'
+
+export async function listItems() {
+	const result = await readOnlyPackageStorage().sql(
+		'select name from items order by name asc',
+	)
+	return result.rows.map((row) => row.name)
+}
+```
+
+When every storage use in the app entry's import graph is
+`readOnlyPackageStorage()`, the app's approval lists package storage as read
+only and the app grant holds `package:read` without `package:write`. The app
+worker then rejects every write to that bucket, from any handle. Any other
+storage use in the app graph (`packageStorage()`, `storageQuery`,
+`storageExport`, computed `kody[...]` access, a bracket key, or a file that does
+not parse) keeps the approval at read and write, as before.
+
+The read-only limit applies only to the app. Jobs, webhooks, exports, and ad hoc
+execute calls on the same package keep full read and write on the same bucket
+through `packageStorage()`. A `readOnlyPackageStorage()` handle is read-only
+wherever it runs, so use `packageStorage()` in the code that writes.
+
 `sql(...)` returns at most 1000 rows and sets `truncated: true` when more
 matched. Page large reads with `LIMIT`/`OFFSET` (or a keyset). Mutating
 statements that yield rows (`INSERT`/`UPDATE`/`DELETE … RETURNING`) still finish
@@ -1130,7 +1163,9 @@ the package and each of its dependencies declare or were given:
 - the package's own package-scoped credentials
 - credentials you granted that package
 - package storage, when the published source uses `packageStorage()` or a
-  storage capability (or when the source cannot be read)
+  storage capability (or when the source cannot be read). For an app whose entry
+  graph only uses `readOnlyPackageStorage()`, this is read only
+  (`package:read`); see [Read-only package storage](#read-only-package-storage)
 
 Account credentials a package could read only because you wrote it are not
 listed; they are not a declaration. A package that declares nothing shows **This
