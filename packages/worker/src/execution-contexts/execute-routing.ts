@@ -10,6 +10,7 @@ import {
 	routeExecute,
 } from './routing.ts'
 import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
+import { enablementIdOf } from '#worker/request-context/request-context.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -117,6 +118,7 @@ export async function routeExecuteForCaller(input: {
 						? await computeEffectivePermissions({ env: input.env, request })
 						: null,
 					profileId: request.credential.profileId ?? null,
+					enablementId: enablementIdOf(request),
 				},
 				args: input.args,
 				runId: input.runRecord!.id,

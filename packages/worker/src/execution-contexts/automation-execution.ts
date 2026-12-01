@@ -22,6 +22,7 @@ import { ExecutionContextError } from './errors.ts'
 import { isExecutionContextsEnabledFor } from './flag.ts'
 import { type ExecutionContextRunMetadata, routeExecute } from './routing.ts'
 import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
+import { enablementIdOf } from '#worker/request-context/request-context.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -114,6 +115,7 @@ export async function routeAutomationRun(input: {
 						? await computeEffectivePermissions({ env: input.env, request })
 						: null,
 					profileId: request.credential.profileId ?? null,
+					enablementId: enablementIdOf(request),
 				},
 				args: setting
 					? {

@@ -76,6 +76,12 @@ export type RequestCredential = {
 	 * context, so the run has the Kody access the same run has in Kody cloud.
 	 */
 	contextRunByOperator?: boolean
+	/**
+	 * Execution-context runs of a trigger only: the enablement Kody routed the
+	 * run for, read from the run's server-side lease. Credential mappings read
+	 * its trigger layer, as the same run on Kody cloud does.
+	 */
+	contextRunEnablementId?: string
 }
 
 export type RequestContext = {

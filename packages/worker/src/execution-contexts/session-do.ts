@@ -147,6 +147,12 @@ export type ExecutionContextLease = {
 	automationHandler?: AutomationInternalHandler | null
 	/** Server-authoritative package name owning this automation run. */
 	automationPackageName?: string | null
+	/**
+	 * The trigger enablement Kody routed this automation run for. Callbacks
+	 * read that enablement's credential mappings, as the run would on cloud;
+	 * the run still acts as the requester with the same scopes.
+	 */
+	enablementId?: string | null
 }
 
 export type DispatchOutcome =
