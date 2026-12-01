@@ -43,10 +43,17 @@ test('collaborators jump to a live caret and merge edits after a disconnect', as
 		.getByRole('button', { name: 'Details & permissions', exact: true })
 		.click()
 	const panel = page.getByRole('dialog')
-	await panel.getByLabel('Collaborator email').fill(guest.email)
-	await panel.getByLabel('New collaborator access').selectOption('contribute')
-	await panel.getByRole('button', { name: 'Create invite' }).click()
-	const invite = await panel.getByLabel('Invitation link').inputValue()
+	await panel
+		.getByRole('combobox', { name: 'Add people', exact: true })
+		.fill(guest.email)
+	await page
+		.getByRole('option', { name: `Invite ${guest.email}`, exact: true })
+		.click()
+	await panel.getByLabel('Access for new person').selectOption('contribute')
+	await panel.getByRole('button', { name: 'Share', exact: true }).click()
+	const invite = await panel
+		.getByLabel('Invitation link', { exact: true })
+		.inputValue()
 	await panel.getByRole('button', { name: 'Done', exact: true }).click()
 
 	const context = await browser.newContext({ baseURL, reducedMotion: 'reduce' })

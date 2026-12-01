@@ -102,8 +102,7 @@ function OrgMembersContent({
 			'owner' | 'admin' | 'member' | 'billing'
 		>('member'),
 		[invitePrompt, setInvitePrompt] = useState<string | null>(null),
-		[confirmed, setConfirmed] = useState<string | null>(null),
-		[inviteRevision, setInviteRevision] = useState(0)
+		[confirmed, setConfirmed] = useState<string | null>(null)
 	const args = { orgSlug: data.org.slug }
 	const members = useListWindow(data.members, (member) =>
 		[member.displayName, member.username, member.roleLabel].join(' '),
@@ -304,23 +303,19 @@ function OrgMembersContent({
 				<ListWindowMore window={members} />
 			</AccountManagementPanel>
 			{data.canManage ? (
-				<>
-					<OrgMembersInviteLinks
-						clearRevision={inviteRevision}
-						links={data.inviteLinks}
-						teams={data.teams}
-						slug={data.org.slug}
-						queryKey={queryKey}
-						onMessage={(text, tone) => setMessage({ text, tone })}
-					/>
-					<AccountManagementPanel title="Invite by email or username">
+				<OrgMembersInviteLinks
+					links={data.inviteLinks}
+					teams={data.teams}
+					slug={data.org.slug}
+					queryKey={queryKey}
+					onMessage={(text, tone) => setMessage({ text, tone })}
+					emailTabContent={
 						<form
 							data-testid="org-invite-form"
 							css={formCss}
 							onSubmit={(event) => {
 								event.preventDefault()
 								setInvitePrompt(null)
-								setInviteRevision((value) => value + 1)
 								post(
 									() =>
 										inviteMutation.mutateAsync({
@@ -386,8 +381,8 @@ function OrgMembersContent({
 								</Button>
 							</div>
 						</form>
-					</AccountManagementPanel>
-				</>
+					}
+				/>
 			) : null}
 			{data.canManage && data.invites.length > 0 ? (
 				<AccountManagementPanel title="Pending invites">

@@ -253,7 +253,7 @@ export function approvalItemsReadyToApprove(
 export function approvalItemStatusLabel(status: ApprovalItemStatus) {
 	switch (status) {
 		case 'pending':
-			return 'Waiting for you'
+			return 'Waiting'
 		case 'approved':
 			return 'Approved'
 		case 'denied':
@@ -275,7 +275,7 @@ export function approveAllLabel(ready: number, waiting: number = ready) {
 			? 'Nothing left to approve'
 			: 'Nothing here can be approved yet'
 	}
-	return ready === 1 ? 'Approve 1 change' : `Approve all ${ready} changes`
+	return ready === 1 ? 'Approve 1 change' : `Approve all ${ready}`
 }
 
 export function approvingAllLabel(total: number) {
