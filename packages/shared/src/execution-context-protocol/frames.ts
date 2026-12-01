@@ -285,6 +285,20 @@ export type EcpRunTiming = {
 	hopCount?: number
 	/** Total wall-clock ms spent waiting on CapabilityProxy HTTP hops. */
 	hopMs?: number
+	/** Median and slowest single hop, client wall time. */
+	hopP50Ms?: number
+	hopMaxMs?: number
+	/** Hops that opened a new connection, and their total DNS / TCP / TLS ms. */
+	hopNewConnections?: number
+	hopConnectMs?: number
+	/** Median of Kody's Server-Timing total, and of client time minus it (network). */
+	hopServerP50Ms?: number
+	hopWireP50Ms?: number
+	/** Median Server-Timing phases: lease check, run access, account state, dispatch. */
+	hopLeaseP50Ms?: number
+	hopAccessP50Ms?: number
+	hopAccountP50Ms?: number
+	hopDispatchP50Ms?: number
 	/** run.commit received until the result was sent. */
 	daemonMs: number
 }

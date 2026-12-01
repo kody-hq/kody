@@ -15,6 +15,16 @@ const timingFields = [
 	'executeMs',
 	'hopCount',
 	'hopMs',
+	'hopP50Ms',
+	'hopMaxMs',
+	'hopNewConnections',
+	'hopConnectMs',
+	'hopServerP50Ms',
+	'hopWireP50Ms',
+	'hopLeaseP50Ms',
+	'hopAccessP50Ms',
+	'hopAccountP50Ms',
+	'hopDispatchP50Ms',
 	'daemonMs',
 ] as const
 
