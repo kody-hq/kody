@@ -1,10 +1,11 @@
 /**
  * Routing a chain loads every context row and its execute access in a
  * constant number of D1 round trips, not one row read plus one access batch
- * per context (Sentry KODY-HZ), with the same order and skip reasons.
+ * per context (Sentry KODY-HZ), with the same order and skip reasons, and
+ * reloads the rest only after an attempt that waited (Sentry KODY-J2).
  */
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createCountingD1 } from '#worker/test-support/counting-d1.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -274,25 +275,15 @@ test('a chain of three contexts costs the same D1 round trips and statements as 
 	expect(three.filter(isAttachmentRead)).toHaveLength(1)
 })
 
-test('a context paused while an earlier one was tried is skipped as paused', async () => {
-	const { sqlite, env } = setup()
-	insertContext(sqlite, { id: 'ec_a' })
-	insertContext(sqlite, { id: 'ec_b' })
-	setChain(sqlite, operator, ['ec_a', 'ec_b', null])
-	const dispatched: Array<string> = []
+function routeWithSessions(
+	env: Env,
+	dispatch: (ecid: string) => Promise<{ outcome: string }>,
+) {
 	const sessions = {
 		idFromName: (ecid: string) => ecid,
-		get: (ecid: string) => ({
-			dispatch: async () => {
-				dispatched.push(ecid)
-				sqlite
-					.prepare(`UPDATE execution_contexts SET paused_at = ? WHERE id = ?`)
-					.run(now, 'ec_b')
-				return { outcome: 'offline' }
-			},
-		}),
+		get: (ecid: string) => ({ dispatch: () => dispatch(ecid) }),
 	}
-	const outcome = await routeExecute({
+	return routeExecute({
 		env: { ...env, EXECUTION_CONTEXT_SESSION: sessions } as unknown as Env,
 		request: {
 			userId: operator,
@@ -311,16 +302,61 @@ test('a context paused while an earlier one was tried is skipped as paused', asy
 		apiUrl: 'https://kody.test',
 		waitMs: 0,
 	})
+}
 
-	expect(dispatched).toEqual(['ec_a'])
+test('contexts that answer offline at once share one chain load (Sentry KODY-J2)', async () => {
+	const { sqlite, counting, env } = setup()
+	for (const id of ['ec_a', 'ec_b', 'ec_c']) insertContext(sqlite, { id })
+	setChain(sqlite, operator, ['ec_a', 'ec_b', 'ec_c', null])
+	const dispatched: Array<string> = []
+
+	const outcome = await routeWithSessions(env, async (ecid) => {
+		dispatched.push(ecid)
+		return { outcome: 'offline' }
+	})
+
+	expect(dispatched).toEqual(['ec_a', 'ec_b', 'ec_c'])
 	expect(outcome.kind).toBe('cloud')
-	expect(
-		outcome.metadata?.attempts.map(({ target, outcome }) => ({
-			target,
-			outcome,
-		})),
-	).toEqual([
-		{ target: 'ec_a', outcome: 'offline' },
-		{ target: 'ec_b', outcome: 'paused' },
+	expect(outcome.metadata?.attempts.map((a) => a.outcome)).toEqual([
+		'offline',
+		'offline',
+		'offline',
 	])
+	expect(counting.statements.filter(isContextRowRead)).toHaveLength(1)
+	expect(counting.statements.filter(isAttachmentRead)).toHaveLength(1)
+})
+
+test('a context paused while an earlier attempt waited is skipped as paused', async () => {
+	const { sqlite, counting, env } = setup()
+	insertContext(sqlite, { id: 'ec_a' })
+	insertContext(sqlite, { id: 'ec_b' })
+	setChain(sqlite, operator, ['ec_a', 'ec_b', null])
+	const dispatched: Array<string> = []
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		const outcome = await routeWithSessions(env, async (ecid) => {
+			dispatched.push(ecid)
+			sqlite
+				.prepare(`UPDATE execution_contexts SET paused_at = ? WHERE id = ?`)
+				.run(now, 'ec_b')
+			// The context took the offer and never answered it.
+			vi.advanceTimersByTime(10_000)
+			return { outcome: 'timeout' }
+		})
+
+		expect(dispatched).toEqual(['ec_a'])
+		expect(outcome.kind).toBe('cloud')
+		expect(
+			outcome.metadata?.attempts.map(({ target, outcome }) => ({
+				target,
+				outcome,
+			})),
+		).toEqual([
+			{ target: 'ec_a', outcome: 'timeout' },
+			{ target: 'ec_b', outcome: 'paused' },
+		])
+		expect(counting.statements.filter(isContextRowRead)).toHaveLength(2)
+	} finally {
+		vi.useRealTimers()
+	}
 })
