@@ -6,6 +6,7 @@ import {
 import {
 	beginRoundTrip,
 	roundTripServerTiming,
+	roundTripTraceHeader,
 	timeBindingCalls,
 } from './binding-round-trip-timing.ts'
 
@@ -55,4 +56,23 @@ test('a timed stub returns its results unchanged and records the call', async ()
 		getRequestContext(request)?.roundTrips?.bindings.get('RUN_LOG')?.calls,
 	).toBe(1)
 	expect(timeBindingCalls('RUN_LOG', stub)).toBe(stub)
+})
+
+test('the trace header names the deepest chain, not parallel side calls', async () => {
+	const request = new Request('https://kody.test/_serverFn/z')
+	await runWithRequestContext(request, async () => {
+		await Promise.all([roundTrip(null), roundTrip('RUN_LOG')])
+		const settle = beginRoundTrip('JOBS', () => 'JOBS.listJobsForUser')
+		await tick()
+		settle()
+	})
+	const totals = getRequestContext(request)?.roundTrips
+	expect(totals?.chain.map((step) => step.label)).toEqual([
+		expect.stringMatching(/^(D1|RUN_LOG)$/),
+		'JOBS.listJobsForUser',
+	])
+	expect(roundTripTraceHeader(totals)).toMatch(
+		/^depth=2; ms=\d+; chain="(D1|RUN_LOG) \d+ms > JOBS\.listJobsForUser \d+ms"$/,
+	)
+	expect(roundTripTraceHeader(undefined)).toBeUndefined()
 })

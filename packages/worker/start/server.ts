@@ -13,7 +13,11 @@ import {
 	recordServerTiming,
 } from '../src/request-context.ts'
 import { d1RoundTripServerTiming } from '../src/d1-round-trip-timing.ts'
-import { roundTripServerTiming } from '../src/binding-round-trip-timing.ts'
+import {
+	roundTripServerTiming,
+	roundTripTraceHeader,
+	roundTripTraceHeaderName,
+} from '../src/binding-round-trip-timing.ts'
 import { logDocumentErrors } from '../src/app/document-error-log.ts'
 import { applyServerTimingHeader } from '../src/server-timing.ts'
 
@@ -78,6 +82,11 @@ export async function renderNativeDocument(
 			...roundTripServerTiming(getRequestContext(request)?.roundTrips),
 		]),
 	)
+	// Local dev runs the production config, so Vite's dev flag covers it.
+	if (import.meta.env.DEV || env.SENTRY_ENVIRONMENT !== 'production') {
+		const trace = roundTripTraceHeader(getRequestContext(request)?.roundTrips)
+		if (trace) secured.headers.set(roundTripTraceHeaderName, trace)
+	}
 	return secured
 }
 

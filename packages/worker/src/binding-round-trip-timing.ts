@@ -13,27 +13,40 @@ export type RoundTripTotals = {
 	/** The same chain counting D1 only. */
 	d1Depth: number
 	bindings: Map<string, { calls: number; wallMs: number }>
+	/** The round trips on the deepest chain, outermost first. */
+	chain: ReadonlyArray<{ label: string; ms: number }>
 }
 
 function totalsForCurrentRequest() {
 	const context = getRequestContext()
 	if (!context) return undefined
-	context.roundTrips ??= { depth: 0, d1Depth: 0, bindings: new Map() }
+	context.roundTrips ??= {
+		depth: 0,
+		d1Depth: 0,
+		bindings: new Map(),
+		chain: [],
+	}
 	return context.roundTrips
 }
 
 /**
  * Mark the start of one round trip (`binding` null for D1). Call the result
  * when it settles. A round trip that starts after another settled sits one
- * level deeper than it, so parallel reads share a level.
+ * level deeper than it, so parallel reads share a level. `label` names the
+ * call in the deepest chain; it is computed only when a request is measured.
  */
-export function beginRoundTrip(binding: string | null) {
+export function beginRoundTrip(binding: string | null, label?: () => string) {
 	const totals = totalsForCurrentRequest()
 	if (!totals) return () => {}
 	const startedAt = Date.now()
 	const level = totals.depth + 1
 	const d1Level = totals.d1Depth + 1
+	const before = totals.chain
 	return () => {
+		const ms = Date.now() - startedAt
+		if (level > totals.depth) {
+			totals.chain = [...before, { label: label?.() ?? binding ?? 'D1', ms }]
+		}
 		totals.depth = Math.max(totals.depth, level)
 		if (binding === null) {
 			totals.d1Depth = Math.max(totals.d1Depth, d1Level)
@@ -41,7 +54,7 @@ export function beginRoundTrip(binding: string | null) {
 		}
 		const entry = totals.bindings.get(binding) ?? { calls: 0, wallMs: 0 }
 		entry.calls += 1
-		entry.wallMs += Date.now() - startedAt
+		entry.wallMs += ms
 		totals.bindings.set(binding, entry)
 	}
 }
@@ -63,7 +76,7 @@ export function timeBindingCalls<Stub extends object>(
 			}
 			if (prop === 'then') return value
 			return (...args: Array<unknown>) => {
-				const settle = beginRoundTrip(binding)
+				const settle = beginRoundTrip(binding, () => `${binding}.${prop}`)
 				const result = Reflect.apply(value, target, args) as unknown
 				if (
 					!result ||
@@ -104,4 +117,19 @@ export function roundTripServerTiming(
 		})
 	}
 	return entries
+}
+
+export const roundTripTraceHeaderName = 'x-kody-round-trips'
+
+/**
+ * Depth, time on the deepest chain, and the calls on it, for dev and preview
+ * responses only: D1 labels name tables, which production does not expose.
+ */
+export function roundTripTraceHeader(totals: RoundTripTotals | undefined) {
+	if (!totals || totals.depth === 0) return undefined
+	const ms = totals.chain.reduce((sum, step) => sum + step.ms, 0)
+	const chain = totals.chain
+		.map((step) => `${step.label} ${step.ms}ms`)
+		.join(' > ')
+	return `depth=${totals.depth}; ms=${ms}; chain="${chain}"`
 }
