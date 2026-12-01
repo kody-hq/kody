@@ -235,7 +235,7 @@ test('hides missing metric notice behind a disclosure for unmeasured flags', asy
 	expect(html).toContain('No success metric declared')
 })
 
-test('expands stale flag without add-override forms and shows Delete stale flag trigger', async () => {
+test('expands stale flag without add-override forms or Remove buttons and shows Delete stale flag trigger', async () => {
 	const html = await renderStartPage(
 		createElement(AdminFeatureFlagsPage, {
 			payload: { ok: true, featureFlags: sampleFlags },
@@ -247,4 +247,5 @@ test('expands stale flag without add-override forms and shows Delete stale flag 
 	expect(html).toContain('Delete stale flag')
 	expect(html).not.toContain('Add org override')
 	expect(html).not.toContain('Add override')
+	expect(html).not.toContain('>Remove<')
 })

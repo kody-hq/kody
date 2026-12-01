@@ -137,6 +137,15 @@ function summarizeRollout(flag: AdminFeatureFlag): RolloutView {
 			audienceLabel,
 		}
 	}
+	if (flag.global.rolloutPercent === 0) {
+		return {
+			kind: 'off',
+			label: '0%',
+			tone: 'neutral',
+			detail: '0% rollout (off)',
+			audienceLabel,
+		}
+	}
 	if (flag.global.rolloutPercent !== null) {
 		return {
 			kind: 'on',
@@ -214,14 +223,10 @@ function matchesFlagSearch(flag: AdminFeatureFlag, query: string): boolean {
 }
 
 function parseSelectedFlagKey(currentHref: string): string | null {
-	try {
-		const value = new URL(currentHref, 'https://kody.local').searchParams.get(
-			'flag',
-		)
-		return value ? value : null
-	} catch {
-		return null
-	}
+	const value =
+		URL.parse(currentHref, 'https://kody.local')?.searchParams.get('flag') ??
+		null
+	return value ? value : null
 }
 
 function buildFeatureFlagHref(currentHref: string, key: string | null): string {
@@ -606,9 +611,10 @@ function MetricPanel(props: { flag: AdminFeatureFlag; metric: MetricView }) {
 					<p css={{ ...descriptionCss, margin: 0 }}>{metric.verdict}</p>
 					<p css={{ ...recordStampCss, whiteSpace: 'normal' }}>
 						{flag.metricReadout.overrideUsers +
-							flag.metricReadout.orgOverrideUsers >
+							flag.metricReadout.orgOverrideUsers +
+							flag.metricReadout.mixedUsers >
 						0
-							? `${flag.metricReadout.overrideUsers} user override${flag.metricReadout.overrideUsers === 1 ? '' : 's'} and ${flag.metricReadout.orgOverrideUsers} org-override user${flag.metricReadout.orgOverrideUsers === 1 ? '' : 's'} are excluded from this comparison. `
+							? `${flag.metricReadout.overrideUsers} user override${flag.metricReadout.overrideUsers === 1 ? '' : 's'}, ${flag.metricReadout.orgOverrideUsers} org-override user${flag.metricReadout.orgOverrideUsers === 1 ? '' : 's'}, and ${flag.metricReadout.mixedUsers} mixed-exposure user${flag.metricReadout.mixedUsers === 1 ? '' : 's'} are excluded from this comparison. `
 							: ''}
 						Window: {flag.metricReadout.windowStart.slice(0, 10)} to{' '}
 						{flag.metricReadout.windowEnd.slice(0, 10)} (month to date).
@@ -808,19 +814,21 @@ function FlagDetail(props: {
 											<p css={mutedMetaCss}>{orgOverrideRow.note}</p>
 										) : null}
 									</div>
-									<Button
-										type="button"
-										variant="secondary"
-										size="sm"
-										disabled={isMutating}
-										onClick={() =>
-											props.onRemoveOrgOverride(orgOverrideRow.slug)
-										}
-									>
-										{actionState === 'clearing-org-override'
-											? 'Removing...'
-											: 'Remove'}
-									</Button>
+									{flag.stale ? null : (
+										<Button
+											type="button"
+											variant="secondary"
+											size="sm"
+											disabled={isMutating}
+											onClick={() =>
+												props.onRemoveOrgOverride(orgOverrideRow.slug)
+											}
+										>
+											{actionState === 'clearing-org-override'
+												? 'Removing...'
+												: 'Remove'}
+										</Button>
+									)}
 								</div>
 							)}
 						/>
@@ -901,22 +909,24 @@ function FlagDetail(props: {
 											updated {formatTimestampDate(override.updatedAt)}
 										</p>
 									</div>
-									<Button
-										type="button"
-										variant="secondary"
-										size="sm"
-										disabled={isMutating}
-										onClick={() =>
-											props.onRemoveUserOverride(
-												override.stableUserId,
-												override.username,
-											)
-										}
-									>
-										{actionState === 'clearing-override'
-											? 'Removing...'
-											: 'Remove'}
-									</Button>
+									{flag.stale ? null : (
+										<Button
+											type="button"
+											variant="secondary"
+											size="sm"
+											disabled={isMutating}
+											onClick={() =>
+												props.onRemoveUserOverride(
+													override.stableUserId,
+													override.username,
+												)
+											}
+										>
+											{actionState === 'clearing-override'
+												? 'Removing...'
+												: 'Remove'}
+										</Button>
+									)}
 								</div>
 							)}
 						/>
@@ -1244,7 +1254,7 @@ export function AdminFeatureFlagsPage({
 
 	const selectedKey = parseSelectedFlagKey(currentHref)
 	const selectedFlag =
-		featureFlags.find((flag) => flag.key === selectedKey) ?? null
+		visibleFlags.find((flag) => flag.key === selectedKey) ?? null
 	const selectedMetric = selectedFlag
 		? (metricByKey.get(selectedFlag.key) ??
 			summarizeFeatureFlagMetric(selectedFlag))
