@@ -47,6 +47,11 @@ export function runWithRequestContext<Result>(
 	return requestContextStorage.run(ensureRequestContext(request), run)
 }
 
+/** Let a copy of `request` (a body kept for a rerun) find the same context. */
+export function shareRequestContext(request: Request, copy: Request) {
+	requestContexts.set(copy, ensureRequestContext(request))
+}
+
 /**
  * The active request context, if any. An explicit `request` wins over the
  * async-local store so streaming SSR frames find the page's context.

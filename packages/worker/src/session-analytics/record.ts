@@ -12,6 +12,7 @@ import {
 	type SessionAiRunner,
 } from './labeler.ts'
 import { sessionNudgeLine } from './nudges.ts'
+import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import {
 	applySessionCall,
 	closeSession,
@@ -374,18 +375,22 @@ export async function observeSessionToolCall<T extends ToolResultLike>(input: {
 			// A nudge is optional. The error goes out as it was.
 		}
 	}
-	const recorded = recordSessionCall({
-		env: input.env,
-		callerContext: input.callerContext,
-		tool: input.tool,
-		links,
-		memoryContext: input.memoryContext,
-		searchTask: input.searchTask?.() ?? null,
-		packageNames: input.packageNames,
-		stuckKind,
-		nudged,
-		pending: result.isError !== true && structured.inProgress === true,
-	}).catch((error: unknown) => {
+	// Bookkeeping reads and writes the primary so it never sends a tool
+	// reading a replica back to the primary (see `d1-replica-reads.ts`).
+	const recorded = runOnD1Primary(() =>
+		recordSessionCall({
+			env: input.env,
+			callerContext: input.callerContext,
+			tool: input.tool,
+			links,
+			memoryContext: input.memoryContext,
+			searchTask: input.searchTask?.() ?? null,
+			packageNames: input.packageNames,
+			stuckKind,
+			nudged,
+			pending: result.isError !== true && structured.inProgress === true,
+		}),
+	).catch((error: unknown) => {
 		console.warn('session-analytics-record-failed', String(error))
 	})
 	if (input.waitUntil) input.waitUntil(recorded)
