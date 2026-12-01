@@ -115,22 +115,19 @@ test('pool-wide confidence does not matter, only each item', () => {
 	).toEqual([])
 })
 
-test('without Jev, only a clear hybrid winner gets full detail', () => {
+test('without Jev, nothing is marked, even a clear hybrid winner', () => {
 	const top = candidate(packageMatch('google', './calendar'), 0.8)
-	const second = candidate(packageMatch('notion', './pages'), 0.5)
-	expect(
-		selectExactMatchEntities({
-			matches: [top.match, second.match],
-			rankedCandidates: [top, second],
-			jevOutcome: 'skipped-clear-winner',
-		}),
-	).toEqual(['package:google#./calendar'])
-	const close = candidate(packageMatch('notion', './pages'), 0.75)
-	expect(
-		selectExactMatchEntities({
-			matches: [top.match, close.match],
-			rankedCandidates: [top, close],
-			jevOutcome: 'skipped-clear-winner',
-		}),
-	).toEqual([])
+	const second = candidate(packageMatch('notion', './pages'), 0.2)
+	for (const jevOutcome of [
+		'skipped-clear-winner',
+		'skipped-small-pool',
+	] as const) {
+		expect(
+			selectExactMatchEntities({
+				matches: [top.match, second.match],
+				rankedCandidates: [top, second],
+				jevOutcome,
+			}),
+		).toEqual([])
+	}
 })

@@ -235,7 +235,7 @@ export const featureFlagDefinitions = [
 		reviewBy: '2027-01-31',
 		defaultEnabled: false,
 		description:
-			'In the Jev call ranked search already makes, every item Jev judges very likely exactly what was searched for (its own score and confidence, any entity kind) is marked, and the response includes the full search({ entity }) detail for each marked item. When Jev skips, only a clear hybrid winner is marked. Results and ranking do not change. Off by default (no inlined detail); dogfood with org overrides.',
+			'In the Jev call ranked search already makes, every item Jev judges very likely exactly what was searched for (its own score and confidence, any entity kind) is marked, and the response includes the full search({ entity }) detail for each marked item. When Jev skips, nothing is marked. Results and ranking do not change. Off by default (no inlined detail); dogfood with org overrides.',
 		successMetric: {
 			eventType: 'search_followup_entity_lookup',
 			measure: 'event_count',

@@ -7,13 +7,6 @@ export const domainBrowseDefaultLimit = 100
 export const defaultMaxResponseSize = 4_000
 export const topCapabilityInlineCallShapeCount = 3
 /**
- * When Jev did not run, the top hit counts as an exact match only when its
- * hybrid `scoreComponents.final` clears this floor...
- */
-export const exactMatchHybridMinTopScore = 0.45
-/** ...and leads the second hit by at least this gap. */
-export const exactMatchHybridMinScoreGap = 0.15
-/**
  * `search-confident-match-detail`: the top item's own Jev Score (0 to 3) and
  * confidence must clear these to count as a confident exact match.
  */

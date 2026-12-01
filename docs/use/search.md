@@ -135,8 +135,8 @@ it judges very likely exactly what was searched for (that item's own Score and
 confidence, any entity kind). The response includes the full
 `search({ entity })` detail for each marked item in `exactMatchDetails` and as
 an "Exact match" markdown block, so the next step is usually a direct `execute`.
-When Jev skips, only a clear hybrid winner (score and gap floors) is marked.
-Marking never changes which results appear or their order.
+When Jev skips, nothing is marked (a clear hybrid winner is not proof of an
+exact match). Marking never changes which results appear or their order.
 
 Ranked list-mode structured content includes **`telemetry.jevRerank`**
 (`applied`, `skipped-*`, or `fallback-*`) and **`phaseTimings.jevRerankMs`**.
