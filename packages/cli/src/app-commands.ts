@@ -15,7 +15,7 @@ type CallOperation = (
 export const appFetchOutMaxBytes = 10 * 1024 * 1024
 
 export const appFetchUsage =
-	'Usage: kody app fetch <@org/app | hosted-url> [path] [--method <verb>] [--header "Name: value"]... [--body <text | @file>] [--out <file>] [--synthetic] [--json]'
+	'Usage: kody app fetch <@org/app | hosted-url> [path] [--method <verb>] [--header "Name: value"]... [--body <text | @file>] [--out <file>] [--redirect <follow | manual>] [--synthetic] [--json]'
 
 export const appListUsage = 'Usage: kody app list [--org <slug>] [--json]'
 
@@ -30,6 +30,7 @@ export type AppFetchPlan = {
 	/** Literal body text, or a file to read it from. */
 	body?: { text: string } | { file: string }
 	out?: string
+	redirect?: 'follow' | 'manual'
 	synthetic: boolean
 }
 
@@ -88,6 +89,16 @@ export function parseAppFetchCommand(input: {
 	}
 	const body =
 		typeof input.values.body === 'string' ? input.values.body : undefined
+	const redirect = input.values.redirect
+	if (
+		redirect !== undefined &&
+		redirect !== 'follow' &&
+		redirect !== 'manual'
+	) {
+		throw new Error(
+			`--redirect takes follow or manual (got "${String(redirect)}").`,
+		)
+	}
 	return {
 		app,
 		...(path ? { path } : {}),
@@ -101,6 +112,7 @@ export function parseAppFetchCommand(input: {
 					body: body.startsWith('@') ? { file: body.slice(1) } : { text: body },
 				}),
 		...(typeof input.values.out === 'string' ? { out: input.values.out } : {}),
+		...(redirect ? { redirect } : {}),
 		synthetic: input.values.synthetic === true,
 	}
 }
@@ -111,6 +123,18 @@ type AppFetchResult = {
 	body: string
 	body_encoding: 'text' | 'base64'
 	truncated: boolean
+	redirected: boolean
+	url: string
+	redirects: Array<{ status: number; url: string; location: string }>
+}
+
+/** How the status line names the redirects appFetch followed. */
+function redirectNote(result: AppFetchResult) {
+	if (!result.redirected) return ''
+	const hops = result.redirects
+		.map((hop) => `${hop.status} to ${hop.location}`)
+		.join(', ')
+	return ` after redirect ${hops}`
 }
 
 export async function runAppFetchPlan(input: {
@@ -134,6 +158,7 @@ export async function runAppFetchPlan(input: {
 		...(plan.headers ? { headers: plan.headers } : {}),
 		...(body === undefined ? {} : { body }),
 		...(plan.synthetic ? { synthetic: true } : {}),
+		...(plan.redirect ? { redirect: plan.redirect } : {}),
 		// A body written to `--out` may be large; one printed to a terminal or
 		// read by an agent stays at the API's default cap.
 		...(plan.out ? { max_bytes: appFetchOutMaxBytes } : {}),
@@ -156,7 +181,7 @@ export async function runAppFetchPlan(input: {
 			)
 		} else {
 			input.stdout(
-				`HTTP ${result.status}. Wrote ${bytes.byteLength} bytes to ${plan.out}.${truncatedNote}\n`,
+				`HTTP ${result.status}${redirectNote(result)}. Wrote ${bytes.byteLength} bytes to ${plan.out}.${truncatedNote}\n`,
 			)
 		}
 		return 0
@@ -166,7 +191,7 @@ export async function runAppFetchPlan(input: {
 		return 0
 	}
 	input.stderr(
-		`HTTP ${result.status}${result.body_encoding === 'base64' ? ' (binary body, shown as base64; pass --out <file> to save it)' : ''}.${truncatedNote}\n`,
+		`HTTP ${result.status}${redirectNote(result)}${result.body_encoding === 'base64' ? ' (binary body, shown as base64; pass --out <file> to save it)' : ''}.${truncatedNote}\n`,
 	)
 	input.stdout(result.body.endsWith('\n') ? result.body : `${result.body}\n`)
 	return 0

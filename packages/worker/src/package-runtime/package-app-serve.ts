@@ -351,7 +351,10 @@ export function createPackageCodeRequest(
 	url: string | URL = request.url,
 	options: { cookiePrefix?: string | null } = {},
 ) {
-	const packageCodeRequest = new Request(url.toString(), request)
+	// The app's redirects go back to whoever asked; serve never follows them.
+	const packageCodeRequest = new Request(new Request(url.toString(), request), {
+		redirect: 'manual',
+	})
 	for (const headerName of strippedPackageRequestHeaders) {
 		packageCodeRequest.headers.delete(headerName)
 	}

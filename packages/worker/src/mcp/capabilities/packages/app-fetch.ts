@@ -61,6 +61,11 @@ const blockedResponseHeaderNames = new Set([
 	'transfer-encoding',
 ])
 
+/** Redirects within the app that one call follows before it returns the last one. */
+export const appFetchMaxRedirects = 10
+
+const redirectStatuses = new Set([301, 302, 303, 307, 308])
+
 const allowedMethods = new Set([
 	'GET',
 	'HEAD',
@@ -106,6 +111,58 @@ function collectSafeResponseHeaders(response: Response) {
 		headers[normalized] = value
 	})
 	return headers
+}
+
+/**
+ * The next request when a response redirects within the app, or null when it
+ * does not redirect or points somewhere appFetch does not send requests to.
+ */
+function nextRedirectRequest(input: {
+	response: Response
+	requestUrl: string
+	method: string
+	headers: Headers
+	body: string | undefined
+	appBaseUrl: string
+}) {
+	if (!redirectStatuses.has(input.response.status)) return null
+	const location = input.response.headers.get('Location')
+	if (!location) return null
+	const next = URL.parse(location, input.requestUrl)
+	const base = URL.parse(input.appBaseUrl)
+	if (!next || !base || next.origin !== base.origin) return null
+	const basePath = base.pathname.replace(/\/+$/, '')
+	if (
+		basePath &&
+		next.pathname !== basePath &&
+		!next.pathname.startsWith(`${basePath}/`)
+	) {
+		return null
+	}
+	// Like fetch: 303, and 301 or 302 after a POST, become a GET with no body.
+	const toGet =
+		(input.response.status === 303 && input.method !== 'HEAD') ||
+		((input.response.status === 301 || input.response.status === 302) &&
+			input.method === 'POST')
+	const headers = new Headers(input.headers)
+	if (toGet) {
+		for (const name of [
+			'content-type',
+			'content-encoding',
+			'content-language',
+			'content-location',
+		]) {
+			headers.delete(name)
+		}
+	}
+	return {
+		url: next.toString(),
+		location: next.toString(),
+		restPath: next.pathname.slice(basePath.length) || '/',
+		method: toGet ? 'GET' : input.method,
+		headers,
+		body: toGet ? undefined : input.body,
+	}
 }
 
 function decodeUtf8Body(bytes: Uint8Array) {
@@ -226,7 +283,7 @@ export const appFetchCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'none',
 		description:
-			'Send one HTTP request to a hosted package app as the signed-in person, e.g. appFetch({ app: "@acme/board", path: "/api/cards" }). Use appList to find an address, including apps shared from another org. Calls can have real side effects, even with synthetic: true. See /docs/agent-apps for access and consent.',
+			'Send an HTTP request to a hosted package app as the signed-in person, e.g. appFetch({ app: "@acme/board", path: "/api/cards" }). Redirects within the app are followed by default and listed in redirects, with redirected: true and the final url; pass redirect: "manual" to get the 3xx response itself with its Location header. Use appList to find an address, including apps shared from another org. Calls can have real side effects, even with synthetic: true. See /docs/agent-apps for access and consent.',
 		keywords: [
 			'app',
 			'package app',
@@ -237,6 +294,7 @@ export const appFetchCapability = defineDomainCapability(
 			'shared app',
 			'synthetic',
 			'smoke test',
+			'redirect',
 			'hosted app',
 			'kody.run',
 		],
@@ -290,6 +348,12 @@ export const appFetchCapability = defineDomainCapability(
 					.describe(
 						'True marks the request as a smoke test with the Kody-Synthetic: true header. Omit it for a real visit. The handler still runs with real side effects either way.',
 					),
+				redirect: z
+					.enum(['follow', 'manual'])
+					.optional()
+					.describe(
+						`follow (default) sends each redirect within the app as a new request, up to ${appFetchMaxRedirects}, and returns the last response; a redirect to another site or app comes back as is. manual returns the first response, so a 3xx keeps its status and Location header.`,
+					),
 				max_bytes: z
 					.number()
 					.int()
@@ -316,6 +380,21 @@ export const appFetchCapability = defineDomainCapability(
 				.enum(['text', 'base64'])
 				.describe('base64 when the response body is not text.'),
 			truncated: z.boolean(),
+			redirected: z
+				.boolean()
+				.describe('True when appFetch followed at least one redirect.'),
+			url: z
+				.string()
+				.describe('Hosted URL of the request that returned this response.'),
+			redirects: z
+				.array(
+					z.object({
+						status: z.number().int(),
+						url: z.string().describe('The request that redirected.'),
+						location: z.string().describe('Where it redirected to.'),
+					}),
+				)
+				.describe('Each redirect appFetch followed, in order.'),
 		}),
 		async handler(args, ctx) {
 			const method = (args.method?.trim().toUpperCase() || 'GET') as string
@@ -355,24 +434,63 @@ export const appFetchCapability = defineDomainCapability(
 			if (!requestHeaders.has('accept')) {
 				requestHeaders.set('Accept', 'application/json')
 			}
-			const requestInit: RequestInit = {
+			const followRedirects = args.redirect !== 'manual'
+			let hop = {
+				url: target.url,
+				packagePath: target.packagePath,
 				method,
 				headers: requestHeaders,
+				body: args.body,
 			}
-			if (args.body != null && method !== 'GET' && method !== 'HEAD') {
-				requestInit.body = args.body
+			const redirects: Array<{
+				status: number
+				url: string
+				location: string
+			}> = []
+			let response: Response
+			while (true) {
+				const request = new Request(hop.url, {
+					method: hop.method,
+					headers: hop.headers,
+					redirect: 'manual',
+					...(hop.body != null && hop.method !== 'GET' && hop.method !== 'HEAD'
+						? { body: hop.body }
+						: {}),
+				})
+				response = await servePackageAppRequest({
+					request,
+					env: ctx.env,
+					owner: target.owner,
+					visitor: target.visitor,
+					packagePath: hop.packagePath,
+					dispatch: { agent: true, synthetic: args.synthetic === true },
+				})
+				await assertAppVisitConsent(target, response, request.url)
+				if (!followRedirects || redirects.length >= appFetchMaxRedirects) break
+				const next = nextRedirectRequest({
+					response,
+					requestUrl: hop.url,
+					method: hop.method,
+					headers: hop.headers,
+					body: hop.body,
+					appBaseUrl: target.appBaseUrl,
+				})
+				if (!next) break
+				redirects.push({
+					status: response.status,
+					url: hop.url,
+					location: next.location,
+				})
+				// A failed cancel only means the body is already gone.
+				void response.body?.cancel().catch(() => {})
+				hop = {
+					url: next.url,
+					packagePath: { ...hop.packagePath, restPath: next.restPath },
+					method: next.method,
+					headers: next.headers,
+					body: next.body,
+				}
 			}
-			const request = new Request(target.url, requestInit)
-
-			const response = await servePackageAppRequest({
-				request,
-				env: ctx.env,
-				owner: target.owner,
-				visitor: target.visitor,
-				packagePath: target.packagePath,
-				dispatch: { agent: true, synthetic: args.synthetic === true },
-			})
-			await assertAppVisitConsent(target, response, request.url)
 
 			const maxBytes = responseBodyCap(target.callerRequest, args.max_bytes)
 			const { bytes, truncated } = await readResponseBodyWithTruncation(
@@ -396,6 +514,9 @@ export const appFetchCapability = defineDomainCapability(
 				body,
 				body_encoding: encoded.encoding,
 				truncated: truncated || encodedBodyTooLarge,
+				redirected: redirects.length > 0,
+				url: hop.url,
+				redirects,
 			}
 		},
 	},
