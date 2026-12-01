@@ -127,6 +127,8 @@ export type SearchPhaseTimings = {
 	memoryEnrichmentWaitMs?: number
 	memoryAcknowledgementMs?: number
 	memoryEnrichmentTimedOut?: boolean
+	/** `search-confident-match-detail` cohort for this ranked search. */
+	confidentMatchDetail?: boolean
 	memoryAcknowledgementTimedOut?: boolean
 	memoryEnrichmentFailed?: boolean
 	memoryAcknowledgementFailed?: boolean

@@ -185,6 +185,8 @@ export async function searchUnified(input: {
 	 * when necessity allows. Free / anonymous must pass false.
 	 */
 	jevRerankPlanEligible?: boolean
+	/** `search-confident-match-detail` for this caller. */
+	confidentMatchDetail?: boolean
 	/** Search deadline; stops before Jev and aborts in-flight Score calls. */
 	signal?: AbortSignal
 }): Promise<SearchUnifiedResult> {
@@ -408,6 +410,12 @@ export async function searchUnified(input: {
 		rankedCandidates: reranked,
 		jevOutcome: jevRerank.outcome,
 		jevMeanConfidence: jevRerank.meanConfidence,
+		...(input.confidentMatchDetail
+			? {
+					confidentMatchDetail: true,
+					...(jevRerank.scored ? { jevScored: jevRerank.scored } : {}),
+				}
+			: {}),
 	})
 	const rerankingMs = elapsedMs(rerankingStart)
 

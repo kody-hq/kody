@@ -24,6 +24,12 @@ export const exportCallContractMinTopScore = 0.45
  * export call contract (also requires the top hit to be an export).
  */
 export const exportCallContractMinJevMeanConfidence = 0.7
+/**
+ * `search-confident-match-detail`: the top item's own Jev Score (0 to 3) and
+ * confidence must clear these to count as a confident exact match.
+ */
+export const confidentMatchMinJevScore = 2.5
+export const confidentMatchMinJevConfidence = 0.8
 export const maxRelatedCapabilityOperations = 20
 export const maxBatchEntityRefs = 10
 export const maxFusedPackageCandidates = 100 /**

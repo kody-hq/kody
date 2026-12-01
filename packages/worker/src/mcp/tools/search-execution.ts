@@ -1,7 +1,10 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
-import { callerHasRole } from '#mcp/capabilities/access-control.ts'
+import {
+	callerHasRole,
+	resolveCallerFeatureFlags,
+} from '#mcp/capabilities/access-control.ts'
 import { buildMemoryRetrievalQuery } from '#mcp/tools/memory-tool-context.ts'
 import { getPackageAppBaseUrl } from '#worker/app-base-url.ts'
 import { resolvePublicUsername } from '#worker/identity/user-lookup.ts'
@@ -11,6 +14,7 @@ import {
 } from '#worker/vectorize/embedding.ts'
 
 import { consumeSearchRateLimit } from '#worker/search-rate-limit.ts'
+import { searchConfidentMatchDetailFlagKey } from '#universal/feature-flags/registry.ts'
 import { getUserPlan } from '#worker/entitlements/service.ts'
 import { isPaidPlan, type PlanName } from '#universal/plans.ts'
 import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
@@ -227,7 +231,21 @@ export async function executeSearchList(
 		phaseTimings.rowAndRegistryLoadMs = elapsedMs(rowAndRegistryLoadStart)
 		return rows
 	})
-	const [searchRows, jevPlan] = await Promise.all([rowsPromise, jevPlanPromise])
+	const confidentMatchDetailPromise = resolveCallerFeatureFlags(
+		input.env,
+		input.callerContext,
+	).then(
+		(flags) => flags[searchConfidentMatchDetailFlagKey] === true,
+		(flagError: unknown) => {
+			reportHandledError('execute-search-list-confident-match-flag', flagError)
+			return false
+		},
+	)
+	const [searchRows, jevPlan, confidentMatchDetail] = await Promise.all([
+		rowsPromise,
+		jevPlanPromise,
+		confidentMatchDetailPromise,
+	])
 	input.signal?.throwIfAborted()
 	warnings = searchRows.warnings
 	const jevRerankPlanEligible = isPaidPlan(jevPlan)
@@ -245,9 +263,11 @@ export async function executeSearchList(
 			? { includeAdminGuides: true }
 			: {}),
 		...(jevRerankPlanEligible ? { jevRerankPlanEligible: true } : {}),
+		...(confidentMatchDetail ? { confidentMatchDetail: true } : {}),
 		...(input.signal ? { signal: input.signal } : {}),
 	})
 	result = await rankedPromise
+	phaseTimings.confidentMatchDetail = confidentMatchDetail
 	input.signal?.throwIfAborted()
 	phaseTimings.searchUnifiedMs = elapsedMs(searchUnifiedStart)
 	capabilityGuidance = result.guidance
