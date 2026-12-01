@@ -22,6 +22,16 @@ const mockModule = vi.hoisted(() => ({
 	listServerRefs: vi.fn(),
 }))
 
+vi.mock(
+	'#worker/package-registry/other-org-package-hint.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<
+			typeof import('#worker/package-registry/other-org-package-hint.ts')
+		>()),
+		findReadablePackageInOtherOrgs: async () => [],
+	}),
+)
+
 vi.mock('#worker/package-codemods/kody-commit.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof KodyCommit>()),
 	getKodyAuthoredPublishedCommit: mockModule.getKodyAuthoredPublishedCommit,
