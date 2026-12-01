@@ -4527,6 +4527,8 @@ class RunLogBase extends DurableObject<Env> {
 			}
 		}
 		if (imported > 0) {
+			// Imported rows can be older than the armed deadline.
+			this.retentionAlarmArmed = false
 			this.retentionIdleConfirmed = false
 			await this.ensureRetentionAlarm()
 		}
