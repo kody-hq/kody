@@ -62,6 +62,8 @@ import {
 	encodeSearchTop1Type,
 	recordSearchObservabilityEvent,
 } from './search-observability.ts'
+import { observeSearchSessionCall } from './search-session-metrics.ts'
+import { recordUsage } from '#worker/usage/record-usage.ts'
 import {
 	elapsedMs,
 	reconcileSearchPhaseTimings,
@@ -191,6 +193,7 @@ async function runSearchToolWithoutGuestBlock(input: {
 	mcpAgent?: object
 	/** Receives the closed intent task name for session analytics. */
 	observed: { searchTask: string | null }
+	waitUntil?: (promise: Promise<unknown>) => void
 }) {
 	const { env, callerContext, args } = input
 	const agent = (input.mcpAgent ?? {
@@ -223,6 +226,32 @@ async function runSearchToolWithoutGuestBlock(input: {
 	// (team orgs have no users row for activation columns). Team detection
 	// compares the bound org to the stamped personal org id (#3053).
 	const personOwnerId = callerUserId ? personalOrgId(callerUserId) : null
+	function observeSearchMetrics(
+		kind: 'ranked' | 'entity',
+		confidentMatchDetail?: boolean,
+	) {
+		if (!callerUserId) return {}
+		const observation = observeSearchSessionCall({
+			callerId: callerUserId,
+			conversationId,
+			kind,
+			confidentMatchDetail,
+		})
+		if (observation.followupEntityLookup) {
+			const recorded = recordUsage(env, {
+				userId: callerUserId,
+				eventType: 'search_followup_entity_lookup',
+				outcome: 'success',
+			})
+			if (input.waitUntil) input.waitUntil(recorded)
+			else void recorded
+		}
+		return {
+			metricsCohort: observation.cohort,
+			followupEntityLookup: observation.followupEntityLookup,
+			sessionSearchCalls: observation.searchCalls,
+		}
+	}
 	const personalOrgOwnerId = callerContext.user
 		? personalOrgIdForPerson(callerContext.user)
 		: personOwnerId
@@ -588,6 +617,7 @@ async function runSearchToolWithoutGuestBlock(input: {
 				mode: 'entity',
 				durationMs: timing.durationMs,
 				phaseTimings,
+				...observeSearchMetrics('entity'),
 			})
 			return {
 				content: prependToolMetadataContent(conversationId, [
@@ -686,6 +716,7 @@ async function runSearchToolWithoutGuestBlock(input: {
 				mode: 'entity-batch',
 				durationMs: timing.durationMs,
 				phaseTimings,
+				...(allFailed ? {} : observeSearchMetrics('entity')),
 			})
 			return {
 				content: prependToolMetadataContent(conversationId, [
@@ -859,6 +890,10 @@ async function runSearchToolWithoutGuestBlock(input: {
 			mode: 'list',
 			durationMs: timing.durationMs,
 			phaseTimings,
+			...observeSearchMetrics(
+				'ranked',
+				execution.phaseTimings.confidentMatchDetail === true,
+			),
 			task: execution.result.intent.task.name,
 			intentConfidence: execution.result.intent.confidence,
 			responseTrimmed: result.telemetry?.responseTrimmed ?? false,
