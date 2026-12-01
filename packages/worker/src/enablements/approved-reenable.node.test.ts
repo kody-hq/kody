@@ -14,6 +14,7 @@ import {
 	approveCredentialProposal,
 	resolveCredentialApproval,
 } from '#worker/credentials/credential-approval.ts'
+import { buildWriteCredentialMappingStatement } from '#worker/credentials/credential-mappings.ts'
 import * as needsClosure from '#worker/credentials/credential-needs-closure.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import {
@@ -148,8 +149,22 @@ test('an unchanged approved webhook comes back on as the same enablement, audite
 	})
 })
 
-test('a republish that drops a credential need still comes back on', async () => {
+test('a republish that drops a credential need still comes back on, even with a pick left for it', async () => {
 	const { t, id } = await setupApprovedThenOff()
+	await buildWriteCredentialMappingStatement({
+		db: t.db,
+		orgId: t.acmeId,
+		packageId: t.savedPackage.id,
+		needKey: 'chat',
+		target: {
+			target: 'enablement',
+			enablementId: id,
+			personId: String(t.people.ann.personId),
+		},
+		credentialIds: [await t.storeKey('team-slack', 'slack')],
+		updatedByUserId: String(t.people.ann.personId),
+		now,
+	}).run()
 	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue(
 		mappingFixtureNeeds.filter((need) => need.key !== 'chat'),
 	)

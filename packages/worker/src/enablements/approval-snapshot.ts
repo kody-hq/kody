@@ -169,9 +169,6 @@ export async function captureEnablementApproval(input: {
 			ids: effective.credentials.map((credential) => credential.id),
 		})
 	}
-	for (const row of triggerRows) {
-		credentials[row.needKey] ??= stableJson({ trigger: row.credentialIds })
-	}
 	const declaration = webhook
 		? listPackageWebhooks(manifest).find(
 				(entry) => entry.name === enablement.triggerName,
@@ -311,14 +308,17 @@ export function describeApprovalChanges(
 		changes.push('the destination its URL is applied to changed')
 	}
 	const needs = changedKeys(approved.package.needs, current.package.needs)
-	// A pick that is gone with its need asks for nothing new; a pick for a new
-	// need is reported as that need.
+	// Only picks for needs the package still has count; a pick for a new need
+	// is reported as that need.
 	const credentials = changedKeys(
 		approved.live.credentials,
 		current.live.credentials,
 	)
 	const credentialKeys = [...credentials.added, ...credentials.changed]
-		.filter((key) => !needs.added.includes(key))
+		.filter(
+			(key) =>
+				Object.hasOwn(current.package.needs, key) && !needs.added.includes(key),
+		)
 		.sort()
 	if (credentialKeys.length > 0) {
 		changes.push(
