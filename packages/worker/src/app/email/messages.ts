@@ -770,6 +770,48 @@ export function buildJobAutoDisabledEmail(input: {
 	})
 }
 
+const machineNoticeCopy = {
+	elevation: {
+		subject: (name: string) => `${name} has more access than you`,
+		heading: 'A machine has more access than you',
+		body: (name: string) =>
+			`${name} is logged in as an account that can do things you cannot. Your runs there use only your own access, but anyone with host access on that machine acts with the machine's access.`,
+	},
+	misconfigured: {
+		subject: (name: string) => `${name} cannot take runs`,
+		heading: 'A machine you operate needs a fix',
+		body: (name: string) =>
+			`${name} cannot take runs until its setup is fixed. Open the machine in Kody to see what is wrong.`,
+	},
+	open_shell: {
+		subject: (name: string) => `${name} gives your runs an unrestricted shell`,
+		heading: 'A machine has an unrestricted shell',
+		body: (name: string) =>
+			`${name} gives your runs a shell with no package list, so every package you wrote or adopted can run any program there. Limit the shell to listed packages, or keep it and dismiss the notice.`,
+	},
+} as const
+
+export function buildMachineNoticeEmail(input: {
+	appBaseUrl: string
+	kind: keyof typeof machineNoticeCopy
+	machineName: string
+	machineUrl: string
+	settingsUrl: string
+}) {
+	const copy = machineNoticeCopy[input.kind]
+	return renderTransactionalEmail({
+		appBaseUrl: input.appBaseUrl,
+		subject: copy.subject(input.machineName),
+		preheader: copy.heading,
+		heading: copy.heading,
+		body: [copy.body(input.machineName)],
+		action: { label: 'Open the machine', url: input.machineUrl },
+		afterAction: [`Choose which notices you get: ${input.settingsUrl}`],
+		footnote:
+			"You're receiving this because you can run on, or operate, this machine in Kody.",
+	})
+}
+
 export function buildPublishHeldForApprovalEmail(input: {
 	appBaseUrl: string
 	packageName: string

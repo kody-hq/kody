@@ -83,6 +83,9 @@ export const holdableTransactionalEmailKinds = [
 	'job_auto_disabled',
 	'custom_domain_status',
 	'publish_held_for_approval',
+	'machine_access_warning',
+	'machine_misconfigured',
+	'machine_open_shell',
 ] as const
 
 export type EssentialTransactionalEmailKind =

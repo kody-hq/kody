@@ -459,6 +459,9 @@ export const emailKindNotificationKinds = {
 	second_agent: 'second_agent',
 	cooling_home: 'cooling_home',
 	advocate_referral: 'advocate_referral',
+	machine_access_warning: 'context_elevation',
+	machine_misconfigured: 'context_misconfigured',
+	machine_open_shell: 'context_open_shell',
 	marketing: 'newsletter',
 	marketing_confirm: 'required',
 } as const satisfies Record<string, NotificationKind | 'required'>

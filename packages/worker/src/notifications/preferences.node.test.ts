@@ -287,3 +287,27 @@ test('the execute plan-limit heads-up needs the org usage warnings switch and th
 	sqlite.exec(`UPDATE orgs SET usage_warnings_enabled = 0 WHERE id = 'org-1'`)
 	expect(await enabled()).toBe(false)
 })
+
+test('machine notices have holdable email kinds mapped to their notification kinds', async () => {
+	const { buildMachineNoticeEmail } = await import('#app/email/messages.ts')
+	const kinds = {
+		machine_access_warning: 'context_elevation',
+		machine_misconfigured: 'context_misconfigured',
+		machine_open_shell: 'context_open_shell',
+	} as const
+	for (const [emailKind, kind] of Object.entries(kinds)) {
+		expect(holdableTransactionalEmailKinds).toContain(emailKind)
+		expect(emailKindNotificationKinds[emailKind as keyof typeof kinds]).toBe(
+			kind,
+		)
+	}
+	const email = buildMachineNoticeEmail({
+		appBaseUrl: 'https://kody.example',
+		kind: 'misconfigured',
+		machineName: 'build-box',
+		machineUrl: 'https://kody.example/@team/-/execution-contexts/ctx-1',
+		settingsUrl: 'https://kody.example/account/notifications',
+	})
+	expect(email.subject).toBe('build-box cannot take runs')
+	expect(email.text).toContain('/account/notifications')
+})

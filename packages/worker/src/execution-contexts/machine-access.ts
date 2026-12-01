@@ -611,7 +611,8 @@ export async function setMachineAccessPackages(
 				removed,
 			},
 		)
-		if (capability.kind === 'shell') await refreshOpenShellNotice(db, row)
+		if (capability.kind === 'shell')
+			await refreshOpenShellNotice(db, row, caller.env)
 	}
 	return {
 		id: row.id,

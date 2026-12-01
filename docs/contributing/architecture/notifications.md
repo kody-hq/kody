@@ -34,6 +34,11 @@ always off, and a storage failure falls back to the default.
   heads-up check the Agent channel. Delivery stays once per change per surface
   and dismissal is unchanged. The heads-up also needs the org's usage warnings
   switch (`planLimitAgentHeadsUpEnabled`).
+- Machine notices on Email and Browser: when a notice is newly raised,
+  `deliverRaisedMachineNotice` sends the `machine_*` email kinds through
+  `sendGatedTransactionalEmail` to the person the notice is for (the grantee for
+  access warnings, the operator for misconfiguration and open shell), which also
+  sends the web push for accounts with Browser on.
 - App: preferences are stored and checked; native desktop delivery is a
   follow-up.
 
