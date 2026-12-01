@@ -840,12 +840,12 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 		}
 		process.on('SIGINT', onSignal)
 		process.on('SIGTERM', onSignal)
-		input.write(
-			`Starting ${context.name} (${context.ecid}) against ${input.apiUrl}${manager ? ` as a ${manager} service` : ''}.\n`,
+		log(
+			`Starting ${context.name} (${context.ecid}) against ${input.apiUrl}${manager ? ` as a ${manager} service` : ''}.`,
 		)
 		if (!manager && serviceManagerFor()) {
-			input.write(
-				'Tip: keep it running after reboots and crashes with: kody daemon install\n',
+			log(
+				'Tip: keep it running after reboots and crashes with: kody daemon install',
 			)
 		}
 		const statePath = servicePaths({
