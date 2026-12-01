@@ -1479,36 +1479,55 @@ async function dispatch(
 						packageRootForMocks = undefined
 					}
 				}
-				const result = local
-					? await (
-							await import('./local-execute.js')
-						).runLocalExecute({
-							code: args.code as string,
-							...(modulePath !== undefined ? { modulePath } : {}),
-							params: args.params,
-							conversationId: args.conversationId as string | undefined,
-							...(credentials !== undefined ? { credentials } : {}),
-							token:
-								mockToken ??
-								(await resolveLocalExecuteBearer({
-									tokenValues,
-									mcpUrl,
-									apiUrl,
-									purpose: 'execute --local',
-									...(org ? { org } : {}),
-								})),
+				const localToken = local
+					? (mockToken ??
+						(await resolveLocalExecuteBearer({
+							tokenValues,
+							mcpUrl,
 							apiUrl,
-							target,
+							purpose: 'execute --local',
 							...(org ? { org } : {}),
-							...(mockDepResolve ? { depResolve: mockDepResolve } : {}),
-							...(packageRootForMocks
-								? { packageRoot: packageRootForMocks }
-								: {}),
-							...(passthroughHosts.length > 0 ? { passthroughHosts } : {}),
-							allowPrivateNetwork:
-								parsed.values['allow-private-network'] === true,
-							onStatus: (message) => writeErr(`${message}\n`),
-						})
+						})))
+					: null
+				const runLocal = async () =>
+					await (
+						await import('./local-execute.js')
+					).runLocalExecute({
+						code: args.code as string,
+						...(modulePath !== undefined ? { modulePath } : {}),
+						params: args.params,
+						conversationId: args.conversationId as string | undefined,
+						...(credentials !== undefined ? { credentials } : {}),
+						token: localToken!,
+						apiUrl,
+						target,
+						...(org ? { org } : {}),
+						...(mockDepResolve ? { depResolve: mockDepResolve } : {}),
+						...(packageRootForMocks
+							? { packageRoot: packageRootForMocks }
+							: {}),
+						...(passthroughHosts.length > 0 ? { passthroughHosts } : {}),
+						allowPrivateNetwork:
+							parsed.values['allow-private-network'] === true,
+						onStatus: (message) => writeErr(`${message}\n`),
+					})
+				const result = localToken
+					? target === 'mock'
+						? await runLocal()
+						: await (
+								await import('./local-execute-run-record.js')
+							).withLocalExecuteRunRecord(
+								{
+									apiUrl,
+									token: localToken,
+									...(org ? { org } : {}),
+									...(typeof args.conversationId === 'string'
+										? { conversationId: args.conversationId }
+										: {}),
+									onWarning: (message) => writeErr(`${message}\n`),
+								},
+								runLocal,
+							)
 					: cloudToken
 						? await (
 								await import('./remote-execute.js')
