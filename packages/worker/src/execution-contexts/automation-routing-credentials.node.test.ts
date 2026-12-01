@@ -6,6 +6,10 @@
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -22,6 +26,7 @@ vi.mock('./flag.ts', async (importOriginal) => ({
 
 const orgId = 'org_acme'
 const operator = 'user_operator'
+const operatorId = personIdFromStored(operator)
 const now = '2026-11-06T00:00:00.000Z'
 
 function setup() {
@@ -60,10 +65,13 @@ function setup() {
 	return { env, leases }
 }
 
-const orgBinding = { org: { id: orgId, slug: 'acme' }, role: 'member' } as const
+const orgBinding = {
+	org: { id: ownerIdFromStored(orgId), slug: 'acme' },
+	role: 'member',
+} as const
 const enablement = {
 	id: 'enablement-1',
-	enabler: { userId: operator },
+	enabler: { userId: operatorId },
 	role: 'member',
 } as const
 const triggerSources = [
@@ -101,7 +109,7 @@ test('every trigger kind routed by the default chain or a named context leases i
 		for (const setting of [null, { context: 'ec_a' }] as const) {
 			const { env, leases } = setup()
 			const request = deriveRequestContext({
-				user: { userId: operator },
+				user: { userId: operatorId },
 				source,
 				orgBinding,
 			})
@@ -126,7 +134,7 @@ test('a run with no enablement leases none', async () => {
 	await route(
 		env,
 		deriveRequestContext({
-			user: { userId: operator },
+			user: { userId: operatorId },
 			source: { kind: 'session' },
 			orgBinding,
 		}),
