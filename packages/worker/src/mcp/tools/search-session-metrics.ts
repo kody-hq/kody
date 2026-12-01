@@ -3,9 +3,11 @@
  * the flag cohort of the session's ranked search:
  *
  * - `search_calls_per_session`: search calls (ranked and entity detail) in
- *   one conversation. Each MCP search point carries the running count as
- *   double19 and the cohort in blob6; a session's first call has
- *   double19 = 1, so calls divided by first calls is the per-session mean.
+ *   one conversation, counted from its first ranked search (which sets the
+ *   cohort). Each MCP search point carries the running count as double19
+ *   and the cohort in blob6; the first ranked call has double19 = 1, so
+ *   calls divided by first calls is the per-session mean. Entity calls
+ *   before any ranked search have no cohort and carry double19 = 0.
  * - `search_followup_entity_lookups`: a `search({ entity })` in the same
  *   conversation after a ranked `search({ query })`. Written as blob9
  *   (`followup`) on the entity point, and as the observe-only usage event
@@ -65,8 +67,9 @@ export function observeSearchSessionCall(input: {
 			: { searchCalls: 0, rankedCohort: null, lastSeenAtMs: nowMs }
 	const followupEntityLookup =
 		input.kind === 'entity' && current.rankedCohort !== null
+	const counted = input.kind === 'ranked' || current.rankedCohort !== null
 	const next: SearchSessionState = {
-		searchCalls: current.searchCalls + 1,
+		searchCalls: current.searchCalls + (counted ? 1 : 0),
 		rankedCohort:
 			input.kind === 'ranked'
 				? input.confidentMatchDetail

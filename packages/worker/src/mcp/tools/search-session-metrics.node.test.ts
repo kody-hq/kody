@@ -16,7 +16,7 @@ test('an entity lookup after a ranked search counts as a follow-up in that cohor
 	const base = { callerId: 'user-metrics', conversationId: 'conv-1' }
 	expect(
 		observeSearchSessionCall({ ...base, kind: 'entity', nowMs: 1 }),
-	).toEqual({ searchCalls: 1, cohort: null, followupEntityLookup: false })
+	).toEqual({ searchCalls: 0, cohort: null, followupEntityLookup: false })
 	expect(
 		observeSearchSessionCall({
 			...base,
@@ -24,10 +24,10 @@ test('an entity lookup after a ranked search counts as a follow-up in that cohor
 			confidentMatchDetail: true,
 			nowMs: 2,
 		}),
-	).toEqual({ searchCalls: 2, cohort: 'on', followupEntityLookup: false })
+	).toEqual({ searchCalls: 1, cohort: 'on', followupEntityLookup: false })
 	expect(
 		observeSearchSessionCall({ ...base, kind: 'entity', nowMs: 3 }),
-	).toEqual({ searchCalls: 3, cohort: 'on', followupEntityLookup: true })
+	).toEqual({ searchCalls: 2, cohort: 'on', followupEntityLookup: true })
 
 	expect(
 		observeSearchSessionCall({
@@ -44,7 +44,7 @@ test('an entity lookup after a ranked search counts as a follow-up in that cohor
 			kind: 'entity',
 			nowMs: 5,
 		}),
-	).toMatchObject({ searchCalls: 1, followupEntityLookup: false })
+	).toMatchObject({ searchCalls: 0, followupEntityLookup: false })
 })
 
 test('an idle session starts over', () => {
@@ -56,5 +56,5 @@ test('an idle session starts over', () => {
 			kind: 'entity',
 			nowMs: 31 * 60_000,
 		}),
-	).toEqual({ searchCalls: 1, cohort: null, followupEntityLookup: false })
+	).toEqual({ searchCalls: 0, cohort: null, followupEntityLookup: false })
 })
