@@ -2227,7 +2227,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				await this.env.APP_DB.prepare(
 					`UPDATE jobs
 					 SET last_run_status = ?, last_run_at = ?, updated_at = ?
-					 WHERE id = ? AND user_id = ?`,
+					 WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
 				)
 					.bind(jobStatus, nowIso, nowIso, jobId, parentHandle.userId)
 					.run()
