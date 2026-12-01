@@ -526,6 +526,43 @@ test('same-commit republish re-runs checks when stored checker version is stale'
 	expect(mockModule.recordPackageAppPublisher).not.toHaveBeenCalled()
 })
 
+test('publishing a drifted codemod ref without a requester preserves the app publisher', async () => {
+	setupPublish()
+	mockModule.runRepoChecks.mockResolvedValue(passingChecks)
+	let appPublisher: string | null = 'existing-publisher'
+	mockModule.recordPackageAppPublisher.mockImplementation(
+		async (input: unknown) => {
+			appPublisher = (input as { personId: string }).personId
+			return true
+		},
+	)
+	mockModule.recordPackageAppPublisherUnknown.mockImplementation(async () => {
+		appPublisher = null
+		return true
+	})
+
+	await publish({ branch: 'kody/codemod-test' })
+
+	expect(appPublisher).toBe('existing-publisher')
+	expect(mockModule.recordPackageAppPublisher).not.toHaveBeenCalled()
+	expect(mockModule.recordPackageAppPublisherUnknown).not.toHaveBeenCalled()
+})
+
+test('an explicitly unknown external publisher clears app publisher attribution', async () => {
+	setupPublish()
+	mockModule.runRepoChecks.mockResolvedValue(passingChecks)
+	let appPublisher: string | null = 'existing-publisher'
+	mockModule.recordPackageAppPublisherUnknown.mockImplementation(async () => {
+		appPublisher = null
+		return true
+	})
+
+	await publish({ requestedByUserId: null })
+
+	expect(appPublisher).toBeNull()
+	expect(mockModule.recordPackageAppPublisherUnknown).toHaveBeenCalled()
+})
+
 test('same-commit republish of an app reconciles its profile even when checks are current', async () => {
 	setupPublish()
 	mockModule.getSavedPackageById.mockResolvedValue({ hasApp: true })

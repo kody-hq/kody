@@ -98,20 +98,20 @@ const env = {
 	BUNDLE_ARTIFACTS_KV: { put: mocks.kvPut },
 } as unknown as Env
 
-function setup() {
+function setup(remoteRefs = refs) {
 	mocks.getSavedPackageByIdInAnyOrg.mockResolvedValue(savedPackage)
 	mocks.getEntitySourceById.mockResolvedValue(source)
 	mocks.inspectRemote.mockResolvedValue({
 		defaultBranch: 'main',
 		defaultBranchHead: mainHead,
-		refs,
+		refs: remoteRefs,
 		remote: 'https://artifacts.test/repo.git',
 		token: 'redacted',
 		workspace,
 		gitApi: { git: mocks.git, http: {} },
 	})
 	mocks.findPackageAppPusher.mockResolvedValue('pusher-person-1')
-	mocks.listArtifactServerRefs.mockResolvedValue(refs)
+	mocks.listArtifactServerRefs.mockResolvedValue(remoteRefs)
 	mocks.confirmRemoteRefAtCommit.mockResolvedValue(undefined)
 	mocks.revokeLongLivedArtifactsWriteTokens.mockResolvedValue({
 		checked: 3,
@@ -215,11 +215,79 @@ test('apply backs up refs, opens a pending request, and resets only the unchange
 		expect.objectContaining({
 			ref: `pending/${mainHead.slice(0, 12)}`,
 			remoteRef: `pending/${mainHead.slice(0, 12)}`,
-			force: true,
+			force: false,
 		}),
 	)
 	expect(mocks.confirmRemoteRefAtCommit).toHaveBeenCalledWith(
 		expect.objectContaining({ ref: 'main', commit: publishedCommit }),
+	)
+})
+
+test('apply reuses an existing pending branch when it already points at main head', async () => {
+	const pendingBranch = `pending/${mainHead.slice(0, 12)}`
+	setup([...refs, { ref: `refs/heads/${pendingBranch}`, oid: mainHead }])
+
+	const result = await migrateProtectedMainPackage({
+		env,
+		packageId,
+		dryRun: false,
+		openMergeRequest: mocks.openMergeRequest,
+	})
+
+	expect(result).toMatchObject({ outcome: 'migrated', pendingBranch })
+	expect(mocks.openMergeRequest).toHaveBeenCalledWith(
+		expect.objectContaining({ branch: pendingBranch, headCommit: mainHead }),
+	)
+	expect(mocks.git.branch).not.toHaveBeenCalledWith(
+		expect.objectContaining({ ref: pendingBranch }),
+	)
+	expect(mocks.git.push).not.toHaveBeenCalledWith(
+		expect.objectContaining({ ref: pendingBranch }),
+	)
+	expect(mocks.confirmRemoteRefAtCommit).toHaveBeenCalledWith(
+		expect.objectContaining({ ref: pendingBranch, commit: mainHead }),
+	)
+})
+
+test('apply chooses the next unused pending branch when earlier refs point elsewhere', async () => {
+	const pendingBranch = `pending/${mainHead.slice(0, 12)}`
+	const refsWithCollisions = [
+		...refs,
+		{ ref: `refs/heads/${pendingBranch}`, oid: 'c'.repeat(40) },
+		{ ref: `refs/heads/${pendingBranch}-2`, oid: 'd'.repeat(40) },
+	]
+	setup(refsWithCollisions)
+
+	const result = await migrateProtectedMainPackage({
+		env,
+		packageId,
+		dryRun: false,
+		openMergeRequest: mocks.openMergeRequest,
+	})
+
+	expect(result).toMatchObject({
+		outcome: 'migrated',
+		pendingBranch: `${pendingBranch}-3`,
+	})
+	expect(mocks.git.branch).toHaveBeenCalledWith(
+		expect.objectContaining({
+			ref: `${pendingBranch}-3`,
+			object: mainHead,
+			force: false,
+		}),
+	)
+	expect(mocks.git.push).toHaveBeenCalledWith(
+		expect.objectContaining({
+			ref: `${pendingBranch}-3`,
+			remoteRef: `${pendingBranch}-3`,
+			force: false,
+		}),
+	)
+	expect(mocks.git.push).not.toHaveBeenCalledWith(
+		expect.objectContaining({ ref: pendingBranch }),
+	)
+	expect(mocks.git.push).not.toHaveBeenCalledWith(
+		expect.objectContaining({ ref: `${pendingBranch}-2` }),
 	)
 })
 

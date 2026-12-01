@@ -811,7 +811,7 @@ test('an unchanged proposal rerun is a no-op and a moved published base refreshe
 	expect(mocks.openKodyPackageMergeRequest).toHaveBeenCalledTimes(2)
 })
 
-test('an unprotected drifted migration is published from its Kody branch', async () => {
+test('an unprotected drifted migration publishes from its Kody branch without changing the app publisher', async () => {
 	setupMocks()
 	const { env } = createEnv()
 	const pkg = savedPackage('pkg-drift')
@@ -843,6 +843,9 @@ test('an unprotected drifted migration is published from its Kody branch', async
 			requirePackageDocs: false,
 			enforceCredentialStamp: false,
 		}),
+	)
+	expect(mocks.publishFromExternalRef.mock.calls[0]?.[0]).not.toHaveProperty(
+		'requestedByUserId',
 	)
 	expect(mocks.openKodyPackageMergeRequest).toHaveBeenCalledTimes(1)
 	expect(mocks.syncArtifactSourceSnapshot).not.toHaveBeenCalled()

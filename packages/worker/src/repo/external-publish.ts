@@ -730,7 +730,7 @@ export async function publishFromExternalRef(input: {
 		restoringLiveTree: input.restoringLiveTree,
 		actorUserId: input.requestedByUserId ?? undefined,
 		actorProfileId: input.publisherRequest?.credential.profileId ?? null,
-		publisherUnknown: !input.requestedByUserId,
+		publisherUnknown: input.requestedByUserId === null,
 	})
 	return {
 		status: 'published',

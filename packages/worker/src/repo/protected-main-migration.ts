@@ -9,6 +9,24 @@ import { confirmRemoteRefAtCommit } from './confirm-remote-ref.ts'
 import { revokeLongLivedArtifactsWriteTokens } from './artifacts-tokens.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
+function selectPendingBranch(input: {
+	mainHead: string
+	refs: ReadonlyArray<{ ref: string; oid: string }>
+}) {
+	const baseBranch = `pending/${input.mainHead.slice(0, 12)}`
+	const refsByName = new Map(input.refs.map(({ ref, oid }) => [ref, oid]))
+	for (let suffix = 1; ; suffix += 1) {
+		const branch = suffix === 1 ? baseBranch : `${baseBranch}-${suffix}`
+		const existingCommit = refsByName.get(`refs/heads/${branch}`)
+		if (existingCommit === input.mainHead) {
+			return { branch, shouldPush: false }
+		}
+		if (existingCommit === undefined) {
+			return { branch, shouldPush: true }
+		}
+	}
+}
+
 export async function findProtectedMainOwnerPersonId(
 	db: D1Database,
 	ownerUserId: string,
@@ -131,7 +149,10 @@ export async function migrateProtectedMainPackage(input: {
 		return { ...base, ...detail, outcome: 'consistent' }
 	}
 	const shortSha = mainHead.slice(0, 12)
-	const pendingBranch = `pending/${shortSha}`
+	const { branch: pendingBranch, shouldPush } = selectPendingBranch({
+		mainHead,
+		refs: inspection.refs,
+	})
 	if (input.dryRun) {
 		return {
 			...base,
@@ -172,24 +193,26 @@ export async function migrateProtectedMainPackage(input: {
 	const { git, http } = inspection.gitApi
 	const workspace = inspection.workspace
 	const auth = buildArtifactsGitAuth({ token: inspection.token })
-	await git.branch({
-		fs: workspace.fs,
-		dir: workspace.dir,
-		ref: pendingBranch,
-		object: mainHead,
-		force: true,
-		checkout: true,
-	})
-	await git.push({
-		fs: workspace.fs,
-		http,
-		dir: workspace.dir,
-		remote: 'origin',
-		ref: pendingBranch,
-		remoteRef: pendingBranch,
-		force: true,
-		onAuth: () => auth,
-	})
+	if (shouldPush) {
+		await git.branch({
+			fs: workspace.fs,
+			dir: workspace.dir,
+			ref: pendingBranch,
+			object: mainHead,
+			force: false,
+			checkout: true,
+		})
+		await git.push({
+			fs: workspace.fs,
+			http,
+			dir: workspace.dir,
+			remote: 'origin',
+			ref: pendingBranch,
+			remoteRef: pendingBranch,
+			force: false,
+			onAuth: () => auth,
+		})
+	}
 	await confirmRemoteRefAtCommit({
 		remote: inspection.remote,
 		token: inspection.token,

@@ -1235,7 +1235,6 @@ async function processPackageForMode(input: {
 								credentialNeedsApproved: true,
 								requirePackageDocs: false,
 								enforceCredentialStamp: false,
-								requestedByUserId: input.savedPackage.userId,
 							}),
 					)
 					afterCommit =
