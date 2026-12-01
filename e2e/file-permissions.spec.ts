@@ -1,12 +1,13 @@
 import { test, expect } from '@playwright/test'
 import { build } from 'esbuild'
 import { resolve } from 'node:path'
+import { spacingTokenCss } from './design-token-css.ts'
 
 let script: string
 test.beforeAll(async () => {
 	const mock = `
-const file={id:'file',name:'Launch',mediaType:'application/vnd.kody.page+json',updatedAt:'2026-11-06T00:00:00Z',metadataVersion:0,accessMode:'inherit'};
-const state={file,access:{read:true,manage:!location.search.includes('readonly')},personal:false,direct:{collaborators:[],options:{everyone:{orgId:'org'},teams:[{id:'writers',name:'Writers'}],members:[{userId:'kent',username:'kent',displayName:'Kent'}]}},ancestors:location.search.includes('restrictedParent')?[{id:'private',name:'Private',restricted:true,grants:[]}]:[],invites:[],publicLinkEnabled:false};
+const file={id:'file',name:location.search.includes('asset')?'Launch.md':'Launch',mediaType:location.search.includes('asset')?'text/markdown':'application/vnd.kody.page+json',updatedAt:'2026-11-06T00:00:00Z',metadataVersion:0,accessMode:'inherit'};
+const state={file,access:{read:true,manage:!location.search.includes('readonly')},personal:false,direct:{collaborators:[],options:{everyone:{orgId:'org'},teams:[{id:'writers',name:'Writers'}],members:[{userId:'kent',username:'kent',displayName:'Kent'}]}},ancestors:location.search.includes('restrictedParent')?[{id:'private',name:'Private',restricted:true,grants:[]}]:location.search.includes('inherited')?[{id:'plans',name:'Plans',restricted:false,grants:[{grantId:'g1',kind:'member',label:'@sam',displayName:'Sam',preset:'contribute'},{grantId:'g2',kind:'team',label:'Platform',displayName:null,preset:'read'}]}]:[],invites:[],publicLinkEnabled:false};
 export async function readFilePermissions(){return structuredClone(state)}
 export async function configureFileAsset(){}
 export async function createSignedFileAsset(){return {href:"/signed-asset"}}
@@ -18,7 +19,7 @@ export async function setFilePublicLink({data}){state.publicLinkEnabled=data.ena
 `
 	const result = await build({
 		stdin: {
-			contents: `import React from 'react';import{createRoot}from'react-dom/client';import{QueryClient,QueryClientProvider}from'@tanstack/react-query';import Panel from './packages/worker/start/pages/file-permissions-panel.tsx';createRoot(document.getElementById('root')).render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><Panel item={{id:'file',name:'Launch',mediaType:'application/vnd.kody.page+json'}} orgSlug="team" onClose={()=>{}} onAccessChange={()=>{}}/></QueryClientProvider>)`,
+			contents: `import React from 'react';import{createRoot}from'react-dom/client';import{QueryClient,QueryClientProvider}from'@tanstack/react-query';import Panel from './packages/worker/start/pages/file-permissions-panel.tsx';createRoot(document.getElementById('root')).render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><Panel item={{id:'file',name:location.search.includes('asset')?'Launch.md':'Launch',mediaType:location.search.includes('asset')?'text/markdown':'application/vnd.kody.page+json'}} orgSlug="team" onClose={()=>{}} onAccessChange={()=>{}}/></QueryClientProvider>)`,
 			resolveDir: process.cwd(),
 			loader: 'tsx',
 		},
@@ -72,7 +73,7 @@ test.beforeEach(async ({ page }) => {
 				? { contentType: 'application/javascript', body: script }
 				: {
 						contentType: 'text/html',
-						body: '<!doctype html><html><body><div id="root"></div><script src="/app.js"></script></body></html>',
+						body: `<!doctype html><html><head><style>${spacingTokenCss}</style></head><body><div id="root"></div><script src="/app.js"></script></body></html>`,
 					},
 		),
 	)
@@ -86,60 +87,89 @@ test('one panel manages team grants, custom permissions, invitations, restrictio
 	await panel.getByRole('tab', { name: 'Details', exact: true }).click()
 	await expect(panel.getByText('Page', { exact: true })).toBeVisible()
 	await panel.getByRole('tab', { name: 'Sharing', exact: true }).click()
-	await panel
-		.getByRole('combobox', { name: 'Person or team', exact: true })
-		.fill('Wri')
+	const addPeople = panel.getByRole('combobox', {
+		name: 'Add people',
+		exact: true,
+	})
+	await addPeople.fill('Wri')
 	await panel.getByRole('option', { name: 'Writers', exact: true }).click()
-	await panel.getByRole('button', { name: 'Add', exact: true }).click()
-	await expect(
-		panel.getByLabel('Access for Writers', { exact: true }),
-	).toHaveValue('read')
-	await panel
-		.getByText('Custom permissions for Writers', { exact: true })
-		.click()
+	await panel.getByRole('button', { name: 'Share', exact: true }).click()
+	const writers = panel.getByLabel('Access for Writers', { exact: true })
+	await expect(writers).toHaveValue('read')
+	await writers.selectOption('customize')
 	await panel.getByRole('checkbox', { name: 'Comment', exact: true }).check()
 	await panel.getByRole('button', { name: 'Save custom permissions' }).click()
-	await expect(
-		panel.getByLabel('Access for Writers', { exact: true }),
-	).toHaveValue('custom')
-	await panel.getByRole('button', { name: 'Remove access for Writers' }).click()
-	await expect(
-		panel.getByLabel('Access for Writers', { exact: true }),
-	).toHaveCount(0)
-	await panel
-		.getByRole('combobox', { name: 'Person or team', exact: true })
-		.fill('Invite')
-	await panel
-		.getByRole('option', { name: 'Invite by email', exact: true })
+	await expect(writers).toHaveValue('custom')
+	await writers.selectOption('remove')
+	await expect(writers).toHaveCount(0)
+	await addPeople.fill('outside@example.com')
+	await page
+		.getByRole('option', { name: 'Invite outside@example.com', exact: true })
 		.click()
-	await panel.getByLabel('Collaborator email').fill('outside@example.com')
-	await panel
-		.getByRole('button', { name: 'Create invite', exact: true })
-		.click()
+	await panel.getByRole('button', { name: 'Share', exact: true }).click()
 	await expect(
-		panel.getByText('Pending invitation', { exact: true }),
+		panel.getByText('Pending: outside@example.com', { exact: true }),
 	).toBeVisible()
 	await expect(
 		panel.getByLabel('Invitation link', { exact: true }),
 	).toHaveValue('https://permissions.test/files/invites/test')
-	await panel.getByRole('button', { name: 'Revoke', exact: true }).click()
-	await expect(
-		panel.getByText('Pending invitation', { exact: true }),
-	).toHaveCount(0)
 	await panel
-		.getByRole('combobox', { name: 'General access', exact: true })
-		.selectOption('restricted')
-	await expect(
-		panel.getByRole('combobox', { name: 'General access', exact: true }),
-	).toHaveValue('restricted')
-	await panel
-		.getByRole('button', { name: 'Create public link', exact: true })
+		.getByRole('button', { name: 'Revoke invitation for outside@example.com' })
 		.click()
+	await expect(panel.getByText('Pending: outside@example.com')).toHaveCount(0)
+	const generalAccess = panel.getByRole('combobox', {
+		name: 'General access',
+		exact: true,
+	})
+	await expect(generalAccess.locator('option')).toHaveText([
+		'Inherit access from Files',
+		'Only people and teams added here',
+	])
+	await generalAccess.selectOption('restricted')
+	await expect(generalAccess).toHaveValue('restricted')
+	const publicLink = panel.getByRole('switch', {
+		name: 'Public link',
+		exact: true,
+	})
+	await expect(publicLink).toHaveAttribute('aria-checked', 'false')
+	await expect(panel.getByText('Anyone with the link can view')).toBeVisible()
+	await publicLink.click()
 	await expect(panel.getByLabel('Public link URL')).toHaveValue(
 		'https://permissions.test/shared-files/test/token',
 	)
-	await panel.getByRole('button', { name: 'Revoke', exact: true }).click()
-	await expect(panel.getByText('Not public', { exact: true })).toBeVisible()
+	await panel.getByRole('button', { name: 'Replace public link' }).click()
+	await panel.getByRole('button', { name: 'Replace link', exact: true }).click()
+	await expect(panel.getByLabel('Public link URL')).toBeVisible()
+	await publicLink.click()
+	await expect(publicLink).toHaveAttribute('aria-checked', 'false')
+	await expect(panel.getByLabel('Public link URL')).toHaveCount(0)
+})
+
+test('inherited access and asset URLs stay collapsed until opened', async ({
+	page,
+}) => {
+	await page.goto('https://permissions.test/?inherited&asset')
+	const panel = page.getByRole('dialog')
+	await expect(
+		panel
+			.getByRole('combobox', { name: 'General access', exact: true })
+			.locator('option')
+			.first(),
+	).toHaveText('Inherit access from Plans')
+	const inherited = panel.getByText('Inherited from Plans (2 people and teams)')
+	await expect(inherited).toBeVisible()
+	const sam = panel.getByRole('listitem').filter({ hasText: 'Sam' })
+	await expect(sam).toBeHidden()
+	await inherited.click()
+	await expect(sam).toBeVisible()
+	await expect(sam).toContainText('Can edit')
+	await expect(panel.getByLabel('Public cache lifetime')).toBeHidden()
+	await panel.getByText('Advanced: asset URLs', { exact: true }).click()
+	await expect(panel.getByLabel('Public cache lifetime')).toBeVisible()
+	await panel.getByRole('button', { name: 'Create signed URL' }).click()
+	await expect(panel.getByLabel('Signed asset URL')).toHaveValue(
+		'https://permissions.test/signed-asset',
+	)
 })
 
 test('restricted parents block public links and read-only viewers cannot edit permissions', async ({
@@ -147,7 +177,7 @@ test('restricted parents block public links and read-only viewers cannot edit pe
 }) => {
 	await page.goto('https://permissions.test/?restrictedParent')
 	await expect(
-		page.getByRole('button', { name: 'Create public link', exact: true }),
+		page.getByRole('switch', { name: 'Public link', exact: true }),
 	).toBeDisabled()
 	await expect(
 		page.getByText('A grant here cannot bypass', { exact: false }),
@@ -157,9 +187,7 @@ test('restricted parents block public links and read-only viewers cannot edit pe
 		page.getByRole('combobox', { name: 'General access', exact: true }),
 	).toBeDisabled()
 	await expect(
-		page.getByRole('button', { name: 'Create public link', exact: true }),
+		page.getByRole('switch', { name: 'Public link', exact: true }),
 	).toHaveCount(0)
-	await expect(page.getByLabel('Person or team', { exact: true })).toHaveCount(
-		0,
-	)
+	await expect(page.getByLabel('Add people', { exact: true })).toHaveCount(0)
 })
