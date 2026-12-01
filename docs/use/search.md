@@ -140,9 +140,10 @@ marked, and only when its hybrid lead is at least 0.25. Every mark must also
 contain each meaningful query word in its own name, title, or search text. When
 you omit `maxResponseSize`, exact-match detail gets its own budget of 8,000
 characters beside the 4,000-character ranked list, so it never trims ranked
-matches. Pass `maxResponseSize` to cap the whole response: detail then fits in
-half of that cap and can push lower-ranked matches out, so raise the cap when
-you need both. Marking never changes which results appear or their order.
+matches. Pass `maxResponseSize` to cap the ranked text, detail included: detail
+then fits in half of that cap and can push lower-ranked matches out, so raise
+the cap when you need both. Marking never changes which results appear or their
+order.
 
 `telemetry.jevRerank` also reports `hybridTopGap`, `necessityReason`, and
 `items` (each kept item's entity kind, Jev `score`, `confidence`, and
