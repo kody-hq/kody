@@ -940,6 +940,7 @@ export function RecordTable(props: RecordTableProps) {
 				]}
 			>
 				<div
+					data-joined=""
 					css={[
 						paneCss,
 						virtualMode && {

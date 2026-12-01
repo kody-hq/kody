@@ -47,7 +47,7 @@
 		"kody-custom/no-nonretryable-error-name": "error",
 		"kody-custom/no-oversized-guide-section": "error",
 		"kody-custom/no-raw-button-style": "error",
-		"kody-custom/prefer-shared-button": "off",
+		"kody-custom/prefer-shared-button": "warn",
 		"kody-custom/prefer-spacing-tokens": "error",
 		"kody-custom/no-bare-effect": "error",
 		"kody-custom/no-raw-dialog": "error",
