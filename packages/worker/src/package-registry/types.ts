@@ -559,9 +559,16 @@ function absoluteHttpsUrlSchema(field: string) {
 			(value) => {
 				if (!URL.canParse(value)) return false
 				const url = new URL(value)
-				return url.protocol === 'https:' && !url.username && !url.password
+				return (
+					url.protocol === 'https:' &&
+					!url.username &&
+					!url.password &&
+					!url.hash
+				)
 			},
-			{ message: `verification.${field} must be an absolute https URL.` },
+			{
+				message: `verification.${field} must be an absolute https URL without credentials or a fragment.`,
+			},
 		)
 }
 
