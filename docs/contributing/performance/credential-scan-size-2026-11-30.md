@@ -36,9 +36,9 @@ Local run on the Cloud Agent VM (Node 26):
 
 What the numbers say:
 
-- Cost is linear in syntax nodes. The scan spends about 32 to 18 ms of CPU per
-  thousand nodes from 250 KiB to 2 MiB, and parsing and the walk each take about
-  half of it.
+- Cost is linear in syntax nodes. The scan spends about 31 to 17 ms of CPU per
+  thousand nodes from 250 KiB to 2 MiB. The walk takes about 40 percent of it
+  and parsing the rest.
 - The 4 MiB module is refused by the 450,000 node cap
   (`credentialScanMaxAstNodes`) before any credential walk runs. The refusal
   still parses the tree to count nodes, so it costs a few seconds of CPU, but it
