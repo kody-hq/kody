@@ -39,6 +39,7 @@ import {
 	registerTransactionalEmailDelivery,
 	transactionalEmailDestinationVerificationKind,
 } from './verification-delivery.ts'
+import { isNotificationEnabled } from '#worker/notifications/preferences.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 /**
@@ -489,6 +490,15 @@ async function sendDestinationVerificationEmail(input: {
 		})
 		if (!gate.allowed) {
 			throw new Error(gate.message)
+		}
+		if (
+			!(await isNotificationEnabled(input.env.APP_DB, {
+				userId: account.stableUserId,
+				kind: 'email_destination',
+				channel: 'email',
+			}))
+		) {
+			throw new Error('Send-from address verification email is turned off.')
 		}
 
 		const sendResult = await sendViaCloudflareEmailProvider({
