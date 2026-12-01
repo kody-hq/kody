@@ -22,7 +22,7 @@ import {
 	sectionTitleCss,
 	stackedPageCss,
 } from '#universal/styles/style-primitives.ts'
-import { spacing } from '#universal/styles/tokens.ts'
+import { mq, spacing } from '#universal/styles/tokens.ts'
 import { Button } from '../components/button.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import type { DesktopDownloadPageData } from '../server/desktop-download-page.ts'
@@ -132,7 +132,7 @@ function Recommendation({
 					</Button>
 				)}
 			</div>
-			<p css={[descriptionCss, lineCss]}>
+			<p css={[descriptionCss, alternativeLineCss]}>
 				{other ? (
 					<>
 						{desktopArchName(other)} {desktopPlatformNames[platform]}?{' '}
@@ -141,7 +141,7 @@ function Recommendation({
 							reloadDocument
 							data-testid="desktop-download-other"
 						>
-							Download the {desktopArchName(other)} build
+							Get the {desktopArchName(other)} build
 						</TextLink>
 					</>
 				) : (
@@ -153,6 +153,12 @@ function Recommendation({
 }
 
 const lineCss = { minHeight: '1lh' }
+// The alternative wraps on phones for the longer architecture names, so it
+// always holds two lines there.
+const alternativeLineCss = {
+	minHeight: '1lh',
+	[mq.mobile]: { minHeight: '2lh' },
+}
 
 type ArchitectureHint = { arch: DesktopArch | null }
 let architectureHint: ArchitectureHint | null = null
