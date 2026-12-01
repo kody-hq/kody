@@ -5,7 +5,6 @@ import { loadVapidKeys, sendWebPush } from './web-push.ts'
 
 export type BrowserPushEnv = {
 	APP_DB: D1Database
-	COOKIE_SECRET?: string
 	VAPID_PRIVATE_KEY?: string
 	VAPID_SUBJECT?: string
 }

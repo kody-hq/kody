@@ -395,6 +395,15 @@ Required Worker configuration for MCP OAuth OpenID Connect ID tokens (RS256):
 
 Public JWKS is derived from the private key at `/.well-known/jwks.json`.
 
+## Browser web push (VAPID)
+
+- `VAPID_PRIVATE_KEY`: base64url 32-byte P-256 private scalar that signs web
+  push requests (RFC 8292). Production syncs it from the GitHub Actions secret
+  of the same name. Each preview deploy generates a fresh one. Unset means
+  browser push is off. Generate one with
+  `openssl rand 32 | basenc --base64url | tr -d '='`.
+- `VAPID_SUBJECT` (optional): `mailto:` or `https:` contact sent with each push.
+
 ## Saved-secret encryption (`SECRET_STORE_KEY`)
 
 Required Worker secret used to derive the AES-GCM key for encrypting saved

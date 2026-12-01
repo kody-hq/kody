@@ -216,16 +216,13 @@ test('VAPID headers carry an ES256 JWT for the push origin that verifies with th
 	).toBe(true)
 })
 
-test('VAPID keys come from the configured secret, else a stable COOKIE_SECRET derivation', async () => {
+test('VAPID keys come only from the configured secret', async () => {
 	expect(await loadVapidKeys({})).toBeNull()
+	expect(await loadVapidKeys({ VAPID_PRIVATE_KEY: '  ' })).toBeNull()
 	const configured = await loadVapidKeys({
 		VAPID_PRIVATE_KEY: rfc.senderPrivate,
-		COOKIE_SECRET: 'ignored',
 	})
 	expect(configured?.publicKey).toBe(rfc.senderPublic)
-	const derived = await loadVapidKeys({ COOKIE_SECRET: 'preview-secret' })
-	const again = await loadVapidKeys({ COOKIE_SECRET: 'preview-secret' })
-	expect(derived?.publicKey).toBe(again?.publicKey)
-	expect(base64UrlDecode(derived!.publicKey).length).toBe(65)
+	expect(base64UrlDecode(configured!.publicKey).length).toBe(65)
 	await expect(importVapidKeys(new Uint8Array(31))).rejects.toThrow('32 bytes')
 })

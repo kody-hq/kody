@@ -275,9 +275,9 @@ export const EnvSchema = object({
 	// Unset derives one key from COOKIE_SECRET.
 	PACKAGE_APP_TICKET_KEYS: optionalPackageAppTicketKeysSchema,
 	// Web push VAPID signing key: base64url of a 32-byte P-256 private scalar.
-	// The public key is derived from it. Unset derives one from COOKIE_SECRET
-	// (preview, tests, local dev). Rotating it drops existing browser
-	// subscriptions: docs/contributing/secret-rotation.md.
+	// The public key is derived from it. Unset turns browser push off.
+	// Rotating it drops existing browser subscriptions:
+	// docs/contributing/secret-rotation.md.
 	VAPID_PRIVATE_KEY: optionalNonEmptyStringSchema,
 	// VAPID `sub` contact (mailto: or https: URL). Defaults to support mail.
 	VAPID_SUBJECT: optionalNonEmptyStringSchema,

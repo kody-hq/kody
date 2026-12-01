@@ -79,33 +79,14 @@ export async function importVapidKeys(
 }
 
 /**
- * VAPID keys from `VAPID_PRIVATE_KEY` (base64url 32-byte scalar), or derived
- * from `COOKIE_SECRET` under a purpose label when it is unset, which is what
- * preview, tests, and local dev use.
+ * VAPID keys from the `VAPID_PRIVATE_KEY` Worker secret (base64url 32-byte
+ * P-256 scalar). Browser push is off when it is unset.
  */
 export async function loadVapidKeys(env: {
 	VAPID_PRIVATE_KEY?: string
-	COOKIE_SECRET?: string
 }): Promise<VapidKeys | null> {
 	const configured = env.VAPID_PRIVATE_KEY?.trim()
-	if (configured) return importVapidKeys(base64UrlDecode(configured))
-	const cookieSecret = env.COOKIE_SECRET?.trim()
-	if (!cookieSecret) return null
-	const hmacKey = await crypto.subtle.importKey(
-		'raw',
-		encoder.encode(cookieSecret),
-		{ name: 'HMAC', hash: 'SHA-256' },
-		false,
-		['sign'],
-	)
-	const scalar = new Uint8Array(
-		await crypto.subtle.sign(
-			'HMAC',
-			hmacKey,
-			encoder.encode('kody-web-push-vapid-v1'),
-		),
-	)
-	return importVapidKeys(scalar)
+	return configured ? importVapidKeys(base64UrlDecode(configured)) : null
 }
 
 async function hmac(

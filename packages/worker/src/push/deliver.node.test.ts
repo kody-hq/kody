@@ -48,7 +48,12 @@ async function setup() {
 		...(await browserKeys()),
 		label: 'Firefox on Android',
 	})
-	const env = { APP_DB: db, COOKIE_SECRET: 'test-cookie-secret' }
+	const env = {
+		APP_DB: db,
+		VAPID_PRIVATE_KEY: base64UrlEncode(
+			crypto.getRandomValues(new Uint8Array(32)),
+		),
+	}
 	const fetchImpl = vi.fn(
 		async (_url: RequestInfo | URL, _init?: RequestInit) =>
 			new Response(null, { status: 201 }),
