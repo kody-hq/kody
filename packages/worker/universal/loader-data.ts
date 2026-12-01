@@ -1940,6 +1940,13 @@ type PackageWebhookVerification =
 			profile?: 'standard-webhooks'
 	  }
 	| { type: 'url-secret' }
+	| {
+			type: 'oidc-jwt'
+			issuer: string
+			jwksUrl: string
+			audience: string
+			email?: string
+	  }
 	| null
 
 type PackageWebhookReplay = {

@@ -2110,3 +2110,186 @@ test('a GitHub ping to the URL webhookUrlApply registered for a team-org package
 		status: 'success',
 	})
 })
+
+test('oidc-jwt verification checks the bearer JWT before the export runs and never falls back to the URL secret', async () => {
+	const userId = await setupOwnerWithWebhooks(['pubsub-push'])
+	const issuer = 'https://idp.acme.dev'
+	const audience = 'https://hooks.acme.dev/pubsub-push'
+	const jwksUrl = 'https://idp.acme.dev/ingress-test/jwks.json'
+	declareWebhook({
+		name: 'pubsub-push',
+		verification: {
+			type: 'oidc-jwt',
+			issuer,
+			jwksUrl,
+			audience,
+			email: 'push-sender@acme.dev',
+		},
+	})
+
+	const generate = async () =>
+		(await crypto.subtle.generateKey(
+			{
+				name: 'RSASSA-PKCS1-v1_5',
+				modulusLength: 2048,
+				publicExponent: new Uint8Array([1, 0, 1]),
+				hash: 'SHA-256',
+			},
+			true,
+			['sign', 'verify'],
+		)) as CryptoKeyPair
+	const signer = await generate()
+	const forger = await generate()
+	const publicJwk = await crypto.subtle.exportKey('jwk', signer.publicKey)
+	const base64Url = (input: string | ArrayBuffer) => {
+		const bytes =
+			typeof input === 'string'
+				? new TextEncoder().encode(input)
+				: new Uint8Array(input)
+		let binary = ''
+		for (const byte of bytes) binary += String.fromCharCode(byte)
+		return btoa(binary)
+			.replace(/\+/g, '-')
+			.replace(/\//g, '_')
+			.replace(/=+$/, '')
+	}
+	const nowSeconds = Math.floor(Date.now() / 1000)
+	const mint = async (
+		claims: Record<string, unknown> = {},
+		{
+			key = signer.privateKey,
+			header = {},
+		}: { key?: CryptoKey; header?: Record<string, unknown> } = {},
+	) => {
+		const signingInput = `${base64Url(JSON.stringify({ alg: 'RS256', kid: 'acme-1', typ: 'JWT', ...header }))}.${base64Url(
+			JSON.stringify({
+				iss: issuer,
+				aud: audience,
+				iat: nowSeconds,
+				exp: nowSeconds + 3600,
+				email: 'push-sender@acme.dev',
+				email_verified: true,
+				...claims,
+			}),
+		)}`
+		const signature = await crypto.subtle.sign(
+			'RSASSA-PKCS1-v1_5',
+			key,
+			new TextEncoder().encode(signingInput),
+		)
+		return `${signingInput}.${base64Url(signature)}`
+	}
+	const jwksFetch = vi.fn(
+		async () =>
+			new Response(
+				JSON.stringify({
+					keys: [{ ...publicJwk, kid: 'acme-1', alg: 'RS256', use: 'sig' }],
+				}),
+				{ headers: { 'cache-control': 'public, max-age=3600' } },
+			),
+	)
+	const originalFetch = globalThis.fetch
+	vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+		String(input instanceof Request ? input.url : input) === jwksUrl
+			? jwksFetch()
+			: originalFetch(input, init),
+	)
+	try {
+		const body = JSON.stringify({ message: { data: 'e30=' } })
+		const deliver = async (authorization?: string) =>
+			await statusOf('pubsub-push', {
+				body,
+				unsigned: true,
+				headers: authorization ? { authorization } : {},
+			})
+
+		expect(await deliver(`Bearer ${await mint()}`)).toBe(202)
+		expect(mocks.enqueueWebhookDispatch).toHaveBeenCalledTimes(1)
+		expect(enqueued(0).params.request.body).toBe(body)
+		expect(enqueued(0).params.request.headers).not.toHaveProperty(
+			'authorization',
+		)
+
+		const signature = (await mint()).split('.')[2]!
+		const rejected: Array<[string, string | undefined]> = [
+			['oidc_missing_token', undefined],
+			['oidc_missing_token', 'Basic dXNlcjpwYXNz'],
+			['oidc_malformed_token', 'Bearer not.a.jwt'],
+			[
+				'oidc_invalid_signature',
+				`Bearer ${await mint({}, { key: forger.privateKey })}`,
+			],
+			['oidc_expired', `Bearer ${await mint({ exp: nowSeconds - 600 })}`],
+			['oidc_not_yet_valid', `Bearer ${await mint({ nbf: nowSeconds + 600 })}`],
+			[
+				'oidc_wrong_audience',
+				`Bearer ${await mint({ aud: 'https://hooks.acme.dev/other' })}`,
+			],
+			[
+				'oidc_wrong_issuer',
+				`Bearer ${await mint({ iss: 'https://evil.acme.dev' })}`,
+			],
+			[
+				'oidc_email_mismatch',
+				`Bearer ${await mint({ email: 'someone@acme.dev' })}`,
+			],
+			[
+				'oidc_email_unverified',
+				`Bearer ${await mint({ email_verified: false })}`,
+			],
+			[
+				'oidc_unsupported_alg',
+				`Bearer ${base64Url(JSON.stringify({ alg: 'HS256', kid: 'acme-1' }))}.${base64Url(JSON.stringify({ iss: issuer, aud: audience, exp: nowSeconds + 60 }))}.${signature}`,
+			],
+			[
+				'oidc_unsupported_alg',
+				`Bearer ${base64Url(JSON.stringify({ alg: 'none', kid: 'acme-1' }))}.${base64Url(JSON.stringify({ iss: issuer, aud: audience, exp: nowSeconds + 60 }))}.${signature}`,
+			],
+		]
+		for (const [, authorization] of rejected) {
+			expect(await deliver(authorization)).toBe(401)
+		}
+		expect(mocks.enqueueWebhookDispatch).toHaveBeenCalledTimes(1)
+		expect(mocks.invokePackageExport).not.toHaveBeenCalled()
+		expect(
+			(await listDeliveries(userId, 'pubsub-push'))
+				.filter((run) => run.status === 'error')
+				.map((run) => run.errorMessage)
+				.sort(),
+		).toEqual(rejected.map(([error]) => error).sort())
+		expect(
+			consoleInfo.mock.calls.filter(
+				([message]) => message === 'webhook-url-secret-only-authenticated',
+			),
+		).toEqual([])
+		expect(jwksFetch).toHaveBeenCalledTimes(1)
+
+		// The URL secret still gates the route: a valid JWT on a wrong URL is 404.
+		expect(
+			await statusOf('pubsub-push', {
+				body,
+				unsigned: true,
+				urlSecret: 'wrong',
+				headers: { authorization: `Bearer ${await mint()}` },
+			}),
+		).toBe(404)
+
+		declareWebhook({
+			name: 'pubsub-push',
+			responseMode: 'sync',
+			verification: { type: 'oidc-jwt', issuer, jwksUrl, audience },
+		})
+		const sync = await sendWebhook('pubsub-push', {
+			body,
+			unsigned: true,
+			headers: { authorization: `Bearer ${await mint()}` },
+		})
+		expect(sync.status).toBe(200)
+		expect(mocks.invokePackageExport).toHaveBeenCalledTimes(1)
+		expect(invoked(-1).params.request.headers).not.toHaveProperty(
+			'authorization',
+		)
+	} finally {
+		vi.unstubAllGlobals()
+	}
+})

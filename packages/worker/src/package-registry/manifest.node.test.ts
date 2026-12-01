@@ -1335,3 +1335,50 @@ test('parseAuthoredPackageJson authoring refuses leaves that break the per-app h
 		parse(`@twelve-chars/${tooLong}`, app, { mode: 'published' }).kody.id,
 	).toBe(tooLong)
 })
+
+test('oidc-jwt verification validates at publish and projects as its own scheme', () => {
+	const pushExports = { exports: { './push': './src/push.ts' } }
+	const pushHook = (verification: Record<string, unknown>) => ({
+		webhooks: [{ name: 'push', export: './push', verification }],
+	})
+	const oidc = {
+		type: 'oidc-jwt',
+		issuer: 'https://idp.acme.dev',
+		jwksUrl: 'https://idp.acme.dev/.well-known/jwks.json',
+		audience: 'https://hooks.acme.dev/pubsub-push',
+		email: 'push-sender@acme.dev',
+	}
+	const parsed = parse('@acme/pubsub-push', pushHook(oidc), pushExports)
+	expect(parsed.kody.webhooks?.[0]?.verification).toEqual(oidc)
+	expect(buildPackageSearchProjection(parsed).webhooks).toEqual([
+		{
+			...webhookDefaults,
+			name: 'push',
+			exportName: './push',
+			verification: oidc,
+		},
+	])
+	const { email: _email, ...withoutEmail } = oidc
+	expect(
+		parse('@acme/pubsub-push', pushHook(withoutEmail), pushExports).kody
+			.webhooks?.[0]?.verification,
+	).toEqual(withoutEmail)
+
+	const rejects = (verification: Record<string, unknown>) =>
+		expect(() =>
+			parse('@acme/pubsub-push', pushHook(verification), pushExports),
+		).toThrow(/verification/)
+	rejects({ ...oidc, issuer: undefined })
+	rejects({ ...oidc, jwksUrl: undefined })
+	rejects({ ...oidc, audience: undefined })
+	rejects({ ...oidc, issuer: 'http://idp.acme.dev' })
+	rejects({ ...oidc, issuer: 'idp.acme.dev' })
+	rejects({ ...oidc, audience: 'pubsub-push' })
+	rejects({ ...oidc, jwksUrl: 'http://idp.acme.dev/jwks' })
+	rejects({ ...oidc, jwksUrl: 'https://user:pass@idp.acme.dev/jwks' })
+	rejects({ ...oidc, email: 'not-an-email' })
+	rejects({ ...oidc, email: '' })
+	rejects({ ...oidc, claims: { sub: '123' } })
+	rejects({ ...oidc, header: 'x-token' })
+	rejects({ ...oidc, type: 'google-oidc' })
+})
