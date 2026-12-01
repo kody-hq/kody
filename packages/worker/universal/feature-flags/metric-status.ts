@@ -6,7 +6,7 @@ export const minMetricCohortUsers = 10
 
 export type MetricKind = 'on-track' | 'behind' | 'not-enough-data' | 'no-metric'
 
-export type MetricComparisonMode = 'none' | 'on-vs-off' | 'target'
+type MetricComparisonMode = 'none' | 'on-vs-off' | 'target'
 
 export type MetricView = {
 	kind: MetricKind
@@ -41,7 +41,7 @@ export function formatMetricMeasureLabel(
 	}
 }
 
-export function cohortMeasureValue(
+function cohortMeasureValue(
 	measure: FeatureFlagSuccessMetricMeasure,
 	cohort: FeatureFlagMetricCohort,
 ): number | null {
@@ -58,7 +58,7 @@ export function cohortMeasureValue(
 	}
 }
 
-export function formatCohortMeasure(
+function formatCohortMeasure(
 	measure: FeatureFlagSuccessMetricMeasure,
 	value: number | null,
 ): string {
