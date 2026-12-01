@@ -868,7 +868,6 @@ test('runs get the grant egress from welcome, re-applied on grant.update', async
 		serverKeys,
 		signal: abort.signal,
 		WebSocketImpl: ServerSocket as unknown as typeof WebSocket,
-		maxConcurrent: 2,
 		execute: async (run: Parameters<ContextRunExecutor>[0]) => {
 			seen.push(run.egress)
 			if (seen.length === 2) setTimeout(() => abort.abort(), 20)
@@ -996,7 +995,7 @@ export default async function main(p) {
 	assert.equal(existsSync(join(outside, 'nope.txt')), false)
 })
 
-test('runs up to the grant-capped concurrency at once and report a timing breakdown', async () => {
+test('runs up to the grant concurrency at once and report a timing breakdown', async () => {
 	SilentSocket.instances = []
 	const now = Date.now()
 	const runRequest = (runId: string) => ({
@@ -1041,7 +1040,6 @@ test('runs up to the grant-capped concurrency at once and report a timing breakd
 		serverKeys,
 		signal: abort.signal,
 		WebSocketImpl: ServerSocket as unknown as typeof WebSocket,
-		maxConcurrent: 4,
 		execute: async (_run: Parameters<ContextRunExecutor>[0]) => {
 			inFlight += 1
 			peak = Math.max(peak, inFlight)

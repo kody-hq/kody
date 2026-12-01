@@ -894,16 +894,11 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 		name: 'daemon',
 		summary:
 			'Run the execution-context daemon, or manage its background service',
-		usage: [
-			'kody daemon [--context <ec id>] [--max-concurrent <n>]',
-			'kody daemon <command> [flags]',
-		],
-		flags: [
-			ecContextFlag,
-			['--max-concurrent <n>', 'Runs at once (foreground daemon)'],
-		],
+		usage: ['kody daemon [--context <ec id>]', 'kody daemon <command> [flags]'],
+		flags: [ecContextFlag],
 		notes: [
 			'With no command, runs the daemon in the foreground until Ctrl-C.',
+			'Kody sets how many runs the daemon takes at once (kody daemon config set max-concurrent <n>, default 2); a change applies live, with no restart.',
 			'The service is systemd --user on Linux (and WSL with systemd), a LaunchAgent on macOS, and a Task Scheduler logon task on Windows.',
 		],
 		subcommands: [
@@ -911,11 +906,10 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 				name: 'install',
 				summary: 'Install the daemon as a per-user background service',
 				usage: [
-					'kody daemon install [--context <ec id>] [--max-concurrent <n>] [--env KEY=VALUE]... [--key-storage keyring|file] [--yes]',
+					'kody daemon install [--context <ec id>] [--env KEY=VALUE]... [--key-storage keyring|file] [--yes]',
 				],
 				flags: [
 					ecContextFlag,
-					['--max-concurrent <n>', 'Runs at once'],
 					[
 						'--env KEY=VALUE',
 						'Set a service environment variable (repeatable; saved like `kody daemon env set`)',
@@ -1057,7 +1051,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 						],
 						flags: [ecContextFlag, jsonFlag],
 						notes: [
-							'max-concurrent is a server limit and works while the machine is offline; auto-update needs the daemon online.',
+							'max-concurrent is how many runs the daemon takes at once. Kody stores it, so it works while the machine is offline, and a running daemon applies it live with no restart; runs in flight keep running. auto-update needs the daemon online.',
 						],
 					},
 				],

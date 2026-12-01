@@ -79,7 +79,10 @@ export type ServiceCommandEnv = {
 export function terminalConfirm() {
 	if (!process.stdin.isTTY || !process.stdout.isTTY) return null
 	return async (question: string, defaultYes: boolean) => {
-		const rl = createInterface({ input: process.stdin, output: process.stdout })
+		const rl = createInterface({
+			input: process.stdin,
+			output: process.stdout,
+		})
 		try {
 			const answer = await new Promise<string>((resolve) =>
 				rl.question(`${question} ${defaultYes ? '[Y/n]' : '[y/N]'} `, (line) =>
@@ -198,13 +201,6 @@ function isRoot(env: ServiceCommandEnv) {
 	return env.isRoot ?? process.getuid?.() === 0
 }
 
-export function maxConcurrentInUnit(text: string | null) {
-	const match = text?.match(
-		/--max-concurrent(?:"?\s+"?|'\s+'|<\/string>\s*<string>)(\d+)/,
-	)
-	return match ? Number(match[1]) : undefined
-}
-
 function readText(path: string) {
 	try {
 		return readFileSync(path, 'utf8')
@@ -217,12 +213,10 @@ function expectedUnit(
 	env: ServiceCommandEnv,
 	ecid: string,
 	manager: ServiceManager,
-	maxConcurrent?: number,
 ) {
 	const paths = servicePaths({ apiUrl: env.apiUrl, ecid, manager })
 	const existing = readText(paths.unitPath)
 	const context = readStoredContext(env.apiUrl, ecid)
-	const concurrent = maxConcurrent ?? maxConcurrentInUnit(existing)
 	const envPlan = serviceEnvPlan({
 		existing,
 		configured: readServiceEnvSync(),
@@ -243,7 +237,6 @@ function expectedUnit(
 			apiUrl: env.apiUrl,
 			program: program(env),
 			paths,
-			...(concurrent === undefined ? {} : { maxConcurrent: concurrent }),
 			...(env.platform ? { platform: env.platform } : {}),
 		}),
 	}
@@ -329,7 +322,7 @@ async function ensureServiceKey(
 
 export async function installDaemonService(
 	env: ServiceCommandEnv,
-	input: { ecid: string; maxConcurrent?: number; keyStorage?: string },
+	input: { ecid: string; keyStorage?: string },
 ) {
 	const manager = serviceManagerFor(env.platform)
 	if (!manager) throw new Error(unsupportedPlatformMessage)
@@ -346,12 +339,7 @@ export async function installDaemonService(
 		)
 	}
 	await ensureServiceKey(env, input.ecid, input.keyStorage)
-	const { paths, unit, envPlan } = expectedUnit(
-		env,
-		input.ecid,
-		manager,
-		input.maxConcurrent,
-	)
+	const { paths, unit, envPlan } = expectedUnit(env, input.ecid, manager)
 	if (envPlan.handAdded.length > 0) {
 		env.write(`${handAddedWarning(envPlan.handAdded)}\n`)
 	}
@@ -704,7 +692,6 @@ export async function runDaemonServiceCommand(
 	input: {
 		sub: string
 		context?: string
-		maxConcurrent?: number
 		keyStorage?: string
 		lines?: string
 		maxAge?: string
@@ -826,9 +813,6 @@ export async function runDaemonServiceCommand(
 	if (input.sub === 'install') {
 		const status = await installDaemonService(env, {
 			ecid,
-			...(input.maxConcurrent === undefined
-				? {}
-				: { maxConcurrent: input.maxConcurrent }),
 			...(input.keyStorage ? { keyStorage: input.keyStorage } : {}),
 		})
 		return status.ok ? 0 : 1
@@ -922,7 +906,6 @@ export async function offerInstall(
 		ecid: string
 		install?: boolean
 		keyStorage?: string
-		maxConcurrent?: number
 	},
 ) {
 	const manager = serviceManagerFor(env.platform)
@@ -961,9 +944,6 @@ export async function offerInstall(
 	const status = await installDaemonService(env, {
 		ecid: input.ecid,
 		...(input.keyStorage ? { keyStorage: input.keyStorage } : {}),
-		...(input.maxConcurrent === undefined
-			? {}
-			: { maxConcurrent: input.maxConcurrent }),
 	})
 	return status.ok
 }

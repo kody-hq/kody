@@ -130,7 +130,7 @@ export async function runRemoteDaemonCommand(input: RemoteDaemonInput) {
 				})
 				return print(
 					result,
-					`${name(result)} now takes at most ${String(result.maxConcurrent)} run(s) at once (the daemon uses the lower of this and its own --max-concurrent).`,
+					`${name(result)} now takes at most ${String(result.maxConcurrent)} run(s) at once. A running daemon applies it now, with no restart; runs in flight keep running.`,
 				)
 			}
 			if (action === 'set' && key === 'auto-update') {

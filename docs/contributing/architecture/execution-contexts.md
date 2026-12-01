@@ -578,10 +578,13 @@ preview (see the TEST ONLY rule below).
   that starts on `run.commit`) is never sent anywhere else. A queued run has no
   waiting caller to send it anywhere, so Kody commits it without `startAck`: the
   daemon starts it on `run.commit`, and a drop records the loss.
-- A daemon runs up to `--max-concurrent` runs at once (or
-  `KODY_CONTEXT_MAX_CONCURRENT`; default 2, max 8), capped by the grant's
-  `limits.maxConcurrent`. It advertises that number in `capabilities` and in
-  every `status` frame, and Kody only dispatches while a slot is free, so
+- A daemon runs up to the grant's `limits.maxConcurrent` runs at once
+  (`executionContextDaemonConfig` `max_concurrent`; default 2, max 8). There is
+  no local setting: the daemon takes the value from `welcome` and again from
+  every `grant.update`, so a change applies live with no restart. Lowering it
+  never drops runs in flight; the daemon refuses new runs `busy` until it is
+  under the new limit. It advertises the effective number in `capabilities` and
+  in every `status` frame, and Kody only dispatches while a slot is free, so
   routing and chain skipping see `busy` only when every slot is taken. Each run
   still gets its own workerd process and temp dir; nothing is shared between
   runs except granted host folders (concurrent runs with the same `rw` folder
