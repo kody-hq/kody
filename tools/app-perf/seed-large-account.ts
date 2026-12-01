@@ -130,6 +130,19 @@ export function seedRunLog(input: {
 		`INSERT OR REPLACE INTO runs (id, surface, status, name, package_id, package_kody_id, job_id, started_at, finished_at, duration_ms, error_name, error_message, metadata_json, created_at, updated_at, log_count)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, 0)`,
 	)
+	// Move each replaced run's day count to its new day, so rollups for days
+	// with no retained runs stay as they are.
+	const previousRun = db.prepare(
+		`SELECT substr(started_at, 1, 10) AS day, surface, status FROM runs WHERE id = ?`,
+	)
+	const addDayCount = db.prepare(
+		`INSERT INTO run_day_counts (day, surface, status, count) VALUES (?, ?, ?, 1)
+		ON CONFLICT(day, surface, status) DO UPDATE SET count = count + 1`,
+	)
+	const removeDayCount = db.prepare(
+		`UPDATE run_day_counts SET count = max(0, count - 1)
+		WHERE day = ? AND surface = ? AND status = ?`,
+	)
 	db.exec('BEGIN')
 	for (let index = 0; index < shape.runs; index += 1) {
 		const surface = surfaces[index % surfaces.length]!
@@ -146,8 +159,16 @@ export function seedRunLog(input: {
 				? null
 				: new Date(startedAt.getTime() + 800).toISOString()
 		const name = `perf-pkg-${String(packageIndex).padStart(3, '0')}`
+		const runId = seedId('run', ownerId, index)
+		const previous = previousRun.get(runId) as
+			| { day: string; surface: string; status: string }
+			| undefined
+		if (previous) {
+			removeDayCount.run(previous.day, previous.surface, previous.status)
+		}
+		addDayCount.run(started.slice(0, 10), surface, status)
 		insertRun.run(
-			seedId('run', ownerId, index),
+			runId,
 			surface,
 			status,
 			name,
@@ -168,12 +189,10 @@ export function seedRunLog(input: {
 			finished ?? started,
 		)
 	}
-	// Rebuild from every retained run so earlier seeds and real runs still count.
-	db.exec(`DELETE FROM run_day_counts`)
+	// The Durable Object reads this counter for cap eviction and retention.
 	db.exec(
-		`INSERT INTO run_day_counts (day, surface, status, count)
-			SELECT substr(started_at, 1, 10), surface, status, COUNT(*)
-			FROM runs GROUP BY 1, 2, 3`,
+		`INSERT INTO run_log_meta (key, value) VALUES ('run_count', (SELECT COUNT(*) FROM runs))
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 	)
 	const insertLedger = db.prepare(
 		`INSERT OR REPLACE INTO package_invocation_ledger (id, token_id, package_id, package_kody_id, export_name, idempotency_key, request_hash, status, created_at, updated_at)
