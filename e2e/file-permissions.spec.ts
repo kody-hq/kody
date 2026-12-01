@@ -7,15 +7,15 @@ let script: string
 test.beforeAll(async () => {
 	const mock = `
 const file={id:'file',name:location.search.includes('asset')?'Launch.md':'Launch',mediaType:location.search.includes('asset')?'text/markdown':'application/vnd.kody.page+json',updatedAt:'2026-11-06T00:00:00Z',metadataVersion:0,accessMode:'inherit'};
-const state={file,access:{read:true,manage:!location.search.includes('readonly')},personal:false,direct:{collaborators:[],options:{everyone:{orgId:'org'},teams:[{id:'writers',name:'Writers'}],members:[{userId:'kent',username:'kent',displayName:'Kent'}]}},ancestors:location.search.includes('restrictedParent')?[{id:'private',name:'Private',restricted:true,grants:[]}]:location.search.includes('inherited')?[{id:'plans',name:'Plans',restricted:false,grants:[{grantId:'g1',kind:'member',label:'@sam',displayName:'Sam',preset:'contribute'},{grantId:'g2',kind:'team',label:'Platform',displayName:null,preset:'read'}]}]:[],invites:[],publicLinkEnabled:false};
+const state={file,access:{read:true,manage:!location.search.includes('readonly')},personal:false,direct:{collaborators:[],options:{everyone:{orgId:'org'},teams:[{id:'writers',name:'Writers'}],members:[{userId:'kent',username:'kent',displayName:'Kent'}]}},ancestors:location.search.includes('restrictedParent')?[{id:'private',name:'Private',restricted:true,grants:[]}]:location.search.includes('inherited')?[{id:'plans',name:'Plans',restricted:false,grants:[{grantId:'g1',kind:'member',label:'@sam',displayName:'Sam',preset:'contribute'},{grantId:'g2',kind:'team',label:'Platform',displayName:null,preset:'read'}]}]:[],invites:[],publicLinkEnabled:location.search.includes('public'),linkVersion:0,customTried:false};
 export async function readFilePermissions(){return structuredClone(state)}
 export async function configureFileAsset(){}
 export async function createSignedFileAsset(){return {href:"/signed-asset"}}
-export async function changeFileCollaborator({data}){if(data.remove){state.direct.collaborators=state.direct.collaborators.filter(g=>g.grantId!==data.grantId);return}const old=state.direct.collaborators.find(g=>g.subjectId===data.subjectId);const person={grantId:data.subjectId,subjectId:data.subjectId,subjectType:data.subjectType,kind:data.subjectType==='team'?'team':'member',label:data.subjectId==='writers'?'Writers':'Kent',permissions:data.permissions??['file:read'],preset:data.permissions?null:data.preset};if(old)Object.assign(old,person);else state.direct.collaborators.push(person);state.direct.options.teams=state.direct.options.teams.filter(t=>t.id!==data.subjectId)}
+export async function changeFileCollaborator({data}){if(data.permissions&&!state.customTried){state.customTried=true;throw new Error('Could not save custom permissions.')}if(data.remove){state.direct.collaborators=state.direct.collaborators.filter(g=>g.grantId!==data.grantId);return}const old=state.direct.collaborators.find(g=>g.subjectId===data.subjectId);const person={grantId:data.subjectId,subjectId:data.subjectId,subjectType:data.subjectType,kind:data.subjectType==='team'?'team':'member',label:data.subjectId==='writers'?'Writers':'Kent',permissions:data.permissions??['file:read'],preset:data.permissions?null:data.preset};if(old)Object.assign(old,person);else state.direct.collaborators.push(person);state.direct.options.teams=state.direct.options.teams.filter(t=>t.id!==data.subjectId)}
 export async function manageWorkspaceFile({data}){state.file.accessMode=data.input.access_mode;state.file.metadataVersion++;return {ok:true}}
 export async function shareFile({data}){state.invites.push({id:'invite',invitee_email:data.email,preset:data.preset});return {ok:true,href:'/files/invites/test'}}
 export async function revokeFileInvitation(){state.invites=[];return {ok:true}}
-export async function setFilePublicLink({data}){state.publicLinkEnabled=data.enabled;return {href:data.enabled?'/shared-files/test/token':null}}
+export async function setFilePublicLink({data}){state.publicLinkEnabled=data.enabled;if(data.enabled)state.linkVersion++;return {href:data.enabled?'/shared-files/test/token-'+state.linkVersion:null}}
 `
 	const result = await build({
 		stdin: {
@@ -97,10 +97,26 @@ test('one panel manages team grants, custom permissions, invitations, restrictio
 	const writers = panel.getByLabel('Access for Writers', { exact: true })
 	await expect(writers).toHaveValue('read')
 	await writers.selectOption('customize')
-	await panel.getByRole('checkbox', { name: 'Comment', exact: true }).check()
-	await panel.getByRole('button', { name: 'Save custom permissions' }).click()
+	const comment = panel.getByRole('checkbox', { name: 'Comment', exact: true })
+	await comment.check()
+	await panel.getByRole('tab', { name: 'Details', exact: true }).click()
+	await panel.getByRole('tab', { name: 'Sharing', exact: true }).click()
+	await expect(comment).toBeChecked()
+	const saveCustom = panel.getByRole('button', {
+		name: 'Save custom permissions',
+	})
+	await saveCustom.click()
+	await expect(
+		panel.getByText('Could not save custom permissions.'),
+	).toBeVisible()
+	await expect(comment).toBeChecked()
+	await saveCustom.click()
+	await expect(saveCustom).toHaveCount(0)
 	await expect(writers).toHaveValue('custom')
-	await writers.selectOption('remove')
+	await expect(writers.locator('option', { hasText: 'Remove' })).toHaveCount(0)
+	await panel
+		.getByRole('button', { name: 'Remove access for Writers', exact: true })
+		.click()
 	await expect(writers).toHaveCount(0)
 	await addPeople.fill('outside@example.com')
 	await page
@@ -134,12 +150,15 @@ test('one panel manages team grants, custom permissions, invitations, restrictio
 	await expect(publicLink).toHaveAttribute('aria-checked', 'false')
 	await expect(panel.getByText('Anyone with the link can view')).toBeVisible()
 	await publicLink.click()
-	await expect(panel.getByLabel('Public link URL')).toHaveValue(
-		'https://permissions.test/shared-files/test/token',
+	const linkUrl = panel.getByLabel('Public link URL')
+	await expect(linkUrl).toHaveValue(
+		'https://permissions.test/shared-files/test/token-1',
 	)
 	await panel.getByRole('button', { name: 'Replace public link' }).click()
 	await panel.getByRole('button', { name: 'Replace link', exact: true }).click()
-	await expect(panel.getByLabel('Public link URL')).toBeVisible()
+	await expect(linkUrl).toHaveValue(
+		'https://permissions.test/shared-files/test/token-2',
+	)
 	await publicLink.click()
 	await expect(publicLink).toHaveAttribute('aria-checked', 'false')
 	await expect(panel.getByLabel('Public link URL')).toHaveCount(0)
@@ -182,6 +201,19 @@ test('restricted parents block public links and read-only viewers cannot edit pe
 	await expect(
 		page.getByText('A grant here cannot bypass', { exact: false }),
 	).toBeVisible()
+	await page.goto('https://permissions.test/?restrictedParent&public')
+	const storedLink = page.getByRole('switch', {
+		name: 'Public link',
+		exact: true,
+	})
+	await expect(storedLink).toHaveAttribute('aria-checked', 'true')
+	await expect(page.getByText('This link cannot serve requests')).toBeVisible()
+	await expect(
+		page.getByRole('button', { name: 'Replace public link' }),
+	).toHaveCount(0)
+	await storedLink.click()
+	await expect(storedLink).toHaveAttribute('aria-checked', 'false')
+	await expect(storedLink).toBeDisabled()
 	await page.goto('https://permissions.test/?readonly')
 	await expect(
 		page.getByRole('combobox', { name: 'General access', exact: true }),
