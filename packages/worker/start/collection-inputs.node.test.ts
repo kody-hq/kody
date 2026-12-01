@@ -16,7 +16,11 @@ test('activity selection prefers route identity and normalizes filters before ca
 		statusFilter: 'all',
 		surfaceFilter: 'job',
 		triageFilter: 'resolved',
+		ranOnFilter: 'all',
 		cursor: 'next',
+	})
+	expect(activityInput('team', '?view=recent&ranOn=ctx-1')).toMatchObject({
+		ranOnFilter: 'ctx-1',
 	})
 	expect(
 		activityInput(
