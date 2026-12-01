@@ -89,7 +89,9 @@ export async function scanPackageAppForProfile(input: {
 		? appReachable.reachableFiles
 		: input.sourceFiles
 	const rootPaths = appReachable
-		? Object.keys(appReachable.reachableFiles).sort()
+		? Object.keys(appReachable.reachableFiles)
+				.filter((path) => /\.(?:[cm]?[jt]sx?)$/i.test(path))
+				.sort()
 		: (await listScannableModulePaths(rootFiles)).sort()
 	for (const path of rootPaths) {
 		const source = rootFiles[path]

@@ -90,7 +90,9 @@ export async function findCapabilityDeclarationGaps(input: {
 		? appReachable.reachableFiles
 		: input.sourceFiles
 	const pathsToScan = appReachable
-		? Object.keys(appReachable.reachableFiles).sort()
+		? Object.keys(appReachable.reachableFiles)
+				.filter((path) => /\.(?:[cm]?[jt]sx?)$/i.test(path))
+				.sort()
 		: (await listScannableModulePaths(filesToScan)).sort()
 	for (const path of pathsToScan) {
 		const source = filesToScan[path]
