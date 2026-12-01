@@ -88,13 +88,13 @@ test('without Analytics Engine the lane skips recent months and still backfills 
 	expect(fetchMock).not.toHaveBeenCalled()
 	expect(
 		[...objects.keys()].filter((key) =>
-			key.startsWith('recap-state/v1/backfill/'),
+			key.startsWith('recap-state/v2/backfill/'),
 		),
 	).toEqual([
-		'recap-state/v1/backfill/2026-09.json',
-		'recap-state/v1/backfill/2026-08.json',
-		'recap-state/v1/backfill/2026-07.json',
-		'recap-state/v1/backfill/2026-06.json',
+		'recap-state/v2/backfill/2026-09.json',
+		'recap-state/v2/backfill/2026-08.json',
+		'recap-state/v2/backfill/2026-07.json',
+		'recap-state/v2/backfill/2026-06.json',
 	])
 	const rows = sqlite
 		.prepare(`SELECT COUNT(*) AS n FROM recap_monthly_rollups`)
@@ -132,7 +132,7 @@ test('the lane fills old months from usage_rollups in batches with resumable mar
 	const now = new Date('2026-12-15T00:40:00Z')
 	const markers = () =>
 		[...objects.keys()].filter((key) =>
-			key.startsWith('recap-state/v1/backfill/'),
+			key.startsWith('recap-state/v2/backfill/'),
 		)
 	try {
 		const runs = []

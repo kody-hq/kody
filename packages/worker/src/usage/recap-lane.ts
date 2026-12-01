@@ -16,6 +16,7 @@ import {
 	type RecapArchiveBucket,
 	type RecapArchivePruneResult,
 	type RecapArchiveRunResult,
+	recapStatePrefix,
 } from './recap-archive.ts'
 import {
 	addMonths,
@@ -35,7 +36,7 @@ export const recapBackfillMonthsPerRun = 4
 /** Days into a month the previous month is still rebuilt from events. */
 export const recapPreviousMonthRebuildDays = 7
 
-const backfillMarkerPrefix = 'recap-state/v1/backfill/'
+const backfillMarkerPrefix = `${recapStatePrefix}backfill/`
 
 export type RecapRollupsLaneEnv = RecapRollupsEnv & {
 	RECAP_ARCHIVE?: RecapArchiveBucket
