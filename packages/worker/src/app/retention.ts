@@ -82,7 +82,7 @@ export const agentPackageConversationUseRetentionDays =
 	agentPackagePopularityMaxAgeDays
 /** Matches the longest window `adminCredentialAttributionLogReport` reads. */
 export const credentialAttributionLogRetentionDays = attributionLogReportDaysMax
-/** Daily usage history keeps the same 24 months as `usage_rollups`. */
+/** Daily usage keeps the current UTC month and the 24 before it, like `usage_rollups`. */
 export const usageDailyRetentionMonths = usageRollupRetentionMonths
 
 const millisecondsPerDay = 24 * 60 * 60 * 1000
@@ -182,7 +182,7 @@ export const retentionPolicies: ReadonlyArray<RetentionPolicy> = [
 		scope: 'per-user' as const,
 		batchSize: retentionDefaultBatchSize,
 		description:
-			'Daily usage history keeps 24 calendar months by day, like usage_rollups. Budget gates, package app spend, credit attribution and admin usage reads use the current month or shorter windows.',
+			'Daily usage history keeps the current UTC month and the 24 calendar months before it, by day, like usage_rollups. Budget gates, package app spend, credit attribution and admin usage reads use the current month or shorter windows.',
 	})),
 ] as const
 
@@ -280,6 +280,8 @@ async function selectAndDeleteByIds(input: {
 	column?: string
 	table: string
 	idColumn: string
+	/** Re-checked on delete so a reused rowid cannot remove a newer row. */
+	deleteGuard?: { sql: string; bindings: ReadonlyArray<string | number> }
 }): Promise<{ selected: number; deleted: number }> {
 	const ids = await selectIds(input)
 	const deleted = await deleteByIds({
@@ -287,6 +289,7 @@ async function selectAndDeleteByIds(input: {
 		table: input.table,
 		idColumn: input.idColumn,
 		ids,
+		guard: input.deleteGuard,
 	})
 	return { selected: ids.length, deleted }
 }
@@ -296,22 +299,22 @@ async function deleteByIds(input: {
 	table: string
 	idColumn: string
 	ids: ReadonlyArray<IdValue>
+	guard?: { sql: string; bindings: ReadonlyArray<string | number> }
 }) {
 	if (input.ids.length === 0) return 0
+	const guardBindings = input.guard?.bindings ?? []
+	const idsPerDelete = retentionDeleteIdsMaxParameters - guardBindings.length
+	const guardSql = input.guard ? ` AND (${input.guard.sql})` : ''
 	let deleted = 0
-	for (
-		let index = 0;
-		index < input.ids.length;
-		index += retentionDeleteIdsMaxParameters
-	) {
-		const ids = input.ids.slice(index, index + retentionDeleteIdsMaxParameters)
+	for (let index = 0; index < input.ids.length; index += idsPerDelete) {
+		const ids = input.ids.slice(index, index + idsPerDelete)
 		const result = await runD1WithRetry(() =>
 			input.db
 				.prepare(
 					`DELETE FROM ${input.table}
-				WHERE ${input.idColumn} IN (${placeholders(ids)})`,
+				WHERE ${input.idColumn} IN (${placeholders(ids)})${guardSql}`,
 				)
-				.bind(...ids)
+				.bind(...ids, ...guardBindings)
 				.run(),
 		)
 		deleted += result.meta.changes ?? 0
@@ -711,6 +714,7 @@ export async function pruneCredentialAttributionLogForRetention(input: {
 			LIMIT ?`,
 		table: 'credential_attribution_log',
 		idColumn: 'rowid',
+		deleteGuard: { sql: 'day < ?', bindings: [oldestKeptDay] },
 	})
 }
 
@@ -735,6 +739,7 @@ export async function pruneUsageDailyForRetention(input: {
 			LIMIT ?`,
 		table: input.table,
 		idColumn: 'rowid',
+		deleteGuard: { sql: 'day < ?', bindings: [oldestKeptDay] },
 	})
 }
 

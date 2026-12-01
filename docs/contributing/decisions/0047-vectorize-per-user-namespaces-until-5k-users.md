@@ -107,6 +107,10 @@ on a preview when the 2,500 warning fires.
    `backfill` in the production vars of `packages/worker/wrangler.jsonc`. The
    deploy creates the 16 indexes and requests the reindex. Reads stay on
    `CAPABILITY_VECTOR_INDEX`, so search loses nothing; new writes land in both.
+   When the legacy index is already out of namespaces, the write still lands in
+   the split index (the legacy rejection files the alert and is not a failure),
+   so the reindex can finish with no failures; those owners search again once
+   the layout is `split`.
 3. **Reindex.** Run `POST /__maintenance/reindex-capabilities` with
    `{"force": true}`, following the returned cursor (capabilities, memories,
    jobs, packages) until `complete` with no failures. This copies every existing

@@ -59,7 +59,7 @@ test('credential attribution log keeps the 31 UTC days the admin report reads', 
 	])
 })
 
-test('daily usage keeps 24 calendar months, so the current billing month is never pruned', async () => {
+test('daily usage keeps the current month and the 24 before it, so the current billing month is never pruned', async () => {
 	expect(usageDailyRetentionMonths).toBe(24)
 	const { sqlite, db } = createDb()
 	const insert = sqlite.prepare(

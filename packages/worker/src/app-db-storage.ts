@@ -1,3 +1,4 @@
+import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
 	quoteSqlIdentifier,
 	quoteSqlString,
@@ -12,7 +13,8 @@ export const appDbStorageTopTablesDefault = 20
 export const appDbStorageTopTablesMax = 100
 /** Rows sampled per table when `dbstat` is unavailable. */
 export const appDbStorageSampleRows = 200
-const estimateTablesPerQuery = 20
+/** D1 allows at most five terms in a compound SELECT. */
+const estimateTablesPerQuery = 5
 
 export type AppDbTableSize = {
 	name: string
@@ -31,7 +33,10 @@ export type AppDbStorageReport = {
 	 * overhead (D1 refused `dbstat`).
 	 */
 	tableSizeSource: 'dbstat' | 'estimated'
-	/** Why `dbstat` was refused when `tableSizeSource` is `estimated`. */
+	/**
+	 * Why `dbstat` was refused when `tableSizeSource` is `estimated`, plus the
+	 * estimate error when that also failed (then `tables` is empty).
+	 */
 	dbstatError: string | null
 	tableCount: number
 	tables: Array<AppDbTableSize>
@@ -175,8 +180,20 @@ export async function readAppDbStorageReport(input: {
 	const tableSizeSource: AppDbStorageReport['tableSizeSource'] = dbstat.ok
 		? 'dbstat'
 		: 'estimated'
-	const dbstatError = dbstat.ok ? null : dbstat.error
-	const tables = dbstat.ok ? dbstat.tables : await estimateTableSizes(input.db)
+	let dbstatError = dbstat.ok ? null : dbstat.error
+	let tables: Array<AppDbTableSize> = []
+	if (dbstat.ok) {
+		tables = dbstat.tables
+	} else {
+		// The total alone decides the storage alert; a failed estimate only
+		// drops the table breakdown.
+		try {
+			tables = await estimateTableSizes(input.db)
+		} catch (error) {
+			dbstatError = `${dbstatError}; table estimate failed: ${getErrorMessage(error)}`
+			console.error('app-db-storage table estimate failed:', error)
+		}
+	}
 	tables.sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name))
 	return {
 		measuredAt: (input.now ?? new Date()).toISOString(),

@@ -131,6 +131,19 @@ test('account alert files one card per level and cools down a steady count', asy
 	)
 })
 
+test('the account alert stays quiet once the split layout serves reads', async () => {
+	const { env, sql } = buildEnv(6_000)
+	;(
+		env as { CAPABILITY_VECTOR_INDEX_LAYOUT?: string }
+	).CAPABILITY_VECTOR_INDEX_LAYOUT = 'split'
+	expect(await checkVectorizeAccountsAndAlert({ env, now })).toEqual({
+		status: 'skipped',
+		reason: 'split_active',
+	})
+	expect(sql).toEqual([])
+	expect(dispatch).not.toHaveBeenCalled()
+})
+
 test('an undelivered account alert does not start the cooldown', async () => {
 	const { env } = buildEnv(5_000)
 	dispatch.mockResolvedValueOnce([])

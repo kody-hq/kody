@@ -4,6 +4,7 @@ import {
 	dispatchOpsAlert,
 	readOpsAlertCooldown,
 } from '#worker/ops-alert.ts'
+import { readVectorIndexLayout } from './vector-index-resolver.ts'
 
 export const vectorizeAccountAlert = 'vectorize_accounts'
 /** Early warning: half the decision 0047 trigger, time to rehearse the split on a preview. */
@@ -46,7 +47,7 @@ export function vectorizeAccountAlertLevel(
 }
 
 export type VectorizeAccountAlertResult =
-	| { status: 'skipped'; reason: 'notify_failed' }
+	| { status: 'skipped'; reason: 'notify_failed' | 'split_active' }
 	| {
 			status: 'below_threshold' | 'cooldown' | 'notified'
 			accounts: number
@@ -60,6 +61,11 @@ export async function checkVectorizeAccountsAndAlert(input: {
 	env: Env
 	now?: Date
 }): Promise<VectorizeAccountAlertResult> {
+	// The thresholds lead to the switch-on; once reads use the split there is
+	// nothing left to switch and the old action would move reads backwards.
+	if (readVectorIndexLayout(input.env) === 'split') {
+		return { status: 'skipped', reason: 'split_active' }
+	}
 	const now = input.now ?? new Date()
 	const accounts = await countLiveAdminUsers(input.env, now)
 	const level = vectorizeAccountAlertLevel(accounts)

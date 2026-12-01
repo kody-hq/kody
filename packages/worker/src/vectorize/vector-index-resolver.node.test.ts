@@ -12,7 +12,10 @@ import {
 import { BUILTIN_VECTOR_NAMESPACE } from './vector-namespaces.ts'
 
 const reportVectorUpsertFailure = vi.hoisted(() => vi.fn(async () => {}))
-vi.mock('./vector-namespace-limit-alert.ts', () => ({
+vi.mock('./vector-namespace-limit-alert.ts', async (importOriginal) => ({
+	...(await importOriginal<
+		typeof import('./vector-namespace-limit-alert.ts')
+	>()),
 	reportVectorUpsertFailure,
 }))
 
@@ -182,4 +185,25 @@ test('a failed upsert is reported for namespace-limit alerting and still throws'
 		error,
 		layout: 'split',
 	})
+})
+
+test('backfill still writes the split index when the legacy index is out of namespaces', async () => {
+	const { env, legacy, split } = buildEnv('backfill')
+	const error = new Error('VECTOR_UPSERT_ERROR: namespace limit exceeded')
+	legacy.upsert.mockRejectedValueOnce(error)
+	await upsertVectors(env, [{ id: 'memory-1', values: [1], namespace: ownerA }])
+	expect(split[10]!.upsert).toHaveBeenCalledWith([
+		{ id: 'memory-1', values: [1], namespace: ownerA },
+	])
+	expect(reportVectorUpsertFailure).toHaveBeenCalledWith({
+		env,
+		error,
+		layout: 'backfill',
+	})
+
+	const other = new Error('VECTOR_UPSERT_ERROR: dimension mismatch')
+	legacy.upsert.mockRejectedValueOnce(other)
+	await expect(
+		upsertVectors(env, [{ id: 'memory-2', values: [1], namespace: ownerA }]),
+	).rejects.toBe(other)
 })
