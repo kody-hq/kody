@@ -337,6 +337,11 @@ async function main() {
 		`Seeded ${shape.packages} packages and ${shape.jobs} jobs for ${values.email}`,
 	)
 	if (values['skip-run-log']) return
+	if (wranglerEnv !== 'production') {
+		throw new Error(
+			`The ${wranglerEnv} runtime does not read the local RunLog file this seeds. Pass --skip-run-log.`,
+		)
+	}
 	if (await devServerRunning()) {
 		throw new Error(
 			'Stop the dev server before seeding the RunLog Durable Object.',
