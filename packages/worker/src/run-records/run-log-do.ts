@@ -4526,6 +4526,10 @@ class RunLogBase extends DurableObject<Env> {
 				this.syncRunLocationCount(runId)
 			}
 		}
+		if (imported > 0) {
+			this.retentionIdleConfirmed = false
+			await this.ensureRetentionAlarm()
+		}
 		return { imported }
 	}
 

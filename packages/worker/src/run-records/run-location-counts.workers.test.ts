@@ -270,10 +270,12 @@ test('imported runs count on the destination once, even when imported again', as
 	)
 	await runInDurableObject(
 		runLogStub(destination),
-		async (instance: RunLog) => {
+		async (instance: RunLog, state) => {
+			expect(await state.storage.getAlarm()).toBeNull()
 			expect(await instance.importRunHistory({ runs, logs: [] })).toEqual({
 				imported: 1,
 			})
+			expect(await state.storage.getAlarm()).toBeTypeOf('number')
 			expect(await instance.importRunHistory({ runs, logs: [] })).toEqual({
 				imported: 0,
 			})
