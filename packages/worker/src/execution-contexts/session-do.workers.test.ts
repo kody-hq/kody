@@ -396,6 +396,15 @@ test('two-phase dispatch: accept, commit, result, then per-hop authorization end
 		ok: false,
 		code: 'replay',
 	})
+	expect(
+		await stub.authorizeRunCall({
+			...call,
+			signature: {
+				...call.signature,
+				n: crypto.randomUUID().replaceAll('-', ''),
+			},
+		}),
+	).toEqual({ ok: false, code: 'bad_signature' })
 
 	await send('run.result', {
 		runId: 'run_a',
@@ -424,6 +433,21 @@ test('two-phase dispatch: accept, commit, result, then per-hop authorization end
 			signature: { ec: ecid, ts, n: n2, s: s2 },
 		}),
 	).toEqual({ ok: false, code: 'lease_ended' })
+	await stub.revoke({ reason: 'test' })
+	const n3 = crypto.randomUUID().replaceAll('-', '')
+	const s3 = await signDetached({
+		prefix: ecpHttpSignaturePrefix,
+		message: ['POST', '/v1/capability-proxy', String(ts), n3, bodySha256].join(
+			'\n',
+		),
+		privateKey: key,
+	})
+	expect(
+		await stub.authorizeRunCall({
+			...call,
+			signature: { ec: ecid, ts, n: n3, s: s3 },
+		}),
+	).toEqual({ ok: false, code: 'revoked' })
 	const history = await stub.listHistory({})
 	expect(history.rows[0]).toMatchObject({
 		runId: 'run_a',

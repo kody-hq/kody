@@ -2658,8 +2658,10 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		pathAndQuery: string
 		bodySha256: string
 	}): Promise<
-		{ ok: true; lease: ExecutionContextLease } | { ok: false; code: string }
+		| { ok: true; lease: ExecutionContextLease; sessionMs: number }
+		| { ok: false; code: string }
 	> {
+		const startedAt = Date.now()
 		const snapshot = this.#snapshot()
 		if (!snapshot || this.#revokedReason())
 			return { ok: false, code: 'revoked' }
@@ -2695,6 +2697,8 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		return {
 			ok: true,
 			lease: JSON.parse(run.lease_json) as ExecutionContextLease,
+			// Time inside the session; the rest of `lease` is the round trip.
+			sessionMs: Date.now() - startedAt,
 		}
 	}
 

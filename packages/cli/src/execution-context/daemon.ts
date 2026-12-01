@@ -1,4 +1,7 @@
-import { capabilityProxyFetch } from '../capability-proxy.js'
+import {
+	capabilityProxyFetch,
+	readHopTransportTiming,
+} from '../capability-proxy.js'
 import type { HostCommandFinished, HostCommands } from './host-commands.js'
 import { type EffectiveFs, emptyEffectiveFs, fsFeatures } from './fs-access.js'
 import {
@@ -52,6 +55,162 @@ export type ContextRunExecutor = (input: {
 export type RunHopStats = {
 	count: number
 	totalMs: number
+	/** Slowest hop, new connections, and connect time across every hop. */
+	maxMs?: number
+	newConnections?: number
+	connectMs?: number
+	/** Per-hop breakdown for medians, capped at {@link maxHopSamples} per run. */
+	samples?: Array<HopSample>
+}
+
+/** One CapabilityProxy hop: client wall time, connection use, and Kody's Server-Timing phases. */
+export type HopSample = {
+	ms: number
+	/** Absent when the hop failed before a response arrived. */
+	newConnection?: boolean
+	connectMs?: number
+	/** Sum of Kody's top-level Server-Timing phases; absent when none were sent. */
+	serverMs?: number
+	leaseMs?: number
+	leaseSessionMs?: number
+	accessMs?: number
+	accountMs?: number
+	dispatchMs?: number
+}
+
+const maxHopSamples = 2000
+
+/** `name;dur=12, other;dur=3` → `{ name: 12, other: 3 }` (first entry of a name wins). */
+export function parseServerTimingDurations(header: string | null) {
+	const durations = new Map<string, number>()
+	for (const part of (header ?? '').split(',')) {
+		const [rawName, ...params] = part.split(';')
+		const name = rawName?.trim()
+		if (!name || durations.has(name)) continue
+		const dur = params
+			.map((param) => param.trim())
+			.find((param) => param.startsWith('dur='))
+		const value = Number(dur?.slice(4))
+		if (Number.isFinite(value) && value >= 0) durations.set(name, value)
+	}
+	return durations
+}
+
+/** Top-level phases the Open API handler records around a CapabilityProxy call. */
+const serverTopLevelPhases = [
+	'auth',
+	'authorize',
+	'accountState',
+	'write_lease',
+	'operation',
+]
+
+function hopSample(response: Response, ms: number): HopSample {
+	const transport = readHopTransportTiming(response)
+	const timing = parseServerTimingDurations(
+		response.headers.get('server-timing'),
+	)
+	const sample: HopSample = {
+		ms,
+		newConnection: transport?.newConnection ?? false,
+		connectMs: Math.round(transport?.connectMs ?? 0),
+	}
+	// On writes, `operation` runs inside `write_lease`, so only the lease counts.
+	const phases = serverTopLevelPhases.filter(
+		(name) =>
+			timing.has(name) && !(name === 'operation' && timing.has('write_lease')),
+	)
+	if (phases.length > 0) {
+		sample.serverMs = phases.reduce((sum, name) => sum + timing.get(name)!, 0)
+	}
+	const named = {
+		leaseMs: 'lease',
+		leaseSessionMs: 'lease_session',
+		accessMs: 'run_access',
+		dispatchMs: 'dispatch',
+	} as const
+	for (const [key, name] of Object.entries(named)) {
+		const value = timing.get(name)
+		if (value !== undefined) sample[key as keyof typeof named] = value
+	}
+	const account = timing.get('accountState') ?? timing.get('write_lease')
+	if (account !== undefined) sample.accountMs = account
+	return sample
+}
+
+function median(values: Array<number>) {
+	if (values.length === 0) return undefined
+	const sorted = [...values].sort((a, b) => a - b)
+	return Math.round(sorted[Math.floor((sorted.length - 1) / 2)]!)
+}
+
+/**
+ * Run-level hop summary: p50 and max client wall time, connections opened,
+ * and p50 of Kody's phases, so a slow run shows whether time went to the
+ * connection, the wire, or a server phase.
+ */
+export function summarizeHops(stats: RunHopStats) {
+	const samples = stats.samples ?? []
+	if (samples.length === 0) return {}
+	const p50 = (pick: (sample: HopSample) => number | undefined) =>
+		median(
+			samples.map(pick).filter((value): value is number => value !== undefined),
+		)
+	const summary = {
+		hopP50Ms: p50((sample) => sample.ms),
+		hopMaxMs: Math.round(
+			stats.maxMs ?? Math.max(...samples.map((sample) => sample.ms)),
+		),
+		hopNewConnections: stats.newConnections ?? 0,
+		hopConnectMs: Math.round(stats.connectMs ?? 0),
+		hopServerP50Ms: p50((sample) => sample.serverMs),
+		hopWireP50Ms: p50((sample) =>
+			sample.serverMs === undefined
+				? undefined
+				: Math.max(0, sample.ms - sample.serverMs),
+		),
+		hopLeaseP50Ms: p50((sample) => sample.leaseMs),
+		hopLeaseSessionP50Ms: p50((sample) => sample.leaseSessionMs),
+		hopAccessP50Ms: p50((sample) => sample.accessMs),
+		hopAccountP50Ms: p50((sample) => sample.accountMs),
+		hopDispatchP50Ms: p50((sample) => sample.dispatchMs),
+	}
+	return Object.fromEntries(
+		Object.entries(summary).filter(([, value]) => value !== undefined),
+	) as Partial<Record<keyof typeof summary, number>>
+}
+
+/** One daemon log line per run with hops: where hop time went, no run data. */
+export function hopSummaryLogLine(
+	runId: string,
+	stats: RunHopStats,
+	daemonMs: number,
+) {
+	const summary = summarizeHops(stats)
+	const parts = [
+		`Run ${runId} finished in ${daemonMs} ms: ${stats.count} hop(s), ${Math.round(stats.totalMs)} ms in hops`,
+	]
+	if (summary.hopP50Ms !== undefined) {
+		parts.push(`p50 ${summary.hopP50Ms} ms, max ${summary.hopMaxMs} ms`)
+		parts.push(
+			`${summary.hopNewConnections} new connection(s) (${summary.hopConnectMs} ms connecting)`,
+		)
+	}
+	if (summary.hopServerP50Ms !== undefined) {
+		parts.push(
+			`Kody p50 ${summary.hopServerP50Ms} ms (lease ${summary.hopLeaseP50Ms ?? '-'} with ${summary.hopLeaseSessionP50Ms ?? '-'} in session, access ${summary.hopAccessP50Ms ?? '-'}, account ${summary.hopAccountP50Ms ?? '-'}, dispatch ${summary.hopDispatchP50Ms ?? '-'}), wire p50 ${summary.hopWireP50Ms} ms`,
+		)
+	}
+	const slowest = (stats.samples ?? []).reduce<HopSample | undefined>(
+		(worst, sample) => (!worst || sample.ms > worst.ms ? sample : worst),
+		undefined,
+	)
+	if (slowest && (stats.samples?.length ?? 0) > 1) {
+		parts.push(
+			`slowest ${Math.round(slowest.ms)} ms (Kody ${slowest.serverMs ?? '-'}, lease ${slowest.leaseMs ?? '-'}, ${slowest.newConnection === undefined ? 'no response' : slowest.newConnection ? 'new connection' : 'reused connection'})`,
+		)
+	}
+	return `${parts.join('; ')}.`
 }
 
 /**
@@ -85,9 +244,10 @@ export function runScopedFetch(input: {
 			if (name !== 'authorization') headers[name] = value
 		})
 		const isCapabilityHop = url.pathname.startsWith('/v1/capability-proxy/')
-		const hopStartedAt = isCapabilityHop ? Date.now() : 0
+		const hopStartedAt = isCapabilityHop ? performance.now() : 0
+		let response: Response | undefined
 		try {
-			return await signedFetch({
+			response = await signedFetch({
 				apiUrl: input.apiUrl,
 				ecid: input.ecid,
 				privateKey: input.privateKey,
@@ -99,10 +259,21 @@ export function runScopedFetch(input: {
 				fetchFn: base,
 				signal,
 			})
+			return response
 		} finally {
 			if (isCapabilityHop && input.hopStats) {
+				const ms = Math.max(0, performance.now() - hopStartedAt)
 				input.hopStats.count += 1
-				input.hopStats.totalMs += Math.max(0, Date.now() - hopStartedAt)
+				input.hopStats.totalMs += ms
+				const sample = response ? hopSample(response, ms) : { ms }
+				const stats = input.hopStats
+				stats.maxMs = Math.max(stats.maxMs ?? 0, ms)
+				if (sample.newConnection) {
+					stats.newConnections = (stats.newConnections ?? 0) + 1
+					stats.connectMs = (stats.connectMs ?? 0) + (sample.connectMs ?? 0)
+				}
+				const samples = (stats.samples ??= [])
+				if (samples.length < maxHopSamples) samples.push(sample)
 			}
 		}
 	}
@@ -604,7 +775,11 @@ export async function runDaemonConnection(
 			executeMs: executorTiming?.executeMs ?? endedAt - startedAt,
 			hopCount: hopStats.count,
 			hopMs: Math.round(hopStats.totalMs),
+			...summarizeHops(hopStats),
 			daemonMs: endedAt - committedAt,
+		}
+		if (hopStats.count > 0) {
+			input.log(hopSummaryLogLine(run.request.runId, hopStats, timing.daemonMs))
 		}
 		releaseSlot(run.request.runId)
 		state.results.set(run.request.runId, {

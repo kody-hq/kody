@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
 	getExecutionContext: vi.fn(),
 	loadContextAccess: vi.fn(),
 	loadProfileChain: vi.fn(),
+	assertAccountWritableDb: vi.fn(),
 }))
 
 vi.mock('#worker/mcp-auth-user-context.ts', () => ({
@@ -20,6 +21,9 @@ vi.mock('#worker/execution-contexts/store.ts', () => ({
 }))
 vi.mock('#worker/profiles/store.ts', () => ({
 	loadProfileChain: mocks.loadProfileChain,
+}))
+vi.mock('#worker/account/deletion-state.ts', () => ({
+	assertAccountWritableDb: mocks.assertAccountWritableDb,
 }))
 
 const { executionContextRunAccessReuseMs, loadExecutionContextRunAccess } =
@@ -66,6 +70,7 @@ beforeEach(() => {
 		async (_db: unknown, ecid: string) => ({ id: ecid, operator_user_id: 'x' }),
 	)
 	mocks.loadContextAccess.mockResolvedValue({ usable: true })
+	mocks.assertAccountWritableDb.mockResolvedValue(undefined)
 	mocks.loadProfileChain.mockImplementation(
 		async (_db: unknown, { profileId }: { profileId: string }) => [
 			{ id: profileId },
@@ -85,8 +90,19 @@ test('a burst of calls in one run reads D1 access once', async () => {
 	)
 	await loadExecutionContextRunAccess(env, lease)
 	expect(results.every((result) => result.ok)).toBe(true)
-	// One requester, org, context, access, and profile read for 11 calls.
-	expect(readCalls()).toBe(5)
+	// One requester, account state, org, context, access, and profile read
+	// for 11 calls.
+	expect(readCalls()).toBe(6)
+})
+
+test('an account that is being deleted is denied and never reused', async () => {
+	const lease = makeLease()
+	const deleting = new Error('This account is being deleted.')
+	mocks.assertAccountWritableDb.mockRejectedValueOnce(deleting)
+	await expect(loadExecutionContextRunAccess(env, lease)).rejects.toBe(deleting)
+	expect(mocks.assertAccountWritableDb).toHaveBeenCalledTimes(1)
+	expect((await loadExecutionContextRunAccess(env, lease)).ok).toBe(true)
+	expect(mocks.assertAccountWritableDb).toHaveBeenCalledTimes(2)
 })
 
 test('each call gets its own copy of the shared access', async () => {

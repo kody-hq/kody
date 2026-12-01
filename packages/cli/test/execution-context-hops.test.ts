@@ -7,7 +7,13 @@ import {
 	importContextKey,
 } from '../src/execution-context/client.js'
 import { daemonLogLine } from '../src/execution-context/commands.js'
-import { runScopedFetch } from '../src/execution-context/daemon.js'
+import {
+	hopSummaryLogLine,
+	parseServerTimingDurations,
+	type RunHopStats,
+	runScopedFetch,
+	summarizeHops,
+} from '../src/execution-context/daemon.js'
 
 async function hopServer(holdMs: number) {
 	let inflight = 0
@@ -133,4 +139,75 @@ test('daemon log lines start with an ISO-8601 timestamp', () => {
 		daemonLogLine('Connected.'),
 		/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z /,
 	)
+})
+
+test('serial hops reuse one connection and the run summary splits Kody time from the wire', async (t) => {
+	const server = createServer((request, response) => {
+		request.resume()
+		request.on('end', () => {
+			response.setHeader(
+				'Server-Timing',
+				'auth;dur=30, lease;dur=20, lease_session;dur=4, run_access;dur=5, authorize;dur=0, accountState;dur=10, operation;dur=8, dispatch;dur=7',
+			)
+			response.end('{"ok":true}')
+		})
+	})
+	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+	t.after(
+		() =>
+			new Promise<void>((resolve) => {
+				server.closeAllConnections()
+				server.close(() => resolve())
+			}),
+	)
+	const { port } = server.address() as AddressInfo
+	const apiUrl = `http://127.0.0.1:${port}`
+	const { privateKeyJwk } = await generateContextKey()
+	const hopStats: RunHopStats = { count: 0, totalMs: 0 }
+	const scoped = runScopedFetch({
+		apiUrl,
+		ecid: 'ec_test',
+		runId: 'run_summary',
+		privateKey: await importContextKey(privateKeyJwk),
+		hopStats,
+	})
+	for (let i = 0; i < 4; i++) await hop(scoped, apiUrl, i)
+
+	assert.equal(hopStats.count, 4)
+	assert.deepEqual(
+		hopStats.samples?.map((sample) => sample.newConnection),
+		[true, false, false, false],
+	)
+	const summary = summarizeHops(hopStats)
+	assert.equal(summary.hopNewConnections, 1)
+	assert.equal(summary.hopServerP50Ms, 48)
+	assert.equal(summary.hopLeaseP50Ms, 20)
+	assert.equal(summary.hopAccessP50Ms, 5)
+	assert.equal(summary.hopAccountP50Ms, 10)
+	assert.equal(summary.hopDispatchP50Ms, 7)
+	assert.ok((summary.hopMaxMs ?? -1) >= (summary.hopP50Ms ?? 0))
+	assert.equal(summary.hopWireP50Ms !== undefined, true)
+	const line = hopSummaryLogLine('run_summary', hopStats, 99)
+	assert.match(line, /^Run run_summary finished in 99 ms: 4 hop\(s\)/)
+	assert.match(line, /1 new connection\(s\)/)
+	assert.match(
+		line,
+		/Kody p50 48 ms \(lease 20 with 4 in session, access 5, account 10, dispatch 7\)/,
+	)
+	assert.match(
+		line,
+		/slowest \d+ ms \(Kody 48, lease 20, (new|reused) connection\)/,
+	)
+})
+
+test('parseServerTimingDurations reads dur per name and keeps the first of a name', () => {
+	assert.deepEqual(
+		Object.fromEntries(
+			parseServerTimingDurations(
+				'auth;dur=12.5, lease;desc="x";dur=3, auth;dur=99, bad;dur=-1, none',
+			),
+		),
+		{ auth: 12.5, lease: 3 },
+	)
+	assert.equal(parseServerTimingDurations(null).size, 0)
 })
