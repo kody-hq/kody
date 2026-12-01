@@ -34533,7 +34533,7 @@ export const capabilityManifest = {
 								"maximum": 200
 							},
 							"messageContains": {
-								"description": "Optional case-insensitive substring filter (for example \"handled_error\").",
+								"description": "Optional substring filter on $metadata.message (case-sensitive; for example \"handled_error\").",
 								"type": "string",
 								"minLength": 1,
 								"maxLength": 200
@@ -34661,7 +34661,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminPreviewWorkerLogsQueryInput = {\n\t/** PR preview Worker script name, strictly matching ^kody-pr-\\d+$ (for example \"kody-pr-5750\"). Production and staging Workers are rejected. */\n\tscriptName: string\n\t/** Lookback window in minutes ending now (default 15, max 180). */\n\twindowMinutes?: number\n\t/** Maximum log events to return (default 100, max 200). */\n\tlimit?: number\n\t/** Optional case-insensitive substring filter (for example \"handled_error\"). */\n\tmessageContains?: string\n\t/** Optional log level filter (debug, info, log, warn, error). */\n\tlevel?: \"debug\" | \"info\" | \"log\" | \"warn\" | \"error\"\n}",
+					"inputTypeDefinition": "type AdminPreviewWorkerLogsQueryInput = {\n\t/** PR preview Worker script name, strictly matching ^kody-pr-\\d+$ (for example \"kody-pr-5750\"). Production and staging Workers are rejected. */\n\tscriptName: string\n\t/** Lookback window in minutes ending now (default 15, max 180). */\n\twindowMinutes?: number\n\t/** Maximum log events to return (default 100, max 200). */\n\tlimit?: number\n\t/** Optional substring filter on $metadata.message (case-sensitive; for example \"handled_error\"). */\n\tmessageContains?: string\n\t/** Optional log level filter (debug, info, log, warn, error). */\n\tlevel?: \"debug\" | \"info\" | \"log\" | \"warn\" | \"error\"\n}",
 					"outputTypeDefinition": "type AdminPreviewWorkerLogsQueryOutput = {\n\tok: boolean\n\tconfigured: boolean\n\terror: string | null\n\tscriptName: string\n\twindow: {\n\tfrom: string\n\tto: string\n}\n\ttotalReturned: number\n\ttruncated: boolean\n\tevents: Array<{\n\ttimestamp: string | null\n\tlevel: string | null\n\tmessage: string\n\trequestId: string | null\n\toutcome: string | null\n\tstatusCode: number | null\n}>\n}"
 				}
 			]
