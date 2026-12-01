@@ -11,6 +11,7 @@ import { afterAll, afterEach } from 'vitest'
 declare module 'vitest' {
 	interface TaskMeta {
 		kodyEvaluatedModules?: Array<string>
+		kodyUsedMainExports?: Array<string>
 	}
 }
 
@@ -36,4 +37,10 @@ afterEach(() => snapshot())
 afterAll(({}, suite) => {
 	snapshot()
 	suite.meta.kodyEvaluatedModules = [...evaluated]
+	const usedMainExports = (
+		globalThis as { __kodyUsedMainExports?: Set<string> }
+	).__kodyUsedMainExports
+	if (usedMainExports) {
+		suite.meta.kodyUsedMainExports = [...usedMainExports]
+	}
 })

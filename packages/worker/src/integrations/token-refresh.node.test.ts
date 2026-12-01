@@ -36,11 +36,9 @@ vi.mock('./package-subscriptions.ts', () => ({
 	integrationAuthSucceededTopic: 'integration.auth.succeeded',
 }))
 
-const {
-	IntegrationTokenRefreshCallerError,
-	integrationTokenRefreshCallerMarker,
-	refreshIntegrationTokens,
-} = await import('./token-refresh.ts')
+import { integrationTokenRefreshCallerMarker } from './token-refresh-caller-error.ts'
+const { IntegrationTokenRefreshCallerError, refreshIntegrationTokens } =
+	await import('./token-refresh.ts')
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 const failedEvents = mocks.dispatchIntegrationAuthFailedSubscriptionEvents

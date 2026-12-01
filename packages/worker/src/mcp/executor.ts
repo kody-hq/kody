@@ -83,7 +83,7 @@ import {
 } from '#worker/entitlements/errors.ts'
 import { buildIntegrationReconnectHref } from '#universal/connection-trouble.ts'
 import { buildCredentialCreateHref } from '#universal/credential-contracts.ts'
-import { isIntegrationTokenRefreshCallerMessage } from '#worker/integrations/token-refresh.ts'
+import { isIntegrationTokenRefreshCallerMessage } from '#worker/integrations/token-refresh-caller-error.ts'
 import type {
 	KodyMcpServerMetadata,
 	KodyResolvedProvider,

@@ -375,7 +375,7 @@ export function installFakeUpstream() {
 				authorization: request.headers.get('authorization'),
 				body,
 			})
-			return Response.json({ ok: true, path: url.pathname })
+			return new Response(null, { status: 200 })
 		},
 	)
 	return seen

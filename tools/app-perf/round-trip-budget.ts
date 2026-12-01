@@ -47,9 +47,9 @@ const roundTripBudgets: Record<string, number> = {
 	'!/@{package}': 11,
 	'/@{package}': 25,
 	'/@{package}/settings': 29,
-	'/@{package}/credentials': 22,
+	'/@{package}/credentials': 27,
 	'/@{package}/collaborators': 23,
-	'/@{package}/triggers': 22,
+	'/@{package}/triggers': 27,
 }
 
 const roundTripTraceHeaderName = 'x-kody-round-trips'

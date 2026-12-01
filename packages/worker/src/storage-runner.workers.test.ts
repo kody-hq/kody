@@ -362,17 +362,21 @@ test('in-write storage check bounds concurrent writes to one bucket', async () =
 })
 
 test('a StorageRunner without an RPC method is detected before it runs', async () => {
-	await ensureStorageRunnerTestSchema()
-	// workerd logs this rejection as an `uncaught exception` on the callee. The
-	// real runtime error is what the predicate must recognize, so the call
-	// stays real and that one log line is expected.
-	const stub = storageRunnerStub(
-		'user-123',
-		createExecuteStorageId(),
-	) as unknown as {
+	// Exercise workerd's real missing-RPC-method TypeError via a dynamic
+	// WorkerEntrypoint stub instead of the Vitest Durable Object wrapper, which
+	// logs every rejected DO RPC property lookup as an uncaught exception.
+	const worker = env.LOADER.get('missing-rpc-method-test', () => ({
+		compatibilityDate: '2026-01-28',
+		mainModule: 'index.js',
+		modules: {
+			'index.js':
+				'import { WorkerEntrypoint } from "cloudflare:workers"; export class Entry extends WorkerEntrypoint {}',
+		},
+	}))
+	const entrypoint = worker.getEntrypoint('Entry') as unknown as {
 		notARealStorageMethod: () => Promise<unknown>
 	}
-	const error = await stub.notARealStorageMethod().then(
+	const error = await entrypoint.notARealStorageMethod().then(
 		() => null,
 		(thrown: unknown) => thrown,
 	)
