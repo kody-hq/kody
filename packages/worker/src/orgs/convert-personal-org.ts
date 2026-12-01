@@ -557,6 +557,7 @@ async function retargetOauthGrantMetadata(input: {
 async function reindexMovedMemories(input: {
 	env: Env
 	db: D1Database
+	fromId: OwnerId
 	toId: OwnerId
 }) {
 	const { results } = await input.db
@@ -569,7 +570,7 @@ async function reindexMovedMemories(input: {
 	let failed = false
 	for (const row of results ?? []) {
 		try {
-			await deleteMemoryVector(input.env, row.id)
+			await deleteMemoryVector(input.env, row.id, input.fromId)
 			await upsertMemoryVector(input.env, {
 				memoryId: row.id,
 				userId: input.toId,
@@ -848,6 +849,7 @@ export async function convertPersonalOrg(input: {
 			const indexed = await reindexMovedMemories({
 				env: input.env,
 				db,
+				fromId: convertedOrgId,
 				toId: newPersonalOrgId,
 			})
 			if (!indexed) followUpFailures.push('memory_index')

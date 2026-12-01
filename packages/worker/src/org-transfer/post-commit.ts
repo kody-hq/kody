@@ -166,7 +166,7 @@ export async function runOrgTransferPostCommit(input: {
 		const packageId = String(row['id'])
 		const sourceId = String(row['source_id'])
 		await step(`reindex package ${String(row['kody_id'])}`, async () => {
-			await deleteSavedPackageVector(env, packageId)
+			await deleteSavedPackageVector(env, packageId, fromId)
 			const loaded = await loadPackageManifestBySourceId({
 				env,
 				baseUrl: input.baseUrl,
@@ -194,7 +194,7 @@ export async function runOrgTransferPostCommit(input: {
 	for (const job of plan.jobs) {
 		await step(`reindex job ${job.record.name}`, async () => {
 			const view = toJobView(job.record)
-			await deleteJobVector(env, job.id)
+			await deleteJobVector(env, job.id, fromId)
 			await upsertJobVector(env, {
 				jobId: job.id,
 				userId: toId,

@@ -1031,6 +1031,12 @@ GROUP BY username, package, disposition
   recovery refuses a 4.5 GB `file_size`. One card per threshold; the cooldown
   keeps a stable size from refiling every scan. `adminAppDbStorageReport`
   returns the same numbers on demand.
+- **Vectorize accounts** (hourly, `vectorize_account_alert`): counts live person
+  accounts (`adminUserList.total`, one Vectorize namespace each) and files an
+  `ops.alert` card (`vectorize_accounts`) at 2,500 (P2 warning) and 5,000 (P1,
+  start the split), at most weekly per level. A failed upsert with a
+  namespace-limit error files `vectorize_namespace_limit`. See
+  [decision 0047](../decisions/0047-vectorize-per-user-namespaces-until-5k-users.md#switch-on-runbook).
 - **Fleet users affected** (every 15 minutes, `fleet_users_affected_alert`):
   distinct actors with ≥1 errored package-runtime event vs active actors in the
   window, compared to a trailing 7-day median of 15-minute samples. Elevates

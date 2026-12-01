@@ -41,6 +41,12 @@ test('scheduled lanes use their intended cadences', () => {
 		getScheduledLaneCadence(new Date('2026-10-19T12:35:00.000Z')),
 	).not.toContain('app_db_storage_alert')
 	expect(
+		getScheduledLaneCadence(new Date('2026-10-19T12:35:00.000Z')),
+	).toContain('vectorize_account_alert')
+	expect(
+		getScheduledLaneCadence(new Date('2026-10-19T12:30:00.000Z')),
+	).not.toContain('vectorize_account_alert')
+	expect(
 		getScheduledLaneCadence(new Date('2026-10-24T01:00:00.000Z')),
 	).toContain('dr_d1_paced_backup')
 	expect(

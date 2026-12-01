@@ -20,6 +20,7 @@ import {
 } from './preview-resources.ts'
 import { planPreviewOriginQueues } from './preview-queue-plan.ts'
 import { parseJsonc } from './resource-utils.ts'
+import { splitVectorIndexCount } from './vectorize-split-config.ts'
 
 // Never launch a real wrangler from this suite: a guard regression must show
 // up as an unexpected mock call, not as a Cloudflare API request.
@@ -305,6 +306,9 @@ test('assertPreviewResourceName accepts every derived preview name kind, includi
 			[derived.auditD1DatabaseName, 'd1'],
 			[derived.jobsD1DatabaseName, 'd1'],
 			[derived.vectorizeIndexName, 'vectorize'],
+			...derived.splitVectorizeIndexNames.map(
+				(name) => [name, 'vectorize'] as [string, PreviewResourceKind],
+			),
 			[derived.oauthKvTitle, 'kv'],
 			[derived.bundleArtifactsKvTitle, 'kv'],
 			[derived.communityAssetsBucketName, 'r2'],
@@ -329,7 +333,9 @@ test('assertPreviewResourceName accepts every derived preview name kind, includi
 	)
 	expect(
 		namesRejectedByGuard(
-			Object.values(derived).map((name) => [name, 'kv'] as const),
+			Object.values(derived)
+				.flat()
+				.map((name) => [name, 'kv'] as const),
 		),
 	).toEqual([])
 })
@@ -561,10 +567,10 @@ test('permanent queue auth failure still attempts later independent resources an
 
 	const queueCount = planPreviewOriginQueues('kody-pr-1999').queueNames.length
 	// Each queue fails twice (consumers, then the queue itself), plus the
-	// highlight worker, the Vectorize index, and the Artifacts namespace.
+	// highlight worker, every Vectorize index, and the Artifacts namespace.
 	await expect(cleanup('kody-pr-1999')).rejects.toThrow(
 		new RegExp(
-			`Preview cleanup failed for ${String(queueCount * 2 + 3)} resource\\(s\\)`,
+			`Preview cleanup failed for ${String(queueCount * 2 + 3 + splitVectorIndexCount)} resource\\(s\\)`,
 		),
 	)
 	expect(

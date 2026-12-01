@@ -36,6 +36,7 @@ export const scheduledLaneNames = [
 	'fleet_users_affected_alert',
 	'd1_replica_read_alert',
 	'app_db_storage_alert',
+	'vectorize_account_alert',
 	'org_audit_outbox',
 	'package_app_custom_hostnames_reconcile',
 	'follow_maintenance',
@@ -318,6 +319,11 @@ export function shouldRunAppDbStorageAlertCron(now: Date) {
 	return now.getUTCMinutes() >= 30 && now.getUTCMinutes() < 35
 }
 
+/** Hourly at :35, see `vectorize/vectorize-account-alert.ts`. */
+export function shouldRunVectorizeAccountAlertCron(now: Date) {
+	return now.getUTCMinutes() === 35
+}
+
 /**
  * One-time reminder for the package app host migration: the lane only runs
  * from 2026-12-03 00:00 UTC (fresh fleet scan, then the mail) for one week.
@@ -417,6 +423,9 @@ export function getScheduledLaneCadence(
 	}
 	if (shouldRunAppDbStorageAlertCron(scheduledAt)) {
 		lanes.push('app_db_storage_alert')
+	}
+	if (shouldRunVectorizeAccountAlertCron(scheduledAt)) {
+		lanes.push('vectorize_account_alert')
 	}
 	return lanes
 }
