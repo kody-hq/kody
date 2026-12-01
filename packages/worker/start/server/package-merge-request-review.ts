@@ -1,6 +1,5 @@
 import { createServerFn } from '@tanstack/react-start'
 import { notFound, redirect } from '@tanstack/react-router'
-import { buildPublishCommitDiff } from '#app/package-publish-diff.ts'
 import type {
 	PackageMergeRequestDetailLoaderData,
 	PackageMergeRequestsLoaderData,
@@ -40,8 +39,7 @@ async function review(
 		{ loadPackagePage },
 		{ getPackageMergeRequestForPackage, listPackageMergeRequestsForPackage },
 		{ getEntitySourceById },
-		{ readArtifactTreeAtCommit },
-		{ readPackageMergeCandidateTree },
+		{ loadPackageMergeRequestReviewDiff },
 	] = await Promise.all([
 		import('cloudflare:workers'),
 		import('../../src/app/env.ts'),
@@ -51,8 +49,7 @@ async function review(
 		import('../../src/app/package-page.ts'),
 		import('../../src/app/package-merge-requests.ts'),
 		import('../../src/repo/entity-sources.ts'),
-		import('../../src/repo/artifact-file.ts'),
-		import('../../src/repo/package-merge-preview.ts'),
+		import('../../src/app/package-merge-request-review-diff.ts'),
 	])
 	const bindings = getEnv(env)
 	setAuthSessionSecret(bindings.COOKIE_SECRET)
@@ -134,33 +131,20 @@ async function review(
 		page.ownerPackage.sourceId,
 	)
 	const publishedCommit = source?.published_commit ?? null
-	let publishedFiles: Record<string, string> | null = publishedCommit
-		? null
-		: {}
-	let candidateFiles: Record<string, string> | null = null
-	if (source?.repo_id && publishedCommit) {
-		publishedFiles = await readArtifactTreeAtCommit({
+	const { diff, diffAvailable, diffUnavailableNote } =
+		await loadPackageMergeRequestReviewDiff({
 			env: bindings,
-			repoId: source.repo_id,
-			commit: publishedCommit,
-		})
-	}
-	if (source?.repo_id) {
-		candidateFiles = await readPackageMergeCandidateTree({
-			env: bindings,
-			repoId: source.repo_id,
-			defaultBranch: 'main',
-			baseCommit: mergeRequest.current_base_commit,
-			branch: mergeRequest.branch,
+			repoId: source?.repo_id ?? null,
+			status: mergeRequest.status,
+			baseCommit: mergeRequest.baseCommit,
 			headCommit: mergeRequest.headCommit,
+			mergedCommit: mergeRequest.mergedCommit,
+			publishedCommit,
+			currentBaseCommit: mergeRequest.current_base_commit,
+			branch: mergeRequest.branch,
 			requestId: mergeRequest.id,
 			title: mergeRequest.title,
 		})
-	}
-	const diffAvailable = publishedFiles !== null && candidateFiles !== null
-	const diff = diffAvailable
-		? await buildPublishCommitDiff(publishedFiles ?? {}, candidateFiles ?? {})
-		: { files: [], omittedCount: 0 }
 	return {
 		kind: 'detail',
 		data: {
@@ -183,6 +167,7 @@ async function review(
 			currentBaseCommit: mergeRequest.current_base_commit,
 			diff,
 			diffAvailable,
+			...(diffUnavailableNote ? { diffUnavailableNote } : {}),
 			viewerCanPublish: page.viewerCanPublish,
 			viewerCanReject:
 				page.viewerCanPublish || actorUserId === mergeRequest.requestedByUserId,

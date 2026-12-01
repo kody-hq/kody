@@ -2618,6 +2618,7 @@ export type PackageMergeRequestDetailLoaderData = {
 		omittedCount: number
 	}
 	diffAvailable: boolean
+	diffUnavailableNote?: string
 	viewerCanPublish: boolean
 	viewerCanReject: boolean
 }

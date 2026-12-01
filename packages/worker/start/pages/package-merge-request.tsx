@@ -316,8 +316,8 @@ export function PackageMergeRequestDetailRoute(props: {
 				/>
 				{!data.diffAvailable ? (
 					<p data-testid="package-merge-request-diff-unavailable" role="status">
-						The published tree or merge result could not be loaded for
-						comparison.
+						{data.diffUnavailableNote ??
+							'The published tree or merge result could not be loaded for comparison.'}
 					</p>
 				) : null}
 				{mergeResult ? <MergeResultNotice result={mergeResult} /> : null}
