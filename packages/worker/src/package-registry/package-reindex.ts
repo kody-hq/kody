@@ -1,7 +1,5 @@
-import {
-	getCapabilityVectorIndex,
-	isCapabilitySearchOffline,
-} from '#worker/vectorize/embedding.ts'
+import { hasVectorIndex } from '#worker/vectorize/vector-index-resolver.ts'
+import { isCapabilitySearchOffline } from '#worker/vectorize/embedding.ts'
 import {
 	mergeVectorReindexResults,
 	reindexVectorCandidates,
@@ -37,11 +35,9 @@ export async function reindexSavedPackageVectors(
 	env: Env,
 	input: { baseUrl: string } & VectorReindexSweepOptions,
 ): Promise<VectorReindexSweepResult> {
-	const index = getCapabilityVectorIndex(env)
-	if (!index) {
-		throw new Error('CAPABILITY_VECTOR_INDEX binding is not configured')
+	if (!hasVectorIndex(env)) {
+		throw new Error('Capability vector index binding is not configured')
 	}
-	const vectorIndex = index
 	if (isCapabilitySearchOffline(env)) {
 		return { upserted: 0, complete: true, afterId: null }
 	}
@@ -77,7 +73,6 @@ export async function reindexSavedPackageVectors(
 		}
 		const pageResult = await reindexVectorCandidates({
 			env,
-			index: vectorIndex,
 			kind: 'saved package',
 			candidates: chunk.candidates,
 			force: input.force,

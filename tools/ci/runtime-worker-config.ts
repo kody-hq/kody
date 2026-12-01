@@ -10,6 +10,7 @@ import {
 	setArtifactsNamespaceOnWranglerEnv,
 } from './resource-utils.ts'
 import { isExecutedDirectly } from '../node-runtime.ts'
+import { alignSplitVectorEntriesWithMain } from './vectorize-split-config.ts'
 
 /**
  * Generate deployable Wrangler configs for the package runtime Worker
@@ -419,6 +420,7 @@ export async function generate(options: CliOptions) {
 	// match the main worker's cross-script bindings (`kody-runtime`).
 	runtimeEnv.name = options.runtimeWorkerName
 	delete runtimeConfig.$schema
+	alignSplitVectorEntriesWithMain({ workerEnv: runtimeEnv, mainEnv })
 	copyResourceIdentifiers({
 		runtimeEnv,
 		mainEnv,

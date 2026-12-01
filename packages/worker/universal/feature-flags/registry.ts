@@ -109,7 +109,7 @@ export const featureFlagDefinitions = [
 		reviewBy: '2027-02-01',
 		defaultEnabled: false,
 		description:
-			'Browser page GET and HEAD loads read the app database from the nearest D1 read replica; every other request reads the primary. Only the global switch and rollout percent apply (audience and per-user or per-org overrides are ignored), and a change takes up to 30 seconds to reach every Worker instance.',
+			'Read-only requests read the app database from the nearest D1 read replica: plain page GET and HEAD loads, GET server functions, POST server functions marked read-only, and read-only /mcp calls (search, tools/list) on the stateless lane. Writes, and every other request, read the primary. Only the global switch and rollout percent apply (audience and per-user or per-org overrides are ignored), and a change takes up to 30 seconds to reach every Worker instance.',
 		// Intentionally no successMetric: judged by the d1 Server-Timing
 		// fields per region, which no usage event stream records.
 	},

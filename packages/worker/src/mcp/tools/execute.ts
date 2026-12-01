@@ -20,6 +20,7 @@ import {
 	executeRoutingInputFields,
 	routeExecuteForCaller,
 } from '#worker/execution-contexts/execute-routing.ts'
+import { describeUserExecutionChain } from '#worker/execution-contexts/service.ts'
 import {
 	describeRanOn,
 	describeRanOnWithWorkerUnits,
@@ -1287,7 +1288,24 @@ async function runExecuteToolCallUnobserved(input: {
 				: {}),
 		}
 		const durationMs = timing.durationMs
+		const cloudPinNotices: Array<string> = []
+		if (
+			liveFlags[executionContextsFlagKey] === true &&
+			input.args.context?.trim() === 'cloud' &&
+			!input.args.requires?.length &&
+			callerContext.request?.actor &&
+			callerContext.request?.org.id
+		) {
+			const chainSummary = await describeUserExecutionChain(env.APP_DB, {
+				orgId: callerContext.request.org.id,
+				userId: callerContext.request.actor.userId,
+			})
+			if (chainSummary.cloudPinNotice) {
+				cloudPinNotices.push(chainSummary.cloudPinNotice)
+			}
+		}
 		const rawFetchHostNudges = [
+			...cloudPinNotices,
 			...credentialCallMapWarnings,
 			...(await resolveRawFetchHostNudges({
 				agent: input.mcpAgent ?? agentlessNudgeState(),

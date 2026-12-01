@@ -1,5 +1,5 @@
+import { hasVectorIndex } from '#worker/vectorize/vector-index-resolver.ts'
 import { buildCapabilityEmbedText } from './capability-search.ts'
-import { getCapabilityVectorIndex } from '#worker/vectorize/embedding.ts'
 import {
 	reindexVectorCandidateList,
 	type VectorReindexSweepOptions,
@@ -13,9 +13,8 @@ export async function reindexCapabilityVectors(
 	specs: Record<string, CapabilitySpec>,
 	options?: VectorReindexSweepOptions,
 ): Promise<VectorReindexSweepResult> {
-	const index = getCapabilityVectorIndex(env)
-	if (!index) {
-		throw new Error('CAPABILITY_VECTOR_INDEX binding is not configured')
+	if (!hasVectorIndex(env)) {
+		throw new Error('Capability vector index binding is not configured')
 	}
 
 	const candidates = Object.values(specs)
@@ -30,7 +29,6 @@ export async function reindexCapabilityVectors(
 
 	return reindexVectorCandidateList({
 		env,
-		index,
 		kind: 'builtin capability',
 		candidates,
 		afterId: options?.afterId,

@@ -61,15 +61,21 @@ export function createHttpRequestHandler(renderDocument: RenderDocument) {
 			const probeHeadersReady = probe?.startPerfProbe(request, bindings)
 			setAuthSessionSecret(bindings.COOKIE_SECRET)
 			const response = inRequest(async () => {
-				beginD1ReplicaReads(request, bindings)
+				const serverFunction = isServerFunctionRequest(request)
+				beginD1ReplicaReads(
+					request,
+					bindings,
+					serverFunction ? 'server-function' : 'page',
+				)
 				const render = () =>
-					renderWithReplicaReads(request, () =>
-						renderDocument(request, bindings),
+					renderWithReplicaReads(request, (attempt) =>
+						renderDocument(attempt, bindings),
 					)
-				if (isServerFunctionRequest(request)) {
-					// Documents opt in per route. A GET that writes runs again on the
-					// primary, see `renderWithReplicaReads`.
-					allowReplicaReads(request)
+				if (serverFunction) {
+					// Documents opt in per route and POST server functions opt in
+					// in their handler. A request that writes after reading a replica
+					// runs again on the primary, see `renderWithReplicaReads`.
+					if (request.method === 'GET') allowReplicaReads(request)
 					const response = await render()
 					// Start serializes thrown redirects after request middleware finishes.
 					// Enforce RPC privacy on the final response, even when shared document

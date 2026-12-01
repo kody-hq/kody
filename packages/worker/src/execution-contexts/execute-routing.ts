@@ -97,11 +97,6 @@ export async function routeExecuteForCaller(input: {
 		}
 		return null
 	}
-	if (request.credential.kind === 'execution-context-run') {
-		// A nested execute from the operator's own context run runs on Kody
-		// cloud, so it cannot re-enter the busy context it came from.
-		return null
-	}
 	return withDeadline(
 		{
 			label: 'execution_context.route_execute',

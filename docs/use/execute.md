@@ -295,13 +295,16 @@ call itself is always through the imported `kody` object.
 
 ## Execution contexts
 
-By default execute runs on Kody cloud. With the execution contexts experiment
-on, it can run on your own machine instead: pass `context` (with optional
-`fallback: "chain"`), a per-run `chain`, or `requires: ["fs" | "lan"]`, or let
-your default chain decide. Every routed result carries `ranOn`. `workerUnits` is
-0 on a context and, on Kody cloud, 1 only the first time that worker runs that
-UTC day. An in-progress cloud response omits `workerUnits`. `runGet`
-`metadata.ranOn` does not include it. Credentials stay in Kody cloud. See the
+With the execution contexts experiment on, `execute`, nested `execute`, and
+automations follow your execution chain by default (contexts in order, then Kody
+cloud unless your chain is strict; unset automations always fall back to Kody
+cloud immediately if every context is offline or busy). Omit `context` to use
+your chain, or pass `context` (with optional `fallback: "chain"`), a per-run
+`chain`, or `requires: ["fs" | "lan"]` to override it. Every routed result
+carries `ranOn`. `workerUnits` is 0 on a context and, on Kody cloud, 1 only the
+first time that worker runs that UTC day. An in-progress cloud response omits
+`workerUnits`. `runGet` `metadata.ranOn` does not include it. Credentials stay
+in Kody cloud. See the
 [Execution contexts guide](../guides/execution-contexts.md) and the
 [field reference](./execution-contexts.md); turn the experiment on at
 [`/account/experiments`](https://kody.codes/account/experiments) or with

@@ -77,6 +77,28 @@ issued it, which is how you find the caller of a repeat or a serial chain.
 you add a surface. Counts depend on the data in the account, so compare runs
 against the same local data.
 
+### Round-trip budgets
+
+Every route in `routes.txt` has a budget for its sequential depth in
+[`tools/app-perf/round-trip-budget.ts`](../../tools/app-perf/round-trip-budget.ts),
+the one place budgets live. Depth is counted per request in
+`packages/worker/src/binding-round-trip-timing.ts` from the same D1 and binding
+wrappers that feed `Server-Timing`. Dev, preview, and test workers also send
+`x-kody-round-trips: depth=<n>; ms=<n>; chain="<calls>"`, where `chain` lists
+the calls on the deepest chain (`D1 <table>` or `<BINDING>.<method>`).
+Production sends only the counts in `Server-Timing`.
+
+```bash
+npm run app-perf -- budget --org <slug> --package <org>/<name>
+```
+
+CI runs the same check in `e2e/round-trip-budget.spec.ts` against an account
+seeded with `tools/app-perf/seed-large-account.ts` (about 200 packages and 70
+jobs; the RunLog seed is skipped because the web server holds it). A failure
+names the route, its depth, its budget, and the chain. Budgets are the measured
+depth plus 1: lower a budget when you lower a route, and give a reason in the PR
+when you raise one.
+
 ### Client: what a click waits for
 
 ```bash

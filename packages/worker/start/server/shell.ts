@@ -115,10 +115,18 @@ export const loadShell = createServerFn({ method: 'GET' })
 			loadResolvedRequestAuth(request, env),
 		])
 		if (setCookie) setResponseHeader('Set-Cookie', setCookie)
-		const youtubeWatch = await loadYoutubeWatchLoaderData({
-			env,
-			loadPlaylists: parseYoutubeWatchSearch(data.search) !== null,
-		})
+		const [youtubeWatch, blackFridayBanner] = await Promise.all([
+			loadYoutubeWatchLoaderData({
+				env,
+				loadPlaylists: parseYoutubeWatchSearch(data.search) !== null,
+			}),
+			loadBlackFridayBanner({
+				env,
+				user: session ? resolvedAuth.user : null,
+				organizations: session?.organizations ?? null,
+				now: new Date(),
+			}),
+		])
 		return {
 			actorKey:
 				session && resolvedAuth.user ? resolvedAuth.user.mcpUser.userId : null,
@@ -132,12 +140,7 @@ export const loadShell = createServerFn({ method: 'GET' })
 			}),
 			fathomSiteId: appEnv.FATHOM_SITE_ID?.trim() || null,
 			youtubeWatch,
-			blackFridayBanner: await loadBlackFridayBanner({
-				env,
-				user: session ? resolvedAuth.user : null,
-				organizations: session?.organizations ?? null,
-				now: new Date(),
-			}),
+			blackFridayBanner,
 			canonicalOrigin: getCanonicalAppBaseUrl({
 				env: appEnv,
 				requestUrl: request.url,

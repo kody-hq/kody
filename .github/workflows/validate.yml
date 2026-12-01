@@ -930,11 +930,12 @@ jobs:
           retention-days: 14
 
   host_commands:
-    # ADR 0093: real daemon, workerd, and host processes on every OS.
+    # ADR 0093: real daemon, workerd, and host processes on every OS. Windows
+    # on Arm runs on main only (windows-arm-main.yml).
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, windows-11-arm]
+        os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -1110,14 +1111,10 @@ jobs:
 
   cli_windows:
     # Windows paths, shells, keyring, and installers (kody daemon, host
-    # folders, Task Scheduler, workerd binary): x64 natively and Windows on
-    # Arm running the x64 workerd under emulation.
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [windows-latest, windows-11-arm]
-    runs-on: ${{ matrix.runner }}
-    name: 🪟 CLI (${{ matrix.runner }})
+    # folders, Task Scheduler, workerd binary) on x64. Windows on Arm runs on
+    # main only (windows-arm-main.yml).
+    runs-on: windows-latest
+    name: 🪟 CLI (windows-latest)
     timeout-minutes: 30
     needs: tested_tree
     if: >-
@@ -1141,22 +1138,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: ⎔ Setup node
-        uses: actions/setup-node@v6
-        with:
-          node-version: 26
-          cache: npm
-
-      - name: 📥 Install deps
-        uses: ./.github/actions/npm-ci
-
-      # The full CLI and desktop suites run once, on Linux. Windows runs
-      # only the path, shell, keyring, and installer tests.
-      - name: 🧪 CLI Windows tests
-        run: npm run test:windows -w @kodycodes/cli
-
-      - name: Desktop Windows tests
-        run: npm run test:windows -w @kodycodes/desktop
+      - name: 🪟 CLI Windows tests
+        uses: ./.github/actions/cli-windows
 
   validate:
     # Final merge gate stays on GitHub-hosted ubuntu-latest even when

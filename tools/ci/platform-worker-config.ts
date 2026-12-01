@@ -5,6 +5,7 @@ import {
 	setArtifactsNamespaceOnWranglerEnv,
 } from './resource-utils.ts'
 import { isExecutedDirectly } from '../node-runtime.ts'
+import { alignSplitVectorEntriesWithMain } from './vectorize-split-config.ts'
 
 /**
  * Generate deployable Wrangler configs for the platform Durable Object
@@ -344,6 +345,7 @@ export async function generate(options: CliOptions) {
 	// not match the origin worker's cross-script bindings (`kody-platform`).
 	platformEnv.name = options.platformWorkerName
 	delete platformConfig.$schema
+	alignSplitVectorEntriesWithMain({ workerEnv: platformEnv, mainEnv })
 	copyResourceIdentifiers({
 		platformEnv,
 		mainEnv,

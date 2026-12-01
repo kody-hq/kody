@@ -949,10 +949,18 @@ export function mergeGrant(
 	current: EcpGrant,
 	patch: Partial<EcpGrant>,
 ): EcpGrant {
+	const timeoutMsExplicit =
+		patch.limits?.timeoutMs !== undefined
+			? true
+			: current.limits.timeoutMsExplicit
 	return {
 		...current,
 		...patch,
-		limits: { ...current.limits, ...patch.limits },
+		limits: {
+			...current.limits,
+			...patch.limits,
+			...(timeoutMsExplicit ? { timeoutMsExplicit: true } : {}),
+		},
 		payload: { ...current.payload, ...patch.payload },
 		commands: patch.commands
 			? {
@@ -962,6 +970,55 @@ export function mergeGrant(
 						: null,
 				}
 			: (current.commands ?? { enabled: false }),
+	}
+}
+
+export type ExecutionChainSummary = {
+	hasContexts: boolean
+	names: Array<string>
+	summary: string
+	cloudPinNotice: string | null
+}
+
+/**
+ * Human-readable summary of a user's stored execution chain in an org,
+ * plus the positive notice shown when they explicitly pin `context: "cloud"`.
+ */
+export async function describeUserExecutionChain(
+	db: D1Database,
+	input: { orgId: string; userId: string },
+): Promise<ExecutionChainSummary> {
+	const chain = await getChain(db, input)
+	const contextIds = chain.entries
+		.filter(
+			(entry): entry is { kind: 'context'; id: string } =>
+				entry.kind === 'context',
+		)
+		.map((entry) => entry.id)
+	const namesById = new Map<string, string>()
+	for (const id of contextIds) {
+		const row = await getExecutionContext(db, id)
+		if (row && !row.revoked_at) namesById.set(id, row.name)
+	}
+	const contextNames = contextIds
+		.map((id) => namesById.get(id))
+		.filter((name): name is string => Boolean(name))
+	const hasCloud =
+		chain.entries.some((entry) => entry.kind === 'cloud') || !chain.strict
+	const names = hasCloud ? [...contextNames, 'Kody cloud'] : [...contextNames]
+	const summary =
+		names.length <= 1
+			? names.join('')
+			: `${names.slice(0, -1).join(', ')}, then ${names.at(-1)}`
+	const cloudPinNotice =
+		contextNames.length > 0
+			? `Omit context to run on your chain (${summary}).`
+			: null
+	return {
+		hasContexts: contextNames.length > 0,
+		names,
+		summary,
+		cloudPinNotice,
 	}
 }
 
