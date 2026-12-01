@@ -288,17 +288,14 @@ test('different words that share a stem do not cover each other', () => {
 	).toEqual([])
 })
 
-test('exact-match detail gets its own budget unless the caller caps the response', () => {
+test('exact-match detail gets its own budget unless the caller sets maxResponseSize', () => {
 	expect(resolveExactMatchDetailBudget(undefined)).toEqual({
 		maxChars: 8_000,
 		countsTowardResponseSize: false,
 	})
-	expect(resolveExactMatchDetailBudget(4_000)).toEqual(
-		resolveExactMatchDetailBudget(undefined),
-	)
-	expect(resolveExactMatchDetailBudget(40_000)).toEqual({
-		maxChars: 20_000,
-		countsTowardResponseSize: false,
+	expect(resolveExactMatchDetailBudget(4_000)).toEqual({
+		maxChars: 2_000,
+		countsTowardResponseSize: true,
 	})
 	expect(resolveExactMatchDetailBudget(2_000)).toEqual({
 		maxChars: 1_000,

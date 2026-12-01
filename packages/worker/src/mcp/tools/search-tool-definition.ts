@@ -72,7 +72,7 @@ export const searchToolInputSchema = {
 		.min(1)
 		.optional()
 		.describe(
-			'Response size budget before trimming low-ranked results. Defaults to 4000.',
+			'Response size budget before trimming low-ranked results. When omitted, ranked results get 4000 and exact-match detail gets its own 8000. When set, it caps the whole response, detail included.',
 		),
 	conversationId: conversationIdInputField,
 	memoryContext: memoryContextInputField,

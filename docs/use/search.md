@@ -137,11 +137,12 @@ confidence, any entity kind). The response includes the full
 an "Exact match" markdown block, so the next step is usually a direct `execute`.
 When Jev skips because the top hit clearly leads, only that top hit can be
 marked, and only when its hybrid lead is at least 0.25. Every mark must also
-contain each meaningful query word in its own name, title, or search text.
-Exact-match detail has its own budget of at least 8,000 characters, so it never
-trims ranked matches. Pass a `maxResponseSize` below 4,000 to keep the detail
-within half of that smaller budget. Marking never changes which results appear
-or their order.
+contain each meaningful query word in its own name, title, or search text. When
+you omit `maxResponseSize`, exact-match detail gets its own budget of 8,000
+characters beside the 4,000-character ranked list, so it never trims ranked
+matches. Pass `maxResponseSize` to cap the whole response: detail then fits in
+half of that cap and can push lower-ranked matches out, so raise the cap when
+you need both. Marking never changes which results appear or their order.
 
 `telemetry.jevRerank` also reports `hybridTopGap`, `necessityReason`, and
 `items` (each kept item's entity kind, Jev `score`, `confidence`, and
