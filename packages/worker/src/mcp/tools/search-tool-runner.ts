@@ -144,9 +144,10 @@ async function stampFirstSearchIfAuthenticated(
 	// the same request, and waitUntil would leave first_search_at unset so
 	// the notice still says Step 2 is left after this search completed it.
 	try {
-		// Resolves false when first_search_at was already set (it only
-		// refreshes last_active_at then), so either way today is covered.
-		await stampFirstSearch(db, { stableUserId: userId }, env)
+		// 'already-set' only refreshes last_active_at, so today is covered
+		// either way. A failed write is retried on the next search.
+		const status = await stampFirstSearch(db, { stableUserId: userId }, env)
+		if (status === 'failed') return
 		firstSearchStampedDayByUserId.delete(userId)
 		firstSearchStampedDayByUserId.set(userId, today)
 		if (firstSearchStampedDayByUserId.size > maxFirstSearchStampedUsers) {
@@ -1120,8 +1121,9 @@ async function resolveExactMatchDetails(input: {
 }
 
 /**
- * Keep marked details in rank order while their markdown fits half the
- * response budget, so exact-match detail never crowds ranked results out.
+ * Keep marked details in rank order that fit half the response budget, so
+ * exact-match detail never crowds ranked results out. A detail too large to
+ * fit is skipped and later, smaller ones still get a chance.
  */
 function fitExactMatchDetails(
 	details: ReadonlyArray<ExactMatchDetail>,
@@ -1130,7 +1132,7 @@ function fitExactMatchDetails(
 	const kept: Array<ExactMatchDetail> = []
 	for (const entry of details) {
 		const next = [...kept, entry]
-		if (formatExactMatchDetailsMarkdown(next).length > maxChars) break
+		if (formatExactMatchDetailsMarkdown(next).length > maxChars) continue
 		kept.push(entry)
 	}
 	return kept
