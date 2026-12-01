@@ -114,7 +114,8 @@ export type SearchResultStructuredContent = {
 				| 'mixed-kinds'
 				| 'parent-export-clash'
 			/**
-			 * Per-item Jev answers for the returned page, in Jev order. Entity kind
+			 * Per-item Jev answers for the kept pool in Jev order, before provider
+			 * collapse and response trimming (so not index-aligned with matches). Kind
 			 * and numbers only, so no package names or query text are recorded.
 			 */
 			items?: Array<{

@@ -49,6 +49,29 @@ const jevRerankTelemetrySchema = z
 			.describe(
 				'Adaptive keep path after Jev Score (`kept-high` | `kept-lowered` | `kept-identity` | `empty`). Present when Score ran and mean confidence cleared the floor. `kept-identity` keeps package name, kody id, or leaf hits when every Score misses the floors.',
 			),
+		hybridTopGap: z
+			.number()
+			.optional()
+			.describe(
+				'Hybrid top-1/top-2 `final` gap on the necessity view. Omitted under two candidates.',
+			),
+		necessityReason: z
+			.enum(['large-pool', 'tight-gap', 'mixed-kinds', 'parent-export-clash'])
+			.optional()
+			.describe('Why necessity sent the pool to Jev. Present when Jev ran.'),
+		items: z
+			.array(
+				z.object({
+					type: z.string(),
+					score: z.number(),
+					confidence: z.number(),
+					exactMatch: z.boolean(),
+				}),
+			)
+			.optional()
+			.describe(
+				'Per-item Jev answers for the kept pool in Jev order, before provider collapse and trimming. Entity kind and numbers only.',
+			),
 		errorReason: z
 			.string()
 			.max(240)
