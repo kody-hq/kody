@@ -87,6 +87,7 @@ test('every Jev-marked match gets full detail, any entity kind', () => {
 			query: 'send email',
 			matches: ranked.map((entry) => entry.match),
 			rankedCandidates: ranked,
+			hybridCandidates: ranked,
 			jevOutcome: 'applied',
 			jevScored: [
 				scored(emails, 3, 0.9),
@@ -113,6 +114,7 @@ test('pool-wide confidence does not matter, only each item', () => {
 			query: 'github pull request',
 			matches: ranked.map((entry) => entry.match),
 			rankedCandidates: ranked,
+			hybridCandidates: ranked,
 			jevOutcome: 'applied',
 			jevScored: [
 				scored(top, 3, 0.62),
@@ -125,6 +127,7 @@ test('pool-wide confidence does not matter, only each item', () => {
 			query: 'github pull request',
 			matches: ranked.map((entry) => entry.match),
 			rankedCandidates: ranked,
+			hybridCandidates: ranked,
 			jevOutcome: 'applied',
 			jevScored: [
 				scored(top, 2, 0.95),
@@ -151,6 +154,7 @@ test('a Jev mark must cover the query words', () => {
 			query: 'github pull request',
 			matches: ranked.map((entry) => entry.match),
 			rankedCandidates: ranked,
+			hybridCandidates: ranked,
 			jevOutcome: 'applied',
 			jevScored: [scored(planetscale, 3, 0.95), scored(github, 3, 0.9)],
 		}),
@@ -174,6 +178,7 @@ test('a skipped Jev marks only a clear hybrid top hit that covers the query', ()
 				query: 'calendar events',
 				matches: [calendar.match, runnerUp.match],
 				rankedCandidates: [calendar, runnerUp],
+				hybridCandidates: [calendar, runnerUp],
 				jevOutcome,
 			}),
 		).toEqual(['package:google#./calendar'])
@@ -183,6 +188,7 @@ test('a skipped Jev marks only a clear hybrid top hit that covers the query', ()
 			query: 'calendar events',
 			matches: [calendar.match, close.match],
 			rankedCandidates: [calendar, close],
+			hybridCandidates: [calendar, close],
 			jevOutcome: 'skipped-clear-winner',
 		}),
 	).toEqual([])
@@ -192,6 +198,7 @@ test('a skipped Jev marks only a clear hybrid top hit that covers the query', ()
 			query: 'friction log factory',
 			matches: [repoLog.match, runnerUp.match],
 			rankedCandidates: [repoLog, runnerUp],
+			hybridCandidates: [repoLog, runnerUp],
 			jevOutcome: 'skipped-clear-winner',
 		}),
 	).toEqual([])
@@ -200,6 +207,7 @@ test('a skipped Jev marks only a clear hybrid top hit that covers the query', ()
 			query: 'calendar events',
 			matches: [calendar.match, runnerUp.match],
 			rankedCandidates: [calendar, runnerUp],
+			hybridCandidates: [calendar, runnerUp],
 			jevOutcome: 'skipped-plan',
 		}),
 	).toEqual([])
@@ -235,7 +243,26 @@ test('plural query words match singular item words', () => {
 			query: 'list feedback statuses categories',
 			matches: [feedback.match, runnerUp.match],
 			rankedCandidates: [feedback, runnerUp],
+			hybridCandidates: [feedback, runnerUp],
 			jevOutcome: 'skipped-clear-winner',
 		}),
 	).toEqual(['capability:feedbackList'])
+})
+
+test('regular plurals match the singular keyword', () => {
+	const storage = candidate(
+		capabilityMatch('storageQuery'),
+		0.9,
+		'Run SQL against a database',
+	)
+	const runnerUp = candidate(packageMatch('notion', './pages'), 0.2)
+	expect(
+		selectExactMatchEntities({
+			query: 'query sql databases',
+			matches: [storage.match, runnerUp.match],
+			rankedCandidates: [storage, runnerUp],
+			hybridCandidates: [storage, runnerUp],
+			jevOutcome: 'skipped-clear-winner',
+		}),
+	).toEqual(['capability:storageQuery'])
 })

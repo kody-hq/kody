@@ -32,14 +32,15 @@ function candidateKey(candidate: SearchCandidate): string {
 	return `${candidate.type}\n${candidate.id}`
 }
 
-function singular(token: string): string {
-	if (token.length <= 3) return token
-	if (token.endsWith('ies')) return `${token.slice(0, -3)}y`
-	if (/(?:s|x|z|ch|sh)es$/.test(token)) return token.slice(0, -2)
-	if (token.endsWith('s') && !/(?:ss|us|is)$/.test(token)) {
-		return token.slice(0, -1)
-	}
-	return token
+/** The word plus its plausible singular forms, so plurals match either way. */
+function tokenForms(token: string): Array<string> {
+	if (token.length <= 3) return [token]
+	const forms = [token]
+	if (token.endsWith('ies')) forms.push(`${token.slice(0, -3)}y`)
+	if (token.endsWith('es')) forms.push(token.slice(0, -2))
+	if (token.endsWith('s') && !token.endsWith('ss'))
+		forms.push(token.slice(0, -1))
+	return forms
 }
 
 /**
@@ -60,9 +61,11 @@ export function coversQueryTokens(
 				...candidate.searchFields,
 				...(candidate.identityFields ?? []),
 			].join(' '),
-		).map(singular),
+		).flatMap(tokenForms),
 	)
-	return queryTokens.every((token) => itemTokens.has(singular(token)))
+	return queryTokens.every((token) =>
+		tokenForms(token).some((form) => itemTokens.has(form)),
+	)
 }
 
 /** `hybrid` is the full hybrid pool, so a `limit: 1` page still sees its runner-up. */
@@ -91,8 +94,8 @@ export function selectExactMatchEntities(input: {
 	query: string
 	matches: ReadonlyArray<SearchMatch>
 	rankedCandidates: ReadonlyArray<SearchCandidate>
-	/** Full hybrid pool before the page limit (defaults to rankedCandidates). */
-	hybridCandidates?: ReadonlyArray<SearchCandidate>
+	/** Full hybrid pool before the page limit. */
+	hybridCandidates: ReadonlyArray<SearchCandidate>
 	jevOutcome: JevSearchRerankOutcome
 	jevScored?: ReadonlyArray<JevScoredCandidate>
 }): Array<string> {
@@ -114,7 +117,7 @@ export function selectExactMatchEntities(input: {
 
 function selectMarkedCandidates(input: {
 	rankedCandidates: ReadonlyArray<SearchCandidate>
-	hybridCandidates?: ReadonlyArray<SearchCandidate>
+	hybridCandidates: ReadonlyArray<SearchCandidate>
 	jevOutcome: JevSearchRerankOutcome
 	jevScored?: ReadonlyArray<JevScoredCandidate>
 }): Array<SearchCandidate> {
@@ -126,10 +129,7 @@ function selectMarkedCandidates(input: {
 	if (
 		(input.jevOutcome === 'skipped-clear-winner' ||
 			input.jevOutcome === 'skipped-small-pool') &&
-		isClearHybridWinner(
-			input.rankedCandidates,
-			input.hybridCandidates ?? input.rankedCandidates,
-		)
+		isClearHybridWinner(input.rankedCandidates, input.hybridCandidates)
 	) {
 		return input.rankedCandidates.slice(0, 1)
 	}
