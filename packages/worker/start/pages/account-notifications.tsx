@@ -18,6 +18,7 @@ import {
 import {
 	browserPushSupport,
 	currentBrowserPushEndpoint,
+	refreshBrowserPushSubscription,
 	subscribeThisBrowser,
 	type BrowserPushSupport,
 } from '#client/browser-push.ts'
@@ -272,6 +273,39 @@ function KindRow(props: {
 	)
 }
 
+type CellChange = {
+	readonly kind: NotificationKind
+	readonly channel: NotificationChannel
+	readonly value: 'on' | 'off'
+}
+
+function applyCells(
+	settings: AccountNotificationsData['settings'],
+	changes: ReadonlyArray<CellChange>,
+) {
+	const next = { ...settings }
+	for (const { kind, channel, value } of changes) {
+		next[kind] = { ...next[kind]!, [channel]: value }
+	}
+	return next
+}
+
+/** Undoes a failed save, leaving any cell a newer change already moved. */
+function revertCells(
+	settings: AccountNotificationsData['settings'],
+	changes: ReadonlyArray<CellChange>,
+) {
+	return applyCells(
+		settings,
+		changes
+			.filter(({ kind, channel, value }) => settings[kind]?.[channel] === value)
+			.map((change) => ({
+				...change,
+				value: change.value === 'on' ? 'off' : 'on',
+			})),
+	)
+}
+
 function describeDevice(device: Device) {
 	const added = `Added ${dateFormat.format(new Date(device.createdAt))}`
 	return device.lastUsedAt
@@ -288,6 +322,13 @@ export function AccountNotificationsPage({
 }) {
 	const [settings, setSettings] = useState(payload.settings)
 	const [devices, setDevices] = useState(payload.devices)
+	const [syncedPayload, setSyncedPayload] = useState(payload)
+	if (syncedPayload !== payload) {
+		// A refreshed loader is the saved truth; take it over local state.
+		setSyncedPayload(payload)
+		setSettings(payload.settings)
+		setDevices(payload.devices)
+	}
 	const [feedback, setFeedback] = useState<UiFeedback | null>(null)
 	const [support, setSupport] = useState<BrowserPushSupport | null>(null)
 	const [currentEndpoint, setCurrentEndpoint] = useState<string | null>(null)
@@ -300,8 +341,24 @@ export function AccountNotificationsPage({
 		let active = true
 		setSupport(browserPushSupport())
 		currentBrowserPushEndpoint()
-			.then((endpoint) => {
-				if (active) setCurrentEndpoint(endpoint)
+			.then(async (endpoint) => {
+				if (!active) return
+				setCurrentEndpoint(endpoint)
+				const refreshed = payload.vapidPublicKey
+					? await refreshBrowserPushSubscription(payload.vapidPublicKey)
+					: null
+				if (!refreshed || !active) return
+				const result = await subscribeBrowserPush({ data: refreshed })
+				if (!active) return
+				setCurrentEndpoint(refreshed.endpoint)
+				setDevices((current) => [
+					...current.filter(
+						(device) =>
+							device.id !== result.device.id &&
+							device.endpoint !== refreshed.replacesEndpoint,
+					),
+					result.device,
+				])
 			})
 			.catch(() => {
 				if (active) setCurrentEndpoint(null)
@@ -309,7 +366,7 @@ export function AccountNotificationsPage({
 		return () => {
 			active = false
 		}
-	}, [])
+	}, [payload.vapidPublicKey])
 
 	function reportError(error: unknown, fallback: string) {
 		setFeedback(
@@ -344,26 +401,28 @@ export function AccountNotificationsPage({
 		channel: NotificationChannel,
 		enabled: boolean,
 	) {
-		const previous = settings
 		setFeedback(null)
-		setSettings({
-			...settings,
-			[kind]: { ...settings[kind]!, [channel]: enabled ? 'on' : 'off' },
-		})
-		try {
-			await setNotificationPreference({ data: { kind, channel, enabled } })
-			void invalidate()
-		} catch (error) {
-			setSettings(previous)
-			reportError(error, 'Unable to save that notification setting.')
-			return
-		}
-		if (
+		const wantsThisBrowser =
 			channel === 'browser' &&
 			enabled &&
 			support === 'supported' &&
 			!currentEndpoint
-		) {
+		// Ask inside the click so browsers that need a user gesture show the prompt.
+		const permission = wantsThisBrowser
+			? Notification.requestPermission()
+			: null
+		const change = [{ kind, channel, value: enabled ? 'on' : 'off' }] as const
+		setSettings((current) => applyCells(current, change))
+		try {
+			await setNotificationPreference({ data: { kind, channel, enabled } })
+			void invalidate()
+		} catch (error) {
+			setSettings((current) => revertCells(current, change))
+			reportError(error, 'Unable to save that notification setting.')
+			return
+		}
+		if (permission) {
+			await permission
 			await enableThisBrowser().catch((error: unknown) =>
 				reportError(error, 'Unable to turn on this browser.'),
 			)
@@ -371,26 +430,24 @@ export function AccountNotificationsPage({
 	}
 
 	async function changeCategory(category: Category, enabled: boolean) {
-		const previous = settings
 		setFeedback(null)
-		const next = { ...settings }
-		for (const kind of category.kinds) {
-			const cells = { ...next[kind.id]! }
-			for (const channel of notificationChannels) {
-				if (cells[channel] === 'on' || cells[channel] === 'off') {
-					cells[channel] = enabled ? 'on' : 'off'
-				}
-			}
-			next[kind.id] = cells
-		}
-		setSettings(next)
+		const value = enabled ? 'on' : 'off'
+		const change = category.kinds.flatMap((kind) =>
+			notificationChannels
+				.filter((channel) => {
+					const cell = settings[kind.id]?.[channel]
+					return cell === 'on' || cell === 'off'
+				})
+				.map((channel) => ({ kind: kind.id, channel, value }) as const),
+		)
+		setSettings((current) => applyCells(current, change))
 		try {
 			await setNotificationCategory({
 				data: { categoryId: category.id as NotificationCategoryId, enabled },
 			})
 			void invalidate()
 		} catch (error) {
-			setSettings(previous)
+			setSettings((current) => revertCells(current, change))
 			reportError(error, 'Unable to save those notification settings.')
 		}
 	}

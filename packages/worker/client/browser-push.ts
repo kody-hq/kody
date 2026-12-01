@@ -83,6 +83,34 @@ export async function subscribeThisBrowser(
 	}
 }
 
+/**
+ * After the server key changes, a browser's old subscription stops receiving
+ * push. When permission is already granted, subscribe again with the current
+ * key (no prompt) and return the new keys plus the endpoint they replace.
+ */
+export async function refreshBrowserPushSubscription(
+	vapidPublicKey: string,
+): Promise<(BrowserPushKeys & { replacesEndpoint: string }) | null> {
+	if (
+		browserPushSupport() !== 'supported' ||
+		Notification.permission !== 'granted'
+	) {
+		return null
+	}
+	const registration = await navigator.serviceWorker.getRegistration(
+		browserPushWorkerPath,
+	)
+	const subscription = await registration?.pushManager.getSubscription()
+	if (
+		!subscription ||
+		sameKey(subscription, applicationServerKey(vapidPublicKey))
+	) {
+		return null
+	}
+	const replacesEndpoint = subscription.endpoint
+	return { ...(await subscribeThisBrowser(vapidPublicKey)), replacesEndpoint }
+}
+
 function sameKey(subscription: PushSubscription, key: Uint8Array) {
 	const current = subscription.options.applicationServerKey
 	if (!current) return false

@@ -135,6 +135,8 @@ export async function vapidAuthorization(input: {
 }
 
 const recordSize = 4096
+/** A stalled push service must not hold up the email send that follows. */
+const webPushTimeoutMs = 10_000
 
 /** RFC 8291 aes128gcm body for one subscription, as a single record. */
 export async function encryptWebPushPayload(input: {
@@ -191,7 +193,7 @@ export async function encryptWebPushPayload(input: {
 			concat(encoder.encode('Content-Encoding: nonce\0'), Uint8Array.of(1)),
 		)
 	).slice(0, 12)
-	if (input.payload.length + 17 > recordSize) {
+	if (input.payload.length + 17 >= recordSize) {
 		throw new Error('Web push payload is too large.')
 	}
 	const aesKey = await crypto.subtle.importKey(
@@ -238,6 +240,7 @@ export async function sendWebPush(input: {
 		input.subscription.endpoint,
 		{
 			method: 'POST',
+			signal: AbortSignal.timeout(webPushTimeoutMs),
 			headers: {
 				Authorization: await vapidAuthorization({
 					keys: input.keys,

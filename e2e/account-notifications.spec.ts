@@ -1,4 +1,14 @@
+import type { Page } from '@playwright/test'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
+
+function saved(page: Page) {
+	return page.waitForResponse(
+		(response) =>
+			response.request().method() === 'POST' &&
+			response.url().includes('/_serverFn/') &&
+			response.ok(),
+	)
+}
 
 test('notification settings persist cells and category switches, keep locked rows on, and explain labels', async ({
 	page,
@@ -32,17 +42,17 @@ test('notification settings persist cells and category switches, keep locked row
 		exact: true,
 	})
 	await expect(newsletter).not.toBeChecked()
-	await newsletter.click()
+	await Promise.all([saved(page), newsletter.click()])
 	await expect(newsletter).toBeChecked()
 
-	await tips.click()
+	await Promise.all([saved(page), tips.click()])
 	await expect(tips).toHaveAttribute('aria-checked', 'true')
 	await page.reload()
 	await waitForClientHydration(page)
 	await expect(tips).toHaveAttribute('aria-checked', 'true')
 	await expect(newsletter).toBeChecked()
 
-	await tips.click()
+	await Promise.all([saved(page), tips.click()])
 	await expect(tips).toHaveAttribute('aria-checked', 'false')
 	await page.reload()
 	await waitForClientHydration(page)

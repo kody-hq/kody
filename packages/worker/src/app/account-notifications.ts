@@ -77,6 +77,8 @@ export async function registerBrowserPushSubscription(input: {
 	endpoint: string
 	p256dh: string
 	auth: string
+	/** The subscription this browser had under a previous server key. */
+	replacesEndpoint?: string
 }) {
 	if (!isAllowedPushEndpoint(input.endpoint)) {
 		throw new Error('This browser uses a push service Kody does not support.')
@@ -88,6 +90,13 @@ export async function registerBrowserPushSubscription(input: {
 		auth: input.auth,
 		label: browserLabel(input.request.headers.get('User-Agent') ?? ''),
 	})
+	if (input.replacesEndpoint && input.replacesEndpoint !== input.endpoint) {
+		await input.env.APP_DB.prepare(
+			'DELETE FROM browser_push_subscriptions WHERE user_id = ? AND endpoint = ?',
+		)
+			.bind(input.userId, input.replacesEndpoint)
+			.run()
+	}
 	return { ok: true as const, device }
 }
 
