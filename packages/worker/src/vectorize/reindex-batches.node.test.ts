@@ -20,8 +20,7 @@ function reindex(
 	upsert = vi.fn(),
 ) {
 	return reindexVectorCandidates({
-		env: {} as Env,
-		index: { upsert } as unknown as VectorizeIndex,
+		env: { CAPABILITY_VECTOR_INDEX: { upsert } } as unknown as Env,
 		kind: 'test',
 		candidates,
 	})

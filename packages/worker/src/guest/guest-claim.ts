@@ -479,7 +479,7 @@ async function moveMemories(
 	for (const row of rows.results ?? []) {
 		await beforeWrite()
 		try {
-			await deleteMemoryVector(env, row.id)
+			await deleteMemoryVector(env, row.id, fromOrgId as never)
 			await beforeWrite()
 			await upsertMemoryVector(env, {
 				memoryId: row.id,

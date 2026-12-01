@@ -14,6 +14,7 @@ import {
 } from '@kody-internal/shared/chunk.ts'
 import {
 	parseOwnerId,
+	type OwnerId,
 	type PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
@@ -96,11 +97,12 @@ type SoftDeleteTeamMemoryResult =
 async function tryDeleteMemoryVector(
 	env: Env,
 	memoryId: string,
+	ownerId: OwnerId,
 	retries: number,
 ): Promise<boolean> {
 	for (let attempt = 0; attempt <= retries; attempt++) {
 		try {
-			await deleteMemoryVector(env, memoryId)
+			await deleteMemoryVector(env, memoryId, ownerId)
 			return true
 		} catch (error) {
 			reportHandledError('try-delete-memory-vector', error)
@@ -188,6 +190,7 @@ async function softDeleteTeamMemory(input: {
 			const vectorDeleted = await tryDeleteMemoryVector(
 				input.env,
 				input.memory.id,
+				ownerId,
 				1,
 			)
 			if (vectorDeleted) {
@@ -292,6 +295,10 @@ async function reconcileOrgVectorCleanup(input: {
 	/** When false, only retry this invocation's pending ids (mid-org pages). */
 	includeStrandedPage?: boolean
 }): Promise<number> {
+	const ownerId = parseOwnerId(input.orgId)
+	if (!ownerId) {
+		throw new Error(`Team org id is not a valid OwnerId: ${input.orgId}`)
+	}
 	const retryIds = new Set(input.pendingVectorMemoryIds)
 	if (input.includeStrandedPage !== false) {
 		for (const id of await listSoftDeletedMemoriesPendingVectorPage({
@@ -305,7 +312,7 @@ async function reconcileOrgVectorCleanup(input: {
 	let vectorCleanupFailed = 0
 	const cleanedAt = new Date().toISOString()
 	for (const memoryId of retryIds) {
-		const ok = await tryDeleteMemoryVector(input.env, memoryId, 0)
+		const ok = await tryDeleteMemoryVector(input.env, memoryId, ownerId, 0)
 		if (ok) {
 			await markMemoryVectorDeleted({
 				db: input.env.APP_DB,
