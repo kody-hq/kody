@@ -323,7 +323,13 @@ export const packageSecrets = {
 };
 export const packageContext = Object.freeze({});
 export const email = null;
-export const events = null;
+export const events = {
+	dispatch: async () => {
+		throw new Error(
+			'events.dispatch requires package code: this code is not part of a saved package, so it has no package identity to emit as. Emit from a saved package that declares the topic in package.json#kody.emits (its jobs, exports, subscription handlers, or app), or call one of its exports that emits.',
+		);
+	},
+};
 
 const __kodyNullBodyStatuses = new Set([204, 205, 304]);
 
