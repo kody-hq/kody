@@ -830,6 +830,7 @@ test('a Jev Score of 2.5 or more marks an exact match from confidence 0.5 up, an
 		c1: { score: 2.4, confidence: 0.9 },
 		c2: { score: 2.6, confidence: 0.5 },
 		c3: { score: 2.6, confidence: 0.49 },
+		c4: { score: 2.5, confidence: 0.9 },
 	}
 	const run = vi.fn(
 		(_model: string, input: { questions: Record<string, unknown> }) =>
@@ -846,10 +847,11 @@ test('a Jev Score of 2.5 or more marks an exact match from confidence 0.5 up, an
 	)
 	const result = await rerank(run, { candidates: tight, limit: 15 })
 	expect(result.outcome).toBe('applied')
-	expect(result.scored?.slice(0, 4)).toMatchObject([
+	expect(result.scored?.slice(0, 5)).toMatchObject([
 		{ score: 2.6, confidence: 0.58, exactMatch: true },
 		{ score: 2.6, confidence: 0.5, exactMatch: true },
 		{ score: 2.6, confidence: 0.49, exactMatch: false },
+		{ score: 2.5, confidence: 0.9, exactMatch: true },
 		{ score: 2.4, confidence: 0.9, exactMatch: false },
 	])
 })
