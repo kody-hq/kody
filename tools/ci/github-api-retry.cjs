@@ -37,7 +37,8 @@ function githubApiErrorHeader(error, name) {
 
 /**
  * How long a GitHub rate limit asks callers to wait, from `retry-after` or
- * `x-ratelimit-reset`. Undefined when the error is not a rate limit.
+ * `x-ratelimit-reset`. Infinite when a rate limit names no wait, undefined when
+ * the error is not a rate limit.
  */
 function githubRateLimitWaitMs(error, nowMs = Date.now()) {
 	const status = githubApiErrorStatus(error)
@@ -51,8 +52,11 @@ function githubRateLimitWaitMs(error, nowMs = Date.now()) {
 	if (remaining === '0' && Number.isFinite(reset)) {
 		return Math.max(0, reset * 1_000 - nowMs)
 	}
-	// GitHub asks for at least a minute when a secondary limit names no wait.
-	if (status === 429 || /rate limit/i.test(message)) return maxRateLimitWaitMs
+	// No named wait: GitHub wants a growing backoff of a minute or more, which
+	// outlasts the preview job budgets, so fail now with the rate-limit error.
+	if (status === 429 || /rate limit/i.test(message)) {
+		return Number.POSITIVE_INFINITY
+	}
 	return undefined
 }
 

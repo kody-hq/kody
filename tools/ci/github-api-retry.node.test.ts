@@ -204,9 +204,9 @@ test('a GitHub rate limit that resets too far away fails right away', () => {
 	expect(isRetryableGithubApiError(error)).toBe(false)
 })
 
-test('a rate-limit message without headers waits the one minute GitHub asks for', () => {
+test('a rate-limit message without wait headers fails at once', () => {
 	const error = rateLimitError(403, {})
-	expect(githubRateLimitWaitMs(error)).toBe(60_000)
-	expect(isRetryableGithubApiError(error)).toBe(true)
+	expect(githubRateLimitWaitMs(error)).toBe(Number.POSITIVE_INFINITY)
+	expect(isRetryableGithubApiError(error)).toBe(false)
 	expect(githubRateLimitWaitMs(httpError(403, 'Forbidden'))).toBeUndefined()
 })
