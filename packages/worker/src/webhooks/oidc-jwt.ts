@@ -1,3 +1,4 @@
+import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import { assertPublicHttpsUrl } from '#mcp/events/ssrf.ts'
 import type { PackageWebhookOidcJwtVerificationEntry } from '#worker/package-registry/manifest.ts'
@@ -68,7 +69,7 @@ type CachedJwks = {
 }
 
 // Settled key sets only, never promises, so no request owns a cache entry.
-const jwksCache = new Map<string, CachedJwks>()
+const jwksCache = isolateCollection(new Map<string, CachedJwks>())
 
 /**
  * Verify the `Authorization: Bearer` JWT on a webhook delivery against the
@@ -278,20 +279,25 @@ async function loadJwks(url: string, nowMs: number, forceRefresh: boolean) {
 
 async function fetchJwks(url: string, nowMs: number): Promise<CachedJwks> {
 	const validated = assertPublicHttpsUrl(url, 'verification.jwksUrl')
-	const response = await withDeadline(
+	// The deadline covers the body too, so a stalled body cannot hold ingress.
+	const { text, cacheControl } = await withDeadline(
 		{ label: 'webhook oidc jwks fetch', timeoutMs: jwksFetchTimeoutMs },
-		(signal) =>
-			fetch(validated, {
+		async (signal) => {
+			const response = await fetch(validated, {
 				headers: { accept: 'application/json' },
 				redirect: 'error',
 				signal,
-			}),
+			})
+			if (!response.ok || !response.body) {
+				await response.body?.cancel()
+				throw new Error(`JWKS fetch failed with ${String(response.status)}.`)
+			}
+			return {
+				text: await readBoundedText(response.body, webhookOidcMaxJwksBytes),
+				cacheControl: response.headers.get('cache-control'),
+			}
+		},
 	)
-	if (!response.ok || !response.body) {
-		await response.body?.cancel()
-		throw new Error(`JWKS fetch failed with ${String(response.status)}.`)
-	}
-	const text = await readBoundedText(response.body, webhookOidcMaxJwksBytes)
 	const parsed: unknown = JSON.parse(text)
 	const keys =
 		parsed && typeof parsed === 'object' && 'keys' in parsed
@@ -306,7 +312,7 @@ async function fetchJwks(url: string, nowMs: number): Promise<CachedJwks> {
 			)
 			.slice(0, webhookOidcMaxJwksKeys),
 		fetchedAtMs: nowMs,
-		expiresAtMs: nowMs + jwksTtlMs(response.headers.get('cache-control')),
+		expiresAtMs: nowMs + jwksTtlMs(cacheControl),
 	}
 }
 

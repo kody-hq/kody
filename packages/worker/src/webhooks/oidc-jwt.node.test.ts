@@ -376,6 +376,17 @@ test('JWKS fetch failures, oversized bodies, and non-public URLs fail closed', a
 	stubJwksFetch([() => new Response('{"no":"keys"}')])
 	expect(await failure(nextJwksUrl())).toBe('oidc_jwks_unavailable')
 
+	// Headers arrive but the body stalls: the fetch deadline still applies.
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+	try {
+		stubJwksFetch([() => new Response(new ReadableStream({ pull() {} }))])
+		const stalled = failure(nextJwksUrl())
+		await vi.advanceTimersByTimeAsync(5_000)
+		expect(await stalled).toBe('oidc_jwks_unavailable')
+	} finally {
+		vi.useRealTimers()
+	}
+
 	const fetchMock = stubJwksFetch([])
 	expect(await failure('https://127.0.0.1/jwks')).toBe('oidc_jwks_unavailable')
 	expect(await failure('https://localhost/jwks')).toBe('oidc_jwks_unavailable')
