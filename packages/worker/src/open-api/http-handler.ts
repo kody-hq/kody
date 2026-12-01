@@ -113,11 +113,10 @@ function isReadOnlyCapabilityProxyCall(
 		const args = params.args
 		const first =
 			Array.isArray(args) && args[0] && typeof args[0] === 'object'
-				? (args[0] as { query?: unknown; writable?: unknown })
+				? (args[0] as { query?: unknown })
 				: null
 		return (
 			first !== null &&
-			first.writable !== true &&
 			typeof first.query === 'string' &&
 			isReadOnlyStorageSqlQuery(first.query)
 		)
