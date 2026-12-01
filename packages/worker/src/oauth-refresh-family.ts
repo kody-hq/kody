@@ -166,10 +166,10 @@ export function decideRefreshFamilyAction(input: {
 	return { kind: 'pass-through' }
 }
 
-// A lock chain, not a memo: a waiter whose holder's request ended gets a
-// rejection, which `runInKeyedLockChain` treats as released.
+// A lock chain, not a memo: an entrant whose request ended rejects for later
+// waiters, which `runInKeyedLockChain` treats as released.
 // oxlint-disable-next-line kody-custom/no-isolate-promise-memo
-const refreshFamilyGrantLocks = new Map<string, Promise<void>>()
+const refreshFamilyGrantLocks = new Map<string, Set<Promise<void>>>()
 
 type RefreshFamilyMemoryRecord = {
 	snapshot: RefreshFamilySnapshot
