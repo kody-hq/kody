@@ -9,6 +9,7 @@ import {
 import { isCloudflareKvTransientHttpErrorMessage } from './cloudflare-kv-platform-error.ts'
 import { rememberCimdLastKnownGood } from './oauth-cimd-last-known-good.ts'
 import { runWithTokenRequestClientId } from './oauth-provider-error-log.ts'
+import { runInKeyedLockChain } from './keyed-lock-chain.ts'
 
 /**
  * MCP hosts on one machine often share a stored OAuth client but keep their
@@ -166,7 +167,7 @@ export function decideRefreshFamilyAction(input: {
 }
 
 // A lock chain, not a memo: a waiter whose holder's request ended gets a
-// rejection, which `withRefreshFamilyGrantLock` treats as released.
+// rejection, which `runInKeyedLockChain` treats as released.
 // oxlint-disable-next-line kody-custom/no-isolate-promise-memo
 const refreshFamilyGrantLocks = new Map<string, Promise<void>>()
 
@@ -279,29 +280,16 @@ function resolveRefreshFamilyViews(input: {
 	}
 }
 
-async function withRefreshFamilyGrantLock<T>(
+function withRefreshFamilyGrantLock<T>(
 	userId: string,
 	grantId: string,
 	work: () => Promise<T>,
 ): Promise<T> {
-	const key = refreshFamilyGrantLockKey(userId, grantId)
-	let release = () => {}
-	const held = new Promise<void>((resolve) => {
-		release = resolve
+	return runInKeyedLockChain({
+		locks: refreshFamilyGrantLocks,
+		key: refreshFamilyGrantLockKey(userId, grantId),
+		work,
 	})
-	const previous = refreshFamilyGrantLocks.get(key) ?? Promise.resolve()
-	// Every stored tail settles by resolving `held`, so `previous` never rejects.
-	const tail = previous.then(() => held)
-	refreshFamilyGrantLocks.set(key, tail)
-	try {
-		await previous
-		return await work()
-	} finally {
-		release()
-		if (refreshFamilyGrantLocks.get(key) === tail) {
-			refreshFamilyGrantLocks.delete(key)
-		}
-	}
 }
 
 export async function handleMcpOAuthTokenRequest(input: {
