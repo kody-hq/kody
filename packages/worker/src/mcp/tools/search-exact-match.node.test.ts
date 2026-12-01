@@ -4,6 +4,10 @@ import {
 	resolveExactMatchDetailBudget,
 	selectExactMatchEntities,
 } from './search-exact-match.ts'
+import {
+	confidentMatchMinJevConfidence,
+	confidentMatchMinJevScore,
+} from './search-constants.ts'
 import type { SearchMatch } from './search-format-types.ts'
 import type { JevScoredCandidate } from './search-jev-rerank.ts'
 import type { SearchCandidate } from './search-types.ts'
@@ -67,7 +71,9 @@ function scored(
 		candidate: entry,
 		score,
 		confidence,
-		exactMatch: score >= 2.5 && confidence >= 0.6,
+		exactMatch:
+			score >= confidentMatchMinJevScore &&
+			confidence >= confidentMatchMinJevConfidence,
 	}
 }
 
