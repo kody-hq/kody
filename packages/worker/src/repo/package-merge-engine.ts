@@ -188,10 +188,16 @@ export async function runPackageMergeEngine(input: {
 		token,
 		ref: mainRef,
 	})
+	let candidateCommit = await refOid({
+		remote: info.remote,
+		token,
+		ref: hiddenRef,
+	})
 	if (
 		savedPackage.lockedAt &&
 		source.published_commit !== null &&
-		currentBaseCommit !== source.published_commit
+		currentBaseCommit !== source.published_commit &&
+		currentBaseCommit !== candidateCommit
 	) {
 		return {
 			status: 'main_not_published',
@@ -206,11 +212,6 @@ export async function runPackageMergeEngine(input: {
 		remote: info.remote,
 		token,
 		ref: topicRef,
-	})
-	let candidateCommit = await refOid({
-		remote: info.remote,
-		token,
-		ref: hiddenRef,
 	})
 
 	if (

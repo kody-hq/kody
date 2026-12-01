@@ -248,6 +248,44 @@ test('locked merge refuses when the default branch differs from the published co
 	expect(publish).not.toHaveBeenCalled()
 })
 
+test('locked merge retry finalizes when main already equals its hidden candidate', async () => {
+	mockModule.getSavedPackageById.mockResolvedValue({
+		id: 'package-1',
+		userId: 'org-1',
+		lockedAt: '2026-01-01T00:00:00.000Z',
+	})
+	mockModule.refs.set('refs/heads/main', 'merge-1')
+	mockModule.refs.set('refs/heads/kody/merge/mr-1', 'merge-1')
+	const publish = vi.fn(async ({ beforeFinalize, commit }) => {
+		await beforeFinalize()
+		return {
+			status: 'published' as const,
+			previous_commit: 'base-1',
+			published_commit: commit,
+			manifest: {} as never,
+			checks: [],
+		}
+	})
+
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: {
+			...baseRequest,
+			via: 'website',
+			protectedMainMerge: true,
+			credentialNeedsApproved: true,
+		},
+		publish,
+	})
+
+	expect(result).toEqual({
+		status: 'merged',
+		merged_commit: 'merge-1',
+		published_commit: 'merge-1',
+	})
+	expect(publish).toHaveBeenCalled()
+})
+
 test('locked package with no published commit can merge through a request', async () => {
 	mockModule.getSavedPackageById.mockResolvedValue({
 		id: 'package-1',
