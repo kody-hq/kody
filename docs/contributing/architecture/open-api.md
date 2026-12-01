@@ -242,9 +242,13 @@ module and does not silently hop to `kody.execute`. See
   isolate
   (`packages/worker/src/package-runtime/isolated-local-execute-package-graph.ts`).
   Isolate memory or CPU limits fail only that request with
-  `400 package_graph_resource_limit`. A graph is served only when every
-  reachable static relative import names a module in the response; otherwise
-  `500 internal_error`.
+  `400 package_graph_resource_limit`. The isolate answers with the graph gzipped
+  (the bytes the cache stores), so no graph crosses Durable Object RPC as one
+  large value. A graph over 32 MiB of module text fails with
+  `400 package_graph_too_large` (size, limit, largest modules in `details`),
+  because the API isolate decodes, signs, and re-serializes the whole graph. A
+  graph is served only when every reachable static relative import names a
+  module in the response; otherwise `500 internal_error`.
 - Calls dispatch through the same `kody.*` tool map as ad hoc cloud execute, so
   capability behavior, `kody.mcp`, and workflows match the cloud. Caller errors
   from a capability keep their status and message. Unexpected capability
@@ -338,18 +342,18 @@ module and does not silently hop to `kody.execute`. See
 Every error is `{ error: { code, message, details? } }` with
 `Cache-Control: no-store`.
 
-| Status | `code`                                                                                                                                                     |
-| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400    | `invalid_request`, `package_import_unresolved`, `package_import_unpublished`, `unsupported_dynamic_package_import`, `package_graph_resource_limit`         |
-| 401    | `unauthorized` (missing, invalid, expired, or revoked token)                                                                                               |
-| 403    | `insufficient_scope`, `profile_grant`, `profile_inactive`, `email_verification_required`, `account_suspended`, `guest_not_allowed`, `guest_claim_required` |
-| 404    | `not_found`, `feature_unavailable` (capability or MCP gate)                                                                                                |
-| 405    | `method_not_allowed` (with `Allow`)                                                                                                                        |
-| 409    | `account_deleting`                                                                                                                                         |
-| 413    | `payload_too_large`                                                                                                                                        |
-| 415    | `unsupported_media_type`                                                                                                                                   |
-| 429    | `rate_limited` (edge, `Retry-After`), `entitlement_limit`                                                                                                  |
-| 500    | `capability_error`, `internal_error`                                                                                                                       |
+| Status | `code`                                                                                                                                                                        |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `invalid_request`, `package_import_unresolved`, `package_import_unpublished`, `unsupported_dynamic_package_import`, `package_graph_resource_limit`, `package_graph_too_large` |
+| 401    | `unauthorized` (missing, invalid, expired, or revoked token)                                                                                                                  |
+| 403    | `insufficient_scope`, `profile_grant`, `profile_inactive`, `email_verification_required`, `account_suspended`, `guest_not_allowed`, `guest_claim_required`                    |
+| 404    | `not_found`, `feature_unavailable` (capability or MCP gate)                                                                                                                   |
+| 405    | `method_not_allowed` (with `Allow`)                                                                                                                                           |
+| 409    | `account_deleting`                                                                                                                                                            |
+| 413    | `payload_too_large`                                                                                                                                                           |
+| 415    | `unsupported_media_type`                                                                                                                                                      |
+| 429    | `rate_limited` (edge, `Retry-After`), `entitlement_limit`                                                                                                                     |
+| 500    | `capability_error`, `internal_error`                                                                                                                                          |
 
 ## Metering
 

@@ -131,6 +131,7 @@ const platformApiErrorCodes = [
 	'package_import_unpublished',
 	'unsupported_dynamic_package_import',
 	'package_graph_resource_limit',
+	'package_graph_too_large',
 	'package_wasm_blocked',
 	'publish_not_applied',
 	'upgrade_required',
