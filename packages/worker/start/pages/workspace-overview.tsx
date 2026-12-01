@@ -39,7 +39,11 @@ type OverviewData = {
 	upcomingJobs: Array<OverviewUpcomingJob>
 }
 
-/** `billing` and `skillMetrics` are undefined while their own reads load. */
+/**
+ * Render the core overview without waiting for billing or skills data.
+ * Undefined means the card has no data yet; `cardErrors` carries retry
+ * actions. A null billing result omits billing content.
+ */
 export function WorkspaceOverview({
 	data,
 	billing,

@@ -398,62 +398,11 @@ underneath varies (`section`, `article`, `li`, `a`). Spread them into `css`:
 
 ## Keyboard shortcuts
 
-TanStack Hotkeys (`@tanstack/react-hotkeys`) is the one keyboard layer. Every
-named shortcut is an app hotkey declared in
-`packages/worker/start/commands/hotkeys.ts`, and the keyboard shortcuts dialog
-(`?`) and the Customize panel list them from that declaration.
-
-To add a shortcut that shows up in the dialog:
-
-1. Declare it in `appHotkeys` with a default `hotkey`, a `meta.name`, and a
-   `scope` naming its context. Leave `scope` out for a global shortcut. Give
-   shortcuts for the same action the same `meta.row` so they share a row, and
-   add `meta.range` when the row reads as first key to last key.
-2. Register it where the action lives with `useHotkey(appHotkeys['id'], run)` or
-   `useHotkeys`. Pass `target` to tie it to one focus surface and `enabled` for
-   a condition.
-3. Render `<ShortcutContext id="context" />` in the feature that owns the
-   context. The context's shortcuts work while it is mounted, and the dialog
-   lists that context first and expanded.
-
-```tsx
-// commands/hotkeys.ts
-'image.fit': { hotkey: '0', scope: 'image', meta: { name: 'Fit to window' } },
-
-// the feature
-useHotkey(appHotkeys['image.fit'], resetFit, { target: surface })
-return (
-	<div ref={surface}>
-		<ShortcutContext id="image" />
-		...
-	</div>
-)
-```
-
-A new context gets an id and a title in `shortcutContexts` in
-`commands/shortcut-catalog.ts`. Shortcuts that another keyboard layer owns (the
-Tiptap keymap, a sandboxed viewer frame, the Kody Desktop menu) go in
-`staticShortcuts` in the same file so the dialog lists them too.
-
-Defaults to rely on:
-
-- Single keys, sequences such as `G` then `O`, and Shift or Alt chords pause
-  while focus is in a text field. Set `ignoreInputs: false` on a shortcut made
-  for a text field, such as `Mod+Enter` to send or `Mod+S` to save.
-- Every app hotkey is rebindable in the Customize panel, and `ShortcutProvider`
-  saves the changes per user.
-- A pending sequence owns its next key, so `G` then `J` goes to jobs even where
-  `J` alone has a meaning.
-- Choose keys the browser and OS leave free: single letters, sequences, and
-  `Mod+Alt` chords.
-
-Arrow, Home, and End navigation inside a list, tree, table, tab list, menu, or
-slider is widget behavior. It stays in the widget and out of `appHotkeys`.
-
-The media player has the keyboard while focus is inside the player or on nothing
-at all, in the page and in fullscreen. Clicking the video focuses the player.
-Focus in any other control, such as the comment box or the file list, gives the
-keys to that control.
+Declare rebindable app shortcuts in
+[`appHotkeys`](../../packages/worker/start/commands/hotkeys.ts) and register
+them where their actions live. Press `?` to see the shortcut list. See
+[Keyboard shortcut implementation](./keyboard-shortcuts.md) for scopes,
+registration examples, and when to keep keys local to a widget.
 
 ## When a raw control is right
 
