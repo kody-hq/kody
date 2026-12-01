@@ -73,6 +73,7 @@ export type ProtectedMainMigrationOutcome = {
 	backupKey?: string
 	tokensChecked?: number
 	tokensRevoked?: number
+	tokensWouldRevoke?: number
 	error?: string
 }
 
@@ -121,9 +122,20 @@ export async function migrateProtectedMainPackage(input: {
 	if (!source || source.entity_kind !== 'package') {
 		return { ...base, outcome: 'failed', error: 'Package source not found.' }
 	}
+	const now = new Date()
+	const revokedTokens = await revokeLongLivedArtifactsWriteTokens(
+		input.env,
+		source.repo_id,
+		{ now, dryRun: input.dryRun },
+	)
+	const tokenDetails = {
+		tokensChecked: revokedTokens.checked,
+		tokensWouldRevoke: revokedTokens.wouldRevoke,
+		...(!input.dryRun ? { tokensRevoked: revokedTokens.revoked } : {}),
+	}
 	const publishedCommit = source.published_commit?.trim() || null
 	if (!publishedCommit) {
-		return { ...base, outcome: 'never_published' }
+		return { ...base, ...tokenDetails, outcome: 'never_published' }
 	}
 	const inspection = await inspectRemote({
 		env: input.env,
@@ -141,12 +153,13 @@ export async function migrateProtectedMainPackage(input: {
 		return {
 			...base,
 			...detail,
+			...tokenDetails,
 			outcome: 'failed',
 			error: `Default branch "${inspection.defaultBranch}" has no tip.`,
 		}
 	}
 	if (mainHead === publishedCommit) {
-		return { ...base, ...detail, outcome: 'consistent' }
+		return { ...base, ...detail, ...tokenDetails, outcome: 'consistent' }
 	}
 	const shortSha = mainHead.slice(0, 12)
 	const { branch: pendingBranch, shouldPush } = selectPendingBranch({
@@ -157,6 +170,7 @@ export async function migrateProtectedMainPackage(input: {
 		return {
 			...base,
 			...detail,
+			...tokenDetails,
 			outcome: 'pending',
 			pendingBranch,
 			pendingCommit: mainHead,
@@ -172,7 +186,6 @@ export async function migrateProtectedMainPackage(input: {
 	if (!inspection.workspace || !inspection.gitApi) {
 		throw new Error('Protected-main migration needs a fetched workspace.')
 	}
-	const now = new Date()
 	const backupKey = `protected-main-migration:v1:${source.id}:${publishedCommit}:${now.toISOString()}`
 	await kv.put(
 		backupKey,
@@ -184,11 +197,6 @@ export async function migrateProtectedMainPackage(input: {
 			defaultBranchHead: mainHead,
 			refs: inspection.refs,
 		}),
-	)
-	const revokedTokens = await revokeLongLivedArtifactsWriteTokens(
-		input.env,
-		source.repo_id,
-		{ now },
 	)
 	const { git, http } = inspection.gitApi
 	const workspace = inspection.workspace
@@ -353,5 +361,6 @@ export async function migrateProtectedMainPackage(input: {
 		backupKey,
 		tokensChecked: revokedTokens.checked,
 		tokensRevoked: revokedTokens.revoked,
+		tokensWouldRevoke: revokedTokens.wouldRevoke,
 	}
 }

@@ -116,6 +116,7 @@ function setup(remoteRefs = refs) {
 	mocks.revokeLongLivedArtifactsWriteTokens.mockResolvedValue({
 		checked: 3,
 		revoked: 2,
+		wouldRevoke: 2,
 	})
 	mocks.git.branch.mockResolvedValue(undefined)
 	mocks.git.push.mockResolvedValue(undefined)
@@ -151,6 +152,7 @@ test('dry-run identifies pending main changes without writing or opening a reque
 		defaultBranchHead: mainHead,
 		pendingBranch: `pending/${mainHead.slice(0, 12)}`,
 		pendingCommit: mainHead,
+		tokensWouldRevoke: 2,
 	})
 	expect(mocks.inspectRemote).toHaveBeenCalledWith(
 		expect.objectContaining({ scope: 'read', keepWorkspace: false }),
@@ -169,6 +171,38 @@ test('never-published locked packages are reported without inspecting refs', asy
 		migrateProtectedMainPackage({ env, packageId, dryRun: true }),
 	).resolves.toMatchObject({ outcome: 'never_published' })
 	expect(mocks.inspectRemote).not.toHaveBeenCalled()
+})
+
+test('apply revokes long-lived tokens when main already equals published', async () => {
+	setup([{ ref: 'refs/heads/main', oid: publishedCommit }])
+	mocks.inspectRemote.mockResolvedValue({
+		defaultBranch: 'main',
+		defaultBranchHead: publishedCommit,
+		refs: [{ ref: 'refs/heads/main', oid: publishedCommit }],
+		remote: 'https://artifacts.test/repo.git',
+		token: 'redacted',
+		workspace,
+		gitApi: { git: mocks.git, http: {} },
+	})
+
+	const result = await migrateProtectedMainPackage({
+		env,
+		packageId,
+		dryRun: false,
+	})
+
+	expect(result).toMatchObject({
+		outcome: 'consistent',
+		tokensChecked: 3,
+		tokensRevoked: 2,
+		tokensWouldRevoke: 2,
+	})
+	expect(mocks.revokeLongLivedArtifactsWriteTokens).toHaveBeenCalledWith(
+		env,
+		'repo-1',
+		expect.objectContaining({ dryRun: false }),
+	)
+	expect(mocks.openMergeRequest).not.toHaveBeenCalled()
 })
 
 test('apply backs up refs, opens a pending request, and resets only the unchanged main', async () => {

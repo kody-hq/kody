@@ -218,6 +218,7 @@ export const packageUpdateCapability = defineDomainCapability(
 					backup_key: z.string().optional(),
 					tokens_checked: z.number().int().nonnegative().optional(),
 					tokens_revoked: z.number().int().nonnegative().optional(),
+					tokens_would_revoke: z.number().int().nonnegative().optional(),
 					error: z.string().optional(),
 				})
 				.optional()
@@ -568,6 +569,12 @@ export const packageUpdateCapability = defineDomainCapability(
 									: {}),
 								...(protectedMainMigration.tokensRevoked !== undefined
 									? { tokens_revoked: protectedMainMigration.tokensRevoked }
+									: {}),
+								...(protectedMainMigration.tokensWouldRevoke !== undefined
+									? {
+											tokens_would_revoke:
+												protectedMainMigration.tokensWouldRevoke,
+										}
 									: {}),
 								...(protectedMainMigration.error
 									? { error: protectedMainMigration.error }

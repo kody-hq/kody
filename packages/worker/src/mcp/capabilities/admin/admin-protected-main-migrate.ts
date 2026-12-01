@@ -30,6 +30,7 @@ const outcomeSchema = z.object({
 	backup_key: z.string().optional(),
 	tokens_checked: z.number().int().nonnegative().optional(),
 	tokens_revoked: z.number().int().nonnegative().optional(),
+	tokens_would_revoke: z.number().int().nonnegative().optional(),
 	error: z.string().optional(),
 })
 
@@ -146,6 +147,9 @@ export const adminProtectedMainMigrateCapability = defineDomainCapability(
 								: {}),
 							...(entry.tokensRevoked !== undefined
 								? { tokens_revoked: entry.tokensRevoked }
+								: {}),
+							...(entry.tokensWouldRevoke !== undefined
+								? { tokens_would_revoke: entry.tokensWouldRevoke }
 								: {}),
 							...(entry.error ? { error: entry.error } : {}),
 						})),

@@ -57,8 +57,9 @@ export async function revokeLongLivedArtifactsWriteTokens(
 	repoName: string,
 	input: {
 		now: Date
+		dryRun?: boolean
 	},
-): Promise<{ checked: number; revoked: number }> {
+): Promise<{ checked: number; revoked: number; wouldRevoke: number }> {
 	const repo = await withDeadline(
 		{ label: 'artifacts.source_repo', timeoutMs: outboundTimeoutMs.artifacts },
 		() => resolveArtifactSourceRepo(env, repoName),
@@ -67,6 +68,7 @@ export async function revokeLongLivedArtifactsWriteTokens(
 		return {
 			checked: 0,
 			revoked: 0,
+			wouldRevoke: 0,
 		}
 	}
 	const tokens = await withDeadline(
@@ -75,6 +77,7 @@ export async function revokeLongLivedArtifactsWriteTokens(
 	)
 	const minimumExpiry = input.now.getTime() + 3660 * 1000
 	let revoked = 0
+	let wouldRevoke = 0
 	for (const token of tokens) {
 		const expiry = new Date(token.expiresAt).getTime()
 		if (
@@ -84,6 +87,8 @@ export async function revokeLongLivedArtifactsWriteTokens(
 		) {
 			continue
 		}
+		wouldRevoke += 1
+		if (input.dryRun) continue
 		try {
 			await withDeadline(
 				{
@@ -102,5 +107,6 @@ export async function revokeLongLivedArtifactsWriteTokens(
 	return {
 		checked: tokens.length,
 		revoked,
+		wouldRevoke,
 	}
 }
