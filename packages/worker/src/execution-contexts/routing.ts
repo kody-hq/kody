@@ -42,8 +42,7 @@ import {
 	type ExecutionContextRow,
 	type UnusableReason,
 	getChain,
-	getExecutionContext,
-	loadContextAccess,
+	loadChainContexts,
 	parseCapabilities,
 	parseGrant,
 	resolveExecutionContextRef,
@@ -551,6 +550,11 @@ export async function routeExecute(input: {
 			metadata: attempts.length > 0 ? metadata(null, true) : null,
 		}
 	}
+	const { rowsById, accessById } = await loadChainContexts(
+		db,
+		targets.flatMap((target) => (target.kind === 'context' ? [target.id] : [])),
+		{ userId: input.request.userId, orgId: input.request.orgId },
+	)
 	let lastTried: ExecutionContextRow | null = null
 	let firstOffline: {
 		row: ExecutionContextRow
@@ -567,7 +571,7 @@ export async function routeExecute(input: {
 		const row =
 			named && named !== 'cloud' && named.id === target.id
 				? named
-				: await getExecutionContext(db, target.id)
+				: rowsById.get(target.id)
 		if (!row) {
 			attempts.push({ target: target.id, outcome: 'skipped', reason: 'gone' })
 			continue
@@ -598,12 +602,9 @@ export async function routeExecute(input: {
 			skip('profile_grant')
 			continue
 		}
-		const access = await loadContextAccess(db, row, {
-			userId: input.request.userId,
-			orgId: input.request.orgId,
-		})
-		if (!access.usable) {
-			skip(access.unusableReason ?? 'not_granted')
+		const access = accessById.get(row.id)
+		if (!access?.usable) {
+			skip(access?.unusableReason ?? 'not_granted')
 			continue
 		}
 		// Paused contexts are skipped like offline ones but never queued on.
