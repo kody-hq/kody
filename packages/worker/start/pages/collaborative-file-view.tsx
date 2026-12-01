@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { stackCss } from '../components/layout.tsx'
 import { appHotkeys } from '../commands/hotkeys.ts'
 import {
 	lazy,
@@ -606,9 +607,14 @@ function CollaborationView({
 							>
 								<Popover.Popup
 									aria-label="File sync details"
-									css={{ ...overlayPopupCss, width: 320, padding: spacing.md }}
+									css={{
+										...overlayPopupCss,
+										...stackCss('sm'),
+										width: 320,
+										padding: spacing.md,
+									}}
 								>
-									<p css={{ margin: `0 0 ${spacing.sm}` }}>{state.message}</p>
+									<p css={{ margin: 0 }}>{state.message}</p>
 									<div
 										css={{ display: 'flex', flexWrap: 'wrap', gap: spacing.xs }}
 									>
@@ -680,6 +686,7 @@ function CollaborationView({
 						top: '100%',
 						right: 0,
 						zIndex: 40,
+						...stackCss('sm'),
 						width: 260,
 						padding: spacing.md,
 						border: `1px solid ${colors.border}`,
@@ -693,7 +700,6 @@ function CollaborationView({
 							display: 'flex',
 							justifyContent: 'space-between',
 							alignItems: 'center',
-							marginBottom: spacing.sm,
 						}}
 					>
 						<strong>People & agents</strong>
@@ -838,9 +844,7 @@ function CollaborationView({
 								...(isImage && { minHeight: 0 }),
 							}}
 						>
-							{props.title && (
-								<div css={{ marginBottom: spacing.lg }}>{props.title}</div>
-							)}
+							{props.title && <div>{props.title}</div>}
 							{isVideo || isAudio ? (
 								<VideoCommentPlayer
 									key={props.revisionId}

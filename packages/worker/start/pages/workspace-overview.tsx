@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { stackCss } from '../components/layout.tsx'
 import { SkillMetricsPanel } from './skill-metrics.tsx'
 import type { SkillMetrics } from '#universal/skill-metrics.ts'
 import { EntityExplainer, resolveEntityExplainer } from './entity-explainer.tsx'
@@ -66,7 +67,7 @@ export function WorkspaceOverview({ data }: { data: OverviewData }) {
 					{explainer ? <EntityExplainer copy={explainer} /> : null}
 				</div>
 				{runHistory ? (
-					<section aria-labelledby="execution-summary">
+					<section aria-labelledby="execution-summary" css={stackCss('md')}>
 						<h2 id="execution-summary" css={headingCss}>
 							Executions <span css={mutedCss}>Last 7 days</span>
 						</h2>
@@ -315,7 +316,6 @@ const summaryCss: CSSObject = {
 	display: 'grid',
 	gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 16rem), 1fr))',
 	gap: spacing.md,
-	marginTop: spacing.md,
 	'@media (max-width: 600px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
 }
 const metricCopyCss: CSSObject = {

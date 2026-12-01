@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { stackCss } from './layout.tsx'
 import { Button } from './button.tsx'
 import {
 	createContext,
@@ -200,6 +201,7 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 								<div
 									key={job.id}
 									css={{
+										...stackCss('xs'),
 										padding: `${spacing.sm} ${spacing.md}`,
 										'& + &': { borderTop: `1px solid ${colors.borderSubtle}` },
 									}}
@@ -307,7 +309,7 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 									{job.status === 'failed' && job.error && (
 										<p
 											css={{
-												margin: `${spacing.xs} 0 0`,
+												margin: 0,
 												color: colors.danger,
 												overflowWrap: 'anywhere',
 											}}
@@ -323,7 +325,6 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 											css={{
 												width: '100%',
 												height: 4,
-												marginTop: spacing.sm,
 												accentColor: colors.primary,
 											}}
 										/>

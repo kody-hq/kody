@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { stackCss } from '../components/layout.tsx'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { Dialog } from '../components/dialog.tsx'
@@ -84,6 +85,7 @@ export default function FileStorageSettings({
 	return (
 		<Dialog open aria-label="File storage" onClose={onClose} size="md">
 			<form
+				css={stackCss('md')}
 				onSubmit={async (event) => {
 					event.preventDefault()
 					setBusy(true)
@@ -122,7 +124,7 @@ export default function FileStorageSettings({
 						justifyContent: 'space-between',
 					}}
 				>
-					<h2 css={{ margin: `0 0 ${spacing.md}` }}>File storage</h2>
+					<h2 css={{ margin: 0 }}>File storage</h2>
 					<Button
 						variant="secondary"
 						size="sm"
@@ -139,7 +141,7 @@ export default function FileStorageSettings({
 				{status && (
 					<>
 						{status.active && (
-							<p css={{ margin: `0 0 ${spacing.md}` }}>
+							<p css={{ margin: 0 }}>
 								{status.active.bucket} ·{' '}
 								{new URL(status.active.endpoint).hostname}
 							</p>
@@ -186,7 +188,6 @@ export default function FileStorageSettings({
 									display: 'flex',
 									gap: spacing.sm,
 									flexWrap: 'wrap',
-									marginTop: spacing.md,
 								}}
 							>
 								{status.providers.map((provider) => (
@@ -232,7 +233,6 @@ export default function FileStorageSettings({
 								display: 'flex',
 								flexWrap: 'wrap',
 								gap: spacing.sm,
-								marginTop: spacing.md,
 							}}
 						>
 							{(
@@ -253,9 +253,7 @@ export default function FileStorageSettings({
 							))}
 						</div>
 						{copyStatus && <p role="status">{copyStatus}</p>}
-						<div
-							css={{ display: 'grid', gap: spacing.md, marginTop: spacing.md }}
-						>
+						<div css={stackCss('md')}>
 							<label>
 								R2 or S3 endpoint
 								<Input
