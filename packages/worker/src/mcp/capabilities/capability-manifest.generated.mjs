@@ -34489,6 +34489,180 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type AdminPackageAppCustomHostnameRemoveInput = {\n\t/** Customer hostname to take down, for example apps.example.com. */\n\thostname: string\n\t/** Audit reason for the takedown (abuse report, phishing, etc.), at least 10 characters. */\n\treason: string\n}",
 					"outputTypeDefinition": "type AdminPackageAppCustomHostnameRemoveOutput = {\n\tok: true\n\tid: string\n\thostname: string\n\tbinding_kind: \"app\" | \"org\"\n\torg_id: string | null\n\tpackage_id: string | null\n\thostname_status: string\n}"
+				},
+				{
+					"name": "adminPreviewWorkerLogsQuery",
+					"domain": "admin",
+					"description": "Read-only query of recent Cloudflare Workers Observability logs for a PR preview Worker (strictly matching ^kody-pr-\\d+$). Bounded time window and result count. Fails closed when CLOUDFLARE_OBSERVABILITY_READ_TOKEN is not configured. Writes nothing.",
+					"keywords": [
+						"admin",
+						"preview",
+						"worker",
+						"logs",
+						"observability",
+						"handled_error",
+						"tail"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"scriptName": {
+								"type": "string",
+								"pattern": "^kody-pr-\\d+$",
+								"description": "PR preview Worker script name, strictly matching ^kody-pr-\\d+$ (for example \"kody-pr-5750\"). Production and staging Workers are rejected."
+							},
+							"windowMinutes": {
+								"description": "Lookback window in minutes ending now (default 15, max 180).",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 180
+							},
+							"limit": {
+								"description": "Maximum log events to return (default 100, max 200).",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 200
+							},
+							"messageContains": {
+								"description": "Optional case-insensitive substring filter (for example \"handled_error\").",
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 200
+							},
+							"level": {
+								"description": "Optional log level filter (debug, info, log, warn, error).",
+								"type": "string",
+								"enum": [
+									"debug",
+									"info",
+									"log",
+									"warn",
+									"error"
+								]
+							}
+						},
+						"required": [
+							"scriptName"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"ok": {
+								"type": "boolean"
+							},
+							"configured": {
+								"type": "boolean"
+							},
+							"error": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"scriptName": {
+								"type": "string"
+							},
+							"window": {
+								"type": "object",
+								"properties": {
+									"from": {
+										"type": "string"
+									},
+									"to": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"from",
+									"to"
+								],
+								"additionalProperties": false
+							},
+							"totalReturned": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"truncated": {
+								"type": "boolean"
+							},
+							"events": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"timestamp": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"level": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"message": {
+											"type": "string"
+										},
+										"requestId": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"outcome": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"statusCode": {
+											"type": [
+												"number",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"timestamp",
+										"level",
+										"message",
+										"requestId",
+										"outcome",
+										"statusCode"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"ok",
+							"configured",
+							"error",
+							"scriptName",
+							"window",
+							"totalReturned",
+							"truncated",
+							"events"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminPreviewWorkerLogsQueryInput = {\n\t/** PR preview Worker script name, strictly matching ^kody-pr-\\d+$ (for example \"kody-pr-5750\"). Production and staging Workers are rejected. */\n\tscriptName: string\n\t/** Lookback window in minutes ending now (default 15, max 180). */\n\twindowMinutes?: number\n\t/** Maximum log events to return (default 100, max 200). */\n\tlimit?: number\n\t/** Optional case-insensitive substring filter (for example \"handled_error\"). */\n\tmessageContains?: string\n\t/** Optional log level filter (debug, info, log, warn, error). */\n\tlevel?: \"debug\" | \"info\" | \"log\" | \"warn\" | \"error\"\n}",
+					"outputTypeDefinition": "type AdminPreviewWorkerLogsQueryOutput = {\n\tok: boolean\n\tconfigured: boolean\n\terror: string | null\n\tscriptName: string\n\twindow: {\n\tfrom: string\n\tto: string\n}\n\ttotalReturned: number\n\ttruncated: boolean\n\tevents: Array<{\n\ttimestamp: string | null\n\tlevel: string | null\n\tmessage: string\n\trequestId: string | null\n\toutcome: string | null\n\tstatusCode: number | null\n}>\n}"
 				}
 			]
 		},
