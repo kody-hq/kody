@@ -94,7 +94,13 @@ afterEach(() => {
 test('a cold isolate reuses the shared projection until the record changes', async () => {
 	const memory = makeMemoryCaches()
 	vi.stubGlobal('caches', memory)
-	loadSource.mockResolvedValue({ manifest: {}, files: {} })
+	loadSource.mockImplementation(() =>
+		Promise.resolve({
+			source: { published_commit: publishedCommit },
+			manifest: {},
+			files: {},
+		}),
+	)
 
 	const first = await hydrateFresh(makeRecord('2026-11-30T00:00:00Z'))
 	expect(first.projection.exports).toEqual([{ subpath: './send' }])
@@ -119,7 +125,13 @@ test('a cold isolate reuses the shared projection until the record changes', asy
 })
 
 test('hydration still loads the source when the Cache API is absent', async () => {
-	loadSource.mockResolvedValue({ manifest: {}, files: {} })
+	loadSource.mockImplementation(() =>
+		Promise.resolve({
+			source: { published_commit: publishedCommit },
+			manifest: {},
+			files: {},
+		}),
+	)
 	await hydrateFresh(makeRecord('2026-11-30T00:00:00Z'))
 	await hydrateFresh(makeRecord('2026-11-30T00:00:00Z'))
 	expect(loadSource).toHaveBeenCalledTimes(2)

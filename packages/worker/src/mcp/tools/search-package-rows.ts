@@ -136,7 +136,11 @@ async function loadHydratedPackageSearchRow(input: {
 			maxChars: 1_000,
 		}),
 	}
-	await writeSharedProjection(identity, hydrated)
+	// A publish between the two reads would pair this projection with the
+	// wrong commit, so only share it when both reads saw the same commit.
+	if (loaded.source.published_commit === sourceRow.published_commit) {
+		await writeSharedProjection(identity, hydrated)
+	}
 	return hydrated
 }
 
