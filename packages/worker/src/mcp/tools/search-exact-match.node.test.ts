@@ -1,6 +1,9 @@
 import { expect, test } from 'vitest'
 
-import { selectExactMatchEntities } from './search-exact-match.ts'
+import {
+	resolveExactMatchDetailBudget,
+	selectExactMatchEntities,
+} from './search-exact-match.ts'
 import type { SearchMatch } from './search-format-types.ts'
 import type { JevScoredCandidate } from './search-jev-rerank.ts'
 import type { SearchCandidate } from './search-types.ts'
@@ -283,4 +286,15 @@ test('different words that share a stem do not cover each other', () => {
 			jevOutcome: 'skipped-clear-winner',
 		}),
 	).toEqual([])
+})
+
+test('exact-match detail gets its own budget unless the caller caps the response', () => {
+	expect(resolveExactMatchDetailBudget(undefined)).toEqual({
+		maxChars: 8_000,
+		countsTowardResponseSize: false,
+	})
+	expect(resolveExactMatchDetailBudget(2_000)).toEqual({
+		maxChars: 1_000,
+		countsTowardResponseSize: true,
+	})
 })

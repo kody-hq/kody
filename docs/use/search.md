@@ -138,6 +138,8 @@ an "Exact match" markdown block, so the next step is usually a direct `execute`.
 When Jev skips because the top hit clearly leads, only that top hit can be
 marked, and only when its hybrid lead is at least 0.25. Every mark must also
 contain each meaningful query word in its own name, title, or search text.
+Exact-match detail has its own budget of 8,000 characters, so it never trims
+ranked matches. When you pass `maxResponseSize`, the detail fits in half of it.
 Marking never changes which results appear or their order.
 
 `telemetry.jevRerank` also reports `hybridTopGap`, `necessityReason`, and

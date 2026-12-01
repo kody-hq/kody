@@ -138,3 +138,25 @@ function selectMarkedCandidates(input: {
 	}
 	return []
 }
+
+/** Default exact-match detail budget: one inlined detail saves a follow-up call. */
+export const exactMatchDetailDefaultMaxChars = 8_000
+
+/**
+ * Exact-match detail sits beside the ranked list. Without a caller
+ * `maxResponseSize` it gets its own budget, so a detail never trims ranked
+ * matches; with one, it keeps half of that size.
+ */
+export function resolveExactMatchDetailBudget(
+	callerMaxResponseSize: number | undefined,
+): { maxChars: number; countsTowardResponseSize: boolean } {
+	return callerMaxResponseSize == null
+		? {
+				maxChars: exactMatchDetailDefaultMaxChars,
+				countsTowardResponseSize: false,
+			}
+		: {
+				maxChars: Math.floor(callerMaxResponseSize / 2),
+				countsTowardResponseSize: true,
+			}
+}
