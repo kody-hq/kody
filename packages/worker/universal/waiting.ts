@@ -412,7 +412,10 @@ export function buildWaitingItems(
 			who: 'you',
 			doLabel: 'Review merge requests',
 			href: scope
-				? routes.communityPackageMergeRequests.href(scope)
+				? routes.communityPackageMergeRequests.href({
+						username: scope.ownerUsername,
+						kodyId: scope.kodyId,
+					})
 				: routes.communityPackageMergeRequests.href({
 						username: signals.username,
 						kodyId: pkg.kodyId,

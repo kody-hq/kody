@@ -69,6 +69,7 @@ export type FinalizePublishedSourceInput = {
 	baseUrl?: string
 	rebuildPackageArtifacts?: boolean
 	protectedMainMerge?: boolean
+	restoringLiveTree?: boolean
 	/** Actor who requested the publish; forwarded to listing auto-follow ban checks. */
 	actorUserId?: string
 	/** The profile the publisher ran as; it also gets a creator grant. */
@@ -726,6 +727,7 @@ export async function publishFromExternalRef(input: {
 		baseUrl: input.baseUrl,
 		rebuildPackageArtifacts: input.rebuildPackageArtifacts,
 		protectedMainMerge: input.protectedMainMerge,
+		restoringLiveTree: input.restoringLiveTree,
 		actorUserId: input.requestedByUserId ?? undefined,
 		actorProfileId: input.publisherRequest?.credential.profileId ?? null,
 		publisherUnknown: !input.requestedByUserId,

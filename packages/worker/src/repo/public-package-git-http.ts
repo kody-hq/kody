@@ -1008,7 +1008,7 @@ async function proxyArtifactsReceivePack(input: {
 		)
 	}
 	const responseBody =
-		receivePackRead?.kind === 'ok' && 'mergeRequestMessage' in receivePackRead
+		receivePackRead?.kind === 'ok' && receivePackRead.mergeRequestMessage
 			? prependReceivePackMessage({
 					body: upstream.body,
 					message: receivePackRead.mergeRequestMessage,
