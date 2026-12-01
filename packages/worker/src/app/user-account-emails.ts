@@ -118,11 +118,15 @@ async function claimAndSend(input: {
 		return false
 	}
 	if (!sendResult.ok) {
-		console.warn('user-account-email-send-skipped', {
-			kind: input.kind,
-			reason: sendResult.error ?? 'unconfigured',
-			hold: 'hold' in sendResult ? sendResult.hold : false,
-		})
+		const preferenceOff =
+			'code' in sendResult && sendResult.code === 'notification_preference_off'
+		if (!preferenceOff) {
+			console.warn('user-account-email-send-skipped', {
+				kind: input.kind,
+				reason: sendResult.error ?? 'unconfigured',
+				hold: 'hold' in sendResult ? sendResult.hold : false,
+			})
+		}
 		await releaseEmailClaim(kv, key)
 		return false
 	}

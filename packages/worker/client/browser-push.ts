@@ -1,6 +1,6 @@
 /** Browser side of Kody web push: permission, service worker, subscription. */
 
-export const browserPushWorkerPath = '/push-sw.js'
+const browserPushWorkerPath = '/push-sw.js'
 
 export type BrowserPushKeys = {
 	endpoint: string

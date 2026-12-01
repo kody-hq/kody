@@ -379,24 +379,11 @@ const kindIndex = new Map<string, NotificationKindDefinition>(
 	),
 )
 
-export const notificationKindIds = [
-	...kindIndex.keys(),
-] as Array<NotificationKind>
-
 export function isNotificationKind(value: unknown): value is NotificationKind {
 	return typeof value === 'string' && kindIndex.has(value)
 }
 
-export function isNotificationChannel(
-	value: unknown,
-): value is NotificationChannel {
-	return (
-		typeof value === 'string' &&
-		(notificationChannels as ReadonlyArray<string>).includes(value)
-	)
-}
-
-export function notificationKindDefinition(
+function notificationKindDefinition(
 	kind: NotificationKind,
 ): NotificationKindDefinition {
 	const definition = kindIndex.get(kind)
@@ -475,8 +462,6 @@ export const emailKindNotificationKinds = {
 	marketing: 'newsletter',
 	marketing_confirm: 'required',
 } as const satisfies Record<string, NotificationKind | 'required'>
-
-export type NotificationEmailKind = keyof typeof emailKindNotificationKinds
 
 /** Email kinds that make up the "tips" unsubscribe link and header. */
 export const tipsNotificationKinds = [

@@ -27,5 +27,7 @@ CREATE TABLE IF NOT EXISTS browser_push_subscriptions (
 `
 
 export async function ensureNotificationTestSchema(db: D1Database) {
-	await db.exec(notificationTestSchemaSql.replaceAll(/\s+/g, ' '))
+	for (const statement of notificationTestSchemaSql.split(';')) {
+		if (statement.trim()) await db.prepare(statement).run()
+	}
 }
