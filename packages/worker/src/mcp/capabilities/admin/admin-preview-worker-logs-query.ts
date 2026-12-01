@@ -118,6 +118,7 @@ export const adminPreviewWorkerLogsQueryCapability = defineDomainCapability(
 						level: args.level,
 					}),
 				{
+					resultOf: (result) => (result.ok ? 'success' : 'failure'),
 					successReason: (result) =>
 						`script=${result.scriptName};ok=${result.ok};configured=${result.configured};returned=${result.totalReturned}`,
 				},

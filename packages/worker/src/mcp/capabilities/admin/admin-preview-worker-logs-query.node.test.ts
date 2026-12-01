@@ -117,7 +117,7 @@ test('fails closed without throwing when CLOUDFLARE_OBSERVABILITY_READ_TOKEN is 
 	expect(capResult.ok).toBe(false)
 	expect(capResult.configured).toBe(false)
 	expect(capResult.error).toBe(previewWorkerLogsNotConfiguredError)
-	expect(auditEventSummaries()).toContain('adminPreviewWorkerLogsQuery:success')
+	expect(auditEventSummaries()).toContain('adminPreviewWorkerLogsQuery:failure')
 })
 
 test('queries Cloudflare Workers Observability with CLOUDFLARE_OBSERVABILITY_READ_TOKEN and normalizes events', async () => {
@@ -178,7 +178,8 @@ test('queries Cloudflare Workers Observability with CLOUDFLARE_OBSERVABILITY_REA
 	expect(capturedAuth).toBe('Bearer obs-read-only-token')
 	expect(capturedBody).toMatchObject({
 		view: 'events',
-		limit: 50,
+		dry: true,
+		limit: 51,
 		parameters: {
 			datasets: ['cloudflare-workers'],
 			filters: [
@@ -194,12 +195,13 @@ test('queries Cloudflare Workers Observability with CLOUDFLARE_OBSERVABILITY_REA
 					type: 'string',
 					value: 'error',
 				},
+				{
+					key: '$metadata.message',
+					operation: 'includes',
+					type: 'string',
+					value: 'handled_error',
+				},
 			],
-			needle: {
-				value: 'handled_error',
-				isRegex: false,
-				matchCase: false,
-			},
 		},
 	})
 	expect(result).toEqual({
@@ -225,6 +227,51 @@ test('queries Cloudflare Workers Observability with CLOUDFLARE_OBSERVABILITY_REA
 			},
 		],
 	})
+})
+
+test('marks truncated only when more than limit events are returned', async () => {
+	const makeEvent = (n: number) => ({
+		timestamp: 1_764_547_100_000 + n,
+		$metadata: { level: 'info', message: `event-${n}` },
+	})
+	const fetcherWith = (count: number) =>
+		({
+			fetch: async () =>
+				Response.json({
+					success: true,
+					result: {
+						events: {
+							events: Array.from({ length: count }, (_, i) => makeEvent(i)),
+						},
+					},
+				}),
+		}) as unknown as Fetcher
+
+	const exact = await queryPreviewWorkerLogs({
+		env: {
+			CLOUDFLARE_ACCOUNT_ID: 'cf-account-123',
+			CLOUDFLARE_OBSERVABILITY_READ_TOKEN: 'obs-token',
+		},
+		scriptName: 'kody-pr-5750',
+		limit: 2,
+		fetcher: fetcherWith(2),
+	})
+	expect(exact.ok).toBe(true)
+	expect(exact.totalReturned).toBe(2)
+	expect(exact.truncated).toBe(false)
+
+	const overflow = await queryPreviewWorkerLogs({
+		env: {
+			CLOUDFLARE_ACCOUNT_ID: 'cf-account-123',
+			CLOUDFLARE_OBSERVABILITY_READ_TOKEN: 'obs-token',
+		},
+		scriptName: 'kody-pr-5750',
+		limit: 2,
+		fetcher: fetcherWith(3),
+	})
+	expect(overflow.ok).toBe(true)
+	expect(overflow.totalReturned).toBe(2)
+	expect(overflow.truncated).toBe(true)
 })
 
 test('adminPreviewWorkerLogsQuery enforces admin role', async () => {

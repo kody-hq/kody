@@ -132,10 +132,8 @@ function normalizeObservabilityEvent(raw: unknown): PreviewWorkerLogEvent {
 function extractRawEvents(body: unknown): Array<unknown> {
 	const root = asRecord(body)
 	const result = asRecord(root?.result)
-	const eventsContainer = result?.events
-	if (Array.isArray(eventsContainer)) return eventsContainer
-	const nested = asRecord(eventsContainer)
-	if (Array.isArray(nested?.events)) return nested.events
+	const eventsContainer = asRecord(result?.events)
+	if (Array.isArray(eventsContainer?.events)) return eventsContainer.events
 	return []
 }
 
@@ -234,7 +232,7 @@ export async function queryPreviewWorkerLogs(input: {
 
 	const filters: Array<{
 		key: string
-		operation: 'eq'
+		operation: 'eq' | 'includes'
 		type: 'string'
 		value: string
 	}> = [
@@ -253,6 +251,14 @@ export async function queryPreviewWorkerLogs(input: {
 			value: input.level,
 		})
 	}
+	if (messageContains) {
+		filters.push({
+			key: '$metadata.message',
+			operation: 'includes',
+			type: 'string',
+			value: messageContains,
+		})
+	}
 
 	const response = await client.rawRequest({
 		method: 'POST',
@@ -261,19 +267,11 @@ export async function queryPreviewWorkerLogs(input: {
 			queryId: `admin-preview-logs-${scriptName}-${toMs}`,
 			timeframe: { from: fromMs, to: toMs },
 			view: 'events',
-			limit,
+			dry: true,
+			limit: limit + 1,
 			parameters: {
 				datasets: ['cloudflare-workers'],
 				filters,
-				...(messageContains
-					? {
-							needle: {
-								value: messageContains,
-								isRegex: false,
-								matchCase: false,
-							},
-						}
-					: {}),
 				orderBy: { value: 'timestamp', order: 'desc' },
 			},
 		},
@@ -293,6 +291,7 @@ export async function queryPreviewWorkerLogs(input: {
 	}
 
 	const rawEvents = extractRawEvents(response.body)
+	const truncated = rawEvents.length > limit
 	const events = rawEvents.slice(0, limit).map(normalizeObservabilityEvent)
 
 	return {
@@ -302,7 +301,7 @@ export async function queryPreviewWorkerLogs(input: {
 		scriptName,
 		window,
 		totalReturned: events.length,
-		truncated: rawEvents.length >= limit,
+		truncated,
 		events,
 	}
 }
