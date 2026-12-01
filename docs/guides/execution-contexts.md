@@ -622,11 +622,12 @@ bare `{ context: "cloud" }` pins an automation to Kody cloud. A job's `entry` or
 a subscription's `handler` can run on a context without being listed under
 `exports`. Webhooks name a package export.
 
-An explicit target that is offline or busy fails if there is no fallback. With
-`whenOffline: "queue"`, a later reachable entry in the chain, Kody cloud
-included, takes the run. The run waits for the machine (for `queueMinutes`,
-default 60, up to 1440) only when nothing later in the chain can take it. Before
-a queued run starts, Kody checks access, the grant, and the flag again.
+If no target can take an explicitly routed run, it fails by default. With
+`whenOffline: "queue"`, Kody can queue the run on an offline or busy machine,
+even when it is the only target. A reachable later target, including Kody cloud,
+takes the run instead. The queue waits for up to `queueMinutes` (default 60, max
+1440). Before a queued run starts, Kody checks access, the grant, and the flag
+again.
 
 ## How to turn it on
 
