@@ -492,14 +492,12 @@ test('ranked search returns results without waiting the full onboarding notice w
 			query: 'search docs',
 			conversationId: 'conv-onboarding-budget',
 		})
-		for (
-			let tick = 0;
-			tick < 50 && !mockModule.buildOnboardingSearchNotice.mock.calls.length;
-			tick += 1
-		) {
-			await vi.advanceTimersByTimeAsync(0)
-		}
-		expect(mockModule.buildOnboardingSearchNotice).toHaveBeenCalled()
+		// Real-timer polling lets loaded CI runners finish the async work before
+		// the notice starts, instead of a fixed number of fake-timer ticks.
+		await vi.waitFor(
+			() => expect(mockModule.buildOnboardingSearchNotice).toHaveBeenCalled(),
+			{ timeout: 10_000 },
+		)
 		await vi.advanceTimersByTimeAsync(SEARCH_ONBOARDING_NOTICE_BUDGET_MS)
 		const response = await pending
 		expect(response.isError).toBeUndefined()
