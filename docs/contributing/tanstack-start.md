@@ -72,13 +72,14 @@ can display the core data while billing and skills load or retry independently.
 
 The
 [Overview server functions](../../packages/worker/start/server/org-management.ts)
-require a workspace role for all three reads. The main read
+return not-found when the viewer has no workspace role. The main read
 [checks org-wide `job:read`](../../packages/worker/src/app/run-history-access.ts)
 before loading run history. When that check denies access, the page shows an
 access notice instead of the run history. The
 [billing summary loader](../../packages/worker/src/app/handlers/org-usage.ts)
-checks `billing:read` and returns a null summary on denial, so the billing
-section is omitted.
+checks `billing:read` after the workspace role check. It returns a null summary
+if billing access is denied or there is no summary for the resolved billing
+account. The page omits the billing section for a null summary.
 
 ## Writes
 

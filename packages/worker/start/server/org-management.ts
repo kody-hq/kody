@@ -301,7 +301,10 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 		}
 	})
 
-/** Independent Overview billing read; returns `{ billing: null }` if access is denied or no summary is available. */
+/**
+ * Independent Overview billing read. No workspace role yields not-found;
+ * the billing summary loader returns null on billing denial or missing data.
+ */
 export const loadOrgOverviewBilling = createServerFn({ method: 'GET' })
 	.validator(slugInput)
 	.handler(async ({ data }) => {
