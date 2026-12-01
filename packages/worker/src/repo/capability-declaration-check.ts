@@ -18,6 +18,7 @@ import {
 	scanPackageAppImportClosure,
 } from '#worker/package-codemods/package-app-capability-closure.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
+import { collectAppEntryReachableFiles } from '#worker/package-runtime/app-entry-import-graph.ts'
 import { declaredCapabilitiesOf } from '#worker/package-runtime/package-app-effective-capabilities.ts'
 
 type CapabilityDeclarationFinding =
@@ -45,15 +46,23 @@ export function declaredPackageCapabilities(
 }
 
 export async function findCapabilityDeclarationGaps(input: {
-	manifest: Pick<AuthoredPackageJson, 'kody'>
+	manifest: Pick<AuthoredPackageJson, 'kody'> & { name?: string }
 	sourceFiles: Record<string, string>
 }): Promise<Array<CapabilityDeclarationFinding>> {
 	const declared = declaredPackageCapabilities(input.manifest)
 	const findings: Array<CapabilityDeclarationFinding> = []
-	for (const path of (
-		await listScannableModulePaths(input.sourceFiles)
-	).sort()) {
-		const source = input.sourceFiles[path]
+	const appReachable = await collectAppEntryReachableFiles({
+		files: input.sourceFiles,
+		manifest: {
+			name: input.manifest.name ?? '',
+			kody: input.manifest.kody,
+		},
+	})
+	const filesToScan = appReachable
+		? appReachable.reachableFiles
+		: input.sourceFiles
+	for (const path of (await listScannableModulePaths(filesToScan)).sort()) {
+		const source = filesToScan[path]
 		if (typeof source !== 'string') continue
 		const parsed = await parseModule(source)
 		if (!parsed) continue
@@ -93,6 +102,7 @@ export async function computeCapabilityClosure(input: {
 	const closure = await scanPackageAppImportClosure({
 		appPackageId: selfId,
 		appFiles: input.sourceFiles,
+		manifest: input.manifest,
 		loadPackage: async (packageName) => {
 			if (packageName === input.manifest.name) {
 				return {

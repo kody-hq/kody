@@ -173,14 +173,37 @@ export async function approvePackageCapabilitySet(input: {
 
 	// Keyed on recorded grant needs for the published commit, not on the
 	// serving release, so a held release that adds an app is covered too.
+	// Restrict recorded grants to the current app-entry import graph so
+	// commits published before this fix cannot apply stale over-grants.
 	const { applyApprovedPackageAppProfileGrants } =
 		await import('#worker/package-runtime/package-app-profile-publish.ts')
+	type AllowedGrant = NonNullable<
+		Parameters<typeof applyApprovedPackageAppProfileGrants>[0]['allowedGrants']
+	>[number]
+	const allowedGrants: Array<AllowedGrant> =
+		summary.capabilitySet.entries.flatMap((entry) =>
+			entry.kind === 'profile-grant' &&
+			entry.profileGrant &&
+			entry.profileGrant.resourceType !== 'site_role'
+				? [
+						{
+							resourceType: entry.profileGrant
+								.resourceType as AllowedGrant['resourceType'],
+							resourceId: entry.profileGrant.resourceId,
+							permissions: [
+								...entry.profileGrant.permissions,
+							] as AllowedGrant['permissions'],
+						},
+					]
+				: [],
+		)
 	const applied = await applyApprovedPackageAppProfileGrants({
 		env: input.env,
 		orgId: input.ownerUserId,
 		packageId: input.savedPackage.id,
 		commit: summary.publishedCommit,
 		approvedByUserId: input.actorUserId,
+		allowedGrants,
 	})
 	if (applied.status === 'missing') {
 		throw new CapabilityApprovalError(

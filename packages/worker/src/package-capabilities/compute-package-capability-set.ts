@@ -12,18 +12,30 @@ import {
 	type UsableCredential,
 } from '#worker/credentials/credential-candidates.ts'
 import { loadAllCredentialMappingsForPackage } from '#worker/credentials/credential-mappings.ts'
-import { loadPublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
+import {
+	computeCredentialNeedsClosure,
+	loadPublishedCredentialNeeds,
+	packageSourceFiles,
+} from '#worker/credentials/credential-needs-closure.ts'
 import {
 	ownCredentialNeeds,
 	type CredentialNeed,
 } from '#worker/credentials/credential-needs.ts'
 import { getPackageAppAnonymousRealtimeMode } from '#worker/package-registry/manifest.ts'
 import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
-import { listKodyPackageDependencyNames } from '#worker/package-registry/types.ts'
-import { resolveSavedPackageImport } from '#worker/package-runtime/package-import-resolution.ts'
+import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
+import {
+	collectAppEntryReachableFiles,
+	resolveAppEntryKodyDependencies,
+	resolveNonAppPackageStaticKodyDependencies,
+} from '#worker/package-runtime/app-entry-import-graph.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { listPublishedBundleArtifactsBySourceId } from '#worker/repo/published-bundle-artifacts-repo.ts'
-import type { BundleArtifactDependency } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
+	readPublishedSourceSnapshot,
+	type BundleArtifactDependency,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
+import type { RequestedProfileGrant } from '#worker/profiles/rules.ts'
 import {
 	buildCapabilitySet,
 	type CapabilitySet,
@@ -34,7 +46,10 @@ import {
 	emptyDependencySnapshot,
 	type PackageDependencySnapshot,
 } from './dependency-snapshot.ts'
-import { publishedPackageUsesStorage } from './package-storage-use.ts'
+import {
+	publishedPackageUsesStorage,
+	sourceFilesUsePackageStorage,
+} from './package-storage-use.ts'
 import {
 	declaresAny,
 	selfPublishCapabilityManifestFields,
@@ -112,9 +127,10 @@ export type PackageCapabilityComputeResult = {
  * packages from the resolved published tree, and the lockfile-like dependency
  * snapshot used for internet-visible approval pins.
  *
- * Prefer dependencies recorded on the published `app` (or `module`) bundle
- * artifact for the root published commit. Fall back to walking declared
- * `kody.dependencies` when no artifact deps exist yet.
+ * For app packages, dependencies, inherited credential needs, storage use,
+ * and app profile grants are computed strictly from the app entry's static
+ * import graph (matching the published `app` bundle artifact). Non-app
+ * packages keep their whole-package static import graph and credential needs.
  *
  * Each package contributes only what it declares or was granted: credentials
  * that fill its `kody.credentials` needs, its `kody.secretMounts`, its
@@ -124,7 +140,7 @@ export type PackageCapabilityComputeResult = {
  *
  * Callers must only invoke this when a published commit exists. Manifest load
  * failures fail closed (throw) so approval cannot silently omit mounts.
- * Secret values never enter this path — only credential ids, hosts, and names.
+ * Secret values never enter this path: only credential ids, hosts, and names.
  */
 export async function computePackageCapabilitySet(input: {
 	env: Env
@@ -136,6 +152,10 @@ export async function computePackageCapabilitySet(input: {
 	publishedCommit: string
 	/** The root's credential needs when its stored needs are not this commit's. */
 	rootCredentialNeeds?: ReadonlyArray<CredentialNeed>
+	/** Published root source files when already loaded (for example during publish). */
+	sourceFiles?: Record<string, string>
+	/** Parsed root manifest when already loaded (for example during publish). */
+	rootManifest?: AuthoredPackageJson
 }): Promise<PackageCapabilityComputeResult> {
 	const baseUrl = getAppBaseUrl({
 		env: input.env,
@@ -160,6 +180,53 @@ export async function computePackageCapabilitySet(input: {
 		return next
 	}
 
+	const rootManifest =
+		input.rootManifest ??
+		(
+			await loadPackageManifestBySourceId({
+				env: input.env,
+				baseUrl,
+				userId: input.ownerUserId,
+				sourceId: input.sourceId,
+				commit: input.publishedCommit,
+			})
+		).manifest
+	const hasApp = Boolean(rootManifest.kody.app?.entry?.trim())
+	const rootSourceFiles =
+		input.sourceFiles ??
+		(await loadRootPublishedSourceFiles({
+			env: input.env,
+			sourceId: input.sourceId,
+			publishedCommit: input.publishedCommit,
+		}))
+	const appReachable =
+		hasApp && rootSourceFiles
+			? await collectAppEntryReachableFiles({
+					files: rootSourceFiles,
+					manifest: rootManifest,
+				})
+			: null
+
+	const rootNeeds =
+		input.rootCredentialNeeds ??
+		(hasApp
+			? appReachable
+				? (
+						await computeCredentialNeedsClosure({
+							env: input.env,
+							userId: input.ownerUserId,
+							manifest: rootManifest,
+							files: appReachable.reachableFiles,
+							visiting: new Set([input.sourceId]),
+						})
+					).needs
+				: ownCredentialNeeds(rootManifest.kody.credentials)
+			: await loadPublishedCredentialNeeds({
+					env: input.env,
+					userId: input.ownerUserId,
+					sourceId: input.sourceId,
+				}))
+
 	await appendPackageCapabilityEntries({
 		env: input.env,
 		ownerUserId: input.ownerUserId,
@@ -171,15 +238,9 @@ export async function computePackageCapabilitySet(input: {
 		entries,
 		declarations,
 		loadReachableCredentials,
-		// The root runs its whole published closure, inherited needs included,
-		// and its mappings are stored against those keys on the root package.
-		needs:
-			input.rootCredentialNeeds ??
-			(await loadPublishedCredentialNeeds({
-				env: input.env,
-				userId: input.ownerUserId,
-				sourceId: input.sourceId,
-			})),
+		needs: rootNeeds,
+		loadedManifest: rootManifest,
+		...(appReachable ? { storageFiles: appReachable.reachableFiles } : {}),
 	})
 
 	await appendAnonymousRealtimeEntry({
@@ -190,6 +251,7 @@ export async function computePackageCapabilitySet(input: {
 		baseUrl,
 		via: viaRoot,
 		entries,
+		loadedManifest: rootManifest,
 	})
 
 	const dependencySnapshot = await resolveDependencySnapshot({
@@ -200,7 +262,8 @@ export async function computePackageCapabilitySet(input: {
 		sourceId: input.sourceId,
 		publishedCommit: input.publishedCommit,
 		baseUrl,
-		requestUrl: input.requestUrl,
+		rootManifest,
+		rootSourceFiles,
 	})
 
 	for (const dependency of dependencySnapshot.dependencies) {
@@ -211,8 +274,7 @@ export async function computePackageCapabilitySet(input: {
 		const packageId = dependency.packageId?.trim()
 		if (!packageId) continue
 		// Artifact dependency lists are flat (no parent chain). Provenance is
-		// root → dependency kodyId; full intermediate paths need the graph walk
-		// (manifest fallback tracks depth only as transitive today).
+		// root -> dependency kodyId.
 		const via = [input.packageKodyId, dependency.kodyId]
 		await appendPackageCapabilityEntries({
 			env: input.env,
@@ -228,11 +290,17 @@ export async function computePackageCapabilitySet(input: {
 		})
 	}
 
-	const profileGrants = await loadPackageAppProfileGrantNeeds({
+	const rawProfileGrants = await loadPackageAppProfileGrantNeeds({
 		db: input.env.APP_DB,
 		orgId: input.ownerUserId,
 		packageId: input.packageId,
 		commit: input.publishedCommit,
+	})
+	const profileGrants = filterProfileGrantsForAppGraph({
+		hasApp,
+		grants: rawProfileGrants,
+		dependencies: dependencySnapshot.dependencies,
+		entries,
 	})
 	const siteRole = await loadPackageAppProfileSiteRoleNeed({
 		db: input.env.APP_DB,
@@ -286,6 +354,62 @@ export async function computePackageCapabilitySet(input: {
 	}
 }
 
+async function loadRootPublishedSourceFiles(input: {
+	env: Env
+	sourceId: string
+	publishedCommit: string
+}): Promise<Record<string, string> | null> {
+	const [source, snapshot] = await Promise.all([
+		getEntitySourceById(input.env.APP_DB, input.sourceId),
+		readPublishedSourceSnapshot({
+			env: input.env,
+			sourceId: input.sourceId,
+			publishedCommit: input.publishedCommit,
+		}),
+	])
+	if (!source || !snapshot) return null
+	return packageSourceFiles({ source, files: snapshot.files }).files
+}
+
+/**
+ * Filter stored app profile grants against the app entry's computed static
+ * import graph so commits published before this fix cannot carry stale
+ * `package:execute`, credential, or storage grants from non-app files.
+ */
+export function filterProfileGrantsForAppGraph(input: {
+	hasApp: boolean
+	grants: ReadonlyArray<RequestedProfileGrant> | null
+	dependencies: ReadonlyArray<BundleArtifactDependency>
+	entries: ReadonlyArray<CapabilitySetEntry>
+}): Array<RequestedProfileGrant> | null {
+	if (!input.grants) return null
+	if (!input.hasApp) return [...input.grants]
+	const allowedDependencyPackageIds = new Set(
+		input.dependencies.flatMap((dep) =>
+			dep.packageId?.trim() ? [dep.packageId.trim()] : [],
+		),
+	)
+	const allowedCredentialIds = new Set(
+		input.entries.flatMap((entry) =>
+			entry.kind === 'credential' && entry.credentialId
+				? [entry.credentialId]
+				: [],
+		),
+	)
+	return input.grants.filter((grant) => {
+		if (
+			grant.resourceType === 'package' &&
+			grant.permissions.includes('package:execute')
+		) {
+			return allowedDependencyPackageIds.has(grant.resourceId)
+		}
+		if (grant.resourceType === 'credential') {
+			return allowedCredentialIds.has(grant.resourceId)
+		}
+		return true
+	})
+}
+
 async function resolveDependencySnapshot(input: {
 	env: Env
 	ownerUserId: OwnerId
@@ -294,7 +418,8 @@ async function resolveDependencySnapshot(input: {
 	sourceId: string
 	publishedCommit: string
 	baseUrl: string
-	requestUrl: string
+	rootManifest: AuthoredPackageJson
+	rootSourceFiles: Record<string, string> | null
 }): Promise<PackageDependencySnapshot> {
 	const root = emptyDependencySnapshot({
 		packageId: input.packageId,
@@ -303,14 +428,7 @@ async function resolveDependencySnapshot(input: {
 		publishedCommit: input.publishedCommit,
 	})
 
-	const rootManifest = await loadPackageManifestBySourceId({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		userId: input.ownerUserId,
-		sourceId: input.sourceId,
-		commit: input.publishedCommit,
-	})
-	const hasApp = Boolean(rootManifest.manifest.kody.app?.entry?.trim())
+	const hasApp = Boolean(input.rootManifest.kody.app?.entry?.trim())
 	const fromArtifact = await loadDependenciesFromPublishedArtifact({
 		env: input.env,
 		ownerUserId: input.ownerUserId,
@@ -327,17 +445,33 @@ async function resolveDependencySnapshot(input: {
 		})
 	}
 
-	const fromManifest = await walkDeclaredKodyDependencies({
-		env: input.env,
-		ownerUserId: input.ownerUserId,
-		sourceId: input.sourceId,
-		publishedCommit: input.publishedCommit,
-		baseUrl: input.baseUrl,
-		rootPackageName: rootManifest.manifest.name,
-	})
+	if (!input.rootSourceFiles) {
+		return canonicalizeDependencySnapshot({
+			...root,
+			dependencies: [],
+		})
+	}
+
+	const fromGraph = hasApp
+		? await resolveAppEntryKodyDependencies({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: input.ownerUserId,
+				rootPackageId: input.packageId,
+				manifest: input.rootManifest,
+				files: input.rootSourceFiles,
+			})
+		: await resolveNonAppPackageStaticKodyDependencies({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: input.ownerUserId,
+				rootPackageId: input.packageId,
+				manifest: input.rootManifest,
+				files: input.rootSourceFiles,
+			})
 	return canonicalizeDependencySnapshot({
 		...root,
-		dependencies: fromManifest,
+		dependencies: fromGraph,
 	})
 }
 
@@ -360,7 +494,7 @@ async function loadDependenciesFromPublishedArtifact(input: {
 	try {
 		const parsed = JSON.parse(preferred.dependenciesJson) as unknown
 		// Wrong-shaped dependenciesJson is treated like malformed JSON so
-		// resolveDependencySnapshot falls back to the declared-deps walk.
+		// resolveDependencySnapshot falls back to walking the import graph.
 		if (!Array.isArray(parsed)) return null
 		const dependencies: Array<BundleArtifactDependency> = []
 		for (const entry of parsed) {
@@ -388,80 +522,9 @@ async function loadDependenciesFromPublishedArtifact(input: {
 		}
 		return dependencies
 	} catch {
-		// Malformed dependenciesJson: fall through to declared-deps walk.
+		// Malformed dependenciesJson: fall through to walking the import graph.
 		return null
 	}
-}
-
-async function walkDeclaredKodyDependencies(input: {
-	env: Env
-	ownerUserId: OwnerId
-	sourceId: string
-	publishedCommit: string
-	baseUrl: string
-	rootPackageName: string
-}): Promise<Array<BundleArtifactDependency>> {
-	const dependencies = new Map<string, BundleArtifactDependency>()
-	const visitedSourceIds = new Set<string>([input.sourceId])
-	const queue: Array<{ sourceId: string; depth: number }> = [
-		{ sourceId: input.sourceId, depth: 0 },
-	]
-
-	while (queue.length > 0) {
-		const next = queue.shift()
-		if (!next) continue
-		const loaded = await loadPackageManifestBySourceId({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			userId: input.ownerUserId,
-			sourceId: next.sourceId,
-			...(next.sourceId === input.sourceId
-				? { commit: input.publishedCommit }
-				: {}),
-		})
-		const names = listKodyPackageDependencyNames(
-			loaded.manifest.kody.dependencies,
-		)
-		for (const packageName of names) {
-			if (input.rootPackageName && packageName === input.rootPackageName) {
-				continue
-			}
-			const resolution = await resolveSavedPackageImport({
-				db: input.env.APP_DB,
-				userId: input.ownerUserId,
-				specifier: { packageName, exportName: '.' },
-			})
-			if (!resolution) continue
-			const source = await getEntitySourceById(
-				input.env.APP_DB,
-				resolution.row.sourceId,
-			)
-			const publishedCommit = source?.published_commit ?? null
-			if (!publishedCommit) continue
-			if (!dependencies.has(resolution.row.id)) {
-				const dependency: BundleArtifactDependency = {
-					sourceId: resolution.row.sourceId,
-					publishedCommit,
-					kodyId: resolution.row.kodyId,
-					packageName: resolution.row.name,
-					packageId: resolution.row.id,
-				}
-				if (next.depth > 0) {
-					dependency.transitive = true
-				}
-				dependencies.set(resolution.row.id, dependency)
-			}
-			if (!visitedSourceIds.has(resolution.row.sourceId)) {
-				visitedSourceIds.add(resolution.row.sourceId)
-				queue.push({
-					sourceId: resolution.row.sourceId,
-					depth: next.depth + 1,
-				})
-			}
-		}
-	}
-
-	return [...dependencies.values()]
 }
 
 /**
@@ -477,16 +540,21 @@ async function appendAnonymousRealtimeEntry(input: {
 	baseUrl: string
 	via: Array<string>
 	entries: Array<CapabilitySetEntry>
+	loadedManifest?: AuthoredPackageJson
 }) {
-	const loaded = await loadPackageManifestBySourceId({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		userId: input.ownerUserId,
-		sourceId: input.sourceId,
-		commit: input.publishedCommit,
-	})
-	if (!loaded.manifest.kody.app?.entry?.trim()) return
-	const mode = getPackageAppAnonymousRealtimeMode(loaded.manifest)
+	const manifest =
+		input.loadedManifest ??
+		(
+			await loadPackageManifestBySourceId({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: input.ownerUserId,
+				sourceId: input.sourceId,
+				commit: input.publishedCommit,
+			})
+		).manifest
+	if (!manifest.kody.app?.entry?.trim()) return
+	const mode = getPackageAppAnonymousRealtimeMode(manifest)
 	if (!mode) return
 	input.entries.push({
 		kind: 'realtime',
@@ -511,20 +579,28 @@ async function appendPackageCapabilityEntries(input: {
 	) => Promise<Array<UsableCredential>>
 	/** Needs beyond the package's own manifest (the root's published closure). */
 	needs?: ReadonlyArray<CredentialNeed>
+	/** Pre-loaded manifest to avoid redundant loads for the root package. */
+	loadedManifest?: AuthoredPackageJson
+	/** Scoped source files for storage detection (for example app-entry reachable files). */
+	storageFiles?: Record<string, string>
 }): Promise<void> {
 	const [loaded, usesStorage] = await Promise.all([
-		loadPackageManifestBySourceId({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			userId: input.ownerUserId,
-			sourceId: input.sourceId,
-			commit: input.publishedCommit,
-		}),
-		publishedPackageUsesStorage({
-			env: input.env,
-			sourceId: input.sourceId,
-			publishedCommit: input.publishedCommit,
-		}),
+		input.loadedManifest
+			? Promise.resolve({ manifest: input.loadedManifest })
+			: loadPackageManifestBySourceId({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					userId: input.ownerUserId,
+					sourceId: input.sourceId,
+					commit: input.publishedCommit,
+				}),
+		input.storageFiles
+			? sourceFilesUsePackageStorage(input.storageFiles)
+			: publishedPackageUsesStorage({
+					env: input.env,
+					sourceId: input.sourceId,
+					publishedCommit: input.publishedCommit,
+				}),
 	])
 	for (const field of selfPublishCapabilityManifestFields) {
 		if (declaresAny(loaded.manifest.kody[field])) {
