@@ -819,29 +819,29 @@ Production dataset `kody_mcp_search_events` (preview:
 `kody_mcp_search_events_preview`). Binding `MCP_SEARCH_EVENTS` on origin and
 platform (where MCP search runs). Schema:
 
-| Field                 | Value                                                                                                    |
-| --------------------- | -------------------------------------------------------------------------------------------------------- |
-| `index1`              | `mcp_search` (shared sampling population)                                                                |
-| `blob1`               | `success` or `failure`                                                                                   |
-| `blob2`               | `list`, `entity`, or `entity-batch`                                                                      |
-| `blob3`               | intent task name, or empty                                                                               |
-| `blob4`               | `trimmed` or `intact`                                                                                    |
-| `blob5`               | `offline` or `online`                                                                                    |
-| `blob6`               | `search-confident-match-detail` cohort (`confident-match-detail:on`/`off`, or `n/a`)                     |
-| `blob7`               | `jevOutcome` (or empty)                                                                                  |
-| `blob8`               | `jevErrorReason` (or empty)                                                                              |
-| `blob9`               | `followup` for a follow-up `search({ entity })` in the same conversation, or empty                       |
-| `double1`             | `durationMs`                                                                                             |
-| `double2`             | `unaccountedMs`                                                                                          |
-| `double3`             | `loadAndRankMs`                                                                                          |
-| `double4`             | `waitingItemsMs`                                                                                         |
-| `double5`             | `memoryEnrichmentMs`                                                                                     |
-| `double6`             | `rowAndRegistryLoadMs`                                                                                   |
-| `double7`             | reserved (always -1)                                                                                     |
-| `double8`             | intent confidence (`-1` when unknown)                                                                    |
-| `double9`             | `trimmedMatchCount`                                                                                      |
-| `double10`–`double18` | Jev counts, mean confidence, duration, top-1 type code, AI call count, and token counts (`-1` if absent) |
-| `double19`            | running per-session search call count (`0` before a conversation's first ranked search)                  |
+| Field                 | Value                                                                                                                                                                  |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `index1`              | `mcp_search` (shared sampling population)                                                                                                                              |
+| `blob1`               | `success` or `failure`                                                                                                                                                 |
+| `blob2`               | `list`, `entity`, or `entity-batch`                                                                                                                                    |
+| `blob3`               | intent task name, or empty                                                                                                                                             |
+| `blob4`               | `trimmed` or `intact`                                                                                                                                                  |
+| `blob5`               | `offline` or `online`                                                                                                                                                  |
+| `blob6`               | `search-confident-match-detail` cohort (`confident-match-detail:on`/`off`, or `n/a`)                                                                                   |
+| `blob7`               | `jevOutcome` (or empty)                                                                                                                                                |
+| `blob8`               | `jevErrorReason` (or empty)                                                                                                                                            |
+| `blob9`               | `followup` for a follow-up `search({ entity })` in the same conversation, or empty                                                                                     |
+| `double1`             | `durationMs`                                                                                                                                                           |
+| `double2`             | `unaccountedMs`                                                                                                                                                        |
+| `double3`             | `loadAndRankMs`                                                                                                                                                        |
+| `double4`             | `waitingItemsMs`                                                                                                                                                       |
+| `double5`             | `memoryEnrichmentMs`                                                                                                                                                   |
+| `double6`             | `rowAndRegistryLoadMs`                                                                                                                                                 |
+| `double7`             | reserved (always -1)                                                                                                                                                   |
+| `double8`             | intent confidence (`-1` when unknown)                                                                                                                                  |
+| `double9`             | `trimmedMatchCount`                                                                                                                                                    |
+| `double10`–`double18` | Jev counts, mean confidence, duration, top-1 type code, AI call count, and token counts (`-1` if absent)                                                               |
+| `double19`            | running per-session search call count (`0` before a conversation's first ranked search, and on non-ranked list calls such as domain browse and exact package identity) |
 
 Session-level cohort and follow-up lookup tracking (`blob6`, `blob9`,
 `double19`) lives in `packages/worker/src/mcp/tools/search-session-metrics.ts`.
