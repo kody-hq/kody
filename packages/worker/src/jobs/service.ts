@@ -1919,7 +1919,9 @@ async function executeClaimedScheduledJobRun(input: {
 				reportHandledError('read-retained-job-run-record', error)
 				return null
 			})
-			if (!retained || retained.run.status === 'running') {
+			const deferred =
+				outcome.execution.ok && outcome.execution.deferred === true
+			if (!deferred && (!retained || retained.run.status === 'running')) {
 				await finishRunRecord({
 					env: input.env,
 					handle: claim.handle,

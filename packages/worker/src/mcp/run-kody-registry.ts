@@ -1639,7 +1639,7 @@ export async function runBundledModuleWithRegistry(
 				let attached = false
 				if (routed.deferred.contextId) {
 					try {
-						await withDeadline(
+						const attachResult = await withDeadline(
 							{
 								label: 'session.attach_parent_run_record',
 								timeoutMs: outboundTimeoutMs.durableObject,
@@ -1653,7 +1653,7 @@ export async function runBundledModuleWithRegistry(
 									parentRunRecord: runRecordHandle,
 								}),
 						)
-						attached = true
+						attached = attachResult.attached === true
 					} catch (attachError: unknown) {
 						reportHandledError(
 							'run-kody-registry-attach-parent-run-record',

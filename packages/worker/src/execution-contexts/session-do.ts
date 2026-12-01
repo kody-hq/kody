@@ -1,4 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { jobsData } from '#worker/jobs/jobs-data.ts'
 import {
 	IllegalStateTransitionError,
 	sqlSourcesOf,
@@ -2149,26 +2150,32 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					run.result_json ?? '{}',
 				) as ExecutionContextRunResult
 				const outcome = this.#runRecordInputForResult(parsed)
-				await this.#finishAttachedParentRunRecord(
+				const settled = await this.#finishAttachedParentRunRecord(
 					input.runId,
 					outcome.input,
 					outcome.timing
 						? (metadata) => withRunTiming(metadata, outcome.timing!)
 						: undefined,
 				)
-				return { attached: true }
+				return { attached: settled }
 			}
 			if (run.state === 'cancelled') {
 				const outcome = this.#runRecordInputForResult({
 					cancelled: run.cancel_reason ?? 'cancelled',
 				})
-				await this.#finishAttachedParentRunRecord(input.runId, outcome.input)
-				return { attached: true }
+				const settled = await this.#finishAttachedParentRunRecord(
+					input.runId,
+					outcome.input,
+				)
+				return { attached: settled }
 			}
 			if (run.state === 'lost') {
 				const outcome = this.#runRecordInputForResult({ lost: true })
-				await this.#finishAttachedParentRunRecord(input.runId, outcome.input)
-				return { attached: true }
+				const settled = await this.#finishAttachedParentRunRecord(
+					input.runId,
+					outcome.input,
+				)
+				return { attached: settled }
 			}
 			if (run.state === 'active') {
 				return { attached: true }
@@ -2191,13 +2198,13 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			(historyRow?.cancel_reason
 				? cancelledSummary(historyRow.cancel_reason)
 				: 'Execution context run ended before its terminal result could be attached.')
-		await this.#finishAttachedParentRunRecord(input.runId, {
+		const settled = await this.#finishAttachedParentRunRecord(input.runId, {
 			status: 'error',
 			error: Object.assign(new Error(message), {
 				name: 'ExecutionContextRunFailed',
 			}),
 		})
-		return { attached: true }
+		return { attached: settled }
 	}
 
 	async #finishAttachedParentRunRecord(
@@ -2206,14 +2213,14 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		metadataTransform?: (
 			metadata: Record<string, unknown>,
 		) => Record<string, unknown>,
-	) {
+	): Promise<boolean> {
 		const row = this.ctx.storage.sql
 			.exec<{ handle_json: string }>(
 				`SELECT handle_json FROM parent_run_records WHERE run_id = ?`,
 				runId,
 			)
 			.toArray()[0]
-		if (!row) return
+		if (!row) return true
 		const parentHandle = JSON.parse(row.handle_json) as RunRecordHandle
 		if (metadataTransform) {
 			parentHandle.context.metadata = metadataTransform(
@@ -2234,7 +2241,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				status: input.status,
 				error: error instanceof Error ? error.message : String(error),
 			})
-			return
+			return false
 		}
 		if (!finished) {
 			console.warn('execution-context-parent-run-record-finish-missed', {
@@ -2242,24 +2249,20 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				parentRunId: parentHandle.id,
 				status: input.status,
 			})
-			return
+			return false
 		}
-		this.ctx.storage.sql.exec(
-			`DELETE FROM parent_run_records WHERE run_id = ?`,
-			runId,
-		)
 		const jobId = parentHandle.context.jobId
-		if (jobId && parentHandle.userId && this.env.APP_DB) {
+		if (jobId && parentHandle.userId && (this.env.JOBS || this.env.APP_DB)) {
 			const nowIso = new Date().toISOString()
 			const jobStatus = input.status === 'error' ? 'error' : 'success'
 			try {
-				await this.env.APP_DB.prepare(
-					`UPDATE jobs
-					 SET last_run_status = ?, last_run_at = ?, updated_at = ?
-					 WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
-				)
-					.bind(jobStatus, nowIso, nowIso, jobId, parentHandle.userId)
-					.run()
+				await jobsData(this.env).recordDeferredJobTerminalStatus({
+					userId: parentHandle.userId,
+					jobId,
+					lastRunStatus: jobStatus,
+					lastRunAt: nowIso,
+					updatedAt: nowIso,
+				})
 			} catch (error) {
 				console.warn('execution-context-parent-job-status-update-failed', {
 					jobId,
@@ -2267,8 +2270,14 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					jobStatus,
 					error: error instanceof Error ? error.message : String(error),
 				})
+				return false
 			}
 		}
+		this.ctx.storage.sql.exec(
+			`DELETE FROM parent_run_records WHERE run_id = ?`,
+			runId,
+		)
+		return true
 	}
 
 	/** Completes the caller's main run record; a missed write is logged. */

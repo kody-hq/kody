@@ -148,6 +148,16 @@ export class JobsService
 		return jobsStore(this.env).recordJobRunNowOutcome(input)
 	}
 
+	async recordDeferredJobTerminalStatus(input: {
+		userId: string
+		jobId: string
+		lastRunStatus: 'success' | 'error'
+		lastRunAt: string
+		updatedAt: string
+	}): Promise<boolean> {
+		return jobsStore(this.env).recordDeferredJobTerminalStatus(input)
+	}
+
 	async repairPackageJobPublishedCommit(input: {
 		userId: string
 		jobId: string

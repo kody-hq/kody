@@ -630,7 +630,7 @@ export async function invokeSavedPackageModule(input: {
 				})
 				if (deferredContextRun.contextId) {
 					try {
-						await withDeadline(
+						const attachResult = await withDeadline(
 							{
 								label: 'session.attach_parent_run_record',
 								timeoutMs: outboundTimeoutMs.durableObject,
@@ -644,7 +644,7 @@ export async function invokeSavedPackageModule(input: {
 									parentRunRecord: claimed.handle!,
 								}),
 						)
-						parentAttached = true
+						parentAttached = attachResult.attached === true
 					} catch (attachError: unknown) {
 						reportHandledError(
 							'package-invocation-attach-parent-run-record',

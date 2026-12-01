@@ -807,6 +807,31 @@ export async function refreshPackageJobRowIdentity(input: {
 	return (result.meta.changes ?? 0) > 0
 }
 
+export async function recordDeferredJobTerminalStatusRow(input: {
+	db: D1Database
+	userId: string
+	jobId: string
+	lastRunStatus: 'success' | 'error'
+	lastRunAt: string
+	updatedAt: string
+}) {
+	const result = await input.db
+		.prepare(
+			`UPDATE jobs SET
+				last_run_status = ?, last_run_at = ?, updated_at = ?
+			WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
+		)
+		.bind(
+			input.lastRunStatus,
+			input.lastRunAt,
+			input.updatedAt,
+			input.jobId,
+			input.userId,
+		)
+		.run()
+	return (result.meta.changes ?? 0) > 0
+}
+
 /**
  * Admin attribution repair: replace only `published_commit` (and
  * `updated_at`) when the row still records `expectedPublishedCommit` for
