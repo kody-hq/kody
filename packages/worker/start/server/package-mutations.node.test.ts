@@ -181,6 +181,7 @@ test('website merge mutation returns unpublished default-branch commit details',
 	})
 	expect(state.mergePackageMergeRequest).toHaveBeenCalledWith(
 		expect.objectContaining({
+			packageId: 'pkg',
 			via: 'website',
 			mergerUserId: 'owner-1',
 		}),

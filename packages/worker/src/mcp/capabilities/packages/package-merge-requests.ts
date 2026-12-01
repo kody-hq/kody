@@ -240,6 +240,7 @@ export const packageMergeRequestMergeCapability = defineDomainCapability(
 			})
 			return await mergePackageMergeRequest({
 				env: ctx.env,
+				packageId: args.package_id,
 				requestId: args.request_id,
 				ownerUserId: savedPackage.userId,
 				mergerUserId: user.userId,

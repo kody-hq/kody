@@ -1224,6 +1224,7 @@ export async function packageBranchList(input: {
 
 export async function mergePackageMergeRequest(input: {
 	env: Env
+	packageId: string
 	requestId: string
 	ownerUserId: string
 	mergerUserId: string
@@ -1236,13 +1237,17 @@ export async function mergePackageMergeRequest(input: {
 		id: input.requestId,
 		ownerUserId: input.ownerUserId,
 	})
-	if (!storedRequest || storedRequest.status !== 'open') {
+	if (
+		!storedRequest ||
+		storedRequest.packageId !== input.packageId ||
+		storedRequest.status !== 'open'
+	) {
 		throw new PackageMergeRequestError('Merge request not found.', 'not_found')
 	}
 	const access = await loadPackageAccess({
 		env: input.env,
 		ownerUserId: input.ownerUserId,
-		packageId: storedRequest.packageId,
+		packageId: input.packageId,
 		actorUserId: input.mergerUserId,
 		permission: 'package:publish',
 	})

@@ -285,6 +285,7 @@ test('opening a request requires package:write while merging requires package:pu
 	await expect(
 		mergePackageMergeRequest({
 			env,
+			packageId: 'package-1',
 			requestId: 'mr-1',
 			ownerUserId: 'owner-1',
 			mergerUserId: 'person-1',
@@ -330,6 +331,22 @@ test('only the opener or package owner may update a request', async () => {
 			description: '',
 		}),
 	).rejects.toMatchObject({ code: 'permission_denied' })
+})
+
+test('merge request lookup is scoped to the requested package', async () => {
+	await expect(
+		mergePackageMergeRequest({
+			env: testEnv(),
+			packageId: 'another-package',
+			requestId: 'mr-1',
+			ownerUserId: 'owner-1',
+			mergerUserId: 'owner-1',
+			via: 'website',
+			expectedHeadCommit: 'head-1',
+			expectedBaseCommit: 'base-1',
+		}),
+	).rejects.toMatchObject({ code: 'not_found' })
+	expect(mockModule.mergePackageRequest).not.toHaveBeenCalled()
 })
 
 test('publishers may reject while an opener may close their own request', async () => {
@@ -390,6 +407,7 @@ test('locked agent merge returns owner guidance but website merge allows locked 
 	})
 	const agentResult = await mergePackageMergeRequest({
 		env,
+		packageId: 'package-1',
 		requestId: 'mr-1',
 		ownerUserId: 'owner-1',
 		mergerUserId: 'person-1',
@@ -405,6 +423,7 @@ test('locked agent merge returns owner guidance but website merge allows locked 
 
 	const websiteResult = await mergePackageMergeRequest({
 		env,
+		packageId: 'package-1',
 		requestId: 'mr-1',
 		ownerUserId: 'owner-1',
 		mergerUserId: 'owner-1',
@@ -433,6 +452,7 @@ test('locked merge returns unpublished default-branch commit details unchanged',
 	})
 	const result = await mergePackageMergeRequest({
 		env,
+		packageId: 'package-1',
 		requestId: 'mr-1',
 		ownerUserId: 'owner-1',
 		mergerUserId: 'person-1',

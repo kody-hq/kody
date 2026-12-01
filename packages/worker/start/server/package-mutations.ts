@@ -309,6 +309,7 @@ export const mergePackageMergeRequest = createServerFn({ method: 'POST' })
 			if (!savedPackage) throw new Error('Package not found.')
 			const result = await merge({
 				env: context.env,
+				packageId: data.packageId,
 				requestId: data.requestId,
 				ownerUserId: savedPackage.userId,
 				mergerUserId: context.user.mcpUser.userId,
