@@ -4657,7 +4657,7 @@ class RepoSessionBase extends DurableObject<Env> {
 					dir: repoSessionWorkspacePrefix,
 					message: sessionCommitMessage,
 					author: sessionCommitAuthor,
-					parent: [fetchHead],
+					parent: [sessionRow.base_commit],
 					disallowEmpty: false,
 				})
 			}
