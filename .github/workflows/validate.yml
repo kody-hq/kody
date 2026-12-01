@@ -713,6 +713,11 @@ jobs:
           worker-env: 'true'
           no_cache: ${{ env.VALIDATE_NO_CACHE }}
 
+      - name: 🗄️ E2E D1 state
+        uses: ./.github/actions/e2e-d1-state
+        with:
+          no_cache: ${{ env.VALIDATE_NO_CACHE }}
+
       # Wrangler's local workerd occasionally crashes mid-suite ("Broken
       # pipe" → "Network connection lost"), which kills the Playwright
       # webServer and fails every remaining test with ECONNREFUSED /
@@ -816,6 +821,11 @@ jobs:
         with:
           playwright: 'true'
           worker-env: 'true'
+          no_cache: ${{ env.VALIDATE_NO_CACHE }}
+
+      - name: 🗄️ E2E D1 state
+        uses: ./.github/actions/e2e-d1-state
+        with:
           no_cache: ${{ env.VALIDATE_NO_CACHE }}
 
       # Same workerd / Vite webServer crash retry as the E2E shards; real
