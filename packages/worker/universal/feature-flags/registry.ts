@@ -37,6 +37,14 @@ export type FeatureFlagSuccessMetric = {
 	goal: 'increase' | 'decrease'
 	/** One human sentence stating the hypothesis behind the flag. */
 	hypothesis: string
+	/**
+	 * Optional numeric target in the same units as the admin comparison measure:
+	 * `event_count` is per-user events in the readout window, `error_rate` is a
+	 * 0-1 rate, `avg_duration_ms` is milliseconds. When set, the admin table and
+	 * editor show progress of the fair on cohort toward this target. When
+	 * omitted, they fall back to on vs off.
+	 */
+	target?: number
 }
 
 /**
