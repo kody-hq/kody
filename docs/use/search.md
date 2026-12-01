@@ -117,7 +117,24 @@ surfaced automatically, so an unrelated query shows no memories
 
 Stage-2 Jev Score rerank runs only for **paid** plans (Standard / Pro / Max),
 and only when the post-hybrid candidate pool looks ambiguous (small clear pools
-skip). Paid searches also widen hybrid recall. Free and anonymous never get Jev.
+skip). Necessity is judged on the normal top-15 hybrid view; paid searches keep
+a wider recall pool that Jev sees only when it runs. Free and anonymous never
+get Jev.
+
+Repeat ranked searches reuse a short-lived result cache (60 seconds) keyed by
+caller, org, normalized query, page options, plan, the
+`search-confident-match-detail` flag, and a catalog version hashed from the
+packages, secrets, integrations, and capabilities the caller can see right now.
+Any change to that visible catalog misses on the next search. Per-org package
+rows (with any source already loaded for ranking) are reused for up to 5 minutes
+under the same kind of version. Entity-detail lookups never use either cache. A
+cache hit sets `phaseTimings.rankedResultCacheHit: true`.
+
+With `search-confident-match-detail` on, the inlined export call contract is
+gated on the top item's own Jev Score and confidence (or the hybrid score and
+gap floors when Jev skipped), and a top parent package with one clear winning
+export is promoted to that export. A different export of the same package next
+in line keeps the result skinny: open it with `search({ entity })`.
 
 Ranked list-mode structured content includes **`telemetry.jevRerank`**
 (`applied`, `skipped-*`, or `fallback-*`) and **`phaseTimings.jevRerankMs`**.
@@ -163,11 +180,12 @@ list.
 Plan-limit or quota denials keep the existing error text and `isError` flag and
 add a focused `entitlement` object on structured content. Ordinary successful
 search results omit `entitlement`. Search is not a plan entitlement and has no
-usage-catalog quota. A high-ceiling per-user abuse rate limit (burst + daily)
-applies before embeddings / Jev: free 80/min and 1_000/day, standard 160/min and
-5_000/day, pro 200/min and 10_000/day, max 240/min and 25_000/day. When that
-trips, structured content includes a `rateLimit` object (`code: "rate_limited"`)
-so agents can back off — not an `entitlement` upgrade hint.
+usage-catalog quota. A high-ceiling per-user abuse rate limit (burst + daily) is
+checked before embeddings / Jev (it overlaps the account lookups): free 80/min
+and 1_000/day, standard 160/min and 5_000/day, pro 200/min and 10_000/day, max
+240/min and 25_000/day. When that trips, structured content includes a
+`rateLimit` object (`code: "rate_limited"`) so agents can back off — not an
+`entitlement` upgrade hint.
 
 Search responses also return top-level **`timing`** metadata with
 **`startedAt`**, **`endedAt`**, and **`durationMs`** so hosts can reason about
