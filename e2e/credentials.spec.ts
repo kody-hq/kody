@@ -314,7 +314,13 @@ test('the creation link saves Key, URL, and login credentials from their prefill
 	// A hinted kind can change; OAuth hands the prefill to /connect/oauth.
 	await page.goto('/connect/credential?kind=secret&provider=github')
 	await waitForClientHydration(page)
-	await page.getByTestId('credential-kind-oauth').click()
+	const otherKinds = page.getByTestId('connect-credential-other-kinds')
+	await expect(page.getByTestId('credential-kind-secret')).toBeVisible()
+	await expect(page.getByTestId('credential-kind-oauth')).toBeHidden()
+	await otherKinds.getByText('Use a different kind').focus()
+	await page.keyboard.press('Enter')
+	await expect(otherKinds).toHaveAttribute('open', '')
+	await otherKinds.getByTestId('credential-kind-oauth').click()
 	await expect(page).toHaveURL(
 		new RegExp(
 			`/@${user.username}/-/credentials/new\\?kind=oauth&provider=github$`,
@@ -420,6 +426,11 @@ test('a bare create page leads with the agent prompt, and links open the form di
 		page.getByRole('region', { name: 'Credential kind' }),
 	).toBeFocused()
 	expect(await page.evaluate(() => window.scrollY)).toBe(0)
+	await expect(page.getByTestId('connect-credential-other-kinds')).toHaveCount(
+		0,
+	)
+	await expect(page.getByTestId('credential-kind-oauth')).toBeVisible()
+	await expect(page.getByTestId('credential-kind-signing')).toBeVisible()
 
 	// One org control: any package by default, or a searchable lock list.
 	const access = page.getByTestId('connect-credential-package-access')

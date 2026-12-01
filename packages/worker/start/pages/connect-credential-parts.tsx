@@ -3,15 +3,18 @@ import { SiteLink } from '../components/site-link.tsx'
 import { AllowedPackagesPicker } from '../components/allowed-packages-picker.tsx'
 import type { ComboboxOption } from '../components/combobox.tsx'
 import { Stack } from '../components/layout.tsx'
+import { accountDisclosureCss } from './account-management-components.tsx'
 
 import {
 	credentialCreateKindSummary,
 	type KeyFormState,
 	writeCredentialCreateKind,
 } from '#client/routes/connect-credential-shared.ts'
-import type {
-	CredentialKind,
-	CredentialListItem,
+import {
+	type CredentialKind,
+	type CredentialListItem,
+	credentialKinds,
+	type ParsedCredentialCreateQuery,
 } from '#universal/credential-contracts.ts'
 import {
 	type AccountCredentialsResponse,
@@ -120,6 +123,54 @@ export function renderKindList(input: {
 				}),
 			)}
 		</ul>
+	)
+}
+/**
+ * The kind section: a locked link shows only its kind, a suggested kind shows
+ * itself with the rest behind a disclosure, and no kind shows every option.
+ */
+export function renderKindChooser(input: {
+	query: Pick<ParsedCredentialCreateQuery, 'kind' | 'kindLocked'>
+	href: string
+}) {
+	const { kind, kindLocked } = input.query
+	const selected = kind ?? 'secret'
+	if (kindLocked) {
+		return (
+			<>
+				<p css={mutedCss}>
+					{`This link asks for a ${credentialKindLabel(selected)} credential.`}
+				</p>
+				{renderKindList({ kinds: [selected], selected, href: input.href })}
+			</>
+		)
+	}
+	if (kind) {
+		return (
+			<>
+				<p css={mutedCss}>Suggested by the link.</p>
+				{renderKindList({ kinds: [kind], selected, href: input.href })}
+				<details
+					css={accountDisclosureCss}
+					data-testid="connect-credential-other-kinds"
+				>
+					<summary>Use a different kind</summary>
+					{renderKindList({
+						kinds: credentialKinds.filter((other) => other !== kind),
+						selected,
+						href: input.href,
+					})}
+				</details>
+			</>
+		)
+	}
+	return (
+		<>
+			<p css={mutedCss}>
+				A key fits most credentials. Pick another kind if it fits better.
+			</p>
+			{renderKindList({ kinds: credentialKinds, selected, href: input.href })}
+		</>
 	)
 }
 /**
