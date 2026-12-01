@@ -282,7 +282,7 @@ export function readPackageBoundBindings(
 	const bindings: Array<PackageBoundBinding & { index: number }> = []
 	for (const { kind, rhs } of packageBoundFactoryPatterns) {
 		const pattern = new RegExp(
-			`(?:(?:var|let|const)\\s+)?([A-Za-z_$][\\w$]*)\\s*=\\s*${rhs.source}\\s*["']([^"']+)["']\\s*(,\\s*\\{\\s*(?:readOnly|"readOnly"|'readOnly')\\s*:\\s*(?:true|!\\s*0)\\s*\\})?`,
+			`(?:(?:var|let|const)\\s+)?([A-Za-z_$][\\w$]*)\\s*=\\s*${rhs.source}\\s*["']([^"']+)["']\\s*(,\\s*\\{\\s*(?:readOnly|"readOnly"|'readOnly')\\s*:\\s*(?:true|!\\s*0)\\s*,?\\s*\\})?`,
 			'g',
 		)
 		for (const match of preambleSource.matchAll(pattern)) {

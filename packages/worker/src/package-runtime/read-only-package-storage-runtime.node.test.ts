@@ -133,6 +133,7 @@ test('inlined-runtime repair keeps every spelling of the read-only storage bindi
 		'{ readOnly: ! 0 }',
 		'{ "readOnly": true }',
 		"{ 'readOnly': !0 }",
+		'{ readOnly: true, }',
 	]) {
 		const preamble = [
 			'var packageStorage = __kodyCreatePackageBoundStorage("pkg-1");',

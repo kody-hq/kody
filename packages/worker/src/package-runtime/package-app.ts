@@ -4525,6 +4525,8 @@ async function buildPackageAppWorkerOptionsUncached(
 		packageId: input.savedPackage.id,
 		publishedCommit: input.savedPackage.publishedCommit,
 	})
+	// The build awaits this later; a lookup that fails before then still throws there.
+	readOnlyStorageIdsPending.catch(() => {})
 	const published = await pushServerTiming(
 		input.serverTiming,
 		'appTemplate',

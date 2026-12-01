@@ -254,7 +254,6 @@ export function isStorageSqlWrite(query: string) {
 
 const readOnlyStorageSqlPrefixes = [
 	/^select(?![a-z0-9_])/,
-	/^explain(?![a-z0-9_])/,
 	/^pragma\s+(?:table_info|index_list|index_info)\s*\(/,
 	/^pragma\s+(?:database_list|table_list)(?![a-z0-9_])/,
 ] as const
@@ -285,6 +284,16 @@ export function isReadOnlyStorageSqlQuery(query: string) {
 		return false
 	}
 	const normalized = maskSqlLiteralsAndComments(trimmed).trim().toLowerCase()
+	const explained =
+		/^explain(?:\s+query\s+plan)?\s+(select|with)(?![a-z0-9_])/.exec(normalized)
+	if (explained) {
+		return (
+			explained[1] === 'select' ||
+			!isStorageSqlWrite(
+				trimmed.replace(/^\s*explain(?:\s+query\s+plan)?\s+/i, ''),
+			)
+		)
+	}
 	if (/^with[^a-z0-9_]/.test(normalized)) return !isStorageSqlWrite(trimmed)
 	return readOnlyStorageSqlPrefixes.some((prefix) => prefix.test(normalized))
 }

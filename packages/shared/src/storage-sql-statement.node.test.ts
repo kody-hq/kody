@@ -38,6 +38,8 @@ test('isReadOnlyStorageSqlQuery accepts schema PRAGMA with spacing and rejects w
 		"pragma\n  index_list ( 'items' )",
 		'PRAGMA table_list',
 		'WITH t AS (SELECT 1) SELECT * FROM t',
+		'EXPLAIN SELECT * FROM items',
+		'EXPLAIN QUERY PLAN SELECT * FROM items',
 	]) {
 		expect(isReadOnlyStorageSqlQuery(query), query).toBe(true)
 	}
@@ -47,6 +49,9 @@ test('isReadOnlyStorageSqlQuery accepts schema PRAGMA with spacing and rejects w
 		'PRAGMA table_infox',
 		'selectx 1',
 		'SELECT 1; DELETE FROM items',
+		'EXPLAIN PRAGMA ignore_check_constraints=ON',
+		'EXPLAIN DELETE FROM items',
+		'EXPLAIN WITH t AS (SELECT 1) DELETE FROM items',
 	]) {
 		expect(isReadOnlyStorageSqlQuery(query), query).toBe(false)
 	}
