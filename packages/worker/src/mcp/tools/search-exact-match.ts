@@ -1,7 +1,12 @@
+import { confidentMatchMinHybridGap } from './search-constants.ts'
 import type { SearchMatch } from './search-format-types.ts'
 import { buildEntityRef } from './search-format-helpers.ts'
 import type { JevScoredCandidate } from './search-jev-rerank.ts'
 import type { JevSearchRerankOutcome, SearchCandidate } from './search-types.ts'
+import {
+	extractMeaningfulSearchTokens,
+	extractSearchTokens,
+} from './understand-search-query.ts'
 
 /** The `search({ entity })` ref for a match; null for domain index rows. */
 export function exactMatchEntityRef(match: SearchMatch): string | null {
@@ -27,24 +32,62 @@ function candidateKey(candidate: SearchCandidate): string {
 	return `${candidate.type}\n${candidate.id}`
 }
 
+function singular(token: string): string {
+	return token.length > 3 && token.endsWith('s') ? token.slice(0, -1) : token
+}
+
+/**
+ * Every meaningful query word (singular or plural) appears in the item's own
+ * name, title, or search fields. A mark must name what was searched for.
+ */
+export function coversQueryTokens(
+	candidate: SearchCandidate,
+	query: string,
+): boolean {
+	const queryTokens = extractMeaningfulSearchTokens(query)
+	if (queryTokens.length === 0) return false
+	const itemTokens = new Set(
+		extractSearchTokens(
+			[
+				candidate.id,
+				candidate.title,
+				...candidate.searchFields,
+				...(candidate.identityFields ?? []),
+			].join(' '),
+		).map(singular),
+	)
+	return queryTokens.every((token) => itemTokens.has(singular(token)))
+}
+
+function isClearHybridWinner(ranked: ReadonlyArray<SearchCandidate>): boolean {
+	const top = ranked[0]
+	if (!top) return false
+	const runnerUp = ranked[1]
+	const gap = runnerUp
+		? top.scoreComponents.final - runnerUp.scoreComponents.final
+		: Number.POSITIVE_INFINITY
+	return gap >= confidentMatchMinHybridGap
+}
+
 /**
  * `search-confident-match-detail`: entity refs for returned matches that are
- * very likely exactly what was searched for. When Jev ran, every match Jev
- * marked `exactMatch` qualifies (any entity kind). When Jev did not run,
- * nothing is marked: a clear hybrid winner is not proof of an exact match.
+ * very likely exactly what was searched for. Every mark must also cover the
+ * query words ({@link coversQueryTokens}).
+ * - Jev ran: every match Jev marked `exactMatch` qualifies (any entity kind).
+ * - Jev skipped on a clear winner: only the hybrid top hit, and only when it
+ *   leads by {@link confidentMatchMinHybridGap}.
  */
 export function selectExactMatchEntities(input: {
+	query: string
 	matches: ReadonlyArray<SearchMatch>
 	rankedCandidates: ReadonlyArray<SearchCandidate>
 	jevOutcome: JevSearchRerankOutcome
 	jevScored?: ReadonlyArray<JevScoredCandidate>
 }): Array<string> {
-	if (input.jevOutcome !== 'applied') return []
-	const markedKeys = new Set(
-		(input.jevScored ?? [])
-			.filter((entry) => entry.exactMatch)
-			.map((entry) => candidateKey(entry.candidate)),
+	const marked = selectMarkedCandidates(input).filter((entry) =>
+		coversQueryTokens(entry, input.query),
 	)
+	const markedKeys = new Set(marked.map(candidateKey))
 	const exactMatches = input.matches.filter((match) => {
 		const candidate = input.rankedCandidates.find(
 			(entry) => entry.match === match,
@@ -55,4 +98,24 @@ export function selectExactMatchEntities(input: {
 		const ref = exactMatchEntityRef(match)
 		return ref ? [ref] : []
 	})
+}
+
+function selectMarkedCandidates(input: {
+	rankedCandidates: ReadonlyArray<SearchCandidate>
+	jevOutcome: JevSearchRerankOutcome
+	jevScored?: ReadonlyArray<JevScoredCandidate>
+}): Array<SearchCandidate> {
+	if (input.jevOutcome === 'applied') {
+		return (input.jevScored ?? [])
+			.filter((entry) => entry.exactMatch)
+			.map((entry) => entry.candidate)
+	}
+	if (
+		(input.jevOutcome === 'skipped-clear-winner' ||
+			input.jevOutcome === 'skipped-small-pool') &&
+		isClearHybridWinner(input.rankedCandidates)
+	) {
+		return input.rankedCandidates.slice(0, 1)
+	}
+	return []
 }

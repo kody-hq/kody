@@ -407,6 +407,7 @@ export async function searchUnified(input: {
 	})
 	const exactMatchEntities = input.confidentMatchDetail
 		? selectExactMatchEntities({
+				query: intent.normalizedQuery,
 				matches,
 				rankedCandidates: reranked,
 				jevOutcome: jevRerank.outcome,
