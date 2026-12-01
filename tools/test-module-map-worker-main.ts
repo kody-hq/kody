@@ -25,14 +25,27 @@ function resolveRepoImport(
 ): string | null {
 	const workerSrc = join(root, 'packages/worker/src')
 	const sharedSrc = join(root, 'packages/shared/src')
-	const universalSrc = join(root, 'packages/universal/src')
 	let candidate: string | null = null
-	if (specifier.startsWith('#worker/')) {
+	if (specifier.startsWith('#app/')) {
+		candidate = join(workerSrc, 'app', specifier.slice('#app/'.length))
+	} else if (specifier.startsWith('#client/')) {
+		candidate = join(
+			root,
+			'packages/worker/client',
+			specifier.slice('#client/'.length),
+		)
+	} else if (specifier.startsWith('#universal/')) {
+		candidate = join(
+			root,
+			'packages/worker/universal',
+			specifier.slice('#universal/'.length),
+		)
+	} else if (specifier.startsWith('#worker/')) {
 		candidate = join(workerSrc, specifier.slice('#worker/'.length))
 	} else if (specifier.startsWith('#mcp/')) {
 		candidate = join(workerSrc, 'mcp', specifier.slice('#mcp/'.length))
-	} else if (specifier.startsWith('#universal/')) {
-		candidate = join(universalSrc, specifier.slice('#universal/'.length))
+	} else if (specifier.startsWith('#')) {
+		candidate = join(root, specifier.slice(1))
 	} else if (specifier.startsWith('@kody-internal/shared/')) {
 		candidate = join(
 			sharedSrc,
@@ -209,7 +222,10 @@ function readDeps(
 	let source = ''
 	try {
 		source = readFileSync(join(root, relPath), 'utf8')
-	} catch {
+	} catch (error) {
+		console.warn(
+			`test-module-map-worker-main: failed to read ${relPath}, treating as empty deps: ${error instanceof Error ? error.message : String(error)}`,
+		)
 		cache.staticDeps.set(relPath, [])
 		cache.dynamicDeps.set(relPath, [])
 		return { staticDeps: [], dynamicDeps: [] }
@@ -291,18 +307,23 @@ export function pruneUnusedWorkerMainModules(input: {
 
 	// Exclude workerMainRelativePath itself when walking testFile so a test that
 	// does not directly import index.ts does not pull unused exports back in.
-	const testStaticDeps = readDeps(
-		input.root,
-		input.testFile,
-		input.cache,
-	).staticDeps
-	if (testStaticDeps.includes(mainRelPath)) {
+	const testDeps = readDeps(input.root, input.testFile, input.cache)
+	if (
+		testDeps.staticDeps.includes(mainRelPath) ||
+		testDeps.dynamicDeps.includes(mainRelPath)
+	) {
 		return [...input.loaded]
 	}
 
-	const reachableFromUsed = collectReachable(
+	const reachableFromTest = collectReachable(
 		input.root,
-		usedRoots,
+		[input.testFile],
+		input.cache,
+		true,
+	)
+	const reachableFromUsedExports = collectReachable(
+		input.root,
+		usedRoots.slice(1),
 		input.cache,
 		false,
 	)
@@ -316,6 +337,7 @@ export function pruneUnusedWorkerMainModules(input: {
 		(path) =>
 			path === mainRelPath ||
 			!reachableFromUnused.has(path) ||
-			reachableFromUsed.has(path),
+			reachableFromTest.has(path) ||
+			reachableFromUsedExports.has(path),
 	)
 }

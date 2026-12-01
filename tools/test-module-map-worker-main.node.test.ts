@@ -1,6 +1,7 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, expect, test } from 'vitest'
 import {
 	createImportGraphCache,
@@ -147,4 +148,84 @@ test('pruneUnusedWorkerMainModules fails closed when usedMainExports is missing 
 			cache: createImportGraphCache(),
 		}),
 	).toEqual(loaded)
+})
+
+test('transformWorkerMainForTracking records only invoked exports at runtime', async () => {
+	const root = makeTempRepo({
+		'alpha.mjs': 'export class Alpha { ping() { return "ok" } }\n',
+		'beta.mjs': 'export class Beta {}\n',
+		'handler.mjs': 'export const handler = { fetch() { return "hi" } }\n',
+	})
+	const transformed = transformWorkerMainForTracking(
+		[
+			"import { Alpha } from './alpha.mjs'",
+			"import { Beta } from './beta.mjs'",
+			"import { handler } from './handler.mjs'",
+			'export { Alpha, Beta }',
+			'export default handler',
+		].join('\n'),
+	)
+	const entryPath = join(root, 'index.mjs')
+	writeFileSync(entryPath, transformed)
+	const g = globalThis as typeof globalThis & {
+		__kodyUsedMainExports?: Set<string>
+	}
+	delete g.__kodyUsedMainExports
+	try {
+		const mod = (await import(pathToFileURL(entryPath).href)) as {
+			Alpha: new () => { ping: () => string }
+			Beta: new () => unknown
+			default: { fetch: () => string }
+		}
+		const instance = new mod.Alpha()
+		expect(instance.ping()).toBe('ok')
+		expect([...(g.__kodyUsedMainExports ?? [])]).toEqual(['Alpha'])
+	} finally {
+		delete g.__kodyUsedMainExports
+	}
+})
+
+test('pruneUnusedWorkerMainModules keeps dynamic imports from testFile and resolves #app and #universal aliases', () => {
+	const root = makeTempRepo({
+		[workerMainRelativePath]: [
+			"import { UsedDo } from './used-do.ts'",
+			"import { UnusedDo } from './unused-do.ts'",
+			'export { UsedDo, UnusedDo }',
+		].join('\n'),
+		'packages/worker/src/used-do.ts':
+			"import { appSession } from '#app/session.ts'\nexport class UsedDo { s = appSession }\n",
+		'packages/worker/src/app/session.ts':
+			"import { oauth } from '#worker/oauth.ts'\nexport const appSession = oauth\n",
+		'packages/worker/src/oauth.ts': 'export const oauth = 1\n',
+		'packages/worker/src/unused-do.ts':
+			"import { scheduled } from '#worker/scheduled.ts'\nimport { uni } from '#universal/util.ts'\nexport class UnusedDo { s = scheduled; u = uni }\n",
+		'packages/worker/src/scheduled.ts': 'export const scheduled = 2\n',
+		'packages/worker/universal/util.ts': 'export const uni = 3\n',
+		'packages/worker/src/suite.workers.test.ts':
+			"export async function run() { return await import('#worker/scheduled.ts') }\n",
+	})
+	const mainExports = parseWorkerMainExports(root)
+	const loaded = [
+		'packages/worker/src/suite.workers.test.ts',
+		workerMainRelativePath,
+		'packages/worker/src/used-do.ts',
+		'packages/worker/src/app/session.ts',
+		'packages/worker/src/oauth.ts',
+		'packages/worker/src/unused-do.ts',
+		'packages/worker/src/scheduled.ts',
+		'packages/worker/universal/util.ts',
+	]
+	const pruned = pruneUnusedWorkerMainModules({
+		root,
+		testFile: 'packages/worker/src/suite.workers.test.ts',
+		loaded,
+		usedMainExports: ['UsedDo'],
+		mainExports,
+		cache: createImportGraphCache(),
+	})
+	expect(pruned).toContain('packages/worker/src/scheduled.ts')
+	expect(pruned).toContain('packages/worker/src/app/session.ts')
+	expect(pruned).toContain('packages/worker/src/oauth.ts')
+	expect(pruned).not.toContain('packages/worker/src/unused-do.ts')
+	expect(pruned).not.toContain('packages/worker/universal/util.ts')
 })
