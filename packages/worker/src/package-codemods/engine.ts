@@ -27,7 +27,7 @@ import {
 	type RepoCheckRunResult,
 } from '#worker/repo/checks.ts'
 import {
-	syncArtifactSourceSnapshot,
+	fastForwardPackageCodemodBranch,
 	writePackageCodemodBranch,
 } from '#worker/repo/source-sync.ts'
 import {
@@ -1170,6 +1170,8 @@ async function processPackageForMode(input: {
 			let afterCommit: string | null = null
 			let proposedCommit: string | null = null
 			let publishError: string | null = null
+			let needsMergeRequest = prePublishDrift
+			const branchFirstPath = !locked && !prePublishDrift
 			try {
 				if (locked || prePublishDrift) {
 					const branchCommit = await writePackageCodemodBranch({
@@ -1248,9 +1250,8 @@ async function processPackageForMode(input: {
 						)
 					}
 				} else {
-					afterCommit = await syncArtifactSourceSnapshot({
+					const branchCommit = await writePackageCodemodBranch({
 						env: input.env,
-						baseUrl: input.baseUrl,
 						userId: input.savedPackage.userId,
 						sourceId: input.savedPackage.sourceId,
 						files: gated.transformedFiles,
@@ -1259,16 +1260,72 @@ async function processPackageForMode(input: {
 							after: gated.transformedFiles,
 							expectedChangedPaths: gated.changedPaths,
 						}),
-						credentialNeedsApproved: true,
+						expectedPublishedCommit: publishedCommit,
+						branch,
 						commitMessage,
-						requirePackageDocs: false,
-						enforceCredentialStamp: false,
 					})
-					proposedCommit = afterCommit
+					proposedCommit = branchCommit
+					const sessionId = `${sourceSyncSessionIdPrefix}${loaded.source.id}-codemod-${crypto.randomUUID()}`
+					const published = await withDeadline(
+						{
+							label: 'repo_session.publish_from_external_ref',
+							timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+						},
+						() =>
+							repoSessionRpc(input.env, sessionId).publishFromExternalRef({
+								sessionId,
+								sourceId: loaded.source.id,
+								userId: input.savedPackage.userId,
+								newCommit: branchCommit,
+								branch,
+								expectedHead: branchCommit,
+								baseUrl: input.baseUrl,
+								credentialNeedsApproved: true,
+								requirePackageDocs: false,
+								enforceCredentialStamp: false,
+							}),
+					)
+					afterCommit =
+						published.status === 'published' ||
+						published.status === 'already_published'
+							? published.published_commit
+							: null
+					if (!afterCommit) {
+						throw new Error(
+							`Codemod branch publish returned ${published.status}.`,
+						)
+					}
+					const fastForward = await fastForwardPackageCodemodBranch({
+						env: input.env,
+						userId: input.savedPackage.userId,
+						sourceId: loaded.source.id,
+						branch,
+						commit: branchCommit,
+						expectedDefaultBranchCommit: publishedCommit,
+					})
+					needsMergeRequest = fastForward === 'main_moved'
 				}
 			} catch (error) {
 				reportHandledError('process-package-for-mode-publish', error)
 				publishError = getErrorMessage(error)
+			}
+			if (branchFirstPath && publishError) {
+				return emptyItemResult({
+					itemId: gated.itemId,
+					userId: input.savedPackage.userId,
+					packageId: input.savedPackage.id,
+					kodyId: input.savedPackage.kodyId,
+					status: 'failed',
+					changedPaths: gated.changedPaths,
+					findings: gated.findings,
+					ownerDetail: gated.ownerDetail,
+					beforeCommit: publishedCommit,
+					afterCommit,
+					proposedCommit,
+					checkSummary: gated.checkSummary,
+					revertSnapshotKey,
+					error: publishError,
+				})
 			}
 			afterCommit ??= await findLandedPublish({
 				env: input.env,
@@ -1295,7 +1352,7 @@ async function processPackageForMode(input: {
 						: 'Codemod publish returned no published commit.',
 				})
 			}
-			if (prePublishDrift && proposedCommit) {
+			if (needsMergeRequest && proposedCommit) {
 				try {
 					await openKodyPackageMergeRequest({
 						env: input.env,
@@ -1311,7 +1368,7 @@ async function processPackageForMode(input: {
 					reportHandledError('open-kody-package-migration-request', error)
 					publishError = getErrorMessage(error)
 				}
-			} else if (!prePublishDrift && afterCommit) {
+			} else if (!needsMergeRequest && afterCommit) {
 				try {
 					await recordKodyPackageMergeRequestHistory({
 						env: input.env,

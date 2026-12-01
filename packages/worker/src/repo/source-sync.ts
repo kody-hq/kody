@@ -603,4 +603,7 @@ export async function syncArtifactSourceSnapshot(
 	}
 }
 
-export { writePackageCodemodBranch } from './published-source-sync.ts'
+export {
+	fastForwardPackageCodemodBranch,
+	writePackageCodemodBranch,
+} from './published-source-sync.ts'

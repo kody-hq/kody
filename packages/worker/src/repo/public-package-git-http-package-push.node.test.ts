@@ -9,6 +9,7 @@ import {
 import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
 
 const noted = vi.hoisted(() => [] as Array<unknown>)
+const reported = vi.hoisted(() => [] as Array<Array<unknown>>)
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageById: async () => ({ lockedAt: null }),
@@ -80,6 +81,10 @@ vi.mock('#app/rate-limit.ts', () => ({
 
 vi.mock('#worker/audit-log.ts', () => ({
 	getRequestIp: () => '203.0.113.10',
+}))
+
+vi.mock('#worker/outbound/typed-failure.ts', () => ({
+	reportHandledError: (...args: Array<unknown>) => reported.push(args),
 }))
 
 const { handlePublicPackageGitHttpRequest } =
@@ -169,5 +174,34 @@ test('a gzip-encoded package push is decoded before forwarding and still notes i
 			personId: 'user-pusher',
 			commit: newOid,
 		},
+	])
+})
+
+test('receive-pack prefix read errors are reported before the push is rejected', async () => {
+	reported.length = 0
+	const readError = new Error('receive-pack body stream failed')
+	const body = new ReadableStream<Uint8Array>({
+		start(controller) {
+			controller.error(readError)
+		},
+	})
+	const response = await handlePublicPackageGitHttpRequest(
+		new Request('https://kody.codes/@acme/app.git/git-receive-pack', {
+			method: 'POST',
+			headers: {
+				Authorization: `Bearer ${apiToken}`,
+				'Content-Type': 'application/x-git-receive-pack-request',
+			},
+			body,
+			duplex: 'half',
+		} as RequestInit & { duplex: 'half' }),
+		{ APP_DB: {} } as unknown as Env,
+	)
+
+	expect(response?.status).toBe(200)
+	expect(await response?.text()).toContain('Kody could not read this push')
+	expect(reported).toContainEqual([
+		'public-package-git-http-read-receive-pack-prefix',
+		readError,
 	])
 })

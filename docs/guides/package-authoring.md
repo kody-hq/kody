@@ -43,8 +43,10 @@ local filesystem and git access:
   signed-in Kody account. Binary assets, multi-file refactors, and local
   build/test loops all work. Commit and push. Publish unlocked packages with
   `packagePublishExternalPush`. For protected packages, push a branch and open a
-  merge request with `kody package mr open <branch>`; the owner merges it on the
-  website. `published_commit` confirms publication. Isolate-limit bundling:
+  merge request with
+  `kody package mr open <package-id> --branch <branch> --title "<title>"`, or
+  use the package's merge-request list URL; the owner merges it on the website.
+  `published_commit` confirms publication. Isolate-limit bundling:
   `guide:publish_large_packages`. When the OAuth token is coarser than the
   export (Gmail drafts without send), lock after the first publish — see
   [locked-gmail-drafts.md](./locked-gmail-drafts.md).

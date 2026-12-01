@@ -63,6 +63,14 @@ const mockModule = vi.hoisted(() => {
 			id: 'source-1',
 			repo_id: 'repo-1',
 		})),
+		getCommunityForkByForkedPackageId: vi.fn(
+			async (): Promise<{ listingId: string } | null> => null,
+		),
+		getCommunityListingById: vi.fn(
+			async (): Promise<{ pinnedCommit: string } | null> => null,
+		),
+		checkSourceRepoCommitAncestry: vi.fn(async () => ({ isAncestor: false })),
+		absorbCommunityForkUpstream: vi.fn(async () => undefined),
 		resolveArtifactSourceRepo: vi.fn(async () => ({
 			info: async () => ({
 				remote: 'https://artifacts.test/repo',
@@ -151,6 +159,20 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 vi.mock('#worker/repo/entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
 		callMock(mockModule.getEntitySourceById, args),
+}))
+vi.mock('#worker/community/repo.ts', () => ({
+	getCommunityForkByForkedPackageId: (...args: Array<unknown>) =>
+		callMock(mockModule.getCommunityForkByForkedPackageId, args),
+	getCommunityListingById: (...args: Array<unknown>) =>
+		callMock(mockModule.getCommunityListingById, args),
+}))
+vi.mock('#worker/community/service.ts', () => ({
+	absorbCommunityForkUpstream: (...args: Array<unknown>) =>
+		callMock(mockModule.absorbCommunityForkUpstream, args),
+}))
+vi.mock('#worker/repo/commit-ancestry.ts', () => ({
+	checkSourceRepoCommitAncestry: (...args: Array<unknown>) =>
+		callMock(mockModule.checkSourceRepoCommitAncestry, args),
 }))
 vi.mock('#worker/repo/artifacts.ts', () => ({
 	listArtifactServerRefs: (...args: Array<unknown>) =>
@@ -516,6 +538,44 @@ test('merge uses the refreshed default-branch pin after another request advances
 	expect(mockModule.mergePackageRequest).toHaveBeenCalledWith(
 		expect.objectContaining({ expectedBaseCommit: 'base-2' }),
 	)
+})
+
+test('website merge acknowledges an upstream commit contained in the merged tree', async () => {
+	const env = testEnv()
+	mockModule.savedPackage.lockedAt = '2026-01-01T00:00:00.000Z'
+	mockModule.getCommunityForkByForkedPackageId.mockResolvedValueOnce({
+		listingId: 'listing-1',
+	})
+	mockModule.getCommunityListingById.mockResolvedValueOnce({
+		pinnedCommit: 'upstream-1',
+	})
+	mockModule.checkSourceRepoCommitAncestry.mockResolvedValueOnce({
+		isAncestor: true,
+	})
+
+	await mergePackageMergeRequest({
+		env,
+		packageId: 'package-1',
+		requestId: 'mr-1',
+		ownerUserId: 'owner-1',
+		mergerUserId: 'owner-1',
+		via: 'website',
+		expectedHeadCommit: 'head-1',
+		expectedBaseCommit: 'base-1',
+	})
+
+	expect(mockModule.checkSourceRepoCommitAncestry).toHaveBeenCalledWith({
+		env,
+		repoId: 'repo-1',
+		ancestor: 'upstream-1',
+		descendant: 'merge-1',
+	})
+	expect(mockModule.absorbCommunityForkUpstream).toHaveBeenCalledWith({
+		env,
+		userId: 'owner-1',
+		packageId: 'package-1',
+		originCommit: 'upstream-1',
+	})
 })
 
 test('non-owner merge request notice is plain text and excludes the description', async () => {

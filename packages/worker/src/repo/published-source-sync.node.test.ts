@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
 	),
 	hasArtifactsAccess: vi.fn(() => true),
 	isSnapshotOnlyArtifactsRemote: vi.fn(() => false),
+	listArtifactServerRefs: vi.fn(),
 	resolveArtifactSourceRepo: vi.fn(),
 	runArtifactsGitWithRetry: vi.fn(async (operation: () => Promise<unknown>) =>
 		operation(),
@@ -28,6 +29,7 @@ const mocks = vi.hoisted(() => ({
 		statusMatrix: vi.fn(),
 		commit: vi.fn(),
 		push: vi.fn(),
+		isDescendent: vi.fn(),
 	},
 	filesystem: {
 		rm: vi.fn(),
@@ -41,6 +43,7 @@ vi.mock('./artifacts.ts', () => ({
 	buildAuthenticatedArtifactsRemote: mocks.buildAuthenticatedArtifactsRemote,
 	hasArtifactsAccess: mocks.hasArtifactsAccess,
 	isSnapshotOnlyArtifactsRemote: mocks.isSnapshotOnlyArtifactsRemote,
+	listArtifactServerRefs: mocks.listArtifactServerRefs,
 	resolveArtifactSourceRepo: mocks.resolveArtifactSourceRepo,
 }))
 vi.mock('./artifacts-git-retry.ts', () => ({
@@ -57,7 +60,8 @@ vi.mock('./isomorphic-git-lazy.ts', () => ({
 	loadIsomorphicGit: mocks.loadIsomorphicGit,
 }))
 
-const { writePackageCodemodBranch } = await import('./published-source-sync.ts')
+const { fastForwardPackageCodemodBranch, writePackageCodemodBranch } =
+	await import('./published-source-sync.ts')
 
 const userId = ownerIdFromStored('owner-1')
 const env = {
@@ -77,6 +81,7 @@ beforeEach(() => {
 	mocks.resolveArtifactSourceRepo.mockResolvedValue({
 		info: vi.fn().mockResolvedValue({
 			remote: 'https://artifacts.example/repo.git',
+			defaultBranch: 'main',
 		}),
 		createToken: vi.fn().mockResolvedValue({ plaintext: 'token' }),
 	})
@@ -93,6 +98,8 @@ beforeEach(() => {
 	mocks.git.statusMatrix.mockResolvedValue([['index.ts', 1, 2, 2]])
 	mocks.git.commit.mockResolvedValue('commit-codemod')
 	mocks.git.push.mockResolvedValue(undefined)
+	mocks.git.isDescendent.mockResolvedValue(true)
+	mocks.listArtifactServerRefs.mockResolvedValue([])
 })
 
 test('writes a Kody branch commit parented by published_commit without updating main', async () => {
@@ -169,5 +176,67 @@ test('rejects branch names outside Kody migration namespaces', async () => {
 	).rejects.toThrow(
 		'Package codemod branches must use a Kody migration prefix.',
 	)
+	expect(mocks.git.push).not.toHaveBeenCalled()
+})
+
+test('codemod branch is fast-forwarded only when the default branch still matches', async () => {
+	mocks.listArtifactServerRefs
+		.mockResolvedValueOnce([
+			{ ref: 'refs/heads/main', oid: 'commit-published' },
+			{ ref: 'refs/heads/kody/codemod-0019', oid: 'commit-codemod' },
+		])
+		.mockResolvedValueOnce([{ ref: 'refs/heads/main', oid: 'commit-codemod' }])
+
+	await expect(
+		fastForwardPackageCodemodBranch({
+			env,
+			userId,
+			sourceId: 'source-1',
+			branch: 'kody/codemod-0019',
+			commit: 'commit-codemod',
+			expectedDefaultBranchCommit: 'commit-published',
+		}),
+	).resolves.toBe('fast_forwarded')
+
+	expect(mocks.git.isDescendent).toHaveBeenCalledWith(
+		expect.objectContaining({
+			oid: 'commit-codemod',
+			ancestor: 'commit-published',
+		}),
+	)
+	const pushInput = mocks.git.push.mock.calls[0]?.[0] as
+		| {
+				ref: string
+				remoteRef: string
+				force?: boolean
+				onPrePush(input: { remoteRef: { oid: string } }): boolean
+		  }
+		| undefined
+	expect(pushInput).toMatchObject({
+		ref: 'kody/codemod-0019',
+		remoteRef: 'refs/heads/main',
+	})
+	expect(pushInput?.force).toBeUndefined()
+	expect(pushInput?.onPrePush({ remoteRef: { oid: 'commit-published' } })).toBe(
+		true,
+	)
+})
+
+test('does not push a codemod branch after the default branch has moved', async () => {
+	mocks.listArtifactServerRefs.mockResolvedValueOnce([
+		{ ref: 'refs/heads/main', oid: 'commit-other' },
+		{ ref: 'refs/heads/kody/codemod-0019', oid: 'commit-codemod' },
+	])
+
+	await expect(
+		fastForwardPackageCodemodBranch({
+			env,
+			userId,
+			sourceId: 'source-1',
+			branch: 'kody/codemod-0019',
+			commit: 'commit-codemod',
+			expectedDefaultBranchCommit: 'commit-published',
+		}),
+	).resolves.toBe('main_moved')
 	expect(mocks.git.push).not.toHaveBeenCalled()
 })

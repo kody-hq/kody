@@ -7,6 +7,7 @@ import {
 	buildAuthenticatedArtifactsRemote,
 	hasArtifactsAccess,
 	isSnapshotOnlyArtifactsRemote,
+	listArtifactServerRefs,
 	resolveArtifactSourceRepo,
 } from './artifacts.ts'
 import {
@@ -60,7 +61,11 @@ async function ensureWriteAccess(input: {
 	if (typeof token.plaintext !== 'string' || token.plaintext.length === 0) {
 		throw new Error('Artifacts createToken result is missing plaintext.')
 	}
-	return { remote: info.remote, token: token.plaintext }
+	return {
+		remote: info.remote,
+		token: token.plaintext,
+		defaultBranch: info.defaultBranch || 'main',
+	}
 }
 
 async function materializePublishedCommitWorkspace(input: {
@@ -293,6 +298,134 @@ export async function writePackageCodemodBranch(input: {
 		reportHandledError('delete-leftover-kody-published-ref', error)
 	}
 	return commit
+}
+
+export async function fastForwardPackageCodemodBranch(input: {
+	env: Env
+	userId: OwnerId
+	sourceId: string
+	branch: string
+	commit: string
+	expectedDefaultBranchCommit: string
+}): Promise<'fast_forwarded' | 'main_moved'> {
+	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
+	if (!source || source.entity_kind !== 'package') {
+		throw new Error('Package source was not found for codemod branch publish.')
+	}
+	if (source.user_id !== input.userId) {
+		throw new Error(
+			'Package source ownership mismatch for codemod branch publish.',
+		)
+	}
+	const access = await ensureWriteAccess({
+		env: input.env,
+		repoId: source.repo_id,
+	})
+	if (isSnapshotOnlyArtifactsRemote(input.env, access.remote)) {
+		throw new Error('Package codemod branches require an Artifacts Git remote.')
+	}
+	const refs = await listArtifactServerRefs({
+		remote: access.remote,
+		token: access.token,
+	})
+	const mainRef = `refs/heads/${access.defaultBranch}`
+	const currentMain = refs.find((ref) => ref.ref === mainRef)?.oid ?? null
+	if (currentMain !== input.expectedDefaultBranchCommit) return 'main_moved'
+	const branchRef = `refs/heads/${input.branch}`
+	if (refs.find((ref) => ref.ref === branchRef)?.oid !== input.commit) {
+		throw new Error('Codemod branch moved before it could be published.')
+	}
+
+	const workspace = createEphemeralGitWorkspace()
+	const { git, http } = await loadIsomorphicGit()
+	const auth = buildArtifactsGitAuth({ token: access.token })
+	await git.init({ fs: workspace.fs, dir: workspace.dir })
+	await git.addRemote({
+		fs: workspace.fs,
+		dir: workspace.dir,
+		remote: 'origin',
+		url: buildAuthenticatedArtifactsRemote({
+			remote: access.remote,
+			token: access.token,
+		}),
+	})
+	for (const ref of [access.defaultBranch, input.branch]) {
+		await withDeadline(
+			{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+			() =>
+				git.fetch({
+					fs: workspace.fs,
+					http,
+					dir: workspace.dir,
+					remote: 'origin',
+					ref,
+					singleBranch: true,
+					tags: false,
+					onAuth: () => auth,
+				}),
+		)
+	}
+	await git.branch({
+		fs: workspace.fs,
+		dir: workspace.dir,
+		ref: input.branch,
+		object: input.commit,
+		force: true,
+	})
+	if (
+		!(await git.isDescendent({
+			fs: workspace.fs,
+			dir: workspace.dir,
+			oid: input.commit,
+			ancestor: input.expectedDefaultBranchCommit,
+		}))
+	) {
+		throw new Error('Codemod branch is not based on the published commit.')
+	}
+	let mainMoved = false
+	try {
+		await withDeadline(
+			{ label: 'git.push', timeoutMs: outboundTimeoutMs.git },
+			() =>
+				git.push({
+					fs: workspace.fs,
+					http,
+					dir: workspace.dir,
+					remote: 'origin',
+					ref: input.branch,
+					remoteRef: mainRef,
+					onPrePush({ remoteRef }) {
+						if (remoteRef.oid === input.expectedDefaultBranchCommit) return true
+						mainMoved = true
+						return false
+					},
+					onAuth: () => auth,
+				}),
+		)
+	} catch (error) {
+		const latestRefs = await listArtifactServerRefs({
+			remote: access.remote,
+			token: access.token,
+			prefix: mainRef,
+		})
+		const latestMain =
+			latestRefs.find((ref) => ref.ref === mainRef)?.oid ?? null
+		if (mainMoved || latestMain !== input.expectedDefaultBranchCommit) {
+			return 'main_moved'
+		}
+		throw error
+	}
+	const latestRefs = await listArtifactServerRefs({
+		remote: access.remote,
+		token: access.token,
+		prefix: mainRef,
+	})
+	const latestMain = latestRefs.find((ref) => ref.ref === mainRef)?.oid ?? null
+	if (latestMain === input.commit) return 'fast_forwarded'
+	if (latestMain !== input.expectedDefaultBranchCommit) return 'main_moved'
+	throw new Error(
+		'Codemod branch fast-forward did not update the default branch.',
+	)
 }
 
 async function commitPublishedOnlyTree(input: {

@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
 	loadPackageSourceBySourceId: vi.fn(),
 	syncArtifactSourceSnapshot: vi.fn(),
 	writePackageCodemodBranch: vi.fn(),
+	fastForwardPackageCodemodBranch: vi.fn(),
 	refreshSavedPackageProjection: vi.fn(),
 	resolveArtifactSourceHead: vi.fn(),
 	resolveArtifactSourceBranchTip: vi.fn(),
@@ -56,6 +57,7 @@ vi.mock('#worker/package-registry/source.ts', () => ({
 vi.mock('#worker/repo/source-sync.ts', () => ({
 	syncArtifactSourceSnapshot: mocks.syncArtifactSourceSnapshot,
 	writePackageCodemodBranch: mocks.writePackageCodemodBranch,
+	fastForwardPackageCodemodBranch: mocks.fastForwardPackageCodemodBranch,
 }))
 vi.mock('#worker/package-registry/service.ts', () => ({
 	refreshSavedPackageProjection: mocks.refreshSavedPackageProjection,
@@ -306,6 +308,7 @@ function setupMocks() {
 	mocks.refreshSavedPackageProjection.mockResolvedValue(undefined)
 	mocks.dispatchPackageCodemodSubscriptionEvent.mockResolvedValue([])
 	mocks.writePackageCodemodBranch.mockResolvedValue('commit-proposed')
+	mocks.fastForwardPackageCodemodBranch.mockResolvedValue('fast_forwarded')
 	mocks.resolveArtifactSourceBranchTip.mockResolvedValue(null)
 	mocks.openKodyPackageMergeRequest.mockResolvedValue(undefined)
 	mocks.recordKodyPackageMergeRequestHistory.mockResolvedValue(undefined)
@@ -638,7 +641,7 @@ test('package codemod engine enforces resume scope, binary paging, fleet progres
 	expect(mocks.listSavedPackagesPage.mock.calls.length).toBe(5)
 
 	mockSinglePackage(savedPackage('pkg-publish'))
-	mocks.syncArtifactSourceSnapshot.mockRejectedValueOnce(
+	mocks.publishFromExternalRef.mockRejectedValueOnce(
 		new Error('publish exploded'),
 	)
 	const applyPublish = {
@@ -648,7 +651,8 @@ test('package codemod engine enforces resume scope, binary paging, fleet progres
 	const failedPublish = await step(env, applyPublish)
 	expect(failedPublish.items).toHaveLength(1)
 	expect(failedPublish.items[0]?.status).toBe('failed')
-	expect(failedPublish.items[0]?.error).toMatch(/repo HEAD may be ahead/i)
+	expect(failedPublish.items[0]?.error).toBe('publish exploded')
+	expect(mocks.fastForwardPackageCodemodBranch).not.toHaveBeenCalled()
 	const failedItem = await getPackageCodemodRunItemById(
 		env.APP_DB,
 		failedPublish.items[0]!.itemId,
@@ -686,7 +690,6 @@ test('package codemod revert skips when HEAD no longer matches applied afterComm
 	setupMocks()
 	const { env } = createEnv()
 	mockSinglePackage(savedPackage('pkg-revert-drift'))
-	mocks.syncArtifactSourceSnapshot.mockResolvedValue('commit-after-apply')
 
 	const apply = await step(env, { mode: 'apply' })
 	expect(apply.items[0]?.status).toBe('applied')
@@ -700,7 +703,8 @@ test('package codemod revert skips when HEAD no longer matches applied afterComm
 		revertOfRunId: apply.runId,
 	})
 	expect(revert.items[0]?.status).toBe('skipped_drift')
-	expect(mocks.syncArtifactSourceSnapshot).toHaveBeenCalledTimes(1)
+	expect(mocks.writePackageCodemodBranch).toHaveBeenCalledTimes(1)
+	expect(mocks.fastForwardPackageCodemodBranch).toHaveBeenCalledTimes(1)
 })
 
 test('protected package codemod revert skips after the published commit drifts', async () => {
@@ -919,10 +923,12 @@ test('apply writes only changed files on top of the current commit, never the wh
 
 	const apply = await step(env, { mode: 'apply' })
 	expect(apply.items[0]).toMatchObject({ status: 'applied' })
-	const call = mocks.syncArtifactSourceSnapshot.mock.calls.at(-1)![0] as {
+	const call = mocks.writePackageCodemodBranch.mock.calls.at(-1)![0] as {
 		files: Record<string, string>
 		editPaths: Array<string>
 		destructiveOverwriteConfirmed?: boolean
+		branch: string
+		expectedPublishedCommit: string
 	}
 	expect(call.editPaths).toEqual(['index.ts'])
 	expect(apply.items[0]!.changedPaths).toEqual(['index.ts'])
@@ -932,6 +938,63 @@ test('apply writes only changed files on top of the current commit, never the wh
 	expect(call.files['public/font.woff2']).toBe(woff2)
 	// A destructive overwrite replaces history with a parentless commit.
 	expect(call.destructiveOverwriteConfirmed).toBeUndefined()
+	expect(call.expectedPublishedCommit).toBe(`commit-repo-${pkg.kodyId}`)
+	expect(mocks.publishFromExternalRef).toHaveBeenCalledWith(
+		expect.objectContaining({
+			newCommit: 'commit-proposed',
+			branch: call.branch,
+		}),
+	)
+	expect(mocks.fastForwardPackageCodemodBranch).toHaveBeenCalledWith(
+		expect.objectContaining({
+			branch: call.branch,
+			commit: 'commit-proposed',
+			expectedDefaultBranchCommit: `commit-repo-${pkg.kodyId}`,
+		}),
+	)
+})
+
+test('an in-sync codemod publishes its branch then requests review if main moved', async () => {
+	setupMocks()
+	const { env } = createEnv()
+	const pkg = savedPackage('pkg-main-moved')
+	mockSinglePackage(pkg)
+	mocks.fastForwardPackageCodemodBranch.mockResolvedValueOnce('main_moved')
+
+	const result = await step(env, {
+		mode: 'apply',
+		filters: { packageIds: [pkg.id] },
+	})
+
+	expect(result.items[0]).toMatchObject({
+		status: 'applied',
+		proposedCommit: 'commit-proposed',
+	})
+	expect(mocks.publishFromExternalRef).toHaveBeenCalledOnce()
+	expect(mocks.fastForwardPackageCodemodBranch).toHaveBeenCalledOnce()
+	expect(mocks.openKodyPackageMergeRequest).toHaveBeenCalledOnce()
+})
+
+test('an in-sync codemod publish failure leaves main unchanged and fails the item', async () => {
+	setupMocks()
+	const { env } = createEnv()
+	const pkg = savedPackage('pkg-publish-failure')
+	mockSinglePackage(pkg)
+	mocks.publishFromExternalRef.mockRejectedValueOnce(
+		new Error('Publish checks failed.'),
+	)
+
+	const result = await step(env, {
+		mode: 'apply',
+		filters: { packageIds: [pkg.id] },
+	})
+
+	expect(result.items[0]).toMatchObject({
+		status: 'failed',
+		error: 'Publish checks failed.',
+	})
+	expect(mocks.fastForwardPackageCodemodBranch).not.toHaveBeenCalled()
+	expect(mocks.openKodyPackageMergeRequest).not.toHaveBeenCalled()
 })
 
 test('package codemod engine rejects resume steps with mismatched filters or a cursor without a runId', async () => {
@@ -1641,7 +1704,7 @@ test('a package whose earlier attempts never finished is recorded as failed and 
 	expect(mocks.loadPackageSourceBySourceId).not.toHaveBeenCalled()
 })
 
-test('an apply whose publish errors but landed the transform is recorded as applied', async () => {
+test('an in-sync codemod publish error stays failed even if the branch publish landed', async () => {
 	setupMocks()
 	const { env } = createEnv()
 	const pkg = savedPackage('pkg-reset')
@@ -1655,43 +1718,25 @@ test('an apply whose publish errors but landed the transform is recorded as appl
 	})
 	let published = before
 	mocks.loadPackageSourceBySourceId.mockImplementation(async () => published)
-	mocks.syncArtifactSourceSnapshot.mockImplementationOnce(
-		async (input: { files: Record<string, string> }) => {
-			published = {
-				...before,
-				source: { ...before.source, published_commit: 'commit-landed' },
-				files: input.files,
-			}
-			throw new Error(
-				'Durable Object exceeded its CPU time limit and was reset.',
-			)
-		},
-	)
+	mocks.publishFromExternalRef.mockImplementationOnce(async () => {
+		published = {
+			...before,
+			source: { ...before.source, published_commit: 'commit-landed' },
+		}
+		throw new Error('Durable Object exceeded its CPU time limit and was reset.')
+	})
 	const landed = await step(env, {
 		mode: 'apply',
 		filters: { packageIds: [pkg.id] },
 	})
 	expect(landed.items[0]).toMatchObject({
-		status: 'applied',
-		afterCommit: 'commit-landed',
-		error: null,
+		status: 'failed',
+		afterCommit: null,
+		error: 'Durable Object exceeded its CPU time limit and was reset.',
 	})
-	expect(mocks.refreshSavedPackageProjection).toHaveBeenCalledTimes(1)
-
-	published = before
-	mocks.syncArtifactSourceSnapshot.mockImplementationOnce(async () => {
-		published = {
-			...before,
-			source: { ...before.source, published_commit: 'commit-other' },
-		}
-		throw new Error('Durable Object exceeded its CPU time limit and was reset.')
-	})
-	const notOurs = await step(env, {
-		mode: 'apply',
-		filters: { packageIds: [pkg.id] },
-	})
-	expect(notOurs.items[0]).toMatchObject({ status: 'failed' })
-	expect(notOurs.items[0]?.error).toMatch(/was reset\..*A revert snapshot/)
+	expect(mocks.loadPackageSourceBySourceId).toHaveBeenCalledOnce()
+	expect(mocks.fastForwardPackageCodemodBranch).not.toHaveBeenCalled()
+	expect(mocks.refreshSavedPackageProjection).not.toHaveBeenCalled()
 })
 
 test('a step after one that was killed halves the page, then grows back', async () => {

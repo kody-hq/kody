@@ -221,6 +221,7 @@ export function PackageMergeRequestDetailRoute(props: {
 	}
 
 	async function submitReject() {
+		if (!window.confirm(`Rejecting deletes branch ${request.branch}.`)) return
 		setBusy(true)
 		setMessage(null)
 		try {

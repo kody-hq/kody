@@ -17,6 +17,13 @@ import {
 } from '#worker/package-registry/repo.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import {
+	getCommunityForkByForkedPackageId,
+	getCommunityListingById,
+} from '#worker/community/repo.ts'
+import { absorbCommunityForkUpstream } from '#worker/community/service.ts'
+import { checkSourceRepoCommitAncestry } from '#worker/repo/commit-ancestry.ts'
+import { isSavedPackageLocked } from '#worker/package-registry/package-publish-lock.ts'
+import {
 	listArtifactServerRefs,
 	resolveArtifactDefaultBranchHead,
 	resolveArtifactSourceRepo,
@@ -49,6 +56,7 @@ import {
 } from '#worker/repo/protected-main-migration.ts'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	loadOrgOwnerRecipientEmails,
 	loadOrgSlug,
@@ -438,11 +446,8 @@ async function loadPackageAccess(input: {
 	return { savedPackage, viewer, orgBinding, request }
 }
 
-async function sourceGit(input: { env: Env; package: SavedPackageRecord }) {
-	const source = await getEntitySourceById(
-		input.env.APP_DB,
-		input.package.sourceId,
-	)
+async function sourceGitForSourceId(input: { env: Env; sourceId: string }) {
+	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (!source) {
 		throw new PackageMergeRequestError('Package source not found.', 'not_found')
 	}
@@ -481,6 +486,13 @@ async function sourceGit(input: { env: Env; package: SavedPackageRecord }) {
 	return { source, repo, info, token: token.plaintext, head }
 }
 
+async function sourceGit(input: { env: Env; package: SavedPackageRecord }) {
+	return sourceGitForSourceId({
+		env: input.env,
+		sourceId: input.package.sourceId,
+	})
+}
+
 async function liveRequest(input: {
 	env: Env
 	request: PackageMergeRequest
@@ -502,8 +514,23 @@ async function liveRequest(input: {
 		token: git.token,
 		prefix: 'refs/heads/',
 	})
+	return liveRequestWithRefs({
+		env: input.env,
+		request: input.request,
+		savedPackage,
+		refs,
+	})
+}
+
+async function liveRequestWithRefs(input: {
+	env: Env
+	request: PackageMergeRequest
+	savedPackage: SavedPackageRecord
+	refs: Awaited<ReturnType<typeof listArtifactServerRefs>>
+}): Promise<PackageMergeRequest> {
+	if (input.request.status !== 'open') return input.request
 	const branchRef = `refs/heads/${input.request.branch}`
-	const branch = refs.find((ref) => ref.ref === branchRef)
+	const branch = input.refs.find((ref) => ref.ref === branchRef)
 	if (!branch?.oid) {
 		await resolvePackageMergeRequest(input.env.APP_DB, {
 			id: input.request.id,
@@ -522,7 +549,7 @@ async function liveRequest(input: {
 		await emitMergeRequestEvent({
 			env: input.env,
 			request: closed,
-			savedPackage,
+			savedPackage: input.savedPackage,
 			event: 'closed',
 			actorUserId: null,
 		})
@@ -1224,6 +1251,67 @@ export async function packageBranchList(input: {
 		}))
 }
 
+export async function listPackageChangesForAuthorizedPage(input: {
+	env: Env
+	ownerUserId: string
+	packageId: string
+	sourceId: string
+}) {
+	const [requests, git] = await Promise.all([
+		listPackageMergeRequests(input.env.APP_DB, {
+			packageId: input.packageId,
+			ownerUserId: input.ownerUserId,
+			status: 'open',
+		}),
+		sourceGitForSourceId({
+			env: input.env,
+			sourceId: input.sourceId,
+		}),
+	])
+	const refs = await listArtifactServerRefs({
+		remote: git.info.remote,
+		token: git.token,
+		prefix: 'refs/heads/',
+	})
+	const savedPackage =
+		requests.length > 0
+			? await getSavedPackageById(input.env.APP_DB, {
+					userId: input.ownerUserId as OwnerId,
+					packageId: input.packageId,
+				})
+			: null
+	const liveRequests = await Promise.all(
+		requests.map((request) => {
+			if (request.status !== 'open') return request
+			if (!savedPackage) {
+				throw new PackageMergeRequestError('Package not found.', 'not_found')
+			}
+			return liveRequestWithRefs({
+				env: input.env,
+				request,
+				savedPackage,
+				refs,
+			})
+		}),
+	)
+	const requestsWithLabels = await Promise.all(
+		liveRequests.map(async (request) => ({
+			...request,
+			kody_migration: await kodyMigrationLabel(input.env, request),
+		})),
+	)
+	return {
+		requests: requestsWithLabels,
+		branches: refs
+			.filter((ref) => ref.ref.startsWith('refs/heads/'))
+			.map((ref) => ({
+				branch: ref.ref.slice('refs/heads/'.length),
+				commit: ref.oid,
+				default: ref.ref === `refs/heads/${git.head.defaultBranch}`,
+			})),
+	}
+}
+
 export async function mergePackageMergeRequest(input: {
 	env: Env
 	packageId: string
@@ -1320,6 +1408,44 @@ export async function mergePackageMergeRequest(input: {
 			}),
 	)
 	if (result.status === 'merged') {
+		if (
+			input.via === 'website' &&
+			isSavedPackageLocked(access.savedPackage.lockedAt)
+		) {
+			try {
+				const fork = await getCommunityForkByForkedPackageId(input.env.APP_DB, {
+					forkerUserId: input.ownerUserId,
+					forkedPackageId: request.packageId,
+				})
+				if (fork?.listingId) {
+					const listing = await getCommunityListingById(input.env.APP_DB, {
+						listingId: fork.listingId,
+						includeDelisted: false,
+					})
+					if (listing) {
+						const ancestry = await checkSourceRepoCommitAncestry({
+							env: input.env,
+							repoId: git.source.repo_id,
+							ancestor: listing.pinnedCommit,
+							descendant: result.merged_commit,
+						})
+						if (ancestry.isAncestor) {
+							await absorbCommunityForkUpstream({
+								env: input.env,
+								userId: input.ownerUserId as OwnerId,
+								packageId: request.packageId,
+								originCommit: listing.pinnedCommit,
+							})
+						}
+					}
+				}
+			} catch (error) {
+				reportHandledError(
+					'acknowledge-community-fork-upstream-after-merge',
+					error,
+				)
+			}
+		}
 		await resolvePackageMergeRequest(input.env.APP_DB, {
 			id: request.id,
 			packageId: request.packageId,

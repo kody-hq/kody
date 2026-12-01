@@ -937,7 +937,7 @@ async function proxyArtifactsReceivePack(input: {
 						capabilities: receivePackRead.parsed.capabilities,
 						reasonFor: (command) => reasons.get(command) ?? 'push rejected',
 						guidance: firstRefusal.guidance
-							? `The ${input.target.defaultBranch} branch is protected. Push to a branch, then open a merge request with \`kody package mr open <branch>\`, or review merge requests at ${new URL(
+							? `The ${input.target.defaultBranch} branch is protected. Push to a branch, then open a merge request with \`kody package mr open <package-id> --branch <branch> --title "<title>"\`, or review merge requests at ${new URL(
 									routes.communityPackageMergeRequests.href({
 										username: input.target.username,
 										kodyId: input.target.kodyId,
@@ -976,7 +976,7 @@ async function proxyArtifactsReceivePack(input: {
 			).toString()
 			receivePackRead = {
 				...receivePackRead,
-				mergeRequestMessage: `Open a merge request: kody package mr open ${branch}, or ${mergeRequestsUrl}`,
+				mergeRequestMessage: `Open a merge request: kody package mr open <package-id> --branch <branch> --title "<title>", or ${mergeRequestsUrl}`,
 			}
 		}
 	}
@@ -1124,7 +1124,11 @@ async function readReceivePackBodyPrefix(
 				}
 			}
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError(
+			'public-package-git-http-read-receive-pack-prefix',
+			error,
+		)
 		return { kind: 'invalid', reader }
 	}
 }

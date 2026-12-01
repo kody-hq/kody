@@ -732,6 +732,9 @@ test.skipIf(!gitAvailable)(
 			expect(protectedMainPush.stderr).toContain(
 				'! [remote rejected] HEAD -> main (default branch is protected; push a branch and open a merge request)',
 			)
+			expect(protectedMainPush.stderr).toContain(
+				'kody package mr open <package-id> --branch <branch> --title "<title>"',
+			)
 			expect(acceptedBodies).toHaveLength(0)
 
 			const acceptedPush = await runGit(
@@ -740,7 +743,7 @@ test.skipIf(!gitAvailable)(
 			)
 			expect(acceptedPush.code).toBe(0)
 			expect(acceptedPush.stderr).toContain(
-				'remote: Open a merge request: kody package mr open feature, or https://kody.codes/@kody/cloudflare/merge-requests',
+				'remote: Open a merge request: kody package mr open <package-id> --branch <branch> --title "<title>", or https://kody.codes/@kody/cloudflare/merge-requests',
 			)
 			expect(acceptedBodies).toHaveLength(1)
 			expect(clientPushes).toHaveLength(3)
