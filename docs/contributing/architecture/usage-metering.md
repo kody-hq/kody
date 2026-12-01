@@ -335,11 +335,15 @@ layers skip so one throw is one event. Independent calls from one package body
 into another still each count. Each metric answers its own question (`execute`
 is ad-hoc execute-tool volume; `job_run` is job activity; `package_export` is
 saved-package entrypoints; `package_static_call` is per-callee reuse).
-`dynamic_worker_day` is the Cloudflare bill unit: one unique Dynamic Worker id
-per user per UTC day, on every sandbox surface that creates a worker.
-`dynamic_worker_invoke` is the observe-only reuse meter: one event per
-execute-sandbox LOADER evaluate, including later claims of the same id on the
-same UTC day. Do not add it to entitlements or fleet event-count rankings.
+`dynamic_worker_day` counts one unique Dynamic Worker billing id per user per
+UTC day on every sandbox surface that creates a worker. The
+[billing id](../../../packages/worker/src/mcp/dynamic-worker-id.ts) is separate
+from the LOADER cache id. The executor cache key includes a runtime version and
+a descriptor of the code and harness options, not the generated harness or Kody
+runtime bytes. `dynamic_worker_invoke` is the observe-only reuse meter: one
+event per execute-sandbox LOADER evaluate, including later claims of the same id
+on the same UTC day. Do not add it to entitlements or fleet event-count
+rankings.
 
 Scheduled-job **transient** failures (D1 blips, Durable Object isolate resets,
 storage-estimate misses) leave the claimed run open for retry and do **not**
@@ -1099,13 +1103,10 @@ GROUP BY username, package, disposition
   at least 200 reads, reach 50, or 3 document routes fail; one incident key per
   sustained spike and a 60-minute cooldown in `ops-alert:d1-replica-reads:v1`.
   See [Admin events](../../guides/admin-events.md#d1replica_readsalert-admins).
-- **APP_DB storage** (hourly at minute 30, `app_db_storage_alert`): reads the D1
-  file size (`meta.size_after`) and the largest tables through
-  `readAppDbStorageReport`, and fans an `ops.alert` (alert `app_db_storage`)
-  with a factory card at 2 GB and at 4 GB, leaving 500 MB before disaster
-  recovery refuses a 4.5 GB `file_size`. One card per threshold; the cooldown
-  keeps a stable size from refiling every scan. `adminAppDbStorageReport`
-  returns the same numbers on demand.
+- **APP_DB storage**: Read total D1 file size and the largest tables on demand
+  with `adminAppDbStorageReport`. See
+  [Storage measurement](#storage-measurement) for how the report measures size
+  and when it alerts.
 - **Vectorize accounts** (hourly, `vectorize_account_alert`): counts live person
   accounts (`adminUserList.total`, one Vectorize namespace each) and files an
   `ops.alert` card (`vectorize_accounts`) at 2,500 (P2 warning) and 5,000 (P1,
@@ -1121,6 +1122,17 @@ GROUP BY username, package, disposition
   `ops-alert:fleet-users-affected:v1` plus history
   `ops-alert:fleet-users-affected:history:v1`. See
   [Admin events](../../guides/admin-events.md#fleetusersaffectedelevated--fleetusersaffectedresolved-admins).
+
+### Storage measurement
+
+[`readAppDbStorageReport`](../../../packages/worker/src/app-db-storage.ts) reads
+the total from D1's `meta.size_after`. Table sizes come from `dbstat`; if D1
+refuses it, the report estimates sizes from sampled row lengths.
+
+The `app_db_storage_alert` scan runs hourly at minute 30 and files an
+`ops.alert` factory card at 2 GB and 4 GB, with a cooldown per threshold. Only
+the total drives alerts. The 4 GB threshold leaves 500 MB before the
+[disaster recovery size limit](../disaster-recovery/architecture.md).
 
 ## Usage campaign
 

@@ -541,6 +541,16 @@ preview (see the TEST ONLY rule below).
   subscriptions and workflow steps) can set its own `context` or `chain`, which
   overrides the default chain. API/MCP/UI overrides beat the manifest.
   Automation context runs use the access of the person the automation runs as.
+  With no setting, automation routing walks that person's chain and appends
+  cloud fallback even for a strict chain. The
+  [automation router](../../../packages/worker/src/execution-contexts/automation-settings.ts)
+  builds an import from the declared export or, for an unexported job or
+  subscription, from its declared path through an internal specifier.
+- The
+  [chain display helper](../../../packages/worker/src/execution-contexts/service.ts)
+  omits missing or revoked contexts from the stored chain summary. If a context
+  name remains, an explicit cloud pin can show a notice suggesting the user's
+  chain.
 - Offline or unusable targets fail the run by default, listing each skipped
   entry. `whenOffline: "queue"` waits for reconnect for `queueMinutes` (default
   60, max 1440), re-checks access and the grant on reconnect, and fails with

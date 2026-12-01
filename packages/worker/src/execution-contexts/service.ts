@@ -980,8 +980,9 @@ export type ExecutionChainSummary = {
 }
 
 /**
- * Human-readable summary of a user's stored execution chain in an org,
- * plus the positive notice shown when they explicitly pin `context: "cloud"`.
+ * Describe a user's stored execution chain in an org for display.
+ * Omit missing or revoked contexts; include a cloud-pin notice when at
+ * least one context name remains.
  */
 export async function describeUserExecutionChain(
 	db: D1Database,

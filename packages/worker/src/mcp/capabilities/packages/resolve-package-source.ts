@@ -27,8 +27,9 @@ export type PackageLookupCaller = {
 
 /**
  * Resolve a saved package and its repo source in the org that owns the
- * connection (`userId` is that org, `ownerScope` its package scope). A name
- * leaf or `package_id` from another org is never resolved.
+ * connection (`userId` is that org, `ownerScope` its package scope).
+ * A miss by leaf or id can include a readable match in another org as a
+ * hint; the lookup stays bound to the original org.
  */
 export async function resolveOwnedPackageSource(input: {
 	db: D1Database

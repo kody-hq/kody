@@ -147,6 +147,11 @@ function extractCloudflareErrorMessage(body: unknown, status: number): string {
 		: `Cloudflare Observability query failed (HTTP ${status}).`
 }
 
+/**
+ * Fetch recent Cloudflare Observability events for one PR preview Worker.
+ *
+ * See `docs/contributing/preview-manual-testing.md` for filters and setup.
+ */
 export async function queryPreviewWorkerLogs(input: {
 	env: Partial<
 		Pick<

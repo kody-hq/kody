@@ -55,9 +55,12 @@ cover POST server functions and MCP calls.
   [retry tests](../../../packages/worker/src/d1-replica-reads.node.test.ts)
   verify that the Worker logs the reason, adds `d1-primary-retry` to
   `Server-Timing`, and does not execute the attempted write on the first run.
-- **Send independent telemetry to the primary.** Use
-  [`runOnD1Primary`](../../../packages/worker/src/d1-replica-reads.ts) for a
-  write that neither the response nor a permission check depends on.
+- **Run self-contained writes on the primary.** Use
+  [`runOnD1Primary`](../../../packages/worker/src/d1-replica-reads.ts) for
+  telemetry or a decision the primary statement makes on its own. The
+  [search rate-limit test](../../../packages/worker/src/search-rate-limit.node.test.ts)
+  verifies that MCP search takes its slot on the primary without rerunning a
+  replica-backed request.
 - **Expect lag across browsers.** An eligible read carrying its own write's
   `kody_d1` cookie (60-second lifetime) starts with the primary's bookmark. The
   [same-browser test](../../../packages/worker/src/d1-replica-reads.node.test.ts)

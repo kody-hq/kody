@@ -52,7 +52,7 @@ function percent(value: number | null, of: number) {
 	return value === null ? null : Math.round((value / of) * 1000) / 10
 }
 
-/** D1 reports the database file size on every query result. */
+/** Read the file size from D1 query metadata, when available. */
 export async function readAppDbTotalBytes(db: D1Database) {
 	const result = await db.prepare('SELECT 1 AS ok').all()
 	const size = (result.meta as { size_after?: unknown } | undefined)?.size_after
@@ -160,8 +160,10 @@ async function estimateTableSizes(db: D1Database) {
 }
 
 /**
- * Read-only: total `APP_DB` size and its largest tables. Tries `dbstat`
- * first and falls back to sampled row lengths when D1 refuses it.
+ * Report total `APP_DB` size and its largest tables.
+ *
+ * See `docs/contributing/architecture/usage-metering.md` for measurement
+ * sources and alert thresholds.
  */
 export async function readAppDbStorageReport(input: {
 	db: D1Database

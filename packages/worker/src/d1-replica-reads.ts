@@ -12,9 +12,9 @@ import {
 } from '#worker/request-context.ts'
 
 /**
- * Feature flag that lets read-only requests read `APP_DB` from the nearest D1
- * read replica: plain GET/HEAD pages, GET server functions, POST server
- * functions that opt in, and read-only `/mcp` calls.
+ * Feature flag for routing eligible `APP_DB` reads through D1 Sessions.
+ * Browser requests start from a bookmark when available; eligible MCP
+ * requests start on the primary and can use replicas for later reads.
  *
  * See `docs/contributing/performance/d1-timing-and-replica-reads.md` for
  * opt-in rules, `kody_d1` read-your-writes bookmarks, the MCP consistency

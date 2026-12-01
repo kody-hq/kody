@@ -111,9 +111,9 @@ export async function dispatchReconciledPushPublish(input: {
 }
 
 /**
- * Publishes the pushed HEAD as the person who pushed it and settles the
- * source's reconcile state: a published HEAD leaves the reconcile set, and a
- * HEAD whose checks failed is skipped for the failed-head window.
+ * Attempt to publish the pushed HEAD with the recorded pusher as requester.
+ * Success clears reconcile state, failed checks back off that HEAD, and a
+ * superseded attempt reopens the reconcile horizon for the next scan.
  */
 export async function publishReconciledPush(input: {
 	env: Env

@@ -725,6 +725,11 @@ website gate. `entity_sources.last_external_check_at` throttles the scan. At
 03:00 UTC the job also asks each checked repo to revoke expired Artifacts tokens
 through `revokeStaleArtifactsTokens`.
 
+A publish superseded by a newer push or publish settles as an owner outcome and
+[reopens the source's reconcile horizon](../../packages/worker/src/jobs/reconciled-push-publish.ts).
+The next scan can dispatch the current HEAD if it still differs from the
+published commit.
+
 ### External clone limits
 
 External publish uses a shallow, in-memory checkout rather than the interactive

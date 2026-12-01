@@ -92,7 +92,7 @@ export type AccountJobsLoaderData = {
 	/** True when the bound org is a team workspace (not the viewer's personal org). */
 	teamOrg: boolean
 	jobs: Array<AccountJobListItem>
-	/** 1-based page of {@link accountJobsPageSize} jobs, soonest first. */
+	/** 1-based page of {@link accountJobsPageSize} jobs, enabled first. */
 	page: number
 	pageSize: number
 	hasNextPage: boolean
@@ -226,6 +226,7 @@ function toAlarm(state: JobManagerDebugState): AccountJobsAlarm {
 	}
 }
 
+/** Load one page of jobs and the selected job's details, even off-page. */
 export async function loadAccountJobsData(input: {
 	env: Env
 	user: AuthenticatedUser

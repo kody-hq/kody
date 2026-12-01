@@ -1048,6 +1048,13 @@ first), the run picks where it builds (an execution context or Kody cloud) after
 that. `packagePublishExternalPush` returns the workflow id; the CLI follows the
 run to its result.
 
+Package source lookup for Git remotes and external publish uses the org bound to
+the connection. If a leaf or package id is missing there, the
+[lookup hint](../../packages/worker/src/package-registry/other-org-package-hint.ts)
+can name a readable match in another org when the caller's credential can select
+that org. Bind to that org before retrying. A fully scoped name does not trigger
+the other-org hint.
+
 Reconcile attributes the publish to the recorded Git pusher or uses the
 `packageGetGitRemote` write-token holders to resolve attribution. See
 [Who the app runs as](../guides/package-apps.md#who-the-app-runs-as) for how
