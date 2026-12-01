@@ -20,6 +20,13 @@ export const accountRetentionDispositions: ReadonlyArray<AccountRetentionDisposi
 			table: 'agent_package_conversation_uses',
 			kind: 'scheduled_policy',
 		},
+		{ table: 'credential_attribution_log', kind: 'scheduled_policy' },
+		{ table: 'usage_attribution_daily', kind: 'scheduled_policy' },
+		{ table: 'durable_object_duration_daily', kind: 'scheduled_policy' },
+		{
+			table: 'durable_object_duration_coverage_daily',
+			kind: 'scheduled_policy',
+		},
 		{
 			table: 'system_email_delivery_events',
 			kind: 'alternate_cleanup',
@@ -61,12 +68,6 @@ export const accountRetentionDispositions: ReadonlyArray<AccountRetentionDisposi
 			kind: 'durable_forever',
 			reason:
 				'Per-user durable storage bucket ownership is current state for backup, export, and deletion enumeration; it is removed only by account deletion.',
-		},
-		{
-			table: 'durable_object_duration_daily',
-			kind: 'durable_forever',
-			reason:
-				'Per-user daily Durable Object active-time estimates are usage history (like usage_rollups) removed only by account deletion.',
 		},
 		{
 			table: 'credit_wallets',

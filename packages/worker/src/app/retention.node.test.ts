@@ -123,6 +123,10 @@ function createRetentionDb() {
 			credential_id TEXT NOT NULL,
 			created_at TEXT NOT NULL
 		);
+		CREATE TABLE credential_attribution_log (day TEXT NOT NULL);
+		CREATE TABLE usage_attribution_daily (day TEXT NOT NULL);
+		CREATE TABLE durable_object_duration_daily (day TEXT NOT NULL);
+		CREATE TABLE durable_object_duration_coverage_daily (day TEXT NOT NULL);
 		CREATE TABLE platform_feedback (
 			id TEXT PRIMARY KEY NOT NULL,
 			submitter_user_id TEXT NOT NULL,

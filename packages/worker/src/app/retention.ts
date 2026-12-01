@@ -16,6 +16,7 @@ import {
 	pruneRawSigningEvents,
 	rawSigningEventRetentionDays,
 } from '#worker/credentials/raw-signing-store.ts'
+import { attributionLogReportDaysMax } from '#worker/credentials/attribution-log-report.ts'
 import { agentPackagePopularityMaxAgeDays } from '#worker/usage/agent-package-conversation-uses.ts'
 import {
 	buildPublishedSourceManifestSnapshotKvKey,
@@ -46,6 +47,13 @@ type RetentionPolicyExemption = {
 
 type IdValue = string | number
 
+const usageDailyTables = [
+	'usage_attribution_daily',
+	'durable_object_duration_daily',
+	'durable_object_duration_coverage_daily',
+] as const
+type UsageDailyTable = (typeof usageDailyTables)[number]
+
 export {
 	retentionCronGateMinutes,
 	retentionCronIntervalMinutes,
@@ -71,6 +79,10 @@ export const auditEventRetentionDays = 180
 export const stripeWebhookEventRetentionDays = 30
 export const agentPackageConversationUseRetentionDays =
 	agentPackagePopularityMaxAgeDays
+/** Matches the longest window `adminCredentialAttributionLogReport` reads. */
+export const credentialAttributionLogRetentionDays = attributionLogReportDaysMax
+/** Daily usage history keeps the same 24 months as `usage_rollups`. */
+export const usageDailyRetentionMonths = usageRollupRetentionMonths
 
 const millisecondsPerDay = 24 * 60 * 60 * 1000
 
@@ -156,6 +168,21 @@ export const retentionPolicies: ReadonlyArray<RetentionPolicy> = [
 		description:
 			'Agent package conversation-use rows keep 180 days by last_used_at, matching the query-time popularity window.',
 	},
+	{
+		table: 'credential_attribution_log',
+		scope: 'global',
+		retentionDays: credentialAttributionLogRetentionDays,
+		batchSize: retentionDefaultBatchSize,
+		description:
+			'Credential attribution refusal and changed-intrinsics rows keep 31 UTC days, the longest window the admin attribution report reads. Billing never reads this table.',
+	},
+	...usageDailyTables.map((table) => ({
+		table,
+		scope: 'per-user' as const,
+		batchSize: retentionDefaultBatchSize,
+		description:
+			'Daily usage history keeps 24 calendar months by day, like usage_rollups. Budget gates, package app spend, credit attribution and admin usage reads use the current month or shorter windows.',
+	})),
 ] as const
 
 export const retentionPolicyExemptions: ReadonlyArray<RetentionPolicyExemption> =
@@ -191,6 +218,8 @@ export type RetentionPruneResult = {
 	auditEvents: number
 	stripeWebhookEvents: number
 	agentPackageConversationUses: number
+	credentialAttributionLog: number
+	usageDaily: Record<UsageDailyTable, number>
 	/** Revoked or expired profiles past their purge window, plus their grants. */
 	profiles: number
 	batchesPerTable: Record<string, number>
@@ -661,6 +690,53 @@ export async function pruneAgentPackageConversationUsesForRetention(input: {
 	})
 }
 
+export async function pruneCredentialAttributionLogForRetention(input: {
+	db: D1Database
+	now?: Date
+	batchSize?: number
+}) {
+	const oldestKeptDay = cutoffIso(
+		input.now ?? new Date(),
+		credentialAttributionLogRetentionDays - 1,
+	).slice(0, 'YYYY-MM-DD'.length)
+	return selectAndDeleteByIds({
+		db: input.db,
+		column: 'rowid',
+		bindings: [oldestKeptDay, input.batchSize ?? retentionDefaultBatchSize],
+		sql: `SELECT rowid
+			FROM credential_attribution_log
+			WHERE day < ?
+			ORDER BY day ASC, rowid ASC
+			LIMIT ?`,
+		table: 'credential_attribution_log',
+		idColumn: 'rowid',
+	})
+}
+
+export async function pruneUsageDailyForRetention(input: {
+	db: D1Database
+	table: UsageDailyTable
+	now?: Date
+	batchSize?: number
+}) {
+	const oldestKeptDay = `${cutoffMonth(
+		input.now ?? new Date(),
+		usageDailyRetentionMonths,
+	)}-01`
+	return selectAndDeleteByIds({
+		db: input.db,
+		column: 'rowid',
+		bindings: [oldestKeptDay, input.batchSize ?? retentionDefaultBatchSize],
+		sql: `SELECT rowid
+			FROM ${input.table}
+			WHERE day < ?
+			ORDER BY day ASC, rowid ASC
+			LIMIT ?`,
+		table: input.table,
+		idColumn: 'rowid',
+	})
+}
+
 export async function pruneRetention(input: {
 	env: Pick<Env, 'APP_DB' | 'AUDIT_DB' | 'BUNDLE_ARTIFACTS_KV'>
 	now?: Date
@@ -687,6 +763,12 @@ export async function pruneRetention(input: {
 		auditEvents: 0,
 		stripeWebhookEvents: 0,
 		agentPackageConversationUses: 0,
+		credentialAttributionLog: 0,
+		usageDaily: {
+			usage_attribution_daily: 0,
+			durable_object_duration_daily: 0,
+			durable_object_duration_coverage_daily: 0,
+		},
 		profiles: 0,
 		batchesPerTable: {},
 		timeBudgetExhausted: false,
@@ -808,6 +890,22 @@ export async function pruneRetention(input: {
 			(count) => {
 				result.agentPackageConversationUses += count
 			},
+		),
+		countTask(
+			'credential_attribution_log',
+			() => pruneCredentialAttributionLogForRetention({ db, now }),
+			(count) => {
+				result.credentialAttributionLog += count
+			},
+		),
+		...usageDailyTables.map((table) =>
+			countTask(
+				table,
+				() => pruneUsageDailyForRetention({ db, table, now }),
+				(count) => {
+					result.usageDaily[table] += count
+				},
+			),
 		),
 		{
 			table: 'profiles',
