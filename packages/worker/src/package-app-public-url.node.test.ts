@@ -49,6 +49,7 @@ function createEnv(input?: {
 			is_private INTEGER NOT NULL DEFAULT 0,
 			is_internet_visible INTEGER NOT NULL DEFAULT 0,
 			locked_at TEXT,
+			codemods_opted_out_at TEXT,
 			created_at TEXT NOT NULL DEFAULT '',
 			updated_at TEXT NOT NULL DEFAULT '',
 			deleted_at TEXT
