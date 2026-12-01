@@ -2,8 +2,16 @@ import { afterEach, expect, test, vi } from 'vitest'
 
 const loadSource = vi.fn()
 
+let publishedCommit = 'commit-1'
+
 vi.mock('#worker/package-registry/source.ts', () => ({
 	loadPackageSourceBySourceId: (...args: Array<unknown>) => loadSource(...args),
+	loadPackageSourceRowForUser: () =>
+		Promise.resolve({
+			published_commit: publishedCommit,
+			manifest_path: 'package.json',
+			source_root: '/',
+		}),
 }))
 vi.mock('#worker/module-source.ts', () => ({
 	loadModuleSourceParser: () => Promise.resolve({}),
@@ -78,6 +86,7 @@ async function hydrateFresh(record: ReturnType<typeof makeRecord>) {
 }
 
 afterEach(() => {
+	publishedCommit = 'commit-1'
 	vi.unstubAllGlobals()
 	loadSource.mockReset()
 })
@@ -101,6 +110,12 @@ test('a cold isolate reuses the shared projection until the record changes', asy
 	await hydrateFresh(makeRecord('2026-12-01T00:00:00Z'))
 	expect(loadSource).toHaveBeenCalledTimes(2)
 	expect(memory.store.size).toBe(2)
+
+	// A publish rollback moves the commit without touching the record.
+	publishedCommit = 'commit-2'
+	await hydrateFresh(makeRecord('2026-12-01T00:00:00Z'))
+	expect(loadSource).toHaveBeenCalledTimes(3)
+	expect(memory.store.size).toBe(3)
 })
 
 test('hydration still loads the source when the Cache API is absent', async () => {

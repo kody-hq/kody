@@ -10,7 +10,10 @@ import {
 	type PackageReadmeSnippet,
 } from '#worker/package-registry/package-readme.ts'
 import type { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
-import { loadPackageSourceBySourceId } from '#worker/package-registry/source.ts'
+import {
+	loadPackageSourceBySourceId,
+	loadPackageSourceRowForUser,
+} from '#worker/package-registry/source.ts'
 
 import type {
 	BuildSavedPackageSearchRowsResult,
@@ -24,19 +27,20 @@ type HydratedPackageSearchRow = {
 
 /**
  * Colo-shared (Workers Cache API) copy of each package's hydrated search
- * projection, so a cold isolate skips the source load and export parse. The
- * key hashes the whole saved-package record (owner, source, `updatedAt`, and
- * visibility fields), so a publish or edit reads a fresh entry. Bump the
- * version when the projection shape changes.
+ * projection, so a cold isolate skips the source files load and export parse.
+ * The key hashes the whole saved-package record (owner, source, `updatedAt`,
+ * visibility fields) plus the source row's current `published_commit`, so a
+ * publish, edit, or rollback reads a matching entry. Bump the version when
+ * the projection shape changes.
  */
 const sharedProjectionCacheName = 'kody-search-package-projection'
 const sharedProjectionCacheOrigin = 'https://search-package-projection.local'
 const sharedProjectionCacheVersion = 'v1'
 const sharedProjectionCacheMaxAgeSeconds = 24 * 60 * 60
 
-async function sharedProjectionCacheRequest(record: unknown) {
+async function sharedProjectionCacheRequest(identity: unknown) {
 	const key = await sha256Hex(
-		JSON.stringify([sharedProjectionCacheVersion, record]),
+		JSON.stringify([sharedProjectionCacheVersion, identity]),
 	)
 	return new Request(`${sharedProjectionCacheOrigin}/${key}`)
 }
@@ -47,12 +51,14 @@ async function openSharedProjectionCache() {
 }
 
 async function readSharedProjection(
-	record: unknown,
+	identity: unknown,
 ): Promise<HydratedPackageSearchRow | null> {
 	try {
 		const cache = await openSharedProjectionCache()
 		if (!cache) return null
-		const cached = await cache.match(await sharedProjectionCacheRequest(record))
+		const cached = await cache.match(
+			await sharedProjectionCacheRequest(identity),
+		)
 		if (!cached?.ok) return null
 		const body = (await cached.json()) as Partial<HydratedPackageSearchRow>
 		if (!body.projection || !Array.isArray(body.projection.exports)) {
@@ -63,20 +69,23 @@ async function readSharedProjection(
 			readmeSnippet: body.readmeSnippet ?? null,
 		}
 	} catch (error: unknown) {
-		console.warn('search-package-projection-cache-read-failed', error)
+		console.warn(
+			'search-package-projection-cache-read-failed: loading package source and parsing exports instead',
+			error,
+		)
 		return null
 	}
 }
 
 async function writeSharedProjection(
-	record: unknown,
+	identity: unknown,
 	hydrated: HydratedPackageSearchRow,
 ): Promise<void> {
 	try {
 		const cache = await openSharedProjectionCache()
 		if (!cache) return
 		await cache.put(
-			await sharedProjectionCacheRequest(record),
+			await sharedProjectionCacheRequest(identity),
 			new Response(JSON.stringify(hydrated), {
 				headers: {
 					'content-type': 'application/json',
@@ -85,7 +94,10 @@ async function writeSharedProjection(
 			}),
 		)
 	} catch (error: unknown) {
-		console.warn('search-package-projection-cache-write-failed', error)
+		console.warn(
+			'search-package-projection-cache-write-failed: cold isolates load package source and parse exports until a write succeeds',
+			error,
+		)
 	}
 }
 
@@ -94,9 +106,20 @@ async function loadHydratedPackageSearchRow(input: {
 	baseUrl: string
 	record: Awaited<ReturnType<typeof listSavedPackagesByUserId>>[number]
 }): Promise<HydratedPackageSearchRow> {
-	const shared = await readSharedProjection(input.record)
-	if (shared) return shared
 	// Source loads are owner-keyed by the record's own userId.
+	const sourceRow = await loadPackageSourceRowForUser({
+		env: input.env,
+		userId: input.record.userId,
+		sourceId: input.record.sourceId,
+	})
+	const identity = {
+		record: input.record,
+		publishedCommit: sourceRow.published_commit,
+		manifestPath: sourceRow.manifest_path,
+		sourceRoot: sourceRow.source_root,
+	}
+	const shared = await readSharedProjection(identity)
+	if (shared) return shared
 	const loaded = await loadPackageSourceBySourceId({
 		env: input.env,
 		baseUrl: input.baseUrl,
@@ -113,7 +136,7 @@ async function loadHydratedPackageSearchRow(input: {
 			maxChars: 1_000,
 		}),
 	}
-	await writeSharedProjection(input.record, hydrated)
+	await writeSharedProjection(identity, hydrated)
 	return hydrated
 }
 
