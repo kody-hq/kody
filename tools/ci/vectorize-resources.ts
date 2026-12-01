@@ -304,6 +304,7 @@ export async function ensureVectorizeIndex(
 				/kept returning 404\/410/.test(message)
 			if (!persistentGone) throw error
 			await recreateVectorizeIndexOnce(input)
+			created = true
 			await configureVectorizeIndexWhenReady(input, input.name)
 		}
 	} catch (error) {

@@ -1,5 +1,4 @@
 import { BUILTIN_VECTOR_NAMESPACE } from './vector-namespaces.ts'
-import { reportVectorUpsertFailure } from './vector-namespace-limit-alert.ts'
 
 /**
  * The only way worker code picks a Vectorize index (decision 0047).
@@ -141,7 +140,10 @@ export function vectorIndexesForWrite(
 
 /**
  * Upserts each vector into every index its namespace resolves to. A failure
- * reports a namespace-limit alert when it is one, then rethrows.
+ * reports a namespace-limit alert when it is one, then rethrows. During
+ * `backfill`, a full legacy index does not block the split write: the split
+ * index is where that namespace is going. Remove when: the decision 0047
+ * runbook's final step removes the `backfill` layout.
  */
 export async function upsertVectors(
 	env: Env,
@@ -159,12 +161,17 @@ export async function upsertVectors(
 		try {
 			await index.upsert(batch)
 		} catch (error) {
-			await reportVectorUpsertFailure({
-				env,
-				error,
-				layout: readVectorIndexLayout(env),
-			})
-			throw error
+			// Lazy so deploy tooling can import this module without the
+			// `cloudflare:` runtime graph behind the ops alert.
+			const { isVectorNamespaceLimitError, reportVectorUpsertFailure } =
+				await import('./vector-namespace-limit-alert.ts')
+			const layout = readVectorIndexLayout(env)
+			await reportVectorUpsertFailure({ env, error, layout })
+			const legacyIsFull =
+				layout === 'backfill' &&
+				index === runtimeBindings(env).CAPABILITY_VECTOR_INDEX &&
+				isVectorNamespaceLimitError(error)
+			if (!legacyIsFull) throw error
 		}
 	}
 }
