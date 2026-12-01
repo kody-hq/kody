@@ -1,4 +1,7 @@
-import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import type {
+	RequestContext,
+	RequestCredentialKind,
+} from '@kody-internal/shared/request-context.ts'
 import {
 	checkPermission,
 	computeEffectivePermissions,
@@ -9,6 +12,17 @@ import { deriveRequestContext } from '#worker/request-context/request-context.ts
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
 const maxOrgsNamed = 3
+
+/**
+ * Credentials the person can bind to another org themselves. An API token,
+ * package app, webhook, or run is held to the org it was issued for, so it
+ * learns nothing about other orgs.
+ */
+const rebindableCredentialKinds: ReadonlySet<RequestCredentialKind> = new Set([
+	'session',
+	'mcp-oauth',
+	'cli',
+])
 
 /**
  * For a package lookup that missed in the bound org: the full names of the
@@ -22,6 +36,7 @@ export async function findReadablePackageInOtherOrgs(input: {
 }): Promise<Array<string>> {
 	const actor = input.request?.actor
 	if (!input.request || !actor) return []
+	if (!rebindableCredentialKinds.has(input.request.credential.kind)) return []
 	const boundOrgId = input.request.org.id
 	const orgIds = (await listOrgsForPerson(input.env.APP_DB, actor.userId))
 		.map((org) => org.id)

@@ -156,3 +156,25 @@ test('does not query when the caller has no other org or no request', async () =
 	).toEqual([])
 	expect(queries).toHaveLength(0)
 })
+
+test('says nothing to a credential held to its own org, such as an API token', async () => {
+	mocks.listOrgsForPerson.mockResolvedValue([
+		{ id: personalOrg },
+		{ id: teamOrg },
+	])
+	mocks.readable.add(`${teamOrg}:pkg-team`)
+	const { env, queries } = createEnv([
+		{ id: 'pkg-team', user_id: teamOrg, name: '@team/crm', kody_id: 'crm' },
+	])
+	const session = sessionRequestContext('user-1')
+	const names = await findReadablePackageInOtherOrgs({
+		env,
+		request: {
+			...session,
+			credential: { ...session.credential, kind: 'api-token' },
+		},
+		lookup: { kodyId: 'crm' },
+	})
+	expect(names).toEqual([])
+	expect(queries).toEqual([])
+})
