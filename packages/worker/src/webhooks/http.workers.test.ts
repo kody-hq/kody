@@ -499,14 +499,14 @@ type EnqueuedMessage = {
 	callerIdempotency?: true
 	params: {
 		webhook: { packageKodyId: string; name: string }
-		request: { body: string; json: unknown }
+		request: { body: string; json: unknown; headers?: Record<string, string> }
 	}
 }
 
 type InvokedRequest = {
 	params: Record<string, unknown> & {
 		webhook: { name: string; receivedAt: string }
-		request: { json: unknown }
+		request: { json: unknown; headers?: Record<string, string> }
 	}
 	idempotencyKey: string
 	idempotencyParamsHash?: 'ignore'
