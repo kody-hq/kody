@@ -51,7 +51,8 @@ function githubRateLimitWaitMs(error, nowMs = Date.now()) {
 	if (remaining === '0' && Number.isFinite(reset)) {
 		return Math.max(0, reset * 1_000 - nowMs)
 	}
-	if (status === 429 || /rate limit/i.test(message)) return defaultBaseDelayMs
+	// GitHub asks for at least a minute when a secondary limit names no wait.
+	if (status === 429 || /rate limit/i.test(message)) return maxRateLimitWaitMs
 	return undefined
 }
 
