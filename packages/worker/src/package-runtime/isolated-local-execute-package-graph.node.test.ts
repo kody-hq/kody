@@ -6,6 +6,7 @@ import { durableObjectIsolateMemoryResetMessage } from '#worker/sentry-options.t
 import type * as LocalExecutePackageGraphModule from './local-execute-package-graph.ts'
 import type * as PackageImportResolutionModule from './package-import-resolution.ts'
 import {
+	assertPackageGraphWithinServedLimit,
 	maxServedGraphBytes,
 	runIsolatedLocalExecutePackageGraphBuild,
 	serveLocalExecutePackageGraph,
@@ -478,6 +479,23 @@ export default async () => [${exportsImported.join(', ')}]`
 	})
 	expect(error.details?.byteSize).toBeGreaterThan(maxServedGraphBytes)
 	expect(store.size).toBe(0)
+})
+
+test('a graph whose gzipped bytes would not fit one RPC value fails with the size error', () => {
+	addPackage('@acme/hub')
+	const graph = unsignedGraphFor(['kody:@acme/hub/run'])
+
+	expect(() =>
+		assertPackageGraphWithinServedLimit(graph, 30 * 1024 * 1024),
+	).not.toThrow()
+	expect(() =>
+		assertPackageGraphWithinServedLimit(graph, 31 * 1024 * 1024),
+	).toThrow(
+		expect.objectContaining({
+			code: 'package_graph_too_large',
+			details: expect.objectContaining({ gzippedByteSize: 31 * 1024 * 1024 }),
+		}),
+	)
 })
 
 test('a graph that resolved packages beyond its keyed imports is not cached', async () => {

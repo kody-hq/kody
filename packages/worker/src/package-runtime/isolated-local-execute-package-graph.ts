@@ -416,7 +416,7 @@ function formatMiB(bytes: number) {
  */
 export function assertPackageGraphWithinServedLimit(
 	graph: UnsignedLocalExecutePackageGraph,
-	gzippedByteSize: number,
+	gzippedByteSize = 0,
 ) {
 	const encoder = new TextEncoder()
 	const sizes = graph.modules.map((module) => ({
@@ -501,6 +501,9 @@ export async function runIsolatedLocalExecutePackageGraphBuild(
 						: {}),
 				}),
 		)
+		// Check module text before gzip so an oversized graph is named, not
+		// lost to an isolate reset while it serializes.
+		assertPackageGraphWithinServedLimit(graph)
 		gzippedGraph = await gzipPackageGraph(graph)
 		assertPackageGraphWithinServedLimit(graph, gzippedGraph.byteLength)
 	} catch (error) {
