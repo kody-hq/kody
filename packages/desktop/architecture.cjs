@@ -1,4 +1,4 @@
-const { readFileSync, writeFileSync, mkdirSync } = require('node:fs')
+const { readFileSync, writeFileSync, mkdirSync, rmSync } = require('node:fs')
 const { dirname } = require('node:path')
 const os = require('node:os')
 
@@ -53,6 +53,9 @@ function createSwapRecord(path) {
 		write(record) {
 			mkdirSync(dirname(path), { recursive: true })
 			writeFileSync(path, JSON.stringify(record))
+		},
+		clear() {
+			rmSync(path, { force: true })
 		},
 	}
 }

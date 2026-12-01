@@ -1042,6 +1042,10 @@ else {
 			architecture = architectureMismatch({
 				translated: app.runningUnderARM64Translation,
 			})
+			const swapRecord = createSwapRecord(
+				join(app.getPath('userData'), 'architecture-swap.json'),
+			)
+			if (!architecture) swapRecord.clear()
 			updates = startUpdates({
 				app,
 				updater: require('electron-updater').autoUpdater,
@@ -1049,9 +1053,7 @@ else {
 				changed: updateMenu,
 				architecture: architecture && {
 					mismatch: architecture,
-					record: createSwapRecord(
-						join(app.getPath('userData'), 'architecture-swap.json'),
-					),
+					record: swapRecord,
 				},
 				architectureChanged,
 			})

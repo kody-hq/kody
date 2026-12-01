@@ -207,6 +207,9 @@ test('the swap record survives restarts and ignores unreadable files', () => {
 			createSwapRecord(join(directory, 'nested', 'swap.json')).read(),
 			{ version: '0.1.204', state: 'failed' },
 		)
+		record.clear()
+		assert.equal(record.read(), null)
+		record.clear()
 	} finally {
 		rmSync(directory, { recursive: true, force: true })
 	}
