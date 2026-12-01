@@ -1,4 +1,5 @@
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
+import type { AutomationInternalHandler } from '#worker/execution-contexts/automation-settings.ts'
 import { isRetryableD1LockError } from '#worker/d1-retry.ts'
 import type { PackageAppRunLocation } from '#worker/package-app-public-url.ts'
 import { loadLocalExecuteRuntimeSupport } from '#worker/local-execute-runtime-support-load.ts'
@@ -197,6 +198,7 @@ export async function buildUnsignedLocalExecutePackageGraph(input: {
 	baseUrl: string
 	userId: string
 	code: string
+	internalAutomationHandler?: AutomationInternalHandler | null
 }): Promise<UnsignedLocalExecutePackageGraph> {
 	const staticImports = await collectLocalExecutePackageGraphImports(input.code)
 	if (staticImports.length === 0) return emptyUnsignedLocalExecutePackageGraph
@@ -215,6 +217,9 @@ export async function buildUnsignedLocalExecutePackageGraph(input: {
 			userId: input.userId,
 			sourceFiles,
 			entryPoint: 'entry.ts',
+			...(input.internalAutomationHandler
+				? { internalAutomationHandler: input.internalAutomationHandler }
+				: {}),
 		})
 	} catch (error) {
 		throw mapPrepareFailure(error, staticImports)

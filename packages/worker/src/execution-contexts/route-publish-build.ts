@@ -97,7 +97,10 @@ export async function routePublishBuild(input: {
 	const request = input.request
 	const actor = request.actor
 	if (!actor) return { kind: 'needs_person' }
-	if (request.credential.kind === 'execution-context-run') {
+	if (
+		request.credential.kind === 'execution-context-run' &&
+		(input.context !== null || !input.fallbackToCloud)
+	) {
 		return { kind: 'context_run_caller' }
 	}
 	const outcome = await catchDeadline(async () => {

@@ -20,6 +20,10 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
  *    missing key where it was read, so a write from the Durable Object's
  *    location stayed invisible to the next reads here for up to a minute.
  */
+import {
+	automationInternalSpecifierMarker,
+	type AutomationInternalHandler,
+} from '#worker/execution-contexts/automation-settings.ts'
 import { resolvePackageAppRunLocations } from '#worker/package-app-public-url.ts'
 import { loadPackageWasmDeniedSha256s } from './package-wasm-denylist.ts'
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
@@ -89,6 +93,8 @@ export type IsolatedLocalExecutePackageGraphRequest = {
 	code: string
 	/** Caller identity; the isolate recomputes its permissions from it. */
 	request: RequestContext | null
+	/** Declared non-exported automation handler authorized for this run only. */
+	internalAutomationHandler?: AutomationInternalHandler | null
 }
 
 export type IsolatedLocalExecutePackageGraphOutcome =
@@ -124,6 +130,7 @@ export async function serveLocalExecutePackageGraph(input: {
 	actorUserId: string | null
 	code: string
 	request: RequestContext | null
+	internalAutomationHandler?: AutomationInternalHandler | null
 }): Promise<LocalExecutePackageGraph> {
 	const { env } = input
 	const subject = { org: input.userId, actor: input.actorUserId }
@@ -134,6 +141,17 @@ export async function serveLocalExecutePackageGraph(input: {
 			graph: emptyUnsignedLocalExecutePackageGraph,
 			subject,
 		})
+	}
+	for (const specifier of imports) {
+		if (
+			specifier.includes(`/${automationInternalSpecifierMarker}/`) &&
+			specifier !== input.internalAutomationHandler?.specifier
+		) {
+			throw new LocalExecutePackageGraphError(
+				'package_import_unresolved',
+				`Import ${specifier} is an internal automation handler specifier and is only allowed for that automation's own run.`,
+			)
+		}
 	}
 
 	const cache = await resolvePackageGraphCacheKey({
@@ -164,6 +182,9 @@ export async function serveLocalExecutePackageGraph(input: {
 		baseUrl: input.baseUrl,
 		code: input.code,
 		request: input.request,
+		...(input.internalAutomationHandler
+			? { internalAutomationHandler: input.internalAutomationHandler }
+			: {}),
 	})
 	if (cache) await cachePackageGraph(env, cache, graph)
 	return await signAllowedPackageGraph(env, input.baseUrl, graph, subject)
@@ -381,6 +402,9 @@ export async function runIsolatedLocalExecutePackageGraphBuild(
 					baseUrl: request.baseUrl,
 					userId: request.userId,
 					code: request.code,
+					...(request.internalAutomationHandler
+						? { internalAutomationHandler: request.internalAutomationHandler }
+						: {}),
 				}),
 		)
 	} catch (error) {

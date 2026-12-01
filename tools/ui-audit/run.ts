@@ -14,7 +14,7 @@ import {
 	type Page,
 } from 'playwright'
 import sharp from 'sharp'
-import { readRoutes } from '../app-perf/run.ts'
+import { readRoutes } from '../app-perf/round-trip-budget.ts'
 import { playwrightCookiesFromHeader } from '../control-kody/browse.ts'
 import { sessionForOrigin } from '../control-kody/session-cookie.ts'
 import { mockupVariants } from '../mockup.ts'

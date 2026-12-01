@@ -68,7 +68,11 @@ export function emptyJobsMessage(input: {
 	filteredCount: number
 	view: AccountJobsViewFilter
 	search: string
+	page?: number
 }) {
+	if (input.totalCount === 0 && (input.page ?? 1) > 1) {
+		return 'No jobs on this page. Go back to the previous page.'
+	}
 	if (input.totalCount === 0) {
 		return 'No scheduled jobs yet. Ask Kody to add one on a saved package.'
 	}

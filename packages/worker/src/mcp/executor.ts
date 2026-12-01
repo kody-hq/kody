@@ -136,6 +136,7 @@ import { isTransientDurableObjectResetError } from '#worker/durable-object-reset
 import {
 	createDynamicWorkerBillingId,
 	createStableDynamicWorkerId,
+	dynamicWorkerRuntimeVersion,
 } from '#mcp/dynamic-worker-id.ts'
 import {
 	createEvaluationSideEffectTracker,
@@ -315,6 +316,9 @@ export type DynamicWorkerEvaluateInvocation = {
 	/** App location per package id the run may act as (see `packageContext`). */
 	packageApps?: Record<string, PackageAppRunLocation>
 	mcpServers?: Array<KodyRemoteProxyEvaluateMetadata>
+	timeoutMs?: number
+	timeoutMessage?: string
+	excludedHostname?: string
 }
 
 type DynamicWorkerEntrypoint = {
@@ -819,15 +823,19 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 				)
 			}
 			const excludedHostname = readBaseUrlHostname(input.gatewayProps.baseUrl)
-			const evaluateInvocation = resolveEvaluateInvocation(
-				providers,
-				invocation,
-			)
+			const evaluateInvocation: DynamicWorkerEvaluateInvocation = {
+				...resolveEvaluateInvocation(providers, invocation),
+				timeoutMs: input.timeout,
+				timeoutMessage: createExecutorSandboxTimeoutMessage(input.timeout),
+				excludedHostname: excludedHostname ?? '',
+			}
 			const normalizeCode = await loadNormalizeCode()
+			const normalizedCode = normalizeCode(code)
+			const shadowGlobalThis = Object.keys(modules).length === 0
 			const executorModule = createExecutorModule({
-				normalizedCode: normalizeCode(code),
+				normalizedCode,
 				providers,
-				shadowGlobalThis: Object.keys(modules).length === 0,
+				shadowGlobalThis,
 				timeoutMs: input.timeout,
 				excludedHostname,
 			})
@@ -840,20 +848,34 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 				},
 				globalOutbound: input.globalOutbound,
 			}
+			const userModules = stripKodyRuntimeModules(modules)
 			const workerId = await createStableDynamicWorkerId({
 				userId: input.gatewayProps.userId,
 				storageContext: input.gatewayProps.storageContext,
-				workerOptions,
+				runtimeVersion: dynamicWorkerRuntimeVersion,
+				workerOptions: {
+					compatibilityDate: workerOptions.compatibilityDate,
+					compatibilityFlags: workerOptions.compatibilityFlags,
+					mainModule: workerOptions.mainModule,
+					modules: {
+						...userModules,
+						[dynamicWorkerMainModule]: JSON.stringify({
+							code: normalizedCode,
+							providers: providers.map((provider) => provider.name).sort(),
+							shadowGlobalThis,
+						}),
+					},
+				},
 			})
 			input.onWorkerId?.(workerId)
 			// Unique worker days bill on user-owned inputs only, so a Kody
-			// deploy that changes the harness reloads the isolate (new
-			// LOADER id) without billing unchanged user code again that day.
+			// deploy that bumps runtimeVersion reloads the isolate without
+			// billing unchanged user code again that day.
 			const billingWorkerId = await createDynamicWorkerBillingId({
 				userId: input.gatewayProps.userId,
 				storageContext: input.gatewayProps.storageContext,
 				code,
-				userModules: stripKodyRuntimeModules(modules),
+				userModules,
 			})
 			const attributedPackageId =
 				input.packageId?.trim() ||
@@ -1406,7 +1428,7 @@ function createExecutorModule(input: {
 		'    const __logs = [];',
 		'    const __kodyRawFetchHosts = [];',
 		'    const __kodyFetchRecordFailures = { count: 0, message: null };',
-		`    const __kodyExcludedFetchHost = ${excludedHostname};`,
+		`    const __kodyExcludedFetchHost = typeof __invocation.excludedHostname === "string" ? __invocation.excludedHostname : ${excludedHostname};`,
 		...createSandboxRunFetchSource(),
 		'    const __kodyPackageMcpFactoryRef = { create: null };',
 		`    const __kodyPackageBindings = __kodyCreateSandboxPackageBindings(__kodyPackageBindingStubs, __dispatchers.${hostSideEffectProviderName} ?? null, __kodyPackageMcpFactoryRef, __kodyFetchRecordFailures);`,
@@ -1433,8 +1455,10 @@ function createExecutorModule(input: {
 		'',
 		'    let __timeoutId;',
 		'    try {',
+		`      const __timeoutMs = typeof __invocation.timeoutMs === "number" ? __invocation.timeoutMs : ${input.timeoutMs};`,
+		`      const __timeoutMessage = typeof __invocation.timeoutMessage === "string" ? __invocation.timeoutMessage : ${JSON.stringify(createExecutorSandboxTimeoutMessage(input.timeoutMs))};`,
 		'      const __timeoutPromise = new Promise((_, reject) => {',
-		`        __timeoutId = setTimeout(() => reject(new Error(${JSON.stringify(createExecutorSandboxTimeoutMessage(input.timeoutMs))})), ${input.timeoutMs});`,
+		'        __timeoutId = setTimeout(() => reject(new Error(__timeoutMessage)), __timeoutMs);',
 		'      });',
 		'      const result = await Promise.race([',
 		...userCodeInvocation,

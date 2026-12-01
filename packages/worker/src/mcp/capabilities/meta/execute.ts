@@ -27,11 +27,21 @@ import {
 } from '#mcp/tools/tool-call-context.ts'
 import {
 	abandonRunRecord,
+	beginRunRecord,
 	claimRunRecord,
 	finishRunRecord,
 	getRunRecord,
 	getRunRecordByIdempotencyKey,
 } from '#worker/run-records/service.ts'
+import {
+	executeRoutingInputFields,
+	routeExecuteForCaller,
+	type ExecuteRoutingArgs,
+} from '#worker/execution-contexts/execute-routing.ts'
+import { isExecutionContextsEnabledFor } from '#worker/execution-contexts/flag.ts'
+import { describeUserExecutionChain } from '#worker/execution-contexts/service.ts'
+import { ranOnFromMetadata } from '#worker/execution-contexts/routing.ts'
+import { defaultExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
 import {
 	runRecordMaxIdempotencyKeyLength,
 	type RunRecordHandle,
@@ -56,6 +66,8 @@ const executeOutputSchema = z.object({
 	errorDetails: z.unknown().optional(),
 	entitlement: z.unknown().optional(),
 	logs: z.array(z.unknown()),
+	warnings: z.array(z.string()).optional(),
+	ranOn: z.unknown().optional(),
 	serverTiming: z
 		.array(
 			z.object({
@@ -109,6 +121,7 @@ export const executeCapability = defineDomainCapability(
 				.describe(
 					`Optional caller-supplied idempotency key (max ${runRecordMaxIdempotencyKeyLength} chars). When set, replay a finished or in-progress run with the same key instead of starting another sandbox. Omit it for ordinary calls; those runs are still kept in Activity.`,
 				),
+			...executeRoutingInputFields,
 		}),
 		outputSchema: executeOutputSchema,
 		async handler(
@@ -118,7 +131,7 @@ export const executeCapability = defineDomainCapability(
 				responseLimit?: number
 				conversationId?: string
 				idempotencyKey?: string
-			},
+			} & ExecuteRoutingArgs,
 			ctx: CapabilityContext,
 		) {
 			const callerContext = ctx.callerContext
@@ -175,18 +188,7 @@ export const executeCapability = defineDomainCapability(
 				}
 			}
 
-			// This starts a run on Kody cloud, so it passes the same runaway brake
-			// and daily ceiling as the execute tool. The identical-call loop brake
-			// is left out: package code may repeat one call on purpose.
 			const ownerId = ownerIdFromCaller(callerContext)
-			if (callerContext.user && ownerId) {
-				await admitHostedExecuteCall({
-					env: ctx.env,
-					ownerId,
-					email: entitlementEmailForOwner(callerContext, ownerId),
-					actorUserId: walletGuardActorUserId(callerContext.request),
-				})
-			}
 
 			let claimedRunHandle: RunRecordHandle | null = null
 			const executeRunMetadata = {
@@ -250,6 +252,163 @@ export const executeCapability = defineDomainCapability(
 					}
 				}
 				claimedRunHandle = claim.handle
+			}
+
+			const actorUserId = callerContext.request?.actor?.userId ?? null
+			const executionContextsEnabled = actorUserId
+				? await isExecutionContextsEnabledFor(
+						ctx.env.APP_DB,
+						actorUserId,
+						callerContext.request?.org.id ?? null,
+					)
+				: false
+			const routingWarnings: Array<string> = []
+			if (
+				executionContextsEnabled &&
+				actorUserId &&
+				callerContext.request?.org.id &&
+				args.context?.trim() === 'cloud' &&
+				!args.requires?.length
+			) {
+				const chainSummary = await describeUserExecutionChain(ctx.env.APP_DB, {
+					orgId: callerContext.request.org.id,
+					userId: actorUserId,
+				})
+				if (chainSummary.cloudPinNotice) {
+					routingWarnings.push(chainSummary.cloudPinNotice)
+				}
+			}
+			if (
+				!claimedRunHandle &&
+				userId &&
+				(executionContextsEnabled ||
+					Boolean(
+						args.context?.trim() ||
+						args.fallback ||
+						args.requires?.length ||
+						args.chain?.length,
+					))
+			) {
+				claimedRunHandle = beginRunRecord({
+					env: ctx.env,
+					userId,
+					request: callerContext.request,
+					waitUntil: ctx.waitUntil,
+					context: {
+						surface: 'execute',
+						name: null,
+						storageId: existingStorageId,
+						idempotencyKey,
+						metadata: executeRunMetadata,
+					},
+				})
+			}
+			let routed: Awaited<ReturnType<typeof routeExecuteForCaller>>
+			try {
+				routed = await routeExecuteForCaller({
+					env: ctx.env,
+					callerContext,
+					args,
+					enabled: executionContextsEnabled,
+					runRecord: claimedRunHandle,
+					code: args.code,
+					params: args.params,
+					conversationId,
+					credentials: null,
+					waitMs: defaultExecutorTimeoutMs,
+					signal: getInboundRequestSignal(),
+				})
+			} catch (cause) {
+				if (claimedRunHandle) {
+					await abandonRunRecord({
+						env: ctx.env,
+						handle: claimedRunHandle,
+					})
+				}
+				throw cause
+			}
+			if (routed?.kind === 'cloud' && routed.metadata) {
+				Object.assign(executeRunMetadata, {
+					executionContext: routed.metadata,
+				})
+				if (claimedRunHandle) {
+					claimedRunHandle.context.metadata = {
+						...claimedRunHandle.context.metadata,
+						executionContext: routed.metadata,
+					}
+				}
+			}
+			if (routed?.kind === 'pending' || routed?.kind === 'queued') {
+				return {
+					ok: true,
+					conversationId,
+					runId: routed.runId,
+					inProgress: true,
+					status: 'running' as const,
+					ranOn: ranOnFromMetadata(routed.metadata),
+					logs: [],
+					...(routingWarnings.length > 0 ? { warnings: routingWarnings } : {}),
+				}
+			}
+			if (routed?.kind === 'ran') {
+				const content = routed.result.structuredContent ?? {}
+				const logs = Array.isArray(content.logs) ? content.logs : []
+				const ranOn = ranOnFromMetadata(routed.metadata)
+				if (routed.result.isError) {
+					const errorText =
+						typeof content.error === 'string'
+							? content.error
+							: `The run on ${routed.metadata.name ?? 'execution context'} failed.`
+					return {
+						ok: false,
+						conversationId,
+						...(claimedRunHandle ? { runId: claimedRunHandle.id } : {}),
+						error: errorText,
+						ranOn,
+						logs,
+						...(routingWarnings.length > 0
+							? { warnings: routingWarnings }
+							: {}),
+					}
+				}
+				const limitedResult = limitExecutionResultValue(
+					content.result,
+					args.responseLimit ?? defaultExecutionResponseLimitBytes,
+				)
+				return {
+					ok: true,
+					conversationId,
+					...(claimedRunHandle ? { runId: claimedRunHandle.id } : {}),
+					returnedBytes: limitedResult.returnedBytes,
+					...(limitedResult.truncated ? { truncated: true } : {}),
+					...(limitedResult.note ? { note: limitedResult.note } : {}),
+					result: limitedResult.value,
+					ranOn,
+					logs,
+					...(routingWarnings.length > 0 ? { warnings: routingWarnings } : {}),
+				}
+			}
+
+			// This run landed on Kody cloud, so it passes the same runaway brake
+			// and daily ceiling as the execute tool. The identical-call loop brake
+			// is left out: package code may repeat one call on purpose.
+			if (callerContext.user && ownerId) {
+				try {
+					await admitHostedExecuteCall({
+						env: ctx.env,
+						ownerId,
+						email: entitlementEmailForOwner(callerContext, ownerId),
+						actorUserId: walletGuardActorUserId(callerContext.request),
+					})
+				} catch (cause) {
+					if (claimedRunHandle) {
+						await abandonRunRecord({
+							env: ctx.env,
+							handle: claimedRunHandle,
+						})
+					}
+					throw cause
+				}
 			}
 
 			let result: ExecuteResult & {
@@ -347,6 +506,7 @@ export const executeCapability = defineDomainCapability(
 					}),
 					...entitlementStructuredContent(result.error),
 					logs,
+					...(routingWarnings.length > 0 ? { warnings: routingWarnings } : {}),
 					...(serverTiming ? { serverTiming } : {}),
 				}
 			}
@@ -357,6 +517,7 @@ export const executeCapability = defineDomainCapability(
 			)
 			return {
 				ok: true,
+				...(routingWarnings.length > 0 ? { warnings: routingWarnings } : {}),
 				conversationId,
 				...(runId ? { runId } : {}),
 				returnedBytes: limitedResult.returnedBytes,

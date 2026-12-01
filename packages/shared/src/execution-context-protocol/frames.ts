@@ -131,7 +131,12 @@ export type EcpGrant = {
 	 * turn it off. The daemon also requires its local policy to allow it.
 	 */
 	commands?: EcpCommandsGrant
-	limits: { timeoutMs: number; memoryMb: number; maxConcurrent: number }
+	limits: {
+		timeoutMs: number
+		timeoutMsExplicit?: boolean
+		memoryMb: number
+		maxConcurrent: number
+	}
 	payload: {
 		maxRequestBytes: number
 		maxResultBytes: number

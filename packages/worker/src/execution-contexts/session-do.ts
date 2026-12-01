@@ -13,6 +13,7 @@ import {
 	type RunDispatchState,
 } from './run-dispatch-state.ts'
 import { queuedRunState, type QueuedRunState } from './queued-run-state.ts'
+import type { AutomationInternalHandler } from './automation-settings.ts'
 import { fitAuditStrings } from './audit-detail.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { DurableObject } from 'cloudflare:workers'
@@ -134,6 +135,13 @@ export type ExecutionContextLease = {
 	 * it is. Absent means the run loaded none (ad hoc code).
 	 */
 	packages?: ExecutionContextRunPackages
+	/**
+	 * Declared non-exported automation handler this run is authorized to
+	 * import via an internal package-graph specifier, for this run only.
+	 */
+	automationHandler?: AutomationInternalHandler | null
+	/** Server-authoritative package name owning this automation run. */
+	automationPackageName?: string | null
 }
 
 export type DispatchOutcome =
@@ -1556,7 +1564,14 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		this.#assertQueuedTransition(queued.run_id, 'starting')
 		this.#dispatchingQueued.add(queued.run_id)
 		const now = Date.now()
-		const deadline = now + grant.limits.timeoutMs
+		const queuedTimeoutMs =
+			!grant.limits.timeoutMsExplicit &&
+			!lease.sharedRun &&
+			typeof request.limits?.timeoutMs === 'number' &&
+			request.limits.timeoutMs > grant.limits.timeoutMs
+				? Math.min(request.limits.timeoutMs, 15 * 60_000)
+				: grant.limits.timeoutMs
+		const deadline = now + queuedTimeoutMs
 		let dispatched: Awaited<
 			ReturnType<ExecutionContextSessionV1Base['dispatch']>
 		>
@@ -1568,7 +1583,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					acceptBy: now + queuedAcceptWindowMs,
 					grantVersion: row.grant_version,
 					limits: {
-						timeoutMs: grant.limits.timeoutMs,
+						timeoutMs: queuedTimeoutMs,
 						maxResultBytes: grant.payload.maxResultBytes,
 						memoryMb: grant.limits.memoryMb,
 					},

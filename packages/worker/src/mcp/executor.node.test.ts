@@ -810,24 +810,30 @@ test('createExecuteExecutor reuses stable dynamic worker ids until binding conte
 	expect(invocationLoader.stats).toEqual(statsFor(3, 1))
 	expect(invocationLoader.evaluations.map((entry) => entry.invocation)).toEqual(
 		[
-			{
+			expect.objectContaining({
 				params: { room: 'office' },
 				packageContext: null,
 				packageApps: {},
 				mcpServers: [],
-			},
-			{
+				timeoutMs: 90_000,
+				excludedHostname: 'heykody.dev',
+			}),
+			expect.objectContaining({
 				params: { room: 'kitchen' },
 				packageContext: null,
 				packageApps: {},
 				mcpServers: [],
-			},
-			{
+				timeoutMs: 90_000,
+				excludedHostname: 'heykody.dev',
+			}),
+			expect.objectContaining({
 				params: { room: 'office' },
 				packageContext: { packageId: 'pkg-1', kodyId: 'bot' },
 				packageApps: {},
 				mcpServers: [],
-			},
+				timeoutMs: 90_000,
+				excludedHostname: 'heykody.dev',
+			}),
 		],
 	)
 
@@ -857,7 +863,7 @@ test('createExecuteExecutor reuses stable dynamic worker ids until binding conte
 	expect(mcpStatusLoader.stats).toEqual(statsFor(2, 1))
 	const capabilities = [{ name: 'set_pin', dispatchName: 'mcphomeset_pin' }]
 	expect(mcpStatusLoader.evaluations.map((entry) => entry.invocation)).toEqual([
-		{
+		expect.objectContaining({
 			params: undefined,
 			packageContext: null,
 			packageApps: {},
@@ -872,8 +878,8 @@ test('createExecuteExecutor reuses stable dynamic worker ids until binding conte
 					capabilities,
 				},
 			],
-		},
-		{
+		}),
+		expect.objectContaining({
 			params: undefined,
 			packageContext: null,
 			packageApps: {},
@@ -888,7 +894,7 @@ test('createExecuteExecutor reuses stable dynamic worker ids until binding conte
 					capabilities,
 				},
 			],
-		},
+		}),
 	])
 })
 
@@ -1069,8 +1075,8 @@ test('a Kody harness change reloads the isolate but bills unchanged user code on
 	}
 	const env = createExecutorTestEnv(loader.loader)
 	const userModules = { 'lib.js': 'export const answer = 42' }
-	// Timeout is baked into the generated harness, so it stands in for a
-	// Kody deploy that changes executor bytes.
+	// Timeout arrives per request on evaluate(), so different timeouts
+	// reuse both the LOADER isolate and the billing worker day.
 	await runExecutor({
 		env,
 		claimWorkerDay,
@@ -1083,7 +1089,7 @@ test('a Kody harness change reloads the isolate but bills unchanged user code on
 		modules: userModules,
 		timeoutMs: 2_000,
 	})
-	expect(new Set(loader.ids).size).toBe(2)
+	expect(new Set(loader.ids).size).toBe(1)
 	expect(new Set(claimed).size).toBe(1)
 
 	await runExecutor(

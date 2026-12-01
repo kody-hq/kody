@@ -24,6 +24,7 @@
 /@{org}/-/webhooks
 /@{org}/-/memories
 /@{org}/-/activity
+/@{org}/-/waiting
 /@{org}/-/usage
 /@{org}/-/billing
 /@{org}/-/members

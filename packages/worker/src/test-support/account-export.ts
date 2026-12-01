@@ -67,6 +67,9 @@ export function createD1FromSqlite(
 		async exec(query: string) {
 			db.exec(query)
 		},
+		async batch(statements: Array<{ all: () => Promise<unknown> }>) {
+			return await Promise.all(statements.map((statement) => statement.all()))
+		},
 	} as unknown as D1Database
 }
 

@@ -4,19 +4,16 @@ import { SkillMetricsPanel } from './skill-metrics.tsx'
 import type { SkillMetrics } from '#universal/skill-metrics.ts'
 import { EntityExplainer, resolveEntityExplainer } from './entity-explainer.tsx'
 import { WorkspaceCharts } from './workspace-charts.tsx'
-import type {
-	WorkspaceRunCharts,
-	WorkspaceBilling,
-} from '#universal/workspace-charts.ts'
+import type { WorkspaceBilling } from '#universal/workspace-charts.ts'
 import type { CSSObject } from '@emotion/react'
 import type {
-	AccountActivityRunListItem,
-	AccountActivitySummary,
-} from '#app/account-activity-data.ts'
-import type { AccountJobListItem } from '#app/account-jobs-data.ts'
+	OverviewRunHistory,
+	OverviewUpcomingJob,
+} from '#app/workspace-overview-data.ts'
 import type { PublicProfilePackageItem } from '#universal/community-public-types.ts'
 import { AccountManagementShell } from './account-management-components.tsx'
 import { SiteLink } from '../components/site-link.tsx'
+import { Button } from '../components/button.tsx'
 import { RunHistoryAccessNotice } from '../components/run-history-access-notice.tsx'
 import { formatTimestamp } from '../components/local-timestamp.tsx'
 import { renderIcon } from '../components/icon.tsx'
@@ -35,20 +32,28 @@ import {
 import { colors, spacing } from '#universal/styles/tokens.ts'
 
 type OverviewData = {
-	skillMetrics: SkillMetrics
 	/** Null when the viewer lacks org-wide job:read. */
-	runHistory: {
-		charts: WorkspaceRunCharts
-		summary: AccountActivitySummary
-		runs: Array<AccountActivityRunListItem>
-	} | null
-	billing: WorkspaceBilling | null
+	runHistory: OverviewRunHistory | null
 	slug: string
 	repositories: Array<PublicProfilePackageItem>
-	upcomingJobs: Array<AccountJobListItem>
+	upcomingJobs: Array<OverviewUpcomingJob>
 }
 
-export function WorkspaceOverview({ data }: { data: OverviewData }) {
+/** `billing` and `skillMetrics` are undefined while their own reads load. */
+export function WorkspaceOverview({
+	data,
+	billing,
+	skillMetrics,
+	cardErrors,
+}: {
+	data: OverviewData
+	billing: WorkspaceBilling | null | undefined
+	skillMetrics: SkillMetrics | undefined
+	cardErrors?: {
+		billing?: { retry: () => void }
+		skills?: { retry: () => void }
+	}
+}) {
 	const explainer = resolveEntityExplainer('overview')
 	const base = `/@${encodeURIComponent(data.slug)}/-`
 	const activity = `${base}/activity?view=recent&status=all&triage=all`
@@ -134,9 +139,12 @@ export function WorkspaceOverview({ data }: { data: OverviewData }) {
 					<RunHistoryAccessNotice orgSlug={data.slug} />
 				)}
 
+				{cardErrors?.billing ? (
+					<OverviewCardError label="Billing" retry={cardErrors.billing.retry} />
+				) : null}
 				<WorkspaceCharts
 					charts={runHistory?.charts ?? null}
-					billing={data.billing}
+					billing={billing ?? null}
 					base={base}
 				/>
 				<div css={columnsCss}>
@@ -241,11 +249,22 @@ export function WorkspaceOverview({ data }: { data: OverviewData }) {
 							},
 						}}
 					>
-						<SkillMetricsPanel
-							metrics={data.skillMetrics}
-							href={`${base}/skills`}
-							compact
-						/>
+						{skillMetrics ? (
+							<SkillMetricsPanel
+								metrics={skillMetrics}
+								href={`${base}/skills`}
+								compact
+							/>
+						) : cardErrors?.skills ? (
+							<OverviewCardError
+								label="Skill reads"
+								retry={cardErrors.skills.retry}
+							/>
+						) : (
+							<section css={panelCss} aria-label="Skill reads" aria-busy="true">
+								<p css={emptyCss}>Loading skill reads…</p>
+							</section>
+						)}
 						<section css={panelCss} aria-labelledby="upcoming-jobs">
 							<div css={panelHeaderCss}>
 								<h2 id="upcoming-jobs" css={headingCss}>
@@ -388,4 +407,23 @@ const emptyCss: CSSObject = {
 	fontSize: '0.875rem',
 	color: colors.textMuted,
 	'& p': { margin: `0 0 ${spacing.sm}` },
+}
+
+function OverviewCardError({
+	label,
+	retry,
+}: {
+	label: string
+	retry: () => void
+}) {
+	return (
+		<section css={panelCss} aria-label={label} role="alert">
+			<p css={emptyCss}>
+				{label} could not load.{' '}
+				<Button type="button" variant="ghost" size="xs" onClick={retry}>
+					Try again
+				</Button>
+			</p>
+		</section>
+	)
 }
