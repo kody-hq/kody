@@ -19,9 +19,10 @@ failures first**, and a **Recent runs** view lists the last 7 days of history
   others)
 - a **Ran on** column and location filter: Kody cloud, CLI --local
   (`kody execute --local`), or one execution context. The URL param is
-  `ranOn=cloud`, `ranOn=local`, or `ranOn=<context id>`, the same links the
-  Overview **Where runs happened** rows use. A run that fell back from a context
-  finished on Kody cloud, so it shows under cloud.
+  `ranOn=cloud`, `ranOn=local`, or `ranOn=<context id>`. On Overview, the
+  **Where runs happened** Kody cloud and CLI --local rows link here with that
+  filter; execution-context rows open the context's page. A run that fell back
+  from a context finished on Kody cloud, so it shows under cloud.
 - who started each run (handle + client such as MCP, CLI, API token, schedule,
   or webhook; older rows show as unknown)
 - a detail view with captured log lines, started-by, and any triage note
