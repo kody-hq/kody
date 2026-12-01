@@ -789,3 +789,22 @@ test('findCapabilityDeclarationGaps recovers package name from package.json for 
 		{ kind: 'undeclared', path: 'src/shared.ts', names: ['secretList'] },
 	])
 })
+
+test('collectStaticKodySpecifiersFromFiles parses .ts generic arrows with filePath and collectAppEntryReachableFiles preserves package.json exports', async () => {
+	const manifest = makeManifest(
+		'@acme/ts-generic-app',
+		{ app: { entry: './src/app.ts', capabilities: [] } },
+		{ '.': './src/index.ts', './util': './src/util.ts' },
+	)
+	const files = {
+		'package.json': JSON.stringify(manifest),
+		'src/app.ts': `import { id } from 'kody:@acme/ts-generic-app/util'\nexport default { fetch: () => new Response(id('ok')) }\n`,
+		'src/util.ts': `import { helper } from 'kody:@acme/helper'\nexport const id = <T>(value: T) => (helper(), value)\n`,
+	}
+	const reachable = await collectAppEntryReachableFiles({ files })
+	expect(reachable?.reachablePaths.has('src/util.ts')).toBe(true)
+	const specifiers = await collectStaticKodySpecifiersFromFiles(
+		reachable?.reachableFiles ?? {},
+	)
+	expect(specifiers).toContain('kody:@acme/helper')
+})

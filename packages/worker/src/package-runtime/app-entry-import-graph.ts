@@ -28,9 +28,13 @@ export type AppEntryReachableFiles = {
 	reachableFiles: Record<string, string>
 }
 
+type AppEntryManifest = Pick<AuthoredPackageJson, 'kody' | 'name'> & {
+	exports?: AuthoredPackageJson['exports']
+}
+
 function parseAppEntryFromPackageJson(files: Record<string, string>): {
 	entryPoint: string
-	manifest: Pick<AuthoredPackageJson, 'kody' | 'name'>
+	manifest: AppEntryManifest
 } | null {
 	const raw = files['package.json']
 	if (typeof raw !== 'string') return null
@@ -43,6 +47,9 @@ function parseAppEntryFromPackageJson(files: Record<string, string>): {
 			manifest: {
 				name: typeof parsed.name === 'string' ? parsed.name : '',
 				kody: parsed.kody!,
+				...(parsed.exports && typeof parsed.exports === 'object'
+					? { exports: parsed.exports }
+					: {}),
 			},
 		}
 	} catch {
@@ -56,11 +63,11 @@ function parseAppEntryFromPackageJson(files: Record<string, string>): {
  */
 export function resolveAppEntryConfig(input: {
 	files: Record<string, string>
-	manifest?: Pick<AuthoredPackageJson, 'kody' | 'name'> | null
+	manifest?: AppEntryManifest | null
 	entryPoint?: string | null
 }): {
 	entryPoint: string
-	manifest: Pick<AuthoredPackageJson, 'kody' | 'name'> | null
+	manifest: AppEntryManifest | null
 } | null {
 	const explicit = input.entryPoint?.trim()
 	if (explicit) {
@@ -113,10 +120,21 @@ export async function collectAppEntryReachableFiles(input: {
 			reachableFiles: {},
 		}
 	}
+	const fallbackExports =
+		config.manifest && !config.manifest.exports
+			? parseAppEntryFromPackageJson(input.files)?.manifest.exports
+			: undefined
+	const rootManifest =
+		config.manifest && (config.manifest.exports || fallbackExports)
+			? ({
+					...config.manifest,
+					exports: config.manifest.exports ?? fallbackExports,
+				} as AuthoredPackageJson)
+			: null
 	const rootPackage =
-		config.manifest && config.manifest.name
+		rootManifest && rootManifest.name
 			? {
-					manifest: config.manifest as AuthoredPackageJson,
+					manifest: rootManifest,
 					prefix: '',
 				}
 			: null
@@ -156,7 +174,7 @@ export async function collectStaticKodySpecifiersFromFiles(
 		if (typeof source !== 'string') continue
 		let parsed: Awaited<ReturnType<typeof collectModuleImportNodes>>
 		try {
-			parsed = await collectModuleImportNodes(source)
+			parsed = await collectModuleImportNodes(source, { filePath: path })
 		} catch (error) {
 			reportHandledError('collect-static-kody-specifiers-parse', error)
 			continue

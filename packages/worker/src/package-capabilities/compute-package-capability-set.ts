@@ -558,7 +558,7 @@ async function walkNonAppDeclaredKodyDependencies(input: {
 	const queue: Array<{ manifest: AuthoredPackageJson; depth: number }> = [
 		{ manifest: input.rootManifest, depth: 0 },
 	]
-	while (queue.length > 0 && results.length < 50) {
+	while (queue.length > 0) {
 		const next = queue.shift()
 		if (!next) continue
 		for (const depName of listKodyPackageDependencyNames(
