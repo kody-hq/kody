@@ -264,12 +264,25 @@ function collectPageFindings(config: AuditConfig): PageAuditResult {
 		}
 		return false
 	}
+	// scrollWidth also counts ::before/::after decoration; only real elements
+	// spilling past the card edges are content overflow.
+	function elementsOverflow(card: Element) {
+		const box = card.getBoundingClientRect()
+		const tolerance = config.overflowTolerancePx
+		for (const element of card.querySelectorAll('*')) {
+			if (!visibleSet.has(element)) continue
+			const rect = element.getBoundingClientRect()
+			if (rect.right > box.right + tolerance) return true
+			if (rect.left < box.left - tolerance) return true
+		}
+		return false
+	}
 	for (const card of cards) {
 		const overflowX = getComputedStyle(card).overflowX
 		// Scrollers scroll on purpose; hidden or clip cards crop decoration.
 		if (overflowX !== 'visible') continue
 		const by = overflowsBy(card.scrollWidth, card.clientWidth)
-		if (by > config.overflowTolerancePx) {
+		if (by > config.overflowTolerancePx && elementsOverflow(card)) {
 			add(
 				'horizontal-overflow',
 				card,
