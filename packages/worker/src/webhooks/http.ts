@@ -27,6 +27,7 @@ import { jsonResponse } from '#worker/json-response.ts'
 import {
 	listPackageWebhooks,
 	webhookHmacVerification,
+	webhookOidcJwtVerification,
 } from '#worker/package-registry/manifest.ts'
 import { resolveSavedPackageRef } from '#worker/package-registry/repo.ts'
 import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
@@ -66,6 +67,7 @@ import {
 	storeWebhookDispatchPayload,
 } from './dispatch-payload-store.ts'
 import { collectSafeWebhookHeaders } from './headers.ts'
+import { verifyWebhookOidcJwt } from './oidc-jwt.ts'
 import {
 	buildWebhookCallerIdempotencyHashParams,
 	buildWebhookExportParams,
@@ -735,10 +737,24 @@ export async function handleWebhookIngressRequest(
 		return rejectUnauthorized('missing_delivery_id')
 	}
 
+	// A declared `oidc-jwt` scheme never falls back to URL-secret-only auth.
+	// The bearer token is read here and stays out of the export headers.
+	const oidcVerification = webhookOidcJwtVerification(declared.verification)
+	if (oidcVerification) {
+		const oidcResult = await verifyWebhookOidcJwt({
+			authorization: request.headers.get('authorization'),
+			verification: oidcVerification,
+			nowMs: Date.parse(receivedAt),
+		})
+		if (!oidcResult.ok) {
+			return rejectUnauthorized(oidcResult.error)
+		}
+	}
+
 	// A declared HMAC scheme never falls back to URL-secret-only auth.
 	// Webhooks that declare no verification are permanently supported as
-	// `{ type: 'url-secret' }`: senders like Gmail Pub/Sub and Microsoft Graph
-	// cannot sign. The log counts requests that rely on the implicit default,
+	// `{ type: 'url-secret' }`: senders like Microsoft Graph cannot sign.
+	// Permanent: the log counts requests that rely on the implicit default,
 	// even ones a later check rejects.
 	const verification = webhookHmacVerification(declared.verification)
 	let matchedHmacSource: WebhookHmacVerificationSecret['source'] | null = null
@@ -852,7 +868,12 @@ export async function handleWebhookIngressRequest(
 			? [declared.replay.deliveryIdHeader]
 			: []),
 		webhookIdempotencyKeyHeader,
-	]
+	].filter(
+		// The verified bearer token never reaches package code, even when a
+		// replay header names `Authorization`.
+		(header) =>
+			!oidcVerification || header.trim().toLowerCase() !== 'authorization',
+	)
 	const safeHeaders = collectSafeWebhookHeaders(request, extraAllowedHeaders)
 	const requestParams = buildWebhookExportParams({
 		packageKodyId: savedPackage.kodyId,

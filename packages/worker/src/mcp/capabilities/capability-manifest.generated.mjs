@@ -5732,7 +5732,7 @@ export const capabilityManifest = {
 							},
 							"includeSignature": {
 								"default": false,
-								"description": "Also list webhooks that declare an HMAC signature scheme. Totals always count them.",
+								"description": "Also list webhooks that declare an HMAC or oidc-jwt signature scheme. Totals always count them.",
 								"type": "boolean"
 							}
 						},
@@ -5779,6 +5779,11 @@ export const capabilityManifest = {
 										"minimum": 0,
 										"maximum": 9007199254740991
 									},
+									"oidc_jwt": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
 									"undeclared": {
 										"type": "integer",
 										"minimum": 0,
@@ -5804,6 +5809,7 @@ export const capabilityManifest = {
 									"implicit_url_secret",
 									"url_secret",
 									"signature",
+									"oidc_jwt",
 									"undeclared",
 									"manifest_unavailable",
 									"implicitUrlSecretOwners",
@@ -5849,6 +5855,7 @@ export const capabilityManifest = {
 												"implicit_url_secret",
 												"url_secret",
 												"signature",
+												"oidc_jwt",
 												"undeclared",
 												"manifest_unavailable"
 											]
@@ -5926,8 +5933,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminWebhookVerificationScanInput = {\n\t/** ISO 8601 lower bound for counting successful deliveries. Defaults to 30 days ago (RunLog retention). */\n\tsince?: string\n\t/** Also scan disabled (but undeleted) webhook URLs. Ingress 404s them until re-enabled. */\n\tincludeDisabled?: boolean\n\t/** Also list webhooks that declare an HMAC signature scheme. Totals always count them. */\n\tincludeSignature?: boolean\n}",
-					"outputTypeDefinition": "type AdminWebhookVerificationScanOutput = {\n\tsince: string\n\tendpointsScanned: number\n\t/** Owners whose RunLog could not be read. */\n\townersFailed: Array<string>\n\t/** True when a RunLog page cap cut an owner delivery count short. */\n\ttruncated: boolean\n\ttotals: {\n\timplicit_url_secret: number\n\turl_secret: number\n\tsignature: number\n\tundeclared: number\n\tmanifest_unavailable: number\n\timplicitUrlSecretOwners: number\n\timplicitUrlSecretDelivered: number\n}\n\tendpoints: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\tpackageKodyId: string | null\n\twebhookName: string\n\tenabled: boolean\n\tstatus: \"implicit_url_secret\" | \"url_secret\" | \"signature\" | \"undeclared\" | \"manifest_unavailable\"\n\tverification: {\n\ttype: string\n\theader: string | null\n\tsecretName: string | null\n} | null\n\t/** Successful deliveries since `since`. */\n\tdelivered: number\n\tlastDeliveredAt: string | null\n}>\n}"
+					"inputTypeDefinition": "type AdminWebhookVerificationScanInput = {\n\t/** ISO 8601 lower bound for counting successful deliveries. Defaults to 30 days ago (RunLog retention). */\n\tsince?: string\n\t/** Also scan disabled (but undeleted) webhook URLs. Ingress 404s them until re-enabled. */\n\tincludeDisabled?: boolean\n\t/** Also list webhooks that declare an HMAC or oidc-jwt signature scheme. Totals always count them. */\n\tincludeSignature?: boolean\n}",
+					"outputTypeDefinition": "type AdminWebhookVerificationScanOutput = {\n\tsince: string\n\tendpointsScanned: number\n\t/** Owners whose RunLog could not be read. */\n\townersFailed: Array<string>\n\t/** True when a RunLog page cap cut an owner delivery count short. */\n\ttruncated: boolean\n\ttotals: {\n\timplicit_url_secret: number\n\turl_secret: number\n\tsignature: number\n\toidc_jwt: number\n\tundeclared: number\n\tmanifest_unavailable: number\n\timplicitUrlSecretOwners: number\n\timplicitUrlSecretDelivered: number\n}\n\tendpoints: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\tpackageKodyId: string | null\n\twebhookName: string\n\tenabled: boolean\n\tstatus: \"implicit_url_secret\" | \"url_secret\" | \"signature\" | \"oidc_jwt\" | \"undeclared\" | \"manifest_unavailable\"\n\tverification: {\n\ttype: string\n\theader: string | null\n\tsecretName: string | null\n} | null\n\t/** Successful deliveries since `since`. */\n\tdelivered: number\n\tlastDeliveredAt: string | null\n}>\n}"
 				},
 				{
 					"name": "adminUserCreate",
@@ -79059,6 +79066,34 @@ export const capabilityManifest = {
 																"type"
 															],
 															"additionalProperties": false
+														},
+														{
+															"type": "object",
+															"properties": {
+																"type": {
+																	"type": "string",
+																	"const": "oidc-jwt"
+																},
+																"issuer": {
+																	"type": "string"
+																},
+																"jwksUrl": {
+																	"type": "string"
+																},
+																"audience": {
+																	"type": "string"
+																},
+																"email": {
+																	"type": "string"
+																}
+															},
+															"required": [
+																"type",
+																"issuer",
+																"jwksUrl",
+																"audience"
+															],
+															"additionalProperties": false
 														}
 													]
 												},
@@ -79540,7 +79575,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type WebhookListInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackageId?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkodyId?: string\n}",
-					"outputTypeDefinition": "type WebhookListOutput = {\n\twebhooks: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\tname: string\n\texport_name: string\n\tdescription: string | null\n\tresponse_mode: \"ack\" | \"sync\"\n\tinput_mode: \"request\" | \"params\"\n\trate_limit_per_minute: number\n\tverification: {\n\ttype: \"hmac-sha256\" | \"hmac-sha1\"\n\theader: string\n\tsecretName?: string\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\tsignedPayload?: \"body\" | \"timestamp.body\"\n\tprofile?: \"standard-webhooks\"\n} | {\n\ttype: \"url-secret\"\n} | null\n\treplay: {\n\ttimestampHeader?: string\n\ttimestampFormat?: \"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\"\n\ttoleranceSeconds?: number\n\tdeliveryIdHeader?: string\n} | null\n\t/** Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a secret-store name, never a value). Null when not declared. */\n\tchallenge: {\n\ttype: \"subscription-challenge\"\n\tmethod: \"GET\" | \"POST\"\n\tchallenge: {\n\tin: \"query\" | \"json\"\n\tkey: string\n}\n\twhen?: {\n\tquery?: Record<string, string | Array<string>>\n\tjson?: Record<string, string>\n}\n\tprove?: {\n\tkind: \"none\"\n} | {\n\tkind: \"verify-token\"\n\tin: \"query\"\n\tkey: string\n\tsecretName: string\n\trequired?: boolean\n} | {\n\tkind: \"hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n} | {\n\tkind: \"request-hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\ttimestampHeader: string\n\tsignatureHeader: string\n\tsignedPayload: \"v0.timestamp.body\"\n}\n\trespond: {\n\tas: \"text\"\n} | {\n\tas: \"json\"\n\tkey: string\n} | {\n\tas: \"json-hmac\"\n\tkey: string\n}\n} | null\n\t/** True when a URL secret has been minted for this webhook. */\n\tminted: boolean\n\t/** True when this webhook has a live enablement. */\n\tapproved: boolean\n\t/** Open this and click Approve to turn the webhook on. Null when approved or not minted. */\n\tapproval_url: string | null\n\t/** Webhook endpoint id when minted. Pass to rotate when several URLs share the name. Turn it off with enablementDisable. Null when not minted. */\n\tendpoint_id: string | null\n\t/** Short label when several URLs share the declared webhook name. Null when unlabeled or not minted. */\n\tinstance_label: string | null\n\t/** Opaque handle for webhookUrlApply. Null when not minted. Never a credential. */\n\thandle: string | null\n\t/** Public hostname of the ingress origin. Null when not minted. */\n\turl_host: string | null\n\tcreated_at: string | null\n\trotated_at: string | null\n\t/** ISO timestamp while the previous URL still accepts deliveries after rotate. Null when there is no live overlap. */\n\tprevious_url_active_until: string | null\n}>\n\t/** Minted URLs whose webhook name the package no longer declares. They cannot run. Remove one with webhookEndpointDelete. */\n\torphaned_endpoints: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\t/** Webhook name the URL was minted for. No longer declared. */\n\tname: string\n\t/** Pass to webhookEndpointDelete. */\n\tendpoint_id: string\n\tinstance_label: string | null\n\thandle: string\n\t/** True when an enablement is still live for this endpoint. */\n\tapproved: boolean\n\tcreated_at: string\n}>\n}"
+					"outputTypeDefinition": "type WebhookListOutput = {\n\twebhooks: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\tname: string\n\texport_name: string\n\tdescription: string | null\n\tresponse_mode: \"ack\" | \"sync\"\n\tinput_mode: \"request\" | \"params\"\n\trate_limit_per_minute: number\n\tverification: {\n\ttype: \"hmac-sha256\" | \"hmac-sha1\"\n\theader: string\n\tsecretName?: string\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\tsignedPayload?: \"body\" | \"timestamp.body\"\n\tprofile?: \"standard-webhooks\"\n} | {\n\ttype: \"url-secret\"\n} | {\n\ttype: \"oidc-jwt\"\n\tissuer: string\n\tjwksUrl: string\n\taudience: string\n\temail?: string\n} | null\n\treplay: {\n\ttimestampHeader?: string\n\ttimestampFormat?: \"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\"\n\ttoleranceSeconds?: number\n\tdeliveryIdHeader?: string\n} | null\n\t/** Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a secret-store name, never a value). Null when not declared. */\n\tchallenge: {\n\ttype: \"subscription-challenge\"\n\tmethod: \"GET\" | \"POST\"\n\tchallenge: {\n\tin: \"query\" | \"json\"\n\tkey: string\n}\n\twhen?: {\n\tquery?: Record<string, string | Array<string>>\n\tjson?: Record<string, string>\n}\n\tprove?: {\n\tkind: \"none\"\n} | {\n\tkind: \"verify-token\"\n\tin: \"query\"\n\tkey: string\n\tsecretName: string\n\trequired?: boolean\n} | {\n\tkind: \"hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n} | {\n\tkind: \"request-hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\ttimestampHeader: string\n\tsignatureHeader: string\n\tsignedPayload: \"v0.timestamp.body\"\n}\n\trespond: {\n\tas: \"text\"\n} | {\n\tas: \"json\"\n\tkey: string\n} | {\n\tas: \"json-hmac\"\n\tkey: string\n}\n} | null\n\t/** True when a URL secret has been minted for this webhook. */\n\tminted: boolean\n\t/** True when this webhook has a live enablement. */\n\tapproved: boolean\n\t/** Open this and click Approve to turn the webhook on. Null when approved or not minted. */\n\tapproval_url: string | null\n\t/** Webhook endpoint id when minted. Pass to rotate when several URLs share the name. Turn it off with enablementDisable. Null when not minted. */\n\tendpoint_id: string | null\n\t/** Short label when several URLs share the declared webhook name. Null when unlabeled or not minted. */\n\tinstance_label: string | null\n\t/** Opaque handle for webhookUrlApply. Null when not minted. Never a credential. */\n\thandle: string | null\n\t/** Public hostname of the ingress origin. Null when not minted. */\n\turl_host: string | null\n\tcreated_at: string | null\n\trotated_at: string | null\n\t/** ISO timestamp while the previous URL still accepts deliveries after rotate. Null when there is no live overlap. */\n\tprevious_url_active_until: string | null\n}>\n\t/** Minted URLs whose webhook name the package no longer declares. They cannot run. Remove one with webhookEndpointDelete. */\n\torphaned_endpoints: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\t/** Webhook name the URL was minted for. No longer declared. */\n\tname: string\n\t/** Pass to webhookEndpointDelete. */\n\tendpoint_id: string\n\tinstance_label: string | null\n\thandle: string\n\t/** True when an enablement is still live for this endpoint. */\n\tapproved: boolean\n\tcreated_at: string\n}>\n}"
 				},
 				{
 					"name": "webhookUrlMint",

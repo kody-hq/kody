@@ -29,6 +29,13 @@ export const webhookVerificationPublicSchema = z
 			profile: z.literal('standard-webhooks').optional(),
 		}),
 		z.object({ type: z.literal('url-secret') }),
+		z.object({
+			type: z.literal('oidc-jwt'),
+			issuer: z.string(),
+			jwksUrl: z.string(),
+			audience: z.string(),
+			email: z.string().optional(),
+		}),
 	])
 	.nullable()
 
