@@ -188,6 +188,15 @@ export function hopSummaryLogLine(
 			`Kody p50 ${summary.hopServerP50Ms} ms (lease ${summary.hopLeaseP50Ms ?? '-'}, access ${summary.hopAccessP50Ms ?? '-'}, account ${summary.hopAccountP50Ms ?? '-'}, dispatch ${summary.hopDispatchP50Ms ?? '-'}), wire p50 ${summary.hopWireP50Ms} ms`,
 		)
 	}
+	const slowest = (stats.samples ?? []).reduce<HopSample | undefined>(
+		(worst, sample) => (!worst || sample.ms > worst.ms ? sample : worst),
+		undefined,
+	)
+	if (slowest && (stats.samples?.length ?? 0) > 1) {
+		parts.push(
+			`slowest ${Math.round(slowest.ms)} ms (Kody ${slowest.serverMs ?? '-'}, lease ${slowest.leaseMs ?? '-'}, ${slowest.newConnection ? 'new' : 'reused'} connection)`,
+		)
+	}
 	return `${parts.join('; ')}.`
 }
 

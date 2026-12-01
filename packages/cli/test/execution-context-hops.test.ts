@@ -194,6 +194,10 @@ test('serial hops reuse one connection and the run summary splits Kody time from
 		line,
 		/Kody p50 48 ms \(lease 20, access 5, account 10, dispatch 7\)/,
 	)
+	assert.match(
+		line,
+		/slowest \d+ ms \(Kody 48, lease 20, (new|reused) connection\)/,
+	)
 })
 
 test('parseServerTimingDurations reads dur per name and keeps the first of a name', () => {
