@@ -15,7 +15,7 @@
  *
  * Lines hold ids, closed event types, and counts only (no content). A year
  * is dropped by {@link pruneRecapArchive} once that year's recap is built
- * (`recapWrappedBuiltYears`) and in any case starting March 1 of the next
+ * (`recapWrappedBuiltYears`) and in any case once eligible on March 1 of the next
  * year, so raw activity is never kept forever. Account deletion removes a subject's
  * prefixes for every year ({@link deleteRecapArchiveForSubject}).
  */
@@ -277,27 +277,30 @@ export async function archiveRecapDays(input: {
 			live.has(archiveObjectSubjectKey(object.key)),
 		)
 		const slice = writable.slice(0, budget)
-		for (const object of slice) {
-			await withDeadline(
-				{ label: 'bucket.put', timeoutMs: outboundTimeoutMs.r2 },
-				() =>
-					input.bucket.put(object.key, `${object.lines.join('\n')}\n`, {
-						httpMetadata: { contentType: 'application/x-ndjson' },
-					}),
+		const written: Array<string> = []
+		let orphaned: Array<string> = []
+		try {
+			for (const object of slice) {
+				written.push(object.key)
+				await withDeadline(
+					{ label: 'bucket.put', timeoutMs: outboundTimeoutMs.r2 },
+					() =>
+						input.bucket.put(object.key, `${object.lines.join('\n')}\n`, {
+							httpMetadata: { contentType: 'application/x-ndjson' },
+						}),
+				)
+			}
+		} finally {
+			const stillLive = await liveArchiveSubjectKeys(input.env.APP_DB, written)
+			orphaned = written.filter(
+				(key) => !stillLive.has(archiveObjectSubjectKey(key)),
 			)
-		}
-		const stillLive = await liveArchiveSubjectKeys(
-			input.env.APP_DB,
-			slice.map((object) => object.key),
-		)
-		const orphaned = slice
-			.filter((object) => !stillLive.has(archiveObjectSubjectKey(object.key)))
-			.map((object) => object.key)
-		if (orphaned.length > 0) {
-			await withDeadline(
-				{ label: 'bucket.delete', timeoutMs: outboundTimeoutMs.r2 },
-				() => input.bucket.delete(orphaned),
-			)
+			if (orphaned.length > 0) {
+				await withDeadline(
+					{ label: 'bucket.delete', timeoutMs: outboundTimeoutMs.r2 },
+					() => input.bucket.delete(orphaned),
+				)
+			}
 		}
 		budget -= slice.length
 		result.objectsWritten += slice.length - orphaned.length

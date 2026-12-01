@@ -255,3 +255,23 @@ test('archive removes what it just wrote when the subject is deleted mid-run', a
 		[...objects.keys()].filter((key) => key.startsWith('recap-raw/')),
 	).toEqual([orgKey])
 })
+
+test('archive still removes a deleted subject object when a later put fails', async () => {
+	const { sqlite, db } = seedArchiveSubjects()
+	const { bucket, objects } = memoryBucket()
+	const put = bucket.put.bind(bucket)
+	bucket.put = (async (key: string, value: string) => {
+		if (key === personKey) throw new Error('r2 down')
+		const written = await put(key, value)
+		sqlite
+			.prepare(`UPDATE orgs SET deleting_at = '2026-01-03' WHERE id = 'org-1'`)
+			.run()
+		return written
+	}) as RecapArchiveBucket['put']
+	await expect(
+		archiveRecapDays({ env: { APP_DB: db }, bucket, now: archiveNow }),
+	).rejects.toThrow('r2 down')
+	expect(
+		[...objects.keys()].filter((key) => key.startsWith('recap-raw/')),
+	).toEqual([])
+})
