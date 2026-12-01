@@ -172,6 +172,34 @@ const linkedPathPattern = /(^|\/)\.__kody_linked__\//
 const kodyModuleMarkerPattern = /__kody_(?:virtual|linked)__/i
 const platformModuleMarkerPattern = /__kody_virtual__/i
 const boundCreatorPrefix = '__kodyCreatePackageBound'
+
+/**
+ * `readOnlyPackageStorage` is the storage creator with `{ readOnly: true }`
+ * (minifiers write `!0`). Only that exact literal may follow the id.
+ */
+function isReadOnlyStorageOptions(node: AstNode | undefined) {
+	if (node?.type !== 'ObjectExpression') return false
+	const properties = node.properties as Array<AstNode>
+	if (properties.length !== 1) return false
+	const [property] = properties
+	if (property?.type !== 'ObjectProperty' || property.computed) return false
+	const key = property.key as AstNode
+	const keyName =
+		key.type === 'Identifier'
+			? key.name
+			: key.type === 'StringLiteral'
+				? key.value
+				: null
+	if (keyName !== 'readOnly') return false
+	const value = property.value as AstNode
+	if (value.type === 'BooleanLiteral') return value.value === true
+	return (
+		value.type === 'UnaryExpression' &&
+		value.operator === '!' &&
+		(value.argument as AstNode).type === 'NumericLiteral' &&
+		(value.argument as AstNode).value === 0
+	)
+}
 const preBindingRepairNames = [
 	'__kodyPreBindingBoundFetch',
 	'__kodyPreBindingBoundKody',
@@ -335,7 +363,11 @@ async function inspectUploadedModule(input: { source: string; label: string }) {
 		}
 		allowedCreatorNodes.add(callee)
 		const args = node.arguments as Array<AstNode>
-		const literal = args.length === 1 ? readPlainLiteral(args[0]) : null
+		const literal =
+			args.length === 1 ||
+			(args.length === 2 && isReadOnlyStorageOptions(args[1]))
+				? readPlainLiteral(args[0])
+				: null
 		boundIds.push(literal?.value ?? null)
 	}
 
