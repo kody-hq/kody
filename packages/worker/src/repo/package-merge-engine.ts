@@ -6,6 +6,7 @@ import {
 import { diffCredentialNeedsForPublish } from '#worker/credentials/credential-needs-approval.ts'
 import { notePackageAppPublishRequester } from '#worker/package-runtime/package-app-authority.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
+import { resolvePackageMergeRequest } from '#worker/package-capabilities/merge-requests-repo.ts'
 import type { EntitySourceRow, RepoExternalPublishResult } from './types.ts'
 import {
 	buildArtifactsGitAuth,
@@ -559,6 +560,20 @@ export async function runPackageMergeEngine(input: {
 			}
 		}
 		throw new Error(publishResult.message)
+	}
+
+	const requestResolved = await resolvePackageMergeRequest(input.env.APP_DB, {
+		id: request.requestId,
+		packageId: request.packageId,
+		ownerUserId: request.ownerUserId,
+		status: 'merged',
+		resolvedByUserId: request.mergerUserId,
+		mergedCommit: candidateCommit,
+	})
+	if (!requestResolved) {
+		throw new Error(
+			'Merge request could not be resolved after publishing; its topic branch was kept.',
+		)
 	}
 
 	let branchKeptNewerCommits = false

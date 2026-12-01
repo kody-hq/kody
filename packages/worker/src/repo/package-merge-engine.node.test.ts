@@ -24,6 +24,7 @@ const mockModule = vi.hoisted(() => {
 			userId: 'org-1',
 			lockedAt: null as string | null,
 		})),
+		resolvePackageMergeRequest: vi.fn(async () => true),
 		pushPackageRef: vi.fn(
 			async (input: {
 				ref: string
@@ -106,6 +107,10 @@ vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageById: (...args: Array<unknown>) =>
 		callMock(mockModule.getSavedPackageById, args),
+}))
+vi.mock('#worker/package-capabilities/merge-requests-repo.ts', () => ({
+	resolvePackageMergeRequest: (...args: Array<unknown>) =>
+		callMock(mockModule.resolvePackageMergeRequest, args),
 }))
 vi.mock('./artifacts.ts', () => ({
 	buildArtifactsGitAuth: (...args: Array<unknown>) =>
@@ -409,6 +414,46 @@ test('failed finalize can retry from the merged main commit and records merger a
 	)
 	expect(mockModule.refs.has('refs/heads/agent/change')).toBe(false)
 	expect(mockModule.refs.has('refs/heads/kody/merge/mr-1')).toBe(false)
+})
+
+test('merge resolves the request before deleting its topic branch', async () => {
+	const env = { APP_DB: {} } as Env
+	mockModule.resolvePackageMergeRequest.mockClear()
+	const result = await runPackageMergeEngine({
+		env,
+		request: baseRequest,
+		publish: async ({ beforeFinalize, commit }) => {
+			await beforeFinalize()
+			return {
+				status: 'published',
+				previous_commit: 'base-1',
+				published_commit: commit,
+				manifest: {} as never,
+				checks: [],
+			} as never
+		},
+	})
+
+	expect(result).toMatchObject({ status: 'merged', merged_commit: 'merge-1' })
+	expect(mockModule.resolvePackageMergeRequest).toHaveBeenCalledWith(
+		env.APP_DB,
+		expect.objectContaining({
+			id: 'mr-1',
+			packageId: 'package-1',
+			ownerUserId: 'org-1',
+			status: 'merged',
+			mergedCommit: 'merge-1',
+		}),
+	)
+	const topicDeletionIndex = mockModule.pushPackageRef.mock.calls.findIndex(
+		([push]) => push.delete && push.remoteRef === 'refs/heads/agent/change',
+	)
+	expect(topicDeletionIndex).toBeGreaterThanOrEqual(0)
+	expect(
+		mockModule.resolvePackageMergeRequest.mock.invocationCallOrder[0],
+	).toBeLessThan(
+		mockModule.pushPackageRef.mock.invocationCallOrder[topicDeletionIndex]!,
+	)
 })
 
 test('merge keeps a topic branch that advanced after the reviewed head', async () => {

@@ -221,6 +221,7 @@ vi.mock('#worker/orgs/owner-emails.ts', () => ({
 }))
 
 const {
+	getPackageMergeRequestForPackage,
 	mergePackageMergeRequest,
 	openPackageMergeRequest,
 	rejectPackageMergeRequest,
@@ -370,6 +371,24 @@ test('merge request lookup is scoped to the requested package', async () => {
 		}),
 	).rejects.toMatchObject({ code: 'not_found' })
 	expect(mockModule.mergePackageRequest).not.toHaveBeenCalled()
+})
+
+test('live request does not close while its hidden merge ref exists', async () => {
+	mockModule.listArtifactServerRefs.mockResolvedValue([
+		{ ref: 'refs/heads/kody/merge/mr-1', oid: 'merge-1' },
+	])
+
+	const result = await getPackageMergeRequestForPackage({
+		env: testEnv(),
+		ownerUserId: 'owner-1',
+		packageId: 'package-1',
+		actorUserId: 'owner-1',
+		requestId: 'mr-1',
+	})
+
+	expect(result.status).toBe('open')
+	expect(mockModule.resolvePackageMergeRequest).not.toHaveBeenCalled()
+	expect(mockModule.refreshPackageMergeRequestHead).not.toHaveBeenCalled()
 })
 
 test('publishers may reject while an opener may close their own request', async () => {

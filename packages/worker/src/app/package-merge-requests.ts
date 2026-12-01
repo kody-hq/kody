@@ -532,6 +532,10 @@ async function liveRequestWithRefs(input: {
 	const branchRef = `refs/heads/${input.request.branch}`
 	const branch = input.refs.find((ref) => ref.ref === branchRef)
 	if (!branch?.oid) {
+		const mergeRef = `refs/heads/kody/merge/${input.request.id}`
+		if (input.refs.some((ref) => ref.ref === mergeRef && ref.oid)) {
+			return input.request
+		}
 		await resolvePackageMergeRequest(input.env.APP_DB, {
 			id: input.request.id,
 			packageId: input.request.packageId,
