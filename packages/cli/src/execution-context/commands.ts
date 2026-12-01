@@ -238,8 +238,9 @@ async function runCommand(
 		confirm: input.values.json ? null : terminalConfirm(),
 		...input.service,
 	}
-	// Remove when: no installed service unit still passes --max-concurrent
-	// (units from CLI 3.57.0 and older; `kody daemon install` rewrites them).
+	// Remove when: nothing still passes --max-concurrent to `kody daemon`:
+	// service units from CLI 3.57.0 and older (`kody daemon install` rewrites
+	// them) and 3.57.0-or-older supervisors relaunching an updated CLI.
 	const ignoredMaxConcurrent = input.values.maxConcurrent !== undefined
 	if (ignoredMaxConcurrent && !(input.command === 'daemon' && !sub)) {
 		throw new Error(
