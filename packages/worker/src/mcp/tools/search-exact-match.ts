@@ -90,8 +90,8 @@ function isClearHybridWinner(
  * very likely exactly what was searched for. Every mark must also cover the
  * query words ({@link coversQueryTokens}).
  * - Jev ran: every match Jev marked `exactMatch` qualifies (any entity kind).
- * - Jev skipped on a clear winner: only the hybrid top hit, and only when it
- *   leads by {@link confidentMatchMinHybridGap}.
+ * - Jev skipped on a small pool or clear winner: only the hybrid top hit, and
+ *   only when it leads by {@link confidentMatchMinHybridGap} (or is the sole hit).
  */
 export function selectExactMatchEntities(input: {
 	query: string

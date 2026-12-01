@@ -16,9 +16,9 @@ export const confidentMatchMinJevScore = 2.5
 export const confidentMatchMinJevConfidence = 0.6
 
 /**
- * When Jev skips on a clear winner, the hybrid top hit counts as an exact
- * match only when it leads the runner-up by at least this `final` gap (the
- * same floor that lets a mixed-kind view skip Jev).
+ * When Jev skips on a small pool or clear winner, the hybrid top hit counts as
+ * an exact match only when it leads the runner-up by at least this `final` gap
+ * (the same floor that lets a mixed-kind view skip Jev).
  */
 export const confidentMatchMinHybridGap = 0.25
 export const maxRelatedCapabilityOperations = 20
