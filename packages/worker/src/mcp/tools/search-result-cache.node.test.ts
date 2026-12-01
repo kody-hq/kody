@@ -226,8 +226,11 @@ test('package rows are reused for an unchanged catalog and rebuilt when it chang
 		...input,
 		records: [record('resend')],
 	})
-	expect(second).toBe(first)
 	expect(build).toHaveBeenCalledTimes(1)
+	// Each search gets its own row objects (ranking writes hydrated exports
+	// onto them) that share the memoized source load.
+	expect(second.rows[0]).not.toBe(first.rows[0])
+	expect(second.rows[0]!.hydrate).toBe(first.rows[0]!.hydrate)
 
 	await loadCachedSearchPackageRows({
 		...input,

@@ -54,8 +54,12 @@ export async function loadCachedSearchPackageRows(input: {
 		cacheKey: [input.ownerId, input.baseUrl, catalogVersion].join('\n'),
 		create: input.build,
 	})
-	packageCatalogVersionByRows.set(result.rows, catalogVersion)
-	return result
+	// Ranking writes hydrated exports and READMEs onto the rows it reads.
+	// Hand out shallow copies so those writes stay in this search; the
+	// memoized `hydrate` source load is still shared.
+	const rows = result.rows.map((row) => ({ ...row }))
+	packageCatalogVersionByRows.set(rows, catalogVersion)
+	return { ...result, rows }
 }
 
 /**
@@ -88,6 +92,8 @@ export async function searchCatalogVersion(input: {
 export type RankedSearchCacheScope = {
 	personId: string
 	orgId: string
+	/** Ranking owner (personal or team); routes may rank for different owners. */
+	ownerId: string
 	query: string
 	limit: number
 	domain: string | null
@@ -102,6 +108,7 @@ export function rankedSearchCacheKey(scope: RankedSearchCacheScope): string {
 	return JSON.stringify([
 		scope.personId,
 		scope.orgId,
+		scope.ownerId,
 		scope.query,
 		scope.limit,
 		scope.domain,
@@ -126,6 +133,12 @@ export async function readRankedSearchResult(
 		candidateGenerationMs: 0,
 		rerankingMs: 0,
 	}
+	// No model call ran for this response.
+	const jevRerank = copy.telemetry.jevRerank
+	if (jevRerank) {
+		jevRerank.aiCallCount = 0
+		jevRerank.usage = { inputTokens: null, outputTokens: null }
+	}
 	return copy
 }
 
@@ -145,7 +158,9 @@ export function writeRankedSearchResult(
 	let copy: SearchUnifiedResult
 	try {
 		copy = structuredClone(result)
-	} catch {
+	} catch (error: unknown) {
+		// The next identical search ranks again instead of hitting the cache.
+		console.warn('search-ranked-result-cache-write-failed', error)
 		return
 	}
 	rankedSearchResultCache.set(key, Promise.resolve(copy))

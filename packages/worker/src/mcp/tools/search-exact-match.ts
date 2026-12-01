@@ -70,7 +70,14 @@ export function selectExactMatchEntities(input: {
 	} else {
 		const [top, second] = input.matches
 		const topScore = finalScoreForMatch(input.rankedCandidates, top)
-		const secondScore = finalScoreForMatch(input.rankedCandidates, second)
+		// The runner-up comes from the full ranked pool, not the returned
+		// page, so `limit: 1` cannot hide a tie.
+		const secondScore =
+			finalScoreForMatch(input.rankedCandidates, second) ??
+			input.rankedCandidates.find(
+				(entry) => entry.match !== top && entry.type !== 'domain',
+			)?.scoreComponents.final ??
+			null
 		if (
 			top &&
 			top.type !== 'domain' &&

@@ -860,10 +860,7 @@ export async function rerankSearchCandidatesWithJev(input: {
 	if (input.offline) return emptyResult('skipped-offline', attempted)
 
 	const necessity = evaluateJevSearchNecessity(
-		hybridCandidates.slice(
-			0,
-			Math.max(input.limit, jevSearchNecessityViewSize),
-		),
+		hybridCandidates.slice(0, jevSearchNecessityViewSize),
 	)
 	if (!necessity.run) return emptyResult(necessity.outcome)
 

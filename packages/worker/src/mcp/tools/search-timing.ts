@@ -56,8 +56,9 @@ export function toSearchServerTiming(input: {
 
 /**
  * Exclusive tiles that partition search wall clock. Overlapping detail
- * phases (memory, candidate plugins) are published beside
- * these and must not be summed into `exclusiveMs`.
+ * phases (memory, candidate plugins, and the first-search stamp,
+ * onboarding notice, and Waiting nudges that run beside ranking) are
+ * published beside these and must not be summed into `exclusiveMs`.
  */
 export const searchExclusivePhaseKeys = [
 	'rateLimitMs',
@@ -65,9 +66,6 @@ export const searchExclusivePhaseKeys = [
 	'identityResolutionMs',
 	'loadAndRankMs',
 	'entityResolveMs',
-	'firstSearchStampMs',
-	'onboardingNoticeMs',
-	'waitingItemsMs',
 	'appStartersMs',
 	'formattingMs',
 ] as const satisfies ReadonlyArray<keyof SearchPhaseTimings>

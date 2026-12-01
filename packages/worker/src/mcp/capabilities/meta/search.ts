@@ -96,6 +96,12 @@ const searchOutputSchema = z.object({
 			'Execution-context notices that are new or changed since you last saw them (same shape as execute `notices`).',
 		),
 	guidance: z.string().optional(),
+	exactMatchEntities: z
+		.array(z.string())
+		.optional()
+		.describe(
+			'With search-confident-match-detail on: entity refs Jev judged very likely exactly what was searched for. Pass one to search({ entity }) for its full detail.',
+		),
 	memories: memoryResultSchema.optional(),
 	telemetry: z
 		.object({
@@ -255,6 +261,9 @@ export const searchCapability = defineDomainCapability(
 				...(contextNotices.length > 0 ? { notices: contextNotices } : {}),
 				...(execution.capabilityGuidance
 					? { guidance: execution.capabilityGuidance }
+					: {}),
+				...(execution.result.exactMatchEntities?.length
+					? { exactMatchEntities: execution.result.exactMatchEntities }
 					: {}),
 				...(execution.memorySettlement.memories
 					? {

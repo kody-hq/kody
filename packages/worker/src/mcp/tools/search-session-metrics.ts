@@ -3,8 +3,9 @@
  * the flag cohort of the session's ranked search:
  *
  * - `search_calls_per_session`: search calls (ranked and entity detail) in
- *   one conversation. Written on each MCP search point as double19, with the
- *   cohort in blob6.
+ *   one conversation. Each MCP search point carries the running count as
+ *   double19 and the cohort in blob6; a session's first call has
+ *   double19 = 1, so calls divided by first calls is the per-session mean.
  * - `search_followup_entity_lookups`: a `search({ entity })` in the same
  *   conversation after a ranked `search({ query })`. Written as blob9
  *   (`followup`) on the entity point, and as the observe-only usage event
@@ -14,7 +15,7 @@
  * ```sql
  * SELECT blob6 AS cohort,
  *   SUM(_sample_interval * IF(blob9 = 'followup', 1, 0)) AS search_followup_entity_lookups,
- *   avg(double19) AS search_calls_per_session
+ *   SUM(_sample_interval) / SUM(_sample_interval * IF(double19 = 1, 1, 0)) AS search_calls_per_session
  * FROM kody_mcp_search_events
  * WHERE timestamp > NOW() - INTERVAL '7' DAY AND double19 > 0
  * GROUP BY cohort

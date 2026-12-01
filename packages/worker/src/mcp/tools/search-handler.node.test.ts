@@ -492,6 +492,14 @@ test('ranked search returns results without waiting the full onboarding notice w
 			query: 'search docs',
 			conversationId: 'conv-onboarding-budget',
 		})
+		for (
+			let tick = 0;
+			tick < 50 && !mockModule.buildOnboardingSearchNotice.mock.calls.length;
+			tick += 1
+		) {
+			await vi.advanceTimersByTimeAsync(0)
+		}
+		expect(mockModule.buildOnboardingSearchNotice).toHaveBeenCalled()
 		await vi.advanceTimersByTimeAsync(SEARCH_ONBOARDING_NOTICE_BUDGET_MS)
 		const response = await pending
 		expect(response.isError).toBeUndefined()
@@ -1217,7 +1225,7 @@ test('search tool batch sends repeated guide metadata once so requested sections
 	])
 })
 
-test('ranked search starts Waiting and onboarding beside ranking instead of after it', async () => {
+test('ranked search starts Waiting beside ranking and the onboarding stamp only after ranking succeeds', async () => {
 	vi.clearAllMocks()
 	consoleWarn.mockImplementation(() => {})
 	mockModule.deriveWaitingItemsForStableUser.mockResolvedValue([])
@@ -1240,10 +1248,11 @@ test('ranked search starts Waiting and onboarding beside ranking instead of afte
 	})
 	await vi.waitFor(() => {
 		expect(mockModule.deriveWaitingItemsForStableUser).toHaveBeenCalled()
-		expect(mockModule.buildOnboardingSearchNotice).toHaveBeenCalled()
 	})
+	expect(mockModule.buildOnboardingSearchNotice).not.toHaveBeenCalled()
 	releaseRegistry()
 	const response = await pending
 	expect(response.isError).toBeUndefined()
+	expect(mockModule.buildOnboardingSearchNotice).toHaveBeenCalled()
 	expect(resultOf(response).matches.length).toBeGreaterThan(0)
 })

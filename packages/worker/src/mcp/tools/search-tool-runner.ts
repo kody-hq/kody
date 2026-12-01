@@ -144,8 +144,9 @@ async function stampFirstSearchIfAuthenticated(
 	// the same request, and waitUntil would leave first_search_at unset so
 	// the notice still says Step 2 is left after this search completed it.
 	try {
-		const claimed = await stampFirstSearch(db, { stableUserId: userId }, env)
-		if (!claimed) return
+		// Resolves false when first_search_at was already set (it only
+		// refreshes last_active_at then), so either way today is covered.
+		await stampFirstSearch(db, { stableUserId: userId }, env)
 		firstSearchStampedDayByUserId.delete(userId)
 		firstSearchStampedDayByUserId.set(userId, today)
 		if (firstSearchStampedDayByUserId.size > maxFirstSearchStampedUsers) {
@@ -303,9 +304,11 @@ async function runSearchToolWithoutGuestBlock(input: {
 	const searchSpan = async (signal: AbortSignal) => {
 		const query = trimmedQuery
 		if (!args.entity) {
-			// Nudges run beside ranking under their own budgets so they never
-			// add to the ranked answer. The stamp is still awaited (before the
-			// onboarding notice reads it) so first_search_at always lands.
+			// Waiting runs beside ranking under its own budget. The stamp and
+			// onboarding notice start once ranking succeeds (a rejected search
+			// must not complete onboarding) and overlap exact-match detail. The
+			// stamp is still awaited before the notice reads it, so
+			// first_search_at always lands.
 			const onboardingNoticeConversationIds = Array.isArray(
 				statefulAgent.state?.onboardingNoticeConversationIds,
 			)
@@ -322,33 +325,34 @@ async function runSearchToolWithoutGuestBlock(input: {
 				personOwnerId !== null &&
 				!withinNoticeCooldown &&
 				!onboardingNoticeConversationIds.includes(conversationId)
-			const stampAndOnboardingPromise = (async () => {
-				const stampStart = performance.now()
-				await stampFirstSearchIfAuthenticated(env, personOwnerId)
-				endToEndPhaseTimings.firstSearchStampMs = elapsedMs(stampStart)
-				const onboardingStart = performance.now()
-				try {
-					if (!considerOnboardingNotice) return null
-					const settlement = await settleWithBudget(
-						buildOnboardingSearchNotice({
-							env,
-							userId: personalOrgOwnerId ?? personOwnerId,
-							personId: personOwnerId,
-							baseUrl,
-						}),
-						SEARCH_ONBOARDING_NOTICE_BUDGET_MS,
-					)
-					if (settlement.timedOut) {
-						endToEndPhaseTimings.onboardingNoticeTimedOut = true
+			const startStampAndOnboarding = () =>
+				(async () => {
+					const stampStart = performance.now()
+					await stampFirstSearchIfAuthenticated(env, personOwnerId)
+					endToEndPhaseTimings.firstSearchStampMs = elapsedMs(stampStart)
+					const onboardingStart = performance.now()
+					try {
+						if (!considerOnboardingNotice) return null
+						const settlement = await settleWithBudget(
+							buildOnboardingSearchNotice({
+								env,
+								userId: personalOrgOwnerId ?? personOwnerId,
+								personId: personOwnerId,
+								baseUrl,
+							}),
+							SEARCH_ONBOARDING_NOTICE_BUDGET_MS,
+						)
+						if (settlement.timedOut) {
+							endToEndPhaseTimings.onboardingNoticeTimedOut = true
+						}
+						return settlement.ok ? settlement.value : null
+					} finally {
+						endToEndPhaseTimings.onboardingNoticeMs = elapsedMs(onboardingStart)
 					}
-					return settlement.ok ? settlement.value : null
-				} finally {
-					endToEndPhaseTimings.onboardingNoticeMs = elapsedMs(onboardingStart)
-				}
-			})().catch((error: unknown) => {
-				reportHandledError('search-tool-onboarding-notice', error)
-				return null
-			})
+				})().catch((error: unknown) => {
+					reportHandledError('search-tool-onboarding-notice', error)
+					return null
+				})
 			const mayInjectWaiting =
 				personOwnerId !== null &&
 				trimmedQuery.length > 0 &&
@@ -395,6 +399,7 @@ async function runSearchToolWithoutGuestBlock(input: {
 			warnings = execution.warnings
 			Object.assign(endToEndPhaseTimings, execution.phaseTimings)
 			signal.throwIfAborted()
+			const stampAndOnboardingPromise = startStampAndOnboarding()
 			const exactMatchDetailStart = performance.now()
 			const exactMatchDetailsPromise = resolveExactMatchDetails({
 				entities: execution.result.exactMatchEntities ?? [],
@@ -924,10 +929,14 @@ async function runSearchToolWithoutGuestBlock(input: {
 			mode: 'list',
 			durationMs: timing.durationMs,
 			phaseTimings,
-			...observeSearchMetrics(
-				'ranked',
-				execution.phaseTimings.confidentMatchDetail === true,
-			),
+			// Domain browse and exact package identity never rank (no Jev
+			// telemetry), so they are not ranked searches for the metrics.
+			...(jevTelemetry
+				? observeSearchMetrics(
+						'ranked',
+						execution.phaseTimings.confidentMatchDetail === true,
+					)
+				: {}),
 			task: execution.result.intent.task.name,
 			intentConfidence: execution.result.intent.confidence,
 			responseTrimmed: result.telemetry?.responseTrimmed ?? false,

@@ -272,6 +272,7 @@ export async function executeSearchList(
 			? rankedSearchCacheKey({
 					personId,
 					orgId: input.callerContext.request?.org.id ?? input.userId,
+					ownerId: input.userId,
 					query: normalizedQuery,
 					limit: input.limit,
 					domain: domainFilter ?? null,
