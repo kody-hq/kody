@@ -53,18 +53,21 @@ export function coversQueryTokens(
 ): boolean {
 	const queryTokens = extractMeaningfulSearchTokens(query)
 	if (queryTokens.length === 0) return false
-	const itemTokens = new Set(
-		extractSearchTokens(
-			[
-				candidate.id,
-				candidate.title,
-				...candidate.searchFields,
-				...(candidate.identityFields ?? []),
-			].join(' '),
-		).flatMap(tokenForms),
+	const itemTokens = extractSearchTokens(
+		[
+			candidate.id,
+			candidate.title,
+			...candidate.searchFields,
+			...(candidate.identityFields ?? []),
+		].join(' '),
 	)
-	return queryTokens.every((token) =>
-		tokenForms(token).some((form) => itemTokens.has(form)),
+	const itemWords = new Set(itemTokens)
+	const itemSingulars = new Set(itemTokens.flatMap(tokenForms))
+	// One side must be a form of the other word, so states never meets stats.
+	return queryTokens.every(
+		(token) =>
+			itemSingulars.has(token) ||
+			tokenForms(token).some((form) => itemWords.has(form)),
 	)
 }
 

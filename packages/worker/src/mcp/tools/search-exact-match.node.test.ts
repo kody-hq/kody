@@ -266,3 +266,21 @@ test('regular plurals match the singular keyword', () => {
 		}),
 	).toEqual(['capability:storageQuery'])
 })
+
+test('different words that share a stem do not cover each other', () => {
+	const stats = candidate(
+		capabilityMatch('buildStats'),
+		0.9,
+		'Show build stats',
+	)
+	const runnerUp = candidate(packageMatch('notion', './pages'), 0.2)
+	expect(
+		selectExactMatchEntities({
+			query: 'build states',
+			matches: [stats.match, runnerUp.match],
+			rankedCandidates: [stats, runnerUp],
+			hybridCandidates: [stats, runnerUp],
+			jevOutcome: 'skipped-clear-winner',
+		}),
+	).toEqual([])
+})
