@@ -408,9 +408,9 @@ export const accountUserOwnedR2Surfaces: ReadonlyArray<UserOwnedR2Surface> = [
 		keyTemplate: 'recap-raw/v1/{year}/{user|org}/{subjectId}/{day}.ndjson',
 		export: 'exclude',
 		excludeReason:
-			'Short-lived correction buffer of hourly activity counts (ids, event types, counts; no content) kept only for the current calendar year and removed by April 1 of the next year; the export includes the recap_monthly_rollups rows built from it.',
+			'Short-lived correction buffer of hourly activity counts (ids, event types, counts; no content) kept only for the current calendar year and pruned from March 1 of the next year at the latest; the export includes the recap_monthly_rollups rows built from it.',
 		notes:
-			'Written by the recap_rollups lane. Account deletion and org hard purge delete every year prefix for the id (deleteRecapArchiveForSubject); the lane prunes a year once its recap is built, starting March 1 of the next year at the latest so it is gone by April 1.',
+			'Written by the recap_rollups lane. Account deletion and org hard purge delete every year prefix for the id (deleteRecapArchiveForSubject); the lane prunes a year once its recap is built, starting March 1 of the next year at the latest.',
 	},
 ] as const
 

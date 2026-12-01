@@ -1,5 +1,10 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import {
+	createMigratedDb,
+	insertTestUser,
+} from '#worker/test-support/account-export.ts'
+import {
+	archiveRecapDays,
 	buildRecapArchiveObjects,
 	deleteRecapArchiveForSubject,
 	isRecapArchiveYearPrunable,
@@ -8,6 +13,13 @@ import {
 	type RecapArchiveBucket,
 } from './recap-archive.ts'
 import type { RecapActivityRow } from './recap-rollups-build.ts'
+import { queryRecapActivity } from './recap-rollups.ts'
+import type * as recapRollups from './recap-rollups.ts'
+
+vi.mock('./recap-rollups.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof recapRollups>()),
+	queryRecapActivity: vi.fn(),
+}))
 
 function memoryBucket(initial: Array<string> = []) {
 	const objects = new Map<string, string>(initial.map((key) => [key, '']))
@@ -162,4 +174,84 @@ test('account deletion removes every person and org object for the id only', asy
 	expect(
 		await deleteRecapArchiveForSubject({ bucket, subjectId: '../x' }),
 	).toBe(0)
+})
+
+function seedArchiveSubjects() {
+	const migrated = createMigratedDb()
+	insertTestUser(migrated.sqlite, {
+		id: 1,
+		username: 'user-a',
+		stableUserId: 'person-1',
+	})
+	migrated.sqlite
+		.prepare(
+			`INSERT INTO orgs (id, slug, plan, created_at, updated_at)
+			VALUES ('org-1', 'org-one', 'free', '2026-01-01', '2026-01-01')`,
+		)
+		.run()
+	vi.mocked(queryRecapActivity).mockImplementation(async (_env, window) =>
+		window.start.startsWith('2026-01-01')
+			? ['person-1', 'person-gone'].map((actorUserId) => ({
+					orgId: 'org-1',
+					actorUserId,
+					eventType: 'search' as const,
+					hour: '2026-01-01T09',
+					packageId: '',
+					entityId: '',
+					count: 1,
+				}))
+			: [],
+	)
+	return migrated
+}
+
+const archiveNow = new Date('2026-01-03T00:40:00Z')
+const orgKey = 'recap-raw/v1/2026/org/org-1/2026-01-01.ndjson'
+const personKey = 'recap-raw/v1/2026/user/person-1/2026-01-01.ndjson'
+
+test('archive skips deleted subjects and resumes by key when the subject list shrinks', async () => {
+	const { sqlite, db } = seedArchiveSubjects()
+	const { bucket, objects } = memoryBucket()
+	const env = { APP_DB: db }
+	const first = await archiveRecapDays({
+		env,
+		bucket,
+		now: archiveNow,
+		putBudget: 1,
+	})
+	expect(first).toMatchObject({ objectsWritten: 1, pendingDay: '2026-01-01' })
+	expect(objects.has(orgKey)).toBe(true)
+	sqlite
+		.prepare(`UPDATE orgs SET deleted_at = '2026-01-03' WHERE id = 'org-1'`)
+		.run()
+	const second = await archiveRecapDays({ env, bucket, now: archiveNow })
+	expect(second?.daysCompleted).toEqual(['2026-01-01', '2026-01-02'])
+	expect(
+		[...objects.keys()].filter((key) => key.startsWith('recap-raw/')),
+	).toEqual([orgKey, personKey])
+})
+
+test('archive removes what it just wrote when the subject is deleted mid-run', async () => {
+	const { sqlite, db } = seedArchiveSubjects()
+	const { bucket, objects } = memoryBucket()
+	const put = bucket.put.bind(bucket)
+	bucket.put = (async (key: string, value: string) => {
+		if (key === personKey) {
+			sqlite
+				.prepare(
+					`UPDATE users SET deleting_at = '2026-01-03' WHERE stable_user_id = 'person-1'`,
+				)
+				.run()
+		}
+		return put(key, value)
+	}) as RecapArchiveBucket['put']
+	const result = await archiveRecapDays({
+		env: { APP_DB: db },
+		bucket,
+		now: archiveNow,
+	})
+	expect(result?.objectsWritten).toBe(1)
+	expect(
+		[...objects.keys()].filter((key) => key.startsWith('recap-raw/')),
+	).toEqual([orgKey])
 })

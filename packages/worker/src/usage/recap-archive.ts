@@ -16,8 +16,7 @@
  * Lines hold ids, closed event types, and counts only (no content). A year
  * is dropped by {@link pruneRecapArchive} once that year's recap is built
  * (`recapWrappedBuiltYears`) and in any case starting March 1 of the next
- * year, so the year is gone by April 1 and raw activity is never kept
- * forever. Account deletion removes a subject's
+ * year, so raw activity is never kept forever. Account deletion removes a subject's
  * prefixes for every year ({@link deleteRecapArchiveForSubject}).
  */
 
@@ -197,33 +196,30 @@ export type RecapArchiveRunResult = {
 	pendingDay: string | null
 }
 
-/**
- * Archive finished days, oldest first, within the put budget. A day that
- * does not fit resumes next run from its saved offset; rewriting an object
- * writes the same bytes, so a retried day is idempotent.
- */
-/**
- * Analytics Engine still holds events for deleted accounts, so drop objects
- * whose subject is no longer live before writing them back to R2.
- */
-async function liveArchiveObjects(
-	db: D1Database,
-	objects: Array<ArchiveObject>,
-) {
-	const subjects = objects.map((object) => {
-		const [kind, id] = object.key
-			.slice(recapRawPrefix.length)
-			.split('/')
-			.slice(1, 3)
-		return { kind: kind as RecapSubjectKind, id: id ?? '' }
-	})
-	const live = await filterLiveRecapSubjects(db, subjects)
-	return objects.filter((_, index) => {
-		const subject = subjects[index]
-		return subject ? live.has(recapSubjectKey(subject.kind, subject.id)) : false
-	})
+function archiveObjectSubjectKey(key: string) {
+	const [kind, id] = key.slice(recapRawPrefix.length).split('/').slice(1, 3)
+	return recapSubjectKey(kind as RecapSubjectKind, id ?? '')
 }
 
+async function liveArchiveSubjectKeys(db: D1Database, keys: Array<string>) {
+	return filterLiveRecapSubjects(
+		db,
+		keys.map((key) => {
+			const [kind, id] = key.slice(recapRawPrefix.length).split('/').slice(1, 3)
+			return { kind: kind as RecapSubjectKind, id: id ?? '' }
+		}),
+	)
+}
+
+/**
+ * Archive finished days, oldest first, within the put budget. Objects are
+ * written in key order and a day that does not fit resumes after its last
+ * written key, so subjects deleted between runs never shift the remaining
+ * work. Rewriting an object writes the same bytes, so a retried day is
+ * idempotent. Analytics Engine still holds events for deleted accounts, so
+ * only live subjects are written, and each batch is rechecked after its puts
+ * so a deletion that lands mid-run removes what this run just wrote.
+ */
 export async function archiveRecapDays(input: {
 	env: RecapRollupsEnv
 	bucket: RecapArchiveBucket
@@ -260,18 +256,27 @@ export async function archiveRecapDays(input: {
 			grain: 'hour',
 		})
 		if (!rows) return null
-		const objects = await liveArchiveObjects(
-			input.env.APP_DB,
-			buildRecapArchiveObjects(day, rows),
+		const built = buildRecapArchiveObjects(day, rows).sort((left, right) =>
+			left.key < right.key ? -1 : left.key > right.key ? 1 : 0,
 		)
 		const progress = await withDeadline(
 			{ label: 'bucket.get', timeoutMs: outboundTimeoutMs.r2 },
 			() => input.bucket.get(dayProgressKey(day)),
 		)
-		const offset = progress
-			? Number(((await progress.json()) as { offset?: number }).offset) || 0
-			: 0
-		const slice = objects.slice(offset, offset + budget)
+		const afterKey = progress
+			? String(
+					((await progress.json()) as { afterKey?: unknown }).afterKey ?? '',
+				)
+			: ''
+		const remaining = built.filter((object) => object.key > afterKey)
+		const live = await liveArchiveSubjectKeys(
+			input.env.APP_DB,
+			remaining.map((object) => object.key),
+		)
+		const writable = remaining.filter((object) =>
+			live.has(archiveObjectSubjectKey(object.key)),
+		)
+		const slice = writable.slice(0, budget)
 		for (const object of slice) {
 			await withDeadline(
 				{ label: 'bucket.put', timeoutMs: outboundTimeoutMs.r2 },
@@ -281,16 +286,29 @@ export async function archiveRecapDays(input: {
 					}),
 			)
 		}
+		const stillLive = await liveArchiveSubjectKeys(
+			input.env.APP_DB,
+			slice.map((object) => object.key),
+		)
+		const orphaned = slice
+			.filter((object) => !stillLive.has(archiveObjectSubjectKey(object.key)))
+			.map((object) => object.key)
+		if (orphaned.length > 0) {
+			await withDeadline(
+				{ label: 'bucket.delete', timeoutMs: outboundTimeoutMs.r2 },
+				() => input.bucket.delete(orphaned),
+			)
+		}
 		budget -= slice.length
-		result.objectsWritten += slice.length
-		const nextOffset = offset + slice.length
-		if (nextOffset < objects.length) {
+		result.objectsWritten += slice.length - orphaned.length
+		const lastKey = slice.at(-1)?.key
+		if (lastKey && slice.length < writable.length) {
 			await withDeadline(
 				{ label: 'bucket.put', timeoutMs: outboundTimeoutMs.r2 },
 				() =>
 					input.bucket.put(
 						dayProgressKey(day),
-						JSON.stringify({ offset: nextOffset, objects: objects.length }),
+						JSON.stringify({ afterKey: lastKey }),
 					),
 			)
 			result.pendingDay = day
@@ -301,7 +319,7 @@ export async function archiveRecapDays(input: {
 			() =>
 				input.bucket.put(
 					dayDoneKey(day),
-					JSON.stringify({ objects: objects.length, rows: rows.length }),
+					JSON.stringify({ objects: built.length, rows: rows.length }),
 				),
 		)
 		if (progress) {
@@ -358,7 +376,7 @@ export type RecapArchivePruneResult = {
 
 /**
  * Drop raw years that are done: built into a recap, or past the March 1
- * backstop (a month of hourly runs finishes before April 1). Deletes at most `maxDeletes` objects per run and resumes next
+ * backstop. Deletes at most `maxDeletes` objects per run and resumes next
  * run, so a large year never blows a lane's time budget.
  */
 export async function pruneRecapArchive(input: {

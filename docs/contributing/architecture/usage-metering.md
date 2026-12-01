@@ -856,11 +856,11 @@ Separate from billing `usage_rollups` (24 months, unchanged). Code:
 
 **Storage (split).**
 
-| Data                         | Home                                     | Retention                                                                             |
-| ---------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------- |
-| Monthly rollups              | D1 `recap_monthly_rollups` (APP_DB)      | Until account deletion                                                                |
-| Current-year hourly activity | R2 `RECAP_ARCHIVE` under `recap-raw/v1/` | The calendar year; pruned once its recap is built, by April 1 next year at the latest |
-| Recap-only events            | Analytics Engine `RECAP_EVENTS`          | About 90 days (AE window)                                                             |
+| Data                         | Home                                     | Retention                                                                    |
+| ---------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------- |
+| Monthly rollups              | D1 `recap_monthly_rollups` (APP_DB)      | Until account deletion                                                       |
+| Current-year hourly activity | R2 `RECAP_ARCHIVE` under `recap-raw/v1/` | The calendar year; pruned once its recap is built, or from March 1 next year |
+| Recap-only events            | Analytics Engine `RECAP_EVENTS`          | About 90 days (AE window)                                                    |
 
 D1 holds the rollups because account export, account deletion, fleet
 enumeration, and a future recap read need indexed rows; one row is a few hundred
@@ -911,15 +911,16 @@ an id, so the key is `(user_id, subject_kind, month)`.
 3. Archives finished UTC days still in the AE window to
    `recap-raw/v1/{year}/{user|org}/{id}/{day}.ndjson` (hourly counts: event
    type, org or interactive flag, package or integration id, count), 500 puts
-   per run with a resumable offset and a done marker per day.
+   per run, resuming after the last written key, with a done marker per day.
 4. Prunes raw years listed in `recapWrappedBuiltYears` or past March 1 of the
-   next year, 5000 deletes per run, so a year is gone by April 1.
+   next year (the earliest point a year becomes eligible), 5000 deletes per run
+   until the year is empty.
 
 Account deletion and org hard purge delete the D1 rows (`data-targets.ts`) and
 every archive object for the id (`deleteRecapArchiveForSubject`). Account export
 includes the D1 rows. The raw archive is excluded: it is a short-lived
-correction buffer of hourly ids and counts (no content), removed by April 1 of
-the next year.
+correction buffer of hourly ids and counts (no content), pruned once its year's
+recap is built or from March 1 of the next year.
 
 ## Onboarding funnel
 

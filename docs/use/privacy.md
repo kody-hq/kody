@@ -413,8 +413,8 @@ cleanup periods:
   and names of your own packages and connected integrations, never content):
   until account deletion
 - Hourly activity counts behind the recap summaries: the current calendar year,
-  removed once that year's recap is built and no later than April 1 of the next
-  year
+  removed once that year's recap is built, with removal starting no later than
+  March 1 of the next year
 - Durable Object duration attribution: until account deletion
 - Stripe webhook event records: 30 days
 - Non-current published bundle artifacts: at least 30 days, then eligible for
