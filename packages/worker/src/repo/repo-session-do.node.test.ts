@@ -45,8 +45,8 @@ vi.mock(
 	'#worker/package-registry/package-publish-lock.ts',
 	async (importOriginal) => ({
 		...(await importOriginal<object>()),
-		loadLockedSavedPackage: (...args: Array<unknown>) =>
-			mockLoadLockedSavedPackage(...args),
+		loadLockedSavedPackage: (input: unknown) =>
+			mockLoadLockedSavedPackage(input),
 	}),
 )
 
@@ -150,8 +150,8 @@ vi.mock('./isomorphic-git-lazy.ts', () => ({
 				mockModule.rawCommit(...args),
 			readBlob: mockModule.readBlob,
 			fetch: mockModule.rawFetch,
-			isDescendent: (...args: Parameters<typeof git.isDescendent>) =>
-				mockIsDescendent(...args),
+			isDescendent: (..._args: Parameters<typeof git.isDescendent>) =>
+				mockIsDescendent(),
 			merge: mockModule.rawMerge,
 			checkout: mockModule.rawCheckout,
 			resolveRef: (...args: Parameters<typeof git.resolveRef>) =>
@@ -1887,7 +1887,7 @@ test('protected overwrite commit is parented on the current default branch', asy
 		expect.objectContaining({
 			message: 'Publish repo session session-1',
 			parent: ['commit-main'],
-			allowEmpty: true,
+			disallowEmpty: false,
 		}),
 	)
 })

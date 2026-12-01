@@ -19,7 +19,8 @@ const mockModule = vi.hoisted(() => {
 
 vi.mock('#worker/authorization/authorize.ts', () => ({
 	AuthorizationError: mockModule.MockAuthorizationError,
-	authorize: (...args: Array<unknown>) => mockModule.authorize(...args),
+	authorize: (context: unknown, permission: string) =>
+		mockModule.authorize(context, permission),
 	authorizeSurface: vi.fn(async () => undefined),
 	packageResource: () => ({}),
 }))

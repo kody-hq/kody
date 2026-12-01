@@ -42,7 +42,7 @@ function canSyncPublishedSource(env: Env) {
 async function ensureWriteAccess(input: {
 	env: Env
 	repoId: string
-}): Promise<{ remote: string; token: string }> {
+}): Promise<{ remote: string; token: string; defaultBranch: string }> {
 	const repo = await withDeadline(
 		{ label: 'artifacts.source_repo', timeoutMs: outboundTimeoutMs.artifacts },
 		() => resolveArtifactSourceRepo(input.env, input.repoId),
