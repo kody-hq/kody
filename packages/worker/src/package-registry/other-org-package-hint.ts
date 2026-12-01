@@ -54,7 +54,8 @@ export async function findReadablePackageInOtherOrgs(
 	try {
 		return await readablePackageNamesInOtherOrgs(input)
 	} catch (error) {
-		// The caller still gets the not-found error, without the hint.
+		// Permanent: a failed hint read must not turn the not-found error into a
+		// server error, so the caller gets the error without the hint.
 		reportHandledError('package_lookup.other_org_hint', error)
 		return []
 	}
