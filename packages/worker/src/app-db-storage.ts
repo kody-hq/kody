@@ -52,7 +52,6 @@ function percent(value: number | null, of: number) {
 	return value === null ? null : Math.round((value / of) * 1000) / 10
 }
 
-/** Read the file size from D1 query metadata, when available. */
 export async function readAppDbTotalBytes(db: D1Database) {
 	const result = await db.prepare('SELECT 1 AS ok').all()
 	const size = (result.meta as { size_after?: unknown } | undefined)?.size_after
