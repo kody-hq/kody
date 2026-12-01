@@ -8,7 +8,7 @@ import type {
 	BlogPostSummaryLoaderData,
 } from '#universal/loader-data.ts'
 import { routes } from '#universal/routes.ts'
-import { colors, transitions } from '#universal/styles/tokens.ts'
+import { colors, transitions, spacing } from '#universal/styles/tokens.ts'
 import {
 	getSurfaceCardCss,
 	hoverMq,
@@ -22,6 +22,9 @@ import {
 	BlogPostList,
 	blogInlineLinkCss,
 	blogMetaCss,
+	blogPageStackCss,
+	blogPostTextCss,
+	blogSectionCss,
 	blogPostMetaText,
 	blogSectionTitleCss,
 	postDescriptionCss,
@@ -30,7 +33,7 @@ import {
 export function BlogRoute({ data }: { data: BlogLoaderData }) {
 	const featured = data.featured
 	return (
-		<section css={blogPageCss}>
+		<section css={[blogPageCss, blogPageStackCss]}>
 			<header css={blogHeadCss}>
 				<h1 data-rise style={{ '--rise': '0' } as CSSProperties}>
 					Notes from the <em>eucalyptus</em>
@@ -57,7 +60,7 @@ export function BlogRoute({ data }: { data: BlogLoaderData }) {
 			) : null}
 
 			{data.series.length > 0 ? (
-				<section aria-labelledby="blog-series-heading">
+				<section aria-labelledby="blog-series-heading" css={blogSectionCss}>
 					<h2 id="blog-series-heading" css={blogSectionTitleCss}>
 						Series
 					</h2>
@@ -79,7 +82,7 @@ export function BlogRoute({ data }: { data: BlogLoaderData }) {
 			) : null}
 
 			{data.latest.length > 0 ? (
-				<section aria-labelledby="blog-latest-heading">
+				<section aria-labelledby="blog-latest-heading" css={blogSectionCss}>
 					<h2 id="blog-latest-heading" css={blogSectionTitleCss}>
 						Latest
 					</h2>
@@ -88,7 +91,7 @@ export function BlogRoute({ data }: { data: BlogLoaderData }) {
 			) : null}
 
 			{data.updates.length > 0 ? (
-				<section aria-labelledby="blog-updates-heading">
+				<section aria-labelledby="blog-updates-heading" css={blogSectionCss}>
 					<h2 id="blog-updates-heading" css={blogSectionTitleCss}>
 						Product updates
 					</h2>
@@ -120,7 +123,7 @@ function renderFeaturedPostItem(post: BlogPostSummaryLoaderData) {
 				href={routes.blogPost.href({ slug: post.slug })}
 				css={featuredLinkCss}
 			>
-				<div>
+				<div css={blogPostTextCss}>
 					<p css={blogMetaCss}>{blogPostMetaText(post)}</p>
 					<h2 css={featuredTitleCss}>{post.title}</h2>
 					<p css={postDescriptionCss}>{post.description}</p>
@@ -147,8 +150,7 @@ function renderFeaturedPostItem(post: BlogPostSummaryLoaderData) {
 const blogPageCss = {
 	maxWidth: '46rem',
 	marginInline: 'auto',
-	padding:
-		'clamp(3rem, 7vw, 5.5rem) clamp(1.25rem, 4vw, 2.5rem) clamp(4rem, 8vw, 6.5rem)',
+	padding: `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm})) clamp(${spacing.lg}, 4vw, ${spacing['2xl']}) clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 } satisfies CSSObject
 
 /* The shared page-head scaffold, pulled left for the editorial column; the
@@ -161,14 +163,16 @@ const blogHeadCss = {
 		inset: '-70% -30% -200%',
 		background: `radial-gradient(ellipse 48% 60% at 72% 36%, oklch(from ${colors.text} l c h / 0.05), transparent 72%)`,
 	},
+	display: 'grid',
+	justifyItems: 'start',
+	gap: spacing.md,
 	'& > p': {
 		...pageHeadCss['& > p'],
-		marginInline: 0,
+		margin: 0,
 	},
 } satisfies CSSObject
 
 const rssLinkCss = {
-	marginTop: '1.2rem',
 	display: 'inline-flex',
 	fontSize: '0.92rem',
 	fontWeight: 550,
@@ -181,14 +185,14 @@ const rssLinkCss = {
 } satisfies CSSObject
 
 const listStatusCss = {
-	margin: 'clamp(2rem, 5vw, 3rem) 0 0',
+	margin: 0,
 	color: colors.textMuted,
 	fontSize: '0.98rem',
 } satisfies CSSObject
 
 const featuredListCss = {
 	listStyle: 'none',
-	margin: 'clamp(2rem, 5vw, 2.8rem) 0 0',
+	margin: 0,
 	padding: 0,
 } satisfies CSSObject
 
@@ -197,13 +201,13 @@ const seriesListCss = {
 	margin: 0,
 	padding: 0,
 	display: 'grid',
-	gap: '0.9rem',
+	gap: spacing.md,
 } satisfies CSSObject
 
 const seriesCardCss = {
 	...getSurfaceCardCss(),
-	display: 'block',
-	padding: 'clamp(1.1rem, 3vw, 1.5rem)',
+	...blogPostTextCss,
+	padding: `clamp(${spacing.md}, 3vw, ${spacing.lg})`,
 	textDecoration: 'none',
 	color: 'inherit',
 	'&:hover h3': {
@@ -218,9 +222,9 @@ const featuredItemCss = {
 const featuredLinkCss = {
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1fr) clamp(130px, 20vw, 190px)',
-	gap: 'clamp(1.2rem, 3vw, 2.2rem)',
+	gap: `clamp(${spacing.md}, 3vw, ${spacing.xl})`,
 	alignItems: 'center',
-	padding: '0 0.2rem clamp(1.8rem, 4vw, 2.5rem)',
+	padding: `0 ${spacing.xs} clamp(${spacing.xl}, 4vw, ${spacing['2xl']})`,
 	textDecoration: 'none',
 	color: 'inherit',
 	'&:hover h2': {

@@ -1217,12 +1217,15 @@ function OptInControls(props: {
 	)
 }
 
+const rosterPreviewCount = 12
+
 function AccessRosterPanel(props: {
 	roster: NonNullable<
 		NonNullable<ExecutionContextListItem['sharing']>['accessRoster']
 	>
 }) {
 	const { roster } = props
+	const [showAllNoAccess, setShowAllNoAccess] = useState(false)
 	return (
 		<div
 			data-testid="context-access-roster"
@@ -1234,7 +1237,7 @@ function AccessRosterPanel(props: {
 			<ul
 				css={{
 					margin: 0,
-					paddingLeft: '1.2rem',
+					paddingLeft: spacing.md,
 					display: 'grid',
 					gap: spacing.xs,
 				}}
@@ -1267,15 +1270,29 @@ function AccessRosterPanel(props: {
 					<ul
 						css={{
 							margin: 0,
-							paddingLeft: '1.2rem',
+							paddingLeft: spacing.md,
 							display: 'grid',
 							gap: spacing.xs,
 						}}
 					>
-						{roster.noAccess.map((member) => (
+						{(showAllNoAccess
+							? roster.noAccess
+							: roster.noAccess.slice(0, rosterPreviewCount)
+						).map((member) => (
 							<li key={member.handle}>@{member.handle}</li>
 						))}
 					</ul>
+					{!showAllNoAccess && roster.noAccess.length > rosterPreviewCount ? (
+						<Button
+							type="button"
+							variant="ghost"
+							size="xs"
+							css={{ justifySelf: 'start' }}
+							onClick={() => setShowAllNoAccess(true)}
+						>
+							Show all ({roster.noAccess.length})
+						</Button>
+					) : null}
 				</>
 			) : (
 				<p css={mutedCss}>
@@ -1440,7 +1457,7 @@ function SharingPanel(props: {
 				<ul
 					css={{
 						margin: 0,
-						paddingLeft: '1.2rem',
+						paddingLeft: spacing.md,
 						display: 'grid',
 						gap: spacing.xs,
 					}}
@@ -1588,6 +1605,11 @@ type MachineAccessSubjectKind = 'user' | 'team' | 'org' | 'profile'
 
 const machineAccessKinds = ['shell', 'command', 'lan', 'fs'] as const
 
+function formatNameList(names: Array<string>, max = 5) {
+	if (names.length <= max) return names.join(', ')
+	return `${names.slice(0, max).join(', ')} and ${names.length - max} more`
+}
+
 function MachineAccessPanel(props: {
 	orgSlug: string
 	context: ExecutionContextListItem
@@ -1687,11 +1709,16 @@ function MachineAccessPanel(props: {
 										<span css={mutedCss}>{entry.description}</span>
 									) : null}
 									{entry.allowedPackages?.length ? (
-										<span css={mutedCss}>
-											Only these packages may use it:{' '}
-											{entry.allowedPackages
+										<span
+											css={mutedCss}
+											title={entry.allowedPackages
 												.map((item) => item.name)
 												.join(', ')}
+										>
+											Only these packages may use it:{' '}
+											{formatNameList(
+												entry.allowedPackages.map((item) => item.name),
+											)}
 										</span>
 									) : null}
 									{!entry.shareable ? null : entry.grants.length === 0 ? (
@@ -1700,7 +1727,7 @@ function MachineAccessPanel(props: {
 										<ul
 											css={{
 												margin: 0,
-												paddingLeft: '1.2rem',
+												paddingLeft: spacing.md,
 												display: 'grid',
 												gap: spacing.xs,
 											}}
@@ -2207,7 +2234,7 @@ function AuditLog(props: {
 				<ul
 					css={{
 						margin: 0,
-						paddingLeft: '1.2rem',
+						paddingLeft: spacing.md,
 						display: 'grid',
 						gap: spacing.xs,
 					}}

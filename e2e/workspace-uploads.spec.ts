@@ -32,7 +32,7 @@ test.beforeAll(async () => {
 					builder.onLoad({ filter: /.*/, namespace: 'stub' }, (args) => ({
 						loader: 'js',
 						contents: args.path.includes('react-router')
-							? `export function useRouter(){return{invalidate:async()=>{}}}`
+							? `export function useRouter(){return{invalidate:async()=>{}}}export function useRouterState(){}export function createLink(component){return component}`
 							: args.path.includes('react-query')
 								? `export function useQueryClient(){return{invalidateQueries:async()=>{}}}`
 								: `export async function saveFile({data,signal,fetch}){return (await fetch('/api/upload',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data),signal})).json()}`,

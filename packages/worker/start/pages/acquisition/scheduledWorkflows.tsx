@@ -6,7 +6,7 @@ import { SiteLink } from '../../components/site-link.tsx'
 import { CopyTextButton } from '../../components/copy-text-button.tsx'
 import { scheduledWorkflows as page } from '#universal/acquisition/scheduledWorkflows.ts'
 import { routes } from '#universal/routes.ts'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 const runs = [
 	{
 		label: 'Report ready',
@@ -99,7 +99,9 @@ export function ScheduledWorkflowsPage() {
 						<fieldset>
 							<legend>Example schedule</legend>
 							{(['weekly', 'daily'] as const).map((option) => (
-								<button
+								<Button
+									size="sm"
+									variant={cadence === option ? 'primary' : 'secondary'}
 									key={option}
 									type="button"
 									aria-pressed={cadence === option ? 'true' : 'false'}
@@ -108,7 +110,7 @@ export function ScheduledWorkflowsPage() {
 									}}
 								>
 									{option === 'weekly' ? 'Every Friday' : 'Every day'}
-								</button>
+								</Button>
 							))}
 						</fieldset>
 						<div className="cron">
@@ -123,6 +125,7 @@ export function ScheduledWorkflowsPage() {
 							aria-label="Inspect an example run"
 						>
 							{runs.map((item, index) => (
+								// oxlint-disable-next-line kody-custom/prefer-shared-button -- selectable run row
 								<button
 									key={item.label}
 									type="button"
@@ -280,7 +283,7 @@ export function ScheduledWorkflowsPage() {
 const styles: CSSObject = {
 	maxWidth: '1180px',
 	margin: '0 auto',
-	padding: '4rem 1.5rem 3rem',
+	padding: `calc(${spacing['2xl']} + ${spacing.md}) ${spacing.lg} ${spacing['2xl']}`,
 	color: colors.text,
 	'& *': { boxSizing: 'border-box' },
 	'& h1, & h2, & h3, & p': { margin: 0 },
@@ -297,13 +300,13 @@ const styles: CSSObject = {
 		display: 'grid',
 		gridTemplateColumns: '1.1fr 1fr',
 		alignItems: 'center',
-		gap: '3rem',
-		paddingBottom: '4rem',
+		gap: spacing['2xl'],
+		paddingBottom: `calc(${spacing['2xl']} + ${spacing.md})`,
 	},
 	'& .lead': {
 		fontSize: '1.2rem',
 		maxWidth: '32rem',
-		margin: '1.5rem 0 2rem',
+		margin: `${spacing.lg} 0 ${spacing.xl}`,
 		color: colors.textMuted,
 	},
 	'& .calendar': {
@@ -315,9 +318,9 @@ const styles: CSSObject = {
 	'& .calendar-top': {
 		display: 'flex',
 		flexWrap: 'wrap',
-		gap: '0.5rem',
+		gap: spacing.sm,
 		justifyContent: 'space-between',
-		padding: '1rem',
+		padding: spacing.md,
 		fontFamily: typography.fontFamilyMono,
 		fontSize: '0.75rem',
 		borderBottom: `1px solid ${colors.border}`,
@@ -325,15 +328,15 @@ const styles: CSSObject = {
 	'& .week': {
 		display: 'grid',
 		gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
-		padding: '1.5rem 0.7rem',
-		gap: '0.25rem',
+		padding: `${spacing.lg} ${spacing.sm}`,
+		gap: spacing.xs,
 	},
 	'& .week > div': {
 		display: 'flex',
 		flexDirection: 'column',
 		alignItems: 'center',
-		gap: '0.75rem',
-		padding: '0.65rem 0.1rem',
+		gap: spacing.md,
+		padding: `${spacing.sm} 0.1rem`,
 		minHeight: '7rem',
 		borderRadius: '2rem',
 		fontSize: '0.8rem',
@@ -350,10 +353,10 @@ const styles: CSSObject = {
 	'& .week small': { fontSize: '0.65rem' },
 	'& .calendar-bottom': {
 		borderTop: `1px solid ${colors.border}`,
-		padding: '1rem',
+		padding: spacing.md,
 		display: 'flex',
 		alignItems: 'center',
-		gap: '0.65rem',
+		gap: spacing.sm,
 		fontSize: '0.85rem',
 	},
 	'& .dot': {
@@ -363,13 +366,15 @@ const styles: CSSObject = {
 		borderRadius: '50%',
 		background: colors.primaryText,
 	},
-	'& .workbench': { padding: '2rem 0 4.5rem' },
+	'& .workbench': {
+		padding: `${spacing.xl} 0 calc(${spacing['2xl']} + ${spacing.lg})`,
+	},
 	'& .bench-heading': {
 		display: 'flex',
 		justifyContent: 'space-between',
 		alignItems: 'end',
-		gap: '2rem',
-		marginBottom: '1.5rem',
+		gap: spacing.xl,
+		marginBottom: spacing.lg,
 	},
 	'& .bench-heading p': { fontSize: '0.85rem', color: colors.textMuted },
 	'& .console': {
@@ -378,27 +383,21 @@ const styles: CSSObject = {
 	},
 	'& .schedule-bar': {
 		display: 'flex',
-		gap: '1.5rem',
+		gap: spacing.lg,
 		justifyContent: 'space-between',
 		alignItems: 'center',
-		padding: '1.5rem',
+		padding: spacing.lg,
 		borderBottom: `1px solid ${colors.border}`,
 	},
-	'& .schedule-bar > div': { display: 'grid', gap: '0.4rem' },
+	'& .schedule-bar > div': { display: 'grid', gap: spacing.sm },
 	'& .schedule-bar span': { color: colors.textMuted, fontSize: '0.8rem' },
 	'& fieldset': { margin: 0, padding: 0, border: 0 },
 	'& legend': {
 		fontSize: '0.8rem',
 		color: colors.textMuted,
-		marginBottom: '0.4rem',
+		marginBottom: spacing.sm,
 	},
-	'& fieldset button': {
-		padding: '0.55rem 0.75rem',
-		border: `1px solid ${colors.border}`,
-		background: 'transparent',
-		fontSize: '0.85rem',
-	},
-	'& button[aria-pressed="true"]': {
+	'& .run-list button[aria-pressed="true"]': {
 		background: colors.primarySoftest,
 		color: colors.primaryText,
 	},
@@ -413,8 +412,8 @@ const styles: CSSObject = {
 		gridTemplateColumns: '1fr auto',
 		width: '100%',
 		textAlign: 'left',
-		padding: '1.5rem',
-		gap: '0.6rem',
+		padding: spacing.lg,
+		gap: spacing.sm,
 		border: 0,
 		borderBottom: `1px solid ${colors.border}`,
 		background: 'transparent',
@@ -428,31 +427,38 @@ const styles: CSSObject = {
 	'& .run-detail': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1fr',
-		gap: '2rem',
-		padding: '2rem',
+		gap: spacing.xl,
+		padding: spacing.xl,
 		minHeight: '19rem',
 	},
 	'& .output > span': { fontSize: '0.8rem', color: colors.textMuted },
-	'& .output h3': { margin: '0.5rem 0 1rem', overflowWrap: 'anywhere' },
+	'& .output h3': {
+		margin: `${spacing.sm} 0 ${spacing.md}`,
+		overflowWrap: 'anywhere',
+	},
 	'& .output p': { fontSize: '0.95rem', color: colors.textMuted },
-	'& .run-detail ol': { margin: 0, paddingLeft: '1.5rem', fontSize: '0.85rem' },
-	'& .run-detail li': { padding: '0 0 1rem 0.5rem' },
+	'& .run-detail ol': {
+		margin: 0,
+		paddingLeft: spacing.lg,
+		fontSize: '0.85rem',
+	},
+	'& .run-detail li': { padding: `0 0 ${spacing.md} ${spacing.sm}` },
 	'& .run-detail li::marker': { color: colors.primaryText },
 	'& .decision, & .implementation, & .start': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1fr',
-		gap: '4rem',
-		padding: '4rem 0',
+		gap: `calc(${spacing['2xl']} + ${spacing.md})`,
+		padding: `calc(${spacing['2xl']} + ${spacing.md}) 0`,
 		borderTop: `1px solid ${colors.border}`,
 	},
 	'& .decision p, & .implementation p, & .start p': {
-		marginTop: '1rem',
+		marginTop: spacing.md,
 		color: colors.textMuted,
 	},
-	'& .choice': { marginBottom: '2rem' },
-	'& .choice p': { marginTop: '0.6rem' },
-	'& .setup': { paddingLeft: '1.25rem', marginBlock: '2rem' },
-	'& .setup li': { paddingLeft: '0.5rem', marginBottom: '1.25rem' },
+	'& .choice': { marginBottom: spacing.xl },
+	'& .choice p': { marginTop: spacing.sm },
+	'& .setup': { paddingLeft: spacing.lg, marginBlock: spacing.xl },
+	'& .setup li': { paddingLeft: spacing.sm, marginBottom: spacing.lg },
 	'& .manifest': {
 		minWidth: 0,
 		background: colors.surface,
@@ -462,81 +468,83 @@ const styles: CSSObject = {
 	'& .manifest > div': {
 		display: 'flex',
 		justifyContent: 'space-between',
-		gap: '1rem',
-		padding: '1rem',
+		gap: spacing.md,
+		padding: spacing.md,
 		borderBottom: `1px solid ${colors.border}`,
 		fontSize: '0.8rem',
 	},
 	'& .manifest span': { color: colors.textMuted },
 	'& pre': {
 		margin: 0,
-		padding: '1.5rem',
+		padding: spacing.lg,
 		overflowX: 'auto',
 		fontFamily: typography.fontFamilyMono,
 		fontSize: '0.8rem',
 		lineHeight: 1.8,
 	},
 	'& .manifest p': {
-		padding: '0 1.5rem 1.5rem',
+		padding: `0 ${spacing.lg} ${spacing.lg}`,
 		margin: 0,
 		fontSize: '0.8rem',
 	},
 	'& .trigger': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1.5fr',
-		gap: '3rem',
-		padding: '3rem',
+		gap: spacing['2xl'],
+		padding: spacing['2xl'],
 		background: colors.primarySoftest,
-		marginBottom: '4rem',
+		marginBottom: `calc(${spacing['2xl']} + ${spacing.md})`,
 	},
-	'& dl': { margin: 0, display: 'grid', gap: '1.5rem' },
-	'& dt': { fontWeight: 650, marginBottom: '0.4rem' },
+	'& dl': { margin: 0, display: 'grid', gap: spacing.lg },
+	'& dt': { fontWeight: 650, marginBottom: spacing.sm },
 	'& dd': { margin: 0, color: colors.textMuted },
-	'& .start p': { marginBottom: '1.5rem' },
+	'& .start p': { marginBottom: spacing.lg },
 	'& blockquote': {
-		margin: '0 0 1.5rem',
+		margin: `0 0 ${spacing.lg}`,
 		lineHeight: 1.8,
 		fontSize: '1.1rem',
 		borderLeft: `3px solid ${colors.primaryText}`,
-		paddingLeft: '1.5rem',
+		paddingLeft: spacing.lg,
 	},
 	'& .closing-links': {
 		display: 'flex',
 		flexWrap: 'wrap',
-		gap: '1rem 2rem',
-		paddingTop: '2rem',
+		gap: `${spacing.md} ${spacing.xl}`,
+		paddingTop: spacing.xl,
 		borderTop: `1px solid ${colors.border}`,
 		fontSize: '0.9rem',
 	},
 	'@media (max-width: 850px)': {
 		'& h1': { fontSize: '2.8rem' },
 		'& h2': { fontSize: '2rem' },
-		'& .opening': { gap: '2rem', gridTemplateColumns: '1fr' },
+		'& .opening': { gap: spacing.xl, gridTemplateColumns: '1fr' },
 		'& .calendar': { maxWidth: '34rem', transform: 'none' },
 		'& .schedule-bar': { flexWrap: 'wrap' },
 		'& .run-layout': { gridTemplateColumns: '14rem 1fr' },
-		'& .run-detail': { gridTemplateColumns: '1fr', gap: '1rem' },
+		'& .run-detail': { gridTemplateColumns: '1fr', gap: spacing.md },
 		'& .decision, & .implementation, & .start': {
-			gap: '2rem',
+			gap: spacing.xl,
 			gridTemplateColumns: '1fr',
 		},
-		'& .trigger': { gridTemplateColumns: '1fr', padding: '2rem' },
+		'& .trigger': { gridTemplateColumns: '1fr', padding: spacing.xl },
 	},
 	'@media (max-width: 540px)': {
-		paddingTop: '2rem',
+		paddingTop: spacing.xl,
 		'& h1': { fontSize: '2.35rem' },
 		'& h2': { fontSize: '1.8rem' },
 		'& .lead': { fontSize: '1.05rem' },
 		'& .bench-heading': { display: 'block' },
-		'& .bench-heading p': { marginTop: '0.75rem' },
+		'& .bench-heading p': { marginTop: spacing.md },
 		'& .run-layout': { gridTemplateColumns: '1fr' },
 		'& .run-list': { borderRight: 0 },
-		'& .run-list button': { padding: '1rem' },
-		'& .run-detail': { padding: '1.25rem', minHeight: '25rem' },
-		'& .schedule-bar': { padding: '1rem' },
+		'& .run-list button': { padding: spacing.md },
+		'& .run-detail': { padding: spacing.lg, minHeight: '25rem' },
+		'& .schedule-bar': { padding: spacing.md },
 		'& .calendar-top': { fontSize: '0.65rem' },
-		'& .decision, & .implementation, & .start': { paddingBlock: '2.5rem' },
-		'& .trigger': { padding: '1.5rem' },
-		'& pre': { padding: '1rem', fontSize: '0.7rem' },
+		'& .decision, & .implementation, & .start': {
+			paddingBlock: spacing['2xl'],
+		},
+		'& .trigger': { padding: spacing.lg },
+		'& pre': { padding: spacing.md, fontSize: '0.7rem' },
 	},
 }

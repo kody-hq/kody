@@ -13,7 +13,7 @@ import { routes } from '#universal/routes.ts'
 import { findDocsNavSection } from '#universal/docs-nav.ts'
 import { extractDocWatchMarkdown } from '#universal/doc-youtube.ts'
 import { userHasRole } from '#universal/permissions.ts'
-import { colors, radius } from '#universal/styles/tokens.ts'
+import { colors, radius, spacing } from '#universal/styles/tokens.ts'
 import {
 	articleMeasure,
 	pageHeadCss,
@@ -180,7 +180,7 @@ const docProseCss = proseCss
 const docPageCss = {
 	maxWidth: articleMeasure,
 	minWidth: 0,
-	padding: 'clamp(2.5rem, 6vw, 4rem) 0 clamp(4rem, 8vw, 6.5rem)',
+	padding: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) 0 clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 } satisfies CSSObject
 
 const docEyebrowCss = {
@@ -205,7 +205,7 @@ const docHeadCss = {
 		background: `radial-gradient(ellipse 46% 55% at 70% 30%, oklch(from ${colors.text} l c h / 0.05), transparent 72%)`,
 	},
 	'& h1': {
-		margin: '0.6rem 0 0',
+		margin: `${spacing.sm} 0 0`,
 		fontSize: 'clamp(2.1rem, 5vw, 3rem)',
 		fontWeight: 760,
 		letterSpacing: '-0.028em',
@@ -213,7 +213,7 @@ const docHeadCss = {
 		textWrap: 'balance' as const,
 	},
 	'& > p + p': {
-		marginTop: '0.9rem',
+		marginTop: spacing.md,
 	},
 } satisfies CSSObject
 
@@ -230,14 +230,14 @@ const docImageCss = {
 	display: 'block',
 	width: '100%',
 	height: 'auto',
-	margin: 'clamp(1.5rem, 4vw, 2.2rem) 0 clamp(2rem, 5vw, 3rem)',
+	margin: `clamp(${spacing.lg}, 4vw, ${spacing.xl}) 0 clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
 	borderRadius: radius.card,
 	border: `1px solid ${colors.border}`,
 } satisfies CSSObject
 
 const docFootCss = {
-	marginTop: 'clamp(2rem, 5vw, 3rem)',
-	paddingTop: 'clamp(1.8rem, 4vw, 2.5rem)',
+	marginTop: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
+	paddingTop: `clamp(${spacing.xl}, 4vw, ${spacing['2xl']})`,
 	borderTop: `1px solid ${colors.border}`,
 	'& p': {
 		margin: 0,

@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 
 export function WorkspaceEmptyFolder() {
 	return (
@@ -7,8 +7,8 @@ export function WorkspaceEmptyFolder() {
 			css={{
 				display: 'grid',
 				justifyItems: 'center',
-				gap: 10,
-				padding: '36px 16px',
+				gap: spacing.sm,
+				padding: `${spacing.xl} ${spacing.md}`,
 				textAlign: 'center',
 				color: colors.textMuted,
 				fontSize: 13,

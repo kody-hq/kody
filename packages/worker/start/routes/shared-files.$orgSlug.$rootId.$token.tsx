@@ -18,6 +18,7 @@ import { CsvPreview } from '../pages/file-viewers/csv-file-viewer.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import { workspaceProse } from '../pages/workspace-prose.ts'
+import { spacing } from '#universal/styles/tokens.ts'
 const PageEditor = lazy(() =>
 	import('../pages/workspace-page-editor.tsx').then((module) => ({
 		default: module.WorkspacePageEditor,
@@ -68,8 +69,8 @@ function SharedFile() {
 						maxWidth: workspaceProse.width,
 						width: '100%',
 						boxSizing: 'border-box',
-						padding: '28px 28px 0',
-						margin: '0 auto 18px',
+						padding: `${spacing.xl} ${spacing.xl} 0`,
+						margin: `0 auto ${spacing.md}`,
 					}}
 				>
 					{result.file.name}
@@ -165,7 +166,7 @@ function PublicPreview({
 					maxWidth: workspaceProse.width,
 					width: '100%',
 					marginInline: 'auto',
-					padding: 24,
+					padding: spacing.lg,
 					boxSizing: 'border-box',
 				}}
 			>
@@ -176,7 +177,9 @@ function PublicPreview({
 		)
 	if (file.encoding !== 'base64' && file.mediaType.startsWith('text/'))
 		return (
-			<pre css={{ whiteSpace: 'pre-wrap', padding: 20 }}>{file.content}</pre>
+			<pre css={{ whiteSpace: 'pre-wrap', padding: spacing.lg }}>
+				{file.content}
+			</pre>
 		)
 	return (
 		<div

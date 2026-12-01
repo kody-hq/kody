@@ -5,7 +5,7 @@ import { SiteLink } from '../../components/site-link.tsx'
 import { CopyTextButton } from '../../components/copy-text-button.tsx'
 import { slack } from '#universal/acquisition/slack.ts'
 import { acquisitionPageMeta } from '#universal/acquisition/metadata.ts'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 const releases = [
 	{
 		repo: 'acme/web',
@@ -60,6 +60,7 @@ export function SlackPage() {
 							aria-label="Repositories in the digest"
 						>
 							{releases.map((release, index) => (
+								// oxlint-disable-next-line kody-custom/prefer-shared-button -- selectable release row
 								<button
 									key={release.id}
 									type="button"
@@ -140,8 +141,9 @@ export function SlackPage() {
 						This example assumes the first message was sent and its release IDs
 						were saved successfully.
 					</p>
-					<button
-						className="run-button"
+					<Button
+						size="sm"
+						variant="secondary"
 						type="button"
 						disabled={included.length === 0}
 						onClick={() => {
@@ -150,7 +152,7 @@ export function SlackPage() {
 					>
 						{repeated ? 'Reset example' : 'Simulate the next run'}{' '}
 						<span aria-hidden="true">↗</span>
-					</button>
+					</Button>
 				</div>
 				<div className="run-log" aria-live="polite">
 					<div className="log-row">
@@ -265,7 +267,7 @@ export function SlackPage() {
 const pageCss = {
 	maxWidth: '1180px',
 	margin: '0 auto',
-	padding: '4rem 2rem 5rem',
+	padding: `calc(${spacing['2xl']} + ${spacing.md}) ${spacing.xl} calc(${spacing['2xl']} + ${spacing.xl})`,
 	color: colors.text,
 	'& *': { boxSizing: 'border-box' as const },
 	'& h1, & h2, & h3, & p': { margin: 0 },
@@ -277,13 +279,16 @@ const pageCss = {
 		outline: '3px solid light-dark(#b87930, var(--color-field-border))',
 		outlineOffset: '4px',
 	},
+	'& .hero': {
+		display: 'grid',
+		gap: spacing.xl,
+		paddingBottom: spacing['2xl'],
+	},
 	'& .hero-copy': {
 		display: 'flex',
 		alignItems: 'center',
 		justifyContent: 'space-between',
-		gap: '3rem',
-		marginTop: '2rem',
-		marginBottom: '3rem',
+		gap: spacing['2xl'],
 	},
 	'& .hero-copy p': {
 		maxWidth: '620px',
@@ -299,10 +304,10 @@ const pageCss = {
 		background: 'light-dark(#fffefa, var(--color-surface))',
 	},
 	'& .demo-heading': {
-		padding: '1rem 1.5rem',
+		padding: `${spacing.md} ${spacing.lg}`,
 		display: 'flex',
 		justifyContent: 'space-between',
-		gap: '1rem',
+		gap: spacing.md,
 		background: 'light-dark(#233e36, var(--color-surface))',
 		color: 'light-dark(#f4f5e9, var(--color-text))',
 		fontSize: '0.85rem',
@@ -312,21 +317,24 @@ const pageCss = {
 		gridTemplateColumns: '300px minmax(0, 1fr)',
 	},
 	'& .sources': {
-		padding: '1.5rem',
+		display: 'grid',
+		alignContent: 'start',
+		gap: spacing.md,
+		padding: spacing.lg,
 		background: 'light-dark(#edf0e9, var(--color-surface))',
 		borderRight: '1px solid light-dark(#ccd5d2, var(--color-border))',
 	},
-	'& .sources h2': { fontSize: '1.25rem', marginBottom: '0.5rem' },
+	'& .sources h2': { fontSize: '1.25rem' },
 	'& .sources p': {
 		fontSize: '0.85rem',
 		color: 'light-dark(#51645d, var(--color-text-muted))',
 	},
-	'& .source-list': { display: 'grid', gap: '0.5rem', marginTop: '1.5rem' },
+	'& .source-list': { display: 'grid', gap: spacing.sm },
 	'& .source-list button': {
 		display: 'flex',
 		alignItems: 'center',
-		gap: '0.75rem',
-		padding: '0.85rem',
+		gap: spacing.md,
+		padding: spacing.md,
 		border: '1px solid light-dark(#c4cfc5, var(--color-border))',
 		borderRadius: '4px',
 		textAlign: 'left' as const,
@@ -343,7 +351,7 @@ const pageCss = {
 	'& .source-list small': {
 		display: 'block',
 		color: 'light-dark(#51645d, var(--color-text-muted))',
-		marginTop: '0.2rem',
+		marginTop: spacing.xs,
 	},
 	'& .selection': {
 		width: '22px',
@@ -353,7 +361,6 @@ const pageCss = {
 		placeItems: 'center',
 		borderRadius: '3px',
 	},
-	'& .rule': { marginTop: '1.5rem' },
 	'& .channel': {
 		minWidth: 0,
 		display: 'flex',
@@ -363,8 +370,8 @@ const pageCss = {
 		display: 'flex',
 		flexWrap: 'wrap' as const,
 		justifyContent: 'space-between',
-		gap: '0.5rem',
-		padding: '1rem 1.5rem',
+		gap: spacing.sm,
+		padding: `${spacing.md} ${spacing.lg}`,
 		borderBottom: '1px solid light-dark(#e3e5de, var(--color-border))',
 	},
 	'& .channel-heading span': {
@@ -373,8 +380,8 @@ const pageCss = {
 	},
 	'& .message': {
 		display: 'flex',
-		gap: '1rem',
-		padding: '1.5rem',
+		gap: spacing.md,
+		padding: spacing.lg,
 		minHeight: '340px',
 	},
 	'& .avatar': {
@@ -389,31 +396,43 @@ const pageCss = {
 		fontSize: '1.5rem',
 		fontWeight: 700,
 	},
-	'& .message-content': { minWidth: 0, fontSize: '0.9rem' },
+	'& .message-content': {
+		display: 'grid',
+		alignContent: 'start',
+		gap: spacing.md,
+		minWidth: 0,
+		fontSize: '0.9rem',
+	},
 	'& .app-label': {
 		fontSize: '0.65rem',
 		background: 'light-dark(#e7eae4, var(--color-background))',
-		padding: '2px 4px',
-		marginLeft: '0.4rem',
+		padding: `2px ${spacing.xs}`,
+		marginLeft: spacing.sm,
 		borderRadius: '3px',
 	},
-	'& .message-title': { marginTop: '1rem', fontWeight: 600 },
-	'& .message ul': { padding: 0, listStyle: 'none', margin: '1rem 0' },
-	'& .message li': {
-		paddingLeft: '1rem',
-		borderLeft: '3px solid light-dark(#bad480, var(--color-border))',
-		marginBottom: '1.25rem',
+	'& .message-title': { fontWeight: 600 },
+	'& .message ul': {
+		display: 'grid',
+		gap: spacing.lg,
+		padding: 0,
+		listStyle: 'none',
+		margin: 0,
 	},
-	'& .message li p': { lineHeight: 1.5, marginTop: '0.2rem' },
+	'& .message li': {
+		paddingLeft: spacing.md,
+		borderLeft: '3px solid light-dark(#bad480, var(--color-border))',
+		display: 'grid',
+		gap: spacing.xs,
+	},
+	'& .message li p': { lineHeight: 1.5 },
 	'& .source-reference': {
 		display: 'block',
 		color: 'light-dark(#31695c, var(--color-text-muted))',
 		fontSize: '0.75rem',
-		marginTop: '0.4rem',
 		overflowWrap: 'anywhere' as const,
 	},
 	'& .preview-footer': {
-		padding: '0.8rem 1.5rem',
+		padding: `${spacing.md} ${spacing.lg}`,
 		marginTop: 'auto',
 		borderTop: '1px solid light-dark(#e3e5de, var(--color-border))',
 		fontSize: '0.8rem',
@@ -422,30 +441,26 @@ const pageCss = {
 	'& .checkpoint': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1fr',
-		gap: '2rem 4rem',
-		paddingBlock: '5rem',
+		gap: `${spacing.xl} calc(${spacing['2xl']} + ${spacing.md})`,
+		paddingBlock: `calc(${spacing['2xl']} + ${spacing.xl})`,
 	},
-	'& .checkpoint-copy p': { marginTop: '1rem', color: colors.textMuted },
-	'& .run-button': {
-		marginTop: '1.5rem',
-		display: 'flex',
-		gap: '2rem',
-		alignItems: 'center',
-		padding: '0.8rem 1rem',
-		border: `1px solid ${colors.border}`,
-		background: colors.surface,
-		color: colors.text,
-		font: 'inherit',
-		cursor: 'pointer',
-		borderRadius: '4px',
+	'& .checkpoint-copy': {
+		display: 'grid',
+		gap: spacing.md,
+		alignContent: 'start',
+		justifyItems: 'start',
 	},
-	'& .run-button:disabled': { opacity: 0.5, cursor: 'default' },
-	'& .run-log': { borderTop: `2px solid ${colors.text}`, paddingTop: '0.5rem' },
+	'& .checkpoint-copy > *': { margin: 0 },
+	'& .checkpoint-copy p': { color: colors.textMuted },
+	'& .run-log': {
+		borderTop: `2px solid ${colors.text}`,
+		paddingTop: spacing.sm,
+	},
 	'& .log-row, & .log-result': {
-		padding: '1.25rem 0',
+		padding: `${spacing.lg} 0`,
 		borderBottom: `1px solid ${colors.border}`,
 		display: 'grid',
-		gap: '0.5rem',
+		gap: spacing.sm,
 	},
 	'& .log-row span, & .log-result span': {
 		fontSize: '0.8rem',
@@ -460,24 +475,29 @@ const pageCss = {
 	'& .failure-note': {
 		gridColumn: '1 / -1',
 		fontSize: '0.88rem',
-		paddingLeft: '1rem',
+		paddingLeft: spacing.md,
 		borderLeft: '3px solid light-dark(#b87930, var(--color-border))',
 		color: colors.textMuted,
 	},
-	'& .build': { borderTop: `1px solid ${colors.border}`, paddingBlock: '3rem' },
+	'& .build': {
+		display: 'grid',
+		gap: spacing.xl,
+		borderTop: `1px solid ${colors.border}`,
+		paddingBlock: spacing['2xl'],
+	},
 	'& .build ol': {
 		listStyle: 'none',
 		counterReset: 'step',
 		padding: 0,
-		margin: '2rem 0 0',
+		margin: 0,
 	},
 	'& .build li': {
 		counterIncrement: 'step',
 		display: 'grid',
 		gridTemplateColumns: '2rem 240px 1fr',
 		alignItems: 'baseline',
-		gap: '1.5rem',
-		paddingBlock: '1.5rem',
+		gap: spacing.lg,
+		paddingBlock: spacing.lg,
 		borderBottom: `1px solid ${colors.border}`,
 	},
 	'& .build li::before': {
@@ -490,69 +510,81 @@ const pageCss = {
 	'& .choice': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1fr',
-		gap: '4rem',
-		paddingBlock: '2rem 4rem',
+		gap: `calc(${spacing['2xl']} + ${spacing.md})`,
+		paddingBlock: `${spacing.xl} calc(${spacing['2xl']} + ${spacing.md})`,
 	},
-	'& .choice p': { marginBottom: '1rem', color: colors.textMuted },
+	'& .choice > div, & .start > div:first-of-type': {
+		display: 'grid',
+		gap: spacing.md,
+		alignContent: 'start',
+		justifyItems: 'start',
+	},
+	'& .choice p': { color: colors.textMuted },
 	'& .start': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1fr',
-		gap: '4rem',
-		paddingTop: '3rem',
+		gap: `calc(${spacing['2xl']} + ${spacing.md})`,
+		paddingTop: spacing['2xl'],
 		borderTop: `1px solid ${colors.border}`,
 		scrollMarginTop: '6rem',
 	},
-	'& .start p': { marginBlock: '1rem 1.5rem', color: colors.textMuted },
-	'& .prompt': {
-		borderLeft: '3px solid light-dark(#315c4d, var(--color-border))',
-		paddingLeft: '1.5rem',
+	'& .start p': {
+		color: colors.textMuted,
 	},
-	'& blockquote': { margin: '0 0 1.5rem', lineHeight: 1.75 },
+	'& .prompt': {
+		display: 'grid',
+		gap: spacing.lg,
+		justifyItems: 'start',
+		borderLeft: '3px solid light-dark(#315c4d, var(--color-border))',
+		paddingLeft: spacing.lg,
+	},
+	'& blockquote': { margin: 0, lineHeight: 1.75 },
 	'& .reading': {
 		display: 'flex',
 		flexWrap: 'wrap' as const,
-		gap: '1rem 2rem',
-		marginTop: '3rem',
+		gap: `${spacing.md} ${spacing.xl}`,
+		marginTop: spacing['2xl'],
 		fontSize: '0.85rem',
 	},
 	'@media (max-width: 760px)': {
-		padding: '2rem 1.25rem 3rem',
+		padding: `${spacing.xl} ${spacing.lg} ${spacing['2xl']}`,
 		'& h1': { fontSize: '2.8rem' },
 		'& h2': { fontSize: '2rem' },
 		'& .hero-copy': {
 			flexDirection: 'column' as const,
 			alignItems: 'start',
-			gap: '1.5rem',
+			gap: spacing.lg,
 		},
-		'& .demo-heading': { flexDirection: 'column' as const, gap: '0.25rem' },
+		'& .demo-heading': { flexDirection: 'column' as const, gap: spacing.xs },
 		'& .digest-layout, & .checkpoint, & .choice, & .start': {
 			gridTemplateColumns: '1fr',
-			gap: '2rem',
+			gap: spacing.xl,
 		},
 		'& .sources': {
 			borderRight: 0,
 			borderBottom: '1px solid light-dark(#ccd5d2, var(--color-border))',
-			padding: '1.25rem',
+			padding: spacing.lg,
 		},
 		'& .source-list': {
 			gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-			gap: '0.35rem',
-			marginTop: '1rem',
+			gap: spacing.xs,
 		},
 		'& .source-list button': {
 			flexDirection: 'column' as const,
 			alignItems: 'start',
 			fontSize: '0.7rem',
-			padding: '0.6rem',
-			gap: '0.5rem',
+			padding: spacing.sm,
+			gap: spacing.sm,
 		},
-		'& .rule': { marginTop: '1rem' },
-		'& .message': { padding: '1.25rem', gap: '0.7rem' },
+		'& .message': { padding: spacing.lg, gap: spacing.sm },
 		'& .message-content': { fontSize: '0.8rem' },
-		'& .channel-heading': { padding: '1rem 1.25rem' },
-		'& .checkpoint': { paddingBlock: '3rem' },
-		'& .build li': { gridTemplateColumns: '1.5rem 1fr', gap: '0.5rem 1rem' },
+		'& .channel-heading': { padding: `${spacing.md} ${spacing.lg}` },
+		'& .checkpoint': { paddingBlock: spacing['2xl'] },
+		'& .build li': {
+			gridTemplateColumns: '1.5rem 1fr',
+			gap: `${spacing.sm} ${spacing.md}`,
+		},
 		'& .build li p': { gridColumn: '2' },
-		'& .choice': { paddingBlock: '1rem 3rem' },
+		'& .choice': { paddingBlock: `${spacing.md} ${spacing['2xl']}` },
 	},
 }

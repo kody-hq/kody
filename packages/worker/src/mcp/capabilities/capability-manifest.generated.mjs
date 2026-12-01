@@ -3334,7 +3334,7 @@ export const capabilityManifest = {
 				{
 					"name": "usageByPackageGet",
 					"domain": "account",
-					"description": "Read the current UTC month past-include credit attribution for the org this connection is bound to (personal or team) by package (Where it went): Worker compute and Rows read credits only — not execute, jobs, or package exports. Optional packageId returns that package’s slice of the same period breakdown. Another org’s internal app that this org’s people visited shows up named as shared by its owner (this org paid for that metered work); in a publisher’s Visitors list, visitors from other orgs are flagged billedToVisitorOrg with no credits charged here. adHocConnections splits Ad hoc worker starts by connection so you can see which agent or token runs the most fresh code.",
+					"description": "Read the current UTC month credit attribution (credits beyond the included amount) for the org this connection is bound to (personal or team) by package (Where it went): Worker compute and Rows read credits only (not execute, jobs, or package exports). Optional packageId returns that package’s slice of the same period breakdown. Another org’s internal app that this org’s people visited shows up named as shared by its owner (this org paid for that metered work); in a publisher’s Visitors list, visitors from other orgs are flagged billedToVisitorOrg with no credits charged here. adHocConnections splits Ad hoc worker starts by connection so you can see which agent or token runs the most fresh code.",
 					"keywords": [
 						"account",
 						"usage",
@@ -22575,7 +22575,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminCreditWalletGet",
 					"domain": "admin",
-					"description": "Deprecated: use adminOrgGet with an org handle. Read one account’s prepaid credit wallet: balance, whether it is on the credit-eligible Pro plan, whether usage past the include runs on credits, and the 20 most recent ledger entries (top-ups, auto-refills, debits, and admin grants with the granting admin and note).",
+					"description": "Deprecated: use adminOrgGet with an org handle. Read one account’s prepaid credit wallet: balance, whether it is on the credit-eligible Pro plan, whether usage beyond your included amount runs on credits, and the 20 most recent ledger entries (top-ups, auto-refills, debits, and admin grants with the granting admin and note).",
 					"keywords": [
 						"admin",
 						"credits",
@@ -22646,7 +22646,7 @@ export const capabilityManifest = {
 							},
 							"unlocked": {
 								"type": "boolean",
-								"description": "True when eligible with a positive balance, so usage past the include runs on credits. False on an eligible wallet means usage past the include stops."
+								"description": "True when eligible with a positive balance, so usage beyond your included amount runs on credits. False on an eligible wallet means usage beyond your included amount stops."
 							},
 							"balanceMicroUsd": {
 								"type": "integer",
@@ -22722,7 +22722,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminCreditWalletGetInput = {\n\t/** Stable users.stable_user_id. */\n\tstableUserId?: string\n\t/** Recipient account email. */\n\temail?: string\n\t/** Recipient username. */\n\tusername?: string\n}",
-					"outputTypeDefinition": "type AdminCreditWalletGetOutput = {\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tplan: \"free\" | \"standard\" | \"pro\" | \"max\"\n\t/** True when the effective plan is Pro and the account is credit-eligible (purchasable Pro subscription or admin eligibility): usage past the Pro include runs on credits (debited, up to the credits ceiling) and stops at the include when the balance is $0 or less. Otherwise the balance is held without being used. */\n\teligible: boolean\n\t/** Admin-set eligibility (adminCreditEligibilitySet). Only counts while the effective plan is Pro. */\n\tadminCreditsEligible: boolean\n\t/** True when eligible with a positive balance, so usage past the include runs on credits. False on an eligible wallet means usage past the include stops. */\n\tunlocked: boolean\n\t/** Balance in micro-USD (1 USD = 1,000,000). May dip below 0. */\n\tbalanceMicroUsd: number\n\trecent: Array<{\n\tid: string\n\tkind: \"top_up\" | \"auto_refill\" | \"admin_grant\" | \"debit\"\n\tamountMicroUsd: number\n\tdescription: string\n\tcreatedAt: string\n\t/** Admin who granted (admin_grant entries only). */\n\tgrantedByUsername: string | null\n\tnote: string | null\n}>\n}"
+					"outputTypeDefinition": "type AdminCreditWalletGetOutput = {\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tplan: \"free\" | \"standard\" | \"pro\" | \"max\"\n\t/** True when the effective plan is Pro and the account is credit-eligible (purchasable Pro subscription or admin eligibility): usage past the Pro include runs on credits (debited, up to the credits ceiling) and stops at the include when the balance is $0 or less. Otherwise the balance is held without being used. */\n\teligible: boolean\n\t/** Admin-set eligibility (adminCreditEligibilitySet). Only counts while the effective plan is Pro. */\n\tadminCreditsEligible: boolean\n\t/** True when eligible with a positive balance, so usage beyond your included amount runs on credits. False on an eligible wallet means usage beyond your included amount stops. */\n\tunlocked: boolean\n\t/** Balance in micro-USD (1 USD = 1,000,000). May dip below 0. */\n\tbalanceMicroUsd: number\n\trecent: Array<{\n\tid: string\n\tkind: \"top_up\" | \"auto_refill\" | \"admin_grant\" | \"debit\"\n\tamountMicroUsd: number\n\tdescription: string\n\tcreatedAt: string\n\t/** Admin who granted (admin_grant entries only). */\n\tgrantedByUsername: string | null\n\tnote: string | null\n}>\n}"
 				},
 				{
 					"name": "adminCreditGrant",
@@ -22828,7 +22828,7 @@ export const capabilityManifest = {
 									},
 									"unlocked": {
 										"type": "boolean",
-										"description": "True when eligible with a positive balance, so usage past the include runs on credits. False on an eligible wallet means usage past the include stops."
+										"description": "True when eligible with a positive balance, so usage beyond your included amount runs on credits. False on an eligible wallet means usage beyond your included amount stops."
 									},
 									"balanceMicroUsd": {
 										"type": "integer",
@@ -22912,7 +22912,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminCreditGrantInput = {\n\t/** Stable users.stable_user_id. */\n\tstableUserId?: string\n\t/** Recipient account email. */\n\temail?: string\n\t/** Recipient username. */\n\tusername?: string\n\t/** Credits to add, in whole US cents (1000 = $10). */\n\tamountCents: number\n\t/** Why the grant was made. Stored on the ledger entry. */\n\tnote?: string\n\t/** Why the grant was made. Defaults to the legacy note. */\n\treason?: string\n}",
-					"outputTypeDefinition": "type AdminCreditGrantOutput = {\n\tentryId: string\n\tamountCents: number\n\twallet: {\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tplan: \"free\" | \"standard\" | \"pro\" | \"max\"\n\t/** True when the effective plan is Pro and the account is credit-eligible (purchasable Pro subscription or admin eligibility): usage past the Pro include runs on credits (debited, up to the credits ceiling) and stops at the include when the balance is $0 or less. Otherwise the balance is held without being used. */\n\teligible: boolean\n\t/** Admin-set eligibility (adminCreditEligibilitySet). Only counts while the effective plan is Pro. */\n\tadminCreditsEligible: boolean\n\t/** True when eligible with a positive balance, so usage past the include runs on credits. False on an eligible wallet means usage past the include stops. */\n\tunlocked: boolean\n\t/** Balance in micro-USD (1 USD = 1,000,000). May dip below 0. */\n\tbalanceMicroUsd: number\n\trecent: Array<{\n\tid: string\n\tkind: \"top_up\" | \"auto_refill\" | \"admin_grant\" | \"debit\"\n\tamountMicroUsd: number\n\tdescription: string\n\tcreatedAt: string\n\t/** Admin who granted (admin_grant entries only). */\n\tgrantedByUsername: string | null\n\tnote: string | null\n}>\n}\n}"
+					"outputTypeDefinition": "type AdminCreditGrantOutput = {\n\tentryId: string\n\tamountCents: number\n\twallet: {\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tplan: \"free\" | \"standard\" | \"pro\" | \"max\"\n\t/** True when the effective plan is Pro and the account is credit-eligible (purchasable Pro subscription or admin eligibility): usage past the Pro include runs on credits (debited, up to the credits ceiling) and stops at the include when the balance is $0 or less. Otherwise the balance is held without being used. */\n\teligible: boolean\n\t/** Admin-set eligibility (adminCreditEligibilitySet). Only counts while the effective plan is Pro. */\n\tadminCreditsEligible: boolean\n\t/** True when eligible with a positive balance, so usage beyond your included amount runs on credits. False on an eligible wallet means usage beyond your included amount stops. */\n\tunlocked: boolean\n\t/** Balance in micro-USD (1 USD = 1,000,000). May dip below 0. */\n\tbalanceMicroUsd: number\n\trecent: Array<{\n\tid: string\n\tkind: \"top_up\" | \"auto_refill\" | \"admin_grant\" | \"debit\"\n\tamountMicroUsd: number\n\tdescription: string\n\tcreatedAt: string\n\t/** Admin who granted (admin_grant entries only). */\n\tgrantedByUsername: string | null\n\tnote: string | null\n}>\n}\n}"
 				},
 				{
 					"name": "adminCreditEligibilitySet",
@@ -23012,7 +23012,7 @@ export const capabilityManifest = {
 									},
 									"unlocked": {
 										"type": "boolean",
-										"description": "True when eligible with a positive balance, so usage past the include runs on credits. False on an eligible wallet means usage past the include stops."
+										"description": "True when eligible with a positive balance, so usage beyond your included amount runs on credits. False on an eligible wallet means usage beyond your included amount stops."
 									},
 									"balanceMicroUsd": {
 										"type": "integer",
@@ -23095,7 +23095,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminCreditEligibilitySetInput = {\n\t/** Stable users.stable_user_id. */\n\tstableUserId?: string\n\t/** Recipient account email. */\n\temail?: string\n\t/** Recipient username. */\n\tusername?: string\n\t/** True turns on admin credit eligibility; false clears it (the balance stays on hold). */\n\tcreditsEligible: boolean\n\t/** Why eligibility changed. Stored on the admin audit event. */\n\tnote?: string\n\t/** Why eligibility changed. Defaults to the legacy note. */\n\treason?: string\n}",
-					"outputTypeDefinition": "type AdminCreditEligibilitySetOutput = {\n\tpreviousAdminCreditsEligible: boolean\n\twallet: {\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tplan: \"free\" | \"standard\" | \"pro\" | \"max\"\n\t/** True when the effective plan is Pro and the account is credit-eligible (purchasable Pro subscription or admin eligibility): usage past the Pro include runs on credits (debited, up to the credits ceiling) and stops at the include when the balance is $0 or less. Otherwise the balance is held without being used. */\n\teligible: boolean\n\t/** Admin-set eligibility (adminCreditEligibilitySet). Only counts while the effective plan is Pro. */\n\tadminCreditsEligible: boolean\n\t/** True when eligible with a positive balance, so usage past the include runs on credits. False on an eligible wallet means usage past the include stops. */\n\tunlocked: boolean\n\t/** Balance in micro-USD (1 USD = 1,000,000). May dip below 0. */\n\tbalanceMicroUsd: number\n\trecent: Array<{\n\tid: string\n\tkind: \"top_up\" | \"auto_refill\" | \"admin_grant\" | \"debit\"\n\tamountMicroUsd: number\n\tdescription: string\n\tcreatedAt: string\n\t/** Admin who granted (admin_grant entries only). */\n\tgrantedByUsername: string | null\n\tnote: string | null\n}>\n}\n}"
+					"outputTypeDefinition": "type AdminCreditEligibilitySetOutput = {\n\tpreviousAdminCreditsEligible: boolean\n\twallet: {\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tplan: \"free\" | \"standard\" | \"pro\" | \"max\"\n\t/** True when the effective plan is Pro and the account is credit-eligible (purchasable Pro subscription or admin eligibility): usage past the Pro include runs on credits (debited, up to the credits ceiling) and stops at the include when the balance is $0 or less. Otherwise the balance is held without being used. */\n\teligible: boolean\n\t/** Admin-set eligibility (adminCreditEligibilitySet). Only counts while the effective plan is Pro. */\n\tadminCreditsEligible: boolean\n\t/** True when eligible with a positive balance, so usage beyond your included amount runs on credits. False on an eligible wallet means usage beyond your included amount stops. */\n\tunlocked: boolean\n\t/** Balance in micro-USD (1 USD = 1,000,000). May dip below 0. */\n\tbalanceMicroUsd: number\n\trecent: Array<{\n\tid: string\n\tkind: \"top_up\" | \"auto_refill\" | \"admin_grant\" | \"debit\"\n\tamountMicroUsd: number\n\tdescription: string\n\tcreatedAt: string\n\t/** Admin who granted (admin_grant entries only). */\n\tgrantedByUsername: string | null\n\tnote: string | null\n}>\n}\n}"
 				},
 				{
 					"name": "adminOrgLimitsGet",

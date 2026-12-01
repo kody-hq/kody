@@ -302,8 +302,8 @@ function FollowRow({
 			<details
 				css={{
 					...nativeDisclosureCss,
-					paddingInline: '1rem',
-					paddingBottom: '0.35rem',
+					paddingInline: spacing.md,
+					paddingBottom: spacing.xs,
 				}}
 			>
 				<summary>Details</summary>
@@ -374,7 +374,7 @@ const listCss = {
 const rowItemCss = {
 	minWidth: 0,
 	display: 'grid',
-	gap: '0.25rem',
+	gap: spacing.xs,
 	borderRadius: radius.card,
 	border: `1.5px solid ${colors.border}`,
 	backgroundColor: colors.surface,
@@ -386,12 +386,12 @@ const rowCss = {
 	flexWrap: 'wrap' as const,
 	gap: spacing.md,
 	minWidth: 0,
-	padding: '0.85rem 1rem 0',
+	padding: `${spacing.md} ${spacing.md} 0`,
 }
 
 const rowTextCss = {
 	display: 'grid',
-	gap: '0.2rem',
+	gap: spacing.xs,
 	minWidth: 0,
 	flex: '1 1 16rem',
 }

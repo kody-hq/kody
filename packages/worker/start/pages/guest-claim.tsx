@@ -387,7 +387,7 @@ const pillListCss: CSSObject = {
 	listStyle: 'none',
 }
 const pillCss: CSSObject = {
-	padding: '0.3rem 0.75rem',
+	padding: `${spacing.xs} ${spacing.md}`,
 	borderRadius: radius.full,
 	background: colors.primarySoftest,
 	color: colors.primaryText,
@@ -424,5 +424,5 @@ const checkItemCss: CSSObject = {
 	alignItems: 'flex-start',
 	color: colors.textMuted,
 	fontSize: typography.fontSize.sm,
-	'& svg': { color: colors.primary, flex: 'none', marginTop: '0.15rem' },
+	'& svg': { color: colors.primary, flex: 'none', marginTop: spacing.xs },
 }

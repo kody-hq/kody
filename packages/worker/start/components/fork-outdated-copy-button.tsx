@@ -114,6 +114,7 @@ function CopyPromptPill(input: CopyPromptPillInput) {
 		)
 	}
 	return (
+		// oxlint-disable-next-line kody-custom/prefer-shared-button -- status pill that stands in for a badge, same look as its SiteLink twin above
 		<button
 			ref={trackMounted}
 			type="button"

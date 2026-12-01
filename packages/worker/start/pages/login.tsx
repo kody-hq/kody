@@ -35,7 +35,7 @@ import { getOauthLoginErrorMessage } from '#universal/oauth-login-errors.ts'
 import { authFormErrorMessage } from '#universal/auth-form-errors.ts'
 import { packageAppDeviceSignInTarget } from '#universal/package-app-oauth-paths.ts'
 import { normalizeRedirectTo } from '#universal/safe-redirect.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import type { CSSObject } from '@emotion/react'
 import { signupConfirmSubmitAgainMessage } from '@kody-internal/shared/handle-permanence.ts'
 import {
@@ -570,7 +570,7 @@ function isSignupMode(mode: 'login' | 'signup') {
 const authDividerCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
-	gap: '0.9rem',
+	gap: spacing.md,
 	color: colors.textMuted,
 	fontSize: '0.88rem',
 	'&::before': {
@@ -591,7 +591,7 @@ const authOauthCss: CSSObject = {
 	display: 'flex',
 	justifyContent: 'center',
 	flexWrap: 'wrap' as const,
-	gap: '0.7rem',
+	gap: spacing.sm,
 }
 
 const oauthButtonCss: CSSObject = {
@@ -608,9 +608,9 @@ const oauthButtonCss: CSSObject = {
 
 const authFootCss: CSSObject = {
 	borderTop: `1px solid ${colors.border}`,
-	paddingTop: '1.3rem',
+	paddingTop: spacing.lg,
 	display: 'grid',
-	gap: '0.6rem',
+	gap: spacing.sm,
 	'& p': {
 		margin: 0,
 		fontSize: '0.95rem',
@@ -629,7 +629,7 @@ const authFootCss: CSSObject = {
 const authLegalCss: CSSObject = {
 	display: 'flex',
 	justifyContent: 'center',
-	gap: '1.1rem',
+	gap: spacing.md,
 	fontSize: '0.85rem',
 	'& a': {
 		color: colors.textMuted,

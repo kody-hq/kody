@@ -50,7 +50,12 @@ import {
 import { WizardStepsNav } from './onboarding-wizard-chrome.tsx'
 import { ProviderIcon } from '../components/provider-icons.tsx'
 import { routes } from '#universal/routes.ts'
-import { colors, transitions, typography } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	transitions,
+	typography,
+	spacing,
+} from '#universal/styles/tokens.ts'
 const subscribeHydration = () => () => {}
 export function OnboardingRoute({
 	payload,
@@ -368,8 +373,7 @@ export function OnboardingRoute({
 const onboardCss: CSSObject = {
 	maxWidth: '56rem',
 	marginInline: 'auto',
-	padding:
-		'clamp(2.5rem, 6vw, 4.5rem) clamp(1.25rem, 4vw, 2.5rem) clamp(3rem, 7vw, 5rem)',
+	padding: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.lg})) clamp(${spacing.lg}, 4vw, ${spacing['2xl']}) clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.xl}))`,
 }
 
 /* The shirt fabric welcomes you in, same whisper as the landing close. */
@@ -408,12 +412,12 @@ const onboardHeadCss: CSSObject = {
 
 /* Nested surfaces step down to the page ground so they read as wells. */
 const discordInviteWrapCss: CSSObject = {
-	margin: 'clamp(2rem, 4.5vw, 2.8rem) 0 0',
+	margin: `clamp(${spacing.xl}, 4.5vw, ${spacing['2xl']}) 0 0`,
 }
 
 const discordInviteLinkCss: CSSObject = {
 	width: 'fit-content',
-	gap: '0.4rem',
-	padding: '0.4rem 0.85rem 0.4rem 0.65rem',
+	gap: spacing.sm,
+	padding: `${spacing.sm} ${spacing.md} ${spacing.sm} ${spacing.sm}`,
 	font: `600 0.92rem/1 ${typography.fontFamilyBody}`,
 }

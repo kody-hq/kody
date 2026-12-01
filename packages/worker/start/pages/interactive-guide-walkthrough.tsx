@@ -338,13 +338,13 @@ function renderInput(
 }
 
 const walkthroughCss = {
-	marginTop: 'clamp(1.8rem, 4vw, 2.5rem)',
+	marginTop: `clamp(${spacing.xl}, 4vw, ${spacing['2xl']})`,
 	minWidth: 0,
 	maxWidth: '100%',
 } satisfies CSSObject
 
 const leadCss = {
-	margin: '0 0 clamp(2rem, 5vw, 2.8rem)',
+	margin: `0 0 clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
 	color: colors.textMuted,
 	fontSize: '1.05rem',
 	textWrap: 'pretty' as const,
@@ -354,11 +354,11 @@ export const interactiveGuideActCss = {
 	// Stay in the docs article column. Viewport-centered `getArticleBreakoutCss`
 	// was for the old standalone guide page; inside the sidebar shell it
 	// paints over the nav.
-	marginTop: 'clamp(2.4rem, 6vw, 3.4rem)',
+	marginTop: `clamp(${spacing.xl}, 6vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
 	minWidth: 0,
 	maxWidth: '100%',
 	'& h2': {
-		margin: '0.2rem 0 0',
+		margin: `${spacing.xs} 0 0`,
 		fontSize: '1.55rem',
 		fontWeight: 720,
 		letterSpacing: '-0.02em',
@@ -379,7 +379,7 @@ export const interactiveGuideKickerCss = {
 const kickerCss = interactiveGuideKickerCss
 
 const laterCss = {
-	margin: '0 0 0.85rem',
+	margin: `0 0 ${spacing.md}`,
 	textAlign: 'center' as const,
 	fontSize: '0.72rem',
 	fontWeight: 700,
@@ -391,7 +391,7 @@ const laterCss = {
 		display: 'inline-block',
 		width: '2.4rem',
 		height: '1px',
-		margin: '0 0.7rem',
+		margin: `0 ${spacing.sm}`,
 		verticalAlign: 'middle',
 		backgroundColor: colors.border,
 	},
@@ -407,10 +407,10 @@ const exampleKickerCss = {
 
 const threadCss = {
 	listStyle: 'none',
-	margin: '1.25rem 0 0',
+	margin: `${spacing.lg} 0 0`,
 	padding: 0,
 	display: 'grid',
-	gap: '0.9rem',
+	gap: spacing.md,
 	minWidth: 0,
 	'& > *': { minWidth: 0 },
 } satisfies CSSObject
@@ -448,7 +448,7 @@ const bubbleCss = {
 		color: colors.textMuted,
 	},
 	'& blockquote': {
-		margin: '0.35rem 0 0',
+		margin: `${spacing.xs} 0 0`,
 		padding: `${spacing.sm} ${spacing.md}`,
 		borderRadius: radius.lg,
 		border: `1px solid ${colors.border}`,
@@ -498,14 +498,14 @@ const emailSubjectCss = {
 } satisfies CSSObject
 
 const emailBodyCss = {
-	margin: '0.35rem 0 0',
+	margin: `${spacing.xs} 0 0`,
 	whiteSpace: 'pre-line' as const,
 } satisfies CSSObject
 
 const agentReasoningCss = {
 	...bubbleCss,
 	'& blockquote': {
-		margin: '0.25rem 0 0',
+		margin: `${spacing.xs} 0 0`,
 		padding: 0,
 		border: 'none',
 		backgroundColor: 'transparent',
@@ -524,7 +524,7 @@ const agentReasoningCss = {
 
 export const interactiveGuideToolsCss = {
 	display: 'grid',
-	gap: '0.55rem',
+	gap: spacing.sm,
 	minWidth: 0,
 } satisfies CSSObject
 
@@ -539,7 +539,7 @@ export const interactiveGuideToolCss = {
 		display: 'grid',
 		gridTemplateColumns: 'auto auto 1fr',
 		columnGap: spacing.sm,
-		rowGap: '0.15rem',
+		rowGap: spacing.xs,
 		alignItems: 'center',
 		padding: `${spacing.sm} ${spacing.md}`,
 		cursor: 'pointer',
@@ -598,13 +598,13 @@ const toolNoteCss = {
 	...getAccentCalloutCss(),
 	gridTemplateColumns: 'auto 1fr',
 	alignItems: 'start',
-	columnGap: '0.65rem',
+	columnGap: spacing.sm,
 	padding: `${spacing.sm} ${spacing.md}`,
 	color: colors.text,
 	'& svg': {
 		width: '1.15em',
 		height: '1.15em',
-		marginTop: '0.15em',
+		marginTop: spacing.xs,
 		color: colors.primaryText,
 	},
 	'& p': {
@@ -619,7 +619,7 @@ const toolNoteCss = {
 		backgroundColor: colors.primarySoftest,
 		border: `1px solid ${colors.primarySoft}`,
 		borderRadius: '5px',
-		padding: '0.1em 0.35em',
+		padding: `0.1em ${spacing.xs}`,
 		overflowWrap: 'anywhere' as const,
 	},
 } satisfies CSSObject
@@ -651,7 +651,7 @@ const paneCss = {
 } satisfies CSSObject
 
 const paneLabelCss = {
-	padding: '0.1rem 0.45rem',
+	padding: `0.1rem ${spacing.sm}`,
 	justifySelf: 'start' as const,
 	borderRadius: radius.full,
 	backgroundColor: colors.primarySoftest,
@@ -663,7 +663,7 @@ const paneLabelCss = {
 } satisfies CSSObject
 
 export const interactiveGuideMutedLeadCss = {
-	margin: '0.7rem 0 1rem',
+	margin: `${spacing.sm} 0 ${spacing.md}`,
 	color: colors.textMuted,
 	textWrap: 'pretty' as const,
 	'& code': {

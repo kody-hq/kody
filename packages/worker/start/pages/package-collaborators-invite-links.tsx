@@ -380,30 +380,29 @@ function PackageInviteLinksContent({
 			) : query.isPending ? (
 				<LoadingIndicator label="Loading invite links…" />
 			) : links.length > 0 ? (
-				<ul css={linksListCss} data-testid="package-invite-links">
+				<ul css={listCss} data-testid="package-invite-links">
 					{links.map(renderLink)}
 				</ul>
 			) : (
-				<p css={linksEmptyCss}>No active invite links.</p>
+				<p css={mutedCopyCss}>No active invite links.</p>
 			)}
 		</AccountManagementPanel>
 	)
 }
 
 const statusCss = {
-	margin: `${spacing.md} 0 0`,
+	margin: 0,
 	color: colors.text,
 }
 
 const errorCss = {
-	margin: `${spacing.md} 0 0`,
+	margin: 0,
 	color: colors.danger,
 }
 
 const createdCss = {
 	display: 'grid',
 	gap: spacing.sm,
-	marginTop: spacing.lg,
 	padding: spacing.md,
 	borderRadius: radius.card,
 	border: `1.5px solid ${colors.border}`,
@@ -414,14 +413,4 @@ const createdCodeCss = {
 	fontSize: typography.fontSize.sm,
 	overflowWrap: 'anywhere' as const,
 	color: colors.text,
-}
-
-const linksListCss = {
-	...listCss,
-	marginTop: spacing.lg,
-}
-
-const linksEmptyCss = {
-	...mutedCopyCss,
-	marginTop: spacing.lg,
 }

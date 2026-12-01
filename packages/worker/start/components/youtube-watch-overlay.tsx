@@ -69,6 +69,7 @@ export function YouTubeWatchOverlay({
 					Watch video
 				</h2>
 				<YouTubeLightPlayer videoId={videoId} playTestId="youtube-watch-play" />
+				{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- close control drawn on the video scrim */}
 				<button
 					type="button"
 					aria-label="Close video"

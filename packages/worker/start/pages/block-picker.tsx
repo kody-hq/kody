@@ -8,7 +8,7 @@ import {
 } from '../components/overlay-styles.ts'
 import type { FileMetadata } from '#universal/files.ts'
 import type { PageBlock } from '#universal/workspace-page.ts'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 
 type BlockKind = Exclude<PageBlock['kind'], 'file'>
 const blockTypes: Array<{
@@ -138,7 +138,7 @@ export function BlockPicker({
 								boxSizing: 'border-box',
 								border: 0,
 								borderBottom: `1px solid ${colors.borderSubtle}`,
-								padding: '8px 9px',
+								padding: `${spacing.sm} ${spacing.sm}`,
 								background: 'transparent',
 								color: 'inherit',
 								font: 'inherit',
@@ -147,7 +147,7 @@ export function BlockPicker({
 						/>
 						<Combobox.List
 							aria-label="Block types and files"
-							css={{ paddingTop: 4 }}
+							css={{ paddingTop: spacing.xs }}
 						>
 							{(entry: (typeof choices)[number]) => (
 								<Combobox.Item
@@ -191,7 +191,9 @@ export function BlockPicker({
 								</Combobox.Item>
 							)}
 						</Combobox.List>
-						<Combobox.Empty css={{ padding: 8, color: colors.textMuted }}>
+						<Combobox.Empty
+							css={{ padding: spacing.sm, color: colors.textMuted }}
+						>
 							No matching blocks or files.
 						</Combobox.Empty>
 					</Combobox.Popup>

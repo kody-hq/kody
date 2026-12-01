@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import type { CSSObject } from '@emotion/react'
+import { stackCss } from '../components/layout.tsx'
 import { formatBlogPostDate } from '#universal/blog-display.ts'
 import { getBlogCategory } from '#universal/blog-taxonomy.ts'
 import type {
@@ -7,7 +8,12 @@ import type {
 	BlogPostSummaryLoaderData,
 } from '#universal/loader-data.ts'
 import { routes } from '#universal/routes.ts'
-import { colors, radius, transitions } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	radius,
+	transitions,
+	spacing,
+} from '#universal/styles/tokens.ts'
 import { pageHeadCss } from '#universal/styles/style-primitives.ts'
 import { revealRef } from '../components/reveal.ts'
 import { SiteLink } from '../components/site-link.tsx'
@@ -114,7 +120,7 @@ export function BlogPostList({
 								: postLinkCss
 						}
 					>
-						<div>
+						<div css={blogPostTextCss}>
 							<p css={blogMetaCss}>
 								{eyebrow
 									? `${eyebrow(post, index)} · ${blogPostMetaText(post, { category: false })}`
@@ -147,8 +153,18 @@ export const blogMetaCss = {
 	fontSize: '0.88rem',
 } satisfies CSSObject
 
+export const blogPageStackCss = {
+	display: 'grid',
+	gridTemplateColumns: 'minmax(0, 1fr)',
+	gap: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
+} satisfies CSSObject
+
+export const blogSectionCss = stackCss('md')
+
+export const blogPostTextCss = stackCss('xs')
+
 export const blogSectionTitleCss = {
-	margin: 'clamp(2.6rem, 6vw, 3.6rem) 0 0.9rem',
+	margin: 0,
 	color: colors.textMuted,
 	fontSize: '0.82rem',
 	fontWeight: 650,
@@ -158,7 +174,7 @@ export const blogSectionTitleCss = {
 
 export const blogInlineLinkCss = {
 	display: 'inline-flex',
-	marginTop: '1.1rem',
+	justifySelf: 'start',
 	fontSize: '0.95rem',
 	fontWeight: 550,
 } satisfies CSSObject
@@ -167,8 +183,7 @@ export const blogInlineLinkCss = {
 const categoryNavCss = {
 	display: 'flex',
 	alignItems: 'center',
-	gap: '1.4rem',
-	marginTop: 'clamp(1.8rem, 4vw, 2.4rem)',
+	gap: spacing.lg,
 	borderBottom: `1px solid ${colors.border}`,
 	overflowX: 'auto' as const,
 	scrollbarWidth: 'none' as const,
@@ -181,9 +196,9 @@ const categoryNavCss = {
 const categoryTabCss = {
 	display: 'inline-flex',
 	alignItems: 'baseline',
-	gap: '0.4rem',
+	gap: spacing.sm,
 	flex: 'none',
-	padding: '0.55rem 0.1rem',
+	padding: `${spacing.sm} 0.1rem`,
 	borderBottom: '2px solid transparent',
 	color: colors.textMuted,
 	fontSize: '0.95rem',
@@ -221,7 +236,7 @@ const postItemCss = {
 
 const postLinkCss = {
 	display: 'block',
-	padding: '1.4rem 0.2rem',
+	padding: `${spacing.lg} ${spacing.xs}`,
 	textDecoration: 'none',
 	color: 'inherit',
 	'&:hover h3': {
@@ -233,7 +248,7 @@ const postLinkCss = {
 const postLinkWithThumbnailCss = {
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1fr) auto',
-	gap: 'clamp(0.9rem, 3vw, 1.6rem)',
+	gap: `clamp(${spacing.md}, 3vw, ${spacing.lg})`,
 	alignItems: 'center',
 	'@media (max-width: 560px)': {
 		alignItems: 'start',
@@ -250,12 +265,12 @@ const postThumbnailCss = {
 	border: `1px solid ${colors.border}`,
 	background: colors.surface,
 	'@media (max-width: 560px)': {
-		marginTop: '0.2rem',
+		marginTop: spacing.xs,
 	},
 } satisfies CSSObject
 
 export const postTitleCss = {
-	margin: '0.35rem 0 0',
+	margin: 0,
 	fontSize: '1.3rem',
 	fontWeight: 720,
 	letterSpacing: '-0.016em',
@@ -265,7 +280,7 @@ export const postTitleCss = {
 } satisfies CSSObject
 
 export const postDescriptionCss = {
-	margin: '0.5rem 0 0',
+	margin: 0,
 	color: colors.textMuted,
 	fontSize: '0.98rem',
 	maxWidth: '58ch',
@@ -274,8 +289,9 @@ export const postDescriptionCss = {
 
 export const blogBackLinkCss = {
 	display: 'inline-flex',
+	justifySelf: 'start',
 	alignItems: 'center',
-	gap: '0.4rem',
+	gap: spacing.sm,
 	fontSize: '0.95rem',
 	fontWeight: 550,
 	color: colors.primaryText,
@@ -289,13 +305,15 @@ export const blogBackLinkCss = {
 export const blogListingHeadCss = {
 	...pageHeadCss,
 	textAlign: 'left' as const,
-	marginTop: '1.6rem',
+	display: 'grid',
+	justifyItems: 'start',
+	gap: spacing.md,
 	'& h1': {
 		...pageHeadCss['& h1'],
 		fontSize: 'clamp(2.1rem, 5vw, 3rem)',
 	},
 	'& > p': {
 		...pageHeadCss['& > p'],
-		marginInline: 0,
+		margin: 0,
 	},
 } satisfies CSSObject

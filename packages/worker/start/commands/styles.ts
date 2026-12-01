@@ -1,12 +1,12 @@
 import type { CSSObject } from '@emotion/react'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 import { getSquircleCss } from '#universal/styles/style-primitives.ts'
 export const dialogCss: CSSObject = {
 	padding: 0,
 	width: 'min(720px, calc(100vw - 24px))',
 	maxWidth: 'none',
 	maxHeight: 'calc(100dvh - 40px)',
-	margin: 'min(15vh, 100px) auto auto',
+	margin: `min(15vh, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm})) auto auto`,
 	border: `1px solid ${colors.border}`,
 	borderRadius: 16,
 	background: colors.surface,
@@ -20,13 +20,16 @@ export const dialogCss: CSSObject = {
 		outline: `2px solid ${colors.primary}`,
 		outlineOffset: 2,
 	},
-	'@media (max-width:600px)': { margin: '12px auto', borderRadius: 12 },
+	'@media (max-width:600px)': {
+		margin: `${spacing.md} auto`,
+		borderRadius: 12,
+	},
 }
 export const rowCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
-	gap: 12,
-	padding: '11px 12px',
+	gap: spacing.md,
+	padding: `${spacing.sm} ${spacing.md}`,
 	borderRadius: 9,
 	cursor: 'pointer',
 	minHeight: 50,
@@ -38,10 +41,10 @@ export const rowCss: CSSObject = {
 }
 export const footerCss: CSSObject = {
 	display: 'flex',
-	gap: 8,
+	gap: spacing.sm,
 	alignItems: 'center',
 	borderTop: `1px solid ${colors.border}`,
-	padding: '10px 16px',
+	padding: `${spacing.sm} ${spacing.md}`,
 	fontSize: 12,
 	color: colors.textMuted,
 	flexWrap: 'wrap',
@@ -49,7 +52,7 @@ export const footerCss: CSSObject = {
 export const compactSelectCss: CSSObject = {
 	...getSquircleCss('xs'),
 	border: `1px solid ${colors.border}`,
-	padding: '5px 8px',
+	padding: `${spacing.xs} ${spacing.sm}`,
 	background: 'transparent',
 	color: 'inherit',
 	font: 'inherit',

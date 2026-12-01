@@ -5,7 +5,7 @@ import { SiteLink } from '../../components/site-link.tsx'
 import { CopyTextButton } from '../../components/copy-text-button.tsx'
 import { gmail } from '#universal/acquisition/gmail.ts'
 import { routes } from '#universal/routes.ts'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 const threads = [
 	{
 		sender: 'Maya Chen',
@@ -80,6 +80,7 @@ export function GmailPage() {
 							aria-label="Example messages"
 						>
 							{threads.map((item, index) => (
+								// oxlint-disable-next-line kody-custom/prefer-shared-button -- selectable thread row
 								<button
 									key={item.sender}
 									type="button"
@@ -114,15 +115,16 @@ export function GmailPage() {
 									</div>
 									<p>{thread.draft}</p>
 									<p className="draft-note">{thread.note}</p>
-									<button
-										className="text-button"
+									<Button
+										size="xs"
+										variant="ghost"
 										type="button"
 										onClick={() => {
 											setShowDraft(false)
 										}}
 									>
 										Back to message
-									</button>
+									</Button>
 								</>
 							) : (
 								<>
@@ -130,15 +132,16 @@ export function GmailPage() {
 										Prepare a reply you can review, with no option for the tool
 										to send it.
 									</p>
-									<button
+									<Button
+										size="sm"
+										variant="secondary"
 										type="button"
-										className="prepare"
 										onClick={() => {
 											setShowDraft(true)
 										}}
 									>
 										Preview a suggested draft <span aria-hidden="true">↗</span>
-									</button>
+									</Button>
 								</>
 							)}
 						</div>
@@ -271,7 +274,7 @@ export function GmailPage() {
 const pageCss = {
 	maxWidth: '1160px',
 	marginInline: 'auto',
-	padding: '3rem 2rem 5rem',
+	padding: `${spacing['2xl']} ${spacing.xl} calc(${spacing['2xl']} + ${spacing.xl})`,
 	color: colors.text,
 	'& *': { boxSizing: 'border-box' as const },
 	'& h1, & h2, & h3': {
@@ -283,7 +286,7 @@ const pageCss = {
 	'& h1': { fontSize: '3.7rem', lineHeight: 1.05, maxWidth: '640px' },
 	'& h2': { fontSize: '2.25rem', lineHeight: 1.15 },
 	'& p': { lineHeight: 1.7 },
-	'& button': { font: 'inherit', cursor: 'pointer' },
+	':where(&) button': { font: 'inherit', cursor: 'pointer' },
 	'& button:focus-visible, & a:focus-visible': {
 		outline: `3px solid ${colors.primaryText}`,
 		outlineOffset: '4px',
@@ -291,12 +294,12 @@ const pageCss = {
 	'& .intro': {
 		display: 'grid',
 		gridTemplateColumns: '1.25fr 1fr',
-		gap: '3rem',
+		gap: spacing['2xl'],
 		alignItems: 'end',
-		paddingBlock: '1.5rem 3rem',
+		paddingBlock: `${spacing.lg} ${spacing['2xl']}`,
 	},
 	'& .intro-copy p': {
-		margin: '0 0 1.5rem',
+		margin: `0 0 ${spacing.lg}`,
 		fontSize: '1.15rem',
 		color: colors.textMuted,
 	},
@@ -309,16 +312,16 @@ const pageCss = {
 	'& .workspace-bar': {
 		display: 'flex',
 		justifyContent: 'space-between',
-		gap: '1rem',
+		gap: spacing.md,
 		alignItems: 'center',
-		padding: '1rem 1.5rem',
+		padding: `${spacing.md} ${spacing.lg}`,
 		borderBottom: `1px solid ${colors.border}`,
 		background: colors.surface,
 		fontWeight: 600,
 	},
 	'& .mail-mark': {
 		color: colors.primaryText,
-		marginRight: '0.5rem',
+		marginRight: spacing.sm,
 		fontSize: '1.5rem',
 	},
 	'& .example-label': {
@@ -328,20 +331,20 @@ const pageCss = {
 	},
 	'& .mail-columns': { display: 'grid', gridTemplateColumns: '0.85fr 1.5fr' },
 	'& .inbox': {
-		padding: '1.5rem 0',
+		padding: `${spacing.lg} 0`,
 		borderRight: `1px solid ${colors.border}`,
 		background: colors.surface,
 	},
 	'& .inbox h2': {
 		fontFamily: typography.fontFamily,
 		fontSize: '0.85rem',
-		padding: '0 1.5rem 1rem',
+		padding: `0 ${spacing.lg} ${spacing.md}`,
 	},
 	'& .thread-list button': {
 		display: 'grid',
-		gap: '0.4rem',
+		gap: spacing.sm,
 		width: '100%',
-		padding: '1.15rem 1.5rem',
+		padding: `${spacing.md} ${spacing.lg}`,
 		textAlign: 'left' as const,
 		background: 'transparent',
 		color: colors.text,
@@ -364,59 +367,44 @@ const pageCss = {
 	'& .scope-note': {
 		fontSize: '0.75rem',
 		color: colors.textMuted,
-		padding: '0 1.5rem',
-		marginTop: '1.5rem',
+		padding: `0 ${spacing.lg}`,
+		marginTop: spacing.lg,
 	},
-	'& .message-pane': { padding: '2rem', minHeight: '465px' },
+	'& .message-pane': { padding: spacing.xl, minHeight: '465px' },
 	'& .message-heading span': { fontSize: '0.85rem', color: colors.textMuted },
 	'& .message-heading h2': {
 		fontFamily: typography.fontFamily,
 		fontSize: '1.35rem',
-		marginTop: '0.6rem',
+		marginTop: spacing.sm,
 	},
-	'& .message-text': { marginBlock: '1.5rem 2rem', fontSize: '0.98rem' },
+	'& .message-text': {
+		marginBlock: `${spacing.lg} ${spacing.xl}`,
+		fontSize: '0.98rem',
+	},
 	'& .draft-area': {
 		borderTop: `1px dashed ${colors.border}`,
-		paddingTop: '1.5rem',
+		paddingTop: spacing.lg,
 		fontSize: '0.95rem',
 	},
 	'& .draft-area > p:first-child': { color: colors.textMuted, marginTop: 0 },
-	'& .prepare': {
-		display: 'inline-flex',
-		gap: '1.5rem',
-		padding: '0.8rem 1rem',
-		border: `1px solid ${colors.primaryText}`,
-		borderRadius: '6px',
-		background: colors.primarySoft,
-		color: colors.primaryText,
-		textAlign: 'left' as const,
-	},
 	'& .draft-heading': {
 		display: 'flex',
 		justifyContent: 'space-between',
-		gap: '1rem',
+		gap: spacing.md,
 	},
 	'& .draft-heading span': { color: colors.primaryText, fontSize: '0.8rem' },
 	'& .draft-note': {
 		color: colors.textMuted,
 		fontSize: '0.8rem',
 		borderLeft: `2px solid ${colors.primaryText}`,
-		paddingLeft: '0.75rem',
-	},
-	'& .text-button': {
-		color: colors.primaryText,
-		border: 0,
-		padding: 0,
-		background: 'transparent',
-		textDecoration: 'underline',
-		textUnderlineOffset: '0.2em',
+		paddingLeft: spacing.md,
 	},
 	'& .workspace-foot': {
 		display: 'flex',
 		justifyContent: 'space-between',
-		gap: '1rem',
+		gap: spacing.md,
 		flexWrap: 'wrap' as const,
-		padding: '1rem 1.5rem',
+		padding: `${spacing.md} ${spacing.lg}`,
 		borderTop: `1px solid ${colors.border}`,
 		fontSize: '0.75rem',
 		color: colors.textMuted,
@@ -424,39 +412,42 @@ const pageCss = {
 	'& .choice': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1fr',
-		gap: '4rem',
-		paddingBlock: '5rem',
+		gap: `calc(${spacing['2xl']} + ${spacing.md})`,
+		paddingBlock: `calc(${spacing['2xl']} + ${spacing.xl})`,
 	},
 	'& .choice p:first-child': { marginTop: 0 },
 	'& .boundary': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1fr',
-		gap: '4rem',
-		padding: '3rem',
+		gap: `calc(${spacing['2xl']} + ${spacing.md})`,
+		padding: spacing['2xl'],
 		background: colors.primarySoftest,
 		borderBlock: `1px solid ${colors.border}`,
 	},
 	'& .important': {
 		borderLeft: `3px solid ${colors.primaryText}`,
-		paddingLeft: '1rem',
+		paddingLeft: spacing.md,
 		fontSize: '0.9rem',
 	},
-	'& .boundary-steps': { margin: 0, paddingLeft: '1.5rem' },
-	'& .boundary-steps li': { padding: '0 0 1.5rem 0.75rem', lineHeight: 1.7 },
+	'& .boundary-steps': { margin: 0, paddingLeft: spacing.lg },
+	'& .boundary-steps li': {
+		padding: `0 0 ${spacing.lg} ${spacing.md}`,
+		lineHeight: 1.7,
+	},
 	'& .boundary-steps li::marker': {
 		color: colors.primaryText,
 		fontFamily: typography.fontFamilyMono,
 	},
-	'& .boundary-steps p': { margin: '0.4rem 0', fontSize: '0.95rem' },
+	'& .boundary-steps p': { margin: `${spacing.sm} 0`, fontSize: '0.95rem' },
 	'& .boundary-steps a': { fontSize: '0.85rem' },
-	'& .beyond': { paddingBlock: '5rem' },
+	'& .beyond': { paddingBlock: `calc(${spacing['2xl']} + ${spacing.xl})` },
 	'& .workflow-row': {
 		display: 'flex',
-		gap: '1.5rem',
+		gap: spacing.lg,
 		alignItems: 'center',
 		borderBlock: `1px solid ${colors.border}`,
-		paddingBlock: '1.5rem',
-		marginTop: '2rem',
+		paddingBlock: spacing.lg,
+		marginTop: spacing.xl,
 		fontFamily: typography.fontFamilyMono,
 		fontSize: '0.95rem',
 	},
@@ -464,47 +455,47 @@ const pageCss = {
 	'& .beyond-copy': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1fr',
-		gap: '3rem',
-		marginBlock: '0.5rem 1rem',
+		gap: spacing['2xl'],
+		marginBlock: `${spacing.sm} ${spacing.md}`,
 	},
 	'& .start': {
 		display: 'grid',
 		gridTemplateColumns: '0.9fr 1.1fr',
-		gap: '3rem',
-		paddingTop: '3rem',
+		gap: spacing['2xl'],
+		paddingTop: spacing['2xl'],
 		borderTop: `1px solid ${colors.border}`,
 	},
-	'& .start p': { color: colors.textMuted, marginBottom: '1.5rem' },
+	'& .start p': { color: colors.textMuted, marginBottom: spacing.lg },
 	'& .prompt': {
-		padding: '1.5rem',
+		padding: spacing.lg,
 		background: colors.surface,
 		border: `1px solid ${colors.border}`,
 		borderRadius: '8px',
 	},
 	'& blockquote': {
-		margin: '0 0 1.5rem',
+		margin: `0 0 ${spacing.lg}`,
 		fontSize: '0.95rem',
 		lineHeight: 1.75,
 	},
 	'& .reading': {
 		display: 'flex',
 		flexWrap: 'wrap' as const,
-		gap: '1.25rem 2rem',
-		marginTop: '3rem',
+		gap: `${spacing.lg} ${spacing.xl}`,
+		marginTop: spacing['2xl'],
 		fontSize: '0.85rem',
 	},
 	'@media (max-width: 760px)': {
-		padding: '2rem 1.25rem 3rem',
+		padding: `${spacing.xl} ${spacing.lg} ${spacing['2xl']}`,
 		'& h1': { fontSize: '2.7rem' },
 		'& h2': { fontSize: '1.9rem' },
 		'& .intro, & .choice, & .boundary, & .start, & .beyond-copy': {
 			gridTemplateColumns: '1fr',
-			gap: '1.5rem',
+			gap: spacing.lg,
 		},
 		'& .workspace-bar': {
 			alignItems: 'start',
 			flexDirection: 'column' as const,
-			gap: '0.3rem',
+			gap: spacing.xs,
 		},
 		'& .mail-columns': { gridTemplateColumns: '1fr' },
 		'& .inbox': {
@@ -514,7 +505,7 @@ const pageCss = {
 		},
 		'& .thread-list': { display: 'grid', gridTemplateColumns: '1fr 1fr 1fr' },
 		'& .thread-list button': {
-			padding: '0.75rem',
+			padding: spacing.md,
 			borderLeft: 0,
 			borderBottom: '3px solid transparent',
 		},
@@ -523,13 +514,13 @@ const pageCss = {
 		},
 		'& .thread-list strong': { fontSize: '0.8rem' },
 		'& .preview, & .scope-note': { display: 'none' },
-		'& .message-pane': { padding: '1.25rem', minHeight: '405px' },
-		'& .choice, & .beyond': { paddingBlock: '3rem' },
-		'& .boundary': { padding: '1.5rem' },
+		'& .message-pane': { padding: spacing.lg, minHeight: '405px' },
+		'& .choice, & .beyond': { paddingBlock: spacing['2xl'] },
+		'& .boundary': { padding: spacing.lg },
 		'& .workflow-row': {
 			flexDirection: 'column' as const,
 			alignItems: 'start',
-			gap: '0.65rem',
+			gap: spacing.sm,
 		},
 		'& .workflow-row span[aria-hidden]': { transform: 'rotate(90deg)' },
 		'& .beyond-copy': { gap: 0 },

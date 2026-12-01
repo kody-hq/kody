@@ -353,7 +353,7 @@ const viewStepsLinkCss: CSSObject = {
 	fontWeight: typography.fontWeight.medium,
 	textDecoration: 'none',
 	whiteSpace: 'nowrap' as const,
-	paddingBlock: '0.2rem',
+	paddingBlock: spacing.xs,
 	'&:hover': {
 		color: colors.text,
 	},
