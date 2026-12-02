@@ -198,7 +198,7 @@ export function buildD1ReplicaReadAlertEvent(input: {
 						`- ${row.retries} x ${row.call_site || 'unknown call site'}: ${row.reason === 'write' ? 'wrote' : 'read failed'} (${row.cause || 'unknown cause'})`,
 				)
 			: ['- unknown']),
-		'A write retry is a request that opted in to replica reads and then wrote: fix it to read the primary or wrap the write in runOnD1Primary. A read failure is the replica erroring; the primary rerun absorbed it unless replica reads answered 5xx.',
+		'A write retry is a request that opted in to replica reads and then wrote; its rerun keeps the permission checks and the write on the primary. A few come from pages that sync on view (billing, merge requests); a hot call site among them should read the primary from the start. A read failure is the replica erroring; the primary rerun absorbed it unless replica reads answered 5xx.',
 		`Thresholds: retry rate over ${d1ReplicaReadAlertRetryRatePercent}% with at least ${d1ReplicaReadAlertMinRetries} retries, ${d1ReplicaReadAlertRetryBurst} retries, or ${d1ReplicaReadAlertDocument500s} document route 500s.`,
 		'',
 		`Kill switch: ${d1ReplicaReadAlertKillSwitch}`,

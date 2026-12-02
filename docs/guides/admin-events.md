@@ -964,7 +964,10 @@ dispatcher with `FIRST_PARTY_ORG_IDS` as additional recipients.
 A 15-minute window holds a median of about 50 replica reads, so a rate needs a
 count under it. In the first week of full rollout (late November 2026) no window
 had more than 6 retries, the primary rerun absorbed every one (no 5xx), and the
-two cards that fired on 4 and 6 retries were noise.
+two cards that fired on 4 and 6 retries were noise. Of the 56 retries that week,
+40 followed a write (28 from the billing page's Stripe refresh) and 16 followed
+transient replica errors (`Network connection lost`, one `D1 DB is overloaded`
+burst).
 
 A sustained spike keeps one `incident_key` (`d1-replica-alert-<UTC date>-<hour>`
 of the first breach) until 30 quiet minutes pass, and re-sends at most once per
@@ -1015,10 +1018,13 @@ type D1ReplicaReadAlertEvent = {
 `card` is ready for `@kody/kody-factory/create`: its `body` starts with
 `D1 replica alert:` and ends with the kill switch (set feature flag
 `d1-replica-reads` to `enabled:false`). The body lists the top five retry sites
-(`retry_sites`): a write retry is a request that opted in to replica reads and
-then wrote, fixed by reading the primary or wrapping the write in
-`runOnD1Primary`; a read failure is the replica erroring. `idempotencyKey` is
-the incident key, so a re-send during one incident can use the same key. The
+(`retry_sites`). A write retry is a request that opted in to replica reads and
+then wrote; its rerun keeps the permission checks and the write on the primary,
+so a stale replica grant never decides a write. Pages that sync on view (the
+billing page's Stripe refresh, a merge request's head refresh) produce a few; a
+hot call site among them should read the primary from the start. A read failure
+is the replica erroring. `idempotencyKey` is the incident key, so a re-send
+during one incident can use the same key. The
 [event builder](../../packages/worker/src/d1-replica-read-alert.ts) includes
 aggregate counts by colo and retry site, alert metadata, and a card stub, not
 raw request paths, SQL values, or user, org, or package records.

@@ -56,7 +56,6 @@ import {
 } from '#worker/repo/protected-main-migration.ts'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
-import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	loadOrgOwnerRecipientEmails,
@@ -563,23 +562,19 @@ async function liveRequestWithRefs(input: {
 		})
 		return closed
 	}
-	// The update only applies to a still-open request whose head moved, so the
-	// primary decides it alone; a page reading a replica need not rerender.
-	return await runOnD1Primary(async () => {
-		await refreshPackageMergeRequestHead(input.env.APP_DB, {
+	await refreshPackageMergeRequestHead(input.env.APP_DB, {
+		id: input.request.id,
+		packageId: input.request.packageId,
+		ownerUserId: input.request.ownerUserId,
+		headCommit: branch.oid,
+	})
+	return (
+		(await getPackageMergeRequest(input.env.APP_DB, {
 			id: input.request.id,
 			packageId: input.request.packageId,
 			ownerUserId: input.request.ownerUserId,
-			headCommit: branch.oid,
-		})
-		return (
-			(await getPackageMergeRequest(input.env.APP_DB, {
-				id: input.request.id,
-				packageId: input.request.packageId,
-				ownerUserId: input.request.ownerUserId,
-			})) ?? input.request
-		)
-	})
+		})) ?? input.request
+	)
 }
 
 async function updateKodyMigrationLedger(input: {

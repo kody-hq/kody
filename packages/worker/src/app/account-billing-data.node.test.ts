@@ -1,15 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleError } from '#worker/test-support/console-spies.ts'
-import { trackReplicaSessionReads } from '#worker/test-support/replicated-d1.ts'
-import {
-	allowReplicaReads,
-	beginD1ReplicaReads,
-	installD1ReplicaReads,
-	refreshD1ReplicaReadRollout,
-	renderWithReplicaReads,
-} from '#worker/d1-replica-reads.ts'
-import { runWithRequestContext } from '#worker/request-context.ts'
 import {
 	BillingPlanUnavailableError,
 	loadAccountBillingData,
@@ -266,53 +257,4 @@ test('loadAccountBillingData fails closed when the personal plan row is missing'
 			seats: 1,
 		}),
 	).rejects.toBeInstanceOf(BillingPlanUnavailableError)
-})
-
-test('a billing page reading a replica refreshes Stripe on the primary without rendering twice', async () => {
-	const base = createBillingEnv({
-		stripePlan: 'pro',
-		stripeCustomerId: 'cus_test',
-	})
-	const { db, served } = trackReplicaSessionReads(base.APP_DB)
-	const env = { ...base, APP_DB: db } as Env
-	installD1ReplicaReads(env)
-	await refreshD1ReplicaReadRollout(env)
-	refreshStripePlanForUser.mockImplementationOnce(
-		async (...args: Array<unknown>) => {
-			const input = args[0] as { env: Env }
-			await input.env.APP_DB.prepare(
-				'UPDATE orgs SET stripe_plan = ? WHERE id = ?',
-			)
-				.bind('pro', 'stable-user-id')
-				.run()
-			return {
-				stripePlan: 'pro' as const,
-				stripeInterval: 'month' as const,
-				stripePriceId: 'price_pro',
-				cancelAt: null,
-				subscriptionStatus: 'active',
-			}
-		},
-	)
-	const request = new Request('https://kody.codes/@billing-user/-/billing')
-	let renders = 0
-	await runWithRequestContext(request, async () => {
-		beginD1ReplicaReads(request, env)
-		allowReplicaReads(request)
-		return renderWithReplicaReads(request, async () => {
-			renders++
-			const data = await loadAccountBillingData({
-				env,
-				userId: 9,
-				org: personalOrg,
-				seats: 1,
-				now: new Date('2026-07-25T12:00:00.000Z'),
-			})
-			expect(data.subscriptionStatus).toBe('active')
-			return new Response('ok')
-		})
-	})
-	expect(renders).toBe(1)
-	expect(served.some((entry) => entry.startsWith('replica:SELECT'))).toBe(true)
-	expect(served).toContain('primary:UPDATE orgs')
 })

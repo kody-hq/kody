@@ -111,31 +111,3 @@ export function fakeReplicatedD1(flag: ReplicaReadFlag) {
 		replicate: () => Object.assign(replica, primary),
 	}
 }
-
-/**
- * Wraps a test double so reads on a replica session are told apart from
- * primary calls, with the `d1-replica-reads` flag on. `served` lists
- * `replica:` or `primary:` and each statement's first two words.
- */
-export function trackReplicaSessionReads(base: Pick<D1Database, 'prepare'>) {
-	const served: Array<string> = []
-	const prepare = (by: string) => (sql: string) => {
-		if (sql.includes('feature_flags')) {
-			const flag = {
-				bind: () => flag,
-				first: async () => ({ enabled: 1, rollout_percent: null }),
-			}
-			return flag as unknown as D1PreparedStatement
-		}
-		served.push(`${by}:${sql.trim().split(/\s+/).slice(0, 2).join(' ')}`)
-		return base.prepare(sql)
-	}
-	const db = {
-		prepare: prepare('primary'),
-		withSession: () => ({
-			prepare: prepare('replica'),
-			getBookmark: () => null,
-		}),
-	}
-	return { db: db as unknown as D1Database, served }
-}

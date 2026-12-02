@@ -1,14 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
-import { trackReplicaSessionReads } from '#worker/test-support/replicated-d1.ts'
-import {
-	allowReplicaReads,
-	beginD1ReplicaReads,
-	installD1ReplicaReads,
-	refreshD1ReplicaReadRollout,
-	renderWithReplicaReads,
-} from '#worker/d1-replica-reads.ts'
-import { runWithRequestContext } from '#worker/request-context.ts'
 import type { PackageMergeRequestResult } from '#worker/repo/package-merge-result.ts'
 
 const mockModule = vi.hoisted(() => {
@@ -407,48 +398,6 @@ test('live request does not close while its hidden merge ref exists', async () =
 	expect(result.status).toBe('open')
 	expect(mockModule.resolvePackageMergeRequest).not.toHaveBeenCalled()
 	expect(mockModule.refreshPackageMergeRequestHead).not.toHaveBeenCalled()
-})
-
-test('a merge request page reading a replica refreshes the head on the primary without rendering twice', async () => {
-	const { db, served } = trackReplicaSessionReads(testEnv().APP_DB)
-	const env = { APP_DB: db } as Env
-	installD1ReplicaReads(env)
-	await refreshD1ReplicaReadRollout(env)
-	mockModule.refreshPackageMergeRequestHead.mockImplementationOnce(
-		async (...args: Array<unknown>) => {
-			await (args[0] as D1Database)
-				.prepare('UPDATE package_merge_requests SET head_commit = ?')
-				.bind('head-1')
-				.first()
-			return true
-		},
-	)
-	const request = new Request(
-		'https://kody.codes/@owner/package/merge-requests/mr-1',
-	)
-	let renders = 0
-	await runWithRequestContext(request, async () => {
-		beginD1ReplicaReads(request, env)
-		allowReplicaReads(request)
-		return renderWithReplicaReads(request, async () => {
-			renders++
-			// The page's own reads come first, from the replica.
-			await env.APP_DB.prepare('SELECT display_name FROM users')
-				.bind('owner-1')
-				.first()
-			const result = await getPackageMergeRequestForPackage({
-				env,
-				ownerUserId: 'owner-1',
-				packageId: 'package-1',
-				actorUserId: 'owner-1',
-				requestId: 'mr-1',
-			})
-			return new Response(result.status)
-		})
-	})
-	expect(renders).toBe(1)
-	expect(served).toContain('replica:SELECT display_name')
-	expect(served).toContain('primary:UPDATE package_merge_requests')
 })
 
 test('live request closes when its hidden merge ref is not the current main', async () => {
