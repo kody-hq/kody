@@ -10,6 +10,7 @@ import {
 	buildPreviewResourceNames,
 	cleanupPreviewResources,
 	createPreviewCreatedRecorder,
+	readPreviewPathArg,
 	deletePreviewArtifactsNamespace,
 	deletePreviewD1Database,
 	deletePreviewKvNamespace,
@@ -740,4 +741,22 @@ test('a created record for another preview is refused', () => {
 	expect(() => readPreviewCreatedRecord(path, 'kody-pr-42')).toThrow(
 		/records resources for kody-pr-7, not kody-pr-42/,
 	)
+})
+
+test('a path flag without a value fails instead of falling back to full cleanup', () => {
+	consoleError.mockImplementation(() => {})
+	using exit = vi.spyOn(process, 'exit').mockImplementation(() => {
+		throw new Error('exit')
+	})
+	for (const argv of [
+		['--only-created'],
+		['--only-created', ''],
+		['--only-created', '--dry-run'],
+	]) {
+		expect(() => readPreviewPathArg(argv, 0, '--only-created')).toThrow('exit')
+	}
+	expect(exit).toHaveBeenCalledWith(1)
+	expect(
+		readPreviewPathArg(['--only-created', 'r.json'], 0, '--only-created'),
+	).toBe('r.json')
 })

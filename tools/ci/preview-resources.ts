@@ -113,6 +113,16 @@ type CliOptions = {
 	onlyCreatedPath?: string
 }
 
+export function readPreviewPathArg(
+	argv: Array<string>,
+	index: number,
+	flag: string,
+) {
+	const value = argv[index + 1]?.trim()
+	if (!value || value.startsWith('-')) fail(`Missing value for ${flag} <path>`)
+	return value
+}
+
 function parseArgs(argv: Array<string>): {
 	command: Command
 	options: CliOptions
@@ -161,12 +171,20 @@ function parseArgs(argv: Array<string>): {
 				break
 			}
 			case '--record-created': {
-				options.createdRecordPath = argv[index + 1] ?? ''
+				options.createdRecordPath = readPreviewPathArg(
+					argv,
+					index,
+					'--record-created',
+				)
 				index += 1
 				break
 			}
 			case '--only-created': {
-				options.onlyCreatedPath = argv[index + 1] ?? ''
+				options.onlyCreatedPath = readPreviewPathArg(
+					argv,
+					index,
+					'--only-created',
+				)
 				index += 1
 				break
 			}
