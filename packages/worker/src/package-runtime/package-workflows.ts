@@ -2496,9 +2496,9 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 	}
 
 	/**
-	 * A publish clears the source's reconcile horizon, so a newer push that is
-	 * not followed by its own publish would wait for the daily backstop. Reopen
-	 * the horizon so the next reconcile tick publishes the newest HEAD.
+	 * Keep the source's reconcile horizon open after a publish, so a newer
+	 * push that is not followed by its own publish is published by the next
+	 * reconcile tick instead of waiting for the daily backstop.
 	 */
 	private async markPublishSourcePendingReconcile(input: {
 		userId: OwnerId

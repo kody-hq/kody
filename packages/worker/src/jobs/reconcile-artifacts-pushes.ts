@@ -301,14 +301,14 @@ async function checkSource(input: {
 		return 'lockedSkipped'
 	}
 	if (head.commit === source.published_commit) {
-		const horizonPassed =
-			source.external_check_until !== null &&
-			source.external_check_until <= now.toISOString()
+		const horizon = source.external_check_until
+		const horizonPassed = horizon !== null && horizon <= now.toISOString()
+		// A push may extend the horizon after this scan read it; keep that.
 		await updateEntitySource(env.APP_DB, {
 			id: source.id,
 			userId: source.user_id,
 			lastExternalCheckAt: now.toISOString(),
-			...(horizonPassed ? { externalCheckUntil: null } : {}),
+			...(horizonPassed ? { clearExternalCheckUntilIf: horizon } : {}),
 		})
 		await clearExpiredMinters()
 		return 'alreadyPublished'

@@ -19,6 +19,7 @@ import {
 	readEntitySourceById,
 	revertEntitySourcePublishedCommit,
 	revertEntitySourcePublishedCommitTo,
+	updateEntitySource,
 } from './entity-sources.ts'
 
 function catalogSessionRow(
@@ -712,4 +713,35 @@ test('readEntitySourceById sees a publish that lands after the request first rea
 	)
 
 	expect(commits).toEqual(['pub-1', 'pub-1', 'pub-2'])
+})
+
+test('a reconcile scan clears only the horizon it observed, not one a newer push extended', async () => {
+	const sqlite = entitySourcesSqlite()
+	sqlite.exec(`
+		INSERT INTO entity_sources (
+			id, user_id, entity_kind, entity_id, repo_id, published_commit,
+			manifest_path, source_root, external_check_until, created_at, updated_at
+		) VALUES ('source-horizon', 'user-1', 'package', 'package-1', 'repo-1',
+			'commit-base', 'package.json', '/', '2026-10-02T00:00:00.000Z', 'now', 'now');
+	`)
+	const db = createD1FromSqlite(sqlite)
+	const userId = ownerIdFromStored('user-1')
+	const horizon = () =>
+		sqlite
+			.prepare('SELECT external_check_until FROM entity_sources WHERE id = ?')
+			.get('source-horizon')
+	await updateEntitySource(db, {
+		id: 'source-horizon',
+		userId,
+		clearExternalCheckUntilIf: '2026-10-01T00:00:00.000Z',
+	})
+	expect(horizon()).toEqual({
+		external_check_until: '2026-10-02T00:00:00.000Z',
+	})
+	await updateEntitySource(db, {
+		id: 'source-horizon',
+		userId,
+		clearExternalCheckUntilIf: '2026-10-02T00:00:00.000Z',
+	})
+	expect(horizon()).toEqual({ external_check_until: null })
 })

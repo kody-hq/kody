@@ -1009,6 +1009,7 @@ export default async function main() {
 			'kind',
 			'name',
 			'scope',
+			'sign',
 		])
 		const openCall = proxyRequests.find(
 			(request) =>

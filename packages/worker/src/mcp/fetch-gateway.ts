@@ -352,28 +352,31 @@ export async function executeGatewayFetch(input: {
 	if (!hasRunContext(input.props)) {
 		throw new Error(gatewayWithoutRunContextMessage)
 	}
-	const response = await runInFeatureFlagExecution(
-		input.props.executionId,
-		() => fetchThroughGateway(input),
-	)
 	const runId = input.props.workflowStepRunId
-	const write =
-		runId && input.props.userId
-			? externalWriteFor(input.request, response)
-			: null
-	if (write && runId && input.props.userId) {
-		await recordRunExternalWrite({
-			env: input.env,
-			userId: input.props.userId,
-			runId,
-			write,
-		})
-	}
-	return response
+	const userId = input.props.userId
+	// Classified from the upstream's own answer, before a followed redirect
+	// replaces it or later response processing can throw.
+	const recordExternalWrite =
+		runId && userId
+			? async (upstream: Response) => {
+					const write = externalWriteFor(input.request, upstream)
+					if (!write) return
+					await recordRunExternalWrite({
+						env: input.env,
+						userId,
+						runId,
+						write,
+					})
+				}
+			: async () => {}
+	return await runInFeatureFlagExecution(input.props.executionId, () =>
+		fetchThroughGateway(input, recordExternalWrite),
+	)
 }
 
 async function fetchThroughGateway(
 	input: Parameters<typeof executeGatewayFetch>[0],
+	recordExternalWrite: (upstream: Response) => Promise<void>,
 ): Promise<Response> {
 	const resolved = await applyPackageAppVisitTicketToGateway(input)
 	const devOutboundFetch = resolved.globalFetch
@@ -487,6 +490,15 @@ async function fetchThroughGateway(
 			let upstream = await globalFetch(
 				new Request(transformed, { signal: deadline.signal }),
 			)
+			// A login session a host refused gets one fresh session and one
+			// retry, through the same door (host and placement re-checked).
+			// Only a request with no body can be replayed.
+			const retriesLogin =
+				upstream.status === 401 &&
+				Boolean(credentialClient?.login) &&
+				credentialClientToken !== null &&
+				input.request.body === null
+			if (!retriesLogin) await recordExternalWrite(upstream)
 			// Body placeholders may resolve while the upload streams; wait so
 			// echo redaction and redirect policy see every substituted value.
 			await bodyFillDone
@@ -517,14 +529,10 @@ async function fetchThroughGateway(
 					upstream = new Response(null, { status: upstream.status })
 				}
 			}
-			// A login session a host refused gets one fresh session and one
-			// retry, through the same door (host and placement re-checked).
-			// Only a request with no body can be replayed.
 			if (
-				upstream.status === 401 &&
+				retriesLogin &&
 				credentialClient?.login &&
-				credentialClientToken !== null &&
-				input.request.body === null
+				credentialClientToken !== null
 			) {
 				// While the login's exchange cools down after a recent failure or
 				// a repeated 401, the host's 401 is returned instead.
@@ -569,6 +577,7 @@ async function fetchThroughGateway(
 						}
 					}
 				}
+				await recordExternalWrite(upstream)
 			}
 			// Credential-bearing requests stay on redirect=manual (fail closed).
 			// Ordinary bodies that used manual only so mid-stream fills could be

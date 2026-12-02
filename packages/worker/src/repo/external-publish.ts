@@ -211,7 +211,6 @@ export async function finalizePublishedEntitySource(
 			publishedCommit: input.publishedCommit,
 			manifestPath: input.source.manifest_path,
 			sourceRoot: input.source.source_root,
-			externalCheckUntil: null,
 		})
 		if (!moved) throw new PublishSupersededError()
 	} catch (pointerError) {

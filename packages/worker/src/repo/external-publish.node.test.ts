@@ -315,9 +315,13 @@ test('publishes an external fast-forward ref after checks pass', async () => {
 		expect.objectContaining({
 			id: 'source-1',
 			publishedCommit: 'commit-new',
-			externalCheckUntil: null,
 		}),
 	)
+	// A newer push may have reopened the reconcile horizon while this
+	// publish ran, so publishing leaves it to the reconcile scan.
+	expect(
+		mockModule.moveEntitySourcePublishedCommit.mock.calls[0]?.[1],
+	).not.toHaveProperty('externalCheckUntil')
 	// A successful package publish refreshes the community listing icon so
 	// updated community-icon.* files become publicly visible without a
 	// community republish.

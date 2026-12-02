@@ -112,8 +112,11 @@ export async function dispatchReconciledPushPublish(input: {
 
 /**
  * Attempt to publish the pushed HEAD with the recorded pusher as requester.
- * Success clears reconcile state, failed checks back off that HEAD, and a
- * superseded attempt reopens the reconcile horizon for the next scan.
+ * Success clears the failed-checks backoff, failed checks back off that HEAD,
+ * and a superseded attempt reopens the reconcile horizon for the next scan.
+ * Success leaves the horizon open: a newer push may have extended it while
+ * this run published, and the scan closes it once HEAD is published and the
+ * horizon has passed.
  */
 export async function publishReconciledPush(input: {
 	env: Env
@@ -153,9 +156,8 @@ export async function publishReconciledPush(input: {
 		result.status === 'published' || result.status === 'already_published'
 	const now = (input.now ?? new Date()).toISOString()
 	if (result.status === 'superseded') {
-		// The winning publish cleared the reconcile horizon; reopen it without
-		// moving the check cursor so the next tick publishes HEAD if it is
-		// still newer than what landed.
+		// Reopen the reconcile horizon without moving the check cursor so the
+		// next tick publishes HEAD if it is still newer than what landed.
 		await markEntitySourcePendingExternalReconcile(env.APP_DB, {
 			id: params.source_id,
 			userId: input.userId,
@@ -168,7 +170,6 @@ export async function publishReconciledPush(input: {
 			lastExternalCheckAt: now,
 			...(settled
 				? {
-						externalCheckUntil: null,
 						externalCheckFailedCommit: null,
 						externalCheckFailedAt: null,
 					}
