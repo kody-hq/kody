@@ -1190,7 +1190,7 @@ async function resolveAuthenticatedGitTarget(input: {
 			kind: 'forbidden',
 			message:
 				access.resourceKind === 'package'
-					? 'You can clone this package but not push. Need package:write on the package (token scope and org permission). A push moves live HEAD, and reconcile publishes it within minutes unless the package is locked.'
+					? 'You can clone this package but not push. Need package:write on the package (token scope and org permission). A push moves live HEAD, and reconcile publishes it within minutes unless the package is locked, waits on an owner approval, or fails its checks.'
 					: 'You can clone this repository but not push. Need package:write on the repo (token scope and org permission).',
 		}
 	}
