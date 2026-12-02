@@ -228,7 +228,10 @@ with `--remote` refuses every wrangler env except `preview`.
 
 `execution-contexts` and `mcp-events-extension` are on the allowlist. Label
 `preview-flag:execution-contexts` or `preview-flag:mcp-events-extension` makes
-the seed step run the matching `--enable-flag`. For execution contexts:
+the seed step run the matching `--enable-flag`.
+`preview-flag:execution-contexts` also seeds one `ec-e2e-<runner>@example.com`
+account per [execution context e2e](./execution-context-e2e.md) runner
+(`--extra-email`). For execution contexts:
 
 ```bash
 node tools/seed-test-data.ts --remote --config "$WRANGLER_CONFIG" \

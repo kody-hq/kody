@@ -4,7 +4,7 @@ import { fileLinkEnabled } from '#worker/files/feature.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { seedStableUserIdFromEmail, seedTeamOrgIds } from './seed-sql.ts'
-import { buildSeedSql } from './seed-test-data.ts'
+import { buildSeedSql, parseArgs } from './seed-test-data.ts'
 
 const ownerEmail = 'seed-owner@example.com'
 const memberEmail = 'seed-member@example.com'
@@ -112,4 +112,22 @@ test('sharing links follow the org row, not a member user override', async () =>
 	for (const orgId of seededOrgIds) {
 		expect(await fileLinkEnabled(env, orgId)).toBe(false)
 	}
+})
+
+test('--extra-email seeds more preview accounts once each', () => {
+	const options = parseArgs([
+		'--remote',
+		'--env',
+		'preview',
+		'--extra-email',
+		'ec-e2e-ubuntu-latest@example.com',
+		'--extra-email',
+		'ec-e2e-macos-latest@example.com',
+		'--extra-email',
+		'ec-e2e-ubuntu-latest@example.com',
+	])
+	expect(options.extraEmails).toEqual([
+		'ec-e2e-ubuntu-latest@example.com',
+		'ec-e2e-macos-latest@example.com',
+	])
 })

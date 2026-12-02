@@ -1,4 +1,8 @@
 import { fail } from './ci/resource-utils.ts'
+import {
+	executionContextE2eEmail,
+	executionContextE2eRunners,
+} from './execution-context-e2e/accounts.ts'
 import { isExecutedDirectly } from './node-runtime.ts'
 import {
 	isPreviewSeedFlagKey,
@@ -23,6 +27,21 @@ export const previewTeamOrgSlug = 'preview-team'
 
 export function previewSeedTeamOrgFromLabels(labels: ReadonlyArray<string>) {
 	return labels.includes(previewTeamOrgLabel) ? previewTeamOrgSlug : null
+}
+
+const executionContextE2eLabel = `${previewFlagLabelPrefix}execution-contexts`
+
+/**
+ * Extra seed accounts from PR labels: `preview-flag:execution-contexts` adds
+ * one account per execution context e2e runner, so the parallel e2e jobs each
+ * sign in to their own personal org.
+ */
+export function previewSeedExtraEmailsFromLabels(
+	labels: ReadonlyArray<string>,
+) {
+	return labels.includes(executionContextE2eLabel)
+		? executionContextE2eRunners.map(executionContextE2eEmail)
+		: []
 }
 
 export class PreviewSeedFlagError extends Error {
@@ -112,7 +131,7 @@ function readLabelsArg(argv: Array<string>) {
 	const value = index === -1 ? undefined : argv[index + 1]
 	if (!value) {
 		fail(
-			'Usage: node tools/preview-seed-flags.ts --labels <json-array-of-label-names> [--plan|--team-org]',
+			'Usage: node tools/preview-seed-flags.ts --labels <json-array-of-label-names> [--plan|--team-org|--extra-emails]',
 		)
 	}
 	return value
@@ -129,6 +148,11 @@ function main() {
 		if (argv.includes('--team-org')) {
 			const slug = previewSeedTeamOrgFromLabels(labels)
 			if (slug) process.stdout.write(`${slug}\n`)
+			return
+		}
+		if (argv.includes('--extra-emails')) {
+			const emails = previewSeedExtraEmailsFromLabels(labels)
+			if (emails.length > 0) process.stdout.write(`${emails.join('\n')}\n`)
 			return
 		}
 		const keys = previewSeedFlagKeysFromLabels(labels, (message) => {
