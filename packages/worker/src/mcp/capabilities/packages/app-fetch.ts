@@ -481,8 +481,11 @@ export const appFetchCapability = defineDomainCapability(
 					url: hop.url,
 					location: next.location,
 				})
-				// A failed cancel only means the body is already gone.
-				void response.body?.cancel().catch(() => {})
+				// The caller only gets the next hop, so a failed cancel loses nothing
+				// they see; the runtime collects the body.
+				void response.body?.cancel().catch((error: unknown) => {
+					console.warn('app_fetch: could not cancel a redirect hop body', error)
+				})
 				hop = {
 					url: next.url,
 					packagePath: { ...hop.packagePath, restPath: next.restPath },
