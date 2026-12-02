@@ -13,12 +13,10 @@ import {
 	mockChecksByIndex,
 	mockSinglePackage,
 	mockSourcesByIdWith,
-	packageJson,
 	savedPackage,
 	setupMocks,
 	step,
-	userScope,
-} from './engine.node-test-support.ts'
+} from './engine.node.test-support.ts'
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'

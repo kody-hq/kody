@@ -7,7 +7,7 @@ import {
 	savedPackage,
 	setupMocks,
 	step,
-} from './engine.node-test-support.ts'
+} from './engine.node.test-support.ts'
 import { expect, test } from 'vitest'
 
 const branchFixtureCodemod = getBranchFixtureCodemod()
