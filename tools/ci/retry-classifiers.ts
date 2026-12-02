@@ -52,6 +52,8 @@ export function isRetryableCloudflareFailure(message: string) {
 		/An unknown error has occurred[\s\S]*\[code:\s*10013\]/i.test(message) ||
 		/internal error[\s\S]*\[code:\s*7500\]/i.test(message) ||
 		/Cloudflare API[\s\S]*\[code:\s*10001\]/i.test(message) ||
+		// R2 internal error (seen on `wrangler r2 bucket lifecycle set`).
+		/\[code:\s*10500\]/.test(message) ||
 		// Cloudflare platform blip (also appears in wrangler stderr without an
 		// HTTP status envelope). Distinct from permanent "Authentication error".
 		/internal authentication error/i.test(message) ||

@@ -182,7 +182,7 @@ jobs:
             'preview-vectorize-split') && 'split' || '' }}
         run: |
           set -euo pipefail
-          node tools/ci/preview-resources.ts ensure --worker-name "$APP_WORKER_NAME" --out-config packages/worker/wrangler-preview.generated.json | tee -a "$GITHUB_OUTPUT"
+          node tools/ci/preview-resources.ts ensure --worker-name "$APP_WORKER_NAME" --out-config packages/worker/wrangler-preview.generated.json --record-created "$RUNNER_TEMP/preview-created-resources.json" | tee -a "$GITHUB_OUTPUT"
 
       # Package runtime worker (ADR 0016) and platform Durable Object worker
       # (ADR 0034). Share the preview data plane, so configs derive resource
@@ -1206,8 +1206,10 @@ jobs:
 
       # A failed PR preview still holds Workers (and their Durable Object
       # namespaces), D1, KV, and R2 until the PR closes, which can keep the
-      # account at its Durable Object namespace cap (#3396). The next push
-      # re-creates everything. Branch previews (workflow_dispatch) keep their
+      # account at its Durable Object namespace cap (#3396). Cleanup deletes
+      # only what this run's ensure created (--only-created), so a failed
+      # redeploy never removes resources an earlier deploy left serving. The
+      # next push re-creates everything. Branch previews (workflow_dispatch) keep their
       # state so a migration rehearsal can inspect or restore it. A preview
       # that passed its healthchecks stays up even if a later step fails.
       - name: 🧹 Clean up preview resources after a failed deploy
@@ -1221,7 +1223,7 @@ jobs:
           APP_WORKER_NAME: ${{ steps.names.outputs.worker_name }}
         run: |
           set -euo pipefail
-          node tools/ci/preview-resources.ts cleanup --worker-name "$APP_WORKER_NAME"
+          node tools/ci/preview-resources.ts cleanup --worker-name "$APP_WORKER_NAME" --only-created "$RUNNER_TEMP/preview-created-resources.json"
 
   execution_context_e2e:
     # Real `kody daemon` on Ubuntu, macOS, and Windows against this preview

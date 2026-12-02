@@ -5,6 +5,7 @@ import {
 	ensureArtifactsNamespace,
 	ensureD1Database,
 	ensureR2Bucket,
+	ensureR2BucketLifecycle,
 	isWranglerNotFoundOutput,
 	type runWrangler,
 	wranglerFailureLogLines,
@@ -53,7 +54,11 @@ test('ensureD1Database retries transient creates and reconciles already-existing
 				delays.push(ms)
 			},
 		}),
-	).resolves.toEqual({ name: 'kody-audit', id: 'database-uuid' })
+	).resolves.toEqual({
+		name: 'kody-audit',
+		id: 'database-uuid',
+		created: false,
+	})
 	expect(run).toHaveBeenCalledTimes(2)
 	expect(list).toHaveBeenCalledTimes(4)
 	expect(delays).toEqual([2_000, 1_000, 1_000])
@@ -113,7 +118,7 @@ test('ensureR2Bucket retries Cloudflare API flakes and accepts an already-create
 			},
 			maxAttempts: 3,
 		}),
-	).resolves.toEqual({ name: 'kody-email-blobs' })
+	).resolves.toEqual({ name: 'kody-email-blobs', created: false })
 	expect(run).toHaveBeenCalledTimes(2)
 	expect(delays).toEqual([2_000])
 })
@@ -167,7 +172,7 @@ test('ensureArtifactsNamespace waits for an activating namespace to become visib
 				now += ms
 			},
 		}),
-	).resolves.toEqual({ namespace: 'kody-pr-42' })
+	).resolves.toEqual({ namespace: 'kody-pr-42', created: true })
 	expect(fetcher).toHaveBeenCalledTimes(4)
 	expect(delays).toEqual([5_000])
 })
@@ -293,4 +298,36 @@ test('quiet wrangler failures skip the log when the caller expects the output', 
 		'wrangler (failed): wrangler delete gone --force',
 		'Authentication error [code: 10000]',
 	])
+})
+
+test('ensureR2BucketLifecycle retries an R2 internal error (10500)', async () => {
+	consoleError.mockImplementation(() => {})
+	const run = vi
+		.fn<typeof runWrangler>()
+		.mockReturnValueOnce({
+			status: 1,
+			stdout: '',
+			stderr:
+				'A request to the Cloudflare API (/accounts/acct/r2/buckets/kody-pr-1-repo-session-blobs/lifecycle) failed. We encountered an internal error. Please try again. [code: 10500]',
+			errorMessage: '',
+		})
+		.mockReturnValueOnce({
+			status: 0,
+			stdout: '',
+			stderr: '',
+			errorMessage: '',
+		})
+	const policy = {
+		rules: [{ id: 'expire', enabled: true, conditions: { prefix: 'v1/' } }],
+	}
+	await expect(
+		ensureR2BucketLifecycle({
+			name: 'kody-pr-1-repo-session-blobs',
+			policy,
+			dryRun: false,
+			run,
+			sleep: async () => {},
+		}),
+	).resolves.toEqual({ name: 'kody-pr-1-repo-session-blobs', policy })
+	expect(run).toHaveBeenCalledTimes(2)
 })
