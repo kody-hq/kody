@@ -234,6 +234,8 @@ export async function updateEntitySource(
 		sourceRoot?: string
 		lastExternalCheckAt?: string | null
 		externalCheckUntil?: string | null
+		/** Clear the horizon only while it still holds this observed value. */
+		clearExternalCheckUntilIf?: string
 		externalCheckFailedCommit?: string | null
 		externalCheckFailedAt?: string | null
 		entityKind?: EntityKind
@@ -261,6 +263,11 @@ export async function updateEntitySource(
 	}
 	if (input.externalCheckUntil !== undefined) {
 		add('external_check_until', input.externalCheckUntil)
+	} else if (input.clearExternalCheckUntilIf !== undefined) {
+		assignments.push(
+			'external_check_until = CASE WHEN external_check_until = ? THEN NULL ELSE external_check_until END',
+		)
+		values.push(input.clearExternalCheckUntilIf)
 	}
 	if (input.externalCheckFailedCommit !== undefined) {
 		add('external_check_failed_commit', input.externalCheckFailedCommit)
