@@ -213,14 +213,14 @@ write again (a second post, a second charge). Packages do not need their own
 placeholders), and credential clients. On an execution context, the same
 credentialed fetch and credential client calls are covered, because they go
 through Kody. A plain `fetch` that a context runner sends straight from its own
-machine is not. Kody's own storage and database calls are not external writes;
-they are safe to repeat.
+machine is not. Kody's own storage and database calls are not counted: a retry
+runs them again, so keep them idempotent (upsert by a stable key).
 
 **What is an external write.** A request with any method other than `GET`,
 `HEAD`, or `OPTIONS` that the service answered with a status other than 429 or
-5xx. A request that never got an answer, or got 429 or 5xx, did not take, so the
-step keeps its normal retry. A token request that returns a sealed token is not
-counted either.
+5xx. Token requests count too. A request that never got an answer, or got 429 or
+5xx, is not counted, so the step keeps its normal retry; the service may still
+have committed that write, so a retry can send it again.
 
 **A step that fails after a write fails once.** The run record shows the error
 prefixed `failed_after_side_effect:`, and its metadata has
