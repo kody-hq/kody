@@ -163,13 +163,14 @@ owner/member checks need no invite round trip:
   exists. Removing the label does not delete the org.
 
 The `preview-seed:first-party-packages` PR label installs real first-party
-packages (`cloudflare`, `github`, `slack`, `linear`, `sentry`, `stripe`,
-`resend`) into the seed account so search ranking changes can be checked on the
-preview. The deploy clones each one from its public
+packages (`cloudflare`, `github`, `stripe`, `notion`, `postmark`, `jira`,
+`telegram`) into the seed account so search ranking changes can be checked on
+the preview. The deploy clones each one from its public
 `kody.codes/@kody/<name>.git` route, renames it to `@user-me/<name>`, and saves
 it with `packageSave` after the preview is healthy. Each push updates them to
 the current source. Removing the label does not delete them. The list lives in
-`tools/preview-seed-first-party-packages.ts`.
+`tools/preview-seed-first-party-packages.ts`, and every package on it must pass
+the current publish checks.
 
 Sign in as the member with
 `npm run control-kody -- login --origin <preview> --email preview-member@example.com --password ilikecode`

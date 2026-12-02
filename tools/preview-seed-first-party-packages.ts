@@ -18,11 +18,11 @@ import { openRehearsalSession } from './preview-rehearsal/kody-session.ts'
 export const previewFirstPartyPackages = [
 	'cloudflare',
 	'github',
-	'slack',
-	'linear',
-	'sentry',
 	'stripe',
-	'resend',
+	'notion',
+	'postmark',
+	'jira',
+	'telegram',
 ] as const
 
 export const previewFirstPartySourceOrigin = 'https://kody.codes'
