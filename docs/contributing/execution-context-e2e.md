@@ -13,12 +13,14 @@ Each cell:
    with `mintCliToken` (`tools/preview-rehearsal/seed.ts`). Each runner has its
    own free personal org, so the parallel jobs never share a plan limit such as
    one concurrent workflow.
-2. Deletes this account's leftover `e2e-*` packages, then registers a throwaway
-   context (`e2e-<runner>-<run id>-<run attempt>`) with a passphrase key
-   (`KODY_CONTEXT_KEY_PASSPHRASE`) in a temp home. A first-try `fetch failed`
-   (or other connect-phase miss) against the preview API retries
-   `context register` once. Other CLI hops (`context policy`,
-   `context commands on`, `execute`) are not retried.
+2. Deletes this account's packages from earlier attempts of this run and from
+   other runs started more than two hours ago (a cancelled run never reaches its
+   own cleanup; a concurrent run's package stays), then registers a throwaway
+   context (`e2e-<runner>-<run id>-<run attempt>-<start time>`, the start time
+   in base 36 seconds) with a passphrase key (`KODY_CONTEXT_KEY_PASSPHRASE`) in
+   a temp home. A first-try `fetch failed` (or other connect-phase miss) against
+   the preview API retries `context register` once. Other CLI hops
+   (`context policy`, `context commands on`, `execute`) are not retried.
 3. Allows a temp folder in the local policy and the server grant (rw), and turns
    host commands on locally (`kody context commands on`).
 4. Starts `kody daemon` as an IPC child (`daemon-host.cjs`, the same stop path
