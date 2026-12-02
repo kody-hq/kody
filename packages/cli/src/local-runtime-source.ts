@@ -515,9 +515,49 @@ const __kodyRuntimeDefault = Object.freeze({
 export default __kodyRuntimeDefault;
 export const KodyRuntime = Object.freeze({ defaultValue: __kodyRuntimeDefault });
 
+// Hosted runs put package-bound factories on the run store, and every
+// inlined copy of the virtual runtime (and any module reading the shared
+// store) resolves packageStorage, packageSecrets, and credential through
+// them. The origin package-graph shim holds the signed bindings, so the store
+// delegates to it: the wire still carries a binding, never a bare package id.
+function __kodyLocalRuntimeStore(packageRuntime) {
+	const storage = packageRuntime?.__kodyCreatePackageBoundStorage;
+	const secrets = packageRuntime?.__kodyCreatePackageBoundSecrets;
+	const credentialRuntime =
+		packageRuntime?.__kodyCreatePackageBoundCredentialRuntime;
+	if (
+		typeof storage !== 'function' &&
+		typeof secrets !== 'function' &&
+		typeof credentialRuntime !== 'function'
+	) {
+		return __kodyRuntimeDefault;
+	}
+	return Object.freeze({
+		...__kodyRuntimeDefault,
+		...(typeof storage === 'function'
+			? {
+					__kodyPackageStorage: (packageId, options) =>
+						storage(packageId, options)(),
+				}
+			: {}),
+		...(typeof secrets === 'function'
+			? { __kodyPackageSecrets: (packageId) => secrets(packageId) }
+			: {}),
+		...(typeof credentialRuntime === 'function'
+			? {
+					__kodyCredentialRuntimeFor: (packageId) =>
+						credentialRuntime(packageId),
+				}
+			: {}),
+	});
+}
+
 /** Enter the shared runtime ALS before evaluating user / package modules. */
-export function __kodyRunInLocalRuntime(callback) {
-	return __kodyRuntimeStorage.run(__kodyRuntimeDefault, callback);
+export function __kodyRunInLocalRuntime(callback, packageRuntime) {
+	return __kodyRuntimeStorage.run(
+		__kodyLocalRuntimeStore(packageRuntime),
+		callback,
+	);
 }
 `.trimStart()
 }
@@ -533,8 +573,13 @@ export function createLocalEntrySource(
 		sideEffectModules?: ReadonlyArray<string>
 		/** Module name of the host folder shim, when the run has host folders. */
 		hostFsModule?: string
+		/** Origin package-graph shim whose package-bound factories back the run store. */
+		packageRuntimeModule?: string
 	} = {},
 ): string {
+	const packageRuntimeImport = input.packageRuntimeModule
+		? `import * as __kodyPackageRuntime from ${JSON.stringify(input.packageRuntimeModule)};`
+		: 'const __kodyPackageRuntime = null;'
 	const hostFsImport = input.hostFsModule
 		? `import { __kodyInstallHostFsBridge } from ${JSON.stringify(input.hostFsModule)};`
 		: ''
@@ -551,6 +596,7 @@ ${sideEffectBlock}import {
 	__kodyInstallLocalBridge,
 	__kodyRunInLocalRuntime,
 } from ${JSON.stringify(localWorkerModuleNames.runtime)};
+${packageRuntimeImport}
 
 ${hostFsImport}
 const __kodyRunSecretHeader = ${JSON.stringify(runSecretHeader)};
@@ -618,7 +664,7 @@ export default {
 					throw new Error('Kody execute modules must default export a function.');
 				}
 				return await module.default(params);
-			});
+			}, __kodyPackageRuntime);
 			return new Response(JSON.stringify({ result, logs }), {
 				headers: { 'content-type': 'application/json' },
 			});
