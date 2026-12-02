@@ -550,8 +550,6 @@ export async function sealTokenResponse(input: {
 	filledValues?: ReadonlyArray<string>
 	org: string
 	binding: string | null
-	/** Called when a token field was sealed into the response. */
-	onSealed?: () => void
 }) {
 	const { response } = input
 	const contentType = response.headers.get('content-type') ?? ''
@@ -601,14 +599,6 @@ export async function sealTokenResponse(input: {
 		},
 		filledValues: input.filledValues,
 	})
-	if (
-		sealed &&
-		sealedTokenFields.some(
-			(field) => sealed[field] !== (parsed as Record<string, unknown>)[field],
-		)
-	) {
-		input.onSealed?.()
-	}
 	return rebuilt(sealed ? JSON.stringify(sealed) : text)
 }
 

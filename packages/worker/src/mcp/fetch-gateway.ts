@@ -63,10 +63,7 @@ import {
 	expandAsPackageAppAuthority,
 } from '#mcp/secrets/legacy-placeholder-gateway.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import {
-	externalWriteFor,
-	markNotExternalWrite,
-} from '#worker/run-records/external-writes.ts'
+import { externalWriteFor } from '#worker/run-records/external-writes.ts'
 import { recordRunExternalWrite } from '#worker/run-records/service.ts'
 export {
 	expandSecretPlaceholders,
@@ -389,7 +386,6 @@ async function fetchThroughGateway(
 	let deadline: OutboundFetchDeadline | undefined
 	let logout: (() => Promise<void>) | undefined
 	let streamingResponse = false
-	let sealedForAttempt = false
 	let meteredEntityId = readMeteredRequestHostname(resolved.request.url, null)
 	input = resolved
 
@@ -601,9 +597,6 @@ async function fetchThroughGateway(
 					filledValues: substitutedValues,
 					org: input.props.userId,
 					binding: input.props.credentialClientBinding ?? null,
-					onSealed: () => {
-						sealedForAttempt = true
-					},
 				})
 			}
 		} catch (error) {
@@ -637,8 +630,7 @@ async function fetchThroughGateway(
 				})
 			: redacted
 		streamingResponse = result.body !== null
-		// A token mint is not an external write; a retry mints a fresh token.
-		return sealedForAttempt ? markNotExternalWrite(result) : result
+		return result
 	} catch (error) {
 		deadline?.fail()
 		throw asCallerFacingBodyFillError(error)

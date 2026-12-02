@@ -13,24 +13,14 @@ export type RunExternalWrite = {
 
 const readOnlyMethods = new Set(['GET', 'HEAD', 'OPTIONS'])
 const maxListedWrites = 10
-const notExternalWrites = new WeakSet<Response>()
 
 export function isExternalWriteRequest(request: Request) {
 	return !readOnlyMethods.has(request.method.toUpperCase())
 }
 
 /**
- * Exclude a response from write counting, for example a token mint whose
- * sealed token is only good for this attempt anyway.
- */
-export function markNotExternalWrite(response: Response) {
-	notExternalWrites.add(response)
-	return response
-}
-
-/**
- * A write counts once the service answered, unless it said 429 or 5xx (the
- * write did not take, so a retry is the right recovery).
+ * A write counts once the service answered, unless it said 429 or 5xx. Those
+ * keep the normal retry, which may resend a write the service did commit.
  */
 export function externalWriteFor(
 	request: Request,
@@ -38,7 +28,6 @@ export function externalWriteFor(
 	now = new Date(),
 ): RunExternalWrite | null {
 	if (!isExternalWriteRequest(request)) return null
-	if (notExternalWrites.has(response)) return null
 	if (response.status === 429 || response.status >= 500) return null
 	const url = new URL(request.url)
 	return {
