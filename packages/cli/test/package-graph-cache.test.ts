@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -79,8 +86,10 @@ test('graphs persist across cache instances, skip graphs without a revision, and
 	other.slot(noRevision).set({ ...graph('b'), revision: undefined })
 	assert.equal(other.slot(noRevision).get(), undefined)
 	assert.equal(other.size, 1)
-	writeFileSync(join(dir, 'broken.json'), '{')
-	assert.equal(other.size, 2)
+	const [stored] = readdirSync(dir)
+	writeFileSync(join(dir, stored!), '{')
+	assert.equal(other.slot(scope).get(), undefined)
+	assert.equal(other.size, 0, 'an unreadable entry is dropped')
 	clearPackageGraphCache(dir)
 	assert.equal(existsSync(dir), false)
 	assert.equal(other.slot(scope).get(), undefined)
@@ -169,6 +178,20 @@ test('an unchanged answer for a different revision is not merged into the cached
 	)
 })
 
+test('a cache directory that cannot be written leaves the graph unstored without throwing', () => {
+	if (process.platform === 'win32' || process.getuid?.() === 0) return
+	const dir = tempDir()
+	mkdirSync(dir, { recursive: true })
+	chmodSync(dir, 0o500)
+	try {
+		const cache = createPackageGraphCache({ dir })
+		assert.doesNotThrow(() => cache.slot(scope).set(graph('a')))
+		assert.equal(cache.slot(scope).get(), undefined)
+	} finally {
+		chmodSync(dir, 0o700)
+	}
+})
+
 test('kody logout deletes the package graph cache', async () => {
 	const { runCli } = await import('../src/cli.js')
 	const home = mkdtempSync(join(tmpdir(), 'kody-logout-home-'))
@@ -200,4 +223,31 @@ test('kody logout deletes the package graph cache', async () => {
 			else process.env[key] = value
 		}
 	}
+})
+
+test('an origin that refuses knownRevision gets a plain request and serves the full graph', async () => {
+	const bodies: Array<Record<string, unknown>> = []
+	const fetchFn = (async (_url: unknown, init?: RequestInit) => {
+		const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+		bodies.push(body)
+		if ('knownRevision' in body) {
+			return Response.json(
+				{ error: { code: 'invalid_parameters', message: 'knownRevision' } },
+				{ status: 400 },
+			)
+		}
+		return Response.json({
+			modules: [{ name: hubImport, esModule: 'export default () => "hub"' }],
+			imports: [hubImport],
+			packageBindings: {},
+			packageIdsByImport: {},
+		})
+	}) as typeof fetch
+	const graph = await fetchLocalPackageGraph(graphRequest(fetchFn))
+	assert.equal(bodies.length, 2)
+	assert.equal('knownRevision' in bodies[1]!, false)
+	assert.equal(graph.reused, undefined)
+	assert.deepEqual(graph.modules, [
+		{ name: hubImport, esModule: 'export default () => "hub"' },
+	])
 })

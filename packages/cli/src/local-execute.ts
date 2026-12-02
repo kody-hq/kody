@@ -333,7 +333,10 @@ export async function runLocalExecute(
 		input.signal,
 	)
 	if (packageGraph === setupCancelled) return cancelledDuringSetup()
-	if (packageGraph.revision) graphCache?.set(packageGraph)
+	// A reused graph is already stored; only a new revision is written.
+	if (packageGraph.revision && !packageGraph.reused) {
+		graphCache?.set(packageGraph)
+	}
 	const packageGraphMs = performance.now() - graphStartedMs
 
 	const workerdPath =

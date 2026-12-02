@@ -1020,6 +1020,11 @@ export async function fetchLocalPackageGraph(
 	}
 
 	const body = await readJson(response)
+	if (!response.ok && response.status === 400 && input.cached?.revision) {
+		// An origin that does not take `knownRevision` (for example after a
+		// rollback) still serves the full graph without it.
+		return await fetchLocalPackageGraph({ ...input, cached: undefined })
+	}
 	if (!response.ok) {
 		throw describePackageGraphFailure(
 			response.status,

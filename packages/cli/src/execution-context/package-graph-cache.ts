@@ -119,13 +119,19 @@ export function createPackageGraphCache(
 				},
 				set: (graph) => {
 					if (!graph.revision) return
-					mkdirSync(dir, { recursive: true, mode: 0o700 })
 					const temp = join(dir, `${key}.${randomUUID()}.tmp`)
-					writeFileSync(temp, JSON.stringify(toStoredGraph(graph)), {
-						mode: 0o600,
-					})
-					renameSync(temp, path)
-					evict()
+					try {
+						mkdirSync(dir, { recursive: true, mode: 0o700 })
+						writeFileSync(temp, JSON.stringify(toStoredGraph(graph)), {
+							mode: 0o600,
+						})
+						renameSync(temp, path)
+						evict()
+					} catch {
+						// A cache that cannot be written (read-only or full disk) only
+						// costs the next run a full graph download; the run goes on.
+						rmSync(temp, { force: true })
+					}
 				},
 			}
 		},
