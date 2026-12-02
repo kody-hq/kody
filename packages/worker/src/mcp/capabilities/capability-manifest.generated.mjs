@@ -18247,6 +18247,11 @@ export const capabilityManifest = {
 													"minimum": 0,
 													"maximum": 9007199254740991
 												},
+												"computedImports": {
+													"type": "integer",
+													"minimum": 0,
+													"maximum": 9007199254740991
+												},
 												"unknownCapabilityNames": {
 													"type": "integer",
 													"minimum": 0,
@@ -18263,6 +18268,7 @@ export const capabilityManifest = {
 												"computedCalls",
 												"mcpCalls",
 												"unresolvedImports",
+												"computedImports",
 												"unknownCapabilityNames",
 												"credentialNamedCalls"
 											],
@@ -18320,7 +18326,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminPackageAppCapabilityMigrationReportInput = {\n\t/** Run id of a 0018-declare-package-app-capabilities dry run or apply. Scan runs only detect and record nothing to add, so they are refused. */\n\trunId: string\n\t/** One app's private list of capabilities the run would add, for that app's owner only. */\n\tpackageId?: string\n}",
-					"outputTypeDefinition": "type AdminPackageAppCapabilityMigrationReportOutput = {\n\trunId: string\n\tcodemodId: string\n\tmode: string\n\tstatus: string\n\titems: {\n\ttotal: number\n\tbyStatus: Record<string, number>\n}\n\t/** Apps the run adds at least one capability to. */\n\tappsAffected: number\n\townersAffected: number\n\tcapabilitiesAdded: {\n\ttotal: number\n\t/** Apps per added platform capability name. */\n\tbyCapability: Record<string, number>\n}\n\t/** Apps with calls the static scan cannot resolve even after gap filling from the runtime logs. Counts and package ids only. */\n\tunresolvedApps: {\n\tcount: number\n\tapps: Array<{\n\tpackageId: string\n\tcomputedCalls: number\n\tmcpCalls: number\n\tunresolvedImports: number\n\tunknownCapabilityNames: number\n\tcredentialNamedCalls: number\n}>\n}\n\t/** Only with packageId: that app’s private list. Show it to its owner only; never paste it into public text. */\n\tapp: {\n\tpackageId: string\n\taddedCapabilities: Array<string>\n} | null\n}"
+					"outputTypeDefinition": "type AdminPackageAppCapabilityMigrationReportOutput = {\n\trunId: string\n\tcodemodId: string\n\tmode: string\n\tstatus: string\n\titems: {\n\ttotal: number\n\tbyStatus: Record<string, number>\n}\n\t/** Apps the run adds at least one capability to. */\n\tappsAffected: number\n\townersAffected: number\n\tcapabilitiesAdded: {\n\ttotal: number\n\t/** Apps per added platform capability name. */\n\tbyCapability: Record<string, number>\n}\n\t/** Apps with calls the static scan cannot resolve even after gap filling from the runtime logs. Counts and package ids only. */\n\tunresolvedApps: {\n\tcount: number\n\tapps: Array<{\n\tpackageId: string\n\tcomputedCalls: number\n\tmcpCalls: number\n\tunresolvedImports: number\n\tcomputedImports: number\n\tunknownCapabilityNames: number\n\tcredentialNamedCalls: number\n}>\n}\n\t/** Only with packageId: that app’s private list. Show it to its owner only; never paste it into public text. */\n\tapp: {\n\tpackageId: string\n\taddedCapabilities: Array<string>\n} | null\n}"
 				},
 				{
 					"name": "adminPackageCredentialSupplierReport",
