@@ -33,12 +33,12 @@ test('retries capability add after Kody storage was briefly unavailable', () => 
 			new Error(
 				`MCP tool failed: Error (internal_error): ${transientDatabaseUnavailableMessage}`,
 			),
-			['context', 'capability', 'remove', 'lan', 'e2e-lan', '--json'],
+			['context', 'capability', 'add', 'command', 'command.json', '--json'],
 		),
 	).toBe(true)
 })
 
-test('does not retry execute or a capability validation error', () => {
+test('does not retry execute, capability remove, or a validation error', () => {
 	expect(
 		shouldRetryExecutionContextCli(new Error('fetch failed'), [
 			'execute',
@@ -49,33 +49,65 @@ test('does not retry execute or a capability validation error', () => {
 	).toBe(false)
 	expect(
 		shouldRetryExecutionContextCli(
+			new Error(transientDatabaseUnavailableMessage),
+			['context', 'capability', 'remove', 'lan', 'e2e-lan', '--json'],
+		),
+	).toBe(false)
+	expect(
+		shouldRetryExecutionContextCli(
 			new Error('A machine can define at most 100 named commands'),
 			['context', 'capability', 'add', 'lan', 'lan.json', '--json'],
 		),
 	).toBe(false)
 })
 
-test('retries a capability JSON report only when every context error is a storage blip', () => {
+const addLan = ['context', 'capability', 'add', 'lan', 'lan.json', '--json']
+const removeLan = [
+	'context',
+	'capability',
+	'remove',
+	'lan',
+	'e2e-lan',
+	'--json',
+]
+
+test('retries a capability JSON report only when the hop is add and every context error is a storage blip', () => {
 	expect(
-		shouldRetryExecutionContextCapabilityReport([
-			{ id: 'ec_1', error: transientDatabaseUnavailableMessage },
-		]),
+		shouldRetryExecutionContextCapabilityReport(
+			[{ id: 'ec_1', error: transientDatabaseUnavailableMessage }],
+			addLan,
+		),
 	).toBe(true)
 	expect(
-		shouldRetryExecutionContextCapabilityReport([
-			{ id: 'ec_1' },
-			{ id: 'ec_2', error: transientDatabaseUnavailableMessage },
-		]),
+		shouldRetryExecutionContextCapabilityReport(
+			[
+				{ id: 'ec_1' },
+				{ id: 'ec_2', error: transientDatabaseUnavailableMessage },
+			],
+			addLan,
+		),
 	).toBe(true)
 	expect(
-		shouldRetryExecutionContextCapabilityReport([
-			{ id: 'ec_1', error: transientDatabaseUnavailableMessage },
-			{ id: 'ec_2', error: 'A machine can define at most 100 named commands' },
-		]),
+		shouldRetryExecutionContextCapabilityReport(
+			[{ id: 'ec_1', error: transientDatabaseUnavailableMessage }],
+			removeLan,
+		),
 	).toBe(false)
-	expect(shouldRetryExecutionContextCapabilityReport([{ id: 'ec_1' }])).toBe(
-		false,
-	)
+	expect(
+		shouldRetryExecutionContextCapabilityReport(
+			[
+				{ id: 'ec_1', error: transientDatabaseUnavailableMessage },
+				{
+					id: 'ec_2',
+					error: 'A machine can define at most 100 named commands',
+				},
+			],
+			addLan,
+		),
+	).toBe(false)
+	expect(
+		shouldRetryExecutionContextCapabilityReport([{ id: 'ec_1' }], addLan),
+	).toBe(false)
 })
 
 test('capability report error text names each rejected context', () => {

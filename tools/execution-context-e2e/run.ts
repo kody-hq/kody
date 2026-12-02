@@ -116,7 +116,7 @@ type CapabilityReport = {
 async function reportCapability(env: NodeJS.ProcessEnv, args: Array<string>) {
 	const parse = async () => JSON.parse(await cli(env, args)) as CapabilityReport
 	let result = await parse()
-	if (shouldRetryExecutionContextCapabilityReport(result.contexts)) {
+	if (shouldRetryExecutionContextCapabilityReport(result.contexts, args)) {
 		log(
 			`retrying ${args.join(' ')} after a transient capability report failure`,
 		)
