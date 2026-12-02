@@ -67,7 +67,7 @@ export function contextRunTimedOutNextStep(input: {
 		if (hopBound(timing)) {
 			return `${budget} ${hops} took ${hopTime} of it: each is an HTTPS round trip from the machine to Kody cloud, where the same calls run in-process. Make fewer kody.* calls or batch them; a workflow will not make them faster.`
 		}
-		return `${budget} Its ${hops} took only ${hopTime}, so the work itself is long-running (for example waiting on an external system or a long publish). ${
+		return `${budget} ${timing.hopCount === 0 ? 'It made no kody.* calls' : `Its ${hops} took only ${hopTime}`}, so the work itself is long-running (for example waiting on an external system or a long publish). ${
 			input.workflowStep
 				? `${splitStep[0]!.toUpperCase()}${splitStep.slice(1)}.`
 				: 'Split it into smaller runs; only for work like that, a durable workflow (`workflows.create`) can carry it across steps.'

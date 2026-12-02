@@ -36,6 +36,18 @@ test('a context deadline cancel that hops did not explain mentions a workflow on
 	)
 })
 
+test('a context deadline cancel with no kody.* calls says so', () => {
+	expect(
+		contextRunCancelledSummary({
+			reason: 'deadline',
+			timeoutMs: 300_000,
+			timing: { hopCount: 0, hopMs: 0, executeMs: 300_000 },
+		}),
+	).toBe(
+		'The run was cancelled (deadline). This run used its full 300s budget, the same as on Kody cloud, so retrying the identical call will time out again. It made no kody.* calls, so the work itself is long-running (for example waiting on an external system or a long publish). Split it into smaller runs; only for work like that, a durable workflow (`workflows.create`) can carry it across steps.',
+	)
+})
+
 test('a context deadline cancel without hop timing never leads with a workflow', () => {
 	const summary = contextRunCancelledSummary({
 		reason: 'deadline',

@@ -1566,14 +1566,16 @@ export async function runBundledModuleWithRegistry(
 				routing,
 				runRecord: contextRunRecord,
 				params: params ?? {},
-				// A step needs its result, so it waits out the run's whole cloud
-				// budget; routing stops waiting just past the run's deadline.
-				waitMs: routing.needsResult
-					? backgroundExecutorTimeoutMs + ecpLostAfterDeadlineMs
-					: Math.min(
-							options?.executorTimeoutMs ?? automationContextWaitMs,
-							automationContextWaitMs,
-						),
+				// Wait out the run's cloud budget plus its deadline cancel, so a
+				// run that hits its deadline reports that here instead of being
+				// handed off at the deadline; routing stops just past it.
+				waitMs:
+					(routing.needsResult
+						? backgroundExecutorTimeoutMs
+						: Math.min(
+								options?.executorTimeoutMs ?? automationContextWaitMs,
+								automationContextWaitMs,
+							)) + ecpLostAfterDeadlineMs,
 				...(options?.signal ? { signal: options.signal } : {}),
 			})
 		} catch (error) {
