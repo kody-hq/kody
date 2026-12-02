@@ -9,7 +9,6 @@ import type {
 } from '#worker/execution-contexts/automation-execution.ts'
 import { resolvePackageAutomationRouting } from './automation-routing.ts'
 import type { AutomationExecutionTarget } from '#worker/execution-contexts/automation-settings.ts'
-import type { WorkflowEffectScope } from '#worker/package-runtime/workflow-effect-journal.ts'
 import type {
 	RunRecordContext,
 	RunRecordHandle,
@@ -170,8 +169,8 @@ export type SavedPackageModuleRunInput = {
 	parentRunHandle?: RunRecordHandle | null
 	/** Declared automation whose execution setting applies. */
 	executionTarget?: AutomationExecutionTarget | null
-	/** Workflow step attempt whose outbound writes are journaled. */
-	workflowEffectScope?: WorkflowEffectScope | null
+	/** Workflow step run whose external writes are counted. */
+	workflowStepRunId?: string | null
 	/** Report, and optionally pin, the commit this run resolves. */
 	sourceRevision?: PackageSourceRevisionOptions | null
 }
@@ -464,7 +463,7 @@ export async function runSavedPackageModuleOnce(
 				// package_export for subscription / webhook keyed runs.
 				// Permanent: stored data or clients from before this change still exist.
 				runRecord: externalHandle ? null : runRecord,
-				workflowEffectScope: input.workflowEffectScope ?? null,
+				workflowStepRunId: input.workflowStepRunId ?? null,
 				runSurface:
 					runRecord?.surface ??
 					resolveInvocationMeteringSurface({

@@ -16,7 +16,7 @@ import {
 	type CapabilityProxyAuthenticatedFetchResult,
 } from './capability-proxy-authenticated-fetch.ts'
 import { authorizeLocalExecutePackageBinding } from './capability-proxy-package-grants.ts'
-import { capabilityProxyWorkflowEffectScope } from './capability-proxy-workflow-effect-scope.ts'
+import { capabilityProxyWorkflowStepRunId } from './capability-proxy-workflow-step-run.ts'
 import type { ApiInvocationContext } from './context.ts'
 import { invalidRequest } from './errors.ts'
 
@@ -173,18 +173,10 @@ export async function runCapabilityProxyGatewayFetch(input: {
 			: call.request.body
 	const headers = new Headers(call.request.headers)
 	headers.delete(secretAuthorityHeaderName)
-	const outbound = new Request(call.request.url, {
-		method: call.request.method,
-		headers,
-		body: requestBody,
-	})
 	const response = await executeGatewayFetch({
 		env: input.ctx.env,
 		props: {
-			workflowEffectScope: await capabilityProxyWorkflowEffectScope(
-				input.ctx,
-				outbound,
-			),
+			workflowStepRunId: capabilityProxyWorkflowStepRunId(input.ctx),
 			baseUrl: input.ctx.callerContext.baseUrl,
 			userId: orgUserId,
 			email: entitlementEmailForOwner(input.ctx.callerContext, orgUserId),
@@ -198,7 +190,11 @@ export async function runCapabilityProxyGatewayFetch(input: {
 					)
 				: null,
 		},
-		request: outbound,
+		request: new Request(call.request.url, {
+			method: call.request.method,
+			headers,
+			body: requestBody,
+		}),
 		...(input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : {}),
 	})
 	return serializeAuthenticatedFetchResponse(response)

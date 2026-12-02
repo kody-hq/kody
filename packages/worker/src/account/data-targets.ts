@@ -295,8 +295,6 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{ kind: 'user_id', table: 'user_usage_campaigns' },
 	{ kind: 'user_id', table: 'user_usage_campaign_sends' },
 	{ kind: 'user_id', table: 'notification_preferences' },
-	{ kind: 'user_id', table: 'workflow_effect_journal' },
-	{ kind: 'user_id', table: 'workflow_effect_attempts' },
 	{ kind: 'user_id', table: 'browser_push_subscriptions' },
 	{ kind: 'user_id', table: 'credit_debit_progress' },
 	// Grants the deleted admin made stay on recipients' ledgers for audit;

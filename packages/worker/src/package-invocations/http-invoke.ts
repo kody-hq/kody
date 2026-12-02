@@ -2,7 +2,6 @@ import type { RunRecordHandle } from '#worker/run-records/types.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { AutomationRouting } from '#worker/execution-contexts/automation-execution.ts'
 import type { AutomationExecutionTarget } from '#worker/execution-contexts/automation-settings.ts'
-import type { WorkflowEffectScope } from '#worker/package-runtime/workflow-effect-journal.ts'
 import {
 	buildSavedPackageNotFoundMessage,
 	normalizeExportName,
@@ -64,8 +63,8 @@ export async function invokePackageExport(input: {
 	parentRunHandle?: RunRecordHandle | null
 	/** Declared automation whose execution setting applies. */
 	executionTarget?: AutomationExecutionTarget | null
-	/** Workflow step attempt whose outbound writes are journaled. */
-	workflowEffectScope?: WorkflowEffectScope | null
+	/** Workflow step run whose external writes are counted. */
+	workflowStepRunId?: string | null
 }): Promise<PackageInvocationResponse> {
 	const packageIdOrKodyId = input.request.packageIdOrKodyId.trim()
 	if (!packageIdOrKodyId) {
@@ -149,7 +148,7 @@ export async function invokePackageExport(input: {
 		executionRouting: input.executionRouting ?? null,
 		parentRunHandle: input.parentRunHandle ?? null,
 		executionTarget: input.executionTarget ?? null,
-		workflowEffectScope: input.workflowEffectScope ?? null,
+		workflowStepRunId: input.workflowStepRunId ?? null,
 	}
 
 	if (!idempotencyKey) {

@@ -1,8 +1,4 @@
 import { assertWorkerModulesWasmAllowed } from '#worker/package-runtime/package-wasm-modules.ts'
-import {
-	bindWorkflowEffectRun,
-	type WorkflowEffectScope,
-} from '#worker/package-runtime/workflow-effect-journal.ts'
 import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpClientHubClient } from '#worker/mcp-client/hub-client.ts'
@@ -873,8 +869,8 @@ export async function runModuleWithRegistry(
 		conversationId?: string | null
 		runRecord?: RunRecordContext | null
 		runRecordHandle?: RunRecordHandle | null
-		/** Workflow step attempt whose outbound writes are journaled. */
-		workflowEffectScope?: WorkflowEffectScope | null
+		/** Workflow step run whose external writes are counted. */
+		workflowStepRunId?: string | null
 		/**
 		 * Observed run surface when this call does not own a run record
 		 * (keyed package invocations, inline workflows). Used for UWD and
@@ -1182,7 +1178,7 @@ export function createComputedPackageImportTools(input: {
 	signal?: AbortSignal
 	/** Preserve outer execute timeout policy on nested library loads. */
 	executorTimeoutMs?: number | null
-	workflowEffectScope?: WorkflowEffectScope | null
+	workflowStepRunId?: string | null
 	computedImportDepth?: number
 	/**
 	 * Agent conversation id from the outer MCP execute. Records the resolved
@@ -1267,7 +1263,7 @@ export function createComputedPackageImportTools(input: {
 					waitUntil: input.waitUntil,
 					executorTimeoutMs: input.executorTimeoutMs,
 					signal: input.signal,
-					workflowEffectScope: input.workflowEffectScope ?? null,
+					workflowStepRunId: input.workflowStepRunId ?? null,
 					computedImportDepth: computedImportDepth + 1,
 					computedPackageImportTools: nestedTools,
 					credentialCallMap: input.credentialCallMap
@@ -1353,8 +1349,8 @@ export async function runBundledModuleWithRegistry(
 		 * set, begin is skipped so the running row already owns the key.
 		 */
 		runRecordHandle?: RunRecordHandle | null
-		/** Workflow step attempt whose outbound writes are journaled. */
-		workflowEffectScope?: WorkflowEffectScope | null
+		/** Workflow step run whose external writes are counted. */
+		workflowStepRunId?: string | null
 		/**
 		 * Observed run surface when this call does not own a run record
 		 * (keyed package invocations, inline workflows). Used for UWD and
@@ -1556,12 +1552,10 @@ export async function runBundledModuleWithRegistry(
 			: null
 		let routed: Awaited<ReturnType<typeof runAutomationOnContext>>
 		try {
-			if (options?.workflowEffectScope && contextRunRecord) {
-				await bindWorkflowEffectRun({
-					db: env.APP_DB,
-					scope: options.workflowEffectScope,
-					runId: contextRunRecord.id,
-				})
+			// The context's writes are counted on its run row, so it must exist
+			// before the context can make one.
+			if (options?.workflowStepRunId && contextRunRecord) {
+				await ensureRunRecordStarted({ env, handle: contextRunRecord })
 			}
 			routed = await runAutomationOnContext({
 				env,
@@ -1859,7 +1853,7 @@ export async function runBundledModuleWithRegistry(
 			timeoutMs: options?.executorTimeoutMs,
 			signal: options?.signal,
 			gatewayProps: {
-				workflowEffectScope: options?.workflowEffectScope ?? null,
+				workflowStepRunId: options?.workflowStepRunId ?? null,
 				baseUrl: callerContext.baseUrl,
 				legacyCredentialPicks: credentialCallMapToJson(pinnedCallMap),
 				userId: ownerIdFromCaller(callerContext) || null,
@@ -1943,7 +1937,7 @@ export async function runBundledModuleWithRegistry(
 						waitUntil: options?.waitUntil,
 						signal: options?.signal,
 						executorTimeoutMs: options?.executorTimeoutMs,
-						workflowEffectScope: options?.workflowEffectScope ?? null,
+						workflowStepRunId: options?.workflowStepRunId ?? null,
 						computedImportDepth: options?.computedImportDepth ?? 0,
 						conversationId: options?.conversationId ?? null,
 						credentialCallMap: pinnedCallMap,

@@ -64,12 +64,10 @@ import {
 } from '#mcp/secrets/legacy-placeholder-gateway.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
-	isWorkflowEffectRequest,
-	journaledWorkflowEffectFetch,
-	markWorkflowEffectUnreplayable,
-	withoutWorkflowEffectMarker,
-	type WorkflowEffectScope,
-} from '#worker/package-runtime/workflow-effect-journal.ts'
+	externalWriteFor,
+	markNotExternalWrite,
+} from '#worker/run-records/external-writes.ts'
+import { recordRunExternalWrite } from '#worker/run-records/service.ts'
 export {
 	expandSecretPlaceholders,
 	GatewayCredentialUnavailableError,
@@ -80,10 +78,10 @@ export { resolveGatewayPackageStamp } from '#worker/credentials/package-stamp.ts
 
 type FetchGatewayProps = {
 	/**
-	 * Workflow step attempt this run belongs to. Non-idempotent writes are
-	 * journaled under it, so a step retry replays them instead of resending.
+	 * Run whose non-idempotent writes are counted (a workflow step attempt, or
+	 * an execution-context run under one), so a failed step is not retried.
 	 */
-	workflowEffectScope?: WorkflowEffectScope | null
+	workflowStepRunId?: string | null
 	baseUrl: string
 	userId: OwnerId | null
 	/**
@@ -175,7 +173,9 @@ export type FetchGatewayEnv = Pick<
 	Env,
 	'APP_DB' | 'SECRET_STORE_KEY' | 'USER_METER'
 > &
-	Partial<Pick<Env, 'KODY_DEV_MOCK_SECRETS' | 'KODY_DEV_OUTBOUND_URL'>> &
+	Partial<
+		Pick<Env, 'KODY_DEV_MOCK_SECRETS' | 'KODY_DEV_OUTBOUND_URL' | 'RUN_LOG'>
+	> &
 	UsageEnv
 
 /**
@@ -355,20 +355,24 @@ export async function executeGatewayFetch(input: {
 	if (!hasRunContext(input.props)) {
 		throw new Error(gatewayWithoutRunContextMessage)
 	}
-	const scope = input.props.workflowEffectScope ?? null
-	return await runInFeatureFlagExecution(input.props.executionId, () =>
-		scope && isWorkflowEffectRequest(input.request)
-			? journaledWorkflowEffectFetch({
-					db: input.env.APP_DB,
-					scope,
-					request: input.request,
-					perform: (request) => fetchThroughGateway({ ...input, request }),
-				})
-			: fetchThroughGateway({
-					...input,
-					request: withoutWorkflowEffectMarker(input.request),
-				}),
+	const response = await runInFeatureFlagExecution(
+		input.props.executionId,
+		() => fetchThroughGateway(input),
 	)
+	const runId = input.props.workflowStepRunId
+	const write =
+		runId && input.props.userId
+			? externalWriteFor(input.request, response)
+			: null
+	if (write && runId && input.props.userId) {
+		await recordRunExternalWrite({
+			env: input.env,
+			userId: input.props.userId,
+			runId,
+			write,
+		})
+	}
+	return response
 }
 
 async function fetchThroughGateway(
@@ -633,8 +637,8 @@ async function fetchThroughGateway(
 				})
 			: redacted
 		streamingResponse = result.body !== null
-		// A sealed token is bound to this attempt, so a retry cannot replay it.
-		return sealedForAttempt ? markWorkflowEffectUnreplayable(result) : result
+		// A token mint is not an external write; a retry mints a fresh token.
+		return sealedForAttempt ? markNotExternalWrite(result) : result
 	} catch (error) {
 		deadline?.fail()
 		throw asCallerFacingBodyFillError(error)

@@ -75,6 +75,8 @@ import {
 import {
 	beginRunRecord,
 	closeStoppedWorkflowAttemptRuns,
+	ensureRunRecordStarted,
+	readWorkflowStepExternalWrites,
 	deleteWorkflowProjectionIfCreating,
 	findWorkflowProjectionByIdempotencyKey,
 	finishRunRecord,
@@ -111,10 +113,6 @@ import {
 	type RunRecordHandle,
 } from '#worker/run-records/types.ts'
 import { alertWorkflowFailedAfterSideEffect } from './workflow-effect-alert.ts'
-import {
-	countWorkflowStepEffects,
-	type WorkflowEffectScope,
-} from './workflow-effect-journal.ts'
 import {
 	getDurableObjectIsolateResourceLimitResetMessage,
 	isTransientDurableObjectResetError,
@@ -374,19 +372,6 @@ function workflowInvokeStepName(payload: DynamicCallableWorkflowPayload) {
 }
 
 export const failedAfterSideEffectErrorCode = 'failed_after_side_effect'
-
-function workflowEffectScope(
-	payload: DynamicCallableWorkflowPayload,
-	workflowId: string,
-	stepCtx: WorkflowStepAttemptContext | undefined,
-): WorkflowEffectScope {
-	return {
-		userId: payload.userId,
-		workflowId,
-		step: workflowInvokeStepName(payload),
-		attempt: stepCtx?.attempt ?? 1,
-	}
-}
 
 function isPublishWorkflow(payload: DynamicCallableWorkflowPayload) {
 	return payload.workflowName === 'packagePublishExternalPush'
@@ -2556,8 +2541,21 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 	 * A step that made an external write must not run again from the start:
 	 * the error becomes terminal (`failed_after_side_effect`), the run record
 	 * says so, and an `ops.alert` card is filed. `safeToRepeat` keeps the
-	 * normal retry, and the journal replays the writes the step already made.
+	 * normal retry for steps whose writes are safe to send again.
 	 */
+	/**
+	 * The step attempt's run, where its external writes are counted. The row
+	 * must exist before a write can land on it. `safeToRepeat` skips counting.
+	 */
+	private async workflowStepRunId(
+		payload: DynamicCallableWorkflowPayload,
+		runHandle: RunRecordHandle | null,
+	) {
+		if (payload.safeToRepeat || !runHandle) return null
+		await ensureRunRecordStarted({ env: this.env, handle: runHandle })
+		return runHandle.id
+	}
+
 	private async stopRetryAfterSideEffect(input: {
 		payload: DynamicCallableWorkflowPayload
 		instanceId: string
@@ -2568,17 +2566,14 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 		if (input.payload.safeToRepeat || isAccountSuspendedError(input.error)) {
 			return input.error
 		}
-		const scope = workflowEffectScope(
-			input.payload,
-			input.instanceId,
-			input.stepCtx,
+		const { count: effectCount, writes } = await readWorkflowStepExternalWrites(
+			{
+				env: this.env,
+				userId: input.payload.userId,
+				workflowId: input.instanceId,
+				runId: input.runHandle?.id ?? null,
+			},
 		)
-		const effectCount = await countWorkflowStepEffects({
-			db: this.env.APP_DB,
-			userId: scope.userId,
-			workflowId: scope.workflowId,
-			step: scope.step,
-		})
 		if (effectCount === 0) return input.error
 		const message = `${failedAfterSideEffectErrorCode}: this workflow step failed after ${effectCount} external write(s), so Kody did not retry it from the start. ${getErrorMessage(input.error)}`
 		if (input.runHandle) {
@@ -2588,18 +2583,20 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					...input.runHandle.context.metadata,
 					failed_after_side_effect: true,
 					side_effect_count: effectCount,
+					side_effect_writes: writes,
 				},
 			}
 		}
 		this.ctx.waitUntil(
 			alertWorkflowFailedAfterSideEffect({
 				env: this.env,
-				userId: scope.userId,
-				workflowId: scope.workflowId,
+				userId: input.payload.userId,
+				workflowId: input.instanceId,
 				workflowName: input.payload.workflowName,
-				step: scope.step,
-				attempt: scope.attempt,
+				step: workflowInvokeStepName(input.payload),
+				attempt: input.stepCtx?.attempt ?? 1,
 				effectCount,
+				writes,
 				errorMessage: getErrorMessage(input.error),
 			}).catch((error: unknown) => {
 				console.warn(
@@ -2680,7 +2677,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					execution: payload.execution ?? null,
 				},
 				parentRunHandle: runHandle,
-				workflowEffectScope: workflowEffectScope(payload, instanceId, stepCtx),
+				workflowStepRunId: await this.workflowStepRunId(payload, runHandle),
 				sourceRevision: {
 					pinnedCommit,
 					// Per-attempt provenance, captured before any sandbox work.
@@ -2842,11 +2839,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					packageContext: payload.packageContext,
 					executorTimeoutMs: backgroundExecutorTimeoutMs,
 					runSurface: 'workflow',
-					workflowEffectScope: workflowEffectScope(
-						payload,
-						instanceId,
-						stepCtx,
-					),
+					workflowStepRunId: await this.workflowStepRunId(payload, runHandle),
 					// A durable publish reports its phases on the run, where
 					// packageRunResult shows them to whoever is polling.
 					...(durablePublish

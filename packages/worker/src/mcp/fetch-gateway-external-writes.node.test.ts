@@ -1,10 +1,7 @@
-import { readFileSync } from 'node:fs'
-import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { executeGatewayFetch } from '#mcp/fetch-gateway.ts'
 import * as secretService from '#mcp/secrets/service.ts'
-import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	isActiveOrgQuery,
 	isOrgBindingMembershipQuery,
@@ -15,6 +12,7 @@ import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { lookupSecretsThroughResolveSecret } from '#worker/test-support/secret-lookup.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import * as usageModule from '#worker/usage/record-usage.ts'
+import * as runRecordsService from '#worker/run-records/service.ts'
 
 const userMeter = createInMemoryUserMeterEnv()
 const env = {
@@ -86,52 +84,31 @@ beforeEach(() => {
 	lookupSecretsThroughResolveSecret()
 })
 
-test('a credentialed write from a workflow step is journaled so a step retry replays it', async () => {
+test('a credentialed write from a workflow step run is counted on that run', async () => {
 	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
 	vi.spyOn(secretService, 'resolveSecret').mockResolvedValue(
 		userSecret('secret-value', ['chat.example.com']),
 	)
-	const journal = new DatabaseSync(':memory:')
-	journal.exec(
-		readFileSync(
-			new URL(
-				'../../migrations/0325-workflow-effect-journal.sql',
-				import.meta.url,
-			),
-			'utf8',
-		),
-	)
-	const journalDb = createD1FromSqlite(journal)
-	const journalEnv = {
-		...env,
-		APP_DB: {
-			prepare: (query: string) =>
-				query.includes('workflow_effect_')
-					? journalDb.prepare(query)
-					: env.APP_DB.prepare(query),
-		},
-	} as unknown as Env
+	const recorded = vi
+		.spyOn(runRecordsService, 'recordRunExternalWrite')
+		.mockResolvedValue(undefined)
+	let status = 200
 	const sent: Array<Request> = []
 	const globalFetch = vi.fn(async (outbound: Request) => {
 		sent.push(outbound)
 		return new Response('{"id":"msg-1"}', {
-			status: 200,
+			status,
 			headers: { 'content-type': 'application/json' },
 		})
 	})
-	const call = (attempt: number, method = 'POST') =>
+	const call = (
+		method: string,
+		workflowStepRunId: string | null = 'run-step',
+	) =>
 		executeGatewayFetch({
-			env: journalEnv,
-			props: {
-				...props,
-				workflowEffectScope: {
-					userId: props.userId,
-					workflowId: 'wf-gateway',
-					step: 'run step',
-					attempt,
-				},
-			},
-			request: new Request('https://chat.example.com/messages', {
+			env,
+			props: { ...props, workflowStepRunId },
+			request: new Request('https://chat.example.com/messages?wait=true', {
 				method,
 				headers: { Authorization: 'Bearer {{secret:token}}' },
 				...(method === 'POST' ? { body: '{"text":"hi"}' } : {}),
@@ -139,17 +116,26 @@ test('a credentialed write from a workflow step is journaled so a step retry rep
 			globalFetch: globalFetch as unknown as typeof fetch,
 		})
 
-	const first = await call(1)
+	const first = await call('POST')
 	expect(await first.json()).toEqual({ id: 'msg-1' })
 	expect(sent[0]?.headers.get('authorization')).toBe('Bearer secret-value')
+	expect(recorded).toHaveBeenCalledTimes(1)
+	expect(recorded.mock.calls[0]?.[0]).toMatchObject({
+		userId: props.userId,
+		runId: 'run-step',
+		write: {
+			method: 'POST',
+			target: 'https://chat.example.com/messages',
+			status: 200,
+		},
+	})
 
-	const replayed = await call(2)
-	expect(sent).toHaveLength(1)
-	expect(replayed.headers.get('kody-effect-replayed')).toBe('recorded')
-	expect(await replayed.json()).toEqual({ id: 'msg-1' })
-
-	// Reads are not effects: every attempt sends them.
-	await call(1, 'GET')
-	await call(2, 'GET')
-	expect(sent).toHaveLength(3)
+	// Reads, runs outside a workflow step, and writes the service refused
+	// with 5xx are not counted.
+	await call('GET')
+	await call('POST', null)
+	status = 503
+	await call('POST')
+	expect(sent).toHaveLength(4)
+	expect(recorded).toHaveBeenCalledTimes(1)
 })
