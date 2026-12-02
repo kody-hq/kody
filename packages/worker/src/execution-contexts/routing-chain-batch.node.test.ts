@@ -10,6 +10,7 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createCountingD1 } from '#worker/test-support/counting-d1.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { routeExecute } from './routing.ts'
+import { writeChain } from './store.ts'
 
 const orgId = 'org_acme'
 const foreignOrgId = 'org_home'
@@ -362,4 +363,32 @@ test('a context paused while an earlier attempt waited is skipped as paused', as
 		{ target: 'ec_b', outcome: 'paused' },
 	])
 	expect(counting.statements.filter(isContextRowRead)).toHaveLength(2)
+})
+
+test('a run routed right after the chain is replaced with cloud follows the new chain', async () => {
+	const { sqlite, env } = setup()
+	insertContext(sqlite, { id: 'ec_a' })
+	setChain(sqlite, operator, ['ec_a'])
+	const dispatched: Array<string> = []
+	const dispatch = async (ecid: string) => {
+		dispatched.push(ecid)
+		return { outcome: 'offline' }
+	}
+
+	await routeWithSessions(env, dispatch)
+	expect(dispatched).toEqual(['ec_a'])
+
+	await writeChain(env.APP_DB, {
+		orgId,
+		userId: operator,
+		entries: [{ kind: 'cloud' }],
+		expectedVersion: 1,
+		updatedBy: { kind: 'agent', label: null },
+		now,
+	})
+	const outcome = await routeWithSessions(env, dispatch)
+
+	expect(dispatched).toEqual(['ec_a'])
+	expect(outcome.kind).toBe('cloud')
+	expect(outcome.metadata).toBeNull()
 })
