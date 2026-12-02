@@ -144,7 +144,9 @@ export async function serveLocalExecutePackageGraph(input: {
 	code: string
 	request: RequestContext | null
 	internalAutomationHandler?: AutomationInternalHandler | null
-}): Promise<LocalExecutePackageGraph> {
+	/** Revision the client already holds; see {@link LocalExecutePackageGraphResponse}. */
+	knownRevision?: string
+}): Promise<LocalExecutePackageGraphResponse> {
 	const { env } = input
 	const subject = { org: input.userId, actor: input.actorUserId }
 	const imports = await collectLocalExecutePackageGraphImports(input.code)
@@ -181,7 +183,23 @@ export async function serveLocalExecutePackageGraph(input: {
 				imports: imports.length,
 				modules: cached.modules.length,
 			})
-			return await signAllowedPackageGraph(env, input.baseUrl, cached, subject)
+			const signed = await signAllowedPackageGraph(
+				env,
+				input.baseUrl,
+				cached,
+				subject,
+			)
+			if (input.knownRevision !== cache.revision) {
+				return { ...signed, revision: cache.revision }
+			}
+			return {
+				...signed,
+				modules: signed.modules.filter(
+					(module) => module.name === cached.primaryRuntimePath,
+				),
+				revision: cache.revision,
+				unchanged: true,
+			}
 		}
 	}
 
@@ -200,7 +218,23 @@ export async function serveLocalExecutePackageGraph(input: {
 			: {}),
 	})
 	if (cache) await cachePackageGraph(env, cache, graph, gzippedGraph)
-	return await signAllowedPackageGraph(env, input.baseUrl, graph, subject)
+	const signed = await signAllowedPackageGraph(
+		env,
+		input.baseUrl,
+		graph,
+		subject,
+	)
+	return cache ? { ...signed, revision: cache.revision } : signed
+}
+
+/**
+ * A signed graph plus its content address. With `unchanged`, `modules` holds
+ * only the per-caller primary runtime shim (fresh signed bindings and app
+ * locations); every other module is the client's copy at `revision`.
+ */
+export type LocalExecutePackageGraphResponse = LocalExecutePackageGraph & {
+	revision?: string
+	unchanged?: true
 }
 
 /** Checks the denylist on every request, cached graph or not, then signs. */
@@ -252,7 +286,11 @@ async function resolvePackageGraphCacheKey(input: {
 	baseUrl: string
 	userId: OwnerId
 	imports: ReadonlyArray<string>
-}): Promise<{ key: string; packageIds: Array<string> } | null> {
+}): Promise<{
+	key: string
+	revision: string
+	packageIds: Array<string>
+} | null> {
 	const parts: Array<
 		[string, string, string, string, Array<[string, string, string]>]
 	> = []
@@ -306,6 +344,7 @@ async function resolvePackageGraphCacheKey(input: {
 	)
 	return {
 		key: `${cacheKeyPrefix}${digest}`,
+		revision: digest,
 		packageIds: [...new Set(parts.map(([, packageId]) => packageId))],
 	}
 }

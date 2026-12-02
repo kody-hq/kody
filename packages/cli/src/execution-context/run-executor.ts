@@ -113,9 +113,6 @@ export async function runContextRun(input: {
 						apiUrl: input.apiUrl,
 						userId: input.request.requestedBy.userId,
 						orgId: input.request.requestedBy.orgId,
-						...(input.request.conversationId
-							? { conversationId: input.request.conversationId }
-							: {}),
 						code: source.code,
 					}),
 				}

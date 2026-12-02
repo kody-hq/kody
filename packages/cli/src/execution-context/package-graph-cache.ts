@@ -11,27 +11,23 @@ export type PackageGraphCache = {
 		apiUrl: string
 		userId: string
 		orgId: string
-		conversationId?: string
 		code: string
 	}) => PackageGraphCacheSlot
 	readonly size: number
 }
 
 /**
- * Package graphs a daemon fetched recently, keyed by who asked and a hash of
- * the module source (which names every `kody:@` import). Bounded LRU with a
- * short TTL so republished packages and changed access show up quickly.
+ * Package graphs a daemon fetched earlier, keyed by who asked and a hash of
+ * the module source (which names every `kody:@` import). A cached graph is
+ * never used on its own: each run sends its revision to origin, which checks
+ * access and package commits and answers `unchanged` or a new graph. Bounded
+ * LRU, so memory stays capped on a long-running daemon.
  */
 export function createPackageGraphCache(
-	options: { maxEntries?: number; ttlMs?: number; now?: () => number } = {},
+	options: { maxEntries?: number } = {},
 ): PackageGraphCache {
 	const maxEntries = options.maxEntries ?? 32
-	const ttlMs = options.ttlMs ?? 60_000
-	const now = options.now ?? Date.now
-	const entries = new Map<
-		string,
-		{ graph: LocalPackageGraph; expiresAt: number }
-	>()
+	const entries = new Map<string, LocalPackageGraph>()
 	return {
 		get size() {
 			return entries.size
@@ -39,27 +35,20 @@ export function createPackageGraphCache(
 		slot(scope) {
 			const key = createHash('sha256')
 				.update(
-					JSON.stringify([
-						scope.apiUrl,
-						scope.userId,
-						scope.orgId,
-						scope.conversationId ?? null,
-						scope.code,
-					]),
+					JSON.stringify([scope.apiUrl, scope.userId, scope.orgId, scope.code]),
 				)
 				.digest('hex')
 			return {
 				get: () => {
-					const entry = entries.get(key)
-					if (!entry) return undefined
+					const graph = entries.get(key)
+					if (!graph) return undefined
 					entries.delete(key)
-					if (entry.expiresAt <= now()) return undefined
-					entries.set(key, entry)
-					return entry.graph
+					entries.set(key, graph)
+					return graph
 				},
 				set: (graph) => {
 					entries.delete(key)
-					entries.set(key, { graph, expiresAt: now() + ttlMs })
+					entries.set(key, graph)
 					while (entries.size > maxEntries) {
 						const oldest = entries.keys().next().value
 						if (oldest === undefined) break

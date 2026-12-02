@@ -2034,7 +2034,7 @@ export default async function main(p) {
 	},
 )
 
-test('runLocalExecute only reuses cached package graphs for code without saved package imports', async () => {
+test('runLocalExecute offers the cached package graph for revalidation and caches only graphs origin returned', async () => {
 	const { runLocalExecute } = await import('../src/local-execute.js')
 	const failingFetch = (async () =>
 		new Response('nope', { status: 500 })) as unknown as typeof fetch
@@ -2061,7 +2061,7 @@ test('runLocalExecute only reuses cached package graphs for code without saved p
 		fetchFn: failingFetch,
 		packageGraphCache: withImport.slot,
 	}).catch(() => {})
-	assert.deepEqual(withImport.counts, { gets: 0, sets: 0 })
+	assert.deepEqual(withImport.counts, { gets: 1, sets: 0 })
 	const plain = slot()
 	await runLocalExecute({
 		code: 'export default () => 1',
@@ -2070,5 +2070,5 @@ test('runLocalExecute only reuses cached package graphs for code without saved p
 		fetchFn: failingFetch,
 		packageGraphCache: plain.slot,
 	}).catch(() => {})
-	assert.equal(plain.counts.gets, 1)
+	assert.deepEqual(plain.counts, { gets: 1, sets: 0 })
 })
