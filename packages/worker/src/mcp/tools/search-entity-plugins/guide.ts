@@ -159,7 +159,8 @@ export const guideSearchEntityPlugin = {
 			.map((guide) => {
 				// A query that names what the guide covers, such as its route and
 				// link parameters, scores on the summary even when the title says less.
-				// The summary counts for less, so a title match still wins.
+				// The summary counts for less, so it outranks a title match only when
+				// it matches clearly more of the query.
 				const lexical = Math.max(
 					guideLexicalScore(input.query, guideSearchText(guide)),
 					guideLexicalScore(input.query, guide.summary) * guideSummaryWeight,
