@@ -143,6 +143,7 @@ export async function migrateProtectedMainPackage(input: {
 		publishedCommit,
 		scope: input.dryRun ? 'read' : 'write',
 		keepWorkspace: !input.dryRun,
+		requirePublishedCommit: !input.dryRun,
 	})
 	const detail = {
 		defaultBranch: inspection.defaultBranch,

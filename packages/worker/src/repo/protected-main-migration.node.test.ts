@@ -173,6 +173,35 @@ test('never-published locked packages are reported without inspecting refs', asy
 	expect(mocks.inspectRemote).not.toHaveBeenCalled()
 })
 
+test('apply stops before backup or push when the published commit is unavailable', async () => {
+	mocks.inspectRemote.mockRejectedValue(
+		new Error(`Published commit "${publishedCommit}" could not be fetched.`),
+	)
+
+	await expect(
+		migrateProtectedMainPackage({
+			env,
+			packageId,
+			dryRun: false,
+			openMergeRequest: mocks.openMergeRequest,
+		}),
+	).rejects.toThrow(
+		`Published commit "${publishedCommit}" could not be fetched.`,
+	)
+
+	expect(mocks.inspectRemote).toHaveBeenCalledWith(
+		expect.objectContaining({
+			scope: 'write',
+			keepWorkspace: true,
+			requirePublishedCommit: true,
+		}),
+	)
+	expect(mocks.kvPut).not.toHaveBeenCalled()
+	expect(mocks.git.branch).not.toHaveBeenCalled()
+	expect(mocks.git.push).not.toHaveBeenCalled()
+	expect(mocks.openMergeRequest).not.toHaveBeenCalled()
+})
+
 test('apply revokes long-lived tokens when main already equals published', async () => {
 	setup([{ ref: 'refs/heads/main', oid: publishedCommit }])
 	mocks.inspectRemote.mockResolvedValue({

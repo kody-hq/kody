@@ -1,4 +1,5 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import type { EntitySourceRow } from './types.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -48,6 +49,7 @@ vi.mock('./artifacts.ts', () => ({
 }))
 vi.mock('./artifacts-git-retry.ts', () => ({
 	runArtifactsGitWithRetry: (operation: () => Promise<unknown>) => operation(),
+	wrapArtifactsGitHttpError: ({ error }: { error: unknown }) => error,
 }))
 vi.mock('./confirm-remote-ref.ts', () => ({
 	toFullBranchRef: (ref: string) =>
@@ -84,8 +86,11 @@ vi.mock('./repo-sessions.ts', () => ({
 		mocks.updateRepoSession(...args),
 }))
 
-const { runPublishedCommitRefRepair, isPublishedCommitAdvertised } =
-	await import('./published-commit-ref-repair.ts')
+const {
+	runPublishedCommitRefRepair,
+	isPublishedCommitAdvertised,
+	inspectRemote,
+} = await import('./published-commit-ref-repair.ts')
 
 const ownerUserId = ownerIdFromStored('user-1')
 const kvPut = vi.fn()
@@ -377,6 +382,42 @@ test('apply never repairs a package whose published commit is reachable', async 
 	expect(result).toMatchObject({ consistent: 1, repaired: 0 })
 	expect(kvPut).not.toHaveBeenCalled()
 	expect(mocks.git.push).not.toHaveBeenCalled()
+})
+
+test('inspectRemote fetches an unavailable published commit by OID for migration', async () => {
+	const missingObjectError = Object.assign(
+		new Error(`Could not find ${lostCommit}`),
+		{ code: 'NotFoundError' },
+	)
+	mocks.git.readCommit.mockRejectedValueOnce(missingObjectError)
+	mocks.git.readCommit.mockResolvedValue({ oid: lostCommit })
+
+	const inspection = await inspectRemote({
+		env,
+		source: sourceRow() as EntitySourceRow,
+		publishedCommit: lostCommit,
+		scope: 'write',
+		keepWorkspace: true,
+		requirePublishedCommit: true,
+	})
+
+	expect(mocks.git.fetch).toHaveBeenNthCalledWith(
+		1,
+		expect.objectContaining({ remote: 'origin', singleBranch: false }),
+	)
+	expect(mocks.git.fetch).toHaveBeenNthCalledWith(
+		2,
+		expect.objectContaining({
+			remote: 'origin',
+			ref: lostCommit,
+			depth: 1,
+			singleBranch: true,
+		}),
+	)
+	expect(inspection).toMatchObject({
+		reachable: false,
+		workspace: { dir: '/repo' },
+	})
 })
 
 test('scan skips packages whose owner is mid-deletion or deleted', async () => {
