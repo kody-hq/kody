@@ -203,7 +203,7 @@ async function findClosureGaps(input: {
 
 /** What an unchecked import costs an app at publish (ADR 0089). */
 const withheldProfileGrants =
-	"Until the scan is certain, publish withholds this app's profile grants, and an owner approves its access instead."
+	"Until the scan is certain, publish withholds this app's profile grants unless an owner has approved its access."
 
 function formatFinding(finding: CapabilityDeclarationFinding, isApp: boolean) {
 	const profile = isApp ? ` ${withheldProfileGrants}` : ''
@@ -222,7 +222,7 @@ function formatFinding(finding: CapabilityDeclarationFinding, isApp: boolean) {
 		return `- ${finding.imports} import(s) of other packages could not be resolved statically, so the capabilities they need were not checked.${profile}`
 	}
 	if (finding.kind === 'closure-computed-imports') {
-		return `- This package's own files have ${finding.imports} computed \`import()\` call(s) whose target is picked at run time, so what they load was not checked.${profile}`
+		return `- This package's own files have ${finding.imports} import(s) that cannot be followed statically (a computed \`import()\` or a file that does not parse), so what they load was not checked.${profile}`
 	}
 	if (finding.kind === 'closure-timeout') {
 		return `- Imported packages were not checked: walking the import closure took too long.${profile}`

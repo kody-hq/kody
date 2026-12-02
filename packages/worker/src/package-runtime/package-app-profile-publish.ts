@@ -135,7 +135,7 @@ export async function scanPackageAppForProfile(input: {
 			}
 			if (closure.computedImports > 0) {
 				reasons.push(
-					`The app's own files have ${closure.computedImports} computed \`import()\` call(s), so what they load is unknown.`,
+					`The app's own files have ${closure.computedImports} import(s) that cannot be followed statically (a computed \`import()\` or a file that does not parse), so what they load is unknown.`,
 				)
 			}
 		}

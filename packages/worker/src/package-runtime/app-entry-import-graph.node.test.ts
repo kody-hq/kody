@@ -748,7 +748,7 @@ test('filterProfileGrantsForAppGraph filters package:execute and storage permiss
 	])
 })
 
-test("an app's own parse failure is not an unresolved import of another package", async () => {
+test("an app's own parse failure counts as an own import that cannot be followed", async () => {
 	const manifest = makeManifest('@acme/broken-app', {
 		app: { entry: './src/app.ts', capabilities: [] },
 	})
@@ -762,7 +762,7 @@ test("an app's own parse failure is not an unresolved import of another package"
 		loadPackage: async () => null,
 	})
 	expect(result.unresolvedImports).toBe(0)
-	expect(result.computedImports).toBe(0)
+	expect(result.computedImports).toBe(1)
 })
 
 test('findCapabilityDeclarationGaps recovers package name from package.json for self-export traversal', async () => {

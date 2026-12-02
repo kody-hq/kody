@@ -29,7 +29,7 @@ export type PackageAppCapabilityHostFacts = {
 		mcpCalls: number
 		/** Imports of other packages that could not be followed (missing, computed, unparsable). */
 		unresolvedImports: number
-		/** `import()` calls in the app's own files whose target is picked at run time. */
+		/** Imports in the app's own files that cannot be followed (computed `import()`, unparsable file). */
 		computedImports: number
 	}
 	observed: {

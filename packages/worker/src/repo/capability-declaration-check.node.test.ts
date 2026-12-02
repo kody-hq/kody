@@ -255,7 +255,7 @@ test("an app's own computed import() is reported apart from other packages", asy
 	})
 	expect(check?.message).not.toContain('import(s) of other packages')
 	expect(check?.message).toContain(
-		"This package's own files have 1 computed `import()` call(s)",
+		"This package's own files have 1 import(s) that cannot be followed statically",
 	)
 	expect(check?.message).toContain(
 		"publish withholds this app's profile grants",

@@ -64,19 +64,21 @@ export async function scanPackageAppImportClosure(input: {
 	const visitedModules = new Set<string>()
 	const pendingImports: Array<string> = []
 
-	// The app's own files are scanned on their own by each caller, so a parse
-	// failure there is not an import of another package.
+	// An app file the import scan cannot parse is not an import of another
+	// package, but what it loads is still unknown.
 	const queueImportsFrom = async (source: string, own: boolean) => {
 		let parsed: Awaited<ReturnType<typeof collectModuleImportNodes>>
 		try {
 			parsed = await collectModuleImportNodes(source)
 		} catch (error) {
 			reportHandledError('scan-package-app-import-closure-parse', error)
-			if (!own) unresolvedImports += 1
+			if (own) computedImports += 1
+			else unresolvedImports += 1
 			return []
 		}
 		if (parsed.parseError) {
-			if (!own) unresolvedImports += 1
+			if (own) computedImports += 1
+			else unresolvedImports += 1
 			return []
 		}
 		const computed = parsed.dynamicImportExpressions.filter(
