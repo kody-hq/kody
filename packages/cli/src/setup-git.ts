@@ -280,7 +280,10 @@ export function installGitCredentialConfig(input: {
 		[pathKey, ['config', scope, '--replace-all', pathKey, 'true']] as const,
 	]) {
 		const result = runGit(args)
-		if (result.status !== 0) {
+		// Exit 5 from --unset-all: no match in the file git writes (the Kody
+		// entry lives in another global file, e.g. XDG config); still append.
+		const nothingToUnset = args.includes('--unset-all') && result.status === 5
+		if (result.status !== 0 && !nothingToUnset) {
 			const detail = gitFailureDetail(result.stderr)
 			throw new Error(
 				`git config ${scope} ${key} failed${detail ? `: ${detail}` : ''}`,

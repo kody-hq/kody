@@ -727,3 +727,24 @@ test('authSetupGit 401 on the saved credential tells the user to run kody login'
 		/kody login/,
 	)
 })
+
+test('installGitCredentialConfig appends after a reset when the Kody entry is in another global file', () => {
+	const calls: Array<Array<string>> = []
+	installGitCredentialConfig({
+		host: 'kody.codes',
+		helperCommand: '!npx -y @kodycodes/cli@3.70.0 git-credential',
+		runGitGet: () => ({
+			status: 0,
+			stdout: '!npx -y @kodycodes/cli@3.46.6 git-credential\0\0',
+			stderr: '',
+		}),
+		runGit: (args) => {
+			calls.push([...args])
+			return { status: args.includes('--unset-all') ? 5 : 0, stderr: '' }
+		},
+	})
+	assert.deepEqual(
+		calls.map((args) => args[2]),
+		['--unset-all', '--add', '--replace-all'],
+	)
+})
