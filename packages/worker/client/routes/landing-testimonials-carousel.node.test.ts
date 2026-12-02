@@ -107,7 +107,7 @@ test('lane placements wrap with a seam copy instead of leaving a hole', () => {
 	)
 	expect(
 		lane(stride, cardWidth, 1200, 10).filter((p) => p.itemIndex === 0),
-	).toContainEqual({ itemIndex: 0, x: -10, seam: true })
+	).toContainEqual({ itemIndex: 0, x: -10, seam: false })
 
 	const wide = lane(stride, cardWidth, 1920, 10)
 	expect(
@@ -115,8 +115,8 @@ test('lane placements wrap with a seam copy instead of leaving a hole', () => {
 			.filter((p) => p.itemIndex === 0)
 			.sort((left, right) => left.x - right.x),
 	).toEqual([
-		{ itemIndex: 0, x: -10, seam: true },
-		{ itemIndex: 0, x: count * stride - 10, seam: false },
+		{ itemIndex: 0, x: -10, seam: false },
+		{ itemIndex: 0, x: count * stride - 10, seam: true },
 	])
 	expect(wide.length).toBeLessThanOrEqual(count + 2)
 	const fullLane = lane(stride, cardWidth, count * stride, 0)
@@ -128,14 +128,14 @@ test('lane placements wrap with a seam copy instead of leaving a hole', () => {
 	).toEqual([0, stride, stride * 2, stride * 3])
 })
 
-test('narrow swipe moves the leading card off the origin instead of pinning it', () => {
+test('narrow swipe keeps the visible leading copy on the real card', () => {
 	expect(lane(320, 308, 375, 0)).toContainEqual({
 		itemIndex: 0,
 		x: 0,
 		seam: false,
 	})
 	const leading = lane(320, 308, 375, 80).filter((p) => p.itemIndex === 0)
-	expect(leading).toContainEqual({ itemIndex: 0, x: -80, seam: true })
+	expect(leading).toContainEqual({ itemIndex: 0, x: -80, seam: false })
 	expect(leading.some((p) => p.x === 0)).toBe(false)
 
 	expect(canPauseOnHover(() => ({ matches: false }))).toBe(false)
@@ -169,17 +169,23 @@ test('narrow swipe moves the leading card off the origin instead of pinning it',
 	).toEqual([])
 })
 
+test('the only visible lap -1 copy is the real card', () => {
+	expect(lane(500, 480, 300, 100).filter((p) => p.itemIndex === 0)).toEqual([
+		{ itemIndex: 0, x: -100, seam: false },
+	])
+})
+
 test('a seam clone keeps an exiting card on the negative lane', () => {
 	const [stride, cardWidth, count] = [500, 480, 4]
 	const offset = Math.round(cardWidth * 0.75)
 	const placements = lane(stride, cardWidth, 1200, offset)
 	const leading = placements.filter((p) => p.itemIndex === 0)
 	expect(leading.some((p) => p.x === 0)).toBe(false)
-	expect(leading).toContainEqual({ itemIndex: 0, x: -offset, seam: true })
+	expect(leading).toContainEqual({ itemIndex: 0, x: -offset, seam: false })
 	expect(leading).toContainEqual({
 		itemIndex: 0,
 		x: count * stride - offset,
-		seam: false,
+		seam: true,
 	})
 	expect(placements.find((p) => p.itemIndex === 1)?.x).toBe(stride - offset)
 
@@ -207,11 +213,13 @@ test('a seam clone keeps an exiting card on the negative lane', () => {
 
 	expect(cards[0]).toEqual({
 		hidden: false,
-		style: { transform: `translate3d(${count * stride - offset}px, 0, 0)` },
+		style: { transform: `translate3d(${-offset}px, 0, 0)` },
 	})
 	expect(seamClones).toContainEqual({
 		hidden: false,
-		style: { transform: `translate3d(${-offset}px, 0, 0)` },
+		style: {
+			transform: `translate3d(${count * stride - offset}px, 0, 0)`,
+		},
 	})
 	for (const card of [...cards, ...seamClones].filter(
 		(node) => !used.has(node),
