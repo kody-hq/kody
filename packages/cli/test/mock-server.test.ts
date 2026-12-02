@@ -350,6 +350,46 @@ test('mock credentials OpenAll + authenticatedFetch + adminUserList fixtures', a
 					{ file_id: 'f1', name: 'a.txt' },
 				])
 
+				const readOnlySelect = (await call(
+					['kody', '__mockPackageStorageSql'],
+					[{ query: 'SELECT name FROM sightings', readOnly: true }],
+				)) as { result: { rows: Array<{ name: string }> } }
+				assert.deepEqual(readOnlySelect.result.rows, [{ name: 'a.txt' }])
+				for (const [path, args] of [
+					[
+						['kody', '__mockPackageStorageSql'],
+						{
+							query: "INSERT INTO sightings VALUES ('f2', 'b')",
+							readOnly: true,
+						},
+					],
+					[
+						['kody', '__mockPackageStorageSet'],
+						{ key: 'k', value: 2, readOnly: true },
+					],
+					[
+						['kody', '__mockPackageStorageDelete'],
+						{ key: 'k', readOnly: true },
+					],
+				] as const) {
+					const refused = await fetch(
+						`${server.url}/v1/capability-proxy/call`,
+						{
+							method: 'POST',
+							headers: {
+								authorization: `Bearer ${token}`,
+								'content-type': 'application/json',
+							},
+							body: JSON.stringify({ path, args: [args] }),
+						},
+					)
+					assert.notEqual(refused.status, 200)
+					assert.match(
+						await refused.text(),
+						/This package storage handle is read-only, so writes are not allowed\./,
+					)
+				}
+
 				const admin = (await call(
 					['kody', 'adminUserList'],
 					[{ page: 1 }],

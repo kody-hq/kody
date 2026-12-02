@@ -14,6 +14,7 @@ import { colors } from '#universal/styles/tokens.ts'
 export {
 	activityEmptyLabel,
 	buildActivitySearch,
+	readAccountActivityRanOnFilter as readRanOnFilter,
 	readAccountActivityStatusFilter as readStatusFilter,
 	readAccountActivitySurfaceFilter as readSurfaceFilter,
 	readAccountActivityTriageFilter as readTriageFilter,
@@ -27,6 +28,26 @@ export const activityErrorReviewPrompt = [
 ].join(' ')
 
 export const activityRoute = createListDetailLinks('/account/activity')
+
+/**
+ * Ran on filter choices: every location, Kody cloud, CLI --local, then each
+ * registered context. An unknown context id from the URL stays selectable.
+ */
+export function activityRanOnOptions(
+	contexts: Array<{ id: string; name: string }>,
+	selected: string,
+): Array<{ value: string; label: string }> {
+	const options = [
+		{ value: 'all', label: 'All locations' },
+		{ value: 'cloud', label: 'Kody cloud' },
+		{ value: 'local', label: 'CLI --local' },
+		...contexts.map((context) => ({ value: context.id, label: context.name })),
+	]
+	if (!options.some((option) => option.value === selected)) {
+		options.push({ value: selected, label: selected })
+	}
+	return options
+}
 
 export const viewFilterOptions: Array<{
 	value: AccountActivityViewFilter

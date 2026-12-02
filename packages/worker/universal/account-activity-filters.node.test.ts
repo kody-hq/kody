@@ -28,7 +28,15 @@ test('activity URL defaults stay on open errors and recent runs flip to all hist
 		surfaceFilter: string,
 		triageFilter: string,
 		cursor: string | null = null,
-	) => ({ viewFilter, statusFilter, surfaceFilter, triageFilter, cursor })
+		ranOnFilter = 'all',
+	) => ({
+		viewFilter,
+		statusFilter,
+		surfaceFilter,
+		triageFilter,
+		ranOnFilter,
+		cursor,
+	})
 	const reads: Array<[search: string, ReturnType<typeof filters>]> = [
 		['', filters('errors', 'error', 'all', 'open')],
 		[
@@ -41,6 +49,22 @@ test('activity URL defaults stay on open errors and recent runs flip to all hist
 			filters('recent', 'success', 'webhook', 'all'),
 		],
 		['?view=nope&status=success', filters('errors', 'success', 'all', 'open')],
+		[
+			'?view=recent&ranOn=cloud',
+			filters('recent', 'all', 'all', 'all', null, 'cloud'),
+		],
+		[
+			'?view=recent&ranOn=local',
+			filters('recent', 'all', 'all', 'all', null, 'local'),
+		],
+		[
+			'?view=recent&ranOn=ctx-123',
+			filters('recent', 'all', 'all', 'all', null, 'ctx-123'),
+		],
+		[
+			'?view=recent&ranOn=bad%20value',
+			filters('recent', 'all', 'all', 'all', null, 'all'),
+		],
 	]
 	expect(
 		reads.map(([search]) => [
@@ -65,10 +89,16 @@ test('activity URL defaults stay on open errors and recent runs flip to all hist
 		errorsDefault,
 		recentDefault,
 		{ view: 'recent', status: 'success', surface: 'job', triage: 'open' },
+		{ ...recentDefault, ranOn: 'cloud' },
+		{ ...recentDefault, ranOn: 'local' },
+		{ ...recentDefault, ranOn: 'all' },
 	]
 	expect(searches.map(buildActivitySearch)).toEqual([
 		'',
 		'?view=recent',
 		'?view=recent&status=success&surface=job&error_triage=open',
+		'?view=recent&ranOn=cloud',
+		'?view=recent&ranOn=local',
+		'?view=recent',
 	])
 })

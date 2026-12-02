@@ -12,6 +12,7 @@ import { loadInboundMcpConnectionState } from '#worker/connected-mcp-agents.ts'
 import { resolveOAuthHelpers } from '#worker/oauth-helpers.ts'
 import type { OAuthGrantListHelpers } from '#worker/oauth-grants.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { isNotificationEnabled } from '#worker/notifications/preferences.ts'
 
 /**
  * One-line onboarding reminder appended to `search` notices, at most once per
@@ -19,6 +20,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
  * only while wizard steps remain and the homepage checklist is undismissed.
  * Leftover labels match the three wizard steps, not a quest of extras.
  * Search does not write the dismissal column; that stays on `/onboarding`.
+ * The person's Setup reminders Agent preference turns it off.
  */
 
 export async function buildOnboardingSearchNotice(input: {
@@ -29,6 +31,12 @@ export async function buildOnboardingSearchNotice(input: {
 	baseUrl: string
 }): Promise<string | null> {
 	try {
+		const wanted = await isNotificationEnabled(input.env.APP_DB, {
+			userId: input.personId,
+			kind: 'onboarding_agent',
+			channel: 'agent',
+		})
+		if (!wanted) return null
 		const dismissed = await readOnboardingChecklistDismissed({
 			env: input.env,
 			personId: input.personId,

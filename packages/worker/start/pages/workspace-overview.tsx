@@ -2,6 +2,7 @@
 import { Stack } from '../components/layout.tsx'
 import { EntityExplainer, resolveEntityExplainer } from './entity-explainer.tsx'
 import { WorkspaceCharts } from './workspace-charts.tsx'
+import { WorkspaceRunLocations } from './workspace-run-locations.tsx'
 import type { CSSObject } from '@emotion/react'
 import type { ReactNode } from 'react'
 import type {
@@ -133,6 +134,12 @@ export function WorkspaceOverview({
 
 				<WorkspaceCharts charts={runHistory?.charts ?? null} base={base} />
 				{data.canReadBilling ? billingSection : null}
+				{runHistory ? (
+					<WorkspaceRunLocations
+						locations={runHistory.locations}
+						orgSlug={data.slug}
+					/>
+				) : null}
 				<div css={columnsCss}>
 					<div css={stackCss}>
 						<section css={panelCss} aria-labelledby="recent-repositories">

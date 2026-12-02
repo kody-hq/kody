@@ -1,4 +1,5 @@
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { setNotificationPreferences } from '#worker/notifications/preferences.ts'
 import { firstPartyOrgIds } from '#worker/first-party-orgs.ts'
 import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocations/admin-package-subscriptions.ts'
 import {
@@ -146,11 +147,13 @@ export async function recordMarketingVerifiedAccount(input: {
 }) {
 	try {
 		const row = await input.env.APP_DB.prepare(
-			`SELECT marketing_email_opt_in AS opted_in, marketing_email_opt_in_updated_at AS updated_at,
-				marketing_email_opt_in_source AS source, email_verified_at, email
-			 FROM users
-			 WHERE stable_user_id = ? AND deleted_at IS NULL AND deleting_at IS NULL
-				AND email_verified_at IS NOT NULL`,
+			`SELECT COALESCE(np.enabled, 0) AS opted_in, np.updated_at, np.source,
+				u.email_verified_at, u.email
+			 FROM users u
+			 LEFT JOIN notification_preferences np
+				ON np.user_id = u.stable_user_id AND np.kind = 'newsletter' AND np.channel = 'email'
+			 WHERE u.stable_user_id = ? AND u.deleted_at IS NULL AND u.deleting_at IS NULL
+				AND u.email_verified_at IS NOT NULL`,
 		)
 			.bind(input.stableUserId)
 			.first<{
@@ -172,6 +175,17 @@ export async function recordMarketingVerifiedAccount(input: {
 				.bind(row.email)
 				.first<{ confirmed_at: string }>()
 			if (signup) {
+				// The newsletter send gate reads this row, so the inherited
+				// opt-in must land here too.
+				const inherited = await setNotificationPreferences(input.env.APP_DB, {
+					userId: input.stableUserId,
+					changes: [{ kind: 'newsletter', channel: 'email', enabled: true }],
+					source: 'newsletter_page',
+					now: new Date(signup.confirmed_at),
+					// A choice the account saved since the read above wins.
+					keepExisting: true,
+				})
+				if (inherited === 0) return
 				await recordMarketingConsentChange({
 					env: input.env,
 					stableUserId: input.stableUserId,

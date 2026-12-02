@@ -2262,6 +2262,7 @@ export function getExecutionErrorDetails(
 const kodyRuntimeExportNames = new Set([
 	'kody',
 	'packageStorage',
+	'readOnlyPackageStorage',
 	'createAuthenticatedFetch',
 	'secretHeaders',
 	'oauthClientCredentials',

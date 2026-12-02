@@ -25,6 +25,8 @@ const memoriesStay =
 	'Memories are personal: they stay with their owning user and are never moved to another org.'
 
 export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
+	browser_push_subscriptions: keep(personOwned),
+	notification_preferences: keep(personOwned),
 	saved_packages: move(
 		'user_id re-pointed; name rewritten to @<target slug>/<kody_id>.',
 	),
@@ -284,7 +286,6 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	user_email_claims: keep(personOwned),
 	user_mcp_oauth_clients: keep(personOwned),
 	user_roles: keep(personOwned),
-	user_tips_email_opt_outs: keep(personOwned),
 	user_usage_campaign_sends: keep(personOwned),
 	user_usage_campaigns: keep(personOwned),
 	verifications: keep(personOwned),

@@ -67,8 +67,16 @@ export type RequestSource =
 	| { kind: 'api-token'; tokenId: string }
 	| { kind: 'package-app' }
 	| { kind: 'file-storage'; connectionId: string }
-	/** A run on a registered execution context, acting as its requester. */
-	| { kind: 'execution-context-run'; ecid: string; runId: string }
+	/**
+	 * A run on a registered execution context, acting as its requester.
+	 * `enablementId` comes only from the run's lease: the trigger Kody routed.
+	 */
+	| {
+			kind: 'execution-context-run'
+			ecid: string
+			runId: string
+			enablementId?: string | null
+	  }
 	| { kind: 'schedule'; jobId: string; enablement?: EnablementRun }
 	| { kind: 'webhook'; sourceId: string; enablement?: EnablementRun }
 	| {
@@ -126,6 +134,7 @@ function credentialFor(input: {
 	profileOrgId?: RequestCredential['profileOrgId']
 	scopes?: RequestCredential['scopes']
 	contextRunByOperator?: boolean
+	contextRunEnablementId?: string | null
 }): RequestCredential {
 	return {
 		kind: input.kind,
@@ -142,6 +151,9 @@ function credentialFor(input: {
 			? { profileOrgId: input.profileOrgId }
 			: {}),
 		...(input.contextRunByOperator ? { contextRunByOperator: true } : {}),
+		...(input.contextRunEnablementId
+			? { contextRunEnablementId: input.contextRunEnablementId }
+			: {}),
 	}
 }
 
@@ -277,6 +289,10 @@ export function deriveRequestContext(input: {
 					contextRunByOperator:
 						source.kind === 'execution-context-run' &&
 						input.contextRunByOperator === true,
+					contextRunEnablementId:
+						source.kind === 'execution-context-run'
+							? source.enablementId?.trim() || null
+							: null,
 				}),
 				membership: binding.role ? { role: binding.role } : null,
 			}
@@ -416,15 +432,19 @@ const triggerCredentialKinds: ReadonlySet<RequestCredentialKind> = new Set([
 ])
 
 /**
- * The enablement id when `request` is an enablement run, or a run nested in
- * one (lineage keeps the trigger credential and the enabler). A trigger
- * source with no enablement has no person, and interactive requests carry a
- * person's own credential, so neither matches.
+ * The enablement id when `request` is an enablement run, a run nested in
+ * one (lineage keeps the trigger credential and the enabler), or an
+ * execution-context run Kody routed for one. A trigger source with no
+ * enablement has no person, and interactive requests carry a person's own
+ * credential, so neither matches.
  */
 export function enablementIdOf(
 	request: RequestContext | null | undefined,
 ): string | null {
 	if (!request?.actor || request.attribution.kind !== 'user') return null
+	if (request.credential.kind === 'execution-context-run') {
+		return request.credential.contextRunEnablementId ?? null
+	}
 	if (!triggerCredentialKinds.has(request.credential.kind)) return null
 	return request.credential.id
 }
@@ -606,12 +626,21 @@ function parseProfileFields(
 	}
 }
 
-/** The operator marker survives a durable boundary only as exactly `true`. */
+/**
+ * The operator marker survives a durable boundary only as exactly `true`;
+ * the routed enablement only as a non-empty string.
+ */
 function parseContextRunFields(
 	credential: Record<string, unknown>,
-): Pick<RequestCredential, 'contextRunByOperator'> {
-	return credential.kind === 'execution-context-run' &&
-		credential.contextRunByOperator === true
-		? { contextRunByOperator: true }
-		: {}
+): Pick<RequestCredential, 'contextRunByOperator' | 'contextRunEnablementId'> {
+	if (credential.kind !== 'execution-context-run') return {}
+	const enablementId = readNullableString(credential.contextRunEnablementId)
+	return {
+		...(credential.contextRunByOperator === true
+			? { contextRunByOperator: true }
+			: {}),
+		...(enablementId?.trim()
+			? { contextRunEnablementId: enablementId.trim() }
+			: {}),
+	}
 }

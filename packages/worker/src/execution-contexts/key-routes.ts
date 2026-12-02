@@ -569,7 +569,8 @@ async function recordLoginFromMachine(input: {
 		)
 		.run()
 	const fresh = { ...row, ...login, login_checked_at: checkedAt }
-	if (changed) await refreshContextNotices(env.APP_DB, fresh, row.org_id)
+	if (changed)
+		await refreshContextNotices(env.APP_DB, fresh, row.org_id, { notify: env })
 	return {
 		id: row.id,
 		login: {
@@ -776,10 +777,11 @@ async function setCommandsFromMachine(input: {
 		})
 	}
 	if (enabled) await ensureShellCapability(env.APP_DB, row)
-	await refreshOpenShellNotice(env.APP_DB, {
-		...row,
-		grant_json: JSON.stringify(grant),
-	})
+	await refreshOpenShellNotice(
+		env.APP_DB,
+		{ ...row, grant_json: JSON.stringify(grant) },
+		env,
+	)
 	await withDeadline(
 		{
 			label: 'session.update_grant',

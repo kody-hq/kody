@@ -12,6 +12,7 @@ import type * as authenticatedUserModule from '#app/authenticated-user.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { notificationTestSchemaSql } from '#worker/test-support/notification-test-schema.ts'
 import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import {
@@ -87,6 +88,7 @@ function createKv(order?: Array<string>) {
 function createUsersAndFeedbackDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	sqlite.exec(platformFeedbackTestSchemaSql)
+	sqlite.exec(notificationTestSchemaSql)
 	sqlite.exec(`
 		CREATE TABLE users (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,

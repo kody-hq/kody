@@ -25,6 +25,12 @@ during CPU-only code, while hosted runs only advance them across I/O (see
 [Server-Timing phases](../use/execute.md#server-timing-phases)), so local
 timings of synchronous work do not match hosted ones.
 
+Each `execute --local` run (except `--target mock`) is reported as a run that
+ran on your machine: the CLI begins a run record before the module runs and
+finishes it with the outcome, so it shows on Activity (**Ran on**: CLI --local)
+and in the Overview **Where runs happened** section. Reporting is best effort:
+if it fails, the CLI prints one warning and the run itself is unaffected.
+
 Watch:
 [Where Kody code runs: the cloud, your laptop, or your own machine](https://www.youtube.com/watch?v=i5qCOaIiYc8).
 

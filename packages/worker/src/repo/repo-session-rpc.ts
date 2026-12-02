@@ -3,7 +3,7 @@ import type {
 	PackageCheckPrepareResult,
 } from './package-check-upload.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
-import type { PersistUploadedPublishBuildResult } from '#worker/publish-offload/types.ts'
+import type { StageUploadedPublishBuildResult } from '#worker/publish-offload/types.ts'
 import type { ArtifactBootstrapAccess } from './artifacts.ts'
 import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/published-bundle-artifacts.ts'
 import { repoSessionDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
@@ -32,10 +32,7 @@ import type {
 	RepoSessionSearchResult,
 	RepoSessionTreeResult,
 } from './types.ts'
-import type {
-	LinkedPublishArtifactSizes,
-	RepoCheckStep,
-} from './isolated-runner-limit-message.ts'
+import type { RepoCheckStep } from './isolated-runner-limit-message.ts'
 import type { PackageServingUpdate } from './package-serving-update.ts'
 // Type-only: an inline `type` specifier keeps a runtime import of
 // publish-work.ts and creates an import cycle through checks.ts.
@@ -216,18 +213,13 @@ export type RepoSessionRpc = {
 	runIsolatedArtifactRebuild: (
 		payload: IsolatedArtifactRebuildRequest,
 	) => Promise<IsolatedArtifactRebuildOutcome>
-	persistUploadedPublishBuild: (payload: {
+	stageUploadedPublishBuild: (payload: {
 		sessionId?: string
 		sourceId: string
 		userId: string
 		publishedCommit: string
 		buildId: string
-		diagnosticsId?: string
-		baseUrl?: string
-	}) => Promise<PersistUploadedPublishBuildResult>
-	getLinkedPublishArtifactSizes: (
-		diagnosticsId: string,
-	) => Promise<LinkedPublishArtifactSizes | null>
+	}) => Promise<StageUploadedPublishBuildResult>
 	rebuildPublishedPackageArtifact: (payload: {
 		sessionId?: string
 		sourceId?: string

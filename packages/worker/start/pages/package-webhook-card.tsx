@@ -82,6 +82,24 @@ function verificationValue(webhook: PackageWebhookListItem) {
 		)
 	}
 	if (verification.type === 'url-secret') return 'URL secret only (no HMAC)'
+	if (verification.type === 'oidc-jwt') {
+		return (
+			<span css={{ display: 'grid', gap: spacing.xs }}>
+				<span>
+					oidc-jwt · <code>{verification.issuer}</code>
+				</span>
+				<span css={{ color: colors.textMuted }}>
+					audience <code>{verification.audience}</code>
+					{verification.email ? (
+						<>
+							{' '}
+							· email <code>{verification.email}</code>
+						</>
+					) : null}
+				</span>
+			</span>
+		)
+	}
 	return (
 		<span css={{ display: 'grid', gap: spacing.xs }}>
 			<span>

@@ -4,6 +4,7 @@ import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { optOutTipsEmails } from '#worker/usage/tips-unsubscribe.ts'
 import type { UsageCampaignSnapshot } from '#worker/usage/campaign-evaluator.ts'
 import {
 	claimUsageCampaignSend,
@@ -307,12 +308,11 @@ test('tips opt-out skips campaign mail and does not consume a send slot', async 
 		id: 'user-opted',
 		email: 'opted@example.com',
 	})
-	await db
-		.prepare(
-			`INSERT INTO user_tips_email_opt_outs (user_id, opted_out_at) VALUES (?, ?)`,
-		)
-		.bind('user-opted', '2026-09-06T00:00:00.000Z')
-		.run()
+	await optOutTipsEmails({
+		db,
+		userId: ownerIdFromStored('user-opted'),
+		now: new Date('2026-09-06T00:00:00.000Z'),
+	})
 	await recordVerifiedNoMcpCampaignSend({
 		env,
 		userId: ownerIdFromStored('user-opted'),

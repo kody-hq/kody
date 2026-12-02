@@ -69,10 +69,13 @@ Rules:
   `params` (see [Trusted clients](#trusted-clients)).
 - `rateLimitPerMinute` is optional. Default **60**. Maximum **600** (gateway
   fan-in). A leaked URL is still bounded; there is no unlimited setting.
-- `verification.type` is `hmac-sha256`, `hmac-sha1`, or `url-secret` for senders
+- `verification.type` is `hmac-sha256`, `hmac-sha1`, `oidc-jwt` for senders that
+  sign each delivery with an OIDC bearer JWT (see
+  [OIDC JWT senders](#oidc-jwt-senders-oidc-jwt)), or `url-secret` for senders
   that cannot sign (see
   [Senders that cannot sign](#senders-that-cannot-sign-url-secret)). The
-  remaining `verification` fields apply to the HMAC types only.
+  `secretName`, `encoding`, `prefix`, `signedPayload`, and `profile` fields
+  apply to the HMAC types only.
 - `verification.secretName` is **optional**. Omit it for GitHub-style hooks
   where Kody mints package-owned HMAC onto the webhook URL record at
   `webhookUrlMint` (not listed in account secrets, no host Allow). Set it only
@@ -588,15 +591,17 @@ then copy the JSON from its section. Omit `secretName` where the table says so:
 mint then stores a package-owned signing secret on the URL record, and
 `webhookUrlApply` can hand it to the sender as `{{webhookSecret}}`.
 
-| Sender                               | `verification`                                                                                                            | Secret                                       |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| Stripe                               | `hmac-sha256`, header `Stripe-Signature`, `hex`, `signedPayload: "timestamp.body"`, plus `replay` (see [Stripe](#stripe)) | `secretName` (Stripe's signing secret)       |
-| GitHub                               | `hmac-sha256`, header `x-hub-signature-256`, `hex`, prefix `sha256=`                                                      | Omit `secretName`; apply `{{webhookSecret}}` |
-| Sentry Integration Platform webhook  | `hmac-sha256`, header `sentry-hook-signature`, `hex`                                                                      | `secretName` (Sentry's client secret)        |
-| X Account Activity                   | `hmac-sha256`, header `X-Twitter-Webhooks-Signature`, `base64`, prefix `sha256=`                                          | `secretName` (consumer secret)               |
-| Bitbucket Cloud                      | `hmac-sha256`, header `X-Hub-Signature`, `hex`, prefix `sha256=` (see [Bitbucket Cloud](#bitbucket-cloud))                | Omit `secretName`; apply `{{webhookSecret}}` |
-| Your own caller (script, server, CI) | `hmac-sha256`, header `x-kody-signature`, `hex`, prefix `sha256=` (see [Your own caller](#your-own-caller))               | Omit `secretName`; apply `{{webhookSecret}}` |
-| A sender that cannot sign            | `{ "type": "url-secret" }` (see [Senders that cannot sign](#senders-that-cannot-sign-url-secret))                         | The URL itself                               |
+| Sender                               | `verification`                                                                                                                       | Secret                                       |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------- |
+| Stripe                               | `hmac-sha256`, header `Stripe-Signature`, `hex`, `signedPayload: "timestamp.body"`, plus `replay` (see [Stripe](#stripe))            | `secretName` (Stripe's signing secret)       |
+| GitHub                               | `hmac-sha256`, header `x-hub-signature-256`, `hex`, prefix `sha256=`                                                                 | Omit `secretName`; apply `{{webhookSecret}}` |
+| Sentry Integration Platform webhook  | `hmac-sha256`, header `sentry-hook-signature`, `hex`                                                                                 | `secretName` (Sentry's client secret)        |
+| X Account Activity                   | `hmac-sha256`, header `X-Twitter-Webhooks-Signature`, `base64`, prefix `sha256=`                                                     | `secretName` (consumer secret)               |
+| Bitbucket Cloud                      | `hmac-sha256`, header `X-Hub-Signature`, `hex`, prefix `sha256=` (see [Bitbucket Cloud](#bitbucket-cloud))                           | Omit `secretName`; apply `{{webhookSecret}}` |
+| Your own caller (script, server, CI) | `hmac-sha256`, header `x-kody-signature`, `hex`, prefix `sha256=` (see [Your own caller](#your-own-caller))                          | Omit `secretName`; apply `{{webhookSecret}}` |
+| Google Pub/Sub push (OIDC token)     | `oidc-jwt`, Google issuer and JWKS URL, your audience, push service account `email` (see [Google Pub/Sub push](#google-pubsub-push)) | None: the issuer's public keys               |
+| Any OIDC JWT sender                  | `oidc-jwt` with `issuer`, `jwksUrl`, `audience`, optional `email` (see [OIDC JWT senders](#oidc-jwt-senders-oidc-jwt))               | None: the issuer's public keys               |
+| A sender that cannot sign            | `{ "type": "url-secret" }` (see [Senders that cannot sign](#senders-that-cannot-sign-url-secret))                                    | The URL itself                               |
 
 X Account Activity's `verification` block is on the
 [CRC example](#x-activity-crc-example-for-kentcdodds-x), next to its challenge.
@@ -613,9 +618,8 @@ also needs a relay):
   supports only `body` and `timestamp.body`.
 - **Telegram.** Bots send a static `X-Telegram-Bot-Api-Secret-Token` header, not
   an HMAC.
-- **Gmail Pub/Sub push** (OIDC JWT), **Microsoft Graph** (`clientState`),
-  **Azure DevOps service hooks** (basic auth), and **PostHog** (Standard
-  Webhooks; not yet verifiable).
+- **Microsoft Graph** (`clientState`), **Azure DevOps service hooks** (basic
+  auth), and **PostHog** (Standard Webhooks; not yet verifiable).
 
 ### Sentry Integration Platform webhook
 
@@ -755,14 +759,80 @@ keyed by the secret `webhookUrlApply` delivered as `{{webhookSecret}}`:
 Kody package code cannot compute that signature (packages never see secret
 plaintext), so package-to-webhook calls use `url-secret`.
 
+### OIDC JWT senders: `oidc-jwt`
+
+Declare `oidc-jwt` when the sender puts a signed OIDC token in
+`Authorization: Bearer <jwt>` on each delivery. It works with any issuer that
+publishes a JWKS; there is no per-vendor type.
+
+```json
+{
+	"type": "oidc-jwt",
+	"issuer": "https://idp.example.com",
+	"jwksUrl": "https://idp.example.com/.well-known/jwks.json",
+	"audience": "https://hooks.example.com/acme-pubsub-push",
+	"email": "sender@example.com"
+}
+```
+
+- `issuer`, `jwksUrl`, and `audience` are required absolute `https` URLs.
+  `jwksUrl` must be a public host. The token's `iss` must equal `issuer` exactly
+  and its `aud` must equal (or, for an array, contain) `audience`.
+- `audience` is never derived from the request URL. Pick a stable value, set the
+  same value on the sender, and do not put the minted webhook URL (or its secret
+  path segment) in it: the manifest is not a secret.
+- `email` is optional. When set, the token's `email` claim must match it (case
+  insensitive), and a token with `email_verified: false` is refused even if the
+  email matches. Set it whenever the issuer signs tokens for more than one
+  sender, so only your sender's identity is accepted.
+- Kody accepts `RS256` and `ES256` only, and checks `exp`, `nbf`, and `iat` with
+  60 seconds of clock skew. `exp` is required.
+- Keys come from `jwksUrl`, cached per `Cache-Control: max-age` (at least 1
+  minute, at most 24 hours, 1 hour when absent). A token whose `kid` is not in
+  the cached set triggers one refresh, at most once a minute. The JWKS response
+  must be under 64 KB, and Kody reads at most its first 20 keys.
+
+Ingress checks the token before the export runs. A missing, malformed, or
+failing token is refused with 401 and never falls back to the URL secret. The
+URL secret still gates the route, so a valid token on a wrong URL is 404. The
+`Authorization` header is not forwarded to the export: the package does not need
+to re-verify the token.
+
+### Google Pub/Sub push
+
+Pub/Sub push subscriptions with authentication enabled (including Gmail
+`users.watch` notifications) send a Google-signed OIDC token. Configure the
+general `oidc-jwt` type with Google's issuer and JWKS:
+
+```json
+{
+	"name": "pubsub-push",
+	"export": "./handle-pubsub-push",
+	"verification": {
+		"type": "oidc-jwt",
+		"issuer": "https://accounts.google.com",
+		"jwksUrl": "https://www.googleapis.com/oauth2/v3/certs",
+		"audience": "https://hooks.example.com/acme-pubsub-push",
+		"email": "pubsub-push@your-project.iam.gserviceaccount.com"
+	}
+}
+```
+
+On the subscription, enable authentication, choose the service account named in
+`email`, and set its audience to the same `audience` string. Pub/Sub defaults
+the audience to the push endpoint URL; override it, because the minted URL
+carries the webhook's secret.
+
 ### Senders that cannot sign: `url-secret`
 
 Declare `url-secret` when the sender has no way to sign requests, or signs in a
 way Kody cannot verify yet (Telegram, Microsoft Graph, Azure DevOps, PostHog, a
-cron service; see [Signing presets](#signing-presets)). The URL secret is then
-the only credential and signature headers are ignored: a POST to the minted URL
-runs the export once it passes any declared `replay` checks (a matching
-`challenge` POST is answered without running it). This is a supported, permanent
+cron service; see [Signing presets](#signing-presets)). Senders that send an
+OIDC bearer JWT, such as Google Pub/Sub push, use
+[`oidc-jwt`](#oidc-jwt-senders-oidc-jwt) instead. The URL secret is then the
+only credential and signature headers are ignored: a POST to the minted URL runs
+the export once it passes any declared `replay` checks (a matching `challenge`
+POST is answered without running it). This is a supported, permanent
 verification type:
 
 ```json
@@ -773,13 +843,14 @@ verification type:
 }
 ```
 
-A webhook that declares an HMAC type never falls back to the URL secret: a
-request without a valid signature is refused with 401, even on the right URL.
-Prefer an HMAC type whenever the sender can sign.
+A webhook that declares an HMAC type or `oidc-jwt` never falls back to the URL
+secret: a request without a valid signature or token is refused with 401, even
+on the right URL. Prefer a signed type whenever the sender can sign.
 
 A webhook that omits `verification` is treated as `url-secret`, and publish
 accepts it. Declare a type so the manifest says how the webhook authenticates:
-`url-secret` when the sender cannot sign, an HMAC type when it can.
+`url-secret` when the sender cannot sign, an HMAC type or `oidc-jwt` when it
+can.
 
 Either way, the webhook runs as its enabler, the person who turned it on. Only
 `off` enablements answer 404 before rate limiting; no enablement or a paused

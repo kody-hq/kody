@@ -114,8 +114,28 @@ test('only global unicast IPv6 literals are accepted', () => {
 	expect(isPublicIpv6('2606:4700::1111::1')).toBe(false)
 })
 
-test('fetchMcpEventCallback re-validates, never follows redirects, and bounds the request', async () => {
-	const fetchSpy = vi.fn(async () => new Response(null, { status: 204 }))
+function createWorkerdFetchStub(
+	respond: (input: RequestInfo | URL, init?: RequestInit) => Response,
+) {
+	return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+		const redirect = init?.redirect
+		if (
+			redirect !== undefined &&
+			redirect !== 'follow' &&
+			redirect !== 'manual'
+		) {
+			throw new TypeError(
+				'Invalid redirect value, must be one of "follow" or "manual"',
+			)
+		}
+		return respond(input, init)
+	})
+}
+
+test('fetchMcpEventCallback re-validates, uses workerd-compatible manual redirect, and bounds the request', async () => {
+	const fetchSpy = createWorkerdFetchStub(
+		() => new Response(null, { status: 204 }),
+	)
 	vi.stubGlobal('fetch', fetchSpy)
 
 	await expect(
@@ -137,10 +157,52 @@ test('fetchMcpEventCallback re-validates, never follows redirects, and bounds th
 			method: 'POST',
 			headers: { 'webhook-id': 'evt_1' },
 			body: '{"a":1}',
-			redirect: 'error',
+			redirect: 'manual',
 			signal: expect.any(AbortSignal),
 		}),
 	)
+})
+
+test('fetchMcpEventCallback rejects 3xx and opaque redirects', async () => {
+	const cancel3xx = vi.fn(async () => {})
+	const fetchSpy = createWorkerdFetchStub(() => {
+		const response = new Response('redirect', {
+			status: 302,
+			headers: { location: 'https://169.254.169.254/latest/meta-data' },
+		})
+		Object.defineProperty(response, 'body', {
+			value: { cancel: cancel3xx },
+		})
+		return response
+	})
+	vi.stubGlobal('fetch', fetchSpy)
+
+	await expect(
+		fetchMcpEventCallback('https://hooks.example.com/kody', {
+			headers: {},
+			body: '{}',
+		}),
+	).rejects.toThrow(McpEventCallbackUrlError)
+	expect(cancel3xx).toHaveBeenCalledOnce()
+
+	const cancelOpaque = vi.fn(async () => {})
+	const opaqueSpy = createWorkerdFetchStub(
+		() =>
+			({
+				type: 'opaqueredirect',
+				status: 0,
+				body: { cancel: cancelOpaque },
+			}) as unknown as Response,
+	)
+	vi.stubGlobal('fetch', opaqueSpy)
+
+	await expect(
+		fetchMcpEventCallback('https://hooks.example.com/kody', {
+			headers: {},
+			body: '{}',
+		}),
+	).rejects.toThrow(McpEventCallbackUrlError)
+	expect(cancelOpaque).toHaveBeenCalledOnce()
 })
 
 test('isPublicFetchHostname refuses loopback names and non-public IP literals', () => {

@@ -56,7 +56,7 @@ function setup(roles = ['admin']) {
 		const id = index.toString(16).padStart(64, '0')
 		sqlite
 			.prepare(
-				`INSERT INTO users (stable_user_id, personal_org_id, username, email, password_hash, email_verified_at, deleted_at, deleting_at, marketing_email_opt_in, marketing_email_opt_in_updated_at) VALUES (?, ?, ?, ?, 'hash', ?, ?, ?, ?, ?)`,
+				`INSERT INTO users (stable_user_id, personal_org_id, username, email, password_hash, email_verified_at, deleted_at, deleting_at) VALUES (?, ?, ?, ?, 'hash', ?, ?, ?)`,
 			)
 			.run(
 				id,
@@ -66,9 +66,14 @@ function setup(roles = ['admin']) {
 				extra.verified === false ? null : '2026-11-14',
 				extra.deleted ? '2026-11-14' : null,
 				extra.deleting ? '2026-11-14' : null,
-				optIn,
-				updatedAt,
 			)
+		if (updatedAt) {
+			sqlite
+				.prepare(
+					`INSERT INTO notification_preferences (user_id, kind, channel, enabled, source, updated_at) VALUES (?, 'newsletter', 'email', ?, 'settings', ?)`,
+				)
+				.run(id, optIn, updatedAt)
+		}
 		return id
 	}
 	return { ctx, user, sqlite }

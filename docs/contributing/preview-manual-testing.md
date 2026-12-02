@@ -243,10 +243,16 @@ the flagged page:
 npm run control-kody -- browse --origin <preview> --path /@user-me/-/execution-contexts
 ```
 
-Without the label, the next preview seed deletes that allowlisted override, and
-the flagged page does not appear. An unknown `preview-flag:` label fails the
-seed step. Adding or removing the label on a closed pull request does not
-deploy.
+The label also writes an org row for the seed user's personal org (`user-me`)
+and, with `preview-seed:team-org`, for `preview-team`. Org-scoped checks such as
+Files sharing links (`filePublicLinkSet`) read the org row, then the global
+flag, and ignore user overrides. While the global `files-workspace` flag is off,
+a preview needs `preview-flag:files-workspace` to turn Links on.
+
+Without the label, the next preview seed deletes those allowlisted overrides and
+the org rows it wrote, and the flagged page does not appear. An unknown
+`preview-flag:` label fails the seed step. Adding or removing the label on a
+closed pull request does not deploy.
 
 ## Paid plan on the preview seed
 

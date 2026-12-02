@@ -5,6 +5,10 @@ import {
 	sendCloudflareEmail,
 } from '#app/email/cloudflare-email.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import {
+	findNotificationRecipientUserId,
+	isNotificationEnabled,
+} from '#worker/notifications/preferences.ts'
 import { normalizeAddrSpec, normalizeHeaderMailbox } from './address.ts'
 import {
 	loadRecipientSuppression,
@@ -169,6 +173,22 @@ export async function sendNewsletterEmail(
 	if (typeof input.to !== 'string' || !normalizeAddrSpec(input.to)) {
 		throw new McpCallerError(
 			'One newsletter recipient email address is required.',
+		)
+	}
+	const accountId = await findNotificationRecipientUserId(
+		input.env.APP_DB,
+		input.to,
+	)
+	if (
+		accountId &&
+		!(await isNotificationEnabled(input.env.APP_DB, {
+			userId: accountId,
+			kind: 'newsletter',
+			channel: 'email',
+		}))
+	) {
+		throw new McpCallerError(
+			'This recipient has the Kody newsletter turned off in notification settings.',
 		)
 	}
 	return sendReservedEmail(

@@ -13,6 +13,11 @@
 export const packageBoundRuntimeExports = [
 	{ name: 'kody', creator: '__kodyCreatePackageBoundKody' },
 	{ name: 'packageStorage', creator: '__kodyCreatePackageBoundStorage' },
+	{
+		name: 'readOnlyPackageStorage',
+		creator: '__kodyCreatePackageBoundStorage',
+		options: '{ readOnly: true }',
+	},
 	{ name: 'packageSecrets', creator: '__kodyCreatePackageBoundSecrets' },
 	{
 		name: 'createAuthenticatedFetch',
@@ -91,7 +96,10 @@ export function createPackageBoundRuntimeExportLines(packageId: string) {
 			)
 			continue
 		}
-		lines.push(`export const ${entry.name} = ${entry.creator}(${id});`)
+		const options = 'options' in entry ? `, ${entry.options}` : ''
+		lines.push(
+			`export const ${entry.name} = ${entry.creator}(${id}${options});`,
+		)
 	}
 	return lines.join('\n')
 }

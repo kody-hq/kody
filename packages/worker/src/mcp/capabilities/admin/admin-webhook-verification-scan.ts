@@ -13,6 +13,7 @@ const statusSchema = z.enum([
 	'implicit_url_secret',
 	'url_secret',
 	'signature',
+	'oidc_jwt',
 	'undeclared',
 	'manifest_unavailable',
 ])
@@ -35,7 +36,7 @@ const inputSchema = z.object({
 		.boolean()
 		.default(false)
 		.describe(
-			'Also list webhooks that declare an HMAC signature scheme. Totals always count them.',
+			'Also list webhooks that declare an HMAC or oidc-jwt signature scheme. Totals always count them.',
 		),
 })
 
@@ -52,6 +53,7 @@ const outputSchema = z.object({
 		implicit_url_secret: z.number().int().nonnegative(),
 		url_secret: z.number().int().nonnegative(),
 		signature: z.number().int().nonnegative(),
+		oidc_jwt: z.number().int().nonnegative(),
 		undeclared: z.number().int().nonnegative(),
 		manifest_unavailable: z.number().int().nonnegative(),
 		implicitUrlSecretOwners: z.number().int().nonnegative(),

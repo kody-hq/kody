@@ -691,9 +691,10 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 		]
 		const recentLog: Array<string> = []
 		const log = (line: string) => {
-			recentLog.push(`${new Date().toISOString()} ${line}`)
+			const stamped = daemonLogLine(line)
+			recentLog.push(stamped)
 			if (recentLog.length > daemonLogBufferLines) recentLog.shift()
-			input.write(`${line}\n`)
+			input.write(`${stamped}\n`)
 		}
 		if (ignoredMaxConcurrent || process.env.KODY_CONTEXT_MAX_CONCURRENT) {
 			log(
@@ -839,12 +840,12 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 		}
 		process.on('SIGINT', onSignal)
 		process.on('SIGTERM', onSignal)
-		input.write(
-			`Starting ${context.name} (${context.ecid}) against ${input.apiUrl}${manager ? ` as a ${manager} service` : ''}.\n`,
+		log(
+			`Starting ${context.name} (${context.ecid}) against ${input.apiUrl}${manager ? ` as a ${manager} service` : ''}.`,
 		)
 		if (!manager && serviceManagerFor()) {
-			input.write(
-				'Tip: keep it running after reboots and crashes with: kody daemon install\n',
+			log(
+				'Tip: keep it running after reboots and crashes with: kody daemon install',
 			)
 		}
 		const statePath = servicePaths({
@@ -888,8 +889,8 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 		const workersDir = contextWorkersDir(input.apiUrl, context.ecid)
 		const reaped = reapLeftoverWorkers(workersDir)
 		if (reaped.length > 0) {
-			input.write(
-				`Stopped ${reaped.length} local worker(s) left running by an earlier daemon for this context.\n`,
+			log(
+				`Stopped ${reaped.length} local worker(s) left running by an earlier daemon for this context.`,
 			)
 		}
 		const workerTracker = createLocalWorkerTracker(workersDir)
@@ -1235,8 +1236,8 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 				stop === 'revoked' ? 'revoked' : 'deleted',
 			)
 			if (manager) disableOwnService({ manager, ecid })
-			input.write(
-				`${reason}. Stopping for good${manager ? ' and disabling the service' : ''}. Register again with: kody connect --name <name>\n`,
+			log(
+				`${reason}. Stopping for good${manager ? ' and disabling the service' : ''}. Register again with: kody connect --name <name>`,
 			)
 		}
 		return stayStoppedExitCode
@@ -1688,6 +1689,11 @@ async function runPolicyCommand(
 }
 
 const daemonLogBufferLines = 500
+
+/** One daemon log line: ISO-8601 time first, so `kody daemon logs` reads as a timeline. */
+export function daemonLogLine(line: string, now = new Date()) {
+	return `${now.toISOString()} ${line}`
+}
 
 /** Last lines of the service log, or of this process's own log lines. */
 function recentDaemonLog(

@@ -5,6 +5,8 @@ import {
 	type BoxPrincipal,
 } from './box-access.ts'
 
+import { isNotificationEnabled } from '#worker/notifications/preferences.ts'
+
 /**
  * Excess-access and misconfiguration notices (ADR 0096). One row per context,
  * org, kind and subject holds the current state. A notification is a move
@@ -223,13 +225,25 @@ export async function recordOpenShell(
 		await clear(db, key)
 		return false
 	}
-	if (await readRow(db, key)) return false
-	await write(db, key, {
-		fingerprint: openShellFingerprint,
-		detail: {},
-		raise: true,
-	})
-	return true
+	const now = new Date().toISOString()
+	const result = await db
+		.prepare(
+			`INSERT INTO execution_context_notices
+				(context_id, org_id, kind, subject_user_id, fingerprint, detail_json, raised_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, '{}', ?, ?)
+			 ON CONFLICT (context_id, org_id, kind, subject_user_id) DO NOTHING`,
+		)
+		.bind(
+			key.contextId,
+			key.orgId,
+			key.kind,
+			key.subject,
+			openShellFingerprint,
+			now,
+			now,
+		)
+		.run()
+	return (result.meta?.changes ?? 0) > 0
 }
 
 /** Only the subject dismisses, and only the fingerprint they saw. */
@@ -374,24 +388,35 @@ export async function takeUndeliveredNotices(
 		...(input.contextId ? { contextId: input.contextId } : {}),
 		undeliveredColumn: column,
 	})
+	const wanted = await Promise.all(
+		notices.map((notice) =>
+			isNotificationEnabled(db, {
+				userId: input.userId,
+				kind: noticeNotificationKinds[notice.kind],
+				channel: 'agent',
+			}),
+		),
+	)
 	const rows = await Promise.all(
-		notices.map(async (notice) => {
-			const result = await db
-				.prepare(
-					`UPDATE execution_context_notices SET ${column} = fingerprint
+		notices
+			.filter((_, index) => wanted[index])
+			.map(async (notice) => {
+				const result = await db
+					.prepare(
+						`UPDATE execution_context_notices SET ${column} = fingerprint
 					 WHERE context_id = ? AND org_id = ? AND kind = ? AND subject_user_id = ?
 					   AND fingerprint = ? AND (${column} IS NULL OR ${column} != fingerprint)`,
-				)
-				.bind(
-					notice.contextId,
-					input.orgId,
-					notice.kind,
-					notice.subjectUserId ?? '',
-					notice.fingerprint,
-				)
-				.run()
-			return (result.meta?.changes ?? 0) > 0 ? notice : null
-		}),
+					)
+					.bind(
+						notice.contextId,
+						input.orgId,
+						notice.kind,
+						notice.subjectUserId ?? '',
+						notice.fingerprint,
+					)
+					.run()
+				return (result.meta?.changes ?? 0) > 0 ? notice : null
+			}),
 	)
 	return rows.filter((notice) => notice !== null)
 }
@@ -409,6 +434,12 @@ const misconfigCopy: Record<string, string> = {
 	profile_not_assigned_to_team:
 		'this machine is for a team, but its agent profile is not assigned to that team',
 }
+
+const noticeNotificationKinds = {
+	elevation: 'context_elevation',
+	misconfigured: 'context_misconfigured',
+	open_shell: 'context_open_shell',
+} as const
 
 /** The `notices` entry execute and search return. */
 export function noticePayload(

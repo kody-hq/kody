@@ -199,7 +199,7 @@ function myPermissions(access: ContextAccess) {
 	return permissions
 }
 
-async function liveStatus(env: Env, row: ExecutionContextRow) {
+export async function liveStatus(env: Env, row: ExecutionContextRow) {
 	if (row.revoked_at)
 		return {
 			status: 'revoked' as const,
@@ -793,6 +793,7 @@ export async function optIn(caller: ExecutionContextCaller, ref: string) {
 	}
 	await refreshContextNotices(caller.env.APP_DB, row, caller.orgId, {
 		userIds: [caller.userId],
+		notify: caller.env,
 	})
 	const [handles, unutilized] = await Promise.all([
 		handlesFor(caller.env.APP_DB, [row.operator_user_id]),
@@ -887,7 +888,10 @@ export async function updateContext(
 			teamId: input.teamId,
 		})
 		const fresh = await getExecutionContext(db, row.id)
-		if (fresh) await refreshContextNotices(db, fresh, caller.orgId)
+		if (fresh)
+			await refreshContextNotices(db, fresh, caller.orgId, {
+				notify: caller.env,
+			})
 		if (!input.name && !input.grant)
 			return await getContextDetail(caller, row.id)
 	}
@@ -934,10 +938,11 @@ export async function updateContext(
 				}),
 		)
 		if (input.grant.commands) {
-			await refreshOpenShellNotice(db, {
-				...row,
-				grant_json: JSON.stringify(grant),
-			})
+			await refreshOpenShellNotice(
+				db,
+				{ ...row, grant_json: JSON.stringify(grant) },
+				caller.env,
+			)
 		}
 	}
 	await recordContextAudit(
@@ -1476,7 +1481,7 @@ export async function setSharing(
 			await endLeasesWithoutAccess(caller.env, row, caller.orgId)
 	}
 	const fresh = (await getExecutionContext(db, row.id)) ?? row
-	await refreshContextNotices(db, fresh, caller.orgId)
+	await refreshContextNotices(db, fresh, caller.orgId, { notify: caller.env })
 	return {
 		id: row.id,
 		canAddShares: true,

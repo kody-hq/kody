@@ -48,7 +48,12 @@ function setup(input: { failSend?: boolean } = {}) {
 	} as unknown as Env
 	sqlite
 		.prepare(
-			`INSERT INTO users (stable_user_id, personal_org_id, username, email, password_hash, email_verified_at, marketing_email_opt_in, marketing_email_opt_in_updated_at, marketing_email_opt_in_source) VALUES (?, 'org-1', 'reader', 'reader@example.com', 'hash', '2026-11-14T00:00:00.000Z', 1, '2026-11-13T00:00:00.000Z', 'signup')`,
+			`INSERT INTO users (stable_user_id, personal_org_id, username, email, password_hash, email_verified_at) VALUES (?, 'org-1', 'reader', 'reader@example.com', 'hash', '2026-11-14T00:00:00.000Z')`,
+		)
+		.run(accountId)
+	sqlite
+		.prepare(
+			`INSERT INTO notification_preferences (user_id, kind, channel, enabled, source, updated_at) VALUES (?, 'newsletter', 'email', 1, 'signup', '2026-11-13T00:00:00.000Z')`,
 		)
 		.run(accountId)
 	sqlite
@@ -220,9 +225,7 @@ test('a verified account is announced with its sign-up choice, or with none', as
 	])
 	sqlite.prepare(`DELETE FROM marketing_consent_outbox`).run()
 	sqlite
-		.prepare(
-			`UPDATE users SET marketing_email_opt_in = 0, marketing_email_opt_in_updated_at = NULL, marketing_email_opt_in_source = NULL`,
-		)
+		.prepare(`DELETE FROM notification_preferences WHERE kind = 'newsletter'`)
 		.run()
 	await recordMarketingVerifiedAccount({ env, stableUserId: accountId, now })
 	expect(outbox()).toMatchObject([
@@ -271,10 +274,9 @@ test('a change is kept, uncounted, while no admin package subscribes', async () 
 
 test('an account with no choice of its own is announced with the public sign-up its address confirmed', async () => {
 	const { env, sqlite, outbox } = setup()
+	sqlite.prepare(`UPDATE users SET email = 'guest@example.com'`).run()
 	sqlite
-		.prepare(
-			`UPDATE users SET email = 'guest@example.com', marketing_email_opt_in = 0, marketing_email_opt_in_updated_at = NULL, marketing_email_opt_in_source = NULL`,
-		)
+		.prepare(`DELETE FROM notification_preferences WHERE kind = 'newsletter'`)
 		.run()
 	// The account's own no-choice event is newer than the sign-up it carries.
 	await recordMarketingConsentChange({

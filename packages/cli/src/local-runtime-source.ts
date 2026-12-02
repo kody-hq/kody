@@ -311,6 +311,13 @@ export function packageStorage() {
 	);
 }
 
+export function readOnlyPackageStorage() {
+	throw new Error(
+		'readOnlyPackageStorage() requires package provenance. Local package state is only reachable from package exports. ' +
+			'Run kody execute --local --target mock --invoke <export> (or import the export).',
+	);
+}
+
 function __kodyPackageSecretsUnavailable() {
 	throw new Error(
 		'packageSecrets is not available in this execution context. It is bound for stamped saved-package modules and saved-package runtime contexts.',
@@ -492,6 +499,7 @@ const __kodyRuntimeDefault = Object.freeze({
 	hasScope,
 	hasVisitorCredential,
 	packageStorage,
+	readOnlyPackageStorage,
 	createAuthenticatedFetch,
 	secretHeaders,
 	oauthClientCredentials,

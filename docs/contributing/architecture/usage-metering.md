@@ -1145,15 +1145,15 @@ sends in the same state. The send ledger claim is `INSERT OR IGNORE` on
 unsubscribe-token minting fails (no footerless campaign mail). A lost claim race
 does not persist a stale `send_count`. Kit is not part of this machine.
 
-Campaign mail is the only surface gated by the **Kody tips** preference
-(`user_tips_email_opt_outs`). Each campaign send includes an “Unsubscribe from
-tips” footer and RFC `List-Unsubscribe` / `List-Unsubscribe-Post` one-click
-headers. The signed `/unsubscribe/tips` route sets that stamp; transactional
-verify, billing, and error-rate mail is never suppressed. Distinct inbound
-client counts come from `loadInboundMcpConnectionState`. A failed grant listing
-does not treat the count as 0: packaged users without Activated history hold
-`PackagedSingleClient` and persist without sending, so a later successful
-listing stays a seed instead of an event backfill. A failed execute-rollup read
-does not treat depth as 0: the same packaged row persists without sending, so a
-later successful read can still become Activated silence instead of second-agent
-mail.
+Campaign mail is gated by each tips kind's Email preference in
+`notification_preferences` (see [Notifications](./notifications.md)). Each
+campaign send includes an “Unsubscribe from tips” footer and RFC
+`List-Unsubscribe` / `List-Unsubscribe-Post` one-click headers. The signed
+`/unsubscribe/tips` route turns every tips kind's Email off; other mail follows
+its own notification kind. Distinct inbound client counts come from
+`loadInboundMcpConnectionState`. A failed grant listing does not treat the count
+as 0: packaged users without Activated history hold `PackagedSingleClient` and
+persist without sending, so a later successful listing stays a seed instead of
+an event backfill. A failed execute-rollup read does not treat depth as 0: the
+same packaged row persists without sending, so a later successful read can still
+become Activated silence instead of second-agent mail.

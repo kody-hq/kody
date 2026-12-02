@@ -741,9 +741,10 @@ export const packageSearchEntityPlugin = {
 				webhook.rateLimitPerMinute ?? webhookDefaultRateLimitPerMinute,
 			replay: webhook.replay ?? null,
 			signedPayload:
-				webhook.verification?.type === 'url-secret'
-					? null
-					: (webhook.verification?.signedPayload ?? null),
+				webhook.verification?.type === 'hmac-sha256' ||
+				webhook.verification?.type === 'hmac-sha1'
+					? (webhook.verification.signedPayload ?? null)
+					: null,
 			challenge: webhook.challenge ?? null,
 		}))
 		const appEntry = detail.manifest.kody.app?.entry ?? null

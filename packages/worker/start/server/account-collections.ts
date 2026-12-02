@@ -326,6 +326,7 @@ export const loadActivityPage = createServerFn({ method: 'GET' })
 				'webhook',
 			]),
 			triageFilter: z.enum(['open', 'ignored', 'resolved', 'all']),
+			ranOnFilter: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
 			cursor: z.string().nullable(),
 		}),
 	)

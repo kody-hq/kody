@@ -19,12 +19,13 @@ Packages declare webhooks as an array under `kody.webhooks`. Each entry has a
 slug `name`, an `export` that must exist in `package.json#exports` (one name ↔
 one export; no `*`), optional `responseMode` (`ack` default / `sync`), optional
 `inputMode` (`request` default / `params`), optional `rateLimitPerMinute`
-(default 60, max 600), optional HMAC `verification` (algorithm / header /
-encoding; optional `secretName` only for provider-issued secrets in the secret
-store — omit `secretName` for package-owned HMAC minted onto the webhook URL
-record), optional `challenge` for platform-handled ownership quizzes on the same
-minted URL, and optional `replay` for timestamp windows and delivery-id dedupe.
-Parsing and export existence checks live in `parseAuthoredPackageJson` /
+(default 60, max 600), optional `verification` (HMAC algorithm / header /
+encoding with optional `secretName` only for provider-issued secrets in the
+secret store, omitted for package-owned HMAC minted onto the webhook URL record;
+`oidc-jwt` with issuer / JWKS URL / audience / optional email; or `url-secret`),
+optional `challenge` for platform-handled ownership quizzes on the same minted
+URL, and optional `replay` for timestamp windows and delivery-id dedupe. Parsing
+and export existence checks live in `parseAuthoredPackageJson` /
 `listPackageWebhooks` (`packages/worker/src/package-registry/`).
 
 `challenge` is answered entirely by the ingress worker
@@ -120,12 +121,20 @@ Route: `GET|POST /@:username/webhooks/:packageKodyId/:webhookName/:urlSecret`
    declaration → **405**.
 7. Payload cap 1 MB → **413**. When verification is `{ type: 'url-secret' }` (or
    omitted, which is permanently treated the same), the URL secret is the
-   credential and signature headers are ignored. A declared HMAC type never
-   falls back to the URL secret. For HMAC, try `verification.secretName` in the
-   secret store first (user/package scope via package storage context), then the
-   previous signing secret during its 24h grace window, then the package-owned
-   HMAC on `webhook_endpoints.hmac_secret_encrypted`. Missing secret or HMAC
-   mismatch → **401**, with a clear delivery-log error for missing secrets. When
+   credential and signature headers are ignored. A declared HMAC or `oidc-jwt`
+   type never falls back to the URL secret. For `oidc-jwt`,
+   `verifyWebhookOidcJwt` (`packages/worker/src/webhooks/oidc-jwt.ts`, separate
+   from Kody's own issuer in `src/oidc/`) reads `Authorization: Bearer`, checks
+   an RS256 / ES256 signature against the declared JWKS (isolate cache bounded
+   by entries, response size, and `Cache-Control`; one refresh per minute on an
+   unknown `kid`), then `iss`, `aud`, `exp` / `nbf` / `iat` with 60s skew, and
+   the optional `email` with `email_verified`. Any failure → **401** with an
+   `oidc_*` delivery-log error. `Authorization` stays out of the export headers.
+   For HMAC, try `verification.secretName` in the secret store first
+   (user/package scope via package storage context), then the previous signing
+   secret during its 24h grace window, then the package-owned HMAC on
+   `webhook_endpoints.hmac_secret_encrypted`. Missing secret or HMAC mismatch →
+   **401**, with a clear delivery-log error for missing secrets. When
    `replay.timestampHeader` is declared, a missing, unparseable, or stale
    timestamp is rejected with the same generic **401** before dispatch (and
    before any run record that implies acceptance). When
