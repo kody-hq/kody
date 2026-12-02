@@ -14,7 +14,7 @@ import { isExecutedDirectly } from './node-runtime.ts'
 import { callCapability } from './preview-rehearsal/cli-token.ts'
 import { openRehearsalSession } from './preview-rehearsal/kody-session.ts'
 
-/** A spread of integrations with overlapping search terms (API, issues, messages, payments). */
+/** A spread of integrations with overlapping search terms (API, issues, messages, payments, email). */
 export const previewFirstPartyPackages = [
 	'cloudflare',
 	'github',
@@ -22,6 +22,7 @@ export const previewFirstPartyPackages = [
 	'linear',
 	'sentry',
 	'stripe',
+	'resend',
 ] as const
 
 export const previewFirstPartySourceOrigin = 'https://kody.codes'
