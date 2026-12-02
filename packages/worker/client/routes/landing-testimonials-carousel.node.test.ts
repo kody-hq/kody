@@ -200,7 +200,10 @@ test('an exiting card stays on the negative lane instead of snapping to the orig
 })
 
 test('unused cards keep a parked transform instead of snapping to the origin', () => {
-	const onStage = { hidden: true, style: { transform: PARKED_TRANSFORM } }
+	const onStage = {
+		hidden: true,
+		style: { transform: PARKED_TRANSFORM },
+	}
 	const exiting = {
 		hidden: false,
 		style: { transform: 'translate3d(-360px, 0, 0)' },
@@ -213,7 +216,10 @@ test('unused cards keep a parked transform instead of snapping to the origin', (
 	parkUnusedLaneCards([onStage, exiting], new Set([onStage]))
 	parkUnusedLaneCards([clone], new Set())
 
-	const parked = { hidden: true, style: { transform: PARKED_TRANSFORM } }
+	const parked = {
+		hidden: true,
+		style: { transform: PARKED_TRANSFORM },
+	}
 	expect(onStage).toEqual({
 		hidden: false,
 		style: { transform: 'translate3d(140px, 0, 0)' },

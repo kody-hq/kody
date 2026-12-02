@@ -5,6 +5,7 @@ import {
 	formatComparison,
 	gzipBytes,
 	measureRoute,
+	sessionWindowMaxCls,
 	sequentialDepth,
 	staticClosure,
 	type ProbeEvent,
@@ -29,6 +30,28 @@ test('overlapping round trips are one sequential stage', () => {
 	expect(
 		sequentialDepth([event(0, 30), event(1, 5), event(8, 5), event(15, 5)]),
 	).toBe(3)
+})
+
+test('session-window CLS takes the largest 5-second window with a 1-second gap', () => {
+	expect(
+		sessionWindowMaxCls([
+			{ value: 0.02, startTime: 0, hadRecentInput: false },
+			{ value: 0.03, startTime: 900, hadRecentInput: false },
+			{ value: 0.4, startTime: 1_901, hadRecentInput: false },
+			{ value: 0.5, startTime: 2_000, hadRecentInput: true },
+		]),
+	).toBeCloseTo(0.4)
+	expect(
+		sessionWindowMaxCls([
+			{ value: 0.02, startTime: 0, hadRecentInput: false },
+			{ value: 0.03, startTime: 900, hadRecentInput: false },
+			{ value: 0.04, startTime: 1_800, hadRecentInput: false },
+			{ value: 0.05, startTime: 2_700, hadRecentInput: false },
+			{ value: 0.06, startTime: 3_600, hadRecentInput: false },
+			{ value: 0.07, startTime: 4_500, hadRecentInput: false },
+			{ value: 0.08, startTime: 5_000, hadRecentInput: false },
+		]),
+	).toBeCloseTo(0.27)
 })
 
 test('a route measurement separates D1 from other bindings and names repeats', () => {

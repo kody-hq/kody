@@ -3,7 +3,7 @@ import { lockPackage, unlockPackage } from '#start/server/package-mutations'
 import { usePackageMutation } from '../package-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { resolvePackageListIconUrl } from '#universal/identity-icon-urls.ts'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { CommunityDetailApiPayload } from '../community-types.ts'
 import { renderPackageRepoActions } from '../components/package-title-actions.tsx'
 import {
@@ -19,14 +19,15 @@ import {
 	fallbackDefaultBranchName,
 } from '#universal/package-files.ts'
 import { AccountManagementMessage } from './account-management-components.tsx'
-import { PackageSessionInsights } from './package-session-insights.tsx'
 import { AccountPackageOwnerDetails } from './account-package-owner-details.tsx'
 import { PackageCreditAttributionPanel } from './account-usage-where-it-went.tsx'
 import { PackageWebhookSettings } from './package-webhook-settings.tsx'
 export function PackageSettingsRoute({
 	data,
+	sessionInsights,
 }: {
 	data: CommunityDetailApiPayload
+	sessionInsights: ReactNode
 }) {
 	const ownerPackage = data.ownerPackage ?? null
 	const capture = useSubmitterScope()
@@ -135,11 +136,7 @@ export function PackageSettingsRoute({
 								username={username}
 								kodyId={kodyId}
 							/>
-							<PackageSessionInsights
-								key={`sessions:${username}/${kodyId}`}
-								username={username}
-								kodyId={kodyId}
-							/>
+							{sessionInsights}
 						</>
 					}
 				/>

@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
+import type { AnyRoute } from '@tanstack/react-router'
 import {
 	createPageQuery,
 	filteredPageQueryOptions,
 	ensurePageQuery,
 	freshAuthorizationWindowMs,
 	loadPageQuery,
+	pageRenderBudgetMs,
 } from './page-query.ts'
 
 const clients: QueryClient[] = []
@@ -462,4 +464,149 @@ it('filter observers retain rows only within the same account and mounted resour
 	unsubscribe()
 	observer.destroy()
 	cache.clear()
+})
+
+it('waits for a fast section to populate the cache within the render budget', async () => {
+	vi.useFakeTimers()
+	const cache = client()
+	const page = createPageQuery('loadPage', async () => ({ ready: true }))(
+		'actor',
+		{},
+	)
+	const section = createPageQuery('loadSection', async () => {
+		await new Promise((done) => setTimeout(done, 100))
+		return { ready: true }
+	})('actor', {})
+	const loading = loadPageQuery(cache, page, false, { sections: [section] })
+
+	await vi.advanceTimersByTimeAsync(100)
+	await loading
+	expect(cache.getQueryData(section.queryKey)).toEqual({ ready: true })
+})
+
+it('returns at the app deadline while a section remains in flight', async () => {
+	vi.useFakeTimers()
+	const cache = client()
+	const sectionResult = deferred<{ ready: boolean }>()
+	const page = createPageQuery('loadPage', async () => ({ ready: true }))(
+		'actor',
+		{},
+	)
+	const section = createPageQuery('loadSection', () => sectionResult.promise)(
+		'actor',
+		{},
+	)
+	let settled = false
+	const loading = loadPageQuery(cache, page, false, {
+		sections: [section],
+	}).then(() => {
+		settled = true
+	})
+
+	await vi.advanceTimersByTimeAsync(pageRenderBudgetMs.app - 1)
+	expect(settled).toBe(false)
+	await vi.advanceTimersByTimeAsync(1)
+	await loading
+	expect(cache.getQueryState(section.queryKey)?.fetchStatus).toBe('fetching')
+	sectionResult.resolve({ ready: true })
+	await vi.advanceTimersByTimeAsync(0)
+	expect(cache.getQueryData(section.queryKey)).toEqual({ ready: true })
+})
+
+it('swallows a section rejection while allowing the page read to finish', async () => {
+	const cache = client()
+	const page = createPageQuery('loadPage', async () => ({ ready: true }))(
+		'actor',
+		{},
+	)
+	const section = createPageQuery('loadSection', async () => {
+		throw new Error('Unavailable')
+	})('actor', {})
+	cache.setQueryDefaults(section.queryKey, { retry: false })
+
+	await expect(
+		loadPageQuery(cache, page, false, { sections: [section] }),
+	).resolves.toEqual({ head: undefined })
+	expect(cache.getQueryState(section.queryKey)?.status).toBe('error')
+})
+
+it('anchors the client fallback deadline to the loader start time', async () => {
+	vi.useFakeTimers()
+	vi.setSystemTime(new Date('2025-01-01T00:00:00.000Z'))
+	const cache = client()
+	const sectionResult = deferred<{ ready: boolean }>()
+	const page = createPageQuery('loadSlowPage', async () => {
+		await new Promise((done) => setTimeout(done, 900))
+		return { ready: true }
+	})('actor', {})
+	const section = createPageQuery('loadSection', () => sectionResult.promise)(
+		'actor',
+		{},
+	)
+	let settled = false
+	const loading = loadPageQuery(cache, page, false, {
+		sections: [section],
+	}).then(() => {
+		settled = true
+	})
+
+	await vi.advanceTimersByTimeAsync(900)
+	expect(settled).toBe(false)
+	await vi.advanceTimersByTimeAsync(99)
+	expect(settled).toBe(false)
+	await vi.advanceTimersByTimeAsync(1)
+	await loading
+	sectionResult.resolve({ ready: true })
+	await vi.advanceTimersByTimeAsync(0)
+})
+
+it('uses the marketing render budget for marketing routes', async () => {
+	vi.useFakeTimers()
+	const cache = client()
+	const sectionResult = deferred<{ ready: boolean }>()
+	const page = createPageQuery('loadPage', async () => ({ ready: true }))(
+		'actor',
+		{},
+	)
+	const section = createPageQuery('loadSection', () => sectionResult.promise)(
+		'actor',
+		{},
+	)
+	const route = {
+		options: { staticData: { anonymousDocumentCache: 'marketing' } },
+	} as unknown as AnyRoute
+	let settled = false
+	const loading = loadPageQuery(cache, page, false, {
+		sections: [section],
+		route,
+	}).then(() => {
+		settled = true
+	})
+
+	await vi.advanceTimersByTimeAsync(pageRenderBudgetMs.marketing - 1)
+	expect(settled).toBe(false)
+	await vi.advanceTimersByTimeAsync(1)
+	await loading
+	sectionResult.resolve({ ready: true })
+	await vi.advanceTimersByTimeAsync(0)
+})
+
+it('forces a fresh authorization read for a cached section', async () => {
+	const cache = client()
+	const page = createPageQuery('loadPage', async () => ({ ready: true }))(
+		'actor',
+		{},
+	)
+	let reads = 0
+	const section = createPageQuery(
+		'loadProtectedSection',
+		async () => ({ version: ++reads }),
+		{ staleTime: 60_000, freshAuthorization: true },
+	)('actor', {})
+	cache.setQueryData(section.queryKey, { version: 0 })
+
+	await loadPageQuery(cache, page, false, { sections: [section] })
+
+	expect(reads).toBe(1)
+	expect(cache.getQueryData(section.queryKey)).toEqual({ version: 1 })
 })

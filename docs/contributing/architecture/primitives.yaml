@@ -58,6 +58,19 @@ primitives:
       - docs/contributing/decisions/0012-universal-layer.md
       - docs/contributing/decisions/0028-list-detail-expand.md
 
+  - id: page-sections
+    group: surfaces
+    name: Server-rendered page sections
+    summary:
+      TanStack Query reads started in route loaders and streamed through
+      PageSection with size-matched placeholders.
+    code:
+      - packages/worker/start/page-query.ts
+      - packages/worker/start/components/page-section.tsx
+    docs:
+      - docs/contributing/app-performance.md
+    adrs: []
+
   - id: desktop-shell
     group: surfaces
     name: Native desktop shell

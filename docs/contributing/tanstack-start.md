@@ -62,13 +62,12 @@ account's data into a previous account's mounted document.
 
 The
 [Overview route](../../packages/worker/start/routes/_app.@{$orgSlug}_.-.overview.tsx)
-starts the independent billing and skill metrics reads in the browser without
-waiting for `loadOrgOverview`. The route loader awaits only `loadOrgOverview`,
-which supplies repositories, upcoming jobs, and the execution summary, charts,
-and recent runs. The server loader does not start the billing or skill metrics
-reads. The mounted
+starts billing and skill metrics alongside `loadOrgOverview` through
+`loadPageQuery` sections. The loader awaits the page read and up to the
+request's render budget for sections; any still-pending query streams through
+Query hydration. The mounted
 [`WorkspaceOverview`](../../packages/worker/start/pages/workspace-overview.tsx)
-can display the core data while billing and skills load or retry independently.
+renders each section with `PageSection` and a same-size placeholder.
 
 The
 [Overview server functions](../../packages/worker/start/server/org-management.ts)
@@ -77,9 +76,9 @@ return not-found when the viewer has no workspace role. The main read
 before loading run history. When that check denies access, the page shows an
 access notice instead of the run history. The
 [billing summary loader](../../packages/worker/src/app/handlers/org-usage.ts)
-checks `billing:read` after the workspace role check. It returns a null summary
-if billing access is denied or there is no summary for the resolved billing
-account. The page omits the billing section for a null summary.
+checks `billing:read` after the workspace role check. The awaited overview read
+also supplies the permission flag; the billing section is omitted when access is
+denied and shows its empty state if no billing summary is available.
 
 ## Writes
 

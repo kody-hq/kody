@@ -23,6 +23,36 @@ export type RouteMeasurement = {
 	events: Array<ProbeEvent>
 }
 
+export type LayoutShiftEntry = {
+	value: number
+	startTime: number
+	hadRecentInput: boolean
+}
+
+export function sessionWindowMaxCls(entries: ReadonlyArray<LayoutShiftEntry>) {
+	let max = 0
+	let current = 0
+	let first = 0
+	let previous = 0
+	for (const entry of [...entries]
+		.filter((item) => !item.hadRecentInput)
+		.sort((a, b) => a.startTime - b.startTime)) {
+		if (
+			current &&
+			entry.startTime - previous < 1_000 &&
+			entry.startTime - first < 5_000
+		) {
+			current += entry.value
+		} else {
+			current = entry.value
+			first = entry.startTime
+		}
+		previous = entry.startTime
+		max = Math.max(max, current)
+	}
+	return max
+}
+
 const isD1 = (event: ProbeEvent) => event.binding.endsWith('_DB')
 
 /**

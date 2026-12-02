@@ -25,18 +25,12 @@ import { surfaceLabel } from './account-activity-shared.ts'
 
 export function WorkspaceCharts({
 	charts,
-	billing,
 	base,
 }: {
-	/** Null when the viewer can't read run history; only billing renders. */
+	/** Null when the viewer can't read run history. */
 	charts: WorkspaceRunCharts | null
-	billing: WorkspaceBilling | null
 	base: string
 }) {
-	const spend = billing?.whereItWent
-	const spendRows = [...(spend?.rows ?? [])]
-		.filter((row) => row.creditsMicroUsd > 0)
-		.sort((a, b) => b.creditsMicroUsd - a.creditsMicroUsd)
 	const series = [
 		{
 			label: 'Success',
@@ -120,108 +114,149 @@ export function WorkspaceCharts({
 					</section>
 				</>
 			) : null}
-			{billing && spend ? (
-				<section
-					css={{ ...panelCss, gridColumn: '1 / -1' }}
-					aria-labelledby="credits-by-package"
-				>
-					<div css={headerCss}>
-						<h2 id="credits-by-package" css={headingCss}>
-							{renderIcon('wallet')} Credits spent by package
-						</h2>
-						<SiteLink css={moreCss} href={`${base}/usage`}>
-							Usage & billing
-						</SiteLink>
-					</div>
-					<div css={billingGridCss}>
-						<div css={spendColumnCss}>
-							{spendRows.length > 0 ? (
-								<p css={noteCss}>
-									{spend.month} ·{' '}
-									{formatOnCreditsMicroUsd(spend.totalCreditsMicroUsd)} beyond
-									included usage
-								</p>
-							) : null}
-							{spendRows.length ? (
-								<WorkspaceRankingChart
-									id="workspace-credit-spend"
-									currency
-									ariaLabel="Credits spent beyond included usage by package in US dollars"
-									rows={spendRows.slice(0, 5).map((row) => ({
-										key: row.packageId || 'ad-hoc',
-										label: row.name,
-										value: row.creditsMicroUsd / 1_000_000,
-										href: row.href ?? `${base}/usage`,
-									}))}
-								/>
-							) : (
-								<p css={emptyCss}>
-									No credits spent beyond included usage this month.
-								</p>
-							)}
-							{spendRows.length > 5 ? (
-								<SiteLink css={moreCss} href={`${base}/usage`}>
-									View all {spendRows.length} sources
-								</SiteLink>
-							) : null}
-						</div>
-						<div
-							css={{ display: 'grid', gap: spacing.sm, alignContent: 'start' }}
-						>
-							{billing.includedCompute.map((meter) => (
-								<div key={meter.resource} css={spendColumnCss}>
-									<div css={labelCss}>
-										<span>{meter.label}</span>
-										<span>
-											{meter.current.toLocaleString('en-US')}
-											{!meter.informational
-												? ` / ${meter.include.toLocaleString('en-US')}`
-												: ''}
-										</span>
-									</div>
-									{!meter.informational ? (
-										<div
-											role="meter"
-											aria-label={`${meter.label}, monthly included usage`}
-											aria-valuemin={0}
-											aria-valuemax={Math.max(meter.include, meter.current, 1)}
-											aria-valuenow={meter.current}
-											aria-valuetext={`${meter.current} used, ${meter.include} included`}
-											css={trackCss}
-										>
-											<span
-												css={{
-													...fillCss,
-													width: `${Math.max(0, Math.min(100, meter.barPercent))}%`,
-													background:
-														meter.tone === 'attention'
-															? chartColor.amber
-															: chartColor.emerald,
-												}}
-											/>
-										</div>
-									) : null}
-									<p css={noteCss}>{meter.status}</p>
-								</div>
-							))}
-							{billing.creditsAlarm ? (
-								<SiteLink
-									href={`${base}/usage#credits`}
-									css={{
-										...barLinkCss,
-										borderLeft: `3px solid ${chartColor.amber}`,
-										paddingLeft: spacing.md,
-									}}
-								>
-									<strong>{billing.creditsAlarm.title}</strong>
-									<span css={mutedCss}>{billing.creditsAlarm.body}</span>
-								</SiteLink>
-							) : null}
-						</div>
-					</div>
-				</section>
-			) : null}
 		</div>
+	)
+}
+
+export function WorkspaceBillingPanel({
+	billing,
+	base,
+}: {
+	billing: WorkspaceBilling | null
+	base: string
+}) {
+	const spend = billing?.whereItWent
+	const spendRows = [...(spend?.rows ?? [])]
+		.filter((row) => row.creditsMicroUsd > 0)
+		.sort((a, b) => b.creditsMicroUsd - a.creditsMicroUsd)
+	return (
+		<section
+			css={{ ...panelCss, gridColumn: '1 / -1', height: '100%' }}
+			aria-labelledby="credits-by-package"
+		>
+			<div css={headerCss}>
+				<h2 id="credits-by-package" css={headingCss}>
+					{renderIcon('wallet')} Credits spent by package
+				</h2>
+				<SiteLink css={moreCss} href={`${base}/usage`}>
+					Usage & billing
+				</SiteLink>
+			</div>
+			<div css={billingGridCss}>
+				<div css={spendColumnCss}>
+					{spendRows.length > 0 ? (
+						<p css={noteCss}>
+							{spend?.month} ·{' '}
+							{formatOnCreditsMicroUsd(spend?.totalCreditsMicroUsd ?? 0)} beyond
+							included usage
+						</p>
+					) : null}
+					{spendRows.length ? (
+						<WorkspaceRankingChart
+							id="workspace-credit-spend"
+							currency
+							ariaLabel="Credits spent beyond included usage by package in US dollars"
+							rows={spendRows.slice(0, 5).map((row) => ({
+								key: row.packageId || 'ad-hoc',
+								label: row.name,
+								value: row.creditsMicroUsd / 1_000_000,
+								href: row.href ?? `${base}/usage`,
+							}))}
+						/>
+					) : (
+						<p css={emptyCss}>
+							No credits spent beyond included usage this month.
+						</p>
+					)}
+					{spendRows.length > 5 ? (
+						<SiteLink css={moreCss} href={`${base}/usage`}>
+							View all {spendRows.length} sources
+						</SiteLink>
+					) : null}
+				</div>
+				<div css={{ display: 'grid', gap: spacing.sm, alignContent: 'start' }}>
+					{(billing?.includedCompute ?? []).map((meter) => (
+						<div key={meter.resource} css={spendColumnCss}>
+							<div css={labelCss}>
+								<span>{meter.label}</span>
+								<span>
+									{meter.current.toLocaleString('en-US')}
+									{!meter.informational
+										? ` / ${meter.include.toLocaleString('en-US')}`
+										: ''}
+								</span>
+							</div>
+							{!meter.informational ? (
+								<div
+									role="meter"
+									aria-label={`${meter.label}, monthly included usage`}
+									aria-valuemin={0}
+									aria-valuemax={Math.max(meter.include, meter.current, 1)}
+									aria-valuenow={meter.current}
+									aria-valuetext={`${meter.current} used, ${meter.include} included`}
+									css={trackCss}
+								>
+									<span
+										css={{
+											...fillCss,
+											width: `${Math.max(0, Math.min(100, meter.barPercent))}%`,
+											background:
+												meter.tone === 'attention'
+													? chartColor.amber
+													: chartColor.emerald,
+										}}
+									/>
+								</div>
+							) : null}
+							<p css={noteCss}>{meter.status}</p>
+						</div>
+					))}
+					{billing?.creditsAlarm ? (
+						<SiteLink
+							href={`${base}/usage#credits`}
+							css={{
+								...barLinkCss,
+								borderLeft: `3px solid ${chartColor.amber}`,
+								paddingLeft: spacing.md,
+							}}
+						>
+							<strong>{billing.creditsAlarm.title}</strong>
+							<span css={mutedCss}>{billing.creditsAlarm.body}</span>
+						</SiteLink>
+					) : null}
+				</div>
+			</div>
+		</section>
+	)
+}
+
+export function WorkspaceBillingPlaceholder() {
+	return (
+		<section
+			css={{ ...panelCss, gridColumn: '1 / -1', height: '100%' }}
+			aria-label="Credits spent by package"
+		>
+			<div css={headerCss}>
+				<h2 css={headingCss}>
+					{renderIcon('wallet')} Credits spent by package
+				</h2>
+				<span css={moreCss}>Usage &amp; billing</span>
+			</div>
+			<div css={billingGridCss} aria-hidden="true">
+				<div css={{ ...spendColumnCss, minHeight: '12rem' }}>
+					<div css={placeholderBarCss} />
+					<div css={{ ...placeholderBarCss, width: '70%', height: '7rem' }} />
+				</div>
+				<div css={{ display: 'grid', gap: spacing.sm, alignContent: 'start' }}>
+					<div css={{ ...spendColumnCss, minHeight: '4rem' }}>
+						<div css={placeholderBarCss} />
+					</div>
+					<div css={{ ...spendColumnCss, minHeight: '4rem' }}>
+						<div css={placeholderBarCss} />
+					</div>
+				</div>
+			</div>
+		</section>
 	)
 }
 
@@ -230,6 +265,11 @@ const gridCss: CSSObject = {
 	gridTemplateColumns: 'minmax(0, 1.5fr) minmax(0, 1fr)',
 	gap: spacing.lg,
 	'@media (max-width: 1100px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
+}
+const placeholderBarCss: CSSObject = {
+	height: '0.75rem',
+	borderRadius: '999px',
+	background: colors.borderSubtle,
 }
 const panelCss = dashboardPanelCss
 const headerCss = dashboardHeaderCss

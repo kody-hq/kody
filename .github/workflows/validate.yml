@@ -731,6 +731,8 @@ jobs:
       # crash signature — genuine test failures never retry.
       # E2E_SHARD is an Nx env input; cached shards restore blob-report.
       - name: 🎭 Playwright E2E
+        env:
+          VITE_KODY_PERF_PROBE: '1'
         run: |
           # No pipefail: the runner's implicit `bash -e` would abort on the
           # failing pipeline before the flake check; PIPESTATUS captures the

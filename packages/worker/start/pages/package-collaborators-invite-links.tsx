@@ -1,13 +1,15 @@
 /** @jsxImportSource @emotion/react */
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
-import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { useState, type FormEvent } from 'react'
 import { useInviteHandoff } from '../use-invite-handoff.ts'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-	loadPackageInviteLinks,
+	useMutation,
+	useQueryClient,
+	type QueryKey,
+} from '@tanstack/react-query'
+import {
 	createPackageInviteLink,
 	revokePackageInviteLink,
 } from '#start/server/invite-links'
@@ -76,11 +78,14 @@ export function PackageInviteLinksPanel(props: {
 	orgSlug: string
 	personal: boolean
 	actorKey: string | null
+	links: Array<ScopedInviteLinkView>
+	queryKey: QueryKey
 }) {
+	const { actorKey, ...panelProps } = props
 	return (
 		<PackageInviteLinksContent
 			key={JSON.stringify([props.actorKey, props.username, props.kodyId])}
-			{...props}
+			{...panelProps}
 		/>
 	)
 }
@@ -89,34 +94,23 @@ function PackageInviteLinksContent({
 	kodyId,
 	orgSlug,
 	personal,
-	actorKey,
+	links,
+	queryKey,
 }: {
 	username: string
 	kodyId: string
 	orgSlug: string
 	personal: boolean
-	actorKey: string | null
+	links: Array<ScopedInviteLinkView>
+	queryKey: QueryKey
 }) {
 	const client = useQueryClient()
 	const capture = useSubmitterScope()
 	const page = { username, kodyId }
-	const queryKey = ['packageInviteLinks', actorKey, page] as const
-	const query = useQuery({
-		queryKey,
-		meta: { actorKey },
-		queryFn: async ({ signal }) => {
-			const result = await loadPackageInviteLinks({ data: page, signal })
-			return result.links
-		},
-		staleTime: 0,
-		retry: false,
-	})
-	const links = query.data ?? []
-	const loadError = query.error?.message
 	const [preset, setPreset] = useState<PackageCollaboratorPreset>('use')
 	const [maxUses, setMaxUses] = useState('1')
 	const [expiresInDays, setExpiresInDays] = useState('7')
-	const [created, setCreated] = useInviteHandoff<CreatedLink>(query.data)
+	const [created, setCreated] = useInviteHandoff<CreatedLink>(links)
 	const [feedback, setFeedback] = useState<UiFeedback | null>(() =>
 		createUiFeedback(null, 'info'),
 	)
@@ -373,19 +367,41 @@ function PackageInviteLinksContent({
 					</Button>
 				</div>
 			) : null}
-			{loadError ? (
-				<p role="alert" css={errorCss}>
-					{loadError}
-				</p>
-			) : query.isPending ? (
-				<LoadingIndicator label="Loading invite links…" />
-			) : links.length > 0 ? (
+			{links.length > 0 ? (
 				<ul css={listCss} data-testid="package-invite-links">
 					{links.map(renderLink)}
 				</ul>
 			) : (
 				<p css={mutedCopyCss}>No active invite links.</p>
 			)}
+		</AccountManagementPanel>
+	)
+}
+
+export function PackageInviteLinksPlaceholder() {
+	return (
+		<AccountManagementPanel
+			title="Share with a link"
+			description="Anyone who accepts the link gets this access to the package."
+		>
+			<div
+				css={{
+					display: 'grid',
+					gap: spacing.md,
+					'& > span': {
+						height: '2.5rem',
+						borderRadius: radius.card,
+						background: colors.borderSubtle,
+					},
+				}}
+				aria-hidden="true"
+			>
+				<span />
+				<span />
+				<span css={{ width: '45%' }} />
+				<span css={{ height: '3rem', width: '12rem' }} />
+				<span css={{ height: '5rem' }} />
+			</div>
 		</AccountManagementPanel>
 	)
 }

@@ -9,8 +9,10 @@ import {
 	type UseSuspenseQueryOptions,
 	type UseQueryOptions,
 } from '@tanstack/react-query'
-import { isNotFound } from '@tanstack/react-router'
+import { isNotFound, type AnyRoute } from '@tanstack/react-router'
+import { createIsomorphicFn } from '@tanstack/react-start'
 import type { ResolvedDocumentHead } from '#universal/document-head.ts'
+import { getRequestContext } from '#worker/request-context.ts'
 
 export type PageQueryPolicy<TInput = unknown> = {
 	/** How long Query considers the data fresh. */
@@ -20,12 +22,41 @@ export type PageQueryPolicy<TInput = unknown> = {
 	freshAuthorization?: boolean | ((input: TInput) => boolean)
 }
 
+type PageSectionQueryOptions = Pick<
+	FetchQueryOptions<unknown, Error, unknown, QueryKey>,
+	'queryKey' | 'meta'
+>
+
 /**
  * How recently a permission-sensitive read must have been sent to the server
  * for a navigation to accept it. Covers the gap between hovering a link and
  * clicking it, so the hover's read is the click's read.
  */
 export const freshAuthorizationWindowMs = 5_000
+export const pageRenderBudgetMs = { app: 1_000, marketing: 300 }
+
+const pageReadStartedAt = createIsomorphicFn()
+	.client(() => Date.now())
+	.server(() => getRequestContext()?.receivedAt ?? Date.now())
+
+const forcePageSectionsToStream = createIsomorphicFn()
+	.client(() => false)
+	.server(
+		() =>
+			import.meta.env.DEV &&
+			import.meta.env.VITE_KODY_PERF_PROBE === '1' &&
+			getRequestContext()?.request.headers.get('x-kody-perf-stream') === '1',
+	)
+
+const recordStreamedQuery = createIsomorphicFn()
+	.client((_queryKey: QueryKey) => {})
+	.server((queryKey: QueryKey) => {
+		getRequestContext()?.serverTiming.push({
+			name: 'streamed',
+			durationMs: 0,
+			desc: String(queryKey[2] ?? ''),
+		})
+	})
 
 type ReadTimes = {
 	/** When the read now in flight was sent. */
@@ -193,8 +224,65 @@ export async function loadPageQuery<
 	client: QueryClient,
 	options: FetchQueryOptions<TData, Error, TData, TKey>,
 	preload: boolean,
+	pageOptions: {
+		sections?: ReadonlyArray<PageSectionQueryOptions>
+		route?: AnyRoute
+	} = {},
 ) {
-	const data = await ensurePageQuery(client, options, preload)
+	const startedAt = pageReadStartedAt()
+	const sections = pageOptions.sections ?? []
+	const sectionReads = sections.map((section) =>
+		ensurePageQuery(client, section, preload).then(
+			() => undefined,
+			() => undefined,
+		),
+	)
+	const sectionSettled = Promise.all(sectionReads).then(() => true)
+	const marketing =
+		(
+			pageOptions.route?.options.staticData as
+				| { anonymousDocumentCache?: string }
+				| undefined
+		)?.anonymousDocumentCache === 'marketing'
+	const budgetMs = forcePageSectionsToStream()
+		? 0
+		: marketing
+			? pageRenderBudgetMs.marketing
+			: pageRenderBudgetMs.app
+	const deadline = startedAt + budgetMs
+	const dataPromise = ensurePageQuery(client, options, preload)
+	if (sections.length > 0) {
+		let timeout: ReturnType<typeof setTimeout> | undefined
+		try {
+			await Promise.all([
+				dataPromise,
+				Promise.race([
+					sectionSettled,
+					new Promise<void>((resolve) => {
+						timeout = setTimeout(
+							() => {
+								for (const section of sections) {
+									if (
+										client.getQueryState(section.queryKey)?.fetchStatus ===
+										'fetching'
+									) {
+										recordStreamedQuery(section.queryKey)
+									}
+								}
+								resolve()
+							},
+							Math.max(0, deadline - Date.now()),
+						)
+					}),
+				]),
+			])
+		} finally {
+			if (timeout) clearTimeout(timeout)
+		}
+	} else {
+		await dataPromise
+	}
+	const data = await dataPromise
 	const head = ('head' in data ? data.head : undefined) as
 		| ResolvedDocumentHead
 		| undefined

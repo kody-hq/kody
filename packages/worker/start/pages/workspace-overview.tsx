@@ -1,11 +1,9 @@
 /** @jsxImportSource @emotion/react */
 import { Stack } from '../components/layout.tsx'
-import { SkillMetricsPanel } from './skill-metrics.tsx'
-import type { SkillMetrics } from '#universal/skill-metrics.ts'
 import { EntityExplainer, resolveEntityExplainer } from './entity-explainer.tsx'
 import { WorkspaceCharts } from './workspace-charts.tsx'
-import type { WorkspaceBilling } from '#universal/workspace-charts.ts'
 import type { CSSObject } from '@emotion/react'
+import type { ReactNode } from 'react'
 import type {
 	OverviewRunHistory,
 	OverviewUpcomingJob,
@@ -13,7 +11,6 @@ import type {
 import type { PublicProfilePackageItem } from '#universal/community-public-types.ts'
 import { AccountManagementShell } from './account-management-components.tsx'
 import { SiteLink } from '../components/site-link.tsx'
-import { Button } from '../components/button.tsx'
 import { RunHistoryAccessNotice } from '../components/run-history-access-notice.tsx'
 import { formatTimestamp } from '../components/local-timestamp.tsx'
 import { renderIcon } from '../components/icon.tsx'
@@ -37,26 +34,17 @@ type OverviewData = {
 	slug: string
 	repositories: Array<PublicProfilePackageItem>
 	upcomingJobs: Array<OverviewUpcomingJob>
+	canReadBilling: boolean
 }
 
-/**
- * Render the core overview without waiting for billing or skills data.
- * Undefined means the card has no data yet; `cardErrors` carries retry
- * actions. A null billing result omits billing content.
- */
 export function WorkspaceOverview({
 	data,
-	billing,
-	skillMetrics,
-	cardErrors,
+	billingSection,
+	skillsSection,
 }: {
 	data: OverviewData
-	billing: WorkspaceBilling | null | undefined
-	skillMetrics: SkillMetrics | undefined
-	cardErrors?: {
-		billing?: { retry: () => void }
-		skills?: { retry: () => void }
-	}
+	billingSection: ReactNode
+	skillsSection: ReactNode
 }) {
 	const explainer = resolveEntityExplainer('overview')
 	const base = `/@${encodeURIComponent(data.slug)}/-`
@@ -143,14 +131,8 @@ export function WorkspaceOverview({
 					<RunHistoryAccessNotice orgSlug={data.slug} />
 				)}
 
-				{cardErrors?.billing ? (
-					<OverviewCardError label="Billing" retry={cardErrors.billing.retry} />
-				) : null}
-				<WorkspaceCharts
-					charts={runHistory?.charts ?? null}
-					billing={billing ?? null}
-					base={base}
-				/>
+				<WorkspaceCharts charts={runHistory?.charts ?? null} base={base} />
+				{data.canReadBilling ? billingSection : null}
 				<div css={columnsCss}>
 					<div css={stackCss}>
 						<section css={panelCss} aria-labelledby="recent-repositories">
@@ -253,22 +235,7 @@ export function WorkspaceOverview({
 							},
 						}}
 					>
-						{skillMetrics ? (
-							<SkillMetricsPanel
-								metrics={skillMetrics}
-								href={`${base}/skills`}
-								compact
-							/>
-						) : cardErrors?.skills ? (
-							<OverviewCardError
-								label="Skill reads"
-								retry={cardErrors.skills.retry}
-							/>
-						) : (
-							<section css={panelCss} aria-label="Skill reads" aria-busy="true">
-								<p css={emptyCss}>Loading skill reads…</p>
-							</section>
-						)}
+						{skillsSection}
 						<section css={panelCss} aria-labelledby="upcoming-jobs">
 							<div css={panelHeaderCss}>
 								<h2 id="upcoming-jobs" css={headingCss}>
@@ -411,23 +378,4 @@ const emptyCss: CSSObject = {
 	fontSize: '0.875rem',
 	color: colors.textMuted,
 	'& p': { margin: `0 0 ${spacing.sm}` },
-}
-
-function OverviewCardError({
-	label,
-	retry,
-}: {
-	label: string
-	retry: () => void
-}) {
-	return (
-		<section css={panelCss} aria-label={label} role="alert">
-			<p css={emptyCss}>
-				{label} could not load.{' '}
-				<Button type="button" variant="ghost" size="xs" onClick={retry}>
-					Try again
-				</Button>
-			</p>
-		</section>
-	)
 }

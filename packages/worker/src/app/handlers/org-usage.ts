@@ -166,6 +166,19 @@ export async function loadOrgUsagePageResult(input: {
 	return { kind: 'data' as const, payload }
 }
 
+export async function canReadOrgBilling(input: {
+	orgSlug: string
+	env: Env
+	user: AuthenticatedAppUser
+}) {
+	return (
+		await resolveOrgUsageAccess({
+			...input,
+			permission: 'billing:read',
+		})
+	).ok
+}
+
 /** The Overview billing card, or null when the viewer lacks `billing:read`. */
 export async function loadOrgBillingSummary(input: {
 	env: Env

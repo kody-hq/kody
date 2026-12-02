@@ -91,7 +91,10 @@ function armTestimonialsEnhance(fade: HTMLElement, signal: AbortSignal) {
 	const root = marquee instanceof HTMLElement ? marquee : fade
 
 	if (typeof matchMedia === 'function') {
-		if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+		if (
+			matchMedia('(prefers-reduced-motion: reduce)').matches ||
+			root.getBoundingClientRect().top < window.innerHeight
+		) {
 			armTestimonialsPager(root, signal)
 			return
 		}
