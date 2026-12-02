@@ -756,6 +756,7 @@ jobs:
           npm run sentry:upload-sourcemaps
 
       - name: 🌱 Seed preview test data
+        id: seed
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -796,6 +797,7 @@ jobs:
           if [ -n "$team_org" ]; then
             team_args+=(--team-org "$team_org")
           fi
+          echo "first_party_packages=$(node tools/preview-seed-flags.ts --labels "$labels_json" --first-party-packages)" >> "$GITHUB_OUTPUT"
           # Always a second non-admin account; the team org (seed user Owner,
           # second account Member, one team) only with preview-seed:team-org.
           node tools/seed-test-data.ts --remote --config "$WRANGLER_CONFIG" --email me@kentcdodds.com --password ilikecode --member-email preview-member@example.com --plan "$seed_plan" "${team_args[@]}" "${flag_args[@]}"
@@ -948,6 +950,13 @@ jobs:
       - name: ✅ Mark preview healthy
         id: preview_healthy
         run: echo "ok=true" >> "$GITHUB_OUTPUT"
+
+      - name:
+          📦 Install first-party packages (preview-seed:first-party-packages)
+        if: steps.seed.outputs.first_party_packages == 'true'
+        env:
+          PREVIEW_ORIGIN: ${{ steps.deploy_preview.outputs.url }}
+        run: node tools/preview-seed-first-party-packages.ts
 
       - name: 🩺 Healthcheck API worker (preview)
         shell: bash
