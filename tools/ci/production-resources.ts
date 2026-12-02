@@ -704,7 +704,7 @@ async function ensureProductionResources(options: CliOptions) {
 		name: bindings.repoSessionBlobsBucketName,
 		dryRun: options.dryRun,
 	})
-	ensureR2BucketLifecycle({
+	await ensureR2BucketLifecycle({
 		name: repoSessionBlobs.name,
 		policy: packageRunStagingLifecyclePolicy,
 		dryRun: options.dryRun,
@@ -717,7 +717,7 @@ async function ensureProductionResources(options: CliOptions) {
 		name: bindings.packageWasmBucketName,
 		dryRun: options.dryRun,
 	})
-	ensureR2BucketLifecycle({
+	await ensureR2BucketLifecycle({
 		name: packageWasm.name,
 		policy: packageWasmStagingLifecyclePolicy,
 		dryRun: options.dryRun,

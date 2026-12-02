@@ -544,16 +544,16 @@ test('writeGeneratedWranglerConfig expands DR_D1_PACED_SOURCES with live D1 UUID
 	])
 })
 
-test('ensureR2BucketLifecycle dry-run returns the policy without calling Wrangler', () => {
+test('ensureR2BucketLifecycle dry-run returns the policy without calling Wrangler', async () => {
 	consoleError.mockImplementation(() => {})
 	const policy = {
 		rules: [
 			{ id: 'expire-example', enabled: true, conditions: { prefix: 'v1/' } },
 		],
 	}
-	expect(
+	await expect(
 		ensureR2BucketLifecycle({ name: 'kody-nx-cache', policy, dryRun: true }),
-	).toEqual({ name: 'kody-nx-cache', policy })
+	).resolves.toEqual({ name: 'kody-nx-cache', policy })
 	expect(consoleError).toHaveBeenCalledWith(
 		'[dry-run] set R2 lifecycle for kody-nx-cache',
 	)
@@ -570,7 +570,11 @@ test('Queue and Email Sending subscription ensure creates and reconciles Cloudfl
 		name: 'kody-email-delivery',
 		fetcher: queueFetch,
 	})
-	expect(queue).toEqual({ id: 'queue-1', name: 'kody-email-delivery' })
+	expect(queue).toEqual({
+		id: 'queue-1',
+		name: 'kody-email-delivery',
+		created: true,
+	})
 	expect(queueFetch).toHaveBeenNthCalledWith(
 		2,
 		`${accountApi}/queues`,
@@ -590,7 +594,11 @@ test('Queue and Email Sending subscription ensure creates and reconciles Cloudfl
 			],
 			fetcher: reusedQueueFetch,
 		}),
-	).resolves.toEqual({ id: 'queue-existing', name: 'kody-email-delivery' })
+	).resolves.toEqual({
+		id: 'queue-existing',
+		name: 'kody-email-delivery',
+		created: false,
+	})
 	expect(reusedQueueFetch).not.toHaveBeenCalled()
 
 	const subscriptionArgs = {
@@ -772,7 +780,7 @@ test('ensureArtifactsNamespace creates when missing and deleteArtifactsNamespace
 			namespace: 'kody-pr-42',
 			fetcher: ensureFetcher,
 		}),
-	).resolves.toEqual({ namespace: 'kody-pr-42' })
+	).resolves.toEqual({ namespace: 'kody-pr-42', created: true })
 	expect(ensureFetcher).toHaveBeenNthCalledWith(
 		2,
 		`${accountApi}/artifacts/namespaces`,

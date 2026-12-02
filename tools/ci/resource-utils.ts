@@ -358,7 +358,7 @@ export async function ensureArtifactsNamespace(input: {
 }) {
 	if (input.dryRun) {
 		console.error(`[dry-run] ensure Artifacts namespace: ${input.namespace}`)
-		return { namespace: input.namespace }
+		return { namespace: input.namespace, created: false }
 	}
 	try {
 		const existing = await cloudflareApiRequest<ArtifactsNamespaceInfo>({
@@ -368,7 +368,7 @@ export async function ensureArtifactsNamespace(input: {
 		})
 		if (existing.result?.namespace) {
 			console.error(`Artifacts namespace exists: ${existing.result.namespace}`)
-			return { namespace: existing.result.namespace }
+			return { namespace: existing.result.namespace, created: false }
 		}
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error)
@@ -391,15 +391,18 @@ export async function ensureArtifactsNamespace(input: {
 		})
 		const name = created.result?.namespace ?? input.namespace
 		console.error(`Created Artifacts namespace: ${name}`)
-		return { namespace: name }
+		return { namespace: name, created: true }
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error)
 		if (isArtifactsNamespaceActivationInProgressMessage(message)) {
-			return waitForArtifactsNamespaceActivation(input)
+			return {
+				...(await waitForArtifactsNamespaceActivation(input)),
+				created: true,
+			}
 		}
 		if (isArtifactsNamespaceAlreadyExistsMessage(message)) {
 			console.error(`Artifacts namespace exists: ${input.namespace}`)
-			return { namespace: input.namespace }
+			return { namespace: input.namespace, created: false }
 		}
 		throw new CloudflareResourceError(
 			'artifacts',
@@ -646,7 +649,8 @@ export function runWrangler(args: Array<string>, options?: WranglerRunOptions) {
 type WranglerRetryInput = {
 	input?: string
 	quiet?: boolean
-	timeoutMs?: number
+	/** Per-attempt cap. `null` runs each attempt without one. */
+	timeoutMs?: number | null
 	expectedFailure?: (output: string) => boolean
 	sleep?: (ms: number) => Promise<void>
 	maxAttempts?: number
@@ -663,7 +667,8 @@ export async function runWranglerWithRetry(
 	const wait = options?.sleep ?? sleep
 	const now = options?.now ?? Date.now
 	const run = options?.run ?? runWrangler
-	const timeoutMs = options?.timeoutMs ?? 30_000
+	const timeoutMs =
+		options?.timeoutMs === null ? undefined : (options?.timeoutMs ?? 30_000)
 	let lastResult = run(args, {
 		input: options?.input,
 		quiet: options?.quiet,
@@ -777,18 +782,18 @@ export async function ensureD1Database(input: {
 }) {
 	if (input.dryRun) {
 		console.error(`[dry-run] ensure D1 database: ${input.name}`)
-		return { name: input.name, id: `dry-run-${input.name}` }
+		return { name: input.name, id: `dry-run-${input.name}`, created: false }
 	}
 
 	const list = input.list ?? listD1Databases
-	const databases = list()
+	const databases = await listWithRetry(list, input.sleep)
 	if (input.configuredId) {
 		const byId = databases.find(
 			(entry) => entry.uuid === input.configuredId && entry.uuid,
 		)
 		if (byId) {
 			console.error(`D1 database exists by id: ${byId.name} (${byId.uuid})`)
-			return { name: byId.name, id: byId.uuid }
+			return { name: byId.name, id: byId.uuid, created: false }
 		}
 	}
 	const byName = databases.find(
@@ -796,7 +801,7 @@ export async function ensureD1Database(input: {
 	)
 	if (byName) {
 		console.error(`D1 database exists by name: ${input.name} (${byName.uuid})`)
-		return { name: byName.name, id: byName.uuid }
+		return { name: byName.name, id: byName.uuid, created: false }
 	}
 
 	const args = ['d1', 'create', input.name]
@@ -821,7 +826,7 @@ export async function ensureD1Database(input: {
 		)
 	}
 
-	const listAttempts = alreadyExists ? 3 : 1
+	const listAttempts = 3
 	const wait = input.sleep ?? sleep
 	const listRetryDelayMs = input.listRetryDelayMs ?? 1_000
 	let found: D1DatabaseListEntry | undefined
@@ -842,7 +847,7 @@ export async function ensureD1Database(input: {
 	if (!found) {
 		const reason = alreadyExists
 			? `D1 database "${input.name}" already exists but could not be found via list after ${String(listAttempts)} attempts`
-			: `Created D1 database "${input.name}" but could not find it via list`
+			: `Created D1 database "${input.name}" but could not find it via list after ${String(listAttempts)} attempts`
 		throw new CloudflareResourceError(
 			'd1',
 			input.name,
@@ -852,7 +857,29 @@ export async function ensureD1Database(input: {
 	}
 
 	console.error(`Created D1 database: ${found.name} (${found.uuid})`)
-	return { name: found.name, id: found.uuid }
+	return { name: found.name, id: found.uuid, created: !alreadyExists }
+}
+
+/**
+ * Wrangler list calls are read-only, so any failure (usually a transient
+ * Cloudflare API error) is safe to retry.
+ */
+export async function listWithRetry<T>(
+	list: () => T,
+	wait: (ms: number) => Promise<void> = sleep,
+	maxAttempts = cloudflareApiRetryMaxAttempts,
+) {
+	for (let attempt = 1; ; attempt += 1) {
+		try {
+			return list()
+		} catch (error) {
+			if (attempt >= maxAttempts) throw error
+			console.error(
+				`Retrying list after: ${error instanceof Error ? error.message : String(error)} (attempt ${attempt + 1}/${maxAttempts})`,
+			)
+			await wait(cloudflareApiRetryBaseDelayMs * 2 ** (attempt - 1))
+		}
+	}
 }
 
 export function listKvNamespaces(): Array<KvNamespaceListEntry> {
@@ -964,10 +991,10 @@ export async function ensureR2Bucket({
 	deadlineMs?: number
 	now?: () => number
 	run?: typeof runWrangler
-}): Promise<{ name: string }> {
+}): Promise<{ name: string; created: boolean }> {
 	if (dryRun) {
 		console.error(`[dry-run] ensure R2 bucket: ${name}`)
-		return { name }
+		return { name, created: false }
 	}
 
 	const createResult = await runWranglerWithRetry(
@@ -983,14 +1010,14 @@ export async function ensureR2Bucket({
 	)
 	if (createResult.status === 0) {
 		console.error(`Created R2 bucket: ${name}`)
-		return { name }
+		return { name, created: true }
 	}
 
 	const output =
 		`${createResult.stdout}${createResult.stderr} ${createResult.errorMessage ?? ''}`.trim()
 	if (isR2BucketAlreadyExistsOutput(output)) {
 		console.error(`R2 bucket exists: ${name}`)
-		return { name }
+		return { name, created: false }
 	}
 
 	if (output) {
@@ -1045,15 +1072,19 @@ export const packageWasmStagingLifecyclePolicy: R2LifecyclePolicyDocument = {
 	],
 }
 
-export function ensureR2BucketLifecycle({
+export async function ensureR2BucketLifecycle({
 	name,
 	policy,
 	dryRun,
+	sleep: wait,
+	run,
 }: {
 	name: string
 	policy: R2LifecyclePolicyDocument
 	dryRun: boolean
-}): { name: string; policy: R2LifecyclePolicyDocument } {
+	sleep?: (ms: number) => Promise<void>
+	run?: typeof runWrangler
+}): Promise<{ name: string; policy: R2LifecyclePolicyDocument }> {
 	if (dryRun) {
 		console.error(`[dry-run] set R2 lifecycle for ${name}`)
 		return { name, policy }
@@ -1063,7 +1094,7 @@ export function ensureR2BucketLifecycle({
 	const policyPath = path.join(tempDir, 'lifecycle.json')
 	writeFileSync(policyPath, `${JSON.stringify(policy, null, '\t')}\n`)
 	try {
-		const result = runWrangler(
+		const result = await runWranglerWithRetry(
 			[
 				'r2',
 				'bucket',
@@ -1074,7 +1105,7 @@ export function ensureR2BucketLifecycle({
 				policyPath,
 				'--force',
 			],
-			{ quiet: true },
+			{ quiet: true, timeoutMs: null, sleep: wait, run },
 		)
 		if (result.status === 0) {
 			console.error(`Set R2 lifecycle for ${name}`)
@@ -2166,13 +2197,13 @@ export async function ensureCloudflareQueue(input: {
 }) {
 	if (input.dryRun) {
 		console.error(`[dry-run] ensure Queue: ${input.name}`)
-		return { id: `dry-run-${input.name}`, name: input.name }
+		return { id: `dry-run-${input.name}`, name: input.name, created: false }
 	}
 	const queues = input.existingQueues ?? (await listCloudflareQueues(input))
 	const existing = queues.find((queue) => queue.queue_name === input.name)
 	if (existing) {
 		console.error(`Queue exists: ${existing.queue_name} (${existing.queue_id})`)
-		return { id: existing.queue_id, name: existing.queue_name }
+		return { id: existing.queue_id, name: existing.queue_name, created: false }
 	}
 	try {
 		const payload = await cloudflareApiRequest<CloudflareQueue>({
@@ -2188,7 +2219,11 @@ export async function ensureCloudflareQueue(input: {
 		console.error(
 			`Created Queue: ${payload.result.queue_name} (${payload.result.queue_id})`,
 		)
-		return { id: payload.result.queue_id, name: payload.result.queue_name }
+		return {
+			id: payload.result.queue_id,
+			name: payload.result.queue_name,
+			created: true,
+		}
 	} catch (error) {
 		let refreshed: Array<CloudflareQueue>
 		try {
@@ -2207,7 +2242,7 @@ export async function ensureCloudflareQueue(input: {
 		console.error(
 			`Queue exists after create retry: ${created.queue_name} (${created.queue_id})`,
 		)
-		return { id: created.queue_id, name: created.queue_name }
+		return { id: created.queue_id, name: created.queue_name, created: false }
 	}
 }
 

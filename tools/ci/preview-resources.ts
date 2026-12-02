@@ -1,10 +1,17 @@
-import { readdirSync, statSync } from 'node:fs'
+import {
+	existsSync,
+	readdirSync,
+	readFileSync,
+	statSync,
+	writeFileSync,
+} from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import { defaultProductionEntryPath } from '../check-origin-production-exports.ts'
 import { isExecutedDirectly } from '../node-runtime.ts'
 import {
+	getCloudflareWorkerScriptExists,
 	inspectOriginProductionScriptState,
 	planOriginPreviewDeploy,
 	previewFleetScriptNames,
@@ -31,9 +38,9 @@ import {
 	listD1Databases,
 	listCloudflareQueues,
 	listKvNamespaces,
+	listWithRetry,
 	parseJsonc,
 	removeCloudflareQueueConsumers,
-	runWrangler,
 	runWranglerWithRetry,
 	truncateWithSuffix,
 	writeGeneratedWranglerConfig,
@@ -103,6 +110,18 @@ type CliOptions = {
 	outConfigPath: string
 	dryRun: boolean
 	d1Location?: string
+	createdRecordPath?: string
+	onlyCreatedPath?: string
+}
+
+export function readPreviewPathArg(
+	argv: Array<string>,
+	index: number,
+	flag: string,
+) {
+	const value = argv[index + 1]?.trim()
+	if (!value || value.startsWith('-')) fail(`Missing value for ${flag} <path>`)
+	return value
 }
 
 function parseArgs(argv: Array<string>): {
@@ -150,6 +169,24 @@ function parseArgs(argv: Array<string>): {
 			}
 			case '--dry-run': {
 				options.dryRun = true
+				break
+			}
+			case '--record-created': {
+				options.createdRecordPath = readPreviewPathArg(
+					argv,
+					index,
+					'--record-created',
+				)
+				index += 1
+				break
+			}
+			case '--only-created': {
+				options.onlyCreatedPath = readPreviewPathArg(
+					argv,
+					index,
+					'--only-created',
+				)
+				index += 1
 				break
 			}
 			default: {
@@ -336,7 +373,7 @@ export async function deletePreviewD1Database({
 	console.error(`Deleted D1 database: ${name}`)
 }
 
-function ensureKvNamespace({
+async function ensureKvNamespace({
 	title,
 	dryRun,
 }: {
@@ -345,30 +382,36 @@ function ensureKvNamespace({
 }) {
 	if (dryRun) {
 		console.error(`[dry-run] ensure KV namespace: ${title}`)
-		return { title, id: `dry-run-${title}` }
+		return { title, id: `dry-run-${title}`, created: false }
 	}
 
-	const existing = listKvNamespaces().find((ns) => ns.title === title)
+	const existing = (await listWithRetry(listKvNamespaces)).find(
+		(ns) => ns.title === title,
+	)
 	if (existing) {
 		console.error(`KV namespace exists: ${title} (${existing.id})`)
-		return { title, id: existing.id }
+		return { title, id: existing.id, created: false }
 	}
 
 	// If Wrangler prompts to update config, always answer "no".
-	const createResult = runWrangler(['kv', 'namespace', 'create', title], {
-		input: 'n\n',
-		quiet: true,
-	})
-	if (createResult.status !== 0) {
-		fail(`Failed to create KV namespace: ${title}`)
-	}
-
-	const created = listKvNamespaces().find((ns) => ns.title === title)
+	const createResult = await runWranglerWithRetry(
+		['kv', 'namespace', 'create', title],
+		{ input: 'n\n', quiet: true },
+	)
+	const created = (await listWithRetry(listKvNamespaces)).find(
+		(ns) => ns.title === title,
+	)
 	if (!created) {
-		fail(`Created KV namespace "${title}" but could not find it via list.`)
+		fail(
+			createResult.status === 0
+				? `Created KV namespace "${title}" but could not find it via list.`
+				: `Failed to create KV namespace: ${title}`,
+		)
 	}
+	// A failed create that still left the namespace (an earlier attempt landed)
+	// is not recorded as created, so a failed-deploy cleanup keeps it.
 	console.error(`Created KV namespace: ${title} (${created.id})`)
-	return { title, id: created.id }
+	return { title, id: created.id, created: createResult.status === 0 }
 }
 
 export async function deletePreviewKvNamespace({
@@ -578,6 +621,78 @@ export function setPreviewVectorizeIndexName(
 	entry.index_name = indexName
 }
 
+/**
+ * Resources one `ensure` created, keyed like cleanup's resource labels
+ * (`d1 <name>`, `worker <name>`, ...). Written after every creation so a
+ * failed run's cleanup deletes only what this run added, never resources an
+ * earlier deploy created that are still serving.
+ */
+export type PreviewCreatedRecord = {
+	workerName: string
+	created: Array<string>
+}
+
+export function createPreviewCreatedRecorder(input: {
+	workerName: string
+	path?: string
+}) {
+	const record: PreviewCreatedRecord = {
+		workerName: input.workerName,
+		created: [],
+	}
+	const write = () => {
+		if (input.path)
+			writeFileSync(input.path, `${JSON.stringify(record, null, '\t')}\n`)
+	}
+	write()
+	return {
+		record,
+		add(kind: string, name: string, created: boolean) {
+			if (!created) return
+			record.created.push(`${kind} ${name}`)
+			write()
+		},
+	}
+}
+
+/**
+ * A Worker missing now is one this run's deploy creates. Each script is
+ * probed on its own: the fleet classifier only looks at origin, platform and
+ * runtime, and a jobs or mock Worker can outlive a half-deployed fleet.
+ */
+export async function recordCreatedPreviewWorkers(input: {
+	workerName: string
+	recorder: Pick<ReturnType<typeof createPreviewCreatedRecorder>, 'add'>
+	accountId: string
+	apiToken: string
+	fetcher?: typeof fetch
+}) {
+	const workerNames = listPreviewWorkerNames(input.workerName)
+	const exists = await Promise.all(
+		workerNames.map((scriptName) =>
+			getCloudflareWorkerScriptExists({
+				accountId: input.accountId,
+				apiToken: input.apiToken,
+				scriptName,
+				...(input.fetcher ? { fetcher: input.fetcher } : {}),
+			}),
+		),
+	)
+	workerNames.forEach((name, index) => {
+		input.recorder.add('worker', name, !exists[index])
+	})
+}
+
+export function readPreviewCreatedRecord(path: string, workerName: string) {
+	if (!existsSync(path)) return new Set<string>()
+	const record = JSON.parse(readFileSync(path, 'utf8')) as PreviewCreatedRecord
+	if (record.workerName !== workerName)
+		throw new Error(
+			`${path} records resources for ${record.workerName}, not ${workerName}.`,
+		)
+	return new Set(record.created)
+}
+
 async function ensurePreviewResources(options: CliOptions) {
 	const {
 		d1DatabaseName,
@@ -615,33 +730,43 @@ async function ensurePreviewResources(options: CliOptions) {
 			`Refusing to create Artifacts namespace "${artifactsNamespace}": it does not match the preview resource naming scheme ${String(previewResourceNamePattern)}. Preview ensure only creates kody-pr-<number>* and kody-branch-<slug>* Artifacts namespaces.`,
 		)
 	}
+	const recorder = createPreviewCreatedRecorder({
+		workerName: options.workerName,
+		path: options.createdRecordPath,
+	})
 	const d1 = await ensureD1Database({
 		name: d1DatabaseName,
 		location: options.d1Location,
 		dryRun: options.dryRun,
 	})
+	recorder.add('d1', d1.name, d1.created)
 	const auditD1 = await ensureD1Database({
 		name: auditD1DatabaseName,
 		location: options.d1Location,
 		dryRun: options.dryRun,
 	})
-	const oauthKv = ensureKvNamespace({
+	recorder.add('d1', auditD1.name, auditD1.created)
+	const oauthKv = await ensureKvNamespace({
 		title: oauthKvTitle,
 		dryRun: options.dryRun,
 	})
-	const bundleArtifactsKv = ensureKvNamespace({
+	recorder.add('kv', oauthKv.title, oauthKv.created)
+	const bundleArtifactsKv = await ensureKvNamespace({
 		title: bundleArtifactsKvTitle,
 		dryRun: options.dryRun,
 	})
+	recorder.add('kv', bundleArtifactsKv.title, bundleArtifactsKv.created)
 	const emailBlobs = await ensureR2Bucket({
 		name: emailBlobsBucketName,
 		dryRun: options.dryRun,
 	})
+	recorder.add('r2', emailBlobs.name, emailBlobs.created)
 	const repoSessionBlobs = await ensureR2Bucket({
 		name: repoSessionBlobsBucketName,
 		dryRun: options.dryRun,
 	})
-	ensureR2BucketLifecycle({
+	recorder.add('r2', repoSessionBlobs.name, repoSessionBlobs.created)
+	await ensureR2BucketLifecycle({
 		name: repoSessionBlobs.name,
 		policy: packageRunStagingLifecyclePolicy,
 		dryRun: options.dryRun,
@@ -650,11 +775,13 @@ async function ensurePreviewResources(options: CliOptions) {
 		name: fileBlobsBucketName,
 		dryRun: options.dryRun,
 	})
+	recorder.add('r2', fileBlobs.name, fileBlobs.created)
 	const packageWasm = await ensureR2Bucket({
 		name: packageWasmBucketName,
 		dryRun: options.dryRun,
 	})
-	ensureR2BucketLifecycle({
+	recorder.add('r2', packageWasm.name, packageWasm.created)
+	await ensureR2BucketLifecycle({
 		name: packageWasm.name,
 		policy: packageWasmStagingLifecyclePolicy,
 		dryRun: options.dryRun,
@@ -663,14 +790,17 @@ async function ensurePreviewResources(options: CliOptions) {
 		name: operatorBackupsBucketName,
 		dryRun: options.dryRun,
 	})
+	recorder.add('r2', operatorBackups.name, operatorBackups.created)
 	const recapArchive = await ensureR2Bucket({
 		name: recapArchiveBucketName,
 		dryRun: options.dryRun,
 	})
+	recorder.add('r2', recapArchive.name, recapArchive.created)
 	const communityAssets = await ensureR2Bucket({
 		name: communityAssetsBucketName,
 		dryRun: options.dryRun,
 	})
+	recorder.add('r2', communityAssets.name, communityAssets.created)
 	const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim()
 	const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim()
 	if ((!accountId || !apiToken) && !options.dryRun) {
@@ -703,17 +833,23 @@ async function ensurePreviewResources(options: CliOptions) {
 		? []
 		: await listCloudflareQueues(queueClient)
 	for (const name of queuePlan.queueNames) {
-		await ensureCloudflareQueue({
+		const queue = await ensureCloudflareQueue({
 			...queueClient,
 			name,
 			existingQueues,
 		})
+		recorder.add('queue', name, queue.created)
 	}
-	await ensureArtifactsNamespace({
+	const artifacts = await ensureArtifactsNamespace({
 		...queueClient,
 		namespace: artifactsNamespace,
 	})
-	await ensureVectorizeIndex({ ...queueClient, name: vectorizeIndexName })
+	recorder.add('artifacts', artifactsNamespace, artifacts.created)
+	const vectorize = await ensureVectorizeIndex({
+		...queueClient,
+		name: vectorizeIndexName,
+	})
+	recorder.add('vectorize', vectorizeIndexName, vectorize.created)
 
 	// Same classifier as production (tools/ci/production-resources.ts), run
 	// against this preview's three script names. A dry run has no live fleet
@@ -731,6 +867,14 @@ async function ensurePreviewResources(options: CliOptions) {
 					scriptNames: previewFleetScriptNames(options.workerName),
 				})
 	const deployPlan = planOriginPreviewDeploy(deployState)
+	if (!options.dryRun && accountId && apiToken) {
+		await recordCreatedPreviewWorkers({
+			workerName: options.workerName,
+			recorder,
+			accountId,
+			apiToken,
+		})
+	}
 	console.error(
 		`Origin preview deploy state: ${deployPlan.mode} (${deployPlan.originEntry} entry). ${deployPlan.reason}`,
 	)
@@ -801,7 +945,8 @@ async function ensurePreviewResources(options: CliOptions) {
 		},
 	})
 	for (const name of vectorLayout.splitIndexNames) {
-		await ensureVectorizeIndex({ ...queueClient, name })
+		const index = await ensureVectorizeIndex({ ...queueClient, name })
+		recorder.add('vectorize', name, index.created)
 	}
 	await writeFile(
 		generatedConfigPath,
@@ -879,6 +1024,10 @@ export type PreviewCleanupFailure = {
 export type PreviewCleanupOptions = {
 	workerName: string
 	dryRun: boolean
+	/** Delete only these resources (keys from a `PreviewCreatedRecord`). */
+	only?: ReadonlySet<string>
+	/** Record path behind `only`, repeated in the re-run hint. */
+	onlyCreatedPath?: string
 	sleep?: (ms: number) => Promise<void>
 	deadlineMs?: number
 	now?: () => number
@@ -890,13 +1039,14 @@ export type PreviewCleanupOptions = {
 export function formatPreviewCleanupFailure(
 	workerName: string,
 	failures: ReadonlyArray<PreviewCleanupFailure>,
+	onlyCreatedPath?: string,
 ) {
 	const lines = failures.map(
 		(failure) => `  - ${failure.resource}: ${failure.message}`,
 	)
 	return [
 		`Preview cleanup failed for ${String(failures.length)} resource(s) of ${workerName}. Already-missing resources were treated as success. Re-run:`,
-		`  node tools/ci/preview-resources.ts cleanup --worker-name ${workerName}`,
+		`  node tools/ci/preview-resources.ts cleanup --worker-name ${workerName}${onlyCreatedPath ? ` --only-created ${onlyCreatedPath}` : ''}`,
 		'or the preview workflow_dispatch cleanup action targeting this PR.',
 		'Failed resources:',
 		...lines,
@@ -969,7 +1119,16 @@ export async function cleanupPreviewResources(options: PreviewCleanupOptions) {
 	}
 	const failures: Array<PreviewCleanupFailure> = []
 
-	async function attempt(resource: string, operation: () => Promise<void>) {
+	const kept: Array<string> = []
+	async function attempt(
+		resource: string,
+		operation: () => Promise<void>,
+		key = resource,
+	) {
+		if (options.only && !options.only.has(key)) {
+			if (!kept.includes(key)) kept.push(key)
+			return
+		}
 		try {
 			await operation()
 		} catch (error) {
@@ -987,12 +1146,16 @@ export async function cleanupPreviewResources(options: PreviewCleanupOptions) {
 	// a Worker 504 cannot strand them. Permanent failures are recorded and the
 	// rest of the sweep continues.
 	for (const name of queuePlan.queueNames) {
-		await attempt(`queue consumers ${name}`, async () => {
-			await removePreviewQueueConsumers({
-				...queueClient,
-				name,
-			})
-		})
+		await attempt(
+			`queue consumers ${name}`,
+			async () => {
+				await removePreviewQueueConsumers({
+					...queueClient,
+					name,
+				})
+			},
+			`queue ${name}`,
+		)
 	}
 	for (const workerName of workerNames) {
 		await attempt(`worker ${workerName}`, async () => {
@@ -1069,8 +1232,19 @@ export async function cleanupPreviewResources(options: PreviewCleanupOptions) {
 		})
 	})
 
+	if (kept.length > 0) {
+		console.error(
+			`Kept ${kept.length} preview resources this run did not create: ${kept.join(', ')}`,
+		)
+	}
 	if (failures.length > 0) {
-		throw new Error(formatPreviewCleanupFailure(options.workerName, failures))
+		throw new Error(
+			formatPreviewCleanupFailure(
+				options.workerName,
+				failures,
+				options.onlyCreatedPath,
+			),
+		)
 	}
 }
 
@@ -1137,7 +1311,17 @@ async function main() {
 		return
 	}
 
-	await cleanupPreviewResources(options)
+	await cleanupPreviewResources({
+		...options,
+		...(options.onlyCreatedPath
+			? {
+					only: readPreviewCreatedRecord(
+						options.onlyCreatedPath,
+						options.workerName,
+					),
+				}
+			: {}),
+	})
 }
 
 if (isExecutedDirectly(import.meta.url)) {
