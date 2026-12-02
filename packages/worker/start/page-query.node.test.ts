@@ -11,6 +11,7 @@ import {
 	pageRenderBudgetMs,
 	startPageSectionRead,
 } from './page-query.ts'
+import { consoleError } from '#worker/test-support/console-spies.ts'
 
 const clients: QueryClient[] = []
 function client() {
@@ -516,6 +517,7 @@ it('returns at the app deadline while a section remains in flight', async () => 
 })
 
 it('swallows a section rejection while allowing the page read to finish', async () => {
+	consoleError.mockImplementation(() => {})
 	const cache = client()
 	const page = createPageQuery('loadPage', async () => ({ ready: true }))(
 		'actor',
@@ -530,6 +532,11 @@ it('swallows a section rejection while allowing the page read to finish', async 
 		loadPageQuery(cache, page, false, { sections: [section] }),
 	).resolves.toEqual({ head: undefined })
 	expect(cache.getQueryState(section.queryKey)?.status).toBe('error')
+	expect(consoleError).toHaveBeenCalledWith(
+		'page section read failed',
+		section.queryKey[2],
+		expect.any(Error),
+	)
 })
 
 it('delays forced section reads until the stream placeholder can render', async () => {

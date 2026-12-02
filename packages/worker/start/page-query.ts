@@ -251,7 +251,9 @@ export async function loadPageQuery<
 			forceStream,
 		).then(
 			() => undefined,
-			() => undefined,
+			(error: unknown) => {
+				console.error('page section read failed', section.queryKey[2], error)
+			},
 		),
 	)
 	const sectionSettled = Promise.all(sectionReads).then(() => true)
