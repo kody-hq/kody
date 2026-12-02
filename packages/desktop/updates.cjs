@@ -1,6 +1,7 @@
 const { existsSync, readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { setup, types, createActor } = require('xstate')
+const { swapAlreadyTried } = require('./architecture.cjs')
 
 const updateReadinessState = setup({
 	schemas: {
@@ -82,6 +83,10 @@ function startUpdates({
 	// replace a package install.
 	isMsix = process.windowsStore === true,
 	isDeb = isDebInstall(),
+	// { mismatch, record } from architecture.cjs when this build runs
+	// translated on an arm64 host.
+	architecture = null,
+	architectureChanged = () => {},
 }) {
 	if (!app.isPackaged || !hasUpdateFeed || isMsix || isDeb) return null
 	const readiness = createActor(updateReadinessState).start()
@@ -90,10 +95,34 @@ function startUpdates({
 	updater.autoInstallOnAppQuit = true
 	updater.allowPrerelease = false
 	updater.allowDowngrade = false
-	updater.on('error', () => {
-		console.warn('Kody update failed, it will retry.')
+	const swap = startArchitectureSwap({ app, updater, architecture })
+	let architectureStatus = swap
+		? 'switching'
+		: architecture?.mismatch
+			? 'failed'
+			: null
+	function swapFailed(error) {
+		if (architectureStatus !== 'switching') return
+		console.warn(
+			`Kody could not switch to the ${architecture.mismatch.native} build: ${error?.message ?? error}`,
+		)
+		architecture.record.write({ version: app.getVersion(), state: 'failed' })
+		swap.restore()
+		architectureStatus = 'failed'
+		architectureChanged()
+	}
+	updater.on('error', (error) => {
+		if (architectureStatus === 'switching') swapFailed(error)
+		else console.warn('Kody update failed, it will retry.')
 	})
 	updater.on('update-downloaded', () => {
+		// Installing happens on quit; a relaunch that is still translated at
+		// this version means macOS did not take the other architecture.
+		if (architectureStatus === 'switching')
+			architecture.record.write({
+				version: app.getVersion(),
+				state: 'installing',
+			})
 		readiness.send({ type: 'DOWNLOAD' })
 		changed()
 	})
@@ -127,6 +156,9 @@ function startUpdates({
 	timer.unref()
 	return {
 		check: () => check(true),
+		get architecture() {
+			return architectureStatus
+		},
 		get downloaded() {
 			return readiness.getSnapshot().value !== 'waiting'
 		},
@@ -143,6 +175,34 @@ function startUpdates({
 		},
 	}
 }
+// Points electron-updater at the native architecture's channel. Setting a
+// channel turns downgrades on, so they are turned back off, and the running
+// version is ranked just below its own release so the same version (or any
+// newer one) of the native build installs, never an older one.
+function startArchitectureSwap({ app, updater, architecture }) {
+	const mismatch = architecture?.mismatch
+	if (!mismatch?.selfUpdate) return null
+	const version = app.getVersion()
+	if (swapAlreadyTried(architecture.record.read(), version)) {
+		architecture.record.write({ version, state: 'failed' })
+		return null
+	}
+	const ownVersion = updater.currentVersion
+	updater.channel = `latest-${mismatch.native}`
+	updater.allowDowngrade = false
+	// electron-updater compares with its own semver copy, so build the
+	// lowered version from the class it already uses.
+	updater.currentVersion = new ownVersion.constructor(
+		`${version}-${mismatch.arch}`,
+	)
+	return {
+		restore() {
+			updater.channel = `latest-${mismatch.arch}`
+			updater.allowDowngrade = false
+			updater.currentVersion = ownVersion
+		},
+	}
+}
 async function finishQuit({ runner, updates, app, restart = false }) {
 	await runner.close()
 	if (!restart || !updates?.install()) app.quit()
@@ -150,6 +210,7 @@ async function finishQuit({ runner, updates, app, restart = false }) {
 module.exports = {
 	isDebInstall,
 	startUpdates,
+	startArchitectureSwap,
 	finishQuit,
 	updateReadinessState,
 	updateCheckState,
