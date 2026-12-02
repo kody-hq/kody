@@ -278,15 +278,16 @@ test('a billing page reading a replica refreshes Stripe on the primary without r
 	installD1ReplicaReads(env)
 	await refreshD1ReplicaReadRollout(env)
 	refreshStripePlanForUser.mockImplementationOnce(
-		async (input: { env: Env }) => {
+		async (...args: Array<unknown>) => {
+			const input = args[0] as { env: Env }
 			await input.env.APP_DB.prepare(
 				'UPDATE orgs SET stripe_plan = ? WHERE id = ?',
 			)
 				.bind('pro', 'stable-user-id')
 				.run()
 			return {
-				stripePlan: 'pro',
-				stripeInterval: 'month',
+				stripePlan: 'pro' as const,
+				stripeInterval: 'month' as const,
 				stripePriceId: 'price_pro',
 				cancelAt: null,
 				subscriptionStatus: 'active',
