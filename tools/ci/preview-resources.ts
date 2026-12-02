@@ -991,6 +991,8 @@ export type PreviewCleanupOptions = {
 	dryRun: boolean
 	/** Delete only these resources (keys from a `PreviewCreatedRecord`). */
 	only?: ReadonlySet<string>
+	/** Record path behind `only`, repeated in the re-run hint. */
+	onlyCreatedPath?: string
 	sleep?: (ms: number) => Promise<void>
 	deadlineMs?: number
 	now?: () => number
@@ -1002,13 +1004,14 @@ export type PreviewCleanupOptions = {
 export function formatPreviewCleanupFailure(
 	workerName: string,
 	failures: ReadonlyArray<PreviewCleanupFailure>,
+	onlyCreatedPath?: string,
 ) {
 	const lines = failures.map(
 		(failure) => `  - ${failure.resource}: ${failure.message}`,
 	)
 	return [
 		`Preview cleanup failed for ${String(failures.length)} resource(s) of ${workerName}. Already-missing resources were treated as success. Re-run:`,
-		`  node tools/ci/preview-resources.ts cleanup --worker-name ${workerName}`,
+		`  node tools/ci/preview-resources.ts cleanup --worker-name ${workerName}${onlyCreatedPath ? ` --only-created ${onlyCreatedPath}` : ''}`,
 		'or the preview workflow_dispatch cleanup action targeting this PR.',
 		'Failed resources:',
 		...lines,
@@ -1200,7 +1203,13 @@ export async function cleanupPreviewResources(options: PreviewCleanupOptions) {
 		)
 	}
 	if (failures.length > 0) {
-		throw new Error(formatPreviewCleanupFailure(options.workerName, failures))
+		throw new Error(
+			formatPreviewCleanupFailure(
+				options.workerName,
+				failures,
+				options.onlyCreatedPath,
+			),
+		)
 	}
 }
 

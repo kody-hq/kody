@@ -10,6 +10,7 @@ import {
 	buildPreviewResourceNames,
 	cleanupPreviewResources,
 	createPreviewCreatedRecorder,
+	formatPreviewCleanupFailure,
 	readPreviewPathArg,
 	deletePreviewArtifactsNamespace,
 	deletePreviewD1Database,
@@ -759,4 +760,16 @@ test('a path flag without a value fails instead of falling back to full cleanup'
 	expect(
 		readPreviewPathArg(['--only-created', 'r.json'], 0, '--only-created'),
 	).toBe('r.json')
+})
+
+test('a scoped cleanup failure tells the re-run to keep the same scope', () => {
+	const failure = { resource: 'd1 kody-pr-42-db', message: 'boom' }
+	expect(
+		formatPreviewCleanupFailure('kody-pr-42', [failure], '/tmp/created.json'),
+	).toContain(
+		'node tools/ci/preview-resources.ts cleanup --worker-name kody-pr-42 --only-created /tmp/created.json',
+	)
+	expect(formatPreviewCleanupFailure('kody-pr-42', [failure])).toContain(
+		'cleanup --worker-name kody-pr-42\n',
+	)
 })
