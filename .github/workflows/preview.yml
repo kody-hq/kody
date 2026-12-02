@@ -807,7 +807,7 @@ jobs:
           fi
           # Always a second non-admin account; the team org (seed user Owner,
           # second account Member, one team) only with preview-seed:team-org.
-          # preview-flag:execution-contexts adds one account per e2e runner.
+          # Every preview also seeds one account per execution context e2e runner.
           node tools/seed-test-data.ts --remote --config "$WRANGLER_CONFIG" --email me@kentcdodds.com --password ilikecode --member-email preview-member@example.com --plan "$seed_plan" "${team_args[@]}" "${extra_args[@]}" "${flag_args[@]}"
 
       - name: 🩺 Healthcheck (preview)

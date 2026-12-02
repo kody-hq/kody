@@ -22,7 +22,7 @@ import {
 	executionContextE2eEmail,
 	executionContextE2eName,
 	executionContextE2ePackageName,
-	executionContextE2eRunPackagePrefix,
+	isStaleExecutionContextE2ePackage,
 } from './accounts.ts'
 import { shouldRetryExecutionContextCli } from './retry.ts'
 
@@ -39,11 +39,15 @@ const apiOrigin = appOrigin.replace(/^(https:\/\/[^.]+)\./, '$1-api.')
 const root = join(import.meta.dirname, '..', '..')
 const cliEntry = join(root, 'packages', 'cli', 'dist', 'bin.js')
 // One seed account per runner, so parallel jobs never share a plan limit.
-const runner = process.env.EC_E2E_RUNNER
-if (!runner)
-	throw new Error(
-		'Set EC_E2E_RUNNER to the matrix runner whose seed account this run uses (for example EC_E2E_RUNNER=ubuntu-latest).',
-	)
+function requiredRunner() {
+	const value = process.env.EC_E2E_RUNNER
+	if (!value)
+		throw new Error(
+			'Set EC_E2E_RUNNER to the matrix runner whose seed account this run uses (for example EC_E2E_RUNNER=ubuntu-latest).',
+		)
+	return value
+}
+const runner = requiredRunner()
 const email = executionContextE2eEmail(runner)
 const username = usernameFromEmail(email)
 const runId = process.env.GITHUB_RUN_ID ?? String(Date.now())
@@ -51,14 +55,9 @@ const name = executionContextE2eName({
 	runner,
 	runId,
 	runAttempt: process.env.GITHUB_RUN_ATTEMPT ?? '1',
+	startedAt: Date.now(),
 })
 const workflowPackageName = executionContextE2ePackageName({ username, name })
-// Only this run's attempts: a concurrent run on the same preview keeps its package.
-const runPackagePrefix = executionContextE2eRunPackagePrefix({
-	username,
-	runner,
-	runId,
-})
 
 const home = mkdtempSync(join(tmpdir(), 'kody-ec-e2e-home-'))
 const folder = mkdtempSync(join(tmpdir(), 'kody-ec-e2e-folder-'))
@@ -257,7 +256,16 @@ async function deleteE2ePackages(session: RehearsalSession) {
 	)) as { packages?: Array<{ package_id?: string; name?: string }> } | null
 	for (const entry of listed?.packages ?? []) {
 		if (!entry.package_id || !entry.name) continue
-		if (!entry.name.startsWith(runPackagePrefix)) continue
+		if (
+			!isStaleExecutionContextE2ePackage({
+				packageName: entry.name,
+				username,
+				runner,
+				runId,
+				now: Date.now(),
+			})
+		)
+			continue
 		await callCapability(session, 'packageDelete', {
 			package_id: entry.package_id,
 			confirm_name: entry.name,
@@ -265,7 +273,7 @@ async function deleteE2ePackages(session: RehearsalSession) {
 			.then(() => log(`deleted package ${entry.name}`))
 			.catch((error: Error) =>
 				log(
-					`package delete failed for ${entry.name}: ${error.message}. It stays on the preview; a rerun of this run deletes it.`,
+					`package delete failed for ${entry.name}: ${error.message}. It stays on the preview until a later run finds it stale.`,
 				),
 			)
 	}
