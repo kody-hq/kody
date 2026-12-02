@@ -243,15 +243,15 @@ export function WorkspaceBillingPlaceholder() {
 				<span css={moreCss}>Usage &amp; billing</span>
 			</div>
 			<div css={billingGridCss} aria-hidden="true">
-				<div css={{ ...spendColumnCss, minHeight: '12rem' }}>
+				<div css={{ ...spendColumnCss, minHeight: '6rem' }}>
 					<div css={placeholderBarCss} />
-					<div css={{ ...placeholderBarCss, width: '70%', height: '7rem' }} />
+					<div css={{ ...placeholderBarCss, width: '70%', height: '5rem' }} />
 				</div>
 				<div css={{ display: 'grid', gap: spacing.sm, alignContent: 'start' }}>
-					<div css={{ ...spendColumnCss, minHeight: '4rem' }}>
+					<div css={{ ...spendColumnCss, minHeight: '2.5rem' }}>
 						<div css={placeholderBarCss} />
 					</div>
-					<div css={{ ...spendColumnCss, minHeight: '4rem' }}>
+					<div css={{ ...spendColumnCss, minHeight: '2.5rem' }}>
 						<div css={placeholderBarCss} />
 					</div>
 				</div>
