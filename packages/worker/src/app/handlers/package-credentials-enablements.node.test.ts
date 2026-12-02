@@ -5,6 +5,7 @@ const state = vi.hoisted(() => ({
 	write: vi.fn(),
 	disable: vi.fn(),
 	enable: vi.fn(),
+	hasApprovedOff: vi.fn(),
 	plan: vi.fn(),
 	apply: vi.fn(),
 	arm: vi.fn(),
@@ -17,6 +18,7 @@ vi.mock('#worker/enablements/service.ts', () => ({
 	armCronJobsForCallerEnablementIds: state.arm,
 	disableEnablementForCaller: state.disable,
 	enableTriggerForCaller: state.enable,
+	hasApprovedOffWebhookEnablement: state.hasApprovedOff,
 	isNarrowableEmailCatchAll: (row: { origin?: string }) =>
 		row.origin === 'migrated',
 	narrowEmailCatchAllForCaller: state.narrow,
@@ -65,6 +67,7 @@ const scope = {
 beforeEach(() => {
 	vi.clearAllMocks()
 	state.resolve.mockResolvedValue([])
+	state.hasApprovedOff.mockResolvedValue(false)
 	state.row.mockResolvedValue({
 		packageId: 'package-a',
 		enablerUserId: 'actor-a',
