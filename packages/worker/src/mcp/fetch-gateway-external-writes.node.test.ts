@@ -13,6 +13,7 @@ import { lookupSecretsThroughResolveSecret } from '#worker/test-support/secret-l
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import * as usageModule from '#worker/usage/record-usage.ts'
 import * as runRecordsService from '#worker/run-records/service.ts'
+import * as sealedTokenModule from '#worker/credentials/sealed-token.ts'
 
 const userMeter = createInMemoryUserMeterEnv()
 const env = {
@@ -138,4 +139,42 @@ test('a credentialed write from a workflow step run is counted on that run', asy
 	await call('POST')
 	expect(sent).toHaveLength(4)
 	expect(recorded).toHaveBeenCalledTimes(1)
+})
+
+test('a credentialed write is counted even when the gateway fails after the upstream answered', async () => {
+	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
+	vi.spyOn(secretService, 'resolveSecret').mockResolvedValue(
+		userSecret('secret-value', ['chat.example.com']),
+	)
+	const recorded = vi
+		.spyOn(runRecordsService, 'recordRunExternalWrite')
+		.mockResolvedValue(undefined)
+	const sealed = vi
+		.spyOn(sealedTokenModule, 'sealTokenResponse')
+		.mockRejectedValue(new Error('sealing failed'))
+	const globalFetch = vi.fn(
+		async () => new Response('{"id":"msg-1"}', { status: 201 }),
+	)
+	try {
+		await expect(
+			executeGatewayFetch({
+				env,
+				props: { ...props, workflowStepRunId: 'run-step' },
+				request: new Request('https://chat.example.com/messages', {
+					method: 'POST',
+					headers: { Authorization: 'Bearer {{secret:token}}' },
+					body: '{"text":"hi"}',
+				}),
+				globalFetch: globalFetch as unknown as typeof fetch,
+			}),
+		).rejects.toThrow('sealing failed')
+	} finally {
+		sealed.mockRestore()
+	}
+	expect(globalFetch).toHaveBeenCalledTimes(1)
+	expect(recorded).toHaveBeenCalledTimes(1)
+	expect(recorded.mock.calls[0]?.[0]).toMatchObject({
+		runId: 'run-step',
+		write: { method: 'POST', target: 'https://chat.example.com', status: 201 },
+	})
 })

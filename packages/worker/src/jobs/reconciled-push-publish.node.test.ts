@@ -85,7 +85,8 @@ test('a reconciled publish runs as the pusher against the pushed commit and sett
 	})
 	expect(updates).toHaveLength(1)
 	const query = String(updates[0]?.[0])
-	expect(query).toContain('external_check_until = ?')
+	// The horizon stays open for a newer push; the scan closes it.
+	expect(query).not.toContain('external_check_until')
 	expect(query).toContain('external_check_failed_commit = ?')
 	expect(updates[0]).not.toContain('commit-new')
 	expect(mockModule.clearExpiredPackageGitWriteMinters).toHaveBeenCalledWith(
