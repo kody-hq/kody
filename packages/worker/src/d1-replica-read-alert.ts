@@ -3,22 +3,29 @@ import { firstPartyOrgIds } from '#worker/first-party-orgs.ts'
 import { d1ReplicaReadsFlagKey } from '#worker/d1-replica-reads.ts'
 import {
 	buildD1ReplicaReadColoQuery,
+	buildD1ReplicaReadRetrySiteQuery,
 	buildD1ReplicaReadTotalsQuery,
 	parseD1ReplicaReadColos,
 	parseD1ReplicaReadTotals,
+	parseD1ReplicaRetrySites,
 	resolveD1ReplicaReadEventsDataset,
 	type D1ReplicaReadColo,
 	type D1ReplicaReadCounts,
+	type D1ReplicaRetrySite,
 } from '#worker/d1-replica-read-events.ts'
 import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocations/admin-package-subscriptions.ts'
 import { queryAnalyticsEngineSql } from '#worker/usage/aggregate-rollups.ts'
 
 export const d1ReplicaReadAlertTopic = 'd1.replica_reads.alert'
 export const d1ReplicaReadAlertWindowMinutes = 15
-/** Retries over this share of replica reads page, once there is enough traffic. */
+/** Retries over this share of replica reads page, once there are enough retries. */
 export const d1ReplicaReadAlertRetryRatePercent = 1
-/** Below this many replica reads a handful of retries is noise, not a rate. */
-export const d1ReplicaReadAlertMinReplicaReads = 200
+/**
+ * Fewer retries than this are not a rate. A 15 minute window holds a median
+ * of about 50 replica reads, and over the first week of full rollout no
+ * window had more than 6 retries, all absorbed by the primary rerun.
+ */
+export const d1ReplicaReadAlertMinRetries = 10
 /** Retries that page whatever the traffic. */
 export const d1ReplicaReadAlertRetryBurst = 50
 /** Document routes that failed in a request that read a replica. */
@@ -70,7 +77,7 @@ export function decideD1ReplicaReadAlert(input: {
 	const retryRatePercent = d1ReplicaReadRetryRatePercent(counts)
 	const triggers: Array<D1ReplicaReadAlertTrigger> = []
 	if (
-		counts.replicaReads >= d1ReplicaReadAlertMinReplicaReads &&
+		counts.retries >= d1ReplicaReadAlertMinRetries &&
 		retryRatePercent > d1ReplicaReadAlertRetryRatePercent
 	) {
 		triggers.push('retry_rate')
@@ -125,10 +132,16 @@ export type D1ReplicaReadAlertEvent = {
 	failed_responses: number
 	document_500s: number
 	colos: Array<{ colo: string; retries: number; failed_responses: number }>
+	retry_sites: Array<{
+		reason: D1ReplicaRetrySite['reason']
+		call_site: string
+		cause: string
+		retries: number
+	}>
 	triggers: Array<D1ReplicaReadAlertTrigger>
 	thresholds: {
 		retry_rate_percent: number
-		min_replica_reads: number
+		min_retries: number
 		retry_burst: number
 		document_500s: number
 	}
@@ -148,6 +161,7 @@ export type D1ReplicaReadAlertEvent = {
 export function buildD1ReplicaReadAlertEvent(input: {
 	counts: D1ReplicaReadCounts
 	colos: Array<D1ReplicaReadColo>
+	retrySites: Array<D1ReplicaRetrySite>
 	retryRatePercent: number
 	triggers: Array<D1ReplicaReadAlertTrigger>
 	incidentKey: string
@@ -163,6 +177,12 @@ export function buildD1ReplicaReadAlertEvent(input: {
 		retries: row.retries,
 		failed_responses: row.failedResponses,
 	}))
+	const retrySites = input.retrySites.map((row) => ({
+		reason: row.reason,
+		call_site: row.callSite,
+		cause: row.cause,
+		retries: row.retries,
+	}))
 	const window = `${input.windowStart.toISOString()} to ${input.windowEnd.toISOString()}`
 	const body = [
 		`D1 replica alert: ${counts.retries} of ${counts.replicaReads} replica reads retried on the primary (${input.retryRatePercent}%) in the ${windowMinutes} minutes from ${window}.`,
@@ -171,7 +191,15 @@ export function buildD1ReplicaReadAlertEvent(input: {
 		`Retries: ${counts.writeRetries} after a write, ${counts.readFailures} after a failed replica read.`,
 		`Replica reads answered 5xx: ${counts.failedResponses}. Document route 500s on replica reads: ${counts.document500s}.`,
 		`Colos: ${colos.length > 0 ? colos.map((row) => `${row.colo} (${row.retries} retries, ${row.failed_responses} 5xx)`).join(', ') : 'unknown'}.`,
-		`Thresholds: retry rate over ${d1ReplicaReadAlertRetryRatePercent}% with at least ${d1ReplicaReadAlertMinReplicaReads} replica reads, ${d1ReplicaReadAlertRetryBurst} retries, or ${d1ReplicaReadAlertDocument500s} document route 500s.`,
+		'Top retry sites:',
+		...(retrySites.length > 0
+			? retrySites.map(
+					(row) =>
+						`- ${row.retries} x ${row.call_site || 'unknown call site'}: ${row.reason === 'write' ? 'wrote' : 'read failed'} (${row.cause || 'unknown cause'})`,
+				)
+			: ['- unknown']),
+		'A write retry is a request that opted in to replica reads and then wrote: fix it to read the primary or wrap the write in runOnD1Primary. A read failure is the replica erroring; the primary rerun absorbed it unless replica reads answered 5xx.',
+		`Thresholds: retry rate over ${d1ReplicaReadAlertRetryRatePercent}% with at least ${d1ReplicaReadAlertMinRetries} retries, ${d1ReplicaReadAlertRetryBurst} retries, or ${d1ReplicaReadAlertDocument500s} document route 500s.`,
 		'',
 		`Kill switch: ${d1ReplicaReadAlertKillSwitch}`,
 	].join('\n')
@@ -189,10 +217,11 @@ export function buildD1ReplicaReadAlertEvent(input: {
 		failed_responses: counts.failedResponses,
 		document_500s: counts.document500s,
 		colos,
+		retry_sites: retrySites,
 		triggers: input.triggers,
 		thresholds: {
 			retry_rate_percent: d1ReplicaReadAlertRetryRatePercent,
-			min_replica_reads: d1ReplicaReadAlertMinReplicaReads,
+			min_retries: d1ReplicaReadAlertMinRetries,
 			retry_burst: d1ReplicaReadAlertRetryBurst,
 			document_500s: d1ReplicaReadAlertDocument500s,
 		},
@@ -313,23 +342,44 @@ export async function checkD1ReplicaReadsAndAlert(input: {
 		return { status: 'cooldown', retryRatePercent, ...counts }
 	}
 
-	let colos: Array<D1ReplicaReadColo> = []
-	try {
-		colos = parseD1ReplicaReadColos(
-			await queryAnalyticsEngineSql({
-				...query,
-				query: buildD1ReplicaReadColoQuery(window),
-			}),
-		)
-	} catch (error) {
-		console.warn(
-			'd1-replica-read-alert-colo-query-failed: the card omits the colo breakdown',
-			error,
-		)
-	}
+	const [colos, retrySites] = await Promise.all([
+		(async () => {
+			try {
+				return parseD1ReplicaReadColos(
+					await queryAnalyticsEngineSql({
+						...query,
+						query: buildD1ReplicaReadColoQuery(window),
+					}),
+				)
+			} catch (error) {
+				console.warn(
+					'd1-replica-read-alert-colo-query-failed: the card omits the colo breakdown',
+					error,
+				)
+				return []
+			}
+		})(),
+		(async () => {
+			try {
+				return parseD1ReplicaRetrySites(
+					await queryAnalyticsEngineSql({
+						...query,
+						query: buildD1ReplicaReadRetrySiteQuery(window),
+					}),
+				)
+			} catch (error) {
+				console.warn(
+					'd1-replica-read-alert-retry-site-query-failed: the card omits the retry sites',
+					error,
+				)
+				return []
+			}
+		})(),
+	])
 	const event = buildD1ReplicaReadAlertEvent({
 		counts,
 		colos,
+		retrySites,
 		retryRatePercent,
 		triggers: decision.triggers,
 		incidentKey: decision.incidentKey,

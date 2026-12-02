@@ -26,6 +26,7 @@ import {
 } from '#worker/entitlements/referral-program.ts'
 import { listPaidInvoicesForCustomer } from '#worker/billing/stripe-client.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 
 /**
  * Paid-invoice lookup for the referral entry. Without Stripe configured a
@@ -261,21 +262,25 @@ export async function loadAccountBillingData(input: {
 		// persisted, so serving the stored stripe_plan would hide a scheduled
 		// cancellation or past_due state. Billing page loads are rare enough
 		// that one Stripe call per view is fine; failures fall back to the
-		// stored plan with null status.
+		// stored plan with null status. The refresh rereads and guards the org
+		// row on the primary before it writes, so it runs there and the page
+		// keeps its replica reads instead of rendering twice.
 		try {
-			refreshed = personal
-				? await refreshStripePlanForUser({
-						env: input.env,
-						userId: input.userId,
-						customerId,
-						now,
-					})
-				: await refreshStripePlanForOrg({
-						env: input.env,
-						orgId: org.id,
-						customerId,
-						now,
-					})
+			refreshed = await runOnD1Primary(() =>
+				personal
+					? refreshStripePlanForUser({
+							env: input.env,
+							userId: input.userId,
+							customerId,
+							now,
+						})
+					: refreshStripePlanForOrg({
+							env: input.env,
+							orgId: org.id,
+							customerId,
+							now,
+						}),
+			)
 		} catch (refreshError) {
 			console.error('account_billing_refresh_failed', {
 				userId: input.userId,

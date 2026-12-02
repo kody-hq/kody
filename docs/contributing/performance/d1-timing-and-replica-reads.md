@@ -57,7 +57,9 @@ cover POST server functions and MCP calls.
   `Server-Timing`, and does not execute the attempted write on the first run.
 - **Run self-contained writes on the primary.** Use
   [`runOnD1Primary`](../../../packages/worker/src/d1-replica-reads.ts) for
-  telemetry or a decision the primary statement makes on its own. The
+  telemetry or a decision the primary statement makes on its own. The billing
+  page's Stripe refresh and the merge request page's head refresh reread and
+  guard their rows on the primary, so they run there too. The
   [search rate-limit test](../../../packages/worker/src/search-rate-limit.node.test.ts)
   verifies that MCP search takes its slot on the primary without rerunning a
   replica-backed request.
