@@ -69,4 +69,6 @@ jobs:
           test -n "$subdomain"
           echo "PREVIEW_ORIGIN=https://$PREVIEW_NAME.$subdomain.workers.dev" >> "$GITHUB_ENV"
       - name: Run e2e
+        env:
+          EC_E2E_RUNNER: ${{ matrix.runner }}
         run: node tools/execution-context-e2e/run.ts
