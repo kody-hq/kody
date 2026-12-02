@@ -46,7 +46,6 @@ import { buildWebhookApprovalUrl } from '#worker/webhooks/approval.ts'
 import {
 	buildSetWebhookEndpointHmacSecretStatement,
 	getWebhookEndpointByIdForUser,
-	getWebhookEndpointByKey,
 	listWebhookEndpointsByName,
 } from '#worker/webhooks/repo.ts'
 import { mintPackageOwnedWebhookHmacCiphertext } from '#worker/webhooks/signing-secret.ts'
@@ -87,6 +86,7 @@ import type {
 export type TriggerEnablementErrorCode =
 	| 'trigger_unknown'
 	| 'webhook_not_minted'
+	| 'webhook_ambiguous'
 	| 'webhook_other_enabler'
 	| 'webhook_approval_required'
 	| 'email_approval_required'
@@ -145,7 +145,7 @@ async function resolveDeclaredTrigger(input: {
 	savedPackage: SavedPackageRecord
 	kind: EnablementTriggerKind
 	name: string
-	/** Webhook only: mint to approve. Omit → oldest URL under the name. */
+	/** Webhook only: minted endpoint id to target. Required when several live URLs share the name. */
 	endpointId?: string | null
 }): Promise<ResolvedTrigger> {
 	const { savedPackage } = input
@@ -184,27 +184,44 @@ async function resolveDeclaredTrigger(input: {
 				(webhook) => webhook.name === name,
 			)
 			if (!declared) throw notDeclared('webhooks')
-			const endpoint = input.endpointId
-				? await getWebhookEndpointByIdForUser({
-						db: input.env.APP_DB,
-						userId: savedPackage.userId,
-						endpointId: input.endpointId,
-					})
-				: await getWebhookEndpointByKey({
-						db: input.env.APP_DB,
-						userId: savedPackage.userId,
-						packageId: savedPackage.id,
-						webhookName: name,
-					})
-			if (
-				!endpoint ||
-				endpoint.packageId !== savedPackage.id ||
-				endpoint.webhookName !== name
-			) {
-				throw new TriggerEnablementError(
-					'webhook_not_minted',
-					`Webhook "${name}" has no URL yet. Mint one with webhookUrlMint, then approve it at the approval URL the mint returns.`,
-				)
+			const requestedEndpointId = input.endpointId?.trim() || null
+			let endpoint
+			if (requestedEndpointId) {
+				endpoint = await getWebhookEndpointByIdForUser({
+					db: input.env.APP_DB,
+					userId: savedPackage.userId,
+					endpointId: requestedEndpointId,
+				})
+				if (
+					!endpoint ||
+					endpoint.packageId !== savedPackage.id ||
+					endpoint.webhookName !== name
+				) {
+					throw new TriggerEnablementError(
+						'webhook_not_minted',
+						`Webhook "${name}" has no live URL with endpointId "${requestedEndpointId}". List live URLs with webhookList.`,
+					)
+				}
+			} else {
+				const endpoints = await listWebhookEndpointsByName({
+					db: input.env.APP_DB,
+					userId: savedPackage.userId,
+					packageId: savedPackage.id,
+					webhookName: name,
+				})
+				if (endpoints.length === 0) {
+					throw new TriggerEnablementError(
+						'webhook_not_minted',
+						`Webhook "${name}" has no URL yet. Mint one with webhookUrlMint, then approve it at the approval URL the mint returns.`,
+					)
+				}
+				if (endpoints.length > 1) {
+					throw new TriggerEnablementError(
+						'webhook_ambiguous',
+						`Webhook "${name}" has ${endpoints.length} live URLs. Pass endpointId (from webhookList) to choose which URL to turn on.`,
+					)
+				}
+				endpoint = endpoints[0]!
 			}
 			return {
 				instanceId: endpoint.id,
@@ -537,7 +554,7 @@ export async function planTriggerEnablementForCaller(input: {
 	 * URL, and inbound email keeps its sender-scoped Approve path.
 	 */
 	createInstance?: boolean
-	/** Webhook only: mint to approve. Omit → oldest URL under the name. */
+	/** Webhook only: minted endpoint id to target. Required when several live URLs share the name. */
 	endpointId?: string | null
 }): Promise<TriggerEnablementPlan> {
 	const actor = requireActor(input.request)
@@ -727,6 +744,8 @@ export async function enableTriggerForCaller(input: {
 	packageIdOrKodyId: string
 	kind: EnablementTriggerKind
 	name: string
+	/** Webhook only: minted endpoint id to target when several live URLs share the name. */
+	endpointId?: string | null
 }): Promise<EnablementRecord> {
 	return (await enableTriggerWithJobForCaller(input)).enablement
 }
@@ -785,6 +804,8 @@ export async function enableTriggerWithJobForCaller(input: {
 	packageIdOrKodyId: string
 	kind: EnablementTriggerKind
 	name: string
+	/** Webhook only: minted endpoint id to target when several live URLs share the name. */
+	endpointId?: string | null
 	/** Set when a package run turns the trigger on. */
 	cause?: OrgAuditCause | null
 }): Promise<{
@@ -838,6 +859,7 @@ export async function enableTriggerWithJobForCaller(input: {
 		savedPackage,
 		kind: input.kind,
 		name: input.name,
+		endpointId: input.endpointId,
 	})
 	if (plan.enablement) {
 		const job = await armCronJobWithOutcome({
@@ -867,6 +889,7 @@ export async function enableTriggerWithJobForCaller(input: {
 			orgSlug: input.request.org.slug,
 			packageKodyId: savedPackage.kodyId,
 			webhookName: input.name.trim(),
+			endpointId: plan.instanceId,
 		})
 		const where = approvalUrl
 			? ` at ${approvalUrl}`

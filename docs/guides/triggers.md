@@ -197,7 +197,9 @@ turns anything on.
   next tick. You need execute access to the package. A webhook's first turn-on
   goes through Approve instead; `enablementEnable` refuses it with the approval
   link, returns a webhook enablement that already exists, and turns back on one
-  you turned off when nothing changed since its approval (below). A webhook URL
+  you turned off when nothing changed since its approval (below). When a webhook
+  name has several live URLs, pass `endpointId` to choose which URL to turn on;
+  calling without `endpointId` fails when the name is ambiguous. A webhook URL
   has at most one live enablement, so a second person's Approve is refused.
 - `enablementList` shows yours (`scope: "mine"`); Owners can list the whole org
   (`scope: "org"`). `enablementDisable` turns one off. A webhook turned off this

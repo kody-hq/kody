@@ -161,9 +161,10 @@ package declares, joined with its minted state, one card per webhook:
   minted but answers 404. Its enabler can turn it back on with
   `enablementEnable` (for example from a package app's toggle): no new approval
   is needed while its URL, credential picks, apply destination, and the
-  package's capabilities and credential needs match what was approved. Otherwise
-  Approve the same URL again; the refusal says what changed. The HMAC secret
-  stays the same.
+  package's capabilities and credential needs match what was approved. When a
+  webhook name has multiple live URLs, pass `endpointId` to pick which URL to
+  turn on (omitting it fails instead of guessing). Otherwise Approve the same
+  URL again; the refusal says what changed. The HMAC secret stays the same.
 
 Rotate changes the URL secret, not whether the webhook is on. A webhook with no
 enablement or a paused enablement answers 409 `enablement_not_on` with its

@@ -356,3 +356,90 @@ test('an unchanged email sender rule comes back on', async () => {
 		}),
 	).toMatchObject({ id: rule.id, state: 'on', senderKind: 'member' })
 })
+
+test('multiple live URLs for one webhook name require endpointId and turn back on the chosen URL', async () => {
+	const t = await setup()
+	await t.db
+		.prepare(
+			`INSERT INTO webhook_endpoints
+				(id, user_id, package_id, webhook_name, instance_label, url_secret_hash, hmac_secret_encrypted, created_at, rotated_at)
+			VALUES ('ep-incoming-2', ?, ?, 'incoming', 'staging', 'hash-2', 'sealed-2', ?, ?)`,
+		)
+		.bind(t.acmeId, t.savedPackage.id, '2099-04-02T00:00:00.000Z', now)
+		.run()
+
+	const approveEndpoint = async (endpointId: string) => {
+		const scope = await t.scopeFor('ann', 'member')
+		const proposal = parseCredentialApprovalQuery(
+			new URL(
+				buildCredentialApprovalHref({
+					username: 'acme-clients',
+					kodyId: t.savedPackage.kodyId,
+					changes: [],
+					enable: [{ kind: 'webhook', name: 'incoming', endpointId }],
+				}),
+				baseUrl,
+			).searchParams,
+		)
+		const { view } = await resolveCredentialApproval(scope, proposal)
+		const approved = await approveCredentialProposal({
+			scope,
+			proposal,
+			fingerprint: view.fingerprint,
+		})
+		expect(approved.status).toBe('approved')
+		const row = await t.db
+			.prepare(
+				`SELECT id FROM enablements
+				WHERE org_id = ? AND trigger_kind = 'webhook' AND instance_id = ? AND state = 'on'`,
+			)
+			.bind(t.acmeId, endpointId)
+			.first<{ id: string }>()
+		return row!.id
+	}
+
+	const firstId = await approveEndpoint('ep-incoming')
+	const secondId = await approveEndpoint('ep-incoming-2')
+
+	// Turn off the second URL while the first stays on.
+	await t.disable(secondId)
+	expect((await t.state(firstId)).state).toBe('on')
+	expect((await t.state(secondId)).state).toBe('off')
+
+	await expect(t.enableIncoming()).rejects.toThrow(TriggerEnablementError)
+	await expect(t.enableIncoming()).rejects.toMatchObject({
+		code: 'webhook_ambiguous',
+	})
+	await expect(t.enableIncoming()).rejects.toThrow(
+		/Webhook "incoming" has 2 live URLs\. Pass endpointId/,
+	)
+	expect((await t.state(secondId)).state).toBe('off')
+
+	await expect(
+		enableTriggerForCaller({
+			env: t.env,
+			baseUrl,
+			request: t.annAs(),
+			packageIdOrKodyId: t.savedPackage.id,
+			kind: 'webhook',
+			name: 'incoming',
+			endpointId: 'ep-does-not-exist',
+		}),
+	).rejects.toMatchObject({ code: 'webhook_not_minted' })
+
+	const reenabled = await enableTriggerForCaller({
+		env: t.env,
+		baseUrl,
+		request: t.annAs(),
+		packageIdOrKodyId: t.savedPackage.id,
+		kind: 'webhook',
+		name: 'incoming',
+		endpointId: 'ep-incoming-2',
+	})
+	expect(reenabled).toMatchObject({
+		id: secondId,
+		instanceId: 'ep-incoming-2',
+		state: 'on',
+	})
+	expect((await t.state(secondId)).state).toBe('on')
+})

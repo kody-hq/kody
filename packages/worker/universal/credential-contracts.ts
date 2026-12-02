@@ -390,6 +390,7 @@ export const credentialApprovalErrorCodes = [
 	'too_many',
 	'not_allowed',
 	'webhook_not_minted',
+	'webhook_ambiguous',
 	'webhook_other_enabler',
 	'email_approval_required',
 ] as const
