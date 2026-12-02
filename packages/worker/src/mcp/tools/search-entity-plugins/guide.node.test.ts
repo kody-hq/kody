@@ -340,6 +340,8 @@ test('queries where the user must supply a secret rank guide:connect_secret firs
 		'save a secret',
 		'connect secret',
 		'secret setup url',
+		'ask the user to enter an API key secret',
+		'/connect/secret-set link parameters name hosts description for user to enter an API key',
 	]) {
 		const { matches } = await searchUnified({
 			env: {} as Env,

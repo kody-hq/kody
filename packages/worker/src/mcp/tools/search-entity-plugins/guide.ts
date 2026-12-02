@@ -154,10 +154,12 @@ export const guideSearchEntityPlugin = {
 		return searchableGuides(input.includeAdminGuides === true)
 			.filter((guide) => guideHasStrongQueryMatch(input.query, guide))
 			.map((guide) => {
-				// A summary-phrase match has no identity overlap to score.
-				const lexical =
-					guideLexicalScore(input.query, guideSearchText(guide)) ||
-					guideLexicalScore(input.query, guide.summary)
+				// A query that names what the guide covers, such as its route and
+				// link parameters, scores on the summary even when the title says less.
+				const lexical = Math.max(
+					guideLexicalScore(input.query, guideSearchText(guide)),
+					guideLexicalScore(input.query, guide.summary),
+				)
 				return {
 					match: {
 						type: 'guide' as const,
