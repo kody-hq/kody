@@ -6,7 +6,9 @@ const {
 	assertDraft,
 	releaseAssetNames,
 	targetAssetNames,
+	listReleases,
 } = require('../scripts/release-plan.cjs')
+const { planVersion } = require('../scripts/release-version.cjs')
 const apple = Object.fromEntries(
 	[
 		'DESKTOP_MAC_CERTIFICATE_BASE64',
@@ -169,4 +171,60 @@ test('a resumed draft rebuilds only targets that are missing assets', () => {
 	}
 	assert.deepEqual(plan([partial]), all)
 	assert.deepEqual(plan([{ ...draft, draft: false }]), all)
+})
+
+test('release lists include drafts the REST list leaves out, so a new source advances past them', () => {
+	const repo = 'kody-hq/kody-desktop'
+	const published = {
+		id: 214,
+		tag_name: 'v0.1.214',
+		draft: false,
+		prerelease: false,
+		body: releaseNotes('a'.repeat(40)),
+	}
+	const draft = {
+		id: 215,
+		tag_name: 'v0.1.215',
+		draft: true,
+		prerelease: false,
+		body: releaseNotes('b'.repeat(40)),
+		assets: [{ name: 'Kody-win-signer.cer', size: 10, state: 'uploaded' }],
+	}
+	const calls = []
+	const json = (args) => {
+		calls.push(args.join(' '))
+		if (args[1] === 'graphql')
+			return [published, draft].map((release) => ({
+				data: {
+					repository: {
+						releases: {
+							nodes: [
+								{
+									databaseId: release.id,
+									tagName: release.tag_name,
+									isDraft: release.draft,
+									isPrerelease: false,
+									description: release.body,
+								},
+							],
+						},
+					},
+				},
+			}))
+		if (args[1] === `repos/${repo}/releases/215`) return draft
+		throw new Error(`unexpected gh ${args.join(' ')}`)
+	}
+	const releases = listReleases(json, repo)
+	assert.deepEqual(releases, [published, draft])
+	assert.ok(calls[0].includes('--paginate'))
+	assert.equal(
+		planVersion({
+			current: '0.1.0',
+			latest: published,
+			releases,
+			sha: 'c'.repeat(40),
+			isAncestor: () => true,
+		}).version,
+		'0.1.216',
+	)
 })

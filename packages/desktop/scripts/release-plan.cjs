@@ -1,4 +1,5 @@
 const { appendFileSync, readFileSync } = require('node:fs')
+const { githubDelaysMs, runWithRetry } = require('./release-retry.cjs')
 
 const targets = [
 	{ platform: 'mac', arch: 'arm64', runner: 'macos-15' },
@@ -122,6 +123,44 @@ function pendingTargets({ include, version, sha, releases = [] }) {
 			),
 	)
 }
+const releasesQuery = `query($owner: String!, $name: String!, $endCursor: String) {
+  repository(owner: $owner, name: $name) {
+    releases(first: 100, after: $endCursor, orderBy: {field: CREATED_AT, direction: DESC}) {
+      nodes { databaseId tagName isDraft isPrerelease description }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}`
+// The REST release list leaves drafts out, so a run that looked there could
+// not see the draft an earlier run left and opened a second one under the
+// same tag. GraphQL lists drafts; each draft is then read by id for its assets.
+function listReleases(json, repo) {
+	const [owner, name] = repo.split('/')
+	return json([
+		'api',
+		'graphql',
+		'--paginate',
+		'--slurp',
+		'-f',
+		`owner=${owner}`,
+		'-f',
+		`name=${name}`,
+		'-f',
+		`query=${releasesQuery}`,
+	])
+		.flatMap((page) => page.data.repository.releases.nodes)
+		.map((node) =>
+			node.isDraft
+				? json(['api', `repos/${repo}/releases/${node.databaseId}`])
+				: {
+						id: node.databaseId,
+						tag_name: node.tagName,
+						draft: false,
+						prerelease: node.isPrerelease,
+						body: node.description,
+					},
+		)
+}
 function releaseNotes(sha) {
 	return `Source: https://github.com/kody-hq/kody/commit/${sha}
 Platforms: all`
@@ -141,7 +180,19 @@ function assertDraft(draft, sha, assetNames) {
 		)
 }
 if (require.main === module) {
-	if (process.argv.includes('--check-draft')) {
+	if (process.argv[2] === '--list-releases') {
+		const json = (args) =>
+			JSON.parse(
+				runWithRetry('gh', args, {
+					delaysMs: githubDelaysMs,
+					echo: false,
+					label: `gh ${args.slice(0, 2).join(' ')}`,
+				}).result.stdout,
+			)
+		process.stdout.write(
+			`${JSON.stringify(listReleases(json, process.argv[3]))}\n`,
+		)
+	} else if (process.argv.includes('--check-draft')) {
 		assertDraft(
 			JSON.parse(readFileSync(0, 'utf8')),
 			process.env.SOURCE_SHA,
@@ -187,4 +238,5 @@ module.exports = {
 	releaseAssetNames,
 	uploadedAssetNames,
 	pendingTargets,
+	listReleases,
 }

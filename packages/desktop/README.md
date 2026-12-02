@@ -378,7 +378,9 @@ same version and source commit. Re-running an already published source skips
 publication. Obsolete queued runs also skip publication so older source cannot
 replace a newer build. Missing source history fails before signing. Matching
 drafts resume after a failed upload, while conflicting drafts reserve their
-version so the next run advances past them automatically.
+version so the next run advances past them automatically. Runs list releases
+through GraphQL, because the REST release list leaves drafts out; the publish
+job fails before uploading when two releases share its tag.
 
 On macOS, electron-builder signs the app, notarizes it, staples the ticket, then
 packages the DMG and zip from that stapled app. Transient Apple network failures

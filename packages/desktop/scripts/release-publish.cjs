@@ -12,6 +12,7 @@ const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const {
 	assertDraft,
+	listReleases,
 	releaseAssetNames,
 	releaseNotes,
 	releasePlan,
@@ -127,16 +128,14 @@ function assertAppleSiliconUpdates(names, version) {
 
 function findSupersededDrafts(json, repo, version) {
 	const published = version.split('.').map(Number)
-	return json(['api', '--paginate', '--slurp', `repos/${repo}/releases`])
-		.flat()
-		.filter((release) => {
-			const parts = release.tag_name.match(/^v(\d+)\.(\d+)\.(\d+)$/)
-			if (!release.draft || !parts) return false
-			const order = published
-				.map((part, index) => Number(parts[index + 1]) - part)
-				.find((part) => part !== 0)
-			return order < 0
-		})
+	return listReleases(json, repo).filter((release) => {
+		const parts = release.tag_name.match(/^v(\d+)\.(\d+)\.(\d+)$/)
+		if (!release.draft || !parts) return false
+		const order = published
+			.map((part, index) => Number(parts[index + 1]) - part)
+			.find((part) => part !== 0)
+		return order < 0
+	})
 }
 
 function publishRelease({
@@ -171,10 +170,18 @@ function publishRelease({
 	}
 	const notes = releaseNotes(sourceSha)
 	const expected = releaseAssetNames(version)
-	const findDraft = () =>
-		json(['api', '--paginate', '--slurp', `repos/${repo}/releases`])
-			.flat()
-			.find((release) => release.tag_name === tag)
+	// `gh release upload` resolves the tag to one release, so a second release
+	// under the same tag would take the uploads this run then fails to find.
+	const findDraft = () => {
+		const tagged = listReleases(json, repo).filter(
+			(release) => release.tag_name === tag,
+		)
+		if (tagged.length > 1)
+			throw new Error(
+				`${tagged.length} releases are tagged ${tag} (${tagged.map((release) => release.id).join(', ')}); delete all but one before retrying.`,
+			)
+		return tagged[0]
+	}
 
 	// Never replace a published version. Drafts may be resumed.
 	let release = findDraft()

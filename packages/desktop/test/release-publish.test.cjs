@@ -139,15 +139,39 @@ function fakeGitHub({
 			}
 			return JSON.stringify(state.release)
 		}
+		const all = () => [
+			...(state.release ? [state.release] : []),
+			...state.others,
+		]
+		// Like GitHub: the REST list leaves drafts out, GraphQL lists them.
 		if (path === `repos/${repo}/releases`)
+			return JSON.stringify([all().filter((r) => !r.draft)])
+		if (args[0] === 'api' && args[1] === 'graphql')
 			return JSON.stringify([
-				[...(state.release ? [state.release] : []), ...state.others],
+				{
+					data: {
+						repository: {
+							releases: {
+								nodes: all().map((r) => ({
+									databaseId: r.id,
+									tagName: r.tag_name,
+									isDraft: r.draft,
+									isPrerelease: false,
+									description: r.body ?? null,
+								})),
+								pageInfo: { hasNextPage: false, endCursor: null },
+							},
+						},
+					},
+				},
 			])
 		const other = path?.match(/releases\/(\d+)$/)
 		if (other && args.includes('DELETE')) {
 			state.others = state.others.filter((r) => r.id !== Number(other[1]))
 			return ''
 		}
+		if (other && Number(other[1]) !== 7)
+			return JSON.stringify(state.others.find((r) => r.id === Number(other[1])))
 		if (path === `repos/${repo}/releases/7` && args.includes('PATCH')) {
 			state.published = true
 			state.release.draft = false
@@ -217,6 +241,38 @@ test('a resumed draft uploads only what is missing and checks remote feeds', () 
 	assert.ok(
 		github.state.calls.some((call) => /releases\/assets\/\d+$/.test(call)),
 	)
+})
+
+test('a re-run resumes the draft an earlier run left instead of opening a second one', () => {
+	const contents = buildAssets()
+	const x64Names = [...contents.keys()].filter((name) => !/arm64/.test(name))
+	const github = fakeGitHub({ contents, draftAssets: x64Names })
+	run(writeAssets(contents), github.gh)
+	assert.ok(!github.state.calls.some((call) => call.includes('POST')))
+	assert.equal(github.state.published, true)
+	assert.equal(github.state.release.id, 7)
+})
+
+test('two releases under one tag fail before any upload', () => {
+	const contents = buildAssets()
+	const github = fakeGitHub({
+		contents,
+		draftAssets: [...contents.keys()],
+		otherReleases: [
+			{
+				id: 8,
+				tag_name: `v${version}`,
+				draft: true,
+				body: notes,
+				assets: [],
+			},
+		],
+	})
+	assert.throws(() => run(writeAssets(contents), github.gh), {
+		message: `2 releases are tagged v${version} (7, 8); delete all but one before retrying.`,
+	})
+	assert.deepEqual(github.state.uploads, [])
+	assert.equal(github.state.published, false)
 })
 
 test('a re-run with every asset already on the draft re-uploads nothing', () => {

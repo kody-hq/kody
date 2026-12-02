@@ -64,7 +64,7 @@ jobs:
               *) cat release-lookup-error.txt; exit 1 ;;
             esac
           fi
-          gh api --paginate --slurp repos/kody-hq/kody-desktop/releases > releases.json
+          node packages/desktop/scripts/release-plan.cjs --list-releases kody-hq/kody-desktop > releases.json
           node packages/desktop/scripts/release-version.cjs --releases releases.json < latest.json
       # Skips the release when what it would ship (desktop shell, bundled CLI,
       # the workspace modules they import, and their lockfile packages) matches
