@@ -231,11 +231,17 @@ export async function loadPageQuery<
 ) {
 	const startedAt = pageReadStartedAt()
 	const sections = pageOptions.sections ?? []
+	const forceStream = forcePageSectionsToStream()
 	const sectionReads = sections.map((section) =>
-		ensurePageQuery(client, section, preload).then(
-			() => undefined,
-			() => undefined,
-		),
+		(forceStream
+			? new Promise<void>((resolve) => setTimeout(resolve, 750))
+			: Promise.resolve()
+		)
+			.then(() => ensurePageQuery(client, section, preload))
+			.then(
+				() => undefined,
+				() => undefined,
+			),
 	)
 	const sectionSettled = Promise.all(sectionReads).then(() => true)
 	const marketing =
@@ -244,7 +250,7 @@ export async function loadPageQuery<
 				| { anonymousDocumentCache?: string }
 				| undefined
 		)?.anonymousDocumentCache === 'marketing'
-	const budgetMs = forcePageSectionsToStream()
+	const budgetMs = forceStream
 		? 0
 		: marketing
 			? pageRenderBudgetMs.marketing

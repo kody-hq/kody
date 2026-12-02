@@ -323,6 +323,7 @@ export async function runCls(
 				let status = 0
 				let finalPath = routeInfo.path
 				let failure: string | undefined
+				let streamedCount = 0
 				try {
 					const response = await page.goto(options.origin + routeInfo.path, {
 						waitUntil: 'load',
@@ -334,6 +335,20 @@ export async function runCls(
 						normalizePathname(finalPath) !== normalizePathname(routeInfo.path)
 					) {
 						failure = `redirected to ${finalPath}`
+					}
+					if (values.stream && response) {
+						const serverTiming = response.headers()['server-timing'] ?? ''
+						streamedCount = [...serverTiming.matchAll(/\bstreamed(?=;|,|$)/gu)]
+							.length
+						const body = await response.text()
+						if (
+							streamedCount > 0 &&
+							!/<[^>]*(?:data-page-section[^>]*aria-busy="true"|aria-busy="true"[^>]*data-page-section)[^>]*>/u.test(
+								body,
+							)
+						) {
+							failure = 'streamed sections rendered without placeholder'
+						}
 					}
 					await page
 						.waitForLoadState('networkidle', { timeout: 20_000 })
@@ -404,6 +419,7 @@ export async function runCls(
 					postLoadReads,
 					moved,
 					failure,
+					streamedCount: values.stream ? streamedCount : undefined,
 				}
 				console.log(
 					`${viewport.name} ${key} ${status} cls=${result.cls.toFixed(4)} shifts=${result.shifts} ttfb=${result.ttfbMs}ms lcp=${result.lcpMs}ms motion=${result.reducedMotion ? 'reduce' : 'no-preference'}`,
@@ -411,6 +427,9 @@ export async function runCls(
 				console.log(
 					`  post-load _serverFn: ${postLoadReads.join(', ') || 'none'}`,
 				)
+				if (values.stream) {
+					console.log(`  streamed sections: ${streamedCount}`)
+				}
 				for (const element of moved) console.log(`  moved: ${element}`)
 				for (const resize of data.resizes) {
 					console.log(
