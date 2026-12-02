@@ -1396,6 +1396,37 @@ test('UserMeter write leases lapse without renewal, and a deletion claims the la
 	}
 }, 30_000)
 
+test('UserMeter run write leases are acquired or extended in one call and refused once deletion starts', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		const { meter } = await seedFreeUser('meter-run-lease')
+		const run = 'run-' + 'e'.repeat(48)
+		const hold = () =>
+			meter.holdRunWriteLease({
+				token: run,
+				holder: 'execution-context run',
+				acquiredAt: '2026-08-01 10:00:00',
+			})
+		expect(await hold()).toEqual({ held: true })
+		vi.setSystemTime(Date.now() + writeLeaseTtlMs - 1_000)
+		expect(await hold()).toEqual({ held: true })
+		vi.setSystemTime(Date.now() + 2_000)
+		// Extended by the second hop, so still live past the first expiry.
+		expect(await meter.countActiveWriteLeases()).toEqual({ count: 1 })
+
+		expect(
+			await meter.markDeleting({ deletingAt: '2026-08-01 10:10:00' }),
+		).toMatchObject({ leaseCount: 1 })
+		expect(await hold()).toEqual({ held: false })
+		// A hop already writing still renews the row it holds.
+		expect(await meter.renewWriteLease({ token: run })).toEqual({
+			renewed: true,
+		})
+	} finally {
+		vi.useRealTimers()
+	}
+}, 30_000)
+
 test('concurrent daily consumes at the limit admit exactly the available units', async () => {
 	const now = recentDailyCounterNow()
 	const resource = 'email_sends_per_day'

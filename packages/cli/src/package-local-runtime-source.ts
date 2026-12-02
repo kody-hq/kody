@@ -360,8 +360,9 @@ export async function oauthClientCredentials(input) {
 }
 
 ${credentialClientRuntimeSource}
-const __kodyCredentialRuntime = __kodyCreateCredentialRuntime((name, args) =>
-	__kodyCall(['kody', name], [args ?? {}]),
+const __kodyCredentialRuntime = __kodyCreateCredentialRuntime(
+	(name, args) => __kodyCall(['kody', name], [args ?? {}]),
+	{ reuseClients: true },
 );
 export const credential = __kodyCredentialRuntime.credential;
 export const credentials = __kodyCredentialRuntime.credentials;

@@ -662,6 +662,25 @@ export function createInMemoryUserMeterEnv() {
 				existing.expiresAtMs = Date.now() + writeLeaseTtlMs
 				return { renewed: true }
 			},
+			async holdRunWriteLease(input: {
+				token: string
+				holder: string
+				acquiredAt: string
+			}) {
+				if (deletion.deletingAt != null) return { held: false }
+				const existing = deletion.leases.get(input.token)
+				if (existing) {
+					existing.expiresAtMs = Date.now() + writeLeaseTtlMs
+					return { held: existing.pendingRepairId == null }
+				}
+				deletion.leases.set(input.token, {
+					holder: input.holder,
+					acquiredAt: input.acquiredAt,
+					pendingRepairId: null,
+					expiresAtMs: Date.now() + writeLeaseTtlMs,
+				})
+				return { held: true }
+			},
 			async releaseWriteLease(input: { token: string }) {
 				dropLapsedLeasesWhileDeleting()
 				return { released: deletion.leases.delete(input.token) }

@@ -111,8 +111,7 @@ export async function runContextRun(input: {
 			? {
 					packageGraphCache: input.packageGraphCache.slot({
 						apiUrl: input.apiUrl,
-						userId: input.request.requestedBy.userId,
-						orgId: input.request.requestedBy.orgId,
+						requester: `${input.request.requestedBy.orgId}:${input.request.requestedBy.userId}`,
 						code: source.code,
 					}),
 				}

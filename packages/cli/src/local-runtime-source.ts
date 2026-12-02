@@ -462,8 +462,9 @@ export async function oauthClientCredentials(input) {
 // handle; origin's gateway places the credential. Secret values never enter
 // local workerd — same security as hosted and the package-graph shim.
 ${credentialClientRuntimeSource}
-const __kodyCredentialRuntime = __kodyCreateCredentialRuntime((name, args) =>
-	__kodyCall(['kody', name], [args ?? {}]),
+const __kodyCredentialRuntime = __kodyCreateCredentialRuntime(
+	(name, args) => __kodyCall(['kody', name], [args ?? {}]),
+	{ reuseClients: true },
 );
 export const credential = __kodyCredentialRuntime.credential;
 export const credentials = __kodyCredentialRuntime.credentials;

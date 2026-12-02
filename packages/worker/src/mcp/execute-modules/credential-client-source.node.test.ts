@@ -29,16 +29,22 @@ type CredentialError = Error & {
 	options?: Array<unknown>
 }
 
-function createRuntime(call: (name: string, args: unknown) => unknown) {
+function createRuntime(
+	call: (name: string, args: unknown) => unknown,
+	options?: { reuseClients?: boolean },
+) {
 	const factory = new Function(
 		`${createCredentialClientRuntimeSource()}\nreturn __kodyCreateCredentialRuntime;`,
-	)() as (call: (name: string, args: unknown) => unknown) => {
+	)() as (
+		call: (name: string, args: unknown) => unknown,
+		options?: { reuseClients?: boolean },
+	) => {
 		credential: ((key: string) => Promise<Client>) & {
 			named: (name: string, options?: { scope?: string }) => Promise<Client>
 		}
 		credentials: (key: string) => Promise<Array<Client>>
 	}
-	return factory(call)
+	return factory(call, options)
 }
 
 function openedAs(kind: string, hosts = ['api.example.com']): Opened {
@@ -313,6 +319,54 @@ test('named opens through the open tool, credentials through open-all, and signi
 	])
 })
 
+test('a run-scoped runtime opens each credential once, retries a failed open, and keeps other keys separate', async () => {
+	const opens: Array<unknown> = []
+	let failNext = true
+	const runtime = createRuntime(
+		async (name, args) => {
+			if (name !== 'credentialClientOpen') throw new Error(name)
+			opens.push(args)
+			if (failNext) {
+				failNext = false
+				return {
+					ok: false,
+					error: { code: 'credential_denied', message: 'no' },
+				}
+			}
+			return { ok: true, value: openedAs('key') }
+		},
+		{ reuseClients: true },
+	)
+	await expect(runtime.credential('github')).rejects.toMatchObject({
+		code: 'credential_denied',
+	})
+	const [first, second] = await Promise.all([
+		runtime.credential('github'),
+		runtime.credential('github'),
+	])
+	await runtime.credential('github')
+	await runtime.credential('slack')
+	await runtime.credential.named('cred')
+	expect(first!.hosts).toEqual(second!.hosts)
+	expect(opens).toEqual([
+		{ key: 'github' },
+		{ key: 'github' },
+		{ key: 'slack' },
+		{ name: 'cred', scope: null },
+	])
+})
+
+test('without reuseClients every credential() call opens a new client', async () => {
+	const opens: Array<unknown> = []
+	const runtime = createRuntime(async (_name, args) => {
+		opens.push(args)
+		return { ok: true, value: openedAs('key') }
+	})
+	await runtime.credential('github')
+	await runtime.credential('github')
+	expect(opens).toEqual([{ key: 'github' }, { key: 'github' }])
+})
+
 test('http-signature sign() names the url host and resolves to the headers to add', async () => {
 	const calls: Array<[string, unknown]> = []
 	const runtime = createRuntime(async (name, args) => {
@@ -528,4 +582,11 @@ test('the CLI credential client copy matches this source', () => {
 	expect(sharedBlock(worker)).toContain('error.createUrl = body.createUrl')
 	expect(sharedBlock(worker).length).toBeGreaterThan(1000)
 	expect(sharedBlock(cli)).toBe(sharedBlock(worker))
+	const openBlock = (source: string) =>
+		source.slice(
+			source.indexOf('  const openedClients'),
+			source.indexOf('  const credential ='),
+		)
+	expect(openBlock(worker)).toContain('reuseClients')
+	expect(openBlock(cli)).toBe(openBlock(worker))
 })

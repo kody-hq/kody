@@ -953,8 +953,10 @@ export type DaemonUpdater = {
 
 /**
  * Checks on start and every ~4h. When a newer version is installed, waits
- * until no runs or background host commands are in flight (at most
- * `maxIdleWaitMs`), then calls `onReady` so the daemon drains and relaunches.
+ * until no background host commands are running (at most `maxIdleWaitMs`),
+ * then calls `onReady` so the daemon drains and relaunches. Runs do not hold
+ * the update: the drain lets runs in flight finish and sends new ones to the
+ * next context, so a context that always has a run going still updates.
  */
 export function startDaemonUpdater(input: {
 	selfVersion: string
@@ -987,7 +989,7 @@ export function startDaemonUpdater(input: {
 		let forced = false
 		while (!stopped) {
 			const busy = input.busy()
-			if (busy.runs === 0 && busy.background === 0) break
+			if (busy.background === 0) break
 			if (Date.now() >= deadline) {
 				input.log(
 					`Auto-update: still busy after ${Math.round((input.maxIdleWaitMs ?? maxIdleWaitMs) / 3_600_000)}h; updating now. Runs in flight finish first; background commands stop.`,
@@ -998,7 +1000,7 @@ export function startDaemonUpdater(input: {
 			if (!said) {
 				said = true
 				input.log(
-					`Auto-update: kody ${current.version} is ready. Waiting for ${busy.runs} run(s) and ${busy.background} background command(s) to finish first.`,
+					`Auto-update: kody ${current.version} is ready. Waiting for ${busy.background} background command(s) to finish first.`,
 				)
 			}
 			await new Promise((resolve) => {

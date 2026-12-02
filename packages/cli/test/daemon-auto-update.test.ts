@@ -313,7 +313,7 @@ test('the off switch is stored in the local policy and wins everywhere', async (
 	)
 })
 
-test('the updater waits for runs and background commands before relaunching', async () => {
+test('the updater waits for background commands, not runs, before relaunching', async () => {
 	const store = freshStore()
 	const busy = { runs: 1, background: 1 }
 	const lines: Array<string> = []
@@ -337,18 +337,14 @@ test('the updater waits for runs and background commands before relaunching', as
 		void updater
 	})
 	await new Promise((resolve) => setTimeout(resolve, 200))
-	assert.equal(readyAt, 0, 'not while a run is in flight')
-	busy.runs = 0
-	await new Promise((resolve) => setTimeout(resolve, 100))
 	assert.equal(readyAt, 0, 'not while a background command runs')
 	const releasedAt = Date.now()
+	// A run still in flight does not hold the update: the drain finishes it.
 	busy.background = 0
 	assert.equal(await ready, '3.16.1')
 	assert.ok(readyAt >= releasedAt)
-	assert.match(
-		lines.join('\n'),
-		/Waiting for 1 run\(s\) and 1 background command\(s\)/,
-	)
+	assert.equal(busy.runs, 1)
+	assert.match(lines.join('\n'), /Waiting for 1 background command\(s\)/)
 	assert.match(lines.join('\n'), /updating kody 3\.11\.0 to 3\.16\.1/)
 
 	const off: Array<string> = []

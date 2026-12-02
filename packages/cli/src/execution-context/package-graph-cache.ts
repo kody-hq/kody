@@ -1,5 +1,20 @@
-import { createHash } from 'node:crypto'
-import type { LocalPackageGraph } from '../local-package-graph.js'
+import { createHash, randomUUID } from 'node:crypto'
+import {
+	mkdirSync,
+	readFileSync,
+	readdirSync,
+	renameSync,
+	rmSync,
+	statSync,
+	utimesSync,
+	writeFileSync,
+} from 'node:fs'
+import { join } from 'node:path'
+import type {
+	LocalPackageGraph,
+	LocalPackageModule,
+} from '../local-package-graph.js'
+import { userCacheDir } from '../workerd-binary.js'
 
 export type PackageGraphCacheSlot = {
 	get: () => LocalPackageGraph | undefined
@@ -9,53 +24,157 @@ export type PackageGraphCacheSlot = {
 export type PackageGraphCache = {
 	slot: (scope: {
 		apiUrl: string
-		userId: string
-		orgId: string
+		/** Who the graph was fetched for (org and user ids, or the org slug). */
+		requester: string
 		code: string
 	}) => PackageGraphCacheSlot
 	readonly size: number
 }
 
+/** Where `kody execute --local` and daemon runs keep package graphs. */
+export function packageGraphCacheDir(cacheDir: string = userCacheDir()) {
+	return join(cacheDir, 'package-graphs')
+}
+
+/** Deletes every cached package graph (on logout and context removal). */
+export function clearPackageGraphCache(dir: string = packageGraphCacheDir()) {
+	rmSync(dir, { recursive: true, force: true })
+}
+
+type StoredModule =
+	| { name: string; esModule: string }
+	| { name: string; wasmBase64: string }
+
+type StoredGraph = Omit<LocalPackageGraph, 'modules'> & {
+	revision: string
+	modules: Array<StoredModule>
+}
+
 /**
- * Package graphs a daemon fetched earlier, keyed by who asked and a hash of
- * the module source (which names every `kody:@` import). A cached graph is
- * never used on its own: each run sends its revision to origin, which checks
- * access and package commits and answers `unchanged` or a new graph. Bounded
- * LRU, so memory stays capped on a long-running daemon.
+ * Package graphs keyed by who asked and a hash of the module source (which
+ * names every `kody:@` import), on disk so every local run on this machine
+ * shares them: `kody execute --local` processes and daemon runs alike. A
+ * cached graph is never used on its own: each run sends its revision to
+ * origin, which checks access and package commits and answers `unchanged`
+ * or a new graph. Only graphs with a revision are kept, at most
+ * `maxEntries`, least recently used evicted first.
  */
 export function createPackageGraphCache(
-	options: { maxEntries?: number } = {},
+	options: { dir?: string; maxEntries?: number } = {},
 ): PackageGraphCache {
+	const dir = options.dir ?? packageGraphCacheDir()
 	const maxEntries = options.maxEntries ?? 32
-	const entries = new Map<string, LocalPackageGraph>()
+	const entryNames = () => {
+		try {
+			return readdirSync(dir).filter((name) => name.endsWith('.json'))
+		} catch {
+			return []
+		}
+	}
+	const evict = () => {
+		const names = entryNames()
+		if (names.length <= maxEntries) return
+		const byAge = names
+			.map((name) => {
+				try {
+					return { name, usedMs: statSync(join(dir, name)).mtimeMs }
+				} catch {
+					return { name, usedMs: 0 }
+				}
+			})
+			.sort((left, right) => left.usedMs - right.usedMs)
+		for (const { name } of byAge.slice(0, names.length - maxEntries)) {
+			rmSync(join(dir, name), { force: true })
+		}
+	}
 	return {
 		get size() {
-			return entries.size
+			return entryNames().length
 		},
 		slot(scope) {
 			const key = createHash('sha256')
-				.update(
-					JSON.stringify([scope.apiUrl, scope.userId, scope.orgId, scope.code]),
-				)
+				.update(JSON.stringify([scope.apiUrl, scope.requester, scope.code]))
 				.digest('hex')
+			const path = join(dir, `${key}.json`)
 			return {
 				get: () => {
-					const graph = entries.get(key)
-					if (!graph) return undefined
-					entries.delete(key)
-					entries.set(key, graph)
+					let text: string
+					try {
+						text = readFileSync(path, 'utf8')
+					} catch {
+						return undefined
+					}
+					const graph = parseStoredGraph(text)
+					if (!graph) {
+						rmSync(path, { force: true })
+						return undefined
+					}
+					const now = new Date()
+					try {
+						utimesSync(path, now, now)
+					} catch {
+						// Evicted between the read and the touch: the graph is still good.
+					}
 					return graph
 				},
 				set: (graph) => {
-					entries.delete(key)
-					entries.set(key, graph)
-					while (entries.size > maxEntries) {
-						const oldest = entries.keys().next().value
-						if (oldest === undefined) break
-						entries.delete(oldest)
-					}
+					if (!graph.revision) return
+					mkdirSync(dir, { recursive: true, mode: 0o700 })
+					const temp = join(dir, `${key}.${randomUUID()}.tmp`)
+					writeFileSync(temp, JSON.stringify(toStoredGraph(graph)), {
+						mode: 0o600,
+					})
+					renameSync(temp, path)
+					evict()
 				},
 			}
 		},
 	}
+}
+
+function toStoredGraph(graph: LocalPackageGraph): StoredGraph {
+	const { reused: _reused, modules, ...rest } = graph
+	return {
+		...rest,
+		revision: graph.revision!,
+		modules: modules.map((module) =>
+			module.wasm
+				? {
+						name: module.name,
+						wasmBase64: Buffer.from(module.wasm).toString('base64'),
+					}
+				: { name: module.name, esModule: module.esModule },
+		),
+	}
+}
+
+function parseStoredGraph(text: string): LocalPackageGraph | undefined {
+	let stored: StoredGraph
+	try {
+		stored = JSON.parse(text) as StoredGraph
+	} catch {
+		return undefined
+	}
+	if (
+		typeof stored?.revision !== 'string' ||
+		!Array.isArray(stored.modules) ||
+		!Array.isArray(stored.imports)
+	) {
+		return undefined
+	}
+	const modules: Array<LocalPackageModule> = []
+	for (const module of stored.modules) {
+		if (typeof module?.name !== 'string') return undefined
+		if ('wasmBase64' in module && typeof module.wasmBase64 === 'string') {
+			modules.push({
+				name: module.name,
+				wasm: new Uint8Array(Buffer.from(module.wasmBase64, 'base64')),
+			})
+		} else if ('esModule' in module && typeof module.esModule === 'string') {
+			modules.push({ name: module.name, esModule: module.esModule })
+		} else {
+			return undefined
+		}
+	}
+	return { ...stored, modules }
 }

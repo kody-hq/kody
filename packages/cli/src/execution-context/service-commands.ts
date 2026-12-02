@@ -9,6 +9,7 @@ import { readLocalPolicy, setLocalAutoUpdateEnabled } from './fs-access.js'
 import { killProcessTree } from '../process-tree.js'
 import { describeHolder, lockPathFor, runnerLockHolder } from './runner-lock.js'
 import { daemonHealth } from './health.js'
+import { clearPackageGraphCache } from './package-graph-cache.js'
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { createInterface } from 'node:readline'
@@ -142,6 +143,7 @@ function forgetLocalContext(env: ServiceCommandEnv, ecid: string) {
 		}
 	}
 	rmSync(contextDir(env.apiUrl, ecid), { recursive: true, force: true })
+	clearPackageGraphCache()
 }
 
 /**

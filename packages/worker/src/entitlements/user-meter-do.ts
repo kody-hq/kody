@@ -296,6 +296,10 @@ export type UserMeterRenewWriteLeaseResult = {
 	renewed: boolean
 }
 
+export type UserMeterHoldRunWriteLeaseResult = {
+	held: boolean
+}
+
 export type UserMeterReleaseWriteLeaseResult = {
 	released: boolean
 }
@@ -2097,6 +2101,38 @@ class UserMeterBase extends DurableObject<Env> {
 	}
 
 	/**
+	 * Write lease shared by every write hop of one execution-context run: each
+	 * hop acquires or extends it in this one call. Refused once a deletion has
+	 * started, so the run's next write hop stops; hops already writing keep
+	 * the row (and renew it) until they finish.
+	 */
+	async holdRunWriteLease(input: {
+		token: string
+		holder: string
+		acquiredAt: string
+	}): Promise<UserMeterHoldRunWriteLeaseResult> {
+		const token = assertWriteLeaseToken(input.token)
+		const holder = assertWriteLeaseHolder(input.holder)
+		const acquiredAt = assertDeletionTimestamp('acquiredAt', input.acquiredAt)
+		if (this.readDeletingAt() != null) return { held: false }
+		const nowMs = Date.now()
+		this.deleteWriteLeasesExpiredBefore(nowMs - writeLeaseAbandonedAfterMs)
+		this.ctx.storage.sql.exec(
+			`INSERT INTO account_write_leases (
+				token, holder, acquired_at, pending_repair_id, expires_at
+			)
+			VALUES (?, ?, ?, NULL, ?)
+			ON CONFLICT(token) DO UPDATE SET expires_at = excluded.expires_at`,
+			token,
+			holder,
+			acquiredAt,
+			new Date(nowMs + writeLeaseTtlMs).toISOString(),
+		)
+		const row = this.readWriteLeaseRow(token)
+		return { held: row != null && row.pending_repair_id == null }
+	}
+
+	/**
 	 * Authoritative lease release. `released` doubles as the post-write held
 	 * proof, so a release is remembered briefly: a reset retry whose first
 	 * attempt already deleted the row still reports `released: true`, while a
@@ -2837,6 +2873,12 @@ export type UserMeterRpc = DurableObjectPitrRpc & {
 	renewWriteLease: (input: {
 		token: string
 	}) => Promise<UserMeterRenewWriteLeaseResult>
+	/** Acquire or extend an execution-context run's shared write lease. */
+	holdRunWriteLease: (input: {
+		token: string
+		holder: string
+		acquiredAt: string
+	}) => Promise<UserMeterHoldRunWriteLeaseResult>
 	/** Authoritative lease release. */
 	releaseWriteLease: (input: {
 		token: string
