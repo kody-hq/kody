@@ -359,7 +359,10 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 			if (publishResult.status !== 'ok') {
 				await revertFailedPromote()
 				throw new McpCallerError(
-					publishResult.message || 'Failed to publish promoted package source.',
+					'message' in publishResult
+						? publishResult.message ||
+								'Failed to publish promoted package source.'
+						: `Changes for ${publishResult.packageName} are ready on branch ${publishResult.branch}. Open a merge request and have the package owner merge it on the website.`,
 				)
 			}
 			const stamped = await stampFirstSavedPackage(

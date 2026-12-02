@@ -4,7 +4,11 @@ import {
 } from '#worker/orgs/org-audit.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
-import { authorizePackageWrite } from '#worker/authorization/authorize.ts'
+import {
+	authorize,
+	authorizePackageWrite,
+	packageResource,
+} from '#worker/authorization/authorize.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {
@@ -51,6 +55,7 @@ import {
 } from '#worker/package-capabilities/security-audit-next-step.ts'
 import { packageSecurityAuditRecordOperation } from '#universal/package-security-audit-prompt.ts'
 import { packageSummarySchema, toPackageSummary } from './shared.ts'
+import { runProtectedMainMigrationForPackage } from '#worker/app/package-merge-requests.ts'
 
 const securityAuditNextStepSchema = z.object({
 	next_step: z.string(),
@@ -92,7 +97,7 @@ const packageUpdateChangesSchema = z
 			.boolean()
 			.optional()
 			.describe(
-				'When true, lock publishes so later agent publishes need a website click. Agents can lock but cannot unlock; send the owner to the package page (/@{username}/{kodyId}) to unlock.',
+				'When true, protect the default branch and route changes through merge requests. Agents need package:publish to lock. Only the owner can unlock on the website.',
 			),
 		visibility: z
 			.enum(['public', 'private'])
@@ -125,7 +130,7 @@ export const packageUpdateCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'package:write',
 		description:
-			'Update mutable settings for a saved package: hidden search-discovery, publish lock (`changes.locked: true`; agents cannot unlock), repo visibility / forkable (`changes.visibility`), and internet-visible app serving (`changes.internet_visible`). Making a package public lists it on /community with full source and fork. Before setting visibility public, review source, README, Intent, description, tags, examples, and hardcoded identifiers for overly personal material. If anything looks personal or household-specific, do not publish yet — tell the user what you found, suggest how to generalize, and wait for explicit go-ahead. No MIT, logo, or Intent platform gates. Making it private unlists it (public URLs 404; forks keep their copies) — pass confirm_name matching the package slug after the owner typed that name. Internet-visible is independent of forkable and requires owner capability approval on the website. Canonical package metadata such as name, description, and tags remains derived from package.json. Visibility is not package.json#private.',
+			'Update mutable settings for a saved package: hidden search-discovery, publish protection (`changes.locked: true`; agents need package:publish and only the owner can unlock on the website), repo visibility / forkable (`changes.visibility`), and internet-visible app serving (`changes.internet_visible`). Locking a package protects its default branch and migrates pending commits into a merge request. Push later changes to a branch and open a merge request for the owner to merge on the website. Making a package public lists it on /community with full source and fork. Before setting visibility public, review source, README, Intent, description, tags, examples, and hardcoded identifiers for overly personal material. If anything looks personal or household-specific, do not publish yet: tell the user what you found, suggest how to generalize, and wait for explicit go-ahead. No MIT, logo, or Intent platform gates. Making it private unlists it (public URLs 404; forks keep their copies). Pass confirm_name matching the package slug after the owner typed that name. Internet-visible is independent of forkable and requires owner capability approval on the website. Canonical package metadata such as name, description, and tags remains derived from package.json. Visibility is not package.json#private.',
 		keywords: [
 			'package',
 			'update',
@@ -201,6 +206,25 @@ export const packageUpdateCapability = defineDomainCapability(
 				.describe(
 					'Present when self-publish applied but its approval failed; internet_visible waits on owner Approve at approval_url instead.',
 				),
+			protected_main_migration: z
+				.object({
+					outcome: z.string(),
+					default_branch: z.string().optional(),
+					default_branch_head: z.string().nullable().optional(),
+					pending_branch: z.string().optional(),
+					pending_commit: z.string().optional(),
+					request_id: z.string().optional(),
+					request_url: z.string().optional(),
+					backup_key: z.string().optional(),
+					tokens_checked: z.number().int().nonnegative().optional(),
+					tokens_revoked: z.number().int().nonnegative().optional(),
+					tokens_would_revoke: z.number().int().nonnegative().optional(),
+					error: z.string().optional(),
+				})
+				.optional()
+				.describe(
+					'Present when this call locks the package. Reports the protected-main migration result and merge request when pending commits were found.',
+				),
 		}),
 		async handler(args, ctx) {
 			const user = requireMcpUser(ctx.callerContext)
@@ -223,6 +247,13 @@ export const packageUpdateCapability = defineDomainCapability(
 					label: existing.name,
 				},
 			)
+			if (args.changes.locked === true) {
+				await authorize(
+					{ env: ctx.env, request: ctx.callerContext.request },
+					'package:publish',
+					packageResource(existing),
+				)
+			}
 			if (args.changes.locked === false) {
 				throw new McpCallerError(
 					createPackageUnlockRequiredMessage(
@@ -262,6 +293,14 @@ export const packageUpdateCapability = defineDomainCapability(
 					throw new McpCallerError('Saved package not found for this user.')
 				}
 			}
+			const protectedMainMigration =
+				args.changes.locked === true && !isSavedPackageLocked(existing.lockedAt)
+					? await runProtectedMainMigrationForPackage({
+							env: ctx.env,
+							packageId: args.package_id,
+							dryRun: false,
+						})
+					: undefined
 			if (args.changes.visibility === 'public' && existing.isPrivate) {
 				await publishCommunityListing({
 					env: ctx.env,
@@ -491,6 +530,58 @@ export const packageUpdateCapability = defineDomainCapability(
 					? { security_audit: toSecurityAuditNextStepOutput(securityAudit) }
 					: {}),
 				...(selfPublished ? { self_published: true as const } : {}),
+				...(protectedMainMigration
+					? {
+							protected_main_migration: {
+								outcome: protectedMainMigration.outcome,
+								...(protectedMainMigration.defaultBranch !== undefined
+									? {
+											default_branch: protectedMainMigration.defaultBranch,
+										}
+									: {}),
+								...(protectedMainMigration.defaultBranchHead !== undefined
+									? {
+											default_branch_head:
+												protectedMainMigration.defaultBranchHead,
+										}
+									: {}),
+								...(protectedMainMigration.pendingBranch
+									? {
+											pending_branch: protectedMainMigration.pendingBranch,
+										}
+									: {}),
+								...(protectedMainMigration.pendingCommit
+									? {
+											pending_commit: protectedMainMigration.pendingCommit,
+										}
+									: {}),
+								...(protectedMainMigration.requestId
+									? { request_id: protectedMainMigration.requestId }
+									: {}),
+								...(protectedMainMigration.requestUrl
+									? { request_url: protectedMainMigration.requestUrl }
+									: {}),
+								...(protectedMainMigration.backupKey
+									? { backup_key: protectedMainMigration.backupKey }
+									: {}),
+								...(protectedMainMigration.tokensChecked !== undefined
+									? { tokens_checked: protectedMainMigration.tokensChecked }
+									: {}),
+								...(protectedMainMigration.tokensRevoked !== undefined
+									? { tokens_revoked: protectedMainMigration.tokensRevoked }
+									: {}),
+								...(protectedMainMigration.tokensWouldRevoke !== undefined
+									? {
+											tokens_would_revoke:
+												protectedMainMigration.tokensWouldRevoke,
+										}
+									: {}),
+								...(protectedMainMigration.error
+									? { error: protectedMainMigration.error }
+									: {}),
+							},
+						}
+					: {}),
 			}
 		},
 	},

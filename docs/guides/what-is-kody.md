@@ -150,14 +150,15 @@ exists. Everything in the next section is supporting cast.
    network boundary, only for hosts you approved. When a provider token is
    coarser than the job (Gmail has a send scope and no drafts-only scope), a
    locked package is the real grant: published code cannot silently start
-   sending. See [Secrets](./secrets.md) and
+   sending. Changes go through a merge request that the owner merges on the
+   website. See [Secrets](./secrets.md) and
    [Gmail drafts without send](./locked-gmail-drafts.md).
 3. **Every agent you connect shares one home, and every install is a fork you
    own.** Switch from Claude to Cursor to a phone agent and the memories,
    credentials, packages, and jobs are already there. Installing someone else's
    automation puts code in your account, on your credentials, that you can open,
-   change, schedule, and republish. Nothing stays locked in someone else's
-   runtime or in one vendor's chat history. See
+   change, schedule, and update through a merge request. Nothing stays locked in
+   someone else's runtime or in one vendor's chat history. See
    [Connect your agent](./connect-your-agent.md) and
    [Shared memory](./memory.md).
 

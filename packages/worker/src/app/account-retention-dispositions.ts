@@ -44,6 +44,12 @@ export const accountRetentionDispositions: ReadonlyArray<AccountRetentionDisposi
 				'Community profile activity feeds read these rows on the request path; they are removed with the listing or the actor account, not by age.',
 		},
 		{
+			table: 'package_merge_requests',
+			kind: 'durable_forever',
+			reason:
+				'Package merge request history stays with its package until account deletion; requests are not age-pruned.',
+		},
+		{
 			table: 'system_email_delivery_events',
 			kind: 'alternate_cleanup',
 			reason:

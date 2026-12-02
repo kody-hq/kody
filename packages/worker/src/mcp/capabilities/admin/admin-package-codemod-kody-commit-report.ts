@@ -24,7 +24,7 @@ const outputSchema = z.object({
 			codemodId: z.string(),
 			packages: count.describe('Live packages a codemod wrote a commit to.'),
 			packagesBeforeParentFix: count.describe(
-				'Of those, packages written before the parent fix: upper bound on packages given a parentless commit (published-only writes to kody-published kept their parent).',
+				'Of those, packages written before the parent fix: upper bound on packages given a parentless commit.',
 			),
 			packagesStillServingKodyCommit: count.describe(
 				'Packages still serving the codemod commit; packageGet reads the serving commit while a publish is held, so it reports kody_commit for them.',

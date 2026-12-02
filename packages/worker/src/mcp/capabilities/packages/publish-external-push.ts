@@ -71,6 +71,7 @@ import {
 } from '#worker/package-registry/package-test-hints.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { resolveArtifactSourceHead } from '#worker/repo/artifacts.ts'
+import { routes } from '#universal/routes.ts'
 import { buildArtifactsHeadChangedBeforePublishMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
 import { assertPackagePublishCurrent } from '#mcp/capabilities/repo/assert-package-publish-current.ts'
 import { rebuildPublishedPackageArtifactsViaRepoSession } from '#mcp/capabilities/repo/package-artifact-rebuild.ts'
@@ -89,10 +90,6 @@ import {
 } from '#mcp/secrets/pending-package-secret-approvals.ts'
 import { buildCredentialAllowedPackagesPublishWarningNotice } from '#worker/credentials/credential-allowed-packages-publish-warning.ts'
 import { loadPublishedEntitySource } from '#worker/repo/published-source.ts'
-import {
-	buildPackagePublishApprovalUrl,
-	createPackagePublishLockedMessage,
-} from '#worker/package-registry/package-publish-lock.ts'
 import { buildPackageCapabilityApprovalUrl } from '#worker/package-capabilities/capability-approval-url.ts'
 import { createCredentialNeedsApprovalMessage } from '#worker/credentials/credential-needs-approval.ts'
 import type { ApprovalViewer } from '#worker/approval-bundles/item-views.ts'
@@ -574,18 +571,10 @@ const outputSchema = z.discriminatedUnion('status', [
 		message: z.string(),
 	}),
 	z.object({
-		status: z.literal('locked'),
+		status: z.literal('protected'),
 		previous_commit: z.string().nullable(),
-		pending_commit: z
-			.string()
-			.describe(
-				'Full 40-character SHA-1 of the HEAD commit that passed checks. Promote it on the website approval page. Do not abbreviate it.',
-			),
-		approval_url: z
-			.string()
-			.describe(
-				'Owner page for pending_commit. The commit query is that full 40-character SHA-1.',
-			),
+		pending_commit: z.string(),
+		merge_request_url: z.string(),
 		message: z.string(),
 	}),
 	z.object({
@@ -1433,28 +1422,20 @@ async function runExternalPublishAttempt(input: {
 					...sharedSuccessFields,
 				}
 			}
-			if (result.status === 'locked') {
-				const approvalUrl = buildPackagePublishApprovalUrl({
-					baseUrl: input.baseUrl,
-					username: input.ownerScope,
-					kodyId: input.kodyId,
-					commit: result.pending_commit,
-				})
+			if (result.status === 'protected') {
+				const mergeRequestUrl = new URL(
+					routes.communityPackageMergeRequests.href({
+						username: input.ownerScope,
+						kodyId: input.kodyId,
+					}),
+					input.baseUrl,
+				).toString()
 				return {
-					status: 'locked' as const,
+					status: 'protected' as const,
 					previous_commit: result.previous_commit,
 					pending_commit: result.pending_commit,
-					approval_url: approvalUrl,
-					message: appendSecretMountCompatNotice(
-						appendSecretMountCompatNotice(
-							createPackagePublishLockedMessage({
-								packageName: result.packageName,
-								approvalUrl,
-							}),
-							result.secret_mount_compat,
-						),
-						result.allowed_packages_publish_notice,
-					),
+					merge_request_url: mergeRequestUrl,
+					message: `This package is protected. Push a branch, then open a merge request: ${mergeRequestUrl}.`,
 				}
 			}
 			if (result.status === 'approval_required') {

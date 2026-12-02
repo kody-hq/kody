@@ -56,6 +56,53 @@ test('a held publish waits on the owner with both commits and the approval page'
 	})
 })
 
+test('waiting groups open merge requests into one item per package', () => {
+	const items = buildWaitingItems(
+		{
+			...quiet,
+			mergeRequests: [
+				{
+					id: 'pkg-site',
+					name: '@acme/site',
+					kodyId: 'site',
+					count: 3,
+				},
+				{
+					id: 'pkg-docs',
+					name: '@acme/docs',
+					kodyId: 'docs',
+					count: 1,
+				},
+			],
+		},
+		'acme',
+	)
+	expect(
+		items.filter((item) => item.kind === 'package-merge-requests'),
+	).toEqual([
+		{
+			id: 'package-merge-requests:pkg-docs',
+			kind: 'package-merge-requests',
+			title: '@acme/docs has 1 open merge requests',
+			why: 'Review the proposed branch changes before they are merged into the default branch.',
+			who: 'you',
+			doLabel: 'Review merge requests',
+			href: '/@acme/docs/merge-requests',
+			severity: 'degraded',
+		},
+		{
+			id: 'package-merge-requests:pkg-site',
+			kind: 'package-merge-requests',
+			title: '@acme/site has 3 open merge requests',
+			why: 'Review the proposed branch changes before they are merged into the default branch.',
+			who: 'you',
+			doLabel: 'Review merge requests',
+			href: '/@acme/site/merge-requests',
+			severity: 'degraded',
+		},
+	])
+})
+
 test('an app with no one to run as waits on the owner with why its calls fail', () => {
 	const items = buildWaitingItems(
 		{

@@ -1,5 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { http, HttpResponse } from 'msw'
+import { gzipSync } from 'node:zlib'
 import { expect, test, vi } from 'vitest'
 import {
 	encodeGitFlushPkt,
@@ -8,7 +9,12 @@ import {
 import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
 
 const noted = vi.hoisted(() => [] as Array<unknown>)
+const reported = vi.hoisted(() => [] as Array<Array<unknown>>)
 const reopened = vi.hoisted(() => [] as Array<unknown>)
+
+vi.mock('#worker/package-registry/repo.ts', () => ({
+	getSavedPackageById: async () => ({ lockedAt: null }),
+}))
 
 vi.mock('#worker/repo/entity-sources.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#worker/repo/entity-sources.ts')>()),
@@ -89,6 +95,10 @@ vi.mock('#worker/audit-log.ts', () => ({
 	getRequestIp: () => '203.0.113.10',
 }))
 
+vi.mock('#worker/outbound/typed-failure.ts', () => ({
+	reportHandledError: (...args: Array<unknown>) => reported.push(args),
+}))
+
 const { handlePublicPackageGitHttpRequest } =
 	await import('./public-package-git-http.ts')
 
@@ -160,4 +170,73 @@ test('a rejected package push leaves the reconcile window alone', async () => {
 	expect(response!.status).toBe(200)
 	expect(await response!.text()).toContain('rejected git-receive-pack')
 	expect(reopened).toEqual([])
+})
+
+test('a gzip-encoded package push is decoded before forwarding and still notes its commit', async () => {
+	noted.length = 0
+	const newOid = '4'.repeat(40)
+	const body =
+		encodeGitPktLine(
+			`${'1'.repeat(40)} ${newOid} refs/heads/main\0 report-status\n`,
+		) +
+		encodeGitFlushPkt() +
+		`PACK-${'payload'.repeat(200)}`
+	const forwarded: Array<Uint8Array> = []
+	using _server = createMswNodeServer([
+		http.post(`${artifactsRemote}/git-receive-pack`, async ({ request }) => {
+			forwarded.push(new Uint8Array(await request.arrayBuffer()))
+			return HttpResponse.text(packResult, { status: 200 })
+		}),
+	])
+	const response = await handlePublicPackageGitHttpRequest(
+		new Request('https://kody.codes/@acme/app.git/git-receive-pack', {
+			method: 'POST',
+			headers: {
+				Authorization: `Bearer ${apiToken}`,
+				'Content-Type': 'application/x-git-receive-pack-request',
+				'Content-Encoding': 'gzip',
+			},
+			body: gzipSync(Buffer.from(body)),
+		}),
+		{ APP_DB: {} } as unknown as Env,
+	)
+	expect(response!.status).toBe(200)
+	await response!.arrayBuffer()
+	expect(forwarded).toEqual([new TextEncoder().encode(body)])
+	expect(noted).toEqual([
+		{
+			scope: { orgId: 'org-acme', packageId: 'pkg-app' },
+			personId: 'user-pusher',
+			commit: newOid,
+		},
+	])
+})
+
+test('receive-pack prefix read errors are reported before the push is rejected', async () => {
+	reported.length = 0
+	const readError = new Error('receive-pack body stream failed')
+	const body = new ReadableStream<Uint8Array>({
+		start(controller) {
+			controller.error(readError)
+		},
+	})
+	const response = await handlePublicPackageGitHttpRequest(
+		new Request('https://kody.codes/@acme/app.git/git-receive-pack', {
+			method: 'POST',
+			headers: {
+				Authorization: `Bearer ${apiToken}`,
+				'Content-Type': 'application/x-git-receive-pack-request',
+			},
+			body,
+			duplex: 'half',
+		} as RequestInit & { duplex: 'half' }),
+		{ APP_DB: {} } as unknown as Env,
+	)
+
+	expect(response?.status).toBe(200)
+	expect(await response?.text()).toContain('Kody could not read this push')
+	expect(reported).toContainEqual([
+		'public-package-git-http-read-receive-pack-prefix',
+		readError,
+	])
 })

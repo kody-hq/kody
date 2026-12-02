@@ -111,7 +111,6 @@ export const detectForkUpstreamUpdatedSubscriptionCodemod = {
 	description:
 		'Detect-only: list packages whose package.json#kody.subscriptions still declares community.fork.upstream_updated so owners can move to follow.published before the topic is removed.',
 	// Scan the published tree of drifted packages instead of skipping them.
-	applyMode: 'published-only',
 	detect: detectForkUpstreamUpdatedSubscription,
 	transform: transformForkUpstreamUpdatedSubscription,
 } satisfies PackageCodemod

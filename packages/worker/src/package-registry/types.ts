@@ -1316,6 +1316,7 @@ export type SavedPackageRecord = {
 	 */
 	isInternetVisible: boolean
 	lockedAt: string | null
+	codemodsOptedOutAt?: string | null
 	createdAt: string
 	updatedAt: string
 }

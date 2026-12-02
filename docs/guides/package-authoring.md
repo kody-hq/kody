@@ -38,13 +38,12 @@ local filesystem and git access:
   the name leaf as `name`) to register a stub saved package and mint a
   short-lived authenticated remote in one call (for existing packages, omit
   `create` and pass the scoped name, or `package_id` when the name is not
-  known). Run the returned `setup_commands` to clone into a temporary directory
-  — they set local `git config user.email` / `user.name` from `git_author` (the
-  signed-in Kody account). Do not invent or guess a git identity. Edit normally
-  — binary assets, multi-file refactors, and local build/test loops all work —
-  commit, push, then publish with `packagePublishExternalPush`. If that tool
-  returns `locked`, open the returned `approval_url` so the owner can promote
-  the named commit. Do not treat HEAD as live until `published_commit` moves.
+  known). Use `setup_commands` to clone; they set the signed-in account's
+  `git_author` identity. Binary assets and multi-file refactors work. Commit and
+  push. Publish unlocked packages with `packagePublishExternalPush`. For
+  protected packages, push a branch and open a merge request with
+  `kody package mr open <package-id> --branch <branch> --title "<title>"`; the
+  owner merges it on the website. `published_commit` confirms publication.
   Isolate-limit bundling: `guide:publish_large_packages`. When the OAuth token
   is coarser than the export (Gmail drafts without send), lock after the first
   publish — see [locked-gmail-drafts.md](./locked-gmail-drafts.md).
@@ -132,8 +131,8 @@ import main from 'kody:@scope/id'
 
 Before publish (`guide:package_lifecycle`): session lane — `repoRunChecks` then
 `repoPublishSession`; git lane — local checks, commit, push, then
-`packagePublishExternalPush` (sessions refuse unpublished HEAD). After publish,
-when Node ≥22.19 and the CLI are available, prefer local CLI execute
+`packagePublishExternalPush` if unlocked, or a merge request if protected. After
+publish, when Node ≥22.19 and the CLI are available, prefer local CLI execute
 (`guide:local_execute`) for exported functions. Smoke each declared surface with
 its matching post-publish check (`guide:package_authoring#verify-your-publish`):
 `appFetch` with `synthetic: true` for package apps,

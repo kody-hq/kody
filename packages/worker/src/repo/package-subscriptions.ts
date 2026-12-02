@@ -20,7 +20,7 @@ import {
 import {
 	type CloudflareArtifactsRepoEvent,
 	type RepoSubscriptionTopic,
-	isKodyPublishedBranchRef,
+	isKodyOwnedBranchRef,
 	isPublishGitNotesRef,
 	isSessionArtifactRepoName,
 	isSessionBranchRef,
@@ -373,7 +373,7 @@ export async function processCloudflareArtifactsRepoEvent(input: {
 	if (
 		providerEvent.type === 'cf.artifacts.repo.pushed' &&
 		(isSessionBranchRef(providerEvent.payload.ref) ||
-			isKodyPublishedBranchRef(providerEvent.payload.ref) ||
+			isKodyOwnedBranchRef(providerEvent.payload.ref) ||
 			isPublishGitNotesRef(providerEvent.payload.ref))
 	) {
 		return { outcome: 'ignored', providerEvent }

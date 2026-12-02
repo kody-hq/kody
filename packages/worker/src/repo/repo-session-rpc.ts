@@ -34,6 +34,7 @@ import type {
 } from './types.ts'
 import type { RepoCheckStep } from './isolated-runner-limit-message.ts'
 import type { PackageServingUpdate } from './package-serving-update.ts'
+import type { PackageMergeRequestResult } from './package-merge-result.ts'
 // Type-only: an inline `type` specifier keeps a runtime import of
 // publish-work.ts and creates an import cycle through checks.ts.
 import type {
@@ -245,7 +246,6 @@ export type RepoSessionRpc = {
 		rebuildPackageArtifacts?: boolean
 		expectedPackageScope?: string
 		commitMessage?: string
-		allowLockedPublish?: boolean
 		credentialNeedsApproved?: boolean
 		requestedByUserId?: string | null
 		promotePublished?: boolean
@@ -264,14 +264,40 @@ export type RepoSessionRpc = {
 		baseUrl?: string
 		rebuildPackageArtifacts?: boolean
 		expectedPackageScope?: string
-		allowLockedPublish?: boolean
+		protectedMainMerge?: boolean
 		credentialNeedsApproved?: boolean
+		requirePackageDocs?: boolean
+		enforceCredentialStamp?: boolean
 		requestedByUserId?: string | null
 		deferBundleCheckToRebuild?: boolean
 		uploadedBuildId?: string
 		resumeFinalize?: boolean
 		publisherRequest?: RequestContext | null
 	}) => Promise<RepoExternalPublishResult>
+	mergePackageRequest: (payload: {
+		sessionId: string
+		requestId: string
+		packageId: string
+		ownerUserId: string
+		sourceId: string
+		branch: string
+		title: string
+		defaultBranch: string
+		expectedHeadCommit: string
+		expectedBaseCommit: string
+		mergerUserId: string
+		mergerName: string
+		mergerEmail: string
+		via: 'website' | 'agent'
+		protectedMainMerge: boolean
+		credentialNeedsApproved: boolean
+		requestUrl: string
+	}) => Promise<PackageMergeRequestResult>
+	deleteMergeRequestBranch: (payload: {
+		sourceId: string
+		ownerUserId: string
+		branch: string
+	}) => Promise<void>
 	checkExternalRef: (payload: {
 		sourceId: string
 		userId: string

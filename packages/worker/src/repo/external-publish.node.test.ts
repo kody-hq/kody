@@ -526,6 +526,43 @@ test('same-commit republish re-runs checks when stored checker version is stale'
 	expect(mockModule.recordPackageAppPublisher).not.toHaveBeenCalled()
 })
 
+test('publishing an external ref without a requester preserves the app publisher', async () => {
+	setupPublish()
+	mockModule.runRepoChecks.mockResolvedValue(passingChecks)
+	let appPublisher: string | null = 'existing-publisher'
+	mockModule.recordPackageAppPublisher.mockImplementation(
+		async (input: unknown) => {
+			appPublisher = (input as { personId: string }).personId
+			return true
+		},
+	)
+	mockModule.recordPackageAppPublisherUnknown.mockImplementation(async () => {
+		appPublisher = null
+		return true
+	})
+
+	await publish()
+
+	expect(appPublisher).toBe('existing-publisher')
+	expect(mockModule.recordPackageAppPublisher).not.toHaveBeenCalled()
+	expect(mockModule.recordPackageAppPublisherUnknown).not.toHaveBeenCalled()
+})
+
+test('an explicitly unknown external publisher clears app publisher attribution', async () => {
+	setupPublish()
+	mockModule.runRepoChecks.mockResolvedValue(passingChecks)
+	let appPublisher: string | null = 'existing-publisher'
+	mockModule.recordPackageAppPublisherUnknown.mockImplementation(async () => {
+		appPublisher = null
+		return true
+	})
+
+	await publish({ requestedByUserId: null })
+
+	expect(appPublisher).toBeNull()
+	expect(mockModule.recordPackageAppPublisherUnknown).toHaveBeenCalled()
+})
+
 test('same-commit republish of an app reconciles its profile even when checks are current', async () => {
 	setupPublish()
 	mockModule.getSavedPackageById.mockResolvedValue({ hasApp: true })
@@ -1189,6 +1226,35 @@ test('finalize deletes the orphan snapshot when the pointer flip fails', async (
 	})
 })
 
+test('external publish runs beforeFinalize after checks and before moving the published pointer', async () => {
+	setupPublish()
+	const order: Array<string> = []
+	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
+	mockModule.runRepoChecks.mockImplementation(async () => {
+		order.push('checks')
+		return passingChecks
+	})
+	mockModule.moveEntitySourcePublishedCommit.mockImplementation(async () => {
+		order.push('published-pointer')
+		return true
+	})
+
+	const result = await publish({
+		beforeFinalize: async () => {
+			order.push('before-finalize')
+		},
+	})
+
+	expect(result.status).toBe('published')
+	expect(order.indexOf('checks')).toBeGreaterThanOrEqual(0)
+	expect(order.indexOf('before-finalize')).toBeGreaterThan(
+		order.indexOf('checks'),
+	)
+	expect(order.indexOf('published-pointer')).toBeGreaterThan(
+		order.indexOf('before-finalize'),
+	)
+})
+
 test('finalize keeps the snapshot when a concurrent pointer flip already landed', async () => {
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
 	mockModule.writePublishedSourceSnapshot.mockResolvedValue('snapshot-key')
@@ -1216,7 +1282,7 @@ test('finalize keeps the snapshot when a concurrent pointer flip already landed'
 	expect(mockModule.deletePublishedSourceSnapshot).not.toHaveBeenCalled()
 })
 
-test('locked package finishes checks then withholds published_commit unless allowLockedPublish', async () => {
+test('protected package finishes checks then withholds published_commit unless merging the request', async () => {
 	setupPublish()
 	mockModule.runRepoChecks.mockResolvedValue(passingChecks)
 	mockModule.loadLockedSavedPackage.mockResolvedValue({
@@ -1241,7 +1307,7 @@ test('locked package finishes checks then withholds published_commit unless allo
 	await expect(
 		publish({ deferBundleCheckToRebuild: true }),
 	).resolves.toMatchObject({
-		status: 'locked',
+		status: 'protected',
 		previous_commit: 'commit-old',
 		pending_commit: 'commit-new',
 		packageId: 'package-1',
@@ -1255,7 +1321,7 @@ test('locked package finishes checks then withholds published_commit unless allo
 
 	mockModule.runRepoChecks.mockClear()
 	const published = await publish({
-		allowLockedPublish: true,
+		protectedMainMerge: true,
 		deferBundleCheckToRebuild: true,
 	})
 	expect(mockModule.runRepoChecks).toHaveBeenCalledWith(

@@ -55,6 +55,12 @@ import {
 	runPackageCollaboratorPlan,
 } from './package-collaborators.js'
 import {
+	isPackageMergeRequestAction,
+	packageMergeRequestUsage,
+	parsePackageMergeRequestCommand,
+	runPackageMergeRequestPlan,
+} from './package-merge-requests.js'
+import {
 	detectHeadlessLoginReason,
 	formatDeviceLoginNotice,
 	formatDeviceLoginSuggestion,
@@ -288,6 +294,9 @@ const cliFlagOptions = {
 	team: { type: 'string' },
 	user: { type: 'string' },
 	preset: { type: 'string' },
+	branch: { type: 'string' },
+	title: { type: 'string' },
+	description: { type: 'string' },
 	grant: { type: 'string' },
 	'allow-changes-despite-unmappable-credentials': { type: 'boolean' },
 	'disallow-changes-despite-unmappable-credentials': { type: 'boolean' },
@@ -2327,9 +2336,42 @@ async function dispatch(
 				)
 				return 0
 			}
+			if (action === 'mr') {
+				const mrAction = parsed.positionals[1]
+				if (!isPackageMergeRequestAction(mrAction)) {
+					throw new Error(packageMergeRequestUsage)
+				}
+				const plan = parsePackageMergeRequestCommand({
+					action: mrAction,
+					positionals: parsed.positionals.slice(2),
+					values: parsed.values,
+				})
+				const token = await accessTokenForOpenApi({
+					tokenValues,
+					apiUrl,
+					mcpUrl,
+					org,
+				})
+				const { callOpenApiOperation } = await import('./open-api-client.js')
+				write(
+					await runPackageMergeRequestPlan({
+						plan,
+						json,
+						call: (operationId, params) =>
+							callOpenApiOperation({
+								operationId,
+								params,
+								token,
+								apiUrl,
+								...(org ? { org } : {}),
+							}),
+					}),
+				)
+				return 0
+			}
 			if (action !== 'publish') {
 				throw new Error(
-					`Usage: kody package publish [<@owner/leaf|package_id>] [--build local|context] [--context <name|cloud>] [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--org <slug>]\n${packageCollaboratorUsage}`,
+					`Usage: kody package publish [<@owner/leaf|package_id>] [--build local|context] [--context <name|cloud>] [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--org <slug>]\n${packageCollaboratorUsage}\n${packageMergeRequestUsage}`,
 				)
 			}
 			const params = packagePublishParams({

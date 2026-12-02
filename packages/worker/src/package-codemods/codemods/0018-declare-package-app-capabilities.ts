@@ -255,7 +255,6 @@ export const declarePackageAppCapabilitiesCodemod: PackageCodemod = {
 	id: declarePackageAppCapabilitiesCodemodId,
 	description:
 		'Add to kody.app.capabilities every platform capability a package app calls by name, directly or through packages it imports, plus the undeclared calls the runtime logged for it, so those calls run as the publisher instead of leaning on the visitor fallback.',
-	applyMode: 'published-only',
 	hostFacts: ['package-app-capabilities'],
 	detect: detectDeclarePackageAppCapabilities,
 	transform: transformDeclarePackageAppCapabilities,

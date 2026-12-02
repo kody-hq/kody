@@ -5,6 +5,12 @@ import {
 	type IsolatedModuleArtifactRebuildRequest,
 } from '#worker/package-invocations/module-artifacts.ts'
 import { repoSessionState } from './repo-session-state.ts'
+import {
+	deletePackageSourceBranch,
+	runPackageMergeEngine,
+	type PackageMergeEngineInput,
+} from './package-merge-engine.ts'
+import type { PackageMergeRequestResult } from './package-merge-result.ts'
 import { assertProfileCanPublishImports } from '#worker/profiles/publish-imports.ts'
 import {
 	runIsolatedLocalExecutePackageGraphBuild,
@@ -33,6 +39,7 @@ import {
 	WorkspaceFileSystem,
 	createWorkspaceStateBackend,
 } from '@cloudflare/shell'
+import type { createGit } from '@cloudflare/shell/git'
 import { applyPatch, formatPatch, parsePatch } from 'diff'
 import {
 	splitUnifiedDiffSections,
@@ -63,10 +70,7 @@ import {
 	moveEntitySourcePublishedCommit,
 } from './entity-sources.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
-import {
-	createPackagePublishLockedError,
-	loadLockedSavedPackage,
-} from '#worker/package-registry/package-publish-lock.ts'
+import { loadLockedSavedPackage } from '#worker/package-registry/package-publish-lock.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import {
@@ -283,7 +287,6 @@ type RepoSessionPublishInput = {
 	rebuildPackageArtifacts?: boolean
 	expectedPackageScope?: string
 	commitMessage?: string
-	allowLockedPublish?: boolean
 	credentialNeedsApproved?: boolean
 	requestedByUserId?: string | null
 	promotePublished?: boolean
@@ -291,6 +294,31 @@ type RepoSessionPublishInput = {
 	expectedHeadCommit?: string
 	/** The publishing request; a profile-bound one must reach every import. */
 	publisherRequest?: RequestContext | null
+}
+
+type RepoExternalRefPublishInput = {
+	sessionId: string
+	sourceId: string
+	userId: OwnerId
+	newCommit: string
+	/** Branch holding `newCommit` when it is not on the default branch. */
+	branch?: string
+	expectedHead?: string | null
+	allowForce?: boolean
+	destructiveOverwriteConfirmed?: boolean
+	baseUrl?: string
+	rebuildPackageArtifacts?: boolean
+	expectedPackageScope?: string
+	protectedMainMerge?: boolean
+	credentialNeedsApproved?: boolean
+	requirePackageDocs?: boolean
+	enforceCredentialStamp?: boolean
+	requestedByUserId?: string | null
+	publisherRequest?: RequestContext | null
+	deferBundleCheckToRebuild?: boolean
+	uploadedBuildId?: string
+	resumeFinalize?: boolean
+	beforeFinalize?: () => Promise<void>
 }
 
 const cachedSessionStateStorageKeyPrefix = 'repo-session:state:'
@@ -314,7 +342,7 @@ type CachedRepoSessionState = {
 }
 
 type RawGitPushInput = Parameters<IsomorphicGit['git']['push']>[0]
-type CreateGit = typeof import('@cloudflare/shell/git').createGit
+type CreateGit = typeof createGit
 
 function nowIso() {
 	return new Date().toISOString()
@@ -447,6 +475,21 @@ function buildGitCloneAuth(input: { remote: string; token: string }) {
 
 class RepoSessionBase extends DurableObject<Env> {
 	private packageServingUpdateQueue?: PackageServingUpdateQueue
+	private packageMergeLock: Promise<void> = Promise.resolve()
+
+	private async withPackageMergeLock<T>(run: () => Promise<T>): Promise<T> {
+		const previous = this.packageMergeLock
+		let release!: () => void
+		this.packageMergeLock = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		await previous
+		try {
+			return await run()
+		} finally {
+			release()
+		}
+	}
 
 	async updatePackageServing(update: PackageServingUpdate) {
 		const { PackageServingUpdateQueue } =
@@ -4648,18 +4691,77 @@ class RepoSessionBase extends DurableObject<Env> {
 			})
 		}
 		await this.attachHeadToSessionBranch(sessionBranch)
+		const lockedPackage =
+			source.entity_kind === 'package' && input.promotePublished !== false
+				? await loadLockedSavedPackage({
+						db: this.env.APP_DB,
+						userId: input.userId,
+						packageId: source.entity_id,
+					})
+				: null
+		const sessionCommitMessage =
+			input.commitMessage?.trim() || `Publish repo session ${input.sessionId}`
 		// A re-run of a paused publish must publish the commit it paused on, so
 		// it never mints a new history-replacing commit.
-		const sessionHeadCommit =
+		let sessionHeadCommit =
 			(await this.commitIfDirty(
-				input.commitMessage?.trim() ||
-					`Publish repo session ${input.sessionId}`,
+				sessionCommitMessage,
 				replaceHistory &&
 					!resumingPublishedHead &&
 					input.expectedHeadCommit === undefined
 					? { replaceHistory: true }
 					: undefined,
 			)) ?? (await this.getHeadCommit())
+		if (lockedPackage && sessionHeadCommit) {
+			const sourceHead = await withDeadline(
+				{
+					label: 'artifacts.source_head',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => resolveArtifactSourceHead(this.env, source.repo_id),
+			)
+			if (!sourceHead.commit) {
+				throw new Error('Protected package default branch has no tip.')
+			}
+			const { git, http } = await loadIsomorphicGit()
+			const auth = buildArtifactsGitAuth({ token: sessionAccess.token })
+			const { fetchHead } = await withDeadline(
+				{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+				() =>
+					git.fetch({
+						fs: this.rawGitFileSystem,
+						http,
+						dir: repoSessionWorkspacePrefix,
+						remote: 'origin',
+						ref: sourceHead.branch,
+						singleBranch: true,
+						onAuth() {
+							return auth
+						},
+					}),
+			)
+			if (!fetchHead) {
+				throw new Error(
+					`Protected package default branch "${sourceHead.branch}" could not be fetched.`,
+				)
+			}
+			const descendsFromDefaultBranch = await git.isDescendent({
+				fs: this.rawGitFileSystem,
+				dir: repoSessionWorkspacePrefix,
+				oid: sessionHeadCommit,
+				ancestor: fetchHead,
+			})
+			if (!descendsFromDefaultBranch) {
+				sessionHeadCommit = await git.commit({
+					fs: this.rawGitFileSystem,
+					dir: repoSessionWorkspacePrefix,
+					message: sessionCommitMessage,
+					author: sessionCommitAuthor,
+					parent: [sessionRow.base_commit],
+					disallowEmpty: false,
+				})
+			}
+		}
 		if (
 			input.expectedHeadCommit !== undefined &&
 			(sessionHeadCommit ?? sessionRow.base_commit) !== input.expectedHeadCommit
@@ -4722,16 +4824,6 @@ class RepoSessionBase extends DurableObject<Env> {
 					.join('\n\n') || null
 			const withCredentialNotice = (message: string) =>
 				credentialNotice ? `${message}\n\n${credentialNotice}` : message
-			const lockedPackage =
-				source.entity_kind === 'package' &&
-				input.allowLockedPublish !== true &&
-				input.promotePublished !== false
-					? await loadLockedSavedPackage({
-							db: this.env.APP_DB,
-							userId: input.userId,
-							packageId: source.entity_id,
-						})
-					: null
 			// The pause runs before the source branch moves, so the published commit
 			// stays at HEAD and new sessions open as usual. The session (and its
 			// pushed branch) holds the paused commit until approval re-runs it. A
@@ -4775,6 +4867,37 @@ class RepoSessionBase extends DurableObject<Env> {
 					credentialNotice,
 				}
 			}
+			if (lockedPackage) {
+				const branch = `changes/${input.sessionId}`
+				await this.pushBranchToRemoteRef({
+					branch: sessionBranch,
+					remoteRef: branch,
+					remote: sessionAccess.remote,
+					token: sessionAccess.token,
+					expectedCommit: publishedCommit,
+					force: true,
+				})
+				await updateRepoSession(this.env, {
+					id: sessionRow.id,
+					userId: sessionRow.user_id,
+					lastCheckpointCommit: publishedCommit,
+					lastCheckpointAt: nowIso(),
+				})
+				return {
+					status: 'merge_request_ready',
+					sessionId: input.sessionId,
+					publishedCommit: null,
+					pendingCommit: publishedCommit,
+					currentPublishedCommit: source.published_commit,
+					packageId: lockedPackage.id,
+					packageName: lockedPackage.name,
+					branch,
+					title:
+						sessionCommitMessage.split(/\r?\n/u, 1)[0]?.trim() ||
+						'Changes from repo session',
+					credentialNotice,
+				}
+			}
 			const forceSourcePush = input.force === true
 			try {
 				await this.pushBranchToRemoteRef({
@@ -4807,24 +4930,6 @@ class RepoSessionBase extends DurableObject<Env> {
 					message: `Pushed session ${input.sessionId} to ${source.repo_id} without promoting published_commit.`,
 				}
 			}
-			if (lockedPackage) {
-				const error = createPackagePublishLockedError({
-					savedPackage: lockedPackage,
-					pendingCommit: publishedCommit,
-					currentPublishedCommit: source.published_commit,
-				})
-				return {
-					status: 'locked',
-					sessionId: input.sessionId,
-					publishedCommit: null,
-					pendingCommit: publishedCommit,
-					currentPublishedCommit: source.published_commit,
-					packageId: lockedPackage.id,
-					packageName: lockedPackage.name,
-					message: error.message,
-					credentialNotice,
-				}
-			}
 			await finalizePublishedEntitySource({
 				env: this.env,
 				source,
@@ -4832,7 +4937,6 @@ class RepoSessionBase extends DurableObject<Env> {
 				work,
 				baseUrl: source.source_root,
 				rebuildPackageArtifacts: input.rebuildPackageArtifacts ?? true,
-				allowLockedPublish: input.allowLockedPublish,
 				actorUserId: input.requestedByUserId ?? undefined,
 				actorProfileId: input.publisherRequest?.credential.profileId ?? null,
 				// Omitted: a platform rewrite of code a person already published.
@@ -5140,27 +5244,17 @@ class RepoSessionBase extends DurableObject<Env> {
 		}
 	}
 
-	async publishFromExternalRef(input: {
-		sessionId: string
-		sourceId: string
-		userId: OwnerId
-		newCommit: string
-		/** Branch holding `newCommit` when it is not on the default branch. */
-		branch?: string
-		expectedHead?: string | null
-		allowForce?: boolean
-		destructiveOverwriteConfirmed?: boolean
-		baseUrl?: string
-		rebuildPackageArtifacts?: boolean
-		expectedPackageScope?: string
-		allowLockedPublish?: boolean
-		credentialNeedsApproved?: boolean
-		requestedByUserId?: string | null
-		publisherRequest?: RequestContext | null
-		deferBundleCheckToRebuild?: boolean
-		uploadedBuildId?: string
-		resumeFinalize?: boolean
-	}): Promise<RepoExternalPublishResult> {
+	async publishFromExternalRef(
+		input: RepoExternalRefPublishInput,
+	): Promise<RepoExternalPublishResult> {
+		return await this.withPackageMergeLock(
+			async () => await this.publishFromExternalRefUnlocked(input),
+		)
+	}
+
+	private async publishFromExternalRefUnlocked(
+		input: RepoExternalRefPublishInput,
+	): Promise<RepoExternalPublishResult> {
 		const source = await getEntitySourceById(this.env.APP_DB, input.sourceId)
 		if (!source || source.user_id !== input.userId) {
 			throw new Error('Repo source was not found for this user.')
@@ -5210,8 +5304,10 @@ class RepoSessionBase extends DurableObject<Env> {
 				baseUrl: input.baseUrl ?? source.source_root,
 				rebuildPackageArtifacts: input.rebuildPackageArtifacts ?? true,
 				expectedPackageScope: input.expectedPackageScope,
-				allowLockedPublish: input.allowLockedPublish,
+				protectedMainMerge: input.protectedMainMerge,
 				credentialNeedsApproved: input.credentialNeedsApproved,
+				requirePackageDocs: input.requirePackageDocs,
+				enforceCredentialStamp: input.enforceCredentialStamp,
 				requestedByUserId: input.requestedByUserId,
 				publisherRequest: input.publisherRequest ?? null,
 				phaseTimings,
@@ -5223,6 +5319,9 @@ class RepoSessionBase extends DurableObject<Env> {
 					? { uploadedBuildId: input.uploadedBuildId }
 					: {}),
 				...(input.resumeFinalize ? { resumeFinalize: true } : {}),
+				...(input.beforeFinalize
+					? { beforeFinalize: input.beforeFinalize }
+					: {}),
 			}).finally(() => this.clearCheckStep())
 			if (publishResult.status === 'already_published') {
 				// D1 stays a no-op (overlapping inline + durable escalation). The
@@ -5311,6 +5410,41 @@ class RepoSessionBase extends DurableObject<Env> {
 		} finally {
 			await runner.discard(cloned.stagingKey)
 		}
+	}
+
+	async mergePackageRequest(
+		input: PackageMergeEngineInput,
+	): Promise<PackageMergeRequestResult> {
+		return await this.withPackageMergeLock(
+			async () =>
+				await runPackageMergeEngine({
+					env: this.env,
+					request: input,
+					publish: async ({ commit, branch, beforeFinalize }) =>
+						await this.publishFromExternalRefUnlocked({
+							sessionId: input.sessionId,
+							sourceId: input.sourceId,
+							userId: input.ownerUserId as OwnerId,
+							newCommit: commit,
+							branch,
+							expectedHead: commit,
+							protectedMainMerge: input.protectedMainMerge,
+							credentialNeedsApproved: true,
+							requestedByUserId: input.mergerUserId,
+							beforeFinalize,
+						}),
+				}),
+		)
+	}
+
+	async deleteMergeRequestBranch(input: {
+		sourceId: string
+		ownerUserId: string
+		branch: string
+	}): Promise<void> {
+		await this.withPackageMergeLock(
+			async () => await deletePackageSourceBranch({ env: this.env, ...input }),
+		)
 	}
 }
 

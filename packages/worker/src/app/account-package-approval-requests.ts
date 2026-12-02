@@ -41,6 +41,11 @@ import type {
 	RepoSessionPublishResult,
 } from '#worker/repo/types.ts'
 import type { AccountPackagePendingApproval } from '#universal/loader-data.ts'
+import { routes } from '#universal/routes.ts'
+import {
+	loadOrgSlug,
+	loadOrgUsernameFallback,
+} from '#worker/orgs/owner-emails.ts'
 import { isUserCodeError } from '#worker/user-code-error.ts'
 import {
 	outboundTimeoutMs,
@@ -295,7 +300,6 @@ export async function approveCredentialNeedsRequest(input: {
 						...(pausedSession.expectedPackageScope !== undefined
 							? { expectedPackageScope: pausedSession.expectedPackageScope }
 							: {}),
-						allowLockedPublish: true,
 						credentialNeedsApproved: true,
 						expectedHeadCommit: approval.pendingCommit,
 						// The app runs as whoever pushed, not as the approver.
@@ -318,7 +322,29 @@ export async function approveCredentialNeedsRequest(input: {
 			case 'base_moved':
 			case 'checks_outdated':
 				return await supersede()
-			case 'locked':
+			case 'merge_request_ready':
+				const mergeRequestsUsername =
+					(await loadOrgSlug(input.env.APP_DB, input.ownerUserId)) ??
+					(await loadOrgUsernameFallback(
+						input.env.APP_DB,
+						input.ownerUserId,
+					)) ??
+					'packages'
+				const mergeRequestsUrl = new URL(
+					routes.communityPackageMergeRequests.href({
+						username: mergeRequestsUsername,
+						kodyId: input.savedPackage.kodyId,
+					}),
+					getAppBaseUrl({
+						env: input.env,
+						requestUrl: input.request.url,
+					}),
+				).toString()
+				return {
+					ok: false as const,
+					status: 409 as const,
+					error: `This package is protected. Push changes to a branch and open a merge request: ${mergeRequestsUrl}`,
+				}
 			case 'approval_required':
 				return { ok: false, status: 409, error: sessionResult.message }
 			default: {
@@ -349,7 +375,6 @@ export async function approveCredentialNeedsRequest(input: {
 					// over it.
 					expectedHead: approval.pendingCommit,
 					...overwriteOptions,
-					allowLockedPublish: true,
 					credentialNeedsApproved: true,
 					// The app runs as whoever pushed, not as the approver.
 					requestedByUserId: approval.requestedByUserId,
@@ -421,7 +446,7 @@ export async function approveCredentialNeedsRequest(input: {
 				error:
 					'Publish checks failed for this commit. Fix the package and publish again.',
 			}
-		case 'locked':
+		case 'protected':
 		case 'approval_required':
 			return { ok: false, status: 409, error: result.message }
 		default: {

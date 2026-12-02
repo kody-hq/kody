@@ -236,6 +236,7 @@ import { Route as AppAtChar123usernameChar125KodyIdConnectedPeopleRouteImport } 
 import { Route as AppAtChar123usernameChar125KodyIdCredentialsRouteImport } from './routes/_app.@{$username}_.$kodyId_.credentials'
 import { Route as AppAtChar123usernameChar125KodyIdForksRouteImport } from './routes/_app.@{$username}_.$kodyId_.forks'
 import { Route as AppAtChar123usernameChar125KodyIdMappingsRouteImport } from './routes/_app.@{$username}_.$kodyId_.mappings'
+import { Route as AppAtChar123usernameChar125KodyIdMergeRequestsRouteImport } from './routes/_app.@{$username}_.$kodyId_.merge-requests'
 import { Route as AppAtChar123usernameChar125KodyIdSettingsRouteImport } from './routes/_app.@{$username}_.$kodyId_.settings'
 import { Route as AppAtChar123usernameChar125KodyIdTriggersRouteImport } from './routes/_app.@{$username}_.$kodyId_.triggers'
 import { Route as AppAccountActivityRunIdRouteImport } from './routes/_app.account_.activity_.$runId'
@@ -305,6 +306,7 @@ import { Route as AppAtChar123orgSlugChar125SecretsNewRouteImport } from './rout
 import { Route as AppAtChar123orgSlugChar125SettingsSessionInsightsRouteImport } from './routes/_app.@{$orgSlug}_.-.settings_.session-insights'
 import { Route as AppAtChar123orgSlugChar125WorkflowsWorkflowIdRouteImport } from './routes/_app.@{$orgSlug}_.-.workflows_.$workflowId'
 import { Route as AppAtChar123usernameChar125KodyIdFilesSplatRouteImport } from './routes/_app.@{$username}_.$kodyId_.files.$'
+import { Route as AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRouteImport } from './routes/_app.@{$username}_.$kodyId_.merge-requests_.$requestId'
 import { Route as AppAccountAgentsNewAgentRouteImport } from './routes/_app.account_.agents_.new_.$agent'
 import { Route as AppAccountConnectionsNewAgentRouteImport } from './routes/_app.account_.connections_.new_.$agent'
 import { Route as AppAccountIntegrationsAppsAppSlugRouteImport } from './routes/_app.account_.integrations_.apps.$appSlug'
@@ -1535,6 +1537,12 @@ const AppAtChar123usernameChar125KodyIdMappingsRoute =
     path: '/@{$username}/$kodyId/mappings',
     getParentRoute: () => AppRoute,
   } as any)
+const AppAtChar123usernameChar125KodyIdMergeRequestsRoute =
+  AppAtChar123usernameChar125KodyIdMergeRequestsRouteImport.update({
+    id: '/@{$username}_/$kodyId_/merge-requests',
+    path: '/@{$username}/$kodyId/merge-requests',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppAtChar123usernameChar125KodyIdSettingsRoute =
   AppAtChar123usernameChar125KodyIdSettingsRouteImport.update({
     id: '/@{$username}_/$kodyId_/settings',
@@ -1941,6 +1949,12 @@ const AppAtChar123usernameChar125KodyIdFilesSplatRoute =
     path: '/@{$username}/$kodyId/files/$',
     getParentRoute: () => AppRoute,
   } as any)
+const AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute =
+  AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRouteImport.update({
+    id: '/@{$username}_/$kodyId_/merge-requests_/$requestId',
+    path: '/@{$username}/$kodyId/merge-requests/$requestId',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppAccountAgentsNewAgentRoute =
   AppAccountAgentsNewAgentRouteImport.update({
     id: '/account_/agents_/new_/$agent',
@@ -2301,6 +2315,7 @@ export interface FileRoutesByFullPath {
   '/@{$username}/$kodyId/credentials': typeof AppAtChar123usernameChar125KodyIdCredentialsRoute
   '/@{$username}/$kodyId/forks': typeof AppAtChar123usernameChar125KodyIdForksRoute
   '/@{$username}/$kodyId/mappings': typeof AppAtChar123usernameChar125KodyIdMappingsRoute
+  '/@{$username}/$kodyId/merge-requests': typeof AppAtChar123usernameChar125KodyIdMergeRequestsRoute
   '/@{$username}/$kodyId/settings': typeof AppAtChar123usernameChar125KodyIdSettingsRoute
   '/@{$username}/$kodyId/triggers': typeof AppAtChar123usernameChar125KodyIdTriggersRoute
   '/account/activity/$runId': typeof AppAccountActivityRunIdRoute
@@ -2370,6 +2385,7 @@ export interface FileRoutesByFullPath {
   '/@{$orgSlug}/-/settings/session-insights': typeof AppAtChar123orgSlugChar125SettingsSessionInsightsRoute
   '/@{$orgSlug}/-/workflows/$workflowId': typeof AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute
   '/@{$username}/$kodyId/files/$': typeof AppAtChar123usernameChar125KodyIdFilesSplatRoute
+  '/@{$username}/$kodyId/merge-requests/$requestId': typeof AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute
   '/account/agents/new/$agent': typeof AppAccountAgentsNewAgentRoute
   '/account/connections/new/$agent': typeof AppAccountConnectionsNewAgentRoute
   '/account/integrations/apps/$appSlug': typeof AppAccountIntegrationsAppsAppSlugRoute
@@ -2618,6 +2634,7 @@ export interface FileRoutesByTo {
   '/@{$username}/$kodyId/credentials': typeof AppAtChar123usernameChar125KodyIdCredentialsRoute
   '/@{$username}/$kodyId/forks': typeof AppAtChar123usernameChar125KodyIdForksRoute
   '/@{$username}/$kodyId/mappings': typeof AppAtChar123usernameChar125KodyIdMappingsRoute
+  '/@{$username}/$kodyId/merge-requests': typeof AppAtChar123usernameChar125KodyIdMergeRequestsRoute
   '/@{$username}/$kodyId/settings': typeof AppAtChar123usernameChar125KodyIdSettingsRoute
   '/@{$username}/$kodyId/triggers': typeof AppAtChar123usernameChar125KodyIdTriggersRoute
   '/account/activity/$runId': typeof AppAccountActivityRunIdRoute
@@ -2687,6 +2704,7 @@ export interface FileRoutesByTo {
   '/@{$orgSlug}/-/settings/session-insights': typeof AppAtChar123orgSlugChar125SettingsSessionInsightsRoute
   '/@{$orgSlug}/-/workflows/$workflowId': typeof AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute
   '/@{$username}/$kodyId/files/$': typeof AppAtChar123usernameChar125KodyIdFilesSplatRoute
+  '/@{$username}/$kodyId/merge-requests/$requestId': typeof AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute
   '/account/agents/new/$agent': typeof AppAccountAgentsNewAgentRoute
   '/account/connections/new/$agent': typeof AppAccountConnectionsNewAgentRoute
   '/account/integrations/apps/$appSlug': typeof AppAccountIntegrationsAppsAppSlugRoute
@@ -2938,6 +2956,7 @@ export interface FileRoutesById {
   '/_app/@{$username}_/$kodyId_/credentials': typeof AppAtChar123usernameChar125KodyIdCredentialsRoute
   '/_app/@{$username}_/$kodyId_/forks': typeof AppAtChar123usernameChar125KodyIdForksRoute
   '/_app/@{$username}_/$kodyId_/mappings': typeof AppAtChar123usernameChar125KodyIdMappingsRoute
+  '/_app/@{$username}_/$kodyId_/merge-requests': typeof AppAtChar123usernameChar125KodyIdMergeRequestsRoute
   '/_app/@{$username}_/$kodyId_/settings': typeof AppAtChar123usernameChar125KodyIdSettingsRoute
   '/_app/@{$username}_/$kodyId_/triggers': typeof AppAtChar123usernameChar125KodyIdTriggersRoute
   '/_app/account_/activity_/$runId': typeof AppAccountActivityRunIdRoute
@@ -3007,6 +3026,7 @@ export interface FileRoutesById {
   '/_app/@{$orgSlug}_/-/settings_/session-insights': typeof AppAtChar123orgSlugChar125SettingsSessionInsightsRoute
   '/_app/@{$orgSlug}_/-/workflows_/$workflowId': typeof AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute
   '/_app/@{$username}_/$kodyId_/files/$': typeof AppAtChar123usernameChar125KodyIdFilesSplatRoute
+  '/_app/@{$username}_/$kodyId_/merge-requests_/$requestId': typeof AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute
   '/_app/account_/agents_/new_/$agent': typeof AppAccountAgentsNewAgentRoute
   '/_app/account_/connections_/new_/$agent': typeof AppAccountConnectionsNewAgentRoute
   '/_app/account_/integrations_/apps/$appSlug': typeof AppAccountIntegrationsAppsAppSlugRoute
@@ -3258,6 +3278,7 @@ export interface FileRouteTypes {
     | '/@{$username}/$kodyId/credentials'
     | '/@{$username}/$kodyId/forks'
     | '/@{$username}/$kodyId/mappings'
+    | '/@{$username}/$kodyId/merge-requests'
     | '/@{$username}/$kodyId/settings'
     | '/@{$username}/$kodyId/triggers'
     | '/account/activity/$runId'
@@ -3327,6 +3348,7 @@ export interface FileRouteTypes {
     | '/@{$orgSlug}/-/settings/session-insights'
     | '/@{$orgSlug}/-/workflows/$workflowId'
     | '/@{$username}/$kodyId/files/$'
+    | '/@{$username}/$kodyId/merge-requests/$requestId'
     | '/account/agents/new/$agent'
     | '/account/connections/new/$agent'
     | '/account/integrations/apps/$appSlug'
@@ -3575,6 +3597,7 @@ export interface FileRouteTypes {
     | '/@{$username}/$kodyId/credentials'
     | '/@{$username}/$kodyId/forks'
     | '/@{$username}/$kodyId/mappings'
+    | '/@{$username}/$kodyId/merge-requests'
     | '/@{$username}/$kodyId/settings'
     | '/@{$username}/$kodyId/triggers'
     | '/account/activity/$runId'
@@ -3644,6 +3667,7 @@ export interface FileRouteTypes {
     | '/@{$orgSlug}/-/settings/session-insights'
     | '/@{$orgSlug}/-/workflows/$workflowId'
     | '/@{$username}/$kodyId/files/$'
+    | '/@{$username}/$kodyId/merge-requests/$requestId'
     | '/account/agents/new/$agent'
     | '/account/connections/new/$agent'
     | '/account/integrations/apps/$appSlug'
@@ -3894,6 +3918,7 @@ export interface FileRouteTypes {
     | '/_app/@{$username}_/$kodyId_/credentials'
     | '/_app/@{$username}_/$kodyId_/forks'
     | '/_app/@{$username}_/$kodyId_/mappings'
+    | '/_app/@{$username}_/$kodyId_/merge-requests'
     | '/_app/@{$username}_/$kodyId_/settings'
     | '/_app/@{$username}_/$kodyId_/triggers'
     | '/_app/account_/activity_/$runId'
@@ -3963,6 +3988,7 @@ export interface FileRouteTypes {
     | '/_app/@{$orgSlug}_/-/settings_/session-insights'
     | '/_app/@{$orgSlug}_/-/workflows_/$workflowId'
     | '/_app/@{$username}_/$kodyId_/files/$'
+    | '/_app/@{$username}_/$kodyId_/merge-requests_/$requestId'
     | '/_app/account_/agents_/new_/$agent'
     | '/_app/account_/connections_/new_/$agent'
     | '/_app/account_/integrations_/apps/$appSlug'
@@ -5730,6 +5756,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAtChar123usernameChar125KodyIdMappingsRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/@{$username}_/$kodyId_/merge-requests': {
+      id: '/_app/@{$username}_/$kodyId_/merge-requests'
+      path: '/@{$username}/$kodyId/merge-requests'
+      fullPath: '/@{$username}/$kodyId/merge-requests'
+      preLoaderRoute: typeof AppAtChar123usernameChar125KodyIdMergeRequestsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/@{$username}_/$kodyId_/settings': {
       id: '/_app/@{$username}_/$kodyId_/settings'
       path: '/@{$username}/$kodyId/settings'
@@ -6213,6 +6246,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAtChar123usernameChar125KodyIdFilesSplatRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/@{$username}_/$kodyId_/merge-requests_/$requestId': {
+      id: '/_app/@{$username}_/$kodyId_/merge-requests_/$requestId'
+      path: '/@{$username}/$kodyId/merge-requests/$requestId'
+      fullPath: '/@{$username}/$kodyId/merge-requests/$requestId'
+      preLoaderRoute: typeof AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/account_/agents_/new_/$agent': {
       id: '/_app/account_/agents_/new_/$agent'
       path: '/account/agents/new/$agent'
@@ -6463,6 +6503,7 @@ interface AppRouteChildren {
   AppAtChar123usernameChar125KodyIdCredentialsRoute: typeof AppAtChar123usernameChar125KodyIdCredentialsRoute
   AppAtChar123usernameChar125KodyIdForksRoute: typeof AppAtChar123usernameChar125KodyIdForksRoute
   AppAtChar123usernameChar125KodyIdMappingsRoute: typeof AppAtChar123usernameChar125KodyIdMappingsRoute
+  AppAtChar123usernameChar125KodyIdMergeRequestsRoute: typeof AppAtChar123usernameChar125KodyIdMergeRequestsRoute
   AppAtChar123usernameChar125KodyIdSettingsRoute: typeof AppAtChar123usernameChar125KodyIdSettingsRoute
   AppAtChar123usernameChar125KodyIdTriggersRoute: typeof AppAtChar123usernameChar125KodyIdTriggersRoute
   AppAccountActivityRunIdRoute: typeof AppAccountActivityRunIdRoute
@@ -6519,6 +6560,7 @@ interface AppRouteChildren {
   AppAtChar123orgSlugChar125SettingsSessionInsightsRoute: typeof AppAtChar123orgSlugChar125SettingsSessionInsightsRoute
   AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute: typeof AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute
   AppAtChar123usernameChar125KodyIdFilesSplatRoute: typeof AppAtChar123usernameChar125KodyIdFilesSplatRoute
+  AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute: typeof AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute
   AppAccountAgentsNewAgentRoute: typeof AppAccountAgentsNewAgentRoute
   AppAccountConnectionsNewAgentRoute: typeof AppAccountConnectionsNewAgentRoute
   AppAccountIntegrationsAppsAppSlugRoute: typeof AppAccountIntegrationsAppsAppSlugRoute
@@ -6654,6 +6696,8 @@ const AppRouteChildren: AppRouteChildren = {
     AppAtChar123usernameChar125KodyIdForksRoute,
   AppAtChar123usernameChar125KodyIdMappingsRoute:
     AppAtChar123usernameChar125KodyIdMappingsRoute,
+  AppAtChar123usernameChar125KodyIdMergeRequestsRoute:
+    AppAtChar123usernameChar125KodyIdMergeRequestsRoute,
   AppAtChar123usernameChar125KodyIdSettingsRoute:
     AppAtChar123usernameChar125KodyIdSettingsRoute,
   AppAtChar123usernameChar125KodyIdTriggersRoute:
@@ -6742,6 +6786,8 @@ const AppRouteChildren: AppRouteChildren = {
     AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute,
   AppAtChar123usernameChar125KodyIdFilesSplatRoute:
     AppAtChar123usernameChar125KodyIdFilesSplatRoute,
+  AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute:
+    AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute,
   AppAccountAgentsNewAgentRoute: AppAccountAgentsNewAgentRoute,
   AppAccountConnectionsNewAgentRoute: AppAccountConnectionsNewAgentRoute,
   AppAccountIntegrationsAppsAppSlugRoute:

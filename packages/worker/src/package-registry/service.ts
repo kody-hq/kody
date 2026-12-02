@@ -500,6 +500,7 @@ export async function refreshSavedPackageProjection(input: {
 					isInternetVisible: existing?.isInternetVisible ?? false,
 					// Website lock is not a projection field; keep the stored timestamp.
 					lockedAt: existing?.lockedAt ?? null,
+					codemodsOptedOutAt: existing?.codemodsOptedOutAt ?? null,
 					createdAt: existing?.createdAt ?? refreshedAt,
 					updatedAt: refreshedAt,
 				} satisfies SavedPackageRecord

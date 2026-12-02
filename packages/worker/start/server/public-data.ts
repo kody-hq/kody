@@ -279,6 +279,7 @@ export const loadPackage = createServerFn({ method: 'GET' })
 			hasPackage: result.hasPackage,
 			packageShaped: result.packageShaped === true,
 			repoActions: result.repoActions ?? null,
+			pendingChanges: result.pendingChanges,
 			iconUrl:
 				listing?.iconUrl ??
 				resolvePackageListIconUrl({

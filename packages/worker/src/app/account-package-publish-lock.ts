@@ -27,6 +27,7 @@ import { readArtifactTreeAtCommit } from '#worker/repo/artifact-file.ts'
 import { resolveArtifactSourceHead } from '#worker/repo/artifacts.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
+import { runProtectedMainMigrationForPackage } from '#worker/app/package-merge-requests.ts'
 import { resolveListingBehindPublishHint } from '#worker/community/resolve-listing-behind-publish-hint.ts'
 import { loadSecretMountCompatNotice } from '#worker/package-runtime/secret-mount-compat.ts'
 import { buildCredentialAllowedPackagesPublishWarningNotice } from '#worker/credentials/credential-allowed-packages-publish-warning.ts'
@@ -52,7 +53,7 @@ export async function loadAccountPackageApprovePublishData(input: {
 		env: input.env,
 		user: input.user,
 		packageId: input.packageId,
-		permission: 'package:write',
+		permission: 'package:publish',
 	})
 	if (!resolved.ok) {
 		return { ok: false, error: 'Package not found.' }
@@ -119,6 +120,19 @@ export async function loadAccountPackageApprovePublishData(input: {
 		ownerUserId,
 	)
 	const ownerUsername = ownerBinding?.org.slug ?? input.user.username
+	if (isSavedPackageLocked(savedPackage.lockedAt)) {
+		const mergeRequestsUrl = new URL(
+			routes.communityPackageMergeRequests.href({
+				username: ownerUsername,
+				kodyId: savedPackage.kodyId,
+			}),
+			getAppBaseUrl({ env: input.env, requestUrl: input.request.url }),
+		).toString()
+		return {
+			ok: false,
+			error: `This package is protected. Push changes to a branch and open a merge request: ${mergeRequestsUrl}`,
+		}
+	}
 	// Listing auto-follows promote. A behind hint here means sync or backfill
 	// has not caught up yet — rare, and not a manual republish step.
 	const listing =
@@ -268,7 +282,7 @@ async function changePackagePublishState(
 		env: input.env,
 		user: input.user,
 		packageId,
-		permission: 'package:write',
+		permission: 'package:publish',
 	})
 	if (!resolved.ok)
 		return packageMutationResult(
@@ -292,7 +306,21 @@ async function changePackagePublishState(
 				404,
 			)
 		}
-		return packageMutationResult({ ok: true, packageId })
+		const protectedMainMigration =
+			action === 'lock'
+				? await runProtectedMainMigrationForPackage({
+						env: input.env,
+						packageId,
+						dryRun: false,
+					})
+				: undefined
+		return packageMutationResult({
+			ok: true,
+			packageId,
+			...(protectedMainMigration
+				? { protected_main_migration: protectedMainMigration }
+				: {}),
+		})
 	}
 
 	const commit = ('commit' in input ? input.commit : '').trim().toLowerCase()
@@ -306,6 +334,28 @@ async function changePackagePublishState(
 		)
 	}
 	const locked = isSavedPackageLocked(savedPackage.lockedAt)
+	if (locked) {
+		const ownerBinding = await loadOrgBindingForOrg(
+			input.env.APP_DB,
+			input.user.mcpUser.userId,
+			ownerUserId,
+		)
+		const ownerUsername = ownerBinding?.org.slug ?? input.user.username
+		const mergeRequestsUrl = new URL(
+			routes.communityPackageMergeRequests.href({
+				username: ownerUsername,
+				kodyId: savedPackage.kodyId,
+			}),
+			getAppBaseUrl({ env: input.env, requestUrl: input.request.url }),
+		).toString()
+		return packageMutationResult(
+			{
+				ok: false,
+				error: `This package is protected. Open a merge request to publish changes: ${mergeRequestsUrl}`,
+			},
+			409,
+		)
+	}
 	const source = await getEntitySourceById(
 		input.env.APP_DB,
 		savedPackage.sourceId,
@@ -332,7 +382,6 @@ async function changePackagePublishState(
 					sourceId: source.id,
 					userId: ownerUserId,
 					newCommit: commit,
-					...(locked ? { allowLockedPublish: true } : {}),
 					requestedByUserId: actorUserId,
 					// Owner explicitly chose this commit on approve-publish. If a
 					// published-only fleet migration advanced published_commit to a sibling
@@ -401,12 +450,9 @@ async function changePackagePublishState(
 				{ ok: false, error: publishResult.message },
 				400,
 			)
-		case 'locked':
+		case 'protected':
 			return packageMutationResult(
-				{
-					ok: false,
-					error: 'Could not promote this locked package. Reload and try again.',
-				},
+				{ ok: false, error: publishResult.message },
 				409,
 			)
 		case 'approval_required':
@@ -456,11 +502,33 @@ export async function checkAccountPackagePublishCommit(input: {
 				env: input.env,
 				user: input.user,
 				packageId,
-				permission: 'package:write',
+				permission: 'package:publish',
 			})
 		: null
 	if (!resolved?.ok) {
 		return { data: { ok: false, error: 'Package not found.' }, status: 404 }
+	}
+	if (isSavedPackageLocked(resolved.package.savedPackage.lockedAt)) {
+		const { savedPackage, ownerUserId } = resolved.package
+		const ownerBinding = await loadOrgBindingForOrg(
+			input.env.APP_DB,
+			input.user.mcpUser.userId,
+			ownerUserId,
+		)
+		const mergeRequestsUrl = new URL(
+			routes.communityPackageMergeRequests.href({
+				username: ownerBinding?.org.slug ?? input.user.username,
+				kodyId: savedPackage.kodyId,
+			}),
+			getAppBaseUrl({ env: input.env, requestUrl: input.request.url }),
+		).toString()
+		return {
+			data: {
+				ok: false,
+				error: `This package is protected. Push changes to a branch and open a merge request: ${mergeRequestsUrl}`,
+			},
+			status: 409,
+		}
 	}
 	const commit = input.commit.trim().toLowerCase()
 	if (!isGitCommitSha(commit)) {

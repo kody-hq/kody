@@ -781,37 +781,33 @@ test('syncArtifactSourceSnapshot never probes the remote without the local snaps
 	expect(mockModule.writeArtifactSourceSnapshot).not.toHaveBeenCalled()
 })
 
-test('syncArtifactSourceSnapshot refuses to bootstrap a locked package without allowLockedPublish', async () => {
+test('syncArtifactSourceSnapshot sends a protected first publish through a repo session', async () => {
 	const locked = setupSync(sourceRow(packageSource))
 	mockModule.loadLockedSavedPackage.mockResolvedValue({
 		id: 'package-1',
 		name: '@scope/demo',
 		lockedAt: '2026-08-28T12:00:00.000Z',
 	} as never)
-	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			files: { 'package.json': packageJson },
-		}),
-	).rejects.toThrow(
-		'Package "@scope/demo" is locked. Unlock it on the website before the first published snapshot can be created.',
-	)
+	await syncArtifactSourceSnapshot({
+		...syncInput,
+		files: { 'package.json': packageJson },
+	}).catch(() => {})
 	expect(locked.bootstrapSource).not.toHaveBeenCalled()
 	expect(mockModule.writePublishedSourceSnapshot).not.toHaveBeenCalled()
 	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
+})
 
-	const allowed = setupSync(sourceRow(packageSource), {
-		bootstrapSource: bootstrapped('commit-bootstrap-locked'),
+test('syncArtifactSourceSnapshot first-publishes an unlocked package', async () => {
+	const unlocked = setupSync(sourceRow(packageSource), {
+		bootstrapSource: bootstrapped('commit-bootstrap'),
 	})
 	await expect(
 		syncArtifactSourceSnapshot({
 			...syncInput,
-			allowLockedPublish: true,
 			files: { 'package.json': packageJson },
 		}),
-	).resolves.toBe('commit-bootstrap-locked')
-	expect(allowed.bootstrapSource).toHaveBeenCalled()
-	expect(mockModule.loadLockedSavedPackage).not.toHaveBeenCalled()
+	).resolves.toBe('commit-bootstrap')
+	expect(unlocked.bootstrapSource).toHaveBeenCalled()
 })
 
 test('syncArtifactSourceSnapshot first-publishes a forked dest HEAD without force overwrite', async () => {

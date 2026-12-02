@@ -683,18 +683,13 @@ export const repoPublishSessionOutputSchema = z.discriminatedUnion('status', [
 		current_published_commit: z.string().nullable(),
 	}),
 	z.object({
-		status: z.literal('locked'),
+		status: z.literal('merge_request_opened'),
 		session_id: z.string(),
 		published_commit: z.null(),
-		pending_commit: z
-			.string()
-			.describe('Full 40-character SHA-1 to promote. Do not abbreviate it.'),
+		pending_commit: z.string(),
 		current_published_commit: z.string().nullable(),
-		approval_url: z
-			.string()
-			.describe(
-				'Owner page for pending_commit. The commit query is that full 40-character SHA-1.',
-			),
+		request_id: z.string(),
+		merge_request_url: z.string(),
 		message: z.string(),
 	}),
 	z.object({

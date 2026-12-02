@@ -28,6 +28,8 @@ import {
 } from '#worker/test-support/repo-session-do.ts'
 import { isRepoSessionRebaseStoppedMessage } from './repo-session-caller-error.ts'
 
+const mockIsDescendent = vi.hoisted(() => vi.fn(async () => true))
+
 vi.mock('cloudflare:workers', async (importOriginal) => {
 	const actual = await importOriginal<typeof CloudflareWorkers>()
 	return {
@@ -128,6 +130,7 @@ vi.mock('./isomorphic-git-lazy.ts', () => ({
 				mockModule.rawCommit(...args),
 			readBlob: mockModule.readBlob,
 			fetch: mockModule.rawFetch,
+			isDescendent: mockIsDescendent as typeof git.isDescendent,
 			merge: mockModule.rawMerge,
 			checkout: mockModule.rawCheckout,
 			resolveRef: (...args: Parameters<typeof git.resolveRef>) =>
@@ -1049,7 +1052,7 @@ test('a publish paused for credential needs keeps the source branch and records 
 	).rejects.toThrow(/no longer holds paused commit commit-other/)
 })
 
-test('a locked package keeps its locked-publish flow without pausing for credential needs', async () => {
+test('a protected package opens a merge-request branch without pausing for credential needs', async () => {
 	setCommonSessionFixtures()
 	const packageFile = { 'package.json': userPackageJson }
 	seedWorkspace(packageFile)
@@ -1065,9 +1068,47 @@ test('a locked package keeps its locked-publish flow without pausing for credent
 
 	await expect(
 		repoSession(createEnv(), state).publishSession(session),
-	).resolves.toMatchObject({ status: 'locked', publishedCommit: null })
+	).resolves.toMatchObject({
+		status: 'merge_request_ready',
+		publishedCommit: null,
+		branch: 'changes/session-1',
+	})
 	expect(needsGate.requireCredentialNeedsApproval).not.toHaveBeenCalled()
 	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
+})
+
+test('a protected session parents its request tree on the session base when main is ahead', async () => {
+	setCommonSessionFixtures()
+	const packageFile = {
+		'package.json': userPackageJson,
+		'session-change.ts': 'export const sessionChange = true\n',
+	}
+	seedWorkspace(packageFile)
+	const state = await checkedPublishState(packageFile)
+	mockModule.getSavedPackageById.mockResolvedValue({
+		id: 'package-1',
+		name: '@user/demo',
+		lockedAt: '2026-10-13T00:00:00.000Z',
+	} as never)
+	mockModule.rawFetch.mockResolvedValueOnce({
+		defaultBranch: 'refs/heads/main',
+		fetchHead: 'commit-main-ahead',
+		fetchHeadDescription: "branch 'main' of origin",
+	})
+	mockIsDescendent.mockResolvedValueOnce(false)
+
+	await expect(
+		repoSession(createEnv(), state).publishSession(session),
+	).resolves.toMatchObject({
+		status: 'merge_request_ready',
+		publishedCommit: null,
+	})
+	expect(mockModule.rawCommit).toHaveBeenCalledWith(
+		expect.objectContaining({ parent: ['commit-base'] }),
+	)
+	expect(mockModule.rawCommit).not.toHaveBeenCalledWith(
+		expect.objectContaining({ parent: ['commit-main-ahead'] }),
+	)
 })
 
 test('publishSession releases storage inventory after a successful publish', async () => {

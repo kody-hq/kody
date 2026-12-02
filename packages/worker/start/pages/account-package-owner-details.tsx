@@ -5,6 +5,7 @@ import { PackageCustomDomainsSection } from '../components/custom-domain-status.
 import {
 	setPackageVisibility,
 	setPackageInternetVisible,
+	setPackageCodemodsOptOut,
 } from '#start/server/package-mutations'
 import { buildPackageAppOpenPath } from '@kody-internal/shared/public-urls.ts'
 import type { CSSObject } from '@emotion/react'
@@ -108,6 +109,11 @@ export function AccountPackageOwnerDetails(props: {
 		setPackageInternetVisible,
 		'set-internet-visible',
 	)
+	const codemodsMutation = usePackageMutation(
+		props.packageDetail.id,
+		setPackageCodemodsOptOut,
+		'set-codemods-opt-out',
+	)
 	const capture = useSubmitterScope()
 	const [confirmName, setConfirmName] = useState('')
 	const visibilityPending =
@@ -168,6 +174,28 @@ export function AccountPackageOwnerDetails(props: {
 	const internetVisibleState = internetMutation.isPending
 		? 'submitting'
 		: 'idle'
+	const codemodsOptedOut = props.packageDetail.codemodsOptedOutAt != null
+	const codemodsPending = codemodsMutation.isPending
+	const [codemodsMessage, setCodemodsMessage] = useState<string | null>(null)
+	async function submitCodemodsOptOut(optedOut: boolean) {
+		if (codemodsPending) return
+		const isCurrent = capture()
+		setCodemodsMessage(null)
+		try {
+			await codemodsMutation.submit({
+				packageId: props.packageDetail.id,
+				optedOut,
+			})
+			if (!isCurrent()) return
+		} catch (error) {
+			if (!isCurrent()) return
+			setCodemodsMessage(
+				error instanceof Error
+					? error.message
+					: 'Could not update Kody migration settings.',
+			)
+		}
+	}
 	async function submitInternetVisible(
 		packageDetail: AccountPackageDetail,
 		internetVisible: boolean,
@@ -587,6 +615,44 @@ export function AccountPackageOwnerDetails(props: {
 									) : null}
 								</div>
 							</AccountManagementPanel>
+							{props.viewerCanPublish ? (
+								<AccountManagementPanel
+									testId="package-settings-codemods"
+									headingId="package-codemods-heading"
+									title="Kody migrations"
+									description="Control package migration proposals."
+								>
+									<div css={settingBodyCss}>
+										<p css={mutedTextCss}>
+											{codemodsOptedOut
+												? 'Kody migrations are off for this package.'
+												: 'Turn off to stop Kody migrations for this package.'}
+										</p>
+										<div css={settingActionsCss}>
+											<Button
+												type="button"
+												disabled={codemodsPending}
+												data-testid="package-codemods-opt-out"
+												variant="secondary"
+												onClick={() =>
+													void submitCodemodsOptOut(!codemodsOptedOut)
+												}
+											>
+												{codemodsPending
+													? 'Saving…'
+													: codemodsOptedOut
+														? 'Turn on Kody migrations'
+														: 'Turn off Kody migrations'}
+											</Button>
+										</div>
+										{codemodsMessage ? (
+											<p css={errorTextCss} role="alert">
+												{codemodsMessage}
+											</p>
+										) : null}
+									</div>
+								</AccountManagementPanel>
+							) : null}
 						</div>
 					</div>
 					<PackagePublishingPanel

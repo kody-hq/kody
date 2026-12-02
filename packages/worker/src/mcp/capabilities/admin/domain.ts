@@ -114,6 +114,7 @@ import { adminSoftDeletePurgeRunCapability } from './admin-soft-delete-purge-run
 import { adminPublishedImportableArtifactBackfillCapability } from './admin-published-importable-artifact-backfill.ts'
 import { adminPublishedSourceSnapshotBackfillCapability } from './admin-published-source-snapshot-backfill.ts'
 import { adminPublishedCommitRefRepairCapability } from './admin-published-commit-ref-repair.ts'
+import { adminProtectedMainMigrateCapability } from './admin-protected-main-migrate.ts'
 import { adminPublishFinalizeResumeCapability } from './admin-publish-finalize-resume.ts'
 import { adminCredentialInventoryScanCapability } from './admin-credential-inventory-scan.ts'
 import { adminLegacyCredentialUsageCapability } from './admin-legacy-credential-usage.ts'
@@ -260,6 +261,7 @@ export const adminDomain = defineDomain({
 		adminListedPackageCredentialUseDetailCapability,
 		adminPublishedSourceSnapshotBackfillCapability,
 		adminPublishedCommitRefRepairCapability,
+		adminProtectedMainMigrateCapability,
 		adminCredentialInventoryScanCapability,
 		adminLegacyCredentialUsageCapability,
 		adminCredentialPathSegmentImpactCapability,

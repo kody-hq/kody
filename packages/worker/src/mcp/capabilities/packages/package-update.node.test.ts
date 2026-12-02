@@ -10,6 +10,7 @@ const mockModule = vi.hoisted(() => ({
 	getSavedPackageById: vi.fn(),
 	updateSavedPackage: vi.fn(),
 	setSavedPackageLockedAt: vi.fn(),
+	runProtectedMainMigrationForPackage: vi.fn(),
 	resolvePackageOwnerContext: vi.fn(),
 	loadCapabilityApprovalSummary: vi.fn(),
 	approvePackageCapabilitySet: vi.fn(),
@@ -58,6 +59,10 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 		mockModule.updateSavedPackage(...args),
 	setSavedPackageLockedAt: (...args: Array<unknown>) =>
 		mockModule.setSavedPackageLockedAt(...args),
+}))
+vi.mock('#worker/app/package-merge-requests.ts', () => ({
+	runProtectedMainMigrationForPackage:
+		mockModule.runProtectedMainMigrationForPackage,
 }))
 
 vi.mock('#worker/package-registry/package-owner.ts', () => ({
@@ -170,12 +175,25 @@ test('packageUpdate locks a package and rejects unlock with the owner website UR
 		.mockResolvedValueOnce(lockedPackage)
 		.mockResolvedValue(lockedPackage)
 	mockModule.setSavedPackageLockedAt.mockResolvedValue(true)
+	mockModule.runProtectedMainMigrationForPackage.mockResolvedValue({
+		packageId: 'pkg-1',
+		ownerUserId: 'user-1',
+		sourceId: 'source-1',
+		outcome: 'pending',
+		pendingBranch: 'pending/abcdef123456',
+		requestUrl: 'https://heykody.dev/@user/notes?merge_request=mr-1',
+	})
 	const lockedSummary = {
 		ok: true,
 		package: { package_id: 'pkg-1', locked_at: '2026-08-28T12:00:00.000Z' },
 	}
 
 	await expect(update({ locked: true })).resolves.toMatchObject(lockedSummary)
+	expect(mockModule.runProtectedMainMigrationForPackage).toHaveBeenCalledWith({
+		env: expect.any(Object),
+		packageId: 'pkg-1',
+		dryRun: false,
+	})
 	expect(mockModule.setSavedPackageLockedAt).toHaveBeenCalledWith(
 		{},
 		{

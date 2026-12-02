@@ -598,7 +598,6 @@ export const declareCredentialNeedsCodemod: PackageCodemod = {
 	id: declareCredentialNeedsCodemodId,
 	description:
 		'Declare a kody.credentials slot for each credential a package fills through the fetch gateway by name (placeholders, createAuthenticatedFetch, secretHeaders.basic, oauthClientCredentials): literal names, literal defaults of a name built at run time, and a prefix slot for each "<name>-<purpose>" convention in its source; flag undeclared credential() keys and unbounded computed names for manual review.',
-	applyMode: 'published-only',
 	detect: detectDeclareCredentialNeeds,
 	transform: transformDeclareCredentialNeeds,
 }

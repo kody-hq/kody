@@ -44,6 +44,7 @@ const savedPackageSelectColumns = `saved_packages.id, saved_packages.user_id, sa
 				saved_packages.has_skills,
 				saved_packages.hidden, saved_packages.is_private,
 				saved_packages.is_internet_visible, saved_packages.locked_at,
+				saved_packages.codemods_opted_out_at,
 				saved_packages.created_at, saved_packages.updated_at`
 
 const savedPackageCommunityProvenanceSelectColumns = `${savedPackageSelectColumns},
@@ -97,6 +98,11 @@ function mapSavedPackageRow(row: Record<string, unknown>): SavedPackageRecord {
 			row['locked_at'] == null || String(row['locked_at']).trim() === ''
 				? null
 				: String(row['locked_at']),
+		codemodsOptedOutAt:
+			row['codemods_opted_out_at'] == null ||
+			String(row['codemods_opted_out_at']).trim() === ''
+				? null
+				: String(row['codemods_opted_out_at']),
 		createdAt: String(row['created_at']),
 		updatedAt: String(row['updated_at']),
 	}
@@ -405,6 +411,30 @@ export async function setSavedPackageLockedAt(
 		)
 		.bind(
 			input.lockedAt,
+			new Date().toISOString(),
+			input.packageId,
+			input.userId,
+		)
+		.run()
+	return (result.meta.changes ?? 0) > 0
+}
+
+export async function setSavedPackageCodemodsOptedOutAt(
+	db: D1Database,
+	input: {
+		userId: string
+		packageId: string
+		optedOutAt: string | null
+	},
+): Promise<boolean> {
+	const result = await db
+		.prepare(
+			`UPDATE saved_packages
+			SET codemods_opted_out_at = ?, updated_at = ?
+			WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
+		)
+		.bind(
+			input.optedOutAt,
 			new Date().toISOString(),
 			input.packageId,
 			input.userId,
