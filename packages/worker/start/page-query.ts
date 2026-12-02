@@ -34,6 +34,19 @@ type PageSectionQueryOptions = Pick<
  */
 export const freshAuthorizationWindowMs = 5_000
 export const pageRenderBudgetMs = { app: 1_000, marketing: 300 }
+export const forcedPageSectionDelayMs = 750
+
+export async function startPageSectionRead<T>(
+	read: () => Promise<T>,
+	forceStream: boolean,
+) {
+	if (forceStream) {
+		await new Promise<void>((resolve) =>
+			setTimeout(resolve, forcedPageSectionDelayMs),
+		)
+	}
+	return read()
+}
 
 const pageReadStartedAt = createIsomorphicFn()
 	.client(() => Date.now())
@@ -233,15 +246,13 @@ export async function loadPageQuery<
 	const sections = pageOptions.sections ?? []
 	const forceStream = forcePageSectionsToStream()
 	const sectionReads = sections.map((section) =>
-		(forceStream
-			? new Promise<void>((resolve) => setTimeout(resolve, 750))
-			: Promise.resolve()
-		)
-			.then(() => ensurePageQuery(client, section, preload))
-			.then(
-				() => undefined,
-				() => undefined,
-			),
+		startPageSectionRead(
+			() => ensurePageQuery(client, section, preload),
+			forceStream,
+		).then(
+			() => undefined,
+			() => undefined,
+		),
 	)
 	const sectionSettled = Promise.all(sectionReads).then(() => true)
 	const marketing =

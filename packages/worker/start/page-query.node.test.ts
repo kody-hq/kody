@@ -5,9 +5,11 @@ import {
 	createPageQuery,
 	filteredPageQueryOptions,
 	ensurePageQuery,
+	forcedPageSectionDelayMs,
 	freshAuthorizationWindowMs,
 	loadPageQuery,
 	pageRenderBudgetMs,
+	startPageSectionRead,
 } from './page-query.ts'
 
 const clients: QueryClient[] = []
@@ -528,6 +530,18 @@ it('swallows a section rejection while allowing the page read to finish', async 
 		loadPageQuery(cache, page, false, { sections: [section] }),
 	).resolves.toEqual({ head: undefined })
 	expect(cache.getQueryState(section.queryKey)?.status).toBe('error')
+})
+
+it('delays forced section reads until the stream placeholder can render', async () => {
+	vi.useFakeTimers()
+	const read = vi.fn(async () => ({ ready: true }))
+	const loading = startPageSectionRead(read, true)
+	expect(read).not.toHaveBeenCalled()
+	await vi.advanceTimersByTimeAsync(forcedPageSectionDelayMs - 1)
+	expect(read).not.toHaveBeenCalled()
+	await vi.advanceTimersByTimeAsync(1)
+	await expect(loading).resolves.toEqual({ ready: true })
+	expect(read).toHaveBeenCalledOnce()
 })
 
 it('anchors the client fallback deadline to the loader start time', async () => {
