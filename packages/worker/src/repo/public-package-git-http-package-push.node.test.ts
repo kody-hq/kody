@@ -8,6 +8,18 @@ import {
 import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
 
 const noted = vi.hoisted(() => [] as Array<unknown>)
+const reopened = vi.hoisted(() => [] as Array<unknown>)
+
+vi.mock('#worker/repo/entity-sources.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#worker/repo/entity-sources.ts')>()),
+	markEntitySourcePendingExternalReconcile: async (
+		_db: unknown,
+		input: { id: string; userId: string; tokenExpiresAt: string },
+	) => {
+		reopened.push({ id: input.id, userId: input.userId })
+		return true
+	},
+}))
 
 vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
 	notePackageAppPublishRequester: async (input: {
@@ -85,8 +97,20 @@ const artifactsRemote =
 const apiToken = `kody_at_${'a'.repeat(20)}_${'B'.repeat(43)}`
 const packResult = '000eunpack ok\n0000'
 
+function pushRequest(body: string) {
+	return new Request('https://kody.codes/@acme/app.git/git-receive-pack', {
+		method: 'POST',
+		headers: {
+			Authorization: `Basic ${btoa(`pusher:${apiToken}`)}`,
+			'Content-Type': 'application/x-git-receive-pack-request',
+		},
+		body,
+	})
+}
+
 test('a package push notes the authenticated pusher for each pushed commit', async () => {
 	noted.length = 0
+	reopened.length = 0
 	const newOid = '2'.repeat(40)
 	const body =
 		encodeGitPktLine(
@@ -103,14 +127,7 @@ test('a package push notes the authenticated pusher for each pushed commit', asy
 	])
 	const pending: Array<Promise<unknown>> = []
 	const response = await handlePublicPackageGitHttpRequest(
-		new Request('https://kody.codes/@acme/app.git/git-receive-pack', {
-			method: 'POST',
-			headers: {
-				Authorization: `Basic ${btoa(`pusher:${apiToken}`)}`,
-				'Content-Type': 'application/x-git-receive-pack-request',
-			},
-			body,
-		}),
+		pushRequest(body),
 		{ APP_DB: {} } as unknown as Env,
 		(promise) => pending.push(promise),
 	)
@@ -125,4 +142,22 @@ test('a package push notes the authenticated pusher for each pushed commit', asy
 			commit: newOid,
 		},
 	])
+	expect(reopened).toEqual([{ id: 'source-app', userId: 'org-acme' }])
+})
+
+test('a rejected package push leaves the reconcile window alone', async () => {
+	reopened.length = 0
+	using _server = createMswNodeServer([
+		http.post(`${artifactsRemote}/git-receive-pack`, () =>
+			HttpResponse.text('denied', { status: 403 }),
+		),
+	])
+	const response = await handlePublicPackageGitHttpRequest(
+		pushRequest(encodeGitFlushPkt()),
+		{ APP_DB: {} } as unknown as Env,
+		() => {},
+	)
+	expect(response!.status).toBe(200)
+	expect(await response!.text()).toContain('rejected git-receive-pack')
+	expect(reopened).toEqual([])
 })
