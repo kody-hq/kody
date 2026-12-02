@@ -349,7 +349,10 @@ export class FileRoomClient {
 						snapshot: {
 							...this.value.snapshot,
 							revisionId: message.revisionId,
-							sequence: message.sequence,
+							sequence: Math.max(
+								this.value.snapshot.sequence,
+								message.sequence,
+							),
 						},
 					})
 				if (edit)
