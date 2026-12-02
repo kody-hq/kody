@@ -2175,12 +2175,6 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 						// An earlier attempt killed before its finish write (CPU or
 						// memory limit) left its run row `running`.
 						if ((stepCtx?.attempt ?? 1) > 1) {
-							await closeStoppedWorkflowAttemptRuns({
-								env: this.env,
-								userId: payload.userId,
-								workflowId: event.instanceId,
-								outcome: 'retried',
-							})
 							// An attempt that never reached its own failure handling
 							// (killed or timed out) may still have written out.
 							const stopped = await this.stopRetryAfterSideEffect({
@@ -2192,7 +2186,14 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 									'An earlier attempt of this step stopped after an external write.',
 								),
 							})
-							if (isNonRetryableError(stopped)) throw stopped
+							const stop = isNonRetryableError(stopped)
+							await closeStoppedWorkflowAttemptRuns({
+								env: this.env,
+								userId: payload.userId,
+								workflowId: event.instanceId,
+								outcome: stop ? 'failed' : 'retried',
+							})
+							if (stop) throw stopped
 						}
 						try {
 							if (runPayload.sourceType === 'package') {
@@ -2601,7 +2602,10 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				effectCount,
 				errorMessage: getErrorMessage(input.error),
 			}).catch((error: unknown) => {
-				console.warn('workflow-effect-alert-failed', error)
+				console.warn(
+					'workflow-effect-alert-failed: no ops alert was filed for this failed-after-side-effect run',
+					error,
+				)
 			}),
 		)
 		return terminalWorkflowStepError(message, input.error)

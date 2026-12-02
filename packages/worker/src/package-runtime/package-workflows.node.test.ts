@@ -1964,6 +1964,9 @@ test('a retry after an attempt that stopped after a write does not run the step 
 	).rejects.toThrow(/^failed_after_side_effect: /)
 	expect(invocationMocks.runModuleWithRegistry).not.toHaveBeenCalled()
 	expect(opsAlertMocks.dispatchOpsAlert).toHaveBeenCalledTimes(1)
+	expect(
+		runRecordMocks.closeStoppedWorkflowAttemptRuns.mock.lastCall?.[0],
+	).toMatchObject({ workflowId: created.id, outcome: 'failed' })
 })
 
 test('workflows.create validates safeToRepeat', async () => {
