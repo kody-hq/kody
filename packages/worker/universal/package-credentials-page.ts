@@ -358,9 +358,14 @@ export function canToggleTriggerEnablement(trigger: PackageTriggerView) {
 	if (trigger.trigger.kind === 'webhook' && trigger.instanceId === null) {
 		return false
 	}
-	// A webhook's first turn-on needs Approve; the switch only toggles an
-	// enablement that already exists (or a cron / subscription).
-	if (trigger.trigger.kind === 'webhook' && trigger.enablement === null) {
+	// A webhook's first turn-on needs Approve; the switch toggles a live
+	// enablement or an off one with an approval on record (the server still
+	// refuses if anything changed since approval).
+	if (
+		trigger.trigger.kind === 'webhook' &&
+		trigger.enablement === null &&
+		!trigger.hasApprovedOffEnablement
+	) {
 		return false
 	}
 	return true

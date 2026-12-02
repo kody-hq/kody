@@ -18,6 +18,7 @@ import {
 	armCronJobsForCallerEnablementIds,
 	disableEnablementForCaller,
 	enableTriggerForCaller,
+	hasApprovedOffWebhookEnablement,
 	isNarrowableEmailCatchAll,
 	narrowEmailCatchAllForCaller,
 	planTriggerEnablementForCaller,
@@ -157,10 +158,19 @@ async function validateEnablementActions(input: {
 						(row) => String(row.enablerUserId) === String(actorId),
 					)
 				) {
-					throw new TriggerEnablementError(
-						'webhook_approval_required',
-						'A webhook requires approval before its first turn-on.',
-					)
+					const hasApprovedOff = await hasApprovedOffWebhookEnablement({
+						db: input.env.APP_DB,
+						orgId: input.scope.savedPackage.userId,
+						instanceId: trigger.instanceId,
+						triggerName: trigger.name,
+						enablerUserId: String(actorId),
+					})
+					if (!hasApprovedOff) {
+						throw new TriggerEnablementError(
+							'webhook_approval_required',
+							'A webhook requires approval before its first turn-on.',
+						)
+					}
 				}
 			}
 		}

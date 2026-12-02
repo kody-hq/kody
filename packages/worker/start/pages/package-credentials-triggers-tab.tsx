@@ -327,6 +327,7 @@ export function renderTriggersTab(context: PackageTabContext): ReactNode {
 					trigger.trigger.kind === 'webhook' &&
 					trigger.instanceId !== null &&
 					trigger.enablement === null &&
+					!trigger.hasApprovedOffEnablement &&
 					trigger.canEdit
 				const approveHref = webhookNeedsApprove
 					? buildCredentialApprovalHref({

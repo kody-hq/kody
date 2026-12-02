@@ -106,3 +106,28 @@ test('email stays approval-only and other peoples instances have no switch', asy
 	other.instances[0]!.enablement.enabledByYou = false
 	expect(await render([other])).not.toContain('role="switch"')
 })
+
+test('off webhook shows switch when an approval is on record and Approve link otherwise', async () => {
+	const offApproved: PackageTriggerView = {
+		trigger: { kind: 'webhook', name: 'incoming' },
+		instanceId: 'ep-1',
+		enablement: null,
+		canEdit: true,
+		mappings: [],
+		instances: [],
+		canAddInstance: true,
+		hasApprovedOffEnablement: true,
+	}
+	const approvedHtml = await render([offApproved])
+	expect(approvedHtml).toContain('role="switch"')
+	expect(approvedHtml).toContain('aria-checked="false"')
+	expect(approvedHtml).not.toContain('Approve to turn on')
+
+	const offUnapproved: PackageTriggerView = {
+		...offApproved,
+		hasApprovedOffEnablement: false,
+	}
+	const unapprovedHtml = await render([offUnapproved])
+	expect(unapprovedHtml).not.toContain('role="switch"')
+	expect(unapprovedHtml).toContain('Approve to turn on')
+})
