@@ -1,5 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { releaseRunAccountWriteLease } from '#worker/account/deletion-state.ts'
+import { endRunAccountWriteLease } from '#worker/account/deletion-state.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type {
 	OwnerId,
@@ -1912,12 +1912,12 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			waiter.resolve(true)
 		}
 		this.#resultWaiters.delete(runId)
-		this.ctx.waitUntil(this.#releaseRunWriteLease(runId))
+		this.ctx.waitUntil(this.#endRunWriteLease(runId))
 		return true
 	}
 
-	/** Frees the write lease the run's hops shared (it lapses on its own otherwise). */
-	async #releaseRunWriteLease(runId: string) {
+	/** Ends the write lease the run's hops shared (it lapses on its own otherwise). */
+	async #endRunWriteLease(runId: string) {
 		try {
 			const row = this.ctx.storage.sql
 				.exec<{ lease_json: string }>(
@@ -1933,7 +1933,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			)
 				.bind(lease.requester.userId)
 				.first<{ personal_org_id: string | null }>()
-			await releaseRunAccountWriteLease({
+			await endRunAccountWriteLease({
 				env: this.env,
 				stableUserId: personalOrgIdForPerson({
 					userId: lease.requester.userId as PersonId,
@@ -1942,7 +1942,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				runKey: `${lease.ecid}:${lease.runId}`,
 			})
 		} catch (error) {
-			reportHandledError('release-run-account-write-lease', error)
+			reportHandledError('end-run-account-write-lease', error)
 		}
 	}
 

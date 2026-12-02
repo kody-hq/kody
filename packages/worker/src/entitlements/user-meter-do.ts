@@ -6,7 +6,10 @@ import {
 	type BudgetLimitErrorDetails,
 } from './errors.ts'
 import { DurableObject } from 'cloudflare:workers'
-import { writeLeaseTtlMs } from '#worker/account/write-lease-timing.ts'
+import {
+	endedRunWriteLeaseGraceMs,
+	writeLeaseTtlMs,
+} from '#worker/account/write-lease-timing.ts'
 import {
 	type DurableObjectPitrRpc,
 	getRecoveryBookmark,
@@ -294,6 +297,10 @@ export type UserMeterAcquireWriteLeaseResult = {
 
 export type UserMeterRenewWriteLeaseResult = {
 	renewed: boolean
+}
+
+export type UserMeterEndRunWriteLeaseResult = {
+	ended: boolean
 }
 
 export type UserMeterHoldRunWriteLeaseResult = {
@@ -2133,6 +2140,28 @@ class UserMeterBase extends DurableObject<Env> {
 	}
 
 	/**
+	 * A run ended: its shared lease lapses `endedRunWriteLeaseGraceMs` from
+	 * now instead of a full TTL. A hop still writing renews it on its next
+	 * heartbeat, so deletion keeps waiting for that write.
+	 */
+	async endRunWriteLease(input: {
+		token: string
+	}): Promise<UserMeterEndRunWriteLeaseResult> {
+		const token = assertWriteLeaseToken(input.token)
+		const endsAt = new Date(
+			Date.now() + endedRunWriteLeaseGraceMs,
+		).toISOString()
+		const cursor = this.ctx.storage.sql.exec(
+			`UPDATE account_write_leases SET expires_at = ?
+			WHERE token = ? AND expires_at > ?`,
+			endsAt,
+			token,
+			endsAt,
+		)
+		return { ended: cursor.rowsWritten > 0 }
+	}
+
+	/**
 	 * Authoritative lease release. `released` doubles as the post-write held
 	 * proof, so a release is remembered briefly: a reset retry whose first
 	 * attempt already deleted the row still reports `released: true`, while a
@@ -2879,6 +2908,10 @@ export type UserMeterRpc = DurableObjectPitrRpc & {
 		holder: string
 		acquiredAt: string
 	}) => Promise<UserMeterHoldRunWriteLeaseResult>
+	/** Shorten an ended run's shared lease to a short grace. */
+	endRunWriteLease: (input: {
+		token: string
+	}) => Promise<UserMeterEndRunWriteLeaseResult>
 	/** Authoritative lease release. */
 	releaseWriteLease: (input: {
 		token: string

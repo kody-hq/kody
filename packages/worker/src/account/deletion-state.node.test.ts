@@ -15,6 +15,7 @@ import { durableObjectInstanceInactiveCloseMessage } from '#worker/sentry-option
 import { isMcpCallerError } from '#mcp/caller-error.ts'
 import {
 	accountWriteLeaseHeartbeatMs,
+	endedRunWriteLeaseGraceMs,
 	writeLeaseTtlMs,
 } from './write-lease-timing.ts'
 import {
@@ -27,7 +28,7 @@ import {
 	clearUserMeterDeletionTombstone,
 	listActiveAccountWriteLeases,
 	markAccountDeleting,
-	releaseRunAccountWriteLease,
+	endRunAccountWriteLease,
 	repairAccountWriteLease,
 	withAccountWriteLease,
 	withRunAccountWriteLease,
@@ -1209,16 +1210,55 @@ test('a run lease lapses after its last write hop and then stops blocking deleti
 	}
 })
 
-test('releasing a finished run lease lets deletion proceed right away', async () => {
-	const h = createLeaseHarness()
-	await h.runLease(async () => 'write', 'ec_1:run_9')
-	expect(await h.countA()).toBe(1)
-	await releaseRunAccountWriteLease({
-		env: h.env,
-		stableUserId: ownerIdFromStored('user-a'),
-		runKey: 'ec_1:run_9',
-	})
-	expect((await h.markDeleting()).leaseCount).toBe(0)
+test('ending a run shortens its lease, so deletion proceeds after a short grace', async () => {
+	vi.useFakeTimers()
+	try {
+		const h = createLeaseHarness()
+		await h.runLease(async () => 'write', 'ec_1:run_9')
+		await endRunAccountWriteLease({
+			env: h.env,
+			stableUserId: ownerIdFromStored('user-a'),
+			runKey: 'ec_1:run_9',
+		})
+		await vi.advanceTimersByTimeAsync(endedRunWriteLeaseGraceMs + 1_000)
+		expect((await h.markDeleting()).leaseCount).toBe(0)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('a hop still writing when its run is cancelled keeps blocking deletion until it finishes', async () => {
+	vi.useFakeTimers()
+	try {
+		const h = createLeaseHarness()
+		let finish: () => void = () => undefined
+		const finished = new Promise<void>((resolve) => {
+			finish = resolve
+		})
+		let started: () => void = () => undefined
+		const writing = new Promise<void>((resolve) => {
+			started = resolve
+		})
+		const hop = h.runLease(async () => {
+			started()
+			await finished
+			return 'done'
+		}, 'ec_1:run_9')
+		await writing
+		await endRunAccountWriteLease({
+			env: h.env,
+			stableUserId: ownerIdFromStored('user-a'),
+			runKey: 'ec_1:run_9',
+		})
+		await vi.advanceTimersByTimeAsync(
+			endedRunWriteLeaseGraceMs + accountWriteLeaseHeartbeatMs,
+		)
+		expect((await h.markDeleting()).leaseCount).toBe(1)
+		finish()
+		await expect(hop).resolves.toBe('done')
+	} finally {
+		vi.useRealTimers()
+	}
 })
 
 test('a deletion refused by active writes names the holders and is a caller conflict', () => {

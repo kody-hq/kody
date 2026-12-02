@@ -20,7 +20,10 @@ import {
 	userMeterRpc,
 } from './user-meter-client.ts'
 import { UserMeter, userMeterMirrorUpdatedAtToken } from './user-meter-do.ts'
-import { writeLeaseTtlMs } from '#worker/account/write-lease-timing.ts'
+import {
+	endedRunWriteLeaseGraceMs,
+	writeLeaseTtlMs,
+} from '#worker/account/write-lease-timing.ts'
 import { withPatchedDbPrepare } from '#worker/test-support/user-meter.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
@@ -1422,6 +1425,12 @@ test('UserMeter run write leases are acquired or extended in one call and refuse
 		expect(await meter.renewWriteLease({ token: run })).toEqual({
 			renewed: true,
 		})
+		// Ending the run leaves a short grace instead of a full TTL.
+		expect(await meter.endRunWriteLease({ token: run })).toEqual({
+			ended: true,
+		})
+		vi.setSystemTime(Date.now() + endedRunWriteLeaseGraceMs + 1_000)
+		expect(await meter.countActiveWriteLeases()).toEqual({ count: 0 })
 	} finally {
 		vi.useRealTimers()
 	}

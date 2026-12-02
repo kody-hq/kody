@@ -5,5 +5,10 @@
 export const writeLeaseTtlMs = 2 * 60 * 1000
 /** How often a running writer renews its lease; well inside the TTL. */
 export const accountWriteLeaseHeartbeatMs = 30 * 1000
+/**
+ * An ended run's shared lease lapses this long after the run ends. Two
+ * heartbeats, so a hop still writing renews it before it lapses.
+ */
+export const endedRunWriteLeaseGraceMs = 2 * accountWriteLeaseHeartbeatMs
 /** A blocking lease older than this is reported to operators as stuck. */
 export const staleBlockingAccountWriteLeaseMs = 5 * 60 * 1000

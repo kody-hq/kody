@@ -1,5 +1,8 @@
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
-import { writeLeaseTtlMs } from '#worker/account/write-lease-timing.ts'
+import {
+	endedRunWriteLeaseGraceMs,
+	writeLeaseTtlMs,
+} from '#worker/account/write-lease-timing.ts'
 import {
 	admitWalletGuardInWindows,
 	type WalletGuardCheck,
@@ -680,6 +683,15 @@ export function createInMemoryUserMeterEnv() {
 					expiresAtMs: Date.now() + writeLeaseTtlMs,
 				})
 				return { held: true }
+			},
+			async endRunWriteLease(input: { token: string }) {
+				const existing = deletion.leases.get(input.token)
+				const endsAtMs = Date.now() + endedRunWriteLeaseGraceMs
+				if (!existing || existing.expiresAtMs <= endsAtMs) {
+					return { ended: false }
+				}
+				existing.expiresAtMs = endsAtMs
+				return { ended: true }
 			},
 			async releaseWriteLease(input: { token: string }) {
 				dropLapsedLeasesWhileDeleting()

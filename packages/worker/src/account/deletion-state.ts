@@ -759,8 +759,10 @@ export async function withAccountWriteLease<T>(input: {
  * and releasing its own; run access checks the D1 deletion gate on every
  * hop. Once a deletion starts the UserMeter refuses the run lease, and the
  * hop falls back to {@link withAccountWriteLease}, which refuses the write.
- * A hop that is already writing keeps renewing until it finishes. The lease
- * lapses `writeLeaseTtlMs` after the run's last write hop.
+ * A hop that is already writing keeps renewing until it finishes. When the
+ * run ends, {@link endRunAccountWriteLease} shortens the lease to
+ * `endedRunWriteLeaseGraceMs`; otherwise it lapses `writeLeaseTtlMs` after
+ * the run's last write hop.
  */
 export async function withRunAccountWriteLease<T>(input: {
 	db: D1Database
@@ -829,8 +831,12 @@ export async function withRunAccountWriteLease<T>(input: {
 	}
 }
 
-/** Frees a run's shared write lease when the run ends, so deletion need not wait for it to lapse. */
-export async function releaseRunAccountWriteLease(input: {
+/**
+ * Ends a run's shared write lease, so deletion waits only a short grace
+ * instead of a full TTL. A hop still writing (for example on a cancelled run)
+ * renews it on its heartbeat and keeps deletion waiting until it finishes.
+ */
+export async function endRunAccountWriteLease(input: {
 	env: UserMeterEnv
 	stableUserId: OwnerId
 	runKey: string
@@ -839,7 +845,7 @@ export async function releaseRunAccountWriteLease(input: {
 	await runUserMeterRpc({
 		env: requireUserMeterEnv(input.env),
 		stableUserId: input.stableUserId,
-		operation: async (meter) => await meter.releaseWriteLease({ token }),
+		operation: async (meter) => await meter.endRunWriteLease({ token }),
 	})
 }
 
