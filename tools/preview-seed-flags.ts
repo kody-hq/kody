@@ -29,19 +29,14 @@ export function previewSeedTeamOrgFromLabels(labels: ReadonlyArray<string>) {
 	return labels.includes(previewTeamOrgLabel) ? previewTeamOrgSlug : null
 }
 
-const executionContextE2eLabel = `${previewFlagLabelPrefix}execution-contexts`
-
 /**
- * Extra seed accounts from PR labels: `preview-flag:execution-contexts` adds
- * one account per execution context e2e runner, so the parallel e2e jobs each
- * sign in to their own personal org.
+ * Extra seed accounts on every preview: one per execution context e2e runner,
+ * so the parallel e2e jobs each sign in to their own personal org. Seeded
+ * even without `preview-flag:execution-contexts`, so a reseed after the label
+ * is removed also clears the flag on these accounts.
  */
-export function previewSeedExtraEmailsFromLabels(
-	labels: ReadonlyArray<string>,
-) {
-	return labels.includes(executionContextE2eLabel)
-		? executionContextE2eRunners.map(executionContextE2eEmail)
-		: []
+export function previewSeedExtraEmails() {
+	return executionContextE2eRunners.map(executionContextE2eEmail)
 }
 
 export class PreviewSeedFlagError extends Error {
@@ -151,8 +146,7 @@ function main() {
 			return
 		}
 		if (argv.includes('--extra-emails')) {
-			const emails = previewSeedExtraEmailsFromLabels(labels)
-			if (emails.length > 0) process.stdout.write(`${emails.join('\n')}\n`)
+			process.stdout.write(`${previewSeedExtraEmails().join('\n')}\n`)
 			return
 		}
 		const keys = previewSeedFlagKeysFromLabels(labels, (message) => {

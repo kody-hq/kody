@@ -30,3 +30,20 @@ export function executionContextE2eName(input: {
 		.replace(/[^a-z0-9-]/g, '-')
 		.slice(0, 63)
 }
+
+/** Workflow package for one run attempt, under the runner account's scope. */
+export function executionContextE2ePackageName(input: {
+	username: string
+	name: string
+}) {
+	return `@${input.username}/${input.name.slice(0, 50)}-wf`
+}
+
+/** Scope prefix of every attempt of one run, so a rerun can clear earlier attempts. */
+export function executionContextE2eRunPackagePrefix(input: {
+	username: string
+	runner: string
+	runId: string
+}) {
+	return `@${input.username}/${executionContextE2eName({ ...input, runAttempt: '' })}`
+}

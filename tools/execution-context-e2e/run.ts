@@ -21,6 +21,8 @@ import { usernameFromEmail } from '../../packages/worker/src/identity/username.t
 import {
 	executionContextE2eEmail,
 	executionContextE2eName,
+	executionContextE2ePackageName,
+	executionContextE2eRunPackagePrefix,
 } from './accounts.ts'
 import { shouldRetryExecutionContextCli } from './retry.ts'
 
@@ -37,15 +39,26 @@ const apiOrigin = appOrigin.replace(/^(https:\/\/[^.]+)\./, '$1-api.')
 const root = join(import.meta.dirname, '..', '..')
 const cliEntry = join(root, 'packages', 'cli', 'dist', 'bin.js')
 // One seed account per runner, so parallel jobs never share a plan limit.
-const runner = process.env.EC_E2E_RUNNER ?? 'ubuntu-latest'
+const runner = process.env.EC_E2E_RUNNER
+if (!runner)
+	throw new Error(
+		'Set EC_E2E_RUNNER to the matrix runner whose seed account this run uses (for example EC_E2E_RUNNER=ubuntu-latest).',
+	)
 const email = executionContextE2eEmail(runner)
 const username = usernameFromEmail(email)
+const runId = process.env.GITHUB_RUN_ID ?? String(Date.now())
 const name = executionContextE2eName({
 	runner,
-	runId: process.env.GITHUB_RUN_ID ?? String(Date.now()),
+	runId,
 	runAttempt: process.env.GITHUB_RUN_ATTEMPT ?? '1',
 })
-const workflowPackageName = `@${username}/${name.slice(0, 50)}-wf`
+const workflowPackageName = executionContextE2ePackageName({ username, name })
+// Only this run's attempts: a concurrent run on the same preview keeps its package.
+const runPackagePrefix = executionContextE2eRunPackagePrefix({
+	username,
+	runner,
+	runId,
+})
 
 const home = mkdtempSync(join(tmpdir(), 'kody-ec-e2e-home-'))
 const folder = mkdtempSync(join(tmpdir(), 'kody-ec-e2e-folder-'))
@@ -236,20 +249,24 @@ export default async function main(params) {
 async function deleteE2ePackages(session: RehearsalSession) {
 	const listed = (await callCapability(session, 'packageList', {}).catch(
 		(error: Error) => {
-			log(`package list failed: ${error.message}`)
+			log(
+				`package list failed: ${error.message}. Earlier attempts' packages may stay on the preview.`,
+			)
 			return null
 		},
 	)) as { packages?: Array<{ package_id?: string; name?: string }> } | null
 	for (const entry of listed?.packages ?? []) {
 		if (!entry.package_id || !entry.name) continue
-		if (!entry.name.startsWith(`@${username}/e2e-`)) continue
+		if (!entry.name.startsWith(runPackagePrefix)) continue
 		await callCapability(session, 'packageDelete', {
 			package_id: entry.package_id,
 			confirm_name: entry.name,
 		})
 			.then(() => log(`deleted package ${entry.name}`))
 			.catch((error: Error) =>
-				log(`package delete failed for ${entry.name}: ${error.message}`),
+				log(
+					`package delete failed for ${entry.name}: ${error.message}. It stays on the preview; a rerun of this run deletes it.`,
+				),
 			)
 	}
 }

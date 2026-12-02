@@ -37,7 +37,7 @@ Each cell:
 ## Run it
 
 The preview seed must have the experiment on: add the
-`preview-flag:execution-contexts` label to the PR. The label also seeds the
+`preview-flag:execution-contexts` label to the PR. Every preview seeds the
 per-runner e2e accounts. 🔎 Preview then runs the `execution_context_e2e` job
 (this workflow, called after the deploy job) on every push. Previews sign
 session frames with the committed TEST key (`ECP_FRAME_SIGNING_KEYS` in

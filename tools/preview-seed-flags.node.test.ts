@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vitest'
 import {
-	previewSeedExtraEmailsFromLabels,
+	previewSeedExtraEmails,
 	previewSeedFlagKeysFromLabels,
 } from './preview-seed-flags.ts'
 
@@ -24,11 +24,8 @@ test('preview seed flags skip a label whose key is not allowlisted yet', () => {
 	)
 })
 
-test('the execution contexts label seeds one account per e2e runner', () => {
-	expect(previewSeedExtraEmailsFromLabels(['documentation'])).toEqual([])
-	expect(
-		previewSeedExtraEmailsFromLabels(['preview-flag:execution-contexts']),
-	).toEqual([
+test('every preview seeds one account per e2e runner', () => {
+	expect(previewSeedExtraEmails()).toEqual([
 		'ec-e2e-ubuntu-latest@example.com',
 		'ec-e2e-macos-latest@example.com',
 		'ec-e2e-windows-latest@example.com',
