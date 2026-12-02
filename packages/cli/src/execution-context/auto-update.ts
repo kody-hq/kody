@@ -14,6 +14,7 @@ import {
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, normalize, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import semver from 'semver'
 import { killProcessTree } from '../process-tree.js'
@@ -239,17 +240,28 @@ export type AutoUpdateSetting = {
 	changedAt?: string
 }
 
+const cliDir = dirname(fileURLToPath(import.meta.url))
+
+function inGitCheckout(dir: string) {
+	for (let current = dir; ; current = dirname(current)) {
+		if (existsSync(join(current, '.git'))) return true
+		if (dirname(current) === current) return false
+	}
+}
+
 /**
- * A CLI built from source or a branch carries the unreleased `0.0.0-...`
- * placeholder version. Such a daemon runs its own code: it never hands off
- * to an installed release and never auto-updates.
+ * A CLI run from a source or branch checkout: the unreleased `0.0.0-...`
+ * placeholder version inside a git work tree. (The desktop app bundles the
+ * same placeholder version, but outside a checkout.) Such a daemon runs its
+ * own code: it never hands off to an installed release and never
+ * auto-updates.
  */
-export function isSourceBuild(version: string) {
+export function isSourceBuild(version: string, dir: string = cliDir) {
 	const parsed = semver.parse(version)
-	return (
+	const placeholder =
 		parsed === null ||
 		(parsed.major === 0 && parsed.minor === 0 && parsed.patch === 0)
-	)
+	return placeholder && inGitCheckout(dir)
 }
 
 /** One line a source-built daemon prints at start. */
@@ -263,11 +275,11 @@ export function sourceBuildLine(version: string) {
  */
 export function autoUpdateSetting(input: {
 	policy: { autoUpdate?: { enabled: boolean; changedAt?: string } } | null
-	selfVersion: string
+	sourceBuild: boolean
 	env?: NodeJS.ProcessEnv
 }): AutoUpdateSetting {
 	const { policy, env = process.env } = input
-	if (isSourceBuild(input.selfVersion)) {
+	if (input.sourceBuild) {
 		return { enabled: false, source: 'source-build' }
 	}
 	const forced = env[autoUpdateEnvVar]?.trim().toLowerCase()

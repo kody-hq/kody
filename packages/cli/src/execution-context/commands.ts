@@ -682,10 +682,11 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 		if (paths && !supervised) rotateLog(paths.logPath)
 		// Task Scheduler has no stdout redirect: the daemon appends its own log.
 		if (paths && manager === 'taskscheduler') appendOutputTo(paths.logPath)
+		const sourceBuild = isSourceBuild(input.clientVersion)
 		const readAutoUpdate = async () =>
 			autoUpdateSetting({
 				policy: await readLocalPolicy().catch(() => null),
-				selfVersion: input.clientVersion,
+				sourceBuild,
 			})
 		const relaunchArgs = [
 			'daemon',
@@ -706,7 +707,7 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 				`Ignoring ${ignoredMaxConcurrent ? '--max-concurrent' : 'KODY_CONTEXT_MAX_CONCURRENT'}: Kody sets how many runs this daemon takes at once (kody daemon config set max-concurrent <n>).${manager ? ' Run `kody daemon install` to rewrite the service without it.' : ''}`,
 			)
 		}
-		if (isSourceBuild(input.clientVersion) && !supervised) {
+		if (sourceBuild && !supervised) {
 			log(sourceBuildLine(input.clientVersion))
 		}
 		// A newer verified CLI is installed (by this or another daemon): run it.
@@ -1043,7 +1044,7 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 						const policy = await readLocalPolicy()
 						autoUpdateEnabled = autoUpdateSetting({
 							policy,
-							selfVersion: input.clientVersion,
+							sourceBuild,
 						}).enabled
 						const serverOff = grantFs.length === 0 && policy.fs.length > 0
 						if (serverOff && !reportedServerFsOff) {
@@ -1121,6 +1122,12 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 							return { restarting: true, runs: activity.runs }
 						}
 						case 'update': {
+							if (sourceBuild) {
+								return {
+									version: input.clientVersion,
+									message: sourceBuildLine(input.clientVersion),
+								}
+							}
 							busyDraining()
 							const result = await checkForUpdate({
 								selfVersion: input.clientVersion,

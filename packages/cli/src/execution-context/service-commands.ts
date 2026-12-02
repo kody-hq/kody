@@ -3,6 +3,7 @@ import {
 	cliStoreDir,
 	compareVersions,
 	readCurrent,
+	isSourceBuild,
 	readUpdateState,
 	sourceBuildLine,
 } from './auto-update.js'
@@ -411,7 +412,7 @@ function tail(path: string, lines: number) {
 export async function autoUpdateStatus(clientVersion: string) {
 	const setting = autoUpdateSetting({
 		policy: await readLocalPolicy().catch(() => null),
-		selfVersion: clientVersion,
+		sourceBuild: isSourceBuild(clientVersion),
 	})
 	const store = cliStoreDir()
 	const state = readUpdateState(store)
