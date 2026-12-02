@@ -1,6 +1,7 @@
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import {
 	endedRunWriteLeaseGraceMs,
+	endedRunWriteLeaseHolder,
 	writeLeaseTtlMs,
 } from '#worker/account/write-lease-timing.ts'
 import {
@@ -662,7 +663,11 @@ export function createInMemoryUserMeterEnv() {
 				dropLapsedLeasesWhileDeleting()
 				const existing = deletion.leases.get(input.token)
 				if (!existing) return { renewed: false }
-				existing.expiresAtMs = Date.now() + writeLeaseTtlMs
+				existing.expiresAtMs =
+					Date.now() +
+					(existing.holder === endedRunWriteLeaseHolder
+						? endedRunWriteLeaseGraceMs
+						: writeLeaseTtlMs)
 				return { renewed: true }
 			},
 			async holdRunWriteLease(input: {
@@ -686,11 +691,12 @@ export function createInMemoryUserMeterEnv() {
 			},
 			async endRunWriteLease(input: { token: string }) {
 				const existing = deletion.leases.get(input.token)
-				const endsAtMs = Date.now() + endedRunWriteLeaseGraceMs
-				if (!existing || existing.expiresAtMs <= endsAtMs) {
-					return { ended: false }
-				}
-				existing.expiresAtMs = endsAtMs
+				if (!existing) return { ended: false }
+				existing.holder = endedRunWriteLeaseHolder
+				existing.expiresAtMs = Math.min(
+					existing.expiresAtMs,
+					Date.now() + endedRunWriteLeaseGraceMs,
+				)
 				return { ended: true }
 			},
 			async releaseWriteLease(input: { token: string }) {

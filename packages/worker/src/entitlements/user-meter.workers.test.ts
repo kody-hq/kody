@@ -1429,6 +1429,10 @@ test('UserMeter run write leases are acquired or extended in one call and refuse
 		expect(await meter.endRunWriteLease({ token: run })).toEqual({
 			ended: true,
 		})
+		// A hop still writing renews only the grace, not a full TTL.
+		expect(await meter.renewWriteLease({ token: run })).toEqual({
+			renewed: true,
+		})
 		vi.setSystemTime(Date.now() + endedRunWriteLeaseGraceMs + 1_000)
 		expect(await meter.countActiveWriteLeases()).toEqual({ count: 0 })
 	} finally {

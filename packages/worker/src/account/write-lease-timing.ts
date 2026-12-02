@@ -10,5 +10,8 @@ export const accountWriteLeaseHeartbeatMs = 30 * 1000
  * heartbeats, so a hop still writing renews it before it lapses.
  */
 export const endedRunWriteLeaseGraceMs = 2 * accountWriteLeaseHeartbeatMs
+
+/** Holder an ended run's lease carries, so renewals keep only the grace. */
+export const endedRunWriteLeaseHolder = 'execution-context run, ended'
 /** A blocking lease older than this is reported to operators as stuck. */
 export const staleBlockingAccountWriteLeaseMs = 5 * 60 * 1000

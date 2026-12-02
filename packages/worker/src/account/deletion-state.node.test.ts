@@ -1256,6 +1256,8 @@ test('a hop still writing when its run is cancelled keeps blocking deletion unti
 		expect((await h.markDeleting()).leaseCount).toBe(1)
 		finish()
 		await expect(hop).resolves.toBe('done')
+		await vi.advanceTimersByTimeAsync(endedRunWriteLeaseGraceMs + 1_000)
+		expect((await h.markDeleting()).leaseCount).toBe(0)
 	} finally {
 		vi.useRealTimers()
 	}

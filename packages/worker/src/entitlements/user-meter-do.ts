@@ -8,6 +8,7 @@ import {
 import { DurableObject } from 'cloudflare:workers'
 import {
 	endedRunWriteLeaseGraceMs,
+	endedRunWriteLeaseHolder,
 	writeLeaseTtlMs,
 } from '#worker/account/write-lease-timing.ts'
 import {
@@ -2100,7 +2101,11 @@ class UserMeterBase extends DurableObject<Env> {
 		const token = assertWriteLeaseToken(input.token)
 		this.dropLapsedWriteLeasesWhileDeleting()
 		const cursor = this.ctx.storage.sql.exec(
-			`UPDATE account_write_leases SET expires_at = ? WHERE token = ?`,
+			`UPDATE account_write_leases
+			SET expires_at = CASE WHEN holder = ? THEN ? ELSE ? END
+			WHERE token = ?`,
+			endedRunWriteLeaseHolder,
+			new Date(Date.now() + endedRunWriteLeaseGraceMs).toISOString(),
 			new Date(Date.now() + writeLeaseTtlMs).toISOString(),
 			token,
 		)
@@ -2141,8 +2146,8 @@ class UserMeterBase extends DurableObject<Env> {
 
 	/**
 	 * A run ended: its shared lease lapses `endedRunWriteLeaseGraceMs` from
-	 * now instead of a full TTL. A hop still writing renews it on its next
-	 * heartbeat, so deletion keeps waiting for that write.
+	 * now instead of a full TTL. A hop still writing renews it by that grace
+	 * on each heartbeat, so deletion waits for that write and no longer.
 	 */
 	async endRunWriteLease(input: {
 		token: string
@@ -2152,11 +2157,12 @@ class UserMeterBase extends DurableObject<Env> {
 			Date.now() + endedRunWriteLeaseGraceMs,
 		).toISOString()
 		const cursor = this.ctx.storage.sql.exec(
-			`UPDATE account_write_leases SET expires_at = ?
-			WHERE token = ? AND expires_at > ?`,
+			`UPDATE account_write_leases
+			SET holder = ?, expires_at = MIN(expires_at, ?)
+			WHERE token = ?`,
+			endedRunWriteLeaseHolder,
 			endsAt,
 			token,
-			endsAt,
 		)
 		return { ended: cursor.rowsWritten > 0 }
 	}
