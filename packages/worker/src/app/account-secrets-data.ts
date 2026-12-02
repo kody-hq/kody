@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
@@ -185,6 +186,7 @@ export async function loadAccountSecretsSelection(input: {
 				savedPackageIds: new Set(savedPackages.map((entry) => entry.id)),
 			})
 		} catch (error) {
+			reportHandledError('load-account-secrets-approval-request-read', error)
 			approvalError =
 				error instanceof Error
 					? error.message

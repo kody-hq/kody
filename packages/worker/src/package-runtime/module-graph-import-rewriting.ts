@@ -1,4 +1,11 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import type { AutomationInternalHandler } from '#worker/execution-contexts/automation-settings.ts'
+import { buildPackageSubscriptionArtifactName } from './subscription-artifacts.ts'
 import { publishedArtifactNeedsPackageBindingRebuild } from './pre-binding-artifact-repair.ts'
+import {
+	loadPackageWasmExternalFiles,
+	readPackageWasmExternals,
+} from './package-wasm-externals.ts'
 import {
 	collectTopLevelFetchCollisionNames,
 	rewriteGlobalObjectFetchReads,
@@ -170,6 +177,8 @@ type RewriteState = {
 		string,
 		LoadedPublishedBundleArtifact | null
 	>
+	/** Declared non-exported automation handler authorized for this run only. */
+	internalAutomationHandler: AutomationInternalHandler | null
 }
 
 async function maybeEnsurePublishedArtifactTarget(input: {
@@ -180,16 +189,32 @@ async function maybeEnsurePublishedArtifactTarget(input: {
 	if (!input.loaded.source.published_commit) {
 		return null
 	}
+	const internalHandler =
+		input.state.internalAutomationHandler?.specifier === input.specifier
+			? input.state.internalAutomationHandler
+			: null
 	const parsed = parseKodyPackageSpecifier(input.specifier)
-	assertNotSealedSecretProviderExport(parsed.exportName)
-	const exportName = normalizePackageExportKey(parsed.exportName)
-	const entryPoint = resolvePackageExportPath({
-		manifest: input.loaded.manifest,
-		exportName,
-	})
+	if (!internalHandler) {
+		assertNotSealedSecretProviderExport(parsed.exportName)
+	}
+	const exportName = internalHandler
+		? internalHandler.kind === 'job'
+			? internalHandler.name
+			: buildPackageSubscriptionArtifactName(internalHandler.name)
+		: normalizePackageExportKey(parsed.exportName)
+	const entryPoint = internalHandler
+		? normalizePackageWorkspacePath(internalHandler.modulePath)
+		: resolvePackageExportPath({
+				manifest: input.loaded.manifest,
+				exportName,
+			})
 	const identity = {
 		sourceId: input.loaded.row.sourceId,
-		kind: 'importable-module' as const,
+		kind: internalHandler
+			? internalHandler.kind === 'job'
+				? ('job' as const)
+				: ('module' as const)
+			: ('importable-module' as const),
 		artifactName: exportName,
 		entryPoint,
 	}
@@ -242,7 +267,11 @@ async function maybeEnsurePublishedArtifactTarget(input: {
 	)
 	if (
 		Object.values(artifact.artifact.modules).some(
-			(module) => typeof module !== 'string' && typeof module.js !== 'string',
+			// Wasm attaches as-is; other typed modules need a rebundle.
+			(module) =>
+				typeof module !== 'string' &&
+				typeof module.js !== 'string' &&
+				module.wasm === undefined,
 		)
 	) {
 		input.state.hasTypedPublishedArtifactModules = true
@@ -303,6 +332,7 @@ async function prefetchPublishedArtifactTargets(
 	}> = []
 	for (const specifier of new Set(specifiers)) {
 		if (state.proxies.has(specifier)) continue
+		if (state.internalAutomationHandler?.specifier === specifier) continue
 		try {
 			const parsed = parseKodyPackageSpecifier(specifier)
 			if (parsed.packageName === state.rootPackage?.manifest.name) continue
@@ -327,7 +357,8 @@ async function prefetchPublishedArtifactTargets(
 			) {
 				identities.push(identity)
 			}
-		} catch {
+		} catch (error) {
+			reportHandledError('prefetch-published-artifact-targets-resolve', error)
 			continue
 		}
 	}
@@ -341,8 +372,9 @@ async function prefetchPublishedArtifactTargets(
 		for (const [key, artifact] of loaded) {
 			state.prefetchedPublishedArtifacts.set(key, artifact)
 		}
-	} catch {
+	} catch (error) {
 		// The per-import fallback repeats these reads and surfaces any failure.
+		reportHandledError('prefetch-published-artifact-targets-load', error)
 	}
 }
 
@@ -409,8 +441,14 @@ async function ensurePackageProxy(
 ): Promise<string> {
 	const existing = state.proxies.get(specifier)
 	if (existing) return existing
+	const internalHandler =
+		state.internalAutomationHandler?.specifier === specifier
+			? state.internalAutomationHandler
+			: null
 	const parsed = parseKodyPackageSpecifier(specifier)
-	assertNotSealedSecretProviderExport(parsed.exportName)
+	if (!internalHandler) {
+		assertNotSealedSecretProviderExport(parsed.exportName)
+	}
 	if (
 		state.linkKodyPackageImports &&
 		parsed.packageName !== state.rootPackage?.manifest.name
@@ -457,26 +495,32 @@ async function ensurePackageProxy(
 					if (publishedTarget) {
 						exportNamesSource = {
 							files: loaded.files,
-							modulePath: resolvePackageExportSourcePath({
-								files: loaded.files,
-								manifest: loaded.manifest,
-								exportName: parsed.exportName,
-							}),
+							modulePath: internalHandler
+								? normalizePackageWorkspacePath(internalHandler.modulePath)
+								: resolvePackageExportSourcePath({
+										files: loaded.files,
+										manifest: loaded.manifest,
+										exportName: parsed.exportName,
+									}),
 						}
 						return publishedTarget
 					}
 					await materializePackageSourceIntoFiles(state, loaded)
 					assertPublishedSourceCanRebuildWithoutInstallingDeps({
 						sourceFiles: loaded.files,
-						bundleLabel: `Saved package export "${normalizePackageExportKey(
-							parsed.exportName,
-						)}"`,
+						bundleLabel: internalHandler
+							? `Saved package ${internalHandler.kind} "${internalHandler.name}"`
+							: `Saved package export "${normalizePackageExportKey(
+									parsed.exportName,
+								)}"`,
 					})
-					const exportPath = resolvePackageExportSourcePath({
-						files: loaded.files,
-						manifest: loaded.manifest,
-						exportName: parsed.exportName,
-					})
+					const exportPath = internalHandler
+						? normalizePackageWorkspacePath(internalHandler.modulePath)
+						: resolvePackageExportSourcePath({
+								files: loaded.files,
+								manifest: loaded.manifest,
+								exportName: parsed.exportName,
+							})
 					return joinPath(loaded.prefix, exportPath)
 				})()
 	const proxyPath = joinPath(
@@ -853,6 +897,10 @@ export async function prepareKodyGraphFiles(input: {
 	entryPoint: string
 	rootPackageId?: string | null
 	linkKodyPackageImports?: boolean
+	/** Request-scoped object; graphs sharing it share external Wasm reads. */
+	wasmExternalScope?: object
+	/** Declared non-exported automation handler authorized for this run only. */
+	internalAutomationHandler?: AutomationInternalHandler | null
 }): Promise<PreparedKodyGraph> {
 	const files: Record<string, string> = {
 		[runtimeModulePath]: createRuntimeModuleSource(),
@@ -861,25 +909,57 @@ export async function prepareKodyGraphFiles(input: {
 		[runtimeModulePath, 'runtime'],
 	])
 	const rootPackage = readRootPackage(input.sourceFiles)
+	// `kody.wasm` externals join the tree as files, so the Wasm plugin treats
+	// them like repo `.wasm` files. Empty placeholders let the reachability
+	// walk see them; only reachable ones are read from R2 (publish checks
+	// stored them first).
+	const wasmExternals = rootPackage
+		? readPackageWasmExternals(rootPackage.manifest).filter(
+				(external) => !(external.path in input.sourceFiles),
+			)
+		: []
+	const graphFiles =
+		wasmExternals.length === 0
+			? input.sourceFiles
+			: {
+					...Object.fromEntries(
+						wasmExternals.map((external) => [external.path, '']),
+					),
+					...input.sourceFiles,
+				}
 	const entryPoint =
 		resolveWorkspaceSourceFilePath({
-			files: input.sourceFiles,
+			files: graphFiles,
 			path: input.entryPoint,
 		}) ?? normalizePackageWorkspacePath(input.entryPoint)
 	const importNodesCache: ModuleImportNodesCache = new Map()
 	const reachableRootFiles = await collectReachableSourceFilePaths({
-		files: input.sourceFiles,
+		files: graphFiles,
 		entryPoint,
 		rootPackage,
 		importNodesCache,
 	})
+	const reachableWasmExternals = wasmExternals.filter((external) =>
+		reachableRootFiles.has(external.path),
+	)
+	const sourceFiles =
+		reachableWasmExternals.length === 0
+			? input.sourceFiles
+			: {
+					...input.sourceFiles,
+					...(await loadPackageWasmExternalFiles({
+						env: input.env,
+						externals: reachableWasmExternals,
+						scope: input.wasmExternalScope ?? {},
+					})),
+				}
 	const state: RewriteState = {
 		env: input.env,
 		baseUrl: input.baseUrl,
 		userId: input.userId,
 		files,
 		moduleRoles,
-		sourceFiles: input.sourceFiles,
+		sourceFiles: sourceFiles,
 		rootPackage,
 		rootPackageId: input.rootPackageId?.trim() || null,
 		linkKodyPackageImports: input.linkKodyPackageImports === true,
@@ -891,8 +971,9 @@ export async function prepareKodyGraphFiles(input: {
 		hasTypedPublishedArtifactModules: false,
 		importNodesCache,
 		prefetchedPublishedArtifacts: new Map(),
+		internalAutomationHandler: input.internalAutomationHandler ?? null,
 	}
-	for (const [filePath, content] of Object.entries(input.sourceFiles)) {
+	for (const [filePath, content] of Object.entries(sourceFiles)) {
 		const normalizedSourcePath = normalizePackageWorkspacePath(filePath)
 		if (
 			isBundlerRootConfigPath(normalizedSourcePath) ||
@@ -976,7 +1057,7 @@ export async function getOrPrepareKodyGraphFiles(
 	})
 	const existing = cache.get(key)
 	if (existing) return await existing
-	const pending = prepareKodyGraphFiles(input)
+	const pending = prepareKodyGraphFiles({ ...input, wasmExternalScope: cache })
 	cache.set(key, pending)
 	try {
 		return await pending

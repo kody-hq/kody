@@ -205,9 +205,9 @@ export function AdminPlatformFeedbackPage({
 					}
 					columns={[
 						{ key: 'category', label: 'Category', primary: true },
-						{ key: 'summary', label: 'Summary', drop: 1 },
+						{ key: 'summary', label: 'Summary' },
 						{ key: 'status', label: 'Status' },
-						{ key: 'id', label: 'Feedback id', drop: 3 },
+						{ key: 'id', label: 'Feedback id' },
 						{ key: 'created', label: 'Created' },
 					]}
 					rows={data.feedback.map((feedback) => ({
@@ -396,7 +396,7 @@ export function AdminPlatformFeedbackPage({
 									<strong>Resolution note</strong>
 									<p
 										css={{
-											margin: '0 0 0.5rem',
+											margin: 0,
 											color: colors.textMuted,
 											fontSize: typography.fontSize.sm,
 										}}
@@ -420,7 +420,7 @@ export function AdminPlatformFeedbackPage({
 										<ul
 											css={{
 												margin: 0,
-												paddingLeft: '1.25rem',
+												paddingLeft: spacing.lg,
 												display: 'grid',
 												gap: spacing.xs,
 											}}

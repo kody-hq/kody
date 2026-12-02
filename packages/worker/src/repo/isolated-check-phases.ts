@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
 import type { PackageBundleTarget, PackageTypecheckTarget } from './checks.ts'
@@ -19,6 +20,10 @@ import {
 	formatPublishSizeHints,
 	type PublishSizeHints,
 } from './publish-size-hints.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Heavy repo-check phases (esbuild-wasm bundle validation, TypeScript
@@ -113,8 +118,8 @@ export type IsolatedCheckPhaseOutcome = {
 	failureOrigin?: 'platform'
 	/** `credentials-plan` phase only. */
 	credentialPlan?: CredentialTreeScanPlan
-	/** `credentials-chunk` phase only. */
-	credentialChunk?: CredentialTreeChunk
+	/** `credentials-chunk` phase only: one part per module of the chunk. */
+	credentialChunkModules?: Array<CredentialTreeChunk>
 }
 
 type IsolatedCheckPhaseStub = {
@@ -167,7 +172,9 @@ function phaseLabel(request: IsolatedCheckPhaseRequest) {
 		case 'credentials-plan':
 			return 'Planning the credential stamp scan'
 		case 'credentials-chunk':
-			return `The credential stamp scan of ${request.chunk.visit.length} module(s) starting at "${request.chunk.visit[0]?.path ?? ''}"`
+			return request.chunk.visit.length === 1
+				? `The credential stamp scan of "${request.chunk.visit[0]!.path}"`
+				: `The credential stamp scan of ${request.chunk.visit.length} module(s) starting at "${request.chunk.visit[0]?.path ?? ''}"`
 		default: {
 			const exhaustive: never = request
 			throw new Error(`Unexpected check phase: ${JSON.stringify(exhaustive)}`)
@@ -212,7 +219,13 @@ export function createIsolatedCheckPhaseRunner(
 				),
 			) as unknown as IsolatedCheckPhaseStub
 			try {
-				return await stub.runIsolatedCheckPhase(request)
+				return await withDeadline(
+					{
+						label: 'stub.run_isolated_check_phase',
+						timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+					},
+					() => stub.runIsolatedCheckPhase(request),
+				)
 			} catch (error) {
 				if (isDurableObjectResourceLimitResetError(error)) {
 					return {
@@ -226,8 +239,9 @@ export function createIsolatedCheckPhaseRunner(
 		async discard(stagingKey) {
 			try {
 				await stagingKv.delete(stagingKey)
-			} catch {
+			} catch (error) {
 				// Best effort: the staging entry expires via its TTL anyway.
+				reportHandledError('isolated-check-discard-staging', error)
 			}
 		},
 	}
@@ -262,9 +276,16 @@ export async function readLastCheckStep(stub: {
 	takeLastCheckStep?: () => Promise<unknown>
 }): Promise<RepoCheckStep | null> {
 	try {
-		const recorded = await stub.takeLastCheckStep?.()
+		const recorded = await withDeadline(
+			{
+				label: 'stub.take_last_check_step',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => stub.takeLastCheckStep?.(),
+		)
 		return isRepoCheckStep(recorded) ? recorded : null
-	} catch {
+	} catch (error) {
+		reportHandledError('read-last-check-step-take', error)
 		return null
 	}
 }

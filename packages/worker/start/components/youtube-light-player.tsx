@@ -78,6 +78,7 @@ export function YouTubeLightPlayer(props: {
 	}
 
 	return (
+		// oxlint-disable-next-line kody-custom/prefer-shared-button -- video poster overlay hit area
 		<button
 			type="button"
 			data-testid={props.playTestId}

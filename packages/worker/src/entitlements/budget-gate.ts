@@ -23,6 +23,11 @@ import {
 	userMeterRpc,
 } from './user-meter-client.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { deferWork } from '#worker/deferred-work.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 type OrgBudgetHitEmailEnv = Pick<
 	Env,
@@ -94,16 +99,18 @@ function notifyBudgetHitFireAndForget(input: {
 	budgetError: BudgetLimitError
 	now?: Date
 }) {
-	void sendBudgetHitEmail({
-		env: input.env,
-		db: input.db,
-		orgId: input.orgId,
-		details: input.budgetError.details,
-		actorUserId: input.actorUserId,
-		now: input.now,
-	}).catch((error: unknown) => {
-		console.warn('org-budget-hit-email-failed', error)
-	})
+	deferWork('org-budget-hit-email-failed', () =>
+		sendBudgetHitEmail({
+			env: input.env,
+			db: input.db,
+			orgId: input.orgId,
+			details: input.budgetError.details,
+			actorUserId: input.actorUserId,
+			now: input.now,
+		}).catch((error: unknown) => {
+			console.warn('org-budget-hit-email-failed', error)
+		}),
+	)
 }
 
 export async function assertWithinOrgBudget(input: {
@@ -176,6 +183,7 @@ export function shouldMutateBudgetMtdForMonth(
  * Map a background run (job, webhook, subscription) to its org budget gate
  * context. Enablement runs and inherited runs bill their person; legacy
  * Automation bills the org's automation budget.
+ * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
  */
 export function orgBudgetForJobExecution(input: {
 	orgId: OwnerId
@@ -409,11 +417,18 @@ export async function syncOrgBudgetSpendFromCreditLedger(input: {
 	}
 
 	const meter = userMeterRpc({ env: input.env, userId: input.orgId })
-	await meter.replaceBudgetSpendFromLedger({
-		month: input.month,
-		users,
-		automation,
-	})
+	await withDeadline(
+		{
+			label: 'meter.replace_budget_spend_from_ledger',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			meter.replaceBudgetSpendFromLedger({
+				month: input.month,
+				users,
+				automation,
+			}),
+	)
 }
 
 async function sumOrgCreditDebitMicroUsd(input: {

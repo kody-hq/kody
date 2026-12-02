@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	type AppDatabase,
@@ -82,6 +83,7 @@ export async function applyPasswordChange(
 			})
 			return null
 		} catch (error) {
+			reportHandledError('apply-password-change-oauth-grant-revoke', error)
 			return error instanceof Error
 				? error.message
 				: 'oauth_grant_revoke_failed'

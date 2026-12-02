@@ -18,6 +18,10 @@ import {
 	stagePublishWorkFiles,
 	type PublishWorkTree,
 } from './publish-work.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const packageCheckMaxFiles = 2_000
 
@@ -210,8 +214,10 @@ export async function prepareStagedPackageCheckUpload(input: {
 	if (!isPackageCheckUploadId(uploadId)) {
 		return { ok: false, message: 'upload_id is not valid.', packageName: null }
 	}
-	const object = await input.env.REPO_SESSION_BLOBS.get(
-		packageCheckUploadKey(userId, uploadId),
+	const object = await withDeadline(
+		{ label: 'repo_session_blobs.get', timeoutMs: outboundTimeoutMs.r2 },
+		() =>
+			input.env.REPO_SESSION_BLOBS.get(packageCheckUploadKey(userId, uploadId)),
 	)
 	if (!object) {
 		return {

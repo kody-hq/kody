@@ -26,7 +26,7 @@ import {
 	mergeCredentialStampIntoManifestFiles,
 	mergeCredentialStampPasses,
 	mergeLegacyCredentialFindings,
-	omitOversizedCredentialStampModules,
+	omitOversizedClientCredentialStampModules,
 	sealCredentialStamp,
 } from '#worker/credentials/credential-stamp.ts'
 import {
@@ -53,13 +53,14 @@ const credentialPatternCheckLabel = `codemod ${detectLegacyCredentialPatternsCod
 const credentialStampGateHeading =
 	'Credential stamp publish gate (issue #3836 phase 1):'
 const credentialStampGateFixIntro =
-	'Publish failed. Declare each need in kody.credentials with a real description and use its literal key with credential(key) or credentials(key). Callers pick stable credential ids in a run or use stored mappings. Keep existing mount bindings until their static dependents migrate. Fix each item below, then publish again.'
+	'Publish failed. Declare each need in kody.credentials with a real description. Use its literal key with credential(key) or credentials(key), or fill it by name with a placeholder or createAuthenticatedFetch: a name built at run time must match a slot key, or a "prefix": true slot\'s "<key>-<account>" names. Callers pick stable credential ids in a run or use stored mappings. Keep existing mount bindings until their static dependents migrate. Fix each item below, then publish again.'
 const credentialPatternFindingsHeading = `Credential placeholder references (${credentialPatternCheckLabel}):`
 const credentialPatternLabelsDoc =
 	'Labels are described under "Credential slots" in the packages docs.'
 
 /**
  * Notes for legacy references whose requests need a change to work as written.
+ * Remove when: a codemod rescan finds no published package that still uses these patterns.
  */
 const credentialPatternNotes: Partial<Record<LegacyCredentialPattern, string>> =
 	{
@@ -237,6 +238,7 @@ function credentialSlotFromManifest(
 		declared.provider = slot.provider
 	}
 	if (typeof slot.multiple === 'boolean') declared.multiple = slot.multiple
+	if (slot.prefix === true) declared.prefix = true
 	return declared
 }
 
@@ -310,8 +312,8 @@ type CredentialTreeViewPlan = {
 }
 
 /**
- * How one tree is scanned. `stamp` is the tree without oversized modules,
- * which the stamp seals; `full` is set only when some were left out, for the
+ * How one tree is scanned. `stamp` is the tree without oversized modules no
+ * server runtime root reaches, which the stamp seals; `full` is set only when some were left out, for the
  * findings that cover every module.
  */
 export type CredentialTreeScanPlan =
@@ -348,7 +350,10 @@ export type CredentialTreeChunk = {
  */
 export type CredentialTreeScanner = {
 	plan(): Promise<CredentialTreeScanPlan>
-	/** Results in `requests` order. */
+	/**
+	 * The parts of the scan in `requests` order. A scanner may answer a
+	 * request with several parts, one per module, in `visit` order.
+	 */
 	chunks(
 		requests: ReadonlyArray<CredentialTreeChunkRequest>,
 	): Promise<Array<CredentialTreeChunk>>
@@ -406,14 +411,18 @@ export async function planCredentialTreeScan(
 ): Promise<CredentialTreeScanPlan> {
 	const sizeLimitMessage = await credentialScanSizeLimitFailure(files)
 	if (sizeLimitMessage) return { sizeLimitMessage }
-	const stampFiles = omitOversizedCredentialStampModules(files)
+	const serverPaths = await collectServerRuntimeModulePaths(files)
+	const stampFiles = omitOversizedClientCredentialStampModules(
+		files,
+		serverPaths,
+	)
 	return {
 		stamp: await planCredentialTreeView(
 			stampFiles,
-			[...(await collectServerRuntimeModulePaths(stampFiles))].sort(),
+			[...serverPaths].sort(),
 			maxChunkAstNodes,
 		),
-		// The stamp scan left oversized modules out, so the findings that
+		// The stamp scan left oversized client modules out, so the findings that
 		// cover every module need their own walk of the full tree.
 		full:
 			stampFiles === files
@@ -427,12 +436,33 @@ export async function scanCredentialTreeChunk(
 	files: Record<string, string>,
 	request: CredentialTreeChunkRequest,
 ): Promise<CredentialTreeChunk> {
+	return await scanCredentialTreeChunkView(
+		credentialTreeChunkViewFiles(files, request),
+		request,
+	)
+}
+
+/** The files a chunk's view walks; the same for every chunk of one view. */
+function credentialTreeChunkViewFiles(
+	files: Record<string, string>,
+	request: CredentialTreeChunkRequest,
+): Record<string, string> {
 	const tree =
 		request.manifest == null
 			? files
 			: { ...files, 'package.json': request.manifest }
-	const viewFiles =
-		request.view === 'stamp' ? omitOversizedCredentialStampModules(tree) : tree
+	return request.view === 'stamp'
+		? omitOversizedClientCredentialStampModules(
+				tree,
+				new Set(request.serverPaths),
+			)
+		: tree
+}
+
+async function scanCredentialTreeChunkView(
+	viewFiles: Record<string, string>,
+	request: CredentialTreeChunkRequest,
+): Promise<CredentialTreeChunk> {
 	adoptScannableModulePlan(viewFiles, {
 		modulePaths: request.modulePaths,
 		visit: request.visit,
@@ -471,6 +501,30 @@ export async function scanCredentialTreeChunk(
 			}),
 	])
 	return { stamp: null, full: { inventory, legacyFindings }, fetchBodyHits }
+}
+
+/**
+ * Walk the modules of one chunk one at a time and answer each on its own,
+ * in `request.visit` order. The parts merge into the same result as one
+ * walk of the chunk, and each can be kept for the next scan of its module.
+ */
+export async function scanCredentialTreeChunkModules(
+	files: Record<string, string>,
+	request: CredentialTreeChunkRequest,
+): Promise<Array<CredentialTreeChunk>> {
+	// Measured once: the stamp view encodes every large client module to
+	// decide what it leaves out.
+	const viewFiles = credentialTreeChunkViewFiles(files, request)
+	const parts: Array<CredentialTreeChunk> = []
+	for (const module of request.visit) {
+		parts.push(
+			await scanCredentialTreeChunkView(viewFiles, {
+				...request,
+				visit: [module],
+			}),
+		)
+	}
+	return parts
 }
 
 function inProcessCredentialTreeScanner(
@@ -548,7 +602,7 @@ export async function buildCredentialPatternCheck(
 				: {},
 		)
 		// The stamp walk already covers every module for these, unless it left
-		// oversized modules out. Then the full view's walk covers the tree.
+		// oversized client modules out. Then the full view's walk covers the tree.
 		const fullChunks = plan.full
 			? await scanView('full', plan.full, manifest)
 			: null

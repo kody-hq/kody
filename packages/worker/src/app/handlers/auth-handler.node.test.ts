@@ -177,9 +177,6 @@ type TestUser = {
 	plan: string | null
 	stable_user_id: string
 	personal_org_id: string
-	whats_new_email_opt_in: number
-	whats_new_email_opt_in_updated_at: string | null
-	whats_new_email_opt_in_source: string | null
 } & Record<(typeof utmColumns)[number], string | null>
 
 function createTestDb(
@@ -191,6 +188,14 @@ function createTestDb(
 ) {
 	let nextId = 1
 	const users = new Map<string, TestUser>()
+	const notificationPreferences: Array<{
+		userId: string
+		kind: string
+		channel: string
+		enabled: number
+		source: string
+		updatedAt: string
+	}> = []
 	const db = {
 		async batch(statements: Array<{ run: () => Promise<unknown> }>) {
 			const results = []
@@ -245,15 +250,6 @@ function createTestDb(
 							plan: nullable(values.plan),
 							stable_user_id: String(values.stable_user_id ?? ''),
 							personal_org_id: String(values.personal_org_id ?? ''),
-							whats_new_email_opt_in: Number(
-								values.whats_new_email_opt_in ?? 0,
-							),
-							whats_new_email_opt_in_updated_at: nullable(
-								values.whats_new_email_opt_in_updated_at,
-							),
-							whats_new_email_opt_in_source: nullable(
-								values.whats_new_email_opt_in_source,
-							),
 							...Object.fromEntries(
 								utmColumns.map((column) => [column, nullable(values[column])]),
 							),
@@ -323,6 +319,21 @@ function createTestDb(
 							return result.results[0] ?? null
 						},
 						async run() {
+							if (
+								normalizedQuery.includes('insert into notification_preferences')
+							) {
+								const [userId, kind, channel, enabled, source, updatedAt] =
+									params.map(String)
+								notificationPreferences.push({
+									userId: userId!,
+									kind: kind!,
+									channel: channel!,
+									enabled: Number(enabled),
+									source: source!,
+									updatedAt: updatedAt!,
+								})
+								return { meta: { changes: 1, last_row_id: 0 } }
+							}
 							if (normalizedQuery.includes('insert into _rate_limits')) {
 								return { meta: { changes: 1, last_row_id: 1 } }
 							}
@@ -384,9 +395,6 @@ function createTestDb(
 			plan: 'free',
 			stable_user_id: testStableUserIdFromEmail(email),
 			personal_org_id: testStableUserIdFromEmail(email),
-			whats_new_email_opt_in: 0,
-			whats_new_email_opt_in_updated_at: null,
-			whats_new_email_opt_in_source: null,
 			...Object.fromEntries(utmColumns.map((column) => [column, null])),
 		} as TestUser
 		nextId += 1
@@ -394,7 +402,7 @@ function createTestDb(
 		return user
 	}
 
-	return { db, users, addUser }
+	return { db, users, addUser, notificationPreferences }
 }
 
 beforeAll(() => {
@@ -614,21 +622,24 @@ test.each([true, false, undefined, 'true'])(
 		const response = await context.signup(
 			'reader@example.com',
 			'reader-choice',
-			{ whatsNewEmailOptIn: choice },
+			{ marketingEmailOptIn: choice },
 		)
 		expect(response.status).toBe(200)
 		const user = context.testDb.users.get('reader@example.com')
-		expect(user?.whats_new_email_opt_in).toBe(choice === true ? 1 : 0)
-		expect(user?.whats_new_email_opt_in_source).toBe(
-			choice === true ? 'signup' : null,
+		expect(context.testDb.notificationPreferences).toEqual(
+			choice === true
+				? [
+						{
+							userId: user?.stable_user_id,
+							kind: 'newsletter',
+							channel: 'email',
+							enabled: 1,
+							source: 'signup',
+							updatedAt: expect.any(String),
+						},
+					]
+				: [],
 		)
-		if (choice === true) {
-			expect(user?.whats_new_email_opt_in_updated_at).toEqual(
-				expect.any(String),
-			)
-		} else {
-			expect(user?.whats_new_email_opt_in_updated_at).toBeNull()
-		}
 	},
 )
 

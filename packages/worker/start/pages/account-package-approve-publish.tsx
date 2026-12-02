@@ -9,8 +9,7 @@ import { ErrorAgentPromptButton } from '../components/error-agent-prompt-button.
 import { buildHumanApprovalErrorAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
 import { usePackageMutation } from '../package-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
-import type { CSSObject } from '@emotion/react'
-import { useState, useRef, useEffect, type ReactNode } from 'react'
+import { useState, useRef, type ReactNode } from 'react'
 import { shortCommunityCommit } from '#universal/community-display.ts'
 import { useRouter } from '@tanstack/react-router'
 
@@ -28,10 +27,12 @@ import type {
 	AccountPackageListingBehindHint,
 	AccountPackageApprovePublishLoaderData,
 } from '#universal/loader-data.ts'
+import { routes } from '#universal/routes.ts'
 import {
 	PublishChecksPanel,
 	usePublishCommitChecks,
 } from './account-package-publish-checks.tsx'
+import { PublishDiffList } from '../components/publish-diff-list.tsx'
 function approvePublishDetailItems(
 	payload: AccountPackageApprovePublishLoaderData,
 ) {
@@ -51,7 +52,9 @@ function approvePublishDetailItems(
 			),
 		},
 		{
-			label: payload.package.lockedAt ? 'Commit to promote' : 'HEAD to publish',
+			label: payload.package.lockedAt
+				? 'Commit in merge request'
+				: 'HEAD to publish',
 			value: <IdValue value={payload.pendingCommit} label="pending commit" />,
 		},
 	)
@@ -84,6 +87,8 @@ function renderListingBehindPrompt(input: {
 
 export function AccountPackageApprovePublishRoute({
 	payload,
+	username,
+	kodyId,
 }: {
 	payload: AccountPackageApprovePublishLoaderData
 	username: string
@@ -97,19 +102,17 @@ export function AccountPackageApprovePublishRoute({
 	const capture = useSubmitterScope()
 	const router = useRouter(),
 		currentHref = useMatchedPageScope().pageLocation.href
+	const mergeRequestsHref = routes.communityPackageMergeRequests.href({
+		username,
+		kodyId,
+	})
 	const [busy, setBusy] = useState(false),
 		[message, setMessage] = useState<string | null>(null)
 	const [promotedListing, setPromotedListing] =
 		useState<AccountPackageListingBehindHint | null>(null)
-	const busyRef = useRef(false),
-		mounted = useRef(false)
-	useEffect(() => {
-		mounted.current = true
-		return () => {
-			mounted.current = false
-		}
-	}, [])
+	const busyRef = useRef(false)
 	async function promoteCommit() {
+		if (payload.package.lockedAt) return
 		if (!payload.pendingCommit || busyRef.current) return
 		await submit(
 			{
@@ -143,7 +146,7 @@ export function AccountPackageApprovePublishRoute({
 				)
 		} finally {
 			busyRef.current = false
-			if (mounted.current) setBusy(false)
+			setBusy(false)
 		}
 	}
 	const nothingToPublish =
@@ -163,7 +166,10 @@ export function AccountPackageApprovePublishRoute({
 	const detailItems = approvePublishDetailItems(payload)
 	const checks = usePublishCommitChecks({
 		packageId: payload.package.id,
-		commit: nothingToPublish || promotedListing ? null : payload.pendingCommit,
+		commit:
+			nothingToPublish || promotedListing || payload.package.lockedAt
+				? null
+				: payload.pendingCommit,
 		check: checkPackagePublishCommit,
 	})
 	// Promote waits for the preview and stays off while it reports failures.
@@ -188,7 +194,7 @@ export function AccountPackageApprovePublishRoute({
 								: nothingToPublish
 									? 'Nothing to publish'
 									: payload?.package.lockedAt
-										? 'Approve package publish'
+										? 'Review merge requests'
 										: 'Publish HEAD'
 				}
 				description={
@@ -201,7 +207,7 @@ export function AccountPackageApprovePublishRoute({
 								: nothingToPublish
 									? 'No commit is available to publish from this page.'
 									: payload?.package.lockedAt
-										? 'Review the files that changed since the last publish, then promote this commit. The package stays locked.'
+										? 'Push changes to a branch and open a merge request. The owner reviews and merges changes on the website.'
 										: 'Review the files that changed since the last publish, then publish default-branch HEAD. Runtime keeps using the published commit until you do.'
 				}
 				currentHref={currentHref}
@@ -259,7 +265,7 @@ export function AccountPackageApprovePublishRoute({
 						</h2>
 						<p css={{ margin: 0, color: colors.textMuted }}>
 							{payload.package.lockedAt
-								? 'This package is locked. Promoting a commit does not unlock it.'
+								? 'This package protects its default branch. Review merge requests before changes go live.'
 								: 'This package is not locked. Lock it from the package page if you want later publishes to require approval.'}
 						</p>
 					</div>
@@ -302,8 +308,8 @@ export function AccountPackageApprovePublishRoute({
 							data-testid="approve-publish-empty-state"
 							css={{ margin: 0, color: colors.textMuted }}
 						>
-							You are all caught up. Come back here when HEAD moves, or when an
-							agent asks you to approve a locked publish.
+							You are all caught up. Come back here when HEAD moves to publish
+							an unlocked package.
 						</p>
 					) : null}
 					{detailItems.length > 0 ? (
@@ -322,7 +328,15 @@ export function AccountPackageApprovePublishRoute({
 							gap: spacing.xs,
 						}}
 					>
-						{payload.alreadyPublished || !payload.pendingCommit ? (
+						{payload.package.lockedAt ? (
+							<Button
+								href={mergeRequestsHref}
+								variant="primary"
+								css={{ display: 'inline-flex', textDecoration: 'none' }}
+							>
+								Review merge requests
+							</Button>
+						) : payload.alreadyPublished || !payload.pendingCommit ? (
 							<Button
 								href={payload.packageHref}
 								variant="primary"
@@ -339,13 +353,7 @@ export function AccountPackageApprovePublishRoute({
 									variant="primary"
 									onClick={() => void promoteCommit()}
 								>
-									{busy
-										? payload.package.lockedAt
-											? 'Promoting…'
-											: 'Publishing…'
-										: payload.package.lockedAt
-											? 'Promote this commit'
-											: 'Publish HEAD'}
+									{busy ? 'Publishing…' : 'Publish HEAD'}
 								</Button>
 								<Button
 									href={payload.packageHref}
@@ -364,91 +372,15 @@ export function AccountPackageApprovePublishRoute({
 							Browse published files
 						</Button>
 					</div>
-					<section
-						data-testid="package-publish-diff"
-						css={{ display: 'grid', gap: spacing.sm }}
-					>
-						<h3
-							css={{
-								margin: 0,
-								fontSize: typography.fontSize.base,
-								fontWeight: typography.fontWeight.semibold,
-								color: colors.text,
-							}}
-						>
-							{payload.alreadyPublished
-								? 'No unpublished changes'
-								: payload.diff.files.length === 0
-									? 'Could not load a file diff for these commits'
-									: `${payload.diff.files.length} file${payload.diff.files.length === 1 ? '' : 's'} changed`}
-						</h3>
-						{payload.diff.omittedCount > 0 ? (
-							<p css={{ margin: 0, color: colors.textMuted }}>
-								{payload.diff.omittedCount} more file
-								{payload.diff.omittedCount === 1 ? '' : 's'} omitted.
-							</p>
-						) : null}
-						{payload.diff.files.map((file) => (
-							<details
-								key={file.path}
-								data-testid="package-publish-diff-file"
-								data-status={file.status}
-								css={diffFileCss}
-							>
-								<summary css={diffSummaryCss}>
-									<span css={diffStatusCss}>{file.status}</span>
-									<code>{file.path}</code>
-								</summary>
-								{file.patch ? (
-									<pre css={diffPatchCss}>{file.patch}</pre>
-								) : (
-									<p css={{ margin: 0, color: colors.textMuted }}>
-										Preview unavailable for this file.
-									</p>
-								)}
-							</details>
-						))}
-					</section>
+					<PublishDiffList
+						files={payload.diff.files}
+						omittedCount={payload.diff.omittedCount}
+						heading={
+							payload.alreadyPublished ? 'No unpublished changes' : undefined
+						}
+					/>
 				</section>
 			) : null}
 		</AccountManagementShell>
 	)
-}
-
-const diffFileCss: CSSObject = {
-	margin: 0,
-	borderRadius: '0.55rem',
-	border: `1px solid ${colors.border}`,
-	backgroundColor: colors.background,
-}
-
-const diffSummaryCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.xs,
-	padding: `${spacing.xs} ${spacing.sm}`,
-	cursor: 'pointer',
-	color: colors.text,
-	'& code': {
-		font: `500 0.85rem/1.3 ${typography.fontFamilyMono}`,
-	},
-}
-
-const diffStatusCss: CSSObject = {
-	flexShrink: 0,
-	fontSize: typography.fontSize.xs,
-	fontWeight: typography.fontWeight.semibold,
-	textTransform: 'uppercase' as const,
-	letterSpacing: '0.04em',
-	color: colors.textMuted,
-}
-
-const diffPatchCss: CSSObject = {
-	margin: 0,
-	padding: spacing.sm,
-	overflowX: 'auto' as const,
-	borderTop: `1px solid ${colors.border}`,
-	font: `400 0.78rem/1.45 ${typography.fontFamilyMono}`,
-	whiteSpace: 'pre-wrap' as const,
-	color: colors.text,
 }

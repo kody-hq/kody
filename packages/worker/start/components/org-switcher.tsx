@@ -14,8 +14,9 @@ import {
 	switcherRowTextCss,
 	type SwitcherRow,
 } from './switcher-menu.tsx'
-import { useEffect, useRef } from 'react'
-import { useLoaderData, useLocation } from '@tanstack/react-router'
+import { useCallback, useRef } from 'react'
+import { useLoaderData } from '@tanstack/react-router'
+import { useCloseOnNavigation } from './close-on-navigation.ts'
 import { workspaceHomeHref } from '#client/routes/account-rail.ts'
 import type { IconName } from './icon.tsx'
 import { UserAvatar } from './user-avatar.tsx'
@@ -33,7 +34,12 @@ import {
 import { routes } from '#universal/routes.ts'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { signOut } from '#start/server/security-mutations'
-import { colors, radius, transitions } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	radius,
+	transitions,
+	spacing,
+} from '#universal/styles/tokens.ts'
 import { hoverMq } from '#universal/styles/style-primitives.ts'
 function LogoutRow({ menu = false }: { menu?: boolean }) {
 	const queryClient = useQueryClient()
@@ -46,6 +52,7 @@ function LogoutRow({ menu = false }: { menu?: boolean }) {
 		},
 	})
 	const button = (
+		// oxlint-disable-next-line kody-custom/prefer-shared-button -- switcher menu row, rendered inside MenuItem like the other rows
 		<button
 			type="submit"
 			disabled={mutation.isPending}
@@ -306,11 +313,12 @@ export function AccountMenu(props: {
 }) {
 	const desktop = useDesktopMachine()
 	const menuActions = useRef<MenuActions>(null)
-	const href = useLocation({ select: (location) => location.href })
 	const {
 		shellLocation: { pathname },
 	} = useLoaderData({ from: '__root__' })
-	useEffect(() => menuActions.current?.close(), [href])
+	const closeOnNavigation = useCloseOnNavigation(
+		useCallback(() => menuActions.current?.close(), []),
+	)
 	const organizations = organizationsWithSignupFallback({
 		organizations: props.organizations ?? [],
 		username: props.username,
@@ -321,7 +329,7 @@ export function AccountMenu(props: {
 	})
 	const name = props.displayName.trim() || props.username
 	return (
-		<div css={orgSwitcherCss}>
+		<div ref={closeOnNavigation} css={orgSwitcherCss}>
 			<Menu actionsRef={menuActions}>
 				<MenuTrigger
 					id={`account-menu-${props.placement ?? 'header'}`}
@@ -426,8 +434,8 @@ const accountMenuButtonCss = {
 
 const accountMenuIdentityCss = {
 	display: 'grid',
-	gap: '0.15rem',
-	padding: '0.5rem 0.6rem 0.6rem',
+	gap: spacing.xs,
+	padding: `${spacing.sm} ${spacing.sm} ${spacing.sm}`,
 	borderBottom: `1px solid ${colors.border}`,
 	minWidth: 0,
 }
@@ -435,5 +443,5 @@ const accountMenuIdentityCss = {
 const switcherAccountListCss = {
 	display: 'grid',
 	gap: '0.1rem',
-	paddingTop: '0.35rem',
+	paddingTop: spacing.xs,
 }

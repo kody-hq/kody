@@ -16,6 +16,7 @@ import {
 	pruneRawSigningEvents,
 	rawSigningEventRetentionDays,
 } from '#worker/credentials/raw-signing-store.ts'
+import { attributionLogReportDaysMax } from '#worker/credentials/attribution-log-report.ts'
 import { agentPackagePopularityMaxAgeDays } from '#worker/usage/agent-package-conversation-uses.ts'
 import {
 	buildPublishedSourceManifestSnapshotKvKey,
@@ -46,6 +47,14 @@ type RetentionPolicyExemption = {
 
 type IdValue = string | number
 
+const usageDailyTables = [
+	'usage_attribution_daily',
+	'durable_object_duration_daily',
+	'durable_object_duration_coverage_daily',
+	'package_app_visitor_attribution_daily',
+] as const
+type UsageDailyTable = (typeof usageDailyTables)[number]
+
 export {
 	retentionCronGateMinutes,
 	retentionCronIntervalMinutes,
@@ -71,13 +80,17 @@ export const auditEventRetentionDays = 180
 export const stripeWebhookEventRetentionDays = 30
 export const agentPackageConversationUseRetentionDays =
 	agentPackagePopularityMaxAgeDays
+/** Matches the longest window `adminCredentialAttributionLogReport` reads. */
+export const credentialAttributionLogRetentionDays = attributionLogReportDaysMax
+/** Daily usage keeps the current UTC month and the 24 before it, like `usage_rollups`. */
+export const usageDailyRetentionMonths = usageRollupRetentionMonths
 
 const millisecondsPerDay = 24 * 60 * 60 * 1000
 
 /**
  * Inventory of D1 growth-table retention policies. Keep this manifest in sync
- * with the scheduled prune implementation and data-storage.md so future growth
- * tables have an explicit retention story or a documented exemption.
+ * with the scheduled prune implementation and the data-storage contracts so
+ * future growth tables have an explicit retention story or a documented exemption.
  *
  * Explicit policy / alternate_cleanup / durable_forever dispositions also live
  * in `account-retention-dispositions.ts` and must cover the same table set
@@ -156,6 +169,21 @@ export const retentionPolicies: ReadonlyArray<RetentionPolicy> = [
 		description:
 			'Agent package conversation-use rows keep 180 days by last_used_at, matching the query-time popularity window.',
 	},
+	{
+		table: 'credential_attribution_log',
+		scope: 'global',
+		retentionDays: credentialAttributionLogRetentionDays,
+		batchSize: retentionDefaultBatchSize,
+		description:
+			'Credential attribution refusal and changed-intrinsics rows keep 31 UTC days, the longest window the admin attribution report reads. Billing never reads this table.',
+	},
+	...usageDailyTables.map((table) => ({
+		table,
+		scope: 'per-user' as const,
+		batchSize: retentionDefaultBatchSize,
+		description:
+			'Daily usage history keeps the current UTC month and the 24 calendar months before it, by day, like usage_rollups. Budget gates, package app spend, credit attribution and admin usage reads use the current month or shorter windows.',
+	})),
 ] as const
 
 export const retentionPolicyExemptions: ReadonlyArray<RetentionPolicyExemption> =
@@ -191,6 +219,8 @@ export type RetentionPruneResult = {
 	auditEvents: number
 	stripeWebhookEvents: number
 	agentPackageConversationUses: number
+	credentialAttributionLog: number
+	usageDaily: Record<UsageDailyTable, number>
 	/** Revoked or expired profiles past their purge window, plus their grants. */
 	profiles: number
 	batchesPerTable: Record<string, number>
@@ -250,6 +280,8 @@ async function selectAndDeleteByIds(input: {
 	column?: string
 	table: string
 	idColumn: string
+	/** Re-checked on delete so a reused rowid cannot remove a newer row. */
+	deleteGuard?: { sql: string; bindings: ReadonlyArray<string | number> }
 }): Promise<{ selected: number; deleted: number }> {
 	const ids = await selectIds(input)
 	const deleted = await deleteByIds({
@@ -257,6 +289,7 @@ async function selectAndDeleteByIds(input: {
 		table: input.table,
 		idColumn: input.idColumn,
 		ids,
+		guard: input.deleteGuard,
 	})
 	return { selected: ids.length, deleted }
 }
@@ -266,22 +299,22 @@ async function deleteByIds(input: {
 	table: string
 	idColumn: string
 	ids: ReadonlyArray<IdValue>
+	guard?: { sql: string; bindings: ReadonlyArray<string | number> }
 }) {
 	if (input.ids.length === 0) return 0
+	const guardBindings = input.guard?.bindings ?? []
+	const idsPerDelete = retentionDeleteIdsMaxParameters - guardBindings.length
+	const guardSql = input.guard ? ` AND (${input.guard.sql})` : ''
 	let deleted = 0
-	for (
-		let index = 0;
-		index < input.ids.length;
-		index += retentionDeleteIdsMaxParameters
-	) {
-		const ids = input.ids.slice(index, index + retentionDeleteIdsMaxParameters)
+	for (let index = 0; index < input.ids.length; index += idsPerDelete) {
+		const ids = input.ids.slice(index, index + idsPerDelete)
 		const result = await runD1WithRetry(() =>
 			input.db
 				.prepare(
 					`DELETE FROM ${input.table}
-				WHERE ${input.idColumn} IN (${placeholders(ids)})`,
+				WHERE ${input.idColumn} IN (${placeholders(ids)})${guardSql}`,
 				)
-				.bind(...ids)
+				.bind(...ids, ...guardBindings)
 				.run(),
 		)
 		deleted += result.meta.changes ?? 0
@@ -404,17 +437,20 @@ export async function prunePublishedBundleArtifactsForRetention(input: {
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV'> & RepoSessionIndexEnv
 	now?: Date
 	batchSize?: number
+	after?: { createdAt: string; id: string }
 }) {
 	const cutoff = cutoffIso(
 		input.now ?? new Date(),
 		publishedBundleArtifactRetentionDays,
 	)
 	const batchSize = input.batchSize ?? publishedBundleArtifactRetentionBatchSize
+	const after = input.after
 	const { results } = await runD1WithRetry(() =>
 		input.env.APP_DB.prepare(
-			`SELECT artifact.id, artifact.kv_key, artifact.source_id, artifact.user_id, artifact.published_commit
+			`SELECT artifact.id, artifact.kv_key, artifact.source_id, artifact.user_id, artifact.published_commit, artifact.created_at
 		FROM published_bundle_artifacts AS artifact
 		WHERE artifact.created_at < ?
+			${after ? 'AND (artifact.created_at > ? OR (artifact.created_at = ? AND artifact.id > ?))' : ''}
 			AND NOT EXISTS (
 				SELECT 1
 				FROM entity_sources AS source
@@ -434,13 +470,18 @@ export async function prunePublishedBundleArtifactsForRetention(input: {
 			)
 		ORDER BY artifact.created_at ASC, artifact.id ASC LIMIT ?`,
 		)
-			.bind(cutoff, batchSize)
+			.bind(
+				cutoff,
+				...(after ? [after.createdAt, after.createdAt, after.id] : []),
+				batchSize,
+			)
 			.all<{
 				id: string
 				kv_key: string
 				source_id: string
 				user_id: OwnerId
 				published_commit: string
+				created_at: string
 			}>(),
 	)
 	const rows = results ?? []
@@ -529,12 +570,16 @@ export async function prunePublishedBundleArtifactsForRetention(input: {
 			}
 		}
 	}
+	const lastRow = rows.at(-1)
 	return {
 		deletedRows,
 		deletedKvKeys,
 		deletedSnapshotKvKeys,
 		kvDeleteErrors,
 		hasMore: rows.length >= batchSize,
+		// Rows skipped for an active repo session stay in the table, so the
+		// next batch starts after this one instead of reselecting them.
+		cursor: lastRow ? { createdAt: lastRow.created_at, id: lastRow.id } : after,
 	}
 }
 
@@ -649,6 +694,55 @@ export async function pruneAgentPackageConversationUsesForRetention(input: {
 	})
 }
 
+export async function pruneCredentialAttributionLogForRetention(input: {
+	db: D1Database
+	now?: Date
+	batchSize?: number
+}) {
+	const oldestKeptDay = cutoffIso(
+		input.now ?? new Date(),
+		credentialAttributionLogRetentionDays - 1,
+	).slice(0, 'YYYY-MM-DD'.length)
+	return selectAndDeleteByIds({
+		db: input.db,
+		column: 'rowid',
+		bindings: [oldestKeptDay, input.batchSize ?? retentionDefaultBatchSize],
+		sql: `SELECT rowid
+			FROM credential_attribution_log
+			WHERE day < ?
+			ORDER BY day ASC, rowid ASC
+			LIMIT ?`,
+		table: 'credential_attribution_log',
+		idColumn: 'rowid',
+		deleteGuard: { sql: 'day < ?', bindings: [oldestKeptDay] },
+	})
+}
+
+export async function pruneUsageDailyForRetention(input: {
+	db: D1Database
+	table: UsageDailyTable
+	now?: Date
+	batchSize?: number
+}) {
+	const oldestKeptDay = `${cutoffMonth(
+		input.now ?? new Date(),
+		usageDailyRetentionMonths,
+	)}-01`
+	return selectAndDeleteByIds({
+		db: input.db,
+		column: 'rowid',
+		bindings: [oldestKeptDay, input.batchSize ?? retentionDefaultBatchSize],
+		sql: `SELECT rowid
+			FROM ${input.table}
+			WHERE day < ?
+			ORDER BY day ASC, rowid ASC
+			LIMIT ?`,
+		table: input.table,
+		idColumn: 'rowid',
+		deleteGuard: { sql: 'day < ?', bindings: [oldestKeptDay] },
+	})
+}
+
 export async function pruneRetention(input: {
 	env: Pick<Env, 'APP_DB' | 'AUDIT_DB' | 'BUNDLE_ARTIFACTS_KV'>
 	now?: Date
@@ -675,6 +769,13 @@ export async function pruneRetention(input: {
 		auditEvents: 0,
 		stripeWebhookEvents: 0,
 		agentPackageConversationUses: 0,
+		credentialAttributionLog: 0,
+		usageDaily: {
+			usage_attribution_daily: 0,
+			durable_object_duration_daily: 0,
+			durable_object_duration_coverage_daily: 0,
+			package_app_visitor_attribution_daily: 0,
+		},
 		profiles: 0,
 		batchesPerTable: {},
 		timeBudgetExhausted: false,
@@ -694,6 +795,9 @@ export async function pruneRetention(input: {
 			return batch.selected >= retentionDefaultBatchSize
 		},
 	})
+	let publishedBundleArtifactCursor:
+		| { createdAt: string; id: string }
+		| undefined
 	const tasks: Array<{
 		table: string
 		done: boolean
@@ -720,7 +824,9 @@ export async function pruneRetention(input: {
 				const batch = await prunePublishedBundleArtifactsForRetention({
 					env: input.env,
 					now,
+					after: publishedBundleArtifactCursor,
 				})
+				publishedBundleArtifactCursor = batch.cursor
 				result.publishedBundleArtifacts.deletedRows += batch.deletedRows
 				result.publishedBundleArtifacts.deletedKvKeys += batch.deletedKvKeys
 				result.publishedBundleArtifacts.deletedSnapshotKvKeys +=
@@ -792,6 +898,22 @@ export async function pruneRetention(input: {
 				result.agentPackageConversationUses += count
 			},
 		),
+		countTask(
+			'credential_attribution_log',
+			() => pruneCredentialAttributionLogForRetention({ db, now }),
+			(count) => {
+				result.credentialAttributionLog += count
+			},
+		),
+		...usageDailyTables.map((table) =>
+			countTask(
+				table,
+				() => pruneUsageDailyForRetention({ db, table, now }),
+				(count) => {
+					result.usageDaily[table] += count
+				},
+			),
+		),
 		{
 			table: 'profiles',
 			done: false,
@@ -806,6 +928,7 @@ export async function pruneRetention(input: {
 	// gets a second one, so a hot table cannot starve the others. The first
 	// pass always completes so each table makes progress every run; later
 	// passes stop once the time budget is exhausted.
+	const taskErrors: Array<unknown> = []
 	let pass = 0
 	while (tasks.some((task) => !task.done)) {
 		if (pass > 0 && Date.now() - startedAtMs >= timeBudgetMs) {
@@ -815,13 +938,27 @@ export async function pruneRetention(input: {
 		for (const task of tasks) {
 			if (task.done) continue
 			if (pass > 0 && Date.now() - startedAtMs >= timeBudgetMs) break
-			const hasMore = await task.run()
 			result.batchesPerTable[task.table] =
 				(result.batchesPerTable[task.table] ?? 0) + 1
-			if (!hasMore) task.done = true
+			try {
+				if (!(await task.run())) task.done = true
+			} catch (error) {
+				// One failing table must not stop the others; the run still
+				// fails below once every table had its turn.
+				task.done = true
+				taskErrors.push(error)
+				console.error('retention-prune-table-failed', {
+					table: task.table,
+					error,
+				})
+			}
 		}
 		pass += 1
 	}
 	console.info('retention-prune', JSON.stringify(result))
+	if (taskErrors.length === 1) throw taskErrors[0]
+	if (taskErrors.length > 1) {
+		throw new AggregateError(taskErrors, 'retention prune tables failed')
+	}
 	return result
 }

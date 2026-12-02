@@ -259,7 +259,7 @@ test('P2: local deps resolve self-package without login', async () => {
 		)
 		const code = await (
 			await import('../src/local-bundle.js')
-		).bundleLocalUserModule(join(root, 'src/index.ts'))
+		).bundleLocalUserModuleWithInputs(join(root, 'src/index.ts'))
 		// Bundler may inline relative imports; ensure kody:@ form is what we resolve.
 		const source = `import { value } from 'kody:@local/demo/helper'\nexport default async () => value\n`
 		const manifest = await loadPackageManifest(root)
@@ -317,7 +317,7 @@ test('P2: .kody/deps.json maps unpublished sibling packages', async () => {
 			selfManifest: manifest,
 		})
 		assert.deepEqual(resolved.unresolved, [])
-		assert.ok(resolved.modules[0]?.esModule.includes('pong'))
+		assert.ok(resolved.modules[0]?.esModule?.includes('pong'))
 	} finally {
 		await rm(parent, { recursive: true, force: true, maxRetries: 10 })
 	}
@@ -385,6 +385,49 @@ test('P3: private-network fetch gives a clear error', async () => {
 			return true
 		},
 	)
+})
+
+test('P3: private-network guard parses IP literals, not host prefixes', async () => {
+	for (const url of [
+		'http://127.0.0.2:1/',
+		'http://0.0.0.0:1/',
+		'http://169.254.169.254/latest/meta-data/',
+		'http://100.64.0.1:1/',
+		'http://[::ffff:127.0.0.1]:1/',
+		'http://[fd00::1]:1/',
+		'http://[fe80::1]:1/',
+		'http://app.localhost:1/',
+	]) {
+		await assert.rejects(
+			() =>
+				dispatchMockGatewayFetch({
+					handlers: [],
+					passthroughHosts: [],
+					allowPrivateNetwork: false,
+					passthroughAll: true,
+					request: { url, method: 'GET' },
+				}),
+			(error: unknown) => {
+				assert.ok(error instanceof StructuredCliError, url)
+				assert.match(error.message, /private\/local/, url)
+				return true
+			},
+		)
+	}
+	const seen: Array<string> = []
+	const result = await dispatchMockGatewayFetch({
+		handlers: [],
+		passthroughHosts: [],
+		allowPrivateNetwork: false,
+		passthroughAll: true,
+		request: { url: 'https://10.example.com/ok', method: 'GET' },
+		fetchFn: async (input) => {
+			seen.push(String(input))
+			return new Response('ok')
+		},
+	})
+	assert.equal(result.status, 200)
+	assert.deepEqual(seen, ['https://10.example.com/ok'])
 })
 
 test('P3: mocks.ts bundle_failed includes line number', async () => {
@@ -554,11 +597,11 @@ test('P2/#5: local dep bundles rewrite kody:runtime to flat alias', async () => 
 		assert.ok(mod)
 		// Import reference is absolute so workerd does not path-join under the
 		// path-like module name; registered alias stays without leading `/`.
-		assert.match(mod.esModule, /from ["']\/\.__kody_runtime__\.js["']/)
-		assert.doesNotMatch(mod.esModule, /from ["']\.__kody_runtime__\.js["']/)
-		assert.doesNotMatch(mod.esModule, /from ["']kody:runtime["']/)
+		assert.match(mod.esModule!, /from ["']\/\.__kody_runtime__\.js["']/)
+		assert.doesNotMatch(mod.esModule!, /from ["']\.__kody_runtime__\.js["']/)
+		assert.doesNotMatch(mod.esModule!, /from ["']kody:runtime["']/)
 		assert.doesNotMatch(
-			mod.esModule,
+			mod.esModule!,
 			/kody:@kentcdodds\/grok-bot\/kody:runtime/,
 		)
 	} finally {

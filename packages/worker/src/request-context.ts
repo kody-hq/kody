@@ -3,6 +3,9 @@ import {
 	pushServerTiming,
 	type ServerTimingEntry,
 } from '#worker/server-timing.ts'
+import type { D1ReplicaReadState } from '#worker/d1-replica-reads.ts'
+import type { D1RoundTripTotals } from '#worker/d1-round-trip-timing.ts'
+import type { RoundTripTotals } from '#worker/binding-round-trip-timing.ts'
 
 /**
  * Per-request scratch space shared by every loader that runs for one HTTP
@@ -20,6 +23,12 @@ export type RequestContext = {
 	request: Request
 	serverTiming: Array<ServerTimingEntry>
 	memo: Map<string, Promise<unknown>>
+	/** Filled by `d1-round-trip-timing.ts` as the request reads D1. */
+	d1?: D1RoundTripTotals
+	/** Filled by `binding-round-trip-timing.ts` as the request waits on bindings. */
+	roundTrips?: RoundTripTotals
+	/** Set by `d1-replica-reads.ts` at the HTTP boundary. */
+	d1ReplicaReads?: D1ReplicaReadState
 }
 
 const requestContextStorage = new AsyncLocalStorage<RequestContext>()
@@ -39,6 +48,11 @@ export function runWithRequestContext<Result>(
 	run: () => Result,
 ): Result {
 	return requestContextStorage.run(ensureRequestContext(request), run)
+}
+
+/** Let a copy of `request` (a body kept for a rerun) find the same context. */
+export function shareRequestContext(request: Request, copy: Request) {
+	requestContexts.set(copy, ensureRequestContext(request))
 }
 
 /**
@@ -84,16 +98,31 @@ export function memoizePerRequest<Value>(input: {
 	return reloadMemo(context.memo, input.key, load)
 }
 
+/**
+ * {@link memoizePerRequest} for identity, organization, and flag rows that
+ * every layer of a page re-reads (shell, session check, page auth, handler).
+ * Only GET and HEAD requests share the read: a request that may write those
+ * rows always reads them live, so it can never act on its own stale value.
+ */
+export function memoizeReadPerRequest<Value>(input: {
+	key: string
+	load: () => Promise<Value>
+}): Promise<Value> {
+	const method = getRequestContext()?.request.method
+	if (method !== 'GET' && method !== 'HEAD') return input.load()
+	return memoizePerRequest(input)
+}
+
 function reloadMemo<Value>(
 	memo: Map<string, Promise<unknown>>,
 	key: string,
 	load: () => Promise<Value>,
 ): Promise<Value> {
-	const loading = load()
-	memo.set(key, loading)
-	loading.catch(() => {
+	const loading: Promise<Value> = load().catch((error: unknown) => {
 		if (memo.get(key) === loading) memo.delete(key)
+		throw error
 	})
+	memo.set(key, loading)
 	return loading
 }
 

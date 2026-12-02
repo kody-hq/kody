@@ -20,6 +20,7 @@ import {
 	memoryContextInputField,
 	resolveConversationId,
 } from '#mcp/tools/tool-call-context.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 const defaultSearchLimit = 15
 const maxSearchLimit = 100
@@ -47,6 +48,30 @@ const jevRerankTelemetrySchema = z
 			.optional()
 			.describe(
 				'Adaptive keep path after Jev Score (`kept-high` | `kept-lowered` | `kept-identity` | `empty`). Present when Score ran and mean confidence cleared the floor. `kept-identity` keeps package name, kody id, or leaf hits when every Score misses the floors.',
+			),
+		hybridTopGap: z
+			.number()
+			.nullable()
+			.optional()
+			.describe(
+				'Hybrid top-1/top-2 `final` gap on the necessity view. Omitted under two candidates.',
+			),
+		necessityReason: z
+			.enum(['large-pool', 'tight-gap', 'mixed-kinds', 'parent-export-clash'])
+			.optional()
+			.describe('Why necessity sent the pool to Jev. Present when Jev ran.'),
+		items: z
+			.array(
+				z.object({
+					type: z.string(),
+					score: z.number(),
+					confidence: z.number(),
+					exactMatch: z.boolean(),
+				}),
+			)
+			.optional()
+			.describe(
+				'Per-item Jev answers for the kept page (up to the requested limit) in Jev order, before provider collapse and trimming. `exactMatch` is the Jev threshold judgment; a returned mark also needs the flag and query-word coverage. Entity kind and numbers only.',
 			),
 		errorReason: z
 			.string()
@@ -95,6 +120,12 @@ const searchOutputSchema = z.object({
 			'Execution-context notices that are new or changed since you last saw them (same shape as execute `notices`).',
 		),
 	guidance: z.string().optional(),
+	exactMatchEntities: z
+		.array(z.string())
+		.optional()
+		.describe(
+			'With search-confident-match-detail on: entity refs Jev judged very likely exactly what was searched for. Open one with the entity argument of the MCP search tool, search({ entity: ref }), for its full detail.',
+		),
 	memories: memoryResultSchema.optional(),
 	telemetry: z
 		.object({
@@ -255,6 +286,9 @@ export const searchCapability = defineDomainCapability(
 				...(execution.capabilityGuidance
 					? { guidance: execution.capabilityGuidance }
 					: {}),
+				...(execution.result.exactMatchEntities?.length
+					? { exactMatchEntities: execution.result.exactMatchEntities }
+					: {}),
 				...(execution.memorySettlement.memories
 					? {
 							memories: execution.memorySettlement.memories,
@@ -297,7 +331,8 @@ async function searchContextNotices(ctx: CapabilityContext) {
 				`${ctx.callerContext.baseUrl}${orgResourcePath(slug, 'execution-contexts', notice.contextId)}`,
 			),
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('search-context-notices', error)
 		return []
 	}
 }

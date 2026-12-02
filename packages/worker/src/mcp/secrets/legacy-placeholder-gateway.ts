@@ -25,6 +25,7 @@ import {
 import {
 	batchHasPlaceholders,
 	createPlaceholderFillStream,
+	EmptiedBodyError,
 	type PlaceholderReferenceBatch,
 	type PlaceholderStreamBodyFormat,
 } from '#mcp/secrets/placeholder-stream-fill.ts'
@@ -93,21 +94,9 @@ import {
 } from '#worker/credentials/legacy-fill-audit.ts'
 
 /**
- * Request header that disables secret placeholder resolution for one gateway
- * fetch: `x-kody-secret-resolution: off`. The header is stripped before the
- * request leaves the gateway, and any `{{secret:...}}` text passes through
- * literally. Out-of-band by design — only calling code can set a header, so
- * attacker-controlled *data* in a URL or body can never disable resolution.
- * Use it when a third party must receive literal placeholder text (for
- * example, writing config that Kody itself resolves later). `headers-only`
- * still fills header placeholders but sends the URL and body as written, for
- * a body that quotes the syntax (an issue or chat message) on a host the
- * credential allows; without it that text would be filled with the secret.
- * For merely mentioning the syntax in prose, prefer an inert form:
- * angle-bracket markers (`{{secret:<name>}}`,
- * `{{secret/<provider>:<ref>}}`,
- * `{{secret/bwvault:i/<item-uuid>/<field>}}`) or the grammar metavariable
- * token `{{secret/provider:ref}}`. Those never resolve.
+ * Per-request placeholder mode. `off` skips filling; `headers-only` fills
+ * headers but leaves the URL and body unchanged. See “Mentioning placeholders
+ * without resolving them” in `docs/use/secrets-and-values.md`.
  */
 export const secretResolutionHeaderName = 'x-kody-secret-resolution'
 
@@ -507,6 +496,7 @@ export async function expandSecretPlaceholders(input: {
 					sealedTokenMinterBucket(minter.scope, storageContext)
 						? buildSecretHostApprovalUrl({
 								baseUrl: batchProps.baseUrl,
+								orgSlug: secretPageOrgSlugFromCaller(batchProps),
 								name: minter.secret,
 								scope: minter.scope,
 								requestedHost: requestHost,
@@ -970,7 +960,10 @@ export async function expandSecretPlaceholders(input: {
 }
 
 export function asCallerFacingBodyFillError(error: unknown) {
-	if (error instanceof EncodedPlaceholderError) {
+	if (
+		error instanceof EncodedPlaceholderError ||
+		error instanceof EmptiedBodyError
+	) {
 		return new McpCallerError(error.message, { cause: error })
 	}
 	return error
@@ -1044,21 +1037,18 @@ async function classifyStreamingBody(input: {
 	let emittedPrefix = false
 	const body = new ReadableStream<Uint8Array>({
 		async pull(controller) {
-			try {
-				if (!emittedPrefix) {
-					emittedPrefix = true
-					controller.enqueue(prefix)
-					return
-				}
-				const { done, value } = await reader.read()
-				if (done) {
-					controller.close()
-					return
-				}
-				controller.enqueue(value)
-			} catch (error) {
-				controller.error(error)
+			if (!emittedPrefix) {
+				emittedPrefix = true
+				controller.enqueue(prefix)
+				return
 			}
+			// A rejected read rejects this pull, which errors the stream.
+			const { done, value } = await reader.read()
+			if (done) {
+				controller.close()
+				return
+			}
+			controller.enqueue(value)
 		},
 		cancel(reason) {
 			return reader.cancel(reason)
@@ -1089,7 +1079,10 @@ function resolveRequestUrlForFetchGateway(url: string, baseUrl: string) {
 	}
 }
 
-type MissingHostApproval = HostApprovalEntry & { scope: SecretScope }
+type MissingHostApproval = HostApprovalEntry & {
+	scope: SecretScope
+	orgSlug: string | null
+}
 
 type ResolvedSecretResult = {
 	referenced: ReferencedSecret
@@ -1126,8 +1119,10 @@ function readSettledSecretResults(input: {
 				secretName: denial.secretName,
 				host: input.requestedHost,
 				scope: denial.scope,
+				orgSlug: denial.orgSlug,
 				approvalUrl: buildSecretHostApprovalUrl({
 					baseUrl: input.props.baseUrl,
+					orgSlug: denial.orgSlug,
 					name: denial.secretName,
 					scope: denial.scope,
 					requestedHost: input.requestedHost,
@@ -1149,15 +1144,21 @@ function createHostApprovalBatchError(input: {
 		scopes: missingApprovals.map((entry) => entry.scope),
 		storageContext: input.storageContext,
 	})
-	const bulkApprovalUrl = bulkScope
-		? buildSecretHostBulkApprovalUrlIfNeeded({
-				baseUrl: input.props.baseUrl,
-				names: missingApprovals.map((entry) => entry.secretName),
-				hosts: missingApprovals.map((entry) => entry.host),
-				scope: bulkScope.scope,
-				storageContext: bulkScope.storageContext,
-			})
-		: null
+	// One link opens one org's page, so a bulk link needs a single owning org.
+	const orgSlugs = new Set(missingApprovals.map((entry) => entry.orgSlug))
+	const bulkOrgSlug =
+		orgSlugs.size === 1 ? (orgSlugs.values().next().value ?? null) : undefined
+	const bulkApprovalUrl =
+		bulkScope && bulkOrgSlug !== undefined
+			? buildSecretHostBulkApprovalUrlIfNeeded({
+					baseUrl: input.props.baseUrl,
+					orgSlug: bulkOrgSlug,
+					names: missingApprovals.map((entry) => entry.secretName),
+					hosts: missingApprovals.map((entry) => entry.host),
+					scope: bulkScope.scope,
+					storageContext: bulkScope.storageContext,
+				})
+			: null
 	return new SecretPlacementError(
 		createHostSecretAccessDeniedBatchMessage(
 			missingApprovals.map(({ secretName, host, approvalUrl }) => ({

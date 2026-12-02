@@ -224,6 +224,9 @@ The invitee calls `inviteAccept` with the token, or chooses **Accept** on the
 invite card on their Waiting page (an email invite needs a verified email
 there). Nothing attaches before they accept. Invites expire after 7 days;
 `inviteRevoke` cancels a pending one.
+[Acceptance rechecks the inviter's current authority](../../packages/worker/src/mcp/capabilities/access/invites.ts).
+For a package grant invite, the inviter must still have package manage access or
+org Owner authority.
 
 Use `kind: "membership"` to add someone to the whole **team** org instead (with
 a role and optional teams). Members hold the org-level basics plus what they are
@@ -286,6 +289,11 @@ credentials however they like, so Kody surfaces and guards it:
   collaborator's grant, including its allow option.
 
 ## What a collaborator can do
+
+On a saved package page, Kody
+[checks permissions in the package's owning org](../../packages/worker/src/app/package-page.ts):
+`package:read` for the owner view, `package:write` for settings, and separate
+`package:publish` and `package:delete` checks for publishing and deletion.
 
 Someone who holds a grant but is not a member is an **outside collaborator**.
 They must connect with **your** org selected at consent. Then they can:

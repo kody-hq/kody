@@ -74,13 +74,12 @@ host, and placement checks.
 For a legacy placeholder, prefer the declared need and its credential mapping.
 Use the legacy name only where no eligible mapping exists; a denied, invalid,
 ambiguous, or intentionally cleared mapping must stay closed. Publish and
-runtime diagnostics warn about legacy use. Aggregate counts guide the removal.
+runtime diagnostics warn about legacy use.
+[Aggregate counts](../credential-request-profiles.md#tracking-legacy-fills)
+guide the removal.
 
-Credential placement is typed and approved by the owner. Body placement binds
-the package, HTTPS endpoint, method, and JSON fields. Where the request targets
-a resource through GraphQL, the approval also pins the operation and resource
-selectors. A recipient public key and key ID can be pinned to the approved
-destination for sealed-box output. The gateway applies the value at egress.
+[Approved request profiles](../credential-request-profiles.md) describe typed
+body, path, or composed placement at egress.
 
 The deletion gate requires zero measured legacy usage, a fresh scan of every
 published package with zero placeholder occurrences, and a credential path or an
@@ -1291,3 +1290,41 @@ refresh token as a login credential) is
 refresh token saved that way goes only to the sealed token's save hosts, like a
 sealed token saved as a Key (2026-10-28), and package code still cannot save
 one.
+
+## Amendment 2026-11-27: prefix needs for the enforcement rollout
+
+A `prefix: true` credential need covers account names such as `google-work`
+without listing each one. Codemod `0013` adds prefixes it can trace to literals
+and reports names it cannot bound.
+
+Kent decided on 2026-11-27 to get `credential-need-enforcement` ready without
+breaking packages, migrating them for their owners where possible. A scan found
+249 packages the flag would break, most of them wrappers that take an account
+name at run time under the `<provider>` / `<provider>-<purpose>` convention
+(`google`, `google-work`). An exact key list cannot cover those.
+
+A need may set `prefix: true`. It then also covers a name that is its key, one
+hyphen, then a non-empty purpose, where the whole name is a valid slot name. It
+applies to uses that name a credential: fetch-gateway placeholders,
+`createAuthenticatedFetch`, `integrationTokenRefresh`, and the resolved name of
+a secret mount, for stamped packages and under the flag alike. Among slots whose
+`kind` can fill the use,
+[an exact key wins, then the longest matching prefix](../../../packages/worker/src/credentials/credential-need-enforcement.node.test.ts).
+`prefix: true` is valid with no `kind`, or with `secret` or `oauth`. The
+[credential-needs approval gate](../../../packages/worker/src/credentials/credential-needs-approval.ts)
+treats adding the prefix to an existing need like any other widening on a new
+publish of an internet-visible package; removing the prefix alone does not
+trigger that gate.
+
+[`credential(key)` and vault providers do not match by prefix](../../../packages/worker/src/credentials/credential-need-enforcement.node.test.ts):
+`credential(key)` uses the need's own mapping, and vault providers use the
+provider's exact ID or bound package. The
+[stamp check](../../../packages/worker/src/credentials/credential-stamp.node.test.ts)
+still rejects non-literal names in stamp-checked calls such as
+`createAuthenticatedFetch`.
+
+Codemod `0013` declares prefix slots and literal defaults it can trace in a
+package's source, and no longer reports `typeof credential` in a type. It still
+reports a package when some value the name can take is not bounded by those
+slots, such as an override nothing checks. The flag stays off; it is turned on
+only after a scoped rescan comes back clean.

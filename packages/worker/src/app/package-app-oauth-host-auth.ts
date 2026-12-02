@@ -1,4 +1,5 @@
 import { hasProfilePackageApp } from '#worker/package-app-profile-host.ts'
+import { recordRecapEvent } from '#worker/usage/record-recap-event.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import { isSecureRequest } from '#app/auth-session.ts'
 import {
@@ -30,7 +31,10 @@ import {
 	createPackageAppSessionCookie,
 	destroyPackageAppSessionCookie,
 	readPackageAppSession,
+	type ParsedPackageAppSession,
 } from '#app/package-app-session.ts'
+import { deferWork } from '#worker/deferred-work.ts'
+import { endPackageRealtimeVisitSession } from '#worker/package-runtime/realtime-session.ts'
 import {
 	destroyPackageAppTicketCookie,
 	readPackageAppTicket,
@@ -40,7 +44,10 @@ import {
 	resolvePackageAppOwnerByStableUserId,
 } from '#app/package-app-owner.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { viewerCanExecutePackageApp } from '#app/package-viewer-access.ts'
+import {
+	packageAppSessionCredentialIsLive,
+	viewerCanExecutePackageApp,
+} from '#app/package-viewer-access.ts'
 import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocations/module-artifacts.ts'
 import {
 	isPackageAppOauthHostAuthPathname,
@@ -66,6 +73,7 @@ import { resolvePackageAppOauthInlineIdentity } from '#app/package-app-oauth-inl
  * authorization code for a per-app host-only package-app session cookie, clears
  * only that app's session on logout (shared hosts keep sibling app sessions),
  * and exposes `/me`.
+ * Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
  */
 
 function redirectResponse(location: string, setCookies: Array<string> = []) {
@@ -141,6 +149,7 @@ async function resolveVerifiedHostApp(input: {
  * initiated the navigation, not an attacker-chosen `?app=` on a sibling
  * package. Only package-app hosts mount packages at `/{leaf}`; on the app
  * origin (inline serving) only the legacy form is a package path.
+ * Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
  */
 function readAppSlugFromSameOriginReferer(
 	request: Request,
@@ -174,6 +183,7 @@ function readAppSlugFromSameOriginReferer(
  * never waits on `APP_DB` (custom-domain lookup) so a D1 outage cannot block
  * cookie clearing. When nothing trusted resolves, callers skip session
  * cookie clearing: per-app names cannot be guessed.
+ * Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
  */
 async function resolveLogoutAppSlug(input: {
 	request: Request
@@ -408,6 +418,7 @@ async function handleCallback(input: { request: Request; env: Env; url: URL }) {
 
 	// Echo the callback path the browser used so codes issued for a legacy
 	// `/_kody/auth/callback` redirect URI still exchange.
+	// Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
 	const redirectUri = `${input.url.origin}${input.url.pathname}`
 	const record = await consumePackageAppOauthCode({
 		env: input.env,
@@ -455,6 +466,12 @@ async function handleCallback(input: { request: Request; env: Env; url: URL }) {
 		return redirectResponse(login.toString(), [clearPkce])
 	}
 
+	recordRecapEvent(input.env, {
+		orgId: app.org.userId,
+		actorUserId: record.personId,
+		eventType: 'app_open',
+		entityId: app.savedPackage.id,
+	})
 	const sessionCookies = await createPackageAppSessionCookie({
 		env: input.env,
 		session: {
@@ -471,6 +488,35 @@ async function handleCallback(input: { request: Request; env: Env; url: URL }) {
 	])
 }
 
+/** Signing out of an app also closes the realtime sockets the session opened. */
+async function endPackageAppRealtimeVisit(input: {
+	env: Env
+	kodyId: string
+	ended: ParsedPackageAppSession
+}) {
+	const org = await resolvePackageAppOrgOwnerByHandle({
+		env: input.env,
+		handle: input.ended.session.username,
+	})
+	if (!org) return
+	const lookup = await resolveSavedPackageForPackageAppSlug({
+		db: input.env.APP_DB,
+		userId: org.userId,
+		slug: input.kodyId,
+	})
+	if (!lookup?.savedPackage.hasApp) return
+	await endPackageRealtimeVisitSession({
+		env: input.env,
+		userId: org.userId,
+		packageId: lookup.savedPackage.id,
+		session: {
+			stableUserId: input.ended.session.stableUserId,
+			issuedAt: input.ended.issuedAt,
+			expiresAt: input.ended.expiresAt,
+		},
+	})
+}
+
 async function handleLogout(input: { request: Request; env: Env; url: URL }) {
 	const secure = isSecureRequest(input.request)
 	const returnTo = normalizeReturnTo(
@@ -483,7 +529,27 @@ async function handleLogout(input: { request: Request; env: Env; url: URL }) {
 	// app custom domains resolve from the hostname mapping. When no leaf is
 	// known (older kit clients with `return_to=/` and no Referer), skip
 	// session cookies: per-app names cannot be guessed.
+	// Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
 	const kodyId = await resolveLogoutAppSlug({ ...input, returnTo })
+	const endedSession = kodyId
+		? await readPackageAppSession({
+				request: input.request,
+				env: input.env,
+				slug: kodyId,
+			})
+		: null
+	// Best effort: logout never waits on D1. If closing fails (logged), the
+	// session's sockets stay open until the access alarm finds the cookie
+	// expired; the cookie itself is still cleared.
+	if (kodyId && endedSession) {
+		void deferWork('package-app-logout-realtime-end-failed', () =>
+			endPackageAppRealtimeVisit({
+				env: input.env,
+				kodyId,
+				ended: endedSession,
+			}),
+		)
+	}
 	const cookies = [
 		...(kodyId
 			? await destroyPackageAppSessionCookie({
@@ -556,28 +622,48 @@ async function handleMe(input: { request: Request; env: Env; url: URL }) {
 		app?.orgUsername ?? parsedSession.session.username
 	).toLowerCase()
 
-	const grant = await findLivePackageAppOauthGrant({
-		db: input.env.APP_DB,
-		personId: parsedSession.session.stableUserId,
-		orgUsername: handle,
-		kodyId: slug,
-	})
+	// An agent's visit session answers only while its credential can run the
+	// app: neither the person's sign-in grant nor a ticket stands in for that.
+	const sessionCredential = parsedSession.session.credential ?? null
+	if (
+		sessionCredential &&
+		!(await packageAppSessionCredentialIsLive({
+			env: input.env,
+			stableUserId: parsedSession.session.stableUserId,
+			credential: sessionCredential,
+		}))
+	) {
+		return Response.json(
+			{ error: 'unauthorized' },
+			{ status: 401, headers: { 'Cache-Control': 'no-store' } },
+		)
+	}
+	const grant = sessionCredential
+		? null
+		: await findLivePackageAppOauthGrant({
+				db: input.env.APP_DB,
+				personId: parsedSession.session.stableUserId,
+				orgUsername: handle,
+				kodyId: slug,
+			})
 	if (grant) {
 		await notePackageAppOauthGrantUse({ db: input.env.APP_DB, grant })
 	}
 
 	let role: string | null = null
-	const ticket = await readPackageAppTicket({
-		request: input.request,
-		env: input.env,
-		host: input.url.host,
-		slug,
-		session: {
-			stableUserId: parsedSession.session.stableUserId,
-			issuedAt: parsedSession.issuedAt,
-		},
-		secure: isSecureRequest(input.request),
-	})
+	const ticket = sessionCredential
+		? null
+		: await readPackageAppTicket({
+				request: input.request,
+				env: input.env,
+				host: input.url.host,
+				slug,
+				session: {
+					stableUserId: parsedSession.session.stableUserId,
+					issuedAt: parsedSession.issuedAt,
+				},
+				secure: isSecureRequest(input.request),
+			})
 	if (ticket) {
 		role = ticket.visitor.role
 	} else if (!grant) {
@@ -606,6 +692,7 @@ async function handleMe(input: { request: Request; env: Env; url: URL }) {
 			},
 			ownerId: org.userId,
 			appId: lookup?.savedPackage.id ?? null,
+			credential: sessionCredential,
 		})
 		if (!canExecute) {
 			return Response.json(
@@ -660,6 +747,7 @@ async function handleMe(input: { request: Request; env: Env; url: URL }) {
  * Dispatch `/-/auth/*` and legacy `/_kody/auth/*` on a package-app host with
  * no redirect between them. Returns null when the path is not an auth route so
  * the caller can continue serving the package.
+ * Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
  */
 export async function handlePackageAppOauthHostAuth(input: {
 	request: Request

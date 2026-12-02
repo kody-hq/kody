@@ -3,7 +3,7 @@ import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
 	deleteUserAvatar,
@@ -46,7 +46,7 @@ export async function updateAccountAvatar({
 			contentType: processed.contentType,
 		})
 	}
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'account',
 		action: avatar === null ? 'delete_avatar' : 'upload_avatar',

@@ -168,6 +168,21 @@ export const uiVerifyTargets: UiVerifyTarget[] = [
 		},
 	},
 	{
+		id: 'account-notifications',
+		path: '/account/notifications',
+		session: 'user',
+		visual: { kind: 'page' },
+		ready: async (page) => {
+			await expect(
+				page.getByRole('heading', {
+					level: 1,
+					name: 'Notifications',
+					exact: true,
+				}),
+			).toBeVisible()
+		},
+	},
+	{
 		id: 'onboarding',
 		path: '/onboarding',
 		session: 'user',

@@ -8,6 +8,7 @@ import {
 	certErrorMessage,
 	checkTlsCertificate,
 	extraTrustedCertificates,
+	tlsFailureMessage,
 } from '../src/tls-errors.js'
 import { startSelfSignedHttps } from './self-signed-https.js'
 
@@ -116,4 +117,42 @@ test('the bridge names a self-signed cert behind the run secret, without its con
 		await bridge.close()
 		await new Promise((resolve) => https.server.close(resolve))
 	}
+})
+
+test('a cert Node trusts but the system CA store does not is named as a TLS failure, not a network refusal', async (t) => {
+	const https = await startSelfSignedHttps('hi')
+	if (!https) return t.skip('openssl is not installed')
+	const check = (trusted: { node?: Array<string>; workerd?: Array<string> }) =>
+		tlsFailureMessage({ host: '127.0.0.1', port: https.port, trusted })
+	try {
+		const missingSystemStore = await check({
+			node: [https.certPem],
+			workerd: [],
+		})
+		// The gate refuses a public-only run's local address before trusting this verdict.
+		assert.equal(missingSystemStore.address, '127.0.0.1')
+		const message = missingSystemStore.message ?? ''
+		assert.match(
+			message,
+			/^HTTPS request to 127\.0\.0\.1 failed: its TLS certificate is not trusted by this machine's system CA certificates \(DEPTH_ZERO_SELF_SIGNED_CERT: it is self-signed\)\./,
+		)
+		assert.match(message, /the runner's system CA certificates may be missing/)
+		assert.doesNotMatch(
+			message,
+			/private or local network|internal error|BEGIN CERTIFICATE/,
+		)
+		assert.equal(
+			(await check({ node: [https.certPem], workerd: [https.certPem] }))
+				.message,
+			null,
+		)
+		assert.match(
+			(await check({ node: [], workerd: [https.certPem] })).message ?? '',
+			/could not be verified \(DEPTH_ZERO_SELF_SIGNED_CERT/,
+		)
+	} finally {
+		await new Promise((resolve) => https.server.close(resolve))
+	}
+	// Nothing listening is not a cert problem, so the egress gate keeps its network message.
+	assert.equal((await check({ node: [], workerd: [] })).message, null)
 })

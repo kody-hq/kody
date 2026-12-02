@@ -10,6 +10,7 @@ import { unusablePasswordHash } from '#worker/identity/usable-password.ts'
 import { normalizeUsername } from '#worker/identity/username.ts'
 import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
 import { bumpAccessEpochStatement } from '#worker/authorization/access-compile.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export const personalOrgRepairLimitDefault = 200
 export const personalOrgRepairLimitMax = 500
@@ -226,6 +227,7 @@ export async function runPersonalOrgRepair(input: {
 				].join(';'),
 			})
 		} catch (error) {
+			reportHandledError('run-personal-org-repair-user', error)
 			result.counts.failed++
 			result.outcomes.push({
 				stableUserId: row.stable_user_id,

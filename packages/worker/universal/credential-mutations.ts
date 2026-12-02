@@ -5,6 +5,8 @@ import {
 	credentialProposalSenderKinds,
 	maxCredentialProposalValues,
 	maxCredentialProposalReasonLength,
+	narrowedEmailSenderKinds,
+	normalizeNarrowedEmailSenderValue,
 	normalizeProposalSenderValue,
 } from './credential-contracts.ts'
 const credentialTriggerRefSchema = z
@@ -97,6 +99,28 @@ const enablementActionSchema = z.strictObject({
 	state: z.enum(['on', 'off']),
 	enablementId: z.string().trim().min(1).optional(),
 	createInstance: z.boolean().optional(),
+	narrowTo: z
+		.strictObject({
+			kind: z.enum(narrowedEmailSenderKinds),
+			value: z.string(),
+		})
+		.transform((sender, context) => {
+			const value = normalizeNarrowedEmailSenderValue(sender.kind, sender.value)
+			if (!value) {
+				context.addIssue({
+					code: 'custom',
+					message:
+						sender.kind === 'domain'
+							? 'Enter a bare domain, like example.com.'
+							: sender.kind === 'address'
+								? 'Enter an email address.'
+								: 'That person id is not valid.',
+				})
+				return z.NEVER
+			}
+			return { kind: sender.kind, value }
+		})
+		.optional(),
 })
 
 export const packageCredentialChangesSchema = z

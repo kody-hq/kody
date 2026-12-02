@@ -12,6 +12,10 @@ import {
 	parseKodyIdForSkillUri,
 } from './package-skills.ts'
 import { runLogRpc } from '#worker/run-records/service.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /** Called only after authorization and successful content resolution, never by index builders. */
 export async function recordSkillRead(input: {
@@ -36,22 +40,27 @@ export async function recordSkillRead(input: {
 	if (!request) return
 	// Analytics only: the content is already authorized and loaded.
 	try {
-		await runLogRpc({ env: input.env, userId: request.org.id }).recordSkillRead(
+		await withDeadline(
 			{
-				...input.resource,
-				id: input.eventId
-					? `${request.actor?.userId ?? 'automation'}:${input.channel}:${input.eventId}`
-					: crypto.randomUUID(),
-				occurredAt: new Date().toISOString(),
-				orgId: request.org.id,
-				actorId: request.actor?.userId ?? null,
-				actorUsername: request.actor?.username ?? null,
-				attribution: request.attribution,
-				credentialKind: request.credential.kind,
-				connectionId: request.credential.id,
-				clientId: input.callerContext.oauthClientId ?? null,
-				channel: input.channel,
+				label: 'run_log.record_skill_read',
+				timeoutMs: outboundTimeoutMs.durableObject,
 			},
+			() =>
+				runLogRpc({ env: input.env, userId: request.org.id }).recordSkillRead({
+					...input.resource,
+					id: input.eventId
+						? `${request.actor?.userId ?? 'automation'}:${input.channel}:${input.eventId}`
+						: crypto.randomUUID(),
+					occurredAt: new Date().toISOString(),
+					orgId: request.org.id,
+					actorId: request.actor?.userId ?? null,
+					actorUsername: request.actor?.username ?? null,
+					attribution: request.attribution,
+					credentialKind: request.credential.kind,
+					connectionId: request.credential.id,
+					clientId: input.callerContext.oauthClientId ?? null,
+					channel: input.channel,
+				}),
 		)
 	} catch (error) {
 		console.warn('skill-read-record-failed', error)

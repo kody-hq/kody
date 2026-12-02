@@ -3,7 +3,7 @@ import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { deviceGrantUnauthorizedClientMessage } from './authorization-endpoint.ts'
 import { mintDeviceGrantTokens } from './consume-grant.ts'
@@ -62,7 +62,7 @@ export async function handleDeviceCodeTokenRequest(input: {
 		}
 	}
 	if (row.status === 'consumed') {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'oauth',
 			action: 'device_token',

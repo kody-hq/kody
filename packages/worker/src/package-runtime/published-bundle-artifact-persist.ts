@@ -512,11 +512,12 @@ export type PersistPublishedPackageArtifactTargetResult =
 	  }
 
 /**
- * Build then persist many package artifact targets with one batched D1 upsert.
- * Each successful build writes KV immediately (so heap stays one bundle) and
- * only the identity row writes are batched. Per-target build failures are
- * isolated; a batch upsert failure marks built targets failed but leaves their
- * KV keys (orphan KV is safe; deleting keys identity rows may point at is not).
+ * Build then persist many package artifact targets with one batched D1 upsert,
+ * then one KV write per accepted target. Every prepared artifact is held until
+ * the D1 batch, so callers bound heap by passing a bounded batch of targets
+ * (one rebuild chunk or one uploaded-build batch). Readers follow these rows
+ * only after `serving_commit` advances. Per-target build failures are
+ * isolated; a batch upsert failure marks built targets failed.
  */
 export async function persistPublishedPackageArtifactTargets(
 	input: {
@@ -559,7 +560,7 @@ export async function persistPublishedPackageArtifactTargets(
 			}
 			pending.push({ index, prepared })
 		} catch (error) {
-			results[index] = { ok: false, target, error }
+			results[index] = persistTargetFailure(target, error)
 		}
 	}
 	if (pending.length > 0) {
@@ -595,7 +596,7 @@ export async function persistPublishedPackageArtifactTargets(
 				const target = input.targets[entry.index]
 				if (!target) continue
 				if (results[entry.index]) continue
-				results[entry.index] = { ok: false, target, error }
+				results[entry.index] = persistTargetFailure(target, error)
 			}
 		}
 	}
@@ -611,4 +612,11 @@ export async function persistPublishedPackageArtifactTargets(
 			error: new Error('Published package artifact target was not built.'),
 		}
 	})
+}
+
+export function persistTargetFailure(
+	target: PublishedPackageArtifactBuildTarget,
+	error: unknown,
+): PersistPublishedPackageArtifactTargetResult {
+	return { ok: false, target, error }
 }

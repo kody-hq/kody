@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { deleteMcpEventSubscriptionsForOauthClient } from '#mcp/events/subscriptions-repo.ts'
 
 export const maxUserMcpOauthClients = 10
@@ -201,7 +202,8 @@ async function discardCreatedProviderClient(input: {
 }) {
 	try {
 		await input.helpers.deleteClient(input.clientId)
-	} catch {
+	} catch (error) {
+		reportHandledError('discard-created-provider-client-delete', error)
 		const now = new Date().toISOString()
 		await input.db
 			.prepare(

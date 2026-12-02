@@ -1,4 +1,7 @@
 /** @jsxImportSource @emotion/react */
+import { useState } from 'react'
+import { stackCss } from './layout.tsx'
+import { Button } from './button.tsx'
 import { TextLink } from './text-link.tsx'
 import { SiteLink } from './site-link.tsx'
 /** @jsxRuntime automatic */
@@ -65,29 +68,6 @@ export type ProfileContentProps = {
 	isSelf: boolean
 	/** Server already applied `q` (capped inventory). Do not AND-filter again. */
 	queryAppliedByLoader?: boolean
-}
-
-function renderForkIcon() {
-	return (
-		<svg
-			viewBox="0 0 24 24"
-			width="16"
-			height="16"
-			aria-hidden="true"
-			focusable={false}
-			fill="none"
-			stroke="currentColor"
-			strokeWidth="2"
-			strokeLinecap="round"
-			strokeLinejoin="round"
-		>
-			<circle cx="12" cy="18" r="3" />
-			<circle cx="6" cy="6" r="3" />
-			<circle cx="18" cy="6" r="3" />
-			<path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9" />
-			<path d="M12 12v3" />
-		</svg>
-	)
 }
 
 /**
@@ -376,8 +356,11 @@ function renderProfilePackagesEmptyCopy(input: {
 		: 'No public repositories to take yet.'
 }
 
+const profilePackagePageSize = 24
+
 export function ProfileContent(props: ProfileContentProps) {
 	const { profile, packages, activity, query, isSelf } = props
+	const [showAllPackages, setShowAllPackages] = useState(false)
 	const filters: ProfilePackageFilters = {
 		query: query ?? '',
 		visibility: props.visibility ?? 'all',
@@ -394,11 +377,15 @@ export function ProfileContent(props: ProfileContentProps) {
 		...filters,
 		query: props.queryAppliedByLoader ? '' : filters.query,
 	})
+	const shownPackages = showAllPackages
+		? visiblePackages
+		: visiblePackages.slice(0, profilePackagePageSize)
+	const hiddenPackageCount = visiblePackages.length - shownPackages.length
 	const showFilters =
 		isSelf || packages.length > 0 || Boolean(query) || toolbarActive
 
 	return (
-		<div data-testid="profile-frame">
+		<div data-testid="profile-frame" css={profileFrameCss}>
 			<section css={sectionCss} data-testid="profile-packages">
 				{showFilters
 					? renderProfilePackageFilters({
@@ -420,7 +407,7 @@ export function ProfileContent(props: ProfileContentProps) {
 					</p>
 				) : (
 					<ul css={packageListCss}>
-						{visiblePackages.map((pkg) => {
+						{shownPackages.map((pkg) => {
 							const packageHref =
 								pkg.canOpenDetail !== false
 									? routes.communityPackage.href({
@@ -436,7 +423,7 @@ export function ProfileContent(props: ProfileContentProps) {
 									})
 								: null
 							return (
-								<li key={pkg.kodyId} css={cardCss}>
+								<li key={pkg.kodyId} css={packageCardCss}>
 									<div css={packageHeadingCss}>
 										<IdentityIconMark
 											name={pkg.name}
@@ -452,10 +439,10 @@ export function ProfileContent(props: ProfileContentProps) {
 													aria-label="fork"
 													css={forkButtonCss}
 												>
-													{renderForkIcon()}
+													{renderIcon('git-fork', { size: '16px' })}
 												</SiteLink>
 											) : null}
-											<h3 css={packageNameCss}>
+											<h3 css={packageNameCss} title={pkg.name}>
 												{packageHref ? (
 													<SiteLink href={packageHref} css={packageNameLinkCss}>
 														{renderCommunityListingName(pkg.name)}
@@ -489,6 +476,27 @@ export function ProfileContent(props: ProfileContentProps) {
 						})}
 					</ul>
 				)}
+				{hiddenPackageCount > 0 || showAllPackages ? (
+					<div css={packageMoreCss}>
+						<p css={mutedCss} data-testid="profile-packages-count">
+							Showing {shownPackages.length} of {visiblePackages.length}
+						</p>
+						{visiblePackages.length > profilePackagePageSize ? (
+							<Button
+								type="button"
+								size="sm"
+								variant="secondary"
+								aria-expanded={showAllPackages}
+								data-testid="profile-packages-show-all"
+								onClick={() => setShowAllPackages((value) => !value)}
+							>
+								{showAllPackages
+									? 'Show fewer'
+									: `Show all (${visiblePackages.length})`}
+							</Button>
+						) : null}
+					</div>
+				) : null}
 			</section>
 
 			{activity !== null ? (
@@ -552,6 +560,7 @@ const activityActorCss = {
 
 const sectionCss = {
 	display: 'grid',
+	gridTemplateColumns: 'minmax(0, 1fr)',
 	gap: spacing.md,
 } satisfies CSSObject
 
@@ -567,9 +576,7 @@ const filterSummaryCss = {
 	textTransform: 'uppercase' as const,
 	letterSpacing: '0.04em',
 	width: 'fit-content',
-	minHeight: '1.75rem',
-	display: 'flex',
-	alignItems: 'center',
+	lineHeight: '1.75rem',
 } satisfies CSSObject
 
 const filterToolbarCss = {
@@ -583,7 +590,7 @@ const filterNavCss = {
 	display: 'flex',
 	flexWrap: 'wrap' as const,
 	alignItems: 'center',
-	gap: '0.3rem',
+	gap: spacing.xs,
 	'& a': {
 		display: 'inline-flex',
 		alignItems: 'center',
@@ -591,7 +598,7 @@ const filterNavCss = {
 		backgroundColor: colors.surface,
 		border: `1px solid ${colors.border}`,
 		...getSquircleCss('xs'),
-		padding: '0.1rem 0.5rem',
+		padding: `0.1rem ${spacing.sm}`,
 	},
 } satisfies CSSObject
 
@@ -609,7 +616,7 @@ const filterLinkCss = {
 	alignItems: 'center',
 	justifyContent: 'center',
 	minHeight: '1.75rem',
-	padding: '0.1rem 0.55rem',
+	padding: `0.1rem ${spacing.sm}`,
 	...getSquircleCss('xs'),
 	color: colors.textMuted,
 	fontSize: '0.75rem',
@@ -626,10 +633,9 @@ const filterLinkCss = {
 	},
 } satisfies CSSObject
 
-const activitySectionCss = {
-	...sectionCss,
-	marginTop: spacing.xl,
-} satisfies CSSObject
+const profileFrameCss = stackCss('xl')
+
+const activitySectionCss = sectionCss
 
 const emptyCss = {
 	margin: 0,
@@ -647,10 +653,16 @@ const sectionTitleCss = {
 
 const packageListCss = {
 	display: 'grid',
+	gridTemplateColumns: 'minmax(0, 1fr)',
 	gap: spacing.md,
 	margin: 0,
 	padding: 0,
 	listStyle: 'none',
+} satisfies CSSObject
+
+const packageCardCss = {
+	...cardCss,
+	gridTemplateColumns: 'minmax(0, 1fr)',
 } satisfies CSSObject
 
 const packageHeadingCss = {
@@ -671,7 +683,7 @@ const packageTitleGroupCss = {
 const packageSignifiersCss = {
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '0.3rem',
+	gap: spacing.xs,
 	flex: 'none',
 	color: colors.textMuted,
 } satisfies CSSObject
@@ -687,8 +699,18 @@ const packageNameCss = {
 	fontSize: typography.fontSize.base,
 	fontWeight: typography.fontWeight.semibold,
 	color: colors.text,
-	overflowWrap: 'anywhere' as const,
 	minWidth: 0,
+	overflow: 'hidden',
+	textOverflow: 'ellipsis',
+	whiteSpace: 'nowrap' as const,
+} satisfies CSSObject
+
+const packageMoreCss = {
+	display: 'flex',
+	flexWrap: 'wrap' as const,
+	alignItems: 'center',
+	justifyContent: 'space-between',
+	gap: spacing.sm,
 } satisfies CSSObject
 
 const packageNameLinkCss = {

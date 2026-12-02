@@ -1,4 +1,4 @@
-import { recordWhatsNewVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
+import { recordMarketingVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
 import { scheduleFounderWelcomeEmail } from '#app/founder-welcome-email.ts'
 import { maybeTagKitSubscriberOnSignup } from '#app/kit-signup.ts'
 import {
@@ -12,7 +12,7 @@ import {
 } from '#universal/first-touch-attribution.ts'
 import { resolvePlanWrite } from '#universal/plans.ts'
 import { resolveReferralCodeForSignup } from '#universal/referral-cookie.ts'
-import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
+import { auditDatabaseFromEnv, deferAuditEvent } from '#worker/audit-log.ts'
 import { maybeGrantSignupWelcomeCredits } from '#worker/billing/signup-welcome-credits.ts'
 import { getUniqueConstraintField } from '#worker/database-errors.ts'
 import { createDb, usersTable } from '#worker/db.ts'
@@ -347,7 +347,7 @@ export async function createOauthSignupAccount(input: {
 		console.warn('referral-attribution-failed', error)
 	}
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'oauth_signup',
@@ -365,7 +365,7 @@ export async function createOauthSignupAccount(input: {
 		stage: 'email_verified',
 		userId: stableUserId,
 	})
-	await recordWhatsNewVerifiedAccount({ env, stableUserId })
+	await recordMarketingVerifiedAccount({ env, stableUserId })
 
 	return { ok: true, user: newUser }
 }

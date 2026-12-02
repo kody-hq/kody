@@ -1,5 +1,9 @@
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
-import { writeLeaseTtlMs } from '#worker/account/write-lease-timing.ts'
+import {
+	endedRunWriteLeaseGraceMs,
+	endedRunWriteLeaseHolder,
+	writeLeaseTtlMs,
+} from '#worker/account/write-lease-timing.ts'
 import {
 	admitWalletGuardInWindows,
 	type WalletGuardCheck,
@@ -659,8 +663,41 @@ export function createInMemoryUserMeterEnv() {
 				dropLapsedLeasesWhileDeleting()
 				const existing = deletion.leases.get(input.token)
 				if (!existing) return { renewed: false }
-				existing.expiresAtMs = Date.now() + writeLeaseTtlMs
+				existing.expiresAtMs =
+					Date.now() +
+					(existing.holder === endedRunWriteLeaseHolder
+						? endedRunWriteLeaseGraceMs
+						: writeLeaseTtlMs)
 				return { renewed: true }
+			},
+			async holdRunWriteLease(input: {
+				token: string
+				holder: string
+				acquiredAt: string
+			}) {
+				if (deletion.deletingAt != null) return { held: false }
+				const existing = deletion.leases.get(input.token)
+				if (existing) {
+					existing.expiresAtMs = Date.now() + writeLeaseTtlMs
+					return { held: existing.pendingRepairId == null }
+				}
+				deletion.leases.set(input.token, {
+					holder: input.holder,
+					acquiredAt: input.acquiredAt,
+					pendingRepairId: null,
+					expiresAtMs: Date.now() + writeLeaseTtlMs,
+				})
+				return { held: true }
+			},
+			async endRunWriteLease(input: { token: string }) {
+				const existing = deletion.leases.get(input.token)
+				if (!existing) return { ended: false }
+				existing.holder = endedRunWriteLeaseHolder
+				existing.expiresAtMs = Math.min(
+					existing.expiresAtMs,
+					Date.now() + endedRunWriteLeaseGraceMs,
+				)
+				return { ended: true }
 			},
 			async releaseWriteLease(input: { token: string }) {
 				dropLapsedLeasesWhileDeleting()

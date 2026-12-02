@@ -141,3 +141,60 @@ test('capability proxy packageStorageGet uses local-execute package host tools',
 	expect(result).toEqual({ result: { value: 42 } })
 	expect(mockFns.createCapabilityProxyPackageHostTools).toHaveBeenCalledTimes(1)
 })
+
+test('capability proxy packageEventDispatch uses local-execute package host tools', async () => {
+	mockFns.createCapabilityProxyPackageHostTools.mockResolvedValue({
+		packageEventDispatch: async (args: {
+			packageId: string
+			topic: string
+			idempotencyKey: string
+		}) => {
+			expect(args).toEqual({
+				packageId: 'signed-binding-1',
+				topic: 'friction.filed',
+				idempotencyKey: 'item-1',
+			})
+			return {
+				topic: 'friction.filed',
+				source: { type: 'package', packageId: 'pkg-1', kodyId: 'demo' },
+				idempotencyKey: 'item-1',
+				status: 'enqueued',
+			}
+		},
+	})
+	mockFns.buildKodyToolContext.mockImplementation(
+		async (
+			_env: unknown,
+			_caller: unknown,
+			options: { additionalTools?: Record<string, unknown> },
+		) => ({
+			mcpServers: [],
+			tools: {
+				...options.additionalTools,
+			},
+		}),
+	)
+
+	const result = await runCapabilityProxyCall({
+		ctx,
+		call: {
+			path: ['kody', 'packageEventDispatch'],
+			args: [
+				{
+					packageId: 'signed-binding-1',
+					topic: 'friction.filed',
+					idempotencyKey: 'item-1',
+				},
+			],
+		},
+	})
+	expect(result).toEqual({
+		result: {
+			topic: 'friction.filed',
+			source: { type: 'package', packageId: 'pkg-1', kodyId: 'demo' },
+			idempotencyKey: 'item-1',
+			status: 'enqueued',
+		},
+	})
+	expect(mockFns.createCapabilityProxyPackageHostTools).toHaveBeenCalledTimes(1)
+})

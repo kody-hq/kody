@@ -1,7 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
 import { css } from '@emotion/react'
-import { useEffect } from 'react'
+import { useExternalInstanceSync } from '../lib/primitives.ts'
 import { createFileRoute, stripSearchParams } from '@tanstack/react-router'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
 import { loadOrgApps } from '#start/server/org-management'
@@ -12,7 +12,7 @@ import {
 import { SiteLink } from '../components/site-link.tsx'
 import { WorkspaceAppsEmptyState } from '../components/workspace-apps-empty-state.tsx'
 import { routes } from '#universal/routes.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { IdentityIconMark } from '../components/identity-icon-mark.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { filterWorkspaceApps } from '#universal/workspace-apps.ts'
@@ -74,7 +74,7 @@ function Page() {
 	const { q, visibility, sort, view: urlView } = Route.useSearch()
 	const navigate = Route.useNavigate()
 	const view = urlView ?? 'cards'
-	useEffect(() => {
+	useExternalInstanceSync(() => {
 		if (urlView) return
 		let preferred: 'icons' | 'cards' | 'list' = 'cards'
 		try {
@@ -84,10 +84,11 @@ function Page() {
 		} catch {
 			// Storage can be unavailable in private browsing or restricted contexts.
 		}
+		// Runs as the page arrives, so it must not cancel that arrival's
+		// scroll to the top.
 		void navigate({
 			search: (previous) => ({ ...previous, view: preferred }),
 			replace: true,
-			resetScroll: false,
 		})
 	}, [navigate, urlView])
 	const apps = filterWorkspaceApps(data.apps, { query: q, visibility, sort })
@@ -165,13 +166,14 @@ function Page() {
 								{ mode: 'list', label: 'List view', icon: 'view-list' },
 							] as const
 						).map(({ mode, label, icon }) => (
-							<button
+							<Button
 								key={mode}
 								type="button"
 								aria-label={label}
 								title={label}
 								aria-pressed={view === mode}
-								css={viewButtonCss(view === mode)}
+								variant={view === mode ? 'secondary' : 'ghost'}
+								iconOnly
 								onClick={() => {
 									try {
 										localStorage.setItem('kody.apps.view', mode)
@@ -185,7 +187,7 @@ function Page() {
 								}}
 							>
 								{renderIcon(icon, { size: '1rem' })}
-							</button>
+							</Button>
 						))}
 					</fieldset>
 				</div>
@@ -292,7 +294,7 @@ function Page() {
 const gridCss = css({
 	display: 'grid',
 	gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))',
-	gap: 20,
+	gap: spacing.lg,
 	listStyle: 'none',
 	padding: 0,
 	margin: 0,
@@ -311,71 +313,60 @@ const artCss = css({
 	background: colors.primarySoftest,
 })
 const bodyCss = css({
-	padding: 20,
+	padding: spacing.lg,
 	display: 'flex',
 	flexDirection: 'column',
 	flex: 1,
-	gap: 12,
+	gap: spacing.md,
 })
 const titleCss = css({ margin: 0, fontSize: 20 })
 const descriptionCss = css({ margin: 0, lineHeight: 1.5 })
 const linksCss = css({
 	display: 'flex',
-	gap: 20,
+	gap: spacing.lg,
 	marginTop: 'auto',
-	paddingTop: 8,
+	paddingTop: spacing.sm,
 })
 
 const toolbarCss = css({
 	display: 'flex',
 	flexWrap: 'wrap',
 	alignItems: 'end',
-	gap: 12,
-	marginBottom: 24,
+	gap: spacing.md,
+	marginBottom: spacing.lg,
 })
 const controlLabelCss = css({
 	display: 'grid',
-	gap: 6,
+	gap: spacing.sm,
 	fontSize: 13,
 	fontWeight: 600,
 })
 const searchLabelCss = css(controlLabelCss, { flex: '1 1 220px' })
 const viewCss = css({
 	display: 'flex',
-	gap: 0,
+	gap: spacing.xs,
 	border: 0,
 	margin: 0,
 	padding: 0,
-	legend: { fontSize: 13, fontWeight: 600, padding: 0, marginBottom: 6 },
+	legend: {
+		fontSize: 13,
+		fontWeight: 600,
+		padding: 0,
+		marginBottom: spacing.sm,
+	},
 })
-const viewButtonCss = (active: boolean) =>
-	css({
-		border: `1px solid ${colors.border}`,
-		borderRadius: 0,
-		width: 38,
-		height: 38,
-		display: 'grid',
-		placeItems: 'center',
-		'&:first-of-type': { borderRadius: '6px 0 0 6px' },
-		'&:last-of-type': { borderRadius: '0 6px 6px 0' },
-		'& + &': { marginLeft: -1 },
-		background: active ? colors.primarySoft : colors.surface,
-		color: colors.text,
-		cursor: 'pointer',
-		fontWeight: active ? 700 : 400,
-	})
-const listCss = css(gridCss, { gridTemplateColumns: '1fr', gap: 10 })
+const listCss = css(gridCss, { gridTemplateColumns: '1fr', gap: spacing.sm })
 const iconGridCss = css(gridCss, {
 	gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 180px), 1fr))',
-	gap: 12,
+	gap: spacing.md,
 })
 const listCardCss = css({ flexDirection: 'row', alignItems: 'center' })
-const compactArtCss = css({ aspectRatio: 'auto', padding: 16 })
+const compactArtCss = css({ aspectRatio: 'auto', padding: spacing.md })
 const listBodyCss = css({
 	flexDirection: 'row',
 	alignItems: 'center',
 	flexWrap: 'wrap',
-	padding: 16,
+	padding: spacing.md,
 	'& > p': { flex: '1 1 220px' },
 })
 const iconTileCss = css({ listStyle: 'none' })
@@ -383,8 +374,8 @@ const iconTileLinkCss = css({
 	display: 'flex',
 	flexDirection: 'column',
 	alignItems: 'center',
-	gap: 10,
-	padding: 12,
+	gap: spacing.sm,
+	padding: spacing.md,
 	color: colors.text,
 	textAlign: 'center',
 	textDecoration: 'none',

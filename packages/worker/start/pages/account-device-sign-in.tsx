@@ -1,10 +1,10 @@
 /** @jsxImportSource @emotion/react */
 import { Alert } from '../components/alert.tsx'
+import { stackCss } from '../components/layout.tsx'
 import { Button } from '../components/button.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 // Top-level `import type` is erased; an inline `{ type X }` would keep a
 // side-effect import that drags worker code into the client build.
-// oxlint-disable-next-line import/consistent-type-specifier-style
 import type { AccountDeviceSignInView } from '#start/server/account-device'
 import { accountDeviceSignInPath } from '#universal/oauth-paths.ts'
 import {
@@ -176,7 +176,7 @@ function PendingCard(props: {
 					Save
 				</Button>
 			</form>
-			<section css={insetCardCss}>
+			<section css={[insetCardCss, stackCss('sm')]}>
 				<p css={descriptionCss}>
 					This page checks for your approval every {data.refreshSeconds} seconds
 					and signs you in on its own.
@@ -223,7 +223,7 @@ const actionsCss = {
 }
 const stepsCss = {
 	margin: 0,
-	paddingLeft: '1.25rem',
+	paddingLeft: spacing.lg,
 	display: 'grid',
 	gap: spacing.xs,
 	color: colors.text,

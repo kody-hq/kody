@@ -85,6 +85,7 @@ const orgStructuralHardPurgeTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{ kind: 'org_id', table: 'teams' },
 	{ kind: 'org_id', table: 'org_user_budgets' },
 	{ kind: 'org_id', table: 'org_limit_overrides' },
+	{ kind: 'org_id', table: 'file_storage_quota_overrides' },
 	{ kind: 'org_id', table: 'enablements' },
 	{ kind: 'org_id', table: 'credential_mappings' },
 	{ kind: 'org_id', table: 'credential_mapping_proposals' },
@@ -128,6 +129,10 @@ const orgStructuralHardPurgeTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{ kind: 'org_id', table: 'access_cache' },
 	{ kind: 'org_id', table: 'handles' },
 	{ kind: 'org_id', table: 'org_audit_outbox' },
+	{ kind: 'org_id', table: 'session_analytics_links' },
+	{ kind: 'org_id', table: 'session_analytics_open_sessions' },
+	{ kind: 'org_id', table: 'session_analytics_counts' },
+	{ kind: 'org_id', table: 'session_analytics_package_counts' },
 ]
 
 const orgOwnedUserIdSoftDeleteTableSet = new Set<string>(
@@ -168,6 +173,9 @@ function appliesToOrgHardPurge(target: UserScopedDataTarget): boolean {
 			// when bound to a team org id.
 			return true
 		case 'bucket_parent':
+			// Children of owner-keyed parents (publish build chunks) go with the
+			// parent rows the owner_user_id user_columns target purges.
+			if (target.parentUserColumn === 'owner_user_id') return true
 			return orgOwnedBucketChildSoftDeleteTables.some(
 				(row) =>
 					row.child === target.table && row.parent === target.parentTable,
@@ -176,12 +184,14 @@ function appliesToOrgHardPurge(target: UserScopedDataTarget): boolean {
 			return true
 		case 'user_columns':
 			// Owner id columns (community listings, package approvals, …),
-			// org-owned follows and their update feed (`follower_org_id`), and
+			// org-owned follows and their update feed (`follower_org_id`),
+			// referrals the org earns (`referrer_org_id`), and
 			// members' connections pinned to the org's OAuth apps
 			// (`app_owner_id`, ordered before the apps).
 			return (
 				target.columns.includes('owner_user_id') ||
 				target.columns.includes('follower_org_id') ||
+				target.columns.includes('referrer_org_id') ||
 				(target.table === 'user_integrations' &&
 					target.columns.includes('app_owner_id'))
 			)
@@ -208,12 +218,12 @@ export type HardPurgeOrgMode = 'team' | 'personal'
 /**
  * One hard-purge inventory. `person` is the account-deletion list.
  * `org` is the org-owned subset of that list plus org-graph deletes.
- * The scheduled purge lane still dry-runs while `SOFT_DELETE_PURGE_ENABLED`
- * is false; this function only names the rows.
+ * The scheduled purge lane only lists candidates while
+ * `SOFT_DELETE_PURGE_ENABLED` is not `true`; this function only names the rows.
  *
  * Prefer {@link hardPurgeOrgDataTargets} when choosing personal vs team org
- * behavior: personal mode leaves owner-scoped rows only when a soft-deleted
- * person will purge next.
+ * behavior: personal mode runs after the person purge already removed the
+ * owner-scoped rows.
  */
 export function hardPurgeDataTargets(
 	subject: HardPurgeSubject,
@@ -232,8 +242,9 @@ export function hardPurgeDataTargets(
 
 /**
  * D1 targets for org hard purge. `team` includes owner-scoped account inventory
- * (after out-of-band keys are collected). `personal` is org-graph only so a
- * subsequent soft-deleted-user purge can still inventory KV/R2/vectors from D1.
+ * (after out-of-band keys are collected). `personal` is org-graph only: the
+ * person purge runs account deletion first, which removes owner inventory and
+ * reads the personal org's billing identity.
  */
 export function hardPurgeOrgDataTargets(
 	mode: HardPurgeOrgMode,

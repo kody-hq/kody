@@ -5,22 +5,12 @@ import {
 	assertSameOriginMutation,
 	verifyAccessJwt,
 } from './access-auth.ts'
-import {
-	BackupError,
-	backupPayload,
-	restExportSourceDatabases,
-	errorCode,
-	isBackupEnabled,
-	safeLog,
-	utcDay,
-	workflowInstanceId,
-} from './backup-policy.ts'
+import { BackupError, errorCode, safeLog } from './backup-policy.ts'
 import type { BackupEnvironment } from './backup-types.ts'
 import {
 	htmlResponse,
 	renderDashboard,
 	renderPacedDrillStatusPage,
-	renderEnqueueResult,
 	renderMessagePage,
 	renderRestoreAlreadyStartedPage,
 	renderRestorePreparePage,
@@ -38,6 +28,7 @@ import {
 import {
 	dayFromPacedDrillRunId,
 	latestPacedSealedDay,
+	requirePacedSealedDay,
 	pacedDrillRunId,
 	readPacedDrillProgress,
 } from './paced-restore-drill.ts'
@@ -48,14 +39,15 @@ import {
 	sealStatusResponseStatus,
 } from './seal-day-run.ts'
 import { handleDrOpsMaintenanceRequest } from './dr-ops-maintenance.ts'
-import { enqueueBackup, enqueueWorkflow } from './workflow-trigger.ts'
+import { enqueueWorkflow } from './workflow-trigger.ts'
+import { mediaType } from '@kody-internal/shared/media-type.ts'
 
 async function readForm(request: Request): Promise<URLSearchParams> {
-	const contentType = request.headers.get('content-type') ?? ''
-	if (contentType.includes('application/x-www-form-urlencoded')) {
+	const contentType = mediaType(request.headers.get('content-type'))
+	if (contentType === 'application/x-www-form-urlencoded') {
 		return new URLSearchParams(await request.text())
 	}
-	if (contentType.includes('multipart/form-data')) {
+	if (contentType === 'multipart/form-data') {
 		const form = await request.formData()
 		const params = new URLSearchParams()
 		for (const [key, value] of form.entries()) {
@@ -81,7 +73,11 @@ function requireDay(value: string | null): string {
 		throw new BackupError('invalid-day', 'day is required')
 	}
 	const day = value.trim()
-	assertBackupDay(day)
+	try {
+		assertBackupDay(day)
+	} catch {
+		throw new BackupError('invalid-day', 'day must be YYYY-MM-DD')
+	}
 	return day
 }
 
@@ -202,37 +198,6 @@ async function handleAuthenticated(
 	const form = await readForm(request)
 
 	switch (path) {
-		case '/actions/run-backup': {
-			if (!isBackupEnabled(env)) {
-				throw new BackupError(
-					'backup-disabled',
-					'backups are disabled by enable gate',
-				)
-			}
-			const scheduledAt = new Date()
-			const sources = restExportSourceDatabases(env)
-			const results: Array<string> = []
-			for (const source of sources) {
-				const payload = backupPayload(env, scheduledAt, source)
-				const result = await enqueueBackup(
-					env.BACKUP_WORKFLOW,
-					source.id,
-					payload,
-				)
-				safeLog({
-					event: 'ui-run-backup',
-					status: 'success',
-					day: payload.day,
-					instanceId: workflowInstanceId(source.id, payload.day),
-					databaseId: source.id,
-					databaseName: source.name,
-				})
-				results.push(`${source.name}: ${result}`)
-			}
-			return htmlResponse(
-				renderEnqueueResult(utcDay(scheduledAt), results.join('; ')),
-			)
-		}
 		case '/actions/seal-day': {
 			const day = requireDay(form.get('day'))
 			const instanceId = sealDayWorkflowInstanceId(day)
@@ -249,7 +214,10 @@ async function handleAuthenticated(
 		}
 		case '/actions/run-paced-drill': {
 			const now = new Date()
-			const day = await latestPacedSealedDay(env, now)
+			const requestedDay = form.get('day')?.trim() ?? ''
+			const day = requestedDay
+				? await requirePacedSealedDay(env, requireDay(requestedDay))
+				: await latestPacedSealedDay(env, now)
 			const runId = pacedDrillRunId(day, now)
 			await enqueueWorkflow(env.PACED_DRILL_WORKFLOW, runId, { runId, day })
 			safeLog({
@@ -276,20 +244,7 @@ async function handleAuthenticated(
 				renderRestorePreparePage({
 					day,
 					sourceDatabaseName: env.SOURCE_DATABASE_NAME,
-					d1:
-						validated.kind === 'paced'
-							? {
-									kind: 'paced',
-									sourceNames: validated.pacedSources.map(
-										(source) => source.name,
-									),
-								}
-							: {
-									kind: 'rest',
-									sqlObjectKey: validated.sqlObjectKey,
-									sqlBytes: validated.sqlBytes,
-									sqlSha256: validated.sqlSha256,
-								},
+					pacedSourceNames: validated.pacedSources.map((source) => source.name),
 					token,
 				}),
 			)

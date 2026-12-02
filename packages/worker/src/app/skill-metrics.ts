@@ -11,6 +11,10 @@ import {
 } from '#mcp/skills/skills-catalog.ts'
 import { runLogRpc } from '#worker/run-records/service.ts'
 import type { SkillMetrics } from '#universal/skill-metrics.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export async function loadSkillMetrics(input: {
 	env: Env
@@ -39,13 +43,20 @@ export async function loadSkillMetrics(input: {
 					.allowed,
 		)
 		.map((record) => record.id)
-	const summary = await runLogRpc({
-		env: input.env,
-		userId: request.org.id,
-	}).skillReadSummary({
-		since: new Date(Date.now() - 30 * 86400000).toISOString(),
-		packageIds,
-	})
+	const summary = await withDeadline(
+		{
+			label: 'run_log.skill_read_summary',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: request.org.id,
+			}).skillReadSummary({
+				since: new Date(Date.now() - 30 * 86400000).toISOString(),
+				packageIds,
+			}),
+	)
 	return {
 		...summary,
 		skillCount: catalog.reduce((n, pkg) => n + pkg.index.skills.length, 0),

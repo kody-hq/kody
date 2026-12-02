@@ -229,6 +229,7 @@ test('the scan lists live webhooks that rely on the URL secret alone, with their
 			implicit_url_secret: 2,
 			url_secret: 1,
 			signature: 1,
+			oidc_jwt: 0,
 			undeclared: 1,
 			manifest_unavailable: 1,
 			implicitUrlSecretOwners: 2,
@@ -287,4 +288,80 @@ test('the scan lists live webhooks that rely on the URL secret alone, with their
 		},
 		delivered: 1,
 	})
+})
+
+test('the scan counts oidc-jwt webhooks as their own signed scheme, never as HMAC or URL secret', async () => {
+	const env = {
+		APP_DB: {
+			prepare() {
+				const statement = {
+					bind() {
+						return statement
+					},
+					async all() {
+						return {
+							results: [
+								{
+									id: 'ep-push',
+									enabled: 1,
+									user_id: 'org-acme',
+									package_id: 'pkg-push',
+									webhook_name: 'push',
+									owner_slug: 'acme',
+									kody_id: 'pubsub-push',
+									source_id: 'src-push',
+								},
+							],
+						}
+					},
+				}
+				return statement
+			},
+		},
+	} as unknown as Env
+	mocks.loadPackageManifestBySourceId.mockResolvedValue(
+		manifest([
+			{
+				name: 'push',
+				export: './push',
+				verification: {
+					type: 'oidc-jwt',
+					issuer: 'https://idp.acme.dev',
+					jwksUrl: 'https://idp.acme.dev/jwks',
+					audience: 'https://hooks.acme.dev/push',
+				},
+			},
+		]),
+	)
+	mocks.listRunRecords.mockResolvedValue({ runs: [], nextCursor: null })
+
+	const hidden = await scanWebhookVerification({
+		env,
+		since: '2026-10-11T06:00:00.000Z',
+		includeSignature: false,
+	})
+	expect(hidden.totals).toMatchObject({
+		implicit_url_secret: 0,
+		url_secret: 0,
+		signature: 0,
+		oidc_jwt: 1,
+	})
+	expect(hidden.endpoints).toEqual([])
+
+	const listed = await scanWebhookVerification({
+		env,
+		since: '2026-10-11T06:00:00.000Z',
+		includeSignature: true,
+	})
+	expect(listed.endpoints).toMatchObject([
+		{
+			endpointId: 'ep-push',
+			status: 'oidc_jwt',
+			verification: {
+				type: 'oidc-jwt',
+				header: 'authorization',
+				secretName: null,
+			},
+		},
+	])
 })

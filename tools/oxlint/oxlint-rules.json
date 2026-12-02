@@ -42,23 +42,72 @@
 		"kody-custom/user-meter-budget-check-via-helper": "error",
 		"kody-custom/no-example-identifier": "error",
 		"kody-custom/no-inline-type-only-import": "error",
+		"kody-custom/no-isolate-promise-memo": "error",
 		"kody-custom/no-literal-frame-src": "error",
 		"kody-custom/no-nonretryable-error-name": "error",
 		"kody-custom/no-oversized-guide-section": "error",
 		"kody-custom/no-raw-button-style": "error",
+		"kody-custom/prefer-shared-button": "error",
+		"kody-custom/prefer-spacing-tokens": "error",
+		"kody-custom/no-bare-effect": "error",
 		"kody-custom/no-raw-dialog": "error",
 		"kody-custom/no-raw-overlay": "error",
 		"kody-custom/no-raw-table": "error",
 		"kody-custom/no-raw-form-control": "error",
+		"kody-custom/no-string-url-parsing": "error",
 		"kody-custom/no-tautological-absence": "error",
+		"kody-custom/no-test-hooks-in-production": "error",
+		"kody-custom/require-exit-condition-comment": "error",
 		"kody-custom/prefer-loader-data-types": "error",
 		"typescript/no-explicit-any": "error",
+		"react/exhaustive-deps": [
+			"error",
+			{
+				"additionalHooks": "^(useExternalInstanceSync|useResourceLifetime)$"
+			}
+		],
 		"vitest/require-mock-type-parameters": "off",
 		"vitest/no-conditional-expect": "off",
 		"epic-web/prefer-dispose-in-tests": "off",
 		"epic-web/no-manual-dispose": "off"
 	},
 	"overrides": [
+		{
+			"files": [
+				"**/packages/worker/src/open-api/**",
+				"**/packages/worker/src/publish-offload/**",
+				"**/packages/worker/src/mcp/capabilities/packages/publish-build-create.ts",
+				"**/packages/worker/src/execution-contexts/route-publish-build.ts"
+			],
+			"rules": {
+				"kody-custom/no-floating-promise": "error"
+			}
+		},
+		{
+			"files": [
+				"**/packages/worker/src/webhooks/dispatch-queue.ts",
+				"**/packages/jobs-worker/src/watchdog.ts"
+			],
+			"rules": {
+				"kody-custom/no-floating-promise": "error",
+				"kody-custom/no-direct-queue-settlement": "error"
+			}
+		},
+		{
+			"files": ["**/packages/worker/src/outbound/queue-settlement.ts"],
+			"rules": {
+				"kody-custom/no-floating-promise": "error"
+			}
+		},
+		{
+			"files": [
+				"**/packages/worker/src/open-api/**/*.test.ts",
+				"**/packages/worker/src/publish-offload/**/*.test.ts"
+			],
+			"rules": {
+				"kody-custom/no-floating-promise": "off"
+			}
+		},
 		{
 			"files": ["**/packages/worker/client/event-mixin.ts"],
 			"rules": {
@@ -75,6 +124,39 @@
 			],
 			"rules": {
 				"epic-web/prefer-dispose-in-tests": "off"
+			}
+		},
+		{
+			"files": [
+				"**/packages/worker/src/**",
+				"**/packages/shared/src/**",
+				"**/packages/*-worker/src/**"
+			],
+			"rules": {
+				"kody-custom/no-floating-promise": "error",
+				"kody-custom/require-outbound-deadline": "error",
+				"kody-custom/no-swallowed-error": "error"
+			}
+		},
+		{
+			"files": [
+				"**/packages/worker/src/**/*.test.ts",
+				"**/packages/worker/src/**/*.test-support.ts",
+				"**/packages/worker/src/test-support/**",
+				"**/packages/worker/src/tests/**",
+				"**/packages/shared/src/**/*.test.ts",
+				"**/packages/shared/src/**/*.test-support.ts",
+				"**/packages/shared/src/test-support/**",
+				"**/packages/shared/src/tests/**",
+				"**/packages/*-worker/src/**/*.test.ts",
+				"**/packages/*-worker/src/**/*.test-support.ts",
+				"**/packages/*-worker/src/test-support/**",
+				"**/packages/*-worker/src/tests/**"
+			],
+			"rules": {
+				"kody-custom/no-floating-promise": "off",
+				"kody-custom/require-outbound-deadline": "off",
+				"kody-custom/no-swallowed-error": "off"
 			}
 		}
 	]

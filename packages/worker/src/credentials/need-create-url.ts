@@ -29,7 +29,7 @@ export async function buildNeedCreateUrl(input: {
 			? await getDiscoverablePlatformOauthApp({
 					db: input.db,
 					slug: providerSlug,
-				}).catch(() => null)
+				})
 			: null
 	return buildCredentialCreateUrl(input.baseUrl, {
 		kind: declaredKind ?? (builtInOauth ? 'oauth' : 'secret'),

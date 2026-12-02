@@ -105,6 +105,7 @@ export async function buildPublishTargets(input: {
 			await buildKodyAppBundle({ ...shared, entryPoint, cacheKey: null }),
 		buildAppClientBundle: async ({ entryPoint }: { entryPoint: string }) =>
 			await buildKodyAppClientBundle({
+				env: shared.env,
 				sourceFiles,
 				entryPoint,
 			}),
@@ -168,10 +169,14 @@ export default {
 				})),
 			})
 		} catch (error) {
-			return Response.json({
-				ok: false,
-				message: error instanceof Error ? error.message : String(error),
-			})
+			return builderErrorResponse(error)
 		}
 	},
+}
+
+function builderErrorResponse(error: unknown) {
+	return Response.json({
+		ok: false,
+		message: error instanceof Error ? error.message : String(error),
+	})
 }

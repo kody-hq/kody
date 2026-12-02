@@ -125,7 +125,7 @@ export function createPackageStaticCallMeterTools(input: {
 					})
 				}
 			} catch (error) {
-				console.debug('package-static-call-usage-finalize-failed', error)
+				console.info('package-static-call-usage-finalize-failed', error)
 			}
 		},
 	}

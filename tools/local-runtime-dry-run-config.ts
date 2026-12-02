@@ -69,8 +69,8 @@ export async function writeRuntimeDryRunConfig({
  * `wrangler check startup` runs an inner `deploy --dry-run` that ignores
  * `--config` and loads `wrangler.jsonc` from cwd. Write a localized snapshot
  * directory so that inner deploy does not see the production transfer-then-delete
- * chain. `main` is rewritten to an absolute path so the snapshot can live
- * outside `packages/runtime-worker`.
+ * chain. `main` and relative `alias` targets are rewritten to absolute paths so
+ * the snapshot can live outside `packages/runtime-worker`.
  */
 export async function writeRuntimeStartupCheckConfig({
 	runtimeConfigPath,
@@ -87,6 +87,18 @@ export async function writeRuntimeStartupCheckConfig({
 	localizeRuntimeConfigMigrations(config, envName)
 	if (typeof config.main === 'string') {
 		config.main = path.resolve(path.dirname(runtimeConfigPath), config.main)
+	}
+	if (config.alias && typeof config.alias === 'object') {
+		config.alias = Object.fromEntries(
+			Object.entries(config.alias as Record<string, string>).map(
+				([name, target]) => [
+					name,
+					target.startsWith('.')
+						? path.resolve(path.dirname(runtimeConfigPath), target)
+						: target,
+				],
+			),
+		)
 	}
 	const outputPath = path.join(outputDir, 'wrangler.jsonc')
 	await writeFile(outputPath, `${JSON.stringify(config, null, '\t')}\n`)

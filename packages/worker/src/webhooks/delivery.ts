@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { planEnablementRuns } from '#worker/enablements/run-gate.ts'
 import { buildJsonErrorResponse } from '#worker/package-invocations/responses.ts'
@@ -127,7 +128,10 @@ async function ackWebhookDeliveryRunHandle(input: {
 				env: input.env,
 				endpoint: delivery.endpoint,
 				enablement: input.enablement,
-			}).catch(() => null)
+			}).catch((error: unknown) => {
+				reportHandledError('build-webhook-enablement-retry-request', error)
+				return null
+			})
 		: null
 	return createRunRecordHandle({
 		env: input.env,
@@ -285,7 +289,8 @@ async function resolveWebhookDeliveryRequest(input: {
 			endpoint: input.endpoint,
 			enablement,
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('resolve-webhook-enablement-request', error)
 		return null
 	}
 }
@@ -396,6 +401,8 @@ type WebhookInvocationInput = {
 	idempotencyKey: string
 	idempotencyParamsHash?: 'ignore'
 	idempotencyHashParams?: Record<string, unknown>
+	/** Aborts the export run when the caller's deadline expires. */
+	signal?: AbortSignal
 	/**
 	 * Ack-queue `deliveryId` (stable across Queue retries). Lets the same
 	 * delivery take over its own dead idempotency claim without waiting the
@@ -455,7 +462,10 @@ export async function dispatchWebhookInvocation(
 		env: input.env,
 		endpoint: input.endpoint,
 		enablement: run,
-	}).catch(() => null)
+	}).catch((error: unknown) => {
+		reportHandledError('build-webhook-enablement-request', error)
+		return null
+	})
 	const response = await invokeWebhookExport(
 		input,
 		run,
@@ -499,6 +509,7 @@ async function invokeWebhookExport(
 			topic: `webhook:${input.packageKodyId}:${input.endpoint.webhookName}`,
 		},
 		executionTarget: { kind: 'webhook', name: input.endpoint.webhookName },
+		...(input.signal ? { signal: input.signal } : {}),
 		...(input.executorTimeoutMs === undefined
 			? {}
 			: { executorTimeoutMs: input.executorTimeoutMs }),

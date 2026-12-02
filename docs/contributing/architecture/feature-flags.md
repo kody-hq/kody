@@ -48,6 +48,12 @@ extended by `0065-experiments-opt-in.sql`:
   rebuild cannot cascade away rollout state; overrides for deleted sources are
   inert.
 
+Every registry entry declares how it ends: `removeWhen` (the issue or metric
+that retires the flag) and/or `reviewBy` (a `YYYY-MM-DD` date). The type
+requires at least one, and `registry.node.test.ts` fails once a `reviewBy` date
+passes, so a lingering flag gets an explicit decision: remove it, or set a new
+date with an updated `removeWhen`.
+
 Removing a flag from the registry breaks the build at every remaining gate site;
 leftover DB rows for removed keys surface as **stale** in the admin UI
 (delete-only via the admin UI or `adminFeatureFlagDeleteStale`;
@@ -137,16 +143,18 @@ Audience values: `everyone` (default) | `experiments_opt_in`.
 
 - **Admin UI**: `/admin/feature-flags` (Start server functions in
   `admin-mutations.ts`), admin-role gated, audited via `logAuditEvent`
-  (`feature_flag_*` actions). Each flag card has an Organization overrides panel
-  (by org handle) next to User overrides.
+  (`feature_flag_*` actions). Flags render in a searchable, filterable
+  `RecordTable` with per-row rollout and metric status indicators; expanding a
+  row opens the global rollout form, metric panel, Organization overrides (by
+  org handle), User overrides, and guarded stale deletion.
 - **MCP capabilities**: `adminFeatureFlagList`, `adminFeatureFlagSet`,
   `adminFeatureFlagOverride`, `adminFeatureFlagOrgOverride` (`{ key, orgId }` or
-  `{ key, orgSlug }` with `enabled` and an optional `note`, or `clear: true`),
-  `adminFeatureFlagDeleteStale({ key, dryRun? })` (deletes a stale key's global
-  row and every user, org, and repo override through the same
-  `deleteStaleFeatureFlagWithAudit` path as the admin UI Delete button; returns
-  per-table counts plus the pre-delete flag) (admin role required, audited,
-  `contextRuns: 'deny'`).
+  `{ key, org }` with `enabled` and an optional `note`, or `clear: true`),
+  [`adminFeatureFlagDeleteStale({ key, dryRun? })`](../../../packages/worker/src/mcp/capabilities/admin/admin-feature-flag-delete-stale.ts).
+  Use `dryRun: true` to count the stale key's global row and user, org, and repo
+  overrides without deleting them. A deletion uses the same audited path as the
+  admin UI. Both return counts per table and the pre-delete flag, if present
+  (admin role required, `contextRuns: 'deny'`).
 - **Client**: evaluated per-request in `loadSessionInfo` (cached per request in
   `request-feature-flags-cache.ts`) and shipped as `session.featureFlags`; gate
   UI with `isFeatureFlagEnabled(session, key)` from
@@ -243,8 +251,18 @@ successMetric: {
 	measure: 'error_rate', // 'event_count' | 'error_rate' | 'avg_duration_ms'
 	goal: 'decrease',
 	hypothesis: 'One human sentence stating why this flag should move it.',
+	// Optional. Same units as the admin comparison measure:
+	// event_count is per-user events in the readout window, error_rate is a
+	// 0-1 rate, avg_duration_ms is milliseconds.
+	target: 0.01,
 }
 ```
+
+When `target` is set, the admin table and expanded editor compare the fair on
+cohort against that target (requiring at least 10 fair on-cohort users) and show
+progress toward it, with the fair off cohort as secondary context. When `target`
+is omitted, the admin UI falls back to comparing the fair on and off cohorts
+(requiring at least 10 users in each).
 
 The field is compile-checked against the closed `UsageEventType` union
 (`packages/worker/universal/usage-event-types.ts`), so a flag can only be judged

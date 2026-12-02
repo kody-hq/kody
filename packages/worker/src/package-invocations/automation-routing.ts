@@ -3,19 +3,15 @@ import {
 	type AutomationExecutionTarget,
 	automationTargetId,
 	buildExecuteInvokePassthroughSource,
-	exportKeyForPath,
 	packageExportSpecifier,
 	resolveAutomationRouting,
 } from '#worker/execution-contexts/automation-settings.ts'
+import {
+	automationExecutionUsesContext,
+	declaredAutomationHandler,
+} from '#worker/execution-contexts/automation-handler.ts'
 import { normalizePackageExportKey } from '#worker/package-registry/manifest.ts'
 import { loadInvokeManifestBySourceId } from './module-artifacts.ts'
-
-type DeclaredAutomation = {
-	found: boolean
-	declared: unknown
-	exportKey: string | null
-	packageName: string
-}
 
 /** The automation as its manifest declares it (cached invoke manifest). */
 export async function loadDeclaredAutomation(input: {
@@ -23,51 +19,22 @@ export async function loadDeclaredAutomation(input: {
 	orgId: string
 	sourceId: string
 	target: Exclude<AutomationExecutionTarget, { kind: 'workflow' }>
-}): Promise<DeclaredAutomation> {
+}) {
 	const { manifest } = await loadInvokeManifestBySourceId({
 		env: input.env,
 		userId: input.orgId,
 		sourceId: input.sourceId,
 	})
-	const exports = manifest.exports ?? {}
-	const packageName = manifest.name
-	switch (input.target.kind) {
-		case 'webhook': {
-			const name = input.target.name
-			const webhook = manifest.kody.webhooks?.find((w) => w.name === name)
-			return {
-				found: Boolean(webhook),
-				declared: webhook?.execution ?? null,
-				exportKey: webhook ? normalizePackageExportKey(webhook.export) : null,
-				packageName,
-			}
-		}
-		case 'subscription': {
-			const subscription = manifest.kody.subscriptions?.[input.target.name]
-			return {
-				found: Boolean(subscription),
-				declared: subscription?.execution ?? null,
-				exportKey: subscription
-					? exportKeyForPath(exports, subscription.handler)
-					: null,
-				packageName,
-			}
-		}
-		case 'job': {
-			const job = manifest.kody.jobs?.[input.target.name]
-			return {
-				found: Boolean(job),
-				declared: job?.execution ?? null,
-				exportKey: job ? exportKeyForPath(exports, job.entry) : null,
-				packageName,
-			}
-		}
+	return {
+		...declaredAutomationHandler(manifest, input.target),
+		packageName: manifest.name,
 	}
 }
 
 /**
- * Execution setting for a declared package automation: the API/UI override,
- * else the manifest's `execution`. Null runs on Kody cloud as before.
+ * Execution routing for a declared package automation: the API/UI override,
+ * else the manifest's `execution`, else unset (follows the acting person's
+ * chain). Returns null only for an explicit `{ context: "cloud" }` pin.
  */
 export async function resolvePackageAutomationRouting(input: {
 	env: Env
@@ -77,6 +44,7 @@ export async function resolvePackageAutomationRouting(input: {
 	target: AutomationExecutionTarget
 }): Promise<AutomationRouting | null> {
 	if (input.target.kind === 'workflow') {
+		if (!automationExecutionUsesContext(input.target.execution)) return null
 		const { manifest } = await loadInvokeManifestBySourceId({
 			env: input.env,
 			userId: input.orgId,
@@ -85,6 +53,7 @@ export async function resolvePackageAutomationRouting(input: {
 		return {
 			setting: input.target.execution,
 			needsResult: true,
+			packageName: manifest.name,
 			contextCode: buildExecuteInvokePassthroughSource(
 				packageExportSpecifier(
 					manifest.name,
@@ -112,5 +81,7 @@ export async function resolvePackageAutomationRouting(input: {
 		declared: declared.declared,
 		packageName: declared.packageName,
 		exportKey: declared.exportKey,
+		handlerPath: declared.handlerPath,
+		name: input.target.name,
 	})
 }

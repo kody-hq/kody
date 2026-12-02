@@ -1,6 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { useContext } from 'react'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import type { CommentAnchor } from '#universal/file-collaboration.ts'
 import { FileAnchorContext } from './file-anchor-context.ts'
 import { CommentIcon } from './file-comments.tsx'
@@ -27,6 +27,7 @@ export function FileAnchorMarker({
 	if (!threads.length) return null
 	const active = threads.findIndex((thread) => thread.id === context.activeId)
 	return (
+		// oxlint-disable-next-line kody-custom/prefer-shared-button -- comment pin overlaid on file content
 		<button
 			type="button"
 			data-file-anchor-thread={threads.map((thread) => thread.id).join(' ')}
@@ -46,7 +47,7 @@ export function FileAnchorMarker({
 			css={{
 				display: 'inline-flex',
 				alignItems: 'center',
-				gap: 3,
+				gap: spacing.xs,
 				verticalAlign: 'middle',
 				marginInlineStart: imagePin ? 0 : 4,
 				padding: imagePin ? 0 : 3,

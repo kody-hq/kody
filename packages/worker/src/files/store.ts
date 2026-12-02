@@ -1,10 +1,14 @@
+import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { FileAssetSettings } from '#universal/file-assets.ts'
 import { allStorageRows } from './storage-pages.ts'
 import { providerObjectStore, storageEndpoint } from './object-storage.ts'
 import {
 	type FileStorageConfig,
 	fileStorageConfigSchema,
+	fileStorageQuotaError,
 } from '#universal/file-storage.ts'
+import { readFileStorageQuota } from './quota.ts'
 import { FileCatalog } from './catalog.ts'
 import { fileRoomRpc } from './room.ts'
 import { fileBlobPrefix, fileBlobKey as blobKey } from './object-keys.ts'
@@ -29,6 +33,10 @@ import {
 	fileNameSchema,
 	fileMetadataSchema,
 } from '#universal/files.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 type StoredFile = FileMetadata & {
 	lastOperationFingerprint?: string
@@ -50,6 +58,7 @@ export type FileStoreRpc = Pick<
 	FileStore,
 	| 'objectProvider'
 	| 'storageStatus'
+	| 'storageUsage'
 	| 'configureStorage'
 	| 'history'
 	| 'revision'
@@ -146,6 +155,19 @@ export class FileStore extends DurableObject<Env> {
 	}
 	private async objects(ownerId: OwnerId, id?: string) {
 		return providerObjectStore(this.env, ownerId, await this.provider(id))
+	}
+	async storageUsage(ownerId: OwnerId) {
+		await this.scope(ownerId)
+		const { includedBytes } = await readFileStorageQuota(
+			this.env.APP_DB,
+			Number(this.env.FILES_INCLUDED_BYTES ?? 0),
+			ownerId,
+		)
+		return {
+			includedBytes,
+			usedBytes: this.catalog().usedBytes(),
+			external: Boolean(await this.ctx.storage.get('active-provider')),
+		}
 	}
 	async storageStatus(ownerId: OwnerId) {
 		await this.scope(ownerId)
@@ -357,14 +379,18 @@ export class FileStore extends DurableObject<Env> {
 					total + (key === `reservation:${input.fileId}` ? 0 : bytes),
 				0,
 			)
+			const { includedBytes } = await readFileStorageQuota(
+				this.env.APP_DB,
+				input.maxBytes,
+				input.ownerId,
+			)
 			if (
 				!Number.isSafeInteger(input.bytes) ||
 				input.bytes < 0 ||
-				!Number.isSafeInteger(input.maxBytes) ||
-				input.maxBytes <= 0 ||
-				used + other + pendingBytes + input.bytes > input.maxBytes
+				includedBytes <= 0 ||
+				used + other + pendingBytes + input.bytes > includedBytes
 			)
-				throw new Error('This workspace has reached its storage allowance.')
+				throw new Error(fileStorageQuotaError)
 			await this.ctx.storage.put({
 				[`reservation:${input.fileId}`]: input.bytes,
 				[`reservation-provider:${input.fileId}`]: null,
@@ -575,30 +601,35 @@ export class FileStore extends DurableObject<Env> {
 				throw new Error(
 					'Too many incomplete uploads. Retry an existing upload or delete its file.',
 				)
-			const reservations = await this.ctx.storage.list<number>({
-				prefix: 'reservation:',
-			})
-			const reserved = Array.from(reservations.entries()).reduce(
-				(total, [key, bytes]) =>
-					total + (key === `reservation:${input.fileId}` ? 0 : bytes),
-				0,
-			)
-			const used =
-				reserved +
-				this.catalog().usedBytes() +
-				Array.from(pending.values()).reduce(
-					(total, item) => total + (item.storageId ? 0 : item.bytes),
-					0,
-				)
-			if (
-				!storageId &&
-				(!Number.isSafeInteger(input.maxBytes) ||
-					input.maxBytes <= 0 ||
-					used + (intent ? 0 : retainedBytes) > input.maxBytes)
-			)
-				throw new Error(
-					'This workspace has reached its included file storage limit.',
-				)
+			if (!storageId && !intent) {
+				const reservations = await this.ctx.storage.list<number>({
+					prefix: 'reservation:',
+				})
+				const reservationKey = `reservation:${input.fileId}`
+				const checkpointReserved =
+					input.collaborationState &&
+					reservedProvider === null &&
+					(reservations.get(reservationKey) ?? 0) >= retainedBytes
+				if (!checkpointReserved) {
+					const { includedBytes } = await readFileStorageQuota(
+						this.env.APP_DB,
+						input.maxBytes,
+						input.ownerId,
+					)
+					const used =
+						this.catalog().usedBytes() +
+						Array.from(reservations.values()).reduce(
+							(total, bytes) => total + bytes,
+							0,
+						) +
+						Array.from(pending.values()).reduce(
+							(total, item) => total + (item.storageId ? 0 : item.bytes),
+							0,
+						)
+					if (includedBytes <= 0 || used + retainedBytes > includedBytes)
+						throw new Error(fileStorageQuotaError)
+				}
+			}
 			const now = new Date().toISOString()
 			file ??= {
 				id: input.fileId,
@@ -860,12 +891,19 @@ export class FileStore extends DurableObject<Env> {
 		})
 		if (result.removed) {
 			try {
-				await fileRoomRpc(this.env, ownerId, fileId).purge(ownerId, fileId)
+				await withDeadline(
+					{
+						label: 'file_room.purge',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => fileRoomRpc(this.env, ownerId, fileId).purge(ownerId, fileId),
+				)
 				await this.ctx.storage.delete([
 					`delete-room:${fileId}`,
 					`room:${fileId}`,
 				])
-			} catch {
+			} catch (error) {
+				reportHandledError('file-store-remove-purge-room', error)
 				await this.ctx.storage.setAlarm(Date.now() + 5000)
 			}
 		}
@@ -951,9 +989,16 @@ export class FileStore extends DurableObject<Env> {
 			files
 				.filter((file) => file.collaboration)
 				.map((file) =>
-					fileRoomRpc(this.env, ownerId, file.id).exportMetadata(
-						ownerId,
-						file.id,
+					withDeadline(
+						{
+							label: 'file_room.export_metadata',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() =>
+							fileRoomRpc(this.env, ownerId, file.id).exportMetadata(
+								ownerId,
+								file.id,
+							),
 					),
 				),
 		)
@@ -992,7 +1037,8 @@ export class FileStore extends DurableObject<Env> {
 		if (!owner) return
 		try {
 			await this.cleanupStorageProbes(owner)
-		} catch {
+		} catch (error) {
+			reportConsumerWarning('file-store-alarm-probe-cleanup-failed', { error })
 			await this.ctx.storage.setAlarm(Date.now() + 5000)
 		}
 		const pending = await this.ctx.storage.list<boolean>({
@@ -1001,9 +1047,19 @@ export class FileStore extends DurableObject<Env> {
 		for (const key of pending.keys()) {
 			const fileId = key.slice('delete-room:'.length)
 			try {
-				await fileRoomRpc(this.env, owner, fileId).purge(owner, fileId)
+				await withDeadline(
+					{
+						label: 'file_room.purge',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => fileRoomRpc(this.env, owner, fileId).purge(owner, fileId),
+				)
 				await this.ctx.storage.delete([key, `room:${fileId}`])
-			} catch {
+			} catch (error) {
+				reportConsumerWarning('file-store-alarm-room-purge-failed', {
+					fileId,
+					error,
+				})
 				await this.ctx.storage.setAlarm(Date.now() + 5000)
 			}
 		}
@@ -1022,7 +1078,13 @@ export class FileStore extends DurableObject<Env> {
 		// Keep the recovery index until every room has been purged. Never hold the
 		// catalog lock while a room may still be awaiting its catalog checkpoint.
 		for (const fileId of ids)
-			await fileRoomRpc(this.env, ownerId, fileId).purge(ownerId, fileId)
+			await withDeadline(
+				{
+					label: 'file_room.purge',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => fileRoomRpc(this.env, ownerId, fileId).purge(ownerId, fileId),
+			)
 		return this.serial(async () => {
 			await this.deleteExternalObjects(ownerId)
 			await this.deletePrefix(fileBlobPrefix(ownerId))

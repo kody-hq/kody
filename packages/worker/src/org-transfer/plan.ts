@@ -110,6 +110,7 @@ const movedTables: ReadonlyArray<OrgTransferMovedTable> = [
 	'package_app_cookie_warnings',
 	// Kept empty: requests for moved packages are orphan-deleted.
 	'package_approval_requests',
+	'package_merge_requests',
 	'user_repos',
 	'entity_sources',
 	'published_bundle_artifacts',
@@ -702,6 +703,18 @@ export function planOrgTransfer(
 			text(row, 'id'),
 			packageIds.has(text(row, 'package_id'))
 				? 'approval request is addressed to the source owner'
+				: 'package no longer exists',
+			'delete',
+		)
+	}
+
+	for (const row of source.package_merge_requests) {
+		orphan(
+			'package_merge_requests',
+			row,
+			text(row, 'id'),
+			packageIds.has(text(row, 'package_id'))
+				? 'merge request is addressed to the source owner'
 				: 'package no longer exists',
 			'delete',
 		)

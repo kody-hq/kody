@@ -1,0 +1,638 @@
+/**
+ * The hidden profile a package app acts as (ADR 0104). Every app acts as one
+ * profile in its owning org, derived from its publisher: the profile's acting
+ * person is the publisher, so it never reaches more than the publisher holds
+ * live. Nobody picks or sees it. Publish keeps its grants equal to what the
+ * published version needs, and only from a clean static scan of that commit;
+ * nothing is ever granted from what a run did.
+ */
+import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
+import {
+	personIdFromStored,
+	type OwnerId,
+} from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	checkOrgWide,
+	checkPermission,
+	computeEffectivePermissions,
+	surfacePermissionList,
+	type EffectivePermissions,
+	type OrgResource,
+	type SurfacePermission,
+} from '#worker/authorization/authorize.ts'
+import { McpCallerError } from '#worker/mcp/caller-error.ts'
+import { getActiveStableUserRolesAndPermissions } from '#worker/identity/permissions-db.ts'
+import {
+	type RoleName,
+	roleNames,
+	userHasRole,
+} from '#universal/permissions.ts'
+import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
+import type { CapabilitySetEntry } from '#worker/package-capabilities/capability-set.ts'
+import {
+	isProfileOrgLevelPermission,
+	type ProfileGrantResourceType,
+	type ProfileRow,
+	type RequestedProfileGrant,
+} from '#worker/profiles/rules.ts'
+import { loadProfileChain, loadProfileGrants } from '#worker/profiles/store.ts'
+import { deriveRequestContext } from '#worker/request-context/request-context.ts'
+
+/** One grant the app's profile needs, with what to call it in errors. */
+export type PackageAppProfileNeed = RequestedProfileGrant & {
+	orgId: string
+	label: string
+	/**
+	 * Org-level needs come from a capability's surface permission: any one of
+	 * these alternatives is enough.
+	 */
+	alternatives?: ReadonlyArray<OrgPermission>
+}
+
+function credentialPermission(kind: string | undefined): OrgPermission {
+	return kind === 'oauth' || kind === 'mcp' ? 'integration:use' : 'secret:use'
+}
+
+/**
+ * What the version needs, from the clean scan and its capability set: the
+ * surface permission of each capability it calls (declared names stay the
+ * outer cap at run time), the credentials and package storage its capability
+ * set reaches, and the packages it imports.
+ */
+export function packageAppProfileNeeds(input: {
+	orgId: string
+	packageId: string
+	capabilities: ReadonlyArray<string>
+	surfacePermissionOf: (name: string) => SurfacePermission | null
+	capabilityEntries: ReadonlyArray<CapabilitySetEntry>
+	importedPackages: ReadonlyArray<{ packageId: string; label: string }>
+}): Array<PackageAppProfileNeed> {
+	const needs: Array<PackageAppProfileNeed> = []
+	for (const name of input.capabilities) {
+		const surface = input.surfacePermissionOf(name)
+		if (!surface) continue
+		const alternatives = surfacePermissionList(surface)
+		const [first] = alternatives
+		if (!first) continue
+		needs.push({
+			resourceType: 'org',
+			resourceId: input.orgId,
+			orgId: input.orgId,
+			permissions: [first],
+			label: `\`${name}\``,
+			alternatives,
+		})
+	}
+	for (const entry of input.capabilityEntries) {
+		if (entry.kind === 'credential' && entry.credentialId) {
+			needs.push({
+				resourceType: 'credential',
+				resourceId: entry.credentialId,
+				orgId: input.orgId,
+				permissions: [credentialPermission(entry.credentialKind)],
+				label: `credential "${entry.name ?? entry.credentialId}"`,
+			})
+		}
+		if (entry.kind === 'storage' && entry.storageId) {
+			needs.push({
+				resourceType: 'package',
+				resourceId: entry.storageId,
+				orgId: input.orgId,
+				permissions:
+					entry.storageAccess === 'read'
+						? ['package:read']
+						: ['package:read', 'package:write'],
+				label: `storage of package ${entry.storageId}`,
+			})
+		}
+	}
+	for (const imported of input.importedPackages) {
+		if (imported.packageId === input.packageId) continue
+		needs.push({
+			resourceType: 'package',
+			resourceId: imported.packageId,
+			orgId: input.orgId,
+			permissions: ['package:execute'],
+			label: `package ${imported.label}`,
+		})
+	}
+	return needs
+}
+
+export type PackageAppProfileMissing = {
+	label: string
+	permission: OrgPermission | `${RoleName} site role`
+}
+
+/**
+ * Resolves each need against what the publisher holds live: the grants the
+ * profile gets (merged per resource), what the publisher lacks, and the
+ * capabilities a profile cannot hold at all. A capability whose surface
+ * permission a concrete grant already covers needs nothing more (a profile
+ * passes an org-wide surface check through any concrete grant of that
+ * permission). Otherwise it gets an org-level grant only from the profile
+ * org-level allowlist (ADR 0092); anything wider stays ungranted, so the call
+ * is denied at run time.
+ */
+export function resolvePackageAppProfileNeeds(input: {
+	needs: ReadonlyArray<PackageAppProfileNeed>
+	publisherAccess: EffectivePermissions
+}): {
+	grants: Array<RequestedProfileGrant>
+	missing: Array<PackageAppProfileMissing>
+	ungranted: Array<string>
+} {
+	const byResource = new Map<
+		string,
+		{
+			type: ProfileGrantResourceType
+			id: string
+			permissions: Set<OrgPermission>
+		}
+	>()
+	const missing: Array<PackageAppProfileMissing> = []
+	const ungranted: Array<string> = []
+	const concretePermissions = new Set<OrgPermission>()
+	const add = (
+		type: ProfileGrantResourceType,
+		id: string,
+		permission: OrgPermission,
+	) => {
+		const key = `${type}:${id}`
+		const entry = byResource.get(key) ?? { type, id, permissions: new Set() }
+		entry.permissions.add(permission)
+		byResource.set(key, entry)
+		if (type !== 'org') concretePermissions.add(permission)
+	}
+	for (const need of input.needs) {
+		if (need.resourceType === 'org') continue
+		const resource = {
+			type: need.resourceType,
+			id: need.resourceId,
+			orgId: need.orgId as OwnerId,
+			label: need.label,
+		} as OrgResource
+		for (const permission of need.permissions) {
+			if (
+				checkPermission(input.publisherAccess, permission, resource).allowed
+			) {
+				add(need.resourceType, need.resourceId, permission)
+			} else {
+				missing.push({ label: need.label, permission })
+			}
+		}
+	}
+	for (const need of input.needs) {
+		if (need.resourceType !== 'org') continue
+		const alternatives = need.alternatives ?? need.permissions
+		if (
+			alternatives.some((permission) => concretePermissions.has(permission))
+		) {
+			continue
+		}
+		const allowed = alternatives.filter(isProfileOrgLevelPermission)
+		if (allowed.length === 0) {
+			ungranted.push(need.label)
+			continue
+		}
+		const held = allowed.filter(
+			(permission) => checkOrgWide(input.publisherAccess, permission).allowed,
+		)
+		if (held.length === 0) {
+			missing.push({ label: need.label, permission: allowed[0]! })
+			continue
+		}
+		for (const permission of held) add('org', need.resourceId, permission)
+	}
+	return {
+		grants: [...byResource.values()].map((entry) => ({
+			resourceType: entry.type,
+			resourceId: entry.id,
+			permissions: [...entry.permissions].sort(),
+		})),
+		missing,
+		ungranted,
+	}
+}
+
+/** Each permission of `grants` that `access` does not hold live. */
+export function packageAppProfileGrantsMissing(input: {
+	orgId: string
+	grants: ReadonlyArray<RequestedProfileGrant>
+	access: EffectivePermissions
+	labelPrefix?: string
+}): Array<PackageAppProfileMissing> {
+	const missing: Array<PackageAppProfileMissing> = []
+	for (const grant of input.grants) {
+		const label = `${input.labelPrefix ?? ''}${grant.resourceType} ${grant.resourceId}`
+		for (const permission of grant.permissions) {
+			const allowed =
+				grant.resourceType === 'org'
+					? checkOrgWide(input.access, permission).allowed
+					: checkPermission(input.access, permission, {
+							type: grant.resourceType,
+							id: grant.resourceId,
+							orgId: input.orgId as OwnerId,
+							label,
+						} as OrgResource).allowed
+			if (!allowed) missing.push({ label, permission })
+		}
+	}
+	return missing
+}
+
+export class PackageAppProfileGrantsMissingError extends McpCallerError {
+	readonly missing: Array<PackageAppProfileMissing>
+	constructor(input: { missing: Array<PackageAppProfileMissing> }) {
+		const lines = input.missing.map(
+			(item) => `- ${item.permission} for ${item.label}`,
+		)
+		super(
+			[
+				'This app version needs access its publisher (you) does not have, so it was not published:',
+				...lines,
+				'Ask an owner of this org to give that access to the publisher, or remove what needs it, then publish again.',
+			].join('\n'),
+		)
+		this.name = 'PackageAppProfileGrantsMissingError'
+		this.missing = input.missing
+	}
+}
+
+/** The publisher's request in the owning org, or null when they cannot act there. */
+export async function loadPublisherRequest(input: {
+	db: D1Database
+	orgId: string
+	publisherId: string
+	username?: string
+}) {
+	const binding = await loadOrgBindingForOrg(
+		input.db,
+		input.publisherId,
+		input.orgId,
+	)
+	if (!binding?.role) return null
+	return deriveRequestContext({
+		user: {
+			userId: personIdFromStored(input.publisherId),
+			username: input.username,
+		},
+		source: { kind: 'package-app' },
+		orgBinding: binding,
+	})
+}
+
+export async function loadPublisherAccess(input: {
+	env: Env
+	orgId: string
+	publisherId: string
+}) {
+	const request = await loadPublisherRequest({
+		db: input.env.APP_DB,
+		orgId: input.orgId,
+		publisherId: input.publisherId,
+	})
+	if (!request) return null
+	return await computeEffectivePermissions({ env: input.env, request })
+}
+
+const profileInsertColumns = `id, org_id, owner_kind, acting_user_id, parent_profile_id, name,
+	depth, expires_at, revoked_at, revoked_by_user_id, created_by_user_id,
+	created_by_profile_id, created_at, updated_at, package_app_id`
+
+/**
+ * The app's live profile for `publisherId`, created when missing. A profile
+ * of an earlier publisher is revoked, so a new publisher never inherits
+ * grants someone else's access backed.
+ */
+export async function ensurePackageAppProfile(input: {
+	db: D1Database
+	orgId: string
+	packageId: string
+	publisherId: string
+	now: string
+}): Promise<{ profileId: string; created: boolean }> {
+	const { db } = input
+	const live = await db
+		.prepare(
+			`SELECT id, acting_user_id, org_id FROM profiles
+			 WHERE package_app_id = ? AND revoked_at IS NULL`,
+		)
+		.bind(input.packageId)
+		.first<{ id: string; acting_user_id: string; org_id: string }>()
+	if (
+		live &&
+		live.acting_user_id === input.publisherId &&
+		live.org_id === input.orgId
+	) {
+		await setAuthorityProfile(db, input, live.id)
+		return { profileId: live.id, created: false }
+	}
+	const profileId = `prf_${crypto.randomUUID().replaceAll('-', '')}`
+	const statements: Array<D1PreparedStatement> = []
+	if (live) {
+		statements.push(
+			db
+				.prepare(
+					`UPDATE profiles SET revoked_at = ?, revoked_by_user_id = ?, updated_at = ?
+					 WHERE id = ? AND revoked_at IS NULL`,
+				)
+				.bind(input.now, input.publisherId, input.now, live.id),
+		)
+	}
+	statements.push(
+		db
+			.prepare(
+				`INSERT INTO profiles (${profileInsertColumns})
+				 VALUES (?, ?, 'person', ?, NULL, ?, 1, NULL, NULL, NULL, ?, NULL, ?, ?, ?)`,
+			)
+			.bind(
+				profileId,
+				input.orgId,
+				input.publisherId,
+				`app ${input.packageId} ${input.now}`,
+				input.publisherId,
+				input.now,
+				input.now,
+				input.packageId,
+			),
+	)
+	await db.batch(statements)
+	await setAuthorityProfile(db, input, profileId)
+	return { profileId, created: true }
+}
+
+async function setAuthorityProfile(
+	db: D1Database,
+	input: { orgId: string; packageId: string; now: string },
+	profileId: string,
+) {
+	await db
+		.prepare(
+			`INSERT INTO package_app_authority (package_id, owner_id, profile_id, updated_at)
+			 VALUES (?, ?, ?, ?)
+			 ON CONFLICT(package_id) DO UPDATE SET
+				owner_id = excluded.owner_id,
+				profile_id = excluded.profile_id,
+				updated_at = excluded.updated_at`,
+		)
+		.bind(input.packageId, input.orgId, profileId, input.now)
+		.run()
+}
+
+/**
+ * Replace the profile's grants with `grants`. Returns what was added (a
+ * permission on a resource the profile did not hold), for the audit.
+ */
+/**
+ * The grants the app's profile needs for `commit`, kept for its capability
+ * fingerprint and for an owner approval to apply.
+ */
+export async function recordPackageAppProfileGrantNeeds(input: {
+	db: D1Database
+	orgId: string
+	packageId: string
+	commit: string
+	grants: ReadonlyArray<RequestedProfileGrant>
+	siteRole: RoleName | null
+}) {
+	await input.db
+		.prepare(
+			`UPDATE package_app_authority
+			 SET profile_grants_commit = ?, profile_grants_json = ?, profile_site_role = ?
+			 WHERE package_id = ? AND owner_id = ?`,
+		)
+		.bind(
+			input.commit,
+			JSON.stringify(input.grants),
+			input.siteRole,
+			input.packageId,
+			input.orgId,
+		)
+		.run()
+}
+
+/** The site role recorded for `commit` beside its grant needs, if any. */
+export async function loadPackageAppProfileSiteRoleNeed(input: {
+	db: D1Database
+	orgId: string
+	packageId: string
+	commit: string
+}): Promise<RoleName | null> {
+	const row = await input.db
+		.prepare(
+			`SELECT profile_grants_commit, profile_site_role
+			 FROM package_app_authority WHERE package_id = ? AND owner_id = ?`,
+		)
+		.bind(input.packageId, input.orgId)
+		.first<{
+			profile_grants_commit: string | null
+			profile_site_role: string | null
+		}>()
+	if (row?.profile_grants_commit !== input.commit) return null
+	const role = row.profile_site_role
+	return role && roleNames.includes(role as RoleName)
+		? (role as RoleName)
+		: null
+}
+
+/** Whether `personId` holds the site `role` in D1 right now. */
+export async function holdsSiteRoleLive(
+	db: D1Database,
+	personId: string,
+	role: RoleName,
+) {
+	const access = await getActiveStableUserRolesAndPermissions(db, personId)
+	return Boolean(access && userHasRole(access, role))
+}
+
+/** Set the app profile's site-role grant; null clears it. */
+export async function setPackageAppProfileSiteRole(input: {
+	db: D1Database
+	orgId: string
+	profileId: string
+	siteRole: RoleName | null
+	now: string
+}) {
+	await input.db
+		.prepare(
+			`UPDATE profiles SET site_role = ?, updated_at = ?
+			 WHERE id = ? AND org_id = ? AND package_app_id IS NOT NULL`,
+		)
+		.bind(input.siteRole, input.now, input.profileId, input.orgId)
+		.run()
+}
+
+/** Record that the app profile's grants were just set, settling earlier denials. */
+export async function markPackageAppProfileGrantsApplied(input: {
+	db: D1Database
+	orgId: string
+	packageId: string
+	now: string
+}) {
+	await input.db
+		.prepare(
+			`UPDATE package_app_authority SET profile_grants_applied_at = ?
+			 WHERE package_id = ? AND owner_id = ?`,
+		)
+		.bind(input.now, input.packageId, input.orgId)
+		.run()
+}
+
+/** The grants recorded for `commit`, or null when none were recorded for it. */
+/**
+ * Package ids whose storage grant holds `package:read` without
+ * `package:write`: the app version may read those buckets but not write them.
+ */
+export function readOnlyPackageStorageIdsOf(
+	grants: ReadonlyArray<RequestedProfileGrant>,
+): Array<string> {
+	return grants.flatMap((grant) =>
+		grant.resourceType === 'package' &&
+		grant.permissions.includes('package:read') &&
+		!grant.permissions.includes('package:write')
+			? [grant.resourceId]
+			: [],
+	)
+}
+
+export async function loadPackageAppProfileGrantNeeds(input: {
+	db: D1Database
+	orgId: string
+	packageId: string
+	commit: string
+}): Promise<Array<RequestedProfileGrant> | null> {
+	const row = await input.db
+		.prepare(
+			`SELECT profile_grants_commit, profile_grants_json
+			 FROM package_app_authority WHERE package_id = ? AND owner_id = ?`,
+		)
+		.bind(input.packageId, input.orgId)
+		.first<{
+			profile_grants_commit: string | null
+			profile_grants_json: string | null
+		}>()
+	if (row?.profile_grants_commit !== input.commit || !row.profile_grants_json) {
+		return null
+	}
+	const parsed: unknown = JSON.parse(row.profile_grants_json)
+	return Array.isArray(parsed) ? (parsed as Array<RequestedProfileGrant>) : null
+}
+
+export async function replacePackageAppProfileGrants(input: {
+	db: D1Database
+	orgId: string
+	profileId: string
+	publisherId: string
+	grants: ReadonlyArray<RequestedProfileGrant>
+	now: string
+}): Promise<Array<RequestedProfileGrant>> {
+	const { db } = input
+	const current =
+		(
+			await loadProfileGrants(db, {
+				orgId: input.orgId,
+				profileIds: [input.profileId],
+			})
+		).get(input.profileId) ?? []
+	const held = new Map<string, Set<string>>()
+	for (const grant of current) {
+		const key = `${grant.resourceType}:${grant.resourceId}`
+		const set = held.get(key) ?? new Set<string>()
+		for (const permission of grant.permissions) set.add(permission)
+		held.set(key, set)
+	}
+	const added: Array<RequestedProfileGrant> = []
+	for (const grant of input.grants) {
+		const have = held.get(`${grant.resourceType}:${grant.resourceId}`)
+		const fresh = grant.permissions.filter(
+			(permission) => !have?.has(permission),
+		)
+		if (fresh.length > 0) added.push({ ...grant, permissions: fresh })
+	}
+	const statements: Array<D1PreparedStatement> = [
+		db
+			.prepare(
+				`UPDATE grants SET deleted_at = ?, updated_at = ?
+				 WHERE org_id = ? AND subject_type = 'profile' AND subject_id = ?
+				   AND deleted_at IS NULL`,
+			)
+			.bind(input.now, input.now, input.orgId, input.profileId),
+	]
+	for (const grant of input.grants) {
+		const grantId = `grant_${crypto.randomUUID()}`
+		statements.push(
+			db
+				.prepare(
+					`INSERT INTO grants (
+						id, org_id, resource_type, resource_id, subject_type, subject_id,
+						preset, created_by_user_id, created_at, updated_at, origin, expires_at
+					) VALUES (?, ?, ?, ?, 'profile', ?, NULL, ?, ?, ?, 'manual', NULL)`,
+				)
+				.bind(
+					grantId,
+					input.orgId,
+					grant.resourceType,
+					grant.resourceId,
+					input.profileId,
+					input.publisherId,
+					input.now,
+					input.now,
+				),
+			...grant.permissions.map((permission) =>
+				db
+					.prepare(
+						`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)`,
+					)
+					.bind(grantId, permission),
+			),
+		)
+	}
+	await db.batch(statements)
+	return added
+}
+
+export type PackageAppProfileState =
+	| { status: 'ready'; profileId: string; chain: Array<string> }
+	| { status: 'unavailable' }
+
+/**
+ * The live profile an app acts as for `publisherId`: recorded on the app,
+ * marked for this package, in the owning org, acting for the publisher, and
+ * neither revoked nor expired. Anything else is unavailable, never a person.
+ */
+export async function loadPackageAppProfile(input: {
+	db: D1Database
+	orgId: string
+	packageId: string
+	publisherId: string
+	now?: string
+}): Promise<PackageAppProfileState> {
+	const row = await input.db
+		.prepare(
+			`SELECT profile_id FROM package_app_authority
+			 WHERE package_id = ? AND owner_id = ?`,
+		)
+		.bind(input.packageId, input.orgId)
+		.first<{ profile_id: string | null }>()
+	const profileId = row?.profile_id?.trim()
+	if (!profileId) return { status: 'unavailable' }
+	const chain: Array<ProfileRow> = await loadProfileChain(input.db, {
+		orgId: input.orgId,
+		profileId,
+	})
+	const self = chain.at(-1)
+	const now = input.now ?? new Date().toISOString()
+	if (
+		chain.length !== 1 ||
+		!self ||
+		self.id !== profileId ||
+		self.package_app_id !== input.packageId ||
+		self.acting_user_id !== input.publisherId ||
+		self.revoked_at ||
+		(self.expires_at && self.expires_at <= now)
+	) {
+		return { status: 'unavailable' }
+	}
+	return { status: 'ready', profileId, chain: [profileId] }
+}

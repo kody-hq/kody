@@ -269,7 +269,7 @@ const mutedLineCss = {
 const inlineIconCss = {
 	display: 'inline-flex',
 	flexShrink: 0,
-	marginTop: '0.15em',
+	marginTop: spacing.xs,
 }
 const connectedCss = {
 	display: 'grid',

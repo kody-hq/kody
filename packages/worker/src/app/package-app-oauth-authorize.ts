@@ -1,6 +1,8 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { escapeHtml } from '@kody-internal/shared/escape-html.ts'
 import {
 	buildPackageAppOpenPath,
+	buildPackageAppSubdomainPath,
 	resolveHostedPackageAppUrl,
 } from '@kody-internal/shared/public-urls.ts'
 import { destroyAuthCookie, isSecureRequest } from '#app/auth-session.ts'
@@ -30,10 +32,8 @@ import {
 	type PackageAppOauthScope,
 } from '#app/package-app-oauth-scopes.ts'
 import { resolvePackageAppOrgOwnerByHandle } from '#app/package-app-owner.ts'
-import {
-	buildPackageAppRunConsentUrl,
-	needsPackageAppRunConsentForPerson,
-} from '#app/package-app-run-consent.ts'
+import { needsPackageAppRunConsentForPerson } from '#app/package-app-run-consent.ts'
+import { buildPackageAppRunConsentUrl } from '#worker/app-visit/run-consent-url.ts'
 import { viewerCanExecutePackageApp } from '#app/package-viewer-access.ts'
 import {
 	redirectToLogin,
@@ -48,11 +48,15 @@ import {
 } from '#universal/package-app-oauth-paths.ts'
 import { isCredentialKind } from '#universal/credential-contracts.ts'
 import { credentialKindLabel } from '#universal/credentials-list.ts'
-import { getAppBaseUrl, getPackageAppBaseUrl } from '#worker/app-base-url.ts'
+import {
+	getAppBaseUrl,
+	getPackageAppBaseUrl,
+	parsePackageAppRequestHost,
+} from '#worker/app-base-url.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { formatUserCode } from '#worker/oauth-device/device-grant.ts'
 import {
@@ -182,6 +186,11 @@ async function shouldSkipConsent(input: {
  * Ends a sign-in that cannot finish here. Retry starts over on the app host,
  * which mints fresh PKCE state.
  */
+function isOwnerHost(input: { env: Env; url: URL; username: string }) {
+	const host = parsePackageAppRequestHost({ env: input.env, url: input.url })
+	return host?.kind === 'user-subdomain' && host.username === input.username
+}
+
 async function renderPackageAppSignInError(input: {
 	env: Env
 	request: Request
@@ -208,6 +217,16 @@ async function renderPackageAppSignInError(input: {
 	)
 	if (app.origin === retry.origin) {
 		retry.searchParams.set('return_to', app.pathname)
+	} else if (
+		input.kodyId !== input.orgUsername &&
+		isOwnerHost({ env: input.env, url: retry, username: input.orgUsername })
+	) {
+		// The owner host serves this app at its path address, not at `/`.
+		// Remove when: the package-app path address cutover has passed and owner-host OAuth callbacks stay at zero.
+		retry.searchParams.set(
+			'return_to',
+			buildPackageAppSubdomainPath({ kodyId: input.kodyId }),
+		)
 	}
 	const href = escapeHtml(retry.toString())
 	const headers = new Headers({
@@ -333,7 +352,8 @@ export async function loadConsentPackageMeta(input: {
 				})
 			}
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('load-consent-package-meta', error)
 		// Consent still renders when package metadata tables are unavailable.
 	}
 	return { packageName, publisherDisplayName, iconUrl, internetVisible }
@@ -374,7 +394,8 @@ async function loadConsentBilling(input: {
 			payer: 'visitor-org',
 			orgSlug: personal.org.slug ?? input.viewerUsername,
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('load-consent-billing', error)
 		return { payer: 'publisher' }
 	}
 }
@@ -748,7 +769,7 @@ function logDeviceDecision(input: {
 	denied?: boolean
 }) {
 	const ok = input.approved ?? input.denied ?? false
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'oauth',
 		action: 'device_verify',

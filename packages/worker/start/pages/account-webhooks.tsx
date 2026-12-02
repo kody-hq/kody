@@ -15,7 +15,7 @@ import {
 	webhooksDocHref,
 } from '#client/routes/webhooks-shared.ts'
 import type { AccountWebhooksLoaderData } from '#universal/loader-data.ts'
-import { colors, spacing } from '#universal/styles/tokens.ts'
+import { colors } from '#universal/styles/tokens.ts'
 
 const clampedCellCss = recordCellClamp(28)
 
@@ -58,8 +58,8 @@ export function AccountWebhooksPage({
 						{ key: 'name', label: 'Webhook', primary: true },
 						{ key: 'package', label: 'Package' },
 						{ key: 'status', label: 'Status' },
-						{ key: 'mode', label: 'Mode', drop: 2 },
-						{ key: 'verification', label: 'Verification', drop: 1 },
+						{ key: 'mode', label: 'Mode' },
+						{ key: 'verification', label: 'Verification' },
 					]}
 					rows={webhooks.map((webhook) => ({
 						id: webhook.id,
@@ -91,7 +91,7 @@ export function AccountWebhooksPage({
 			}
 
 			{
-				<p css={{ color: colors.textMuted, margin: `${spacing.md} 0 0` }}>
+				<p css={{ color: colors.textMuted, margin: 0 }}>
 					Webhooks are declared in <code>package.json#kody.webhooks</code>; each
 					name binds one export and its URL is managed from the owning package's
 					settings.{' '}

@@ -62,6 +62,9 @@ import {
 	asCallerFacingBodyFillError,
 	expandAsPackageAppAuthority,
 } from '#mcp/secrets/legacy-placeholder-gateway.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { externalWriteFor } from '#worker/run-records/external-writes.ts'
+import { recordRunExternalWrite } from '#worker/run-records/service.ts'
 export {
 	expandSecretPlaceholders,
 	GatewayCredentialUnavailableError,
@@ -71,6 +74,11 @@ export {
 export { resolveGatewayPackageStamp } from '#worker/credentials/package-stamp.ts'
 
 type FetchGatewayProps = {
+	/**
+	 * Run whose non-idempotent writes are counted (a workflow step attempt, or
+	 * an execution-context run under one), so a failed step is not retried.
+	 */
+	workflowStepRunId?: string | null
 	baseUrl: string
 	userId: OwnerId | null
 	/**
@@ -113,7 +121,10 @@ type FetchGatewayProps = {
 	 * must be bound to. Without it, a client fetch is refused.
 	 */
 	credentialClientBinding?: string | null
-	/** Host-validated picks, used only for the legacy compatibility period. */
+	/**
+	 * Host-validated picks, used only for the legacy compatibility period.
+	 * Permanent: rows written before this field existed keep null; there is no backfill.
+	 */
 	legacyCredentialPicks?: CredentialCallMapJson | null
 	/**
 	 * Package-app runs only (ADR 0068 amendment 2026-10-24): placeholders
@@ -159,7 +170,9 @@ export type FetchGatewayEnv = Pick<
 	Env,
 	'APP_DB' | 'SECRET_STORE_KEY' | 'USER_METER'
 > &
-	Partial<Pick<Env, 'KODY_DEV_MOCK_SECRETS' | 'KODY_DEV_OUTBOUND_URL'>> &
+	Partial<
+		Pick<Env, 'KODY_DEV_MOCK_SECRETS' | 'KODY_DEV_OUTBOUND_URL' | 'RUN_LOG'>
+	> &
 	UsageEnv
 
 /**
@@ -307,9 +320,9 @@ function hasRunContext(props: FetchGatewayProps | undefined) {
 }
 
 /**
- * Every hop the gateway sends (first request, login retry, followed
- * redirect) goes through this fetch, so loopback and private, link-local,
- * or reserved IP literals are refused on each one. `kody dev` mocks skip it.
+ * Check the URL hostname before each explicit fetch by the gateway, including
+ * login retries and redirects it follows itself. This does not inspect DNS
+ * results or redirects followed inside the underlying fetch. Dev mocks skip it.
  */
 function publicHostsOnly(fetcher: typeof fetch): typeof fetch {
 	return async (resource, init) => {
@@ -339,9 +352,24 @@ export async function executeGatewayFetch(input: {
 	if (!hasRunContext(input.props)) {
 		throw new Error(gatewayWithoutRunContextMessage)
 	}
-	return await runInFeatureFlagExecution(input.props.executionId, () =>
-		fetchThroughGateway(input),
+	const response = await runInFeatureFlagExecution(
+		input.props.executionId,
+		() => fetchThroughGateway(input),
 	)
+	const runId = input.props.workflowStepRunId
+	const write =
+		runId && input.props.userId
+			? externalWriteFor(input.request, response)
+			: null
+	if (write && runId && input.props.userId) {
+		await recordRunExternalWrite({
+			env: input.env,
+			userId: input.props.userId,
+			runId,
+			write,
+		})
+	}
+	return response
 }
 
 async function fetchThroughGateway(
@@ -356,6 +384,8 @@ async function fetchThroughGateway(
 	const startedAtMs = Date.now()
 	let response: Response | undefined
 	let deadline: OutboundFetchDeadline | undefined
+	let logout: (() => Promise<void>) | undefined
+	let streamingResponse = false
 	let meteredEntityId = readMeteredRequestHostname(resolved.request.url, null)
 	input = resolved
 
@@ -395,6 +425,9 @@ async function fetchThroughGateway(
 						props: input.props,
 						token: credentialClientToken,
 						request: input.request,
+						registerLogout: (cleanup) => {
+							logout = cleanup
+						},
 						...(packageStamp?.kind === 'attested' && input.props.boundPackageId
 							? { attestedPackageId: packageStamp.packageId }
 							: {}),
@@ -405,7 +438,8 @@ async function fetchThroughGateway(
 		const isApprovedRequestPlacement =
 			credentialClient?.placement.kind === 'body' ||
 			credentialClient?.placement.kind === 'path' ||
-			credentialClient?.placement.kind === 'composition'
+			credentialClient?.placement.kind === 'composition' ||
+			credentialClient?.placement.kind === 'single-request-login'
 		const expanded = isApprovedRequestPlacement
 			? {
 					request: codeRequest,
@@ -462,12 +496,9 @@ async function fetchThroughGateway(
 					...credentialClient.substitutedValues,
 				]
 			}
-			if (
-				credentialClient?.placement.kind === 'body' ||
-				credentialClient?.placement.kind === 'path' ||
-				credentialClient?.placement.kind === 'composition'
-			) {
+			if (isApprovedRequestPlacement && credentialClient) {
 				if (isRedirectStatus(upstream.status)) {
+					// A failed cancel only means the upstream is already gone.
 					void upstream.body?.cancel().catch(() => {})
 					throw new CredentialClientError({
 						code: 'invalid_request',
@@ -529,7 +560,11 @@ async function fetchThroughGateway(
 								sessionId: retriedSessionId,
 								rejected: upstream.status === 401,
 							})
-						} catch {
+						} catch (error) {
+							reportHandledError(
+								'fetch-through-gateway-retried-login-session-record',
+								error,
+							)
 							// Backoff bookkeeping only; never fail a completed retry.
 						}
 					}
@@ -589,15 +624,25 @@ async function fetchThroughGateway(
 			}
 			redacted = withResponseHeaders(redacted, headers)
 		}
-		return credentialClient
+		const result = credentialClient
 			? withCredentialClientHint(redacted, credentialClient.shape, {
 					providerLabel: credentialClient.providerLabel,
 				})
 			: redacted
+		streamingResponse = result.body !== null
+		return result
 	} catch (error) {
 		deadline?.fail()
 		throw asCallerFacingBodyFillError(error)
 	} finally {
+		if (logout) {
+			if (streamingResponse && deadline) {
+				const cleanup = deadline.done.then(logout)
+				input.waitUntil?.(cleanup)
+			} else {
+				await logout()
+			}
+		}
 		const userId = billedOrgIdOf(input.props.request, input.props.userId)
 		if (userId) {
 			const meteredResponse = response
@@ -725,6 +770,7 @@ async function followRedirectsWithoutCredentialReplay(input: {
 			// Match browser fail-closed on scheme downgrade for followed hops.
 			return response
 		}
+		// A failed cancel only means the upstream is already gone.
 		await response.body?.cancel().catch(() => {})
 		const headers = new Headers(request.headers)
 		if (rewritesToGet) {

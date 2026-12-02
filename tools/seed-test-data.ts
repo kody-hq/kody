@@ -10,11 +10,13 @@ import {
 import { isExecutedDirectly } from './node-runtime.ts'
 import {
 	buildClearUnrequestedPreviewSeedFlagsSql,
+	buildSeedFeatureFlagOrgOverrideSql,
 	buildSeedFeatureFlagOverrideSql,
 	buildSeedIntegrationSql,
 	buildSeedSavedPackagesSql,
 	buildSeedTeamOrgSql,
 	buildSeedUserSql,
+	seedTeamOrgIds,
 } from './seed-sql.ts'
 import { parsePlanName, planNames, type PlanName } from '#universal/plans.ts'
 import { usernameFromEmail } from '../packages/worker/src/identity/username.ts'
@@ -50,6 +52,8 @@ type CliOptions = {
 	enableFlags: Array<FeatureFlagKey>
 	/** Second verified non-admin account, same password as the primary. */
 	memberEmail?: string
+	/** More verified non-admin accounts, same password (remote: preview only). */
+	extraEmails: Array<string>
 	/** Team org owned by the primary with the member account and one team. */
 	teamOrg?: string
 	/** Forces the primary personal org plan (remote: preview only). */
@@ -63,7 +67,7 @@ const defaultTestPassword = 'ilikecode'
 const regularTestEmail = 'jane@example.com'
 const regularTestUsername = 'jane'
 
-const usageLine = `Usage: node tools/seed-test-data.ts [--local|--remote] [--admin|--no-admin] [--env <name>] [--config <path>] [--persist-to <path>] [--email <email>] [--username <username>] [--password <password>] [--saved-packages <n>] [--enable-flag <key>]... [--member-email <email>] [--team-org <slug>] [--plan <${planNames.join('|')}>]`
+const usageLine = `Usage: node tools/seed-test-data.ts [--local|--remote] [--admin|--no-admin] [--env <name>] [--config <path>] [--persist-to <path>] [--email <email>] [--username <username>] [--password <password>] [--saved-packages <n>] [--enable-flag <key>]... [--member-email <email>] [--extra-email <email>]... [--team-org <slug>] [--plan <${planNames.join('|')}>]`
 
 const maxSavedPackages = 1_000
 
@@ -81,6 +85,7 @@ export function parseArgs(argv: Array<string>): CliOptions {
 		savedPackages: undefined,
 		enableFlags: [],
 		memberEmail: undefined,
+		extraEmails: [],
 		teamOrg: undefined,
 		plan: undefined,
 	}
@@ -181,6 +186,14 @@ export function parseArgs(argv: Array<string>): CliOptions {
 					fail('Missing value for --member-email <email>.')
 				break
 			}
+			case '--extra-email': {
+				const email = argv[index + 1] ?? ''
+				index += 1
+				if (!email) fail('Missing value for --extra-email <email>.')
+				if (!options.extraEmails.includes(email))
+					options.extraEmails.push(email)
+				break
+			}
 			case '--team-org': {
 				options.teamOrg = argv[index + 1] ?? ''
 				index += 1
@@ -265,11 +278,12 @@ export function parseArgs(argv: Array<string>): CliOptions {
 		options.remote &&
 		options.env !== 'preview' &&
 		(options.memberEmail !== undefined ||
+			options.extraEmails.length > 0 ||
 			options.teamOrg !== undefined ||
 			options.plan !== undefined)
 	) {
 		fail(
-			`--member-email, --team-org, and --plan with --remote are only allowed when the wrangler env is preview. Refusing env ${JSON.stringify(options.env)}.`,
+			`--member-email, --extra-email, --team-org, and --plan with --remote are only allowed when the wrangler env is preview. Refusing env ${JSON.stringify(options.env)}.`,
 		)
 	}
 	if (options.remote && options.enableFlags.length > 0) {
@@ -350,14 +364,29 @@ export function buildSeedSql(
 						email: account.email,
 						flagKey,
 					}),
+					buildSeedFeatureFlagOrgOverrideSql({
+						ownerEmail: account.email,
+						flagKey,
+					}),
 				)
 			}
 			return parts
 		})
 		.join('\n')
-	return options.teamOrg
-		? `${accountSql}\n${buildSeedTeamOrgSql(options.teamOrg)}`
-		: accountSql
+	const { teamOrg } = options
+	if (!teamOrg) return accountSql
+	const { orgId } = seedTeamOrgIds(teamOrg.slug)
+	return [
+		accountSql,
+		buildSeedTeamOrgSql(teamOrg),
+		...(options.enableFlags ?? []).map((flagKey) =>
+			buildSeedFeatureFlagOrgOverrideSql({
+				ownerEmail: teamOrg.ownerEmail,
+				flagKey,
+				orgId,
+			}),
+		),
+	].join('\n')
 }
 
 /**
@@ -447,6 +476,14 @@ async function main() {
 		accounts.push({
 			email: options.memberEmail,
 			username: usernameFromEmail(options.memberEmail),
+			passwordHash,
+			admin: false,
+		})
+	}
+	for (const email of options.extraEmails) {
+		accounts.push({
+			email,
+			username: usernameFromEmail(email),
 			passwordHash,
 			admin: false,
 		})

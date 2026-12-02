@@ -1,10 +1,4 @@
-import type {
-	BackupEnvironment,
-	BackupPayload,
-	LogRecord,
-	RetentionTier,
-	ScheduledBackupPayload,
-} from './backup-types.ts'
+import type { BackupEnvironment, LogRecord } from './backup-types.ts'
 
 const CLOUDFLARE_ID_PATTERN =
 	/^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i
@@ -12,12 +6,6 @@ const CLOUDFLARE_ID_PATTERN =
 export type SourceDatabase = {
 	id: string
 	name: string
-	/**
-	 * When false, skip Cloudflare REST D1 export / freshness / seal-full
-	 * prerequisites for this database. Omitted or true keeps REST export on.
-	 * Paced D1 backup uses `DR_D1_PACED_SOURCES` independently.
-	 */
-	restExport?: boolean
 }
 
 export class BackupError extends Error {
@@ -76,7 +64,7 @@ function parseSourceDatabasesJson(
 	if (trimmed.length === 0) {
 		throw new BackupError(
 			'invalid-source-databases',
-			`${label} must be a JSON array of { id, name } or { id, name, restExport } objects`,
+			`${label} must be a JSON array of { id, name } objects`,
 		)
 	}
 	let parsed: unknown
@@ -85,13 +73,13 @@ function parseSourceDatabasesJson(
 	} catch {
 		throw new BackupError(
 			'invalid-source-databases',
-			`${label} must be a JSON array of { id, name } or { id, name, restExport } objects`,
+			`${label} must be a JSON array of { id, name } objects`,
 		)
 	}
 	if (!Array.isArray(parsed) || parsed.length === 0) {
 		throw new BackupError(
 			'invalid-source-databases',
-			`${label} must be a JSON array of { id, name } or { id, name, restExport } objects`,
+			`${label} must be a JSON array of { id, name } objects`,
 		)
 	}
 	const sources: Array<SourceDatabase> = []
@@ -101,18 +89,14 @@ function parseSourceDatabasesJson(
 		if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
 			throw new BackupError(
 				'invalid-source-databases',
-				`${label} entries must be { id, name } or { id, name, restExport } objects`,
+				`${label} entries must be { id, name } objects`,
 			)
 		}
 		const record = entry as Record<string, unknown>
-		const hasRestExport = Object.hasOwn(record, 'restExport')
-		const allowedKeys = hasRestExport
-			? (['id', 'name', 'restExport'] as const)
-			: (['id', 'name'] as const)
-		if (!hasExactKeys(record, allowedKeys)) {
+		if (!hasExactKeys(record, ['id', 'name'])) {
 			throw new BackupError(
 				'invalid-source-databases',
-				`${label} entries must be { id, name } or { id, name, restExport } objects`,
+				`${label} entries must be { id, name } objects`,
 			)
 		}
 		if (
@@ -126,12 +110,6 @@ function parseSourceDatabasesJson(
 				`${label} entries need a UUID id and a non-empty name`,
 			)
 		}
-		if (hasRestExport && typeof record.restExport !== 'boolean') {
-			throw new BackupError(
-				'invalid-source-databases',
-				`${label} restExport must be a boolean when present`,
-			)
-		}
 		const id = record.id
 		const name = record.name
 		if (ids.has(id.toLowerCase()) || names.has(name)) {
@@ -142,28 +120,9 @@ function parseSourceDatabasesJson(
 		}
 		ids.add(id.toLowerCase())
 		names.add(name)
-		const source: SourceDatabase = { id, name }
-		if (hasRestExport) {
-			source.restExport = record.restExport as boolean
-		}
-		sources.push(source)
+		sources.push({ id, name })
 	}
 	return sources
-}
-
-/** REST export is on when `restExport` is omitted or true. */
-export function sourceRestExportEnabled(source: SourceDatabase): boolean {
-	return source.restExport !== false
-}
-
-/**
- * Configured sources that still participate in Cloudflare REST D1 export,
- * hourly freshness, and seal-full REST prerequisites.
- */
-export function restExportSourceDatabases(
-	env: BackupEnvironment,
-): Array<SourceDatabase> {
-	return configuredSourceDatabases(env).filter(sourceRestExportEnabled)
 }
 
 /**
@@ -185,12 +144,6 @@ export function pacedSourceDatabases(
 		env.D1_PACED_SOURCES,
 		'D1_PACED_SOURCES',
 	)
-	if (sources.some((source) => source.restExport !== undefined)) {
-		throw new BackupError(
-			'invalid-paced-sources',
-			'D1_PACED_SOURCES entries must be { id, name } objects',
-		)
-	}
 	if (
 		!sources.some(
 			(source) =>
@@ -217,39 +170,6 @@ export function configuredSourceDatabases(
 		return [primarySourceDatabase(env)]
 	}
 	return parseSourceDatabasesJson(env.SOURCE_DATABASES)
-}
-
-export type DeclaredD1Source = {
-	databaseId: string
-	databaseName: string
-	manifestKey: string
-	manifestSha256: string
-}
-
-export function declaredSourceDatabases(
-	env: BackupEnvironment,
-	declared?: Array<DeclaredD1Source>,
-): Array<SourceDatabase> {
-	if (declared === undefined || declared.length === 0) {
-		return [primarySourceDatabase(env)]
-	}
-	const configured = configuredSourceDatabases(env)
-	const sources: Array<SourceDatabase> = []
-	for (const entry of declared) {
-		const match = configured.find(
-			(source) =>
-				source.id.toLowerCase() === entry.databaseId.toLowerCase() &&
-				source.name === entry.databaseName,
-		)
-		if (match === undefined) {
-			throw new BackupError(
-				'restore-d1-source-not-configured',
-				`sealed D1 source ${entry.databaseName} (${entry.databaseId}) is not configured`,
-			)
-		}
-		sources.push(match)
-	}
-	return sources
 }
 
 export function absentConfiguredSourceNote(source: SourceDatabase): string {
@@ -310,36 +230,6 @@ export function resolveSourceDatabase(
 		)
 	}
 	return match
-}
-
-export function sourceDatabaseFromObjectPrefix(
-	env: BackupEnvironment,
-	objectPrefix: string,
-	day: string,
-	tier: RetentionTier,
-): SourceDatabase {
-	const expectedStart = `${tier}/d1/`
-	const expectedEnd = `/${day}`
-	if (
-		!objectPrefix.startsWith(expectedStart) ||
-		!objectPrefix.endsWith(expectedEnd)
-	) {
-		throw new BackupError(
-			'invalid-workflow-payload',
-			'workflow payload objectPrefix did not match the scheduled day',
-		)
-	}
-	const databaseId = objectPrefix.slice(
-		expectedStart.length,
-		objectPrefix.length - expectedEnd.length,
-	)
-	if (databaseId.includes('/')) {
-		throw new BackupError(
-			'invalid-workflow-payload',
-			'workflow payload objectPrefix is not a configured source database',
-		)
-	}
-	return resolveSourceDatabase(env, databaseId)
 }
 
 export function assertConfiguredIdentity(env: BackupEnvironment): void {
@@ -417,80 +307,6 @@ export function utcDay(date: Date): string {
 	return date.toISOString().slice(0, 10)
 }
 
-export function retentionTier(day: string): RetentionTier {
-	const date = new Date(`${day}T00:00:00.000Z`)
-	if (Number.isNaN(date.valueOf())) {
-		throw new BackupError('invalid-day', 'scheduled day is invalid')
-	}
-	// Sunday UTC is the weekly retention boundary.
-	return date.getUTCDay() === 0 ? 'weekly' : 'daily'
-}
-
-export function backupPayload(
-	env: BackupEnvironment,
-	scheduledAt: Date,
-	source: SourceDatabase = primarySourceDatabase(env),
-): ScheduledBackupPayload {
-	const resolved = resolveSourceDatabase(env, source.id)
-	if (source.name !== resolved.name) {
-		throw new BackupError(
-			'source-identity-mismatch',
-			'Cloudflare D1 identity did not match the configured UUID and name',
-		)
-	}
-	const day = utcDay(scheduledAt)
-	const tier = retentionTier(day)
-	const prefix = `${tier}/d1/${resolved.id}/${day}`
-	return {
-		kind: 'scheduled',
-		scheduledAt: scheduledAt.toISOString(),
-		day,
-		objectPrefix: prefix,
-		manifestKey: `${prefix}/manifest.json`,
-		retentionTier: tier,
-	}
-}
-
-export function objectKeyForBookmark(
-	objectPrefix: string,
-	bookmark: string,
-): string {
-	if (
-		!/^[A-Za-z0-9._:-]{1,256}$/.test(bookmark) ||
-		bookmark === '.' ||
-		bookmark === '..'
-	) {
-		throw new BackupError(
-			'unsafe-export-bookmark',
-			'D1 export bookmark cannot be safely mapped to an object key',
-		)
-	}
-	const encoded = [...new TextEncoder().encode(bookmark)]
-		.map((byte) => byte.toString(16).padStart(2, '0'))
-		.join('')
-	return `${objectPrefix}/backup-${encoded}.sql`
-}
-
-export function objectKeyForPayload(
-	payload: BackupPayload,
-	bookmark: string,
-): string {
-	return objectKeyForBookmark(payload.objectPrefix, bookmark)
-}
-
-export function isBookmarkObjectKey(
-	objectPrefix: string,
-	objectKey: string,
-): boolean {
-	if (!objectKey.startsWith(`${objectPrefix}/`)) return false
-	const filename = objectKey.slice(objectPrefix.length + 1)
-	return /^backup-(?:[0-9a-f]{2}){1,256}\.sql$/.test(filename)
-}
-
-export function workflowInstanceId(databaseId: string, day: string): string {
-	return `d1-backup-${databaseId}-${day}`
-}
-
 export function safeLog(
 	record: LogRecord,
 	logger: Pick<Console, 'log' | 'error'> = console,
@@ -505,8 +321,6 @@ export function safeLog(
  * reconstitutes a terminal failure as a plain `Error` whose message is
  * `NonRetryableError: [code] …` (see `engineTreatsAsTerminal`); keep parsing
  * that form for status pages and callers that see the RPC-wrapped message.
- * Recoverable `export-result-expired` must not rely on catching that throw:
- * return a durable upload-step result instead (see `runBackupRuntime`).
  */
 export function errorCode(error: unknown): string {
 	if (error instanceof BackupError) return error.code

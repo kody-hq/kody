@@ -1,8 +1,14 @@
 import type git from 'isomorphic-git'
+import { Inflate } from 'pako'
 import { expect, test, vi } from 'vitest'
 import { isWorkspaceSqliteTooBigMessage } from './external-publish-clone.ts'
+import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
 
 const gitMocks = vi.hoisted(() => ({
+	httpRequest: vi.fn(async (..._args: Array<unknown>): Promise<unknown> => {
+		throw new Error('unexpected http request')
+	}),
 	clone: vi.fn(async (..._args: Parameters<typeof git.clone>) => undefined),
 	log: vi.fn(async (..._args: Parameters<typeof git.log>) => [
 		{ oid: 'commit-head' },
@@ -42,7 +48,10 @@ vi.mock('./isomorphic-git-lazy.ts', () => ({
 			readCommit: (...args: Parameters<typeof git.readCommit>) =>
 				gitMocks.readCommit(...args),
 		},
-		http: {},
+		http: {
+			request: (...args: Array<unknown>) => gitMocks.httpRequest(...args),
+		},
+		Inflate,
 	}),
 }))
 
@@ -206,7 +215,11 @@ test('collectFiles refuses trees over the publish snapshot ceiling', async () =>
 		'/repo/big.bin',
 		new Uint8Array(externalPublishSnapshotMaxTotalBytes + 1),
 	)
-	await expect(cloned.collectFiles()).rejects.toThrow(/publish snapshot limit/)
+	const failure = await cloned.collectFiles().catch((error: unknown) => error)
+	expect(failure).toBeInstanceOf(McpCallerError)
+	expect(getErrorMessage(failure)).toMatch(
+		/^packagePublishExternalPush refused to materialize this package tip: .* over the 32 MiB publish snapshot limit .* then push and publish again\.$/,
+	)
 })
 
 test('collectFiles skips .kodyignore matches before reading or counting them', async () => {
@@ -402,4 +415,79 @@ test('a shallow clone deepens until it reaches the requested commit and the ance
 	gitMocks.fetch.mockReset()
 	gitMocks.readCommit.mockReset()
 	gitMocks.readCommit.mockRejectedValue(new Error('not found'))
+})
+
+test('collectFiles names a tracked symlink whose target is not in the commit', async () => {
+	gitMocks.listFiles.mockResolvedValueOnce(['video/media', 'video/agents'])
+	const cloned = await cloneExternalPublishWorkspace({
+		remote: 'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
+		token: 'art_token',
+		branch: 'main',
+		checkoutCommit: 'commit-head',
+	})
+	await cloned.filesystem.symlink('../media/clips', '/repo/video/media')
+	const missing = await cloned.collectFiles().catch((error: unknown) => error)
+	expect(missing).toBeInstanceOf(McpCallerError)
+	expect(getErrorMessage(missing)).toBe(
+		'Tracked symlink `video/media` points to `../media/clips`, which is ' +
+			'missing from the commit (publish clones only files git tracks). ' +
+			'Commit the files it points to in its place, remove the symlink from ' +
+			'git, or list it in `.kodyignore` next to package.json, then push and ' +
+			'publish again.',
+	)
+
+	gitMocks.listFiles.mockResolvedValueOnce(['video/agents'])
+	const outside = await cloneExternalPublishWorkspace({
+		remote: 'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
+		token: 'art_token',
+		branch: 'main',
+		checkoutCommit: 'commit-head',
+	})
+	await outside.filesystem.symlink('/home/me/agents', '/repo/video/agents')
+	expect(
+		getErrorMessage(await outside.collectFiles().catch((error) => error)),
+	).toMatch(
+		/^Tracked symlink `video\/agents` points to `\/home\/me\/agents`, which is outside the repo\./,
+	)
+})
+
+test('clone stops past the clone limit and names the largest tracked files', async () => {
+	const { externalPublishCloneMaxResponseBytes } =
+		await import('./external-publish-clone.ts')
+	// isomorphic-git's web client hands back the fetch ReadableStream itself
+	// when it is async iterable, as it is on Workers.
+	let sent = 0
+	const body = new ReadableStream<Uint8Array>({
+		pull(controller) {
+			if (sent > externalPublishCloneMaxResponseBytes + 4 * 1024 * 1024) {
+				controller.close()
+				return
+			}
+			sent += 1024 * 1024
+			controller.enqueue(new Uint8Array(1024 * 1024))
+		},
+	})
+	gitMocks.httpRequest.mockImplementationOnce(async () => ({
+		statusCode: 200,
+		body,
+	}))
+	gitMocks.clone.mockImplementationOnce(async (options) => {
+		const response = await options.http.request({
+			url: 'https://acct.artifacts.cloudflare.net/git/default/source-repo.git/git-upload-pack',
+			method: 'POST',
+		})
+		for await (const _chunk of response.body ?? []) {
+			// isomorphic-git reads the whole pack before indexing it.
+		}
+	})
+	const failure = await cloneExternalPublishWorkspace({
+		remote: 'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
+		token: 'art_token',
+		branch: 'main',
+		checkoutCommit: 'abcdef0123456789',
+	}).catch((error: unknown) => error)
+	expect(failure).toBeInstanceOf(McpCallerError)
+	expect(getErrorMessage(failure)).toMatch(
+		/^packagePublishExternalPush stopped cloning main for commit abcdef0: the tracked files at the tip of main download as more than 20\.0 MiB, over the publish clone limit of 20\.0 MiB\. .*`\.kodyignore` applies only after the clone.*`git ls-tree -r -l 'main' \| sort -k4 -n \| tail`/,
+	)
 })

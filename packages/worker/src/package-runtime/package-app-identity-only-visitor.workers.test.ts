@@ -1,13 +1,18 @@
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
+import { saveSecret } from '#mcp/secrets/service.ts'
+import {
+	credentialGrant,
+	grantPackageAppProfile,
+} from '#worker/test-support/package-app-publisher-profile.ts'
 import { setupServedPackageApp } from '#worker/test-support/served-package-app.ts'
 import {
 	createPackageAppSessionCookie,
 	readPackageAppSession,
 } from '#app/package-app-session.ts'
 import { handlePackageAppRequest } from '#app/handlers/package-app.ts'
-import { authorizePackageAppVisitorForOrg } from '#app/package-app-origin.ts'
+import { authorizePackageAppVisitorForOrg } from '#app/package-app-visit-authorization.ts'
 import { packageAppVisitorHeaderName } from './package-app-visitor-header.ts'
 
 /**
@@ -39,7 +44,32 @@ export default {
 const notDeclared = /not listed in kody\.app\.capabilities/
 
 async function setup(input: { capabilities?: Array<string> } = {}) {
-	return await setupServedPackageApp({ ...input, appSource })
+	const t = await setupServedPackageApp({ ...input, appSource })
+	if (input.capabilities?.includes('secretList')) {
+		// A publish that scans a credential use grants secret:use on it, which
+		// is what lets secretList's org-wide check pass for the app profile.
+		await saveSecret({
+			env,
+			userId: t.appOwnerId,
+			scope: 'user',
+			name: `app-credential-${t.packageId}`,
+			value: 'unused',
+			audit: null,
+		} as never)
+		const grant = await credentialGrant(
+			env.APP_DB,
+			`app-credential-${t.packageId}`,
+		)
+		if (!grant) throw new Error('Credential was not saved.')
+		await grantPackageAppProfile({
+			db: env.APP_DB,
+			orgId: t.appOwnerId,
+			packageId: t.packageId,
+			publisherId: t.ownerId,
+			grants: [grant],
+		})
+	}
+	return t
 }
 
 test(
@@ -87,6 +117,7 @@ test(
 			userId: t.ownerId,
 			username: t.username,
 			role: 'owner',
+			profile: null,
 			scopes: ['profile'],
 		})
 		expect(body.cookie).toBeNull()
@@ -109,6 +140,7 @@ test(
 			email: '',
 			display_name: 'outside-visitor',
 			org: { slug: t.username },
+			profile: null,
 			scopes: ['profile'],
 		})
 		expect(body.scopes).toEqual({
@@ -121,6 +153,7 @@ test(
 			userId: outsiderId,
 			username: 'outside-visitor',
 			role: null,
+			profile: null,
 			scopes: ['profile'],
 		})
 		// No new access: undeclared calls never run as the publisher, and the
@@ -209,6 +242,7 @@ test(
 			userId: t.ownerId,
 			username: t.username,
 			role: 'owner',
+			profile: null,
 			scopes: ['profile'],
 		})
 	},
@@ -231,7 +265,9 @@ test(
 		]) {
 			const body = await t.serve(input)
 			expect(body.secretsError).toBeUndefined()
-			expect(body.secrets).toBeDefined()
+			expect(JSON.stringify(body.secrets)).toContain(
+				`app-credential-${t.packageId}`,
+			)
 			expect(body.packages).toBeUndefined()
 			expect(String(body.packagesError)).toMatch(notDeclared)
 		}

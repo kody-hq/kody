@@ -11,8 +11,14 @@
 import { waitUntil } from 'cloudflare:workers'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 
-/** A Kody capability the app does not list in `kody.app.capabilities`. */
-export type PackageAppAuthorityRejectionKind = 'capability_not_declared'
+/**
+ * `capability_not_declared`: a Kody capability the app does not list in
+ * `kody.app.capabilities`. `profile_denied`: the app's hidden publisher
+ * profile, or its publisher's live access, does not cover the call.
+ */
+export type PackageAppAuthorityRejectionKind =
+	| 'capability_not_declared'
+	| 'profile_denied'
 
 /**
  * Where a not-declared call came from. Package names and versions only:

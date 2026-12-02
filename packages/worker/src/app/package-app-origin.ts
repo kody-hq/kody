@@ -1,10 +1,9 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { recordRecapEvent } from '#worker/usage/record-recap-event.ts'
 import { hasProfilePackageApp } from '#worker/package-app-profile-host.ts'
 import { buildPackageAppPathMountCutoverLocation } from '#worker/package-runtime/package-app-path-mount-cutover.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import type {
-	RuntimePackageAppIdentity,
-	RuntimePackageAppVisitor,
-} from '@kody-internal/shared/runtime-worker.ts'
+import type { RuntimePackageAppIdentity } from '@kody-internal/shared/runtime-worker.ts'
 import { html } from 'remix/html-template'
 import { packageAppOauthPaths } from '#universal/package-app-oauth-paths.ts'
 import { createHtmlResponse } from 'remix/response/html'
@@ -15,9 +14,9 @@ import {
 	buildPackageAppOpenPath,
 	buildPackageAppPath,
 	buildPackageAppSubdomainPath,
-	buildPackageAppSubdomainUrl,
 	buildPackagePagePath,
 	packageAppHostEntryQueryParam,
+	resolveHostedPackageAppUrl,
 } from '@kody-internal/shared/public-urls.ts'
 import {
 	isPackageAppHostProbePath,
@@ -67,12 +66,17 @@ import {
 	createPackageAppHandoffToken,
 	packageAppHandoffQueryParam,
 } from '#app/package-app-handoff.ts'
+import {
+	consumePackageAppOpenLinkToken,
+	packageAppOpenLinkQueryParam,
+	packageAppOpenLinkSessionTtlMs,
+} from '#worker/app-visit/open-link.ts'
 import { createHealthHandler } from '#app/handlers/health.ts'
 import {
 	needsPackageAppRunConsentForPerson,
-	packageAppRunConsentRequiredHeader,
 	packageAppRunConsentResponse,
 } from '#app/package-app-run-consent.ts'
+import { packageAppRunConsentRequiredHeader } from '#worker/app-visit/run-consent-url.ts'
 import {
 	findLivePackageAppOauthGrant,
 	notePackageAppOauthGrantUse,
@@ -81,11 +85,13 @@ import {
 	handlePackageAppOauthHostAuth,
 	isPackageAppOauthHostAuthPath,
 } from '#app/package-app-oauth-host-auth.ts'
-import {
-	resolvePackageAppOrgOwnerByHandle,
-	resolvePackageAppOwnerByStableUserId,
-} from '#app/package-app-owner.ts'
+import { resolvePackageAppOrgOwnerByHandle } from '#app/package-app-owner.ts'
 import { viewerCanExecutePackageApp } from '#app/package-viewer-access.ts'
+import {
+	authorizePackageAppVisitorForOrg,
+	packageAppVisitSessionFor,
+	type AuthorizedPackageAppServe,
+} from '#app/package-app-visit-authorization.ts'
 import {
 	createPackageAppSessionCookie,
 	readPackageAppSession,
@@ -97,18 +103,15 @@ import {
 	parsePackageAppSubdomainPath,
 	servePackageAppRequest,
 } from '#app/handlers/package-app.ts'
-import type { PackageAppServeOwner } from '#worker/package-runtime/package-app-serve.ts'
 import { resolveInternetVisibleApprovedCommit } from '#app/package-app-internet-visible.ts'
 import {
+	destroyPackageAppTicketCookie,
 	mintPackageAppTicketCookie,
 	readPackageAppTicket,
 } from '#app/package-app-ticket.ts'
 import {
-	cachePackageAppAccessDecision,
 	logPackageAppAccessEvent,
 	logSampledPackageAppTicketAllow,
-	readCachedPackageAppAccessDecision,
-	readOrgAccessEpoch,
 } from '#app/package-app-access-decision.ts'
 import {
 	maybeHandleLegacyPackageAppSubdomainMount,
@@ -122,7 +125,6 @@ import {
 	type ServerTimingEntry,
 	unaccountedServerTimingMs,
 } from '#worker/server-timing.ts'
-import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import {
 	getRequestContext,
 	runWithRequestContext,
@@ -191,11 +193,14 @@ import { resolvePublicPackageAppLocation } from '#worker/package-app-public-url.
  * package browser code, and moving it would widen the package-app domain's
  * surface for no benefit. It 404s here. Retired
  * `/@{username}/connectors/*` paths also 404 here.
+ * Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
  */
 
+/** Drops a handoff or open-link token, so neither is replayed or reaches app code. */
 function withoutHandoffToken(url: URL) {
 	const cleaned = new URL(url)
 	cleaned.searchParams.delete(packageAppHandoffQueryParam)
+	cleaned.searchParams.delete(packageAppOpenLinkQueryParam)
 	return cleaned
 }
 
@@ -286,8 +291,9 @@ async function buildHandoffHostedTarget(input: {
 	})
 	const target = new URL(
 		publicLocation?.hostedUrl ??
-			buildPackageAppSubdomainUrl({
-				packageAppOrigin: input.packageAppOrigin,
+			resolveHostedPackageAppUrl({
+				packageAppBaseUrl: input.packageAppOrigin,
+				appBaseUrl: input.packageAppOrigin,
 				username: input.packagePath.username,
 				kodyId: input.kodyId,
 				restPath,
@@ -300,17 +306,18 @@ async function buildHandoffHostedTarget(input: {
 }
 
 /**
- * Sync subdomain URL (tests and call sites that already know there is no
- * custom hostname). Prefer {@link buildHandoffHostedTarget} for handoff.
+ * Sync hosted URL for call sites that already know there is no custom
+ * hostname. Prefer {@link buildHandoffHostedTarget} for handoff.
  */
-function buildSubdomainTarget(input: {
+function buildHostedTarget(input: {
 	packageAppOrigin: string
 	packagePath: PackageAppPath
 	url: URL
 }) {
 	const target = new URL(
-		buildPackageAppSubdomainUrl({
-			packageAppOrigin: input.packageAppOrigin,
+		resolveHostedPackageAppUrl({
+			packageAppBaseUrl: input.packageAppOrigin,
+			appBaseUrl: input.packageAppOrigin,
 			username: input.packagePath.username,
 			kodyId: input.packagePath.kodyId,
 			restPath:
@@ -424,6 +431,58 @@ function createPackageAppSessionRequiredResponse(input: {
 	)
 }
 
+/**
+ * Terminal response for an open link that cannot start a visit: expired,
+ * already used, minted for another app or host, or no longer authorized.
+ */
+function createOpenLinkRejectedResponse(input: { request: Request }) {
+	const headers = {
+		'Cache-Control': 'no-store',
+		'X-Kody-Open-Link': 'rejected',
+	}
+	const message =
+		'This open link cannot be used. It may have expired, already been used, or been made for another app.'
+	const nextStep =
+		'Ask your agent to call appOpenLink (or run kody app open-link) again and open the new link.'
+	if (wantsJson(input.request)) {
+		return Response.json(
+			{ error: 'app_open_link_rejected', message, next_step: nextStep },
+			{ status: 403, headers },
+		)
+	}
+	return createHtmlResponse(
+		html`<!doctype html>
+			<html lang="en">
+				<head>
+					<meta charset="utf-8" />
+					<meta name="viewport" content="width=device-width, initial-scale=1" />
+					<title>This open link cannot be used</title>
+					<style>
+						:root {
+							color-scheme: light dark;
+							font-family: ui-sans-serif, system-ui, sans-serif;
+							line-height: 1.5;
+						}
+						main {
+							box-sizing: border-box;
+							max-width: 34rem;
+							margin: 0 auto;
+							padding: min(12vh, 6rem) 1.25rem;
+						}
+					</style>
+				</head>
+				<body>
+					<main>
+						<h1>This open link cannot be used</h1>
+						<p>${message}</p>
+						<p>${nextStep}</p>
+					</main>
+				</body>
+			</html>`,
+		{ status: 403, headers },
+	)
+}
+
 function redirectToPackagePage(input: {
 	env: Env
 	request: Request
@@ -441,129 +500,6 @@ function redirectToPackagePage(input: {
 		}),
 		status: input.status ?? 302,
 	})
-}
-
-export type AuthorizedPackageAppServe =
-	| {
-			kind: 'ok'
-			owner: PackageAppServeOwner
-			visitor: RuntimePackageAppVisitor
-			/** Org `access_epoch` the decision was made at. */
-			epoch: number
-			visitorEmail: string
-			sessionIssuedAt: number
-	  }
-	| { kind: 'session-required' }
-	| {
-			kind: 'forbidden'
-			visitorEmail: string
-			/** The live session person, for an identity-only internet-visible serve. */
-			person: RuntimePackageAppIdentity
-	  }
-
-/**
- * Resolve the org named in the host/path, confirm the session person is still
- * live, and authorize `app:execute` in that org. The visitor keeps their live
- * org role; the owner is the org, not the visitor's personal account.
- *
- * The decision is cached in KV per org `access_epoch`
- * (`package-app-access-decision.ts`): the epoch is read first, so a decision
- * computed concurrently with an access write is stored under the epoch it
- * may already be stale for, never under the new one.
- */
-export async function authorizePackageAppVisitorForOrg(input: {
-	env: Env
-	stableUserId: string
-	issuedAt: number
-	handle: string
-	/** Package slug so app:execute is checked on that app, not any grant. */
-	kodyId?: string
-}): Promise<AuthorizedPackageAppServe> {
-	// Independent reads run together; outcomes are taken in the original
-	// order, so a failure or a miss resolves exactly as the sequential reads did.
-	const [personRead, orgRead] = await Promise.allSettled([
-		resolvePackageAppOwnerByStableUserId({
-			env: input.env,
-			stableUserId: input.stableUserId,
-			issuedAt: input.issuedAt,
-		}),
-		resolvePackageAppOrgOwnerByHandle({
-			env: input.env,
-			handle: input.handle,
-		}),
-	])
-	const person = settledValue(personRead)
-	const org = settledValue(orgRead)
-	if (!person || !org) return { kind: 'session-required' }
-
-	const viewer = {
-		userId: personIdFromStored(input.stableUserId),
-		username: person.username,
-	}
-	const kodyId = input.kodyId?.trim()
-	const [lookupRead, epochRead] = await Promise.allSettled([
-		kodyId
-			? resolveSavedPackageForPackageAppSlug({
-					db: input.env.APP_DB,
-					userId: org.userId,
-					slug: kodyId,
-				})
-			: null,
-		readOrgAccessEpoch(input.env.APP_DB, org.userId),
-	])
-	const appId = settledValue(lookupRead)?.savedPackage.id ?? null
-	const epoch = settledValue(epochRead)
-	if (epoch === null) return { kind: 'session-required' }
-	const decisionScope = {
-		env: input.env,
-		orgId: org.userId,
-		epoch,
-		visitorId: viewer.userId,
-		appId,
-	}
-	let decision = await readCachedPackageAppAccessDecision(decisionScope)
-	if (!decision) {
-		const canExecute = await viewerCanExecutePackageApp({
-			env: input.env,
-			viewer,
-			ownerId: org.userId,
-			appId,
-		})
-		// Memoized per request: viewerCanExecutePackageApp loaded the same binding.
-		const binding = canExecute
-			? await loadOrgBindingForOrg(input.env.APP_DB, viewer.userId, org.userId)
-			: null
-		decision = { allowed: canExecute, role: binding?.role ?? null }
-		cachePackageAppAccessDecision({ ...decisionScope, decision })
-	}
-	if (!decision.allowed) {
-		return {
-			kind: 'forbidden',
-			visitorEmail: person.email,
-			person: { userId: viewer.userId, username: person.username },
-		}
-	}
-
-	// Team org entitlements resolve by org id alone. Pairing the visitor's
-	// email with the team org id would miss the users row and fall to Free.
-	const ownerEmail = org.userId === person.personalOrgId ? person.email : ''
-	return {
-		kind: 'ok',
-		owner: {
-			userId: org.userId,
-			username: org.username,
-			email: ownerEmail,
-			displayName: org.displayName,
-		},
-		visitor: {
-			userId: viewer.userId,
-			username: person.username,
-			role: decision.role,
-		},
-		epoch,
-		visitorEmail: person.email,
-		sessionIssuedAt: input.issuedAt,
-	}
 }
 
 function settledValue<T>(result: PromiseSettledResult<T>): T {
@@ -986,7 +922,8 @@ async function packagePageShowsHostedAppLink(input: {
 			},
 		)
 		return listing?.status === 'active'
-	} catch {
+	} catch (error) {
+		reportHandledError('package-page-shows-hosted-app-link-listing-read', error)
 		return false
 	}
 }
@@ -1038,7 +975,7 @@ async function stayOnAppOriginPackagePage(input: {
 		})
 		const target = location
 			? new URL(location.hostedUrl)
-			: buildSubdomainTarget({
+			: buildHostedTarget({
 					packageAppOrigin: input.packageAppOrigin,
 					packagePath: input.packagePath,
 					url: input.url,
@@ -1122,6 +1059,7 @@ function createPackageAppOriginLinkResponse(input: {
  * The bare package-app origin serves no package code: it sends the bare origin
  * home and redirects legacy path-based package URLs to the owning user's
  * subdomain. Everything else fails closed.
+ * Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
  */
 async function handleApexRequest(input: {
 	request: Request
@@ -1271,6 +1209,98 @@ export async function resolvePackageAppIdentityOnlyVisitor(input: {
 }
 
 /**
+ * Exchange an `appOpenLink` token for this app's host-only visit session
+ * cookie, then redirect to the same address without the token. The link's
+ * credential is authorized again here, so a link whose access was removed
+ * since it was minted sets no cookie. A refused link is terminal even for
+ * an internet-visible app: serving it anonymously would look like a
+ * signed-in visit to the agent that opened it.
+ */
+async function exchangePackageAppOpenLink(input: {
+	request: Request
+	env: Env
+	url: URL
+	handle: string
+	packagePath: PackageAppPath
+	token: string
+}) {
+	const { request, env, url, handle, packagePath } = input
+	const now = Date.now()
+	const claims =
+		request.method === 'GET' && input.token
+			? await consumePackageAppOpenLinkToken({
+					env,
+					token: input.token,
+					expected: {
+						username: packagePath.username,
+						kodyId: packagePath.kodyId,
+						host: url.host,
+					},
+					now,
+				})
+			: null
+	const authorized = claims
+		? await authorizePackageAppVisitorForOrg({
+				env,
+				stableUserId: claims.stableUserId,
+				issuedAt: now,
+				handle,
+				kodyId: packagePath.kodyId,
+				credential: claims.credential,
+			})
+		: null
+	if (!claims || authorized?.kind !== 'ok') {
+		if (authorized?.kind === 'forbidden') {
+			logPackageAppAccessEvent({
+				env,
+				request,
+				outcome: 'denied',
+				visitorEmail: authorized.visitorEmail,
+				orgHandle: handle,
+				appSlug: packagePath.kodyId,
+				reason: 'open link: no app:execute',
+			})
+		}
+		return createOpenLinkRejectedResponse({ request })
+	}
+	logPackageAppAccessEvent({
+		env,
+		request,
+		outcome: 'open-link-exchanged',
+		visitorEmail: authorized.visitorEmail,
+		orgHandle: handle,
+		appSlug: packagePath.kodyId,
+		reason: `${claims.credential.kind} credential${claims.credential.profileId ? `, profile ${claims.credential.profileId}` : ''}`,
+	})
+	return redirectResponse({
+		location: withoutHandoffToken(url).toString(),
+		status: 302,
+		setCookie: [
+			...(await createPackageAppSessionCookie({
+				env,
+				session: {
+					stableUserId: claims.stableUserId,
+					username: claims.username,
+					credential: claims.credential,
+					host: claims.host,
+				},
+				slug: packagePath.kodyId,
+				secure: isSecureRequest(request),
+				expiresAt: now + packageAppOpenLinkSessionTtlMs,
+				now,
+			})),
+			// A ticket left by a person's session on this host must not
+			// outlive the switch to the agent's.
+			await destroyPackageAppTicketCookie({
+				env,
+				slug: packagePath.kodyId,
+				secure: isSecureRequest(request),
+			}),
+		],
+	})
+}
+
+/**
  * Shared tail of the per-user subdomain and app-level custom hostname:
  * exchange a handoff token for the host-only session cookie, authorize the
  * session visitor, and serve. A visitor without a usable session (or one who
@@ -1286,6 +1316,19 @@ async function servePackageAppForSession(input: {
 }) {
 	const { request, env, url, appBaseUrl, handle, packagePath } = input
 	const serverTiming = packageAppServerTiming()
+	const openLinkToken = url.searchParams.get(packageAppOpenLinkQueryParam)
+	if (openLinkToken !== null) {
+		return await pushServerTiming(serverTiming, 'appOpenLink', () =>
+			exchangePackageAppOpenLink({
+				request,
+				env,
+				url,
+				handle,
+				packagePath,
+				token: openLinkToken,
+			}),
+		)
+	}
 	const handoffToken = url.searchParams.get(packageAppHandoffQueryParam)
 	if (handoffToken) {
 		const now = Date.now()
@@ -1334,6 +1377,12 @@ async function servePackageAppForSession(input: {
 							packagePath.mount === 'custom-hostname'),
 				})
 			}
+			recordRecapEvent(env, {
+				orgId: org.userId,
+				actorUserId: claims.stableUserId,
+				eventType: 'app_open',
+				entityId: packageId,
+			})
 			return redirectResponse({
 				location: withoutHandoffToken(url).toString(),
 				status: 302,
@@ -1367,7 +1416,10 @@ async function servePackageAppForSession(input: {
 		}),
 	)
 	const secure = isSecureRequest(request)
-	if (parsedSession) {
+	// An agent's session is checked live on every request: a ticket carries
+	// no credential, and profile grants and token scopes can change any time.
+	const sessionCredential = parsedSession?.session.credential ?? null
+	if (parsedSession && !sessionCredential) {
 		const ticket = await pushServerTiming(serverTiming, 'appTicket', () =>
 			readPackageAppTicket({
 				request,
@@ -1392,6 +1444,11 @@ async function servePackageAppForSession(input: {
 				env,
 				owner: ticket.owner,
 				visitor: ticket.visitor,
+				visitSession: packageAppVisitSessionFor({
+					parsed: parsedSession,
+					handle,
+					kodyId: packagePath.kodyId,
+				}),
 				packagePath,
 				serverTiming,
 			})
@@ -1408,9 +1465,25 @@ async function servePackageAppForSession(input: {
 					issuedAt: parsedSession.issuedAt,
 					handle,
 					kodyId: packagePath.kodyId,
+					credential: sessionCredential,
 				}),
 			)
 		: { kind: 'session-required' }
+
+	if (sessionCredential && authorized.kind === 'forbidden') {
+		// A refused agent credential is not the person: it must not fall back
+		// to their sign-in grant or consent on an internet-visible app.
+		logPackageAppAccessEvent({
+			env,
+			request,
+			outcome: 'denied',
+			visitorEmail: authorized.visitorEmail,
+			orgHandle: handle,
+			appSlug: packagePath.kodyId,
+			reason: 'open-link visit: no app:execute',
+		})
+		return createOpenLinkRejectedResponse({ request })
+	}
 
 	if (authorized.kind === 'ok') {
 		const response = await servePackageAppRequest({
@@ -1418,11 +1491,25 @@ async function servePackageAppForSession(input: {
 			env,
 			owner: authorized.owner,
 			visitor: authorized.visitor,
+			visitSession: parsedSession
+				? packageAppVisitSessionFor({
+						parsed: parsedSession,
+						handle,
+						kodyId: packagePath.kodyId,
+					})
+				: null,
 			packagePath,
 			serverTiming,
+			// Agents never give consent: a missing one is reported, not offered.
+			...(authorized.agent ? { dispatch: { agent: true } } : {}),
 		})
 		if (response.headers.has(packageAppRunConsentRequiredHeader))
 			return response
+		if (authorized.agent) {
+			return deferPackageAppResponseRewrite(response, {
+				cacheAudience: 'signed-in',
+			})
+		}
 		const ticketCookie = await mintPackageAppTicketCookie({
 			env,
 			host: url.host,
@@ -1651,6 +1738,7 @@ async function handleUserSubdomainRequest(input: {
 	// Resolve retired slugs before the legacy `/packages` HTML 308 so a
 	// renamed leaf becomes one hop to `/{current}` instead of `/packages/old`
 	// → `/{old}` → `/{current}`.
+	// Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
 	const retiredRedirect = await pushServerTiming(
 		packageAppServerTiming(),
 		'retiredSlug',
@@ -1670,6 +1758,7 @@ async function handleUserSubdomainRequest(input: {
 	if (retiredRedirect) {
 		// Still count legacy `/packages/{old}` hits when the retired slug
 		// redirects in one hop to `/{current}` before the legacy handler runs.
+		// Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
 		if (isPackageAppLegacySubdomainMountPath(url.pathname)) {
 			recordPackageAppLegacyMountHit({
 				env,

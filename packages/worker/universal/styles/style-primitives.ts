@@ -963,6 +963,72 @@ export function getFieldControlCss(options: FieldControlStyleOptions = {}) {
 	}
 }
 
+/**
+ * One joined control: an addon (`kody.codes/@`) and an input inside a single
+ * bordered, rounded box. The group owns the border, corners, background, and
+ * focus ring; the input inside draws none of them.
+ */
+export function getInputGroupCss(options: FieldControlStyleOptions = {}) {
+	const field = getFieldControlCss(options)
+	return {
+		display: 'flex',
+		alignItems: 'stretch',
+		minWidth: 0,
+		width: '100%',
+		maxWidth: '100%',
+		boxSizing: 'border-box' as const,
+		overflow: 'hidden',
+		backgroundColor: field.backgroundColor,
+		border: field.border,
+		...getSquircleCss(controlSizes[options.size ?? 'md'].squircle),
+		transition: field.transition,
+		'&:focus-within': field['&:focus'],
+		'&:has([aria-invalid="true"])': field['&[aria-invalid="true"]'],
+		'&:has(:disabled)': field['&:disabled'],
+	}
+}
+
+/** Static text joined to the start of an `InputGroup` input. */
+export function getInputAddonCss(options: FieldControlStyleOptions = {}) {
+	const size = controlSizes[options.size ?? 'md']
+	return {
+		display: 'inline-flex',
+		alignItems: 'center',
+		flex: 'none',
+		minWidth: 0,
+		paddingInline: `var(--control-padding-x, ${size.paddingX})`,
+		borderInlineEnd: `1px solid ${colors.fieldBorder}`,
+		backgroundColor:
+			options.background === 'canvas' ? colors.surface : colors.background,
+		color: colors.textMuted,
+		fontSize: typography.fontSize.sm,
+		whiteSpace: 'nowrap' as const,
+		overflow: 'hidden',
+		textOverflow: 'ellipsis',
+	}
+}
+
+/** The field control as the input of an `InputGroup`: no box of its own. */
+export function getInputGroupControlCss(
+	options: FieldControlStyleOptions = {},
+) {
+	return {
+		...getFieldControlCss(options),
+		flex: '1 1 auto',
+		width: 'auto',
+		border: 'none',
+		borderRadius: 0,
+		'@supports (corner-shape: squircle)': {
+			borderRadius: 0,
+			cornerShape: 'round',
+		},
+		backgroundColor: 'transparent',
+		'&:focus': { boxShadow: 'none' },
+		'&[aria-invalid="true"]': {},
+		'&:disabled': { cursor: 'not-allowed' },
+	}
+}
+
 export function getTextareaControlCss(options: FieldControlStyleOptions = {}) {
 	return {
 		...getFieldControlCss(options),
@@ -1120,4 +1186,53 @@ export function getLogoWellCss(
 		color: colors.logoWellInk,
 		overflow: 'hidden' as const,
 	}
+}
+
+/**
+ * Row of underline link tabs (page sections, package tabs). Draws the
+ * baseline and scrolls sideways instead of wrapping when the tabs outgrow
+ * the column, so the row keeps one height at every width.
+ */
+export const underlineLinkTabsCss: CSSObject = {
+	position: 'relative',
+	display: 'flex',
+	alignItems: 'stretch',
+	gap: spacing.md,
+	// Inset shadow, not a border: the scroll box would clip a tab underline
+	// pulled down over a border, but paints it over its own shadow.
+	boxShadow: `inset 0 -1px 0 ${colors.border}`,
+	overflowX: 'auto',
+	overscrollBehaviorX: 'contain',
+	// A visible thin bar, so a mouse without a sideways wheel can reach
+	// overflowed tabs.
+	scrollbarWidth: 'thin',
+}
+
+/** One underline link tab; `aria-current="page"` marks the current tab. */
+export const underlineLinkTabCss: CSSObject = {
+	display: 'inline-flex',
+	alignItems: 'center',
+	flexShrink: 0,
+	minHeight: '44px',
+	boxSizing: 'border-box',
+	padding: '0 0.15rem',
+	borderBottom: '2px solid transparent',
+	color: colors.textMuted,
+	fontSize: '0.95rem',
+	fontWeight: 550,
+	whiteSpace: 'nowrap',
+	textDecoration: 'none',
+	transition: `color ${transitions.fast}, border-color ${transitions.fast}`,
+	'&:hover': {
+		color: colors.text,
+	},
+	'&:focus-visible': {
+		outline: `2px solid ${colors.primary}`,
+		outlineOffset: '-2px',
+		borderRadius: radius.sm,
+	},
+	'&[aria-current="page"]': {
+		color: colors.text,
+		borderBottomColor: colors.primary,
+	},
 }

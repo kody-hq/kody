@@ -1,3 +1,4 @@
+import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { listRepoSessionDueOwnersPage } from '#worker/repo/repo-session-due-owners.ts'
 import { repoSessionIndexRpc } from '#worker/repo/repo-session-index-client.ts'
@@ -33,6 +34,10 @@ import {
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 export type StorageBucketKind =
 	| 'job'
 	| 'package'
@@ -72,9 +77,11 @@ export const storageBucketEstimateRefreshMinIntervalMs = 15_000
 
 /** Bound in-isolate dedupe so a long-lived isolate cannot grow without limit. */
 const maxRegisteredBucketKeys = 4_096
-const registeredBucketKeys = new Set<string>()
-const estimateRefreshAttemptsAtMs = new Map<string, number>()
-const pendingRegistrations = new Set<Promise<unknown>>()
+const registeredBucketKeys = isolateCollection(new Set<string>())
+const estimateRefreshAttemptsAtMs = isolateCollection(new Map<string, number>())
+const pendingRegistrations = isolateCollection(new Set<Promise<unknown>>(), {
+	pending: (tasks) => tasks,
+})
 
 function registrationDedupeKey(userId: OwnerId, storageId: string) {
 	return `${userId}\u0000${storageId}`
@@ -227,10 +234,17 @@ export async function registerMissingRepoSessionStorageBuckets(input: {
 	}
 	let lastCompletedUserId = afterUserId
 	for (const owner of owners) {
-		const sessions = await repoSessionIndexRpc({
-			env: input.env,
-			userId: owner.userId,
-		}).listByUser({ ownerId: owner.userId })
+		const sessions = await withDeadline(
+			{
+				label: 'repo_session_index.list_by_user',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				repoSessionIndexRpc({
+					env: input.env!,
+					userId: owner.userId,
+				}).listByUser({ ownerId: owner.userId }),
+		)
 		for (const session of sessions) {
 			if (session.status !== 'active') continue
 			const result = await input.db
@@ -643,18 +657,4 @@ function normalizeInventoriedStorageBucketKind(
 		default:
 			return 'unknown'
 	}
-}
-
-/**
- * Test helper: await fire-and-forget registration and estimate writes
- * scheduled in this isolate.
- */
-export async function flushStorageBucketRegistrationsForTests(): Promise<void> {
-	await Promise.all(pendingRegistrations)
-}
-
-/** Test helper: clear the in-isolate registration dedupe and refresh throttle. */
-export function clearStorageBucketRegistrationDedupeForTests(): void {
-	registeredBucketKeys.clear()
-	estimateRefreshAttemptsAtMs.clear()
 }

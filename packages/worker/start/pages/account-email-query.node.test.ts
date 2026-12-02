@@ -60,6 +60,7 @@ const message: AccountEmailMessageDetail = {
 	attachments: [],
 	delivery_events: [],
 	enable_sender: null,
+	narrow_catch_alls: [],
 }
 const payload = (
 	overrides: Partial<AccountEmailLoaderData> = {},

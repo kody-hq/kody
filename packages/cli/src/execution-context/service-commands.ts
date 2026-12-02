@@ -3,21 +3,26 @@ import {
 	cliStoreDir,
 	compareVersions,
 	readCurrent,
+	isSourceBuild,
 	readUpdateState,
+	sourceBuildLine,
 } from './auto-update.js'
 import { readLocalPolicy, setLocalAutoUpdateEnabled } from './fs-access.js'
 import { killProcessTree } from '../process-tree.js'
 import { describeHolder, lockPathFor, runnerLockHolder } from './runner-lock.js'
 import { daemonHealth } from './health.js'
+import { clearPackageGraphCache } from './package-graph-cache.js'
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
+	contextDir,
 	contextsDir,
 	fileWrappingKey,
 	loadContext,
 	readStoredContext,
+	renameStoredContext,
 	rewrapContextKey,
 	storedKeyWrap,
 	wrappingKeyForStoredContext,
@@ -31,6 +36,8 @@ import {
 	ephemeralRuntimeReason,
 	formatServiceStatus,
 	installService,
+	isContextGoneForGood,
+	markContextGoneForGood,
 	npxRefusal,
 	restartService,
 	startService,
@@ -75,7 +82,10 @@ export type ServiceCommandEnv = {
 export function terminalConfirm() {
 	if (!process.stdin.isTTY || !process.stdout.isTTY) return null
 	return async (question: string, defaultYes: boolean) => {
-		const rl = createInterface({ input: process.stdin, output: process.stdout })
+		const rl = createInterface({
+			input: process.stdin,
+			output: process.stdout,
+		})
 		try {
 			const answer = await new Promise<string>((resolve) =>
 				rl.question(`${question} ${defaultYes ? '[Y/n]' : '[y/N]'} `, (line) =>
@@ -100,12 +110,79 @@ export function storedContextIds(apiUrl: string) {
 	}
 }
 
-/** `--context` (id or local name), else the only context on this machine. */
+/** Stored contexts Kody has not refused for good (revoked or deleted). */
+export function liveStoredContextIds(apiUrl: string) {
+	return storedContextIds(apiUrl).filter(
+		(id) => !isContextGoneForGood(apiUrl, id),
+	)
+}
+
+/**
+ * `--context` (id or local name), else the context on this machine. A name or
+ * the default picks a live context over one Kody revoked or deleted, so
+ * registering again under the same name takes over that name.
+ */
 export function localContextId(apiUrl: string, ref?: string) {
 	const ids = storedContextIds(apiUrl)
-	if (!ref) return ids[0] ?? null
+	const live = liveStoredContextIds(apiUrl)
+	if (!ref) return live[0] ?? ids[0] ?? null
 	if (ids.includes(ref)) return ref
-	return ids.find((id) => readStoredContext(apiUrl, id)?.name === ref) ?? null
+	const named = (list: Array<string>) =>
+		list.find((id) => readStoredContext(apiUrl, id)?.name === ref)
+	return named(live) ?? named(ids) ?? null
+}
+
+/**
+ * Deletes a context's local state (key, metadata, logs) and its service. Only
+ * for a context Kody refused for good: its key can never connect again.
+ */
+function forgetLocalContext(env: ServiceCommandEnv, ecid: string) {
+	const manager = serviceManagerFor(env.platform)
+	if (manager) {
+		const paths = servicePaths({ apiUrl: env.apiUrl, ecid, manager })
+		if (existsSync(paths.unitPath)) {
+			uninstallService({ paths, ecid, ...(env.run ? { run: env.run } : {}) })
+		}
+	}
+	rmSync(contextDir(env.apiUrl, ecid), { recursive: true, force: true })
+	clearPackageGraphCache()
+}
+
+/**
+ * After registering `name` again: forget the other local contexts with that
+ * name in that org that Kody refused for good. `live` (the org's live
+ * contexts by id with their names, when the list could be read) also catches
+ * ones revoked while no daemon ran to mark them, and a context renamed in Kody
+ * is kept under its new name so the name points at the new registration.
+ */
+export function forgetGoneContextsNamed(
+	env: ServiceCommandEnv,
+	input: {
+		name: string
+		orgSlug: string | null
+		keep: string
+		live: ReadonlyMap<string, string> | null
+	},
+) {
+	const forgotten: Array<string> = []
+	for (const ecid of storedContextIds(env.apiUrl)) {
+		if (ecid === input.keep) continue
+		const stored = readStoredContext(env.apiUrl, ecid)
+		const marked = isContextGoneForGood(env.apiUrl, ecid)
+		const sameOrg = stored?.orgSlug === input.orgSlug
+		const liveName = sameOrg ? input.live?.get(ecid) : undefined
+		if (stored && liveName !== undefined && !marked) {
+			renameStoredContext(env.apiUrl, ecid, liveName)
+			continue
+		}
+		const replaced = stored
+			? stored.name === input.name && sameOrg && (marked || input.live !== null)
+			: marked
+		if (!replaced) continue
+		forgetLocalContext(env, ecid)
+		forgotten.push(ecid)
+	}
+	return forgotten
 }
 
 function program(env: ServiceCommandEnv) {
@@ -128,13 +205,6 @@ function isRoot(env: ServiceCommandEnv) {
 	return env.isRoot ?? process.getuid?.() === 0
 }
 
-export function maxConcurrentInUnit(text: string | null) {
-	const match = text?.match(
-		/--max-concurrent(?:"?\s+"?|'\s+'|<\/string>\s*<string>)(\d+)/,
-	)
-	return match ? Number(match[1]) : undefined
-}
-
 function readText(path: string) {
 	try {
 		return readFileSync(path, 'utf8')
@@ -147,12 +217,10 @@ function expectedUnit(
 	env: ServiceCommandEnv,
 	ecid: string,
 	manager: ServiceManager,
-	maxConcurrent?: number,
 ) {
 	const paths = servicePaths({ apiUrl: env.apiUrl, ecid, manager })
 	const existing = readText(paths.unitPath)
 	const context = readStoredContext(env.apiUrl, ecid)
-	const concurrent = maxConcurrent ?? maxConcurrentInUnit(existing)
 	const envPlan = serviceEnvPlan({
 		existing,
 		configured: readServiceEnvSync(),
@@ -173,7 +241,6 @@ function expectedUnit(
 			apiUrl: env.apiUrl,
 			program: program(env),
 			paths,
-			...(concurrent === undefined ? {} : { maxConcurrent: concurrent }),
 			...(env.platform ? { platform: env.platform } : {}),
 		}),
 	}
@@ -259,7 +326,7 @@ async function ensureServiceKey(
 
 export async function installDaemonService(
 	env: ServiceCommandEnv,
-	input: { ecid: string; maxConcurrent?: number; keyStorage?: string },
+	input: { ecid: string; keyStorage?: string },
 ) {
 	const manager = serviceManagerFor(env.platform)
 	if (!manager) throw new Error(unsupportedPlatformMessage)
@@ -276,12 +343,7 @@ export async function installDaemonService(
 		)
 	}
 	await ensureServiceKey(env, input.ecid, input.keyStorage)
-	const { paths, unit, envPlan } = expectedUnit(
-		env,
-		input.ecid,
-		manager,
-		input.maxConcurrent,
-	)
+	const { paths, unit, envPlan } = expectedUnit(env, input.ecid, manager)
 	if (envPlan.handAdded.length > 0) {
 		env.write(`${handAddedWarning(envPlan.handAdded)}\n`)
 	}
@@ -350,7 +412,10 @@ function tail(path: string, lines: number) {
 }
 
 export async function autoUpdateStatus(clientVersion: string) {
-	const setting = autoUpdateSetting(await readLocalPolicy().catch(() => null))
+	const setting = autoUpdateSetting({
+		policy: await readLocalPolicy().catch(() => null),
+		sourceBuild: isSourceBuild(clientVersion),
+	})
 	const store = cliStoreDir()
 	const state = readUpdateState(store)
 	const current = readCurrent(store)
@@ -370,6 +435,9 @@ export async function autoUpdateStatus(clientVersion: string) {
 function formatAutoUpdateLine(
 	status: Awaited<ReturnType<typeof autoUpdateStatus>>,
 ) {
+	if (status.source === 'source-build') {
+		return `  Auto-update: off. ${sourceBuildLine(status.cliVersion)}`
+	}
 	const lines = [
 		status.enabled
 			? `  Auto-update: on. The daemon checks npm every ~4h and moves onto new versions after runs finish (off: kody daemon auto-update off).`
@@ -609,6 +677,9 @@ export async function runAutoUpdateCommand(
 				? 'Auto-update is on for every kody daemon on this machine. Running daemons pick it up at their next check.\n'
 				: 'Auto-update is off for every kody daemon on this machine. Update by hand with: kody update\n',
 		)
+		if (status.source === 'source-build') {
+			env.write(`${sourceBuildLine(status.cliVersion)}\n`)
+		}
 		if (status.source === 'env' && action === 'on') {
 			env.write(
 				'KODY_DAEMON_AUTO_UPDATE still turns it off for daemons started with it.\n',
@@ -634,7 +705,6 @@ export async function runDaemonServiceCommand(
 	input: {
 		sub: string
 		context?: string
-		maxConcurrent?: number
 		keyStorage?: string
 		lines?: string
 		maxAge?: string
@@ -733,6 +803,17 @@ export async function runDaemonServiceCommand(
 			start: input.sub === 'start',
 		})
 	}
+	if (
+		input.sub === 'uninstall' &&
+		ecid &&
+		isContextGoneForGood(env.apiUrl, ecid)
+	) {
+		forgetLocalContext(env, ecid)
+		env.write(
+			`Removed ${ecid}'s local key and any kody daemon service for it. Kody revoked or deleted this context, so it can never connect again.\n`,
+		)
+		return 0
+	}
 	if (!manager) throw new Error(unsupportedPlatformMessage)
 	if (!ecid) {
 		throw new Error(
@@ -745,9 +826,6 @@ export async function runDaemonServiceCommand(
 	if (input.sub === 'install') {
 		const status = await installDaemonService(env, {
 			ecid,
-			...(input.maxConcurrent === undefined
-				? {}
-				: { maxConcurrent: input.maxConcurrent }),
 			...(input.keyStorage ? { keyStorage: input.keyStorage } : {}),
 		})
 		return status.ok ? 0 : 1
@@ -818,8 +896,9 @@ export async function runDaemonServiceCommand(
 				: false)
 		if (unregister) {
 			await input.revoke(ecid)
+			forgetLocalContext(env, ecid)
 			env.write(
-				`Revoked ${ecid}. Delete it for good with: kody context delete ${ecid}\n`,
+				`Revoked ${ecid} and removed its local key. Delete it for good with: kody context delete ${ecid}\n`,
 			)
 		} else {
 			env.write(
@@ -840,7 +919,6 @@ export async function offerInstall(
 		ecid: string
 		install?: boolean
 		keyStorage?: string
-		maxConcurrent?: number
 	},
 ) {
 	const manager = serviceManagerFor(env.platform)
@@ -879,40 +957,49 @@ export async function offerInstall(
 	const status = await installDaemonService(env, {
 		ecid: input.ecid,
 		...(input.keyStorage ? { keyStorage: input.keyStorage } : {}),
-		...(input.maxConcurrent === undefined
-			? {}
-			: { maxConcurrent: input.maxConcurrent }),
 	})
 	return status.ok
 }
 
-/** After `kody context revoke|delete`: remove this machine's service for it. */
+/**
+ * After `kody context revoke|delete`: the key can never connect again, so
+ * remove this machine's service and local state for it. When the person keeps
+ * the service, the context is marked gone so names and defaults skip it.
+ */
 export async function offerUninstallAfterRevoke(
 	env: ServiceCommandEnv,
-	input: { ref: string; ecid?: string | null },
+	input: { ref: string; ecid: string | null; reason: 'revoked' | 'deleted' },
 ) {
-	const manager = serviceManagerFor(env.platform)
-	if (!manager) return
-	const ecid = input.ecid ?? localContextId(env.apiUrl, input.ref)
+	const ecid = input.ecid
 	if (!ecid) return
-	const paths = servicePaths({ apiUrl: env.apiUrl, ecid, manager })
-	if (!existsSync(paths.unitPath)) return
-	const yes = env.yes
-		? true
-		: env.confirm
-			? await env.confirm(
-					'This machine runs it as a background service. Remove the service?',
-					true,
-				)
-			: true
-	if (!yes) {
-		env.write(
-			'The service will stop on its own and stay stopped. Remove it later with: kody daemon uninstall\n',
-		)
-		return
+	const manager = serviceManagerFor(env.platform)
+	const paths = manager
+		? servicePaths({ apiUrl: env.apiUrl, ecid, manager })
+		: null
+	const hasService = paths !== null && existsSync(paths.unitPath)
+	if (hasService) {
+		const yes = env.yes
+			? true
+			: env.confirm
+				? await env.confirm(
+						'This machine runs it as a background service. Remove the service?',
+						true,
+					)
+				: true
+		if (!yes) {
+			markContextGoneForGood(env.apiUrl, ecid, input.reason)
+			env.write(
+				`The service will stop on its own and stay stopped. Remove it and its local key later with: kody daemon uninstall --context ${ecid}\n`,
+			)
+			return
+		}
 	}
-	uninstallService({ paths, ecid, ...(env.run ? { run: env.run } : {}) })
-	env.write(`Removed the kody daemon service for ${ecid}.\n`)
+	forgetLocalContext(env, ecid)
+	env.write(
+		hasService
+			? `Removed the kody daemon service for ${ecid} and its local key.\n`
+			: `Removed the local key for ${ecid} from this machine.\n`,
+	)
 }
 
 /**
@@ -941,7 +1028,7 @@ export async function runUpdate(env: ServiceCommandEnv) {
 	}
 	const manager = serviceManagerFor(env.platform)
 	const services = manager
-		? storedContextIds(env.apiUrl).filter((ecid) =>
+		? liveStoredContextIds(env.apiUrl).filter((ecid) =>
 				existsSync(
 					servicePaths({ apiUrl: env.apiUrl, ecid, manager }).unitPath,
 				),

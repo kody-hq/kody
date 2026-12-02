@@ -1,100 +1,108 @@
 /**
  * Redacts credential values a remote echoes back in its response, before the
- * calling code sees it (credentials plan v4, open call 15). Matching is exact,
- * like run output redaction: each substituted value becomes
- * `[REDACTED SECRET]` in response headers and in the body bytes.
+ * calling code sees it (credentials plan v4, open call 15). Each substituted
+ * value becomes `[REDACTED SECRET]` in response headers and body bytes.
+ *
+ * A strong value (long and varied) is redacted wherever it appears. A weak
+ * one (short or repetitive, like a PIN) is redacted only where it stands
+ * alone between delimiters (and, in a JSON body, only inside a string), so it
+ * cannot rewrite the digits of an unrelated id or timestamp or break JSON; the response then carries
+ * {@link secretRedactionWarningHeaderName}.
  */
 import { redactedSecretText } from './execution-secret-redactor.ts'
+import {
+	advanceJsonState,
+	binaryToBytes,
+	bodyDelimiters,
+	bytesToBinary,
+	isWeakSecretValue,
+	type JsonStringState,
+	minSubstringRedactionDistinctCharacters,
+	minSubstringRedactionLength,
+	redactBinary,
+	redactFormsInText,
+	type RedactionForm,
+	urlDelimiters,
+} from './secret-text-redaction.ts'
 import { encodePathSegmentData } from './placeholders.ts'
 
 const encoder = new TextEncoder()
 
-/** One char per byte, so string search runs on raw bytes of any encoding. */
-function bytesToBinary(bytes: Uint8Array) {
-	let binary = ''
-	for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-		binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000))
-	}
-	return binary
-}
+/** Response header the gateway sets when a weak value was only redacted standalone. */
+export const secretRedactionWarningHeaderName =
+	'x-kody-secret-redaction-warning'
 
-function binaryToBytes(binary: string) {
-	const bytes = new Uint8Array(binary.length)
-	for (let index = 0; index < binary.length; index += 1) {
-		bytes[index] = binary.charCodeAt(index)
-	}
-	return bytes
-}
-
-function distinctValues(values: Iterable<string>) {
-	return [...new Set(values)]
-		.filter((value) => value.length > 0)
-		.sort((left, right) => right.length - left.length)
-}
+export const secretRedactionWarning = `A credential filled into this request is shorter than ${minSubstringRedactionLength} characters or has fewer than ${minSubstringRedactionDistinctCharacters} distinct characters, so the gateway redacted it from the response only where it stands alone (a whole header value, path segment, query value, or word; in a JSON body, only inside a string), not inside longer values such as ids, numbers, or timestamps. Use a longer, random credential for full echo redaction.`
 
 /**
  * Each value as written, plus the forms it takes once filled into a URL, a
- * form-encoded body, or a JSON string, since a remote echoes what it got.
+ * form-encoded body, or a JSON string, since a remote echoes what it got. A
+ * form keeps the strength of the value it came from. Longest first.
  */
-function echoedForms(values: Iterable<string>) {
-	return distinctValues(
-		[...values].flatMap((value) => [
+function echoedForms(values: Iterable<string>): Array<RedactionForm> {
+	const forms = new Map<string, boolean>()
+	for (const value of new Set(values)) {
+		if (value.length === 0) continue
+		const standaloneOnly = isWeakSecretValue(value)
+		for (const form of [
 			value,
 			encodeURIComponent(value),
 			encodePathSegmentData(value),
 			new URLSearchParams([['', value]]).toString().slice(1),
 			JSON.stringify(value).slice(1, -1),
-		]),
-	)
+		]) {
+			forms.set(form, (forms.get(form) ?? true) && standaloneOnly)
+		}
+	}
+	return [...forms]
+		.map(([form, standaloneOnly]) => ({
+			text: bytesToBinary(encoder.encode(form)),
+			standaloneOnly,
+		}))
+		.sort((left, right) => right.text.length - left.text.length)
+}
+
+function hasWeakForm(forms: ReadonlyArray<RedactionForm>) {
+	return forms.some((form) => form.standaloneOnly)
 }
 
 /**
- * A byte stream transform that replaces every value with the redaction text,
- * including a value split across chunks. At one position the longest value
- * wins, so a value that begins with a shorter one is redacted whole. It holds
- * back at most the longest value's length minus one byte between chunks.
+ * A byte stream transform that redacts every form, including one split across
+ * chunks. At one position the longest form wins, so a value that begins with
+ * a shorter one is redacted whole. It holds back at most the longest form's
+ * length between chunks.
  *
- * `preserveLength` masks each value with as many `*` bytes instead, for
+ * `preserveLength` masks each form with as many `*` bytes instead, for
  * responses whose headers describe byte offsets (range responses).
  */
-export function createEchoRedactionStream(
-	values: Iterable<string>,
-	options: { preserveLength?: boolean } = {},
+function createFormRedactionStream(
+	forms: ReadonlyArray<RedactionForm>,
+	options: { preserveLength?: boolean; json?: boolean } = {},
 ): TransformStream<Uint8Array, Uint8Array> {
-	const patterns = distinctValues(values).map((value) =>
-		bytesToBinary(encoder.encode(value)),
-	)
 	const redactionText = bytesToBinary(encoder.encode(redactedSecretText))
-	const replacementFor = (pattern: string) =>
-		options.preserveLength ? '*'.repeat(pattern.length) : redactionText
-	const longest = Math.max(0, ...patterns.map((pattern) => pattern.length))
+	const replacementFor = (form: string) =>
+		options.preserveLength ? '*'.repeat(form.length) : redactionText
 	let carry = ''
+	let before: string | undefined
+	let jsonState: JsonStringState = { inString: false, escaped: false }
 	const drain = (text: string, final: boolean) => {
-		let output = ''
-		let position = 0
-		for (;;) {
-			let matchAt = -1
-			let matched = ''
-			for (const pattern of patterns) {
-				const index = text.indexOf(pattern, position)
-				if (index !== -1 && (matchAt === -1 || index < matchAt)) {
-					matchAt = index
-					matched = pattern
-				}
-			}
-			if (matchAt === -1) break
-			// A longer value starting here may still be completed by the next
-			// chunk, so the match waits until every value would fit.
-			if (!final && matchAt + longest > text.length) break
-			output += text.slice(position, matchAt) + replacementFor(matched)
-			position = matchAt + matched.length
+		let insideJsonString: Uint8Array | undefined
+		if (options.json) {
+			insideJsonString = new Uint8Array(text.length)
+			advanceJsonState({ ...jsonState }, text, text.length, insideJsonString)
 		}
-		// Anything before `safeEnd` cannot start a value that ends past `text`.
-		const safeEnd = final
-			? text.length
-			: Math.max(position, text.length - (longest - 1))
-		output += text.slice(position, safeEnd)
-		carry = text.slice(safeEnd)
+		const { output, consumed } = redactBinary({
+			text,
+			forms,
+			before,
+			final,
+			replacementFor,
+			delimiters: bodyDelimiters,
+			insideJsonString,
+		})
+		if (options.json) jsonState = advanceJsonState(jsonState, text, consumed)
+		if (consumed > 0) before = text[consumed - 1]
+		carry = text.slice(consumed)
 		return output
 	}
 	return new TransformStream({
@@ -109,59 +117,125 @@ export function createEchoRedactionStream(
 	})
 }
 
-function redactText(text: string, values: ReadonlyArray<string>) {
-	let next = text
-	for (const value of values) next = next.replaceAll(value, redactedSecretText)
-	return next
+/** {@link createFormRedactionStream} for `values` and their echoed forms. */
+export function createEchoRedactionStream(
+	values: Iterable<string>,
+	options: { preserveLength?: boolean; json?: boolean } = {},
+) {
+	return createFormRedactionStream(echoedForms(values), options)
+}
+
+function redactText(
+	text: string,
+	forms: ReadonlyArray<RedactionForm>,
+	delimiters: ReadonlySet<string> = bodyDelimiters,
+) {
+	return redactFormsInText(text, forms, {
+		replacement: redactedSecretText,
+		delimiters,
+	})
+}
+
+/** Errors are never parsed, so every form is redacted wherever it appears. */
+function redactEverywhere(text: string, forms: ReadonlyArray<RedactionForm>) {
+	return redactText(
+		text,
+		forms.map((form) => ({ ...form, standaloneOnly: false })),
+	)
+}
+
+function isJsonResponse(response: Response) {
+	const type = response.headers.get('content-type')?.split(';')[0]?.trim()
+	return type != null && /^application\/(?:[\w.-]+\+)?json$/i.test(type)
 }
 
 function isRangeResponse(response: Response) {
 	return response.status === 206 || response.headers.has('content-range')
 }
 
-function redactHeaders(headers: Headers, values: ReadonlyArray<string>) {
+/** Headers whose value holds URLs, so `/` ends a path segment. */
+const urlHeaderNames = new Set([
+	'location',
+	'content-location',
+	'link',
+	'refresh',
+])
+
+/** Byte counts the body depends on; only strong values are redacted there. */
+const framingHeaderNames = new Set(['content-length', 'content-range'])
+
+function redactHeaders(headers: Headers, forms: ReadonlyArray<RedactionForm>) {
 	const next = new Headers()
+	const strongForms = forms.filter((form) => !form.standaloneOnly)
 	for (const [name, value] of headers) {
 		if (name === 'set-cookie') continue
-		next.set(name, redactText(value, values))
+		next.set(
+			name,
+			framingHeaderNames.has(name)
+				? redactText(value, strongForms)
+				: redactText(
+						value,
+						forms,
+						urlHeaderNames.has(name) ? urlDelimiters : bodyDelimiters,
+					),
+		)
 	}
 	for (const cookie of headers.getSetCookie()) {
-		next.append('set-cookie', redactText(cookie, values))
+		next.append('set-cookie', redactText(cookie, forms))
 	}
 	return next
 }
 
 /**
  * `response` with every `values` entry (and its URL, form, and JSON encoded
- * forms) redacted from its URL, headers, and body. The body length can
- * change, so `content-length` is dropped, except on range responses: there
- * each value is masked byte for byte so `content-range` and `content-length`
- * stay true. A WebSocket upgrade keeps its socket; messages on it are not
- * redacted.
+ * forms) redacted from its URL, headers, and body: strong values everywhere,
+ * weak values only where they stand alone. The body length can change, so
+ * `content-length` is dropped, except on range responses: there each value is
+ * masked byte for byte so `content-range` and `content-length` stay true. A
+ * WebSocket upgrade keeps its socket; messages on it are not redacted.
+ *
+ * Only the gateway sets {@link secretRedactionWarningHeaderName}: an upstream
+ * copy is dropped, and it is set when any value is weak.
  */
 export function redactEchoedSecrets(
 	response: Response,
 	values: Iterable<string>,
 ): Response {
-	const distinct = echoedForms(values)
-	if (distinct.length === 0) return response
+	const forms = echoedForms(values)
+	if (forms.length === 0) {
+		if (!response.headers.has(secretRedactionWarningHeaderName)) {
+			return response
+		}
+		const headers = new Headers(response.headers)
+		headers.delete(secretRedactionWarningHeaderName)
+		return withResponseHeaders(response, headers)
+	}
 	const preserveLength = isRangeResponse(response)
-	const headers = redactHeaders(response.headers, distinct)
+	const headers = redactHeaders(response.headers, forms)
+	headers.delete(secretRedactionWarningHeaderName)
+	if (hasWeakForm(forms)) {
+		headers.set(secretRedactionWarningHeaderName, secretRedactionWarning)
+	}
 	if (response.body && !preserveLength) headers.delete('content-length')
 	const redacted = new Response(
 		response.body?.pipeThrough(
-			createEchoRedactionStream(distinct, { preserveLength }),
+			createFormRedactionStream(forms, {
+				preserveLength,
+				// A byte range can start inside a string, so its JSON state is
+				// unknown; it falls back to delimiters.
+				json: !preserveLength && isJsonResponse(response),
+			}),
 		) ?? null,
 		{
 			status: response.status,
-			statusText: redactText(response.statusText, distinct),
+			statusText: redactText(response.statusText, forms),
 			headers,
 			webSocket: response.webSocket,
 			cf: response.cf,
 		},
 	)
 	return withLanding(redacted, {
-		url: redactText(response.url, distinct),
+		url: redactText(response.url, forms, urlDelimiters),
 		redirected: response.redirected,
 	})
 }
@@ -178,8 +252,11 @@ export function redactEchoedSecretsInError(
 	values: Iterable<string>,
 ): unknown {
 	const forms = echoedForms(values)
-	if (forms.length === 0 || !mentionsAny(error, forms, 0)) return error
-	return rebuildRedacted(error, forms, 0)
+	const texts = forms.map((form) =>
+		new TextDecoder().decode(binaryToBytes(form.text)),
+	)
+	if (forms.length === 0 || !mentionsAny(error, texts, 0)) return error
+	return rebuildRedacted(error, forms, texts, 0)
 }
 
 const maxCauseDepth = 8
@@ -211,23 +288,24 @@ function mentionsAny(
 
 function rebuildRedacted(
 	value: unknown,
-	forms: ReadonlyArray<string>,
+	forms: ReadonlyArray<RedactionForm>,
+	texts: ReadonlyArray<string>,
 	depth: number,
 ): unknown {
 	if (depth > maxCauseDepth || value == null) return undefined
-	if (typeof value === 'string') return redactText(value, forms)
+	if (typeof value === 'string') return redactEverywhere(value, forms)
 	if (!(value instanceof Error)) {
-		return mentionsAny(value, forms, depth) ? undefined : value
+		return mentionsAny(value, texts, depth) ? undefined : value
 	}
-	const cause = rebuildRedacted(value.cause, forms, depth + 1)
+	const cause = rebuildRedacted(value.cause, forms, texts, depth + 1)
 	const redacted = new Error(
-		redactText(value.message, forms),
+		redactEverywhere(value.message, forms),
 		cause === undefined ? undefined : { cause },
 	)
 	redacted.name = value.name
 	const code: unknown = Reflect.get(value, 'code')
 	if (typeof code === 'string') {
-		Object.assign(redacted, { code: redactText(code, forms) })
+		Object.assign(redacted, { code: redactEverywhere(code, forms) })
 	}
 	return redacted
 }

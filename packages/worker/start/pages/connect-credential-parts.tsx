@@ -1,17 +1,20 @@
 /** @jsxImportSource @emotion/react */
-import { useState } from 'react'
 import { SiteLink } from '../components/site-link.tsx'
 import { AllowedPackagesPicker } from '../components/allowed-packages-picker.tsx'
 import type { ComboboxOption } from '../components/combobox.tsx'
+import { Stack } from '../components/layout.tsx'
+import { accountDisclosureCss } from './account-management-components.tsx'
 
 import {
 	credentialCreateKindSummary,
 	type KeyFormState,
 	writeCredentialCreateKind,
 } from '#client/routes/connect-credential-shared.ts'
-import type {
-	CredentialKind,
-	CredentialListItem,
+import {
+	type CredentialKind,
+	type CredentialListItem,
+	credentialKinds,
+	type ParsedCredentialCreateQuery,
 } from '#universal/credential-contracts.ts'
 import {
 	type AccountCredentialsResponse,
@@ -24,7 +27,6 @@ import {
 	fieldLabelCss,
 } from '#universal/styles/style-primitives.ts'
 import { colors, radius, spacing } from '#universal/styles/tokens.ts'
-import { Radio } from '../components/choice-controls.tsx'
 const kindGridCss = {
 	display: 'grid',
 	gap: spacing.sm,
@@ -49,11 +51,6 @@ const kindOptionSelectedCss = {
 	boxShadow: `inset 0 0 0 1px ${colors.primary}`,
 }
 const mutedCss = { margin: 0, color: colors.textMuted }
-const choiceRowCss = {
-	display: 'flex',
-	gap: spacing.sm,
-	alignItems: 'baseline',
-}
 function renderKindOption(input: {
 	kind: CredentialKind
 	selected: boolean
@@ -111,7 +108,7 @@ export function renderMatches(input: {
 	)
 }
 /** The kind chooser: each option keeps the link's prefill. */
-export function renderKindList(input: {
+function renderKindList(input: {
 	kinds: ReadonlyArray<CredentialKind>
 	selected: CredentialKind | null
 	href: string
@@ -129,6 +126,54 @@ export function renderKindList(input: {
 	)
 }
 /**
+ * The kind section: a locked link shows only its kind, a suggested kind shows
+ * itself with the rest behind a disclosure, and no kind shows every option.
+ */
+export function renderKindChooser(input: {
+	query: Pick<ParsedCredentialCreateQuery, 'kind' | 'kindLocked'>
+	href: string
+}) {
+	const { kind, kindLocked } = input.query
+	const selected = kind ?? 'secret'
+	if (kindLocked) {
+		return (
+			<>
+				<p css={mutedCss}>
+					{`This link asks for a ${credentialKindLabel(selected)} credential.`}
+				</p>
+				{renderKindList({ kinds: [selected], selected, href: input.href })}
+			</>
+		)
+	}
+	if (kind) {
+		return (
+			<>
+				<p css={mutedCss}>Suggested by the link.</p>
+				{renderKindList({ kinds: [kind], selected, href: input.href })}
+				<details
+					css={accountDisclosureCss}
+					data-testid="connect-credential-other-kinds"
+				>
+					<summary>Use a different kind</summary>
+					{renderKindList({
+						kinds: credentialKinds.filter((other) => other !== kind),
+						selected,
+						href: input.href,
+					})}
+				</details>
+			</>
+		)
+	}
+	return (
+		<>
+			<p css={mutedCss}>
+				A key fits most credentials. Pick another kind if it fits better.
+			</p>
+			{renderKindList({ kinds: credentialKinds, selected, href: input.href })}
+		</>
+	)
+}
+/**
  * Who can read an org credential: any package in the org, or only a picked
  * lock list. A package-private Key is not offered here; it is created from the
  * package's own Credentials tab, or by a link that names the package.
@@ -141,9 +186,6 @@ export function PackageAccessField(input: {
 	update: (patch: Partial<KeyFormState>) => void
 }) {
 	const { state, packages, packageKeys, update } = input
-	const [onlyChosen, setOnlyChosen] = useState(
-		() => state.allowedPackages.length > 0,
-	)
 	if (packageKeys && state.packageScope === 'package') {
 		const owner = packages.find((entry) => entry.id === state.packageId)
 		return (
@@ -162,71 +204,36 @@ export function PackageAccessField(input: {
 			</div>
 		)
 	}
-	const restricted = onlyChosen || state.allowedPackages.length > 0
 	const options: Array<ComboboxOption> = packages.map((entry) => ({
 		id: entry.id,
 		label: entry.kodyId,
 		keywords: [entry.id, entry.name],
 	}))
 	return (
-		<fieldset
-			data-testid="connect-credential-package-access"
-			css={{ ...fieldCss, border: 'none', margin: 0, padding: 0 }}
-		>
-			<legend css={fieldLabelCss}>Which packages can read it</legend>
-			<label css={choiceRowCss}>
-				<Radio
-					name="connect-credential-package-access"
-					checked={!restricted}
-					onChange={() => {
-						setOnlyChosen(false)
-						update({ allowedPackages: [] })
-					}}
-				/>
-				<span>Any package in this org</span>
-			</label>
-			<label css={choiceRowCss}>
-				<Radio
-					name="connect-credential-package-access"
-					checked={restricted}
-					onChange={() => setOnlyChosen(true)}
-				/>
-				<span>Only these packages</span>
-			</label>
-			{restricted ? (
-				<AllowedPackagesPicker
-					id="connect-credential-allowed-package"
-					options={options}
-					selected={state.allowedPackages}
-					unknownLabel={
-						<>
-							Package{' '}
-							<span css={{ color: colors.textMuted, fontWeight: 'normal' }}>
-								(not found in this org)
-							</span>
-						</>
-					}
-					allSelectedText="Every package in this org is selected."
-					noOptionsText="This org has no packages yet."
-					onAdd={(id) =>
-						update({
-							allowedPackages: [...new Set([...state.allowedPackages, id])],
-						})
-					}
-					onRemove={(id) =>
-						update({
-							allowedPackages: state.allowedPackages.filter(
-								(entry) => entry !== id,
-							),
-						})
-					}
-				/>
-			) : null}
+		<Stack gap="sm" data-testid="connect-credential-package-access">
+			<AllowedPackagesPicker
+				id="connect-credential-allowed-package"
+				radioName="connect-credential-package-access"
+				scopeLegend="Which packages can read it"
+				options={options}
+				selected={state.allowedPackages}
+				unknownLabel={
+					<>
+						Package{' '}
+						<span css={{ color: colors.textMuted, fontWeight: 'normal' }}>
+							(not found in this org)
+						</span>
+					</>
+				}
+				allSelectedText="Every package in this org is selected."
+				noOptionsText="This org has no packages yet."
+				onChange={(allowedPackages) => update({ allowedPackages })}
+			/>
 			<span css={mutedCss}>
-				{restricted
-					? 'Only the packages you add can read it. With no packages selected, any package in this org can use it.'
-					: 'Any package in this org can use it. Choose "Only these packages" to lock it to some.'}
+				{state.allowedPackages.length > 0
+					? 'Only the packages you add can read it. Switch to "Any package in this org" to remove all locks.'
+					: 'Any package in this org can use it. Choose "Only selected packages" to lock it to specific packages.'}
 			</span>
-		</fieldset>
+		</Stack>
 	)
 }

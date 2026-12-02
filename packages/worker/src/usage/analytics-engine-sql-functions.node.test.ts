@@ -15,6 +15,10 @@ import {
 } from './aggregate-rollups.ts'
 import { buildConnectionUsageDailyQuery } from './connection-usage-rollup.ts'
 import {
+	buildRecapEventActivityQuery,
+	buildRecapUsageActivityQuery,
+} from './recap-rollups.ts'
+import {
 	buildCreditAttributionDailyQuery,
 	buildPackageAppVisitorAttributionDailyQuery,
 } from './credit-attribution.ts'
@@ -138,6 +142,16 @@ const windowStart = new Date('2026-10-29T00:00:00.000Z')
 const windowEnd = new Date('2026-10-29T01:00:00.000Z')
 
 const queries: Record<string, string> = {
+	recapUsageActivity: buildRecapUsageActivityQuery('kody_usage_events', {
+		start: monthBounds.monthStart,
+		end: monthBounds.nextMonthStart,
+		grain: 'day',
+	}),
+	recapEventActivity: buildRecapEventActivityQuery('kody_recap_events', {
+		start: monthBounds.monthStart,
+		end: monthBounds.nextMonthStart,
+		grain: 'hour',
+	}),
 	creditAttributionDaily: buildCreditAttributionDailyQuery(
 		'kody_usage_events',
 		monthBounds,

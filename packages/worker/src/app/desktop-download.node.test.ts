@@ -2,7 +2,12 @@ import { afterEach, expect, test, vi } from 'vitest'
 import {
 	desktopAssetDownloadUrl,
 	desktopInstallerAsset,
-	detectDesktopDownloadTarget,
+	defaultDesktopArch,
+	desktopArchFromClientHints,
+	desktopDownloadChoice,
+	desktopDownloadHref,
+	explicitDesktopDownloadTarget,
+	resolveDesktopArch,
 	versionFromDesktopLatestLocation,
 	versionFromDesktopReleaseTag,
 } from './desktop-download.ts'
@@ -17,55 +22,81 @@ afterEach(() => {
 	vi.unstubAllGlobals()
 })
 
-test('detects explicit Mac arch overrides and rejects ambiguous Mac agents', () => {
+const safariMac =
+	'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15'
+const chromeWindows =
+	'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0'
+
+test('both overrides name a build; either alone does not', () => {
 	expect(
-		detectDesktopDownloadTarget({
-			userAgent:
-				'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15',
-		}),
+		explicitDesktopDownloadTarget({ platform: 'macos', arch: 'aarch64' }),
+	).toEqual({ platform: 'mac', arch: 'arm64' })
+	expect(
+		explicitDesktopDownloadTarget({ platform: 'windows', arch: 'amd64' }),
+	).toEqual({ platform: 'win', arch: 'x64' })
+	expect(explicitDesktopDownloadTarget({ platform: 'mac' })).toBeNull()
+	expect(explicitDesktopDownloadTarget({ arch: 'x64' })).toBeNull()
+	expect(
+		explicitDesktopDownloadTarget({ platform: 'ios', arch: 'arm64' }),
 	).toBeNull()
-	expect(
-		detectDesktopDownloadTarget({
-			userAgent:
-				'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-			arch: 'x64',
-		}),
-	).toEqual({ platform: 'mac', arch: 'x64' })
-	expect(
-		detectDesktopDownloadTarget({
-			userAgent: null,
-			platform: 'macos',
-			arch: 'aarch64',
-		}),
-	).toEqual({ platform: 'mac', arch: 'arm64' })
-	expect(
-		detectDesktopDownloadTarget({
-			userAgent:
-				'Mozilla/5.0 (Macintosh; ARM64 Mac OS X 14_0) AppleWebKit/605.1.15',
-		}),
-	).toEqual({ platform: 'mac', arch: 'arm64' })
 })
 
-test('detects Windows and Linux targets and rejects mobile agents', () => {
+test('an unhinted Mac defaults to Apple Silicon; overrides and hints win', () => {
+	const mac = desktopDownloadChoice({ userAgent: safariMac })
+	expect(mac).toEqual({ platform: 'mac', arch: null, agentArch: null })
+	const platform = 'mac' as const
+	expect(resolveDesktopArch({ ...mac, platform }, null)).toBe('arm64')
+	expect(resolveDesktopArch({ ...mac, platform }, 'x64')).toBe('x64')
+	const forcedIntel = desktopDownloadChoice({
+		userAgent: safariMac,
+		arch: 'intel',
+	})
+	expect(resolveDesktopArch({ ...forcedIntel, platform }, 'arm64')).toBe('x64')
 	expect(
-		detectDesktopDownloadTarget({
+		desktopDownloadChoice({ userAgent: chromeWindows, platform: 'linux' })
+			.platform,
+	).toBe('linux')
+	expect(defaultDesktopArch('win')).toBe('x64')
+	expect(defaultDesktopArch('linux')).toBe('x64')
+})
+
+test('Windows and Linux agents keep their platform; a hint beats the frozen agent arch', () => {
+	const windows = desktopDownloadChoice({ userAgent: chromeWindows })
+	expect(windows).toEqual({ platform: 'win', arch: null, agentArch: 'x64' })
+	const platform = 'win' as const
+	expect(resolveDesktopArch({ ...windows, platform }, null)).toBe('x64')
+	expect(resolveDesktopArch({ ...windows, platform }, 'arm64')).toBe('arm64')
+	expect(
+		desktopDownloadChoice({
 			userAgent:
-				'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0',
+				'Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 Chrome/120.0.0.0',
 		}),
-	).toEqual({ platform: 'win', arch: 'x64' })
+	).toEqual({ platform: 'linux', arch: null, agentArch: 'arm64' })
 	expect(
-		detectDesktopDownloadTarget({
-			userAgent:
-				'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0.0.0',
-		}),
-	).toEqual({ platform: 'linux', arch: 'x64' })
-	expect(
-		detectDesktopDownloadTarget({
+		desktopDownloadChoice({
 			userAgent:
 				'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile',
-		}),
+		}).platform,
 	).toBeNull()
-	expect(detectDesktopDownloadTarget({ userAgent: null })).toBeNull()
+	expect(desktopDownloadChoice({ userAgent: null }).platform).toBeNull()
+})
+
+test('client hints map 64-bit Arm and x86 only', () => {
+	expect(
+		desktopArchFromClientHints({ architecture: 'arm', bitness: '64' }),
+	).toBe('arm64')
+	expect(
+		desktopArchFromClientHints({ architecture: 'x86', bitness: '64' }),
+	).toBe('x64')
+	expect(
+		desktopArchFromClientHints({ architecture: 'x86', bitness: '32' }),
+	).toBeNull()
+	expect(
+		desktopArchFromClientHints({ architecture: '', bitness: '' }),
+	).toBeNull()
+	expect(desktopDownloadHref({ platform: 'mac', arch: 'x64' })).toBe(
+		'/download?platform=mac&arch=x64',
+	)
 })
 
 test('reads the latest tag from the releases page redirect', () => {
@@ -121,15 +152,10 @@ test('Linux downloads the AppImage for its architecture', async () => {
 		fetchLatestVersion: async () => '0.1.83',
 	})
 	const response = await handler({
-		request: new Request('https://kody.codes/download', {
-			headers: {
-				'user-agent':
-					'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0.0.0',
-			},
-		}),
+		request: new Request('https://kody.codes/download?platform=linux&arch=x64'),
 	})
-	expect(response.status).toBe(302)
-	expect(response.headers.get('Location')).toBe(
+	expect(response?.status).toBe(302)
+	expect(response?.headers.get('Location')).toBe(
 		'https://github.com/kody-hq/kody-desktop/releases/download/v0.1.83/Kody-0.1.83-linux-x86_64.AppImage',
 	)
 })
@@ -156,13 +182,13 @@ test('resolves the installer while the GitHub REST API is rate limited', async (
 	const response = await createDesktopDownloadHandler()({
 		request: new Request('https://kody.codes/download?platform=linux&arch=x64'),
 	})
-	expect(response.headers.get('Location')).toBe(
+	expect(response?.headers.get('Location')).toBe(
 		'https://github.com/kody-hq/kody-desktop/releases/download/v0.1.83/Kody-0.1.83-linux-x86_64.AppImage',
 	)
 	expect(fetchMock).toHaveBeenCalledTimes(1)
 })
 
-test('download handler redirects to the matched installer or the releases page', async () => {
+test('download handler redirects an explicit build and leaves the rest to the page', async () => {
 	const handler = createDesktopDownloadHandler({
 		fetchLatestVersion: async () => '0.1.26',
 	})
@@ -170,24 +196,36 @@ test('download handler redirects to the matched installer or the releases page',
 	const asset = await handler({
 		request: new Request('https://kody.codes/download?platform=mac&arch=arm64'),
 	})
-	expect(asset.status).toBe(302)
-	expect(asset.headers.get('Location')).toBe(macArmDmgUrl)
-	expect(asset.headers.get('Cache-Control')).toBe('private, max-age=300')
-	expect(asset.headers.get('X-Robots-Tag')).toBe('noindex, nofollow')
+	expect(asset?.status).toBe(302)
+	expect(asset?.headers.get('Location')).toBe(macArmDmgUrl)
+	expect(asset?.headers.get('Cache-Control')).toBe('private, max-age=300')
+	expect(asset?.headers.get('X-Robots-Tag')).toBe('noindex, nofollow')
 
 	const page = await handler({
 		request: new Request('https://kody.codes/download?page=1'),
 	})
-	expect(page.headers.get('Location')).toBe(latestReleasesPage)
-	expect(page.headers.get('Cache-Control')).toBe('private, no-store')
+	expect(page?.headers.get('Location')).toBe(latestReleasesPage)
+	expect(page?.headers.get('Cache-Control')).toBe('private, no-store')
 
-	const unknown = await handler({
-		request: new Request('https://kody.codes/download', {
-			headers: { 'user-agent': 'curl/8.0' },
-		}),
+	for (const search of [
+		'',
+		'?platform=mac',
+		'?arch=x64',
+		'?platform=ios&arch=arm64',
+	])
+		expect(
+			await handler({
+				request: new Request(`https://kody.codes/download${search}`, {
+					headers: { 'user-agent': safariMac },
+				}),
+			}),
+		).toBeNull()
+	const intel = await handler({
+		request: new Request('https://kody.codes/download?os=darwin&arch=intel'),
 	})
-	expect(unknown.headers.get('Location')).toBe(latestReleasesPage)
-	expect(unknown.headers.get('Cache-Control')).toBe('private, no-store')
+	expect(intel?.headers.get('Location')).toBe(
+		'https://github.com/kody-hq/kody-desktop/releases/download/v0.1.26/Kody-0.1.26-mac-x64.dmg',
+	)
 
 	const unresolved = createDesktopDownloadHandler({
 		fetchLatestVersion: async () => {
@@ -197,6 +235,6 @@ test('download handler redirects to the matched installer or the releases page',
 	const missing = await unresolved({
 		request: new Request('https://kody.codes/download?platform=win&arch=x64'),
 	})
-	expect(missing.headers.get('Location')).toBe(latestReleasesPage)
-	expect(missing.headers.get('Cache-Control')).toBe('private, no-store')
+	expect(missing?.headers.get('Location')).toBe(latestReleasesPage)
+	expect(missing?.headers.get('Cache-Control')).toBe('private, no-store')
 })

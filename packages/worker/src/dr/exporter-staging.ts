@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parseBackupFullManifest } from '@kody-internal/shared/backup-full-manifest.ts'
 import {
 	sealedFullManifestKey,
@@ -227,7 +228,8 @@ export async function loadPreviousR2Index(input: {
 			return new Map<string, IncrementalR2IndexEntry>()
 		}
 		return parseIncrementalR2Index(index.text)
-	} catch {
+	} catch (error) {
+		reportHandledError('read-dr-incremental-index', error)
 		return new Map<string, IncrementalR2IndexEntry>()
 	}
 }

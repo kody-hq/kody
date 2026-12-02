@@ -121,8 +121,10 @@ that owner.
 
 - **Plain repos:** push updates live HEAD (same as Artifacts write remotes from
   `repoGetGitRemote`).
-- **Packages:** push moves live HEAD only. It does **not** auto-publish; publish
-  stays an explicit package action.
+- **Packages:** push moves live HEAD. The five-minute publish reconcile then
+  publishes it unless the package is locked, waits on an owner approval, or
+  fails its publish checks. A locked package publishes only on an explicit
+  package action.
 - Access default: mint an Artifacts **write** token when the caller can write,
   otherwise **read**.
 

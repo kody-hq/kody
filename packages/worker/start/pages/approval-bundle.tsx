@@ -1,5 +1,8 @@
 /** @jsxImportSource @emotion/react */
+import { Badge, type BadgeTone } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
+import { Inline, Stack, inlineCss, stackCss } from '../components/layout.tsx'
+import { TextLink } from '../components/text-link.tsx'
 import {
 	IdValue,
 	MetadataGrid,
@@ -7,6 +10,7 @@ import {
 } from './account-management-components.tsx'
 import { auditedLabel } from './package-security-audit-field.tsx'
 import { packageSecurityAuditAnchor } from '#universal/package-security-audit-prompt.ts'
+import { packageSecurityAuditVerdictLabels } from '#universal/package-security-audit-rubric.ts'
 import { useState, useRef, type ReactNode } from 'react'
 import type { CSSObject } from '@emotion/react'
 import {
@@ -14,17 +18,22 @@ import {
 	useQueryClient,
 	type QueryKey,
 } from '@tanstack/react-query'
-import { decideApprovalBundle } from '#start/server/approval-bundles'
+import {
+	approveAllApprovalBundle,
+	decideApprovalBundle,
+} from '#start/server/approval-bundles'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { permissionsMutationOptions } from '../permissions-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { SiteLink } from '../components/site-link.tsx'
-import { NotFoundPage } from '../components/not-found-page.tsx'
 import {
 	approvalItemsAwaitingDecision,
 	approvalItemsReadyToApprove,
 	approvalItemStatusLabel,
 	approveAllLabel,
+	approveAllProgress,
+	approveAllSummary,
+	approvingAllLabel,
 	type ApprovalBundleLoaderData,
 	type ApprovalBundlePackageGroup,
 	type ApprovalBundleView,
@@ -35,7 +44,6 @@ import {
 import {
 	cardCss,
 	cardTitleCss,
-	insetCardCss,
 	pageDescriptionCss,
 	pageEyebrowCss,
 	pageHeaderCss,
@@ -44,33 +52,59 @@ import {
 } from '#universal/styles/style-primitives.ts'
 import {
 	colors,
+	mq,
 	radius,
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
-const mutedCss = { margin: 0, color: colors.textMuted }
-const smallMutedCss = { ...mutedCss, fontSize: typography.fontSize.sm }
-const listCss: CSSObject = {
+const smallMutedCss: CSSObject = {
 	margin: 0,
-	padding: 0,
-	listStyle: 'none',
-	display: 'grid',
-	gap: spacing.sm,
+	color: colors.textMuted,
+	fontSize: typography.fontSize.sm,
+}
+const listCss: CSSObject = { margin: 0, padding: 0, listStyle: 'none' }
+/** Text on the left, actions on the right; actions drop under the text on phones. */
+const rowCss: CSSObject = {
+	...inlineCss('md', 'start', 'between', false),
+	[mq.mobile]: { flexDirection: 'column', alignItems: 'stretch' },
 }
 
 type BundlePath = { orgSlug: string; bundleId: string }
 
-function statusColor(status: ApprovalItemStatus) {
+/** Where an item stands inside a running Approve all. */
+type BatchItemState = 'queued' | 'approving'
+
+function replaceItem(
+	old: ApprovalBundleLoaderData | undefined,
+	item: ApprovalItemView,
+): ApprovalBundleLoaderData | undefined {
+	return old?.ok
+		? {
+				...old,
+				view: {
+					...old.view,
+					groups: old.view.groups.map((group) => ({
+						...group,
+						items: group.items.map((previous) =>
+							previous.key === item.key ? item : previous,
+						),
+					})),
+				},
+			}
+		: old
+}
+
+function statusTone(status: ApprovalItemStatus): BadgeTone {
 	switch (status) {
 		case 'pending':
-			return colors.warningText
+			return 'warning'
 		case 'approved':
-			return colors.primary
+			return 'accent'
 		case 'denied':
-			return colors.danger
+			return 'danger'
 		case 'resolved':
 		case 'unavailable':
-			return colors.textMuted
+			return 'neutral'
 		default: {
 			const exhaustive: never = status
 			throw new Error(`Unknown approval status: ${String(exhaustive)}`)
@@ -93,6 +127,23 @@ function changeLabel(change: ApprovalGrantLine['change']) {
 	}
 }
 
+function plural(count: number, one: string, many: string) {
+	return `${count} ${count === 1 ? one : many}`
+}
+
+/** The collapsed grant line, such as "1 new grant: GitHub". */
+function grantDisclosureLabel(grants: ReadonlyArray<ApprovalGrantLine>) {
+	if (grants.length === 0) return 'Details'
+	const count = grants.every((grant) => grant.change === 'added')
+		? plural(grants.length, 'new grant', 'new grants')
+		: grants.every((grant) => grant.change === 'removed')
+			? plural(grants.length, 'removed grant', 'removed grants')
+			: plural(grants.length, 'change', 'changes')
+	const shown = grants.slice(0, 3).map((grant) => grant.label)
+	const more = grants.length - shown.length
+	return `${count}: ${shown.join(', ')}${more > 0 ? `, and ${more} more` : ''}`
+}
+
 function renderGrant(grant: ApprovalGrantLine, index: number) {
 	const facts = [
 		grant.kind,
@@ -100,19 +151,8 @@ function renderGrant(grant: ApprovalGrantLine, index: number) {
 		grant.hosts.length > 0 ? `reaches ${grant.hosts.join(', ')}` : null,
 	].filter(Boolean)
 	return (
-		<li
-			key={index}
-			data-testid="approval-bundle-grant"
-			css={{ ...insetCardCss, display: 'grid', gap: spacing.xs }}
-		>
-			<div
-				css={{
-					display: 'flex',
-					flexWrap: 'wrap',
-					gap: spacing.sm,
-					alignItems: 'baseline',
-				}}
-			>
+		<Stack as="div" key={index} gap="xs" data-testid="approval-bundle-grant">
+			<Inline gap="sm" align="baseline">
 				<span
 					css={{
 						fontSize: typography.fontSize.xs,
@@ -129,7 +169,7 @@ function renderGrant(grant: ApprovalGrantLine, index: number) {
 				</span>
 				<strong>{grant.label}</strong>
 				{grant.where ? <span css={smallMutedCss}>{grant.where}</span> : null}
-			</div>
+			</Inline>
 			{facts.length > 0 ? <p css={smallMutedCss}>{facts.join(' · ')}</p> : null}
 			{grant.before || grant.after ? (
 				<dl
@@ -139,6 +179,7 @@ function renderGrant(grant: ApprovalGrantLine, index: number) {
 						gridTemplateColumns: 'max-content 1fr',
 						columnGap: spacing.sm,
 						rowGap: spacing.xs,
+						fontSize: typography.fontSize.sm,
 						'& dt': { color: colors.textMuted },
 						'& dd': { margin: 0 },
 					}}
@@ -151,8 +192,8 @@ function renderGrant(grant: ApprovalGrantLine, index: number) {
 					</dd>
 				</dl>
 			) : null}
-			{grant.match ? <p css={{ margin: 0 }}>{grant.match}</p> : null}
-		</li>
+			{grant.match ? <p css={smallMutedCss}>{grant.match}</p> : null}
+		</Stack>
 	)
 }
 
@@ -177,9 +218,13 @@ export function ApprovalBundleRoute({
 	const [errors, setErrors] = useState(new Map<string, string>())
 	const [confirmingDeny, setConfirmingDeny] = useState<string | null>(null)
 	const [approveAll, setApproveAll] = useState<{
-		done: number
+		approved: number
+		failed: number
 		total: number
 	} | null>(null)
+	const [batchItems, setBatchItems] = useState(
+		new Map<string, BatchItemState>(),
+	)
 	const [summary, setSummary] = useState<string | null>(null)
 	const permissions = permissionsMutationOptions(client, actorKey)
 	const mutation = useMutation({
@@ -192,33 +237,73 @@ export function ApprovalBundleRoute({
 			const queryKey = submitted.queryKey
 			if (!result.item) return
 			const item = result.item
-			const matches = { queryKey, exact: true }
-			await client.cancelQueries(matches)
+			await client.cancelQueries({ queryKey, exact: true })
 			client.setQueryData<ApprovalBundleLoaderData>(queryKey, (old) =>
-				old?.ok
-					? {
-							...old,
-							view: {
-								...old.view,
-								groups: old.view.groups.map((group) => ({
-									...group,
-									items: group.items.map((previous) =>
-										previous.key === item.key ? item : previous,
-									),
-								})),
-							},
-						}
-					: old,
+				replaceItem(old, item),
 			)
+		},
+	})
+	const approveAllMutation = useMutation({
+		...permissions,
+		retry: false,
+		gcTime: 0,
+		mutationFn: async (input: {
+			path: BundlePath
+			queue: Array<ApprovalItemView>
+			isCurrent: () => boolean
+		}) => {
+			const response = await approveAllApprovalBundle({
+				data: {
+					...input.path,
+					items: input.queue.map((item) => ({
+						item: item.key,
+						fingerprint: item.fingerprint!,
+					})),
+				},
+			})
+			if (!response.ok) throw new Error(response.error)
+			let approved = 0
+			let failed = 0
+			const settled = new Set<string>()
+			for await (const event of response.events) {
+				if (!input.isCurrent()) continue
+				if (event.phase === 'approving') {
+					setBatchItems((previous) =>
+						new Map(previous).set(event.item, 'approving'),
+					)
+					continue
+				}
+				settled.add(event.item)
+				const { result } = event
+				if (result.ok) approved += 1
+				else failed += 1
+				setBatchItems((previous) => {
+					const next = new Map(previous)
+					next.delete(event.item)
+					return next
+				})
+				if (!result.ok)
+					setErrors((previous) =>
+						new Map(previous).set(event.item, result.error),
+					)
+				const item = result.item
+				if (item) {
+					await client.cancelQueries({ queryKey, exact: true })
+					client.setQueryData<ApprovalBundleLoaderData>(queryKey, (old) =>
+						replaceItem(old, item),
+					)
+				}
+				setApproveAll({ approved, failed, total: input.queue.length })
+			}
+			return { approved, settled }
 		},
 	})
 	async function decide(
 		path: BundlePath,
 		item: ApprovalItemView,
 		action: 'approve' | 'deny',
-		fromBatch = false,
 	): Promise<boolean> {
-		if (batch.current && !fromBatch) return false
+		if (batch.current) return false
 		if (claims.current.has(item.key) || !item.fingerprint) return false
 		claims.current.add(item.key)
 		setBusy(new Set(claims.current))
@@ -264,30 +349,51 @@ export function ApprovalBundleRoute({
 	async function runApproveAll(path: BundlePath, view: ApprovalBundleView) {
 		if (batch.current) return
 		const queue = approvalItemsReadyToApprove(view).filter(
-			(item) => !claims.current.has(item.key),
+			(item) => !claims.current.has(item.key) && item.fingerprint,
 		)
 		if (queue.length === 0) return
 		batch.current = true
-		setApproveAll({ done: 0, total: queue.length })
+		setApproveAll({ approved: 0, failed: 0, total: queue.length })
+		setBatchItems(new Map(queue.map((item) => [item.key, 'queued'])))
 		setSummary(null)
+		setErrors((previous) => {
+			const next = new Map(previous)
+			for (const item of queue) next.delete(item.key)
+			return next
+		})
 		const isCurrent = capture()
-		let approved = 0
 		try {
-			for (const [index, item] of queue.entries()) {
-				if (!isCurrent()) break
-				if (await decide(path, item, 'approve', true)) approved += 1
-				if (isCurrent()) setApproveAll({ done: index + 1, total: queue.length })
-			}
-			const failed = queue.length - approved
+			const { approved, settled } = await approveAllMutation.mutateAsync({
+				path,
+				queue,
+				isCurrent,
+			})
+			if (!isCurrent()) return
+			const lost = queue.filter((item) => !settled.has(item.key))
+			if (lost.length > 0)
+				setErrors((previous) => {
+					const next = new Map(previous)
+					for (const item of lost)
+						next.set(
+							item.key,
+							'Kody stopped reporting on this approval. Reload to see whether it finished.',
+						)
+					return next
+				})
+			setSummary(approveAllSummary({ approved, total: queue.length }))
+		} catch (error) {
 			if (isCurrent())
 				setSummary(
-					failed === 0
-						? `Approved ${approved} of ${queue.length}.`
-						: `Approved ${approved} of ${queue.length}. ${failed} need${failed === 1 ? 's' : ''} another look; see the message on ${failed === 1 ? 'it' : 'each'}.`,
+					error instanceof Error
+						? error.message
+						: 'Kody could not be reached. Try again.',
 				)
 		} finally {
 			batch.current = false
-			if (isCurrent()) setApproveAll(null)
+			if (isCurrent()) {
+				setApproveAll(null)
+				setBatchItems(new Map())
+			}
 			void client.invalidateQueries({
 				queryKey,
 				exact: true,
@@ -295,98 +401,179 @@ export function ApprovalBundleRoute({
 		}
 	}
 
-	function renderItem(path: BundlePath, item: ApprovalItemView): ReactNode {
-		const isBusy = busy.has(item.key)
+	function renderActions(path: BundlePath, item: ApprovalItemView) {
+		const batchState = batchItems.get(item.key) ?? null
+		const isBusy = busy.has(item.key) || batchState === 'approving'
 		const locked = isBusy || approveAll !== null
+		if (item.status !== 'pending' || (!item.canApprove && !item.canDeny))
+			return null
+		return (
+			<Inline gap="sm" css={{ flex: 'none' }}>
+				{item.canApprove ? (
+					<Button
+						type="button"
+						data-testid="approval-bundle-approve"
+						disabled={locked}
+						variant="primary"
+						size="sm"
+						onClick={() => void decide(path, item, 'approve')}
+					>
+						{isBusy ? 'Working…' : 'Approve'}
+					</Button>
+				) : null}
+				{item.canDeny ? (
+					confirmingDeny === item.key ? (
+						<>
+							<Button
+								type="button"
+								data-testid="approval-bundle-deny-confirm"
+								disabled={locked}
+								variant="danger"
+								size="sm"
+								onClick={() => {
+									setConfirmingDeny(null)
+									void decide(path, item, 'deny')
+								}}
+							>
+								{item.type === 'publish' ? 'Deny and drop it' : 'Deny'}
+							</Button>
+							<Button
+								type="button"
+								disabled={locked}
+								variant="secondary"
+								size="sm"
+								onClick={() => {
+									setConfirmingDeny(null)
+								}}
+							>
+								Keep
+							</Button>
+						</>
+					) : (
+						<Button
+							type="button"
+							data-testid="approval-bundle-deny"
+							disabled={locked}
+							variant="secondary"
+							size="sm"
+							onClick={() => {
+								setConfirmingDeny(item.key)
+							}}
+						>
+							Deny
+						</Button>
+					)
+				) : null}
+			</Inline>
+		)
+	}
+
+	function renderItem(path: BundlePath, item: ApprovalItemView): ReactNode {
+		const batchState = batchItems.get(item.key) ?? null
 		const error = errors.get(item.key) ?? null
-		const decided = item.status !== 'pending'
+		const hasDetails =
+			item.grants.length > 0 ||
+			Boolean(item.fingerprint && item.detailLabel) ||
+			Boolean(item.reviewHref)
 		return (
 			<li
 				key={item.key}
 				data-testid="approval-bundle-item"
 				data-item={item.key}
 				data-status={item.status}
+				data-progress={batchState ?? undefined}
 				css={{
-					display: 'grid',
-					gap: spacing.sm,
-					paddingTop: spacing.md,
-					borderTop: `1px solid ${colors.border}`,
+					...stackCss('sm'),
+					padding: spacing.md,
+					borderTop: `1px solid ${colors.borderSubtle}`,
 				}}
 			>
-				<div
-					css={{
-						display: 'flex',
-						flexWrap: 'wrap',
-						gap: spacing.sm,
-						alignItems: 'baseline',
-						justifyContent: 'space-between',
-					}}
-				>
-					<h3
-						css={{
-							margin: 0,
-							fontSize: typography.fontSize.base,
-							fontWeight: typography.fontWeight.semibold,
-						}}
-					>
-						{item.title}
-					</h3>
-					<span
-						data-testid="approval-bundle-item-status"
-						css={{
-							fontSize: typography.fontSize.sm,
-							fontWeight: typography.fontWeight.semibold,
-							color: statusColor(item.status),
-							padding: `0 ${spacing.sm}`,
-							borderRadius: radius.full,
-							border: `1px solid currentColor`,
-						}}
-					>
-						{approvalItemStatusLabel(item.status)}
-					</span>
-				</div>
-				<p css={{ margin: 0, whiteSpace: 'pre-wrap' }}>{item.summary}</p>
-				{item.grants.length > 0 ? (
-					<ul css={listCss}>{item.grants.map(renderGrant)}</ul>
-				) : null}
-				{item.fingerprint && item.detailLabel ? (
-					<details
-						data-testid="approval-bundle-item-details"
-						css={accountDisclosureCss}
-					>
-						<summary>Details</summary>
-						<MetadataGrid
-							items={[
-								{
-									key: 'id',
-									label: item.detailLabel,
-									value: (
-										<IdValue
-											value={item.fingerprint}
-											label={item.detailLabel.toLowerCase()}
+				<div css={rowCss}>
+					<Stack gap="xs" css={{ flex: 1 }}>
+						<Inline gap="sm">
+							<h3
+								css={{
+									margin: 0,
+									fontSize: typography.fontSize.base,
+									fontWeight: typography.fontWeight.semibold,
+								}}
+							>
+								{item.title}
+							</h3>
+							<Badge
+								data-testid="approval-bundle-item-status"
+								tone={batchState ? 'neutral' : statusTone(item.status)}
+							>
+								{batchState === 'approving'
+									? 'Approving…'
+									: batchState === 'queued'
+										? 'Queued'
+										: approvalItemStatusLabel(item.status)}
+							</Badge>
+						</Inline>
+						<p css={smallMutedCss}>{item.summary}</p>
+						{item.statusMessage ? (
+							<p css={smallMutedCss}>{item.statusMessage}</p>
+						) : null}
+						{hasDetails ? (
+							<details
+								data-testid="approval-bundle-item-details"
+								css={accountDisclosureCss}
+							>
+								<summary>{grantDisclosureLabel(item.grants)}</summary>
+								<Stack gap="md">
+									{item.grants.map(renderGrant)}
+									{item.fingerprint && item.detailLabel ? (
+										<MetadataGrid
+											items={[
+												{
+													key: 'id',
+													label: item.detailLabel,
+													value: (
+														<IdValue
+															value={item.fingerprint}
+															label={item.detailLabel.toLowerCase()}
+														/>
+													),
+												},
+											]}
 										/>
-									),
-								},
-							]}
-						/>
-					</details>
-				) : null}
-				{item.statusMessage ? <p css={mutedCss}>{item.statusMessage}</p> : null}
-				{item.securityAudit && item.reviewHref ? (
-					<p data-testid="approval-bundle-security-audit" css={smallMutedCss}>
-						Security audit:{' '}
-						<SiteLink href={`${item.reviewHref}#${packageSecurityAuditAnchor}`}>
-							{item.securityAudit.status === 'not_audited' ? (
-								'No security audit performed'
-							) : (
-								<>
-									{auditedLabel(item.securityAudit)} ·{' '}
-									{item.securityAudit.verdict === 'pass' ? 'Pass' : 'Concerns'}
-								</>
-							)}
-						</SiteLink>
-					</p>
-				) : null}
+									) : null}
+									{item.securityAudit && item.reviewHref ? (
+										<p
+											data-testid="approval-bundle-security-audit"
+											css={smallMutedCss}
+										>
+											Security audit:{' '}
+											<SiteLink
+												href={`${item.reviewHref}#${packageSecurityAuditAnchor}`}
+											>
+												{item.securityAudit.status === 'not_audited' ? (
+													'No security audit performed'
+												) : (
+													<>
+														{auditedLabel(item.securityAudit)} ·{' '}
+														{
+															packageSecurityAuditVerdictLabels[
+																item.securityAudit.verdict
+															]
+														}
+													</>
+												)}
+											</SiteLink>
+										</p>
+									) : null}
+									{item.reviewHref ? (
+										<TextLink tone="muted" href={item.reviewHref}>
+											Open its own approval page
+										</TextLink>
+									) : null}
+								</Stack>
+							</details>
+						) : null}
+					</Stack>
+					{renderActions(path, item)}
+				</div>
 				{error ? (
 					<p
 						role="alert"
@@ -396,75 +583,6 @@ export function ApprovalBundleRoute({
 						{error}
 					</p>
 				) : null}
-				<div
-					css={{
-						display: 'flex',
-						flexWrap: 'wrap',
-						gap: spacing.sm,
-						alignItems: 'center',
-					}}
-				>
-					{!decided && item.canApprove ? (
-						<Button
-							type="button"
-							data-testid="approval-bundle-approve"
-							disabled={locked}
-							variant="primary"
-							size="md"
-							onClick={() => void decide(path, item, 'approve')}
-						>
-							{isBusy ? 'Working…' : 'Approve'}
-						</Button>
-					) : null}
-					{!decided && item.canDeny ? (
-						confirmingDeny === item.key ? (
-							<>
-								<Button
-									type="button"
-									data-testid="approval-bundle-deny-confirm"
-									disabled={locked}
-									variant="danger"
-									size="md"
-									onClick={() => {
-										setConfirmingDeny(null)
-										void decide(path, item, 'deny')
-									}}
-								>
-									{item.type === 'publish' ? 'Deny and drop it' : 'Deny'}
-								</Button>
-								<Button
-									type="button"
-									disabled={locked}
-									variant="secondary"
-									size="md"
-									onClick={() => {
-										setConfirmingDeny(null)
-									}}
-								>
-									Keep
-								</Button>
-							</>
-						) : (
-							<Button
-								type="button"
-								data-testid="approval-bundle-deny"
-								disabled={locked}
-								variant="secondary"
-								size="md"
-								onClick={() => {
-									setConfirmingDeny(item.key)
-								}}
-							>
-								Deny
-							</Button>
-						)
-					) : null}
-					{item.reviewHref ? (
-						<SiteLink href={item.reviewHref} css={smallMutedCss}>
-							Open its own approval page
-						</SiteLink>
-					) : null}
-				</div>
 			</li>
 		)
 	}
@@ -479,20 +597,22 @@ export function ApprovalBundleRoute({
 				key={group.package?.id ?? `unavailable-${index}`}
 				aria-label={group.package?.name ?? 'Unavailable items'}
 				data-testid="approval-bundle-group"
-				css={{ ...cardCss, gap: spacing.sm }}
+				css={{ ...cardCss, gap: 0, padding: 0, overflow: 'hidden' }}
 			>
-				<h2 css={cardTitleCss}>
-					{group.package ? (
-						<SiteLink href={group.package.href}>
-							<code>{group.package.kodyId}</code>
-						</SiteLink>
-					) : (
-						'No longer available'
-					)}
-				</h2>
-				{group.package && group.package.name !== group.package.kodyId ? (
-					<p css={smallMutedCss}>{group.package.name}</p>
-				) : null}
+				<Stack gap="xs" css={{ padding: spacing.md }}>
+					<h2 css={{ ...cardTitleCss, margin: 0 }}>
+						{group.package ? (
+							<SiteLink href={group.package.href}>
+								<code>{group.package.name}</code>
+							</SiteLink>
+						) : (
+							'No longer available'
+						)}
+					</h2>
+					<p css={smallMutedCss}>
+						{plural(group.items.length, 'change', 'changes')}
+					</p>
+				</Stack>
 				<ul css={listCss}>
 					{group.items.map((item) => renderItem(path, item))}
 				</ul>
@@ -501,7 +621,22 @@ export function ApprovalBundleRoute({
 	}
 
 	if (!payload.ok) {
-		if (payload.reason === 'not-found') return <NotFoundPage />
+		if (payload.reason === 'unavailable') {
+			return (
+				<section css={stackedPageCss} data-testid="approval-bundle">
+					<header css={pageHeaderCss}>
+						<span css={pageEyebrowCss}>Review approvals</span>
+						<h1 css={pageTitleCss}>Nothing here for you to approve</h1>
+						<p css={pageDescriptionCss}>
+							This approval link is not waiting on you in @{orgSlug}. It may be
+							meant for someone else, already approved or denied, or withdrawn
+							by the agent. Ask your agent for a new link to review whatever
+							still waits.
+						</p>
+					</header>
+				</section>
+			)
+		}
 
 		return (
 			<section css={stackedPageCss} data-testid="approval-bundle">
@@ -530,80 +665,87 @@ export function ApprovalBundleRoute({
 		<section
 			css={stackedPageCss}
 			data-testid="approval-bundle"
-			aria-busy={busy.size > 0 ? 'true' : undefined}
+			aria-busy={busy.size > 0 || approveAll ? 'true' : undefined}
 		>
 			<header css={pageHeaderCss}>
-				<span css={pageEyebrowCss}>Review approvals</span>
-				<h1 css={pageTitleCss}>
-					{!view
-						? 'Review approvals'
-						: remaining > 0
-							? remaining === 1
-								? '1 change waits for you'
-								: `${remaining} changes wait for you`
-							: allDecided
-								? `All ${items.length} ${items.length === 1 ? 'change is' : 'changes are'} decided`
-								: 'Nothing here waits for you'}
-				</h1>
-				<p css={pageDescriptionCss}>
-					An agent
-					{view?.bundle.createdVia
-						? ` using ${view.bundle.createdVia}`
-						: ''}{' '}
-					gathered these for <code>@{path.orgSlug}</code>. Nothing changes until
-					you approve. Each approval does exactly what it would on the package’s
-					own approval page. Credential values are never shown.
-				</p>
+				<div css={rowCss}>
+					<Stack gap="sm" css={{ flex: 1 }}>
+						<span css={pageEyebrowCss}>Review approvals</span>
+						<h1 css={{ ...pageTitleCss, margin: 0 }}>
+							{remaining > 0
+								? remaining === 1
+									? '1 change waits for you'
+									: `${remaining} changes wait for you`
+								: allDecided
+									? `All ${items.length} ${items.length === 1 ? 'change is' : 'changes are'} decided`
+									: 'Nothing here waits for you'}
+						</h1>
+						<p css={{ ...pageDescriptionCss, margin: 0 }}>
+							An agent
+							{view.bundle.createdVia
+								? ` using ${view.bundle.createdVia}`
+								: ''}{' '}
+							made this link for <code>@{path.orgSlug}</code>. Nothing is
+							granted until you approve. Credential values are never shown.
+						</p>
+					</Stack>
+					<Stack gap="xs" css={{ flex: 'none', maxWidth: '100%' }}>
+						<Button
+							type="button"
+							data-testid="approval-bundle-approve-all"
+							disabled={ready === 0 || approveAll !== null}
+							variant="primary"
+							size="md"
+							onClick={() => void runApproveAll(path, view)}
+						>
+							{approveAll
+								? approvingAllLabel(approveAll.total)
+								: approveAllLabel(ready, remaining)}
+						</Button>
+						{approveAll ? (
+							<p
+								role="status"
+								data-testid="approval-bundle-progress"
+								css={smallMutedCss}
+							>
+								{approveAllProgress(approveAll)}
+							</p>
+						) : null}
+						{summary ? (
+							<p
+								role="status"
+								data-testid="approval-bundle-summary"
+								css={{ ...smallMutedCss, color: colors.text }}
+							>
+								{summary}
+							</p>
+						) : null}
+					</Stack>
+				</div>
 			</header>
 
-			{view?.bundle.note ? (
-				<section
+			{view.bundle.note ? (
+				<aside
 					aria-label="Note from your agent"
 					data-testid="approval-bundle-note"
-					css={{ ...cardCss, borderLeft: `4px solid ${colors.border}` }}
-				>
-					<p css={smallMutedCss}>
-						Note from the agent that made this link (Kody did not write this):
-					</p>
-					<p css={{ margin: 0, whiteSpace: 'pre-wrap' }}>{view.bundle.note}</p>
-				</section>
-			) : null}
-
-			{view ? (
-				<section
 					css={{
-						display: 'grid',
-						gap: spacing.sm,
-						justifyItems: 'start',
+						...stackCss('xs'),
+						padding: `${spacing.sm} ${spacing.md}`,
+						borderRadius: radius.md,
+						border: `1px solid ${colors.border}`,
+						background: colors.surface,
 					}}
 				>
-					<Button
-						type="button"
-						data-testid="approval-bundle-approve-all"
-						disabled={ready === 0 || approveAll !== null}
-						variant="primary"
-						size="md"
-						onClick={() => void runApproveAll(path, view)}
+					<p
+						css={{
+							...smallMutedCss,
+							fontWeight: typography.fontWeight.semibold,
+						}}
 					>
-						{approveAll
-							? `Approving ${Math.min(approveAll.done + 1, approveAll.total)} of ${approveAll.total}…`
-							: approveAllLabel(ready, remaining)}
-					</Button>
-					{approveAll ? (
-						<p css={smallMutedCss}>
-							Publishes can take a moment each. Keep this page open.
-						</p>
-					) : null}
-					{summary ? (
-						<p
-							role="status"
-							data-testid="approval-bundle-summary"
-							css={{ margin: 0 }}
-						>
-							{summary}
-						</p>
-					) : null}
-				</section>
+						Note from the agent (Kody did not write this)
+					</p>
+					<p css={{ margin: 0, whiteSpace: 'pre-wrap' }}>{view.bundle.note}</p>
+				</aside>
 			) : null}
 
 			{groups.map((group, index) => renderGroup(path, group, index))}

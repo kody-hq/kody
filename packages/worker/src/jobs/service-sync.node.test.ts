@@ -79,7 +79,6 @@ vi.mock('#worker/enablements/owner-cron-enablement.ts', () => ({
 	resolveOwnerPersonIdForCronEnablement: vi.fn(),
 }))
 
-// eslint-disable-next-line epic-web/prefer-dispose-in-tests -- this legacy suite restores global spies across many integration-style tests.
 afterEach(() => {
 	resetJobServiceMocks()
 })
@@ -642,6 +641,40 @@ test('syncPackageJobsForPackage enforces scheduled job entitlements for plan use
 		),
 		{ plan: 'max', limit: maxLimit, current: maxLimit },
 	)
+})
+
+test('the check refuses a schedule that cannot be placed on a plan with no interval floor, and writes nothing', async () => {
+	const email = 'no-floor-owner@example.com'
+	const userId = testStableUserIdFromEmail(email)
+	const db = createDatabase({
+		users: [{ email, plan: 'max', stable_user_id: userId }],
+	})
+	const env = createJobServiceTestEnv(
+		{ APP_DB: db },
+		createInMemoryUserMeterEnv(),
+	)
+	mockBackgroundEmails({ [userId]: email })
+	expect(planLimits.max.minJobIntervalMs).toBe(0)
+
+	await expect(
+		syncPackageJobsForPackage({
+			env,
+			userId: ownerIdFromStored(userId),
+			baseUrl: 'https://example.com',
+			packageId: 'package-1',
+			sourceId: 'source-1',
+			publishedCommit: 'commit-unplaceable',
+			checkOnly: true,
+			manifest: cloudflareManifest({
+				nightly: {
+					entry: './src/jobs/nightly.ts',
+					schedule: { type: 'cron', expression: '0 3 * * *' },
+					timezone: 'Mars/Olympus_Mons',
+				},
+			}),
+		}),
+	).rejects.toThrow(/timezone/i)
+	expect(await listJobRowsByUserId(db, userId)).toEqual([])
 })
 
 test('blank-email package context uses the max plan for nested job scheduling', async () => {

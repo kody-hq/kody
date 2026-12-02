@@ -27,11 +27,16 @@ import {
 } from '#worker/entitlements/service.ts'
 import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
 import { recordUsage } from '#worker/usage/record-usage.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	findWalletGuardLimitError,
 	prepareWalletGuard,
 } from '#worker/wallet-guard/enforce.ts'
 import type { ClaimWorkerDay } from './executor.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Per-seat base for the hosted execute runaway brake. The org limit is
@@ -58,7 +63,11 @@ export const identicalExecuteCallWindowMs = 60_000
 
 export const executeLoopDetectedErrorCode = 'execute_loop_detected' as const
 
-export class ExecuteLoopDetectedError extends Error {
+/**
+ * Brake refusals are caller-clearable (wait or stop looping), so they are
+ * {@link McpCallerError}s: they stay on `mcp-event` lines and out of Sentry.
+ */
+export class ExecuteLoopDetectedError extends McpCallerError {
 	readonly code = executeLoopDetectedErrorCode
 	readonly retryAfterMs: number
 
@@ -102,7 +111,7 @@ export async function executeRepeatKey(input: {
 	)
 }
 
-export class ExecuteRateLimitedError extends Error {
+export class ExecuteRateLimitedError extends McpCallerError {
 	readonly code = executeRateLimitedErrorCode
 	readonly retryAfterMs: number
 
@@ -162,23 +171,30 @@ export async function admitHostedExecuteCall(input: {
 		guard: 'execute',
 		now,
 	})
-	const admission = await userMeterRpc({
-		env: input.env,
-		userId: input.ownerId,
-	}).admitExecuteCall({
-		nowMs: now.getTime(),
-		limitPerMinute,
-		...(walletGuard ? { walletGuard: { checks: walletGuard.checks } } : {}),
-		...(input.repeatKey
-			? {
-					repeat: {
-						key: input.repeatKey,
-						limit: identicalExecuteCallsPerWindow,
-						windowMs: identicalExecuteCallWindowMs,
-					},
-				}
-			: {}),
-	})
+	const admission = await withDeadline(
+		{
+			label: 'user_meter.admit_execute_call',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			userMeterRpc({
+				env: input.env,
+				userId: input.ownerId,
+			}).admitExecuteCall({
+				nowMs: now.getTime(),
+				limitPerMinute,
+				...(walletGuard ? { walletGuard: { checks: walletGuard.checks } } : {}),
+				...(input.repeatKey
+					? {
+							repeat: {
+								key: input.repeatKey,
+								limit: identicalExecuteCallsPerWindow,
+								windowMs: identicalExecuteCallWindowMs,
+							},
+						}
+					: {}),
+			}),
+	)
 	if (admission.admitted) return
 	switch (admission.reason) {
 		case 'wallet_guard': {

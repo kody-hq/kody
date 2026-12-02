@@ -19,6 +19,11 @@ import {
 	capabilityNameForOperation,
 } from './operations.ts'
 import { nativeApiOperationDefinitions } from './native-operations.ts'
+import {
+	assertNativeOutputMatchesSchema,
+	shouldCheckNativeOutput,
+} from './native-output-check.ts'
+import { reportApiServerError } from './report-server-error.ts'
 
 /**
  * CapabilityProxy native routes (`org:execute`). Their observe-only
@@ -128,10 +133,16 @@ async function dispatch(input: {
 				{ env: ctx.env, request: ctx.callerContext.request },
 				operation.permission,
 			)
-			return nativeApiOperationDefinitions[operation.operationId].handler(
-				params,
-				ctx,
-			)
+			const definition = nativeApiOperationDefinitions[operation.operationId]
+			const result = await definition.handler(params, ctx)
+			if (shouldCheckNativeOutput(ctx.env)) {
+				assertNativeOutputMatchesSchema({
+					operationId: operation.operationId,
+					outputSchema: definition.outputSchema,
+					result,
+				})
+			}
+			return result
 		}
 		case 'capability': {
 			const capability = await resolveCapability(operation)
@@ -194,9 +205,12 @@ export async function invokeApiOperation(input: {
 	} catch (error) {
 		const apiError = toApiError(error, { operation: operation.operationId })
 		failureCode = apiError.code
-		if (apiError.status >= 500 && !(error instanceof ApiError)) {
-			console.error('open-api-operation-failed', operation.operationId, error)
-		}
+		reportApiServerError({
+			label: 'open-api-operation-failed',
+			apiError,
+			error,
+			operationId: operation.operationId,
+		})
 		throw apiError
 	} finally {
 		const baseEntityId = resolveUsageEntityId(operation, params)

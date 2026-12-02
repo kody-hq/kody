@@ -34,9 +34,13 @@ function selfPublishedPackageFor(
 	}
 	let loaded = byPackage.get(packageId)
 	if (!loaded) {
-		loaded = loadSelfPublishedPackage(env, packageId)
+		loaded = loadSelfPublishedPackage(env, packageId).catch(
+			(error: unknown) => {
+				byPackage.delete(packageId)
+				throw error
+			},
+		)
 		byPackage.set(packageId, loaded)
-		loaded.catch(() => byPackage.delete(packageId))
 	}
 	return loaded
 }

@@ -26,6 +26,10 @@ import {
 	parseGrant,
 	sessionStub,
 } from './store.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Host commands (`kody.command.*`, ADR 0093). The daemon runs the process;
@@ -170,27 +174,37 @@ export async function authorizeContextCommand(
 		(rawCwd?.length ?? 0) > 512 ||
 		rawEnvKeys.length > 64 ||
 		rawEnvKeys.some((key) => key.length > 128)
-	await sessionStub(env, row.id).recordAudit({
-		event: 'command_started',
-		actor: { userId: user.userId, handle: user.username ?? null },
-		orgId,
-		detail: fitAuditDetail({
-			commandId: args.commandId,
-			runId: principal.runId,
-			command: args.command.slice(0, maxAuditedCommandChars),
-			cwd: rawCwd ? rawCwd.slice(0, 512) : null,
-			envKeys,
-			background: args.background === true,
-			...(capabilityId ? { capability, capabilityId } : {}),
-			...runPackagesAuditDetail(principal.packages),
-			...(wouldBlock.length > 0
-				? {
-						wouldBlockPackageIds: wouldBlock.slice(0, maxAuditedEntryPackages),
-					}
-				: {}),
-			...(cut ? { truncated: true as const } : {}),
-		}),
-	})
+	await withDeadline(
+		{
+			label: 'session.record_audit',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			sessionStub(env, row.id).recordAudit({
+				event: 'command_started',
+				actor: { userId: user.userId, handle: user.username ?? null },
+				orgId,
+				detail: fitAuditDetail({
+					commandId: args.commandId as string,
+					runId: principal.runId,
+					command: (args.command as string).slice(0, maxAuditedCommandChars),
+					cwd: rawCwd ? rawCwd.slice(0, 512) : null,
+					envKeys,
+					background: args.background === true,
+					...(capabilityId ? { capability, capabilityId } : {}),
+					...runPackagesAuditDetail(principal.packages),
+					...(wouldBlock.length > 0
+						? {
+								wouldBlockPackageIds: wouldBlock.slice(
+									0,
+									maxAuditedEntryPackages,
+								),
+							}
+						: {}),
+					...(cut ? { truncated: true as const } : {}),
+				}),
+			}),
+	)
 	return { ok: true as const, commandId: args.commandId }
 }
 
@@ -281,19 +295,26 @@ export async function authorizeContextLan(
 	}
 	const { env, row, user, orgId, capabilityId } =
 		await assertNamedCapabilityAccess(ctx, principal, 'lan', args.capability)
-	await sessionStub(env, row.id).recordAudit({
-		event: 'lan_used',
-		actor: { userId: user.userId, handle: user.username ?? null },
-		orgId,
-		detail: {
-			runId: principal.runId,
-			capability: args.capability,
-			capabilityId,
-			host: args.host,
-			port: args.port,
-			...runPackagesAuditDetail(principal.packages),
+	await withDeadline(
+		{
+			label: 'session.record_audit',
+			timeoutMs: outboundTimeoutMs.durableObject,
 		},
-	})
+		() =>
+			sessionStub(env, row.id).recordAudit({
+				event: 'lan_used',
+				actor: { userId: user.userId, handle: user.username ?? null },
+				orgId,
+				detail: {
+					runId: principal.runId,
+					capability: args.capability,
+					capabilityId,
+					host: args.host,
+					port: args.port,
+					...runPackagesAuditDetail(principal.packages),
+				},
+			}),
+	)
 	return { ok: true as const }
 }
 
@@ -362,24 +383,33 @@ async function authorizeWholeNetwork(
 			details: { capability: networkCapabilityName, packageIds: refused },
 		})
 	}
-	await sessionStub(env, row.id).recordAudit({
-		event: 'lan_used',
-		actor: { userId: user.userId, handle: user.username ?? null },
-		orgId,
-		detail: {
-			runId: principal.runId,
-			capability: networkCapabilityName,
-			capabilityId: capability?.id ?? null,
-			wholeNetwork: true,
-			...(access.isOperator ? {} : { notOperator: true }),
-			host: target.host,
-			port: target.port,
-			...runPackagesAuditDetail(principal.packages),
-			...(refused.length > 0
-				? { wouldBlockPackageIds: refused.slice(0, maxAuditedEntryPackages) }
-				: {}),
+	await withDeadline(
+		{
+			label: 'session.record_audit',
+			timeoutMs: outboundTimeoutMs.durableObject,
 		},
-	})
+		() =>
+			sessionStub(env, row.id).recordAudit({
+				event: 'lan_used',
+				actor: { userId: user.userId, handle: user.username ?? null },
+				orgId,
+				detail: {
+					runId: principal.runId,
+					capability: networkCapabilityName,
+					capabilityId: capability?.id ?? null,
+					wholeNetwork: true,
+					...(access.isOperator ? {} : { notOperator: true }),
+					host: target.host,
+					port: target.port,
+					...runPackagesAuditDetail(principal.packages),
+					...(refused.length > 0
+						? {
+								wouldBlockPackageIds: refused.slice(0, maxAuditedEntryPackages),
+							}
+						: {}),
+				},
+			}),
+	)
 	return { ok: true as const }
 }
 
@@ -457,27 +487,36 @@ export async function authorizeContextFolder(
 		kind: 'fs',
 		name,
 	})
-	await sessionStub(env, row.id).recordAudit({
-		event: 'fs_used',
-		actor: { userId: user.userId, handle: user.username ?? null },
-		orgId,
-		detail: {
-			runId: principal.runId,
-			capability: name,
-			capabilityId: capability.id,
-			...runPackagesAuditDetail(principal.packages),
-			...(refused.length > 0
-				? { wouldBlockPackageIds: refused.slice(0, maxAuditedEntryPackages) }
-				: {}),
-			...(undeclared.length > 0
-				? {
-						undeclaredPackageIds: undeclared
-							.slice(0, maxAuditedEntryPackages)
-							.map((entry) => entry.id),
-					}
-				: {}),
+	await withDeadline(
+		{
+			label: 'session.record_audit',
+			timeoutMs: outboundTimeoutMs.durableObject,
 		},
-	})
+		() =>
+			sessionStub(env, row.id).recordAudit({
+				event: 'fs_used',
+				actor: { userId: user.userId, handle: user.username ?? null },
+				orgId,
+				detail: {
+					runId: principal.runId,
+					capability: name,
+					capabilityId: capability.id,
+					...runPackagesAuditDetail(principal.packages),
+					...(refused.length > 0
+						? {
+								wouldBlockPackageIds: refused.slice(0, maxAuditedEntryPackages),
+							}
+						: {}),
+					...(undeclared.length > 0
+						? {
+								undeclaredPackageIds: undeclared
+									.slice(0, maxAuditedEntryPackages)
+									.map((entry) => entry.id),
+							}
+						: {}),
+				},
+			}),
+	)
 	return { ok: true as const }
 }
 
@@ -696,7 +735,7 @@ async function assertCommandAccess(
 			throw new ExecutionContextError({
 				status: 403,
 				code: 'execution_context_command_not_granted',
-				message: `The profile this run acts as, or a parent profile, was not granted ${executionContextCommandPermission} on ${row.name}. The person it acts for can grant it (accessGrant with subject_type "profile").`,
+				message: `The profile this run acts as, or a parent profile, was not granted ${executionContextCommandPermission} on ${row.name}. The person it acts for can grant it with accessGrant (resource_type "execution_context", subject_type "profile", subject_id the profile id, permissions ["${executionContextCommandPermission}"]).`,
 			})
 		}
 	}

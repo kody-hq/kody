@@ -31,6 +31,24 @@ export const bakedOpenApiRoutes = [
 		pathParamNames: ['section'],
 	},
 	{
+		operationId: 'appFetch',
+		method: 'POST',
+		pathTemplate: '/v1/apps/fetch',
+		pathParamNames: [],
+	},
+	{
+		operationId: 'appList',
+		method: 'GET',
+		pathTemplate: '/v1/apps',
+		pathParamNames: [],
+	},
+	{
+		operationId: 'appOpenLink',
+		method: 'POST',
+		pathTemplate: '/v1/apps/open-link',
+		pathParamNames: [],
+	},
+	{
 		operationId: 'approvalBundleCreate',
 		method: 'POST',
 		pathTemplate: '/v1/approval-bundles',
@@ -52,6 +70,18 @@ export const bakedOpenApiRoutes = [
 		operationId: 'automationExecutionSet',
 		method: 'PUT',
 		pathTemplate: '/v1/automation-execution',
+		pathParamNames: [],
+	},
+	{
+		operationId: 'billingCheckoutLink',
+		method: 'POST',
+		pathTemplate: '/v1/billing/checkout-link',
+		pathParamNames: [],
+	},
+	{
+		operationId: 'billingManageLink',
+		method: 'POST',
+		pathTemplate: '/v1/billing/manage-link',
 		pathParamNames: [],
 	},
 	{
@@ -853,6 +883,18 @@ export const bakedOpenApiRoutes = [
 		pathParamNames: [],
 	},
 	{
+		operationId: 'localExecuteRunBegin',
+		method: 'POST',
+		pathTemplate: '/v1/local-execute/runs',
+		pathParamNames: [],
+	},
+	{
+		operationId: 'localExecuteRunFinish',
+		method: 'POST',
+		pathTemplate: '/v1/local-execute/runs/finish',
+		pathParamNames: [],
+	},
+	{
 		operationId: 'mcpServerAdd',
 		method: 'POST',
 		pathTemplate: '/v1/mcp-servers',
@@ -1027,21 +1069,9 @@ export const bakedOpenApiRoutes = [
 		pathParamNames: ['id'],
 	},
 	{
-		operationId: 'packageAppFetch',
-		method: 'POST',
-		pathTemplate: '/v1/packages/app-fetch',
-		pathParamNames: [],
-	},
-	{
-		operationId: 'packageAppRunsAsGet',
+		operationId: 'packageBranchList',
 		method: 'GET',
-		pathTemplate: '/v1/packages/{package_id}/runs-as',
-		pathParamNames: ['package_id'],
-	},
-	{
-		operationId: 'packageAppRunsAsSet',
-		method: 'PUT',
-		pathTemplate: '/v1/packages/{package_id}/runs-as',
+		pathTemplate: '/v1/packages/{package_id}/branches',
 		pathParamNames: ['package_id'],
 	},
 	{
@@ -1111,6 +1141,49 @@ export const bakedOpenApiRoutes = [
 		pathParamNames: [],
 	},
 	{
+		operationId: 'packageMergeRequestClose',
+		method: 'POST',
+		pathTemplate: '/v1/packages/{package_id}/merge-requests/{request_id}/close',
+		pathParamNames: ['package_id', 'request_id'],
+	},
+	{
+		operationId: 'packageMergeRequestGet',
+		method: 'GET',
+		pathTemplate: '/v1/packages/{package_id}/merge-requests/{request_id}',
+		pathParamNames: ['package_id', 'request_id'],
+	},
+	{
+		operationId: 'packageMergeRequestList',
+		method: 'GET',
+		pathTemplate: '/v1/packages/{package_id}/merge-requests',
+		pathParamNames: ['package_id'],
+	},
+	{
+		operationId: 'packageMergeRequestMerge',
+		method: 'POST',
+		pathTemplate: '/v1/packages/{package_id}/merge-requests/{request_id}/merge',
+		pathParamNames: ['package_id', 'request_id'],
+	},
+	{
+		operationId: 'packageMergeRequestOpen',
+		method: 'POST',
+		pathTemplate: '/v1/packages/{package_id}/merge-requests',
+		pathParamNames: ['package_id'],
+	},
+	{
+		operationId: 'packageMergeRequestReject',
+		method: 'POST',
+		pathTemplate:
+			'/v1/packages/{package_id}/merge-requests/{request_id}/reject',
+		pathParamNames: ['package_id', 'request_id'],
+	},
+	{
+		operationId: 'packageMergeRequestUpdate',
+		method: 'PATCH',
+		pathTemplate: '/v1/packages/{package_id}/merge-requests/{request_id}',
+		pathParamNames: ['package_id', 'request_id'],
+	},
+	{
 		operationId: 'packagePublishBuildCreate',
 		method: 'POST',
 		pathTemplate: '/v1/packages/publish-builds',
@@ -1150,6 +1223,12 @@ export const bakedOpenApiRoutes = [
 		operationId: 'packageSecurityAuditRecord',
 		method: 'POST',
 		pathTemplate: '/v1/packages/{package_id}/security-audits',
+		pathParamNames: ['package_id'],
+	},
+	{
+		operationId: 'packageSessionInsights',
+		method: 'GET',
+		pathTemplate: '/v1/packages/{package_id}/session-insights',
 		pathParamNames: ['package_id'],
 	},
 	{
@@ -1489,6 +1568,18 @@ export const bakedOpenApiRoutes = [
 		pathParamNames: [],
 	},
 	{
+		operationId: 'sessionInsightsDelete',
+		method: 'POST',
+		pathTemplate: '/v1/orgs/session-insights/delete',
+		pathParamNames: [],
+	},
+	{
+		operationId: 'sessionInsightsGet',
+		method: 'GET',
+		pathTemplate: '/v1/orgs/session-insights',
+		pathParamNames: [],
+	},
+	{
 		operationId: 'storageExport',
 		method: 'GET',
 		pathTemplate: '/v1/storage/{storage_id}/export',
@@ -1607,6 +1698,12 @@ export const bakedOpenApiRoutes = [
 		method: 'GET',
 		pathTemplate: '/v1/webhooks/{webhookName}/deliveries',
 		pathParamNames: ['webhookName'],
+	},
+	{
+		operationId: 'webhookEndpointDelete',
+		method: 'DELETE',
+		pathTemplate: '/v1/webhooks/endpoints/{endpointId}',
+		pathParamNames: ['endpointId'],
 	},
 	{
 		operationId: 'webhookList',

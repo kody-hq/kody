@@ -14,6 +14,7 @@ export const Route = createFileRoute('/_app/admin/feature-flags')({
 	staticData: {
 		navigation: { rail: 'admin', item: 'feature-flags' },
 	},
+	validateSearch: (search: Record<string, unknown>) => search,
 	context: () => ({ pageQueryInput: undefined }),
 	loader: ({ context, preload }) =>
 		loadPageQuery(

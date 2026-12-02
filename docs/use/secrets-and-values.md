@@ -30,12 +30,24 @@ The `scope` in `secretList` and `secretSet` is a storage scope (`user`,
 in the run's org reads `org` there. See
 [Scope in code](../guides/credentials.md#scope-in-code).
 
-Package-scoped secrets belong to one saved package. **`packageGet`** includes
-their metadata as an FYI when you are inspecting that package. User-scoped
-secrets follow the bundler stamp: code that originates from package A authorizes
-as A, including when B statically imports A's export. B's own code still cannot
-read a secret locked only to A — including by passing A's id to
-`kody.packageSecretGet` / `Has`. Only A's stamped `packageSecrets` binding
+Package-scoped secrets belong to one saved package. To create or update one from
+**execute**, the Open API, or `kody execute --local`, pass the package:
+`await kody.secretSet({ name, value, scope: 'package', package_id })`, where
+`package_id` is a saved package of the run's org (from `packageList` or
+`search`). This targets package storage, not an org Key.
+[`secretSet` authorization](../../packages/worker/src/mcp/capabilities/secrets/authorize-secret.ts)
+requires org-level `secret:create` to create the secret or `secret:write` on the
+existing secret to update it. The
+[target resolver](../../packages/worker/src/mcp/capabilities/secrets/package-scoped-secret-write.ts)
+rejects package IDs from another org and restricts hosted package code to its
+own package. In a hosted package run, omitting `package_id` uses the package
+already attached to the request.
+
+**`packageGet`** includes their metadata as an FYI when you are inspecting that
+package. User-scoped secrets follow the bundler stamp: code that originates from
+package A authorizes as A, including when B statically imports A's export. B's
+own code still cannot read a secret locked only to A — including by passing A's
+id to `kody.packageSecretGet` / `Has`. Only A's stamped `packageSecrets` binding
 carries that authority. Access rules are covered in
 [Package approval](#package-approval).
 
@@ -210,10 +222,11 @@ missing host.
 The caller supplies the JWT header and claims, then performs any provider-
 specific token exchange with ordinary **`fetch`**. Pass the saved secret as
 **`private_key_secret_name`** — a saved secret name **or** an opaque
-`{{secret:…}}` ref from `packageSecrets.get` (PKCS#8 PEM for asymmetric
-algorithms, HMAC key material for HS*). For service-account JSON secrets, pass
-**`private_key_json_field: "private_key"`** to sign with that field. Supported
-algorithms:
+`{{secret:…}}` ref from `packageSecrets.get` (a PEM private key for asymmetric
+algorithms: PKCS#8 `BEGIN PRIVATE KEY`, PKCS#1 `BEGIN RSA PRIVATE KEY`, or SEC1
+`BEGIN EC PRIVATE KEY`; HMAC key material for HS*). For service-account JSON
+secrets, pass **`private_key_json_field: "private_key"`** to sign with that
+field. Supported algorithms:
 
 - **HMAC:** `HS256`, `HS384`, `HS512` — **`key_encoding`** is **`base64`**
   (default, DoorDash Drive `signing_secret`), **`utf8`**, or **`base64url`**.
@@ -222,6 +235,10 @@ algorithms:
 - **RSA-PSS:** `PS256`, `PS384`, `PS512`
 - **ECDSA:** `ES256`, `ES384`, `ES512`
 - **EdDSA:** Ed25519 PKCS#8 keys (Cursor Origin app JWTs)
+
+A key Kody cannot use (an encrypted, OpenSSH, or public-key PEM, or one that
+does not fit the algorithm) fails with a message naming the PEM label it found
+and the formats Kody accepts.
 
 HMAC-signed JWTs (`HS256`, `HS384`, `HS512`) use this primitive. Standalone HMAC
 signatures, RSA HTTP request signatures (`http-signature`), and owner-opt-in raw
@@ -260,8 +277,10 @@ If a request fails because a host is not approved for that secret, use the
 approval path the error provides. Host approval lives on the dedicated
 **`/connect/secrets`** page — the same kind of focused page as
 **`/connect/oauth`**. A link looks like
-`/connect/secrets?name=cloudflareToken&hosts=api.cloudflare.com`. When several
-hosts (or several secrets) need approval together, Kody can send one link with
+`/connect/secrets?org=acme&name=cloudflareToken&hosts=api.cloudflare.com`. Every
+generated approval link names the org that owns the secret in `org`, so the page
+looks in that org instead of your personal account. When several hosts (or
+several secrets) need approval together, Kody can send one link with
 comma-separated **`names`** and **`hosts`**. That page lists every valid host
 and approves them in one click. Values that are not hostname-shaped (a truncated
 token such as `api.ope`, a path such as `api.openai.com/v1`, empty or
@@ -273,13 +292,6 @@ packages do not skip this gate: an empty host allowlist blocks secret-bearing
 fetch even when package read/use is automatic.
 
 ## Package approval
-
-When the `credential-allowed-packages-safety-window` flag is on (through
-2026-11-30T00:00:00Z), a package you authored or adopted that a non-empty list
-leaves out is still allowed when it uses the credential directly, and the use is
-logged. Kody does not add it to the list, so a package you remove stays removed.
-Nested use and unadopted forks are refused as described below. After that
-cutover the rules below apply with no exception.
 
 User-scoped secrets are available automatically for **reading and using**
 (mounts, fetch placeholders, named capability lookups including `secretList`) to

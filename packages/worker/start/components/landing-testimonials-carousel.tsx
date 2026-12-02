@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from './button.tsx'
 import { uiState, uiContext, sendUiEvent } from '#client/ui-actor.ts'
 import { createActor } from 'xstate'
 import {
@@ -6,7 +7,6 @@ import {
 	type LandingPointerState,
 } from '#client/routes/landing-pointer-state.ts'
 import { publicAsset } from '../public-assets.ts'
-import { useEffect, useRef } from 'react'
 import { SiteLink } from './site-link.tsx'
 import { isElementNearViewport } from '#client/deferred-turnstile.ts'
 import { revealRef } from './reveal.ts'
@@ -45,13 +45,6 @@ const USER_NUDGE_RESUME_MS = 500
  * pager (one card, no rAF). No-JS keeps a stacked static list.
  */
 export function LandingTestimonialsCarousel() {
-	const fade = useRef<HTMLDivElement>(null)
-	useEffect(() => {
-		if (!fade.current) return
-		const controller = new AbortController()
-		armTestimonialsEnhance(fade.current, controller.signal)
-		return () => controller.abort()
-	}, [])
 	const items: Array<LandingTestimonial> = [...landingTestimonials]
 
 	return (
@@ -61,24 +54,30 @@ export function LandingTestimonialsCarousel() {
 			ref={revealRef()}
 		>
 			<div className="landing-testimonials-nav">
-				<button
+				<Button
+					size="sm"
+					variant="secondary"
+					iconOnly
 					type="button"
 					className="landing-testimonials-nav-button"
 					data-direction="prev"
 					aria-label="Previous testimonial"
 				>
 					{renderChevron('prev')}
-				</button>
-				<button
+				</Button>
+				<Button
+					size="sm"
+					variant="secondary"
+					iconOnly
 					type="button"
 					className="landing-testimonials-nav-button"
 					data-direction="next"
 					aria-label="Next testimonial"
 				>
 					{renderChevron('next')}
-				</button>
+				</Button>
 			</div>
-			<div className="landing-testimonials-fade" ref={fade}>
+			<div className="landing-testimonials-fade" ref={armFade}>
 				<div className="landing-testimonials-track">
 					{items.map((item) => renderTestimonialCard(item))}
 				</div>
@@ -693,4 +692,11 @@ function renderTestimonialCard(item: LandingTestimonial) {
 			</footer>
 		</article>
 	)
+}
+
+function armFade(node: HTMLDivElement | null) {
+	if (!node) return
+	const controller = new AbortController()
+	armTestimonialsEnhance(node, controller.signal)
+	return () => controller.abort()
 }

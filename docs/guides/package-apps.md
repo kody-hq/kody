@@ -7,17 +7,23 @@ summary:
   platform-built browser client (`kody.app.client`) and static assets directory
   (`kody.app.assets`), session handoff, optional CLI local testing with `kody
   dev` when available, MCP-only validate via `repoRunChecks`, smoke tests with
-  packageAppFetch, a Remix recipe (Example A), the same-origin proxy, lean
-  forks, compiled clients, and listing verification.
+  appFetch, a Remix recipe (Example A), the same-origin proxy, lean forks,
+  compiled clients, and listing verification.
 category: platform
 ---
 
 # Package apps
 
+Making a new app? Start with [Making a great app](./making-great-apps.md)
+(`guide:making_great_apps`) and fork a recommended starter.
+
 Use this doc when authoring or debugging a package **app**, a community fork of
-an app, or a hosted-app load. Package shape, README / AGENTS.md, Intent, and
-export JSDoc stay in [Package authoring](./package-authoring.md)
-(`guide:package_authoring`). Proving the integration first stays in
+an app, or a hosted-app load. For automatic 404 pages, head tags, and request
+limits, see [Platform defaults](#platform-defaults).
+
+Package shape, README / AGENTS.md, Intent, and export JSDoc stay in
+[Package authoring](./package-authoring.md) (`guide:package_authoring`). Proving
+the integration first stays in
 [Integration bootstrap](./integration-bootstrap.md)
 (`guide:integration_bootstrap`).
 
@@ -37,6 +43,9 @@ another slug below) when you need one recipe.
 To serve an app on a domain you own (for example `apps.example.com`), see
 [Custom domains](./package-app-custom-domains.md)
 (`guide:package_app_custom_domains`).
+
+To give a hosted app its own window and launcher, see
+[Install as a desktop app](#install-as-a-desktop-app).
 
 ## Browse apps in the workspace
 
@@ -94,6 +103,12 @@ The host contract is the same for every app:
 - **exports** — reusable modules and callable default exports declared in
   `package.json#exports`
 - **durable data** — `packageStorage()` for the shared package bucket
+  (`storage_id: package:<packageId>`, id URI-encoded, in `storageQuery` and
+  `storageExport`). When every storage use in the app entry graph is
+  `readOnlyPackageStorage()`, the approval asks for read only (`package:read`)
+  and the app cannot write. Jobs, webhooks, and exports on the same package keep
+  read and write through `packageStorage()`. See
+  [Read-only package storage](../use/packages.md#read-only-package-storage)
 - **internal backend modules / Durable Objects / facets** — app-internal
   realtime and coordination details (integration lookups, provider calls,
   validation, mutations), not the persistence mechanism
@@ -102,14 +117,26 @@ A one-file fetch handler is a complete app (see
 [Fetch handlers](#fetch-handlers)). Framework folder layouts belong in a recipe;
 [Remix](#remix-recipe) is Example A.
 
+## Publishes held for approval
+
+If a publish returns `held_for_approval`, its commit is built but not live. Open
+the returned `approval_url` to review the hold. See
+[Held publishes](../use/packages.md#held-publishes) for the result fields and
+approval workflow.
+
 ## Session handoff
 
-Production-hosted apps live at `https://{username}.kody.run/<package-name>/…`
-(`username` is the org handle: personal username or team slug) and on verified
-custom domains. That URL is the app. `/packages/<package-name>/…` on the same
-host resolves to the same app. `https://kody.codes/@{username}/packages/…` is
-not the hosted origin: visitors who may run the app hand off to it; everyone
-else stays on the package page (or a same-origin landing).
+Production-hosted apps open at `https://{package-name}--{username}.kody.run/…`
+(`username` is the org handle: personal username or team slug), or on a verified
+app-level custom domain. Profile packages use the owner's bare host, as
+described below. The shared-host addresses
+`https://{username}.kody.run/<package-name>/…` and `/packages/<package-name>/…`
+also resolve to the app until the
+[path-mount cutover](../contributing/environment-variables.md#hosted-package-app-origin).
+Pairs without a valid per-app host label keep the shared-host address.
+`https://kody.codes/@{username}/packages/…` is not the hosted origin: visitors
+who may run the app hand off to it; everyone else stays on the package page (or
+a same-origin landing).
 
 ### Profile package: own your whole host
 
@@ -144,7 +171,7 @@ visit before the app receives the request. Kody remembers approval per app and
 account. Visitors can remove an approval in **Account > Connected apps** to be
 asked again on their next visit.
 
-### Auth with Kody (OAuth)
+## Auth with Kody (OAuth)
 
 Watch:
 [Kody package access: from just you to the whole internet](https://www.youtube.com/watch?v=1P5AcX_BJSw).
@@ -212,7 +239,7 @@ Platform routes on every package-app host (host root, not under `/{leaf}`):
 
 `/_kody/auth/*` paths are also accepted on the same hosts.
 
-#### Visitors on limited browsers
+### Visitors on limited browsers
 
 Sign-in works on browsers that cannot run Kody's page JavaScript (for example an
 e-reader on Chromium 80, or JavaScript turned off). Nothing changes for the app;
@@ -240,7 +267,7 @@ keep sending visitors to `/-/auth/login`.
 Either way the visitor ends up with the same per-app session cookie as a normal
 sign-in, and consent works the same (Connected people, revoke).
 
-#### Who is visiting, from server code
+### Who is visiting, from server code
 
 The platform checks the visitor's session before your app code runs, then
 removes Kody's session and ticket cookies from the request it forwards. `Cookie`
@@ -324,27 +351,46 @@ email grant. A lapsed or unbound custom domain stops being an allowed redirect
 target. Outstanding access tickets (90s) still gate edge authorization after
 sign-in.
 
-#### Who the app runs as
+### Who the app runs as
 
-A package app runs as one person in the owning org: the person who last
-published it, unless an Owner picks someone else with `packageAppRunsAsSet`
-(`username: null` goes back to the publisher). In a personal org with no
-recorded publisher, that is the org owner. The owning org pays for the app
-(except metered work caused by visitors from other orgs to internal apps, see
-[Who pays for visits](#who-pays-for-visits)), and that person supplies publisher
-credentials through `credential(key)`. Executor needs use the visitor's
-connected credentials when the app declares them. Visitors bring their verified
-identity. `packageAppRunsAsGet` says who it is, or why the app cannot run as
-anyone.
+Ordinary capability calls use a hidden profile derived from the app's last
+publisher. They need a declaration or
+[published-version allowance](#capability-allowances-for-published-versions), a
+profile grant, and the publisher's live access. Visitor identity and consented
+visitor needs bypass publisher authority
+([dispatch](../../packages/worker/src/package-runtime/package-app.ts)). A
+missing or revoked profile, or an app with no recorded publisher, does not fall
+back to a person. A literal `kody.mcp.<server>.<tool>(input)` call counts as the
+declared `mcp:<server>:<tool>` name, so a private app gets its bound MCP
+connection when it publishes; a server or tool name picked at run time makes the
+scan uncertain, and so does an import of another package that does not resolve
+or a computed `import()` in the app's own files (`kody dev check` counts each
+kind apart). For an internet-visible app or an uncertain scan, new profile
+grants are part of the capability approval for that publish. A denied call gives
+Owners an `app-call-denied` waiting item: approve the app's access, or publish
+it again as the person the app should act as. See the
+[profile contract tests](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts),
+the
+[runs-as contract tests](../../packages/worker/src/package-runtime/package-app-authority.node.test.ts),
+and
+[ADR 0104](../contributing/decisions/0104-package-apps-act-as-a-publisher-profile.md).
+
+Nobody picks who an app acts as. To change it, publish the app again as the
+person it should act as.
+
+The owning org pays for the app, with the exceptions in
+[Who pays for visits](#who-pays-for-visits). The acting person's authority backs
+publisher credential calls. Executor needs use the visitor's connected
+credentials when the app declares them. `packageGet` returns
+`app_runs_as_warning` when app authority is unavailable.
 
 From app server code, `kody.appPublisherGet({})` returns that person:
 `{ user_id, username, email, display_name, org: { slug }, source }`, where
-`source` is `"explicit"` (an Owner chose them), `"publisher"`, or
-`"personal-org"`. Fields are snake_case, like `metaGetCurrentUser`. It needs no
-`kody.app.capabilities` entry, and it throws the same runs-as error as other
-calls when the app has no one to run as. Use it when the app wants the publisher
-(for example a "contact the owner" link); use `kody.metaGetCurrentUser({})` for
-the visitor.
+`source` is always `"publisher"`. Fields are snake_case, like
+`metaGetCurrentUser`. It needs no `kody.app.capabilities` entry, and it throws
+the same runs-as error as other calls when the app has no one to run as. Use it
+when the app wants the publisher (for example a "contact the owner" link); use
+`kody.metaGetCurrentUser({})` for the visitor.
 
 To check whether the visitor is the person the app runs as, compare user ids:
 
@@ -355,33 +401,25 @@ const isPublisher = me.user_id === publisher.user_id
 ```
 
 The `X-Kody-Visitor` header's `userId` and the OAuth helper's user id are the
-same value as `me.user_id`. Don't use `role === 'owner'` as the owner check: it
-means an Owner of the owning org, which is the publisher only in a personal org.
-`packageAppRunsAsGet` (an MCP capability, not an app function) returns only
-`runs_as: { username, source }`, with no user id.
+same value as `me.user_id`. The visitor's org role does not identify the person
+the app runs as.
 
-- The person is checked live on every call. Someone who left the org, or whose
-  account is suspended or deleted, stops the app from acting as them, with an
-  error that says so, until an Owner picks someone else or someone publishes
-  again.
-- A publish with no known person behind it (for example an external push with no
-  requester) clears the recorded publisher, so the app never keeps running as
-  someone who did not ship that code.
-- Publishing never changes the person an Owner picked. That choice stays until
-  an Owner changes it, whoever publishes.
-- Authority is capped twice: only the capabilities the app may call (see the
-  next bullet) run as that person, and only within what that person may do in
-  the org right now.
-- The cap covers every Kody capability call made while the app runs, including
-  calls made by packages the app imports. At run time an app may call what it
-  listed in `kody.app.capabilities` plus what those imported packages declared
-  when the app was bundled. Bundles published before dependencies recorded
-  declarations still use only the app's list, so list those imported names in
-  `kody.app.capabilities` until you republish. Publish and `kody dev check`
-  already walk the static import closure and warn on gaps; they still ask apps
-  to list imported needs in `kody.app.capabilities`. They do not fail the check
-  until the rollout switch flips
-  ([ADR 0089](../contributing/decisions/0089-packages-declare-capabilities.md)).
+- The
+  [runs-as resolver](../../packages/worker/src/package-runtime/package-app-authority.ts)
+  checks for a live account and an org role, with a five-second cache.
+  `packageGet` (`app_runs_as_warning`) and Waiting flag unavailable authority.
+- A reconciled Git publish uses the recorded pusher or the runs-as resolver's
+  write-token attribution. A publish with no known person clears the recorded
+  publisher.
+- The declared-capability check covers calls from the app and the packages it
+  imports. At run time an app may call what it listed in `kody.app.capabilities`
+  plus what those imported packages declared when the app was bundled. Bundles
+  published before dependencies recorded declarations still use only the app's
+  list, so list those imported names in `kody.app.capabilities` until you
+  republish. Publish and `kody dev check` warn about declaration gaps without
+  blocking on them. The check asks apps to list imported needs in
+  `kody.app.capabilities` when it scans the static import closure
+  ([declaration check](../../packages/worker/src/repo/capability-declaration-check.ts)).
 
 ```json
 {
@@ -439,7 +477,7 @@ would hand each new tool the runs-as person's authority without a new publish.
 through an internal host helper. That helper is not a capability, so it needs no
 `kody.app.capabilities` entry.
 
-#### Capability allowances for published versions
+### Capability allowances for published versions
 
 Some published app versions call capabilities their `kody.app.capabilities` does
 not list. So those apps keep working unchanged, Kody records an allowance for
@@ -534,25 +572,27 @@ problem: the capability is not available on this server. A thrown
 `PackageAppCapabilityNotDeclaredError` (the "not listed in
 `kody.app.capabilities`" error) also logs a `package_app_authority_rejection`
 event, recorded per app in `package_app_authority_rejections`. The
-[0017 scan](../contributing/package-codemods.md#0017-detect-package-app-visitor-authority)
+[0017 scan](../contributing/package-codemod-catalog.md#0017-detect-package-app-visitor-authority)
 lists published apps that still call undeclared capabilities or read email
 without consent.
 
-`packageAppFetch` exercises the fetch handler without that browser session. Use
-it for handler smoke tests after publish. When the host can run the CLI, prefer
+`appFetch` exercises the fetch handler without that browser session. Use it for
+handler smoke tests after publish. When the host can run the CLI, prefer
 [Local testing with `kody dev`](#local-testing-with-kody-dev) while the package
 is still unpublished. MCP-only agents (no shell) validate with `repoRunChecks`,
-publish, then smoke with `packageAppFetch`. Use the handed-off or OAuth URL for
-cookies, layout, redirects, and websocket facets.
+publish, then smoke with
+[`appFetch` and `synthetic: true`](#smoke-with-appfetch). Use the handed-off or
+OAuth URL for cookies, layout, redirects, and websocket facets.
 
 ## Local testing with `kody dev`
 
-**When Node ≥22 and `@kodycodes/cli` are available**, start here for unpublished
-apps. From the package directory the CLI serves `kody.app.entry` on localhost
-via workerd with hot reload, at the root of its own `*.localhost` origin like
-the hosted app; `packageContext.hostedUrl` is that local origin. Bundling reuses
-the same esbuild path as publish. If the agent cannot run a local CLI, skip this
-section and use `repoRunChecks` + post-publish `packageAppFetch` instead.
+**When Node ≥22.19 and `@kodycodes/cli` are available**, start here for
+unpublished apps. From the package directory the CLI serves `kody.app.entry` on
+localhost via workerd with hot reload, at the root of its own `*.localhost`
+origin like the hosted app; `packageContext.hostedUrl` is that local origin.
+Bundling reuses the same esbuild path as publish. If the agent cannot run a
+local CLI, skip this section and use `repoRunChecks` + post-publish `appFetch`
+instead.
 
 ```bash
 cd ./my-package
@@ -733,7 +773,7 @@ Do this instead:
 - Use `--target mock`. `kody dev` runs the hosted storage, email, events and
   packages code against local state, with
   [mock package secrets](#mock-package-secrets).
-- Publish, then call the published app with `packageAppFetch`.
+- Publish, then call the published app with `appFetch`.
 
 There are no open gaps left on the `kody dev` allowlist. CI still fails when a
 working-tree export is nulled or refused without being listed as an open gap or
@@ -836,32 +876,103 @@ start `kody dev --json --ready-file .kody-dev.json`. It prints one JSON event
 per line (`ready`, `rebuild_start`, `rebuild_ok`, `build_error`,
 `runtime_error`, `log`), and `GET /__kody/dev/status` returns the current build
 id and last error. After local mock and prod both look right, publish, then use
-`packageAppFetch` and the handed-off URL for the hosted proof.
+`appFetch` and the handed-off URL for the hosted proof.
+
+### Check app quality with `kody app check`
+
+Run `kody app check` during development and fix what it shows. From the package
+directory (or `kody app check ./my-package`), it starts the same `kody dev`
+preview, renders it in Chromium at desktop and mobile sizes in light and dark,
+and runs axe-core and Lighthouse. It writes these files to
+`<package>/.kody/app-check/` (or `--out <dir>`):
+
+- `app-check.md`: a short summary for an agent's context window. It starts with
+  pass or fail and the most important issue, then lists the screenshot paths,
+  accessibility violations by rule (most severe first), Lighthouse scores
+  (performance, accessibility, best practices, SEO), and deduplicated console
+  errors from the browser and the dev server.
+- `app-check.json`: the full uncapped results for scripts.
+- `desktop-light.png`, `desktop-dark.png`, `mobile-light.png`,
+  `mobile-dark.png`.
+
+The check is optional. Pass or fail lives in the report, and the command exits
+non-zero only when the preview or the browser cannot start. The first run
+installs Playwright, axe-core, Lighthouse, and the Playwright Chromium browser
+into the Kody cache, then reuses them. The default folder has its own
+`.gitignore`, so the report stays out of git and the published snapshot.
 
 See also
 [Package lifecycle](./package-lifecycle.md#validate-and-test-before-publish) for
 exports, jobs, webhooks, and subscriptions (`kody dev job|webhook|emit` when the
 CLI is available).
 
-## Smoke with packageAppFetch
+## Platform defaults
 
-After publish, call `packageAppFetch` with the path, method, and body the
-handler needs. Confirm `{ status, headers, body, truncated }` and any
-`packageStorage()` side effects. Read
-[Package app fetch](../use/package-app-fetch.md) for the call shape.
+Hosted apps get a [fallback 404 and HTML head tags](#page-response-defaults),
+plus
+[write rate limits and asset path checks](#write-requests-and-static-assets).
+The `x-kody-default` response header identifies a platform response or HTML head
+rewrite pass.
+
+### Page response defaults
+
+- **`not-found`.** Kody replaces a non-HTML 404 on an HTML page visit with a
+  page that links home and preserves the app's cookies. A page visit is a `GET`
+  or `HEAD` that accepts HTML and either has `Sec-Fetch-Dest: document` or omits
+  that header. Apps can supply a custom HTML 404 body.
+- **`head`.** For HTML bodies on successful `GET` responses and HTML 404s on
+  `GET`, Kody looks for a `<head>` and fills in missing viewport, title,
+  description, Open Graph tags, and favicon. The header also appears when the
+  app already supplies all of those tags. The unscoped package name fills an
+  absent or empty title and supplies the generated icon. Kody uses
+  `kody.description` for a missing description. Default `og:title` follows the
+  page title, and default `og:description` uses the page's description or falls
+  back to `kody.description` when available. Supply `<link rel="icon">` to use
+  your own icon.
+
+### Write requests and static assets
+
+- **`rate-limit`.** The hosted limiter tracks 300 write requests per minute per
+  app and visitor IP. It responds to excess requests with 429 and `Retry-After`.
+  `GET`, `HEAD`, `OPTIONS`, WebSocket upgrades, and synthetic smoke fetches
+  bypass the limiter. Use `kody.appRateLimit` for tighter or per-person limits.
+  [Write limiter implementation](../../packages/worker/src/package-runtime/package-app-default-rate-limit.ts).
+- **Dot-prefixed paths.** The `kody.app.assets` path resolver rejects
+  dot-prefixed path segments such as `.env` and `.git`, with an exception for
+  `.well-known`. Keep secrets in Kody secrets and reference them with
+  `{{secret:name}}`.
+  [Asset path resolver](../../packages/worker/src/package-runtime/package-app-assets-directory.ts).
+
+## Smoke with appFetch
+
+After publish, call `appFetch` with the path, method, and body the handler
+needs. Confirm `{ status, headers, body, truncated }` and any `packageStorage()`
+side effects. Pass `synthetic: true` for a smoke test: it sets the
+`Kody-Synthetic: true` header so the app can tell a test from a visit. Without
+it the call is a real visit. Read [App fetch](../use/app-fetch.md) for the call
+shape.
+
+For ordinary agent visits, including visits to apps shared from another org, see
+[Using apps as an agent](./agent-apps.md). From a terminal, use
+`kody app fetch @org/app / --synthetic` for a smoke test. Pass a hosted URL as
+the app address if you do not know its scoped name. An agent that needs the app
+in its own browser gets a one-time sign-in link from `appOpenLink` or
+`kody app open-link @org/app`.
 
 Typical first probe:
 
 ```json
 {
 	"package_id": "550e8400-e29b-41d4-a716-446655440000",
-	"path": "/"
+	"path": "/",
+	"synthetic": true
 }
 ```
 
-Check status, content-type, and a small HTML or JS snippet in `body`. When
-`truncated` is `true`, the handler ran; the MCP body is a size-capped sample
-(about 100 KB). Side effects are real.
+Check status, content-type, and a small HTML or JS snippet in `body`.
+`truncated: true` means the response hit the size cap; it does not tell you
+whether the response came from the handler, a platform asset, or a platform
+error. Synthetic calls still have real side effects.
 
 Copy-paste starting points land on `test_hints.app` after
 `packagePublishExternalPush`.
@@ -881,19 +992,19 @@ local harness that serves the **same** published client and assets:
 3. Confirm layout, redirects, and any websocket facet on that same client.
 4. Then ping the owner.
 
-`packageAppFetch` stays the handler smoke. Interactive QA is the handed-off
-browser or that local harness.
+`appFetch` stays the handler smoke. Interactive QA is the handed-off browser or
+that local harness.
 
 ## Large binaries
 
-`packageAppFetch` is the lightweight smoke: status, headers, and a small body
-sample. For a large download (WASM, WAD, video, zip), use a full download path —
-`curl` against the handed-off or local harness URL, or the streamed app route
-that serves those bytes — and confirm length, content-type, and that the file
-opens in the client.
+`appFetch` is the lightweight smoke: status, headers, and a small body sample.
+For a large download (WASM, WAD, video, zip), use a full download path — `curl`
+against the handed-off or local harness URL, or the streamed app route that
+serves those bytes — and confirm length, content-type, and that the file opens
+in the client.
 
-Treat `truncated: true` as “the handler answered,” then finish the proof on the
-full stream.
+If `truncated` is `true`, check the status and headers, then verify the full
+stream.
 
 ## Remix recipe
 
@@ -1258,6 +1369,17 @@ void app.ready().then(() => {
 Save with `packageSave`, open the hosted URL, add a note, and confirm the
 counter increments after hydration (`<html data-hydrated="true">`).
 
+### Realtime access ends with the visit
+
+Kody
+[rechecks the visit behind a member's socket](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts).
+Handle close code `1008` with reason `session-expired`, `signed-out`, or
+`access-revoked`. Reconnect as you would after a dropped connection.
+
+See
+[member realtime re-authorization](../contributing/security.md#member-realtime-re-authorization)
+for close timing and sign-out behavior.
+
 ### Anonymous realtime
 
 By default only members of the owning org get a realtime socket (`/ws` and
@@ -1613,12 +1735,14 @@ const callback = appUrl('oauth/callback')
 ```
 
 `hostedUrl` is the public mount URL. `appBasePath` is the origin-relative mount:
-`/<package-name>` on `{username}.kody.run`, and empty on an app-level custom
-hostname (the app owns `/`). Use the runtime-provided values as-is. On a
-subdomain they follow the current serving username and package name leaf,
-including after a rename or fork. When you pass a relative path to
-`new URL(path, origin)`, give `origin` a trailing slash so `assets/sprite.png`
-stays under the mount.
+empty on the app's own `{package-name}--{username}.kody.run` host and on a
+custom hostname (the app owns `/`), and `/<package-name>` only on the old shared
+`{username}.kody.run` address. Check `hostedUrl` to tell whether the package has
+an app; an empty `appBasePath` is a valid mount, not a missing one. Use the
+runtime-provided values as-is. On a subdomain they follow the current serving
+username and package name leaf, including after a rename or fork. When you pass
+a relative path to `new URL(path, origin)`, give `origin` a trailing slash so
+`assets/sprite.png` stays under the mount.
 
 Files the platform serves for you (the bundled browser client and the
 `kody.app.assets` directory) live under `packageContext.assetBasePath`; see the
@@ -1749,6 +1873,26 @@ keep them out of the client bundle too, declare them as
   declared, anything shaped like the compiled module
   (`client.<16-char-hash>.js`). Publish rejects a root asset with either name;
   nest it or rename it.
+- `desktop` — optional [desktop install settings](#install-as-a-desktop-app) for
+  the launcher icon and menu bar.
+
+### Install as a desktop app
+
+A hosted package app can open in its own window with a local launcher. If
+**Install** appears on the package page, select it to confirm in Kody or, from a
+browser, to open or download Kody first.
+
+Set these optional fields under `kody.app.desktop`:
+
+- `icon` — a path the app serves, such as `/icons/icon-512.png`. Kody tries it
+  for the launcher before falling back to the package icon or the default icon.
+- `menuBar` — for example, `{ "path": "/menubar", "tooltip": "Weather now" }`.
+  The
+  [desktop installer](https://github.com/kody-hq/kody/blob/main/packages/desktop/package-app-windows.cjs)
+  requests menu bar permission after installation and adds the popover if
+  permission is granted and the app has not set its own menu bar item with
+  `menuBar.set`. Size the popover with
+  `<meta name="kody-menubar-size" content="360x480">`.
 
 ### Stable `packageContext` fields
 
@@ -1854,6 +1998,11 @@ Billing follows who is visiting
   shares one warm worker per app and commit.
 - Nothing changes in app code, and there is still no platform per-visitor limit;
   use `kody.appRateLimit` below for that.
+
+Package-app hosts do not run Cloudflare Browser Integrity Check, so scripts and
+agents using a library default User-Agent (Python `urllib`, `requests`, Go,
+Node) can call an internet-visible app. Put per-caller abuse limits in the app
+with `kody.appRateLimit`.
 
 ### App-owned limits and spend
 
@@ -2078,15 +2227,87 @@ old caches on activate.
 - **Publish fails with "imports the browser client entry"** — the Worker graph
   reaches `kody.app.client`. Move the shared code into a helper both sides
   import and keep the client entry out of `src/app.ts`.
-- **`packageAppFetch` returns HTTP 500 `"Package app could not be prepared"`** —
+- **`appFetch` returns HTTP 500 `"Package app could not be prepared"`** —
   host-setup failed before package code ran (manifest load, worker build, or
-  asset prep). The JSON body includes `cause` on synthetic fetches. Publish
-  rejects `kody.app.runtime`; published snapshots that still contain the field
-  serve without it.
+  asset prep). For details, pass `synthetic: true` and check the JSON body for
+  `cause`. Publish rejects `kody.app.runtime`; published snapshots that still
+  contain the field serve without it.
 
 Checked-in browser-ready `.js` served from the fetch handler with an explicit
 `Content-Type` is valid; `client` is the pit-of-success path for source you want
 compiled.
+
+## WebAssembly
+
+Server `.wasm` imports are in early access per org. There, the Worker graph
+(`kody.app.entry`, exports, jobs) statically imports a package `.wasm` file as a
+compiled `WebAssembly.Module`; instantiate it yourself:
+
+```ts
+import engine from './engine.wasm'
+
+const { exports } = new WebAssembly.Instance(engine, {})
+```
+
+Add
+`declare module '*.wasm' { const module: WebAssembly.Module; export default module }`
+for types. Repo files stay under the 10 MiB file limit; list bigger or
+third-party binaries in `kody.wasm` (see `guide:package_authoring`). Publish
+refuses non-Wasm bytes, shared memory (threads), dynamic `import()` of `.wasm`,
+and modules over 16 MiB (32 MiB per package). WASI and request-time compiling
+from bytes are not available: Workers block `WebAssembly.compile` on runtime
+bytes. Ad hoc `execute` cannot import `.wasm`; import a published package that
+does.
+
+The CLI runs the same imports in local workerd: `kody dev`, `kody dev check`,
+and `execute --local` (including `--target mock` and execution contexts) bundle
+a checkout's `.wasm` files with the same checks as publish. See
+[Local CLI execute](./local-execute.md) for published dependencies. CLI publish
+builds keep a linked dependency's Wasm. A CLI too old for Wasm gets
+`Update @kodycodes/cli and try again.` from the package graph.
+
+Publish checks print one line per binary: size, SHA-256, repo file or
+`kody.wasm` URL, imports (what the binary can reach outside itself), exports,
+and declared provenance. The publish review shows a changed binary as
+`Binary changed (<old hash> to <new hash>)`, and a hash change is a code change
+for approval.
+
+Kody admins can
+[block a binary by SHA-256](../../packages/worker/src/mcp/capabilities/admin/admin-package-wasm-denylist.node.test.ts).
+A blocked hash fails publish and `kody dev check`. Within about a minute,
+including warm isolates, exports and jobs that load it fail with
+`Package Wasm module <sha256> is blocked.`, and package apps answer with an
+error page instead of running. Publishing a version without the blocked binary
+works as usual.
+
+Without the org flag, publish and `kody dev check` fail with
+`Cannot import "./x.wasm": A server .wasm import needs WebAssembly support, which is in early access ...`,
+naming the importing file.
+
+The browser `kody.app.client` bundle imports Wasm as a URL with `?url` and
+instantiates it itself:
+
+```ts
+import engineUrl from './engine.wasm?url'
+
+const { instance } = await WebAssembly.instantiateStreaming(
+	fetch(engineUrl),
+	{},
+)
+```
+
+Add `declare module '*.wasm?url' { const url: string; export default url }` for
+types. The URL points at `<assetBasePath>/wasm/<sha256>.wasm`, next to the
+compiled client module, so it holds on any mount. Published apps serve it as
+`application/wasm` with `Cache-Control: private, max-age=31536000, immutable`
+and the SHA-256 as the ETag; `kody dev` serves it with `no-store`. A plain
+`import x from './x.wasm'` in the client is an error that names `?url`, because
+a browser bundle cannot hold a compiled module. Browser Wasm shares the server
+checks and the 16 MiB per module and 32 MiB per package caps, and publish checks
+note any browser binary over 2 MiB, which each visitor downloads the first time
+the app loads it. `kody.wasm` entries with `target: "client"` or `"both"` work
+in the client the same way. If your app sends a `Content-Security-Policy`, its
+`script-src` needs `'wasm-unsafe-eval'` for the browser to compile Wasm.
 
 ## Same-origin proxy
 

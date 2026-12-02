@@ -1,3 +1,5 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { isAppStarterPackage } from '#worker/app-starters/repo.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -132,6 +134,7 @@ import {
 	rewriteForkedPackageSelfReferences,
 	rewritePackageManifestForFork,
 	scanCrossScopeReferences,
+	scanLeftoverOriginReferences,
 } from './fork-scan.ts'
 import { rethrowCommunityForkFailure } from './fork-resource-limit.ts'
 import { withCommunityForkClaim } from './fork-claims.ts'
@@ -148,8 +151,13 @@ import type {
 	CommunityReportRecord,
 	CommunityReportResolutionAction,
 	CrossScopeReference,
+	LeftoverOriginReference,
 	ForkCommunityListingResult,
 } from './types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const communityBayesianPriorMean = 3.25
 const communityBayesianPriorWeight = 5
@@ -805,6 +813,7 @@ export async function unpublishCommunityListing(input: {
 
 	// Delete the legacy snapshot while the row still exists: it is the only
 	// handle a retry or account export has on this key.
+	// Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
 	await deleteCommunitySnapshot(input.env.BUNDLE_ARTIFACTS_KV, input.listingId)
 	const deleted = await deleteCommunityListing(input.env.APP_DB, {
 		listingId: input.listingId,
@@ -1266,6 +1275,7 @@ export type PrepareCommunityForkInput = {
 	 * Org that owns the follow. Web install passes the personal org. An
 	 * org-scoped `communityFork` passes the active org. Omit to use `userId`
 	 * (person-keyed fixtures and legacy equal-id rows).
+	 * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
 	 */
 	followerOrgId?: OwnerId
 	/** Acting person. Omit to use `userId` when that value is already the person. */
@@ -1299,6 +1309,7 @@ export type PreparedCommunityFork = {
 	files: Record<string, string>
 	changedFiles: Record<string, string>
 	crossScopeReferences: Array<CrossScopeReference>
+	leftoverOriginReferences: Array<LeftoverOriginReference>
 }
 
 function logCommunityPhaseTiming(input: {
@@ -1343,13 +1354,41 @@ export async function prepareCommunityFork(
 			`Catalog entry "${input.listingId}" was not found.`,
 		)
 	}
-	const source = await getEntitySourceById(input.env.APP_DB, listing.sourceId)
+	const [source, isStarter] = await Promise.all([
+		getEntitySourceById(input.env.APP_DB, listing.sourceId),
+		isAppStarterPackage(input.env.APP_DB, listing.packageId),
+	])
 	let preferredCommit = listing.pinnedCommit
-	if (source) {
+	let starterHeadIsPublished = false
+	if (source && isStarter) {
+		// Starter checks validate the published revision, so forks copy that one.
+		// Permanent: the listing pin also passed publish checks, so it stands in
+		// for a source that has no published commit.
+		preferredCommit = source.published_commit || listing.pinnedCommit
+		const head = await withDeadline(
+			{
+				label: 'artifacts.source_head',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => resolveArtifactSourceHead(input.env, source.repo_id),
+		).catch((error: unknown) => {
+			// Without the tip, the fork copies the published text snapshot.
+			console.warn('community-fork-starter-head-failed', error)
+			return null
+		})
+		starterHeadIsPublished = head?.commit === preferredCommit
+	} else if (source) {
 		try {
-			const head = await resolveArtifactSourceHead(input.env, source.repo_id)
+			const head = await withDeadline(
+				{
+					label: 'artifacts.source_head',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => resolveArtifactSourceHead(input.env, source.repo_id),
+			)
 			if (head.commit) preferredCommit = head.commit
-		} catch {
+		} catch (error) {
+			reportHandledError('resolve-community-fork-artifact-head', error)
 			preferredCommit = source.published_commit || listing.pinnedCommit
 		}
 	}
@@ -1358,7 +1397,9 @@ export async function prepareCommunityFork(
 		sourceId: listing.sourceId,
 		repoId: source?.repo_id ?? null,
 		preferredCommit,
-		fallbackCommits: [listing.pinnedCommit, source?.published_commit],
+		fallbackCommits: isStarter
+			? []
+			: [listing.pinnedCommit, source?.published_commit],
 	})
 	if (!resolved) {
 		throw new CommunityActionError(
@@ -1381,7 +1422,10 @@ export async function prepareCommunityFork(
 		originCommit,
 		originName: listing.name,
 		originKodyId: listing.kodyId,
-		originRepoId: source?.repo_id ?? null,
+		// A storage-layer repo fork copies the branch tip (and binary files), so
+		// starters use it only when that tip is the published revision.
+		originRepoId:
+			isStarter && !starterHeadIsPublished ? null : (source?.repo_id ?? null),
 		lineage: {
 			listingId: input.listingId,
 			upstreamOwnerId: null,
@@ -1548,12 +1592,19 @@ async function prepareForkFromOriginFiles(args: {
 		...files,
 		'package.json': packageJsonContent,
 	}
+	const originPackageName = rewrittenManifest.originName ?? args.originName
 	const rewrittenFiles = rewriteForkedPackageSelfReferences({
 		files: {
 			...originFiles,
 			'package.json': rewrittenManifest.content,
 		},
-		originPackageName: rewrittenManifest.originName ?? args.originName,
+		originPackageName,
+		nextPackageName: rewrittenManifest.targetName,
+		topicRenames: rewrittenManifest.topicRenames,
+	})
+	const leftoverOriginReferences = scanLeftoverOriginReferences({
+		files: rewrittenFiles,
+		originPackageName,
 		nextPackageName: rewrittenManifest.targetName,
 	})
 	const crossScopeReferences = scanCrossScopeReferences({
@@ -1583,6 +1634,7 @@ async function prepareForkFromOriginFiles(args: {
 			rewrittenFiles,
 		}),
 		crossScopeReferences,
+		leftoverOriginReferences,
 	}
 }
 
@@ -1649,6 +1701,7 @@ export async function persistPreparedCommunityFork(
 	try {
 		let originCommit = prepared.originCommit
 		let syncedFiles = prepared.files
+		let leftoverOriginReferences = prepared.leftoverOriginReferences
 		if (copiedAtStorageLayer) {
 			try {
 				const persisted = await persistForkedArtifactRepoContents({
@@ -1665,6 +1718,8 @@ export async function persistPreparedCommunityFork(
 					serverTiming,
 				})
 				originCommit = persisted.copiedOriginCommit
+				leftoverOriginReferences =
+					persisted.leftoverOriginReferences ?? leftoverOriginReferences
 			} catch (error) {
 				// Storage-layer fork can leave a dest whose git clone fails with
 				// persistent Artifacts HTTP 5xx / corrupt pack even when origin
@@ -1725,6 +1780,11 @@ export async function persistPreparedCommunityFork(
 				}
 				originCommit = fallbackTree.originCommit
 				syncedFiles = fallbackTree.files
+				leftoverOriginReferences = scanLeftoverOriginReferences({
+					files: syncedFiles,
+					originPackageName: prepared.listingName,
+					nextPackageName: prepared.targetName,
+				})
 				const snapshotCommit = await syncArtifactSourceSnapshot({
 					env: prepared.env,
 					baseUrl: prepared.baseUrl,
@@ -1805,6 +1865,7 @@ export async function persistPreparedCommunityFork(
 			targetName: prepared.targetName,
 			originCommit,
 			crossScopeReferences: prepared.crossScopeReferences,
+			leftoverOriginReferences,
 			filesCount: Object.keys(syncedFiles).length,
 			files: syncedFiles,
 			...(serverTiming && serverTiming.length > 0 ? { serverTiming } : {}),
@@ -2022,9 +2083,16 @@ export async function preparePrivatePackageFork(
 	}
 	let preferredCommit: string | null = source.published_commit ?? null
 	try {
-		const head = await resolveArtifactSourceHead(input.env, source.repo_id)
+		const head = await withDeadline(
+			{
+				label: 'artifacts.source_head',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => resolveArtifactSourceHead(input.env, source.repo_id),
+		)
 		if (head.commit) preferredCommit = head.commit
-	} catch {
+	} catch (error) {
+		reportHandledError('resolve-saved-package-fork-artifact-head', error)
 		// Fall back to the published commit, like community forks.
 	}
 	if (!preferredCommit) {
@@ -2183,6 +2251,7 @@ function existingForkResult(
 		targetName,
 		originCommit: fork.originCommit,
 		crossScopeReferences: [],
+		leftoverOriginReferences: [],
 		filesCount: 0,
 		files: {},
 		alreadyForked: true,
@@ -2600,7 +2669,13 @@ async function resolveForkUpstreamPin(input: {
 		? await getEntitySourceById(input.env.APP_DB, saved.sourceId)
 		: null
 	const head = source?.repo_id
-		? await resolveArtifactSourceHead(input.env, source.repo_id)
+		? await withDeadline(
+				{
+					label: 'artifacts.source_head',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => resolveArtifactSourceHead(input.env, source.repo_id),
+			)
 		: null
 	if (!head?.commit) {
 		if (explicit) return { pinnedCommit: explicit }
@@ -2620,6 +2695,7 @@ export async function rateCommunityListing(input: {
 	 * connection is bound to. communityFork keys fork rows by that org, which
 	 * differs from the person id for new signups (#3053). Omit for legacy
 	 * callers where the two are equal.
+	 * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
 	 */
 	forkOwnerId?: OwnerId
 	listingId: string

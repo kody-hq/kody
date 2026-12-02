@@ -71,6 +71,7 @@ function listInjectionSites(destination: {
 	body: string
 }) {
 	const sites: Array<string> = []
+	// oxlint-disable-next-line kody-custom/no-string-url-parsing -- a template: `new URL` would percent-encode the {{placeholders}} it looks for
 	const fragmentIndex = destination.url.indexOf('#')
 	const urlWithoutFragment =
 		fragmentIndex === -1
@@ -405,10 +406,12 @@ function legacyRowMatchesCredential(
 	const pinned = rowCredentialId(row)
 	if (resolvedCredentialId == null) {
 		// No auth credential on the destination: legacy rows without a pin match.
+		// Permanent: stored data or clients from before this change still exist.
 		return pinned == null
 	}
 	// A pin must equal today's resolved id. Unpinned legacy rows are upgraded
 	// only when migration has not yet attached an id (should be rare after 0123).
+	// Permanent: stored data or clients from before this change still exist.
 	if (pinned == null) return true
 	return pinned === resolvedCredentialId
 }

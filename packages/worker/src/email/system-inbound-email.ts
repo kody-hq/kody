@@ -41,6 +41,7 @@ import {
 	systemEmailOwnerId,
 	type SystemEmailLocal,
 } from './system-email.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 function warnRejectionAuditWriteFailed(error: unknown) {
 	console.warn('email-rejection-audit-write-failed', error)
@@ -324,6 +325,7 @@ export async function handleSystemInboundEmail(input: {
 			prepared,
 		)
 	} catch (error) {
+		reportHandledError('handle-system-inbound-email-parse-raw-mime', error)
 		const reason =
 			error instanceof Error ? error.message : 'Failed to parse inbound email.'
 		const transitioned = await markSystemInboundDeliveryRejected({

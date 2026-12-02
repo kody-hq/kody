@@ -19,6 +19,11 @@ import {
 	replaceInboundDueOwnerHint,
 } from './inbound-due-owners.ts'
 import { mailboxRpc } from './mailbox-client.ts'
+import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const reconciliationUserBatchSize = 25
 const reconciliationTimeBudgetMs = 10_000
@@ -158,6 +163,7 @@ export async function sweepStaleInboundDeliveries(input: {
 	)
 	for (const { user_id: userId } of dueOwners) {
 		if (clock() >= deadlineMs) break
+		let ownerBudgetExhausted: boolean | undefined
 		try {
 			const reconcileUser = async () => {
 				const systemOwner = userId === systemEmailOwnerId
@@ -209,23 +215,7 @@ export async function sweepStaleInboundDeliveries(input: {
 			effectsProcessed += effectResult.processed
 			errors += effectResult.errors
 			usersProcessed += 1
-			if (userId !== systemEmailOwnerId) {
-				const hint = await mailboxRpc({
-					env: input.env,
-					userId,
-				}).getInboundDueWorkHint({
-					ownerId: userId,
-					now: now.toISOString(),
-				})
-				await replaceInboundDueOwnerHint({
-					db: input.env.APP_DB,
-					userId,
-					dueAt: hint.dueAt,
-					reason: 'scheduled-refresh',
-					now,
-				})
-			}
-			if (result.budgetExhausted) break
+			ownerBudgetExhausted = result.budgetExhausted
 		} catch (error) {
 			errors += 1
 			usersProcessed += 1
@@ -235,10 +225,57 @@ export async function sweepStaleInboundDeliveries(input: {
 					userId,
 					error,
 					now,
-				}).catch(() => undefined)
+				}).catch((deferError) =>
+					reportConsumerWarning('inbound-email-defer-due-owner-failed', {
+						userId,
+						error: deferError,
+					}),
+				)
 			}
 			console.warn('inbound-email-user-reconciliation-failed', userId, error)
+			continue
 		}
+		// Outside the reconcile try: a refresh failure is not a reconcile failure.
+		if (userId !== systemEmailOwnerId) {
+			try {
+				const hint = await withDeadline(
+					{
+						label: 'mailbox.get_inbound_due_work_hint',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						mailboxRpc({
+							env: input.env,
+							userId,
+						}).getInboundDueWorkHint({
+							ownerId: userId,
+							now: now.toISOString(),
+						}),
+				)
+				await replaceInboundDueOwnerHint({
+					db: input.env.APP_DB,
+					userId,
+					dueAt: hint.dueAt,
+					reason: 'scheduled-refresh',
+					now,
+				})
+			} catch (error) {
+				errors += 1
+				await deferInboundDueOwner({
+					db: input.env.APP_DB,
+					userId,
+					error,
+					now,
+				}).catch((deferError) =>
+					reportConsumerWarning('inbound-email-defer-due-owner-failed', {
+						userId,
+						error: deferError,
+					}),
+				)
+				console.warn('inbound-email-due-hint-refresh-failed', userId, error)
+			}
+		}
+		if (ownerBudgetExhausted) break
 	}
 
 	return {

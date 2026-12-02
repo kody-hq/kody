@@ -1,4 +1,11 @@
 import {
+	noDirectQueueSettlementRule,
+	noFloatingPromiseRule,
+	noSwallowedErrorRule,
+	requireOutboundDeadlineRule,
+} from './request-path-safety.js'
+import { noStringUrlParsingRule } from './string-url-parsing.js'
+import {
 	findOversizedOfficialGuideSections,
 	isOfficialGuideCatalogFile,
 } from './guide-section-budget.js'
@@ -725,6 +732,54 @@ const noRawDialogRule = {
 	},
 }
 
+const noBareEffectRule = {
+	meta: {
+		type: 'problem',
+		docs: {
+			description:
+				'Keep useEffect and useLayoutEffect inside start/lib/primitives.ts so effects stay rare and named.',
+		},
+		schema: [],
+		messages: {
+			useAlternative:
+				'Use a route loader or useQuery for data, useSyncExternalStore for subscriptions, a ref callback with cleanup for DOM work, a key reset or render-time derivation for derived state, or an event handler for user actions. For true external sync, use a hook from start/lib/primitives.ts.',
+		},
+	},
+	createOnce(context) {
+		const effectNames = new Set(['useEffect', 'useLayoutEffect'])
+		function allowed() {
+			const filename = context.filename
+			return (
+				filename.endsWith('/start/lib/primitives.ts') ||
+				/\.test\.tsx?$/.test(filename)
+			)
+		}
+		return {
+			ImportDeclaration(node) {
+				if (node.source.value !== 'react' || allowed()) return
+				for (const specifier of node.specifiers) {
+					if (
+						specifier.type === 'ImportSpecifier' &&
+						effectNames.has(specifier.imported.name)
+					)
+						context.report({ node: specifier, messageId: 'useAlternative' })
+				}
+			},
+			MemberExpression(node) {
+				if (
+					node.property.type !== 'Identifier' ||
+					!effectNames.has(node.property.name) ||
+					node.object.type !== 'Identifier' ||
+					node.object.name !== 'React' ||
+					allowed()
+				)
+					return
+				context.report({ node, messageId: 'useAlternative' })
+			},
+		}
+	},
+}
+
 const noRawTableRule = {
 	meta: {
 		type: 'problem',
@@ -875,21 +930,405 @@ const noRawButtonStyleRule = {
 	},
 }
 
+const SPACING_PROPERTY_PATTERN =
+	/^(?:gap|rowGap|columnGap|row-gap|column-gap|margin|padding)(?:[A-Z][A-Za-z]*|-[a-z-]+)?$/
+const RAW_LENGTH_PATTERN = /(-?\d*\.?\d+)(rem|em|px)\b/g
+// 1px and 2px hairlines (border compensation, focus offsets) sit below the
+// smallest token, so they stay literal.
+const HAIRLINE_PX = 2
+
+function isStartOrClientSource(filename) {
+	return (
+		/\/packages\/worker\/(start|client)\//.test(filename) &&
+		!/\.test\.tsx?$/.test(filename)
+	)
+}
+
+function rawSpacingLengths(text) {
+	const found = []
+	for (const match of text.matchAll(RAW_LENGTH_PATTERN)) {
+		const amount = Math.abs(Number(match[1]))
+		const px = match[2] === 'px' ? amount : amount * 16
+		if (px > HAIRLINE_PX) found.push(match[0])
+	}
+	return found
+}
+
+function rawSpacingValues(value) {
+	if (value.type === 'Literal') {
+		if (typeof value.value === 'number') {
+			return Math.abs(value.value) > HAIRLINE_PX ? [String(value.value)] : []
+		}
+		return typeof value.value === 'string' ? rawSpacingLengths(value.value) : []
+	}
+	if (
+		value.type === 'UnaryExpression' &&
+		value.operator === '-' &&
+		value.argument.type === 'Literal'
+	) {
+		return rawSpacingValues(value.argument).map((raw) => `-${raw}`)
+	}
+	if (value.type === 'TemplateLiteral') {
+		return value.quasis.flatMap((quasi) =>
+			rawSpacingLengths(quasi.value.cooked ?? quasi.value.raw),
+		)
+	}
+	return []
+}
+
+// `shift({ padding: 8 })` or `useVirtualizer({ gap: 8 })` take numbers, not
+// CSS. Only `css({ ... })` call arguments are style objects.
+function isOptionsObject(object) {
+	const call = object?.parent
+	if (call?.type !== 'CallExpression' || !call.arguments.includes(object)) {
+		return false
+	}
+	return !(call.callee.type === 'Identifier' && call.callee.name === 'css')
+}
+
+const preferSpacingTokensRule = {
+	meta: {
+		type: 'problem',
+		docs: {
+			description:
+				'Spacing in Emotion css objects comes from the spacing tokens or a Stack/Inline gap, not raw rem or px values.',
+		},
+		schema: [],
+		messages: {
+			useToken:
+				'Use spacing tokens (spacing.xs to spacing["2xl"]) or Stack/Inline gap for spacing between siblings instead of {{value}} on {{property}}. See docs/contributing/ui-components.md.',
+		},
+	},
+	createOnce(context) {
+		return {
+			Property(node) {
+				const property = propertyName(node)
+				if (!property || !SPACING_PROPERTY_PATTERN.test(property)) return
+				if (!isStartOrClientSource(context.filename)) return
+				if (isOptionsObject(node.parent)) return
+				const [value] = rawSpacingValues(node.value)
+				if (value === undefined) return
+				context.report({
+					node: node.value,
+					messageId: 'useToken',
+					data: { value, property },
+				})
+			},
+		}
+	},
+}
+
+const preferSharedButtonRule = {
+	meta: {
+		type: 'problem',
+		docs: {
+			description:
+				'Actions render through the shared squircle <Button> so they share size, focus ring, and variants.',
+		},
+		schema: [],
+		messages: {
+			useButton:
+				'Render <Button> from start/components/button.tsx for actions (variant="ghost" for quiet ones, iconOnly for icons). For a row hit target or a control a shared primitive owns, disable this rule on the line and say why.',
+		},
+	},
+	createOnce(context) {
+		return {
+			JSXOpeningElement(node) {
+				if (node.name.type !== 'JSXIdentifier' || node.name.name !== 'button') {
+					return
+				}
+				const filename = context.filename
+				if (!isStartOrClientSource(filename)) return
+				if (filename.endsWith('/start/components/button.tsx')) return
+				context.report({ node, messageId: 'useButton' })
+			},
+		}
+	},
+}
+
+const NON_PRODUCTION_PATH_PATTERN =
+	/(?:^|\/)(?:test|tests|__tests__|test-support|e2e|fixtures|mock-servers)\/|(?:\.|-)(?:test|spec|fixture)\.[^/]+$|-test-support\.[^/]+$|(?:^|\/)vitest[^/]*\.[^/]+$|(?:^|\/)tools\/vitest-[^/]+$/
+const TEST_HOOK_NAME_PATTERN = /[a-z0-9](?:ForTests?|ForTesting)$/
+const TEST_RUNNER_ENV_NAMES = new Set(['VITEST', 'vitest', 'JEST_WORKER_ID'])
+const TEST_MODE_ENV_NAMES = new Set(['NODE_ENV', 'MODE'])
+
+function memberPropertyName(node) {
+	if (node?.type !== 'MemberExpression') return null
+	if (!node.computed && node.property.type === 'Identifier') {
+		return node.property.name
+	}
+	if (node.computed && node.property.type === 'Literal') {
+		return typeof node.property.value === 'string' ? node.property.value : null
+	}
+	return null
+}
+
+function isTestModeComparison(node) {
+	if (!['==', '===', '!=', '!=='].includes(node.operator)) return false
+	const pairs = [
+		[node.left, node.right],
+		[node.right, node.left],
+	]
+	return pairs.some(
+		([member, literal]) =>
+			TEST_MODE_ENV_NAMES.has(memberPropertyName(member) ?? '') &&
+			literal.type === 'Literal' &&
+			literal.value === 'test',
+	)
+}
+
+const noTestHooksInProductionRule = {
+	meta: {
+		type: 'problem',
+		docs: {
+			description:
+				'Keep production code identical under tests: no *ForTests helpers and no test-runner checks.',
+		},
+		schema: [],
+		messages: {
+			testHookName:
+				'Keep `{{name}}` out of production code. Hold per-isolate caches in `isolateState`/`isolateCollection` from `@kody-internal/shared/isolate-state.ts` (tests call `resetIsolateState()`), inject the dependency, or move the helper to a test-support module.',
+			testRunnerCheck:
+				'Production code runs the same under tests. Inject the dependency (an option or env binding) or mock it from a test-support setup file instead of checking the test runner.',
+		},
+	},
+	createOnce(context) {
+		let skip = false
+		function reportName(id) {
+			if (skip || id?.type !== 'Identifier') return
+			if (!TEST_HOOK_NAME_PATTERN.test(id.name)) return
+			context.report({
+				node: id,
+				messageId: 'testHookName',
+				data: { name: id.name },
+			})
+		}
+		return {
+			before() {
+				skip = NON_PRODUCTION_PATH_PATTERN.test(
+					repoRelativePath(context.filename),
+				)
+			},
+			FunctionDeclaration(node) {
+				reportName(node.id)
+			},
+			VariableDeclarator(node) {
+				reportName(node.id)
+			},
+			MethodDefinition(node) {
+				reportName(node.key)
+			},
+			PropertyDefinition(node) {
+				reportName(node.key)
+			},
+			MemberExpression(node) {
+				if (skip) return
+				if (!TEST_RUNNER_ENV_NAMES.has(memberPropertyName(node) ?? '')) return
+				context.report({ node, messageId: 'testRunnerCheck' })
+			},
+			BinaryExpression(node) {
+				if (skip || !isTestModeComparison(node)) return
+				context.report({ node, messageId: 'testRunnerCheck' })
+			},
+		}
+	},
+}
+
+const EXIT_CONDITION_TOPIC_PATTERN =
+	/\b(?:legacy|compat|compatibility|back(?:wards?)?[- ]compat\w*|for now|temporar(?:y|ily) (?:fix|workaround|shim|hack|path|alias|bridge|branch|copy|redirect|lane|support))\b/i
+const EXIT_CONDITION_MARKER_PATTERN = /\b(?:Remove when|Permanent):[ \t]*[^\s*]/
+
+function commentGroups(comments, sourceText) {
+	const groups = []
+	for (const comment of comments) {
+		const previous = groups.at(-1)?.at(-1)
+		const between = previous
+			? sourceText.slice(previous.range[1], comment.range[0])
+			: null
+		const adjacent =
+			previous &&
+			previous.type === 'Line' &&
+			comment.type === 'Line' &&
+			/^[ \t]*\r?\n[ \t]*$/.test(between)
+		if (adjacent) groups.at(-1).push(comment)
+		else groups.push([comment])
+	}
+	return groups
+}
+
+const requireExitConditionCommentRule = {
+	meta: {
+		type: 'problem',
+		docs: {
+			description:
+				'Comments about legacy, compatibility, or temporary paths state how the path ends.',
+		},
+		schema: [],
+		messages: {
+			missingExitCondition:
+				'Say how this path ends: add `Remove when: <issue or metric>` to this comment, or `Permanent: <why>` when the behavior stays. If the condition already holds, delete the path instead.',
+		},
+	},
+	createOnce(context) {
+		return {
+			Program() {
+				if (
+					NON_PRODUCTION_PATH_PATTERN.test(repoRelativePath(context.filename))
+				) {
+					return
+				}
+				const sourceText = context.sourceCode.getText()
+				const comments = context.sourceCode.getAllComments()
+				for (const group of commentGroups(comments, sourceText)) {
+					const text = group
+						.map((comment) => comment.value)
+						.join('\n')
+						.replaceAll(/`[^`\n]*`/g, '')
+						.replaceAll(/\s*\n[\s*]*/g, ' ')
+					if (/oxlint-disable|eslint-disable/.test(text)) continue
+					if (!EXIT_CONDITION_TOPIC_PATTERN.test(text)) continue
+					const raw = group
+						.map((comment) => comment.value)
+						.join('\n')
+						.replaceAll(/\s*\n[\s*]*/g, ' ')
+					if (EXIT_CONDITION_MARKER_PATTERN.test(raw)) continue
+					context.report({
+						loc: {
+							start: context.sourceCode.getLocFromIndex(group[0].range[0]),
+							end: context.sourceCode.getLocFromIndex(group.at(-1).range[1]),
+						},
+						messageId: 'missingExitCondition',
+					})
+				}
+			},
+		}
+	},
+}
+
+const ISOLATE_PROMISE_MEMO_EXEMPT_PATH_PATTERN =
+	/(?:^|\/)(?:packages\/(?:cli|desktop)|packages\/worker\/client|tools)\//
+
+function containsPromiseType(node) {
+	if (!node || typeof node !== 'object') return false
+	if (Array.isArray(node)) return node.some(containsPromiseType)
+	if (
+		node.type === 'TSTypeReference' &&
+		node.typeName?.type === 'Identifier' &&
+		node.typeName.name === 'Promise'
+	) {
+		return true
+	}
+	return Object.entries(node).some(
+		([key, child]) => key !== 'parent' && containsPromiseType(child),
+	)
+}
+
+function isPromiseValuedMapType(type) {
+	return (
+		type?.type === 'TSTypeReference' &&
+		type.typeName?.type === 'Identifier' &&
+		type.typeName.name === 'Map' &&
+		containsPromiseType(
+			(type.typeArguments ?? type.typeParameters)?.params?.[1],
+		)
+	)
+}
+
+function promiseValuedMap(init) {
+	if (init?.type === 'CallExpression') {
+		return init.arguments.some((argument) => promiseValuedMap(argument))
+	}
+	if (
+		init?.type !== 'NewExpression' ||
+		init.callee.type !== 'Identifier' ||
+		init.callee.name !== 'Map'
+	) {
+		return false
+	}
+	const valueType = (init.typeArguments ?? init.typeParameters)?.params?.[1]
+	return containsPromiseType(valueType)
+}
+
+const noIsolatePromiseMemoRule = {
+	meta: {
+		type: 'problem',
+		docs: {
+			description:
+				'Module-scope promise memos hand later requests a promise that can never settle once its request ends.',
+		},
+		schema: [],
+		messages: {
+			isolatePromiseMemo:
+				'A promise belongs to the request that created it, so a module-scope `{{name}}` wedges the isolate once that request ends. Use `isolateMemo`/`isolateMemoByKey` from `#worker/isolate-memo.ts` or `PromiseLruCache`.',
+		},
+	},
+	createOnce(context) {
+		let skip = false
+		function check(declaration) {
+			if (declaration?.type !== 'VariableDeclaration') return
+			for (const declarator of declaration.declarations) {
+				const memoType =
+					declaration.kind !== 'const' &&
+					containsPromiseType(declarator.id.typeAnnotation)
+				const mapType =
+					isPromiseValuedMapType(
+						declarator.id.typeAnnotation?.typeAnnotation,
+					) || promiseValuedMap(declarator.init)
+				if (!memoType && !mapType) continue
+				context.report({
+					node: declarator,
+					messageId: 'isolatePromiseMemo',
+					data: { name: declarator.id.name ?? 'memo' },
+				})
+			}
+		}
+		return {
+			before() {
+				const relativePath = repoRelativePath(context.filename)
+				skip =
+					NON_PRODUCTION_PATH_PATTERN.test(relativePath) ||
+					ISOLATE_PROMISE_MEMO_EXEMPT_PATH_PATTERN.test(relativePath)
+			},
+			Program(node) {
+				if (skip) return
+				for (const statement of node.body) {
+					check(
+						statement.type === 'ExportNamedDeclaration'
+							? statement.declaration
+							: statement,
+					)
+				}
+			},
+		}
+	},
+}
+
 const plugin = {
 	meta: { name: 'kody-custom' },
 	rules: {
 		'enforce-import-boundaries': enforceImportBoundariesRule,
 		'no-example-identifier': noExampleIdentifierRule,
+		'no-floating-promise': noFloatingPromiseRule,
+		'no-isolate-promise-memo': noIsolatePromiseMemoRule,
 		'no-inline-type-only-import': noInlineTypeOnlyImportRule,
 		'no-literal-frame-src': noLiteralFrameSrcRule,
 		'no-nonretryable-error-name': noNonRetryableErrorNameRule,
 		'no-oversized-guide-section': noOversizedGuideSectionRule,
 		'no-raw-button-style': noRawButtonStyleRule,
+		'prefer-shared-button': preferSharedButtonRule,
+		'prefer-spacing-tokens': preferSpacingTokensRule,
+		'no-bare-effect': noBareEffectRule,
 		'no-raw-dialog': noRawDialogRule,
 		'no-raw-overlay': noRawOverlayRule,
 		'no-raw-table': noRawTableRule,
 		'no-raw-form-control': noRawFormControlRule,
+		'no-string-url-parsing': noStringUrlParsingRule,
+		'no-swallowed-error': noSwallowedErrorRule,
 		'no-tautological-absence': noTautologicalAbsenceRule,
+		'no-test-hooks-in-production': noTestHooksInProductionRule,
+		'require-exit-condition-comment': requireExitConditionCommentRule,
+		'require-outbound-deadline': requireOutboundDeadlineRule,
+		'no-direct-queue-settlement': noDirectQueueSettlementRule,
 		'prefer-loader-data-types': preferLoaderDataTypesRule,
 		'user-meter-budget-check-via-helper': userMeterBudgetCheckViaHelperRule,
 	},

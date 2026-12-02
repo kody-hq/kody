@@ -81,27 +81,30 @@ export async function trySettleHungRunDueJobsFailure(input: {
 	if (!isWorkersHungRequestCanceledError(input.error)) {
 		return false
 	}
-	try {
-		const settled = await input.settleHungDueJobsForUser({
-			userId: input.userId,
-		})
+	const settled = await input
+		.settleHungDueJobsForUser({ userId: input.userId })
+		.then(
+			(result) => ({ ok: true as const, result }),
+			(error: unknown) => ({ ok: false as const, error }),
+		)
+	if (settled.ok) {
 		logJobSchedulerEvent({
 			event: 'alarm_hung_request_settled',
 			userId: input.userId,
 			retryCount: input.retryCount,
 			isRetry: input.isRetry,
-			errorCount: settled.settledCount,
+			errorCount: settled.result.settledCount,
 			reason: 'workers_hung_request',
 			...schedulerErrorFields(input.error),
 		})
-	} catch (settleError) {
+	} else {
 		logJobSchedulerEvent({
 			event: 'alarm_hung_request_settle_failed',
 			userId: input.userId,
 			retryCount: input.retryCount,
 			isRetry: input.isRetry,
 			reason: 'workers_hung_request',
-			...schedulerErrorFields(settleError),
+			...schedulerErrorFields(settled.error),
 		})
 	}
 	return true

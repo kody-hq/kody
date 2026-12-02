@@ -158,6 +158,14 @@ offers **Use in agent** under the listing.
 Reports survive listing deletion via denormalized listing name and owner on the
 report row.
 
+### Public response shapes
+
+[`community-public.ts`](../../packages/worker/src/app/community-public.ts) maps
+profiles, packages, activity, and listings to the website's public response
+types. The mappers select fields explicitly rather than serializing the stored
+records; for example, the profile mapper returns the username instead of the
+stable user ID.
+
 ### KV snapshots
 
 A listing's pinned file tree is the owner package's SHA-keyed source snapshot,
@@ -234,7 +242,7 @@ Core logic: `packages/worker/src/community/`
 | `repo.ts`               | D1 queries                                                                        |
 | `activity-*`            | Admin activity feed and durable admin subscription dispatch                       |
 | `snapshot.ts`           | KV snapshot I/O                                                                   |
-| `fork-scan.ts`          | Manifest rewrite + cross-scope `kody:@…` / `kody.dependencies` scan               |
+| `fork-scan.ts`          | Manifest + emits-topic rewrite, cross-scope `kody:@…` / `kody.dependencies` scan  |
 | `og-image.ts`           | Community listing 1200×630 PNG on the shared `#worker/og` pipeline                |
 | `types.ts`              | Shared record types                                                               |
 
@@ -247,6 +255,45 @@ is not community-banned. It upserts D1 metadata including optional browse
 `category` from `package.json#kody.category` or well-known tags, and writes a
 SHA-keyed source snapshot.
 
+### Fork rewrite and scan
+
+Fork preparation renames self-references and reports references that need
+review. See
+[what a fork changes](../use/community-packages.md#forking-a-listing) for the
+user-facing workflow.
+
+[`fork-scan.ts`](../../packages/worker/src/community/fork-scan.ts) rewrites the
+manifest name, sets `private: true`, and drops authored `kody.id`. It rewrites
+whole package self-references and renamed emits-topic references in text files,
+skipping byte snapshots. The cross-scope scan reports textual `kody:@scope/`
+matches and manifest Kody dependencies; it does not resolve imports.
+
+Forking rewrites known spellings, then
+[reports leftover origin references](../../packages/worker/src/community/service.ts)
+without rejecting the fork for those matches.
+
+[`rewriteScopedReferences`](../../packages/worker/src/community/fork-scan.ts)
+follows a fixed set of spellings and keeps the one it found: `@` or `%40`, then
+`/`, `\/`, `\\/`, `%2F`, or `%2f`. It does not decode anything else.
+`scanLeftoverOriginReferences` runs on the rewritten tree with a looser pattern
+(any number of backslashes, `\u0040`, `\x40`, `\u002f`, `\x2f`) and returns the
+lines that still name the origin package, plus escaped or encoded references to
+the origin scope. A plain `@origin-scope/other` is an ordinary dependency and
+belongs to the cross-scope scan. The result is `leftoverOriginReferences` on the
+fork result, `leftover_origin_references` on `communityFork` and `packageFork`,
+and `leftoverOriginReferences` plus a sentence in `agentPrompt` on the one-click
+install response.
+
+#### Which tree is scanned
+
+When the storage-layer copy lands on a dest HEAD that differs from the prepared
+commit, `persistForkedArtifactRepoContents` re-derives the rewrite from that
+HEAD rather than applying edits that could revert origin changes. If the package
+name changes, it reads the whole tree, rewrites the package self-references and
+any renamed emits topics, and replaces the preparation scan. If the tree cannot
+be read, it rewrites only `package.json` and keeps the preparation scan. If the
+name does not change, it needs neither a whole-tree rewrite nor a scan.
+
 `forkCommunityListing` reads the KV snapshot for rewrite/scan (Worker), then
 copies the origin Artifacts repo with `POST .../repos/{source}/fork` so the tree
 never enters a RepoSession isolate as `Record<path, string>` edits. When the
@@ -257,12 +304,10 @@ leaf errors if that name is taken. A repeat fork of the same listing errors with
 the existing fork instead of allocating another leaf. Persist stamps dest
 `published_commit` to dest HEAD (the default-branch tip the fork copied) and
 records that SHA on `community_forks.origin_commit`. When dest HEAD matches the
-listing pin used in prepare, only rewritten files (`package.json` and
-self-reference text) are applied. When dest HEAD is ahead of that pin, persist
-re-derives the `package.json` rewrite from dest HEAD instead of applying
-pin-relative edits that would revert later origin commits. When the origin
-Artifacts repo is missing, persist falls back to the full-tree snapshot sync.
-Isolate memory / Artifacts `MEMORY_LIMIT` failures surface as
+listing pin used in prepare, only rewritten files (`package.json`,
+self-reference text, and renamed `kody.emits` topic references) are applied.
+When the origin Artifacts repo is missing, persist falls back to the full-tree
+snapshot sync. Isolate memory / Artifacts `MEMORY_LIMIT` failures surface as
 `CommunityForkResourceLimitError` (honest UI/MCP copy; fork count does not
 increment). Records `community_forks` — **without** inserting `saved_packages`.
 Failed persist cleanup deletes the dest Artifacts repo, the inert entity source,

@@ -20,6 +20,14 @@ test('scheduled lanes use their intended cadences', () => {
 	expect(
 		getScheduledLaneCadence(new Date('2026-09-02T12:00:00.000Z')),
 	).not.toContain('durable_object_duration_attribution')
+	expect(
+		getScheduledLaneCadence(new Date('2026-09-02T12:40:00.000Z')),
+	).toContain('recap_rollups')
+	for (const minute of ['00', '20', '41']) {
+		expect(
+			getScheduledLaneCadence(new Date(`2026-09-02T12:${minute}:00.000Z`)),
+		).not.toContain('recap_rollups')
+	}
 	for (const minute of ['00', '05', '25', '55']) {
 		expect(
 			getScheduledLaneCadence(new Date(`2026-10-15T12:${minute}:00Z`)),
@@ -34,6 +42,18 @@ test('scheduled lanes use their intended cadences', () => {
 	expect(
 		getScheduledLaneCadence(new Date('2026-10-19T12:05:00.000Z')),
 	).not.toContain('fleet_users_affected_alert')
+	expect(
+		getScheduledLaneCadence(new Date('2026-10-19T12:30:00.000Z')),
+	).toContain('app_db_storage_alert')
+	expect(
+		getScheduledLaneCadence(new Date('2026-10-19T12:35:00.000Z')),
+	).not.toContain('app_db_storage_alert')
+	expect(
+		getScheduledLaneCadence(new Date('2026-10-19T12:35:00.000Z')),
+	).toContain('vectorize_account_alert')
+	expect(
+		getScheduledLaneCadence(new Date('2026-10-19T12:30:00.000Z')),
+	).not.toContain('vectorize_account_alert')
 	expect(
 		getScheduledLaneCadence(new Date('2026-10-24T01:00:00.000Z')),
 	).toContain('dr_d1_paced_backup')

@@ -4,6 +4,7 @@
  * context, the real runtime bridge and capability registry, and the real
  * `orgMemberUpdate` handler. The app's server code is the bridge call itself.
  */
+import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { DatabaseSync } from 'node:sqlite'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import {
@@ -11,7 +12,7 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RuntimePackageAppVisitor } from '@kody-internal/shared/runtime-worker.ts'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { upsertPackageAppOauthGrant } from '#app/package-app-oauth-grants.ts'
 import { orgMemberUpdateCapability } from '#mcp/capabilities/access/org-members.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
@@ -29,10 +30,7 @@ import {
 	createPackageAppCallerContext,
 	PackageAppRuntimeBridge,
 } from './package-app.ts'
-import {
-	mintPackageAppVisitTicket,
-	resetPackageAppVisitNoncesForTests,
-} from './package-app-visit-ticket.ts'
+import { mintPackageAppVisitTicket } from './package-app-visit-ticket.ts'
 
 const now = '2026-10-11T00:00:00.000Z'
 const baseUrl = 'https://kody.example'
@@ -173,6 +171,17 @@ const promoteBea = {
 	args: { username: 'bea', role: 'owner' },
 }
 
+// The Owner's app has a ready profile, so these calls reach the live-person
+// check instead of failing on a missing profile.
+vi.mock('./package-app-profile.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('./package-app-profile.ts')>()),
+	loadPackageAppProfile: async () => ({
+		status: 'ready',
+		profileId: 'prf_app',
+		chain: ['prf_app'],
+	}),
+}))
+
 test('a Member visiting an Owner-published app cannot promote anyone', async () => {
 	const t = await setup()
 
@@ -229,7 +238,7 @@ test('an anonymous visitor of an internet-visible app still cannot change roles'
 })
 
 test('metaGetCurrentUser never answers with the owner email; email consent returns the visitor’s address', async () => {
-	resetPackageAppVisitNoncesForTests()
+	resetIsolateState()
 	const t = await setup()
 	const minted = await mintPackageAppVisitTicket({
 		env: t.env,

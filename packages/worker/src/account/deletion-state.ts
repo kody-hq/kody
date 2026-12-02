@@ -5,6 +5,7 @@
  * is never mistaken for a team org OwnerId (personal orgs reuse stable_user_id).
  */
 
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import * as Sentry from '@sentry/cloudflare'
 import { utcSqliteTimestamp } from '@kody-internal/shared/date-keys.ts'
@@ -581,6 +582,7 @@ export async function assertAccountWritableDb(
 	// equal-id shape) a person id. Resolve the person by stable_user_id or
 	// personal_org_id, and the org by id (or the person's personal_org_id).
 	// Pre-Teams test DBs may lack `orgs`; treat that as no org row.
+	// Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
 	const userStatement = db
 		.prepare(
 			`SELECT deleting_at, stable_user_id, personal_org_id
@@ -750,6 +752,114 @@ export async function withAccountWriteLease<T>(input: {
 	}
 }
 
+/**
+ * Write lease shared by every write hop of one execution-context run, the
+ * way a cloud execute holds one lease for its whole request. A hop extends
+ * the run's lease in one UserMeter call instead of checking D1, acquiring,
+ * and releasing its own; run access checks the D1 deletion gate on every
+ * hop. Once a deletion starts the UserMeter refuses the run lease, and the
+ * hop falls back to {@link withAccountWriteLease}, which refuses the write.
+ * A hop that is already writing keeps renewing until it finishes. When the
+ * run ends, {@link endRunAccountWriteLease} shortens the lease to
+ * `endedRunWriteLeaseGraceMs`; otherwise it lapses `writeLeaseTtlMs` after
+ * the run's last write hop.
+ */
+export async function withRunAccountWriteLease<T>(input: {
+	db: D1Database
+	stableUserId: OwnerId
+	/** Stable per run, for example `${ecid}:${runId}`. */
+	runKey: string
+	env: UserMeterEnv
+	write: () => Promise<T>
+}) {
+	const heldLeases = heldAccountWriteLeaseStorage.getStore()
+	if (heldLeases?.get(input.stableUserId)?.active) {
+		return await input.write()
+	}
+	const env = requireUserMeterEnv(input.env)
+	const token = await runWriteLeaseToken(input.runKey)
+	const holder = 'execution-context run'
+	const held = await runUserMeterRpc({
+		env,
+		stableUserId: input.stableUserId,
+		operation: async (meter) =>
+			await meter.holdRunWriteLease({
+				token,
+				holder,
+				acquiredAt: utcSqliteTimestamp(),
+			}),
+	})
+	if (!held.held) {
+		return await withAccountWriteLease({
+			db: input.db,
+			stableUserId: input.stableUserId,
+			holder,
+			env: input.env,
+			write: input.write,
+		})
+	}
+	const frame: AccountWriteLeaseFrame = { active: true }
+	const nextHeldLeases = new Map(heldLeases)
+	nextHeldLeases.set(input.stableUserId, frame)
+	let lost = false
+	const heartbeat = setInterval(() => {
+		void runUserMeterRpc({
+			env,
+			stableUserId: input.stableUserId,
+			operation: async (meter) => await meter.renewWriteLease({ token }),
+		}).then(
+			(renewed) => {
+				if (renewed.renewed) return
+				lost = true
+				frame.active = false
+				clearInterval(heartbeat)
+			},
+			(error: unknown) =>
+				reportHandledError('renew-run-account-write-lease-heartbeat', error),
+		)
+	}, accountWriteLeaseHeartbeatMs)
+	try {
+		const result = await heldAccountWriteLeaseStorage.run(
+			nextHeldLeases,
+			input.write,
+		)
+		if (lost) throw new AccountWriteLeaseLostError()
+		return result
+	} finally {
+		clearInterval(heartbeat)
+		frame.active = false
+	}
+}
+
+/**
+ * Ends a run's shared write lease, so deletion waits only a short grace
+ * instead of a full TTL. A hop still writing (for example on a cancelled run)
+ * renews it on its heartbeat and keeps deletion waiting until it finishes.
+ */
+export async function endRunAccountWriteLease(input: {
+	env: UserMeterEnv
+	stableUserId: OwnerId
+	runKey: string
+}) {
+	const token = await runWriteLeaseToken(input.runKey)
+	await runUserMeterRpc({
+		env: requireUserMeterEnv(input.env),
+		stableUserId: input.stableUserId,
+		operation: async (meter) => await meter.endRunWriteLease({ token }),
+	})
+}
+
+async function runWriteLeaseToken(runKey: string) {
+	const digest = await crypto.subtle.digest(
+		'SHA-256',
+		new TextEncoder().encode(runKey),
+	)
+	const hex = [...new Uint8Array(digest)]
+		.map((byte) => byte.toString(16).padStart(2, '0'))
+		.join('')
+	return `run-${hex.slice(0, 48)}`
+}
+
 async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 	db: D1Database
 	stableUserId: OwnerId
@@ -824,7 +934,8 @@ async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 				clearInterval(heartbeat)
 				input.frame.active = false
 			},
-			() => {},
+			(error: unknown) =>
+				reportHandledError('renew-account-write-lease-heartbeat', error),
 		)
 	}, accountWriteLeaseHeartbeatMs)
 	let result: T

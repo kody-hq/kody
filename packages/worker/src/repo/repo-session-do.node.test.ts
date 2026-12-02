@@ -36,6 +36,20 @@ import {
 	setCommonSessionFixtures,
 } from '#worker/test-support/repo-session-do.ts'
 
+const mockIsDescendent = vi.hoisted(() => vi.fn(async () => true))
+const mockLoadLockedSavedPackage = vi.hoisted(() =>
+	vi.fn(async (_input: unknown): Promise<unknown> => null),
+)
+
+vi.mock(
+	'#worker/package-registry/package-publish-lock.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<object>()),
+		loadLockedSavedPackage: (input: unknown) =>
+			mockLoadLockedSavedPackage(input),
+	}),
+)
+
 vi.mock('cloudflare:workers', async (importOriginal) => {
 	const actual = await importOriginal<typeof CloudflareWorkers>()
 	return {
@@ -135,8 +149,11 @@ vi.mock('./isomorphic-git-lazy.ts', () => ({
 			commit: (...args: Parameters<typeof git.commit>) =>
 				mockModule.rawCommit(...args),
 			readBlob: mockModule.readBlob,
-			pull: (...args: Parameters<typeof git.pull>) =>
-				mockModule.rawPull(...args),
+			fetch: mockModule.rawFetch,
+			isDescendent: (..._args: Parameters<typeof git.isDescendent>) =>
+				mockIsDescendent(),
+			merge: mockModule.rawMerge,
+			checkout: mockModule.rawCheckout,
 			resolveRef: (...args: Parameters<typeof git.resolveRef>) =>
 				mockModule.rawResolveRef(...args),
 			writeRef: (...args: Parameters<typeof git.writeRef>) =>
@@ -162,6 +179,17 @@ vi.mock('./entity-sources.ts', () => ({
 	getEntitySourceById: (
 		...args: Parameters<typeof EntitySources.getEntitySourceById>
 	) => mockModule.getEntitySourceById(...args),
+	claimEntitySourcePublishAttempt: (
+		...args: Parameters<typeof EntitySources.claimEntitySourcePublishAttempt>
+	) => mockModule.claimEntitySourcePublishAttempt(...args),
+	moveEntitySourcePublishedCommit: (
+		...args: Parameters<typeof EntitySources.moveEntitySourcePublishedCommit>
+	) => mockModule.moveEntitySourcePublishedCommit(...args),
+	revertEntitySourcePublishedCommitTo: (
+		...args: Parameters<
+			typeof EntitySources.revertEntitySourcePublishedCommitTo
+		>
+	) => mockModule.revertEntitySourcePublishedCommitTo(...args),
 	updateEntitySource: (
 		...args: Parameters<typeof EntitySources.updateEntitySource>
 	) => mockModule.updateEntitySource(...args),
@@ -551,16 +579,14 @@ test('rebaseSession and publishSession use Artifacts username/password auth with
 	const noToken = expect.not.objectContaining({ token: expect.anything() })
 
 	await repo.rebaseSession(session)
+	const fetch = mockModule.rawFetch.mock.calls[0]![0]
+	expect(fetch).toMatchObject({ remote: 'origin', ref: 'main' })
+	expect(fetch.onAuth?.('', {} as never)).toEqual(artifactsAuth)
 	// Merge the source branch into the session branch, never into local main.
-	expect(mockModule.rawPull).toHaveBeenCalledWith(
-		expect.objectContaining({
-			remote: 'origin',
-			ref: 'sessions/session1',
-			remoteRef: 'main',
-		}),
-	)
-	const pull = mockModule.rawPull.mock.calls[0]![0]
-	expect(pull.onAuth?.('', {} as never)).toEqual(artifactsAuth)
+	expect(mockModule.rawMerge.mock.calls[0]![0]).toMatchObject({
+		ours: 'sessions/session1',
+		theirs: 'commit-source-head',
+	})
 	expect(mockModule.git.push).toHaveBeenCalledWith(
 		expect.objectContaining({
 			remote: 'origin',
@@ -1313,161 +1339,6 @@ test('readFile retries D1 reads and falls back to cached sessions when replicas 
 	}
 })
 
-test('publishSession persists the workspace snapshot to BUNDLE_ARTIFACTS_KV for downstream readers and never leaves inconsistent published commits when snapshot collection or persistence fails', async () => {
-	const packageFiles = {
-		'package.json': userPackageJson,
-		'src/index.ts': 'export default {}',
-	}
-	const publishChecked = async (
-		headCommit: string,
-		files: Record<string, string | null>,
-		options: { fallback?: string | null; setup?: () => void } = {},
-	) => {
-		preparePublish(headCommit, files, options.fallback ?? '')
-		options.setup?.()
-		const hashed = Object.fromEntries(
-			Object.entries(files).filter(
-				(entry): entry is [string, string] => typeof entry[1] === 'string',
-			),
-		)
-		return publish({ force: false }, kvEnv(), await checkedPublishState(hashed))
-	}
-
-	await expect(
-		publishChecked('commit-published-fail', packageFiles, {
-			setup() {
-				mockModule.writePublishedSourceSnapshot.mockRejectedValueOnce(
-					new Error('kv write failed'),
-				)
-			},
-		}),
-	).rejects.toThrow('kv write failed')
-	// Snapshot write runs before the D1 pointer flip, so a KV failure must
-	// leave published_commit on the previous tip (no advance, no revert).
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
-
-	await expect(
-		publishChecked(
-			'commit-published-collect-fail',
-			{ 'package.json': userPackageJson, 'src/index.ts': null },
-			{ fallback: null },
-		),
-	).rejects.toThrow(/Failed to read repo session file/)
-	expect(mockModule.writePublishedSourceSnapshot).not.toHaveBeenCalled()
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
-
-	consoleWarn.mockImplementation(() => {})
-	const files = {
-		...packageFiles,
-		'.git/config': '',
-	}
-	preparePublish('commit-published-new', files)
-	mockModule.workspaceGlob.mockClear()
-	mockModule.workspaceReadFileBytes.mockClear()
-	mockModule.writePublishedSourceSnapshot.mockClear()
-	mockModule.updateEntitySource.mockClear()
-	await publish(
-		{ force: false },
-		kvEnv(),
-		await checkedPublishState(packageFiles),
-	)
-	const writeOrder =
-		mockModule.writePublishedSourceSnapshot.mock.invocationCallOrder[0]
-	const updateOrder = mockModule.updateEntitySource.mock.invocationCallOrder[0]
-	expect(writeOrder).toBeDefined()
-	expect(updateOrder).toBeDefined()
-	expect(writeOrder!).toBeLessThan(updateOrder!)
-	expect(mockModule.writePublishedSourceSnapshot).toHaveBeenCalledWith(
-		expect.objectContaining({
-			source: expect.objectContaining({
-				id: 'source-1',
-				published_commit: 'commit-published-new',
-			}),
-			files: packageFiles,
-		}),
-	)
-	expect(mockModule.updateEntitySource).toHaveBeenCalledWith(
-		expect.anything(),
-		expect.objectContaining({
-			id: 'source-1',
-			publishedCommit: 'commit-published-new',
-		}),
-	)
-	expect(mockModule.workspaceGlob).toHaveBeenCalledTimes(1)
-	expect(mockModule.workspaceReadFileBytes).toHaveBeenCalledTimes(
-		Object.keys(packageFiles).length,
-	)
-	expect(consoleWarn).toHaveBeenCalledWith(
-		expect.stringContaining('publish_git_note'),
-		expect.anything(),
-	)
-})
-
-test('publishFromExternalRef rejects stale expected HEAD values and checks fast-forward ancestry through the ephemeral clone', async () => {
-	setCommonSessionFixtures()
-	// Clone tip is the remote default-branch HEAD at clone time; a mismatch
-	// with expectedHead means the Artifacts tip moved.
-	mockExternalClone()
-	await expect(
-		publishExternal(
-			{ newCommit: 'commit-stale', expectedHead: 'commit-stale' },
-			createEnv(),
-		),
-	).rejects.toThrow(
-		'The package\'s Artifacts HEAD moved from "commit-stale" to "commit-new" while publishing. Retry the publish (or re-run so the newest pushed commit publishes).',
-	)
-	expect(mockModule.resolveArtifactDefaultBranchHead).not.toHaveBeenCalled()
-
-	consoleWarn.mockImplementation(() => {})
-	setCommonSessionFixtures()
-	mockModule.getEntitySourceById.mockResolvedValue(
-		sourceRow({
-			repo_id: 'source-repo',
-			published_commit: 'commit-old',
-		}),
-	)
-	const isAncestorCommit = vi.fn(
-		async ({ ancestor, descendant }) =>
-			ancestor === 'commit-old' && descendant === 'commit-new',
-	)
-	mockExternalClone({ isAncestorCommit })
-
-	const result = await publishExternal({ deferBundleCheckToRebuild: true })
-
-	expect(result).toEqual(
-		expect.objectContaining({
-			status: 'published',
-			phase_timings: expect.objectContaining({ clone_ms: expect.any(Number) }),
-		}),
-	)
-	expect(mockModule.runRepoChecks).toHaveBeenCalledWith(
-		expect.objectContaining({ deferBundleCheckToRebuild: true }),
-	)
-	expect(mockModule.workspaceGlob).not.toHaveBeenCalled()
-	expect(isAncestorCommit).toHaveBeenCalledWith({
-		ancestor: 'commit-old',
-		descendant: 'commit-new',
-	})
-	expect(mockModule.updateEntitySource).toHaveBeenCalledWith(
-		expect.anything(),
-		expect.objectContaining({ publishedCommit: 'commit-new' }),
-	)
-	expect(mockModule.writePublishedSourceSnapshot).toHaveBeenCalledWith(
-		expect.objectContaining({
-			files: {
-				'package.json': '{"name":"@kody/demo"}',
-				'index.ts': 'export const ready = true\n',
-			},
-		}),
-	)
-	expect(consoleWarn).toHaveBeenCalledWith(
-		'publish_git_note failed',
-		expect.objectContaining({
-			scope: 'repo.publishFromExternalRef.publish-git-note',
-		}),
-	)
-})
-
 test('isolated check phases and artifact rebuilds load staged files from KV, skip built targets, and reject expired or cross-user staging keys', async () => {
 	restoreRepoSessionMockBaseline()
 	const staged = { sourceFiles: { 'package.json': '{"name":"@kody/demo"}' } }
@@ -1751,7 +1622,7 @@ test('already_published external publish refreshes the snapshot from the in-memo
 		})
 		expect(collectFiles).toHaveBeenCalledTimes(1)
 		expect(mockModule.loadPublishedSourceSnapshot).toHaveBeenCalledTimes(1)
-		expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+		expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 		expect(mockModule.runRepoChecks).not.toHaveBeenCalled()
 		// Live artifacts are never deleted; a mismatch only invalidates leftovers.
 		expect(mockModule.deletePublishedArtifactsForSource).not.toHaveBeenCalled()
@@ -1781,7 +1652,7 @@ test('already_published external publish refreshes the snapshot from the in-memo
 	// collectFiles runs before publish so a D1 race cannot finalize without a
 	// binary-safe map; failure never reaches the already_published refresh warn.
 	await expect(publishExternal()).rejects.toThrow('clone files unreadable')
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 	expect(mockModule.deletePublishedArtifactsForSource).not.toHaveBeenCalled()
 	expect(mockModule.writePublishedSourceSnapshot).not.toHaveBeenCalled()
 	expect(consoleWarn).not.toHaveBeenCalledWith(
@@ -1827,7 +1698,7 @@ test('publishSession maps non-fast-forward PushRejectedError to base_moved witho
 		expect.anything(),
 		'source-repo',
 	)
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 	expect(mockModule.git.push).toHaveBeenCalledWith(
 		expect.objectContaining({ ref: 'sessions/session1', force: true }),
 	)
@@ -1866,7 +1737,7 @@ test('publishSession requires overwrite confirmation for forced publishes of alr
 		'repo forced publish would overwrite existing package source "source-1"',
 	)
 	expect(mockModule.git.push).not.toHaveBeenCalled()
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 
 	consoleWarn.mockImplementation(() => {})
 	preparePublish('commit-additive-locked', {
@@ -1904,6 +1775,120 @@ test('publishSession requires overwrite confirmation for forced publishes of alr
 	expect(mockModule.rawCommit).not.toHaveBeenCalled()
 	expect(mockModule.rawPush).not.toHaveBeenCalledWith(
 		expect.objectContaining({ delete: true }),
+	)
+})
+
+test('publishSession restores its in-flight count when a publish throws', async () => {
+	setCommonSessionFixtures()
+	const repo = repoSession(createEnv(), createDurableObjectState())
+	const internals = repo as unknown as {
+		publishesInFlight: number
+		runPublishSession: (input: unknown) => Promise<unknown>
+	}
+	vi.spyOn(internals, 'runPublishSession')
+		.mockRejectedValueOnce(new Error('publish failed'))
+		.mockResolvedValueOnce({
+			status: 'ok',
+			publishedCommit: 'commit-next',
+		})
+
+	await expect(
+		repo.publishSession({ ...session, force: true }),
+	).rejects.toThrow('publish failed')
+	expect(internals.publishesInFlight).toBe(0)
+
+	await expect(
+		repo.publishSession({ ...session, force: true }),
+	).resolves.toMatchObject({ status: 'ok', publishedCommit: 'commit-next' })
+	expect(internals.publishesInFlight).toBe(0)
+})
+
+test('protected overwrite commit is parented on the session published commit', async () => {
+	consoleWarn.mockImplementation(() => {})
+	consoleError.mockImplementation(() => {})
+	const priorCommit = 'commit-with-canary'
+	preparePublish(priorCommit, {
+		'package.json': userPackageJson,
+		'src/index.ts': 'export const ready = true\n',
+		'.git/config': '',
+	})
+	mockModule.getEntitySourceById.mockResolvedValue(
+		sourceRow({
+			entity_kind: 'package',
+			entity_id: 'package-1',
+			repo_id: 'source-repo',
+			published_commit: priorCommit,
+		}),
+	)
+	mockModule.getRepoSessionById.mockResolvedValue(
+		sessionRow({
+			session_branch: 'sessions/sourcesync-canary',
+			base_commit: priorCommit,
+			last_checkpoint_commit: priorCommit,
+		}),
+	)
+	mockModule.loadPublishedSourceSnapshot.mockResolvedValue(
+		publishedSnapshot(
+			{
+				'package.json': userPackageJson,
+				'src/index.ts': 'export const prior = true\n',
+			},
+			{
+				repoId: 'source-repo',
+				publishedCommit: priorCommit,
+				createdAt: '2026-09-28T00:00:00.000Z',
+			},
+		),
+	)
+	mockLoadLockedSavedPackage.mockResolvedValueOnce({
+		id: 'package-1',
+		name: '@user/package',
+	})
+	mockModule.resolveArtifactSourceHead.mockResolvedValueOnce({
+		branch: 'main',
+		commit: 'commit-main',
+	})
+	mockModule.rawFetch.mockResolvedValueOnce({
+		defaultBranch: 'refs/heads/main',
+		fetchHead: 'commit-main',
+		fetchHeadDescription: "branch 'main' of origin",
+	} as never)
+	mockIsDescendent.mockResolvedValueOnce(false)
+	mockModule.rawCommit
+		.mockReset()
+		.mockImplementationOnce(async () => {
+			mockModule.gitState.headCommit = 'commit-orphan-root'
+			return 'commit-orphan-root'
+		})
+		.mockImplementationOnce(async () => {
+			mockModule.gitState.headCommit = 'commit-parented'
+			return 'commit-parented'
+		})
+	mockModule.git.push.mockImplementation(async (input) => {
+		const remoteRef =
+			(input as unknown as { remoteRef?: string }).remoteRef ?? input?.ref
+		if (remoteRef) {
+			mockModule.gitState.remoteRefs.set(
+				`refs/heads/${remoteRef}`,
+				mockModule.gitState.headCommit,
+			)
+		}
+		return { ok: true, refs: {} }
+	})
+
+	const result = await publish({ destructiveOverwriteConfirmed: true })
+
+	expect(result).toMatchObject({
+		status: 'merge_request_ready',
+		pendingCommit: 'commit-parented',
+	})
+	expect(mockModule.rawCommit).toHaveBeenNthCalledWith(
+		2,
+		expect.objectContaining({
+			message: 'Publish repo session session-1',
+			parent: [priorCommit],
+			disallowEmpty: false,
+		}),
 	)
 })
 

@@ -20,7 +20,7 @@ import {
 import {
 	type CloudflareArtifactsRepoEvent,
 	type RepoSubscriptionTopic,
-	isKodyPublishedBranchRef,
+	isKodyOwnedBranchRef,
 	isPublishGitNotesRef,
 	isSessionArtifactRepoName,
 	isSessionBranchRef,
@@ -33,6 +33,10 @@ import {
 import { getEntitySourceByRepoId } from './entity-sources.ts'
 import type { EntitySourceRow } from './types.ts'
 import { getUserRepoById } from './user-repos.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type RepoSubscriptionEntity = {
 	source_id: string
@@ -369,7 +373,7 @@ export async function processCloudflareArtifactsRepoEvent(input: {
 	if (
 		providerEvent.type === 'cf.artifacts.repo.pushed' &&
 		(isSessionBranchRef(providerEvent.payload.ref) ||
-			isKodyPublishedBranchRef(providerEvent.payload.ref) ||
+			isKodyOwnedBranchRef(providerEvent.payload.ref) ||
 			isPublishGitNotesRef(providerEvent.payload.ref))
 	) {
 		return { outcome: 'ignored', providerEvent }
@@ -401,7 +405,13 @@ export async function processCloudflareArtifactsRepoEvent(input: {
 		try {
 			// Live HEAD, not the KV cache: applyArtifactSourcePushToHeadCache
 			// already wrote payload.after into that entry for viewed repos.
-			const head = await resolveArtifactSourceHead(input.env, source.repo_id)
+			const head = await withDeadline(
+				{
+					label: 'artifacts.source_head',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => resolveArtifactSourceHead(input.env, source.repo_id),
+			)
 			headResolved = true
 			const branch = head.branch.trim()
 			defaultBranch = branch.length > 0 ? branch : null

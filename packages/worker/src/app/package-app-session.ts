@@ -1,7 +1,15 @@
+import {
+	isolateCollection,
+	isolateState,
+} from '@kody-internal/shared/isolate-state.ts'
 import { createCookie } from 'remix/cookie'
 import { isSecureRequest } from '#app/auth-session.ts'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { parsePersonId } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	isAppVisitSessionCredential,
+	type AppVisitSessionCredential,
+} from '#worker/app-visit/session-credential.ts'
 
 /**
  * Host-only session for one package app on a package-app origin.
@@ -28,12 +36,16 @@ import { parsePersonId } from '@kody-internal/shared/owner-person-ids.ts'
  * has `Path=/`. Plain-HTTP local development falls back to an unprefixed name
  * because browsers refuse `__Host-` cookies on insecure origins.
  *
- * Lifetime matches the remaining `kody_session` that minted the handoff or
- * OAuth exchange, not a fixed cap.
+ * The handoff or OAuth exchange supplies the expiration. This module requires
+ * it when issuing a cookie and checks it when reading one.
  *
- * Pre-#3890 host-wide `__Host-kody_pkg_session` / `kody_pkg_session` names
- * and `v: 2` payloads are no longer read or cleared (#3906). Minting stopped
- * in #3908 (2026-10-16); the longest remember-me lifetime is 30 days.
+ * Reads require a per-app cookie name and a `v: 3` payload for the same leaf.
+ *
+ * A session an agent opened with an `appOpenLink` URL also carries the
+ * credential that minted the link (`credential`): its token scopes and
+ * profile chain. Every request under that cookie is authorized as that
+ * credential, the way `appFetch` authorizes the same token, and never as
+ * the person's whole account.
  */
 
 const securePackageAppSessionCookiePrefix = '__Host-kody_pkg_session_'
@@ -45,6 +57,14 @@ const packageAppSessionSecretPurpose = 'kody-package-app-session:v2'
 export type PackageAppSession = {
 	stableUserId: string
 	username: string
+	/** Set for an agent's visit; absent for a person's own browser session. */
+	credential?: AppVisitSessionCredential
+	/**
+	 * Host the agent's visit was opened on. Required with `credential`: an
+	 * agent's session is good for one app on one host, never a same-named
+	 * app on another host.
+	 */
+	host?: string
 }
 
 type StoredPackageAppSession = {
@@ -55,12 +75,15 @@ type StoredPackageAppSession = {
 	app: string
 	issuedAt: number
 	expiresAt: number
+	credential?: AppVisitSessionCredential
+	/** Lowercased host an agent's session is bound to. */
+	host?: string
 }
 
 export type ParsedPackageAppSession = {
 	session: PackageAppSession
 	issuedAt: number
-	expiresAt?: number
+	expiresAt: number
 }
 
 export function remainingCookieMaxAgeSeconds(
@@ -71,23 +94,25 @@ export function remainingCookieMaxAgeSeconds(
 	return remaining > 0 ? remaining : null
 }
 
-let cachedSecret: {
-	sourceSecret: string
-	derivedSecret: string
-} | null = null
+const cachedSecret = isolateState(
+	(): { sourceSecret: string; derivedSecret: string } | null => null,
+)
 
-const cookieCache = new Map<string, ReturnType<typeof createCookie>>()
+const cookieCache = isolateCollection(
+	new Map<string, ReturnType<typeof createCookie>>(),
+)
 
 async function getDerivedSecret(env: Env) {
 	const secret = env.COOKIE_SECRET?.trim()
 	if (!secret) {
 		throw new Error('Missing COOKIE_SECRET for package app session signing.')
 	}
-	if (cachedSecret?.sourceSecret === secret) return cachedSecret.derivedSecret
+	if (cachedSecret.current?.sourceSecret === secret)
+		return cachedSecret.current.derivedSecret
 	const derivedSecret = await sha256Base64Url(
 		`${packageAppSessionSecretPurpose}:${secret}`,
 	)
-	cachedSecret = { sourceSecret: secret, derivedSecret }
+	cachedSecret.current = { sourceSecret: secret, derivedSecret }
 	cookieCache.clear()
 	return derivedSecret
 }
@@ -130,12 +155,6 @@ async function getPackageAppSessionCookie(
 	)
 }
 
-/** Clears the derived cookie cache so tests can swap secrets. */
-export function resetPackageAppSessionCookieForTests() {
-	cachedSecret = null
-	cookieCache.clear()
-}
-
 function isStoredPackageAppSession(
 	value: unknown,
 ): value is StoredPackageAppSession {
@@ -153,7 +172,11 @@ function isStoredPackageAppSession(
 		record.issuedAt > 0 &&
 		typeof record.expiresAt === 'number' &&
 		Number.isFinite(record.expiresAt) &&
-		record.expiresAt > 0
+		record.expiresAt > 0 &&
+		(record.credential === undefined ||
+			(isAppVisitSessionCredential(record.credential) &&
+				typeof record.host === 'string' &&
+				record.host.length > 0))
 	)
 }
 
@@ -183,6 +206,11 @@ export async function createPackageAppSessionCookie(input: {
 		throw new Error('Package app session expiresAt is not in the future.')
 	}
 	const slug = input.slug.trim().toLowerCase()
+	const { credential } = input.session
+	const host = input.session.host?.trim().toLowerCase()
+	if (credential && !host) {
+		throw new Error('An agent package app session needs the host it is for.')
+	}
 	const cookie = await getPackageAppSessionCookie(input.env, slug, input.secure)
 	const setCookie = await cookie.serialize(
 		JSON.stringify({
@@ -192,6 +220,7 @@ export async function createPackageAppSessionCookie(input: {
 			app: slug,
 			issuedAt: now,
 			expiresAt: input.expiresAt,
+			...(credential ? { credential, host } : {}),
 		} satisfies StoredPackageAppSession),
 		{ secure: input.secure, maxAge },
 	)
@@ -216,12 +245,14 @@ function parseStoredPackageAppSession(
 	stored: unknown,
 	now: number,
 	expectedSlug: string,
+	requestHost: string,
 ): ParsedPackageAppSession | null {
 	if (!stored || typeof stored !== 'string') return null
 	try {
 		const parsed: unknown = JSON.parse(stored)
 		if (!isStoredPackageAppSession(parsed)) return null
 		if (parsed.app !== expectedSlug) return null
+		if (parsed.credential && parsed.host !== requestHost) return null
 		if (parsed.expiresAt <= now) {
 			return null
 		}
@@ -229,6 +260,9 @@ function parseStoredPackageAppSession(
 			session: {
 				stableUserId: parsed.stableUserId,
 				username: parsed.pkgUsername,
+				...(parsed.credential
+					? { credential: parsed.credential, host: parsed.host }
+					: {}),
 			},
 			issuedAt: parsed.issuedAt,
 			expiresAt: parsed.expiresAt,
@@ -271,5 +305,6 @@ export async function readPackageAppSession(input: {
 		await appCookie.parse(cookieHeader),
 		now,
 		slug,
+		new URL(input.request.url).host.toLowerCase(),
 	)
 }

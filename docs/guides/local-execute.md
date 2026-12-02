@@ -2,7 +2,7 @@
 id: local_execute
 title: Local CLI execute
 summary:
-  Prefer @kodycodes/cli execute --local when Node ≥22 and the CLI are available.
+  Prefer @kodycodes/cli execute --local when Node ≥22.19 and the CLI are available.
   Orthogonal to Open API: use this guide for CLI setup and --local usage; see
   guide:open_api for HTTPS / MCP api fallback.
 category: platform
@@ -10,7 +10,7 @@ category: platform
 
 # Local CLI execute
 
-When **Node ≥22** and `@kodycodes/cli` are available, prefer
+When **Node ≥22.19** and `@kodycodes/cli` are available, prefer
 `npx @kodycodes/cli execute --local` for one-off modules, smoke tests, and
 composition. Local execute is **orthogonal** to Open API: the CLI runs your
 module in a local workerd and forwards each `kody:runtime` call through the
@@ -24,6 +24,12 @@ Local workerd uses a real clock: `Date.now()` and `performance.now()` advance
 during CPU-only code, while hosted runs only advance them across I/O (see
 [Server-Timing phases](../use/execute.md#server-timing-phases)), so local
 timings of synchronous work do not match hosted ones.
+
+Each `execute --local` run (except `--target mock`) is reported as a run that
+ran on your machine: the CLI begins a run record before the module runs and
+finishes it with the outcome, so it shows on Activity (**Ran on**: CLI --local)
+and in the Overview **Where runs happened** section. Reporting is best effort:
+if it fails, the CLI prints one warning and the run itself is unaffected.
 
 Watch:
 [Where Kody code runs: the cloud, your laptop, or your own machine](https://www.youtube.com/watch?v=i5qCOaIiYc8).
@@ -137,6 +143,10 @@ npx @kodycodes/cli execute --local --code 'import { kody } from "kody:runtime"; 
 `--code` accepts TypeScript, like `execute` on Kody cloud; so do runs routed to
 an execution context.
 
+Pass params as one JSON object with `--params '<json>'`. For large params, read
+them from a file with `--params-file params.json`, or pipe them in:
+`cat patch.json | kody execute --local --file mod.ts --params -`.
+
 Use `--file path.ts` the same way when the module lives on disk. Keep `--local`;
 static `kody:@owner/name` imports still run locally (package-graph download +
 CapabilityProxy hops). The CLI posts the `kody:@` imports that still need
@@ -199,9 +209,18 @@ still auth or permission — use the Failure section below. Two workarounds for
 - To test the **published** exports, run the entry from a directory outside the
   checkout so every `kody:@` import resolves from package-graph.
 
+Published packages that import `.wasm` run locally: the package graph carries
+small binaries inline. For larger binaries it issues a
+[download grant for the specific SHA-256](../../packages/worker/src/open-api/local-execute-package-wasm-route.node.test.ts)
+that
+[expires after 24 hours](../../packages/worker/src/package-runtime/local-execute-package-wasm-grant.ts).
+The CLI caches downloads by SHA-256. To use Wasm from a standalone `--file`
+entry, import a package that contains it rather than importing the binary
+directly.
+
 ## Failure
 
-- Node is below 22, the CLI is missing, or the host cannot run workerd. Use
+- Node is below 22.19, the CLI is missing, or the host cannot run workerd. Use
   [Open API](./open-api.md) / MCP `api`, or fix the environment. Hosted MCP
   `execute` stays banned for that failure case.
 - Not authenticated (missing or invalid credentials). Agents on MCP: call
@@ -224,15 +243,19 @@ still auth or permission — use the Failure section below. Two workarounds for
   `subject_type: "profile"`). If the message says the token also lacks the
   scope, mint one with it after the grant. `profile_inactive` means the profile
   or a parent was revoked or expired; use a token for an active profile.
-- **Package-scoped `secretSet` / `secretSetMany` / `secretDelete` are not
-  available under `--local`.** Local CapabilityProxy does not attach package
-  secret authority (a client-supplied package id is not trusted as a hosted
-  run). Use hosted package execute, or set the secret from the account UI
-  (`/connect/secret-set`) or Open API `secretSet` with a user scope / outside
-  local execute. See [Secrets](./secrets.md#scopes).
+- **Package-scoped `secretSet` under `--local` needs `package_id`.** Local
+  CapabilityProxy does not attach package secret authority, so name the saved
+  package: `secretSet({ name, value, scope: 'package', package_id })`. See
+  [target and permission checks](../use/secrets-and-values.md#secrets). For bulk
+  changes, deletion, or disconnecting a package secret, use the package's hosted
+  runtime or the account UI.
 - Package-graph prep that exceeds the throwaway isolate's memory or CPU returns
-  `400 package_graph_resource_limit` (the error names the packages). A served
-  graph missing a reachable static relative import is `500 internal_error`. See
+  `400 package_graph_resource_limit` (the error names the packages). A graph
+  over 32 MiB of module text (or 30 MiB gzipped) returns
+  `400 package_graph_too_large` with its size, the limit, and its largest
+  modules; each imported export carries its own published bundle, so import only
+  the exports the run needs. A served graph missing a reachable static relative
+  import is `500 internal_error`. See
   [Open API architecture](../contributing/architecture/open-api.md).
 - The module imports `kody:@…`. Keep `--local`.
 - Auth priority for `--local` (and every other command): `--token` /

@@ -4,9 +4,9 @@ Append-only ledger of reviewed `maxEntryBytes` bumps. Live ceilings live in
 `tools/worker-startup-bundle-budget.json`. Append a new measurement here; do not
 re-flow older notes when you bump a number.
 
-Byte overages no longer fail CI: `tools/check-worker-startup-bundles.ts` warns
-and upserts a tracking GitHub issue on main pushes. Keep this ledger honest when
-you intentionally raise a ceiling.
+Byte overages are
+[warning-only](../docs/contributing/architecture/startup-budget.md#ci-tripwire).
+Record a measurement here when you intentionally raise a ceiling.
 
 ## origin
 
@@ -20,8 +20,8 @@ MCP Durable Object. UserMeter schema v12 inbound MCP last-used RPCs add a few KB
 (CI dry-run 4_992_191). Keep last-used on this class; do not add a second DO.
 
 - Package-app `kody.app.client` browser bundling and `/_assets/*` serving
-  (publish rebuild and packageAppFetch both run here) add ~12 KB on top: local
-  dry-run 5_004_707 bytes.
+  (publish rebuild and appFetch both run here) add ~12 KB on top: local dry-run
+  5_004_707 bytes.
 - emailDestination list/add/set-default/remove plus emailSend destination
   resolution add ~23 KB: local dry-run 5_028_263 bytes.
 - MCP OAuth token-recovery persist/stamp on McpClientHub (refresh before wipe,
@@ -459,3 +459,46 @@ raised again.
   `local-execute-runtime-support.mjs` imports the sibling module instead of
   inlining its own copy. Local check against main 52a39286a: platform 7_575_471
   to 7_283_020 and runtime 5_785_757 to 5_493_080. Budgets unchanged.
+
+- Attribute, trim xstate, and rebaseline platform and runtime (#5275, #4795,
+  #4796). Main `6134fcb15` measured platform 7_840_713 and runtime 5_959_043
+  against ceilings 6_790_000 and 5_150_000. Compared by module with the last
+  rebaseline (`cc49dfbc7`, platform 6_796_383 and runtime 5_154_745), the growth
+  is platform +1_044_329 and runtime +804_297, after `@babel/parser` already
+  left both entries (about 296 KB each). Growth by module, platform then
+  runtime:
+  - `mcp/` capability domains, tools, and secrets: +191 KB, +188 KB. Lazily
+    evaluated domains, so bytes, not startup CPU.
+  - `xstate`: +170 KB, +169 KB. New dependency behind the reviewed state
+    machines in `state-machines.ts`. Wrangler resolved its `import` condition, a
+    wrapper over the CommonJS build that esbuild cannot tree-shake. Both
+    Wrangler configs now alias `xstate` to its ESM build, which leaves about 100
+    KB on each entry (platform and runtime each drop about 70 KB).
+  - `credentials/`: +90 KB, +81 KB (credential needs, fetch read analysis,
+    inventory runs).
+  - `package-runtime/`: +88 KB, +78 KB (package apps, realtime sessions).
+  - Files collaboration: `files/` +76 KB, +28 KB, with `yjs` +66 KB, `lib0` +27
+    KB on platform (the room Durable Object) and `prosemirror-model` +32 KB on
+    both.
+  - `execution-contexts/`: +68 KB, +49 KB.
+  - `package-codemods/`: +43 KB on both (new codemods and owner notices).
+  - `@remix-run/data-table`: +38 KB on platform (D1 data table adapter).
+  - `repo/`: +36 KB, +30 KB. `publish-offload/`: +32 KB, +15 KB.
+  - `guest/`, `session-analytics/`, `admin/`: about +23 KB each.
+  - The rest is spread over existing first-party modules at under 20 KB each.
+
+  This is shipped product code. The checked candidates for an additional module
+  (`xstate`, `tldts`, `package-codemods/`) all have synchronous callers, so
+  deferring them means making those callers async first. On main `b92ea7166` the
+  alias takes platform from 7_854_687 to 7_784_046 and runtime from 5_973_024 to
+  5_902_534. Eleven more merges landed while this was in review (through
+  `cefdcff6f`), which moved platform to 7_800_201 and runtime to 5_916_081:
+  secret text redaction (+2 KB net of the `echo-redaction.ts` split),
+  `execution-contexts/session-do.ts` (+2 KB, platform), the credential scan
+  cache (+2 KB), codemod 0021 (+2 KB), unknown input field rejection (+2 KB),
+  Wasm externals (+1 KB), and under 1 KB each across the rest. Reviewed ceilings
+  platform 7_850_000 and runtime 5_960_000, which leaves about 50 KB and 44 KB
+  for merges of that size before the next review. Largest remaining deferral
+  candidates: `mime-db` through the agents SDK reply path (about 137 KB,
+  platform, unused by Kody), the `tldts` trie (about 123 KB, eight synchronous
+  callers), and `ajv` through the MCP SDK validator (about 113 KB, platform).

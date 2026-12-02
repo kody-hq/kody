@@ -3,6 +3,7 @@ import {
 	readMcpVersionNegotiationMode,
 	shouldKeepPersistedLegacyHandshake,
 	shouldRetryLegacyHandshake,
+	shouldRetryLegacyHandshakeAfterProbe,
 } from './legacy-handshake.ts'
 import { reconnectMcpServerOptions } from './reconnect.ts'
 
@@ -69,4 +70,31 @@ test('legacy handshake retry is only for auto catalog that never reaches ready',
 		type: 'auto',
 		headers: { Authorization: 'Bearer token' },
 	})
+})
+
+test('connect-time legacy retry is only for a silent auto probe', () => {
+	const auto = { versionNegotiation: { mode: 'auto' } }
+	const silent = 'Version negotiation probe timed out after 10000ms'
+	expect(
+		shouldRetryLegacyHandshakeAfterProbe({
+			connectError: silent,
+			client: auto,
+		}),
+	).toBe(true)
+	expect(
+		shouldRetryLegacyHandshakeAfterProbe({
+			connectError: silent,
+			client: { versionNegotiation: { mode: 'legacy' } },
+		}),
+	).toBe(false)
+	expect(
+		shouldRetryLegacyHandshakeAfterProbe({
+			connectError:
+				'Version negotiation failed: the server requires authorization (HTTP 401)',
+			client: auto,
+		}),
+	).toBe(false)
+	expect(
+		shouldRetryLegacyHandshakeAfterProbe({ connectError: null, client: auto }),
+	).toBe(false)
 })

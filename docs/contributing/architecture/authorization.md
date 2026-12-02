@@ -38,25 +38,9 @@ synchronous, for callers that already hold the compiled permissions.
 
 1. **Signed in.** A request without a person (`request: null`) is denied.
 2. **Org binding.** The resource must belong to `request.org.id` (`wrong_org`).
-3. **Effective permissions.** `computeEffectivePermissions` compiles
-   memberships, team memberships, and grants (`access-compile.ts`): Owner holds
-   every permission; Admin holds every permission except `org:delete`
-   (`hasOwnerAuthority` is Owner or Admin); Member and Billing hold their
-   org-level basics plus any direct, team, or everyone-in-org grants
-   (`subject_type = 'org'`, whose `subject_id` must equal the grant's `org_id`,
-   a CHECK since migration 0201; it matches any live `org_memberships` row at
-   compile time, so joins and leaves need no grant rows, only the existing epoch
-   bumps); outside collaborators hold `search:read` plus grants (and
-   `org:execute` when they hold `package:execute` somewhere, the ad-hoc rule).
-   Compiled results are stored in `access_cache` and keyed by
-   `orgs.access_epoch`. A grant with `expires_at` (migration 0212; NULL never
-   expires) stops counting at that instant: every subject lookup filters it in
-   SQL, the cached row's `valid_until` holds the earliest expiry it used and is
-   a miss from then, and the per-request memo recompiles past it, so a long run
-   loses the grant mid-run. `subject_type = 'profile'` rows exist for profiles
-   and never reach a person: every lookup site excludes them. Automation (no
-   actor) acts for the org that owns the job, webhook, or subscription. The
-   result is also cached per request context.
+3. **Effective permissions.** Start with the acting person's org role and
+   applicable grants. See [Access compilation](#access-compilation) for role,
+   cache, and batch behavior.
 4. **Credential scopes.** Non-null `credential.scopes` narrow the result.
 5. **Profile chain.** A profile-bound credential (`credential.profileId`)
    intersects the result with the acting profile's grants and every ancestor's
@@ -75,6 +59,22 @@ synchronous, for callers that already hold the compiled permissions.
    `package:write`). `packageGetGitRemote` create mode mints a write remote for
    the package it just created on that check alone; it grants nothing on other
    packages. Plain repo create stays an org-level `package:create` check.
+
+### Access compilation
+
+The
+[access compiler](../../../packages/worker/src/authorization/access-compile.ts)
+uses the role preset directly for Owners and Admins. Member and Billing compiles
+combine role basics with direct, team, and everyone-in-org grants. Outside
+collaborators start with `search:read` plus applicable grants. A
+`package:execute` grant also adds `org:execute` for ad-hoc code. Automation
+compiles for its enabler; a request with no person has no compiled access.
+
+For grant-based compiles, `access_cache` rows are keyed by org access epoch and
+expire at the earliest applicable grant expiry. The per-request memo also checks
+that expiry. `compileAccessForRequests` groups requests by actor and batches
+reads across orgs, returning results in input order. Profile grants narrow
+access in the separate profile-chain step, not in the person's compile.
 
 **Member permissions.** A team org's `members_can_create_packages` (default off)
 and `members_can_create_credentials` (default on) columns on `orgs` add
@@ -376,6 +376,22 @@ discovery, platform feedback, your own tokens, and site-admin tools, which
 capability declares an org permission, and `operations.node.test.ts` fails when
 an operation publishes no valid permission.
 
+### Agents narrow, owners widen
+
+A capability's declared permission says who may call it, not how far a call may
+change access. Use on a resource (`secret:use`, `integration:use`) lets an agent
+narrow who can reach it, never widen it. Adding a package to a grant list,
+unlocking, or binding a new consumer is an owner action on the website: the
+agent surface returns `approval_required` with an `approval_url` and writes
+nothing. `resourceLock` integration and MCP server locks decide through
+`planPackageLock`, and the secret kinds always return the owner link
+([`allowed-packages.ts`](../../../packages/worker/src/mcp/secrets/allowed-packages.ts));
+the contract test in
+[`resource-lock.node.test.ts`](../../../packages/worker/src/mcp/capabilities/secrets/resource-lock.node.test.ts)
+holds one row per kind. A new capability that changes who can use a resource
+states which direction it moves and follows the same rule. See
+[security invariant 16](../security.md#invariants-for-future-agents-do-not-regress).
+
 ### Capabilities that need a live person
 
 Some capabilities never run unattended, whatever the enabler's role. A
@@ -421,10 +437,12 @@ admin. `defineCapability` adds two steps when `shouldDeferSiteAccessToActor`
   cached for up to a minute and name the org's identity, so they are not trusted
   on their own. The actor must hold the role or permission right now and must
   not be suspended or deleted. A run with no actor (a trigger nobody turned on)
-  is refused. Package-app and unattended runs still fail closed on the caller's
-  roles. Attribution helpers (`resolveActingAdminPerson`) also prefer
-  `request.actor` when access is deferred so grants and audit rows name the
-  enabler or clicker, not the org.
+  is refused. A package app acting as its publisher profile defers the same way
+  to its publisher's live role, and also needs the profile's site-role grant
+  ([ADR 0104](../decisions/0104-package-apps-act-as-a-publisher-profile.md)).
+  Unattended runs still fail closed on the caller's roles. Attribution helpers
+  (`resolveActingAdminPerson`) also prefer `request.actor` when access is
+  deferred so grants and audit rows name the enabler or clicker, not the org.
 - every call that passes writes one `admin` audit row, on success or failure,
   whose action is the capability name and whose reason is
   `trigger=<job|webhook|subscription|email|run-now|package-app|unattended>;trigger_id=<id>;actor=<stable id>;package_id=<id>`,
@@ -438,8 +456,10 @@ admin. `defineCapability` adds two steps when `shouldDeferSiteAccessToActor`
 
 Both steps live in
 `packages/worker/src/mcp/capabilities/triggered-site-access.ts`. Interactive
-calls skip those two steps and use the usual role check. Package app visitors
-carry no site roles and are refused on the caller role check.
+calls skip those two steps and use the usual role check. A package app caller
+carries no site roles. With a publisher profile it takes the deferred path above
+(the publisher's live role plus the profile's site-role grant). Without one it
+is refused on the caller role check.
 
 API tokens carry org-permission scopes (`org:execute`, `package:read`, …).
 `authorize` step 4 narrows the compiled role by `credential.scopes`. There is no
@@ -762,9 +782,9 @@ background run also re-checks the role against D1 for the person it acts for and
 audits the call (see
 [Site-admin capabilities from triggered runs](#site-admin-capabilities-from-triggered-runs)).
 Other interactive-only gates exist on a few specific non-admin capabilities (for
-example `communityForkAdopt`, `packageAppFetch`, `packageSubscriptionDispatch`,
-and platform-feedback submit); they are per-capability contracts, not part of
-role evaluation.
+example `communityForkAdopt`, `appFetch`, `packageSubscriptionDispatch`, and
+platform-feedback submit); they are per-capability contracts, not part of role
+evaluation.
 
 Package app HTTP handlers and realtime hooks call capabilities through the
 package-app runtime bridge
@@ -1016,8 +1036,8 @@ operator-owned mail with `adminSystemEmailDelete` (and the matching delete
 action on `/admin/system-email`), which removes the message row, attachments,
 delivery-event rows, blobs, and an empty parent thread — never user-owned
 mailbox content. Admins can also **send** from transactional reserved addresses
-with `adminSystemEmailSend` and from `news@` with `adminWhatsNewEmailSend` (also
-audit logged, with redacted recipients) and list or clear hard-bounce
+with `adminSystemEmailSend` and from `news@` with `adminMarketingEmailSend`
+(also audit logged, with redacted recipients) and list or clear hard-bounce
 suppressions of system mail with `adminEmailSuppressionList` /
 `adminEmailSuppressionClear` (clears are audit logged with redacted recipients),
 and trace sent system mail with its delivery reports via

@@ -15,20 +15,13 @@ import type * as OpenApiInvoke from '#worker/open-api/invoke.ts'
 import type { StructuredContentFromFields } from './mcp-tool-output.ts'
 import { buildKodyToolIcons } from './tool-icons.ts'
 import { finishToolTiming, startToolTiming } from './tool-timing.ts'
-
-let openApiInvokeMemo: Promise<typeof OpenApiInvoke> | null = null
+import { isolateMemo } from '#worker/isolate-memo.ts'
 
 // The operation catalog builds zod schemas at module scope; load it on the
 // first api call instead of during platform startup (see startup-budget.md).
-function loadOpenApiInvoke() {
-	openApiInvokeMemo ??= import('#worker/open-api/invoke.ts').catch(
-		(error: unknown) => {
-			openApiInvokeMemo = null
-			throw error
-		},
-	)
-	return openApiInvokeMemo
-}
+const loadOpenApiInvoke: () => Promise<typeof OpenApiInvoke> = isolateMemo(
+	() => import('#worker/open-api/invoke.ts'),
+)
 
 export const apiToolDescription = [
 	'Call one Kody API operation directly: no sandbox, no execute quota. Same operations as the HTTP API at https://api.kody.codes/openapi.json.',
@@ -181,22 +174,29 @@ export async function registerApiTool(agent: McpRegistrationAgent) {
 					callerError: apiError.status < 500,
 					cause: error,
 				})
-				const body = apiError.toBody()
-				return {
-					isError: true,
-					content: [
-						{
-							type: 'text' as const,
-							text: `Error (${body.error.code}): ${body.error.message}${
-								body.error.details === undefined
-									? ''
-									: `\n\n${JSON.stringify(body.error.details, null, 2)}`
-							}`,
-						},
-					],
-					structuredContent: { operationId, error: body.error },
-				}
+				return apiToolErrorResponse(operationId, apiError)
 			}
 		},
 	)
+}
+
+function apiToolErrorResponse(
+	operationId: string,
+	apiError: ReturnType<typeof toApiError>,
+) {
+	const body = apiError.toBody()
+	return {
+		isError: true,
+		content: [
+			{
+				type: 'text' as const,
+				text: `Error (${body.error.code}): ${body.error.message}${
+					body.error.details === undefined
+						? ''
+						: `\n\n${JSON.stringify(body.error.details, null, 2)}`
+				}`,
+			},
+		],
+		structuredContent: { operationId, error: body.error },
+	}
 }

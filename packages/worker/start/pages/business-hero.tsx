@@ -1,17 +1,10 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { publicAsset } from '../public-assets.ts'
-import { useEffect, useRef } from 'react'
 import { businessCloudMotion } from './business-hero-motion.ts'
 export function BusinessHero() {
-	const root = useRef<HTMLElement>(null)
-	useEffect(() => {
-		if (!root.current) return
-		const controller = new AbortController()
-		businessCloudMotion(root.current, controller.signal)
-		return () => controller.abort()
-	}, [])
 	return (
-		<figure className="hero-art" ref={root}>
+		<figure className="hero-art" ref={attachCloudMotion}>
 			<svg
 				id="cloud-stage"
 				viewBox="0 0 1536 1024"
@@ -143,9 +136,22 @@ export function BusinessHero() {
 					/>
 				</g>
 			</svg>
-			<button id="toggle-cloud-motion" type="button" hidden>
+			<Button
+				size="xs"
+				variant="secondary"
+				id="toggle-cloud-motion"
+				type="button"
+				hidden
+			>
 				Pause animation
-			</button>
+			</Button>
 		</figure>
 	)
+}
+
+function attachCloudMotion(node: HTMLElement | null) {
+	if (!node) return
+	const controller = new AbortController()
+	businessCloudMotion(node, controller.signal)
+	return () => controller.abort()
 }

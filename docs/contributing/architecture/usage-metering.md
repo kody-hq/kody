@@ -10,6 +10,7 @@
 - [Recipe: instrumenting a new chokepoint](#recipe-instrumenting-a-new-chokepoint)
 - [Execute interpretable share (`q`)](#execute-interpretable-share-q)
 - [MCP search duration](#mcp-search-duration)
+- [Recap rollups](#recap-rollups)
 - [Onboarding funnel](#onboarding-funnel)
 - [Legacy package-app mount](#legacy-package-app-mount)
 - [Reading the data](#reading-the-data)
@@ -334,11 +335,15 @@ layers skip so one throw is one event. Independent calls from one package body
 into another still each count. Each metric answers its own question (`execute`
 is ad-hoc execute-tool volume; `job_run` is job activity; `package_export` is
 saved-package entrypoints; `package_static_call` is per-callee reuse).
-`dynamic_worker_day` is the Cloudflare bill unit: one unique Dynamic Worker id
-per user per UTC day, on every sandbox surface that creates a worker.
-`dynamic_worker_invoke` is the observe-only reuse meter: one event per
-execute-sandbox LOADER evaluate, including later claims of the same id on the
-same UTC day. Do not add it to entitlements or fleet event-count rankings.
+`dynamic_worker_day` counts one unique Dynamic Worker billing id per user per
+UTC day on every sandbox surface that creates a worker. The
+[billing id](../../../packages/worker/src/mcp/dynamic-worker-id.ts) is separate
+from the LOADER cache id. The executor cache key includes a runtime version and
+a descriptor of the code and harness options, not the generated harness or Kody
+runtime bytes. `dynamic_worker_invoke` is the observe-only reuse meter: one
+event per execute-sandbox LOADER evaluate, including later claims of the same id
+on the same UTC day. Do not add it to entitlements or fleet event-count
+rankings.
 
 Scheduled-job **transient** failures (D1 blips, Durable Object isolate resets,
 storage-estimate misses) leave the claimed run open for retry and do **not**
@@ -444,6 +449,13 @@ quota, package export, static calls, email sends), and storage events also set
 under the owning org with `billed_org_id`. `dynamic_worker_day` always stays on
 the owning org.
 
+An agent profile's visit (`appFetch`, or a browser session opened with
+`appOpenLink`) sets `packageAppVisitorProfileId` (Analytics Engine `blob17`) on
+package-app units next to the person's `packageAppVisitorUserId`. Visitor
+attribution keeps the row under that person with `visitor_profile_id`, so the
+publisher's Visitors view counts one visitor and names the profiles that acted
+for them.
+
 APP_LOADER package-app isolates record UWD (`dynamic_worker_day`) when the
 worker id is stable (`app_fetch` / `app_realtime`). They do not emit
 `dynamic_worker_invoke`. One-off `APP_LOADER.load()` without a hashed id has no
@@ -454,19 +466,22 @@ worker id to claim and does not emit `dynamic_worker_day`.
 `createStableDynamicWorkerId` in `packages/worker/src/mcp/dynamic-worker-id.ts`
 mints the execute-sandbox worker id. The hash is the sandbox-contract version
 (`dynamicWorkerCacheKeyVersion`, bumped only when the executor or identity
-contract changes), the `LOADER` binding name, the acting `userId` and
-`storageContext`, compatibility date/flags, the main module name, and the module
-graph (agent code plus the generated executor harness).
+contract changes), the in-worker runtime security version
+(`dynamicWorkerRuntimeVersion`, bumped only when a security-relevant change must
+evict already-loaded isolates), the `LOADER` binding name, the acting `userId`
+and `storageContext`, compatibility date/flags, the main module name, the
+user-owned modules (`stripKodyRuntimeModules`, omitting Kody runtime modules),
+and a minimal main-module fingerprint (`normalizedCode`, sorted provider names,
+and `shadowGlobalThis`) rather than the generated executor harness text.
 
-Timeout, `allowOutboundFetch`, and the excluded fetch hostname are baked into
-that harness text, so they are not hashed again. Execute `params`,
-`packageContext`, live MCP connect/tool metadata, and the unstamped
+Execute `params`, `packageContext`, `timeoutMs`, `timeoutMessage`,
+`excludedHostname`, live MCP connect/tool metadata, and the unstamped
 `packageSecrets` binding (present only when that evaluate's package id is set)
 arrive on `evaluate` RPC and are not part of the key: the same user and module
 graph reuse one isolate when only those per-call values change. Deploy SHA
 (`APP_COMMIT_SHA`), email, and other request-only `gatewayProps` fields are also
-omitted, so a parent deploy remints ids only when the harness or module graph
-actually changes.
+omitted, so ordinary harness/runtime deploys keep warm isolates alive until
+`dynamicWorkerRuntimeVersion` or `dynamicWorkerCacheKeyVersion` is bumped.
 
 `userId` and `storageContext` stay in the key because `LOADER.get` reuses the
 first factory's WorkerCode for a given id, including the `KodyFetchGateway`
@@ -733,7 +748,7 @@ Guarantees and rules:
 5. **Do not change behavior.** No new throws, no altered return values, no added
    latency beyond the awaited write (use `ctx.waitUntil` in DOs if needed).
 6. **Test it.** Pick the flavor with the
-   [test flavor decision matrix](../testing-principles.md#test-flavor-decision-matrix).
+   [test flavor decision matrix](../test-runners.md#test-flavor-decision-matrix).
    In `*.node.test.ts`, spy on the helper:
 
    ```ts
@@ -808,23 +823,32 @@ Production dataset `kody_mcp_search_events` (preview:
 `kody_mcp_search_events_preview`). Binding `MCP_SEARCH_EVENTS` on origin and
 platform (where MCP search runs). Schema:
 
-| Field     | Value                                     |
-| --------- | ----------------------------------------- |
-| `index1`  | `mcp_search` (shared sampling population) |
-| `blob1`   | `success` or `failure`                    |
-| `blob2`   | `list`, `entity`, or `entity-batch`       |
-| `blob3`   | intent task name, or empty                |
-| `blob4`   | `trimmed` or `intact`                     |
-| `blob5`   | `offline` or `online`                     |
-| `double1` | `durationMs`                              |
-| `double2` | `unaccountedMs`                           |
-| `double3` | `loadAndRankMs`                           |
-| `double4` | `waitingItemsMs`                          |
-| `double5` | `memoryEnrichmentMs`                      |
-| `double6` | `rowAndRegistryLoadMs`                    |
-| `double7` | reserved (always -1)                      |
-| `double8` | intent confidence (`-1` when unknown)     |
-| `double9` | `trimmedMatchCount`                       |
+| Field                 | Value                                                                                                                                                                  |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `index1`              | `mcp_search` (shared sampling population)                                                                                                                              |
+| `blob1`               | `success` or `failure`                                                                                                                                                 |
+| `blob2`               | `list`, `entity`, or `entity-batch`                                                                                                                                    |
+| `blob3`               | intent task name, or empty                                                                                                                                             |
+| `blob4`               | `trimmed` or `intact`                                                                                                                                                  |
+| `blob5`               | `offline` or `online`                                                                                                                                                  |
+| `blob6`               | `search-confident-match-detail` cohort (`confident-match-detail:on`/`off`, or `n/a`)                                                                                   |
+| `blob7`               | `jevOutcome` (or empty)                                                                                                                                                |
+| `blob8`               | `jevErrorReason` (or empty)                                                                                                                                            |
+| `blob9`               | `followup` for a follow-up `search({ entity })` in the same conversation, or empty                                                                                     |
+| `double1`             | `durationMs`                                                                                                                                                           |
+| `double2`             | `unaccountedMs`                                                                                                                                                        |
+| `double3`             | `loadAndRankMs`                                                                                                                                                        |
+| `double4`             | `waitingItemsMs`                                                                                                                                                       |
+| `double5`             | `memoryEnrichmentMs`                                                                                                                                                   |
+| `double6`             | `rowAndRegistryLoadMs`                                                                                                                                                 |
+| `double7`             | reserved (always -1)                                                                                                                                                   |
+| `double8`             | intent confidence (`-1` when unknown)                                                                                                                                  |
+| `double9`             | `trimmedMatchCount`                                                                                                                                                    |
+| `double10`–`double18` | Jev counts, mean confidence, duration, top-1 type code, AI call count, and token counts (`-1` if absent)                                                               |
+| `double19`            | running per-session search call count (`0` before a conversation's first ranked search, and on non-ranked list calls such as domain browse and exact package identity) |
+
+Session-level cohort and follow-up lookup tracking (`blob6`, `blob9`,
+`double19`) lives in `packages/worker/src/mcp/tools/search-session-metrics.ts`.
 
 No user, query, conversation, or request identity. Recording is a no-op without
 the binding. Query with `_sample_interval` weights:
@@ -839,6 +863,14 @@ SELECT
 FROM kody_mcp_search_events
 WHERE timestamp > NOW() - INTERVAL '1' HOUR
 ```
+
+## Recap rollups
+
+Long-term monthly activity summaries per person and per org
+(`recap_monthly_rollups` in D1, hourly `RECAP_ARCHIVE` in R2, and `RECAP_EVENTS`
+in Analytics Engine) are kept separate from billing `usage_rollups`. See
+[Recap rollups](./recap-rollups.md) for storage, event chokepoints, rollup
+fields, the hourly `recap_rollups` lane, and account deletion/export rules.
 
 ## Onboarding funnel
 
@@ -1010,6 +1042,23 @@ GROUP BY username, package, disposition
   stays `alerted` until two consecutive healthy hours (rate under 5% or errors
   under 5) or 24h of inactivity. See
   [Admin events](../../guides/admin-events.md#fleetpackageownererrorspike-admins).
+- **D1 replica reads** (every 5 minutes, `d1_replica_read_alert`): counts
+  replica reads, primary retries, 5xx answers, and document route 500s from
+  `D1_REPLICA_READ_EVENTS` over the last 15 minutes. Fans
+  `d1.replica_reads.alert` (with a ready factory card) when retries exceed 1% of
+  at least 200 reads, reach 50, or 3 document routes fail; one incident key per
+  sustained spike and a 60-minute cooldown in `ops-alert:d1-replica-reads:v1`.
+  See [Admin events](../../guides/admin-events.md#d1replica_readsalert-admins).
+- **APP_DB storage**: Read total D1 file size and the largest tables on demand
+  with `adminAppDbStorageReport`. See
+  [Storage measurement](#storage-measurement) for how the report measures size
+  and when it alerts.
+- **Vectorize accounts** (hourly, `vectorize_account_alert`): counts live person
+  accounts (`adminUserList.total`, one Vectorize namespace each) and files an
+  `ops.alert` card (`vectorize_accounts`) at 2,500 (P2 warning) and 5,000 (P1,
+  start the split), at most weekly per level. A failed upsert with a
+  namespace-limit error files `vectorize_namespace_limit`. See
+  [decision 0047](../decisions/0047-vectorize-per-user-namespaces-until-5k-users.md#switch-on-runbook).
 - **Fleet users affected** (every 15 minutes, `fleet_users_affected_alert`):
   distinct actors with ≥1 errored package-runtime event vs active actors in the
   window, compared to a trailing 7-day median of 15-minute samples. Elevates
@@ -1019,6 +1068,17 @@ GROUP BY username, package, disposition
   `ops-alert:fleet-users-affected:v1` plus history
   `ops-alert:fleet-users-affected:history:v1`. See
   [Admin events](../../guides/admin-events.md#fleetusersaffectedelevated--fleetusersaffectedresolved-admins).
+
+### Storage measurement
+
+[`readAppDbStorageReport`](../../../packages/worker/src/app-db-storage.ts) reads
+the total from D1's `meta.size_after`. Table sizes come from `dbstat`; if D1
+refuses it, the report estimates sizes from sampled row lengths.
+
+The `app_db_storage_alert` scan runs hourly at minute 30 and files an
+`ops.alert` factory card at 2 GB and 4 GB, with a cooldown per threshold. Only
+the total drives alerts. The 4 GB threshold leaves 500 MB before the
+[disaster recovery size limit](../disaster-recovery/architecture.md).
 
 ## Usage campaign
 
@@ -1085,15 +1145,15 @@ sends in the same state. The send ledger claim is `INSERT OR IGNORE` on
 unsubscribe-token minting fails (no footerless campaign mail). A lost claim race
 does not persist a stale `send_count`. Kit is not part of this machine.
 
-Campaign mail is the only surface gated by the **Kody tips** preference
-(`user_tips_email_opt_outs`). Each campaign send includes an “Unsubscribe from
-tips” footer and RFC `List-Unsubscribe` / `List-Unsubscribe-Post` one-click
-headers. The signed `/unsubscribe/tips` route sets that stamp; transactional
-verify, billing, and error-rate mail is never suppressed. Distinct inbound
-client counts come from `loadInboundMcpConnectionState`. A failed grant listing
-does not treat the count as 0: packaged users without Activated history hold
-`PackagedSingleClient` and persist without sending, so a later successful
-listing stays a seed instead of an event backfill. A failed execute-rollup read
-does not treat depth as 0: the same packaged row persists without sending, so a
-later successful read can still become Activated silence instead of second-agent
-mail.
+Campaign mail is gated by each tips kind's Email preference in
+`notification_preferences` (see [Notifications](./notifications.md)). Each
+campaign send includes an “Unsubscribe from tips” footer and RFC
+`List-Unsubscribe` / `List-Unsubscribe-Post` one-click headers. The signed
+`/unsubscribe/tips` route turns every tips kind's Email off; other mail follows
+its own notification kind. Distinct inbound client counts come from
+`loadInboundMcpConnectionState`. A failed grant listing does not treat the count
+as 0: packaged users without Activated history hold `PackagedSingleClient` and
+persist without sending, so a later successful listing stays a seed instead of
+an event backfill. A failed execute-rollup read does not treat depth as 0: the
+same packaged row persists without sending, so a later successful read can still
+become Activated silence instead of second-agent mail.

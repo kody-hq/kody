@@ -9,7 +9,7 @@ import { SiteLink } from '../components/site-link.tsx'
 import {
 	type ReactNode,
 	type FormEvent,
-	useEffect,
+	useCallback,
 	useRef,
 	useState,
 } from 'react'
@@ -49,20 +49,16 @@ import {
 	renderLoginFields,
 } from './connect-credential-login-fields.tsx'
 import {
-	renderKindList,
+	renderKindChooser,
 	renderMatches,
 	PackageAccessField,
 } from './connect-credential-parts.tsx'
 import {
 	type CredentialKind,
 	type CredentialListItem,
-	credentialKinds,
 	parseCredentialCreateQuery,
 } from '#universal/credential-contracts.ts'
-import {
-	type AccountCredentialsResponse,
-	credentialKindLabel,
-} from '#universal/credentials-list.ts'
+import type { AccountCredentialsResponse } from '#universal/credentials-list.ts'
 import { orgResourcePath, orgSlugFromPathname } from '#universal/org-pages.ts'
 import {
 	cardCss,
@@ -155,9 +151,13 @@ export function ConnectCredentialRoute({
 	const [message, setMessage] = useState<string | null>(null)
 	const [manual, setManual] = useState(false)
 	const manualFormRef = useRef<HTMLElement>(null)
-	useEffect(() => {
-		if (manual) manualFormRef.current?.focus({ preventScroll: true })
-	}, [manual])
+	const manualFormFocusRef = useCallback(
+		(node: HTMLElement | null) => {
+			manualFormRef.current = node
+			if (node && manual) node.focus({ preventScroll: true })
+		},
+		[manual],
+	)
 	const capture = useSubmitterScope()
 	const mutation = useCredentialMutation(
 		{ orgSlug: data.orgSlug },
@@ -586,7 +586,6 @@ export function ConnectCredentialRoute({
 	const orgSlug = data?.orgSlug ?? ''
 	const selected = query.kind ?? 'secret'
 	const agentFirst = !manual && credentialCreateShowsAgentFirst(search)
-	const kinds = query.kindLocked && selected ? [selected] : credentialKinds
 	const matches = data ? findMatchingCredentials(data.credentials, query) : []
 	const packages = data?.packages ?? []
 	const existing = findExistingOrgKey(
@@ -635,7 +634,7 @@ export function ConnectCredentialRoute({
 						action="Creating in"
 						slug={orgSlug}
 						personal={!data?.teamOrg}
-						detail="This credential will belong to this workspace and run as it. Credentials cannot be moved between workspaces — reconnect under the right one instead. Local compute is separate from which workspace owns the credential."
+						detail="This credential will belong to this workspace and run as it. Credentials cannot be moved between workspaces. Reconnect under the right one instead. Local compute is separate from which workspace owns the credential."
 					/>
 				) : null}
 
@@ -683,24 +682,12 @@ export function ConnectCredentialRoute({
 				) : (
 					<>
 						<section
-							ref={manualFormRef}
+							ref={manualFormFocusRef}
 							tabIndex={-1}
 							aria-label="Credential kind"
 							css={{ display: 'grid', gap: spacing.sm, outline: 'none' }}
 						>
-							{query.kindLocked && selected ? (
-								<p css={mutedCss}>
-									This link asks for a {credentialKindLabel(selected)}{' '}
-									credential.
-								</p>
-							) : (
-								<p css={mutedCss}>
-									{query.kind
-										? 'Suggested by the link. Pick another kind if it fits better.'
-										: 'A key fits most credentials. Pick another kind if it fits better.'}
-								</p>
-							)}
-							{renderKindList({ kinds, selected, href })}
+							{renderKindChooser({ query, href })}
 						</section>
 
 						{renderKindBody({

@@ -24,6 +24,10 @@ import {
 } from '#worker/repo/package-check-upload.ts'
 import { requestLineage } from '#worker/request-context/request-context.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export { packageCheckMaxFiles } from '#worker/repo/package-check-upload.ts'
 
@@ -75,7 +79,7 @@ export const packageCheckCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'package:read',
 		description:
-			'Dry-run a git-push publish on an uploaded package tree without saving, pushing, or publishing anything. Upload the tree first (`POST /v1/packages/check-uploads`, see packageCheckUploadCreate), then pass its `upload_id`. The check always runs as a durable workflow, never in the calling request: this returns `{ status: "dispatched", workflow_id }` right away. Poll packageRunResult({ workflow_id }) until its `status` is terminal (its `progress` shows the current phase and artifact chunk counts); the same answer then carries the result. Cancel with workflowRunCancel. The tree goes through what a git-push publish does after its clone, in the same throwaway isolates: `.kodyignore`, the checked-out tree cap, the same checks with the same options (manifest, credential stamp gate, docs, skills, dependencies, typecheck, lint), then every published artifact built the way the publish rebuild builds it (same targets, per-isolate batches, and waves), saving nothing. Not run: cloning the pushed commit from Artifacts. In the result, `ok: false` means publish would refuse this tree with the same messages in `checks`. A run that ends errored hit a Kody infrastructure failure, not a package problem. Calling again with the same upload while its run is active returns that run. `kody dev check` calls this.',
+			'Dry-run a git-push publish on an uploaded package tree without saving, pushing, or publishing anything. Upload the tree first (`POST /v1/packages/check-uploads`, see packageCheckUploadCreate), then pass its `upload_id`. The check always runs as a durable workflow, never in the calling request: this returns `{ status: "dispatched", workflow_id }` right away. Poll packageRunResult({ workflow_id }) until its `status` is terminal (its `progress` shows the current phase and artifact chunk counts); the same answer then carries the result. Cancel with workflowRunCancel. The tree goes through what a git-push publish does after its clone, in the same throwaway isolates: `.kodyignore`, the checked-out tree cap, the same checks with the same options (manifest, credential stamp gate, docs, skills, dependencies, typecheck, lint), then every published artifact built the way the publish rebuild builds it (same targets, per-isolate batches, and waves), saving nothing. Not run: cloning the pushed commit from Artifacts, which downloads every tracked file at the commit before `.kodyignore` applies and has its own 20 MiB clone limit. In the result, `ok: false` means publish would refuse this tree with the same messages in `checks`. A run that ends errored hit a Kody infrastructure failure, not a package problem. Calling again with the same upload while its run is active returns that run. `kody dev check` calls this.',
 		keywords: [
 			'package',
 			'check',
@@ -90,7 +94,12 @@ export const packageCheckCapability = defineDomainCapability(
 		readOnly: true,
 		idempotent: true,
 		destructive: false,
-		inputSchema: z.object({
+		// Loose on purpose: an old CLI sends the inline tree with fields this
+		// schema no longer names, and must get `upgrade_required`, not an
+		// unknown field error.
+		// Remove when: no `upgrade_required` responses appear in API logs for 4
+		// consecutive weeks (docs/contributing/planned-breaking-changes.md).
+		inputSchema: z.looseObject({
 			upload_id: z
 				.string()
 				.optional()
@@ -130,9 +139,13 @@ export const packageCheckCapability = defineDomainCapability(
 				user,
 				request,
 			})
-			// The key embeds the owner, so only the uploading account finds it.
-			const upload = await ctx.env.REPO_SESSION_BLOBS.head(
-				packageCheckUploadKey(owner.ownerUserId, args.upload_id),
+			// Stage and read the tree under the same resolved workspace owner.
+			const upload = await withDeadline(
+				{ label: 'repo_session_blobs.head', timeoutMs: outboundTimeoutMs.r2 },
+				() =>
+					ctx.env.REPO_SESSION_BLOBS.head(
+						packageCheckUploadKey(owner.ownerUserId, args.upload_id!),
+					),
 			)
 			if (!upload) {
 				throw new McpCallerError(

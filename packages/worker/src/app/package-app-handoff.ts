@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	base64UrlToBytes,
 	bytesToBase64Url,
@@ -156,7 +157,8 @@ export async function consumePackageAppHandoffToken(input: {
 			base64UrlToBytes(signature),
 			signedMessage(payload),
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('consume-package-app-handoff-token-verify', error)
 		console.warn('Package app handoff rejected.', { reason: 'signature' })
 		return null
 	}

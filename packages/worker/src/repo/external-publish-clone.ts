@@ -1,4 +1,11 @@
+import {
+	isGitObjectNotFoundError,
+	isMissingFileError,
+} from './isomorphic-git-fs.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { shellQuote } from '#worker/identity/git-author-identity.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { bytesToSnapshotString } from '#universal/package-file-media.ts'
 import {
 	buildArtifactsGitAuth,
@@ -14,9 +21,19 @@ import {
 	kodyIgnoreFilePath,
 } from './kodyignore.ts'
 import { loadIsomorphicGit } from './isomorphic-git-lazy.ts'
+import {
+	createUploadPackScanner,
+	publishCloneLimitPhrase,
+	type TrackedFileSize,
+} from './publish-clone-pack-scan.ts'
+import { formatBytes, formatHintList } from './publish-size-hints.ts'
 import type { RepoPublishWorkspace } from './external-publish.ts'
 import type { PublishGitNoteFileSystem } from './publish-git-notes.ts'
 import { unknownRequestedCommitError } from './requested-commit-error.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Clone / checkout for `packagePublishExternalPush` must not use the
@@ -39,6 +56,17 @@ const fullHistoryDepth = 2_147_483_647
  * message instead of buffering a tree that will OOM the isolate.
  */
 export const externalPublishSnapshotMaxTotalBytes = 32 * 1024 * 1024
+
+/**
+ * isomorphic-git holds several copies of the pack while it indexes a clone,
+ * so a pack much past this resets the isolate before checkout. The clone
+ * stops receiving data at this limit. The
+ * {@link createUploadPackScanner} can read farther to collect file-size hints.
+ */
+export const externalPublishCloneMaxResponseBytes = 20 * 1024 * 1024
+/** Bytes read past the clone limit to finish listing tracked file sizes. */
+const cloneSizeScanMaxBytes = 128 * 1024 * 1024
+const largestFileHintCount = 6
 
 export type ExternalPublishCloneResult = {
 	workspace: RepoPublishWorkspace
@@ -70,22 +98,81 @@ export function buildExternalPublishSnapshotTooLargeMessage(input: {
 	totalBytes: number
 	limitBytes: number
 	fileCount: number
+	largest?: Array<TrackedFileSize>
 }) {
 	const totalMiB = (input.totalBytes / (1024 * 1024)).toFixed(1)
 	const limitMiB = (input.limitBytes / (1024 * 1024)).toFixed(0)
+	const largest = input.largest?.length
+		? ` The largest files in it: ${formatHintList(input.largest)}.`
+		: ''
 	return (
 		`packagePublishExternalPush refused to materialize this package tip: ` +
 		`the checked-out tree is ${totalMiB} MiB across ${input.fileCount} file(s), ` +
 		`over the ${limitMiB} MiB publish snapshot limit (same ceiling as Artifacts ` +
-		`packs). Shrink the package source or move large assets out of the ` +
-		`published tree, then push and publish again.`
+		`packs).${largest} List files publish does not need in \`.kodyignore\` ` +
+		`next to package.json, or remove them from git, then push and publish again.`
 	)
 }
 
-export function isExternalPublishSnapshotTooLargeMessage(message: string) {
+export function buildExternalPublishCloneTooLargeMessage(input: {
+	branch: string
+	commit: string
+	responseBytes: number
+	limitBytes: number
+	largest: Array<TrackedFileSize>
+}) {
+	const largest = input.largest.length
+		? ` Large tracked files in the download: ${formatHintList(input.largest)}.`
+		: ''
 	return (
-		message.includes('packagePublishExternalPush refused to materialize') &&
-		message.includes('publish snapshot limit')
+		`packagePublishExternalPush stopped cloning ${input.branch} for commit ` +
+		`${input.commit.slice(0, 7)}: the tracked files at the tip of ${input.branch} ` +
+		`download as more than ${formatBytes(input.responseBytes)}, ` +
+		`${publishCloneLimitPhrase} of ${formatBytes(input.limitBytes)}. The clone ` +
+		`downloads every file git tracks at the branch tip, and \`.kodyignore\` applies ` +
+		`only after the clone, so remove large files from git to shrink it.${largest} ` +
+		`List the largest tracked files on ${input.branch} with ` +
+		`\`git ls-tree -r -l ${shellQuote(input.branch)} | sort -k4 -n | tail\`. ` +
+		`Run \`git rm --cached <path>\` for files the package does not need, add them ` +
+		`to \`.gitignore\`, and host large media outside the repo, then push and ` +
+		`publish again.`
+	)
+}
+
+async function describeUnreadableCloneFile(input: {
+	filesystem: PublishGitNoteFileSystem
+	dirPrefix: string
+	relative: string
+	absolute: string
+}) {
+	let target: string
+	try {
+		if ((await input.filesystem.lstat(input.absolute)).type !== 'symlink') {
+			return null
+		}
+		target = await input.filesystem.readlink(input.absolute)
+	} catch (error) {
+		reportHandledError('describe-unreadable-clone-file-readlink', error)
+		return null
+	}
+	const resolved = new URL(target, `file://${input.absolute}`).pathname
+	const where = !resolved.startsWith(`${input.dirPrefix}/`)
+		? 'outside the repo'
+		: (
+					await input.filesystem.stat(resolved).catch((error: unknown) => {
+						if (!isMissingFileError(error)) {
+							reportHandledError('describe-unreadable-clone-file-stat', error)
+						}
+						return null
+					})
+			  )?.type === 'directory'
+			? 'a directory (publish snapshots files, not linked folders)'
+			: 'missing from the commit (publish clones only files git tracks)'
+	return new McpCallerError(
+		`Tracked symlink \`${input.relative}\` points to \`${target}\`, which is ` +
+			`${where}. Commit the files it points to in its place, remove the ` +
+			`symlink from git, or list it in \`.kodyignore\` next to package.json, ` +
+			`then push and publish again.`,
 	)
 }
 
@@ -99,6 +186,7 @@ async function collectPublishWorkspaceFiles(input: {
 	filesystem: PublishGitNoteFileSystem
 	dir: string
 	listFiles: () => Promise<Array<string>>
+	trackedFileSizes: Array<TrackedFileSize>
 	sourceRoot?: string
 	maxTotalBytes?: number
 }) {
@@ -134,17 +222,29 @@ async function collectPublishWorkspaceFiles(input: {
 			// U+FFFD (PNG `0x89` → `0xFD`), which then poisons `/_assets`.
 			bytes = await input.filesystem.readFileBytes(absolute)
 		} catch {
-			throw new Error(
-				`Failed to read published clone file "${absolute}" while refreshing the source snapshot.`,
+			throw (
+				(await describeUnreadableCloneFile({
+					filesystem: input.filesystem,
+					dirPrefix,
+					relative,
+					absolute,
+				})) ??
+				new Error(
+					`Failed to read published clone file "${absolute}" while refreshing the source snapshot.`,
+				)
 			)
 		}
 		totalBytes += bytes.byteLength
+		// The owner's package is too big: a caller refusal, not a platform fault.
 		if (totalBytes > maxTotalBytes) {
-			throw new Error(
+			throw new McpCallerError(
 				buildExternalPublishSnapshotTooLargeMessage({
 					totalBytes,
 					limitBytes: maxTotalBytes,
 					fileCount: Object.keys(files).length + 1,
+					largest: input.trackedFileSizes
+						.filter((file) => ignoredPath?.(file.path) == null)
+						.slice(0, largestFileHintCount),
 				}),
 			)
 		}
@@ -159,7 +259,10 @@ async function readOptionalText(
 ) {
 	try {
 		return await filesystem.readFile(path)
-	} catch {
+	} catch (error) {
+		if (!isMissingFileError(error)) {
+			reportHandledError('read-optional-text-read', error)
+		}
 		return null
 	}
 }
@@ -176,8 +279,9 @@ function buildPublishWorkspaceFromCheckout(input: {
 			const absolute = normalizePublishPath(path)
 			try {
 				return await input.filesystem.readFile(absolute)
-			} catch {
-				return null
+			} catch (error) {
+				if (isMissingFileError(error)) return null
+				throw error
 			}
 		},
 		// readFile UTF-8-decodes binaries lossily; size limits need real bytes.
@@ -185,7 +289,10 @@ function buildPublishWorkspaceFromCheckout(input: {
 			try {
 				const stats = await input.filesystem.stat(normalizePublishPath(path))
 				return { size: stats.size }
-			} catch {
+			} catch (error) {
+				if (!isMissingFileError(error)) {
+					reportHandledError('publish-workspace-stat', error)
+				}
 				return null
 			}
 		},
@@ -235,6 +342,7 @@ function buildPublishWorkspaceFromCheckout(input: {
 	}
 }
 
+/** Clone and check out a publish commit in an ephemeral, in-memory workspace. */
 export async function cloneExternalPublishWorkspace(input: {
 	remote: string
 	token: string
@@ -247,15 +355,57 @@ export async function cloneExternalPublishWorkspace(input: {
 		token: input.token,
 	})
 	const dir = externalPublishWorkspaceDir
-	const { git, http } = await loadIsomorphicGit()
+	const { git, http, Inflate } = await loadIsomorphicGit()
 
 	let workspace: ReturnType<typeof createEphemeralGitWorkspace>
+	let cloneRefusal: McpCallerError | null = null
+	let trackedFileSizes: Array<TrackedFileSize> = []
 	try {
 		workspace = await runArtifactsGitWithRetry(async () => {
 			const next = createEphemeralGitWorkspace()
+			const scanner = createUploadPackScanner({ Inflate })
+			const scanningHttp: typeof http = {
+				async request(request) {
+					const response = await http.request(request)
+					const body = response.body
+					if (
+						!body ||
+						!new URL(request.url).pathname.endsWith('/git-upload-pack')
+					) {
+						return response
+					}
+					// One pass over the body: on Workers it is the response
+					// ReadableStream, and a second `for await` asks it for another
+					// reader while the first still holds the lock.
+					response.body = (async function* () {
+						for await (const chunk of body) {
+							scanner.push(chunk)
+							if (scanner.responseBytes > cloneSizeScanMaxBytes) break
+							if (
+								scanner.responseBytes <= externalPublishCloneMaxResponseBytes
+							) {
+								yield chunk
+							}
+						}
+						if (scanner.responseBytes > externalPublishCloneMaxResponseBytes) {
+							cloneRefusal = new McpCallerError(
+								buildExternalPublishCloneTooLargeMessage({
+									branch: input.branch,
+									commit: input.checkoutCommit,
+									responseBytes: externalPublishCloneMaxResponseBytes,
+									limitBytes: externalPublishCloneMaxResponseBytes,
+									largest: scanner.largestFiles(largestFileHintCount),
+								}),
+							)
+							throw cloneRefusal
+						}
+					})()
+					return response
+				},
+			}
 			await git.clone({
 				fs: next.fs,
-				http,
+				http: scanningHttp,
 				dir,
 				url: authenticatedRemote,
 				ref: input.branch,
@@ -267,9 +417,11 @@ export async function cloneExternalPublishWorkspace(input: {
 					return auth
 				},
 			})
+			trackedFileSizes = scanner.largestFiles(Number.POSITIVE_INFINITY)
 			return next
 		})
 	} catch (error) {
+		if (cloneRefusal) throw cloneRefusal
 		throw wrapArtifactsGitHttpError({
 			operation: 'git clone',
 			remote: input.remote,
@@ -281,7 +433,13 @@ export async function cloneExternalPublishWorkspace(input: {
 	const isShallow = async () => {
 		try {
 			return (await workspace.filesystem.readFile(shallowFile)).trim() !== ''
-		} catch {
+		} catch (error) {
+			if (!isMissingFileError(error)) {
+				reportHandledError(
+					'clone-external-publish-workspace-read-shallow',
+					error,
+				)
+			}
 			return false
 		}
 	}
@@ -299,18 +457,22 @@ export async function cloneExternalPublishWorkspace(input: {
 		try {
 			await runArtifactsGitWithRetry(
 				async () =>
-					await git.fetch({
-						fs: workspace.fs,
-						http,
-						dir,
-						url: authenticatedRemote,
-						ref: input.branch,
-						singleBranch: true,
-						depth: fetchedDepth,
-						onAuth() {
-							return auth
-						},
-					}),
+					await withDeadline(
+						{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+						() =>
+							git.fetch({
+								fs: workspace.fs,
+								http,
+								dir,
+								url: authenticatedRemote,
+								ref: input.branch,
+								singleBranch: true,
+								depth: fetchedDepth,
+								onAuth() {
+									return auth
+								},
+							}),
+					),
 			)
 		} catch (error) {
 			throw wrapArtifactsGitHttpError({
@@ -325,7 +487,13 @@ export async function cloneExternalPublishWorkspace(input: {
 		try {
 			await git.readCommit({ fs: workspace.fs, dir, oid })
 			return true
-		} catch {
+		} catch (error) {
+			if (!isGitObjectNotFoundError(error)) {
+				reportHandledError(
+					'clone-external-publish-workspace-read-commit',
+					error,
+				)
+			}
 			return false
 		}
 	}
@@ -401,6 +569,7 @@ export async function cloneExternalPublishWorkspace(input: {
 				filesystem: workspace.filesystem,
 				dir,
 				listFiles,
+				trackedFileSizes,
 				...(options?.sourceRoot !== undefined
 					? { sourceRoot: options.sourceRoot }
 					: {}),
@@ -411,8 +580,11 @@ export async function cloneExternalPublishWorkspace(input: {
 			await listFiles()
 			try {
 				await workspace.filesystem.rm(`${dir}/.git`, { recursive: true })
-			} catch {
+			} catch (error) {
 				// Best effort: missing `.git` after a prior release is fine.
+				if (!isMissingFileError(error)) {
+					reportHandledError('release-git-objects-remove', error)
+				}
 			}
 		},
 		isAncestorCommit: async ({ ancestor, descendant }) => {

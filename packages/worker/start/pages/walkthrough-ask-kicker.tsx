@@ -11,6 +11,7 @@ import {
 	type WalkthroughHostPick,
 	type WalkthroughHostSlot,
 } from '#universal/walkthrough-hosts.ts'
+import { spacing } from '#universal/styles/tokens.ts'
 
 export function renderWalkthroughPackageTitle(hosts?: WalkthroughHostPick) {
 	if (!hosts) return 'What the agent wrote'
@@ -131,7 +132,7 @@ const titleMarkCss = {
 const kickerHostCss = {
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '0.3em',
+	gap: spacing.xs,
 	whiteSpace: 'nowrap' as const,
 	verticalAlign: '-0.12em' as const,
 } satisfies CSSObject

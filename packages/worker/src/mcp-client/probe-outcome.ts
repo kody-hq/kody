@@ -10,7 +10,7 @@
  * not era evidence. `-32022` (UnsupportedProtocolVersion) is a version
  * mismatch, not a 2025 verdict — retry a mutual modern version, do not fall
  * back to `initialize`. Fall back only when the server is actually 2025-era
- * (`-32601` MethodNotFound).
+ * (`-32601` MethodNotFound), or when an HTTP probe gets no reply at all.
  */
 
 import {
@@ -53,6 +53,7 @@ export function classifyOutboundMcpProbeSignal(input: {
  * A stored `server_options` blob is not a probe. Client 2.0 persists a 2025
  * session after HeaderMismatch fallback; that is not confirmed-legacy
  * evidence, so restore must re-probe.
+ * Remove when: MCP protocol metrics show no 2025-era lane traffic.
  */
 export function classifyPersistedMcpSession(input: {
 	discoverResult?: unknown
@@ -73,4 +74,20 @@ export function shouldPersistLegacyMcpSession(
 	signal: OutboundMcpProbeSignal,
 ): boolean {
 	return signal.kind === 'legacy'
+}
+
+const silentHttpProbeMessagePrefix = 'Version negotiation probe timed out'
+
+/**
+ * Client 2.x treats a silent stdio probe as a 2025 server but rejects a
+ * silent HTTP probe with a RequestTimeout. Many 2025 Streamable HTTP servers
+ * accept an authenticated POST and never answer the unknown
+ * `server/discover`, so silence here means "try `initialize`", as on stdio.
+ * A 401/403 answers fast and is never silence.
+ */
+export function isSilentMcpVersionProbe(connectError: unknown): boolean {
+	return (
+		typeof connectError === 'string' &&
+		connectError.startsWith(silentHttpProbeMessagePrefix)
+	)
 }

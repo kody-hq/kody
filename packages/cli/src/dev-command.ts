@@ -166,6 +166,8 @@ export async function runDevServe(input: {
 		manifest: Awaited<ReturnType<typeof loadPackageManifest>>,
 		/** Port the app will be served on; local Kody builds its origin from it. */
 		packageAppPort: number,
+		/** Dev events from the local workers (their `console.error` lines). */
+		onEvent: (event: DevEvent) => void,
 	) => Promise<{
 		upstream: LocalKodyUpstream
 		close: () => Promise<void>
@@ -200,6 +202,9 @@ export async function runDevServe(input: {
 		: (event: DevEvent) => writeDevEvent(input.io, event)
 	let registered = false
 	let server: Awaited<ReturnType<typeof startPackageAppDev>>
+	// Until the dev server is up, local Kody events go straight to the terminal;
+	// after that they also land in its status for `kody app check` to read.
+	let localKodyEvent = onEvent
 	// Local Kody is configured with the app's origin, so the port is settled
 	// before it starts and the dev server then binds exactly that port.
 	const localKodyPort = input.startLocalKody
@@ -211,7 +216,9 @@ export async function runDevServe(input: {
 		: undefined
 	const localKody =
 		input.startLocalKody && localKodyPort !== undefined
-			? await input.startLocalKody(manifest, localKodyPort)
+			? await input.startLocalKody(manifest, localKodyPort, (event) =>
+					localKodyEvent(event),
+				)
 			: null
 	try {
 		server = await startPackageAppDev({
@@ -253,11 +260,13 @@ export async function runDevServe(input: {
 					basePath: appBasePath,
 					target: input.target,
 					root: manifest.root,
+					...(input.auth.org ? { org: input.auth.org } : {}),
 					...(localKody?.api ? { localKody: localKody.api } : {}),
 				})
 				registered = true
 			},
 		})
+		localKodyEvent = server.emit
 	} catch (error) {
 		if (registered) {
 			await removeDevRegistration(
@@ -1016,6 +1025,9 @@ export function parsePackageCheckResult(value: unknown): PackageCheckResult {
  * tree publish will not have. Soft-suggests `.kody/mocks.ts` when credentialed
  * fetch is detected. `offline` skips the server checks and says so.
  */
+const devCheckAppCheckHint =
+	'Run `kody app check` while you develop to see your app on desktop and mobile, in light and dark, then fix what it shows.'
+
 export async function runDevCheck(input: {
 	target: KodyTarget
 	cwd?: string
@@ -1234,6 +1246,8 @@ export async function runDevCheck(input: {
 	}
 
 	const failed = checks.filter((check) => !check.ok)
+	// Optional and never counted as a check: it only recommends the browser check.
+	const appCheckHint = manifest.app?.entry ? devCheckAppCheckHint : null
 	if (input.json) {
 		input.io.stdout(
 			`${JSON.stringify(
@@ -1248,6 +1262,7 @@ export async function runDevCheck(input: {
 								ok: publishChecksOk,
 								...(publishChecksError ? { error: publishChecksError } : {}),
 							},
+					...(appCheckHint ? { hints: [appCheckHint] } : {}),
 					...(credentialSignals.length > 0
 						? {
 								credentialedFetch: {
@@ -1278,6 +1293,7 @@ export async function runDevCheck(input: {
 				? `kody dev check passed (${checks.length} checks, target ${input.target})\n`
 				: `kody dev check failed: ${failed.length}/${checks.length}\n`,
 		)
+		if (appCheckHint) input.io.stdout(`Tip: ${appCheckHint}\n`)
 	}
 	return failed.length === 0 ? 0 : 1
 }
@@ -1309,9 +1325,7 @@ async function runPackageModuleOnce(input: {
 }): Promise<number> {
 	const packageContext = buildLocalPackageContext({
 		kodyId: input.manifest.kodyId,
-		hostedUrl: input.auth.apiUrl.startsWith('http')
-			? 'http://127.0.0.1:0'
-			: 'http://127.0.0.1:0',
+		hostedUrl: 'http://127.0.0.1:0',
 		appBasePath: '',
 	})
 	try {

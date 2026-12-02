@@ -4,6 +4,26 @@ const { mkdtempSync, rmSync, realpathSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { _electron } = require('@playwright/test')
 
+// The screenshot is a CI artifact, not an assertion. Linux CI sometimes fails
+// Page.captureScreenshot on a window that already passed every check.
+async function captureScreenshot(page, path) {
+	rmSync(path, { force: true })
+	for (let attempt = 1; attempt <= 3; attempt++) {
+		try {
+			// A loaded AppImage on a slow arm64 runner has needed more than the
+			// default 30s to paint.
+			await page.screenshot({ path, timeout: 90_000 })
+			return
+		} catch (error) {
+			if (attempt === 3) {
+				console.warn(`desktop smoke: screenshot skipped (${error.message})`)
+				return
+			}
+			await new Promise((done) => setTimeout(done, 500))
+		}
+	}
+}
+
 async function smoke() {
 	const env = { ...process.env }
 	delete env.ELECTRON_RUN_AS_NODE
@@ -27,7 +47,9 @@ async function smoke() {
 			await app.evaluate(({ app }) => app.getPath('userData')),
 			profile,
 		)
-		const page = await app.firstWindow()
+		// The Intel macOS runner can spend most of the default 30s on a cold
+		// Electron start before the first window opens.
+		const page = await app.firstWindow({ timeout: 120_000 })
 		await page.waitForURL('https://kody.codes/**')
 		await page.waitForLoadState('domcontentloaded')
 		const result = await app.evaluate(
@@ -58,7 +80,7 @@ async function smoke() {
 				}
 			},
 		)
-		assert.ok(result.url.startsWith('https://kody.codes/'))
+		assert.equal(new URL(result.url).origin, 'https://kody.codes')
 		assert.equal(result.preferences.nodeIntegration, false)
 		assert.equal(result.preferences.contextIsolation, true)
 		assert.equal(result.preferences.sandbox, true)
@@ -73,7 +95,7 @@ async function smoke() {
 		assert.equal(workflow.running, false)
 		assert.equal(workflow.contextId, null)
 
-		await page.screenshot({ path: 'artifacts/desktop-live.png' })
+		await captureScreenshot(page, 'artifacts/desktop-live.png')
 		console.log(JSON.stringify({ ...result, workflow }, null, 2))
 	} finally {
 		await app.close()

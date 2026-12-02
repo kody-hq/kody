@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 import { resolveModuleBindings } from './module-scope-bindings.ts'
 import {
@@ -32,7 +33,11 @@ export async function moduleSourceHasSecretPlaceholderLiterals(source: string) {
 	try {
 		const literals = await collectExactSecretPlaceholderStringLiterals(source)
 		return literals.length > 0
-	} catch {
+	} catch (error) {
+		reportHandledError(
+			'module-source-has-secret-placeholder-literals-parse',
+			error,
+		)
 		return secretPlaceholderExactPattern.test(source)
 	}
 }
@@ -48,7 +53,11 @@ export async function rewriteLocalExecuteSecretPlaceholderLiterals(
 	let literals: Array<SecretPlaceholderLiteral>
 	try {
 		literals = await collectExactSecretPlaceholderStringLiterals(source)
-	} catch {
+	} catch (error) {
+		reportHandledError(
+			'rewrite-local-execute-secret-placeholder-literals-parse',
+			error,
+		)
 		return { source, rewritten: false }
 	}
 	if (literals.length === 0) return { source, rewritten: false }
@@ -143,7 +152,8 @@ export async function collectTopLevelFetchCollisionNames(
 			}
 		}
 		return names
-	} catch {
+	} catch (error) {
+		reportHandledError('collect-top-level-fetch-collision-names-parse', error)
 		return null
 	}
 }
@@ -190,7 +200,8 @@ async function collectGlobalObjectFetchReads(source: string) {
 	let parsed: ModuleAstNode
 	try {
 		parsed = (await parseModuleSource(source)) as unknown as ModuleAstNode
-	} catch {
+	} catch (error) {
+		reportHandledError('collect-global-object-fetch-reads-parse', error)
 		return null
 	}
 	const bindings = resolveModuleBindings(parsed)

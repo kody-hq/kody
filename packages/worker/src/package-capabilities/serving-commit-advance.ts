@@ -24,6 +24,7 @@ import {
 } from './capability-approvals-repo.ts'
 import {
 	capabilityEntriesWithin,
+	extractAllowedProfileGrants,
 	type CapabilitySet,
 	type CapabilitySetEntry,
 } from './capability-set.ts'
@@ -74,8 +75,22 @@ export async function advanceServingCommit(
 	return result.advanced
 }
 
-/** Runs on the source's serving update queue, including job reconciliation. */
+/**
+ * Runs on the source's serving update queue, which is the only writer of the
+ * source's job rows. The rows are written for a commit only once it serves,
+ * so they never describe a build that was superseded or held before serving.
+ */
 export async function advancePackageServingCommit(
+	input: ServingAdvanceInput,
+): Promise<{ advanced: boolean; packageId?: string; heldPackageId?: string }> {
+	const result = await decideAndAdvance(input)
+	// An earlier commit can serve and fail its job sync just before the commit
+	// that supersedes it is published. The rows still owe that sync.
+	if (!result.advanced) await syncJobsToServingCommit(input)
+	return result
+}
+
+async function decideAndAdvance(
 	input: ServingAdvanceInput,
 ): Promise<{ advanced: boolean; packageId?: string; heldPackageId?: string }> {
 	let decision = await decideServingAdvance(input)
@@ -86,6 +101,17 @@ export async function advancePackageServingCommit(
 			commit: input.commit,
 		})
 		if (held) {
+			// One notice per held commit: a republish of the same commit holds
+			// it again without telling the owners twice.
+			if (!decision.alreadyHeld) {
+				const { notifyOwnersOfHeldPublish } =
+					await import('./held-for-approval-notice.ts')
+				await notifyOwnersOfHeldPublish({
+					env: input.env,
+					ownerUserId: input.userId,
+					packageId: decision.packageId,
+				})
+			}
 			return { advanced: false, heldPackageId: decision.packageId }
 		}
 		// An approval or visibility change landed while deciding: decide again.
@@ -98,13 +124,54 @@ export async function advancePackageServingCommit(
 	}
 }
 
+/**
+ * A carried-forward approval covers the new commit's profile grants too, so
+ * apply them to its profile, which is new when the publisher changed. Both
+ * people must still hold the access live; otherwise calls stay denied and the
+ * owner gets a waiting item when one is (ADR 0104).
+ */
+async function applyCarriedForwardProfileGrants(
+	input: ServingAdvanceInput,
+	carried: {
+		packageId: string
+		approvedByUserId: string
+		allowedGrants?: ReturnType<typeof extractAllowedProfileGrants>
+	},
+) {
+	try {
+		const { applyApprovedPackageAppProfileGrants } =
+			await import('#worker/package-runtime/package-app-profile-publish.ts')
+		const applied = await applyApprovedPackageAppProfileGrants({
+			env: input.env,
+			orgId: input.userId,
+			packageId: carried.packageId,
+			commit: input.commit,
+			approvedByUserId: carried.approvedByUserId,
+			allowedGrants: carried.allowedGrants,
+		})
+		if (applied.status === 'missing' || applied.status === 'unavailable') {
+			console.warn('carried-forward-profile-grants-not-applied', {
+				packageId: carried.packageId,
+				status: applied.status,
+			})
+		}
+	} catch (error) {
+		console.warn('carried-forward-profile-grants-failed', {
+			packageId: carried.packageId,
+			error: error instanceof Error ? error.message : String(error),
+		})
+	}
+}
+
 async function advanceToServing(
 	input: ServingAdvanceInput,
 	decision: Exclude<ServingAdvanceDecision, { hold: true }> | null,
 ): Promise<boolean> {
-	// Jobs switch with the code. A sync that fails throws before the pointer
-	// moves, so the commit is not served and a retry runs the sync again.
-	if (!(await syncJobsToCommit(input))) return false
+	// A commit whose jobs the plan refuses is not served: the check throws
+	// before the pointer moves. It writes nothing, so a commit that loses the
+	// pointer write to a newer publish leaves the job rows on the commit that
+	// is serving, with each job's enabled state as it was.
+	if (!(await checkJobsOfCommit(input))) return false
 	const advanced = await advanceEntitySourceServingCommit(
 		input.env.APP_DB,
 		{ id: input.sourceId, userId: input.userId, commit: input.commit },
@@ -122,13 +189,24 @@ async function advanceToServing(
 	if (advanced && decision) {
 		approvedCommitCache.delete(decision.packageId)
 	}
+	if (advanced && decision?.carriedApprovedBy) {
+		await applyCarriedForwardProfileGrants(input, {
+			packageId: decision.packageId,
+			approvedByUserId: decision.carriedApprovedBy,
+			allowedGrants: decision.carriedAllowedGrants,
+		})
+	}
+	// Jobs switch with the code. A sync that fails here throws with the commit
+	// already serving; a retry of this advance runs the sync again.
+	if (advanced) await syncJobsToServingCommit(input)
 	return advanced
 }
 
 /**
  * Serve the source's held commit when it no longer needs to wait: its
  * capabilities were approved, or its app is no longer internet-visible.
- * No-op when nothing is held or a newer publish superseded the held commit.
+ * When nothing is held it settles the serving commit's definitions. No-op
+ * when a newer publish superseded the held commit.
  */
 export async function releaseHeldServingCommit(input: {
 	env: Env
@@ -138,14 +216,24 @@ export async function releaseHeldServingCommit(input: {
 	actorUserId?: string | null
 }): Promise<boolean> {
 	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
-	if (
-		!source ||
-		source.user_id !== input.userId ||
-		!source.held_commit ||
-		source.held_commit !== source.published_commit
-	) {
+	if (!source || source.user_id !== input.userId) return false
+	if (!source.held_commit) {
+		// An earlier release can move the pointer and then fail its job sync.
+		// Nothing is held any more, so releasing again finishes the definitions
+		// of the commit that serves.
+		if (
+			source.entity_kind === 'package' &&
+			source.serving_commit &&
+			source.serving_commit === source.published_commit
+		) {
+			await settleProjection(
+				{ env: input.env, sourceId: source.id, userId: input.userId },
+				source.entity_id,
+			)
+		}
 		return false
 	}
+	if (source.held_commit !== source.published_commit) return false
 	const advanced = await advanceServingCommit({
 		env: input.env,
 		sourceId: source.id,
@@ -164,7 +252,7 @@ export async function releaseHeldServingCommit(input: {
 	return advanced
 }
 
-async function syncJobsToCommit(input: ServingAdvanceInput) {
+async function checkJobsOfCommit(input: ServingAdvanceInput) {
 	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (
 		!source ||
@@ -174,14 +262,48 @@ async function syncJobsToCommit(input: ServingAdvanceInput) {
 	) {
 		return false
 	}
+	await syncJobs(input, {
+		packageId: source.entity_id,
+		commit: input.commit,
+		checkOnly: true,
+	})
+	return true
+}
+
+/**
+ * Bring the job rows to the commit that is serving, as the publish-time
+ * projection does. A source that has never served is left to that projection.
+ */
+async function syncJobsToServingCommit(input: ServingAdvanceInput) {
+	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
+	if (
+		!source ||
+		source.user_id !== input.userId ||
+		source.entity_kind !== 'package' ||
+		!source.serving_commit
+	) {
+		return
+	}
+	await syncJobs(input, {
+		packageId: source.entity_id,
+		commit: source.serving_commit,
+		checkOnly: false,
+	})
+}
+
+async function syncJobs(
+	input: ServingAdvanceInput,
+	target: { packageId: string; commit: string; checkOnly: boolean },
+) {
 	const { syncPublishedPackageJobs } = await import('#worker/jobs/service.ts')
 	await syncPublishedPackageJobs({
 		env: input.env,
 		userId: input.userId,
 		baseUrl: getAppBaseUrl({ env: input.env }),
-		packageId: source.entity_id,
-		sourceId: source.id,
-		commit: input.commit,
+		packageId: target.packageId,
+		sourceId: input.sourceId,
+		commit: target.commit,
+		checkOnly: target.checkOnly,
 		actorUserId: input.actor?.userId,
 		actorCredential: input.actor?.credential ?? null,
 	}).catch((error: unknown) => {
@@ -192,7 +314,6 @@ async function syncJobsToCommit(input: ServingAdvanceInput) {
 			},
 		)
 	})
-	return true
 }
 
 /**
@@ -231,12 +352,21 @@ async function settleProjection(
 }
 
 type ServingAdvanceDecision =
-	| { hold: true; packageId: string }
+	| {
+			hold: true
+			packageId: string
+			/** `commit` was already recorded as held before this decision. */
+			alreadyHeld: boolean
+	  }
 	| {
 			hold: false
 			/** The package app whose approvals for `commit` are marked served. */
 			packageId: string
 			carryForward: D1PreparedStatement | null
+			/** Who approved the carried-forward set, to re-apply its grants. */
+			carriedApprovedBy?: string
+			/** Reviewed profile grants from the carried-forward capability set. */
+			carriedAllowedGrants?: ReturnType<typeof extractAllowedProfileGrants>
 	  }
 
 async function decideServingAdvance(input: {
@@ -247,6 +377,7 @@ async function decideServingAdvance(input: {
 }): Promise<ServingAdvanceDecision | null> {
 	const db = input.env.APP_DB
 	let appPackageId: string | null = null
+	let alreadyHeld = false
 	try {
 		const source = await getEntitySourceById(db, input.sourceId)
 		if (
@@ -258,6 +389,7 @@ async function decideServingAdvance(input: {
 		) {
 			return null
 		}
+		alreadyHeld = source.held_commit === input.commit
 		const savedPackage = await getSavedPackageById(db, {
 			userId: input.userId,
 			packageId: source.entity_id,
@@ -286,8 +418,9 @@ async function decideServingAdvance(input: {
 		) {
 			return advance
 		}
-		if (source.held_commit === input.commit)
-			return { hold: true, packageId: savedPackage.id }
+		if (alreadyHeld) {
+			return { hold: true, packageId: savedPackage.id, alreadyHeld }
+		}
 		const computed = await computePackageCapabilitySet({
 			env: input.env,
 			ownerUserId: savedPackage.userId,
@@ -298,10 +431,12 @@ async function decideServingAdvance(input: {
 			publishedCommit: input.commit,
 		})
 		if (!capabilitySetWithinApproval(computed.capabilitySet, served)) {
-			return { hold: true, packageId: savedPackage.id }
+			return { hold: true, packageId: savedPackage.id, alreadyHeld }
 		}
 		return {
 			...advance,
+			carriedApprovedBy: served.approvedByUserId,
+			carriedAllowedGrants: extractAllowedProfileGrants(computed.capabilitySet),
 			carryForward: prepareCarriedForwardPackageCapabilityApproval(db, {
 				id: crypto.randomUUID(),
 				package_id: savedPackage.id,
@@ -325,7 +460,9 @@ async function decideServingAdvance(input: {
 			commit: input.commit,
 			error: error instanceof Error ? error.message : String(error),
 		})
-		return appPackageId ? { hold: true, packageId: appPackageId } : null
+		return appPackageId
+			? { hold: true, packageId: appPackageId, alreadyHeld }
+			: null
 	}
 }
 

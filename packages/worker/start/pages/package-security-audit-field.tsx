@@ -1,13 +1,16 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
 import { Dialog } from '../components/dialog.tsx'
-import { useEffect, useState, useId } from 'react'
+import { useCallback, useState, useId } from 'react'
 import type { CSSObject } from '@emotion/react'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { formatTimestampDate } from '../components/local-timestamp.tsx'
 import type { AccountPackageSecurityAudit } from '#universal/loader-data.ts'
 import { packageSecurityAuditAnchor } from '#universal/package-security-audit-prompt.ts'
-import { Badge } from '../components/badge.tsx'
+import {
+	PackageSecurityAuditReport,
+	PackageSecurityAuditVerdictBadge,
+} from '../components/package-security-audit-report.tsx'
 import { hoverMq } from '#universal/styles/style-primitives.ts'
 import {
 	colors,
@@ -42,16 +45,14 @@ export function PackageSecurityAuditField({
 	function openDialog() {
 		setOpen(true)
 	}
+	// The audited link mounts once the audit lands, so a deep link opens it then.
+	const openFromHash = useCallback((node: HTMLAnchorElement | null) => {
+		if (node && window.location.hash === `#${packageSecurityAuditAnchor}`)
+			setOpen(true)
+	}, [])
 	function closeDialog() {
 		setOpen(false)
 	}
-	useEffect(() => {
-		if (
-			audit.status === 'audited' &&
-			window.location.hash === `#${packageSecurityAuditAnchor}`
-		)
-			openDialog()
-	}, [audit.status])
 
 	return (
 		<section
@@ -69,6 +70,7 @@ export function PackageSecurityAuditField({
 					No security audit performed. Publish this package to audit it.
 				</p>
 			) : audit.status === 'not_audited' ? (
+				// oxlint-disable-next-line kody-custom/prefer-shared-button -- the field value itself, styled as the same text link as the audited row's anchor
 				<button
 					type="button"
 					data-testid="package-security-audit-open"
@@ -80,13 +82,9 @@ export function PackageSecurityAuditField({
 				</button>
 			) : (
 				<p css={auditedRowCss}>
-					<Badge
-						data-testid="package-security-audit-verdict"
-						tone={audit.verdict === 'pass' ? 'accent' : 'warning'}
-					>
-						{audit.verdict === 'pass' ? 'Pass' : 'Concerns'}
-					</Badge>
+					<PackageSecurityAuditVerdictBadge verdict={audit.verdict} />
 					<a
+						ref={openFromHash}
 						href={`#${packageSecurityAuditAnchor}`}
 						data-testid="package-security-audit-open"
 						aria-haspopup="dialog"
@@ -117,7 +115,7 @@ export function PackageSecurityAuditField({
 					aria-label={
 						audit.status === 'not_audited'
 							? 'Ask your agent for a security audit'
-							: 'Security audit summary'
+							: 'Security audit'
 					}
 					data-testid="package-security-audit-dialog"
 					size="lg"
@@ -163,15 +161,16 @@ export function PackageSecurityAuditField({
 						) : (
 							<>
 								<h3 id={dialogTitleId} css={dialogTitleCss}>
-									Security audit summary
+									Security audit
 								</h3>
-								<p css={dialogTextCss}>
-									{auditedLabel(audit)}
-									{audit.recordedBy ? ` · recorded by ${audit.recordedBy}` : ''}
-									{' · '}
-									{audit.verdict === 'pass'
-										? 'No concerns found'
-										: 'Concerns found'}
+								<p css={auditedRowCss}>
+									<PackageSecurityAuditVerdictBadge verdict={audit.verdict} />
+									<span css={dialogTextCss}>
+										{auditedLabel(audit)}
+										{audit.recordedBy
+											? ` · recorded by ${audit.recordedBy}`
+											: ''}
+									</span>
 								</p>
 								<p
 									data-testid="package-security-audit-summary"
@@ -179,6 +178,22 @@ export function PackageSecurityAuditField({
 								>
 									{audit.summary}
 								</p>
+								<PackageSecurityAuditReport audit={audit} detail />
+								{audit.reauditPrompt ? (
+									<details data-testid="package-security-audit-reaudit">
+										<summary css={linkButtonCss}>
+											Re-audit for the full rubric
+										</summary>
+										<pre css={promptCss}>{audit.reauditPrompt}</pre>
+										<CopyTextButton
+											value={audit.reauditPrompt}
+											idleLabel="Copy prompt"
+											ariaLabel="Copy security audit prompt"
+											variant="pill"
+											size="sm"
+										/>
+									</details>
+								) : null}
 								<div css={dialogActionsCss}>
 									<Button
 										type="button"

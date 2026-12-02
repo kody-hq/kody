@@ -49,8 +49,8 @@ owned by its existing capability or package.
 
 Use `execute` when the code is disposable: inspect an API response, test an
 assumption, transform a small result, or run a one-time operation after any
-required confirmation. When Node ≥22 and the CLI are available, run that module
-with local CLI execute ([Local CLI execute](./local-execute.md),
+required confirmation. When Node ≥22.19 and the CLI are available, run that
+module with local CLI execute ([Local CLI execute](./local-execute.md),
 `guide:local_execute`). Do not use hosted MCP `execute` when a local or Open API
 path exists.
 
@@ -61,9 +61,10 @@ reused, or evolved.
 Ad hoc `execute` runs with the signed-in user's ambient authority: it can call
 discovered capabilities through `kody`. A saved package is the
 declared-authority unit. Secret mounts, host approval, integration allowlists,
-and `kody.dependencies` are the request, and agents cannot widen those. Outbound
-emissions (email, paid APIs, third-party writes) are not invertible; use a
-package `dryRun` and fresh user confirmation before a live mutation.
+and `kody.dependencies` describe the requested authority. For resource locks,
+[a use-only caller's widening request returns an approval URL without changing the allowlist](../../packages/worker/src/mcp/capabilities/secrets/resource-lock.node.test.ts).
+Outbound emissions (email, paid APIs, third-party writes) are not invertible;
+use a package `dryRun` and fresh user confirmation before a live mutation.
 
 ### Fork a close public package before creating
 
@@ -183,9 +184,9 @@ use one of these supported patterns:
   caller does not get the return value in the same call; read it from
   `metadata.result` (capped at 4 KiB) with `kody.runList({ workflow_id })`. See
   [Workflows](../use/workflows.md).
-- **Push an event instead of reading.** A job, subscription handler, or package
-  app in one package calls `events.dispatch` on a topic it declares in
-  `kody.emits`, and the other package subscribes. The emitter never sees the
+- **Push an event instead of reading.** Code in one package (a job, export,
+  subscription handler, or app) calls `events.dispatch` on a topic it declares
+  in `kody.emits`, and the other package subscribes. The emitter never sees the
   handler's result. See
   [Package subscriptions](./package-subscriptions.md#emitting).
 
@@ -231,7 +232,14 @@ When a normal filesystem and git client are available:
    signed-in Kody account). Do not invent a git identity.
 3. Edit and test through the normal local development loop (`kody dev` /
    `kody dev check` when the CLI is available).
-4. Commit and push the package repository.
+4. Commit and push the package repository. Kody can write to main too: platform
+   codemods commit on top of the published commit. When Kody, not you, wrote the
+   published commit, `packageGet` and `packageGetGitRemote` return
+   `kody_commit`. Fetch and merge it before pushing from an existing clone
+   (`git fetch kody` with the setup commands' auth header, then
+   `git merge --allow-unrelated-histories <kody_commit.commit>`, since older
+   codemod commits have no parent). Otherwise `packagePublishExternalPush`
+   returns `not_fast_forward` with the same instruction.
 5. Publish the pushed head with `packagePublishExternalPush`. That call runs the
    server-side publish checks (manifest, docs, bundle, typecheck, lint,
    credentials). The call always returns `dispatched` with a `workflow_id`; poll
@@ -275,21 +283,20 @@ continuing in the tool-only lane.
 Every authoring lane must validate before publish. The gate depends on the
 **lane**, not only whether a shell exists:
 
-| Lane / host                                  | Before publish                                                                                                                                                                                               |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Tool-only / session** (MCP, no local git)  | `repoRunChecks` on the active repo session — required. Then `repoPublishSession`. No local mock runtime.                                                                                                     |
-| **Git lane** (filesystem + git)              | Local tests (`kody dev` / `kody dev check` when CLI available), push, then `packagePublishExternalPush` (server-side publish checks). Do **not** require `repoRunChecks` — sessions refuse unpublished HEAD. |
-| **CLI extras** (Node ≥22 + `@kodycodes/cli`) | Optional unpublished surface tests below (`kody dev`, `.kody/mocks.ts`, `execute --local` / `--target mock`) on top of the lane gate above.                                                                  |
+| Lane / host                                     | Before publish                                                                                                                                                                                               |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Tool-only / session** (MCP, no local git)     | `repoRunChecks` on the active repo session — required. Then `repoPublishSession`. No local mock runtime.                                                                                                     |
+| **Git lane** (filesystem + git)                 | Local tests (`kody dev` / `kody dev check` when CLI available), push, then `packagePublishExternalPush` (server-side publish checks). Do **not** require `repoRunChecks` — sessions refuse unpublished HEAD. |
+| **CLI extras** (Node ≥22.19 + `@kodycodes/cli`) | Optional unpublished surface tests below (`kody dev`, `.kody/mocks.ts`, `execute --local` / `--target mock`) on top of the lane gate above.                                                                  |
 
 Do **not** assume every agent can run the CLI. Mobile MCP-only agents stop at
-`repoRunChecks`, then publish, then use post-publish smoke surfaces
-(`packageAppFetch`, `packageSubscriptionDispatch`, webhook synthetic dispatch,
-or a static `kody:@…` import from `execute` when that tool is available on the
-session).
+`repoRunChecks`, then publish, then use post-publish smoke surfaces (`appFetch`,
+`packageSubscriptionDispatch`, webhook synthetic dispatch, or a static `kody:@…`
+import from `execute` when that tool is available on the session).
 
 ### Local CLI testing (when the host can run code)
 
-When Node ≥22 and `@kodycodes/cli` are available, use `kody dev` from the
+When Node ≥22.19 and `@kodycodes/cli` are available, use `kody dev` from the
 package directory to exercise unpublished surfaces before the first publish. One
 `--target prod|mock` switch decides where server-side calls go (default **`mock`
 for `kody dev`**, **`prod` for `execute` / `search`**).
@@ -355,8 +362,11 @@ npx @kodycodes/cli@latest dev --passthrough api.stripe.com
 Unmatched requests fail closed with structured `unmocked_request` (method + URL)
 and a paste-ready handler stub in `fix` / `details.handlerStub`.
 `--passthrough <host,…>` opts specific hosts into the real network; credentials
-stay fake on mock, so passthrough never carries real credentials. Private/local
-passthrough hosts also need `--allow-private-network`.
+come from mock session state. Passthrough is real network access: the
+[gateway forwards request headers and bodies](../../packages/cli/src/mock/mock-fetch-gateway.ts),
+removing only the internal `x-kody-credential-client` header. Keep real secrets
+out of mock code, inputs, and fixtures. Private/local passthrough hosts also
+need `--allow-private-network`.
 
 Example agent-facing error:
 
@@ -448,6 +458,26 @@ Require fresh confirmation if the target or scope changes.
 Keep the schedule disabled when representative testing is inconclusive,
 credentials or host approval are missing, the result is unexpected, or the live
 mutation has not been explicitly confirmed by the user.
+
+## Rename a package
+
+The package name is in `package.json#name`, and the git origin
+`https://kody.codes/@owner/{name}.git` follows it. Rename in this order:
+
+1. Set `name` to the new `@owner/new-leaf` (and `kody.id` to `new-leaf` if the
+   manifest sets it), then commit.
+2. Push to the current origin, which still uses the old name. The new git URL
+   exists only after the publish.
+3. Publish by `package_id`: `kody package publish <package_id>`. Name lookups
+   still return the old name until this publish finishes.
+4. Point origin at the new name:
+   `git remote set-url origin https://kody.codes/@owner/new-leaf.git`.
+5. Change `kody:@owner/old-leaf` to `kody:@owner/new-leaf` in each dependent
+   package, then publish each one.
+
+The publish result's `hosted_app_url` uses the new name, and the old app URL
+redirects to it. A remote from `packageGetGitRemote` does not depend on the
+name, so step 4 applies only to a `kody.codes` origin.
 
 ## Delete a package
 

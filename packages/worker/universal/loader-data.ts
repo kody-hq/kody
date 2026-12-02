@@ -1,4 +1,11 @@
+import type {
+	SessionAnalyticsSettingsView,
+	SessionAnalyticsState,
+	SessionInsightsView,
+} from './session-analytics.ts'
 import type { PackageAppCpuSummary } from './package-app-cpu-samples.ts'
+import type { RunLocation } from './run-locations.ts'
+import type { OwnerPackageSecurityAuditView } from './package-security-audit-rubric.ts'
 import type {
 	BlogCategorySlug,
 	BlogSeriesSlug,
@@ -643,6 +650,43 @@ export type AdminReservedUsernamesLoaderData = {
 	conflicts: Array<AdminReservedUsernameConflict>
 	updatedAt: string | null
 	updatedBy: string | null
+}
+
+export type AdminStarterTemplateCheck = {
+	id: string
+	label: string
+	ok: boolean
+	detail: string
+}
+
+export type AdminStarterTemplate = {
+	packageId: string
+	packageName: string
+	rank: number
+	enabled: boolean
+	note: string | null
+	updatedAt: string
+	name: string
+	description: string
+	tags: Array<string>
+	previewUrl: string | null
+	status: 'ready' | 'failed'
+}
+
+export type AdminStarterTemplateCandidate = {
+	packageName: string
+	checks: Array<AdminStarterTemplateCheck>
+	previewPath: string | null
+	previewUrl: string | null
+	canAdd: boolean
+}
+
+export type AdminStarterTemplatesLoaderData = {
+	ok: true
+	starters: Array<AdminStarterTemplate>
+	candidates: Array<{ packageName: string; kodyId: string }>
+	candidate: AdminStarterTemplateCandidate | null
+	candidateError: string | null
 }
 
 export type AdminFeatureFlagsLoaderData = {
@@ -1426,6 +1470,7 @@ export type OrgSettingsLoaderData = {
 	memberCreation: { packages: boolean; credentials: boolean } | null
 	/** Usage emails and the execute heads-up; personal and team orgs alike. */
 	usageWarnings: boolean
+	sessionAnalytics: SessionAnalyticsSettingsView
 }
 
 export type OrgMemberView = {
@@ -1896,6 +1941,13 @@ type PackageWebhookVerification =
 			profile?: 'standard-webhooks'
 	  }
 	| { type: 'url-secret' }
+	| {
+			type: 'oidc-jwt'
+			issuer: string
+			jwksUrl: string
+			audience: string
+			email?: string
+	  }
 	| null
 
 type PackageWebhookReplay = {
@@ -2035,13 +2087,30 @@ export type AccountWebhooksLoaderData = {
 	webhooks: Array<PackageWebhookListItem>
 }
 
+/**
+ * A minted URL whose webhook name is not in the package's current manifest.
+ * It cannot run; the owner can only remove it.
+ */
+type OrphanedPackageWebhookEndpoint = {
+	endpointId: string
+	name: string
+	instanceLabel: string | null
+	handle: string
+	approved: boolean
+	createdAt: string
+}
+
 /** `/profiles/:username/packages/:kodyId/webhooks.json`: one package's webhooks. */
 export type PackageWebhooksLoaderData = {
 	ok: true
 	username: string
 	kodyId: string
 	webhooks: Array<PackageWebhookListItem>
+	orphanedEndpoints: Array<OrphanedPackageWebhookEndpoint>
 }
+
+/** A webhooks read the viewer may not see, with the reason to show them. */
+export type PackageWebhooksDenied = { ok: false; error: string }
 
 /** Owner-only reveal result attached to mint / rotate / reveal responses. */
 export type PackageWebhookRevealedUrl = {
@@ -2368,6 +2437,7 @@ export type AccountPackageListItem = {
 	hasApp: boolean
 	sourceId: string
 	lockedAt: string | null
+	codemodsOptedOutAt: string | null
 	createdAt: string
 	updatedAt: string
 	hidden: boolean
@@ -2496,10 +2566,69 @@ export type AccountPackageDetail = AccountPackageListItem & {
 	}>
 }
 
-type AccountPackagePublishDiffFile = {
+/** One side of a binary file change; the hash is the review surface. */
+export type AccountPackagePublishDiffBinary = {
+	sha256: string
+	byteSize: number
+	/** Import and export labels when the bytes are a readable Wasm module. */
+	wasm: { imports: Array<string>; exports: Array<string> } | null
+}
+
+export type AccountPackagePublishDiffFile = {
 	path: string
 	status: 'added' | 'removed' | 'modified'
 	patch: string | null
+	/** Present when either side is binary: old and new hash, null if absent. */
+	binary?: {
+		before: AccountPackagePublishDiffBinary | null
+		after: AccountPackagePublishDiffBinary | null
+	}
+}
+
+export type PackageMergeRequestReviewData = {
+	id: string
+	packageId: string
+	ownerUserId: string
+	branch: string
+	baseCommit: string
+	headCommit: string
+	title: string
+	description: string
+	requestedByUserId: string
+	requestedByLabel: string
+	codemodId: string | null
+	kody_migration: { codemod_id: string } | null
+	status: 'open' | 'merged' | 'rejected' | 'closed'
+	rejectReason: string | null
+	resolvedByUserId: string | null
+	mergedCommit: string | null
+	createdAt: string
+	resolvedAt: string | null
+	canEditDescription?: boolean
+}
+
+export type PackageMergeRequestsLoaderData = {
+	package: { id: string; name: string }
+	requests: Array<PackageMergeRequestReviewData>
+}
+
+export type PackageMergeRequestDetailLoaderData = {
+	package: {
+		id: string
+		name: string
+		lockedAt: string | null
+		publishedCommit: string | null
+	}
+	request: PackageMergeRequestReviewData
+	currentBaseCommit: string
+	diff: {
+		files: Array<AccountPackagePublishDiffFile>
+		omittedCount: number
+	}
+	diffAvailable: boolean
+	diffUnavailableNote?: string
+	viewerCanPublish: boolean
+	viewerCanReject: boolean
 }
 
 /** Catalog listing pin lags the package runtime published commit. */
@@ -2553,11 +2682,6 @@ export type AccountPackageApprovePublishLoaderData = {
 	 */
 	listing: AccountPackageListingBehindHint | null
 	/**
-	 * Always false after listing auto-follow: promote advances the catalog
-	 * pin with the runtime. Kept for loader shape compatibility.
-	 */
-	listingWillLagAfterPromote: boolean
-	/**
 	 * Names stale static dependents that still read a kept `kody.secretMounts`
 	 * alias, or that will break if this publish removes one. Null when there
 	 * is nothing to warn about.
@@ -2610,7 +2734,7 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 	publishedCommit: string | null
 	fingerprint: string
 	entries: Array<{
-		kind: 'credential' | 'storage' | 'realtime'
+		kind: 'credential' | 'storage' | 'realtime' | 'profile-grant'
 		credentialId?: string
 		name?: string
 		/** How the package reaches the credential: need, mount, grant, or package. */
@@ -2624,8 +2748,16 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 		placement?: string | null
 		via: Array<string>
 		storageId?: string
+		/** `read` when the app only uses `readOnlyPackageStorage()`. */
+		storageAccess?: 'read'
 		/** `kody.app.realtime.anonymous` when kind is realtime. */
 		anonymousRealtime?: 'receive' | 'two-way'
+		/** A grant the app's profile needs, when kind is profile-grant. */
+		profileGrant?: {
+			resourceType: string
+			resourceId: string
+			permissions: Array<string>
+		}
 	}>
 	/**
 	 * Declared `kody.credentials` needs no credential fills yet. Not part of the
@@ -2661,6 +2793,7 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 			field?: string
 			needCount?: number
 			executorNeedCount?: number
+			verdict?: string
 			needs?: Array<{ key: string; description: string }>
 			credentialId?: string
 			name?: string
@@ -2690,16 +2823,14 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 export type AccountPackageSecurityAudit =
 	| { status: 'unpublished' }
 	| { status: 'not_audited'; prompt: string }
-	| {
+	| ({
 			status: 'audited'
-			verdict: 'pass' | 'concerns'
-			summary: string
-			/** Agent or person named by the recorder, else the recorder. */
-			auditor: string
-			/** `@username` that recorded it, when different from `auditor`. */
-			recordedBy: string | null
-			recordedAt: string
-	  }
+			/**
+			 * Copyable prompt inviting a re-audit, only for an audit that
+			 * predates the rubric (`criteria` null).
+			 */
+			reauditPrompt: string | null
+	  } & OwnerPackageSecurityAuditView)
 
 export type AccountPackagesSort = 'updated' | 'created' | 'name'
 
@@ -2912,6 +3043,10 @@ export type AccountJobsLoaderData = {
 	/** True when the bound org is a team workspace (not the viewer's personal org). */
 	teamOrg: boolean
 	jobs: Array<AccountJobListItem>
+	/** 1-based page of `pageSize` jobs, soonest first. */
+	page: number
+	pageSize: number
+	hasNextPage: boolean
 	selectedJob: AccountJobDetail | null
 	selectedJobId: string | null
 	alarm?: AccountJobsAlarm
@@ -2978,9 +3113,12 @@ export type AccountActivityRunListItem = {
 	entry: 'invoke' | 'code' | null
 	/** Stable LOADER worker id (UWD graph identity) from run metadata. */
 	workerId: string | null
+	/** Where the run finished: Kody cloud, an execution context, or CLI --local. */
+	ranOn: RunLocation
 	/**
 	 * Who started the run. Null for legacy rows (UI shows Unknown) or when
 	 * begin had no request context.
+	 * Permanent: rows written before this field existed keep null; there is no backfill.
 	 */
 	startedBy: {
 		userId: string | null
@@ -3039,6 +3177,9 @@ type AccountActivityLoaderData = {
 	statusFilter: AccountActivityStatusFilter
 	surfaceFilter: AccountActivitySurfaceFilter
 	triageFilter: AccountActivityTriageFilter
+	ranOnFilter: string
+	/** Registered execution contexts for the Ran on filter. */
+	ranOnContexts: Array<{ id: string; name: string }>
 	summary: AccountActivitySummary
 	runs: Array<AccountActivityRunListItem>
 	nextCursor: string | null
@@ -3099,6 +3240,7 @@ export type AccountMemoriesLoaderData = {
 	/**
 	 * Team-org legacy list: read-only until cleanup. Personal org is writable.
 	 * Memory is personal-only (ADR 0072).
+	 * Remove when: the ADR 0072 cleanup has deleted every team-org memory.
 	 */
 	legacyReadOnly: boolean
 }
@@ -3209,6 +3351,7 @@ export type AccountEmailMessageDetail = AccountEmailMessageListItem & {
 	attachments: Array<AccountEmailAttachment>
 	delivery_events: Array<AccountEmailDeliveryEvent>
 	enable_sender: AccountEmailEnableSender | null
+	narrow_catch_alls: Array<{ kody_id: string; enablement_id: string }>
 }
 
 export type AccountEmailLoaderData = {
@@ -3353,6 +3496,7 @@ export type AppLoaderData = {
 	adminRoles?: AdminRolesLoaderData
 	adminCommunityReports?: AdminCommunityReportsLoaderData
 	adminReservedUsernames?: AdminReservedUsernamesLoaderData
+	adminStarterTemplates?: AdminStarterTemplatesLoaderData
 	adminFeatureFlags?: AdminFeatureFlagsLoaderData
 	youtubeWatch?: YoutubeWatchLoaderData
 	landingHeroVideos?: Array<LandingHeroVideo>
@@ -3410,6 +3554,7 @@ export type AppLoaderData = {
 	accountBilling?: AccountBillingLoaderData
 	accountBillingSuccess?: AccountBillingSuccessLoaderData
 	accountBillingMovePlan?: AccountBillingMovePlanLoaderData
+	orgBillingCheckout?: OrgBillingCheckoutLoaderData
 	accountUsage?: AccountUsageLoaderData
 	orgCredits?: OrgCreditsLoaderData
 	accountWaiting?: AccountWaitingLoaderData
@@ -3699,6 +3844,17 @@ export type PlanTransferSummary = {
 	completedAt: string | null
 }
 
+/** The checkout link page: what the person is about to buy, or why not. */
+export type OrgBillingCheckoutLoaderData =
+	| {
+			ok: true
+			org: { slug: string; displayName: string | null }
+			interval: 'month' | 'year'
+			/** A running sale: its price, or why it does not apply. */
+			offer: { applies: boolean; message: string } | null
+	  }
+	| { ok: false; orgSlug: string; reason: string }
+
 export type AccountBillingMovePlanLoaderData = {
 	ok: true
 	source: { slug: string; displayName: string | null; personal: boolean }
@@ -3852,4 +4008,12 @@ export type OrgAppMemberConnectionsData = {
 	own: OrgAppMemberConnection | null
 	/** Every member's connection; empty unless `canManage`. */
 	connections: Array<OrgAppMemberConnection>
+}
+
+export type OrgSessionInsightsLoaderData = {
+	org: { slug: string; displayName: string; personal: boolean }
+	state: SessionAnalyticsState
+	mine: SessionInsightsView
+	/** Null unless the viewer can change organization settings. */
+	organization: SessionInsightsView | null
 }

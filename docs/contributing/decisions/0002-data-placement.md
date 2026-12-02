@@ -117,6 +117,11 @@ placements are the decision, independent of any track's merge state):
   conversation-use signals where reporting-only.
 - **Separate audit D1:** `audit_events` (180-day retention outlives AE's
   window).
+- **Recap rollups:** compact monthly per-person and per-org rows in D1
+  `recap_monthly_rollups` (kept until account deletion, a few kilobytes per
+  person per year); the current calendar year of hourly activity counts in R2
+  `RECAP_ARCHIVE`, never APP_DB. AE `RECAP_EVENTS` only feeds both inside its
+  window.
 - **Vectorize:** per-user namespaces, keeping the `userId` metadata filter as
   defense in depth.
 - **Per-user mailbox DO** for email metadata: planned second wave.
@@ -134,6 +139,36 @@ per-user DOs introduce a serialized writer per user (a per-user throughput
 ceiling to watch); expand/contract discipline means moved D1 tables stay
 dual-written until production verification, with retirement migrations in
 follow-ups.
+
+APP_DB storage homes for append-only and log-like families (Nov 2026). Each
+family has one home and one retention policy; none needed a move, because every
+one is either read on the request path or billing path (D1), or only read for
+short-term reporting where pruning in place is cheaper than a new home:
+
+| Family                            | Tables                                                                                                                                                                                     | Home | Retention                                                 | Why it stays                                                            |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---- | --------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Credential attribution log        | `credential_attribution_log`                                                                                                                                                               | D1   | 31 UTC days, general retention lane                       | Read only by the 31-day admin report; billing never reads it.           |
+| Billing usage `*_daily`           | `usage_attribution_daily`, `package_app_visitor_attribution_daily`                                                                                                                         | D1   | Current month plus 24 prior months by `day`, general lane | Billing reads and rewrites the current month.                           |
+| Durable Object duration `*_daily` | `durable_object_duration_daily`, `durable_object_duration_coverage_daily`                                                                                                                  | D1   | Current month plus 24 prior months by `day`, general lane | Usage history beside `usage_rollups`; hourly rewrites need SQL upserts. |
+| Connection usage `*_daily`        | `usage_connection_daily`                                                                                                                                                                   | D1   | 14 days, usage aggregation lane                           | Rewritten hourly from Analytics Engine.                                 |
+| Credential `*_events`             | `credential_local_read_events`, `credential_raw_signing_events`                                                                                                                            | D1   | 90 days, general retention lane                           | Owner-facing audit reads and account export.                            |
+| Stripe `*_events`                 | `stripe_webhook_events`                                                                                                                                                                    | D1   | 30 days by `processed_at`, general retention lane         | Webhook idempotency on the request path.                                |
+| Delivery alert `*_events`         | `email_delivery_alert_events`                                                                                                                                                              | D1   | 7 days, email delivery alert lane                         | Hashed bounce and complaint window the alert reads.                     |
+| Community `*_events`              | `community_activity_events`                                                                                                                                                                | D1   | None; removed with the listing or actor account           | Request-path profile activity feed, exported with the actor.            |
+| System email                      | `system_email_messages`, `system_email_threads`, `system_email_attachments`, `system_email_delivery_events`, `system_email_daily_counters`, `system_email_sends`, `system_email_send_keys` | D1   | 90 days and 5,000 messages, `system_email_retention` lane | Operator mailbox with R2-before-row deletion.                           |
+| System email authority            | `system_email_graph_authority`                                                                                                                                                             | D1   | None (singleton state)                                    | One row of mailbox authority state.                                     |
+| Session analytics rollups         | `session_analytics_counts`, `session_analytics_package_counts`, `session_analytics_label_stats`                                                                                            | D1   | 400 days, `sweepSessionAnalytics`                         | Opted-in org reporting needs SQL group-bys over a year.                 |
+| Session analytics open state      | `session_analytics_open_sessions`, `session_analytics_links`                                                                                                                               | D1   | Closed on idle or max age by the sweep                    | Short-lived request-path state.                                         |
+| Session analytics config          | `session_analytics_categories`, `session_analytics_fix_marks`, `orgs.session_analytics`                                                                                                    | D1   | None (configuration)                                      | Org settings, removed with the org.                                     |
+
+`audit_events` lives in the separate `AUDIT_DB` (180 days), not `APP_DB`. A node
+test fails if a new `APP_DB` `*_events` or `*_daily` table has no retention
+policy or stated disposition.
+
+The scheduled `app_db_storage_alert` lane files an `ops.alert` card at 2 GB and
+at 4 GB (500 MB of headroom before disaster recovery refuses a 4.5 GB
+`file_size`), and the read-only `adminAppDbStorageReport` capability returns the
+total size and the largest tables.
 
 Revisit if Cloudflare materially changes the constraints (multi-writer or larger
 D1, DO enumeration, AE retention/latency), or if a per-user DO becomes a

@@ -75,7 +75,6 @@ vi.mock('#worker/enablements/owner-cron-enablement.ts', () => ({
 	resolveOwnerPersonIdForCronEnablement: vi.fn(),
 }))
 
-// eslint-disable-next-line epic-web/prefer-dispose-in-tests -- restores the shared job-service mocks and spies between tests.
 afterEach(() => {
 	resetJobServiceMocks()
 })
@@ -183,6 +182,20 @@ async function setUp() {
 		})
 	}
 
+	/** What an advance asks before it moves the pointer to `commit`. */
+	async function checkJobs(commit: string) {
+		await syncPublishedPackageJobs({
+			env,
+			userId,
+			baseUrl: 'https://heykody.dev',
+			packageId,
+			sourceId,
+			commit,
+			checkOnly: true,
+			actorUserId: approverId,
+		})
+	}
+
 	/** Finalize moves `published_commit` and projects it before the build. */
 	async function publish(commit: string) {
 		await updateEntitySource(db, {
@@ -244,7 +257,7 @@ async function setUp() {
 		userId,
 		commit: 'commit-1',
 	})
-	return { db, jobs, jobRows, publish, syncJobs, run }
+	return { db, jobs, jobRows, publish, syncJobs, checkJobs, run }
 }
 
 test('a held publish never touches jobs, and approval switches them with the code', async () => {
@@ -275,14 +288,14 @@ test('a held publish never touches jobs, and approval switches them with the cod
 	expect(sent).toContain('send-newsletter@commit-1')
 	expect(sent).not.toContain('commit-2')
 
-	// Approval syncs the jobs to commit-2, then moves the code.
+	// Approval moves the code, then syncs the jobs to the commit that serves.
 	vi.mocked(ensureOwnerCronEnablementForJob).mockClear()
-	await site.syncJobs('commit-2')
 	await advanceEntitySourceServingCommit(site.db, {
 		id: sourceId,
 		userId,
 		commit: 'commit-2',
 	})
+	await site.syncJobs('commit-2')
 	expect(await site.jobs()).toEqual({
 		'send-newsletter': 'commit-2',
 		blast: 'commit-2',
@@ -295,4 +308,31 @@ test('a held publish never touches jobs, and approval switches them with the cod
 		'send-newsletter@commit-2',
 	)
 	expect(await site.run('blast')).toContain('blast@commit-2')
+})
+
+test('checking the jobs of a commit that then loses to a newer publish leaves every job as it was', async () => {
+	const site = await setUp()
+	const before = await site.jobRows()
+
+	// commit-2 drops the digest and adds a blast. Its advance checks the jobs,
+	// then a newer publish takes the pointer, so commit-2 never serves.
+	await site.publish('commit-2')
+	vi.mocked(ensureOwnerCronEnablementForJob).mockClear()
+	await site.checkJobs('commit-2')
+	await site.publish('commit-3')
+	await expect(
+		advanceEntitySourceServingCommit(site.db, {
+			id: sourceId,
+			userId,
+			commit: 'commit-2',
+		}),
+	).resolves.toBe(false)
+
+	// The digest row was never deleted, so there is nothing to recreate and
+	// its enabled state is its own. The blast was never registered or enabled.
+	expect(await site.jobRows()).toEqual(before)
+	expect(ensureOwnerCronEnablementForJob).not.toHaveBeenCalledWith(
+		expect.objectContaining({ jobName: 'blast' }),
+	)
+	expect(await site.run('digest')).toContain('digest@commit-1')
 })

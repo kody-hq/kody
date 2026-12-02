@@ -1,12 +1,15 @@
 import { isState, sqlSourcesOf } from '@kody-internal/shared/state-machine.ts'
+import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { enablementState } from './enablement-state.ts'
 import {
 	isOrgPermission,
 	type OrgPermission,
 } from '@kody-internal/shared/org-permissions.ts'
+import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
+	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	canonicalizeEnablementSender,
@@ -460,6 +463,39 @@ export async function listEnablementsForInstance(input: {
 	return (result.results ?? []).map(toRecord)
 }
 
+/**
+ * Orgs and packages, in any org, with a live subscription enablement of
+ * `topic` turned on by one of `enablerUserIds`. Admin events find their
+ * targets this way: by who turned the subscription on, not by which org owns
+ * the package. The run gate still checks each enabler's access per event.
+ */
+export async function listLiveSubscriptionTargetsForEnablers(input: {
+	db: D1Database
+	topic: string
+	enablerUserIds: ReadonlyArray<string>
+}): Promise<Array<{ orgId: OwnerId; packageId: string }>> {
+	const enablerUserIds = [...new Set(input.enablerUserIds)]
+	const targets = new Map<string, { orgId: OwnerId; packageId: string }>()
+	for (const idChunk of chunkArray(enablerUserIds, 90)) {
+		const placeholders = idChunk.map(() => '?').join(', ')
+		const result = await input.db
+			.prepare(
+				`SELECT DISTINCT org_id, package_id FROM enablements
+				 WHERE trigger_kind = 'subscription' AND trigger_name = ?
+				   AND state <> 'off' AND enabler_user_id IN (${placeholders})`,
+			)
+			.bind(input.topic, ...idChunk)
+			.all<{ org_id: string; package_id: string }>()
+		for (const row of result.results ?? []) {
+			targets.set(`${row.org_id}\u0000${row.package_id}`, {
+				orgId: ownerIdFromStored(row.org_id),
+				packageId: row.package_id,
+			})
+		}
+	}
+	return [...targets.values()]
+}
+
 /** Every enablement in an org, including off ones, for listing and backfill. */
 export async function listEnablementsForOrg(input: {
 	db: D1Database
@@ -647,6 +683,120 @@ export function buildDisableEnablementStatement(input: {
 		.bind(now, now, input.id, input.orgId)
 }
 
+/**
+ * Limits a carried-over `any_authenticated` email rule (ADR 0074) to one
+ * sender. The rule becomes the person's own choice, so `origin` moves to
+ * `enabled`. Returns false when the row is no longer that live catch-all.
+ * Throws the one-live unique error when the sender already has a rule.
+ */
+export async function narrowMigratedEmailCatchAll(input: {
+	db: D1Database
+	orgId: string
+	id: string
+	senderKind: Exclude<EnablementSenderKind, 'any_authenticated'>
+	senderValue: string
+	now?: string
+}): Promise<boolean> {
+	const now = input.now ?? new Date().toISOString()
+	const result = await input.db
+		.prepare(
+			`UPDATE enablements
+			 SET sender_kind = ?, sender_value = ?, origin = 'enabled', updated_at = ?
+			 WHERE id = ? AND org_id = ? AND state <> 'off'
+			   AND origin = 'migrated' AND sender_kind = 'any_authenticated'`,
+		)
+		.bind(input.senderKind, input.senderValue, now, input.id, input.orgId)
+		.run()
+	return (result.meta.changes ?? 0) > 0
+}
+
+/** The approval snapshot stored on an enablement; null when none is on record. */
+export async function readEnablementApprovalJson(input: {
+	db: D1Database
+	orgId: string
+	id: string
+}): Promise<string | null> {
+	const row = await input.db
+		.prepare(
+			`SELECT approval_json FROM enablements WHERE id = ? AND org_id = ?`,
+		)
+		.bind(input.id, input.orgId)
+		.first<{ approval_json: string | null }>()
+	return row?.approval_json ?? null
+}
+
+export function buildSetEnablementApprovalStatement(input: {
+	db: D1Database
+	orgId: string
+	id: string
+	approvalJson: string | null
+}) {
+	return input.db
+		.prepare(
+			`UPDATE enablements SET approval_json = ? WHERE id = ? AND org_id = ?`,
+		)
+		.bind(input.approvalJson, input.id, input.orgId)
+}
+
+/**
+ * One enabler's off enablements of a trigger instance, most recently turned
+ * off first, with their approval snapshot (null when none is on record).
+ */
+export async function listOffEnablementsForEnabler(input: {
+	db: D1Database
+	orgId: string
+	triggerKind: EnablementTriggerKind
+	instanceId: string
+	triggerName: string
+	enablerUserId: string
+}): Promise<
+	Array<{ enablement: EnablementRecord; approvalJson: string | null }>
+> {
+	const result = await input.db
+		.prepare(
+			`SELECT ${enablementColumns}, approval_json FROM enablements
+			 WHERE org_id = ? AND trigger_kind = ? AND instance_id = ?
+			   AND trigger_name = ? AND enabler_user_id = ? AND state = 'off'
+			 ORDER BY disabled_at DESC, updated_at DESC, id`,
+		)
+		.bind(
+			input.orgId,
+			input.triggerKind,
+			input.instanceId,
+			input.triggerName,
+			input.enablerUserId,
+		)
+		.all<EnablementRow & { approval_json: string | null }>()
+	return (result.results ?? []).map((row) => ({
+		enablement: toRecord(row),
+		approvalJson: row.approval_json,
+	}))
+}
+
+/**
+ * Turn an off enablement back on as it was (same id, enabler, scopes, and
+ * sender). Changes no row unless it is off. Throws the one-live unique error
+ * when another live row holds the webhook URL or email sender.
+ */
+export function buildReenableEnablementStatement(input: {
+	db: D1Database
+	orgId: string
+	id: string
+	now?: string
+}) {
+	const now = input.now ?? new Date().toISOString()
+	return input.db
+		.prepare(
+			`UPDATE enablements
+			 SET state = 'on', disabled_at = NULL, enabled_at = ?, updated_at = ?,
+			     paused_reason = NULL, paused_permission = NULL,
+			     paused_resource_type = NULL, paused_resource_id = NULL,
+			     paused_credential_id = NULL, paused_at = NULL
+			 WHERE id = ? AND org_id = ? AND state = 'off'`,
+		)
+		.bind(now, now, input.id, input.orgId)
+}
+
 export async function disableEnablement(input: {
 	db: D1Database
 	orgId: string
@@ -676,4 +826,33 @@ export async function loadEarliestLiveOwnerId(db: D1Database, orgId: string) {
 		.bind(orgId)
 		.first<{ user_id: string }>()
 	return row?.user_id ?? null
+}
+
+/**
+ * The carried-over `any_authenticated` email rules one person still has live
+ * on a topic, with the package each belongs to.
+ */
+export async function listNarrowableEmailCatchAlls(input: {
+	db: D1Database
+	orgId: string
+	enablerUserId: string
+	topic: string
+}): Promise<Array<{ kody_id: string; enablement_id: string }>> {
+	const rows = await input.db
+		.prepare(
+			`SELECT e.id AS enablement_id, p.kody_id AS kody_id
+			 FROM enablements e
+			 JOIN saved_packages p ON p.id = e.package_id AND p.user_id = e.org_id
+			 WHERE e.org_id = ? AND e.enabler_user_id = ?
+			   AND e.trigger_kind = 'subscription' AND e.trigger_name = ?
+			   AND e.origin = 'migrated' AND e.sender_kind = 'any_authenticated'
+			   AND e.state <> 'off'${andLiveDeletedAtSql('p')}
+			 ORDER BY p.kody_id, e.id`,
+		)
+		.bind(input.orgId, input.enablerUserId, input.topic)
+		.all<{ enablement_id: string; kody_id: string }>()
+	return (rows.results ?? []).map((row) => ({
+		kody_id: row.kody_id,
+		enablement_id: row.enablement_id,
+	}))
 }

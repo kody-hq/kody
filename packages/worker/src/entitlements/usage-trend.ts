@@ -8,6 +8,10 @@ import {
 	type UserMeterEnv,
 	userMeterRpc,
 } from '#worker/entitlements/user-meter-client.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /** How many UTC months of `usage_rollups` to include when cheap to read. */
 export const usageTrendMonthHistoryMonths = 12
@@ -107,7 +111,13 @@ export async function readAccountUsageTrend(input: {
 	const asOf = now.toISOString()
 	const meter = userMeterRpc({ env: input.env, userId: input.userId })
 	const [dailyTrend, monthRows] = await Promise.all([
-		meter.readDailyTrend({ now: asOf }),
+		withDeadline(
+			{
+				label: 'meter.read_daily_trend',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => meter.readDailyTrend({ now: asOf }),
+		),
 		queryUsageTrendMonthRollups({
 			db: input.db,
 			userId: input.userId,

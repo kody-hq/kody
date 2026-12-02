@@ -219,12 +219,19 @@ export async function discoverPacedD1Schema(
 			sql: String(row.sql),
 		})
 	}
-	const seq = await db
-		.prepare(`SELECT name, seq FROM sqlite_sequence ORDER BY name`)
-		.bind()
-		.all()
-		.catch(() => ({ results: [] as Array<Record<string, unknown>> }))
-	const sqliteSequence = seq.results.map((row) => ({
+	// SQLite creates sqlite_sequence only once a table uses AUTOINCREMENT.
+	const hasSqliteSequence = master.results.some(
+		(row) => row.type === 'table' && row.name === 'sqlite_sequence',
+	)
+	const seqRows = hasSqliteSequence
+		? (
+				await db
+					.prepare(`SELECT name, seq FROM sqlite_sequence ORDER BY name`)
+					.bind()
+					.all()
+			).results
+		: []
+	const sqliteSequence = seqRows.map((row) => ({
 		name: String(row.name),
 		seq: Number(row.seq),
 	}))
@@ -340,9 +347,10 @@ export async function walkPacedD1Table(
 	let bytesOut = 0
 	const queryMs: Array<number> = []
 
-	// Delta resume reopens the previous index from the start. Keys at or below
-	// the resume cursor were already merge-joined (matched or deleted) in the
-	// earlier partial; skip them without emitting another D line.
+	// Delta resume reopens the previous index at or before the resume cursor
+	// (the host seeks to the persisted part). Keys at or below the cursor were
+	// already merge-joined (matched or deleted) in the earlier partial; skip
+	// them without emitting another D line.
 	if (input.mode === 'delta' && lastRowid !== null) {
 		while (true) {
 			const prev = await idx.peek()

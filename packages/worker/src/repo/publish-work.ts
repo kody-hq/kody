@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { shouldStoreArtifactBlobAsLatin1 } from '#universal/package-file-media.ts'
@@ -50,6 +51,11 @@ import {
 } from './publish-size-hints.ts'
 import type { PublishPhaseTimings } from './publish-phase-timing.ts'
 import type { EntitySourceRow } from './types.ts'
+import type { PackageAppProfileReconcileResult } from '#worker/package-runtime/package-app-profile-publish.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Heavy publish work (checks, credential scans and stamps, credential-needs
@@ -199,8 +205,9 @@ async function discardStagedPublishWorkFiles(input: {
 		for (let index = 0; index < (manifest?.chunkCount ?? 0); index += 1) {
 			await input.kv.delete(stagingChunkKey(input.stagingKey, index))
 		}
-	} catch {
+	} catch (error) {
 		// Best effort: staging entries expire via their TTL anyway.
+		reportHandledError('discard-staged-publish-work-files-delete', error)
 	}
 }
 
@@ -326,6 +333,17 @@ type PublishWorkOps = {
 		input: { source: EntitySourceRow; publishedCommit: string }
 		result: { forceArtifactRebuild: boolean }
 	}
+	'package-app-profile': {
+		input: PublishWorkPackageAppProfileInput
+		result: PackageAppProfileReconcileResult
+	}
+}
+
+export type PublishWorkPackageAppProfileInput = {
+	source: EntitySourceRow
+	publishedCommit: string
+	publisherId: string
+	baseUrl: string
 }
 
 export type PublishWorkOp = keyof PublishWorkOps
@@ -403,6 +421,9 @@ export type PublishHeavyWork = {
 		source: EntitySourceRow
 		publishedCommit: string
 	}): Promise<{ forceArtifactRebuild: boolean }>
+	reconcilePackageAppProfile(
+		input: PublishWorkPackageAppProfileInput,
+	): Promise<PackageAppProfileReconcileResult>
 }
 
 /**
@@ -585,6 +606,18 @@ export function createInlinePublishHeavyWork(input: {
 					: null,
 			})
 		},
+		async reconcilePackageAppProfile(profileInput) {
+			const { reconcilePackageAppProfile } =
+				await import('#worker/package-runtime/package-app-profile-publish.ts')
+			return await reconcilePackageAppProfile({
+				env,
+				source: profileInput.source,
+				publishedCommit: profileInput.publishedCommit,
+				publisherId: profileInput.publisherId,
+				files: publishedFiles,
+				baseUrl: profileInput.baseUrl,
+			})
+		},
 		async refreshAlreadyPublishedSnapshot(refreshInput) {
 			// D1 stays a no-op. Rewrite the KV snapshot only when the tip's
 			// files differ from it, so a prior finalize that tagged this commit
@@ -635,6 +668,7 @@ const publishWorkOpSteps: Record<PublishWorkOp, RepoCheckStep | null> = {
 	'store-credential-stamp': 'credentials',
 	'refresh-projection': 'finalize',
 	'refresh-already-published-snapshot': 'finalize',
+	'package-app-profile': 'finalize',
 }
 
 /** Run one publish work step over a staged tree already in this isolate. */
@@ -678,6 +712,8 @@ export async function runPublishWorkStep<Op extends PublishWorkOp>(input: {
 				return null
 			case 'refresh-already-published-snapshot':
 				return await work.refreshAlreadyPublishedSnapshot(typed.input)
+			case 'package-app-profile':
+				return await work.reconcilePackageAppProfile(typed.input)
 			default: {
 				const exhaustive: never = typed
 				throw new Error(
@@ -793,7 +829,8 @@ async function stagedPublishSizeHints(input: {
 					? requestInput.source.source_root
 					: ''
 		return publishSizeHints({ files: tree.files, sourceRoot })
-	} catch {
+	} catch (error) {
+		reportHandledError('staged-publish-size-hints-read', error)
 		return null
 	}
 }
@@ -836,8 +873,12 @@ export function createIsolatedPublishWorkRunner(
 			const stubId = freshStubId(request.userId, request.op)
 			const stub = stubFor(stubId)
 			try {
-				return (await stub.runIsolatedPublishWork(
-					request,
+				return (await withDeadline(
+					{
+						label: 'stub.run_isolated_publish_work',
+						timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+					},
+					() => stub.runIsolatedPublishWork(request),
 				)) as PublishWorkResult<typeof request.op>
 			} catch (error) {
 				if (!isResourceLimitReset(error)) throw error
@@ -879,7 +920,13 @@ export function createIsolatedPublishWorkRunner(
 		async cloneExternalRef(request) {
 			const stub = freshStub(request.userId, 'clone')
 			try {
-				return await stub.runIsolatedExternalRefClone(request)
+				return await withDeadline(
+					{
+						label: 'stub.run_isolated_external_ref_clone',
+						timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+					},
+					() => stub.runIsolatedExternalRefClone(request),
+				)
 			} catch (error) {
 				if (!isResourceLimitReset(error)) throw error
 				throw new Error(
@@ -1013,6 +1060,13 @@ export function bindPublishHeavyWork(input: {
 				stagingKey,
 				userId,
 				input: refreshInput,
+			}),
+		reconcilePackageAppProfile: async (profileInput) =>
+			await runner.run({
+				op: 'package-app-profile',
+				stagingKey,
+				userId,
+				input: profileInput,
 			}),
 	}
 }

@@ -112,12 +112,12 @@ type Scan = CredentialReferenceHandlers & {
 	constants: ReadonlyMap<string, string>
 }
 /**
- * A literal scope word, or a text-fallback computed suffix (`${` / quote +
- * `+`). The bare end-of-piece `|scope=` / `|scope=pack` form is only counted
+ * A literal package or session scope word, or a text-fallback computed
+ * suffix (`${` / quote + `+`). `|scope=user` names the caller's own secret,
+ * the same one an unscoped placeholder fills, so it is no bucket read. The bare end-of-piece `|scope=` / `|scope=pack` form is only counted
  * when {@link hasComputedScopeContinuation} proves a following expression.
  */
-const scopeSuffixPattern =
-	/\|scope=(?:(?:session|package|user)\b|\$\{|['"`]\s*\+)/
+const scopeSuffixPattern = /\|scope=(?:(?:session|package)\b|\$\{|['"`]\s*\+)/
 /** `|scope=` or a partial scope word at the end of a template/concat piece. */
 const computedScopePieceEndPattern = /\|scope=[a-z]*$/
 const textKodyMcpPattern =
@@ -324,7 +324,12 @@ function classifyNamedFields(
 		const key = getNodeName(property.key)
 		if (key == null) continue
 		if (spec.scopeFields.includes(key)) {
-			scan.add('|scope=')
+			// `scope: 'user'` is the caller's own secret, as without a scope.
+			const scope = resolveStringExpression(
+				property.value as AstNode,
+				constantsWithoutShadows(scan.constants, ancestors),
+			)
+			if (scope !== 'user') scan.add('|scope=')
 			continue
 		}
 		if (spec.fields.includes(key)) {

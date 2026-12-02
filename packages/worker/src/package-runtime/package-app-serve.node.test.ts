@@ -12,6 +12,7 @@ import {
 import { ComputeOverageLimitError } from '#worker/entitlements/errors.ts'
 import { CredentialClientError } from '#worker/credentials/credential-client.ts'
 import { PackageSourceNotPublishedError } from '#worker/repo/source-not-published-error.ts'
+import { sandboxCpuLimitExecutionMessage } from '#mcp/sandbox-cpu-limit.ts'
 import {
 	packageAppRuntimeErrorHeader,
 	packageAppRuntimeRunIdHeader,
@@ -152,6 +153,9 @@ const mockModule = vi.hoisted(() => ({
 	findLivePackageAppOauthGrant: vi.fn(
 		async (..._args: Array<unknown>): Promise<unknown> => null,
 	),
+	createPackageAppVisitorPersonalRequest: vi.fn(
+		async (_input: { visitor: unknown }) => null,
+	),
 	openCredentialClient: vi.fn(async (..._args: Array<unknown>) => ({
 		token: 'credential-handle',
 	})),
@@ -259,7 +263,11 @@ vi.mock(
 			>()
 		return {
 			...actual,
-			createPackageAppVisitorPersonalRequest: vi.fn(async () => null),
+			createPackageAppVisitorPersonalRequest: (
+				...args: Parameters<
+					typeof actual.createPackageAppVisitorPersonalRequest
+				>
+			) => mockModule.createPackageAppVisitorPersonalRequest(...args),
 		}
 	},
 )
@@ -410,7 +418,9 @@ async function serveHelloWorld(input?: {
 	kodyId?: string
 	restPath?: string
 	init?: RequestInit
-	dispatch?: { synthetic: true }
+	dispatch?: { synthetic: true } | { agent: true }
+	/** Serve an agent's visit acting as one of the owner's profiles. */
+	profileId?: string
 	mount?: 'username-path' | 'user-subdomain'
 	externalVisitor?: { db: D1Database }
 	/** Serve as an internet-visible outsider instead of the owner. */
@@ -448,6 +458,15 @@ async function serveHelloWorld(input?: {
 			email: 'demo-user@example.com',
 			displayName: 'Demo User',
 		},
+		visitSession: input?.outsider
+			? null
+			: {
+					stableUserId: 'user-1',
+					issuedAt: Date.now(),
+					expiresAt: Date.now() + 60_000,
+					handle: 'demo-user',
+					kodyId,
+				},
 		visitor: input?.outsider
 			? null
 			: input?.externalVisitor
@@ -460,6 +479,16 @@ async function serveHelloWorld(input?: {
 						userId: personIdFromStored('user-1'),
 						username: 'demo-user',
 						role: 'owner',
+						...(input?.profileId
+							? {
+									credential: {
+										scopes: null,
+										profileId: input.profileId,
+										profileChain: [input.profileId],
+										profileOrgId: ownerIdFromStored('user-1'),
+									},
+								}
+							: {}),
 					},
 		...(input?.outsider
 			? {
@@ -719,6 +748,62 @@ test('a signed-out visitor with optional-only executor needs is served without c
 	const response = await serveHelloWorld({ outsider: {} })
 	expect(response.status).toBe(200)
 	expect(appRequests).toHaveLength(1)
+})
+
+test('an agent visit gets the consent link, or a profile grant error when the need opens for the person alone', async () => {
+	seedFixture()
+	mockModule.isPackageCredentialSuppliersEnabled.mockResolvedValue(true)
+	mockModule.loadPublishedCredentialNeeds.mockResolvedValue([
+		{
+			key: 'calendar',
+			kind: 'oauth',
+			provider: 'google',
+			description: 'Read the calendar',
+			supplier: 'executor',
+			required: true,
+			multiple: false,
+		},
+	])
+	const unbound = new CredentialClientError({
+		code: 'credential_unbound',
+		message: 'No credential is mapped.',
+		retryWith: [],
+	})
+	const serve = async () =>
+		await serveHelloWorld({ dispatch: { agent: true }, profileId: 'profile-1' })
+
+	// Nothing usable is mapped even for the person: they must consent again.
+	mockModule.openCredentialClient.mockRejectedValue(unbound)
+	const consent = await serve()
+	expect(consent.status).toBe(403)
+	expect(consent.headers.get('X-Kody-Visitor-Consent')).toBe('required')
+	expect(await consent.json()).toMatchObject({
+		error: 'app_visitor_consent_required',
+		need: 'calendar',
+		consent_url: expect.stringContaining('/-/auth/login'),
+	})
+
+	// The need opens for the person, so only the profile lacks the credential.
+	mockModule.openCredentialClient.mockReset()
+	mockModule.openCredentialClient.mockRejectedValueOnce(unbound)
+	mockModule.openCredentialClient.mockResolvedValue({} as never)
+	mockModule.createPackageAppVisitorPersonalRequest.mockClear()
+	const denied = await serve()
+	expect(denied.status).toBe(403)
+	// The first try is the profile's; the retry drops it and asks as the person.
+	expect(
+		mockModule.createPackageAppVisitorPersonalRequest.mock.calls.map(
+			([input]) =>
+				(input.visitor as { credential?: { profileId?: string } | null })
+					.credential?.profileId ?? null,
+		),
+	).toEqual(['profile-1', null])
+	expect(denied.headers.get('X-Kody-Visitor-Consent')).toBeNull()
+	expect(await denied.json()).toMatchObject({
+		error: 'app_profile_credential_required',
+		need: 'calendar',
+	})
+	expect(mockModule.buildPackageAppWorker).not.toHaveBeenCalled()
 })
 
 test('required executor credential failures do not redirect non-GET requests', async () => {
@@ -1494,6 +1579,7 @@ test('an entrypoint rejection records an owner-visible error run and shows its i
 	// The app worker can fail before its wrapper starts a run (no runList
 	// entry, app try/catch never runs). The host records the run instead.
 	consoleError.mockImplementation(() => {})
+	let entrypointError = new Error('internal platform detail')
 	seedFixture({ kodyId: 'entrypoint-reject-app' })
 	mockModule.buildPackageAppWorker.mockResolvedValue({
 		entrypointName: 'PackageAppWorker',
@@ -1501,7 +1587,7 @@ test('an entrypoint rejection records an owner-visible error run and shows its i
 		stub: {
 			getEntrypoint: () => ({
 				async fetch() {
-					throw new Error('internal platform detail')
+					throw entrypointError
 				},
 			}),
 		},
@@ -1560,6 +1646,15 @@ test('an entrypoint rejection records an owner-visible error run and shows its i
 		/<dt>Ray ID<\/dt>\s*<dd><code>8f00aa11bb22cc33-DEN<\/code><\/dd>/,
 	)
 	expect(pageWithRun).not.toContain('internal platform detail')
+
+	// The app's own code over its CPU limit is the owner's to fix.
+	entrypointError = new Error('Worker exceeded CPU time limit.')
+	mockModule.finishRunRecord.mockClear()
+	await serveHelloWorld({ kodyId: 'entrypoint-reject-app' })
+	const cpu = mockModule.finishRunRecord.mock.calls[0]?.[0] as unknown as {
+		error: Error
+	}
+	expect(cpu.error.message).toBe(sandboxCpuLimitExecutionMessage)
 
 	// No run recorded and no well-formed ray: neither row is shown.
 	mockModule.beginRunRecord.mockReset()
@@ -1877,7 +1972,7 @@ function seedPublishedAppAheadOfServing(kodyId: string) {
 }
 
 const servedCommitWithoutAppNotFoundBody =
-	'Saved package app not found. Declare package.json#kody.app and publish, then smoke-test the fetch handler with packageAppFetch.'
+	'Saved package app not found. Declare package.json#kody.app and publish, then call the fetch handler with appFetch.'
 
 test('a served commit without kody.app is the normal 404 while hasApp already projects the next publish', async () => {
 	const kodyId = 'app-pending-serve'

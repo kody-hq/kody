@@ -23,6 +23,8 @@ function activityPage(
 			statusFilter: 'all',
 			surfaceFilter: 'all',
 			triageFilter: 'all',
+			ranOnFilter: 'all',
+			ranOnContexts: [],
 			summary: {
 				since: '2026-01-01',
 				total: 0,
@@ -39,6 +41,7 @@ function activityPage(
 								id,
 								surface: 'execute',
 								status: 'success',
+								ranOn: { kind: 'cloud', id: 'cloud', name: 'Kody cloud' },
 								name: null,
 								startedAt: '2026-01-01',
 								finishedAt: null,

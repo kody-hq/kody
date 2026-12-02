@@ -239,11 +239,13 @@ export const EnvSchema = object({
 	// the canonical `APP_BASE_URL` host during a domain migration. The deploy
 	// attaches these as custom domains so flipping APP_BASE_URL never detaches
 	// the old origin or deletes its DNS.
+	// Permanent: saved MCP client configs keep pointing at legacy app hosts, so those hosts keep serving.
 	APP_LEGACY_HOSTS: optionalNonEmptyStringSchema,
 	// Exact string 'true' enables 308 redirects from legacy hosts to the
 	// canonical origin for safe browser GET/HEAD requests. Protocol surfaces
 	// (/mcp, OAuth, well-known, webhooks, email) are never redirected. Leave
 	// unset to dual-serve legacy hosts without redirecting browser navigation.
+	// Permanent: saved MCP client configs keep pointing at legacy app hosts, so those hosts keep serving.
 	APP_LEGACY_REDIRECT: optionalNonEmptyStringSchema,
 	// Optional in env schema so local/preview/test can omit them. Production
 	// boot (getEnv) and request-time public-form-protection refuse when either
@@ -272,6 +274,13 @@ export const EnvSchema = object({
 	// signs; every key verifies (rotation: docs/contributing/secret-rotation.md).
 	// Unset derives one key from COOKIE_SECRET.
 	PACKAGE_APP_TICKET_KEYS: optionalPackageAppTicketKeysSchema,
+	// Web push VAPID signing key: base64url of a 32-byte P-256 private scalar.
+	// The public key is derived from it. Unset turns browser push off.
+	// Rotating it drops existing browser subscriptions:
+	// docs/contributing/secret-rotation.md.
+	VAPID_PRIVATE_KEY: optionalNonEmptyStringSchema,
+	// VAPID `sub` contact (mailto: or https: URL). Defaults to support mail.
+	VAPID_SUBJECT: optionalNonEmptyStringSchema,
 	// Execution context frame-signing keys (platform Worker only). JSON list
 	// `[{ kid, privateKeyJwk, notAfter }]`: `notAfter` is Unix epoch ms and
 	// each JWK carries only `kty`, `crv`, `x`, `d` (Ed25519, no `alg`). The
@@ -308,6 +317,8 @@ export const EnvSchema = object({
 	MCP_PROTOCOL_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	EXECUTE_INTERPRETABLE_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	MCP_SEARCH_EVENTS: optionalAnalyticsEngineDatasetSchema,
+	RECAP_EVENTS: optionalAnalyticsEngineDatasetSchema,
+	D1_REPLICA_READ_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	ONBOARDING_FUNNEL_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	PACKAGE_APP_LEGACY_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	JWT_SIGN_ANY_HOST_EVENTS: optionalAnalyticsEngineDatasetSchema,
@@ -318,10 +329,11 @@ export const EnvSchema = object({
 	// the Fathom tracker script; when unset (local dev, preview, tests) no
 	// analytics script is rendered.
 	FATHOM_SITE_ID: optionalNonEmptyStringSchema,
-	// Comma-separated org ids whose packages receive `whats_new.consent.changed`
-	// in addition to site admins' own packages. The payload carries subscriber
-	// emails, so only first-party orgs belong here.
-	WHATS_NEW_CONSENT_FIRST_PARTY_ORG_IDS: optionalNonEmptyStringSchema,
+	// Comma-separated org ids whose packages receive first-party admin events
+	// (`marketing.consent.changed`, `d1.replica_reads.alert`, `ops.alert`) in addition to
+	// site admins' own packages. Payloads can carry subscriber emails, so only
+	// first-party orgs belong here.
+	FIRST_PARTY_ORG_IDS: optionalNonEmptyStringSchema,
 	// Comma-separated YouTube playlist ids whose latest Atom-feed videos
 	// (typically ~15 each) may open in the site-wide `/?youtubeId=` overlay.
 	// `none` disables playlists. Unset means no playlist fetch (tests).
@@ -357,6 +369,10 @@ export const EnvSchema = object({
 	// Does not exist yet (#3612). Not CLOUDFLARE_API_TOKEN. Optional so deploys
 	// succeed before the token is minted.
 	CLOUDFLARE_CUSTOM_HOSTNAMES_API_TOKEN: optionalNonEmptyStringSchema,
+	// Account Workers Observability Read only, for adminPreviewWorkerLogsQuery.
+	// Never falls back to CLOUDFLARE_API_TOKEN. Optional so deploys succeed
+	// before the token is minted.
+	CLOUDFLARE_OBSERVABILITY_READ_TOKEN: optionalNonEmptyStringSchema,
 	// Cloudflare for SaaS zone that owns package-app custom hostnames. Use a
 	// staging copy for proof. Never assume the production kody.run zone.
 	PACKAGE_APP_ZONE_ID: optionalNonEmptyStringSchema,
@@ -430,8 +446,8 @@ export const EnvSchema = object({
 	// JSON array of { binding: "APP_DB"|"AUDIT_DB"|"JOBS_DB", name, id:uuid }.
 	// Production commits APP + AUDIT + JOBS (deploy may still expand UUIDs).
 	DR_D1_PACED_SOURCES: optionalNonEmptyStringSchema,
-	// Soft-delete purge lane (Teams P7). Default false: first production
-	// enable is dry-run via adminSoftDeletePurgeRun, then flip to "true".
+	// Soft-delete purge lane (Teams P7). "true" in production; preview and
+	// test keep "false", so the lane only lists candidates there.
 	SOFT_DELETE_PURGE_ENABLED: optionalNonEmptyStringSchema,
 	DR_BACKUP_ACCOUNT_ID: optionalNonEmptyStringSchema,
 	DR_BACKUP_BUCKET_NAME: optionalNonEmptyStringSchema,

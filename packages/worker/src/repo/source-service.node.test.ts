@@ -49,6 +49,8 @@ function createEntitySourceRow() {
 		source_root: '/',
 		last_external_check_at: null,
 		external_check_until: null,
+		publish_attempt_seq: 0,
+		published_attempt: 0,
 		created_at: '2026-04-18T00:00:00.000Z',
 		updated_at: '2026-04-18T00:00:00.000Z',
 	}

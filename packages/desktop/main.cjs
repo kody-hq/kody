@@ -8,9 +8,22 @@ const {
 	clipboard,
 	session,
 	net,
+	Tray,
+	nativeImage,
+	nativeTheme,
+	globalShortcut,
+	screen,
 } = require('electron')
+// Electron's bundled undici reads `performance.markResourceTiming` when its
+// fetch first loads; on linux x64 the global is sometimes not set yet.
+globalThis.performance ??= require('node:perf_hooks').performance
 const { DesktopPresence } = require('./presence.cjs')
 const { isDebInstall, startUpdates, finishQuit } = require('./updates.cjs')
+const {
+	architectureMismatch,
+	createSwapRecord,
+	nativeDownloadUrl,
+} = require('./architecture.cjs')
 const { browserLogin } = require('./browser-login.cjs')
 const {
 	approvalNavigation,
@@ -27,7 +40,7 @@ const {
 	renameSync,
 } = require('node:fs')
 const { hostname } = require('node:os')
-const { join } = require('node:path')
+const { isAbsolute, join } = require('node:path')
 const { Runner } = require('./runner.cjs')
 const { DesktopExecution } = require('./execution.cjs')
 const {
@@ -40,6 +53,22 @@ const {
 	createAppLinkRouter,
 	openInBrowser,
 } = require('./app-links.cjs')
+const {
+	packageAppLinkFromArgv,
+	parsePackageAppLink,
+} = require('./package-app-links.cjs')
+const {
+	PackageAppStore,
+	packageAppStorePath,
+	readIconResponse,
+} = require('./package-apps.cjs')
+const { createPackageAppWindows } = require('./package-app-windows.cjs')
+const { permissionLabels } = require('./package-app-permissions.cjs')
+const {
+	linuxAutostartEntry,
+	startHiddenArgument,
+} = require('./package-app-background.cjs')
+const { createTrayIcon } = require('./tray-icon.cjs')
 
 app.setName('Kody')
 let appOrigin = productionOrigin
@@ -80,12 +109,211 @@ ipcMain.on('kody:navigation-initial-state', (event) => {
 	const navigation = windows.get(window)?.navigation
 	event.returnValue = navigation?.accepts(event) ? navigation.snapshot() : null
 })
+let architecture
+function architectureState() {
+	if (!architecture) return null
+	return {
+		platform: architecture.platform,
+		arch: architecture.arch,
+		native: architecture.native,
+		status: updates?.architecture ?? 'manual',
+		downloadUrl: nativeDownloadUrl(appOrigin, architecture),
+	}
+}
+function architectureChanged() {
+	for (const window of windows.keys())
+		if (!window.isDestroyed())
+			window.webContents.send('kody:architecture-state', architectureState())
+}
+ipcMain.on('kody:architecture-initial-state', (event) => {
+	event.returnValue = navigationFor(event) ? architectureState() : null
+})
+ipcMain.handle('kody:architecture-download', (event) => {
+	const state = navigationFor(event) ? architectureState() : null
+	if (state)
+		void shell
+			.openExternal(state.downloadUrl)
+			.catch((error) =>
+				dialog.showErrorBox('Could not open link', error.message),
+			)
+})
 ipcMain.handle('kody:navigation', (event, command) => {
 	const navigation = navigationFor(event)
 	if (!navigation)
 		throw new Error('Navigation is only available to the main Kody document.')
 	return navigation.command(command)
 })
+let packageApps
+function installedApps() {
+	if (packageApps) return packageApps
+	const userData = app.getPath('userData')
+	const fs = require('node:fs')
+	const kodySession = session.fromPartition('persist:kody')
+	packageApps = createPackageAppWindows({
+		BrowserWindow,
+		dialog,
+		fs: fs.promises,
+		store: new PackageAppStore({ path: packageAppStorePath(userData), fs }),
+		preload: join(__dirname, 'package-app-preload.cjs'),
+		async askPermission(installed, origin, kind) {
+			const { response } = await dialog.showMessageBox({
+				type: 'question',
+				buttons: ['Allow', 'Don’t Allow'],
+				defaultId: 0,
+				cancelId: 1,
+				message: `${installed.name} wants to: ${permissionLabels[kind]}`,
+				detail: `${origin}\n\nKody remembers your answer on this computer. Change it any time from the App menu.`,
+			})
+			return response === 0
+		},
+		setBadge: (count) => app.setBadgeCount(count),
+		menuChanged: () => updateMenu(),
+		Tray,
+		nativeImage,
+		globalShortcut,
+		screen,
+		trayIcon(installed) {
+			const icon = nativeImage.createFromPath(
+				join(
+					userData,
+					'package-app-icons',
+					`${installed.owner}.${installed.packageName}.png`,
+				),
+			)
+			return icon.isEmpty()
+				? createTrayIcon(nativeImage, nativeTheme)
+				: icon.resize({ width: 18, height: 18 })
+		},
+		setStartAtLogin(open) {
+			if (process.platform !== 'linux') {
+				app.setLoginItemSettings({
+					openAtLogin: open,
+					openAsHidden: true,
+					args: [startHiddenArgument],
+				})
+				return
+			}
+			const configHome = isAbsolute(process.env.XDG_CONFIG_HOME ?? '')
+				? process.env.XDG_CONFIG_HOME
+				: join(app.getPath('home'), '.config')
+			const entry = join(configHome, 'autostart', 'kody-apps.desktop')
+			const failed = (error) =>
+				console.warn(`Kody could not set start at login: ${error.message}`)
+			if (!open)
+				return void fs.promises.rm(entry, { force: true }).catch(failed)
+			void fs.promises
+				.mkdir(join(configHome, 'autostart'), { recursive: true })
+				.then(() =>
+					fs.promises.writeFile(
+						entry,
+						linuxAutostartEntry(process.env.APPIMAGE ?? process.execPath),
+					),
+				)
+				.catch(failed)
+		},
+		kodyOrigin: appOrigin,
+		allowLoopback: appOrigin !== productionOrigin,
+		openBrowser: (url) =>
+			openInBrowser(url, { app, shell }).catch((error) =>
+				dialog.showErrorBox('Could not open link', error.message),
+			),
+		installAllowed: async (owner) => {
+			const response = await kodySession.fetch(
+				`${appOrigin}/session?org=${encodeURIComponent(owner)}`,
+				{
+					credentials: 'include',
+					redirect: 'error',
+					cache: 'no-store',
+					signal: AbortSignal.timeout(10_000),
+				},
+			)
+			if (!response.ok) return false
+			const result = await response.json()
+			// null: signed out, so the owner's org flag cannot be evaluated yet.
+			if (result.ok !== true) return null
+			return (
+				result.session?.featureFlags?.['desktop-install-package-apps'] === true
+			)
+		},
+		// No redirects: an icon URL checked against its origin stays there.
+		fetchIcon: async (url) =>
+			readIconResponse(
+				await kodySession.fetch(url, {
+					redirect: 'error',
+					signal: AbortSignal.timeout(10_000),
+				}),
+			),
+		launcherContext: {
+			home: app.getPath('home'),
+			appData: app.getPath('appData'),
+			// XDG treats a relative data directory as unset.
+			dataHome: isAbsolute(process.env.XDG_DATA_HOME ?? '')
+				? process.env.XDG_DATA_HOME
+				: undefined,
+			systemRoot: process.env.SystemRoot ?? 'C:\\Windows',
+			iconDirectory: join(userData, 'package-app-icons'),
+			executable: process.env.APPIMAGE ?? process.execPath,
+			io: {
+				shell,
+				run: (file, args) =>
+					new Promise((resolve, reject) =>
+						require('node:child_process').execFile(file, args, (error) =>
+							error ? reject(error) : resolve(),
+						),
+					),
+			},
+		},
+	})
+	return packageApps
+}
+// Only the main Kody document installs apps; the page shows Install only
+// when the session's `desktop-install-package-apps` flag is on.
+ipcMain.handle('kody:package-apps', async (event, action, input) => {
+	if (!navigationFor(event))
+		throw new Error('Apps are only managed from the main Kody document.')
+	const apps = installedApps()
+	switch (action) {
+		case 'install':
+			await apps.install(input)
+			return
+		case 'list':
+			return apps.list()
+		case 'uninstall':
+			await apps.uninstall(input ?? {})
+			return
+		default:
+			throw new Error('Unknown apps action.')
+	}
+})
+// Sync so the preload knows before page scripts run whether to expose the
+// bridge; an async answer would let the page see it appear late or not at all.
+ipcMain.on('kody:package-app-bridge', (event, origin) => {
+	event.returnValue =
+		packageApps?.bridgeAllowed(event.sender, event.senderFrame, origin) === true
+})
+ipcMain.handle('kody:package-app', (event, action, ...args) =>
+	installedApps().call(event.sender, event.senderFrame, action, args),
+)
+/** Opens an installed app for a `kody://app/...` link; false when not installed. */
+function openPackageAppLink(value) {
+	const link = typeof value === 'string' ? parsePackageAppLink(value) : value
+	return Boolean(link && !quitting && installedApps().openLink(link))
+}
+// A signed-out shell keeps the last install link and offers it after sign-in.
+let pendingInstallLink = null
+/** The dashboard path that offers to install a linked app, if any. */
+async function installPagePath(link) {
+	const result = await installedApps()
+		.installPagePath(link)
+		.catch((error) => {
+			console.warn(
+				`Kody could not check whether ${link.owner}/${link.packageName} can be installed, so the link only opens Kody: ${error.message}`,
+			)
+			return null
+		})
+	pendingInstallLink = result?.signIn ? link : null
+	return result?.path
+}
 let loginAttempt
 let loginWindow
 ipcMain.handle('kody:authentication', async (event, mode) => {
@@ -124,7 +352,7 @@ ipcMain.handle('kody:authentication', async (event, mode) => {
 				!cookie.httpOnly ||
 				cookie.domain ||
 				cookie.path !== '/' ||
-				(appOrigin.startsWith('https:') && !cookie.secure)
+				(new URL(appOrigin).protocol === 'https:' && !cookie.secure)
 			)
 				throw new Error('Invalid sign-in session.')
 			data.signal.throwIfAborted()
@@ -144,7 +372,9 @@ ipcMain.handle('kody:authentication', async (event, mode) => {
 	})
 	try {
 		await loginAttempt.result
-		if (!quitting && !window.isDestroyed()) await showApp('/account', window)
+		const resume = pendingInstallLink
+		const path = (resume && (await installPagePath(resume))) || '/account'
+		if (!quitting && !window.isDestroyed()) await showApp(path, window)
 		return {}
 	} catch (error) {
 		if (error.message === 'Browser sign-in canceled.') return {}
@@ -389,9 +619,11 @@ async function machineRunner(command) {
 	}
 }
 function updateMenu() {
+	const packageAppMenu = packageApps?.menuFor(BrowserWindow.getFocusedWindow())
 	Menu.setApplicationMenu(
 		Menu.buildFromTemplate([
 			...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
+			...(packageAppMenu ? [packageAppMenu] : []),
 			{
 				label: 'File',
 				submenu: [
@@ -535,12 +767,45 @@ async function showApp(path, window = currentWindow()) {
 	if (!quitting && window && !window.isDestroyed()) showWindow(window, path)
 	return window
 }
+// One policy for the shared session, set before any window opens: installed
+// app windows follow their local grants, the Kody shell may write the clipboard.
+function configurePermissions(kodySession) {
+	kodySession.setPermissionRequestHandler(
+		(contents, permission, callback, details) => {
+			const installed = packageApps?.permissionRequest(
+				contents,
+				permission,
+				details,
+			)
+			if (installed !== undefined) {
+				void Promise.resolve(installed).then(callback, () => callback(false))
+				return
+			}
+			callback(
+				permission === 'clipboard-sanitized-write' &&
+					details.isMainFrame &&
+					isCurrentAppUrl(details.requestingUrl) &&
+					isCurrentAppUrl(contents.getURL()),
+			)
+		},
+	)
+	kodySession.setPermissionCheckHandler(
+		(contents, permission, origin, details) =>
+			packageApps?.permissionCheck(contents, permission, origin) ??
+			(permission === 'clipboard-sanitized-write' &&
+				details.isMainFrame &&
+				isCurrentAppUrl(origin) &&
+				!!contents &&
+				isCurrentAppUrl(contents.getURL())),
+	)
+}
 function quitWithoutWindows() {
 	if (
 		process.platform !== 'darwin' &&
 		!presence.background &&
 		!windows.size &&
-		!pendingWindows
+		!pendingWindows &&
+		!packageApps?.size
 	)
 		app.quit()
 }
@@ -639,24 +904,6 @@ async function createWindow(path = '/account') {
 	window.on('focus', () => {
 		lastWindow = window
 	})
-	window.webContents.session.setPermissionRequestHandler(
-		(contents, permission, callback, details) => {
-			callback(
-				permission === 'clipboard-sanitized-write' &&
-					details.isMainFrame &&
-					isCurrentAppUrl(details.requestingUrl) &&
-					isCurrentAppUrl(contents.getURL()),
-			)
-		},
-	)
-	window.webContents.session.setPermissionCheckHandler(
-		(contents, permission, origin, details) =>
-			permission === 'clipboard-sanitized-write' &&
-			details.isMainFrame &&
-			isCurrentAppUrl(origin) &&
-			!!contents &&
-			isCurrentAppUrl(contents.getURL()),
-	)
 	window.webContents.on('will-attach-webview', (event) =>
 		event.preventDefault(),
 	)
@@ -752,8 +999,32 @@ else {
 		if (type === browsingWebActivity && appLinks.receive(details?.webpageURL))
 			event.preventDefault()
 	})
-	app.on('second-instance', () => showApp())
+	let pendingPackageAppLinks = []
+	// The install page gets its own window, like a universal link, so an open
+	// dashboard keeps unsaved input.
+	async function offerInstall(link) {
+		const path = await installPagePath(link)
+		if (path) openAppLink(path)
+		else void showApp()
+	}
+	function receivePackageAppLink(value) {
+		const link = parsePackageAppLink(value)
+		if (!link) return false
+		if (pendingPackageAppLinks) pendingPackageAppLinks.push(link)
+		else if (!openPackageAppLink(link)) void offerInstall(link)
+		return true
+	}
+	app.on('open-url', (event, url) => {
+		if (receivePackageAppLink(url)) event.preventDefault()
+	})
+	app.on('second-instance', (_event, argv) => {
+		const link = packageAppLinkFromArgv(argv)
+		if (link && openPackageAppLink(link)) return
+		if (link) void offerInstall(link)
+		else void showApp()
+	})
 	app.on('activate', () => showApp())
+	app.on('browser-window-focus', () => updateMenu())
 	app.on('window-all-closed', quitWithoutWindows)
 	app.on('before-quit', (event) => {
 		loginAttempt?.cancel()
@@ -773,17 +1044,59 @@ else {
 		.then(async () => {
 			if (process.platform === 'darwin')
 				app.dock.setIcon(join(__dirname, 'assets/icon.png'))
+			architecture = architectureMismatch({
+				translated: app.runningUnderARM64Translation,
+			})
+			const swapRecord = createSwapRecord(
+				join(app.getPath('userData'), 'architecture-swap.json'),
+			)
+			if (!architecture) swapRecord.clear()
 			updates = startUpdates({
 				app,
 				updater: require('electron-updater').autoUpdater,
 				dialog,
 				changed: updateMenu,
+				architecture: architecture && {
+					mismatch: architecture,
+					record: swapRecord,
+				},
+				architectureChanged,
 			})
+			configurePermissions(session.fromPartition('persist:kody'))
 			loadState()
 			presence.start()
 			updateMenu()
+			if (process.platform === 'linux') app.setAsDefaultProtocolClient('kody')
+			const argvLink = packageAppLinkFromArgv(process.argv)
+			const launchApps = [
+				...(argvLink ? [argvLink] : []),
+				...pendingPackageAppLinks,
+			]
+			pendingPackageAppLinks = null
+			// A launcher opens just its app window, not the dashboard.
+			const openedApps = launchApps.filter((link) => openPackageAppLink(link))
+			const notInstalled = launchApps.find((link) => !openedApps.includes(link))
+			// A login start opens granted apps hidden, without the dashboard.
+			const atLogin =
+				process.argv.includes(startHiddenArgument) ||
+				(process.platform === 'darwin' &&
+					app.getLoginItemSettings().wasOpenedAtLogin)
+			// Login items exist only for installed apps, so a login start never
+			// shows the dashboard, even when no app could open.
+			const background = installedApps().startBackground({ atLogin })
+			if (atLogin) await background
+			else
+				background.catch((error) =>
+					console.warn(
+						`Kody could not restore menu-bar apps: ${error.message}`,
+					),
+				)
 			const [launchLink, ...moreLinks] = appLinks.start()
-			await showApp(launchLink)
+			if ((!openedApps.length && !atLogin) || launchLink)
+				await showApp(
+					launchLink ??
+						(notInstalled ? await installPagePath(notInstalled) : undefined),
+				)
 			for (const path of moreLinks) void newWindow(path)
 			await presence.onboard()
 			if (!quitting) void execution.request('state').catch(() => {})

@@ -24,6 +24,28 @@ export type DesktopExecutionState = {
 	cliReady: boolean
 	error: string | null
 }
+type DesktopPackageAppInstall = {
+	owner: string
+	packageName: string
+	name: string
+	/** Absolute URL on the app origin or the matching Kody Open app handoff. */
+	openUrl: string
+	appOrigin: string
+	iconUrl: string | null
+	installIconUrl?: string | null
+	menuBar?: { path: string; tooltip?: string } | null
+}
+type DesktopInstalledPackageApp = {
+	owner: string
+	packageName: string
+	name: string
+}
+/** Manage locally installed package apps from the main Kody window. */
+export type DesktopAppsBridge = {
+	install: (app: DesktopPackageAppInstall) => Promise<void>
+	list: () => Promise<Array<DesktopInstalledPackageApp>>
+	uninstall: (app: { owner: string; packageName: string }) => Promise<void>
+}
 export type DesktopExecutionBridge = {
 	/** Sign-in approves in an app window when it can. Older apps omit this. */
 	approvesInApp?: boolean
@@ -53,9 +75,29 @@ export type DesktopNavigationState = {
 	url: string
 	fullscreen: boolean
 }
+export type DesktopArchitectureState = {
+	/** Node's `process.platform` for the desktop build. */
+	platform: string
+	arch: string
+	native: string
+	/** `switching` installs the native build through updates; the others need a manual download. */
+	status: 'switching' | 'failed' | 'manual'
+	downloadUrl: string
+}
 export type DesktopShell = {
 	version: 1
+	/** Present when this build runs translated on a host with another architecture. */
+	architecture?: {
+		initialState?: DesktopArchitectureState | null
+		/** Opens the native build's download in the default browser. */
+		download: () => Promise<void>
+		onChange: (
+			callback: (state: DesktopArchitectureState | null) => void,
+		) => () => void
+	}
 	execution?: DesktopExecutionBridge
+	/** Older desktop shells omit this bridge. */
+	apps?: DesktopAppsBridge
 	authentication?: {
 		signIn: (mode: 'login' | 'signup') => Promise<void>
 		cancel: () => Promise<void>

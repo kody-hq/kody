@@ -1,3 +1,4 @@
+import { acceptQuality } from '@kody-internal/shared/accept-header.ts'
 import {
 	guestClaimCapabilityName,
 	guestClaimFinishCapabilityName,
@@ -54,6 +55,12 @@ import { scheduleKitSubscriberSync } from '#worker/kit/subscriber-sync.ts'
 import { isCredentialInvalidatedByStoredPasswordChange } from '#worker/password-change-lockout.ts'
 import { grantHasRetiredConnectionProfile } from '#worker/orgs/oauth-grant.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { isolateMemo } from '#worker/isolate-memo.ts'
+import {
+	allowReplicaReads,
+	runOnD1Primary,
+	settleReplicaReadResponse,
+} from '#worker/d1-replica-reads.ts'
 
 export const mcpResourcePath = '/mcp'
 export const protectedResourceMetadataPath =
@@ -208,14 +215,7 @@ export function createMcpMissingCredentialResponse(origin: string) {
 }
 
 function acceptsMediaType(accept: string, mediaType: string) {
-	return accept.split(',').some((range) => {
-		const [type, ...parameters] = range.trim().split(';')
-		if (type?.trim() !== mediaType) return false
-		const quality = parameters
-			.map((parameter) => parameter.trim())
-			.find((parameter) => parameter.startsWith('q='))
-		return quality ? Number(quality.slice(2)) > 0 : true
-	})
+	return acceptQuality(accept, mediaType) > 0
 }
 
 export function isBrowserMcpNavigation(request: Request) {
@@ -365,6 +365,32 @@ export function mcpParsedBodyNeedsAccountWriteLease(parsedBody: unknown) {
 	)
 }
 
+/**
+ * JSON-RPC methods that only read `APP_DB` and may read a D1 replica on the
+ * stateless lane. `execute`, `api`, and every other tool may write, so they
+ * read the primary.
+ */
+const replicaReadMethods = new Set(['ping', 'server/discover', 'tools/list'])
+const replicaReadTools = new Set(['search'])
+
+export function mcpParsedBodyReadsOnly(parsedBody: unknown) {
+	const messages = Array.isArray(parsedBody) ? parsedBody : [parsedBody]
+	return (
+		messages.length > 0 &&
+		messages.every((message) => {
+			if (!isRecord(message) || message['id'] === undefined) return false
+			const method = message['method']
+			if (method !== 'tools/call')
+				return typeof method === 'string' && replicaReadMethods.has(method)
+			const params = isRecord(message['params']) ? message['params'] : null
+			return (
+				typeof params?.['name'] === 'string' &&
+				replicaReadTools.has(params['name'])
+			)
+		})
+	)
+}
+
 function jsonRpcMessageNeedsAccountWriteLease(
 	message: Record<string, unknown>,
 ) {
@@ -373,8 +399,6 @@ function jsonRpcMessageNeedsAccountWriteLease(
 	const name = typeof params?.['name'] === 'string' ? params['name'] : null
 	return name !== 'search'
 }
-
-let statelessLaneMemo: Promise<typeof StatelessLane> | null = null
 
 // The stateless lane pulls in the MCP server SDK; load it on the first MCP
 // request instead of during Worker startup (see startup-budget.md).
@@ -394,15 +418,9 @@ function unsettle<T>(settled: Settled<T>): T {
 	throw settled.error
 }
 
-function loadStatelessLane() {
-	statelessLaneMemo ??= import('./mcp/stateless-lane.ts').catch(
-		(error: unknown) => {
-			statelessLaneMemo = null
-			throw error
-		},
-	)
-	return statelessLaneMemo
-}
+const loadStatelessLane: () => Promise<typeof StatelessLane> = isolateMemo(
+	() => import('./mcp/stateless-lane.ts'),
+)
 
 export async function handleMcpRequest({
 	request,
@@ -576,6 +594,7 @@ export async function handleMcpRequest({
 	// by the stateless SDK v2 lane. Every authenticated request records a
 	// lane data point so legacy-lane retirement is a metrics decision — see
 	// ./mcp/protocol-metrics.ts for the readout query.
+	// Remove when: MCP protocol metrics show no 2025-era lane traffic.
 	const classification = await classifyMcpProtocolRequest(request)
 	recordMcpProtocolEvent(env, {
 		lane: classification.lane,
@@ -595,8 +614,10 @@ export async function handleMcpRequest({
 			}
 		})(),
 	})
+	// Connection bookkeeping reads and writes the primary, so it never sends
+	// a read-only call on a replica back to the primary.
 	ctx.waitUntil(
-		(async () => {
+		runOnD1Primary(async () => {
 			const before = await env.APP_DB.prepare(
 				`SELECT first_mcp_connected_at FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
 			)
@@ -613,18 +634,20 @@ export async function handleMcpRequest({
 					email: mcpUser.email,
 				})
 			}
-		})().catch((error) => {
+		}).catch((error) => {
 			console.warn('mcp-first-connected-kit-sync-failed', error)
 		}),
 	)
 	const inboundClientId = tokenSummary.grant.clientId?.trim()
 	if (inboundClientId) {
 		ctx.waitUntil(
-			recordInboundMcpConnectionLastUsed({
-				env,
-				userId: personalOrgId(mcpUser.userId),
-				clientId: inboundClientId,
-			}).catch((error) => {
+			runOnD1Primary(() =>
+				recordInboundMcpConnectionLastUsed({
+					env,
+					userId: personalOrgId(mcpUser.userId),
+					clientId: inboundClientId,
+				}),
+			).catch((error) => {
 				console.warn('mcp-inbound-connection-last-used-failed', error)
 			}),
 		)
@@ -637,6 +660,13 @@ export async function handleMcpRequest({
 				: []
 
 		const serveMcp = async () => {
+			// The Durable Object lane reads its own binding, so only the
+			// stateless lane reads a replica.
+			if (
+				classification.lane === 'modern' &&
+				mcpParsedBodyReadsOnly(classification.parsedBody)
+			)
+				allowReplicaReads(request)
 			const response =
 				classification.lane === 'legacy'
 					? await fetchMcp(
@@ -656,7 +686,10 @@ export async function handleMcpRequest({
 								? {}
 								: { parsedBody: classification.parsedBody }),
 						})
-			return guardLegacyLaneSseResponse(legacyRequestIds, response)
+			return guardLegacyLaneSseResponse(
+				legacyRequestIds,
+				await settleReplicaReadResponse(response),
+			)
 		}
 		const guestExpiresAt = authContext.context.guestExpiresAt
 		if (

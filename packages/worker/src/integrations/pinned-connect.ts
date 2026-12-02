@@ -41,6 +41,7 @@ import {
 	getOauthAppBySlug,
 	upsertIntegrationConnection,
 	listOauthAppsWithConnectionCounts,
+	getPinnedConnectionName,
 } from './repo.ts'
 import type { UserOauthApp } from './types.ts'
 
@@ -257,7 +258,14 @@ export async function savePinnedConnection(input: {
 		}
 	}
 	const db = input.env.APP_DB
-	const name = target.connectionName
+	// A renamed pinned connection keeps its name on reconnect.
+	const name =
+		(await getPinnedConnectionName({
+			db,
+			userId: target.personalOrgId,
+			appOwnerId: target.orgId,
+			appSlug: target.app.slug,
+		})) ?? target.connectionName
 	const existing = await getJoinedIntegrationByName({
 		db,
 		userId: target.personalOrgId,

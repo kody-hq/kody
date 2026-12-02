@@ -191,6 +191,13 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 	listSavedPackagesByUserId: (
 		...args: Parameters<typeof packageRepo.listSavedPackagesByUserId>
 	) => mockModule.listSavedPackagesByUserId(...args),
+	listSavedPackagesByIds: async (
+		db: D1Database,
+		input: { userId: string; packageIds: ReadonlyArray<string> },
+	) =>
+		(await mockModule.listSavedPackagesByUserId(db, input)).filter(
+			(savedPackage) => input.packageIds.includes(savedPackage.id),
+		),
 }))
 
 const { testAccountJobsApiHandler } =
@@ -280,6 +287,9 @@ test('jobs API lists package jobs and selected detail', async () => {
 	expect(mockModule.inspectJobsForUser).toHaveBeenCalledWith({
 		env: expect.anything(),
 		userId: ownerIdFromStored('stable-user-1'),
+		limit: 101,
+		offset: 0,
+		includeJobId: null,
 	})
 	const listPayload = listResponse.data as {
 		jobs: Array<Record<string, unknown>>

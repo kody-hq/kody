@@ -21,6 +21,10 @@ import {
 } from './community-icon.ts'
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 const userAvatarR2KeyPrefix = 'user-avatars/'
 const userAvatarCacheControl = 'public, max-age=31536000, immutable'
 
@@ -174,20 +178,27 @@ export async function saveUserAvatar(input: {
 			const previousKey =
 				existing?.avatar_key == null ? null : String(existing.avatar_key)
 
-			await input.env.COMMUNITY_ASSETS.put(r2Key, input.bytes, {
-				httpMetadata: {
-					contentType: input.contentType,
-					cacheControl: userAvatarCacheControl,
-				},
-				customMetadata: {
-					stableUserId: input.stableUserId,
-					contentHash,
-				},
-			})
+			await withDeadline(
+				{ label: 'community_assets.put', timeoutMs: outboundTimeoutMs.r2 },
+				() =>
+					input.env.COMMUNITY_ASSETS.put(r2Key, input.bytes, {
+						httpMetadata: {
+							contentType: input.contentType,
+							cacheControl: userAvatarCacheControl,
+						},
+						customMetadata: {
+							stableUserId: input.stableUserId,
+							contentHash,
+						},
+					}),
+			)
 			try {
 				await assertAccountWritableDb(input.env.APP_DB, input.stableUserId)
 			} catch (error) {
-				await input.env.COMMUNITY_ASSETS.delete(r2Key)
+				await withDeadline(
+					{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
+					() => input.env.COMMUNITY_ASSETS.delete(r2Key),
+				)
 				throw error
 			}
 
@@ -204,7 +215,10 @@ export async function saveUserAvatar(input: {
 				)
 				.run()
 			if ((update.meta.changes ?? 0) !== 1) {
-				await input.env.COMMUNITY_ASSETS.delete(r2Key)
+				await withDeadline(
+					{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
+					() => input.env.COMMUNITY_ASSETS.delete(r2Key),
+				)
 				throw new Error(
 					'Avatar write was rejected because account state changed.',
 				)
@@ -212,7 +226,13 @@ export async function saveUserAvatar(input: {
 
 			if (previousKey && previousKey !== r2Key) {
 				try {
-					await input.env.COMMUNITY_ASSETS.delete(previousKey)
+					await withDeadline(
+						{
+							label: 'community_assets.delete',
+							timeoutMs: outboundTimeoutMs.r2,
+						},
+						() => input.env.COMMUNITY_ASSETS.delete(previousKey),
+					)
 				} catch (error) {
 					console.error(
 						'user-avatar-previous-delete-failed',
@@ -261,7 +281,10 @@ export async function deleteUserAvatar(input: {
 
 			if (!previousKey) return
 			try {
-				await input.env.COMMUNITY_ASSETS.delete(previousKey)
+				await withDeadline(
+					{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
+					() => input.env.COMMUNITY_ASSETS.delete(previousKey),
+				)
 			} catch (error) {
 				console.error('user-avatar-delete-failed', previousKey, error)
 			}
@@ -276,5 +299,8 @@ export async function getUserAvatarObject(input: {
 	if (!input.avatarKey.startsWith(userAvatarR2KeyPrefix)) {
 		return null
 	}
-	return await input.env.COMMUNITY_ASSETS.get(input.avatarKey)
+	return await withDeadline(
+		{ label: 'community_assets.get', timeoutMs: outboundTimeoutMs.r2 },
+		() => input.env.COMMUNITY_ASSETS.get(input.avatarKey),
+	)
 }

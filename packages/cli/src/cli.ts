@@ -35,7 +35,7 @@ import {
 	loadCredentialStore,
 	loadCredentials,
 } from './store.js'
-import { formatToolResult } from './tool-result.js'
+import { formatToolResult, type ToolCallResult } from './tool-result.js'
 import { publishCliExitCode, publishRefusalMessage } from './publish-exit.js'
 import { resolveLocalExecuteBearer } from './local-execute-auth.js'
 import { assertNoUnknownCliOptions } from './unknown-cli-option.js'
@@ -43,13 +43,23 @@ import {
 	isPublishedPackageInvokeSpecifier,
 	resolveExecuteInvokeCode,
 } from './invoke-passthrough.js'
-import { assertLocalExecuteNodeEngine } from './node-engine.js'
+import {
+	appCheckNodeEngine,
+	assertNodeEngine,
+	localExecuteNodeEngine,
+} from './node-engine.js'
 import {
 	isPackageCollaboratorAction,
 	packageCollaboratorUsage,
 	parsePackageCollaboratorCommand,
 	runPackageCollaboratorPlan,
 } from './package-collaborators.js'
+import {
+	isPackageMergeRequestAction,
+	packageMergeRequestUsage,
+	parsePackageMergeRequestCommand,
+	runPackageMergeRequestPlan,
+} from './package-merge-requests.js'
 import {
 	detectHeadlessLoginReason,
 	formatDeviceLoginNotice,
@@ -59,6 +69,7 @@ import {
 	loginBrowserOpenFailedNotice,
 } from './login-notice.js'
 import { readPackageVersion } from './package-info.js'
+import { paramsReadStdin, readParamsFlags, readStdin } from './params-input.js'
 import { redactError } from './redact.js'
 
 export {
@@ -94,6 +105,8 @@ export type CommandName =
 	| 'package'
 	| 'execute'
 	| 'dev'
+	| 'app'
+	| 'billing'
 	| 'install'
 	| 'skill'
 	| 'help'
@@ -118,7 +131,11 @@ const orgScopedCommands = new Set<CommandName>([
 	'package',
 	'execute',
 	'dev',
+	'app',
+	'billing',
 	'auth',
+	'secret',
+	'run',
 ])
 
 /**
@@ -165,6 +182,8 @@ function commandUsesStoredActiveOrg(input: {
 		case 'package':
 		case 'execute':
 		case 'dev':
+		case 'app':
+		case 'billing':
 		case 'auth':
 		case 'secret':
 		case 'run':
@@ -208,6 +227,7 @@ const cliFlagOptions = {
 	file: { type: 'string' },
 	invoke: { type: 'string' },
 	params: { type: 'string' },
+	'params-file': { type: 'string' },
 	build: { type: 'string' },
 	'conversation-id': { type: 'string' },
 	local: { type: 'boolean' },
@@ -260,14 +280,23 @@ const cliFlagOptions = {
 	clock: { type: 'string' },
 	'cpu-limit-ms': { type: 'string' },
 	'ready-file': { type: 'string' },
+	out: { type: 'string' },
 	'no-attach': { type: 'boolean' },
 	method: { type: 'string' },
+	header: { type: 'string', multiple: true },
+	synthetic: { type: 'boolean' },
+	redirect: { type: 'string' },
+	interval: { type: 'string' },
+	'promo-code': { type: 'string' },
 	body: { type: 'string' },
 	clients: { type: 'string' },
 	yes: { type: 'boolean', short: 'y' },
 	team: { type: 'string' },
 	user: { type: 'string' },
 	preset: { type: 'string' },
+	branch: { type: 'string' },
+	title: { type: 'string' },
+	description: { type: 'string' },
 	grant: { type: 'string' },
 	'allow-changes-despite-unmappable-credentials': { type: 'boolean' },
 	'disallow-changes-despite-unmappable-credentials': { type: 'boolean' },
@@ -317,6 +346,8 @@ export function resolveCommand(argv: Array<string>): {
 		case 'package':
 		case 'execute':
 		case 'dev':
+		case 'app':
+		case 'billing':
 		case 'install':
 		case 'skill':
 		case 'help':
@@ -563,7 +594,7 @@ async function dispatch(
 		typeof parsed.values.org === 'string' ? parsed.values.org : undefined
 	if (orgFlag !== undefined && !orgScopedCommands.has(parsed.command)) {
 		throw new Error(
-			`\`--org\` is not used with \`kody ${parsed.command}\`. Use it with login, logout, whoami, search, api, package, execute, or auth.`,
+			`\`--org\` is not used with \`kody ${parsed.command}\`. Use it with login, logout, whoami, search, api, package, execute, dev, app, auth, secret, or run.`,
 		)
 	}
 	// Version checks must work without opening the user's keychain.
@@ -760,6 +791,10 @@ async function dispatch(
 			const apiToken = clearApiToken
 				? deleteStoredApiToken(apiUrl)
 				: { deleted: false }
+			// Cached package graphs came from this login; drop them with it.
+			;(
+				await import('./execution-context/package-graph-cache.js')
+			).clearPackageGraphCache()
 			if (!oauth.deleted && !apiToken.deleted) {
 				write(
 					orgFlagOnly
@@ -1234,7 +1269,7 @@ async function dispatch(
 					'--invoke cannot be combined with --code, --file, or a module string.',
 				)
 			}
-			if (local) assertLocalExecuteNodeEngine()
+			if (local) assertNodeEngine(localExecuteNodeEngine)
 			const positionalFile =
 				!hasCodeFlag && !hasFileFlag && invoke === undefined
 					? positionalModuleFile(positionalModule)
@@ -1242,6 +1277,16 @@ async function dispatch(
 			const fileArg = hasFileFlag
 				? (parsed.values.file as string)
 				: positionalFile
+			if (
+				!hasCodeFlag &&
+				invoke === undefined &&
+				fileArg === '-' &&
+				paramsReadStdin(parsed.values)
+			) {
+				throw new Error(
+					'stdin carries one input per run: pipe the module with --file - and pass params with --params <json> or --params-file <path>, or pipe the params and pass the module with --file <path>.',
+				)
+			}
 			// `--code` wins over `--file`. Only attribute the path when the file is the source.
 			const modulePath =
 				localPackageInvoke?.modulePath ??
@@ -1280,6 +1325,7 @@ async function dispatch(
 				)
 				return 1
 			}
+			const params = await readParamsFlags(parsed.values)
 			const args = buildExecuteToolArgs({
 				// Already minted into `code` for local runs.
 				invoke:
@@ -1287,10 +1333,7 @@ async function dispatch(
 						? undefined
 						: invoke,
 				code: typeof code === 'string' ? code : undefined,
-				paramsJson:
-					typeof parsed.values.params === 'string'
-						? parsed.values.params
-						: undefined,
+				params,
 				conversationId:
 					typeof parsed.values['conversation-id'] === 'string'
 						? parsed.values['conversation-id']
@@ -1328,7 +1371,15 @@ async function dispatch(
 				kodyId: string
 				packageRoot: string
 			} | null = localPackageInvoke
-			if (!localPackageRun && local && modulePath !== undefined) {
+			// The package runtime has no --credential support yet; run a plain
+			// module so the picks still apply.
+			// Remove when: runLocalPackageModule accepts and forwards credentials.
+			if (
+				!localPackageRun &&
+				local &&
+				modulePath !== undefined &&
+				credentials === undefined
+			) {
 				try {
 					const { loadPackageManifest } = await import('./package-manifest.js')
 					const manifest = await loadPackageManifest(process.cwd())
@@ -1387,38 +1438,64 @@ async function dispatch(
 						...(org ? { org } : {}),
 					})
 				}
+				const reportLocalRun = async <T extends ToolCallResult>(
+					token: string,
+					run: () => Promise<T>,
+				): Promise<T> =>
+					target === 'mock'
+						? await run()
+						: await (
+								await import('./local-execute-run-record.js')
+							).withLocalExecuteRunRecord(
+								{
+									apiUrl,
+									token,
+									...(org ? { org } : {}),
+									...(typeof args.conversationId === 'string'
+										? { conversationId: args.conversationId }
+										: {}),
+									onWarning: (message) => writeErr(`${message}\n`),
+								},
+								run,
+							)
 				if (localPackageRun) {
+					const packageRun = localPackageRun
 					const { buildLocalPackageContext, runLocalPackageModule } =
 						await import('./local-package-run.js')
-					const result = await runLocalPackageModule({
-						modulePath: localPackageRun.modulePath,
-						params: args.params,
-						token:
-							mockToken ??
-							(await resolveLocalExecuteBearer({
-								tokenValues,
-								mcpUrl,
+					const packageToken =
+						mockToken ??
+						(await resolveLocalExecuteBearer({
+							tokenValues,
+							mcpUrl,
+							apiUrl,
+							purpose: 'execute local package export',
+							...(org ? { org } : {}),
+						}))
+					const result = await reportLocalRun(
+						packageToken,
+						async () =>
+							await runLocalPackageModule({
+								modulePath: packageRun.modulePath,
+								params: args.params,
+								token: packageToken,
 								apiUrl,
-								purpose: 'execute local package export',
+								target,
+								packageContext: buildLocalPackageContext({
+									kodyId: packageRun.kodyId,
+									hostedUrl: 'http://127.0.0.1:0',
+								}),
+								packageRoot: packageRun.packageRoot,
 								...(org ? { org } : {}),
-							})),
-						apiUrl,
-						target,
-						packageContext: buildLocalPackageContext({
-							kodyId: localPackageRun.kodyId,
-							hostedUrl: 'http://127.0.0.1:0',
-						}),
-						packageRoot: localPackageRun.packageRoot,
-						...(credentials !== undefined ? { credentials } : {}),
-						...(org ? { org } : {}),
-						...(mockDepResolve ? { depResolve: mockDepResolve } : {}),
-						...(passthroughHosts.length > 0 && target === 'mock'
-							? { passthroughHosts }
-							: {}),
-						allowPrivateNetwork:
-							parsed.values['allow-private-network'] === true,
-						onStatus: (message) => writeErr(`${message}\n`),
-					})
+								...(credentials !== undefined ? { credentials } : {}),
+								...(mockDepResolve ? { depResolve: mockDepResolve } : {}),
+								...(passthroughHosts.length > 0 && target === 'mock'
+									? { passthroughHosts }
+									: {}),
+								allowPrivateNetwork:
+									parsed.values['allow-private-network'] === true,
+								onStatus: (message) => writeErr(`${message}\n`),
+							}),
+					)
 					write(formatToolResult(result, json))
 					return result.isError ? 1 : 0
 				}
@@ -1443,36 +1520,53 @@ async function dispatch(
 						packageRootForMocks = undefined
 					}
 				}
-				const result = local
-					? await (
-							await import('./local-execute.js')
-						).runLocalExecute({
-							code: args.code as string,
-							...(modulePath !== undefined ? { modulePath } : {}),
-							params: args.params,
-							conversationId: args.conversationId as string | undefined,
-							...(credentials !== undefined ? { credentials } : {}),
-							token:
-								mockToken ??
-								(await resolveLocalExecuteBearer({
-									tokenValues,
-									mcpUrl,
-									apiUrl,
-									purpose: 'execute --local',
-									...(org ? { org } : {}),
-								})),
+				const localToken = local
+					? (mockToken ??
+						(await resolveLocalExecuteBearer({
+							tokenValues,
+							mcpUrl,
 							apiUrl,
-							target,
+							purpose: 'execute --local',
 							...(org ? { org } : {}),
-							...(mockDepResolve ? { depResolve: mockDepResolve } : {}),
-							...(packageRootForMocks
-								? { packageRoot: packageRootForMocks }
-								: {}),
-							...(passthroughHosts.length > 0 ? { passthroughHosts } : {}),
-							allowPrivateNetwork:
-								parsed.values['allow-private-network'] === true,
-							onStatus: (message) => writeErr(`${message}\n`),
-						})
+						})))
+					: null
+				const runLocal = async () =>
+					await (
+						await import('./local-execute.js')
+					).runLocalExecute({
+						code: args.code as string,
+						...(modulePath !== undefined ? { modulePath } : {}),
+						params: args.params,
+						conversationId: args.conversationId as string | undefined,
+						...(credentials !== undefined ? { credentials } : {}),
+						token: localToken!,
+						apiUrl,
+						target,
+						...(org ? { org } : {}),
+						...(target === 'mock'
+							? {}
+							: {
+									packageGraphCache: (
+										await import('./execution-context/package-graph-cache.js')
+									)
+										.createPackageGraphCache()
+										.slot({
+											apiUrl,
+											requester: org ?? '',
+											code: args.code as string,
+										}),
+								}),
+						...(mockDepResolve ? { depResolve: mockDepResolve } : {}),
+						...(packageRootForMocks
+							? { packageRoot: packageRootForMocks }
+							: {}),
+						...(passthroughHosts.length > 0 ? { passthroughHosts } : {}),
+						allowPrivateNetwork:
+							parsed.values['allow-private-network'] === true,
+						onStatus: (message) => writeErr(`${message}\n`),
+					})
+				const result = localToken
+					? await reportLocalRun(localToken, runLocal)
 					: cloudToken
 						? await (
 								await import('./remote-execute.js')
@@ -1533,6 +1627,158 @@ async function dispatch(
 			} finally {
 				await closeMock?.()
 			}
+		}
+		case 'app': {
+			const [subcommand, packageDir, ...extra] = parsed.positionals
+			if (
+				subcommand === 'fetch' ||
+				subcommand === 'list' ||
+				subcommand === 'open-link'
+			) {
+				const {
+					appFetchUsage,
+					appListUsage,
+					parseAppFetchCommand,
+					parseAppOpenLinkCommand,
+					runAppFetchPlan,
+					runAppList,
+					runAppOpenLinkPlan,
+				} = await import('./app-commands.js')
+				if (subcommand === 'list' && parsed.positionals.length > 1) {
+					throw new Error(appListUsage)
+				}
+				// The app address names the org, so only an --org the person typed
+				// counts here; KODY_ORG and the stored active org never apply.
+				const plan =
+					subcommand === 'fetch'
+						? parseAppFetchCommand({
+								positionals: parsed.positionals.slice(1),
+								values: parsed.values,
+								...(orgFlagOnly ? { org: orgFlagOnly } : {}),
+							})
+						: null
+				if (subcommand === 'fetch' && !plan) throw new Error(appFetchUsage)
+				const openLinkPlan =
+					subcommand === 'open-link'
+						? parseAppOpenLinkCommand({
+								positionals: parsed.positionals.slice(1),
+								...(orgFlagOnly ? { org: orgFlagOnly } : {}),
+							})
+						: null
+				const apiUrl = apiUrlFrom({
+					apiUrl:
+						typeof parsed.values['api-url'] === 'string'
+							? parsed.values['api-url']
+							: undefined,
+				})
+				const token = await accessTokenForOpenApi({
+					tokenValues: tokenFlagValues(parsed.values),
+					apiUrl,
+					mcpUrl,
+				})
+				const { callOpenApiOperation } = await import('./open-api-client.js')
+				// These operations look across orgs, so the request is not bound
+				// to one: the token reaches the Kody API only.
+				const call = (operationId: string, params: Record<string, unknown>) =>
+					callOpenApiOperation({ operationId, params, token, apiUrl })
+				if (plan) {
+					return await runAppFetchPlan({
+						plan,
+						call,
+						json,
+						stdout: write,
+						stderr: writeErr,
+					})
+				}
+				if (openLinkPlan) {
+					return await runAppOpenLinkPlan({
+						plan: openLinkPlan,
+						call,
+						json,
+						stdout: write,
+						stderr: writeErr,
+					})
+				}
+				write(
+					await runAppList({
+						call,
+						json,
+						...(orgFlagOnly ? { org: orgFlagOnly } : {}),
+					}),
+				)
+				return 0
+			}
+			if (subcommand !== 'check' || extra.length > 0) {
+				throw new Error(
+					'Usage: kody app check [<package-dir>] [--out <dir>] [--target prod|mock] [--json]\n       kody app fetch <@org/app | hosted-url> [path] [--method <verb>] [--header "Name: value"] [--body <text | @file>] [--out <file>] [--json]\n       kody app list [--org <slug>] [--json]\n       kody app open-link <@org/app | hosted-url> [path] [--json]',
+				)
+			}
+			assertNodeEngine(appCheckNodeEngine)
+			const [{ resolveTarget }, { runAppCheck }] = await Promise.all([
+				import('./target.js'),
+				import('./app-check/run-app-check.js'),
+			])
+			const target = resolveTarget({
+				command: 'dev',
+				flag:
+					typeof parsed.values.target === 'string'
+						? parsed.values.target
+						: undefined,
+			})
+			return await runAppCheck({
+				target,
+				json,
+				io: { stdout: write, stderr: writeErr },
+				...(packageDir ? { packageDir } : {}),
+				...(typeof parsed.values.out === 'string'
+					? { outputDir: parsed.values.out }
+					: {}),
+				...(org ? { org } : {}),
+			})
+		}
+		case 'billing': {
+			const {
+				billingManageLinkUsage,
+				billingUsage,
+				parseBillingCheckoutLinkCommand,
+				runBillingCheckoutLink,
+				runBillingManageLink,
+			} = await import('./billing-commands.js')
+			const [subcommand, ...positionals] = parsed.positionals
+			if (subcommand !== 'checkout-link' && subcommand !== 'manage-link') {
+				throw new Error(billingUsage)
+			}
+			if (subcommand === 'manage-link' && positionals.length > 0) {
+				throw new Error(billingManageLinkUsage)
+			}
+			const plan =
+				subcommand === 'checkout-link'
+					? parseBillingCheckoutLinkCommand({
+							positionals,
+							values: parsed.values,
+						})
+					: null
+			const apiUrl = earlyApiUrl
+			const token = await accessTokenForOpenApi({
+				tokenValues: tokenFlagValues(parsed.values),
+				apiUrl,
+				mcpUrl,
+				org,
+			})
+			const { callOpenApiOperation } = await import('./open-api-client.js')
+			const call = (operationId: string, params: Record<string, unknown>) =>
+				callOpenApiOperation({
+					operationId,
+					params,
+					token,
+					apiUrl,
+					...(org ? { org } : {}),
+				})
+			const { output, exitCode } = plan
+				? await runBillingCheckoutLink({ ...plan, json, call })
+				: await runBillingManageLink({ json, call })
+			write(output)
+			return exitCode
 		}
 		case 'dev': {
 			const { resolveTarget } = await import('./target.js')
@@ -1834,7 +2080,11 @@ async function dispatch(
 								: {}),
 							...(target === 'mock' && process.env.KODY_DEV_STUB_RUNTIME !== '1'
 								? {
-										startLocalKody: async (manifest, packageAppPort) => {
+										startLocalKody: async (
+											manifest,
+											packageAppPort,
+											onEvent,
+										) => {
 											const local = await import('./dev/local-kody.js')
 											const kody = await local.startLocalKody({
 												manifest,
@@ -1848,6 +2098,7 @@ async function dispatch(
 													clock: parsed.values.clock,
 												}),
 												onStatus: (message) => io.stderr(`${message}\n`),
+												onEvent,
 											})
 											return {
 												api: { origin: kody.origin, apiToken: kody.apiToken },
@@ -2020,7 +2271,7 @@ async function dispatch(
 			const operationId = parsed.positionals[0]?.trim() ?? ''
 			if (!operationId || parsed.positionals.length > 1) {
 				throw new Error(
-					'Usage: kody api <operationId> [--params <json>] [--token <token>] [--api-url <url>] [--json]',
+					'Usage: kody api <operationId> [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--json]',
 				)
 			}
 			const apiUrl = apiUrlFrom({
@@ -2030,11 +2281,7 @@ async function dispatch(
 						: undefined,
 			})
 			const tokenValues = tokenFlagValues(parsed.values)
-			const params = parseApiParamsJson(
-				typeof parsed.values.params === 'string'
-					? parsed.values.params
-					: undefined,
-			)
+			const params = (await readParamsFlags(parsed.values)) ?? {}
 			const { callOpenApiOperation } = await import('./open-api-client.js')
 			const result = await callOpenApiOperation({
 				operationId,
@@ -2090,17 +2337,47 @@ async function dispatch(
 				)
 				return 0
 			}
+			if (action === 'mr') {
+				const mrAction = parsed.positionals[1]
+				if (!isPackageMergeRequestAction(mrAction)) {
+					throw new Error(packageMergeRequestUsage)
+				}
+				const plan = parsePackageMergeRequestCommand({
+					action: mrAction,
+					positionals: parsed.positionals.slice(2),
+					values: parsed.values,
+				})
+				const token = await accessTokenForOpenApi({
+					tokenValues,
+					apiUrl,
+					mcpUrl,
+					org,
+				})
+				const { callOpenApiOperation } = await import('./open-api-client.js')
+				write(
+					await runPackageMergeRequestPlan({
+						plan,
+						json,
+						call: (operationId, params) =>
+							callOpenApiOperation({
+								operationId,
+								params,
+								token,
+								apiUrl,
+								...(org ? { org } : {}),
+							}),
+					}),
+				)
+				return 0
+			}
 			if (action !== 'publish') {
 				throw new Error(
-					`Usage: kody package publish [<@owner/leaf|package_id>] [--build local|context] [--context <name|cloud>] [--params <json>] [--token <token>] [--api-url <url>] [--org <slug>]\n${packageCollaboratorUsage}`,
+					`Usage: kody package publish [<@owner/leaf|package_id>] [--build local|context] [--context <name|cloud>] [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--org <slug>]\n${packageCollaboratorUsage}\n${packageMergeRequestUsage}`,
 				)
 			}
 			const params = packagePublishParams({
 				positional: parsed.positionals[1],
-				paramsJson:
-					typeof parsed.values.params === 'string'
-						? parsed.values.params
-						: undefined,
+				params: await readParamsFlags(parsed.values),
 			})
 			const { callOpenApiOperation } = await import('./open-api-client.js')
 			const publishToken = await accessTokenForOpenApi({
@@ -2240,14 +2517,6 @@ async function dispatch(
 	}
 }
 
-async function readStdin(): Promise<string> {
-	const chunks: Array<Buffer> = []
-	for await (const chunk of process.stdin) {
-		chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-	}
-	return Buffer.concat(chunks).toString('utf8')
-}
-
 async function tryResolveLocalPackageInvoke(
 	invoke: string,
 ): Promise<{ modulePath: string; kodyId: string; packageRoot: string } | null> {
@@ -2336,7 +2605,7 @@ export function positionalModuleFile(
 export function buildExecuteToolArgs(input: {
 	invoke?: string
 	code?: string
-	paramsJson?: string
+	params?: Record<string, unknown>
 	conversationId?: string
 	credentials?: CredentialCallMapInput
 }): Record<string, unknown> {
@@ -2366,13 +2635,13 @@ export function buildExecuteToolArgs(input: {
 function attachExecuteCommonArgs(
 	args: Record<string, unknown>,
 	input: {
-		paramsJson?: string
+		params?: Record<string, unknown>
 		conversationId?: string
 		credentials?: CredentialCallMapInput
 	},
 ): Record<string, unknown> {
-	if (input.paramsJson !== undefined) {
-		args.params = JSON.parse(input.paramsJson)
+	if (input.params !== undefined) {
+		args.params = input.params
 	}
 	if (input.conversationId !== undefined) {
 		args.conversationId = input.conversationId
@@ -2552,38 +2821,19 @@ async function accessTokenForOpenApi(input: {
 	return session.accessToken
 }
 
-/** Parse `--params` JSON for `kody api` (flat object, same as MCP `api`). */
-export function parseApiParamsJson(
-	paramsJson?: string,
-): Record<string, unknown> {
-	if (paramsJson === undefined) return {}
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(paramsJson)
-	} catch {
-		throw new Error('--params must be valid JSON (a flat object).')
-	}
-	if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-		throw new Error(
-			'--params must be a JSON object (e.g. \'{"query":"email"}\').',
-		)
-	}
-	return parsed as Record<string, unknown>
-}
-
 const packageIdUuidPattern =
 	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /**
  * Build `packagePublishExternalPush` params for `kody package publish`.
  * Optional positional is `package_id` when UUID-shaped, otherwise `kody_id`.
- * Explicit `--params` keys win over the positional.
+ * Explicit `--params` / `--params-file` keys win over the positional.
  */
 export function packagePublishParams(input: {
 	positional?: string
-	paramsJson?: string
+	params?: Record<string, unknown>
 }): Record<string, unknown> {
-	const params = parseApiParamsJson(input.paramsJson)
+	const params = { ...input.params }
 	const ref = input.positional?.trim()
 	if (!ref) return params
 	if (packageIdUuidPattern.test(ref)) {

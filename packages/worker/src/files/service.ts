@@ -14,6 +14,7 @@ import { parseFileRange } from '#universal/file-assets.ts'
 import { fileBlobKey } from './object-keys.ts'
 import {
 	type pagePatchSchema,
+	PagePatchError,
 	patchWorkspacePage,
 	workspacePageMediaType,
 	workspaceDirectoryMediaType,
@@ -40,6 +41,10 @@ import type {
 	fileManageSchema,
 } from '#universal/files.ts'
 import { fileStoreRpc } from './client.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const parentNotFound = 'Parent page or directory not found.'
 
@@ -75,14 +80,26 @@ async function scope(ctx: CapabilityContext, focusFileId?: string) {
 		? new Map<string, FileMetadata>()
 		: focusFileId
 			? await loadFileAncestors(
-					(id) => store.metadata(request.org.id, id),
+					(id) =>
+						withDeadline(
+							{
+								label: 'store.metadata',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() => store.metadata(request.org.id, id),
+						),
 					focusFileId,
 				)
 			: new Map(
-					(await store.list(request.org.id, true)).map((file) => [
-						file.id,
-						file,
-					]),
+					(
+						await withDeadline(
+							{
+								label: 'store.list',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() => store.list(request.org.id, true),
+						)
+					).map((file) => [file.id, file]),
 				)
 	const decide = (permission: OrgPermission, id?: string) => {
 		if (!id || !permission.startsWith('file:'))
@@ -112,6 +129,7 @@ async function scope(ctx: CapabilityContext, focusFileId?: string) {
 		store,
 		files,
 		holds,
+		canReadStorageUsage: access.permissions.has('file:read') && orgRead.allowed,
 		require,
 		accessFor: (id: string) => ({
 			write: holds('file:write', id),
@@ -127,12 +145,15 @@ export async function listFiles(ctx: CapabilityContext, includeTrash = false) {
 	const files = (await s.store.list(s.request.org.id, includeTrash)).filter(
 		(file) => s.holds('file:read', file.id),
 	)
+	const storage = await s.store.storageUsage(s.request.org.id)
 	return {
 		files: files.map((file) => ({ ...file, access: s.accessFor(file.id) })),
 		can_create: s.holds('file:create'),
-		writes_enabled:
-			Number(ctx.env.FILES_INCLUDED_BYTES ?? 0) > 0 ||
-			!!(await s.store.storageStatus(s.request.org.id)).active,
+		writes_enabled: storage.includedBytes > 0 || storage.external,
+		storage: {
+			...storage,
+			usedBytes: s.canReadStorageUsage ? storage.usedBytes : null,
+		},
 	}
 }
 async function describeFile(
@@ -143,9 +164,16 @@ async function describeFile(
 	s.require('file:read', fileId)
 	const initial = s.files.get(fileId)
 	if (initial?.collaboration)
-		await fileRoomRpc(s.env, s.request.org.id, fileId).flushForRead(
-			s.request,
-			fileId,
+		await withDeadline(
+			{
+				label: 'file_room.flush_for_read',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				fileRoomRpc(s.env, s.request.org.id, fileId).flushForRead(
+					s.request,
+					fileId,
+				),
 		)
 	let file = initial?.collaboration
 		? await s.store.metadata(s.request.org.id, fileId)
@@ -215,14 +243,28 @@ export async function getFile(
 				(metadata?.collaboration ||
 					(await fileCollaborationEnabled(ctx.env, s.request)))
 			)
-				return fileRoomRpc(ctx.env, s.request.org.id, fileId).read(
-					s.request,
-					fileId,
+				return withDeadline(
+					{
+						label: 'file_room.read',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						fileRoomRpc(ctx.env, s.request.org.id, fileId).read(
+							s.request,
+							fileId,
+						),
 				)
 			if (revisionId && metadata?.collaboration)
-				await fileRoomRpc(ctx.env, s.request.org.id, fileId).flushForRead(
-					s.request,
-					fileId,
+				await withDeadline(
+					{
+						label: 'file_room.flush_for_read',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						fileRoomRpc(ctx.env, s.request.org.id, fileId).flushForRead(
+							s.request,
+							fileId,
+						),
 				)
 			const file = await s.store.read(s.request.org.id, fileId, revisionId)
 			if (
@@ -230,10 +272,17 @@ export async function getFile(
 				s.request.credential.kind !== 'session' &&
 				(await fileCollaborationEnabled(ctx.env, s.request))
 			)
-				await fileRoomRpc(ctx.env, s.request.org.id, fileId).noteActivity(
-					s.request,
-					fileId,
-					'viewed',
+				await withDeadline(
+					{
+						label: 'file_room.note_activity',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						fileRoomRpc(ctx.env, s.request.org.id, fileId).noteActivity(
+							s.request,
+							fileId,
+							'viewed',
+						),
 				)
 			return file
 		}),
@@ -274,12 +323,19 @@ export async function writeFile(
 				stableUserId: s.request.org.id,
 				holder: 'file-collaboration',
 				write: () =>
-					fileRoomRpc(ctx.env, s.request.org.id, input.file_id).write(
-						s.request,
-						input.file_id,
-						input.write_id,
-						input.base_revision_id,
-						input.content,
+					withDeadline(
+						{
+							label: 'file_room.write',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() =>
+							fileRoomRpc(ctx.env, s.request.org.id, input.file_id).write(
+								s.request,
+								input.file_id,
+								input.write_id,
+								input.base_revision_id,
+								input.content,
+							),
 					),
 			})
 	}
@@ -326,11 +382,18 @@ export async function writeFile(
 					result.file.mediaType !== workspaceDirectoryMediaType &&
 					(await fileCollaborationEnabled(ctx.env, s.request))
 				)
-					await fileRoomRpc(
-						ctx.env,
-						s.request.org.id,
-						input.file_id,
-					).noteActivity(s.request, input.file_id, 'edited')
+					await withDeadline(
+						{
+							label: 'file_room.note_activity',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() =>
+							fileRoomRpc(
+								ctx.env,
+								s.request.org.id,
+								input.file_id,
+							).noteActivity(s.request, input.file_id, 'edited'),
+					)
 				await recordCommittedOrgAuditEvent(
 					optionalOrgAuditWriter(ctx.env, s.request),
 					{
@@ -519,17 +582,49 @@ export async function patchPage(
 	const s = await scope(ctx, input.file_id)
 	s.require('file:read', input.file_id)
 	s.require('file:write', input.file_id)
+	const rejected = async (message: string, operationIndex: number | null) => {
+		const { file } = await getFile(ctx, input.file_id)
+		if (file.mediaType !== workspacePageMediaType)
+			throw new McpCallerError('This item is not a workspace page.')
+		const currentRevisionId = file.headVersion ?? file.revisionId
+		return {
+			ok: false as const,
+			code: 'invalid_patch' as const,
+			message:
+				currentRevisionId === input.base_revision_id
+					? message
+					: `${message} This batch was built on an older version; rebuild it from current and send it with current_revision_id as base_revision_id.`,
+			operation_index: operationIndex,
+			current_revision_id: currentRevisionId,
+			current: file.content,
+		}
+	}
 	// Read the declared base so retries produce the same payload, even after the write committed.
-	const { file } = await getFile(ctx, input.file_id, input.base_revision_id)
+	const file = await getFile(ctx, input.file_id, input.base_revision_id).then(
+		(result) => result.file,
+		(error: unknown) => {
+			if (
+				error instanceof Error &&
+				error.message === 'File revision not found.'
+			)
+				return null
+			throw error
+		},
+	)
+	if (!file)
+		return rejected(
+			'base_revision_id is not a version of this page. Use fileGet headVersion, or revisionId when headVersion is absent.',
+			null,
+		)
 	if (file.mediaType !== workspacePageMediaType)
 		throw new McpCallerError('This item is not a workspace page.')
 	let content: string
 	try {
 		content = patchWorkspacePage(file.content, input.operations)
 	} catch (error) {
-		throw new McpCallerError(
-			error instanceof Error ? error.message : 'Invalid page edits.',
-		)
+		if (error instanceof PagePatchError)
+			return rejected(error.message, error.operationIndex)
+		throw error
 	}
 	return writeFile(ctx, {
 		file_id: input.file_id,
@@ -548,10 +643,14 @@ export async function getFileCollaboration(
 	s.require('file:read', fileId)
 	if (!(await fileCollaborationEnabled(ctx.env, s.request)))
 		throw new McpCallerError('File collaboration is not enabled.')
-	return fileRoomRpc(ctx.env, s.request.org.id, fileId).snapshot(
-		s.request,
-		fileId,
-		cursor,
+	return withDeadline(
+		{ label: 'file_room.snapshot', timeoutMs: outboundTimeoutMs.durableObject },
+		() =>
+			fileRoomRpc(ctx.env, s.request.org.id, fileId).snapshot(
+				s.request,
+				fileId,
+				cursor,
+			),
 	)
 }
 export async function getFileThreadComments(
@@ -564,11 +663,18 @@ export async function getFileThreadComments(
 	s.require('file:read', fileId)
 	if (!(await fileCollaborationEnabled(ctx.env, s.request)))
 		throw new McpCallerError('File collaboration is not enabled.')
-	return fileRoomRpc(ctx.env, s.request.org.id, fileId).threadComments(
-		s.request,
-		fileId,
-		threadId,
-		cursor,
+	return withDeadline(
+		{
+			label: 'file_room.thread_comments',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			fileRoomRpc(ctx.env, s.request.org.id, fileId).threadComments(
+				s.request,
+				fileId,
+				threadId,
+				cursor,
+			),
 	)
 }
 
@@ -587,10 +693,17 @@ export async function commentOnFile(
 		stableUserId: s.request.org.id,
 		holder: 'file-comments',
 		write: () =>
-			fileRoomRpc(ctx.env, s.request.org.id, fileId).comment(
-				s.request,
-				fileId,
-				command,
+			withDeadline(
+				{
+					label: 'file_room.comment',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					fileRoomRpc(ctx.env, s.request.org.id, fileId).comment(
+						s.request,
+						fileId,
+						command,
+					),
 			),
 	})
 }
@@ -604,11 +717,18 @@ export async function connectFileCollaboration(
 	s.require('file:read', fileId)
 	if (!(await fileCollaborationEnabled(ctx.env, s.request)))
 		throw new McpCallerError('File collaboration is not enabled.')
-	return fileRoomRpc(ctx.env, s.request.org.id, fileId).openSession(
-		s.request,
-		fileId,
-		sessionId,
-		session,
+	return withDeadline(
+		{
+			label: 'file_room.open_session',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			fileRoomRpc(ctx.env, s.request.org.id, fileId).openSession(
+				s.request,
+				fileId,
+				sessionId,
+				session,
+			),
 	)
 }
 
@@ -632,7 +752,14 @@ export async function listFileDirectory(
 	const store = fileStoreRpc(ctx.env, request.org.id)
 	const files = parentId
 		? await loadFileAncestors(
-				(id) => store.metadata(request.org.id, id),
+				(id) =>
+					withDeadline(
+						{
+							label: 'store.metadata',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() => store.metadata(request.org.id, id),
+					),
 				parentId,
 			)
 		: new Map<string, FileMetadata>()
@@ -643,7 +770,13 @@ export async function listFileDirectory(
 			throw new McpCallerError(parentNotFound)
 		}
 	}
-	const page = await store.directoryPage(request.org.id, parentId, cursor)
+	const page = await withDeadline(
+		{
+			label: 'store.directory_page',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => store.directoryPage(request.org.id, parentId, cursor),
+	)
 	for (const file of page.files) files.set(file.id, file)
 	return {
 		...page,
@@ -663,11 +796,15 @@ export async function applyFileLiveUpdate(
 	s.require('file:write', fileId)
 	if (!(await fileCollaborationEnabled(ctx.env, s.request)))
 		throw new McpCallerError('File collaboration is not enabled.')
-	return fileRoomRpc(ctx.env, s.request.org.id, fileId).update(
-		s.request,
-		fileId,
-		operationId,
-		update,
+	return withDeadline(
+		{ label: 'file_room.update', timeoutMs: outboundTimeoutMs.durableObject },
+		() =>
+			fileRoomRpc(ctx.env, s.request.org.id, fileId).update(
+				s.request,
+				fileId,
+				operationId,
+				update,
+			),
 	)
 }
 
@@ -680,9 +817,16 @@ export async function setFileAgentPresence(
 	s.require('file:read', fileId)
 	if (!(await fileCollaborationEnabled(ctx.env, s.request)))
 		throw new McpCallerError('File collaboration is not enabled.')
-	return fileRoomRpc(ctx.env, s.request.org.id, fileId).setAgentPresence(
-		s.request,
-		fileId,
-		presence,
+	return withDeadline(
+		{
+			label: 'file_room.set_agent_presence',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			fileRoomRpc(ctx.env, s.request.org.id, fileId).setAgentPresence(
+				s.request,
+				fileId,
+				presence,
+			),
 	)
 }

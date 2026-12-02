@@ -1,7 +1,11 @@
 import { expect, test, vi } from 'vitest'
+import { readCredentialProposalId } from '#universal/credential-contracts.ts'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
-import { decideApprovalBundleItem } from '#app/approval-bundle-decisions.ts'
+import {
+	approveApprovalBundleItems,
+	decideApprovalBundleItem,
+} from '#app/approval-bundle-decisions.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { approvalBundleCreateCapability } from '#mcp/capabilities/packages/approval-bundle-create.ts'
 import { approvalPendingListCapability } from '#mcp/capabilities/packages/approval-pending-list.ts'
@@ -16,6 +20,7 @@ import { listPendingCredentialProposals } from '#worker/credentials/agent-creden
 import {
 	approvalItemsAwaitingDecision,
 	approvalItemsReadyToApprove,
+	type ApprovalBundleApproveAllEvent,
 	type ApprovalBundleView,
 	type ApprovalItemView,
 } from '#universal/approval-bundles.ts'
@@ -34,6 +39,7 @@ import {
 	deleteApprovalBundlesForMember,
 } from './repo.ts'
 import { createApprovalBundle, loadApprovalBundleView } from './service.ts'
+import { legacyPackageSecurityAudit } from '#worker/package-capabilities/security-audit.test-support.ts'
 
 const mocks = vi.hoisted(() => ({ loadPackageManifestBySourceId: vi.fn() }))
 
@@ -154,6 +160,21 @@ async function setup() {
 			},
 		})
 	}
+	const approveAll = async (input: {
+		bundleId: string
+		items: Array<{ item: string; fingerprint: string }>
+		concurrency?: number
+	}) => {
+		const events: Array<ApprovalBundleApproveAllEvent> = []
+		const results = await approveApprovalBundleItems({
+			viewer: viewerFor('bea'),
+			request: new Request(`${mappingFixtureBaseUrl}/approvals`),
+			user: user('bea'),
+			...input,
+			onEvent: (event) => events.push(event),
+		})
+		return { events, results }
+	}
 	const bundleAudits = async () => {
 		const rows = await t.env.AUDIT_DB.prepare(
 			`SELECT action, result, credential_kind, details_json
@@ -179,6 +200,7 @@ async function setup() {
 		proposeDailyChat,
 		pausePublish,
 		decide,
+		approveAll,
 		bundleAudits,
 	}
 }
@@ -269,6 +291,169 @@ test('an agent bundles pending approvals, and approving from the bundle applies 
 			credentialKind: 'session',
 			details: expect.objectContaining({ item: picks.key }),
 		}),
+	])
+})
+
+test('Approve all runs one package one item at a time, publish last, each exactly as approving it alone', async () => {
+	const t = await setup()
+	await t.proposeDailyChat()
+	const request = await t.pausePublish()
+	const created = await approvalBundleCreateCapability.handler(
+		{},
+		t.agent('bea'),
+	)
+	// The publish base moved, so its own approve supersedes it instead of publishing.
+	await t.db
+		.prepare(`UPDATE entity_sources SET published_commit = 'commit-2'`)
+		.run()
+	const loaded = await loadApprovalBundleView({
+		viewer: t.viewerFor('bea'),
+		bundleId: created.bundleId,
+	})
+	if (!loaded.ok) throw new Error('bundle did not load')
+	const items = bundleItems(loaded.view)
+	const picks = items.find((item) => item.type === 'credential-picks')!
+	const publish = items.find((item) => item.key === `publish:${request.id}`)!
+
+	const { events, results } = await t.approveAll({
+		bundleId: created.bundleId,
+		items: [picks, publish].map((item) => ({
+			item: item.key,
+			fingerprint: item.fingerprint!,
+		})),
+	})
+
+	// The publish moves the published version, so it goes after the picks.
+	expect(created.items.map((item) => item.type)).toEqual([
+		'publish',
+		'credential-picks',
+	])
+	expect(events.map((event) => [event.phase, event.item])).toEqual(
+		[picks.key, publish.key].flatMap((key) => [
+			['approving', key],
+			['done', key],
+		]),
+	)
+	expect(
+		results.find((entry) => entry.item === picks.key)?.result,
+	).toMatchObject({ ok: true, item: { status: 'approved' } })
+	expect(
+		results.find((entry) => entry.item === publish.key)?.result,
+	).toMatchObject({
+		ok: false,
+		error: expect.stringContaining('published version changed'),
+	})
+	expect(
+		(await t.bundleAudits())
+			.filter((event) => event.result === 'success')
+			.map((event) => [event.action, event.details?.item ?? null]),
+	).toEqual([
+		['approval.bundle.create', null],
+		['approval.bundle.approve', picks.key],
+	])
+})
+
+test('Approve all runs separate packages in parallel, up to its concurrency', async () => {
+	const t = await setup()
+	const created = await createApprovalBundle({
+		viewer: t.viewerFor('bea'),
+		items: [{ type: 'publish', requestId: (await t.pausePublish()).id }],
+	})
+	const items = ['publish:gone-a', 'publish:gone-b'].map((item) => ({
+		item,
+		fingerprint: 'reviewed',
+	}))
+	const parallel = await t.approveAll({ bundleId: created.bundle.id, items })
+	expect(parallel.events.slice(0, 2).map((event) => event.phase)).toEqual([
+		'approving',
+		'approving',
+	])
+	expect(parallel.results.map((entry) => entry.result)).toEqual([
+		{ ok: false, error: 'That item is not in this bundle.', item: null },
+		{ ok: false, error: 'That item is not in this bundle.', item: null },
+	])
+	const serial = await t.approveAll({
+		bundleId: created.bundle.id,
+		items,
+		concurrency: 1,
+	})
+	expect(serial.events.map((event) => event.phase)).toEqual([
+		'approving',
+		'done',
+		'approving',
+		'done',
+	])
+})
+
+test('Approve all starts at most four packages at once', async () => {
+	const t = await setup()
+	const created = await createApprovalBundle({
+		viewer: t.viewerFor('bea'),
+		items: [{ type: 'publish', requestId: (await t.pausePublish()).id }],
+	})
+	const { events } = await t.approveAll({
+		bundleId: created.bundle.id,
+		items: ['a', 'b', 'c', 'd', 'e'].map((id) => ({
+			item: `capabilities:gone-${id}`,
+			fingerprint: 'reviewed',
+		})),
+	})
+	expect(events.slice(0, 5).map((event) => event.phase)).toEqual([
+		'approving',
+		'approving',
+		'approving',
+		'approving',
+		'done',
+	])
+})
+
+test('Approve all runs a package after a package it imports', async () => {
+	const t = await setup()
+	const now = '2026-10-13T00:00:00.000Z'
+	const mailerId = crypto.randomUUID()
+	await t.db.batch([
+		t.db
+			.prepare(
+				`INSERT INTO saved_packages (
+					id, user_id, name, kody_id, description, tags_json, source_id,
+					has_app, hidden, is_private, created_at, updated_at
+				) VALUES (?, ?, '@acme/mailer', 'mailer', 'mailer', '[]', ?, 0, 0, 1, ?, ?)`,
+			)
+			.bind(mailerId, t.acmeId, `source-${mailerId}`, now, now),
+		t.db
+			.prepare(
+				`INSERT INTO published_bundle_artifacts (
+					id, user_id, source_id, published_commit, artifact_kind,
+					artifact_name, entry_point, kv_key, dependencies_json,
+					created_at, updated_at
+				) VALUES ('digest-module', ?, ?, 'commit-1', 'module', NULL,
+					'index.ts', 'bundle:digest', ?, ?, ?)`,
+			)
+			.bind(
+				t.acmeId,
+				t.savedPackage.sourceId,
+				JSON.stringify([
+					{ sourceId: `source-${mailerId}`, publishedCommit: 'mailer-1' },
+				]),
+				now,
+				now,
+			),
+	])
+	const created = await createApprovalBundle({
+		viewer: t.viewerFor('bea'),
+		items: [{ type: 'publish', requestId: (await t.pausePublish()).id }],
+	})
+	const digest = `capabilities:${t.savedPackage.id}`
+	const mailer = `capabilities:${mailerId}`
+	const { events } = await t.approveAll({
+		bundleId: created.bundle.id,
+		items: [digest, mailer].map((item) => ({ item, fingerprint: 'reviewed' })),
+	})
+	expect(events.map((event) => [event.phase, event.item])).toEqual([
+		['approving', mailer],
+		['done', mailer],
+		['approving', digest],
+		['done', digest],
 	])
 })
 
@@ -662,7 +847,7 @@ test('only the person a bundle was made for can open or decide it', async () => 
 			viewer: t.viewerFor('ann'),
 			bundleId: created.bundle.id,
 		}),
-	).toEqual({ ok: false, reason: 'not-found' })
+	).toEqual({ ok: false, reason: 'unavailable' })
 	const [item] = created.items
 	expect(
 		await t.decide({
@@ -673,6 +858,72 @@ test('only the person a bundle was made for can open or decide it', async () => 
 			fingerprint: item!.fingerprint!,
 		}),
 	).toMatchObject({ ok: false, status: 404 })
+})
+
+test('an approval link with a live credential proposal id sends the person it waits on to the package approve-credentials page', async () => {
+	const t = await setup()
+	const proposed = await t.proposeDailyChat()
+	const approvalUrl = new URL(proposed.approvalUrl)
+	const proposalId = readCredentialProposalId(approvalUrl.searchParams)!
+	expect(proposalId).toBeTruthy()
+
+	expect(
+		await loadApprovalBundleView({
+			viewer: t.viewerFor('bea'),
+			bundleId: proposalId,
+		}),
+	).toEqual({
+		ok: false,
+		reason: 'proposal',
+		href: `${approvalUrl.pathname}${approvalUrl.search}`,
+	})
+	expect(approvalUrl.pathname).toBe('/@acme-clients/digest/approve-credentials')
+
+	// Someone else in the org, and an id that was never issued, get the
+	// same answer, so the page names nothing about the proposal.
+	for (const [person, id] of [
+		['ann', proposalId],
+		['bea', 'not-a-real-id'],
+	] as const) {
+		expect(
+			await loadApprovalBundleView({
+				viewer: t.viewerFor(person),
+				bundleId: id,
+			}),
+		).toEqual({ ok: false, reason: 'unavailable' })
+	}
+
+	// Bundle ids from approvalBundleCreate still open the bundle.
+	const created = await createApprovalBundle({ viewer: t.viewerFor('bea') })
+	const bundle = await loadApprovalBundleView({
+		viewer: t.viewerFor('bea'),
+		bundleId: created.bundle.id,
+	})
+	expect(bundle).toMatchObject({ ok: true })
+})
+
+test('a credential proposal id already approved is no longer a redirect', async () => {
+	const t = await setup()
+	const proposed = await t.proposeDailyChat()
+	const proposalId = readCredentialProposalId(
+		new URL(proposed.approvalUrl).searchParams,
+	)!
+	const created = await createApprovalBundle({ viewer: t.viewerFor('bea') })
+	const picks = created.items.find((item) => item.type === 'credential-picks')!
+	expect(
+		await t.decide({
+			bundleId: created.bundle.id,
+			action: 'approve',
+			item: picks.key,
+			fingerprint: picks.fingerprint!,
+		}),
+	).toMatchObject({ ok: true })
+	expect(
+		await loadApprovalBundleView({
+			viewer: t.viewerFor('bea'),
+			bundleId: proposalId,
+		}),
+	).toEqual({ ok: false, reason: 'unavailable' })
 })
 
 test('members without package:publish see no paused publishes to bundle', async () => {
@@ -723,7 +974,7 @@ test('bundles expire after 30 days and leave with the member', async () => {
 			viewer: t.viewerFor('bea'),
 			bundleId: created.bundle.id,
 		}),
-	).toEqual({ ok: false, reason: 'not-found' })
+	).toEqual({ ok: false, reason: 'unavailable' })
 })
 
 test('a capability that only moved to another dependency still shows a change', () => {
@@ -758,22 +1009,22 @@ test('a capabilities item shows the security audit for the current version only'
 	expect(before.securityAudit).toEqual({ status: 'not_audited' })
 	expect(before.fingerprint).toEqual(expect.any(String))
 
-	await insertPackageSecurityAudit(t.db, {
-		id: 'audit-1',
-		packageId: t.savedPackage.id,
-		ownerUserId: t.acmeId,
-		publishedCommit: 'commit-1',
-		fingerprint: before.fingerprint!,
-		verdict: 'concerns',
-		summary: 'Slack webhook host is broader than needed.',
-		auditorLabel: 'Audit Agent',
-		recordedByUserId: t.people.bea.personId,
-		recordedAt: '2026-10-14T15:30:00.000Z',
-	})
+	await insertPackageSecurityAudit(
+		t.db,
+		legacyPackageSecurityAudit({
+			packageId: t.savedPackage.id,
+			ownerUserId: t.acmeId,
+			publishedCommit: 'commit-1',
+			fingerprint: before.fingerprint!,
+			verdict: 'fix_first',
+			summary: 'Slack webhook host is broader than needed.',
+			recordedByUserId: t.people.bea.personId,
+		}),
+	)
 	const after = await loadApprovalItemView(t.viewerFor('bea'), ref)
 	expect(after.securityAudit).toEqual({
 		status: 'audited',
-		verdict: 'concerns',
+		verdict: 'fix_first',
 		auditor: 'Audit Agent',
 		recordedAt: '2026-10-14T15:30:00.000Z',
 	})

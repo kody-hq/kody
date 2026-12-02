@@ -14,9 +14,11 @@ import { AccountActivityAppPerformance } from './account-activity-app-performanc
 import {
 	activityEmptyLabel,
 	activityErrorReviewPrompt,
+	activityRanOnOptions,
 	activityRoute,
 	buildActivitySearch,
 	formatDurationMs,
+	readRanOnFilter,
 	readStatusFilter,
 	readSurfaceFilter,
 	readTriageFilter,
@@ -86,7 +88,7 @@ export function AccountActivityPage({
 				<AccountPageHeader
 					entity="activity"
 					title="Activity"
-					description="Open failures first, plus a Recent runs week of jobs, executes, package apps, webhooks, and workflows — with the logs you need to diagnose them."
+					description="Open failures and recent runs from the last 7 days: jobs, executes, package apps, webhooks, and workflows, with the logs you need to diagnose them."
 					currentHref={currentHref}
 				/>
 				<RunHistoryAccessNotice orgSlug={pageQueryInput.orgSlug} />
@@ -129,6 +131,7 @@ export function AccountActivityPage({
 		status?: AccountActivityStatusFilter
 		surface?: AccountActivitySurfaceFilter
 		triage?: AccountActivityTriageFilter
+		ranOn?: string
 	}) {
 		const href = getCurrentHref()
 		const currentView = readViewFilter(href)
@@ -147,6 +150,7 @@ export function AccountActivityPage({
 				(viewChanged
 					? defaultAccountActivityTriageFilter(view)
 					: readTriageFilter(href)),
+			ranOn: input.ranOn ?? readRanOnFilter(href),
 		})
 		if (selectedId) {
 			navigate(activityRoute.buildDetailHref(selectedId, search, currentHref))
@@ -161,11 +165,14 @@ export function AccountActivityPage({
 	const statusFilter = readStatusFilter(currentHref)
 	const surfaceFilter = readSurfaceFilter(currentHref)
 	const triageFilter = readTriageFilter(currentHref)
+	const ranOnFilter = readRanOnFilter(currentHref)
+	const ranOnOptions = activityRanOnOptions(first.ranOnContexts, ranOnFilter)
 	const filterSearch = buildActivitySearch({
 		view: viewFilter,
 		status: statusFilter,
 		surface: surfaceFilter,
 		triage: triageFilter,
+		ranOn: ranOnFilter,
 	})
 	const detail =
 		selectedRun && selectedRun.id === selectedId ? selectedRun : null
@@ -175,6 +182,7 @@ export function AccountActivityPage({
 		status: statusFilter,
 		surface: surfaceFilter,
 		triage: triageFilter,
+		ranOn: ranOnFilter,
 		summaryTotal: summary?.total ?? 0,
 	})
 
@@ -187,7 +195,7 @@ export function AccountActivityPage({
 			<AccountPageHeader
 				entity="activity"
 				title="Activity"
-				description="Open failures first, plus a Recent runs week of jobs, executes, package apps, webhooks, and workflows — with the logs you need to diagnose them."
+				description="Open failures and recent runs from the last 7 days: jobs, executes, package apps, webhooks, and workflows, with the logs you need to diagnose them."
 				currentHref={currentHref}
 			/>
 			<figure
@@ -368,6 +376,24 @@ export function AccountActivityPage({
 									))}
 								</RecordTableSelect>
 								<RecordTableSelect
+									label="Ran on filter"
+									value={ranOnFilter}
+									onChange={(value) => {
+										if (
+											!ranOnOptions.some((option) => option.value === value)
+										) {
+											return
+										}
+										updateFilters({ ranOn: value })
+									}}
+								>
+									{ranOnOptions.map((option) => (
+										<option key={option.value} value={option.value}>
+											{option.label}
+										</option>
+									))}
+								</RecordTableSelect>
+								<RecordTableSelect
 									label="Triage filter"
 									value={triageFilter}
 									onChange={(rawValue) => {
@@ -392,10 +418,11 @@ export function AccountActivityPage({
 						}
 						columns={[
 							{ key: 'name', label: 'Run', primary: true },
-							{ key: 'surface', label: 'Surface', drop: 3 },
+							{ key: 'surface', label: 'Surface' },
 							{ key: 'status', label: 'Status' },
-							{ key: 'error', label: 'Error', drop: 1 },
-							{ key: 'started', label: 'Started', drop: 2 },
+							{ key: 'ranOn', label: 'Ran on' },
+							{ key: 'error', label: 'Error' },
+							{ key: 'started', label: 'Started' },
 							{ key: 'duration', label: 'Duration', align: 'end' },
 						]}
 						rows={runs.map((item) => {
@@ -431,6 +458,7 @@ export function AccountActivityPage({
 											{statusLabel(item.status)}
 										</span>
 									),
+									ranOn: item.ranOn.name,
 									error: item.errorMessage ? (
 										<span css={[clampedCellCss, { color: colors.error }]}>
 											{item.errorMessage}

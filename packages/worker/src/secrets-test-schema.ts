@@ -6,6 +6,8 @@
  * Production assigns credential ids with an insert trigger (migration 0110); a
  * column default gives inserts and upserts the same ids here.
  */
+import { isDuplicateColumnError } from '#worker/users-test-schema.ts'
+
 export async function ensureSecretBucketsTestSchema(db: D1Database) {
 	await db
 		.prepare(
@@ -51,8 +53,9 @@ export async function ensureSecretBucketsTestSchema(db: D1Database) {
 		await db
 			.prepare(`ALTER TABLE secret_entries ADD COLUMN placement_origin TEXT`)
 			.run()
-	} catch {
-		// Column already present.
+	} catch (error) {
+		// Column already present; anything else is a real schema failure.
+		if (!isDuplicateColumnError(error)) throw error
 	}
 	await db
 		.prepare(
@@ -160,16 +163,20 @@ export async function ensureSecretBucketsTestSchema(db: D1Database) {
 			)`,
 		)
 		.run()
-	// Package app bridge calls resolve the runs-as person (migration 0178).
+	// Package app bridge calls resolve the runs-as person and profile (0178, 0308-0311).
 	await db
 		.prepare(
 			`CREATE TABLE IF NOT EXISTS package_app_authority (
 				package_id TEXT PRIMARY KEY NOT NULL,
 				owner_id TEXT NOT NULL,
-				runs_as_person_id TEXT,
 				published_by_person_id TEXT,
 				publisher_unknown INTEGER NOT NULL DEFAULT 0,
-				updated_at TEXT NOT NULL
+				updated_at TEXT NOT NULL,
+				profile_id TEXT,
+				profile_grants_commit TEXT,
+				profile_grants_json TEXT,
+				profile_site_role TEXT,
+				profile_grants_applied_at TEXT
 			)`,
 		)
 		.run()

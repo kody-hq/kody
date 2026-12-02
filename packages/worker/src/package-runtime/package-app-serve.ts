@@ -2,10 +2,15 @@ import { packageAppVisitorNeedKeyPattern } from '#worker/package-registry/types.
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type {
 	RuntimePackageAppIdentity,
+	RuntimePackageAppVisitSession,
 	RuntimePackageAppVisitor,
 } from '@kody-internal/shared/runtime-worker.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { waitUntil as scheduleWorkerWaitUntil } from 'cloudflare:workers'
+import {
+	isSandboxCpuLimitError,
+	sandboxCpuLimitExecutionMessage,
+} from '#mcp/sandbox-cpu-limit.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { html } from 'remix/html-template'
 import { createHtmlResponse } from 'remix/response/html'
@@ -107,6 +112,7 @@ import {
 	isPackageAppSyntheticRequest,
 	packageAppSyntheticHeaderName,
 	packageAppSyntheticHeaderValue,
+	packageAppVisitorConsentRequiredHeader,
 	type PackageAppTrustedDispatch,
 } from '#worker/package-runtime/package-app-synthetic.ts'
 import { resolvePackageAppBilling } from '#worker/package-runtime/package-app-billing.ts'
@@ -129,6 +135,8 @@ import {
 	refuseUnapprovedAnonymousServe,
 } from '#worker/package-runtime/package-app-anonymous-serve.ts'
 import { wantsJson } from '#worker/utils.ts'
+import { applyPackageAppDefaults } from '#worker/package-runtime/package-app-defaults.ts'
+import { refusePackageAppWriteOverRateLimit } from '#worker/package-runtime/package-app-default-rate-limit.ts'
 import {
 	pushServerTiming,
 	type ServerTimingEntry,
@@ -138,6 +146,10 @@ import {
 	hasLocalPackageAppRuntimeBridge,
 	packageAppRuntimeForwardUnavailableMessage,
 } from '#worker/runtime-worker-service.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type PackageAppServeOwner = {
 	userId: OwnerId
@@ -205,6 +217,7 @@ export function parsePackageAppPath(pathname: string): PackageAppPath | null {
  * first segments (`-`, `.well-known`, ...) are Kody-owned and never parse as a
  * package, and a bare `/packages` has no leaf. The caller must already have
  * validated the subdomain's username label.
+ * Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
  */
 export function parsePackageAppSubdomainPath(input: {
 	pathname: string
@@ -338,7 +351,10 @@ export function createPackageCodeRequest(
 	url: string | URL = request.url,
 	options: { cookiePrefix?: string | null } = {},
 ) {
-	const packageCodeRequest = new Request(url.toString(), request)
+	// The app's redirects go back to whoever asked; serve never follows them.
+	const packageCodeRequest = new Request(new Request(url.toString(), request), {
+		redirect: 'manual',
+	})
 	for (const headerName of strippedPackageRequestHeaders) {
 		packageCodeRequest.headers.delete(headerName)
 	}
@@ -858,7 +874,9 @@ export const packageAppEntrypointFailureMessage =
  * Record an `app_fetch` error run for a request whose app worker threw before
  * the wrapper could start its own run. Returns the run id, or null when the run
  * could not be stored. The host exception text stays out of the run: it
- * is platform-internal, not something the package owner can act on.
+ * is platform-internal, not something the package owner can act on. The one
+ * exception is the app's own code running past its CPU limit, which the
+ * owner can fix.
  */
 export async function recordPackageAppEntrypointFailure(input: {
 	env: Env
@@ -891,7 +909,11 @@ export async function recordPackageAppEntrypointFailure(input: {
 			waitUntil: sink,
 		})
 		if (!handle) return null
-		const failure = new Error(packageAppEntrypointFailureMessage)
+		const failure = new Error(
+			isSandboxCpuLimitError(input.error)
+				? sandboxCpuLimitExecutionMessage
+				: packageAppEntrypointFailureMessage,
+		)
 		failure.name =
 			input.error instanceof Error && input.error.name
 				? input.error.name
@@ -948,6 +970,8 @@ async function servePackageAppRequestWithId(input: {
 	consentPrincipal?: RuntimePackageAppIdentity | null
 	/** See `RuntimePackageAppServeInput.approvedPublishedCommit`. */
 	approvedPublishedCommit?: string | null
+	/** See `RuntimePackageAppServeInput.visitSession`. */
+	visitSession?: RuntimePackageAppVisitSession | null
 	packagePath: PackageAppPath
 	dispatch?: PackageAppTrustedDispatch
 	/**
@@ -959,7 +983,7 @@ async function servePackageAppRequestWithId(input: {
 	// Slim origin (production-worker / preview) does not export
 	// PackageAppRuntimeBridge (ADR 0034). HTTP package-app routes are already
 	// forwarded wholesale via isRuntimeWorkerOwnedRequest; this gate covers the
-	// remaining in-process path (stateless MCP packageAppFetch → serve).
+	// remaining in-process path (stateless MCP appFetch → serve).
 	// One contract: local bridge, or RUNTIME_WORKER RPC — never construct here
 	// without either.
 	if (!hasLocalPackageAppRuntimeBridge()) {
@@ -981,6 +1005,7 @@ async function servePackageAppRequestWithId(input: {
 			identity: input.identity ?? null,
 			consentPrincipal: input.consentPrincipal ?? null,
 			approvedPublishedCommit: input.approvedPublishedCommit,
+			visitSession: input.visitSession,
 			packagePath: input.packagePath,
 			dispatch: input.dispatch,
 		})
@@ -1078,6 +1103,15 @@ async function servePackageAppRequestWithId(input: {
 			)
 		}
 	}
+	const overRateLimit = await refusePackageAppWriteOverRateLimit({
+		request,
+		env,
+		packageId: savedPackage.id,
+		synthetic: dispatch?.synthetic === true,
+	})
+	if (overRateLimit) {
+		return attachPackageAppServerTiming(overRateLimit, serverTiming)
+	}
 	// Custom hostnames are not the app origin. `getAppBaseUrl(requestUrl)`
 	// would otherwise treat the customer Host as first-party and point
 	// package runtime API calls at the custom domain.
@@ -1099,7 +1133,7 @@ async function servePackageAppRequestWithId(input: {
 				request,
 				baseUrl,
 				packagePath,
-				synthetic: dispatch?.synthetic === true,
+				noRedirect: dispatch !== undefined,
 				fromAppHost:
 					productHost?.kind === 'app-subdomain' ||
 					(productHost?.kind === 'user-subdomain' &&
@@ -1117,12 +1151,25 @@ async function servePackageAppRequestWithId(input: {
 			// opt-in at the commit its owner approved (ADR 0069).
 			let connectOptions: PackageRealtimeConnectOptions
 			if (visitor) {
+				// A member socket is authorized again while it stays open, so it
+				// needs the session it was opened from (realtime-session.ts).
+				if (!input.visitSession) {
+					return attachPackageAppServerTiming(
+						new Response('Realtime needs a signed-in visit session.', {
+							status: 403,
+							headers: { 'Cache-Control': 'no-store' },
+						}),
+						serverTiming,
+					)
+				}
 				connectOptions = {
+					visitSession: input.visitSession,
 					access: 'member',
 					visitor: {
 						userId: visitor.userId,
 						username: visitor.username,
 						role: visitor.role,
+						...(visitor.profile ? { profile: visitor.profile } : {}),
 					},
 				}
 			} else {
@@ -1165,17 +1212,24 @@ async function servePackageAppRequestWithId(input: {
 					}),
 				}
 			}
-			const connected = await packageRealtimeSessionRpc({
-				env,
-				userId: owner.userId,
-				packageId: savedPackage.id,
-				kodyId: savedPackage.kodyId,
-				sourceId: savedPackage.sourceId,
-				baseUrl,
-			}).connect(
-				createPackageCodeRequest(request, request.url, { cookiePrefix }),
-				packageRealtimePath.facet,
-				connectOptions,
+			const connected = await withDeadline(
+				{
+					label: 'package_realtime_session.connect',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					packageRealtimeSessionRpc({
+						env,
+						userId: owner.userId,
+						packageId: savedPackage.id,
+						kodyId: savedPackage.kodyId,
+						sourceId: savedPackage.sourceId,
+						baseUrl,
+					}).connect(
+						createPackageCodeRequest(request, request.url, { cookiePrefix }),
+						packageRealtimePath.facet,
+						connectOptions,
+					),
 			)
 			const filtered = filterPackageAppSetCookies(connected, cookiePrefix)
 			logPackageAppSetCookieNamesDropped({
@@ -1344,6 +1398,7 @@ async function servePackageAppRequestWithId(input: {
 	let servedPublishedCommit: string | null = null
 	let servedRepoId: string | null = null
 	let clientReadableCookieNames: ReadonlyArray<string> = []
+	let appDescription: string | null = null
 	let visitNonce: string | null = null
 	try {
 		// The supplier flag depends only on the owning org, so it runs beside
@@ -1400,6 +1455,7 @@ async function servePackageAppRequestWithId(input: {
 		clientReadableCookieNames = getPackageAppClientReadableCookieNames(
 			packageManifest.manifest,
 		)
+		appDescription = packageManifest.manifest.kody.description
 		const suppliersEnabled = await suppliersEnabledPending
 		const visitorNeeds = suppliersEnabled
 			? savedCredentialNeeds(
@@ -1454,7 +1510,7 @@ async function servePackageAppRequestWithId(input: {
 					}
 				: null
 		const needVisitor = visitor ?? executorVisit?.visitor ?? null
-		const consentRedirect = () => {
+		const consentUrl = () => {
 			const loginUrl = buildPackageAppLoginUrl({
 				requestUrl: request.url,
 				appLeaf: getPackageNameLeaf(savedPackage.name),
@@ -1478,50 +1534,114 @@ async function servePackageAppRequestWithId(input: {
 				'return_to',
 				`${requestUrl.pathname}${requestUrl.search}`,
 			)
-			return attachPackageAppServerTiming(
+			return loginUrl
+		}
+		const consentRedirect = () =>
+			attachPackageAppServerTiming(
 				new Response(null, {
 					status: 302,
 					headers: {
-						Location: loginUrl.toString(),
+						Location: consentUrl().toString(),
 						'Cache-Control': 'no-store',
 					},
 				}),
 				serverTiming,
 			)
+		// An agent never approves a visitor need. It gets the link the person
+		// opens once, on every method.
+		const visitorConsentRequired = (needKey: string) =>
+			attachPackageAppServerTiming(
+				Response.json(
+					{
+						error: 'app_visitor_consent_required',
+						message: `This app needs the person to allow "${needKey}" before it can run for them.`,
+						need: needKey,
+						consent_url: consentUrl().toString(),
+					},
+					{
+						status: 403,
+						headers: {
+							'Cache-Control': 'private, no-store',
+							[packageAppVisitorConsentRequiredHeader]: 'required',
+						},
+					},
+				),
+				serverTiming,
+			)
+		const profileCredentialRequired = (needKey: string) =>
+			attachPackageAppServerTiming(
+				Response.json(
+					{
+						error: 'app_profile_credential_required',
+						message: `The person allowed "${needKey}" for this app, but the acting profile has no Use on the credential it maps to. Grant the profile Use on that credential (accessGrant on the credential), or call as the person.`,
+						need: needKey,
+					},
+					{ status: 403, headers: { 'Cache-Control': 'private, no-store' } },
+				),
+				serverTiming,
+			)
+		const openRequiredNeed = async (
+			need: (typeof requiredExecutorNeeds)[number],
+			visitor: typeof needVisitor,
+		) => {
+			await openCredentialClient(
+				{
+					env,
+					callerContext,
+					// Only checks the need can open; the handle is discarded.
+					binding: newRunCredentialClientBinding(),
+					packageId: savedPackage.id,
+					runNeeds: async () =>
+						new Map(visitorNeeds.map((item) => [item.key, item])),
+					packageAppAuthority: createPackageAppCredentialAuthority({
+						env,
+						scope: {
+							orgId: owner.userId,
+							packageId: savedPackage.id,
+						},
+						grantScope: {
+							orgSlug: packagePath.username,
+							kodyId: savedPackage.kodyId,
+						},
+						visitorRequest: await createPackageAppVisitorPersonalRequest({
+							db: env.APP_DB,
+							visitor,
+						}),
+						issue: { visitorNeed: need.key },
+						waitUntil: scheduleWorkerWaitUntil,
+					}),
+				},
+				{ key: need.key },
+			)
 		}
 		for (const need of requiredExecutorNeeds) {
 			try {
-				await openCredentialClient(
-					{
-						env,
-						callerContext,
-						// Only checks the need can open; the handle is discarded.
-						binding: newRunCredentialClientBinding(),
-						packageId: savedPackage.id,
-						runNeeds: async () =>
-							new Map(visitorNeeds.map((item) => [item.key, item])),
-						packageAppAuthority: createPackageAppCredentialAuthority({
-							env,
-							scope: {
-								orgId: owner.userId,
-								packageId: savedPackage.id,
-							},
-							grantScope: {
-								orgSlug: packagePath.username,
-								kodyId: savedPackage.kodyId,
-							},
-							visitorRequest: await createPackageAppVisitorPersonalRequest({
-								db: env.APP_DB,
-								visitor: needVisitor,
-							}),
-							issue: { visitorNeed: need.key },
-							waitUntil: scheduleWorkerWaitUntil,
-						}),
-					},
-					{ key: need.key },
-				)
+				await openRequiredNeed(need, needVisitor)
 			} catch (error) {
 				if (!(error instanceof CredentialClientError)) throw error
+				if (dispatch?.agent) {
+					// When the need opens for the person alone, asking them again
+					// cannot help: the acting profile is what lacks the credential.
+					const profileActs =
+						needVisitor &&
+						'credential' in needVisitor &&
+						needVisitor.credential?.profileId
+					const consented =
+						profileActs &&
+						(await openRequiredNeed(need, {
+							...needVisitor,
+							credential: null,
+						}).then(
+							() => true,
+							(personError: unknown) => {
+								if (personError instanceof CredentialClientError) return false
+								throw personError
+							},
+						))
+					return consented
+						? profileCredentialRequired(need.key)
+						: visitorConsentRequired(need.key)
+				}
 				if (request.method !== 'GET' && request.method !== 'HEAD') {
 					throw error
 				}
@@ -1533,6 +1653,8 @@ async function servePackageAppRequestWithId(input: {
 		// that declined every optional need) serves the app after that.
 		if (
 			consentPerson &&
+			// An agent cannot give consent, and an optional need never blocks.
+			!dispatch?.agent &&
 			(request.method === 'GET' || request.method === 'HEAD') &&
 			executorNeeds.some((need) => need.required === false) &&
 			!executorGrant &&
@@ -1544,6 +1666,15 @@ async function servePackageAppRequestWithId(input: {
 			}))
 		) {
 			return consentRedirect()
+		}
+		if (dispatch?.preflight) {
+			return attachPackageAppServerTiming(
+				new Response(null, {
+					status: 204,
+					headers: { 'Cache-Control': 'private, no-store' },
+				}),
+				serverTiming,
+			)
 		}
 		servedPublishedCommit = packageManifest.source.published_commit
 		servedRepoId = packageManifest.source.repo_id
@@ -1738,10 +1869,22 @@ async function servePackageAppRequestWithId(input: {
 			runtimeRunId: fetched.headers.get(packageAppRuntimeRunIdHeader),
 		})
 		const requestUrl = new URL(request.url)
+		const appName = getPackageNameLeaf(savedPackage.name)
+		const served = await applyPackageAppDefaults({
+			request,
+			response: fetched,
+			appName,
+			description: appDescription,
+			appHomePath: `${packageAppBasePath({
+				mount: packagePath.mount,
+				username: packagePath.username,
+				kodyId: appName,
+			})}/`,
+		})
 		// One pass for cookie scrub/filter/HttpOnly, timing, and the visit
 		// watch; inside the origin boundary it merges with cache headers and
 		// the run-id strip.
-		return deferPackageAppResponseRewrite(fetched, {
+		return deferPackageAppResponseRewrite(served, {
 			domainScrub: {
 				responseHostname: requestUrl.hostname,
 				packageAppApexHostnames: listPackageAppOrigins({ env }).map(

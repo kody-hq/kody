@@ -1,5 +1,5 @@
 /**
- * Current `entity_sources` table (migrations through 0250). Test-local
+ * Current `entity_sources` table. Test-local
  * schemas use this instead of their own copy, so a column change is one
  * edit here. `entity-sources-test-schema.node.test.ts` fails when it drifts
  * from the migrations.
@@ -23,5 +23,7 @@ export const entitySourcesTableSql = `CREATE TABLE IF NOT EXISTS entity_sources 
 	serving_commit TEXT,
 	external_check_failed_commit TEXT,
 	external_check_failed_at TEXT,
-	held_commit TEXT
+	held_commit TEXT,
+	publish_attempt_seq INTEGER NOT NULL DEFAULT 0,
+	published_attempt INTEGER NOT NULL DEFAULT 0
 )`

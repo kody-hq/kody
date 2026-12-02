@@ -601,7 +601,7 @@ test('rewriteLocalModulesToPackageFacades points flat runtime alias at the bound
 	)
 	assert.ok(local)
 	assert.match(
-		local.esModule,
+		local.esModule!,
 		new RegExp(
 			packageRuntimeFacadeImportSpecifier(packageId).replace(
 				/[.*+?^${}()|[\]\\]/g,
@@ -609,7 +609,7 @@ test('rewriteLocalModulesToPackageFacades points flat runtime alias at the bound
 			),
 		),
 	)
-	assert.doesNotMatch(local.esModule, new RegExp(flat.replace(/\./g, '\\.')))
+	assert.doesNotMatch(local.esModule!, new RegExp(flat.replace(/\./g, '\\.')))
 })
 
 test('resolveLocalPackageGraph probes local package names for bindings without changing module resolution', async () => {
@@ -708,7 +708,7 @@ test('resolveLocalPackageGraph probes local package names for bindings without c
 		assert.equal(
 			graph.modules
 				.find((module) => module.name === 'kody:@someone/pkg/export')
-				?.esModule.includes('local'),
+				?.esModule?.includes('local'),
 			true,
 		)
 		assert.deepEqual(graph.packageBindings, {
@@ -779,8 +779,8 @@ test('mergePackageGraphBindings keeps the primary shim and merges facade binding
 		(module) => module.name === localExecuteGatewayFetchShimModuleName,
 	)
 	assert.ok(shim)
-	assert.match(shim.esModule, /"dep-uuid": "kpb1\.dep\.sig"/)
-	assert.match(shim.esModule, /"pkg-uuid": "kpb1\.pkg\.sig"/)
+	assert.match(shim.esModule!, /"dep-uuid": "kpb1\.dep\.sig"/)
+	assert.match(shim.esModule!, /"pkg-uuid": "kpb1\.pkg\.sig"/)
 	assert.equal(
 		createPackageBindingsLiteral({
 			'pkg-uuid': 'kpb1.pkg.sig',

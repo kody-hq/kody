@@ -55,9 +55,9 @@ An agent can describe a goal in natural language and get a ranked shortlist —
 type, title, one-line summary, and an entity ref — instead of loading hundreds
 of tools. Capability hits include a domain id and, for the top few, a compact
 call shape so the next step is often a single **execute**. Prefer a matching
-package export hit (`package:{id}#{subpath}`) over only the parent package;
-high-confidence export hits may include an inlined call contract (import, types,
-and execute example) on both markdown and structured channels.
+package export hit (`package:{id}#{subpath}`) over only the parent package; with
+`search-confident-match-detail` on, items very likely exactly what you searched
+for include their full entity detail on both markdown and structured channels.
 
 ### How an agent calls it
 
@@ -144,7 +144,7 @@ has outcome `expired` (a queued context run that never started). See
 1. **Search** for the outcome — a query, a domain list, or a known entity ref.
 2. **Read** the ranked hit or entity detail. Capability detail includes the
    execute module and input type.
-3. **Execute** with that adapted snippet. When Node ≥22 and the CLI are
+3. **Execute** with that adapted snippet. When Node ≥22.19 and the CLI are
    available, use local CLI execute ([Local CLI execute](./local-execute.md),
    `guide:local_execute`). Put varying capability args in `params` so the same
    `code` graph is reused.

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 type PublishedPackageCacheSource = {
 	id: string
 	published_commit: string | null
@@ -167,6 +168,7 @@ export class PromiseLruCache<T> {
 	constructor(input?: {
 		ttlMs?: number
 		limit?: number
+		/** `Infinity` never takes over a slow owner, only a rejected one. */
 		inFlightWaitMs?: number
 		/**
 		 * Bound retained bytes, not just entries. Settled values are sized with
@@ -175,12 +177,18 @@ export class PromiseLruCache<T> {
 		 */
 		byteBudget?: RetainedByteBudget
 		sizeOf?: (value: T) => number
+		/**
+		 * `false` shares only in-flight work: an entry is dropped once it
+		 * settles, so every later call runs its own `create()`.
+		 */
+		retainSettled?: boolean
 	}) {
 		this.ttlMs = input?.ttlMs ?? publishedPackageCacheTtlMs
 		this.limit = input?.limit ?? publishedPackageCacheLimit
 		this.inFlightWaitMs = input?.inFlightWaitMs ?? promiseLruCacheInFlightWaitMs
 		this.byteBudget = input?.byteBudget ?? null
 		this.sizeOf = input?.sizeOf ?? estimateRetainedBytes
+		this.retainSettled = input?.retainSettled ?? true
 		this.byteBudget?.register(this)
 	}
 
@@ -189,6 +197,7 @@ export class PromiseLruCache<T> {
 	private readonly inFlightWaitMs: number
 	private readonly byteBudget: RetainedByteBudget | null
 	private readonly sizeOf: (value: T) => number
+	private readonly retainSettled: boolean
 
 	/** @internal Least recently used settled entry that holds sized bytes. */
 	oldestSizedEntry() {
@@ -243,9 +252,14 @@ export class PromiseLruCache<T> {
 		this.touch(entry)
 		void pending.then(
 			(value) => {
+				if (!this.retainSettled) {
+					if (this.cache.get(key) === entry) this.delete(key)
+					return
+				}
 				entry.settled = { value }
 				this.recordSize(key, entry, value)
 			},
+			// pending is returned to callers, who observe its rejection.
 			() => {},
 		)
 		this.enforceLimit()
@@ -273,6 +287,17 @@ export class PromiseLruCache<T> {
 			this.byteBudget?.adjust(-entry.bytes)
 			entry.bytes = 0
 		}
+	}
+
+	/** Drop every entry whose key matches, e.g. one owner's prefix. */
+	deleteWhere(matches: (key: string) => boolean) {
+		for (const key of [...this.cache.keys()]) {
+			if (matches(key)) this.delete(key)
+		}
+	}
+
+	clear() {
+		this.deleteWhere(() => true)
 	}
 
 	private recordSize(key: string, entry: PromiseLruCacheEntry<T>, value: T) {
@@ -316,7 +341,7 @@ export class PromiseLruCache<T> {
 		input: { cacheKey: string; create: () => Promise<T> },
 		options: { retried: boolean },
 	) {
-		return new Promise<T>((resolve, reject) => {
+		return new Promise<T>((resolve) => {
 			let done = false
 			const takeOver = () => {
 				if (this.cache.get(input.cacheKey) === entry) {
@@ -330,13 +355,15 @@ export class PromiseLruCache<T> {
 					: !current || options.retried
 						? this.createEntry(input)
 						: this.waitForInFlight(current, input, { retried: true })
-				next.then(resolve, reject)
+				resolve(next)
 			}
-			const timer = setTimeout(() => {
-				if (done) return
-				done = true
-				takeOver()
-			}, this.inFlightWaitMs)
+			const timer = Number.isFinite(this.inFlightWaitMs)
+				? setTimeout(() => {
+						if (done) return
+						done = true
+						takeOver()
+					}, this.inFlightWaitMs)
+				: undefined
 			entry.pending.then(
 				(value) => {
 					if (done) return
@@ -344,10 +371,11 @@ export class PromiseLruCache<T> {
 					clearTimeout(timer)
 					resolve(value)
 				},
-				() => {
+				(error: unknown) => {
 					if (done) return
 					done = true
 					clearTimeout(timer)
+					reportHandledError('wait-for-published-package-in-flight', error)
 					takeOver()
 				},
 			)
@@ -362,6 +390,29 @@ export class PromiseLruCache<T> {
 			}
 			this.delete(oldestKey)
 		}
+	}
+}
+
+/**
+ * One {@link PromiseLruCache} per binding object (a `D1Database`, an `env`),
+ * so test databases never share entries and a dropped binding frees its cache.
+ */
+export function createPromiseLruCacheByBinding<T>(
+	options?: ConstructorParameters<typeof PromiseLruCache<T>>[0],
+) {
+	const caches = new WeakMap<object, PromiseLruCache<T>>()
+	return {
+		for(binding: object) {
+			let cache = caches.get(binding)
+			if (!cache) {
+				cache = new PromiseLruCache<T>(options)
+				caches.set(binding, cache)
+			}
+			return cache
+		},
+		clear(binding: object) {
+			caches.get(binding)?.clear()
+		},
 	}
 }
 

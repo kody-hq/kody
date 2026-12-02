@@ -1,11 +1,12 @@
 # UI components
 
 Shared UI primitives live in `packages/worker/start/components`. Render these
-instead of raw elements or copied style objects.
-`kody-custom/no-raw-button-style`, `kody-custom/no-raw-form-control`,
-`kody-custom/no-raw-dialog`, `kody-custom/no-raw-overlay`, and
-`kody-custom/no-raw-table` reject the raw forms in `packages/worker/start` and
-`packages/worker/client`.
+instead of raw elements or copied style objects. When a primitive lacks
+something, extend it here instead of building a one-off. Check rendering with
+[UI verify](./ui-verify.md). `kody-custom/no-raw-button-style`,
+`kody-custom/no-raw-form-control`, `kody-custom/no-raw-dialog`,
+`kody-custom/no-raw-overlay`, and `kody-custom/no-raw-table` reject the raw
+forms in `packages/worker/start` and `packages/worker/client`.
 
 Every component passes native attributes through. Refs are ordinary props (React
 19), so `ref` reaches the underlying element. Pass `css` to adjust layout
@@ -28,6 +29,28 @@ Every component passes native attributes through. Refs are ordinary props (React
 - `mobileFullWidth`: stretches to the row on narrow screens
 - Pending work: set `disabled` and change the label ("Saving..."). There is no
   `loading` prop.
+
+## Stack, Inline, Section, Toolbar
+
+`packages/worker/start/components/layout.tsx` owns spacing between siblings.
+Children keep `margin: 0`; the parent sets the gap. A wrapper with no gap
+collapses its children together, so reach for these instead of a bare `div`.
+
+- `Stack` stacks children vertically. `gap` takes a spacing token name (`xs`,
+  `sm`, `md`, `lg`, `xl`, `2xl`), default `md`. Use `stackCss(gap)` when the
+  element is already something else (a `form`, a `Field` wrapper).
+- `Inline` is a wrapping row for button groups, toolbars, and meta rows. `gap`
+  default `sm`, plus `align` and `justify`. It wraps by default so narrow widths
+  never push actions off screen.
+- `Section` is a titled block inside a panel: an `h3` (or `h4`), optional
+  description and actions, then children in a `Stack`. Panel titles come from
+  `AccountManagementPanel`; sub-blocks use `Section`, so headings keep one
+  rhythm.
+- `Toolbar` lays out search, sort controls, and a count line above a list or
+  table.
+
+Spacing props never take raw values. The `kody-custom/prefer-spacing-tokens`
+lint rule flags raw rem and px spacing in `css` objects.
 
 ## Field
 
@@ -65,6 +88,27 @@ to the control win.
 - `Input` accepts text-like `type`s only. Use `Checkbox`, `Radio`, or `Button`
   for the others. Native `hidden`, `file`, `range`, and `color` inputs stay raw.
 - Never render an unstyled `<select>`. For a searchable list use `Combobox`.
+
+## InputGroup, InputAddon
+
+`start/components/input.tsx`
+
+```tsx
+<Field label="Profile slug" description="Your address is kody.codes/@<slug>.">
+	<InputGroup size="sm" background="canvas">
+		<InputAddon aria-hidden="true">kody.codes/@</InputAddon>
+		<Input name="slug" />
+	</InputGroup>
+</Field>
+```
+
+The wrapper draws the outer border, corners, background, and focus ring. The
+input has no separate border or focus ring; the addon draws a divider.
+
+- Set `size` and `background` on `InputGroup`, not on the nested `Input`.
+- Label the `Input` itself or wrap the group in a `Field`.
+- `InputAddon` is static text. Mark it `aria-hidden` when the field's
+  description already says the full value.
 
 ## Checkbox, Radio, Switch
 
@@ -262,6 +306,23 @@ like a Button.
 - `getBadgeCss(tone)` gives the same box to an element that must stay a link or
   button (for example the fork "outdated" control). Keep its focus ring.
 
+## PackageSecurityAuditReport
+
+`start/components/package-security-audit-report.tsx`
+
+```tsx
+<PackageSecurityAuditReport audit={audit} detail />
+<PublicPackageSecurityAuditSection audit={audit} />
+```
+
+The graded package security audit: metadata, then one row per rubric criterion
+with its severity and grade. A row with evidence, a fix, or a note opens as a
+native `details`. `detail` adds owner-only metadata (package version, reviewer,
+start and end times) for the approval page. `PublicPackageSecurityAuditSection`
+wraps it with a heading and verdict badge for an internet-visible package page;
+it never shows the summary, recorder, or prompt. An audit from before the rubric
+renders a note instead of grades.
+
 ## Alert
 
 `start/components/alert.tsx`
@@ -334,6 +395,14 @@ underneath varies (`section`, `article`, `li`, `a`). Spread them into `css`:
 - `getAccentCalloutCss({ accentColor })` for a note with an accent bar. A
   callout is not a live region; use `Alert` with a role when the message appears
   after an action.
+
+## Keyboard shortcuts
+
+Declare rebindable app shortcuts in
+[`appHotkeys`](../../packages/worker/start/commands/hotkeys.ts) and register
+them where their actions live. Press `?` to see the shortcut list. See
+[Keyboard shortcut implementation](./keyboard-shortcuts.md) for scopes,
+registration examples, and when to keep keys local to a widget.
 
 ## When a raw control is right
 

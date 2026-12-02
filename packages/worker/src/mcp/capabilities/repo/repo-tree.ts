@@ -11,6 +11,10 @@ import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { repoSessionIdSchema } from './repo-shared.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const inputSchema = repoSessionIdSchema.extend({
 	path: z
@@ -64,12 +68,19 @@ export const repoTreeCapability = defineDomainCapability(
 			})
 			let result
 			try {
-				result = await repoSessionRpc(ctx.env, args.session_id).tree({
-					sessionId: args.session_id,
-					userId: ownerId,
-					path: args.path ?? null,
-					maxDepth: args.max_depth,
-				})
+				result = await withDeadline(
+					{
+						label: 'repo_session.tree',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						repoSessionRpc(ctx.env, args.session_id).tree({
+							sessionId: args.session_id,
+							userId: ownerId,
+							path: args.path ?? null,
+							maxDepth: args.max_depth,
+						}),
+				)
 			} catch (error) {
 				// Agents often probe common subpaths (docs/, tests/, …) that are
 				// absent. Missing-path ENOENT is a caller-correctable miss, not a

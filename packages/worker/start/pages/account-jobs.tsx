@@ -41,6 +41,8 @@ import {
 	type AccountJobsMessageTone,
 } from './account-jobs-shared.ts'
 import { WorkspaceScopeNotice } from '../components/workspace-scope-notice.tsx'
+import { SiteLink } from '../components/site-link.tsx'
+import { inlineCss } from '../components/layout.tsx'
 import {
 	AccountManagementMessage,
 	AccountManagementShell,
@@ -252,6 +254,7 @@ export function AccountJobsPage({
 		filteredCount: filteredJobs.length,
 		view,
 		search,
+		page: payload.page,
 	})
 	const detail =
 		selectedJob && selectedJob.id === selectedId ? selectedJob : null
@@ -331,9 +334,9 @@ export function AccountJobsPage({
 				columns={[
 					{ key: 'name', label: 'Job', primary: true },
 					{ key: 'status', label: 'Status' },
-					{ key: 'schedule', label: 'Schedule', drop: 1 },
-					{ key: 'package', label: 'Package', drop: 2 },
-					{ key: 'flags', label: 'Flags', drop: 3 },
+					{ key: 'schedule', label: 'Schedule' },
+					{ key: 'package', label: 'Package' },
+					{ key: 'flags', label: 'Flags' },
 					{ key: 'runs', label: 'Runs', align: 'end' },
 				]}
 				rows={filteredJobs.map((item) => ({
@@ -405,6 +408,20 @@ export function AccountJobsPage({
 							: null
 				}
 			/>
+			{payload.page > 1 || payload.hasNextPage ? (
+				<nav aria-label="Jobs pages" css={inlineCss('md')}>
+					{payload.page > 1 ? (
+						<SiteLink href={jobsPageHref(currentHref, payload.page - 1)}>
+							Previous {payload.pageSize} jobs
+						</SiteLink>
+					) : null}
+					{payload.hasNextPage ? (
+						<SiteLink href={jobsPageHref(currentHref, payload.page + 1)}>
+							Next {payload.pageSize} jobs
+						</SiteLink>
+					) : null}
+				</nav>
+			) : null}
 		</AccountManagementShell>
 	)
 }
@@ -422,4 +439,12 @@ function optimisticJobs(
 		jobs: data.jobs.map(update),
 		selectedJob: data.selectedJob && update(data.selectedJob),
 	}
+}
+
+function jobsPageHref(currentHref: string, page: number) {
+	const url = new URL(currentHref, 'http://localhost')
+	url.searchParams.delete('selected')
+	if (page > 1) url.searchParams.set('page', String(page))
+	else url.searchParams.delete('page')
+	return `${url.pathname}${url.search}`
 }

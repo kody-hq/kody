@@ -13,6 +13,7 @@ import type {
 } from '../types.ts'
 import {
 	declarePackageAppCapabilitiesCodemod,
+	declarePackageAppCapabilitiesMessages,
 	type DeclarePackageAppCapabilitiesOwnerDetail,
 } from './0018-declare-package-app-capabilities.ts'
 
@@ -79,6 +80,7 @@ function context(
 				computedCalls: 0,
 				mcpCalls: 0,
 				unresolvedImports: 0,
+				computedImports: 0,
 			},
 			observed: { names: [], credentialNamedCalls: 0 },
 			platformCapabilityNames,
@@ -97,10 +99,12 @@ test('the closure scan follows an imported export, not the whole helper', async 
 		computedCalls: 0,
 		mcpCalls: 0,
 		unresolvedImports: 0,
+		computedImports: 0,
 	})
 	expect(await closureFor(appFiles(importsHelper), {})).toMatchObject({
 		names: [],
 		unresolvedImports: 1,
+		computedImports: 0,
 	})
 })
 
@@ -121,6 +125,7 @@ test('0018 adds capabilities called through an imported helper', async () => {
 			computedCalls: 0,
 			mcpCalls: 0,
 			unresolvedImports: 0,
+			computedImports: 0,
 			unknownCapabilityNames: 0,
 			credentialNamedCalls: 0,
 		},
@@ -132,6 +137,21 @@ test('0018 adds capabilities called through an imported helper', async () => {
 	expect(findings).toHaveLength(1)
 	expect(findings[0]?.path).toBe('package.json')
 	expect(findings[0]?.message).toMatch(/^declare capabilities:/)
+})
+
+test('0018 leaves MCP server tools for the owner to declare', async () => {
+	const files = appFiles(
+		"import { kody } from 'kody:runtime'\nexport default async (tool) => [await kody.mcp.notes.list_notes({}), await kody.mcp.notes[tool]({})]\n",
+	)
+	const result = await declarePackageAppCapabilitiesCodemod.transform(
+		files,
+		context(),
+	)
+	expect(result.changed).toBe(false)
+	expect(result.ownerDetail).toMatchObject({
+		addedCapabilities: [],
+		unresolved: { mcpCalls: 2, unknownCapabilityNames: 0 },
+	})
 })
 
 test('0018 is idempotent and keeps existing declarations first', async () => {
@@ -153,6 +173,24 @@ test('0018 is idempotent and keeps existing declarations first', async () => {
 	expect(
 		await declarePackageAppCapabilitiesCodemod.detect(first.files, context()),
 	).toEqual([])
+})
+
+test('0018 reports an app computed import apart from imports of other packages', async () => {
+	const files = appFiles(
+		'export default async (path: string) => (await import(path)).default\n',
+	)
+	const closure = await closureFor(files)
+	expect(closure).toMatchObject({ unresolvedImports: 0, computedImports: 1 })
+	const result = await declarePackageAppCapabilitiesCodemod.transform(
+		files,
+		context({ closure }),
+	)
+	expect(result.needsManual.map((finding) => finding.message)).toEqual([
+		declarePackageAppCapabilitiesMessages.computedImport,
+	])
+	expect(result.ownerDetail).toMatchObject({
+		unresolved: { unresolvedImports: 0, computedImports: 1 },
+	})
 })
 
 test('0018 gap-fills computed names from the runtime log and still reports them', async () => {

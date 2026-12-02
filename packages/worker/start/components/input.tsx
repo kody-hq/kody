@@ -1,8 +1,16 @@
 /** @jsxImportSource @emotion/react */
-import type { ComponentProps, HTMLInputTypeAttribute } from 'react'
+import {
+	createContext,
+	use,
+	type ComponentProps,
+	type HTMLInputTypeAttribute,
+} from 'react'
 import { useFieldControl } from './field.tsx'
 import {
 	getFieldControlCss,
+	getInputAddonCss,
+	getInputGroupControlCss,
+	getInputGroupCss,
 	getSelectControlCss,
 	getTextareaControlCss,
 	type FieldControlStyleOptions,
@@ -25,17 +33,44 @@ type TextInputType = Exclude<
 export type InputProps = Omit<ComponentProps<'input'>, 'size' | 'type'> &
 	FieldControlStyleOptions & { type?: TextInputType }
 
-/** Text-like input. Use `Checkbox`, `Radio`, or `Button` for the other types. */
+/** Text-like input. Inside an `InputGroup`, the group supplies field styles. */
 export function Input({ size, background, ...props }: InputProps) {
 	const fieldProps = useFieldControl(props)
+	const group = use(InputGroupContext)
 	return (
 		<input
 			data-field-ring
-			css={getFieldControlCss({ size, background })}
+			css={
+				group
+					? getInputGroupControlCss(group)
+					: getFieldControlCss({ size, background })
+			}
 			{...props}
 			{...fieldProps}
 		/>
 	)
+}
+
+const InputGroupContext = createContext<FieldControlStyleOptions | null>(null)
+
+export type InputGroupProps = ComponentProps<'span'> & FieldControlStyleOptions
+
+/**
+ * Visual wrapper for an `InputAddon` and an `Input`. The wrapper owns the
+ * border, background, and focus ring; set `size` and `background` here.
+ */
+export function InputGroup({ size, background, ...props }: InputGroupProps) {
+	return (
+		<InputGroupContext value={{ size, background }}>
+			<span css={getInputGroupCss({ size, background })} {...props} />
+		</InputGroupContext>
+	)
+}
+
+/** Static text at the start of an `InputGroup`, such as `kody.codes/@`. */
+export function InputAddon(props: ComponentProps<'span'>) {
+	const group = use(InputGroupContext)
+	return <span css={getInputAddonCss(group ?? {})} {...props} />
 }
 
 export type TextareaProps = ComponentProps<'textarea'> &

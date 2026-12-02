@@ -12,6 +12,10 @@ import {
 	ecpRunHeader,
 	ecpSignatureHeader,
 } from '@kody-internal/shared/execution-context-protocol/index.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Edge half of `api.kody.codes`. Everything here runs before the request
@@ -168,6 +172,12 @@ function buildForwardHeaders(
 		'If-None-Match',
 		'User-Agent',
 		'CF-Connecting-IP',
+		// Local package Wasm grant; origin verifies it per hash.
+		'Kody-Package-Wasm-Grant',
+		// Module kinds the CLI can load. Public, unlike other X-Kody-* headers:
+		// it picks which module kinds origin may return, never what the
+		// caller may read.
+		'X-Kody-Client-Capabilities',
 		...extraNames,
 	]) {
 		const value = headers.get(name)
@@ -332,9 +342,15 @@ async function stagePackageCheckUpload(input: {
 	// The incoming body has a declared length, which is what R2 needs to
 	// accept a stream. It goes from the client to the bucket as it arrives.
 	try {
-		await bucket.put(reservation.object_key, request.body, {
-			httpMetadata: { contentType: 'application/json' },
-		})
+		// The put streams the client's upload, so the ceiling covers a slow
+		// client sending the whole declared body, not only the R2 write.
+		await withDeadline(
+			{ label: 'package_check_upload.put', timeoutMs: 5 * 60_000 },
+			() =>
+				bucket.put(reservation.object_key as string, request.body!, {
+					httpMetadata: { contentType: 'application/json' },
+				}),
+		)
 	} catch (error) {
 		console.error('api-worker-check-upload-failed', error, { requestId })
 		return errorResponse(
@@ -583,7 +599,14 @@ async function forwardExecutionContextConnect(input: {
 		),
 	})
 	try {
-		return await env.KODY_API.fetch(forwarded)
+		// No signal: the deadline covers only the wait for the 101.
+		return await withDeadline(
+			{
+				label: 'execution_context.connect_upgrade',
+				timeoutMs: outboundTimeoutMs.http,
+			},
+			() => env.KODY_API.fetch(forwarded),
+		)
 	} catch (error) {
 		console.error('api-worker-ecp-connect-failed', error, {
 			requestId,
@@ -621,7 +644,8 @@ async function readOriginRequestProgress(
 				}),
 			]),
 		)
-	} catch {
+	} catch (error) {
+		console.info('read-origin-request-progress-failed', error)
 		return null
 	} finally {
 		clearTimeout(timer)
@@ -635,7 +659,16 @@ async function fetchOrigin(
 ) {
 	forwarded.headers.set(apiRequestIdHeader, requestId)
 	try {
-		return withEdgeHeaders(await env.KODY_API.fetch(forwarded))
+		// The origin enforces each route's own limits (execute, publish); this
+		// ceiling only stops a hung origin from pinning the edge request.
+		const response = await withDeadline(
+			{
+				label: 'origin.forward',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() => env.KODY_API.fetch(forwarded),
+		)
+		return withEdgeHeaders(response)
 	} catch (error) {
 		const progress = await readOriginRequestProgress(env, requestId)
 		const failure = describeOriginForwardFailure(error, requestId, progress)

@@ -2,7 +2,10 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { insertEnablement } from '#worker/enablements/repo.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
-import { ensureSavedPackageInternetVisibleColumn } from '#worker/package-registry/internet-visible-column-test-schema.ts'
+import {
+	ensureSavedPackageCodemodsOptedOutAtColumn,
+	ensureSavedPackageInternetVisibleColumn,
+} from '#worker/package-registry/internet-visible-column-test-schema.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
@@ -126,6 +129,7 @@ export async function ensurePackageSubscriptionTestSchema(db: D1Database) {
 		// Column already present on newer schemas.
 	}
 	await ensureSavedPackageInternetVisibleColumn(db)
+	await ensureSavedPackageCodemodsOptedOutAtColumn(db)
 	try {
 		await db
 			.prepare(`ALTER TABLE saved_packages ADD COLUMN locked_at TEXT`)

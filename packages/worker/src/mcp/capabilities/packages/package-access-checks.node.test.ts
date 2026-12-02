@@ -170,7 +170,10 @@ async function setup() {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, migrationsDirectory)
 	const db = createD1FromSqlite(sqlite)
-	const env = { APP_DB: db } as unknown as Env
+	const env = {
+		APP_DB: db,
+		COOKIE_SECRET: 'test-cookie-secret',
+	} as unknown as Env
 	const seedPerson = async (username: string) => {
 		const id = testStableUserIdFromEmail(`${username}@example.com`)
 		sqlite

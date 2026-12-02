@@ -1,9 +1,10 @@
-import { recordWhatsNewVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
+import { recordMarketingVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
+import { onEmailVerified } from '#worker/identity/email-verified.ts'
 import { adminOperationResult } from './operation-result.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 	redactEmailRecipient,
 } from '#worker/audit-log.ts'
 import {
@@ -42,6 +43,7 @@ import {
 import { type RoleName, roleNames } from '#universal/permissions.ts'
 import { readNonEmptyTrimmedStringOrNumber } from '#app/request-body.ts'
 import { parsePersonId } from '@kody-internal/shared/owner-person-ids.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export {
 	adminUserListItemFieldNames,
@@ -86,7 +88,7 @@ export async function assignAdminUserRole(input: {
 	})
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'admin',
 		action: 'assign_role',
@@ -160,7 +162,7 @@ export async function removeAdminUserRole(input: {
 			)
 			if (targetStillAdmin) {
 				const requestIp = getRequestIp(input.request) ?? undefined
-				void logAuditEvent({
+				deferAuditEvent({
 					db: auditDatabaseFromEnv(input.env),
 					category: 'admin',
 					action: 'remove_role',
@@ -191,7 +193,7 @@ export async function removeAdminUserRole(input: {
 	}
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'admin',
 		action: 'remove_role',
@@ -243,7 +245,7 @@ export async function setAdminUserPlan(input: {
 	}
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'admin',
 		action: 'update_plan',
@@ -296,7 +298,7 @@ export async function setAdminUserSuspension(input: {
 	}
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'admin',
 		action: input.suspended ? 'suspend_user' : 'unsuspend_user',
@@ -340,7 +342,7 @@ export async function resumeAdminUserEmail(input: {
 	}
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'admin',
 		action: 'resume_email_outbound',
@@ -376,7 +378,11 @@ export async function verifyAdminUserEmail(input: {
 		await markAdminUserEmailVerified(input.env.APP_DB, {
 			stableUserId: targetStableUserId,
 		})
-		await recordWhatsNewVerifiedAccount({
+		await recordMarketingVerifiedAccount({
+			env: input.env,
+			stableUserId: targetStableUserId,
+		})
+		await onEmailVerified({
 			env: input.env,
 			stableUserId: targetStableUserId,
 		})
@@ -391,7 +397,7 @@ export async function verifyAdminUserEmail(input: {
 	}
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'admin',
 		action: 'mark_email_verified',
@@ -441,7 +447,7 @@ export async function mintAdminUserVerificationUrl(input: {
 	}
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'admin',
 		action: 'mint_verify_url',
@@ -503,7 +509,7 @@ export async function verifyAdminUserEmailDestination(input: {
 	}
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'admin',
 		action: 'mark_email_destination_verified',
@@ -549,7 +555,7 @@ export async function createAdminUser(input: {
 			source: 'admin',
 		})
 		const requestIp = getRequestIp(input.request) ?? undefined
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(input.env),
 			category: 'admin',
 			action: 'create_user',
@@ -570,10 +576,11 @@ export async function createAdminUser(input: {
 			createdUser: boundaryUser,
 		})
 	} catch (error) {
+		reportHandledError('create-admin-user-write', error)
 		const message =
 			error instanceof Error ? error.message : 'Unable to create user.'
 		const requestIp = getRequestIp(input.request) ?? undefined
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(input.env),
 			category: 'admin',
 			action: 'create_user',

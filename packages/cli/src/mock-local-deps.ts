@@ -10,9 +10,13 @@
 
 import { access, readFile } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
-import { bundleLocalUserModule } from './local-bundle.js'
+import {
+	type LocalUserBundle,
+	bundleLocalUserModuleWithInputs,
+} from './local-bundle.js'
 import {
 	type LocalPackageGraph,
+	bundledWasmPackageModules,
 	type LocalPackageModule,
 	hasLiteralDynamicSavedPackageImports,
 	listSavedPackageImports,
@@ -243,9 +247,9 @@ export async function resolveLocalPackageModules(input: {
 			)
 		}
 		input.onStatus?.(`Bundling local dep ${specifier} from ${modulePath}…`)
-		let bundled: string
+		let bundled: LocalUserBundle
 		try {
-			bundled = await bundleLocalUserModule(modulePath)
+			bundled = await bundleLocalUserModuleWithInputs(modulePath)
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error)
 			// Dep was already mapped; failure is usually a missing relative/npm
@@ -266,7 +270,7 @@ export async function resolveLocalPackageModules(input: {
 		// scan nested kody:@ while specifiers are still unprefixed, then
 		// prefix `/` on import references only (registered names stay bare —
 		// workerd rejects leading-`/` module names).
-		const rewritten = await rewriteBareKodyBuiltinImports(bundled)
+		const rewritten = await rewriteBareKodyBuiltinImports(bundled.code)
 		for (const nested of await listSavedPackageImports(rewritten)) {
 			await resolveOne(nested)
 		}
@@ -274,6 +278,7 @@ export async function resolveLocalPackageModules(input: {
 			name: specifier,
 			esModule: await absolutizeWorkerdPackageImports(rewritten),
 		})
+		modules.push(...bundledWasmPackageModules(specifier, bundled.wasmModules))
 	}
 
 	for (const specifier of imports) {
@@ -294,7 +299,12 @@ export function mergePackageGraphs(
 	return {
 		modules: [...byName.values()],
 		imports: [
-			...new Set([...published.imports, ...local.map((module) => module.name)]),
+			...new Set([
+				...published.imports,
+				...local
+					.filter((module) => module.wasm === undefined)
+					.map((module) => module.name),
+			]),
 		],
 		packageBindings: { ...published.packageBindings },
 		packageIdsByImport: { ...published.packageIdsByImport },

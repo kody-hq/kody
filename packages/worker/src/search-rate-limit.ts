@@ -1,6 +1,8 @@
 import { checkRateLimit, releaseRateLimit } from '#app/rate-limit.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { PlanName } from '#universal/plans.ts'
 import { getCachedUserPlan } from '#worker/entitlements/service.ts'
+import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { SearchRateLimitError } from '#worker/search-rate-limit-error.ts'
 
 export {
@@ -79,25 +81,33 @@ export async function consumeSearchRateLimit(input: {
 	const burstKey = searchBurstRateLimitKey(input.userId)
 	const dailyKey = searchDailyRateLimitKey(input.userId)
 
-	const burst = await checkRateLimit(input.db, burstKey, limits.burst)
-	if (!burst.allowed) {
-		throw new SearchRateLimitError({
-			window: 'burst',
-			retryAfterSeconds: burst.retryAfterSeconds ?? limits.burst.windowSeconds,
-			limit: limits.burst.maxRequests,
-			plan,
-		})
-	}
+	// The slot is a check-and-record the primary row decides, so it runs there
+	// even when the search reads a replica.
+	return await runOnD1Primary(async () => {
+		const burst = await checkRateLimit(input.db, burstKey, limits.burst)
+		if (!burst.allowed) {
+			throw new SearchRateLimitError({
+				window: 'burst',
+				retryAfterSeconds:
+					burst.retryAfterSeconds ?? limits.burst.windowSeconds,
+				limit: limits.burst.maxRequests,
+				plan,
+			})
+		}
 
-	const daily = await checkRateLimit(input.db, dailyKey, limits.daily)
-	if (!daily.allowed) {
-		await releaseRateLimit(input.db, burstKey).catch(() => undefined)
-		throw new SearchRateLimitError({
-			window: 'day',
-			retryAfterSeconds: daily.retryAfterSeconds ?? limits.daily.windowSeconds,
-			limit: limits.daily.maxRequests,
-			plan,
-		})
-	}
-	return plan
+		const daily = await checkRateLimit(input.db, dailyKey, limits.daily)
+		if (!daily.allowed) {
+			await releaseRateLimit(input.db, burstKey).catch((error: unknown) =>
+				reportHandledError('consume-search-rate-limit-release-burst', error),
+			)
+			throw new SearchRateLimitError({
+				window: 'day',
+				retryAfterSeconds:
+					daily.retryAfterSeconds ?? limits.daily.windowSeconds,
+				limit: limits.daily.maxRequests,
+				plan,
+			})
+		}
+		return plan
+	})
 }

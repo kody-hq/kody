@@ -9,7 +9,7 @@ import { adminOperationResult } from './operation-result.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { requireUserWithRole } from '#app/permissions-server.ts'
 import { isFeatureFlagKey } from '#universal/feature-flags/registry.ts'
@@ -23,6 +23,7 @@ import {
 import { deleteStaleFeatureFlagWithAudit } from '#worker/feature-flags/delete-stale.ts'
 import { parsePersonId } from '@kody-internal/shared/owner-person-ids.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export async function setAdminGlobalFeatureFlag(input: {
 	env: Env
@@ -76,6 +77,7 @@ export async function setAdminGlobalFeatureFlag(input: {
 			updatedBy: actor.userId,
 		})
 	} catch (error) {
+		reportHandledError('set-admin-global-feature-flag-write', error)
 		return adminOperationResult(
 			{
 				ok: false,
@@ -89,7 +91,7 @@ export async function setAdminGlobalFeatureFlag(input: {
 	}
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'admin',
 		action: 'feature_flag_set_global',
@@ -155,7 +157,7 @@ export async function setAdminFeatureFlagOverride(input: {
 	})
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'admin',
 		action: 'feature_flag_set_user_override',
@@ -210,7 +212,7 @@ export async function clearAdminFeatureFlagOverride(input: {
 	}
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'admin',
 		action: 'feature_flag_clear_user_override',
@@ -277,7 +279,7 @@ export async function setAdminFeatureFlagOrgOverride(input: {
 	})
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'admin',
 		action: 'feature_flag_set_org_override',
@@ -328,7 +330,7 @@ export async function clearAdminFeatureFlagOrgOverride(input: {
 	}
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'admin',
 		action: 'feature_flag_clear_org_override',
@@ -371,6 +373,7 @@ export async function deleteAdminStaleFeatureFlag(input: {
 			)
 		}
 	} catch (error) {
+		reportHandledError('delete-admin-stale-feature-flag-write', error)
 		return adminOperationResult(
 			{
 				ok: false,

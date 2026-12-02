@@ -2,7 +2,7 @@ import type { TipsUnsubscribeResult } from '#universal/token-outcomes.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
 	optOutTipsEmails,
@@ -39,7 +39,7 @@ export async function executeUnsubscribeTips({
 
 	if (!claims) {
 		const reason = token?.trim() ? 'invalid_token' : 'missing_token'
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'tips_unsubscribe',
@@ -60,7 +60,7 @@ export async function executeUnsubscribeTips({
 		db: env.APP_DB,
 		userId: claims.userId,
 	})
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'tips_unsubscribe',

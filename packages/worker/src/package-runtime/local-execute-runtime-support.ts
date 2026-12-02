@@ -11,6 +11,7 @@
 import { credentialClientHeaderName } from '#worker/credentials/credential-client-header.ts'
 import { maxGatewayFetchJsonHopBodyBytes } from '#worker/open-api/api-body-limits.ts'
 import { createCredentialClientRuntimeSource } from '#worker/mcp/execute-modules/credential-client-source.ts'
+import type { PackageAppRunLocation } from '#worker/package-app-public-url.ts'
 import {
 	createRelativeImportSpecifier,
 	normalizeWorkspaceModulePath,
@@ -52,6 +53,24 @@ function createPackageBindingsLiteral(bindings: Record<string, string>) {
 	return `{\n\t__proto__: null,\n${entries.join('\n')}${entries.length ? '\n' : ''}}`
 }
 
+/** Null-prototype literal for the shim's package app locations. */
+function createPackageAppsLiteral(apps: Record<string, PackageAppRunLocation>) {
+	const entries = Object.entries(apps)
+		.filter(
+			([packageId, app]) =>
+				packageId && packageId !== '__proto__' && app != null,
+		)
+		.sort(([left], [right]) => left.localeCompare(right))
+		.map(
+			([packageId, app]) =>
+				`\t${JSON.stringify(packageId)}: Object.freeze(${JSON.stringify({
+					hostedUrl: app.hostedUrl,
+					appBasePath: app.appBasePath,
+				})}),`,
+		)
+	return `{\n\t__proto__: null,\n${entries.join('\n')}${entries.length ? '\n' : ''}}`
+}
+
 /**
  * Local workerd supplies `kody:runtime` (CapabilityProxy bridge). Stamped
  * package modules still import `.__kody_virtual__/runtime.js` / package-runtime
@@ -74,11 +93,17 @@ export function createLocalExecuteRuntimeShimSource(
 		 * accepts only these in place of a package id.
 		 */
 		packageBindings?: Record<string, string>
+		/**
+		 * Package id to its app location, so each package's modules read their
+		 * own `packageContext.hostedUrl` / `appBasePath` like a hosted run.
+		 */
+		packageApps?: Record<string, PackageAppRunLocation>
 	} = {},
 ) {
 	const packageBindingsLiteral = createPackageBindingsLiteral(
 		options.packageBindings ?? {},
 	)
+	const packageAppsLiteral = createPackageAppsLiteral(options.packageApps ?? {})
 	const hostRuntimeSpecifier = createRelativeImportSpecifier(
 		normalizeWorkspaceModulePath(modulePath),
 		localExecuteHostRuntimeModuleName,
@@ -134,6 +159,7 @@ export function hasVisitorCredential(request, key) {
 // globalThis. The table is a null-prototype literal and lookups use plain
 // property reads, so patched intrinsics cannot observe it.
 const __kodyPackageBindings = ${packageBindingsLiteral};
+const __kodyPackageApps = ${packageAppsLiteral};
 function __kodyPackageBinding(packageId) {
 	if (typeof packageId !== "string") return null;
 	const binding = __kodyPackageBindings[packageId];
@@ -257,8 +283,10 @@ export function __kodyCreatePackageBoundOauthClientCredentials(packageId) {
 // \`kody.credentialClient*\`; their fetches carry only an opaque handle, which
 // the fetch gateway on origin turns into the credential.
 ${createCredentialClientRuntimeSource()}
-const __kodyCredentialRuntime = __kodyCreateCredentialRuntime((name, args) =>
-	kody[name](args ?? {}),
+const __kodyCredentialRuntime = __kodyCreateCredentialRuntime(
+	(name, args) => kody[name](args ?? {}),
+	undefined,
+	{ reuseClients: true },
 );
 export const credential = __kodyCredentialRuntime.credential;
 export const credentials = __kodyCredentialRuntime.credentials;
@@ -268,7 +296,7 @@ export function __kodyCreatePackageBoundCredentialRuntime(packageId) {
 	return __kodyCreateCredentialRuntime((name, args) => {
 		const { packageId: _ignored, ...rest } = args ?? {};
 		return kody[name]({ ...rest, ...(binding ? { packageId: binding } : {}) });
-	});
+	}, __kodyCreatePackageBoundFetch(packageId), { reuseClients: true });
 }
 
 const __kodyNullBodyStatuses = new Set([204, 205, 304]);
@@ -607,8 +635,8 @@ async function __kodyStreamHoldsPlaceholder(stream) {
 			}
 		}
 	} finally {
-		// A cloned body is a tee branch, and cancelling one branch settles only
-		// after the other is cancelled too, so this must not be awaited.
+		// Only Blob streams are probed (each read is its own copy); the cancel
+		// is not awaited so a slow source cannot stall the hop decision.
 		reader.cancel().catch(() => {});
 	}
 }
@@ -721,8 +749,8 @@ function __kodyBytesToAscii(bytes) {
 	return new TextDecoder("latin1").decode(bytes);
 }
 
-function __kodyGatewayError(code, message, mayHaveReachedOrigin) {
-	const error = new Error(message);
+function __kodyGatewayError(code, message, mayHaveReachedOrigin, cause) {
+	const error = new Error(message, cause === undefined ? undefined : { cause });
 	error.name = "KodyGatewayError";
 	error.code = code;
 	error.mayHaveReachedOrigin = mayHaveReachedOrigin;
@@ -735,13 +763,12 @@ function __kodyJsonHopError(error) {
 	if (error && typeof error.mayHaveReachedOrigin === "boolean") return error;
 	const message = String(error?.message ?? error ?? "gatewayFetch failed.");
 	const coded = /^\\[([a-z_]+)\\] /.exec(message);
-	const wrapped = __kodyGatewayError(
+	return __kodyGatewayError(
 		coded ? coded[1] : "gateway_failed",
 		message,
 		true,
+		error,
 	);
-	wrapped.cause = error;
-	return wrapped;
 }
 
 function __kodyStreamingHostMissingError() {
@@ -1029,22 +1056,23 @@ async function __kodyGatewayFetchCall(input, init, packageBinding) {
 					reuseOriginal = false;
 				} else {
 					// String, bytes, and URLSearchParams become streams inside a
-					// Request. A clone is scanned chunk by chunk to decide the hop,
-					// and only a hop buffers the body. Otherwise the original Request
-					// is forwarded so cache, credentials, and redirect replay stay
-					// intact. Caller ReadableStream bodies are handled above.
-					// Blob-backed Requests are handled via __kodyTrackedRequestBlob.
-					if (
-						urlOrHeaderHop ||
-						(__kodyBodyIsFillSite(headers, resolutionMode) &&
-							(await __kodyStreamHoldsPlaceholder(merged.clone().body)))
-					) {
-						// Read the Request itself: a second clone would leave an
-						// unread tee branch holding a full copy.
-						bodyBytes = new Uint8Array(await merged.arrayBuffer());
-					}
+					// Request. The body is read once and scanned in place; a cancelled
+					// clone probe could leave the forwarded branch short or empty.
+					// Without a hop the bytes go back on a copy of the Request, so
+					// cache, credentials, and redirect replay stay intact. Caller
+					// ReadableStream bodies are handled above. Blob-backed Requests
+					// are handled via __kodyTrackedRequestBlob.
 					reuseOriginal = false;
-					preservedRequest = merged;
+					if (urlOrHeaderHop || __kodyBodyIsFillSite(headers, resolutionMode)) {
+						const bytes = new Uint8Array(await merged.arrayBuffer());
+						if (urlOrHeaderHop || __kodyBytesHoldPlaceholder(bytes)) {
+							bodyBytes = bytes;
+						} else {
+							preservedRequest = new Request(merged, { body: bytes });
+						}
+					} else {
+						preservedRequest = merged;
+					}
 				}
 			} else {
 				preservedRequest = merged;
@@ -1192,10 +1220,37 @@ async function __kodyGatewayFetchCall(input, init, packageBinding) {
 	);
 }
 
-export function __kodyCreatePackageBoundStorage(packageId) {
+export function __kodyCreatePackageBoundStorage(packageId, options) {
 	// The binding (not the id) goes on the wire; origin maps it back to the
 	// package after checking it was signed for this org and actor.
 	const binding = __kodyPackageBinding(packageId) ?? "";
+	if (options?.readOnly === true) {
+		// readOnlyPackageStorage(): no write methods, and origin rejects any
+		// write the readOnly flag rides on.
+		return function readOnlyPackageStorage() {
+			return {
+				id: "package:" + encodeURIComponent(packageId),
+				readOnly: true,
+				get: async (key) =>
+					(await kody.packageStorageGet({ key, packageId: binding, readOnly: true }))
+						.value,
+				list: async (listOptions = {}) =>
+					await kody.packageStorageList({
+						...listOptions,
+						packageId: binding,
+						readOnly: true,
+					}),
+				sql: async (query, params = []) =>
+					await kody.packageStorageSql({
+						query,
+						params,
+						writable: false,
+						readOnly: true,
+						packageId: binding,
+					}),
+			};
+		};
+	}
 	return function packageStorage() {
 		return {
 			id: "package:" + encodeURIComponent(packageId),
@@ -1220,6 +1275,19 @@ export function __kodyCreatePackageBoundStorage(packageId) {
 	};
 }
 
+// Package-bound events.dispatch hops to origin with this package's signed
+// binding so origin verifies package identity and kody.emits before delivery.
+export function __kodyCreatePackageBoundEvents(packageId) {
+	const binding = __kodyPackageBinding(packageId) ?? "";
+	return {
+		dispatch: async (input) =>
+			await kody.packageEventDispatch({
+				...(input ?? {}),
+				packageId: binding,
+			}),
+	};
+}
+
 // Same exports as the hosted per-package facade, so artifacts bundled against
 // it run locally. Package-scoped calls carry this package's binding (any
 // packageId the caller passes is replaced); every other call goes to the
@@ -1233,6 +1301,7 @@ const __kodyBindingScopedKodyCalls = new Set([
 	"packageStorageClear",
 	"packageSecretGet",
 	"packageSecretHas",
+	"packageEventDispatch",
 ]);
 
 export function __kodyCreatePackageBoundFetch(packageId) {
@@ -1283,10 +1352,12 @@ if (!globalThis[__kodyLocalExecuteFetchPatchedSymbol]) {
 	globalThis[__kodyLocalExecuteFetchPatchedSymbol] = true;
 }
 
-// Same contract as the hosted creator: a package's modules read its own id,
-// with the run's context only when the run belongs to this package.
+// Same contract as the hosted creator: a package's modules read their own id
+// and app location, with the run's context only when the run belongs to this
+// package.
 export function __kodyCreatePackageBoundPackageContext(packageId) {
-	const own = Object.freeze({ packageId });
+	const app = __kodyPackageApps[packageId];
+	const own = Object.freeze(app ? { packageId, ...app } : { packageId });
 	const current = () =>
 		packageContext != null && packageContext.packageId === packageId
 			? packageContext
@@ -1354,6 +1425,13 @@ export function packageStorage() {
 	);
 }
 
+export function readOnlyPackageStorage() {
+	throw new Error(
+		"readOnlyPackageStorage() requires package provenance: this module was not bundled from a saved package and the run has no package context. " +
+			"Read a package's data from that package's own module (statically import kody:@scope/package/export).",
+	);
+}
+
 function __kodyPackageSecretsUnavailable() {
 	throw new Error(
 		"packageSecrets is not available in this execution context. It is bound for stamped saved-package modules and saved-package runtime contexts.",
@@ -1373,6 +1451,7 @@ const __kodyLocalRuntimeDefault = Object.freeze({
 	hasScope,
 	hasVisitorCredential,
 	packageStorage,
+	readOnlyPackageStorage,
 	createAuthenticatedFetch,
 	secretHeaders,
 	oauthClientCredentials,

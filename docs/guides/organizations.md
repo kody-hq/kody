@@ -4,7 +4,8 @@ title: Organizations
 summary:
   Personal vs team orgs, Owner/Admin/Member/Billing roles, invite links, who
   automation runs as, the org-wide execute pool, connecting one client to
-  several orgs, free-org limits, and paid seats.
+  several orgs, free-org limits, paid seats, and checkout links an agent hands a
+  person to upgrade to Pro or apply a sale price (billingCheckoutLink).
 category: platform
 audience: agents
 ---
@@ -62,6 +63,10 @@ Owners and Admins can also turn off
 [usage warnings](/docs/platform-efficiency#usage-warnings) (the 80% and 100%
 usage emails and the monthly execute heads-up) with `orgUpdate`
 `{ "usage_warnings": false }` or **Organization settings**, **Usage warnings**.
+
+For agent session counts, see
+[Session analytics](../use/privacy.md#session-analytics-opt-in), including the
+organization setting and how to view or delete insights.
 
 ## Org-wide read access
 
@@ -228,9 +233,12 @@ An invite waits on the person it is for and shows on the page that sent it:
   Waiting page (`/@<org>/-/waiting`) and a row in the Invites panel on your
   Organizations page (`/account/organizations`), each with **Accept** and
   **Decline**. That covers invites addressed to your email or username and
-  invite links you opened. An invite sent to your email needs a verified email
-  before you can answer it on the web. Declining ends the invite (recorded as
-  `invite.declined`).
+  invite links you opened. The
+  [pending invite list](../../packages/worker/src/orgs/repo.node.test.ts) leaves
+  out email-addressed invites until you verify your email. The
+  [answer endpoint](../../packages/worker/src/app/handlers/account-invites.ts)
+  also requires verification for those invites. Declining ends the invite
+  (recorded as `invite.declined`).
 - **Sent by you.** The page you sent it from lists it until it is answered or
   lapses: **Members** shows invites addressed to people as Pending, with
   **Revoke** on membership invites, plus active Members links; **Teams** lists
@@ -442,6 +450,76 @@ When an org is Pro, each live Owner, Admin, and Member is a seat, and each seat
 grows the org's execute pool. Billing-only members and outside collaborators are
 not seats. See [Share a package](/docs/package-sharing) for grants vs
 membership.
+
+## Help someone check out Pro
+
+When a person asks you to upgrade an org, start checkout, or get a sale price,
+call `billingCheckoutLink` and give them the link it returns. You cannot pay for
+them: the link opens a Kody page, and they finish on Stripe. The link applies a
+running sale on its own, chosen by the billing interval.
+
+```ts
+const result = await codemode.billingCheckoutLink({
+	org: 'acme', // optional: defaults to the org this connection works for
+	interval: 'year', // or 'month' (default)
+})
+// { ok: true, url: 'https://kody.codes/@acme/-/billing/checkout?plan=pro&interval=year',
+//   org: 'acme', plan: 'pro', interval: 'year',
+//   offer: { applies: true, message: '...' } | null, message: '...' }
+// { ok: false, reason: '@acme already has a paid plan, so there is nothing to check out.
+//   Change or cancel it at https://kody.codes/@acme/-/billing Use billingManageLink ...' }
+```
+
+In a terminal: `kody billing checkout-link --org acme --interval year`.
+
+- You need `billing:write` on the org (Owner or Billing). The org must be the
+  one your connection works for.
+- After `orgCreate`, switch to the new org before you ask for its link:
+  reconnect to it, run `kody org use <slug>`, or pass `--org <slug>`. A
+  connection that works for another org cannot start checkout for the new one.
+- A promo code is optional. Pass `interval` (`month` or `year`), or pass a sale
+  code the person has as `promoCode` (`--promo-code` in the CLI). A code passed
+  as `interval` is read the same way. A sale code picks its own billing
+  interval, even when you also pass `interval`. With no code, the running sale
+  is still applied by interval.
+- A code that is unknown, expired, or no longer active does not fail the call.
+  You still get the link, plus a `note` saying the code could not be applied.
+  The code picks no interval, so a bad code passed as `interval` gives a monthly
+  link. A running sale the person qualifies for is still applied by interval.
+- `ok: false` carries a plain `reason` to pass on: the org already has a paid
+  plan, you cannot manage its billing, the org is unknown, or the plan or
+  interval is invalid. Pro is the only plan sold at checkout.
+- `offer` describes a running sale: the price the person gets, or why it does
+  not apply to them (a sale can be claimed once per person, and only for a Free
+  org with no subscription). When it does not apply, or no sale is running, the
+  link still works at the regular price.
+- The link holds no payment session and does not expire. Whoever opens it signs
+  in, and Kody checks again that they can manage billing for the org and that it
+  has no paid plan before sending them to Stripe. A qualifying sale price is
+  applied for them there. Forwarding the link to someone without billing access
+  shows them the reason instead.
+- Package app and job code cannot call it.
+
+### An org that already has a paid plan
+
+`billingCheckoutLink` refuses an org with a paid plan, including an older plan
+that is no longer sold. The reason names the org's billing page. Call
+`billingManageLink` and give the person that link:
+
+```ts
+const result = await codemode.billingManageLink({ org: 'acme' })
+// { ok: true, url: 'https://kody.codes/@acme/-/billing', org: 'acme', message: '...' }
+```
+
+In a terminal: `kody billing manage-link --org acme`.
+
+- On the billing page the person changes or cancels the plan, or switches from
+  an older plan to current Pro.
+- It starts no checkout and applies no promo. A promo cannot be added to an
+  existing subscription. The sale price is only for a new subscription on a Free
+  org the person owns, and only if they have not claimed that sale before.
+- It needs the same billing access as `billingCheckoutLink` and returns the same
+  plain reasons. Package app and job code cannot call it.
 
 ## Move a Pro plan
 

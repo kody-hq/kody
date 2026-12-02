@@ -1,5 +1,18 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import {
+	findPackageWasmExternalProblems,
+	findPackageWasmProvenanceProblems,
+	formatPackageWasmLabel,
+	type PackageWasmBinaryLabelInfo,
+	PackageWasmExternalError,
+	readPackageWasmBinaryLabelInfo,
+	readPackageWasmExternals,
+	readPackageWasmProvenance,
+	storePackageWasmExternals,
+} from '#worker/package-runtime/package-wasm-externals.ts'
+import { packageWasmNotEnabledMessage } from '#worker/package-runtime/package-bundle-unsupported-imports.ts'
 import {
 	getPackageAppAssetsDirectory,
 	getPackageAppClientEntryPath,
@@ -39,9 +52,16 @@ import {
 } from '#worker/package-runtime/deprecated-invocation-usage.ts'
 import { validateBarePackageImportDeclarations } from '#worker/package-runtime/bare-package-import-declarations.ts'
 import {
-	collectUnresolvedRelativeImports,
+	collectUnbundleableImports,
 	formatUnresolvedRelativeImportsMessage,
+	formatWasmImportsMessage,
 } from './unresolved-relative-imports.ts'
+import { isPackageWasmModulesEnabledForOwner } from '#worker/package-runtime/package-wasm-flag.ts'
+import { loadPackageWasmDeniedSha256s } from '#worker/package-runtime/package-wasm-denylist.ts'
+import { packageWasmPackageMaxBytes } from '@kody-internal/shared/wasm-bundle-plugin.ts'
+import { resolveRelativeModulePath } from '#worker/package-runtime/module-graph-paths.ts'
+import { snapshotStringToBytes } from '#universal/package-file-media.ts'
+import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
 import {
 	collectStaticKodyPackageImportsFromFiles,
 	isTypeDeclarationFilePath,
@@ -96,8 +116,12 @@ import { partitionSecretPlaceholderRequestPlacementHits } from '#worker/credenti
 import {
 	buildCredentialPatternCheck,
 	type CredentialPatternCheckResult,
-	type CredentialTreeScanner,
 } from './credential-pattern-check.ts'
+import {
+	cachedCredentialTreeScanner,
+	type CredentialTreeModuleScanner,
+	kvCredentialScanCacheStore,
+} from './credential-scan-cache.ts'
 import {
 	resolveSecretProviderSlots,
 	type ResolvedSecretProviderSlots,
@@ -559,6 +583,17 @@ type KodyStorageRuntime = {
   delete(key: string): Promise<unknown>;
   clear(): Promise<unknown>;
 };
+/**
+ * Read-only handle on the same bucket: no set, delete, or clear, and sql
+ * runs only one read statement. Writes are rejected.
+ */
+type KodyReadOnlyStorageRuntime = {
+  id: string;
+  readonly readOnly: true;
+  get(key: string): Promise<unknown>;
+  list(options?: KodyCapabilityArgs): Promise<unknown>;
+  sql(query: string, params?: Array<KodyJsonValue>): Promise<unknown>;
+};
 type KodySecretScope = 'user' | 'package' | 'session';
 type KodySecretHeadersRuntime = {
   basic(input: {
@@ -640,8 +675,8 @@ declare module "kody:runtime" {
   export const packageContext: {
     packageId: string;
     kodyId: string;
-    appBasePath?: string;
-    hostedUrl?: string;
+    appBasePath?: string | null;
+    hostedUrl?: string | null;
     cookiePrefix?: string;
     assetBasePath?: string;
     clientModuleUrl?: string | null;
@@ -649,6 +684,13 @@ declare module "kody:runtime" {
   /** Always null leftover so old if (packages) guards keep bundling. */
   export const packages: null;
   export function packageStorage(): KodyStorageRuntime;
+  /**
+   * Read-only handle on this package's storage. When a package app's entry
+   * graph only uses this form, the app's approval asks for package:read
+   * only, and every write from the app is rejected. Jobs, webhooks, exports,
+   * and ad hoc execute keep read and write through packageStorage().
+   */
+  export function readOnlyPackageStorage(): KodyReadOnlyStorageRuntime;
   export const email: KodyEmailRuntime;
   export const workflows: KodyWorkflowsRuntime;
   export const events: KodyEventsRuntime;
@@ -721,6 +763,7 @@ declare module "kody:runtime" {
       packageContext: typeof packageContext;
       packages: typeof packages;
       packageStorage: typeof packageStorage;
+      readOnlyPackageStorage: typeof readOnlyPackageStorage;
       email: typeof email;
       workflows: typeof workflows;
       events: typeof events;
@@ -935,6 +978,16 @@ async function validateStaticKodyPackageDependencyDeclarations(input: {
 	}
 }
 
+/** Browser Wasm past this size gets a review note: every first visit downloads it. */
+const clientWasmWarningBytes = 2 * 1024 * 1024
+
+const clientWasmCspNote =
+	"Note: the browser client loads WebAssembly; if the app sends a Content-Security-Policy, its script-src needs 'wasm-unsafe-eval'."
+
+function clientWasmSizeWarning(path: string, byteSize: number) {
+	return `Note: browser WebAssembly ${path} is ${byteSize} bytes, and each visitor downloads it the first time the app loads it.`
+}
+
 export async function validatePackageBundles(input: {
 	env: Env
 	baseUrl: string
@@ -956,6 +1009,7 @@ export async function validatePackageBundles(input: {
 				})
 			} else if (target.bundleKind === 'client') {
 				await buildKodyAppClientBundle({
+					env: input.env,
 					sourceFiles: input.sourceFiles,
 					entryPoint: target.path,
 				})
@@ -1223,7 +1277,8 @@ async function moduleImportsAmbientStorage(source: string, filePath: string) {
 		parsed = (await parseModuleSource(source, {
 			filePath,
 		})) as unknown as ModuleAstNode
-	} catch {
+	} catch (error) {
+		reportHandledError('module-imports-ambient-storage-parse', error)
 		return false
 	}
 	const program = parsed.program as { body?: Array<ModuleAstNode> } | undefined
@@ -1461,7 +1516,7 @@ async function mapPool<T, R>(
 	const limit = Math.max(1, Math.min(concurrency, items.length))
 	const results: Array<R> = []
 	let nextIndex = 0
-	let firstError: unknown
+	const failures: Array<unknown> = []
 	async function worker() {
 		while (nextIndex < items.length) {
 			const index = nextIndex
@@ -1471,12 +1526,12 @@ async function mapPool<T, R>(
 			try {
 				results[index] = await mapper(item)
 			} catch (error) {
-				firstError ??= error
+				failures.push(error)
 			}
 		}
 	}
 	await Promise.all(Array.from({ length: limit }, () => worker()))
-	if (firstError !== undefined) throw firstError
+	if (failures.length > 0) throw failures[0]
 	return results
 }
 
@@ -1625,6 +1680,7 @@ async function buildCredentialNeedsCheck(input: {
 			if (republished) notes.push(republished)
 		} catch (error) {
 			// A lookup failure is not a conflict: note it and let publish go on.
+			reportHandledError('build-credential-needs-check-lookup', error)
 			notes.push(
 				`Dependency credential needs were not checked: ${getErrorMessage(error)}`,
 			)
@@ -1682,6 +1738,16 @@ function credentialScanSourceBytes(sourceFiles: Record<string, string>) {
 	return bytes
 }
 
+function credentialScanPackageName(sourceFiles: Record<string, string>) {
+	try {
+		const parsed: unknown = JSON.parse(sourceFiles['package.json'] ?? '')
+		const name = (parsed as { name?: unknown } | null)?.name
+		return typeof name === 'string' ? name : ''
+	} catch {
+		return ''
+	}
+}
+
 /** An isolated credential scan phase that did not return its result. */
 class IsolatedCredentialScanFailure extends Error {
 	readonly outcome: IsolatedCheckPhaseOutcome
@@ -1697,7 +1763,7 @@ function isolatedCredentialTreeScanner(input: {
 	runner: IsolatedCheckPhaseRunner
 	stagingKey: string
 	userId: string
-}): CredentialTreeScanner {
+}): CredentialTreeModuleScanner {
 	const { runner, stagingKey, userId } = input
 	return {
 		async plan() {
@@ -1712,7 +1778,7 @@ function isolatedCredentialTreeScanner(input: {
 			}
 			return outcome.credentialPlan
 		},
-		chunks: (requests) =>
+		modules: (requests) =>
 			mapPool(
 				requests,
 				isolatedCredentialScanChunkConcurrency,
@@ -1723,10 +1789,10 @@ function isolatedCredentialTreeScanner(input: {
 						userId,
 						chunk,
 					})
-					if (!outcome.credentialChunk) {
+					if (!outcome.credentialChunkModules) {
 						throw new IsolatedCredentialScanFailure(outcome)
 					}
-					return outcome.credentialChunk
+					return outcome.credentialChunkModules
 				},
 			),
 	}
@@ -1748,21 +1814,33 @@ async function runCredentialPatternCheck(input: {
 			isolatedCredentialScanMinSourceBytes
 			? createIsolatedCheckPhaseRunner(input.env)
 			: null
-	if (!runner || !input.userId) {
+	const cacheKv = input.env?.BUNDLE_ARTIFACTS_KV
+	if (!runner || !input.userId || !cacheKv) {
 		return await buildCredentialPatternCheck(input.sourceFiles, options)
 	}
 	const stagingKey = await runner.stage({
 		userId: input.userId,
 		sourceFiles: input.sourceFiles,
 	})
+	// Only this cloud check fills and reads the cache, with results its own
+	// isolates produced. A module whose result is not held is walked again.
+	const scanner = cachedCredentialTreeScanner({
+		sourceFiles: input.sourceFiles,
+		scanner: isolatedCredentialTreeScanner({
+			runner,
+			stagingKey,
+			userId: input.userId,
+		}),
+		store: await kvCredentialScanCacheStore({
+			kv: cacheKv,
+			userId: input.userId,
+			packageName: credentialScanPackageName(input.sourceFiles),
+		}),
+	})
 	try {
 		return await buildCredentialPatternCheck(input.sourceFiles, {
 			...options,
-			scanner: isolatedCredentialTreeScanner({
-				runner,
-				stagingKey,
-				userId: input.userId,
-			}),
+			scanner,
 		})
 	} catch (error) {
 		if (!(error instanceof IsolatedCredentialScanFailure)) throw error
@@ -1775,7 +1853,7 @@ async function runCredentialPatternCheck(input: {
 			stampKeys: [],
 		}
 	} finally {
-		await runner.discard(stagingKey)
+		await Promise.all([scanner.save(), runner.discard(stagingKey)])
 	}
 }
 
@@ -1858,6 +1936,7 @@ export async function runRepoChecks(input: {
 	 * not fail `runRepoChecks` early. Community install and platform
 	 * codemods pass false so legacy packages remain forkable and migratable
 	 * until phase 2/3 of #3836. Omit (default true) for authoring publish.
+	 * Remove when: issue #3836 phase 3 enforces credential stamps on every package.
 	 */
 	enforceCredentialStamp?: boolean
 	/**
@@ -2321,6 +2400,7 @@ export async function runRepoChecks(input: {
 			: null
 
 	let typecheckResult: RepoCheckResult
+	let wasmLabels: Array<string> = []
 	let bundleCheckResult: {
 		ok: boolean
 		message: string
@@ -2392,6 +2472,152 @@ export async function runRepoChecks(input: {
 			return value
 		}
 
+		// Package Wasm is an org-scoped flag on the package owner. Fails
+		// closed: no owner, or a flag read error, keeps `.wasm` rejected.
+		let unbundleableImports:
+			| ReturnType<typeof collectUnbundleableImports>
+			| undefined
+		const getUnbundleableImports = () =>
+			(unbundleableImports ??= collectUnbundleableImports({
+				files: sourceFiles,
+				entryPoints: bundleTargets.map((target) => target.path),
+			}))
+		const wasmExternals = readPackageWasmExternals(manifest)
+		const wasmProvenance = readPackageWasmProvenance(manifest)
+		const wasmImportsGateResult = async () => {
+			if (bundleTargets.length === 0) return null
+			const { wasm } = await getUnbundleableImports()
+			if (wasm.length === 0 && wasmExternals.length === 0) {
+				const problems = findPackageWasmProvenanceProblems({
+					manifest,
+					sourceFiles,
+				})
+				return problems.length > 0
+					? { ok: false, message: problems.join('\n') }
+					: null
+			}
+			if (
+				!bundleContext ||
+				!(await isPackageWasmModulesEnabledForOwner(
+					bundleContext.env.APP_DB,
+					bundleContext.userId,
+				))
+			) {
+				return {
+					ok: false,
+					message:
+						wasm.length > 0
+							? formatWasmImportsMessage(wasm)
+							: packageWasmNotEnabledMessage('kody.wasm'),
+				}
+			}
+			const problems = [
+				...findPackageWasmExternalProblems({
+					externals: wasmExternals,
+					sourceFiles,
+				}),
+				...findPackageWasmProvenanceProblems({ manifest, sourceFiles }),
+			]
+			if (problems.length > 0) {
+				return { ok: false, message: problems.join('\n') }
+			}
+			const denied = await loadPackageWasmDeniedSha256s(bundleContext.env)
+			const blockedMessage = (origin: string, sha256: string) =>
+				`${origin}: Package Wasm module ${sha256} is blocked.`
+			const blockedExternal = wasmExternals.find((external) =>
+				denied.has(external.sha256),
+			)
+			if (blockedExternal) {
+				return {
+					ok: false,
+					message: blockedMessage(
+						`kody.wasm ${blockedExternal.path}`,
+						blockedExternal.sha256,
+					),
+				}
+			}
+			let binaries = new Map<string, PackageWasmBinaryLabelInfo>()
+			if (wasmExternals.length > 0) {
+				try {
+					binaries = await storePackageWasmExternals({
+						env: bundleContext.env,
+						externals: wasmExternals,
+					})
+				} catch (error) {
+					if (error instanceof PackageWasmExternalError) {
+						return { ok: false, message: error.message }
+					}
+					throw error
+				}
+			}
+			const labels = wasmExternals.flatMap((external) => {
+				const info = binaries.get(external.sha256)!
+				return [
+					...(external.target !== 'server' &&
+					info.byteSize > clientWasmWarningBytes
+						? [clientWasmSizeWarning(external.path, info.byteSize)]
+						: []),
+					formatPackageWasmLabel({
+						path: external.path,
+						sha256: external.sha256,
+						origin: `kody.wasm ${external.url}`,
+						info,
+						provenance: wasmProvenance.get(external.path),
+					}),
+				]
+			})
+			// Each bundle caps its own Wasm; this caps the package across
+			// entry points, counting each distinct binary once.
+			const labeledPaths = new Set<string>()
+			for (const { importer, specifier } of wasm) {
+				const isClientUrl = specifier.endsWith('?url')
+				const path = resolveRelativeModulePath(
+					importer,
+					isClientUrl ? specifier.slice(0, -'?url'.length) : specifier,
+				)
+				const content = path == null ? undefined : sourceFiles[path]
+				if (path == null || content == null || labeledPaths.has(path)) continue
+				labeledPaths.add(path)
+				const bytes = snapshotStringToBytes(content, path)
+				const sha256 = await sha256Hex(bytes)
+				if (denied.has(sha256)) {
+					return { ok: false, message: blockedMessage(path, sha256) }
+				}
+				const info = readPackageWasmBinaryLabelInfo(bytes)
+				binaries.set(sha256, info)
+				if (isClientUrl && info.byteSize > clientWasmWarningBytes) {
+					labels.push(clientWasmSizeWarning(path, info.byteSize))
+				}
+				labels.push(
+					formatPackageWasmLabel({
+						path,
+						sha256,
+						origin: 'repo file',
+						info,
+						provenance: wasmProvenance.get(normalizePackageWorkspacePath(path)),
+					}),
+				)
+			}
+			if (
+				wasmExternals.some((external) => external.target !== 'server') ||
+				wasm.some(({ specifier }) => specifier.endsWith('?url'))
+			) {
+				labels.push(clientWasmCspNote)
+			}
+			const totalBytes = [...binaries.values()].reduce(
+				(sum, info) => sum + info.byteSize,
+				0,
+			)
+			if (totalBytes > packageWasmPackageMaxBytes) {
+				return {
+					ok: false,
+					message: `The package's WebAssembly is ${totalBytes} bytes, over the ${packageWasmPackageMaxBytes} byte limit per package.`,
+				}
+			}
+			wasmLabels = labels
+			return null
+		}
+
 		const cheapBundleCheckResult = async (): Promise<{
 			ok: boolean
 			message: string
@@ -2411,14 +2637,13 @@ export async function runRepoChecks(input: {
 			) {
 				// Rebuild runs after the tip moves, so refuse imports esbuild
 				// could never resolve before promotion.
-				const unresolvedImports = await collectUnresolvedRelativeImports({
-					files: sourceFiles,
-					entryPoints: bundleTargets.map((target) => target.path),
-				})
-				if (unresolvedImports.length > 0) {
+				// `.wasm` imports pass the gate in runBundlePhase; the rebuild's
+				// Wasm plugin validates their bytes.
+				const { unresolved } = await getUnbundleableImports()
+				if (unresolved.length > 0) {
 					return {
 						ok: false,
-						message: formatUnresolvedRelativeImportsMessage(unresolvedImports),
+						message: formatUnresolvedRelativeImportsMessage(unresolved),
 					}
 				}
 				return {
@@ -2440,6 +2665,8 @@ export async function runRepoChecks(input: {
 			message: string
 			failureOrigin?: RepoCheckFailureOrigin
 		}> => {
+			const wasmGate = await wasmImportsGateResult()
+			if (wasmGate) return wasmGate
 			if (input.deferBundleCheckToRebuild === true) {
 				return await cheapBundleCheckResult()
 			}
@@ -2507,6 +2734,12 @@ export async function runRepoChecks(input: {
 		message: bundleCheckResult.message,
 		...platformFailureOrigin([bundleCheckResult]),
 	})
+	// Labels ride on the manifest result: a deferred bundle result is matched
+	// by its exact message and replaced once the artifacts build.
+	const [manifestResult] = results
+	if (wasmLabels.length > 0 && manifestResult?.kind === 'manifest') {
+		manifestResult.message = [manifestResult.message, ...wasmLabels].join('\n')
+	}
 	const ignoredDeclarationNote = formatKodyIgnoredDeclarationNote({
 		ignored: kodyIgnoredDeclarationFiles,
 		sourceFiles,

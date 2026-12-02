@@ -5,7 +5,6 @@ import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { uiState, uiContext, sendUiEvent } from '#client/ui-actor.ts'
 import {
 	useCallback,
-	useEffect,
 	useRef,
 	useState,
 	type FormEvent,
@@ -20,7 +19,6 @@ import type { AdminCodemodRunInput } from '#universal/admin-codemod-input.ts'
 import {
 	formatSummaryCounts,
 	maxRunSteps,
-	mergeSummaryCounts,
 	parseCommaSeparatedIds,
 	runModes,
 	type RunPhase,
@@ -57,7 +55,8 @@ export function AdminCodemodsPage(props: {
 	const { codemods, runs } = props.payload
 	const invalidatePages = usePageInvalidation(mutationResources)
 	const lifetime = useRef<AbortController | null>(null)
-	useEffect(() => {
+	const trackLifetime = useCallback((node: HTMLElement | null) => {
+		if (!node) return
 		const controller = new AbortController()
 		lifetime.current = controller
 		return () => {
@@ -295,9 +294,7 @@ export function AdminCodemodsPage(props: {
 								error: item.error ?? null,
 							})),
 						],
-						summary: step.summary
-							? mergeSummaryCounts(current.summary, step.summary)
-							: current.summary,
+						summary: step.runSummary,
 					}).data,
 				} as Parameters<typeof runActor.send>[0])
 				if (step.nextCursor == null) break
@@ -393,6 +390,7 @@ export function AdminCodemodsPage(props: {
 		pendingConfirmKey === getConfirmKey('revert-form', selectedCodemodId)
 	return (
 		<AccountManagementShell
+			ref={trackLifetime}
 			layout="list"
 			currentHref={currentHref}
 			busy={pending}

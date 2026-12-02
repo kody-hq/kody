@@ -44,11 +44,16 @@ function renderRoute(route: BakedRoute): string {
 		route.pathParamNames.length === 0
 			? '[]'
 			: `[${route.pathParamNames.map((name) => `'${name}'`).join(', ')}]`
+	const pathTemplateLine = `\t\tpathTemplate: '${route.pathTemplate}',`
+	const pathTemplateProperty =
+		pathTemplateLine.length > 78
+			? `\t\tpathTemplate:\n\t\t\t'${route.pathTemplate}',`
+			: pathTemplateLine
 	return [
 		'\t{',
 		`\t\toperationId: '${route.operationId}',`,
 		`\t\tmethod: '${route.method}',`,
-		`\t\tpathTemplate: '${route.pathTemplate}',`,
+		pathTemplateProperty,
 		`\t\tpathParamNames: ${params},`,
 		'\t},',
 	].join('\n')

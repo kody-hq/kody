@@ -93,7 +93,7 @@ export function useAccountConnectedAgents(
 			return (
 				<AccountManagementPanel
 					title="Connected agents"
-					description="AI hosts you approved for this organization. Same-named hosts are grouped. Labels are best-effort from the host name or redirect. Already connected does not block reconnect — use View connect steps for a second login, new machine, or reinstall."
+					description="AI hosts you approved for this organization. Same-named hosts are grouped. Labels are best-effort from the host name or redirect. Already connected does not block reconnect: use View connect steps for a second login, new machine, or reinstall."
 					ariaLabel="Connected agents"
 				>
 					{groups.length > 0 ? (
@@ -353,7 +353,7 @@ const viewStepsLinkCss: CSSObject = {
 	fontWeight: typography.fontWeight.medium,
 	textDecoration: 'none',
 	whiteSpace: 'nowrap' as const,
-	paddingBlock: '0.2rem',
+	paddingBlock: spacing.xs,
 	'&:hover': {
 		color: colors.text,
 	},

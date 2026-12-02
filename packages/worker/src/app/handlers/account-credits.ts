@@ -5,7 +5,7 @@ import { loadAccountCreditsUser } from '#app/account-credits-data.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { loadRequestOrgResolution } from '#app/org-request-binding.ts'
@@ -204,7 +204,7 @@ export async function startWebsiteCreditTopUp(input: {
 				request.url,
 			).toString(),
 		})
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'credits_top_up_started',

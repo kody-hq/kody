@@ -17,6 +17,10 @@ import {
 } from './artifacts.ts'
 import { isArtifactsGitTimeoutError } from './artifacts-git-retry.ts'
 import type { EntitySourceRow } from './types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const productionPackageSourceSafetyPolicy =
 	'Production package source safety policy: never replace source history, force publish, or packageSave over an existing package unless Kody has created a restorable backup snapshot and the user explicitly approved destructive overwrite. If existing source cannot be cloned or verified, stop and report the source recovery problem.'
@@ -406,8 +410,21 @@ export async function assertPublishedPackageSourceRepoHead(input: {
 	try {
 		if (input.accessToken) {
 			const [info, minted] = await Promise.all([
-				repo.info(),
-				repo.createToken(input.accessToken.scope, input.accessToken.ttlSeconds),
+				withDeadline(
+					{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+					() => repo.info(),
+				),
+				withDeadline(
+					{
+						label: 'artifacts.create_token',
+						timeoutMs: outboundTimeoutMs.artifacts,
+					},
+					() =>
+						repo.createToken(
+							input.accessToken!.scope,
+							input.accessToken!.ttlSeconds,
+						),
+				),
 			])
 			accessToken = minted
 			head = await resolveArtifactDefaultBranchHead({

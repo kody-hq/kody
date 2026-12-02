@@ -1,3 +1,5 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { recordRecapEvent } from '#worker/usage/record-recap-event.ts'
 import type {
 	OwnerId,
 	PersonId,
@@ -48,6 +50,7 @@ import { scheduleSavedPackageSearchIndexUpsert } from './search-index-debt.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { jobAuditActions, recordJobAudit } from '#worker/jobs/job-audit.ts'
 import type { OrgAuditWriter } from '#worker/orgs/org-audit.ts'
+import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { packageAuditActions, recordPackageAudit } from './package-audit.ts'
 import { stampFirstSavedPackage } from '#worker/identity/activation-stamps.ts'
 import { scheduleKitSubscriberSync } from '#worker/kit/subscriber-sync.ts'
@@ -86,6 +89,10 @@ import {
 import { storageRunnerRpc } from '#worker/storage-runner.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { deleteCredentialMappingsForPackage } from '#worker/credentials/credential-mappings.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const packageStorageClearAttempts = 3
 
@@ -101,7 +108,7 @@ export class PackageStorageCleanupError extends Error {
 	}
 }
 
-function logPackageSkillsProjectionError(input: {
+function recordPackageSkillsProjectionError(input: {
 	action: 'refresh' | 'delete'
 	packageId: string
 	error: unknown
@@ -177,14 +184,22 @@ export async function clearPackageOwnedStorageBucket(input: {
 	let lastClearError: unknown
 	for (let attempt = 1; attempt <= packageStorageClearAttempts; attempt++) {
 		try {
-			await storageRunnerRpc({
-				env: input.env,
-				userId: input.userId,
-				storageId: input.storageId,
-			}).clearStorage()
+			await withDeadline(
+				{
+					label: 'storage_runner.clear_storage',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					storageRunnerRpc({
+						env: input.env,
+						userId: input.userId,
+						storageId: input.storageId,
+					}).clearStorage(),
+			)
 			storageCleared = true
 			break
 		} catch (error) {
+			reportHandledError('clear-package-storage-attempt', error)
 			lastClearError = error
 		}
 	}
@@ -285,7 +300,11 @@ export async function refreshSavedPackageProjection(input: {
 	// Filled inside the write lease, audited after it commits.
 	const pending: {
 		published: { name: string; first: boolean; fields: Array<string> } | null
-	} = { published: null }
+		loaded: {
+			source: EntitySourceRow
+			files: Record<string, string> | null
+		} | null
+	} = { published: null, loaded: null }
 	// Audit in finally: a later step in the lease can throw after the row
 	// committed, and a retry would then not see this publish as new.
 	try {
@@ -447,6 +466,10 @@ export async function refreshSavedPackageProjection(input: {
 					})
 				}
 				const refreshedAt = new Date().toISOString()
+				pending.loaded = {
+					source: loaded.source,
+					files: loadedFilesForSkills,
+				}
 				pending.published = {
 					name: row.name,
 					first: input.firstPublish ?? existing == null,
@@ -477,6 +500,7 @@ export async function refreshSavedPackageProjection(input: {
 					isInternetVisible: existing?.isInternetVisible ?? false,
 					// Website lock is not a projection field; keep the stored timestamp.
 					lockedAt: existing?.lockedAt ?? null,
+					codemodsOptedOutAt: existing?.codemodsOptedOutAt ?? null,
 					createdAt: existing?.createdAt ?? refreshedAt,
 					updatedAt: refreshedAt,
 				} satisfies SavedPackageRecord
@@ -519,6 +543,7 @@ export async function refreshSavedPackageProjection(input: {
 							const { buildKodyAppClientBundle } =
 								await import('#worker/package-runtime/module-graph.ts')
 							return await buildKodyAppClientBundle({
+								env: input.env,
 								sourceFiles: loadedFiles,
 								entryPoint,
 							})
@@ -598,7 +623,7 @@ export async function refreshSavedPackageProjection(input: {
 						},
 					})
 				})().catch((error: unknown) => {
-					logPackageSkillsProjectionError({
+					recordPackageSkillsProjectionError({
 						action: 'refresh',
 						packageId: input.packageId,
 						error,
@@ -689,6 +714,14 @@ export async function refreshSavedPackageProjection(input: {
 				action: packageAuditActions.published,
 				details: { firstPublish: published.first, fields: published.fields },
 			})
+			if (input.creatorUserId) {
+				recordRecapEvent(input.env, {
+					orgId: input.userId,
+					actorUserId: input.creatorUserId,
+					eventType: 'package_publish',
+					entityId: input.packageId,
+				})
+			}
 			if (published.first) {
 				// The publish is stored; a missed grant is repaired by
 				// adminCreatorAccessBackfill, so it must not fail the publish.
@@ -704,6 +737,26 @@ export async function refreshSavedPackageProjection(input: {
 						tags: { context: 'package-creator-grant' },
 					})
 				})
+				if (input.creatorUserId && pending.loaded) {
+					const { reconcileFirstPublishedPackageAppProfile } =
+						await import('#worker/package-runtime/package-app-profile-publish.ts')
+					await reconcileFirstPublishedPackageAppProfile({
+						env: input.env,
+						baseUrl: input.baseUrl,
+						source: pending.loaded.source,
+						files:
+							pending.loaded.files ??
+							(
+								await loadPackageSourceBySourceId({
+									env: input.env,
+									baseUrl: input.baseUrl,
+									userId: input.userId,
+									sourceId: input.sourceId,
+								})
+							).files,
+						creatorUserId: input.creatorUserId,
+					})
+				}
 			}
 		}
 	}
@@ -920,13 +973,13 @@ export async function deleteSavedPackageProjection(input: {
 						packageId: input.packageId,
 					})
 				} catch (error) {
-					logPackageSkillsProjectionError({
+					recordPackageSkillsProjectionError({
 						action: 'delete',
 						packageId: input.packageId,
 						error,
 					})
 				}
-				await deleteSavedPackageVector(input.env, input.packageId)
+				await deleteSavedPackageVector(input.env, input.packageId, input.userId)
 				invalidateInvokeContractFreshness({
 					userId: input.userId,
 					packageIdOrKodyIds: [

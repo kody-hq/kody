@@ -3,7 +3,7 @@
  * internet-visible is approved without the owner's click when the resolved
  * capability set is empty (nothing for the owner to approve), nothing in the
  * package's resolved dependency tree declares a credential or any other
- * capability, and a security audit with verdict `pass` is recorded for the
+ * capability, and a security audit whose computed verdict is `pass` is recorded for the
  * package's current published commit and capability fingerprint. It is tried
  * when `packageUpdate` or the settings toggle turns internet-visible on, and
  * again when `packageSecurityAuditRecord` records a pass while a `went_public`
@@ -329,8 +329,8 @@ export async function evaluateSelfPublish(input: {
 	if (audit.verdict !== 'pass') {
 		return {
 			eligible: false,
-			blocker: 'audit_concerns',
-			reasons: [{ kind: 'audit_concerns' }],
+			blocker: 'audit_not_passed',
+			reasons: [{ kind: 'audit_not_passed', verdict: audit.verdict }],
 		}
 	}
 	return { eligible: true }

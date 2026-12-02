@@ -216,13 +216,14 @@ confirmed non-production runtimes; see `packages/worker/src/app-base-url.ts` and
 - `PACKAGE_APP_PATH_MOUNT_CUTOVER_AT` — ISO timestamp from which the path
   address `https://{username}.<apex-host>/{leaf}/...` stops serving apps and
   answers every method with a `308` to the app's own host
-  `https://{leaf}--{username}.<apex-host>/...` (same path and query). From the
-  same moment "Open app" and `hostedUrl` use the app's own host. Hosts owned by
-  a profile package and the reserved `/-/` paths are unaffected, and a pair with
-  no valid host label keeps being served on the path address. Production sets
-  `2026-12-17T20:45:00Z` in both `packages/worker/wrangler.jsonc` and
-  `packages/runtime-worker/wrangler.jsonc`, the date the owner notice promised;
-  unset or unparsable means no cutover. See
+  `https://{leaf}--{username}.<apex-host>/...` (same path and query). "Open app"
+  and `hostedUrl` already use the app's own host before then
+  (`resolveHostedPackageAppUrl`), so only old links reach the path address.
+  Hosts owned by a profile package and the reserved `/-/` paths are unaffected,
+  and a pair with no valid host label keeps being served on the path address.
+  Production sets `2026-12-17T20:45:00Z` in both
+  `packages/worker/wrangler.jsonc` and `packages/runtime-worker/wrangler.jsonc`,
+  the date the owner notice promised; unset or unparsable means no cutover. See
   `packages/worker/src/package-runtime/package-app-path-mount-cutover.ts`.
 - `PACKAGE_APP_LEGACY_HOSTS` — optional comma-separated dual-served package-app
   apex hostnames alongside `PACKAGE_APP_BASE_URL`. Generated runtime zone routes
@@ -394,6 +395,15 @@ Required Worker configuration for MCP OAuth OpenID Connect ID tokens (RS256):
 
 Public JWKS is derived from the private key at `/.well-known/jwks.json`.
 
+## Browser web push (VAPID)
+
+- `VAPID_PRIVATE_KEY`: base64url 32-byte P-256 private scalar that signs web
+  push requests (RFC 8292). Production syncs it from the GitHub Actions secret
+  of the same name. Each preview deploy generates a fresh one. Unset means
+  browser push is off. Generate one with
+  `openssl rand 32 | basenc --base64url | tr -d '='`.
+- `VAPID_SUBJECT` (optional): `mailto:` or `https:` contact sent with each push.
+
 ## Saved-secret encryption (`SECRET_STORE_KEY`)
 
 Required Worker secret used to derive the AES-GCM key for encrypting saved
@@ -416,6 +426,13 @@ Worker bindings (see `packages/worker/wrangler.jsonc`):
   `packages/worker/src/vectorize/embedding.ts`). The **`test`** Wrangler
   environment omits this binding so `npm run test` and e2e use the deterministic
   offline fusion path (`offline: true` in search results).
+- **`CAPABILITY_VECTOR_INDEX_LAYOUT`** and **`CAPABILITY_VECTOR_INDEX_0`–`15`**
+  — Worker var (`single` default, `backfill`, or `split`) and 16 sharded
+  Vectorize bindings resolved exclusively through
+  `packages/worker/src/vectorize/vector-index-resolver.ts`. Deploy tooling omits
+  the split bindings while the layout is `single`; see
+  [ADR 0047](./decisions/0047-vectorize-per-user-namespaces-until-5k-users.md#addendum-2026-11-30-split-built-off-by-default)
+  for the switch-on runbook.
 - **`AI`** — Workers AI binding used by production and preview capability,
   memory, job, and saved-package embedding calls, and by ranked MCP search Jev
   Score (`typesafe/jev`) for paid plans. Local dev and tests do not require it
@@ -467,6 +484,12 @@ Worker secrets:
   routes return 503; packages can reconcile open/resolve from public
   `/status.json`. Synced from the GitHub Actions secret of the same name on
   production deploy.
+- **`STATUS_GROK_BOT_WAKE_URL`** / **`STATUS_GROK_BOT_WAKE_TOKEN`**: optional
+  status worker secrets. The status worker POSTs `{ id, name, prompt }` to the
+  Grok Bot webhook URL with `Authorization: Bearer <token>` on incident open and
+  all-clear, never through `kody.codes`. When either is unset the wake is
+  skipped with a warning. Synced from the GitHub Actions secrets of the same
+  names on production deploy when present.
 
 ## Cloudflare API (Worker + Email)
 
@@ -565,11 +588,11 @@ credentials are set. The paced D1 walk uses the same credentials and
 `DR_D1_PACED_BACKUP_ENABLED`. See [Disaster recovery](./disaster-recovery.md).
 
 - `DR_EXPORT_ENABLED` — Worker var; enable staging only when `"true"`.
-- `DR_D1_PACED_BACKUP_ENABLED` — Worker var; paced D1 walk (APP_DB + JOBS_DB)
-  runs when `"true"` plus the same DR S3 credentials. Production wrangler sets
-  this to `"true"`. Ticks no-op when unset or any other value.
+- `DR_D1_PACED_BACKUP_ENABLED` — Worker var; the paced D1 walk runs when
+  `"true"` and the DR S3 credentials are set. Production Wrangler sets this to
+  `"true"`. Ticks no-op when unset or any other value.
 - `DR_D1_PACED_SOURCES` — Worker var; JSON array of `{ binding, name, id }`
-  (`APP_DB` / `JOBS_DB` in production; `AUDIT_DB` waits on a committed UUID).
+  (`APP_DB`, `AUDIT_DB`, and `JOBS_DB` in production).
 - `DR_BACKUP_ACCOUNT_ID` / `DR_BACKUP_BUCKET_NAME` — DR account id and backup
   bucket name (S3 API endpoint host uses the account id).
 - `DR_BACKUP_ACCESS_KEY_ID` / `DR_BACKUP_SECRET_ACCESS_KEY` — Worker secrets; R2
@@ -580,47 +603,47 @@ credentials are set. The paced D1 walk uses the same credentials and
   when either differs from the signed full manifest.
 - `DR_RESTORE_SECRET` — Worker secret; bearer token for
   `POST /__maintenance/dr-restore`, `POST /__maintenance/dr-mailbox-import`,
+  `POST /__maintenance/dr-export`,
+  `POST /__maintenance/dr-paced-force-full-base`,
   `GET`/`POST /__maintenance/dr-paced-status`, and the operator-only
   `POST /__maintenance/do-pitr`. Must match the control-plane secret of the same
   name. Fail-closed when unset.
 
 ## Backup control plane (DR account Worker)
 
-Lives under `packages/backup-control-plane/` in the DR Cloudflare account. Code
-deploys via the production GitHub Actions workflow when control-plane / shared
-backup contract or backup-resource paths change. GitHub Actions requires
-`DR_DEPLOY_TOKEN` and `DR_BACKUP_ACCOUNT_ID`. An optional
-`DR_BACKUP_ADMIN_TOKEN` with DR-account Workers R2 Storage Write reconciles and
-reads back the lock/lifecycle policy before the Worker deploy. When unavailable,
-Actions logs a reconciliation skip and deploys normally. The admin token is
-never installed as a Worker secret. Enable gates and source identity vars live
-in that package's `wrangler.jsonc`.
+Lives under `packages/backup-control-plane/` in the DR Cloudflare account and
+deploys from GitHub Actions with `DR_DEPLOY_TOKEN` and `DR_BACKUP_ACCOUNT_ID`
+(see [credentials and escrow](./disaster-recovery/access-and-escrow.md)). Enable
+gates and source identity vars live in that package's `wrangler.jsonc`.
 
-Workflow bindings are `BACKUP_WORKFLOW`, `RESTORE_WORKFLOW`, and
-`SEAL_WORKFLOW`.
+Workflow bindings are `RESTORE_WORKFLOW`, `SEAL_WORKFLOW`, and
+`PACED_DRILL_WORKFLOW`.
 
 Non-secret vars:
 
 - `ENABLE_PRODUCTION_D1_BACKUPS` / `BACKUP_BENCHMARK_APPROVED` — both must be
-  exactly `"true"` or schedules stay inert.
+  exactly `"true"` for the control-plane seal cron to run.
 - `SOURCE_ACCOUNT_ID` / `SOURCE_DATABASE_ID` / `SOURCE_DATABASE_NAME` plus
-  `SOURCE_DATABASES` (JSON array of `{ id, name }` or `{ id, name, restExport }`
-  objects; the nightly REST path exports every entry whose `restExport` is
-  omitted or `true`) and `ALLOWED_SOURCE_ACCOUNT_IDS` /
-  `ALLOWED_SOURCE_DATABASE_IDS`. `SOURCE_DATABASE_ID` / `SOURCE_DATABASE_NAME`
-  are the primary APP_DB (`kody`) identity and the single-database fallback when
-  `SOURCE_DATABASES` is unset. Every listed id must appear in
-  `ALLOWED_SOURCE_DATABASE_IDS`. Production `kody-jobs` UUID is the live D1
-  named `kody-jobs`; deploy resolves it by name in
-  `tools/ci/jobs-worker-resources.ts` (`jobs_d1_database_id`).
+  `SOURCE_DATABASES` (JSON array of `{ id, name }` objects) and
+  `ALLOWED_SOURCE_ACCOUNT_IDS` / `ALLOWED_SOURCE_DATABASE_IDS`. The dashboard
+  uses `SOURCE_DATABASES` for D1 size lookups. Restore progress notes which
+  configured sources are absent from the backup day; this list does not select
+  restore targets. `SOURCE_DATABASE_ID` / `SOURCE_DATABASE_NAME` are the primary
+  APP_DB (`kody`) identity and the single-database fallback when
+  `SOURCE_DATABASES` is unset.
+  [Source configuration validation](../../packages/backup-control-plane/backup-policy.ts)
+  runs before the full seal and production restore use the paced source list. It
+  requires the primary id/name pair in `SOURCE_DATABASES` when set, every
+  `SOURCE_DATABASES` id in `ALLOWED_SOURCE_DATABASE_IDS`, and the account id in
+  `ALLOWED_SOURCE_ACCOUNT_IDS`. Deploy resolves the live production `kody-jobs`
+  UUID by name in `tools/ci/jobs-worker-resources.ts` (`jobs_d1_database_id`).
 - `D1_PACED_SOURCES`: JSON array of `{ id, name }` for the paced D1 sources
   (same ids as the worker's `DR_D1_PACED_SOURCES`; must include
   `SOURCE_DATABASE_ID`). The full seal requires each source's sealed paced night
-  and records it under `d1Paced`.
+  and records it under `d1Paced`. Graduated production restore matches that
+  day's `d1Paced` entries by database ID against this list.
 - `BACKUP_MANIFEST_SIGNING_KEY_ID`,
-  `BACKUP_MANIFEST_VERIFYING_PUBLIC_KEY_SPKI_BASE64`,
-  `TRUSTED_RESTORE_BASELINE_ID`, `TRUSTED_RESTORE_BASELINE_SHA256`.
-- `BACKUP_MAX_AGE_HOURS` (default 26), `BACKUP_MAX_SOURCE_BYTES` (≤ 4.5e9).
+  `BACKUP_MANIFEST_VERIFYING_PUBLIC_KEY_SPKI_BASE64`.
 - `ACCESS_TEAM_DOMAIN`, `ACCESS_APP_AUD`, `ACCESS_ALLOWED_EMAIL` — Zero Trust
   Access JWT verification (policy pinned to the solo operator email).
 - `DRILL_ACCOUNT_ID` — isolated account for UI restore drills (must differ from
@@ -631,19 +654,20 @@ Non-secret vars:
 Secrets (Wrangler secret storage only — never `.env`, config, logs, or
 evidence):
 
-- `CLOUDFLARE_API_TOKEN` — production-account Account D1 Edit (export +
-  production import).
+- `CLOUDFLARE_API_TOKEN` — production-account Account D1 Edit for dashboard size
+  lookups and graduated production restore, including safety exports.
 - `BACKUP_MANIFEST_SIGNING_PRIVATE_KEY_PKCS8_BASE64` — base64 Ed25519 PKCS#8.
 - `DRILL_API_TOKEN` — drill-account D1 Edit for isolated UI drills.
 - `RESTORE_CONFIRM_SECRET` — HMAC secret for the 10-minute prepare→execute
   production-restore token.
 - `DR_RESTORE_SECRET` — bearer shared with the production Worker.
-- `DR_OPS_SECRET` — optional bearer for agent-only seal enqueue/status on
-  `POST /__maintenance/dr-seal` and `GET /__maintenance/seal-status` on the DR
-  control plane. Does not grant restore, drill, or purge. Unset → `503` on those
-  routes. Edge Access on `kody-dr.kentcdodds.com` is still required unless a
-  service token or `/__maintenance/*` bypass is configured (see
-  disaster-recovery runbook).
+- `DR_OPS_SECRET` — optional bearer for the DR control plane's
+  [agent routes](../../packages/backup-control-plane/dr-ops-maintenance.ts):
+  `POST /__maintenance/dr-seal`, `GET /__maintenance/seal-status`, and
+  `GET /__maintenance/paced-drill-status`. Unset → `503` on those routes. See
+  the
+  [agent seal API](./disaster-recovery/restore.md#agent-seal-api-dr_ops_secret)
+  for edge Access requirements.
 
 GitHub Actions `workflow_dispatch` escrow (`.github/workflows/dr-escrow.yml`)
 also needs `SECRET_STORE_KEY`, `SECRET_ESCROW_PASSPHRASE`, and the DR S3

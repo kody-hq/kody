@@ -17,8 +17,8 @@ import { getCachedMcpClientHubSnapshot } from '#worker/mcp-client/hub-client.ts'
 import { listEnabledMcpServerRefsCached } from '#worker/mcp-client/settings-service.ts'
 import type { McpServerSnapshot } from '#worker/mcp-client/types.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
-
-let staticRegistryMemo: Promise<BuiltCapabilityRegistry> | null = null
+import { isolateMemo } from '#worker/isolate-memo.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 /**
  * Building the builtin registry loads every domain module (Zod schema
@@ -27,15 +27,10 @@ let staticRegistryMemo: Promise<BuiltCapabilityRegistry> | null = null
  * Memoized so the work happens at most once per isolate, on first use. Async
  * because the domain modules are loaded lazily (see `builtin-domains.ts`).
  */
-export function getStaticRegistry(): Promise<BuiltCapabilityRegistry> {
-	staticRegistryMemo ??= loadBuiltinDomains()
-		.then((domains) => buildCapabilityRegistry(domains))
-		.catch((error: unknown) => {
-			staticRegistryMemo = null
-			throw error
-		})
-	return staticRegistryMemo
-}
+export const getStaticRegistry: () => Promise<BuiltCapabilityRegistry> =
+	isolateMemo(() =>
+		loadBuiltinDomains().then((domains) => buildCapabilityRegistry(domains)),
+	)
 
 export const capabilityRegistryCacheTtlMs = 30_000
 export const capabilityRegistryCacheLimit = 50
@@ -136,9 +131,11 @@ async function loadEnabledMcpServerRefs(input: {
 			serverId: ref.serverId,
 			name: ref.name,
 		}))
-	} catch {
+	} catch (error) {
+		reportHandledError('load-enabled-mcp-server-refs', error)
 		// A missing/unavailable settings table must not break builtin
 		// capabilities; the caller just sees no MCP server domains.
+		// Hot: every registry build reads this, so a failure logs once per build.
 		return []
 	}
 }
@@ -160,8 +157,10 @@ async function loadMcpServerSnapshots(input: {
 					(server) => server.serverId === ref.serverId,
 				) ?? null,
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('load-mcp-server-snapshots', error)
 		// A hub that cannot be reached must not break builtin capabilities.
+		// Hot: every registry build reads this, so a failure logs once per build.
 		return input.refs.map(() => null)
 	}
 }

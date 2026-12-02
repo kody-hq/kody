@@ -17,6 +17,7 @@ import {
 import {
 	buildCapabilitySet,
 	capabilitySetsEqual,
+	extractAllowedProfileGrants,
 	type CapabilitySet,
 } from './capability-set.ts'
 import {
@@ -37,6 +38,7 @@ import {
 	type PackageApprovalRequest,
 } from './approval-requests-repo.ts'
 import { enqueueWentPublicApproval } from './went-public-approval.ts'
+import { PackageAppProfileGrantsMissingError } from '#worker/package-runtime/package-app-profile.ts'
 
 export type CapabilityApprovalSummary = {
 	capabilitySet: CapabilitySet
@@ -167,6 +169,33 @@ export async function approvePackageCapabilitySet(input: {
 	if (expected !== summary.capabilitySet.fingerprint) {
 		throw new CapabilityApprovalError(
 			'The capability set changed since you loaded this page. Reload, review the updated summary, and approve again.',
+		)
+	}
+
+	// Keyed on recorded grant needs for the published commit, not on the
+	// serving release, so a held release that adds an app is covered too.
+	// Restrict recorded grants to the current app-entry import graph so
+	// commits published before this fix cannot apply stale over-grants.
+	const { applyApprovedPackageAppProfileGrants } =
+		await import('#worker/package-runtime/package-app-profile-publish.ts')
+	const allowedGrants = extractAllowedProfileGrants(summary.capabilitySet)
+	const applied = await applyApprovedPackageAppProfileGrants({
+		env: input.env,
+		orgId: input.ownerUserId,
+		packageId: input.savedPackage.id,
+		commit: summary.publishedCommit,
+		approvedByUserId: input.actorUserId,
+		allowedGrants,
+	})
+	if (applied.status === 'missing') {
+		throw new CapabilityApprovalError(
+			new PackageAppProfileGrantsMissingError({ missing: applied.missing })
+				.message,
+		)
+	}
+	if (applied.status === 'unavailable') {
+		throw new CapabilityApprovalError(
+			"This app's publisher can no longer act for it, so its access cannot be approved. Publish it again as the person the app should act as, then approve.",
 		)
 	}
 

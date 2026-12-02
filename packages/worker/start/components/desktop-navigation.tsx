@@ -1,41 +1,22 @@
 /** @jsxImportSource @emotion/react */
 import { Global, type CSSObject } from '@emotion/react'
-import { useLayoutEffect, useState } from 'react'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { useState, useSyncExternalStore } from 'react'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 import { toast } from '#client/toast.ts'
 import type { DesktopNavigationState, DesktopShell } from '../desktop-shell.ts'
-import { SiteLink } from './site-link.tsx'
 import { renderIcon } from './icon.tsx'
 import { Input } from './input.tsx'
+import { Button } from './button.tsx'
 
 const toolbarHeight = 32
 
 export function DesktopNavigation({ homeHref }: { homeHref: string }) {
-	const [shell, setShell] = useState<DesktopShell | null>(null)
-	const [state, setState] = useState<DesktopNavigationState | null>(null)
+	const { shell, state } = useSyncExternalStore(
+		subscribeNavigation,
+		readNavigation,
+		readServerNavigation,
+	)
 	const [addressOpen, setAddressOpen] = useState(false)
-	useLayoutEffect(() => {
-		const bridge = window.kodyDesktop
-		if (bridge?.version !== 1) return
-		setShell(bridge)
-		setState(bridge.navigation.initialState ?? null)
-		let active = true
-		let receivedUpdate = false
-		const unsubscribe = bridge.navigation.onChange((next) => {
-			receivedUpdate = true
-			if (active) setState(next)
-		})
-		void bridge.navigation
-			.getState()
-			.then((next) => {
-				if (active && !receivedUpdate) setState(next)
-			})
-			.catch((error: unknown) => toast.error(String(error)))
-		return () => {
-			active = false
-			unsubscribe()
-		}
-	}, [])
 	if (!shell) return null
 	const integratedTitlebar = state?.integratedTitlebar && !state.fullscreen
 	async function navigate(
@@ -103,7 +84,7 @@ export function DesktopNavigation({ homeHref }: { homeHref: string }) {
 					zIndex: 100,
 					display: 'flex',
 					alignItems: 'center',
-					gap: 4,
+					gap: spacing.xs,
 					paddingInline: integratedTitlebar ? '88px 16px' : '16px',
 					background: colors.surface,
 					borderBottom: `1px solid ${colors.borderSubtle}`,
@@ -114,36 +95,45 @@ export function DesktopNavigation({ homeHref }: { homeHref: string }) {
 					userSelect: 'none',
 				}}
 			>
-				<button
+				<Button
 					type="button"
 					aria-label="Back"
 					title="Back"
 					disabled={!state?.canGoBack}
-					css={buttonCss}
+					variant="ghost"
+					size="xs"
+					iconOnly
+					css={noDragCss}
 					onClick={() => void navigate('back')}
 				>
 					{renderIcon('arrow-left', { size: '12px' })}
-				</button>
-				<button
+				</Button>
+				<Button
 					type="button"
 					aria-label="Forward"
 					title="Forward"
 					disabled={!state?.canGoForward}
-					css={buttonCss}
+					variant="ghost"
+					size="xs"
+					iconOnly
+					css={noDragCss}
 					onClick={() => void navigate('forward')}
 				>
 					<span css={{ display: 'flex', transform: 'rotate(180deg)' }}>
 						{renderIcon('arrow-left', { size: '12px' })}
 					</span>
-				</button>
-				<SiteLink
+				</Button>
+				<Button
 					href={homeHref}
 					aria-label="Home"
 					title="Home"
-					css={buttonCss}
+					variant="ghost"
+					size="xs"
+					iconOnly
+					css={noDragCss}
 				>
 					{renderIcon('home', { size: '12px' })}
-				</SiteLink>
+				</Button>
 				<div
 					onKeyDown={(event) => {
 						if (event.key === 'Escape') setAddressOpen(false)
@@ -152,16 +142,19 @@ export function DesktopNavigation({ homeHref }: { homeHref: string }) {
 						WebkitAppRegion: 'no-drag',
 					}}
 				>
-					<button
+					<Button
 						type="button"
 						aria-label="Page address"
 						title="Page address"
 						aria-expanded={addressOpen}
-						css={buttonCss}
+						variant="ghost"
+						size="xs"
+						iconOnly
+						css={noDragCss}
 						onClick={() => setAddressOpen(!addressOpen)}
 					>
 						{renderIcon('link', { size: '12px' })}
-					</button>
+					</Button>
 					{addressOpen ? (
 						<div
 							onKeyDown={(event) => {
@@ -177,9 +170,9 @@ export function DesktopNavigation({ homeHref }: { homeHref: string }) {
 								border: `1px solid ${colors.border}`,
 								borderRadius: 12,
 								boxShadow: '0 8px 28px #0002',
-								padding: 12,
+								padding: spacing.md,
 								display: 'flex',
-								gap: 8,
+								gap: spacing.sm,
 								flexWrap: 'wrap',
 							}}
 						>
@@ -194,20 +187,24 @@ export function DesktopNavigation({ homeHref }: { homeHref: string }) {
 									width: '100%',
 								}}
 							/>
-							<button
+							<Button
 								type="button"
-								css={textButtonCss}
+								variant="ghost"
+								size="xs"
+								css={noDragCss}
 								onClick={() => void navigate('copyAddress')}
 							>
 								Copy
-							</button>
-							<button
+							</Button>
+							<Button
 								type="button"
-								css={textButtonCss}
+								variant="ghost"
+								size="xs"
+								css={noDragCss}
 								onClick={() => void navigate('openInBrowser')}
 							>
 								Open in browser
-							</button>
+							</Button>
 						</div>
 					) : null}
 				</div>
@@ -215,30 +212,48 @@ export function DesktopNavigation({ homeHref }: { homeHref: string }) {
 		</>
 	)
 }
-const buttonCss: CSSObject = {
-	WebkitAppRegion: 'no-drag',
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	width: 28,
-	height: 28,
-	padding: 0,
-	border: 0,
-	borderRadius: 7,
-	background: 'transparent',
-	color: 'inherit',
-	cursor: 'pointer',
-	'&:hover:not(:disabled)': { background: colors.primarySoft },
-	'&:disabled': { opacity: 0.3, cursor: 'default' },
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: 2,
-	},
+const noDragCss: CSSObject = { WebkitAppRegion: 'no-drag' }
+
+type NavigationSnapshot = {
+	shell: DesktopShell | null
+	state: DesktopNavigationState | null
 }
-const textButtonCss: CSSObject = {
-	...buttonCss,
-	width: 'auto',
-	paddingInline: 10,
-	fontFamily: 'inherit',
-	fontSize: 13,
+const serverNavigation: NavigationSnapshot = { shell: null, state: null }
+let navigation: NavigationSnapshot | null = null
+const readServerNavigation = () => serverNavigation
+
+function readNavigation() {
+	if (!navigation) {
+		const bridge = window.kodyDesktop
+		navigation =
+			bridge?.version === 1
+				? { shell: bridge, state: bridge.navigation.initialState ?? null }
+				: serverNavigation
+	}
+	return navigation
+}
+
+function subscribeNavigation(notify: () => void) {
+	const shell = readNavigation().shell
+	if (!shell) return () => {}
+	let active = true
+	let receivedUpdate = false
+	const set = (state: DesktopNavigationState | null) => {
+		navigation = { shell, state }
+		notify()
+	}
+	const unsubscribe = shell.navigation.onChange((next) => {
+		receivedUpdate = true
+		if (active) set(next)
+	})
+	void shell.navigation
+		.getState()
+		.then((next) => {
+			if (active && !receivedUpdate) set(next)
+		})
+		.catch((error: unknown) => toast.error(String(error)))
+	return () => {
+		active = false
+		unsubscribe()
+	}
 }

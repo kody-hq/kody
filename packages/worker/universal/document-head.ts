@@ -131,7 +131,7 @@ function communityListingHead({
 		return titleOnly('Package')
 	}
 	const title = shell.listingId
-		? `${shell.name} — Kody public package`
+		? `${shell.name} | Kody public package`
 		: shell.name
 	if (!shell.listingId) {
 		return {
@@ -232,7 +232,7 @@ function docDetailHead({
 		return titleOnly('Docs')
 	}
 	const title =
-		doc.slug === docsIntroSlug ? 'Kody Docs' : `${doc.title} — Kody Docs`
+		doc.slug === docsIntroSlug ? 'Kody Docs' : `${doc.title} | Kody Docs`
 	return {
 		title,
 		description: doc.summary,
@@ -261,6 +261,7 @@ const routeDocumentHeads = {
 	accountData: titleOnly('Data & deletion'),
 	accountOrganizations: titleOnly('Organizations'),
 	orgBilling: titleOnly('Billing'),
+	orgBillingCheckout: titleOnly('Check out Pro'),
 	orgBillingMovePlan: titleOnly('Move your plan'),
 	orgBillingSuccess: titleOnly("You're in"),
 	orgUsage: titleOnly('Usage'),
@@ -288,6 +289,9 @@ const routeDocumentHeads = {
 	adminUserDetail: titleOnly('Admin users'),
 	adminAccountDeletion: titleOnly('Delete account'),
 	adminReservedUsernames: titleOnly('Admin reserved usernames'),
+	adminStarterTemplates: titleOnly('Starter templates'),
+	adminStarterTemplateNew: titleOnly('Starter templates'),
+	adminStarterTemplateDetail: titleOnly('Starter templates'),
 	adminFeatureFlags: titleOnly('Admin feature flags'),
 	adminPlatformIntegrations: titleOnly('Admin platform integrations'),
 	adminPlatformIntegrationNew: titleOnly('Admin platform integrations'),
@@ -297,6 +301,7 @@ const routeDocumentHeads = {
 	adminRoles: titleOnly('Admin roles'),
 	adminCommunityReports: titleOnly('Community reports'),
 	adminInsights: titleOnly('Admin insights'),
+	adminSessionInsights: titleOnly('Admin session insights'),
 	adminPlatformFeedback: titleOnly('Admin platform feedback'),
 	adminSystemEmail: titleOnly('Admin system email'),
 	blog: publicPageHead('blog', 'Blog', {
@@ -314,7 +319,7 @@ const routeDocumentHeads = {
 		if (!post?.ok) {
 			return titleOnly('Blog')
 		}
-		const title = `${post.title} — Kody Blog`
+		const title = `${post.title} | Kody Blog`
 		return {
 			title,
 			canonicalPath: pathname,
@@ -334,7 +339,7 @@ const routeDocumentHeads = {
 	blogCategory: ({ loaderData, pathname }) => {
 		const category = loaderData?.blogCategory
 		if (!category?.ok) return titleOnly('Blog')
-		const title = `${category.label} — Kody Blog`
+		const title = `${category.label} | Kody Blog`
 		return {
 			title,
 			canonicalPath: pathname,
@@ -356,7 +361,7 @@ const routeDocumentHeads = {
 	blogSeries: ({ loaderData, pathname }) => {
 		const series = loaderData?.blogSeries
 		if (!series?.ok) return titleOnly('Blog')
-		const title = `${series.title} — Kody Blog`
+		const title = `${series.title} | Kody Blog`
 		return {
 			title,
 			canonicalPath: pathname,
@@ -369,7 +374,7 @@ const routeDocumentHeads = {
 	},
 	docs: docDetailHead,
 	docsConnect: ({ pathname }) => ({
-		title: 'Connect a provider — Kody Docs',
+		title: 'Connect a provider | Kody Docs',
 		description:
 			'Verified walkthroughs for connecting Discord, GitHub, Google, Notion, Origin, Salesforce, Slack, or Spotify to Kody.',
 		canonicalPath: pathname,
@@ -459,7 +464,7 @@ const routeDocumentHeads = {
 			return titleOnly(title)
 		}
 
-		const ogTitle = `${shell.displayName} (@${shell.username}) — Kody`
+		const ogTitle = `${shell.displayName} (@${shell.username}) | Kody`
 		const isOrg = shell.ownerKind === 'org'
 		const ogDescription =
 			shell.bio == null || shell.bio.trim() === ''
@@ -594,6 +599,7 @@ const routeDocumentHeads = {
 	packageAppOauthAuthorize: titleOnly('Allow package app'),
 	packageAppDeviceSignIn: titleOnly('Sign in with another device'),
 	accountDeviceSignIn: titleOnly('Sign in with another device'),
+	desktopDownload: titleOnly('Download Kody'),
 	oauthCallback: titleOnly('OAuth callback'),
 } as const satisfies Record<string, DocumentHeadResolver>
 
@@ -677,20 +683,20 @@ export function resolveDocumentHead(
  */
 const OG_IMAGE_VERSION = '3'
 
+const relativeBase = 'https://kody.local'
+
 function withOgImageVersion(path: string): string {
-	if (path.startsWith('http://') || path.startsWith('https://')) return path
-	return `${path}${path.includes('?') ? '&' : '?'}v=${OG_IMAGE_VERSION}`
+	const url = new URL(path, relativeBase)
+	if (url.origin !== relativeBase) return path
+	url.searchParams.set('v', OG_IMAGE_VERSION)
+	return `${url.pathname}${url.search}${url.hash}`
 }
 
 export function absolutizeDocumentHead(
 	descriptor: DocumentHeadDescriptor,
 	origin: string,
 ): ResolvedDocumentHead {
-	const normalizedOrigin = origin.replace(/\/$/, '')
-	const toAbsolute = (path: string) =>
-		path.startsWith('http://') || path.startsWith('https://')
-			? path
-			: `${normalizedOrigin}${path.startsWith('/') ? path : `/${path}`}`
+	const toAbsolute = (path: string) => new URL(path, origin).href
 
 	return {
 		title: descriptor.title,

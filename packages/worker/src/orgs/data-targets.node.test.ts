@@ -47,6 +47,14 @@ test('org hard purge is the org-owned slice of the account inventory plus the or
 	expect(userIdTables).toContain('published_bundle_artifacts')
 	expect(userIdTables).toContain('vector_embed_fingerprints')
 	expect(userIdTables).toContain('saved_package_search_index_debt')
+	expect(
+		orgTargets.some(
+			(target) =>
+				target.kind === 'user_columns' &&
+				target.table === 'package_merge_requests' &&
+				target.columns.includes('owner_user_id'),
+		),
+	).toBe(true)
 	expect(userIdTables).not.toContain('org_memberships')
 	expect(userIdTables).not.toContain('org_invite_link_redemptions')
 
@@ -61,6 +69,27 @@ test('org hard purge is the org-owned slice of the account inventory plus the or
 		expect(childIndex).toBeGreaterThanOrEqual(0)
 		expect(parentIndex).toBeGreaterThan(childIndex)
 	}
+
+	const publishChunks = orgTargets.findIndex(
+		(target) =>
+			target.kind === 'bucket_parent' &&
+			target.table === 'publish_build_chunks' &&
+			target.parentUserColumn === 'owner_user_id',
+	)
+	const publishBuilds = orgTargets.findIndex(
+		(target) =>
+			target.kind === 'user_columns' && target.table === 'publish_builds',
+	)
+	expect(publishChunks).toBeGreaterThanOrEqual(0)
+	expect(publishBuilds).toBeGreaterThan(publishChunks)
+	expect(
+		orgTargets.some(
+			(target) =>
+				target.kind === 'bucket_parent' &&
+				target.table === 'publish_build_chunks' &&
+				target.parentUserColumn === 'requester_user_id',
+		),
+	).toBe(false)
 
 	const listingChild = orgTargets.findIndex(
 		(target) => target.kind === 'community_listing_child',

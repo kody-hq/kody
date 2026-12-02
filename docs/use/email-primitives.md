@@ -105,6 +105,18 @@ platform-assigned sender address.
 
 ## Capabilities
 
+**Inbox permissions.**
+[`emailMessageList` and `emailMessageSearch`](../../packages/worker/src/email/authorize-email-message.node.test.ts)
+require `email:read` on an explicit `inbox_id`. Omit it to search or list across
+the inboxes the request can read.
+[`emailMessageGet`, classification, and deletion](../../packages/worker/src/email/authorize-email-message.node.test.ts)
+check the corresponding permission on the message's inbox.
+[`emailReply`](../../packages/worker/src/mcp/capabilities/email/email-reply.ts)
+requires both `email:read` and `email:send` there. For messages without an
+inbox, these
+[message checks](../../packages/worker/src/email/authorize-email-message.ts)
+require the corresponding org-wide permissions.
+
 Use the MCP `email` domain:
 
 - `emailInboxList` lists inboxes and automatic platform addresses for the
@@ -257,11 +269,12 @@ Inbound storage is quota-gated per user:
   operator channel (`adminSystemEmailSend`) that speaks for the platform rather
   than for any user account: it sends from a reserved transactional system
   sender, uses no user mailbox or plan entitlement, is audit-logged, and is
-  capped per sender per UTC day. What's New in Kody mail is a separate channel:
-  `adminWhatsNewEmailSend` sends from `news@` to one recipient, uses a dedicated
-  daily counter, and is not available through `adminSystemEmailSend`. Consent
-  lives on the user (`whats_new_email_opt_in`); only site admins can list
-  recipients, change consent, or send.
+  capped per sender per UTC day. Marketing mail (such as What's New in Kody) is
+  a separate channel: `adminMarketingEmailSend` sends from `news@` to one
+  recipient, uses a dedicated daily counter, and is not available through
+  `adminSystemEmailSend`. Consent is the account's Kody newsletter Email
+  preference (`notification_preferences`, off by default); only site admins can
+  list recipients, change consent, or send.
 - Outbound sends consume a per-day entitlement. The `max` plan allows 10,000
   send attempts per UTC day.
 - A successful send request has `processing_status: "sent"`. Cloudflare delivery
@@ -314,16 +327,16 @@ Receive-time classification is always `accepted` or `quarantined`; `spam` is
 only ever set by a person or an admin (see
 [Spam and archive](#spam-and-archive)). Decision order:
 
-1. **Authentication-Results verdict** — Kody reads SPF/DKIM/DMARC only from
-   Cloudflare-stamped `Authentication-Results` (or Cloudflare
-   `ARC-Authentication-Results`) on the Email Worker `message.headers`
-   (authserv-id `*.cloudflare.net`). Sender-forged AR/ARC rows and third-party
-   ARC seals are ignored. DMARC `fail`, or both SPF and DKIM `fail`/`softfail`
-   with no DMARC policy (`none` / missing dmarc clause), marks the message
-   suspect and stores it as quarantined with reason
-   `Failed sender authentication.` A missing or untrusted header fails open
-   (accepted, not suspect). This applies to every inbox, including operator
-   system inboxes.
+1. **Authentication-Results verdict** — On the Email Worker `message.headers`,
+   Kody checks the first stamp in `Authentication-Results`, then the first in
+   `ARC-Authentication-Results` if the former is absent or untrusted. A stamp
+   must have a `cloudflare.net` authserv-id or a subdomain; Kody
+   [ignores stamps after the first comma in either header](../../packages/worker/src/email/auth-verdict.node.test.ts).
+   DMARC `fail`, or both SPF and DKIM `fail`/`softfail` with no recognized DMARC
+   result (`none` or `unknown`), marks the message suspect and stores it as
+   quarantined with reason `Failed sender authentication.` If neither header
+   supplies a trusted stamp, the auth verdict is not suspect; the other
+   classification rules still apply.
 2. **Per-org sender rules** — at classification time, rules match the RFC5322
    From address (exact address or domain, including subdomains; address beats
    domain). Early SMTP `block` still uses the envelope sender. Effects:
@@ -435,9 +448,12 @@ does not authenticate From.
   the reason.
 
 A personal org may have an `any_authenticated` catch-all on a live email
-subscription so any authenticated sender runs that package. Narrow that row for
-a specific sender. A live row with no sender rule does not match. Team orgs
-start with no email enablements.
+subscription so any authenticated sender runs that package. The person who
+turned it on can limit it to one address or one domain on the package Triggers
+tab, or to the sender of a stored message from that message on
+`/@<slug>/-/email`. That rule then stops running for mail from anyone else.
+Other sender rules on the package keep running. A live row with no sender rule
+does not match. Team orgs start with no email enablements.
 
 Email runs are still billed to the enabler, in the org that owns the inbox.
 
@@ -623,7 +639,7 @@ retries do not recreate the message.
 ## `email.system-message.sent` package subscription (admins)
 
 A successful send from a reserved system sender (`adminSystemEmailSend` /
-`sendSystemEmail`, and `adminWhatsNewEmailSend` / `sendNewsletterEmail`) fans
+`sendSystemEmail`, and `adminMarketingEmailSend` / `sendNewsletterEmail`) fans
 `email.system-message.sent` to packages saved by users who hold the admin role
 at dispatch time. Raw capability calls and utility wrappers both go through that
 send path. Dispatch is best-effort after the provider send already succeeded: a

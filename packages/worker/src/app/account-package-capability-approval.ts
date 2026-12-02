@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
 	packageMutationResult,
@@ -146,7 +147,12 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 				savedPackage,
 				summary,
 			})
-		} catch {
+		} catch (error) {
+			reportHandledError(
+				'load-account-package-approve-capabilities-self-publish-blocker',
+				error,
+			)
+
 			selfPublishBlockerDetail = null
 		}
 	}

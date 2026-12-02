@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { loadWritableAccountSavedPackage } from '#app/account-package-write-access.ts'
 import { adoptAccountPackageFork } from '#app/account-package-adopt.ts'
 import {
@@ -33,6 +34,7 @@ import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
  * action bodies to `/account/packages.json`. New website UI uses typed Start
  * server functions; this keeps the same auth and action behavior for the
  * asset-retention window.
+ * Remove when: the client asset-retention window has passed for assets that POST to `/account/packages.json`.
  */
 export function createAccountPackagesApiHandler(env: Env) {
 	return async ({ request }: { request: Request }) => {
@@ -70,7 +72,10 @@ export function createAccountPackagesApiHandler(env: Env) {
 			holder: 'website:account-packages-json',
 			env,
 			write: async () => {
-				const body = await request.json().catch(() => null)
+				const body = await request.json().catch((error: unknown) => {
+					reportHandledError('account-packages-api-body-read', error)
+					return null
+				})
 				if (!body || typeof body !== 'object' || Array.isArray(body)) {
 					return jsonResponse(
 						{ ok: false, error: 'Invalid request body.' },

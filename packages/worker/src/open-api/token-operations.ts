@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { z } from 'zod'
 import {
 	apiTokenScopeDescriptions,
@@ -137,7 +138,7 @@ export const tokenCreateInputSchema = z
 			.max(64)
 			.optional()
 			.describe(
-				'Bind the token to one of your profiles (guide:profiles), so every request with it acts as that profile: it reaches only what you, the profile, and every parent profile allow. A profile-bound caller may only name itself or a sub-profile, and its own profile is the default. The token never outlives the profile chain. Profiles experiment only.',
+				'Bind the token to one of your profiles (guide:profiles), so every request with it acts as that profile: it reaches only what you, the profile, and every parent profile allow. A profile-bound caller may only name itself or a sub-profile, and its own profile is the default. The token never outlives the profile chain.',
 			),
 		lifetime: lifetimeAliasSchema
 			.optional()
@@ -604,7 +605,13 @@ export const tokenOperationDefinitions: Record<
 				}
 			} catch (error) {
 				await revokeProfile(caller, { profileId: profile.id }).catch(
-					() => undefined,
+					(rollbackError: unknown) => {
+						// The token create still fails; the new profile stays active until revoked.
+						reportHandledError(
+							'api_token.revoke_profile_rollback',
+							rollbackError,
+						)
+					},
 				)
 				throw error
 			}

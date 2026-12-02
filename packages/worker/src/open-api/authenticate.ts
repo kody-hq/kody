@@ -1,3 +1,8 @@
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { loadProfileChain } from '#worker/profiles/store.ts'
 import { profileStatus } from '#worker/profiles/rules.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
@@ -49,7 +54,15 @@ import { sessionStub } from '#worker/execution-contexts/store.ts'
 import { isOperatorContextRun } from '#worker/execution-contexts/credential-grant.ts'
 import { readClaimedGuestOrgForSlug } from '#worker/guest/guest-accounts.ts'
 import { credentialCallMapFromJson } from '#worker/credentials/credential-call-map.ts'
-import { loadExecutionContextRunAccess } from './execution-context-run-access.ts'
+import {
+	loadExecutionContextRunAccess,
+	sameRunAccess,
+	type RunAccessLease,
+} from './execution-context-run-access.ts'
+import {
+	pushServerTiming,
+	type ServerTimingEntry,
+} from '#worker/server-timing.ts'
 
 type McpOauthGrantProps = {
 	userId?: unknown
@@ -239,7 +252,8 @@ async function authenticateWithApiToken(input: {
 		input.waitUntil(
 			touchApiToken({ db: input.env.APP_DB, record: slid }).catch(
 				(error: unknown) => {
-					console.warn('api-token-touch-failed', record.id, error)
+					// The request still succeeds; the token keeps its previous idle expiry.
+					reportHandledError('api_token.touch', error)
 				},
 			),
 		)
@@ -391,6 +405,25 @@ function leaseDenied(message: string) {
 	})
 }
 
+const knownRunLeases = new Map<string, RunAccessLease>()
+const knownRunLeaseLimit = 512
+
+function rememberRunLease(lease: RunAccessLease) {
+	const key = `${lease.ecid}:${lease.runId}`
+	knownRunLeases.delete(key)
+	knownRunLeases.set(key, {
+		ecid: lease.ecid,
+		runId: lease.runId,
+		orgId: lease.orgId,
+		profileId: lease.profileId ?? null,
+		requester: { userId: lease.requester.userId },
+	})
+	if (knownRunLeases.size > knownRunLeaseLimit) {
+		const oldest = knownRunLeases.keys().next().value
+		if (oldest !== undefined) knownRunLeases.delete(oldest)
+	}
+}
+
 /**
  * A run on an execution context calling back into Kody (CapabilityProxy and
  * package graph only). The context signs the request; its session checks
@@ -404,6 +437,7 @@ async function authenticateWithExecutionContextLease(input: {
 	appOrigin: string
 	waitUntil: (promise: Promise<unknown>) => void
 	runId: string
+	serverTiming?: Array<ServerTimingEntry>
 }): Promise<ApiInvocationContext> {
 	const signature = parseEcpSignatureHeader(
 		input.request.headers.get(ecpSignatureHeader),
@@ -414,13 +448,32 @@ async function authenticateWithExecutionContextLease(input: {
 	const url = new URL(input.request.url)
 	const body = new Uint8Array(await input.request.clone().arrayBuffer())
 	const session = sessionStub(input.env, signature.ec)
-	const verdict = await session.authorizeRunCall({
-		runId: input.runId,
-		signature,
-		method: input.request.method,
-		pathAndQuery: `${url.pathname}${url.search}`,
-		bodySha256: await sha256Base64Url(body),
-	})
+	const bodySha256 = await sha256Base64Url(body)
+	// A run's requester, org, and profile never change, so once this isolate
+	// has seen the run, its D1 access read starts alongside the session check.
+	// Its result is used only after the session accepts this call.
+	const known = knownRunLeases.get(`${signature.ec}:${input.runId}`)
+	const earlyAccess = known
+		? loadExecutionContextRunAccess(input.env, known)
+		: undefined
+	// Awaited below once the session accepts, which surfaces any failure.
+	earlyAccess?.catch(() => {})
+	const verdict = await pushServerTiming(input.serverTiming, 'lease', () =>
+		withDeadline(
+			{
+				label: 'execution_context.authorize_run_call',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			async () =>
+				await session.authorizeRunCall({
+					runId: input.runId,
+					signature,
+					method: input.request.method,
+					pathAndQuery: `${url.pathname}${url.search}`,
+					bodySha256,
+				}),
+		),
+	)
 	if (!verdict.ok) {
 		throw leaseDenied(
 			verdict.code === 'lease_ended'
@@ -429,11 +482,26 @@ async function authenticateWithExecutionContextLease(input: {
 		)
 	}
 	const { lease } = verdict
+	input.serverTiming?.push({
+		name: 'lease_session',
+		durationMs: verdict.sessionMs,
+	})
+	rememberRunLease(lease)
 	const accessLost = async (message: string) => {
 		input.waitUntil(
-			session
-				.endLeases({ userIds: [lease.requester.userId], reason: 'access_lost' })
-				.catch(() => {}),
+			withDeadline(
+				{
+					label: 'execution_context.end_leases',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					session.endLeases({
+						userIds: [lease.requester.userId],
+						reason: 'access_lost',
+					}),
+			).catch((error: unknown) => {
+				reportHandledError('execution_context.end_leases', error)
+			}),
 		)
 		return new ApiError({
 			status: 403,
@@ -441,7 +509,11 @@ async function authenticateWithExecutionContextLease(input: {
 			message,
 		})
 	}
-	const access = await loadExecutionContextRunAccess(input.env, lease)
+	const access = await pushServerTiming(input.serverTiming, 'run_access', () =>
+		earlyAccess && known && sameRunAccess(known, lease)
+			? earlyAccess
+			: loadExecutionContextRunAccess(input.env, lease),
+	)
 	if (!access.ok) {
 		throw await accessLost(
 			access.reason === 'requester'
@@ -479,6 +551,7 @@ async function authenticateWithExecutionContextLease(input: {
 					kind: 'execution-context-run',
 					ecid: lease.ecid,
 					runId: lease.runId,
+					enablementId: lease.enablementId ?? null,
 				},
 				executionOrigin: 'interactive',
 				user: authContext.user,
@@ -500,6 +573,12 @@ async function authenticateWithExecutionContextLease(input: {
 			byOperator,
 			callMap: credentialCallMapFromJson(lease.credentials),
 			...(lease.packages ? { packages: lease.packages } : {}),
+			...(lease.automationHandler
+				? { automationHandler: lease.automationHandler }
+				: {}),
+			...(lease.automationPackageName
+				? { automationPackageName: lease.automationPackageName }
+				: {}),
 		},
 		waitUntil: input.waitUntil,
 	})
@@ -532,6 +611,8 @@ export async function authenticateApiRequest(input: {
 	 * graph only.
 	 */
 	allowExecutionContextLease?: boolean
+	/** Optional request-scoped Server-Timing collector for auth phases. */
+	serverTiming?: Array<ServerTimingEntry>
 }): Promise<ApiInvocationContext> {
 	const runId = input.request.headers.get(ecpRunHeader)
 	if (runId) {

@@ -176,23 +176,28 @@ test('account export includes submitted feedback but excludes reviewer-only rela
 	).toEqual(reviewerColumns)
 })
 
-test('account export includes newsletter consent and never-chosen defaults', async () => {
+test('account export includes notification preferences and browser subscriptions', async () => {
 	const { sqlite, db } = createMigratedDbWithUser()
 	const initial = await exportFor({ APP_DB: db } as Env)
-	expect(d1Table(initial, 'users').rows[0]).toMatchObject({
-		whats_new_email_opt_in: 0,
-		whats_new_email_opt_in_updated_at: null,
-		whats_new_email_opt_in_source: null,
-	})
+	expect(d1Table(initial, 'notification_preferences').rows).toEqual([])
 	sqlite.exec(
-		`UPDATE users SET whats_new_email_opt_in = 1, whats_new_email_opt_in_updated_at = '2026-11-14T00:00:00.000Z', whats_new_email_opt_in_source = 'email_link'`,
+		`INSERT INTO notification_preferences (user_id, kind, channel, enabled, source, updated_at) VALUES ('user-aaa', 'newsletter', 'email', 1, 'email_link', '2026-11-14T00:00:00.000Z')`,
+	)
+	sqlite.exec(
+		`INSERT INTO browser_push_subscriptions (id, user_id, endpoint, p256dh, auth, label, enabled, created_at, updated_at) VALUES ('sub-1', 'user-aaa', 'https://fcm.googleapis.com/fcm/send/abc', 'key', 'auth', 'Chrome on macOS', 1, '2026-11-14T00:00:00.000Z', '2026-11-14T00:00:00.000Z')`,
 	)
 	const updated = await exportFor({ APP_DB: db } as Env)
-	expect(d1Table(updated, 'users').rows[0]).toMatchObject({
-		whats_new_email_opt_in: 1,
-		whats_new_email_opt_in_updated_at: '2026-11-14T00:00:00.000Z',
-		whats_new_email_opt_in_source: 'email_link',
-	})
+	expect(d1Table(updated, 'notification_preferences').rows).toEqual([
+		expect.objectContaining({
+			kind: 'newsletter',
+			channel: 'email',
+			enabled: 1,
+			source: 'email_link',
+		}),
+	])
+	expect(d1Table(updated, 'browser_push_subscriptions').rows).toEqual([
+		expect.objectContaining({ id: 'sub-1', label: 'Chrome on macOS' }),
+	])
 })
 
 test('account export includes profile fields and social graph edges for either side', async () => {
@@ -771,4 +776,35 @@ test('distinct personal org resolves export identity and splits oauth vs invento
 	expect(oauthSection.items).toEqual([
 		{ id: 'grant-person-1', clientId: 'client' },
 	])
+})
+
+test('account export includes own recap monthly rollups only', async () => {
+	const { sqlite, db } = createMigratedDbWithUser()
+	const insert = sqlite.prepare(
+		`INSERT INTO recap_monthly_rollups (user_id, subject_kind, month, source, executes)
+		VALUES (?, ?, ?, 'events', ?)`,
+	)
+	insert.run('user-aaa', 'user', '2026-12', 4)
+	insert.run('user-aaa', 'org', '2026-12', 9)
+	insert.run('user-bbb', 'user', '2026-12', 1)
+	const env = { APP_DB: db } as Env
+
+	const rows = d1Table(await exportFor(env), 'recap_monthly_rollups').rows
+	expect(rows).toHaveLength(2)
+	expect(rows).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({ subject_kind: 'user', executes: 4 }),
+			expect.objectContaining({ subject_kind: 'org', executes: 9 }),
+		]),
+	)
+
+	const page = await readAccountExportSection({
+		env,
+		dbUserId: 1,
+		mcpUserId: ownerIdFromStored('user-aaa'),
+		section: 'd1_table',
+		table: 'recap_monthly_rollups',
+	})
+	expect(page.warnings ?? []).toEqual([])
+	expect(page.items).toHaveLength(2)
 })

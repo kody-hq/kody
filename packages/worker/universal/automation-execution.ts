@@ -1,8 +1,9 @@
+import { maxChainContexts } from './execution-contexts.ts'
 const automationQueueDefaultMinutes = 60
 export const automationQueueMaxMinutes = 24 * 60
-export const automationChainMaxContexts = 3
+export const automationChainMaxContexts = maxChainContexts
 
-type AutomationExecutionMode = 'cloud' | 'context' | 'chain'
+type AutomationExecutionMode = 'default' | 'cloud' | 'context' | 'chain'
 
 export type AutomationExecutionForm = {
 	mode: AutomationExecutionMode
@@ -30,11 +31,13 @@ export type AutomationExecutionSettingView = {
 	override: AutomationExecutionValue | null
 	effective: AutomationExecutionValue | null
 	contextRunnable: boolean
+	chainNames?: Array<string>
+	notices?: Array<string>
 }
 
 export function emptyAutomationExecutionForm(): AutomationExecutionForm {
 	return {
-		mode: 'cloud',
+		mode: 'default',
 		context: '',
 		fallbackToChain: false,
 		chain: [],
@@ -91,7 +94,9 @@ export function automationExecutionFromForm(
 	form: AutomationExecutionForm,
 ): AutomationExecutionValue | null {
 	const routing: AutomationExecutionValue = {}
-	if (form.mode === 'context') {
+	if (form.mode === 'default') {
+		if (!form.requires.length) return null
+	} else if (form.mode === 'context') {
 		if (!form.context) return null
 		routing.context = form.context
 		if (form.fallbackToChain) routing.fallback = 'chain'
@@ -116,11 +121,22 @@ export function automationExecutionFromForm(
 	return routing
 }
 
+function formatChainNames(chainNames: ReadonlyArray<string>) {
+	if (chainNames.length <= 1) return chainNames.join('')
+	return `${chainNames.slice(0, -1).join(', ')}, then ${chainNames.at(-1)}`
+}
+
 export function describeAutomationExecution(
 	value: AutomationExecutionValue | null,
 	nameFor: (ref: string) => string = (ref) => ref,
+	chainNames?: ReadonlyArray<string>,
 ) {
-	if (!value || (value.context === 'cloud' && !value.requires?.length)) {
+	if (!value) {
+		return chainNames?.length
+			? `Follows your chain (${formatChainNames(chainNames)})`
+			: 'Follows your chain'
+	}
+	if (value.context === 'cloud' && !value.requires?.length) {
 		return 'Kody cloud'
 	}
 	const target = value.context

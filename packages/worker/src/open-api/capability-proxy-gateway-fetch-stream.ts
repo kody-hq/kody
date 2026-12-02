@@ -1,3 +1,4 @@
+import { parseJsonText } from '#worker/outbound/typed-failure.ts'
 import {
 	executeGatewayFetch,
 	secretResolutionHeaderName,
@@ -14,6 +15,7 @@ import {
 	ownerIdFromCaller,
 } from '#worker/request-context/owner-id.ts'
 import { authorizeLocalExecutePackageBinding } from './capability-proxy-package-grants.ts'
+import { capabilityProxyWorkflowStepRunId } from './capability-proxy-workflow-step-run.ts'
 import type { ApiInvocationContext } from './context.ts'
 import { ApiError, invalidRequest } from './errors.ts'
 import {
@@ -81,13 +83,10 @@ export function parseCapabilityProxyGatewayFetchStreamHeaders(
 }
 
 function parsePinnedCredentials(raw: string) {
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(raw)
-	} catch {
-		// The schema check below reports the malformed input.
-	}
-	const result = credentialCallMapSchema.safeParse(parsed)
+	const parsed = parseJsonText(raw)
+	const result = credentialCallMapSchema.safeParse(
+		parsed.kind === 'ok' ? parsed.value : undefined,
+	)
 	if (
 		!result.success ||
 		Object.values(result.data).some(
@@ -147,8 +146,9 @@ function shouldSendBody(method: string) {
 
 /**
  * Streaming CapabilityProxy hop: the Open API request body is the outbound
- * fetch body. Metadata lives in allowlisted headers. Returns the upstream
- * Response directly (not `{ status, headers, bodyBase64 }`).
+ * fetch body. Metadata lives in allowlisted headers; credential picks come
+ * from the header or the context run lease. Returns the gateway's Response,
+ * not a JSON envelope.
  */
 export async function runCapabilityProxyGatewayFetchStream(input: {
 	ctx: ApiInvocationContext
@@ -197,6 +197,7 @@ export async function runCapabilityProxyGatewayFetchStream(input: {
 	return executeGatewayFetch({
 		env: input.ctx.env,
 		props: {
+			workflowStepRunId: capabilityProxyWorkflowStepRunId(input.ctx),
 			baseUrl: input.ctx.callerContext.baseUrl,
 			userId: orgUserId,
 			email: entitlementEmailForOwner(input.ctx.callerContext, orgUserId),

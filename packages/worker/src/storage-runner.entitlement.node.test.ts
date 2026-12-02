@@ -46,8 +46,6 @@ vi.mock('#worker/storage-buckets/service.ts', async (importOriginal) => {
 			mockModule.recordStorageBucketEstimate(...args),
 		maybeRefreshStorageBucketEstimate: (...args: Array<unknown>) =>
 			mockModule.maybeRefreshStorageBucketEstimate(...args),
-		flushStorageBucketRegistrationsForTests: async () => undefined,
-		clearStorageBucketRegistrationDedupeForTests: () => undefined,
 		listPlatformStorageBuckets: async () => [],
 	}
 })
@@ -72,7 +70,12 @@ function createEstimateEnv(
 ) {
 	return {
 		APP_DB: {
-			prepare() {
+			// The limit error reads the org for its billing path. Without email
+			// nothing else in APP_DB should be queried.
+			prepare(query: string) {
+				if (/\bFROM orgs WHERE id = \?/.test(query)) {
+					return { bind: () => ({ first: async () => null }) }
+				}
 				throw new Error('APP_DB should not be queried when email is absent')
 			},
 		},

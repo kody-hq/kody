@@ -9,7 +9,6 @@ import {
 	IdValue,
 	MetadataGrid,
 	TimestampValue,
-	noticeCardCss,
 } from './account-management-components.tsx'
 import {
 	packageWebhookCardId,
@@ -24,6 +23,7 @@ import type { PackageWebhookListItem } from '#universal/loader-data.ts'
 import { packageCredentialsTabHref } from '#universal/package-credentials-page.ts'
 import {
 	descriptionCss,
+	insetCardCss,
 	fieldCss,
 	fieldLabelCss,
 } from '#universal/styles/style-primitives.ts'
@@ -36,8 +36,10 @@ export type WebhookConfirmation = {
 	onBlur: () => void
 }
 
+/** Inset block inside the Webhooks panel, so cards never stack on cards. */
 const cardCss = {
-	...noticeCardCss,
+	...insetCardCss,
+	gap: spacing.md,
 	// The card is a hash target from the account index; give the jump some
 	// breathing room above the heading.
 	scrollMarginTop: spacing.xl,
@@ -56,7 +58,7 @@ const cardTitleCss = {
 	fontSize: typography.fontSize.lg,
 	fontWeight: typography.fontWeight.semibold,
 	color: colors.text,
-	fontFamily: 'monospace',
+	fontFamily: typography.fontFamilyMono,
 } satisfies CSSObject
 
 const statusPillCss = {
@@ -80,6 +82,24 @@ function verificationValue(webhook: PackageWebhookListItem) {
 		)
 	}
 	if (verification.type === 'url-secret') return 'URL secret only (no HMAC)'
+	if (verification.type === 'oidc-jwt') {
+		return (
+			<span css={{ display: 'grid', gap: spacing.xs }}>
+				<span>
+					oidc-jwt · <code>{verification.issuer}</code>
+				</span>
+				<span css={{ color: colors.textMuted }}>
+					audience <code>{verification.audience}</code>
+					{verification.email ? (
+						<>
+							{' '}
+							· email <code>{verification.email}</code>
+						</>
+					) : null}
+				</span>
+			</span>
+		)
+	}
 	return (
 		<span css={{ display: 'grid', gap: spacing.xs }}>
 			<span>
@@ -343,8 +363,9 @@ export function renderPackageWebhookCard(input: {
 			{webhook.minted ? (
 				<p css={descriptionCss}>
 					Turning it off on Triggers makes this URL answer 404. Turn it back on
-					by Approving the same URL. Removing the declaration from the package
-					manifest retires the ingress.{' '}
+					by Approving the same URL, or with enablementEnable while nothing
+					changed since you approved it. Removing the declaration from the
+					package manifest retires the ingress.{' '}
 					<TextLink href={webhooksDocHref}>Inbound webhooks docs</TextLink>
 				</p>
 			) : null}
@@ -352,7 +373,6 @@ export function renderPackageWebhookCard(input: {
 			{showMintAnother && webhook.minted ? (
 				<details
 					css={{
-						marginTop: spacing.sm,
 						paddingTop: spacing.sm,
 						borderTop: `1px solid ${colors.border}`,
 					}}

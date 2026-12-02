@@ -152,7 +152,10 @@ button on the package page or `packageFork` (`{ "package": "@owner/leaf" }`). It
 works like a listing fork below: a new package in your own org, with a fork
 record for upstream tracking. It never grants more access to the source.
 
-`communityFork` copies **HEAD** into your account as an **inert** source:
+`communityFork` copies the package into your account as an **inert** source.
+Preparation prefers the default-branch tip for non-starter listings and can fall
+back to the listing pin or published revision. For starters, preparation uses
+the published revision, or the listing pin if there is no published revision.
 
 - `package.json` `name` is rewritten to your username scope (`@you/<leaf>`).
   When you omit a name, the leaf is the listing leaf. If that leaf is already
@@ -162,17 +165,43 @@ record for upstream tracking. It never grants more access to the source.
   a new leaf returns that existing fork (`already_forked: true` and a short
   `message`) instead of creating a duplicate. Pass a different `@owner/leaf`
   when you want a second fork of the same listing.
+- Its own event topics follow the new name. `kody.emits` topics named after the
+  origin (`@kody/github.issue.opened`) become `@you/<leaf>.issue.opened`; any
+  other scoped emits topic keeps its body and takes your scope. The rewrite
+  updates matching references in the manifest and text files, including the
+  origin's `@scope/leaf.*` glob when a topic with that prefix is renamed. If two
+  declared topics would end up with the same name, choose a different fork name.
+  See the
+  [fork rewrite tests](../../packages/worker/src/community/fork-scan.node.test.ts).
+- References to the package's own name follow the fork in text files, in these
+  spellings, and keep the spelling they had: plain (`@kody/github`), an escaped
+  slash in a regex literal or JSON (`@kody\/github`), a double-escaped slash in
+  a string that builds a regex (`@kody\\/github`), and URL-encoded (`%40` for
+  `@`, `%2F` or `%2f` for `/`). A longer name such as `@kody/github-foo` or
+  `@kody/github2` is a different package and is left alone.
+- `leftover_origin_references` in the fork result lists lines that still name
+  the origin package after the rewrite (`file`, `line`, `snippet`). The scan
+  recognizes the spellings above plus any number of backslashes and `\u0040`,
+  `\x40`, `\u002f`, and `\x2f` escapes. It also lists escaped or encoded
+  references to the origin scope when the fork changes scope. It is a text scan,
+  not a complete one: it does not see HTML entities, double URL encoding, or a
+  name built from parts at run time. The fork still succeeds. Review each line
+  and change it where it should follow your fork. The list is empty when nothing
+  is found and holds at most 50 entries. The one-click install prompt names the
+  first 10 as `file:line` and says how many more there are; the response carries
+  the full list.
 - **No saved package row is created**, so nothing runs yet — no imports, jobs,
   subscriptions, or package app. Lookups that need a saved package
   (`packageGet`, `packageGetGitRemote`) name the pending fork and point at
   `repoOpenSession` with its `source_id`. After the first publish, those lookups
   work with the `package_id` and name.
 
-The fork result lists **cross-scope references** that can never resolve across
-user scopes:
+The fork's **cross-scope scan** checks the files loaded during preparation. If
+the storage copy uses a different revision, the scan can miss references present
+only in the copy. Check the fork itself before publishing. The scan looks for:
 
-- static `kody:@originuser/...` imports
-- `package.json#kody.dependencies` entries pointing at other users' scopes
+- `kody:@scope/` text matches outside the fork's scope, including in docs
+- `package.json#kody.dependencies` entries pointing at another scope
 
 The capability also returns optional **`serverTiming`** entries
 (`{ name, durationMs }`), the same shape as execute. They are request-scoped
@@ -396,10 +425,11 @@ Use the MCP `community` domain:
 - `communitySearch` — search active listings (`sort: "newest"` for last
   published first; optional `category` to browse one listing category)
 - `communityGet` — fetch one listing's metadata and aggregates (including owner
-  profile linkage when the owner is public)
-- `communityFork` — copy HEAD into your account (inert until published).
-  Omitting a name uses the listing leaf, or the next free `leaf-N` when that
-  leaf is already taken by an unrelated package.
+  profile linkage when the owner is public). Share the returned `public_url`: it
+  uses the owner and package slug when available, or the listing ID.
+- `communityFork` — [copy the listing's source](#forking-a-listing) into your
+  account as an inert fork. Omitting a name uses the listing leaf, or the next
+  free `leaf-N` when that leaf is already taken by an unrelated package.
 - `communityForkAdopt` — return the website link where you adopt a reviewed
   fork, granting it self-authored-like secret read/use access (see
   [Secrets and host approval](./secrets-and-values.md)); it never adopts

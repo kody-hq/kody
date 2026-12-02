@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { useEffect, useRef, type ComponentProps, type Ref } from 'react'
+import { useCallback, type ComponentProps, type Ref } from 'react'
 import { useFieldControl } from './field.tsx'
 import { colors, radius } from '#universal/styles/tokens.ts'
 import { choiceControlCss } from '#universal/styles/style-primitives.ts'
@@ -13,14 +13,16 @@ export type CheckboxProps = Omit<
 }
 
 export function Checkbox({ checked, ref, ...props }: CheckboxProps) {
-	const innerRef = useRef<HTMLInputElement>(null)
-	useEffect(() => {
-		if (innerRef.current) innerRef.current.indeterminate = checked === 'mixed'
-	}, [checked])
+	const syncIndeterminate = useCallback(
+		(node: HTMLInputElement | null) => {
+			if (node) node.indeterminate = checked === 'mixed'
+		},
+		[checked],
+	)
 	const fieldProps = useFieldControl(props)
 	return (
 		<input
-			ref={mergeRefs(innerRef, ref)}
+			ref={mergeRefs(syncIndeterminate, ref)}
 			type="checkbox"
 			css={choiceControlCss}
 			checked={checked === undefined ? undefined : checked === true}
@@ -43,14 +45,18 @@ export type SwitchProps = Omit<
 	ComponentProps<'button'>,
 	'role' | 'type' | 'onChange' | 'value'
 > & {
-	checked: boolean
+	/** `mixed` marks a group switch where only some of its items are on. */
+	checked: boolean | 'mixed'
 	onCheckedChange: (checked: boolean) => void
 }
 
 /**
  * On/off toggle that applies immediately. Renders `role="switch"` on a
- * button, so Space and Enter toggle it. Give it an accessible name with
- * `aria-label`, `aria-labelledby`, or a `Field` label.
+ * button, so Space and Enter toggle it. A `mixed` switch renders
+ * `role="checkbox"` with `aria-checked="mixed"` (the switch role has no
+ * mixed state), a centered thumb, and a half-filled track; activating it
+ * turns everything on. Give it an accessible name with `aria-label`,
+ * `aria-labelledby`, or a `Field` label.
  */
 export function Switch({
 	checked,
@@ -60,14 +66,15 @@ export function Switch({
 }: SwitchProps) {
 	const fieldProps = useFieldControl(props)
 	return (
+		// oxlint-disable-next-line kody-custom/prefer-shared-button -- switch primitive owns its element and track style
 		<button
 			type="button"
-			role="switch"
+			role={checked === 'mixed' ? 'checkbox' : 'switch'}
 			aria-checked={checked}
 			css={switchCss}
 			onClick={(event) => {
 				onClick?.(event)
-				if (!event.defaultPrevented) onCheckedChange(!checked)
+				if (!event.defaultPrevented) onCheckedChange(checked !== true)
 			}}
 			{...props}
 			{...fieldProps}
@@ -114,6 +121,14 @@ const switchCss = {
 	},
 	'&[aria-checked="true"]::after': {
 		transform: 'translateX(1.15rem)',
+		background: colors.primary,
+	},
+	'&[aria-checked="mixed"]': {
+		borderColor: colors.primary,
+		background: `linear-gradient(to right, ${colors.primarySoft} 50%, ${colors.surface} 50%)`,
+	},
+	'&[aria-checked="mixed"]::after': {
+		transform: 'translateX(0.575rem)',
 		background: colors.primary,
 	},
 	'&:disabled': {

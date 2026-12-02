@@ -109,9 +109,10 @@ choice, and email verification return to the same consent request. Every
 self-serve path requires choosing a permanent username before the account
 exists:
 
-- Password signup: the shared username field on `/signup` (prefilled from the
-  email local part as they type), with live availability, suggestions, and an
-  explicit permanence confirmation before create
+- Password signup: the shared username field on `/signup` (the person types it;
+  editing the email never fills, changes, or re-checks it), with live
+  availability, suggestions, and an explicit permanence confirmation before
+  create
 - Social signup: after the provider callback verifies the identity, the person
   lands on `/signup/choose-username` (same shared field). The verified provider
   identity is held in a short-lived signed `kody_oauth_pending` cookie (CSRF,
@@ -354,6 +355,11 @@ assistant features:
   reads `orgId` and fails closed without it. `personId` names the person the
   grant acts as; credential resolution still uses the grant subject `userId`.
   There is no feature flag.
+- [Org binding lookup](../../../packages/worker/src/orgs/repo.ts) resolves a
+  normalized slug to an active org where the person has a live membership or
+  qualifying grant. Callers resolving multiple slugs use
+  `loadOrgBindingsForSlugs`, which batches lookups within D1's parameter limit
+  and omits slugs with no binding.
 - **MCP requests**: `handleMcpRequest` in `packages/worker/src/mcp-auth.ts` is
   the single chokepoint for `/mcp`. After token validation it checks
   `users.email_verified_at` (via `isAccountEmailVerified`) and rejects
@@ -477,16 +483,28 @@ after the restore window is `hardPurgeSoftDeletedUser`
   `{ ok, softDeleted: true, restoreWindowDays: 30, userId, deletedAt, deletedOrgIds }`
   plus a `Set-Cookie` that destroys the session. It does not hard-delete rows or
   refund unused time. Prorated refunds run with the later hard purge.
+- Signing in to a soft-deleted account inside the restore window never issues a
+  session. Password login (`authenticateWebsite`), the provider callback, and
+  passkey verification each call `startAccountRecovery`
+  (`packages/worker/src/identity/account-recovery-operations.ts`), which sets
+  the 15-minute signed `kody_account_recovery` cookie
+  (`packages/worker/src/app/account-recovery-session.ts`) and clears any session
+  cookie. `/restore-account` shows the deletion date with "Restore my account"
+  and "Sign out". Restore calls `restoreUserAccount`, then issues the session,
+  or the `/verify` step when two-factor is on and the proof was not a passkey. A
+  provider proof can also release the deleted account to start a new one. A
+  wrong password still returns the generic 401.
 - After the 30-day restore window, the purge lane hard-deletes across the
-  surfaces below. While `SOFT_DELETE_PURGE_ENABLED` is not `true`, that lane
-  only lists soft-deleted candidates. The same lane also finishes legacy
-  deletions from the flow before soft delete: person rows left with
-  `deleting_at` set and `deleted_at` null after a cleanup step warned. Those
-  owners asked for a hard deletion and were never offered a restore window, so
-  they skip the window and the flag, and keep the lane's claim, six-hour retry
-  backoff, and `user.purge_failed` audit. The lane purges the personal org
-  graph, then re-runs `deleteUserAccount` on the fenced row; storage that is
-  already gone counts as done. The deletion is the same across:
+  surfaces below. Production sets `SOFT_DELETE_PURGE_ENABLED` to `true`. Where
+  it is not `true` (preview and test), that lane only lists soft-deleted
+  candidates. The same lane also finishes legacy deletions from the flow before
+  soft delete: person rows left with `deleting_at` set and `deleted_at` null
+  after a cleanup step warned. Those owners asked for a hard deletion and were
+  never offered a restore window, so they skip the window and the flag, and keep
+  the lane's claim, six-hour retry backoff, and `user.purge_failed` audit. The
+  lane re-runs `deleteUserAccount` on the fenced row, then purges the personal
+  org graph; storage that is already gone counts as done. The deletion is the
+  same across:
   - the user's active package workflow instances, terminated first so no step
     writes after the purge; if any termination fails, deletion stops before
     purging anything and keeps the account fenced so a retry can still find the
@@ -669,11 +687,12 @@ shared host does not clear sibling apps.
 - max age is the **remaining** lifetime of the `kody_session` that minted the
   handoff (7 days, or 30 days with remember-me), snapshotted into the token as
   `sessExp` and into the cookie as `expiresAt`. Browser `Max-Age` and a
-  server-side `expiresAt` check in `readPackageAppSession` both use that
-  instant, so the package-app cookie cannot outlive the parent session.
-  Remember-me renewal on the app origin does not extend an already-issued
-  package-app cookie; a later handoff mints a new snapshot. Tokens without
-  `sessExp` use a 12 hour lifetime from mint when the cookie is written.
+  [server-side `expiresAt` check](../../../packages/worker/src/app/package-app-session.ts)
+  both use that snapshot, not a live lookup of the parent session. Remember-me
+  renewal on the app origin does not extend an already-issued package-app
+  cookie; a later handoff mints a new snapshot. Tokens without `sessExp` use a
+  12-hour lifetime from
+  [handoff exchange](../../../packages/worker/src/app/package-app-handoff.ts).
 - signed with a **derived** secret,
   `sha256Base64Url('kody-package-app-session:v2:' + COOKIE_SECRET)`, so a value
   signed for this cookie can never verify as a `kody_session`

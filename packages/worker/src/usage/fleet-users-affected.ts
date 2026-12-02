@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
@@ -509,6 +510,7 @@ export function buildFleetUsersAffectedActorQuery(input: {
 	// defaults). Empty blob10 means Automation — count as one synthetic actor
 	// key so automation storms still register without inventing person ids.
 	// Analytics Engine SQL has no concat(); format() is its string builder.
+	// Permanent: stored data or clients from before this change still exist.
 	return `
 SELECT
 	if(blob10 = '', format('automation:{}', blob1), blob10) AS actor_id,
@@ -762,10 +764,18 @@ export async function refreshFleetUsersAffected(input: {
 	})
 
 	const previous = parseFleetUsersAffectedState(
-		await kv.get(fleetUsersAffectedKvKey, 'json').catch(() => null),
+		await kv.get(fleetUsersAffectedKvKey, 'json').catch((error: unknown) => {
+			reportHandledError('read-fleet-users-affected-state', error)
+			return null
+		}),
 	)
 	const history = parseFleetUsersAffectedHistory(
-		await kv.get(fleetUsersAffectedHistoryKvKey, 'json').catch(() => null),
+		await kv
+			.get(fleetUsersAffectedHistoryKvKey, 'json')
+			.catch((error: unknown) => {
+				reportHandledError('read-fleet-users-affected-history', error)
+				return null
+			}),
 	)
 
 	// Pending notify must replay the original incident payload before any new

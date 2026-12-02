@@ -92,6 +92,7 @@ export function wrapOutboundFetcherRecordingHosts(
 			if (hostname && hostname !== excluded) {
 				sink.add(hostname)
 			}
+			// oxlint-disable-next-line kody-custom/require-outbound-deadline -- Fetcher wrapper: forwards the caller's init and signal unchanged
 			return outbound.fetch(input, init)
 		},
 	} as Fetcher

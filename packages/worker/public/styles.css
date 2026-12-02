@@ -598,6 +598,26 @@ html.is-settled {
 	}
 }
 
+#main {
+	transition: opacity 200ms ease;
+}
+
+[data-route-pending] #main {
+	opacity: 0.6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	#main {
+		transition: none;
+	}
+}
+
+@keyframes stale-preview-dim {
+	to {
+		opacity: 0.5;
+	}
+}
+
 .visually-hidden {
 	position: absolute;
 	width: 1px;
@@ -733,6 +753,7 @@ html.is-settled {
    only fades the start edge once scrolled). */
 .landing-agents-row {
 	width: 100%;
+	margin-top: var(--spacing-md);
 }
 
 .landing-agents {
@@ -2342,28 +2363,7 @@ html.is-settled {
 }
 
 .landing-loop-toggle {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	gap: 0.45rem;
-	margin: 0;
-	padding: 0.45rem 0.7rem;
-	min-height: 2.25rem;
 	min-width: 3.5rem;
-	border: 1px solid var(--color-border);
-	border-radius: 0.625rem;
-	background: var(--color-surface);
-	color: var(--color-text);
-	font-size: 0.95rem;
-	line-height: 1;
-	cursor: pointer;
-}
-
-@supports (corner-shape: squircle) {
-	.landing-loop-toggle {
-		border-radius: 1.125rem;
-		corner-shape: squircle;
-	}
 }
 
 .landing-loop-toggle svg {
@@ -2383,22 +2383,6 @@ html.is-settled {
 	min-height: 2.25rem;
 	min-width: 3.5rem;
 	flex: 0 0 auto;
-}
-
-.landing-loop-toggle:hover,
-.landing-loop-toggle:focus-visible {
-	border-color: color-mix(
-		in oklab,
-		var(--color-primary) 45%,
-		var(--color-border)
-	);
-	background: color-mix(
-		in oklab,
-		var(--color-primary) 10%,
-		var(--color-surface)
-	);
-	color: var(--color-primary-text);
-	text-decoration: none;
 }
 
 .landing-loop-chat {
@@ -2761,46 +2745,10 @@ html.is-settled {
 		margin: 0 0 1rem;
 	}
 
-	html.js .landing-testimonials-nav-button {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 2.4rem;
-		height: 2.4rem;
-		margin: 0;
-		padding: 0;
-		border: 1px solid var(--color-border);
-		border-radius: 0.625rem;
-		background: var(--color-surface);
-		color: var(--color-text);
-		cursor: pointer;
-	}
-
-	@supports (corner-shape: squircle) {
-		html.js .landing-testimonials-nav-button {
-			border-radius: 1.125rem;
-			corner-shape: squircle;
-		}
-	}
-
 	html.js .landing-testimonials-nav-button svg {
 		display: block;
 		width: 1.15rem;
 		height: 1.15rem;
-	}
-
-	html.js .landing-testimonials-nav-button:hover,
-	html.js .landing-testimonials-nav-button:focus-visible {
-		border-color: color-mix(
-			in oklab,
-			var(--color-primary) 45%,
-			var(--color-border)
-		);
-		background: color-mix(
-			in oklab,
-			var(--color-primary) 10%,
-			var(--color-surface)
-		);
 	}
 }
 

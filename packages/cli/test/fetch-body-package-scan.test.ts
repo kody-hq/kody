@@ -74,3 +74,37 @@ test('follows imports from a .tsx entry with JSX', async () => {
 		},
 	)
 })
+
+test('skips a shared headers-only const and a browser script string', async () => {
+	await withTree(
+		{
+			'src/app.ts': [
+				"import { send } from './send.ts'",
+				"const escapeTicks = (text: string) => text.replace(/`/g, '\\\\x60')",
+				'const SCRIPT = `<script>',
+				"await fetch(record.url, { method: 'POST', body: new URLSearchParams(record.fields) })",
+				'</script>`',
+				"export default { async fetch() { await send(escapeTicks(SCRIPT)); return new Response('ok') } }",
+				'',
+			].join('\n'),
+			'src/send.ts': [
+				'const ROUTER_HEADERS = {',
+				"\tAuthorization: 'Bearer {{secret:router}}',",
+				"\t'x-kody-secret-resolution': 'headers-only',",
+				'}',
+				'export async function send(body: string) {',
+				"\tawait fetch('https://api.example.com', { method: 'POST', headers: ROUTER_HEADERS, body })",
+				"\treturn fetch('https://api.example.com', { method: 'POST', body })",
+				'}',
+				'',
+			].join('\n'),
+		},
+		async (root) => {
+			const hits = await findPackageFetchBodyWarnings({
+				entryPath: join(root, 'src/app.ts'),
+				packageRoot: root,
+			})
+			assert.deepEqual(hits, [{ path: 'src/send.ts', line: 7 }])
+		},
+	)
+})

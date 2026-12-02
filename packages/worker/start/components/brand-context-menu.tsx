@@ -2,9 +2,7 @@
 import type { CSSObject } from '@emotion/react'
 import {
 	useCallback,
-	useEffect,
 	useId,
-	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -21,7 +19,12 @@ import {
 	kodyMarkOutlinedSvgMarkup,
 } from '../brand/kody-mark-path.ts'
 import { kodyLogoOutlinedSvgMarkup } from '../brand/kody-logo.ts'
-import { colors, shadows, transitions } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	shadows,
+	transitions,
+	spacing,
+} from '#universal/styles/tokens.ts'
 import { hoverMq } from '#universal/styles/style-primitives.ts'
 
 type BrandContextMenuProps = {
@@ -297,128 +300,113 @@ export function BrandContextMenu({ children }: BrandContextMenuProps) {
 	// context would otherwise let later page content (charts, cards) paint
 	// over it. The top layer sits above every stacking context. Declared
 	// before the clamp below so the menu is open when it is measured.
-	useLayoutEffect(() => {
-		if (!open) return
-		const menu = menuRef.current
-		// Without the Popover API (Safari < 17) it stays a plain fixed menu.
-		if (!menu || typeof menu.showPopover !== 'function') return
-		if (isPopoverOpen(menu)) return
-		menu.showPopover()
-	}, [open])
 
 	// The menu is wider than the old text-only list; keep it inside the
 	// viewport when the pointer is near the right or bottom edge.
-	useLayoutEffect(() => {
-		if (!open) return
-		const menu = menuRef.current
-		if (!menu) return
-		const rect = menu.getBoundingClientRect()
-		const margin = 8
-		// innerWidth/innerHeight include classic scrollbars; the root's client
-		// box is the area the menu can actually show in.
-		const { clientWidth, clientHeight } = document.documentElement
-		const x = Math.max(
-			margin,
-			Math.min(coords.x, clientWidth - rect.width - margin),
-		)
-		const y = Math.max(
-			margin,
-			Math.min(coords.y, clientHeight - rect.height - margin),
-		)
-		if (x !== coords.x || y !== coords.y) setCoords({ x, y })
-	}, [open, coords])
 
-	useEffect(() => {
-		if (!open) return
-
-		function onPointerDown(event: PointerEvent) {
-			const target = event.target as Node | null
-			if (!target) return
-			if (menuRef.current?.contains(target)) return
-			if (rootRef.current?.contains(target) && event.button === 2) return
-			close()
-		}
-
-		function onKey(event: KeyboardEvent) {
-			if (event.key === 'Escape') {
-				event.preventDefault()
-				close({ restoreFocus: true })
-				return
-			}
-			const target = event.target
-			const focusInsideMenu =
-				target instanceof Node && Boolean(menuRef.current?.contains(target))
-			if (!focusInsideMenu) {
-				// Focus already left (for example after Tab): drop the menu so
-				// the document listener stops intercepting page controls.
+	const menuCallback = useCallback(
+		(node: HTMLDivElement | null) => {
+			menuRef.current = node
+			if (!node) return
+			showMenuPopover(node)
+			const rect = node.getBoundingClientRect()
+			const margin = 8
+			// innerWidth/innerHeight include classic scrollbars; the root's client
+			// box is the area the menu can actually show in.
+			const { clientWidth, clientHeight } = document.documentElement
+			const x = Math.max(
+				margin,
+				Math.min(coords.x, clientWidth - rect.width - margin),
+			)
+			const y = Math.max(
+				margin,
+				Math.min(coords.y, clientHeight - rect.height - margin),
+			)
+			if (x !== coords.x || y !== coords.y) setCoords({ x, y })
+			function onPointerDown(event: PointerEvent) {
+				const target = event.target as Node | null
+				if (!target) return
+				if (menuRef.current?.contains(target)) return
+				if (rootRef.current?.contains(target) && event.button === 2) return
 				close()
-				return
 			}
-			if (event.key === 'Tab') {
-				// Let Tab move focus, then close so later keys are not stolen.
+
+			function onKey(event: KeyboardEvent) {
+				if (event.key === 'Escape') {
+					event.preventDefault()
+					close({ restoreFocus: true })
+					return
+				}
+				const target = event.target
+				const focusInsideMenu =
+					target instanceof Node && Boolean(menuRef.current?.contains(target))
+				if (!focusInsideMenu) {
+					// Focus already left (for example after Tab): drop the menu so
+					// the document listener stops intercepting page controls.
+					close()
+					return
+				}
+				if (event.key === 'Tab') {
+					// Let Tab move focus, then close so later keys are not stolen.
+					close()
+					return
+				}
+				if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
+					event.preventDefault()
+					setActiveIndex((index) => (index + 1) % items.length)
+					return
+				}
+				if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+					event.preventDefault()
+					setActiveIndex((index) => (index - 1 + items.length) % items.length)
+					return
+				}
+				if (event.key === 'Home') {
+					event.preventDefault()
+					setActiveIndex(0)
+					return
+				}
+				if (event.key === 'End') {
+					event.preventDefault()
+					setActiveIndex(items.length - 1)
+					return
+				}
+				if (event.key === 'Enter' || event.key === ' ') {
+					event.preventDefault()
+					const item = items[activeIndex]
+					if (!item) return
+					void activate(item)
+				}
+			}
+
+			function onFocusOut(event: FocusEvent) {
+				const next = event.relatedTarget
+				if (next instanceof Node && menuRef.current?.contains(next)) return
 				close()
-				return
 			}
-			if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
-				event.preventDefault()
-				setActiveIndex((index) => (index + 1) % items.length)
-				return
-			}
-			if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
-				event.preventDefault()
-				setActiveIndex((index) => (index - 1 + items.length) % items.length)
-				return
-			}
-			if (event.key === 'Home') {
-				event.preventDefault()
-				setActiveIndex(0)
-				return
-			}
-			if (event.key === 'End') {
-				event.preventDefault()
-				setActiveIndex(items.length - 1)
-				return
-			}
-			if (event.key === 'Enter' || event.key === ' ') {
-				event.preventDefault()
-				const item = items[activeIndex]
-				if (!item) return
-				void activate(item)
-			}
-		}
 
-		function onFocusOut(event: FocusEvent) {
-			const next = event.relatedTarget
-			if (next instanceof Node && menuRef.current?.contains(next)) return
-			close()
-		}
+			// Native context menus dismiss on resize; do the same so the menu
+			// never sits outside a viewport that shrank under it.
+			function onResize() {
+				close()
+			}
 
-		// Native context menus dismiss on resize; do the same so the menu
-		// never sits outside a viewport that shrank under it.
-		function onResize() {
-			close()
-		}
-
-		document.addEventListener('pointerdown', onPointerDown, true)
-		document.addEventListener('keydown', onKey, true)
-		window.addEventListener('resize', onResize)
-		menuRef.current?.addEventListener('focusout', onFocusOut)
-		const menuNode = menuRef.current
-		return () => {
-			document.removeEventListener('pointerdown', onPointerDown, true)
-			document.removeEventListener('keydown', onKey, true)
-			window.removeEventListener('resize', onResize)
-			menuNode?.removeEventListener('focusout', onFocusOut)
-		}
-	}, [open, activeIndex, close, items, activate])
-
-	useEffect(() => {
-		if (!open) return
-		const active = menuRef.current?.querySelector<HTMLElement>(
-			`[data-menu-index="${activeIndex}"]`,
-		)
-		active?.focus()
-	}, [open, activeIndex])
+			document.addEventListener('pointerdown', onPointerDown, true)
+			document.addEventListener('keydown', onKey, true)
+			window.addEventListener('resize', onResize)
+			node.addEventListener('focusout', onFocusOut)
+			node
+				.querySelector<HTMLElement>(`[data-menu-index="${activeIndex}"]`)
+				?.focus()
+			return () => {
+				document.removeEventListener('pointerdown', onPointerDown, true)
+				document.removeEventListener('keydown', onKey, true)
+				window.removeEventListener('resize', onResize)
+				node.removeEventListener('focusout', onFocusOut)
+			}
+		},
+		[coords, activeIndex, close, items, activate],
+	)
 
 	return (
 		<div
@@ -430,7 +418,7 @@ export function BrandContextMenu({ children }: BrandContextMenuProps) {
 			{children}
 			{open ? (
 				<div
-					ref={menuRef}
+					ref={menuCallback}
 					id={menuId}
 					// Hand-built on purpose: opens from the keyboard and lays
 					// download rows out as a grid, which the shared Menu does not.
@@ -442,6 +430,7 @@ export function BrandContextMenu({ children }: BrandContextMenuProps) {
 					style={{ left: coords.x, top: coords.y }}
 				>
 					{copyItems.map((item) => (
+						// oxlint-disable-next-line kody-custom/prefer-shared-button -- menu item owned by the context menu
 						<button key={item.id} {...itemProps(item)} css={textItemCss}>
 							{item.label}
 						</button>
@@ -449,6 +438,7 @@ export function BrandContextMenu({ children }: BrandContextMenuProps) {
 					<div role="separator" css={separatorCss} />
 					{variantItems.map(({ variant, format, row, chip }) => (
 						<div key={variant.id} css={variantRowCss}>
+							{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- menu item owned by the context menu */}
 							<button
 								{...itemProps(row)}
 								aria-label={row.label}
@@ -466,6 +456,7 @@ export function BrandContextMenu({ children }: BrandContextMenuProps) {
 								</span>
 							</button>
 							{chip ? (
+								// oxlint-disable-next-line kody-custom/prefer-shared-button -- menu item owned by the context menu
 								<button
 									{...itemProps(chip)}
 									aria-label={chip.label}
@@ -479,6 +470,7 @@ export function BrandContextMenu({ children }: BrandContextMenuProps) {
 						</div>
 					))}
 					<div role="separator" css={separatorCss} />
+					{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- menu item owned by the context menu */}
 					<button {...itemProps(guideItem)} css={textItemCss}>
 						{guideItem.label}
 					</button>
@@ -496,7 +488,7 @@ const menuCss: CSSObject = {
 	inset: 'auto',
 	width: 'min(21rem, calc(100vw - 1rem))',
 	margin: 0,
-	padding: '0.35rem',
+	padding: spacing.xs,
 	// Only rendered while open, and shown before paint, so a base `display`
 	// never exposes a closed popover; it also keeps the non-popover fallback.
 	display: 'grid',
@@ -542,12 +534,12 @@ const textItemCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
 	minHeight: '2.25rem',
-	padding: '0 0.75rem',
+	padding: `0 ${spacing.md}`,
 }
 
 const separatorCss: CSSObject = {
 	height: '1px',
-	margin: '0.3rem 0.5rem',
+	margin: `${spacing.xs} ${spacing.sm}`,
 	backgroundColor: colors.border,
 }
 
@@ -555,7 +547,7 @@ const variantRowCss: CSSObject = {
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1fr) auto',
 	alignItems: 'center',
-	gap: '0.25rem',
+	gap: spacing.xs,
 }
 
 const variantItemCss: CSSObject = {
@@ -563,9 +555,9 @@ const variantItemCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
 	justifyContent: 'space-between',
-	gap: '0.75rem',
+	gap: spacing.md,
 	minHeight: '3rem',
-	padding: '0.35rem 0.5rem 0.35rem 0.75rem',
+	padding: `${spacing.xs} ${spacing.sm} ${spacing.xs} ${spacing.md}`,
 }
 
 const variantLabelCss: CSSObject = {
@@ -590,8 +582,8 @@ const plateCss: CSSObject = {
 }
 
 const plateShapeCss: Record<BrandVariant['shape'], CSSObject> = {
-	logo: { padding: '0 0.85rem', borderRadius: '999px' },
-	mark: { padding: '0 0.7rem', borderRadius: '999px' },
+	logo: { padding: `0 ${spacing.md}`, borderRadius: '999px' },
+	mark: { padding: `0 ${spacing.sm}`, borderRadius: '999px' },
 	tile: {
 		width: '2.25rem',
 		borderRadius: '9px',
@@ -603,7 +595,7 @@ const chipCss: CSSObject = {
 	...baseItemCss,
 	minWidth: '2.75rem',
 	height: '2rem',
-	padding: '0 0.5rem',
+	padding: `0 ${spacing.sm}`,
 	textAlign: 'center',
 	font: '600 0.7rem/1 ui-monospace, "SF Mono", Menlo, monospace',
 	letterSpacing: '0.06em',
@@ -613,4 +605,10 @@ const chipCss: CSSObject = {
 
 const chipSpacerCss: CSSObject = {
 	minWidth: '2.75rem',
+}
+
+// Without the Popover API (Safari < 17) it stays a plain fixed menu.
+function showMenuPopover(menu: HTMLDivElement) {
+	if (typeof menu.showPopover !== 'function' || isPopoverOpen(menu)) return
+	menu.showPopover()
 }

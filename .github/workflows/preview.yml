@@ -78,7 +78,8 @@ jobs:
         ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
           startsWith(github.event.label.name, 'preview-flag:') ||
           startsWith(github.event.label.name, 'preview-plan:') ||
-          startsWith(github.event.label.name, 'preview-seed:'))) ||
+          startsWith(github.event.label.name, 'preview-seed:') ||
+          github.event.label.name == 'preview-vectorize-split')) ||
       (github.event_name == 'workflow_dispatch' &&
         inputs.action == 'deploy')
     steps:
@@ -175,9 +176,13 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           APP_WORKER_NAME: ${{ steps.names.outputs.worker_name }}
+          # Decision 0047: the label deploys this preview with the Vectorize split on.
+          PREVIEW_VECTORIZE_LAYOUT:
+            ${{ contains(github.event.pull_request.labels.*.name,
+            'preview-vectorize-split') && 'split' || '' }}
         run: |
           set -euo pipefail
-          node tools/ci/preview-resources.ts ensure --worker-name "$APP_WORKER_NAME" --out-config packages/worker/wrangler-preview.generated.json | tee -a "$GITHUB_OUTPUT"
+          node tools/ci/preview-resources.ts ensure --worker-name "$APP_WORKER_NAME" --out-config packages/worker/wrangler-preview.generated.json --record-created "$RUNNER_TEMP/preview-created-resources.json" | tee -a "$GITHUB_OUTPUT"
 
       # Package runtime worker (ADR 0016) and platform Durable Object worker
       # (ADR 0034). Share the preview data plane, so configs derive resource
@@ -704,6 +709,12 @@ jobs:
           echo "::add-mask::$PREVIEW_COOKIE_SECRET"
           extra_args+=(--set "COOKIE_SECRET=$PREVIEW_COOKIE_SECRET")
 
+          # Fresh VAPID key per deploy for browser web push. Browsers
+          # resubscribe from the Notifications page when the key changes.
+          PREVIEW_VAPID_PRIVATE_KEY="$(openssl rand 32 | basenc --base64url | tr -d '=')"
+          echo "::add-mask::$PREVIEW_VAPID_PRIVATE_KEY"
+          extra_args+=(--set "VAPID_PRIVATE_KEY=$PREVIEW_VAPID_PRIVATE_KEY")
+
           # Origin-only maintenance secret for this deploy's builtin
           # capability reindex into the preview's own Vectorize index, fresh
           # per deploy.
@@ -745,6 +756,7 @@ jobs:
           npm run sentry:upload-sourcemaps
 
       - name: 🌱 Seed preview test data
+        id: seed
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -785,9 +797,20 @@ jobs:
           if [ -n "$team_org" ]; then
             team_args+=(--team-org "$team_org")
           fi
+          echo "first_party_packages=$(node tools/preview-seed-flags.ts --labels "$labels_json" --first-party-packages)" >> "$GITHUB_OUTPUT"
+          extra_emails_text="$(node tools/preview-seed-flags.ts --labels "$labels_json" --extra-emails)"
+          extra_args=()
+          if [ -n "$extra_emails_text" ]; then
+            while IFS= read -r email; do
+              if [ -n "$email" ]; then
+                extra_args+=(--extra-email "$email")
+              fi
+            done <<< "$extra_emails_text"
+          fi
           # Always a second non-admin account; the team org (seed user Owner,
           # second account Member, one team) only with preview-seed:team-org.
-          node tools/seed-test-data.ts --remote --config "$WRANGLER_CONFIG" --email me@kentcdodds.com --password ilikecode --member-email preview-member@example.com --plan "$seed_plan" "${team_args[@]}" "${flag_args[@]}"
+          # Every preview also seeds one account per execution context e2e runner.
+          node tools/seed-test-data.ts --remote --config "$WRANGLER_CONFIG" --email me@kentcdodds.com --password ilikecode --member-email preview-member@example.com --plan "$seed_plan" "${team_args[@]}" "${extra_args[@]}" "${flag_args[@]}"
 
       - name: 🩺 Healthcheck (preview)
         shell: bash
@@ -1193,10 +1216,20 @@ jobs:
               });
             }
 
+      # Last, so a failed install (preview-seed:first-party-packages) leaves
+      # the healthy preview, its summary and its PR comment in place.
+      - name: 📦 Install first-party packages
+        if: steps.seed.outputs.first_party_packages == 'true'
+        env:
+          PREVIEW_ORIGIN: ${{ steps.deploy_preview.outputs.url }}
+        run: node tools/preview-seed-first-party-packages.ts
+
       # A failed PR preview still holds Workers (and their Durable Object
       # namespaces), D1, KV, and R2 until the PR closes, which can keep the
-      # account at its Durable Object namespace cap (#3396). The next push
-      # re-creates everything. Branch previews (workflow_dispatch) keep their
+      # account at its Durable Object namespace cap (#3396). Cleanup deletes
+      # only what this run's ensure created (--only-created), so a failed
+      # redeploy never removes resources an earlier deploy left serving. The
+      # next push re-creates everything. Branch previews (workflow_dispatch) keep their
       # state so a migration rehearsal can inspect or restore it. A preview
       # that passed its healthchecks stays up even if a later step fails.
       - name: 🧹 Clean up preview resources after a failed deploy
@@ -1210,7 +1243,7 @@ jobs:
           APP_WORKER_NAME: ${{ steps.names.outputs.worker_name }}
         run: |
           set -euo pipefail
-          node tools/ci/preview-resources.ts cleanup --worker-name "$APP_WORKER_NAME"
+          node tools/ci/preview-resources.ts cleanup --worker-name "$APP_WORKER_NAME" --only-created "$RUNNER_TEMP/preview-created-resources.json"
 
   execution_context_e2e:
     # Real `kody daemon` on Ubuntu, macOS, and Windows against this preview

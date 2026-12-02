@@ -1,6 +1,9 @@
 /** @jsxImportSource @emotion/react */
+import { appHotkeys } from '../commands/hotkeys.ts'
+import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { Button } from '../components/button.tsx'
 import { FileGlyph } from '../components/file-glyph.tsx'
+import { renderIcon } from '../components/icon.tsx'
 import { WorkspaceFileStatus } from './workspace-file-status.tsx'
 import { workspaceProse, workspaceMarkdownCss } from './workspace-prose.ts'
 import {
@@ -34,6 +37,7 @@ import {
 } from './workspace-packages.tsx'
 import { Combobox } from '../components/combobox.tsx'
 import { WorkspaceCreateMenu } from '../components/workspace-create-menu.tsx'
+import { useHydrated } from '../components/use-hydrated.ts'
 import { useWorkspaceUploads } from '../components/workspace-uploads.tsx'
 import { WorkspaceExplorerLayout } from '../components/workspace-explorer-layout.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
@@ -41,20 +45,24 @@ import { detectFileMediaType, fileViewerKind } from '#universal/file-viewers.ts'
 import {
 	lazy,
 	Suspense,
-	useEffect,
+	useCallback,
 	useEffectEvent,
-	useLayoutEffect,
 	useRef,
 	useState,
 	type ReactNode,
 	type RefObject,
 } from 'react'
+import {
+	useExternalInstanceSync,
+	useLayoutMeasure,
+	useResourceLifetime,
+} from '../lib/primitives.ts'
 import { isNotFound, useBlocker, useRouter } from '@tanstack/react-router'
 import { loadWorkspaceRepoFiles } from '#start/server/package-files'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-	type loadFilesPage,
+	loadFilesPage,
 	saveFile,
 	manageWorkspaceFile,
 	readFileRevision,
@@ -85,11 +93,13 @@ import {
 	type ContextAction,
 } from '../components/context-menu-surface.tsx'
 import { FileActionDialog } from './file-action-dialog.tsx'
+const FileStorageSettings = lazy(() => import('./file-storage-settings.tsx'))
 const FilePermissionsPanel = lazy(() => import('./file-permissions-panel.tsx'))
 import { HtmlPreview } from './file-viewers/html-file-viewer.tsx'
 import { CsvPreview } from './file-viewers/csv-file-viewer.tsx'
 import { FileViewer } from './file-viewers/file-viewer.tsx'
 import { fileAssetUrl } from '#universal/file-assets.ts'
+import { fileStorageQuotaError } from '#universal/file-storage.ts'
 const CollaborativeFileView = lazy(
 	() => import('./collaborative-file-view.tsx'),
 )
@@ -120,7 +130,7 @@ const compactHeight = {
 }
 const compactControl = {
 	...compactHeight,
-	padding: '3px 9px',
+	padding: `${spacing.xs} ${spacing.sm}`,
 	...getSquircleCss('xs'),
 	fontSize: typography.fontSize.xs,
 }
@@ -137,13 +147,7 @@ const primary = { ...compactControl }
 const hover = `color-mix(in srgb, ${colors.text} 7%, transparent)`
 
 const iconPaths = {
-	search: 'M10.5 10.5 14 14M12 7a5 5 0 1 1-10 0 5 5 0 0 1 10 0Z',
-	back: 'm9.5 3.5-4.5 4.5 4.5 4.5M5 8h8',
-	add: 'M8 3v10M3 8h10',
 	upload: 'M8 11V2.5m-3 3 3-3 3 3M3 10v3.5h10V10',
-	more: 'M3 8h.1M8 8h.1M13 8h.1',
-	right: 'm6 4 4 4-4 4',
-	down: 'm4 6 4 4 4-4',
 	open: 'M9 3h4v4m0-4L7 9m5 0v4H3V4h4',
 }
 
@@ -156,7 +160,7 @@ function WorkspaceIcon({ name }: { name: keyof typeof iconPaths }) {
 			viewBox="0 0 16 16"
 			fill="none"
 			stroke="currentColor"
-			strokeWidth={name === 'more' ? 2 : 1.35}
+			strokeWidth="1.35"
 			strokeLinecap="round"
 			strokeLinejoin="round"
 		>
@@ -182,7 +186,7 @@ const menuCss = {
 	background: colors.surface,
 	border: `1px solid ${colors.border}`,
 	borderRadius: 7,
-	padding: 4,
+	padding: spacing.xs,
 	boxShadow: '0 8px 24px #0002',
 	display: 'grid',
 	'& > button, & > a': {
@@ -208,7 +212,7 @@ const sourceCss = {
 	width: '100%',
 	minHeight: '55vh',
 	resize: 'vertical' as const,
-	padding: '12px 16px',
+	padding: `${spacing.md} ${spacing.md}`,
 	border: 0,
 	borderRadius: 5,
 	background: colors.surface,
@@ -253,6 +257,7 @@ export function FilesPage({
 	onToggleBranch: (id: string) => void
 }) {
 	const uploads = useWorkspaceUploads()
+	const hydrated = useHydrated()
 	const columnFocusHandoff = useRef<string | null>(null)
 	const finderHover = useState(true)
 	const fileSurface = useRef<HTMLElement>(null)
@@ -262,6 +267,32 @@ export function FilesPage({
 	const [dropTarget, setDropTarget] = useState<string | null>(null)
 	const dragDepth = useRef(0)
 	const [explorerVisible, setExplorerVisible] = useState(true)
+	const [storageOpen, setStorageOpen] = useState(false)
+	const queryClient = useQueryClient()
+	const storageUsage = useQuery({
+		queryKey: ['file-storage-usage', data.orgSlug],
+		queryFn: async () =>
+			(await loadFilesPage({ data: { orgSlug: data.orgSlug } })).storage,
+		initialData: data.storage,
+		enabled: false,
+	})
+	useExternalInstanceSync(() => {
+		queryClient.setQueryData(['file-storage-usage', data.orgSlug], data.storage)
+	}, [queryClient, data.orgSlug, data.storage])
+	const { includedBytes, usedBytes, external } = storageUsage.data
+	const storageFull =
+		!external &&
+		includedBytes > 0 &&
+		usedBytes !== null &&
+		usedBytes >= includedBytes
+	const formatStorage = (bytes: number) => {
+		const mebibytes = bytes / (1024 * 1024)
+		return mebibytes > 0 && mebibytes < 0.01
+			? '<0.01'
+			: new Intl.NumberFormat('en', { maximumFractionDigits: 2 }).format(
+					mebibytes,
+				)
+	}
 	const selected = data.selected
 	const canCreateIn = (id?: string) =>
 		id
@@ -280,15 +311,25 @@ export function FilesPage({
 		data.orgSlug,
 		!embedded && ((packagesExpanded && explorerVisible) || showPackages),
 	)
-	const explorer = useRef<HTMLElement>(null)
-	useLayoutEffect(() => {
-		explorer.current
-			?.querySelector<HTMLElement>('[aria-current="page"]')
-			?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-	}, [selected?.file.id, selected?.file.parentId, selected?.file.name])
+	const explorer = useCallback(
+		(node: HTMLElement | null) => {
+			// Only the explorer's own scroller moves. scrollIntoView also scrolls
+			// the window whenever the explorer is not fully on screen.
+			const box = node?.parentElement
+			const row = node
+				?.querySelector<HTMLElement>('[aria-current="page"]')
+				?.getBoundingClientRect()
+			if (!box || !row) return
+			const view = box.getBoundingClientRect()
+			if (row.top < view.top) box.scrollTop += row.top - view.top
+			else if (row.bottom > view.bottom)
+				box.scrollTop += row.bottom - view.bottom
+		},
+		// oxlint-disable-next-line react/exhaustive-deps -- a new selection scrolls its explorer row into view
+		[selected?.file.id, selected?.file.parentId, selected?.file.name],
+	)
 	const binary = selected?.file.encoding === 'base64'
 	const router = useRouter()
-	const queryClient = useQueryClient()
 	const [name, setName] = useState(
 		initialPage || initialDirectory ? '' : 'Untitled.md',
 	)
@@ -326,6 +367,18 @@ export function FilesPage({
 	const uploadInput = useRef<HTMLInputElement>(null)
 	const replacementInput = useRef<HTMLInputElement>(null)
 	const [message, setMessage] = useState('')
+	const quotaError = message.includes(fileStorageQuotaError)
+	const storageBlocked =
+		quotaError ||
+		(!external && (storageFull || !data.writes_enabled)) ||
+		uploads.jobs.some(
+			(job) =>
+				job.org === data.orgSlug &&
+				job.status === 'failed' &&
+				job.error?.includes(fileStorageQuotaError),
+		)
+	const showStorageRecovery =
+		data.canManageStorage && (embedded ? quotaError : storageBlocked)
 	const [preview, setPreview] = useState(
 		fileViewerKind(
 			selected?.file.name ?? '',
@@ -404,7 +457,7 @@ export function FilesPage({
 		!(selected?.file.collaboration && !data.collaborationEnabled) &&
 		(creating ? canCreateIn(parentId) : selected?.access.write)
 	const latestDraft = useRef(draft)
-	useLayoutEffect(() => {
+	useLayoutMeasure(() => {
 		latestDraft.current = draft
 	}, [draft])
 	useBlocker({
@@ -520,16 +573,21 @@ export function FilesPage({
 	const saveLatest = useEffectEvent(() => {
 		void save()
 	})
-	useEffect(() => {
-		if (!autoSave || !dirty || busy || message) return
+	useResourceLifetime(() => {
+		if (!autoSave || !dirty || busy || message) return () => {}
 		const timer = window.setTimeout(saveLatest, 900)
 		return () => window.clearTimeout(timer)
+		// oxlint-disable-next-line react/exhaustive-deps -- each edit restarts the autosave delay
 	}, [autoSave, dirty, draft, name, busy, message, base])
 
-	useEffect(() => {
-		if (!pendingTitle || busy || !selected) return
+	const renameToPendingTitle = useEffectEvent((title: string) => {
+		if (!selected) return
 		setPendingTitle(null)
-		void manage(selected.file, 'rename', { name: pendingTitle })
+		void manage(selected.file, 'rename', { name: title })
+	})
+	useExternalInstanceSync(() => {
+		if (!pendingTitle || busy) return
+		renameToPendingTitle(pendingTitle)
 	}, [pendingTitle, busy])
 
 	async function manage(
@@ -637,7 +695,7 @@ export function FilesPage({
 		zone?.setAttribute('data-upload-over', '')
 		activeDropZone.current = zone
 	}
-	useEffect(
+	useResourceLifetime(
 		() => () => activeDropZone.current?.removeAttribute('data-upload-over'),
 		[],
 	)
@@ -661,7 +719,7 @@ export function FilesPage({
 			if (replacementInput.current) replacementInput.current.value = ''
 		}
 	}
-	useEffect(() => {
+	const embedCompletedUploads = useEffectEvent(() => {
 		if (!selected || !isPage || !editable || historical) return
 		const completed = uploads.jobs.filter(
 			(job) =>
@@ -692,6 +750,10 @@ export function FilesPage({
 			])
 		})
 		uploads.consumeEmbeds(completed.map((job) => job.id))
+	})
+	useExternalInstanceSync(() => {
+		embedCompletedUploads()
+		// oxlint-disable-next-line react/exhaustive-deps -- new uploads or page state can complete an embed
 	}, [
 		uploads.jobs,
 		data.files,
@@ -779,6 +841,9 @@ export function FilesPage({
 		)
 	}
 	function contextActions(target: Element): ContextAction[] | undefined {
+		// A file kept on screen while the next one loads is not the selected
+		// file, so no action here would mean what the reader sees.
+		if (target.closest('[data-stale-preview]')) return
 		if (target.closest('[data-package-item]')) return
 		if (target.closest('[data-system-directory]'))
 			return [
@@ -971,19 +1036,14 @@ export function FilesPage({
 	}
 
 	useHotkey(
-		'Mod+S',
+		appHotkeys['editor.save'],
 		() => {
-			if (dirty) void save()
+			if (dirty && !busy) void save()
 		},
-		{
-			target: fileSurface,
-			enabled: isPage && !!editable,
-			ignoreInputs: false,
-			meta: { name: 'Save page' },
-		},
+		{ target: fileSurface, enabled: !!editable, ignoreInputs: false },
 	)
 	useHotkey(
-		'Escape',
+		appHotkeys['files.parent'],
 		(event) => {
 			if (
 				event.defaultPrevented ||
@@ -1040,7 +1100,7 @@ export function FilesPage({
 					<span
 						css={{
 							display: 'inline-flex',
-							marginInlineEnd: 10,
+							marginInlineEnd: spacing.sm,
 							verticalAlign: 'middle',
 							'& svg': { width: 25, height: 25 },
 						}}
@@ -1172,6 +1232,7 @@ export function FilesPage({
 					flexDirection: 'column',
 				}}
 			>
+				<ShortcutContext id="files" />
 				{dropTarget !== null && (
 					<div
 						role="status"
@@ -1186,10 +1247,10 @@ export function FilesPage({
 							boxSizing: 'border-box',
 							border: `1px solid ${dropTarget ? colors.primary : colors.border}`,
 							borderRadius: 8,
-							padding: '10px 14px',
+							padding: `${spacing.sm} ${spacing.md}`,
 							display: 'flex',
 							alignItems: 'center',
-							gap: 8,
+							gap: spacing.sm,
 							background: colors.surface,
 							color: dropTarget ? colors.text : colors.textMuted,
 							boxShadow: '0 4px 16px #0002',
@@ -1217,10 +1278,58 @@ export function FilesPage({
 					}}
 				/>
 				{message && !selected && !creating && <p role="status">{message}</p>}
-				{!data.writes_enabled && (
-					<p role="status">
-						File storage is not enabled for this workspace yet.
-					</p>
+				{!showPackages && (!embedded || showStorageRecovery) && (
+					<div
+						css={{
+							display: 'flex',
+							flexWrap: 'wrap',
+							gap: spacing.sm,
+							alignItems: 'center',
+							padding: `${spacing.sm} ${spacing.md}`,
+							fontSize: 13,
+							color: colors.textMuted,
+						}}
+					>
+						{!embedded && (
+							<>
+								{usedBytes !== null && (
+									<span role="status">
+										{formatStorage(usedBytes)} of {formatStorage(includedBytes)}{' '}
+										MiB included storage used
+									</span>
+								)}
+								{external && <span>· New revisions use your bucket</span>}
+								{storageFull && (
+									<span role="status">Included storage is full.</span>
+								)}
+								{!data.writes_enabled && (
+									<span role="status">File storage is unavailable.</span>
+								)}
+							</>
+						)}
+						{showStorageRecovery && (
+							<Button
+								variant="secondary"
+								size="sm"
+								type="button"
+
+								disabled={!hydrated}
+								onClick={() => setStorageOpen(true)}
+							>
+								Connect a bucket
+							</Button>
+						)}
+					</div>
+				)}
+				{storageOpen && (
+					<Suspense
+						fallback={<LoadingIndicator label="Opening storage settings" />}
+					>
+						<FileStorageSettings
+							orgSlug={data.orgSlug}
+							onClose={() => setStorageOpen(false)}
+						/>
+					</Suspense>
 				)}
 				<WorkspaceExplorerLayout
 					browsing={
@@ -1234,7 +1343,7 @@ export function FilesPage({
 								css={{
 									...row,
 									justifyContent: 'space-between',
-									marginBottom: 9,
+									marginBottom: spacing.sm,
 									padding: '2px 1px',
 								}}
 							>
@@ -1252,8 +1361,8 @@ export function FilesPage({
 											alignItems: 'center',
 											whiteSpace: 'nowrap',
 											width: 'auto',
-											gap: 6,
-											paddingInline: 6,
+											gap: spacing.sm,
+											paddingInline: spacing.sm,
 											fontSize: 13,
 											textDecoration: 'none',
 										},
@@ -1290,7 +1399,7 @@ export function FilesPage({
 									},
 								}}
 							>
-								<WorkspaceIcon name="search" />
+								{renderIcon('search', { size: '16px' })}
 								<Input
 									ref={explorerSearch}
 									role="searchbox"
@@ -1298,7 +1407,7 @@ export function FilesPage({
 									css={{
 										minHeight: 28,
 										fontSize: typography.fontSize.xs,
-										padding: '4px 30px 4px 26px',
+										padding: `${spacing.xs} ${spacing.xl} ${spacing.xs} ${spacing.lg}`,
 										borderColor: 'transparent',
 										background: hover,
 									}}
@@ -1332,18 +1441,7 @@ export function FilesPage({
 											explorerSearch.current?.focus()
 										}}
 									>
-										<svg
-											aria-hidden="true"
-											width="14"
-											height="14"
-											viewBox="0 0 16 16"
-											fill="none"
-											stroke="currentColor"
-											strokeWidth="1.5"
-											strokeLinecap="round"
-										>
-											<path d="m4 4 8 8m0-8-8 8" />
-										</svg>
+										{renderIcon('close', { size: '14px' })}
 									</Button>
 								)}
 							</div>
@@ -1372,9 +1470,12 @@ export function FilesPage({
 											aria-expanded={packagesExpanded}
 											onClick={() => setPackagesExpanded(!packagesExpanded)}
 										>
-											<WorkspaceIcon
-												name={packagesExpanded ? 'down' : 'right'}
-											/>
+											{renderIcon(
+												packagesExpanded ? 'chevron-down' : 'chevron-right',
+												{
+													size: '16px',
+												},
+											)}
 										</Button>
 										<SiteLink
 											href={packagesDirectoryHref(data.orgSlug)}
@@ -1403,9 +1504,9 @@ export function FilesPage({
 											css={{
 												display: 'flex',
 												alignItems: 'center',
-												gap: 7,
+												gap: spacing.sm,
 												flex: 1,
-												padding: '4px 4px 4px 0',
+												padding: `${spacing.xs} ${spacing.xs} ${spacing.xs} 0`,
 												fontSize: 12,
 												color: colors.text,
 												textDecoration: 'none',
@@ -1456,9 +1557,12 @@ export function FilesPage({
 													aria-expanded={!collapsed.has(file.id)}
 													onClick={() => onToggleBranch(file.id)}
 												>
-													<WorkspaceIcon
-														name={collapsed.has(file.id) ? 'right' : 'down'}
-													/>
+													{renderIcon(
+														collapsed.has(file.id)
+															? 'chevron-right'
+															: 'chevron-down',
+														{ size: '16px' },
+													)}
 												</Button>
 											) : (
 												<span css={{ width: 20, flexShrink: 0 }} />
@@ -1498,9 +1602,9 @@ export function FilesPage({
 												css={{
 													display: 'flex',
 													alignItems: 'center',
-													gap: 7,
+													gap: spacing.sm,
 													minWidth: 0,
-													padding: '4px 4px 4px 0',
+													padding: `${spacing.xs} ${spacing.xs} ${spacing.xs} 0`,
 													flex: 1,
 													borderRadius: 5,
 													fontSize: typography.fontSize.xs,
@@ -1549,7 +1653,7 @@ export function FilesPage({
 														title="New subpage"
 														href={`/@${data.orgSlug}/-/files?new=page&parent=${file.id}`}
 													>
-														<WorkspaceIcon name="add" />
+														{renderIcon('plus', { size: '16px' })}
 													</Button>
 												)}
 										</div>
@@ -1572,9 +1676,9 @@ export function FilesPage({
 										{
 											display: 'flex',
 											alignItems: 'center',
-											gap: 7,
+											gap: spacing.sm,
 											textDecoration: 'none',
-											marginTop: 16,
+											marginTop: spacing.md,
 											background: showTrash ? hover : 'transparent',
 										},
 									]}
@@ -1684,7 +1788,10 @@ export function FilesPage({
 											justifyContent: 'space-between',
 											marginBottom: fullMediaPreview ? 0 : spacing.md,
 											...(fullMediaPreview
-												? { padding: '10px 12px 0', flexShrink: 0 }
+												? {
+														padding: `${spacing.sm} ${spacing.md} 0`,
+														flexShrink: 0,
+													}
 												: {}),
 										}}
 									>
@@ -1694,7 +1801,7 @@ export function FilesPage({
 													display: 'flex',
 													flexWrap: 'wrap',
 													alignItems: 'end',
-													gap: 12,
+													gap: spacing.md,
 													width: '100%',
 													minWidth: 0,
 												}}
@@ -1702,7 +1809,7 @@ export function FilesPage({
 												<label
 													css={{
 														display: 'grid',
-														gap: 5,
+														gap: spacing.xs,
 														flex: '1 1 220px',
 														minWidth: 0,
 														fontSize: 12,
@@ -1723,7 +1830,7 @@ export function FilesPage({
 													<label
 														css={{
 															display: 'grid',
-															gap: 5,
+															gap: spacing.xs,
 															flex: '0 1 160px',
 															minWidth: 0,
 															fontSize: 12,
@@ -1844,7 +1951,7 @@ export function FilesPage({
 														aria-expanded={actionsOpen}
 														onClick={() => setActionsOpen(!actionsOpen)}
 													>
-														<WorkspaceIcon name="more" />
+														{renderIcon('dots-horizontal', { size: '16px' })}
 													</Button>
 													{actionsOpen && (
 														<div css={menuCss}>
@@ -2026,13 +2133,13 @@ export function FilesPage({
 												display: 'flex',
 												flexWrap: 'wrap',
 												alignItems: 'end',
-												gap: 8,
+												gap: spacing.sm,
 											}}
 										>
 											<label
 												css={{
 													display: 'grid',
-													gap: 4,
+													gap: spacing.xs,
 													flex: '1 1 230px',
 													minWidth: 0,
 													maxWidth: 440,
@@ -2133,7 +2240,7 @@ export function FilesPage({
 											css={{
 												...panel,
 												display: 'grid',
-												gap: 10,
+												gap: spacing.sm,
 												marginBottom: spacing.md,
 												background: colors.surface,
 											}}
@@ -2177,7 +2284,7 @@ export function FilesPage({
 													tabIndex={0}
 													css={{
 														margin: 0,
-														padding: '10px 12px',
+														padding: `${spacing.sm} ${spacing.md}`,
 														background: colors.background,
 														border: `1px solid ${colors.borderSubtle}`,
 														borderRadius: 6,
@@ -2229,7 +2336,7 @@ export function FilesPage({
 											css={{
 												color: colors.textMuted,
 												fontSize: 12,
-												margin: '0 0 12px',
+												margin: `0 0 ${spacing.md}`,
 											}}
 										>
 											Viewing a saved version. Restoring creates a new revision.
@@ -2270,13 +2377,10 @@ export function FilesPage({
 												toolbarRef={collaborationToolbar}
 												canManageStorage={data.canManageStorage}
 												revisionId={selected.file.revisionId!}
-												onVersionChange={
-													binary
-														? () => {
-																void refresh()
-															}
-														: undefined
-												}
+												onVersionChange={() => {
+													if (binary) void refresh()
+													else void storageUsage.refetch()
+												}}
 												title={documentTitle}
 												pageChildren={data.files
 													.filter(
@@ -2291,9 +2395,9 @@ export function FilesPage({
 															href={fileHref(file.id)}
 															css={{
 																display: 'flex',
-																gap: 8,
+																gap: spacing.sm,
 																alignItems: 'center',
-																padding: '5px 0',
+																padding: `${spacing.xs} 0`,
 															}}
 														>
 															<FileGlyph
@@ -2333,7 +2437,7 @@ export function FilesPage({
 											css={{
 												maxWidth: workspaceProse.width,
 												margin: '0 auto',
-												padding: '0 0 38px',
+												padding: `0 0 ${spacing.xl}`,
 											}}
 										>
 											<Suspense
@@ -2367,9 +2471,9 @@ export function FilesPage({
 															href={fileHref(file.id)}
 															css={{
 																display: 'flex',
-																gap: 8,
+																gap: spacing.sm,
 																alignItems: 'center',
-																padding: '5px 0',
+																padding: `${spacing.xs} 0`,
 															}}
 														>
 															<FileGlyph
@@ -2399,27 +2503,21 @@ export function FilesPage({
 											fill={fullHtmlPreview}
 										/>
 									) : (
-										// oxlint-disable-next-line kody-custom/no-raw-form-control -- borderless source editor surface
-										<textarea
-											css={sourceCss}
-											aria-label="Document text"
-											spellCheck={false}
-											readOnly={!editable || busy}
-											value={draft}
-											onChange={(event) => {
-												setDraft(event.target.value)
-												setMessage('')
-											}}
-											onKeyDown={(event) => {
-												if (
-													(event.metaKey || event.ctrlKey) &&
-													event.key === 's'
-												) {
-													event.preventDefault()
-													void save()
-												}
-											}}
-										/>
+										<>
+											<ShortcutContext id="editor" />
+											{/* oxlint-disable-next-line kody-custom/no-raw-form-control -- borderless source editor surface */}
+											<textarea
+												css={sourceCss}
+												aria-label="Document text"
+												spellCheck={false}
+												readOnly={!editable || busy}
+												value={draft}
+												onChange={(event) => {
+													setDraft(event.target.value)
+													setMessage('')
+												}}
+											/>
+										</>
 									)}
 									<div
 										css={{
@@ -2529,7 +2627,7 @@ function TrashView({
 			file.name.toLowerCase().includes(search.toLowerCase()),
 	)
 	return (
-		<div css={{ width: '100%', margin: '8px auto 0' }}>
+		<div css={{ width: '100%', margin: `${spacing.sm} auto 0` }}>
 			<WorkspaceHeader>
 				<WorkspaceBreadcrumbs
 					files={[]}
@@ -2544,7 +2642,7 @@ function TrashView({
 						data-workspace-item={file.id}
 						css={{
 							...row,
-							padding: '8px 10px',
+							padding: `${spacing.sm} ${spacing.sm}`,
 							minHeight: 36,
 							borderBottom: `1px solid ${colors.borderSubtle}`,
 						}}
@@ -2707,7 +2805,7 @@ function WorkspaceRepoBrowser({
 	}
 	const fullFile = open && active && !folder && selectedRepo
 	useHotkey(
-		'Escape',
+		appHotkeys['files.parent'],
 		(event) => {
 			if (!fullFile || !active) return
 			event.preventDefault()
@@ -2718,23 +2816,26 @@ function WorkspaceRepoBrowser({
 	)
 	if (fullFile && active)
 		return (
-			<WorkspaceRepoPreview
-				owner={owner}
-				repo={selectedRepo.kodyId}
-				path={path}
-				refName={tree.data?.commit}
-				file={active}
-				orgSlug={orgSlug}
-				header={
-					<WorkspaceBreadcrumbs
-						files={[...entries.values()].map(({ file }) => file)}
-						directory={active}
-						orgSlug={orgSlug}
-						itemHref={href}
-						collection={{ name: 'Apps & Packages', href: root }}
-					/>
-				}
-			/>
+			<>
+				<ShortcutContext id="files" />
+				<WorkspaceRepoPreview
+					owner={owner}
+					repo={selectedRepo.kodyId}
+					path={path}
+					refName={tree.data?.commit}
+					file={active}
+					orgSlug={orgSlug}
+					header={
+						<WorkspaceBreadcrumbs
+							files={[...entries.values()].map(({ file }) => file)}
+							directory={active}
+							orgSlug={orgSlug}
+							itemHref={href}
+							collection={{ name: 'Apps & Packages', href: root }}
+						/>
+					}
+				/>
+			</>
 		)
 
 	if (isNotFound(query.error))
@@ -2857,7 +2958,7 @@ function WorkspaceOpenFile({ href }: { href: string }) {
 				{
 					display: 'inline-flex',
 					alignItems: 'center',
-					gap: 6,
+					gap: spacing.sm,
 					textDecoration: 'none',
 				},
 			]}
@@ -3034,7 +3135,7 @@ function WorkspaceHome({
 	})
 
 	useHotkey(
-		'Escape',
+		appHotkeys['files.parent'],
 		(event) => {
 			if (event.defaultPrevented || !onSelectionChange) return
 			const item = (event.target as Element).closest<HTMLElement>(
@@ -3062,7 +3163,7 @@ function WorkspaceHome({
 	)
 
 	const flat = !!search
-	useEffect(() => {
+	useExternalInstanceSync(() => {
 		if (view !== 'columns' || flat) {
 			const active =
 				view === 'gallery'
@@ -3161,9 +3262,10 @@ function WorkspaceHome({
 			}}
 			css={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 }}
 		>
+			<ShortcutContext id="files" />
 			<div
 				css={{
-					margin: '8px auto 0',
+					margin: `${spacing.sm} auto 0`,
 					display: 'flex',
 					flexDirection: 'column',
 					minHeight: 0,
@@ -3203,7 +3305,12 @@ function WorkspaceHome({
 					{view === 'list' ? (
 						<div
 							ref={setTableToolbar}
-							css={{ display: 'flex', flex: 1, minWidth: 160, marginLeft: 8 }}
+							css={{
+								display: 'flex',
+								flex: 1,
+								minWidth: 160,
+								marginLeft: spacing.sm,
+							}}
 						/>
 					) : (
 						<span css={{ flex: 1 }} />
@@ -3420,7 +3527,7 @@ function WorkspaceHome({
 														css={{
 															display: 'flex',
 															alignItems: 'center',
-															gap: 8,
+															gap: spacing.sm,
 														}}
 													>
 														<FileGlyph
@@ -3467,7 +3574,7 @@ function WorkspaceHome({
 												css={{
 													display: 'flex',
 													alignItems: 'center',
-													gap: 8,
+													gap: spacing.sm,
 													minWidth: 0,
 												}}
 											>
@@ -3551,6 +3658,10 @@ function WorkspaceDocumentPanel({
 		],
 		queryFn: () =>
 			readFilePreview({ data: { orgSlug: data.orgSlug, fileId: metadata.id } }),
+		// The previous file stays readable until the next one arrives, instead
+		// of a blank column behind a loading indicator.
+		placeholderData: (previous, previousQuery) =>
+			previousQuery?.queryKey[1] === data.orgSlug ? previous : undefined,
 		retry: false,
 	})
 	if (query.isPending) return <LoadingIndicator label="Loading file" />
@@ -3561,14 +3672,41 @@ function WorkspaceDocumentPanel({
 				action={{ label: 'Try again', run: () => void query.refetch() }}
 			/>
 		)
+	const stale = query.data.file.id !== metadata.id
+	const keptCss = stale
+		? ({
+				display: 'flex',
+				flexDirection: 'column',
+				flex: 1,
+				minWidth: 0,
+				minHeight: 0,
+			} as const)
+		: ({ display: 'contents' } as const)
 	return (
-		<FilesPage
-			key={metadata.id}
-			embedded
-			data={{ ...data, selected: query.data }}
-			collapsed={new Set()}
-			onToggleBranch={() => {}}
-		/>
+		<div
+			aria-busy={stale ? 'true' : undefined}
+			data-stale-preview={stale ? '' : undefined}
+			css={{
+				...keptCss,
+				...(stale && {
+					animation: 'stale-preview-dim 0.2s ease 300ms forwards',
+					'@media (prefers-reduced-motion: reduce)': {
+						animationDuration: '0s',
+					},
+				}),
+			}}
+		>
+			{/* Inert, because its buttons would act on a file the reader has left. */}
+			<div inert={stale} css={keptCss}>
+				<FilesPage
+					key={query.data.file.id}
+					embedded
+					data={{ ...data, selected: query.data }}
+					collapsed={new Set()}
+					onToggleBranch={() => {}}
+				/>
+			</div>
+		</div>
 	)
 }
 
@@ -3585,10 +3723,9 @@ function FileEmbed({
 	href: string
 	chrome?: boolean
 }) {
-	const element = useRef<HTMLElement>(null)
 	const [active, setActive] = useState(false)
-	useEffect(() => {
-		if (!element.current) return
+	const element = useCallback((node: HTMLElement | null) => {
+		if (!node) return
 		const observer = new IntersectionObserver(
 			(entries) => {
 				if (entries.some((entry) => entry.isIntersecting)) {
@@ -3598,7 +3735,7 @@ function FileEmbed({
 			},
 			{ rootMargin: '240px' },
 		)
-		observer.observe(element.current)
+		observer.observe(node)
 		return () => observer.disconnect()
 	}, [])
 
@@ -3635,7 +3772,7 @@ function FileEmbed({
 			{chrome && (
 				<figcaption
 					css={{
-						padding: '6px 10px',
+						padding: `${spacing.sm} ${spacing.sm}`,
 						background: colors.background,
 						borderBottom: `1px solid ${colors.borderSubtle}`,
 					}}
@@ -3645,7 +3782,7 @@ function FileEmbed({
 						css={{
 							display: 'inline-flex',
 							alignItems: 'center',
-							gap: 6,
+							gap: spacing.sm,
 							maxWidth: '100%',
 							'& > svg': { flexShrink: 0 },
 							fontWeight: 600,

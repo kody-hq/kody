@@ -113,6 +113,7 @@ export const routes = {
 	},
 	adminRoles: { href: () => '/admin/roles' },
 	adminReservedUsernames: { href: () => '/admin/reserved-usernames' },
+	adminStarterTemplates: { href: () => '/admin/starter-templates' },
 	adminFeatureFlags: { href: () => '/admin/feature-flags' },
 	youtubeThumb: {
 		href: (params: { videoId: string | number }) =>
@@ -241,6 +242,10 @@ export const routes = {
 	orgBilling: {
 		href: (params: { orgSlug: string | number }) =>
 			`/@${segment(params.orgSlug)}/-/billing`,
+	},
+	orgBillingCheckout: {
+		href: (params: { orgSlug: string | number }) =>
+			`/@${segment(params.orgSlug)}/-/billing/checkout`,
 	},
 	orgBillingMovePlan: {
 		href: (params: { orgSlug: string | number }) =>
@@ -419,6 +424,18 @@ export const routes = {
 	communityPackage: {
 		href: (params: { username: string | number; kodyId: string | number }) =>
 			`/@${segment(params.username)}/${segment(params.kodyId)}`,
+	},
+	communityPackageMergeRequests: {
+		href: (params: { username: string | number; kodyId: string | number }) =>
+			`/@${segment(params.username)}/${segment(params.kodyId)}/merge-requests`,
+	},
+	communityPackageMergeRequest: {
+		href: (params: {
+			username: string | number
+			kodyId: string | number
+			requestId: string | number
+		}) =>
+			`/@${segment(params.username)}/${segment(params.kodyId)}/merge-requests/${segment(params.requestId)}`,
 	},
 	communityPackageFiles: {
 		href: (params: {
@@ -602,8 +619,10 @@ export const routes = {
 	pendingVerification: { href: () => '/pending-verification' },
 	signup: { href: () => '/signup' },
 	signupChooseUsername: { href: () => '/signup/choose-username' },
+	restoreAccount: { href: () => '/restore-account' },
 	account: { href: () => '/account' },
 	accountSecurity: { href: () => '/account/security' },
+	accountNotifications: { href: () => '/account/notifications' },
 	accountData: { href: () => '/account/data' },
 	accountOrganizations: { href: () => '/account/organizations' },
 	accountOrganizationsNew: { href: () => '/account/organizations/new' },

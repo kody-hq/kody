@@ -23,6 +23,10 @@
  * visit.
  */
 import {
+	isolateCollection,
+	isolateState,
+} from '@kody-internal/shared/isolate-state.ts'
+import {
 	base64UrlToBytes,
 	bytesToBase64Url,
 	utf8ToBase64Url,
@@ -46,6 +50,7 @@ import type {
 } from '@kody-internal/shared/request-context.ts'
 import type { RuntimePackageAppVisitor } from '@kody-internal/shared/runtime-worker.ts'
 import { newRunCredentialClientBinding } from '#worker/credentials/credential-client-handle.ts'
+import { isolateMemoByKey } from '#worker/isolate-memo.ts'
 
 export const packageAppVisitTicketHeaderName = 'X-Kody-Visit-Ticket'
 export const packageAppVisitTicketTtlMs = 60_000
@@ -95,6 +100,8 @@ export type PackageAppVisitClaims = {
 	credentialProfileId?: string | null
 	/** That profile's chain at mint: ids, root first (attribution). */
 	credentialProfileChain?: ReadonlyArray<string> | null
+	/** The org that profile lives in, when it is not the owning org. */
+	credentialProfileOrgId?: OwnerId | null
 	/**
 	 * A visitor from outside the owning org: the ticket only opens the
 	 * executor credentials they approved. Every other path treats the request
@@ -156,6 +163,10 @@ type StoredVisitTicket = {
 	cs?: Array<string> | null
 	cpi?: string | null
 	cpc?: Array<string> | null
+	/** Profile home org, when it is not the owner. */
+	cpo?: string
+	/** Profile name, the label the app sees. */
+	cpn?: string
 	xo?: true
 	/** Billed org id when it is not the owner (ADR 0095). */
 	bo?: string
@@ -174,10 +185,30 @@ type StoredAnonymousVisitTicket = {
 	binding: string
 }
 
-const liveNonces = new Map<string, number>()
-const burnedNonces = new Map<string, number>()
-const signingKeys = new Map<string, Promise<CryptoKey>>()
-let localSigningSecret: string | null = null
+const liveNonces = isolateCollection(new Map<string, number>())
+const burnedNonces = isolateCollection(new Map<string, number>())
+const signingKeys = isolateMemoByKey(async (secret) => {
+	const base = await crypto.subtle.importKey(
+		'raw',
+		new TextEncoder().encode(secret),
+		'HKDF',
+		false,
+		['deriveKey'],
+	)
+	return await crypto.subtle.deriveKey(
+		{
+			name: 'HKDF',
+			hash: 'SHA-256',
+			salt: new Uint8Array(),
+			info: signingInfo,
+		},
+		base,
+		{ name: 'HMAC', hash: 'SHA-256', length: 256 },
+		false,
+		['sign', 'verify'],
+	)
+})
+const localSigningSecret = isolateState((): string | null => null)
 
 export class PackageAppVisitTicketError extends Error {
 	constructor() {
@@ -186,13 +217,13 @@ export class PackageAppVisitTicketError extends Error {
 	}
 }
 
-function localSigningSecretForTests() {
-	if (!localSigningSecret) {
+function isolateLocalSigningSecret() {
+	if (!localSigningSecret.current) {
 		const bytes = new Uint8Array(32)
 		crypto.getRandomValues(bytes)
-		localSigningSecret = toHex(bytes)
+		localSigningSecret.current = toHex(bytes)
 	}
-	return localSigningSecret
+	return localSigningSecret.current
 }
 
 function signingSecret(secretStoreKey: string | undefined) {
@@ -200,40 +231,11 @@ function signingSecret(secretStoreKey: string | undefined) {
 	if (key.length >= 32) return key
 	// Local and unit tests have no usable server key. Tickets minted here
 	// only verify on this isolate, which is enough for those environments.
-	return localSigningSecretForTests()
+	return isolateLocalSigningSecret()
 }
 
 function derivationKey(secretStoreKey: string | undefined) {
-	const secret = signingSecret(secretStoreKey)
-	let key = signingKeys.get(secret)
-	if (!key) {
-		key = (async () => {
-			const base = await crypto.subtle.importKey(
-				'raw',
-				new TextEncoder().encode(secret),
-				'HKDF',
-				false,
-				['deriveKey'],
-			)
-			return await crypto.subtle.deriveKey(
-				{
-					name: 'HKDF',
-					hash: 'SHA-256',
-					salt: new Uint8Array(),
-					info: signingInfo,
-				},
-				base,
-				{ name: 'HMAC', hash: 'SHA-256', length: 256 },
-				false,
-				['sign', 'verify'],
-			)
-		})()
-		key.catch(() => {
-			signingKeys.delete(secret)
-		})
-		signingKeys.set(secret, key)
-	}
-	return key
+	return signingKeys(signingSecret(secretStoreKey))
 }
 
 function pruneNonceMaps(now: number) {
@@ -302,6 +304,8 @@ function isStoredVisitTicket(value: unknown): value is StoredVisitTicket {
 		(record.cpc === undefined ||
 			record.cpc === null ||
 			(Array.isArray(record.cpc) && record.cpc.every(isNonEmptyText))) &&
+		(record.cpo === undefined || isNonEmptyText(record.cpo)) &&
+		(record.cpn === undefined || isNonEmptyText(record.cpn)) &&
 		(record.xo === undefined || record.xo === true) &&
 		(record.bo === undefined || isNonEmptyText(record.bo))
 	)
@@ -313,6 +317,25 @@ function claimsFromStored(stored: StoredVisitTicket): PackageAppVisitClaims {
 			userId: personIdFromStored(stored.sub),
 			username: stored.vu,
 			role: stored.role,
+			...(stored.cpi && stored.cpn
+				? { profile: { id: stored.cpi, name: stored.cpn } }
+				: {}),
+			...(stored.cs || stored.cpi
+				? {
+						credential: {
+							scopes: (stored.cs as Array<OrgPermission> | undefined) ?? null,
+							...(stored.cpi
+								? {
+										profileId: stored.cpi,
+										...(stored.cpc?.at(-1) === stored.cpi
+											? { profileChain: stored.cpc }
+											: {}),
+										profileOrgId: ownerIdFromStored(stored.cpo ?? stored.oid),
+									}
+								: {}),
+						},
+					}
+				: {}),
 		},
 		owner: {
 			userId: ownerIdFromStored(stored.oid),
@@ -335,6 +358,9 @@ function claimsFromStored(stored: StoredVisitTicket): PackageAppVisitClaims {
 		credentialProfileId: stored.cpi ?? null,
 		...(stored.cpi && stored.cpc?.at(-1) === stored.cpi
 			? { credentialProfileChain: stored.cpc }
+			: {}),
+		...(stored.cpi && stored.cpo
+			? { credentialProfileOrgId: ownerIdFromStored(stored.cpo) }
 			: {}),
 		...(stored.xo ? { executorOnly: true } : {}),
 		...(stored.bo ? { billing: { orgId: ownerIdFromStored(stored.bo) } } : {}),
@@ -394,14 +420,6 @@ function audienceMatches(
 	)
 }
 
-/** Clears the nonce registry so tests can mint and replay in isolation. */
-export function resetPackageAppVisitNoncesForTests() {
-	liveNonces.clear()
-	burnedNonces.clear()
-	localSigningSecret = null
-	signingKeys.clear()
-}
-
 /** Mark a visit nonce live for this request. Mint already does this. */
 export function beginPackageAppVisit(nonce: string, now = Date.now()) {
 	pruneNonceMaps(now)
@@ -416,11 +434,6 @@ export function endPackageAppVisit(nonce: string | null | undefined) {
 	if (!nonce) return
 	liveNonces.delete(nonce)
 	burnedNonces.set(nonce, Date.now() + packageAppVisitTicketTtlMs)
-}
-
-/** Drop the live mark without burning, as if verify ran on another isolate. */
-export function forgetPackageAppVisitLiveForTests(nonce: string) {
-	liveNonces.delete(nonce)
 }
 
 /**
@@ -474,7 +487,7 @@ export function watchPackageAppVisitBody(
 					controller.enqueue(value)
 				} catch (error) {
 					settle()
-					controller.error(error)
+					throw error
 				}
 			},
 			async cancel(reason) {
@@ -498,7 +511,7 @@ export async function mintPackageAppVisitTicket(input: {
 	scopes?: ReadonlyArray<string>
 	credential?: Pick<
 		RequestCredential,
-		'scopes' | 'profileId' | 'profileChain'
+		'scopes' | 'profileId' | 'profileChain' | 'profileOrgId'
 	> | null
 	executorOnly?: boolean
 	billing?: RequestBilling | null
@@ -538,6 +551,13 @@ export async function mintPackageAppVisitTicket(input: {
 						cpi: input.credential.profileId,
 						...(input.credential.profileChain?.length
 							? { cpc: [...input.credential.profileChain] }
+							: {}),
+						...(input.credential.profileOrgId &&
+						input.credential.profileOrgId !== input.owner.userId
+							? { cpo: input.credential.profileOrgId }
+							: {}),
+						...(input.visitor.profile?.id === input.credential.profileId
+							? { cpn: input.visitor.profile.name }
 							: {}),
 					}
 				: {}),
@@ -704,6 +724,9 @@ export function requestContextFromVisitClaims(
 						...(claims.credentialProfileChain?.length
 							? { profileChain: [...claims.credentialProfileChain] }
 							: {}),
+						...(claims.credentialProfileOrgId
+							? { profileOrgId: claims.credentialProfileOrgId }
+							: {}),
 					}
 				: {}),
 		},
@@ -805,6 +828,9 @@ export async function createPackageAppRequestVisit(input: {
 		credentialScopes: input.request.credential.scopes,
 		credentialProfileId: input.request.credential.profileId ?? null,
 		credentialProfileChain: input.request.credential.profileChain ?? null,
+		...(input.request.credential.profileOrgId
+			? { credentialProfileOrgId: input.request.credential.profileOrgId }
+			: {}),
 		...(billing ? { billing } : {}),
 		exp: minted.exp,
 	}

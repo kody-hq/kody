@@ -77,10 +77,9 @@ export default (params) => action(params)
 ```
 
 **execute** has no `invoke` field
-([ADR 0085](../contributing/decisions/0085-execute-takes-code-only.md)). A call
-that still sends `invoke` fails with an error that shows this `code` form for
-its specifier. The CLI `kody execute --invoke kody:@scope/package/export` flag
-is client-side sugar: the CLI writes this module and sends it as `code`.
+([ADR 0085](../contributing/decisions/0085-execute-takes-code-only.md)). The CLI
+`kody execute --invoke kody:@scope/package/export` flag is client-side sugar:
+the CLI writes this module and sends it as `code`.
 
 Ad hoc worker identity follows the acting user plus that **`code`** module
 graph. Put varying capability args in **`params`**, not string literals inside
@@ -296,13 +295,16 @@ call itself is always through the imported `kody` object.
 
 ## Execution contexts
 
-By default execute runs on Kody cloud. With the execution contexts experiment
-on, it can run on your own machine instead: pass `context` (with optional
-`fallback: "chain"`), a per-run `chain`, or `requires: ["fs" | "lan"]`, or let
-your default chain decide. Every routed result carries `ranOn`. `workerUnits` is
-0 on a context and, on Kody cloud, 1 only the first time that worker runs that
-UTC day. An in-progress cloud response omits `workerUnits`. `runGet`
-`metadata.ranOn` does not include it. Credentials stay in Kody cloud. See the
+With the execution contexts experiment on, `execute`, nested `execute`, and
+automations follow your execution chain by default (contexts in order, then Kody
+cloud unless your chain is strict; unset automations always fall back to Kody
+cloud immediately if every context is offline or busy). Omit `context` to use
+your chain, or pass `context` (with optional `fallback: "chain"`), a per-run
+`chain`, or `requires: ["fs" | "lan"]` to override it. Every routed result
+carries `ranOn`. `workerUnits` is 0 on a context and, on Kody cloud, 1 only the
+first time that worker runs that UTC day. An in-progress cloud response omits
+`workerUnits`. `runGet` `metadata.ranOn` does not include it. Credentials stay
+in Kody cloud. See the
 [Execution contexts guide](../guides/execution-contexts.md) and the
 [field reference](./execution-contexts.md); turn the experiment on at
 [`/account/experiments`](https://kody.codes/account/experiments) or with
@@ -340,9 +342,12 @@ module-oriented runtime model:
 
 Static saved-package imports from ad hoc **execute** run under the ad hoc
 execute runtime. That means imported package modules can share exported helpers.
-The imported package's own modules read `packageContext` as `{ packageId }`
-(their package's id only) because the module has not been entered as its own
-package runtime, so app fields such as `appBasePath` and `hostedUrl` are absent.
+The imported package's own modules read `packageContext` as
+`{ packageId, hostedUrl, appBasePath }`: their package's id plus the URL its app
+is served at (the same canonical URL a browser opens, including a verified
+custom hostname). Both app fields are `null` when the package has no app.
+`kody execute --local` reads the same values. `kodyId` and other run fields are
+absent because the module has not been entered as its own package runtime.
 Imported modules keep stamped `packageStorage()` and stamp-aligned secret
 authority: A's export may use secrets locked to A (or A's `kody.secretMounts`)
 without granting those secrets to the execute entry. The execute entry cannot
@@ -377,7 +382,10 @@ static import of that package's export so its stamp does the reading and
 writing. See [Package storage](./packages.md#package-storage).
 
 `packageStorage()` exposes `get` / `set` / `list` / `sql` / `delete` / `clear` /
-`id`. `sql(...)` returns a result object, not the row array directly:
+`id`. `readOnlyPackageStorage()` reaches the same bucket with only `get` /
+`list` / `sql` (one read statement) / `id`, and rejects writes; see
+[Read-only package storage](./packages.md#read-only-package-storage). `sql(...)`
+returns a result object, not the row array directly:
 
 ```ts
 import { packageStorage } from 'kody:runtime'

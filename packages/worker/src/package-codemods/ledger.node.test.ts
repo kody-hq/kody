@@ -4,6 +4,8 @@ import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
+	countPackageCodemodRunItemsByStatus,
+	getPackageCodemodRunItemForPackage,
 	createPackageCodemodRun,
 	getPackageCodemodRunById,
 	getPackageCodemodRunItemById,
@@ -283,4 +285,35 @@ test('package codemod ledger bounds stored JSON/text columns', async () => {
 		limit: 10,
 	})
 	expect(listed[0]?.revertSnapshotKey).toBe(revertSnapshotKey)
+})
+
+test('package codemod run totals count each package once, by its latest item', async () => {
+	const db = createLedgerDb()
+	await createRun(db, { id: 'run-revert', mode: 'revert' })
+	const item = (id: string, packageId: string, status: string, at: string) =>
+		insertPackageCodemodRunItem(db, {
+			id,
+			runId: 'run-revert',
+			userId: ownerIdFromStored('user-1'),
+			packageId,
+			kodyId: packageId,
+			status,
+			createdAt: at,
+			updatedAt: at,
+		})
+	await item('item-1', 'pkg-1', 'failed', '2026-07-30T10:00:00.000Z')
+	await item('item-2', 'pkg-1', 'reverted', '2026-07-30T10:05:00.000Z')
+	await item('item-3', 'pkg-2', 'failed', '2026-07-30T10:01:00.000Z')
+	expect(await countPackageCodemodRunItemsByStatus(db, 'run-revert')).toEqual({
+		reverted: 1,
+		failed: 1,
+	})
+	expect(
+		(
+			await getPackageCodemodRunItemForPackage(db, {
+				runId: 'run-revert',
+				packageId: 'pkg-1',
+			})
+		)?.status,
+	).toBe('reverted')
 })

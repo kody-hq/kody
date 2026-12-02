@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { createFileRoute } from '@tanstack/react-router'
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { lazy, Suspense } from 'react'
 import { z } from 'zod'
 import { loadPublicFile } from '#start/server/public-files'
 import {
@@ -17,6 +18,7 @@ import { CsvPreview } from '../pages/file-viewers/csv-file-viewer.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import { workspaceProse } from '../pages/workspace-prose.ts'
+import { spacing } from '#universal/styles/tokens.ts'
 const PageEditor = lazy(() =>
 	import('../pages/workspace-page-editor.tsx').then((module) => ({
 		default: module.WorkspacePageEditor,
@@ -67,8 +69,8 @@ function SharedFile() {
 						maxWidth: workspaceProse.width,
 						width: '100%',
 						boxSizing: 'border-box',
-						padding: '28px 28px 0',
-						margin: '0 auto 18px',
+						padding: `${spacing.xl} ${spacing.xl} 0`,
+						margin: `0 auto ${spacing.md}`,
 					}}
 				>
 					{result.file.name}
@@ -80,22 +82,22 @@ function SharedFile() {
 }
 
 function PublicEmbed({ id, depth }: { id: string; depth: number }) {
-	const params = Route.useParams(),
-		[result, setResult] = useState<Result | null>(null)
-	useEffect(() => {
-		let active = true
-		void loadPublicFile({ data: { ...params, itemId: id } }).then(
-			(value) => {
-				if (active) setResult(value)
-			},
-			() => {
-				if (active) setResult({ ok: false })
-			},
-		)
-		return () => {
-			active = false
-		}
-	}, [params.orgSlug, params.rootId, params.token, id])
+	const { orgSlug, rootId, token } = Route.useParams()
+	const embed = useQuery({
+		queryKey: ['public-file-embed', orgSlug, rootId, token, id],
+		queryFn: async (): Promise<Result> => {
+			try {
+				return await loadPublicFile({
+					data: { orgSlug, rootId, token, itemId: id },
+				})
+			} catch {
+				return { ok: false }
+			}
+		},
+		retry: false,
+		refetchOnWindowFocus: false,
+	})
+	const result = embed.data ?? null
 	if (!result) return <LoadingIndicator label="Loading file" />
 	if (!result.ok) return <span>File unavailable</span>
 	return (
@@ -164,7 +166,7 @@ function PublicPreview({
 					maxWidth: workspaceProse.width,
 					width: '100%',
 					marginInline: 'auto',
-					padding: 24,
+					padding: spacing.lg,
 					boxSizing: 'border-box',
 				}}
 			>
@@ -175,7 +177,9 @@ function PublicPreview({
 		)
 	if (file.encoding !== 'base64' && file.mediaType.startsWith('text/'))
 		return (
-			<pre css={{ whiteSpace: 'pre-wrap', padding: 20 }}>{file.content}</pre>
+			<pre css={{ whiteSpace: 'pre-wrap', padding: spacing.lg }}>
+				{file.content}
+			</pre>
 		)
 	return (
 		<div

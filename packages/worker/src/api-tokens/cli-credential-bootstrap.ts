@@ -1,4 +1,5 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { bytesToBase64Url } from '@kody-internal/shared/base64.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
@@ -199,7 +200,9 @@ async function pruneExpiredBootstrapCodes(input: {
 			input.now.toISOString(),
 		)
 		.run()
-		.catch(() => undefined)
+		.catch((error: unknown) =>
+			reportHandledError('prune-expired-bootstrap-codes-delete', error),
+		)
 }
 
 function hasExplicitLifetime(input: {
@@ -288,6 +291,7 @@ export async function mintCliCredentialBootstrap(input: {
 	 * Defaults to `user` so new CLI credentials cover every org the person
 	 * can access (selected per request with `?org=`). Pass `org` only when
 	 * deliberately minting a legacy org-bound token.
+	 * Permanent: org-bound and legacy-scoped tokens stay valid until they expire or are revoked.
 	 */
 	orgBinding?: ApiTokenOrgBinding
 	name?: string
@@ -614,8 +618,16 @@ export async function redeemCliCredentialBootstrap(input: {
 		// Personal orgs may have no `orgs` row; their slug is the username.
 		// Without a slug the CLI parks the token as pending behind the older login.
 		const loginOrgSlug =
-			(await loadOrgSlug(input.db, orgId).catch(() => null)) ??
-			(await loadOrgUsernameFallback(input.db, orgId).catch(() => null))
+			(await loadOrgSlug(input.db, orgId).catch((error: unknown) => {
+				reportHandledError('burn-and-mint-load-org-slug', error)
+				return null
+			})) ??
+			(await loadOrgUsernameFallback(input.db, orgId).catch(
+				(error: unknown) => {
+					reportHandledError('burn-and-mint-load-org-username-fallback', error)
+					return null
+				},
+			))
 		return {
 			token,
 			userId: row.user_id,

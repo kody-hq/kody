@@ -100,7 +100,13 @@ replaces the earlier anonymous sketch:
 6. **Claim paths.** `/claim/<code>` takes a verified email code, GitHub, or
    Google. Agents can run the claim with `guestClaimStart` (email plus a
    username or a merge request; Kody emails a one-time code) and
-   `guestClaimFinish` (the code the person reads back).
+   `guestClaimFinish` (the code the person reads back). Both completion paths
+   reserve the guest row before writing the claim. A retry can take over a
+   reservation older than ten minutes; a claim in progress refreshes its
+   reservation before the final batch. See the
+   [reservation test](../../../packages/worker/src/guest/guest-accounts.node.test.ts)
+   and
+   [claim implementation](../../../packages/worker/src/guest/guest-claim.ts).
 
 ## Consequences
 

@@ -6,6 +6,7 @@ import { buildStripeWebhookSignatureHeader } from './stripe-webhook-signature.ts
 import { handleStripeWebhookRequest } from './stripe-webhooks.ts'
 import { readCreditWallet } from './credit-wallet.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
+import { ensureNotificationTestSchema } from '#worker/test-support/notification-test-schema.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { ensureCreditWalletTestSchema } from './test-schema.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
@@ -87,7 +88,7 @@ async function seedReferral(
 ) {
 	await env.APP_DB.prepare(
 		`INSERT INTO referrals (
-			referrer_stable_user_id, referee_stable_user_id, created_at, status,
+			referrer_org_id, referee_stable_user_id, created_at, status,
 			held_invoice_id, held_period_end_at
 		) VALUES (?, ?, ?, 'pending', ?, ?)`,
 	)
@@ -669,8 +670,15 @@ test('subscription.updated with team org metadata defers until the customer is l
 })
 
 test('subscription.updated before personal checkout link defers side effects until checkout', async () => {
+	await ensureNotificationTestSchema(env.APP_DB)
 	const email = `wh-personal-race-${crypto.randomUUID()}@example.com`
 	const user = await seedUser({ email })
+	await env.APP_DB.prepare(
+		`INSERT INTO notification_preferences (user_id, kind, channel, enabled, source, updated_at)
+		VALUES (?, 'payment_receipts', 'email', 1, 'settings', ?)`,
+	)
+		.bind(user.stableUserId, new Date().toISOString())
+		.run()
 	const customerId = 'cus_personal_race'
 	const checkoutSessionId = 'cs_personal_race'
 	const sideEffectEnv = {

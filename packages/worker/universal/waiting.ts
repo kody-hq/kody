@@ -11,12 +11,10 @@ import {
 	type OnboardingChecklistItemId,
 } from './onboarding-process.ts'
 import { enablementMappingPauseResourceType } from './credential-contracts.ts'
-import {
-	packageApprovePublishHrefFromScope,
-	packageScopeFromNameOrOwner,
-} from './community-links.ts'
+import { packageScopeFromNameOrOwner } from './community-links.ts'
 import { orgResourcePath, orgResourcePathForAccountPath } from './org-pages.ts'
 import { routes } from './routes.ts'
+import { sessionAnalyticsAskTitle } from './session-analytics.ts'
 
 export const waitingItemKinds = [
 	'verify-email',
@@ -25,6 +23,10 @@ export const waitingItemKinds = [
 	'enablement-paused',
 	'secret-expired',
 	'publish-lock',
+	'publish-held',
+	'package-merge-requests',
+	'app-runs-as',
+	'app-call-denied',
 	'email-change',
 	'entitlement',
 	'error-rate',
@@ -33,6 +35,7 @@ export const waitingItemKinds = [
 	'context-elevation',
 	'context-misconfigured',
 	'context-open-shell',
+	'session-analytics-choice',
 ] as const
 
 type WaitingItemKind = (typeof waitingItemKinds)[number]
@@ -149,6 +152,37 @@ type WaitingLockedPackageSignal = {
 	kodyId: string
 }
 
+/** An internet-visible app whose latest publish waits for capability approval. */
+type WaitingHeldPublishSignal = {
+	id: string
+	name: string
+	kodyId: string
+	servingCommit: string
+	heldCommit: string
+}
+
+type WaitingMergeRequestSignal = {
+	id: string
+	name: string
+	kodyId: string
+	count: number
+}
+
+/** A package app with no one to run as: its server-side Kody calls fail. */
+type WaitingAppRunsAsSignal = {
+	id: string
+	name: string
+	message: string
+}
+
+/** A package app call its hidden publisher profile was denied. */
+type WaitingAppCallDeniedSignal = {
+	id: string
+	name: string
+	kodyId: string
+	callName: string
+}
+
 type WaitingEntitlementCapSignal = {
 	resource: string
 	label: string
@@ -164,6 +198,10 @@ export type WaitingSignals = {
 	pausedEnablements: Array<WaitingPausedEnablementSignal>
 	expiredSecrets: Array<WaitingExpiredSecretSignal>
 	lockedPackages: Array<WaitingLockedPackageSignal>
+	heldPublishes?: Array<WaitingHeldPublishSignal>
+	mergeRequests?: Array<WaitingMergeRequestSignal>
+	appsWithoutRunsAs?: Array<WaitingAppRunsAsSignal>
+	appCallsDenied?: Array<WaitingAppCallDeniedSignal>
 	pendingEmailChange: string | null
 	/** Open (untriaged) Activity errors vs runs in the Activity window. */
 	errorRate: { errorCount: number; eventCount: number } | null
@@ -175,6 +213,11 @@ export type WaitingSignals = {
 	firstUseMissing: Array<WaitingFirstUseId>
 	/** Execution-context notices for the viewer (ADR 0096). */
 	contextNotices?: Array<WaitingContextNoticeSignal>
+	/**
+	 * Set when this organization has not answered the session analytics
+	 * question and the viewer is an Owner or Admin who can answer it.
+	 */
+	sessionAnalyticsChoice?: { orgName: string } | null
 }
 
 type WaitingContextNoticeSignal = {
@@ -197,14 +240,19 @@ const kindRank: Record<WaitingItemKind, number> = {
 	'enablement-paused': 3,
 	'secret-expired': 4,
 	'publish-lock': 5,
-	'email-change': 6,
-	entitlement: 7,
-	'error-rate': 8,
-	onboarding: 9,
-	'first-use': 10,
-	'context-misconfigured': 11,
-	'context-elevation': 12,
-	'context-open-shell': 13,
+	'publish-held': 6,
+	'package-merge-requests': 7,
+	'app-runs-as': 7,
+	'app-call-denied': 8,
+	'email-change': 9,
+	entitlement: 10,
+	'error-rate': 11,
+	onboarding: 12,
+	'first-use': 13,
+	'context-misconfigured': 14,
+	'context-elevation': 15,
+	'context-open-shell': 16,
+	'session-analytics-choice': 17,
 }
 
 const firstUseRank = Object.fromEntries(
@@ -248,6 +296,19 @@ export function buildWaitingItems(
 			doLabel: notice.kind === 'misconfigured' ? 'Fix it' : 'Review',
 			href: orgResourcePath(orgSlug, 'execution-contexts', notice.contextId),
 			severity: notice.kind === 'misconfigured' ? 'degraded' : 'setup',
+		})
+	}
+
+	if (signals.sessionAnalyticsChoice) {
+		items.push({
+			id: 'session-analytics-choice',
+			kind: 'session-analytics-choice',
+			title: sessionAnalyticsAskTitle,
+			why: `Off until you answer. Kody would count how agent sessions in ${signals.sessionAnalyticsChoice.orgName} go and where they get stuck, and never store what agents send. Only a person can answer this; an agent can pass the question along but must not answer for you.`,
+			who: 'you',
+			doLabel: 'Choose in settings',
+			href: `/@${orgSlug}/-/settings#session-analytics`,
+			severity: 'setup',
 		})
 	}
 
@@ -346,17 +407,101 @@ export function buildWaitingItems(
 		items.push({
 			id: `publish-lock:${pkg.id}`,
 			kind: 'publish-lock',
-			title: `${pkg.name} is locked`,
-			why: 'Agents can push drafts, but published code does not move until you promote a commit or unlock it.',
+			title: `${pkg.name} changes are protected`,
+			why: 'Review and merge a request to publish package changes.',
 			who: 'you',
-			doLabel: 'Review lock',
+			doLabel: 'Review merge requests',
 			href: scope
-				? packageApprovePublishHrefFromScope(scope)
-				: routes.communityPackageApprovePublish.href({
+				? routes.communityPackageMergeRequests.href({
+						username: scope.ownerUsername,
+						kodyId: scope.kodyId,
+					})
+				: routes.communityPackageMergeRequests.href({
 						username: signals.username,
 						kodyId: pkg.kodyId,
 					}),
 			severity: 'block',
+		})
+	}
+
+	for (const pkg of signals.mergeRequests ?? []) {
+		const scope = packageScopeFromNameOrOwner({
+			packageName: pkg.name,
+			ownerUsername: signals.username,
+			kodyId: pkg.kodyId,
+		})
+		items.push({
+			id: `package-merge-requests:${pkg.id}`,
+			kind: 'package-merge-requests',
+			title: `${pkg.name} has ${String(pkg.count)} open merge requests`,
+			why: 'Review the proposed branch changes before they are merged into the default branch.',
+			who: 'you',
+			doLabel: 'Review merge requests',
+			href: scope
+				? routes.communityPackageMergeRequests.href({
+						username: scope.ownerUsername,
+						kodyId: scope.kodyId,
+					})
+				: routes.communityPackageMergeRequests.href({
+						username: signals.username,
+						kodyId: pkg.kodyId,
+					}),
+			severity: 'degraded',
+		})
+	}
+
+	for (const held of signals.heldPublishes ?? []) {
+		const scope = packageScopeFromNameOrOwner({
+			packageName: held.name,
+			ownerUsername: signals.username,
+			kodyId: held.kodyId,
+		})
+		items.push({
+			id: `publish-held:${held.id}`,
+			kind: 'publish-held',
+			title: `${held.name} has a publish held for approval`,
+			why: `Commit ${held.heldCommit.slice(0, 7)} asks for more capabilities than the version you approved. Everyone stays on ${held.servingCommit.slice(0, 7)} until an owner approves it.`,
+			who: 'you',
+			doLabel: 'Review and approve',
+			href: routes.communityPackageApproveCapabilities.href({
+				username: scope?.ownerUsername ?? signals.username,
+				kodyId: scope?.kodyId ?? held.kodyId,
+			}),
+			severity: 'block',
+		})
+	}
+
+	for (const app of signals.appsWithoutRunsAs ?? []) {
+		items.push({
+			id: `app-runs-as:${app.id}`,
+			kind: 'app-runs-as',
+			title: `${app.name} has no one to run as`,
+			why: `Its app's server-side Kody calls that act as the publisher fail. ${app.message}`,
+			who: 'you',
+			doLabel: 'See who apps run as',
+			href: appRunsAsDocHref,
+			severity: 'block',
+		})
+	}
+
+	for (const denied of signals.appCallsDenied ?? []) {
+		const scope = packageScopeFromNameOrOwner({
+			packageName: denied.name,
+			ownerUsername: signals.username,
+			kodyId: denied.kodyId,
+		})
+		items.push({
+			id: `app-call-denied:${denied.id}:${denied.callName}`,
+			kind: 'app-call-denied',
+			title: `${denied.name} was denied ${denied.callName}`,
+			why: 'The app acts for its publisher, and its access does not cover this call, or the publisher no longer has that access. Approve its access, or publish it again as the person the app should act as.',
+			who: 'you',
+			doLabel: 'Review access',
+			href: routes.communityPackageApproveCapabilities.href({
+				username: scope?.ownerUsername ?? signals.username,
+				kodyId: scope?.kodyId ?? denied.kodyId,
+			}),
+			severity: 'degraded',
 		})
 	}
 
@@ -444,17 +589,12 @@ export function buildWaitingItems(
 }
 
 function relocateWaitingHref(item: WaitingItem, orgSlug: string): WaitingItem {
-	const hashIndex = item.href.indexOf('#')
-	const hash = hashIndex === -1 ? '' : item.href.slice(hashIndex)
-	const beforeHash =
-		hashIndex === -1 ? item.href : item.href.slice(0, hashIndex)
-	const queryIndex = beforeHash.indexOf('?')
-	const pathname =
-		queryIndex === -1 ? beforeHash : beforeHash.slice(0, queryIndex)
-	const search = queryIndex === -1 ? '' : beforeHash.slice(queryIndex)
-	const orgPath = orgResourcePathForAccountPath(pathname, orgSlug)
+	const base = 'https://kody.local'
+	const url = new URL(item.href, base)
+	if (url.origin !== base) return item
+	const orgPath = orgResourcePathForAccountPath(url.pathname, orgSlug)
 	if (!orgPath) return item
-	return { ...item, href: `${orgPath}${search}${hash}` }
+	return { ...item, href: `${orgPath}${url.search}${url.hash}` }
 }
 
 function firstUseItemRank(itemId: string) {
@@ -482,7 +622,7 @@ const waitingFirstUseCopy: Record<
 > = {
 	search: {
 		title: 'Try your first search',
-		why: 'Search is how your agent looks things up in Kody — capabilities, guides, packages, and more.',
+		why: 'Search is how your agent looks things up in Kody: capabilities, guides, packages, and more.',
 		doLabel: 'Read how search works',
 		href: routes.docDetail.href({ slug: 'search-and-execute' }),
 	},
@@ -494,7 +634,7 @@ const waitingFirstUseCopy: Record<
 	},
 	execute: {
 		title: 'Run your first execute',
-		why: 'Execute is how your agent does work in Kody — tools, packages, and jobs.',
+		why: 'Execute is how your agent does work in Kody: tools, packages, and jobs.',
 		doLabel: 'Read how execute works',
 		href: routes.docDetail.href({ slug: 'search-and-execute' }),
 	},
@@ -531,6 +671,10 @@ const waitingFirstUseCopy: Record<
 }
 
 const pausedEnablementDocLabel = 'How paused automation resumes'
+const appRunsAsDocHref = `${routes.docDetail.href({
+	slug: 'package-apps',
+})}#who-the-app-runs-as`
+
 const pausedEnablementDocHref = `${routes.docDetail.href({
 	slug: 'organizations',
 })}#automation-runs-as-the-person-who-turned-it-on`

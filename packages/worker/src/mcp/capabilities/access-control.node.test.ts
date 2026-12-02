@@ -1,5 +1,8 @@
 import { filesDomain } from './files/domain.ts'
-import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import {
@@ -23,10 +26,12 @@ import {
 	callerFeatureFlagEvaluationFailure,
 	callerFeatureFlagEvaluationTtlMs,
 	resolveCallerFeatureFlags,
+	siteAccessActorTriggerOf,
 	type CallerFeatureFlags,
 } from './access-control.ts'
 import type { BuiltCapabilityRegistry } from './build-capability-registry.ts'
 import type { Capability } from './types.ts'
+import { everyFeatureFlag } from '#worker/test-support/feature-flag-map.ts'
 
 const flagMocks = vi.hoisted(() => ({
 	getFeatureFlagEvaluationsForUser:
@@ -62,18 +67,7 @@ vi.mock('#worker/feature-flags/exposure.ts', async (importOriginal) => {
 })
 
 function createFlagMap(enabled: boolean): CallerFeatureFlags {
-	return {
-		'files-workspace': false,
-		'demo-indicator': enabled,
-		profiles: false,
-		'mcp-events-extension': false,
-		'package-credential-suppliers': false,
-		'repo-push-queue': false,
-		'execution-contexts': false,
-		'publish-offload': false,
-		'credential-need-enforcement': false,
-		'credential-allowed-packages-safety-window': false,
-	}
+	return everyFeatureFlag(false, { 'demo-indicator': enabled })
 }
 
 function createCapability(
@@ -420,7 +414,7 @@ test('one MCP request records flag exposures once and reuses the request evaluat
 			roles: ['user'],
 		},
 	})
-	const evaluations = createEvaluations({ profiles: true })
+	const evaluations = createEvaluations({ 'execution-contexts': true })
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReset()
 	flagMocks.recordFeatureFlagExposures.mockClear()
 	flagMocks.getFeatureFlagEvaluationsForUser.mockResolvedValue(evaluations)
@@ -436,7 +430,7 @@ test('one MCP request records flag exposures once and reuses the request evaluat
 	])
 	const fourth = await resolveCallerFeatureFlags(env, requestContext)
 
-	expect(registered.profiles).toBe(true)
+	expect(registered['execution-contexts']).toBe(true)
 	expect(live).toBe(registered)
 	expect(filtered).toBe(registered)
 	expect(fourth).toBe(registered)
@@ -507,7 +501,7 @@ test('flag evaluation failure fails closed, skips exposures, and is not cached',
 
 	const firstContext = caller()
 	const flags = await resolveCallerFeatureFlags(env, firstContext)
-	expect(flags.profiles).toBe(false)
+	expect(flags['execution-contexts']).toBe(false)
 	expect(await callerFeatureFlagEvaluationFailure(env, firstContext)).toEqual({
 		cause: d1Error,
 	})
@@ -543,12 +537,12 @@ test('an overloaded D1 flag read is retried and the call proceeds', async () => 
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReset()
 	flagMocks.getFeatureFlagEvaluationsForUser
 		.mockRejectedValueOnce(d1OverloadedError())
-		.mockResolvedValueOnce(createEvaluations({ profiles: true }))
+		.mockResolvedValueOnce(createEvaluations({ 'execution-contexts': true }))
 
 	const context = flagCaller('flag-overload-once@example.com')
 	const flags = await resolveCallerFeatureFlags(env, context)
 
-	expect(flags.profiles).toBe(true)
+	expect(flags['execution-contexts']).toBe(true)
 	expect(await callerFeatureFlagEvaluationFailure(env, context)).toBeNull()
 	expect(flagMocks.getFeatureFlagEvaluationsForUser).toHaveBeenCalledTimes(2)
 })
@@ -594,11 +588,13 @@ test('an overloaded flag user lookup is retried too', async () => {
 	} as unknown as Env
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReset()
 	flagMocks.getFeatureFlagEvaluationsForUser.mockResolvedValue(
-		createEvaluations({ profiles: true }),
+		createEvaluations({ 'execution-contexts': true }),
 	)
 
 	const context = flagCaller('flag-user-overload@example.com')
-	expect((await resolveCallerFeatureFlags(env, context)).profiles).toBe(true)
+	expect(
+		(await resolveCallerFeatureFlags(env, context))['execution-contexts'],
+	).toBe(true)
 	expect(lookups).toBe(2)
 })
 
@@ -656,7 +652,7 @@ test('an unresolved flag user is not cached across requests', async () => {
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReset()
 	flagMocks.recordFeatureFlagExposures.mockClear()
 	flagMocks.getFeatureFlagEvaluationsForUser.mockResolvedValue(
-		createEvaluations({ profiles: true }),
+		createEvaluations({ 'execution-contexts': true }),
 	)
 	const caller = () =>
 		createMcpCallerContext({
@@ -671,13 +667,13 @@ test('an unresolved flag user is not cached across requests', async () => {
 		})
 
 	const missing = await resolveCallerFeatureFlags(env, caller())
-	expect(missing.profiles).toBe(false)
+	expect(missing['execution-contexts']).toBe(false)
 	expect(await callerFeatureFlagEvaluationFailure(env, caller())).toBeNull()
 	expect(flagMocks.getFeatureFlagEvaluationsForUser).not.toHaveBeenCalled()
 
 	numericUserId = 11
 	const present = await resolveCallerFeatureFlags(env, caller())
-	expect(present.profiles).toBe(true)
+	expect(present['execution-contexts']).toBe(true)
 	expect(flagMocks.getFeatureFlagEvaluationsForUser).toHaveBeenCalledTimes(1)
 })
 
@@ -698,4 +694,50 @@ test('workspace file capabilities are hidden and denied when Files is off', asyn
 		).rejects.toThrow(/files-workspace/)
 	}
 	expect(filtered.capabilityMap.example_open).toBeTruthy()
+})
+
+test('a package app acting as its publisher profile keeps site-admin capabilities for the live role check', () => {
+	const adminOnly = {
+		...createCapability('admin_example'),
+		requiredRole: 'admin' as const,
+	}
+	const acmeOrgId = ownerIdFromStored('org-acme')
+	const publisherId = personIdFromStored(
+		testStableUserIdFromEmail('publisher@example.com'),
+	)
+	// The bridge's caller (createRunsAsCallerContext) carries no site roles.
+	const appCaller = (profileId: string | null) =>
+		createMcpCallerContext({
+			source: { kind: 'package-app' },
+			executionOrigin: 'background',
+			baseUrl: 'https://example.com',
+			user: {
+				userId: publisherId,
+				email: 'publisher@example.com',
+				username: 'publisher',
+				displayName: 'publisher',
+			},
+			orgBinding: { org: { id: acmeOrgId, slug: 'acme' }, role: 'owner' },
+			profileId,
+			profileOrgId: acmeOrgId,
+		})
+
+	// The publisher's live role and the profile's site-role grant are checked
+	// on each call (triggered-site-access.ts), so the filter keeps the
+	// capability instead of failing on the roleless caller.
+	const viaProfile = appCaller('profile-app')
+	expect(siteAccessActorTriggerOf(viaProfile)).toEqual({
+		type: 'package-app',
+		credentialId: null,
+	})
+	expect(callerCanAccessCapability(viaProfile, adminOnly)).toBe(true)
+	expect(
+		filterCapabilityRegistryForCaller(createRegistry([adminOnly]), viaProfile)
+			.capabilityMap.admin_example,
+	).toBeDefined()
+
+	// Without a profile there is nothing to check the role against: hidden.
+	const noProfile = appCaller(null)
+	expect(siteAccessActorTriggerOf(noProfile)).toBeNull()
+	expect(callerCanAccessCapability(noProfile, adminOnly)).toBe(false)
 })

@@ -8,12 +8,14 @@ import type { ModuleImportNodesCache } from '#worker/package-runtime/import-spec
  * proxy. Package id, storage, secret and capability provenance all come from
  * the registry, never from the upload.
  */
+import { snapshotStringToBytes } from '#universal/package-file-media.ts'
 import { collectModuleExportNames } from '#worker/package-runtime/module-export-names.ts'
 import {
 	linkedArtifactPrefix,
 	materializeDependencyArtifactModules,
 } from '#worker/package-runtime/module-graph-artifacts.ts'
 import { resolveCurrentDynamicPackageArtifact } from '#worker/package-runtime/module-graph-hydration.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import { runtimeModulePath } from '#worker/package-runtime/module-graph-path-basics.ts'
 import {
 	createRelativeImportSpecifier,
@@ -33,6 +35,7 @@ import {
 import { collectStaticKodyPackageImportsFromFiles } from '#worker/package-runtime/static-kody-imports.ts'
 import { normalizePackageWorkspacePath } from '#worker/package-registry/manifest.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
+import { publishBuildLinkedArtifactDeadlineMs } from './policy.ts'
 import { PublishBuildVerificationError } from './verify.ts'
 import { workerLoaderModulesByteSize } from './module-hashes.ts'
 
@@ -74,7 +77,7 @@ export async function collectLinkedPackageImports(input: {
 
 /** One `kody:@` import, ready to write into any target that references it. */
 type LinkedDependency = {
-	modules: Record<string, string>
+	modules: WorkerLoaderModules
 	dependencies: Array<BundleArtifactDependency>
 }
 
@@ -97,12 +100,19 @@ async function linkDependency(input: {
 	onArtifact?: (artifact: { path: string; bytes: number }) => Promise<void>
 }): Promise<LinkedDependency> {
 	const { placeholder, specifier } = input
-	const artifact = await resolveCurrentDynamicPackageArtifact({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		userId: input.userId,
-		specifier,
-	})
+	const artifact = await withDeadline(
+		{
+			label: 'publish_build.linked_artifact',
+			timeoutMs: publishBuildLinkedArtifactDeadlineMs,
+		},
+		() =>
+			resolveCurrentDynamicPackageArtifact({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: input.userId,
+				specifier,
+			}),
+	)
 	const packageId = artifact.packageContext?.packageId
 	if (!packageId) {
 		throw new Error(
@@ -141,7 +151,14 @@ async function linkDependency(input: {
 		packageId,
 		exportNames,
 	})
-	return { modules, dependencies: artifact.dependencies }
+	// Composition carries Wasm as Latin1 source; the Worker Loader needs bytes.
+	const linkedModules: WorkerLoaderModules = {}
+	for (const [path, source] of Object.entries(modules)) {
+		linkedModules[path] = path.endsWith('.wasm')
+			? { wasm: snapshotStringToBytes(source, path).slice().buffer }
+			: source
+	}
+	return { modules: linkedModules, dependencies: artifact.dependencies }
 }
 
 /**

@@ -1,14 +1,21 @@
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
+import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
 	checkPermission,
 	computeEffectivePermissions,
 	type EffectivePermissions,
 	packageResource,
 } from '#worker/authorization/authorize.ts'
+import {
+	getApiTokenRecord,
+	getApiTokenStatus,
+} from '#worker/api-tokens/service.ts'
+import { checkAppVisitAccess } from '#worker/app-visit/authorize.ts'
 import { loadOrgBindingForOrg, type OrgBinding } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
+import type { AppVisitSessionCredential } from '#worker/app-visit/session-credential.ts'
 
 /**
  * Whether a signed-in person may open the owner view of a saved package on
@@ -33,10 +40,8 @@ export async function viewerCanReadSavedPackage(input: {
 }
 
 /**
- * Whether a signed-in person may change a saved package from the account UI
- * (settings, publish, delete). They must belong to the owning org and hold
- * `package:write` on the package there — the same org binding used for write
- * APIs, not signup-org equality.
+ * Whether a signed-in viewer holds `package:write` on the saved package in
+ * its owning org. Publishing and deletion have separate permission checks.
  */
 export async function viewerCanManageSavedPackage(input: {
 	env: Env
@@ -175,11 +180,11 @@ export async function viewerIsSavedPackageOrgOwner(input: {
 }
 
 /**
- * Whether a signed-in person may run a hosted package app owned by this org.
- * Owners always hold `app:execute`. Members and outside collaborators need a
- * grant that includes it (team member defaults do not, until that ships).
- * When `appId` is set, the check is for that app resource only — a grant on
- * another app does not open this one.
+ * Whether a signed-in person may run a hosted package app owned by this org,
+ * asked as the person themselves (a session: no profile, no token scopes)
+ * unless `credential` names the agent credential of a visit session.
+ * Delegates to {@link checkAppVisitAccess} for the owning org's
+ * `app:execute` decision, scoped to the app when `appId` is provided.
  */
 export async function viewerCanExecutePackageApp(input: {
 	env: Env
@@ -187,9 +192,71 @@ export async function viewerCanExecutePackageApp(input: {
 	ownerId: string
 	/** Saved package id when the concrete app is known. */
 	appId?: string | null
+	credential?: AppVisitSessionCredential | null
 }): Promise<boolean> {
-	return savedPackageViewerMayRunApp(
-		await loadSavedPackageViewerAccess(input),
-		input,
-	)
+	if (!input.viewer) return false
+	const access = await checkAppVisitAccess({
+		env: input.env,
+		callerRequest: visitSessionRequestFor(input.viewer, input.credential),
+		ownerId: input.ownerId,
+		appId: input.appId,
+	})
+	return access.allowed
+}
+
+/** A signed-in person's own request: a session narrows nothing. */
+export function sessionRequestFor(
+	viewer: Pick<McpUserContext, 'userId' | 'username'>,
+) {
+	return deriveRequestContext({ user: viewer, source: { kind: 'session' } })
+}
+
+/**
+ * The request a package-app visit session acts as. A person's own session
+ * narrows nothing; an agent's (opened with `appOpenLink`) keeps the token
+ * scopes and profile chain of the credential that minted the link.
+ */
+export function visitSessionRequestFor(
+	viewer: Pick<McpUserContext, 'userId' | 'username'>,
+	credential: AppVisitSessionCredential | null | undefined,
+): RequestContext {
+	const request = sessionRequestFor(viewer)
+	if (!credential) return request
+	return {
+		...request,
+		credential: {
+			kind: credential.kind,
+			id: credential.id,
+			orgId: request.org.id,
+			scopes: credential.scopes,
+			...(credential.profileId
+				? {
+						profileId: credential.profileId,
+						profileChain: credential.profileChain ?? null,
+						profileOrgId: credential.profileOrgId ?? request.org.id,
+					}
+				: {}),
+		},
+	}
+}
+
+/**
+ * Whether the credential behind an agent's visit session still stands. A
+ * revoked or expired API token fails this check on the next request. Other
+ * credential kinds skip the token lookup; visit authorization and cookie
+ * expiry still apply.
+ */
+export async function packageAppSessionCredentialIsLive(input: {
+	env: Env
+	stableUserId: string
+	credential: AppVisitSessionCredential
+}) {
+	const { credential } = input
+	if (credential.kind !== 'api-token' || !credential.id) return true
+	const record = await getApiTokenRecord({
+		db: input.env.APP_DB,
+		userId: input.stableUserId,
+		tokenId: credential.id,
+	})
+	return record !== null && getApiTokenStatus(record) === 'active'
 }

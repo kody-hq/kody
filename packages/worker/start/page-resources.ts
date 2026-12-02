@@ -2,6 +2,7 @@
 import type * as account_collections from '#start/server/account-collections'
 import type * as account_page from '#start/server/account-page'
 import type * as account_security from '#start/server/account-security'
+import type * as notification_settings from '#start/server/notification-settings'
 import type * as action_page from '#start/server/action-page'
 import type * as admin_codemods from '#start/server/admin-codemods'
 import type * as admin_community_reports from '#start/server/admin-community-reports'
@@ -12,6 +13,7 @@ import type * as admin_platform_feedback from '#start/server/admin-platform-feed
 import type * as admin_platform_integrations from '#start/server/admin-platform-integrations'
 import type * as admin_provider_marks from '#start/server/admin-provider-marks'
 import type * as admin_reserved_usernames from '#start/server/admin-reserved-usernames'
+import type * as admin_starter_templates from '#start/server/admin-starter-templates'
 import type * as admin_roles from '#start/server/admin-roles'
 import type * as admin_system_email from '#start/server/admin-system-email'
 import type * as admin_users from '#start/server/admin-users'
@@ -43,6 +45,7 @@ export type PageResource =
 	| keyof typeof account_collections
 	| keyof typeof account_page
 	| keyof typeof account_security
+	| keyof typeof notification_settings
 	| keyof typeof action_page
 	| keyof typeof admin_codemods
 	| keyof typeof admin_community_reports
@@ -53,6 +56,7 @@ export type PageResource =
 	| keyof typeof admin_platform_integrations
 	| keyof typeof admin_provider_marks
 	| keyof typeof admin_reserved_usernames
+	| keyof typeof admin_starter_templates
 	| keyof typeof admin_roles
 	| keyof typeof admin_system_email
 	| keyof typeof admin_users

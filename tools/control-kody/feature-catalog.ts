@@ -100,6 +100,7 @@ export const featureCatalog: ReadonlyArray<Feature> = [
 		prefixes: [
 			'/account',
 			'/account/security',
+			'/account/notifications',
 			'/account/data',
 			'/account/organizations',
 			'/account/export.json',

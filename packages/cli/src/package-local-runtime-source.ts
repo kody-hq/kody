@@ -41,12 +41,12 @@ const prodTargetWontDoDocsUrl =
 
 const prodPackageStorageUnsupportedMessage =
 	'packageStorage() is intentionally unsupported on --target prod: the working tree is unpublished, so hosted storage cannot trust it. ' +
-	'Use `--target mock` for scratch storage, or publish and use packageAppFetch. ' +
+	'Use `--target mock` for scratch storage, or publish and use appFetch. ' +
 	`See ${prodTargetWontDoDocsUrl}`
 
 const prodPackageSecretsUnsupportedMessage =
 	'packageSecrets is intentionally unsupported on --target prod: the working tree is unpublished, so hosted secrets cannot trust it. ' +
-	'Use `kody dev --target mock` for placeholder secrets, or publish and use packageAppFetch. ' +
+	'Use `kody dev --target mock` for placeholder secrets, or publish and use appFetch. ' +
 	`See ${prodTargetWontDoDocsUrl}`
 
 /**
@@ -110,9 +110,35 @@ export function packageStorage() {
 		},
 	};
 }
+
+/** Read-only handle: get, list, and read-only SQL. The mock rejects writes. */
+export function readOnlyPackageStorage() {
+	return {
+		id: 'package:' + encodeURIComponent(packageContext.packageId),
+		readOnly: true,
+		async get(key) {
+			const result = await __kodyCall(['kody', '__mockPackageStorageGet'], [{ key: String(key), readOnly: true }]);
+			return result?.value ?? null;
+		},
+		async list() {
+			const result = await __kodyCall(['kody', '__mockPackageStorageList'], [{ readOnly: true }]);
+			return result?.entries ?? [];
+		},
+		async sql(query, bindings = []) {
+			return await __kodyCall(
+				['kody', '__mockPackageStorageSql'],
+				[{ query: String(query), bindings: Array.isArray(bindings) ? bindings : [], readOnly: true }],
+			);
+		},
+	};
+}
 `
 		: `
 export function packageStorage() {
+	throw new Error(${JSON.stringify(prodPackageStorageUnsupportedMessage)});
+}
+
+export function readOnlyPackageStorage() {
 	throw new Error(${JSON.stringify(prodPackageStorageUnsupportedMessage)});
 }
 `
@@ -175,11 +201,25 @@ export const packageSecrets = {
 };
 export const packageContext = Object.freeze(${ctxLiteral});
 export const email = null;
-export const events = null;
 
 // Signed binding from package-graph only (never a bare package UUID). Origin
 // verifies via authorizeLocalExecutePackageBinding.
 const __kodyPackageBinding = ${packageBindingLiteral};
+
+export const events = {
+	dispatch: async (payload) => {
+		${
+			input.mockStorage
+				? `return await __kodyCall(['kody', 'packageEventDispatch'], [payload ?? {}]);`
+				: `if (!__kodyPackageBinding) {
+			throw new Error(
+				'events.dispatch requires a published package binding. Publish the package first or call an export from the saved package.',
+			);
+		}
+		return await __kodyCall(['kody', 'packageEventDispatch'], [{ ...(payload ?? {}), packageId: __kodyPackageBinding }]);`
+		}
+	},
+};
 
 const __kodyNullBodyStatuses = new Set([204, 205, 304]);
 
@@ -320,8 +360,10 @@ export async function oauthClientCredentials(input) {
 }
 
 ${credentialClientRuntimeSource}
-const __kodyCredentialRuntime = __kodyCreateCredentialRuntime((name, args) =>
-	__kodyCall(['kody', name], [args ?? {}]),
+const __kodyCredentialRuntime = __kodyCreateCredentialRuntime(
+	(name, args) => __kodyCall(['kody', name], [args ?? {}]),
+	undefined,
+	{ reuseClients: true },
 );
 export const credential = __kodyCredentialRuntime.credential;
 export const credentials = __kodyCredentialRuntime.credentials;
@@ -357,6 +399,7 @@ const __kodyRuntimeDefault = Object.freeze({
 	hasScope,
 	hasVisitorCredential,
 	packageStorage,
+	readOnlyPackageStorage,
 	createAuthenticatedFetch,
 	secretHeaders,
 	oauthClientCredentials,

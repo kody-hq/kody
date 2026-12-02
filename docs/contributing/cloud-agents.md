@@ -106,9 +106,10 @@ longer typechecks. Hook Node processes, `tools/run-nx.ts`, and
 `NODE_OPTIONS` already sets `--max-old-space-size`, so Cloud Agent VMs do not
 OOM at Node's default ~2GB limit during pre-push typecheck or parallel
 `validate` (#4114, #4531). Non-docs pushes run typecheck, Knip and related
-node-unit and workers-unit tests, chosen from which modules each test loaded in
-the newest Validate run (needs an authenticated `gh`; otherwise
-`vitest related --run`). See [checks](./setup/checks.md). Global
+node-unit and workers-unit tests for the paths changed since the last push,
+chosen from which modules each test loaded in a recent Validate run (needs an
+authenticated `gh`; otherwise `vitest related --run`) and capped per project,
+with the rest left to CI. See [checks](./setup/checks.md). Global
 configuration/setup/migration inputs or unreadable paths fall back to full
 `npm run test:push`; only full suites record test provenance. Existing
 validate-recorded Knip/test tree skips remain. See [checks](./setup/checks.md)
@@ -279,8 +280,7 @@ A command started in `packages/worker` exits with
 `Projects definition references a non-existing file or a directory` and a path
 ending in `vitest.node.config.ts` under that package. The configs live at the
 repo root, and the Nx targets run from there. Filename suffixes, `mcp-e2e`, and
-the full error are in
-[Running one file](./testing-principles.md#running-one-file).
+the full error are in [Running one file](./test-runners.md#running-one-file).
 
 ## Quick commands
 
@@ -351,7 +351,7 @@ commented Cloudflare always-pass test values in `.env.example` are enough.
 
 ## Local Kody execute (CLI)
 
-When this VM has Node ≥22 (Cloud Agents use Node 26) and `@kodycodes/cli`,
+When this VM has Node ≥22.19 (Cloud Agents use Node 26) and `@kodycodes/cli`,
 prefer `npx @kodycodes/cli execute --local` over hosted MCP `execute` for
 one-off modules and smoke tests — including modules with static `kody:@…`
 imports (CLI downloads stamped modules via

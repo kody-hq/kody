@@ -54,6 +54,7 @@ const writers: Record<string, Invalidation> = {
 	'guest/guest-accounts.ts': 'org-row-lifecycle',
 	'account/data-targets.ts': 'person-row-gone',
 	'profiles/creator-grants.ts': 'profile-subject-only',
+	'package-runtime/package-app-profile.ts': 'profile-subject-only',
 	'profiles/package-grants.ts': 'profile-subject-only',
 	'profiles/store.ts': 'profile-subject-only',
 }

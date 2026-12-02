@@ -4,7 +4,7 @@ title: Profiles
 summary:
   Give an agent or bot its own scoped identity in an org, with a snapshot of
   your access, an expiry that only shortens, and sub-profiles for the agents it
-  starts. An experiment you turn on at /account/experiments.
+  starts.
 category: platform
 audience: agents
 ---
@@ -20,10 +20,8 @@ holds more than you and its parents hold.
 > [!WATCH] https://www.youtube.com/watch?v=fNMqSD2NB9w Watch: Kody agent
 > profiles: scoped access for every agent
 
-Profiles are an experiment. Turn them on at `/account/experiments` or with
-`experimentSet({ experiment: "profiles", enabled: true })`. You can create,
-list, shorten, and revoke profiles, share packages with them, and mint tokens
-that let an agent act as one (see
+You can create, list, shorten, and revoke profiles, share packages with them,
+and mint tokens that let an agent act as one (see
 [Hand a sub-agent its own token](#hand-a-sub-agent-its-own-token)).
 
 The **Agent profiles** page at `/account/profiles` (or `/@{org}/-/profiles` in a
@@ -141,6 +139,12 @@ returns `{ profile, token }`; give the sub-agent `token.token` as its
   without one they are refused or skipped (`profile_grant`).
 - Host commands on a context need `execution_context:command` in every layer of
   the profile chain, even on a machine you operate.
+- A profile uses a package app through `appFetch` or `kody app fetch` when it
+  was given Use on that app. The app sees you, with the profile as a label. You
+  can give a profile an app another org shared with you: grant it from your own
+  org with `accessGrant` (`resource_type: "app"`, the `package_id` from
+  `appList`, `subject_type: "profile"`). See
+  [Using apps as an agent](/docs/agent-apps).
 - Jobs, triggers, and app visits that a profile turns on keep running as that
   profile. When it or a parent is revoked or expires, they pause with
   `paused_reason: "profile_inactive"` and stay paused until an active credential

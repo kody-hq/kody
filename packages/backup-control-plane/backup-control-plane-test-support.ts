@@ -4,22 +4,10 @@ import {
 	pacedD1SealedManifestKey,
 } from '@kody-internal/shared/backup-d1-paced.ts'
 import { createHash, generateKeyPairSync, sign as signBytes } from 'node:crypto'
-import {
-	backupManifestSchemaVersion,
-	backupManifestSignatureAlgorithm,
-	canonicalBackupManifestPayload,
-	type BackupManifestPayload,
-} from '@kody-internal/shared/backup-manifest.ts'
-import {
-	backupSqlStatsKey,
-	backupSqlStatsSchemaVersion,
-	type BackupSqlStats,
-} from '@kody-internal/shared/backup-sql-stats.ts'
-import { encodeJwtPartForTests } from './access-auth.ts'
-import type { BackupRuntimeStep } from './backup-runtime.ts'
-import type { DurableExportStep } from './durable-export.ts'
-import { BackupError, objectKeyForBookmark } from './backup-policy.ts'
-import type { BackupEnvironment, BackupManifest } from './backup-types.ts'
+import { utf8ToBase64Url } from '@kody-internal/shared/base64.ts'
+import type { BackupRuntimeStep } from './workflow-step-boundary.ts'
+import { BackupError } from './backup-policy.ts'
+import type { BackupEnvironment } from './backup-types.ts'
 
 /** `assert.rejects` predicate; `retryable` is only checked when provided. */
 export function backupError(code: string, retryable?: boolean) {
@@ -29,7 +17,7 @@ export function backupError(code: string, retryable?: boolean) {
 		(retryable === undefined || error.retryable === retryable)
 }
 
-export function encodeNodeBytesAsBase64(bytes: ArrayBuffer | Uint8Array) {
+function encodeNodeBytesAsBase64(bytes: ArrayBuffer | Uint8Array) {
 	return Buffer.from(
 		bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes,
 	).toString('base64')
@@ -49,7 +37,7 @@ export function accessSigner(kid = 'test-kid') {
 		jwks,
 		fetcher: async () => Response.json(jwks),
 		sign(payload: Record<string, unknown>, headerKid = kid) {
-			const encoded = `${encodeJwtPartForTests({ alg: 'RS256', kid: headerKid })}.${encodeJwtPartForTests(payload)}`
+			const encoded = `${encodeJwtPart({ alg: 'RS256', kid: headerKid })}.${encodeJwtPart(payload)}`
 			const signature = signBytes(
 				'RSA-SHA256',
 				Buffer.from(encoded),
@@ -256,43 +244,11 @@ export class MemoryBucket {
 export const ACCOUNT_ID = '11111111-1111-4111-8111-111111111111'
 export const DATABASE_ID = '22222222-2222-4222-8222-222222222222'
 const DRILL_ACCOUNT_ID = '33333333-3333-4333-8333-333333333333'
-const BASELINE_SHA256 = 'b'.repeat(64)
 const manifestSigningKeys = generateKeyPairSync('ed25519')
-
-export function badSqlStatsFixture(
-	day: string,
-	objectKey: string,
-): BackupSqlStats {
-	return {
-		schemaVersion: backupSqlStatsSchemaVersion,
-		day,
-		objectKey,
-		maxStatementBytes: 1_495_663,
-		oversizedStatementCount: 1,
-		importStatementLimitBytes: 100_000,
-	}
-}
-
-export async function putSqlStatsFixture(
-	bucket: MemoryBucket,
-	day: string,
-	objectKey: string,
-	options: { oversized?: boolean } = {},
-): Promise<void> {
-	const stats = options.oversized
-		? badSqlStatsFixture(day, objectKey)
-		: {
-				...badSqlStatsFixture(day, objectKey),
-				maxStatementBytes: 50_000,
-				oversizedStatementCount: 0,
-			}
-	await bucket.put(backupSqlStatsKey(objectKey), JSON.stringify(stats))
-}
 
 export function environment(bucket = new MemoryBucket()): BackupEnvironment {
 	return {
 		BACKUP_BUCKET: bucket as unknown as R2Bucket,
-		BACKUP_WORKFLOW: {} as Workflow,
 		RESTORE_WORKFLOW: {} as Workflow,
 		SEAL_WORKFLOW: {} as Workflow,
 		PACED_DRILL_WORKFLOW: {} as Workflow,
@@ -315,8 +271,6 @@ export function environment(bucket = new MemoryBucket()): BackupEnvironment {
 		BACKUP_MANIFEST_VERIFYING_PUBLIC_KEY_SPKI_BASE64: encodeNodeBytesAsBase64(
 			manifestSigningKeys.publicKey.export({ format: 'der', type: 'spki' }),
 		),
-		TRUSTED_RESTORE_BASELINE_ID: 'production-baseline-2026',
-		TRUSTED_RESTORE_BASELINE_SHA256: BASELINE_SHA256,
 		ACCESS_TEAM_DOMAIN: 'example.cloudflareaccess.com',
 		ACCESS_APP_AUD: 'access-app-audience',
 		ACCESS_ALLOWED_EMAIL: 'ops@example.com',
@@ -327,263 +281,6 @@ export function environment(bucket = new MemoryBucket()): BackupEnvironment {
 		DR_RESTORE_SECRET: 'dr-restore-secret',
 		DR_OPS_SECRET: 'dr-ops-secret',
 	}
-}
-
-export class ReplayStep implements DurableExportStep {
-	readonly calls: string[] = []
-	readonly executions: string[] = []
-	readonly sleeps: string[] = []
-	private readonly cache = new Map<string, unknown>()
-	private interrupted = false
-	private readonly interruptAfter: string | undefined
-
-	constructor(interruptAfter?: string) {
-		this.interruptAfter = interruptAfter
-	}
-
-	async do<T>(
-		name: string,
-		_config: Parameters<DurableExportStep['do']>[1],
-		callback: () => Promise<T>,
-	): Promise<T> {
-		this.calls.push(name)
-		if (this.cache.has(name)) return this.cache.get(name) as T
-		this.executions.push(name)
-		const value = await callback()
-		this.cache.set(name, value)
-		if (name === this.interruptAfter && !this.interrupted) {
-			this.interrupted = true
-			throw new Error('simulated workflow interruption after persisted step')
-		}
-		return value
-	}
-
-	async sleep(name: string): Promise<void> {
-		this.sleeps.push(name)
-	}
-}
-
-/**
- * Upload steps return `{ kind: 'stored', stored }` (or expired). Older doubles
- * also accepted a bare StoredBackup; keep both shapes readable in tests.
- */
-function uploadAlreadyExisted(result: unknown): boolean {
-	if (
-		result !== null &&
-		typeof result === 'object' &&
-		'kind' in result &&
-		(result as { kind: unknown }).kind === 'stored' &&
-		'stored' in result
-	) {
-		const stored = (result as { stored: { alreadyExisted?: boolean } }).stored
-		return stored.alreadyExisted === true
-	}
-	return (
-		result !== null &&
-		typeof result === 'object' &&
-		(result as { alreadyExisted?: boolean }).alreadyExisted === true
-	)
-}
-
-export class RetryAfterCommitStep implements BackupRuntimeStep {
-	readonly uploadResults: boolean[] = []
-	private readonly cache = new Map<string, unknown>()
-	private readonly afterFirstUpload: (() => void) | undefined
-
-	constructor(afterFirstUpload?: () => void) {
-		this.afterFirstUpload = afterFirstUpload
-	}
-
-	async do<T>(
-		name: string,
-		config: unknown,
-		callback: () => Promise<T>,
-	): Promise<T>
-	async do<T>(name: string, callback: () => Promise<T>): Promise<T>
-	async do<T>(
-		name: string,
-		configOrCallback: unknown,
-		callback?: () => Promise<T>,
-	): Promise<T> {
-		if (this.cache.has(name)) return this.cache.get(name) as T
-		const execute =
-			typeof configOrCallback === 'function'
-				? (configOrCallback as () => Promise<T>)
-				: callback!
-		if (name.endsWith('stream-export-to-immutable-r2')) {
-			try {
-				const discarded = await execute()
-				this.uploadResults.push(uploadAlreadyExisted(discarded))
-				this.afterFirstUpload?.()
-				throw new Error('simulated Workflow failure before step persistence')
-			} catch (error) {
-				if (
-					!(error instanceof Error) ||
-					error.message !== 'simulated Workflow failure before step persistence'
-				) {
-					throw error
-				}
-			}
-			const retried = await execute()
-			this.uploadResults.push(uploadAlreadyExisted(retried))
-			this.cache.set(name, retried)
-			return retried
-		}
-		const value = await execute()
-		this.cache.set(name, value)
-		return value
-	}
-
-	async sleep(): Promise<void> {}
-}
-
-export class CachedUploadStep implements BackupRuntimeStep {
-	private readonly cache = new Map<string, unknown>()
-	private readonly afterUpload: () => void | Promise<void>
-	private readonly afterFinalization?: () => Promise<void>
-
-	constructor(
-		afterUpload: () => void | Promise<void>,
-		afterFinalization?: () => Promise<void>,
-	) {
-		this.afterUpload = afterUpload
-		this.afterFinalization = afterFinalization
-	}
-
-	async do<T>(
-		name: string,
-		config: unknown,
-		callback: () => Promise<T>,
-	): Promise<T>
-	async do<T>(name: string, callback: () => Promise<T>): Promise<T>
-	async do<T>(
-		name: string,
-		configOrCallback: unknown,
-		callback?: () => Promise<T>,
-	): Promise<T> {
-		if (this.cache.has(name)) return this.cache.get(name) as T
-		const execute =
-			typeof configOrCallback === 'function'
-				? (configOrCallback as () => Promise<T>)
-				: callback!
-		const value = await execute()
-		this.cache.set(name, value)
-		if (name.endsWith('stream-export-to-immutable-r2')) await this.afterUpload()
-		if (
-			name === 'verify-stored-object-and-write-immutable-manifest' &&
-			this.afterFinalization
-		) {
-			await this.afterFinalization()
-		}
-		return value
-	}
-
-	async sleep(): Promise<void> {}
-}
-
-export class PreStatsUploadStep implements BackupRuntimeStep {
-	private readonly cache = new Map<string, unknown>()
-
-	async do<T>(
-		name: string,
-		config: unknown,
-		callback: () => Promise<T>,
-	): Promise<T>
-	async do<T>(name: string, callback: () => Promise<T>): Promise<T>
-	async do<T>(
-		name: string,
-		configOrCallback: unknown,
-		callback?: () => Promise<T>,
-	): Promise<T> {
-		if (this.cache.has(name)) return this.cache.get(name) as T
-		const execute =
-			typeof configOrCallback === 'function'
-				? (configOrCallback as () => Promise<T>)
-				: callback!
-		const value = await execute()
-		const persisted = stripUploadSqlStatementStats(name, value)
-		this.cache.set(name, persisted)
-		return persisted as T
-	}
-
-	async sleep(): Promise<void> {}
-}
-
-/** Drop sqlStatementStats from an upload step result (flat or `{ kind: 'stored' }`). */
-function stripUploadSqlStatementStats(name: string, value: unknown): unknown {
-	if (
-		!name.endsWith('stream-export-to-immutable-r2') ||
-		value === null ||
-		typeof value !== 'object'
-	) {
-		return value
-	}
-	if (
-		'kind' in value &&
-		(value as { kind: unknown }).kind === 'stored' &&
-		'stored' in value &&
-		(value as { stored: unknown }).stored !== null &&
-		typeof (value as { stored: unknown }).stored === 'object'
-	) {
-		const stored = (value as { stored: Record<string, unknown> }).stored
-		return {
-			...value,
-			stored: Object.fromEntries(
-				Object.entries(stored).filter(([key]) => key !== 'sqlStatementStats'),
-			),
-		}
-	}
-	return Object.fromEntries(
-		Object.entries(value as Record<string, unknown>).filter(
-			([key]) => key !== 'sqlStatementStats',
-		),
-	)
-}
-
-export class RetryUploadStep implements BackupRuntimeStep {
-	readonly uploadAttempts: number[] = []
-	private readonly cache = new Map<string, unknown>()
-
-	async do<T>(
-		name: string,
-		config: unknown,
-		callback: () => Promise<T>,
-	): Promise<T>
-	async do<T>(name: string, callback: () => Promise<T>): Promise<T>
-	async do<T>(
-		name: string,
-		configOrCallback: unknown,
-		callback?: () => Promise<T>,
-	): Promise<T> {
-		if (this.cache.has(name)) return this.cache.get(name) as T
-		const execute =
-			typeof configOrCallback === 'function'
-				? (configOrCallback as () => Promise<T>)
-				: callback!
-		if (name.endsWith('stream-export-to-immutable-r2')) {
-			for (let attempt = 1; attempt <= 2; attempt += 1) {
-				this.uploadAttempts.push(attempt)
-				try {
-					const value = await execute()
-					this.cache.set(name, value)
-					return value
-				} catch (error) {
-					if (
-						attempt === 2 ||
-						!(error instanceof BackupError) ||
-						!error.retryable
-					) {
-						throw error
-					}
-				}
-			}
-		}
-		const value = await execute()
-		this.cache.set(name, value)
-		return value
-	}
-
-	async sleep(): Promise<void> {}
 }
 
 /** Cloudflare's default when a step passes no retry config. */
@@ -673,72 +370,6 @@ export function identityEnvelope(
 	})
 }
 
-export function identityApi(fileSize = 1_000) {
-	return {
-		fetcher: async () => identityEnvelope(fileSize),
-		sleep: async () => undefined,
-	}
-}
-
-export function manifest(stored: {
-	bytes: number
-	sha256: string
-	r2Etag: string
-}): BackupManifest {
-	const payload: BackupManifestPayload = {
-		schemaVersion: backupManifestSchemaVersion,
-		source: {
-			accountId: ACCOUNT_ID,
-			databaseId: DATABASE_ID,
-			databaseName: 'production-db',
-		},
-		export: {
-			bookmark: 'bookmark-1',
-			scheduledAt: '2026-07-22T02:15:00.000Z',
-			startedAt: '2026-07-22T02:15:01.000Z',
-			completedAt: '2026-07-22T02:16:00.000Z',
-		},
-		sql: {
-			objectKey: objectKeyForBookmark(
-				`daily/d1/${DATABASE_ID}/2026-07-22`,
-				'bookmark-1',
-			),
-			bytes: stored.bytes,
-			sha256: stored.sha256,
-			r2Etag: stored.r2Etag,
-		},
-		buildCommit: 'abc123',
-		retentionTier: 'daily',
-		restoreBaseline: {
-			id: 'production-baseline-2026',
-			sha256: BASELINE_SHA256,
-		},
-		signing: {
-			algorithm: backupManifestSignatureAlgorithm,
-			keyId: 'backup-manifest-2026',
-		},
-	}
-	return signedManifest(payload)
-}
-
-export function signedManifest(payload: BackupManifestPayload): BackupManifest {
-	return {
-		schemaVersion: backupManifestSchemaVersion,
-		payload,
-		signature: {
-			algorithm: backupManifestSignatureAlgorithm,
-			keyId: payload.signing.keyId,
-			value: encodeNodeBytesAsBase64(
-				signBytes(
-					null,
-					Buffer.from(canonicalBackupManifestPayload(payload)),
-					manifestSigningKeys.privateKey,
-				),
-			),
-		},
-	}
-}
-
 export async function putPacedSeal(
 	bucket: MemoryBucket,
 	source: { id: string; name: string },
@@ -787,4 +418,8 @@ export async function putPacedSealsForDay(
 	}>) {
 		await putPacedSeal(bucket, source, day)
 	}
+}
+
+function encodeJwtPart(value: unknown): string {
+	return utf8ToBase64Url(JSON.stringify(value))
 }

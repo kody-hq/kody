@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	base64UrlToBytes,
 	bytesToBase64Url,
@@ -5,6 +6,11 @@ import {
 } from '@kody-internal/shared/base64.ts'
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { tipsNotificationKinds } from '#universal/notification-catalog.ts'
+import {
+	loadStoredNotificationPreferences,
+	setNotificationPreferences,
+} from '#worker/notifications/preferences.ts'
 export const tipsUnsubscribePath = '/unsubscribe/tips'
 export const tipsUnsubscribeLabel = 'Unsubscribe from tips'
 export const tipsUnsubscribeOneClickBody = 'List-Unsubscribe=One-Click'
@@ -74,7 +80,8 @@ export async function verifyTipsUnsubscribeToken(input: {
 			base64UrlToBytes(signature),
 			signedTipsUnsubscribeMessage(payload),
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('verify-tips-unsubscribe-signature', error)
 		return null
 	}
 	if (!signatureValid) return null
@@ -104,27 +111,15 @@ export async function mintTipsUnsubscribeUrl(input: {
 	})
 }
 
-export async function isTipsEmailsOptedOut(input: {
-	db: D1Database
-	userId: string
-}) {
-	const row = await input.db
-		.prepare(
-			`SELECT opted_out_at
-			 FROM user_tips_email_opt_outs
-			 WHERE user_id = ?`,
-		)
-		.bind(input.userId)
-		.first<{ opted_out_at: string | null }>()
-	return row?.opted_out_at != null
-}
-
+/**
+ * The tips unsubscribe link and one-click header turn every tips email kind
+ * off in notification preferences.
+ */
 export async function optOutTipsEmails(input: {
 	db: D1Database
 	userId: string
 	now?: Date
 }): Promise<{ optedOut: boolean; alreadyOptedOut: boolean }> {
-	const nowIso = (input.now ?? new Date()).toISOString()
 	const user = await input.db
 		.prepare(
 			`SELECT stable_user_id
@@ -134,31 +129,22 @@ export async function optOutTipsEmails(input: {
 		.bind(input.userId)
 		.first<{ stable_user_id: string }>()
 	if (!user) return { optedOut: false, alreadyOptedOut: false }
-	const existing = await input.db
-		.prepare(
-			`SELECT opted_out_at
-			 FROM user_tips_email_opt_outs
-			 WHERE user_id = ?`,
-		)
-		.bind(input.userId)
-		.first<{ opted_out_at: string | null }>()
-	if (existing?.opted_out_at != null) {
-		return { optedOut: true, alreadyOptedOut: true }
-	}
-	const updated = await input.db
-		.prepare(
-			`INSERT OR IGNORE INTO user_tips_email_opt_outs (user_id, opted_out_at)
-			 VALUES (?, ?)`,
-		)
-		.bind(input.userId, nowIso)
-		.run()
-	if ((updated.meta.changes ?? 0) === 0) {
-		return { optedOut: true, alreadyOptedOut: true }
-	}
-	return {
-		optedOut: true,
-		alreadyOptedOut: false,
-	}
+	const stored = await loadStoredNotificationPreferences(input.db, input.userId)
+	const alreadyOptedOut = tipsNotificationKinds.every(
+		(kind) => stored.get(`${kind}:email`) === false,
+	)
+	if (alreadyOptedOut) return { optedOut: true, alreadyOptedOut: true }
+	await setNotificationPreferences(input.db, {
+		userId: input.userId,
+		changes: tipsNotificationKinds.map((kind) => ({
+			kind,
+			channel: 'email' as const,
+			enabled: false,
+		})),
+		source: 'email_link',
+		now: input.now,
+	})
+	return { optedOut: true, alreadyOptedOut: false }
 }
 
 function isStoredTipsUnsubscribePayload(

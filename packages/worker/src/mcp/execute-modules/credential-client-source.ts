@@ -1,8 +1,10 @@
 /**
  * Sandbox source for the `credential()` / `credentials()` scoped clients
  * (ADR 0068), shared by hosted runs (prelude) and CLI `--local` (runtime
- * shim). It defines `__kodyCreateCredentialRuntime(call)`, where `call(name,
- * args)` reaches the host's `credentialClient*` tools.
+ * shim). It defines `__kodyCreateCredentialRuntime(call, fetch, options)`,
+ * where `call(name, args)` reaches the host's `credentialClient*` tools,
+ * `fetch` (optional) sends client fetches, and `options.reuseClients` lets a
+ * run-scoped host reuse opened clients.
  *
  * A client holds an opaque, run-scoped handle and never a value. `fetch`
  * sends the handle in an out-of-band header that only the fetch gateway
@@ -23,7 +25,7 @@ export const credentialClientToolNames = {
 
 export function createCredentialClientRuntimeSource() {
 	return `
-function __kodyCreateCredentialRuntime(__kodyCredentialCall) {
+function __kodyCreateCredentialRuntime(__kodyCredentialCall, __kodyCredentialFetch, __kodyCredentialOptions) {
   const handleHeader = ${JSON.stringify(credentialClientHeaderName)};
   const codePattern = /^\\[([a-z_]+)\\] /;
   const createUrlPattern = /Create one at (https?:\\/\\/\\S+)/;
@@ -116,7 +118,11 @@ function __kodyCreateCredentialRuntime(__kodyCredentialCall) {
     const next = { ...init, headers, redirect: 'manual' };
     if (next.body != null && typeof next.body.getReader === 'function') next.duplex = 'half';
     try {
-      return await globalThis.fetch(target, next);
+      // A package-bound runtime passes its package's fetch, so the gateway
+      // hop carries the package (its declared needs and mappings).
+      return await (__kodyCredentialFetch
+        ? __kodyCredentialFetch(target, next)
+        : globalThis.fetch(target, next));
     } catch (error) {
       // Transport errors (KodyGatewayError, AbortError) keep their shape.
       if (typeof error?.mayHaveReachedOrigin === 'boolean') throw error;
@@ -256,7 +262,21 @@ function __kodyCreateCredentialRuntime(__kodyCredentialCall) {
     }
     return Object.freeze(client);
   };
-  const open = async (args) => toClient(await invoke(${JSON.stringify(credentialClientToolNames.open)}, args));
+  // A run-scoped host reuses the client it opened for the same arguments:
+  // the handle is bound to this run and package, and origin checks it on
+  // every use. Failed opens are not kept.
+  const openedClients = __kodyCredentialOptions?.reuseClients ? new Map() : null;
+  const openClient = (args) => {
+    const key = JSON.stringify(args ?? {});
+    const existing = openedClients?.get(key);
+    if (existing) return existing;
+    const pending = invoke(${JSON.stringify(credentialClientToolNames.open)}, args);
+    if (!openedClients) return pending;
+    openedClients.set(key, pending);
+    pending.catch(() => openedClients.delete(key));
+    return pending;
+  };
+  const open = async (args) => toClient(await openClient(args));
   const credential = async (key) => await open({ key });
   credential.named = async (name, options) =>
     await open({ name, scope: options?.scope ?? null });

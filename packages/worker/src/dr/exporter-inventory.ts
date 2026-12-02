@@ -16,6 +16,11 @@ export type ArtifactInventoryEntry = {
 	entityKind: string
 	entityId: string
 	publishedCommit: string
+	/**
+	 * 1 when the published commit has a bundle artifact, else 0. Retention never
+	 * prunes the published commit's artifacts, so 0 means it never built one.
+	 */
+	hasBundle: number
 }
 
 export async function listPlatformOwnerInventory(
@@ -73,7 +78,12 @@ export async function listPlatformArtifactInventory(
 	const result = await db
 		.prepare(
 			`SELECT id AS sourceId, user_id AS userId, entity_kind AS entityKind,
-				entity_id AS entityId, published_commit AS publishedCommit
+				entity_id AS entityId, published_commit AS publishedCommit,
+				EXISTS (
+					SELECT 1 FROM published_bundle_artifacts
+					WHERE published_bundle_artifacts.source_id = entity_sources.id
+						AND published_bundle_artifacts.published_commit = entity_sources.published_commit
+				) AS hasBundle
 			FROM entity_sources
 			WHERE published_commit IS NOT NULL AND trim(published_commit) != ''${andLiveDeletedAtSql()}
 			ORDER BY id ASC`,

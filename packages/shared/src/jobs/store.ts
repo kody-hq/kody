@@ -15,6 +15,7 @@ import {
 	listJobRowsByUserId,
 	listJobRowsPage,
 	listJobStorageIdRowsForUser,
+	recordDeferredJobTerminalStatusRow,
 	recordJobRunNowOutcomeRow,
 	refreshPackageJobRowIdentity,
 	repairPackageJobRowPublishedCommit,
@@ -28,6 +29,7 @@ import {
 	updateJobRowCallerContextJson,
 	type JobCountBySourceId,
 	type JobRow,
+	type JobRowsForUserOptions,
 } from './repo.ts'
 import type { JobRecord } from './types.ts'
 
@@ -56,7 +58,10 @@ export type JobsStore = {
 		callerContextJson: string
 	}): Promise<boolean>
 	getJobById(input: { userId: string; jobId: string }): Promise<JobRow | null>
-	listJobsForUser(input: { userId: string }): Promise<Array<JobRow>>
+	/** Soonest first. Options filter to runnable jobs and page in SQL. */
+	listJobsForUser(
+		input: { userId: string } & JobRowsForUserOptions,
+	): Promise<Array<JobRow>>
 	listJobsPage(input: {
 		afterId: string | null
 		limit: number
@@ -83,6 +88,7 @@ export type JobsStore = {
 		job: JobRecord
 		claimToken: string
 		scheduledFor: string
+		preserveLastRun?: boolean
 	}): Promise<boolean>
 	retryClaimedJob(input: {
 		userId: string
@@ -111,6 +117,14 @@ export type JobsStore = {
 		nextRunAt: string
 		scheduleJson: string
 		timezone: string
+		preserveLastRun?: boolean
+	}): Promise<boolean>
+	recordDeferredJobTerminalStatus(input: {
+		userId: string
+		jobId: string
+		lastRunStatus: 'success' | 'error'
+		lastRunAt: string
+		updatedAt: string
 	}): Promise<boolean>
 	/**
 	 * Narrow `published_commit` rewrite guarded by the expected previous
@@ -203,7 +217,8 @@ export function createD1JobsStore(db: D1Database): JobsStore {
 		},
 		updateJob: (input) => updateJobRow({ db, ...input }),
 		getJobById: (input) => getJobRowById(db, input.userId, input.jobId),
-		listJobsForUser: (input) => listJobRowsByUserId(db, input.userId),
+		listJobsForUser: ({ userId, ...options }) =>
+			listJobRowsByUserId(db, userId, options),
 		listJobsPage: (input) => listJobRowsPage(db, input),
 		listDueJobs: (input) => listDueJobRows(db, input.userId, input.nowIso),
 		getNextRunnableJob: (input) =>
@@ -223,6 +238,8 @@ export function createD1JobsStore(db: D1Database): JobsStore {
 			refreshPackageJobRowIdentity({ db, ...input }),
 		recordJobRunNowOutcome: (input) =>
 			recordJobRunNowOutcomeRow({ db, ...input }),
+		recordDeferredJobTerminalStatus: (input) =>
+			recordDeferredJobTerminalStatusRow({ db, ...input }),
 		repairPackageJobPublishedCommit: (input) =>
 			repairPackageJobRowPublishedCommit({ db, ...input }),
 		updateJobCallerContextJson: (input) =>

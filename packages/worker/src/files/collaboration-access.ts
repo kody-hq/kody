@@ -10,11 +10,14 @@ import type {
 	CollaborationAccess,
 	CollaborationActor,
 } from '#universal/file-collaboration.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
- * Person/org lookups shared across access checks within one handler run, so
- * sockets that belong to the same person in the same org reuse one D1 lookup.
- * Callers must start a fresh cache per run so revocations are still observed.
+ * Share binding and flag lookups by person and org within one access pass.
+ * Create a fresh cache for each pass.
  */
 export type FileAccessLookups = {
 	bindings: Map<string, ReturnType<typeof loadLiveOrgBindingForOrg>>
@@ -67,7 +70,11 @@ export async function fileCollaborationAccess(
 	const effective = await fileEffectivePermissions(env, fresh, enabledLookup)
 	const store = fileStoreRpc(env, request.org.id)
 	const files = await loadFileAncestors(
-		(id) => store.metadata(request.org.id, id),
+		(id) =>
+			withDeadline(
+				{ label: 'store.metadata', timeoutMs: outboundTimeoutMs.durableObject },
+				() => store.metadata(request.org.id, id),
+			),
 		fileId,
 	)
 	const holds = (

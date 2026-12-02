@@ -1,12 +1,21 @@
+import { timeBindingCalls } from '#worker/binding-round-trip-timing.ts'
 import type { SkillReadEvent } from '#universal/skill-metrics.ts'
 import {
 	buildWorkspaceRunCharts,
 	workspaceChartWindow,
 } from '#universal/workspace-charts.ts'
 import { toJsonSafeValue } from '@kody-internal/shared/json-safe-value.ts'
-import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import type {
+	OwnerId,
+	PersonId,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { packageInvocationStartedLog } from '#worker/caller-disconnect.ts'
 import { runLogDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
+import {
+	externalWriteCount,
+	listedExternalWrites,
+	type RunExternalWrite,
+} from './external-writes.ts'
 import type { RunLogAdminInsightsSnapshot } from './admin-insights-snapshot.ts'
 import type {
 	RunLogPackageFailureSummary,
@@ -65,6 +74,10 @@ import {
 	normalizeRunStartedBy,
 	runStartedByFromRequest,
 } from './run-started-by.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type { RunLogSqlBillingInspection, RunLogSqlBillingStats }
 
@@ -293,17 +306,23 @@ function buildRunRow(input: {
 	}
 }
 
-function runLogBinding(env: Env) {
-	return (env as Partial<Env>).RUN_LOG ?? null
+type RunLogEnv = Partial<Pick<Env, 'RUN_LOG'>>
+
+function runLogBinding(env: RunLogEnv) {
+	return env.RUN_LOG ?? null
 }
 
-export function runLogRpc(input: { env: Env; userId: OwnerId }): RunLogRpc {
+export function runLogRpc(input: {
+	env: RunLogEnv
+	userId: OwnerId
+}): RunLogRpc {
 	const namespace = runLogBinding(input.env)
 	if (!namespace) {
 		throw new Error('RUN_LOG Durable Object binding is not configured.')
 	}
-	return namespace.get(
-		namespace.idFromName(runLogDurableObjectName(input.userId)),
+	return timeBindingCalls(
+		'RUN_LOG',
+		namespace.get(namespace.idFromName(runLogDurableObjectName(input.userId))),
 	) as unknown as RunLogRpc
 }
 
@@ -355,11 +374,15 @@ export function beginRunRecord(input: {
 			// complete row. That is why begin can stay off the request critical path.
 			// Keyed execute must use {@link claimRunRecord} instead so the running
 			// row is visible before work starts (replay / in-progress lookups).
-			const startPromise = runLogRpc({ env: input.env, userId })
-				.startRun({ run })
-				.catch((error: unknown) => {
-					console.warn('run-record-start-failed', error)
-				})
+			const startPromise = withDeadline(
+				{
+					label: 'run_log.start_run',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => runLogRpc({ env: input.env, userId }).startRun({ run }),
+			).catch((error: unknown) => {
+				console.warn('run-record-start-failed', error)
+			})
 			if (input.waitUntil) {
 				input.waitUntil(startPromise)
 			} else {
@@ -405,10 +428,17 @@ export async function ensureRunRecordStarted(input: {
 			errorMessage: null,
 			updatedAt: handle.startedAt,
 		})
-		await runLogRpc({ env: input.env, userId: handle.userId }).startRun({
-			run,
-			...(input.staleAfter ? { staleAfter: input.staleAfter } : {}),
-		})
+		await withDeadline(
+			{
+				label: 'run_log.start_run',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				runLogRpc({ env: input.env, userId: handle.userId }).startRun({
+					run,
+					...(input.staleAfter ? { staleAfter: input.staleAfter } : {}),
+				}),
+		)
 		return true
 	} catch (error) {
 		console.warn('run-record-ensure-start-failed', error)
@@ -430,11 +460,18 @@ export async function claimPackageEventSlot(input: {
 }): Promise<{ claimed: boolean; inFlight: number | null }> {
 	if (!runLogBinding(input.env)) return { claimed: true, inFlight: null }
 	try {
-		return await runLogRpc(input).claimPackageEventSlot({
-			id: input.id,
-			limit: input.limit,
-			expiresAt: input.expiresAt,
-		})
+		return await withDeadline(
+			{
+				label: 'run_log.claim_package_event_slot',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				runLogRpc(input).claimPackageEventSlot({
+					id: input.id,
+					limit: input.limit,
+					expiresAt: input.expiresAt,
+				}),
+		)
 	} catch (error) {
 		console.warn('run-record-package-event-slot-claim-failed', error)
 		return { claimed: true, inFlight: null }
@@ -449,7 +486,13 @@ export async function releasePackageEventSlot(input: {
 }) {
 	if (!runLogBinding(input.env)) return
 	try {
-		await runLogRpc(input).releasePackageEventSlot({ id: input.id })
+		await withDeadline(
+			{
+				label: 'run_log.release_package_event_slot',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => runLogRpc(input).releasePackageEventSlot({ id: input.id }),
+		)
 	} catch (error) {
 		console.warn('run-record-package-event-slot-release-failed', error)
 	}
@@ -471,22 +514,29 @@ export async function startWebhookDeliveryAttemptRecord(input: {
 		return { started: true, inFlight: null }
 	}
 	try {
-		return await runLogRpc({
-			env: input.env,
-			userId: handle.userId,
-		}).startWebhookDeliveryAttempt({
-			run: buildRunRow({
-				handle,
-				status: 'running',
-				finishedAt: null,
-				durationMs: null,
-				errorName: null,
-				errorMessage: null,
-				updatedAt: handle.startedAt,
-			}),
-			staleAfter: input.staleAfter,
-			limit: input.limit,
-		})
+		return await withDeadline(
+			{
+				label: 'run_log.start_webhook_delivery_attempt',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				runLogRpc({
+					env: input.env,
+					userId: handle.userId,
+				}).startWebhookDeliveryAttempt({
+					run: buildRunRow({
+						handle,
+						status: 'running',
+						finishedAt: null,
+						durationMs: null,
+						errorName: null,
+						errorMessage: null,
+						updatedAt: handle.startedAt,
+					}),
+					staleAfter: input.staleAfter,
+					limit: input.limit,
+				}),
+		)
 	} catch (error) {
 		console.warn('run-record-webhook-attempt-start-failed', error)
 		return { started: true, inFlight: null }
@@ -505,17 +555,128 @@ export async function updateRunningRunRecordMetadata(input: {
 	if (!handle || handle.persistence !== 'eager') return false
 	if (!runLogBinding(input.env)) return false
 	try {
-		const { updated } = await runLogRpc({
-			env: input.env,
-			userId: handle.userId,
-		}).updateRunningMetadata({
-			runId: handle.id,
-			metadataJson: serializeJson(handle.context.metadata ?? {}),
-		})
+		const { updated } = await withDeadline(
+			{
+				label: 'run_log.update_running_metadata',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				runLogRpc({
+					env: input.env,
+					userId: handle.userId,
+				}).updateRunningMetadata({
+					runId: handle.id,
+					metadataJson: serializeJson(handle.context.metadata ?? {}),
+				}),
+		)
 		return updated
 	} catch (error) {
 		console.warn('run-record-update-metadata-failed', error)
 		return false
+	}
+}
+
+/**
+ * Count a non-idempotent external write on a running run and the running
+ * runs above it. Never throws: a lost count means a failed workflow step may
+ * retry and send the write again.
+ */
+export async function recordRunExternalWrite(input: {
+	env: RunLogEnv
+	userId: OwnerId
+	runId: string
+	write: RunExternalWrite
+}) {
+	if (!runLogBinding(input.env)) return
+	try {
+		await withDeadline(
+			{
+				label: 'run_log.record_external_write',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				runLogRpc({ env: input.env, userId: input.userId }).recordExternalWrite(
+					{
+						runId: input.runId,
+						write: input.write,
+					},
+				),
+		)
+	} catch (error) {
+		console.warn(
+			'run-record-external-write-failed: a failed workflow step may retry and send this write again',
+			error,
+		)
+	}
+}
+
+/** Every run of a workflow, across pages (attempts and their context runs). */
+async function listWorkflowRuns(input: {
+	env: Env
+	userId: OwnerId
+	workflowId: string
+}) {
+	const runs: Array<RunRecord> = []
+	let cursor: string | null = null
+	for (let page = 0; page < maxWorkflowRunPages; page += 1) {
+		const result = await listRunRecords({
+			env: input.env,
+			userId: input.userId,
+			filter: { workflowId: input.workflowId },
+			limit: runRecordMaxPageSize,
+			cursor,
+		})
+		runs.push(...result.runs)
+		cursor = result.nextCursor
+		if (!cursor) break
+	}
+	return runs
+}
+
+const maxWorkflowRunPages = 20
+
+/**
+ * External writes a workflow step attempt made: on its own run when the id is
+ * known, else on any earlier attempt of the workflow (one that was killed,
+ * even after its row finished).
+ */
+export async function readWorkflowStepExternalWrites(input: {
+	env: Env
+	userId: OwnerId
+	workflowId: string
+	runId: string | null
+}): Promise<{ count: number; writes: Array<RunExternalWrite> }> {
+	const none: { count: number; writes: Array<RunExternalWrite> } = {
+		count: 0,
+		writes: [],
+	}
+	if (!runLogBinding(input.env)) return none
+	try {
+		const runs = input.runId
+			? [
+					(
+						await getRunRecord({
+							env: input.env,
+							userId: input.userId,
+							runId: input.runId,
+						})
+					)?.run,
+				]
+			: await listWorkflowRuns(input)
+		let most = none
+		for (const run of runs) {
+			const count = externalWriteCount(run?.metadata)
+			if (count > most.count) {
+				most = { count, writes: listedExternalWrites(run?.metadata) }
+			}
+		}
+		return most
+	} catch (error) {
+		console.warn(
+			'run-record-external-writes-read-failed: the workflow step will retry as if it made no external write',
+			error,
+		)
+		return none
 	}
 }
 
@@ -568,9 +729,16 @@ export async function claimRunRecord(input: {
 			errorMessage: null,
 			updatedAt: startedAt,
 		})
-		const claimed = await runLogRpc({ env: input.env, userId }).claimRun({
-			run,
-		})
+		const claimed = await withDeadline(
+			{
+				label: 'run_log.claim_run',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				runLogRpc({ env: input.env, userId }).claimRun({
+					run,
+				}),
+		)
 		if (!claimed.claimed) {
 			return { claimed: false, run: claimed.run }
 		}
@@ -641,13 +809,20 @@ export async function finishRunRecord(input: {
 				errorMessage,
 				updatedAt: finishedAt,
 			})
-			const finishResult = await runLogRpc({
-				env: input.env,
-				userId: handle.userId,
-			}).finishRun({
-				run,
-				logs: normalizeLogs(input.logs),
-			})
+			const finishResult = await withDeadline(
+				{
+					label: 'run_log.finish_run',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					runLogRpc({
+						env: input.env,
+						userId: handle.userId,
+					}).finishRun({
+						run,
+						logs: normalizeLogs(input.logs),
+					}),
+			)
 			// Scheduled late finishes may be fenced (`wrote: false`); do not
 			// treat them as persisted or dispatch run.error for a no-op write.
 			if (finishResult.wrote) {
@@ -759,23 +934,28 @@ export async function listRunRecords(input: {
 		Math.max(input.limit ?? runRecordDefaultPageSize, 1),
 		runRecordMaxPageSize,
 	)
-	return await runLogRpc({ env: input.env, userId: input.userId }).listRuns({
-		surface: input.filter?.surface ?? null,
-		status: input.filter?.status ?? null,
-		packageId: normalizeOptionalString(input.filter?.packageId),
-		jobId: normalizeOptionalString(input.filter?.jobId),
-		workflowId: normalizeOptionalString(input.filter?.workflowId),
-		name: normalizeOptionalString(input.filter?.name),
-		since: normalizeOptionalIsoTimestamp(input.filter?.since),
-		until: normalizeOptionalIsoTimestamp(input.filter?.until),
-		errorTriage: input.filter?.errorTriage ?? null,
-		startedByUserId: normalizeOptionalString(input.filter?.startedByUserId),
-		executionContextId: normalizeOptionalString(
-			input.filter?.executionContextId,
-		),
-		limit,
-		cursor: input.cursor ?? null,
-	})
+	return await withDeadline(
+		{ label: 'run_log.list_runs', timeoutMs: outboundTimeoutMs.durableObject },
+		() =>
+			runLogRpc({ env: input.env, userId: input.userId }).listRuns({
+				surface: input.filter?.surface ?? null,
+				status: input.filter?.status ?? null,
+				packageId: normalizeOptionalString(input.filter?.packageId),
+				jobId: normalizeOptionalString(input.filter?.jobId),
+				workflowId: normalizeOptionalString(input.filter?.workflowId),
+				name: normalizeOptionalString(input.filter?.name),
+				since: normalizeOptionalIsoTimestamp(input.filter?.since),
+				until: normalizeOptionalIsoTimestamp(input.filter?.until),
+				errorTriage: input.filter?.errorTriage ?? null,
+				startedByUserId: normalizeOptionalString(input.filter?.startedByUserId),
+				executionContextId: normalizeOptionalString(
+					input.filter?.executionContextId,
+				),
+				ranOn: normalizeOptionalString(input.filter?.ranOn),
+				limit,
+				cursor: input.cursor ?? null,
+			}),
+	)
 }
 
 export const workflowAttemptStoppedErrorName = 'workflow_attempt_stopped'
@@ -805,19 +985,26 @@ export async function closeStoppedWorkflowAttemptRuns(input: {
 	const failed = input.outcome === 'failed'
 	let closed: Array<RunRecord>
 	try {
-		closed = await runLogRpc({
-			env: input.env,
-			userId,
-		}).interruptRunningWorkflowRuns({
-			workflowId: input.workflowId,
-			errorName: workflowAttemptStoppedErrorName,
-			errorMessage: failed
-				? `This workflow step attempt stopped before it recorded a result (for example, it hit the CPU or memory limit), and the workflow failed.${input.failureHint ? ` ${input.failureHint}` : ''}`
-				: 'This workflow step attempt stopped before it recorded a result (for example, it hit the CPU or memory limit), and the workflow ran the step again.',
-			errorTriage: failed ? null : 'ignored',
-			triageNote: failed ? null : workflowAttemptStoppedTriageNote,
-			triagedBy: failed ? null : 'system:workflow-retry',
-		})
+		closed = await withDeadline(
+			{
+				label: 'run_log.interrupt_running_workflow_runs',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				runLogRpc({
+					env: input.env,
+					userId,
+				}).interruptRunningWorkflowRuns({
+					workflowId: input.workflowId,
+					errorName: workflowAttemptStoppedErrorName,
+					errorMessage: failed
+						? `This workflow step attempt stopped before it recorded a result (for example, it hit the CPU or memory limit), and the workflow failed.${input.failureHint ? ` ${input.failureHint}` : ''}`
+						: 'This workflow step attempt stopped before it recorded a result (for example, it hit the CPU or memory limit), and the workflow ran the step again.',
+					errorTriage: failed ? null : 'ignored',
+					triageNote: failed ? null : workflowAttemptStoppedTriageNote,
+					triagedBy: failed ? null : 'system:workflow-retry',
+				}),
+		)
 	} catch (error) {
 		console.warn('workflow-attempt-runs-close-failed', error)
 		return []
@@ -884,21 +1071,30 @@ export async function updateRunErrorTriage(input: {
 	runId: string
 	errorTriage: RunErrorTriage | null
 	triageNote?: string | null
+	/** The person triaging; platform triage (no person) records the owner. */
+	triagedBy?: PersonId | null
 }): Promise<UpdateRunErrorTriageOutcome> {
 	if (!runLogBinding(input.env)) return { ok: false, reason: 'unavailable' }
 	// Treat omitted / undefined note as preserve. Pass an explicit boolean over
 	// DO RPC so we do not depend on `undefined` surviving structured clone.
 	const preserveTriageNote = input.triageNote === undefined
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).updateRunErrorTriage({
-		runId: input.runId,
-		errorTriage: input.errorTriage,
-		preserveTriageNote,
-		triageNote: preserveTriageNote ? null : (input.triageNote ?? null),
-		triagedBy: input.userId,
-	})
+	return await withDeadline(
+		{
+			label: 'run_log.update_run_error_triage',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).updateRunErrorTriage({
+				runId: input.runId,
+				errorTriage: input.errorTriage,
+				preserveTriageNote,
+				triageNote: preserveTriageNote ? null : (input.triageNote ?? null),
+				triagedBy: input.triagedBy ?? input.userId,
+			}),
+	)
 }
 
 export type BulkUpdateRunErrorTriageOutcome =
@@ -918,25 +1114,34 @@ export async function bulkUpdateRunErrorTriage(input: {
 	triageNote?: string | null
 	limit?: number | null
 	dryRun?: boolean
+	/** The person triaging; platform triage (no person) records the owner. */
+	triagedBy?: PersonId | null
 }): Promise<BulkUpdateRunErrorTriageOutcome> {
 	if (!runLogBinding(input.env)) return { reason: 'unavailable' }
 	const preserveTriageNote = input.triageNote === undefined
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).bulkUpdateRunErrorTriage({
-		runIds: input.runIds ?? null,
-		filter: input.filter ?? null,
-		errorTriage: input.errorTriage,
-		preserveTriageNote,
-		triageNote: preserveTriageNote ? null : (input.triageNote ?? null),
-		triagedBy: input.userId,
-		limit: Math.min(
-			Math.max(input.limit ?? runRecordMaxPageSize, 1),
-			runRecordMaxPageSize,
-		),
-		dryRun: input.dryRun ?? false,
-	})
+	return await withDeadline(
+		{
+			label: 'run_log.bulk_update_run_error_triage',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).bulkUpdateRunErrorTriage({
+				runIds: input.runIds ?? null,
+				filter: input.filter ?? null,
+				errorTriage: input.errorTriage,
+				preserveTriageNote,
+				triageNote: preserveTriageNote ? null : (input.triageNote ?? null),
+				triagedBy: input.triagedBy ?? input.userId,
+				limit: Math.min(
+					Math.max(input.limit ?? runRecordMaxPageSize, 1),
+					runRecordMaxPageSize,
+				),
+				dryRun: input.dryRun ?? false,
+			}),
+	)
 }
 
 export async function getRunRecord(input: {
@@ -945,9 +1150,13 @@ export async function getRunRecord(input: {
 	runId: string
 }): Promise<{ run: RunRecord; logs: Array<RunRecordLog> } | null> {
 	if (!runLogBinding(input.env)) return null
-	return await runLogRpc({ env: input.env, userId: input.userId }).getRun({
-		runId: input.runId,
-	})
+	return await withDeadline(
+		{ label: 'run_log.get_run', timeoutMs: outboundTimeoutMs.durableObject },
+		() =>
+			runLogRpc({ env: input.env, userId: input.userId }).getRun({
+				runId: input.runId,
+			}),
+	)
 }
 
 export async function getRunRecordByIdempotencyKey(input: {
@@ -958,13 +1167,20 @@ export async function getRunRecordByIdempotencyKey(input: {
 }): Promise<RunRecord | null> {
 	const key = normalizeOptionalString(input.idempotencyKey)
 	if (!runLogBinding(input.env) || !key) return null
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).getRunByIdempotencyKey({
-		idempotencyKey: key,
-		surface: input.surface ?? null,
-	})
+	return await withDeadline(
+		{
+			label: 'run_log.get_run_by_idempotency_key',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).getRunByIdempotencyKey({
+				idempotencyKey: key,
+				surface: input.surface ?? null,
+			}),
+	)
 }
 
 /**
@@ -978,10 +1194,17 @@ export async function abandonRunRecord(input: {
 	const handle = input.handle
 	if (!handle || !runLogBinding(input.env)) return
 	try {
-		await runLogRpc({
-			env: input.env,
-			userId: handle.userId,
-		}).deleteRunIfRunning({ runId: handle.id })
+		await withDeadline(
+			{
+				label: 'run_log.delete_run_if_running',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				runLogRpc({
+					env: input.env,
+					userId: handle.userId,
+				}).deleteRunIfRunning({ runId: handle.id }),
+		)
 	} catch (error) {
 		console.warn('run-record-abandon-failed', error)
 	}
@@ -1044,31 +1267,38 @@ export async function claimPackageInvocationRecord(input: {
 			updatedAt: startedAt,
 		})
 	}
-	const claimed = await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).claimPackageInvocation({
-		invocation: input.invocation,
-		staleBefore: input.staleBefore,
-		...(input.sameOwnerStaleBefore
-			? { sameOwnerStaleBefore: input.sameOwnerStaleBefore }
-			: {}),
-		run,
-		// Same RPC as the running row: an isolate killed before finish still
-		// has a diagnostic line for Activity and runGet.
-		initialLogs: run
-			? [
-					{
-						sequence: 0,
-						level: 'info',
-						message: packageInvocationStartedLog(
-							input.context?.name ?? input.invocation.exportName,
-						),
-						fieldsJson: null,
-					},
-				]
-			: undefined,
-	})
+	const claimed = await withDeadline(
+		{
+			label: 'run_log.claim_package_invocation',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).claimPackageInvocation({
+				invocation: input.invocation,
+				staleBefore: input.staleBefore,
+				...(input.sameOwnerStaleBefore
+					? { sameOwnerStaleBefore: input.sameOwnerStaleBefore }
+					: {}),
+				run,
+				// Same RPC as the running row: an isolate killed before finish still
+				// has a diagnostic line for Activity and runGet.
+				initialLogs: run
+					? [
+							{
+								sequence: 0,
+								level: 'info',
+								message: packageInvocationStartedLog(
+									input.context?.name ?? input.invocation.exportName,
+								),
+								fieldsJson: null,
+							},
+						]
+					: undefined,
+			}),
+	)
 	if (claimed.outcome === 'existing') {
 		return claimed
 	}
@@ -1085,10 +1315,17 @@ export async function getPackageInvocationRecord(input: {
 	userId: OwnerId
 	key: PackageInvocationLedgerKey
 }): Promise<PackageInvocationLedgerRecord | null> {
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).getPackageInvocation(input.key)
+	return await withDeadline(
+		{
+			label: 'run_log.get_package_invocation',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).getPackageInvocation(input.key),
+	)
 }
 
 /**
@@ -1149,17 +1386,24 @@ export async function finishPackageInvocationRecord(input: {
 			updatedAt: finishedAt,
 		})
 	}
-	const finished = await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).finishPackageInvocation({
-		invocationId: input.invocationId,
-		claimUpdatedAt: input.claimUpdatedAt,
-		status: input.ledgerStatus,
-		responseJson: input.responseJson,
-		run,
-		logs: run ? normalizeLogs(input.logs) : [],
-	})
+	const finished = await withDeadline(
+		{
+			label: 'run_log.finish_package_invocation',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).finishPackageInvocation({
+				invocationId: input.invocationId,
+				claimUpdatedAt: input.claimUpdatedAt,
+				status: input.ledgerStatus,
+				responseJson: input.responseJson,
+				run,
+				logs: run ? normalizeLogs(input.logs) : [],
+			}),
+	)
 	if (handle && run) {
 		const sideEffects = dispatchTerminalRunRecordSideEffects({
 			env: input.env,
@@ -1237,16 +1481,23 @@ export async function stagePackageInvocationResultRecord(input: {
 			updatedAt: finishedAt,
 		})
 	}
-	const staged = await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).stagePackageInvocationResult({
-		invocationId: input.invocationId,
-		claimUpdatedAt: input.claimUpdatedAt,
-		responseJson: input.responseJson,
-		run,
-		logs: run ? normalizeLogs(input.logs) : [],
-	})
+	const staged = await withDeadline(
+		{
+			label: 'run_log.stage_package_invocation_result',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).stagePackageInvocationResult({
+				invocationId: input.invocationId,
+				claimUpdatedAt: input.claimUpdatedAt,
+				responseJson: input.responseJson,
+				run,
+				logs: run ? normalizeLogs(input.logs) : [],
+			}),
+	)
 	if (staged.staged && handle && run) {
 		const sideEffects = dispatchTerminalRunRecordSideEffects({
 			env: input.env,
@@ -1279,13 +1530,20 @@ export async function touchPackageInvocationRecord(input: {
 	claimUpdatedAt: string | null
 	record: PackageInvocationLedgerRecord | null
 }> {
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).touchPackageInvocation({
-		invocationId: input.invocationId,
-		claimUpdatedAt: input.claimUpdatedAt,
-	})
+	return await withDeadline(
+		{
+			label: 'run_log.touch_package_invocation',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).touchPackageInvocation({
+				invocationId: input.invocationId,
+				claimUpdatedAt: input.claimUpdatedAt,
+			}),
+	)
 }
 
 export async function releasePackageInvocationRecord(input: {
@@ -1320,16 +1578,23 @@ export async function releasePackageInvocationRecord(input: {
 			updatedAt: finishedAt,
 		})
 	}
-	const released = await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).releasePackageInvocation({
-		invocationId: input.invocationId,
-		claimUpdatedAt: input.claimUpdatedAt,
-		runId: handle?.id ?? null,
-		run,
-		logs: run ? normalizeLogs(input.logs) : [],
-	})
+	const released = await withDeadline(
+		{
+			label: 'run_log.release_package_invocation',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).releasePackageInvocation({
+				invocationId: input.invocationId,
+				claimUpdatedAt: input.claimUpdatedAt,
+				runId: handle?.id ?? null,
+				run,
+				logs: run ? normalizeLogs(input.logs) : [],
+			}),
+	)
 	if (handle && run && released.runFinished) {
 		const sideEffects = dispatchTerminalRunRecordSideEffects({
 			env: input.env,
@@ -1399,9 +1664,13 @@ export async function summarizeRunRecords(input: {
 			bySurface: [],
 		}
 	}
-	return await runLogRpc({ env: input.env, userId: input.userId }).summarize({
-		since,
-	})
+	return await withDeadline(
+		{ label: 'run_log.summarize', timeoutMs: outboundTimeoutMs.durableObject },
+		() =>
+			runLogRpc({ env: input.env, userId: input.userId }).summarize({
+				since,
+			}),
+	)
 }
 
 export async function listRunRecordStorageIds(input: {
@@ -1409,10 +1678,17 @@ export async function listRunRecordStorageIds(input: {
 	userId: OwnerId
 }): Promise<Array<string>> {
 	if (!runLogBinding(input.env)) return []
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).listStorageIds()
+	return await withDeadline(
+		{
+			label: 'run_log.list_storage_ids',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).listStorageIds(),
+	)
 }
 
 export async function exportRunRecords(input: {
@@ -1446,13 +1722,20 @@ export async function exportRunRecords(input: {
 			truncated: false,
 		}
 	}
-	const page = await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).exportRuns({
-		pageSize: input.pageSize ?? runRecordDefaultPageSize,
-		startAfter: input.startAfter ?? null,
-	})
+	const page = await withDeadline(
+		{
+			label: 'run_log.export_runs',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).exportRuns({
+				pageSize: input.pageSize ?? runRecordDefaultPageSize,
+				startAfter: input.startAfter ?? null,
+			}),
+	)
 	return {
 		...page,
 		packageInvocations: page.packageInvocations ?? [],
@@ -1469,7 +1752,10 @@ export async function clearRunRecords(input: {
 	userId: OwnerId
 }): Promise<void> {
 	if (!runLogBinding(input.env)) return
-	await runLogRpc({ env: input.env, userId: input.userId }).clearAll()
+	await withDeadline(
+		{ label: 'run_log.clear_all', timeoutMs: outboundTimeoutMs.durableObject },
+		() => runLogRpc({ env: input.env, userId: input.userId }).clearAll(),
+	)
 }
 
 /**
@@ -1481,21 +1767,17 @@ export async function upsertWorkflowProjection(input: {
 	userId: OwnerId
 	projection: WorkflowProjectionUpsertInput
 }): Promise<{ ok: true }> {
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).upsertWorkflowProjection(input.projection)
-}
-
-export async function releaseWorkflowProjectionIdempotencyKey(input: {
-	env: Env
-	userId: OwnerId
-	id: string
-}): Promise<{ released: boolean; previousKey: string | null }> {
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).releaseWorkflowProjectionIdempotencyKey({ id: input.id })
+	return await withDeadline(
+		{
+			label: 'run_log.upsert_workflow_projection',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).upsertWorkflowProjection(input.projection),
+	)
 }
 
 export async function setWorkflowProjectionProgress(input: {
@@ -1504,13 +1786,20 @@ export async function setWorkflowProjectionProgress(input: {
 	id: string
 	progress: WorkflowProjectionProgress
 }): Promise<{ ok: true }> {
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).setWorkflowProjectionProgress({
-		id: input.id,
-		progress: input.progress,
-	})
+	return await withDeadline(
+		{
+			label: 'run_log.set_workflow_projection_progress',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).setWorkflowProjectionProgress({
+				id: input.id,
+				progress: input.progress,
+			}),
+	)
 }
 
 export async function getWorkflowProjection(input: {
@@ -1518,10 +1807,17 @@ export async function getWorkflowProjection(input: {
 	userId: OwnerId
 	id: string
 }): Promise<WorkflowProjectionRecord | null> {
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).getWorkflowProjection({ id: input.id })
+	return await withDeadline(
+		{
+			label: 'run_log.get_workflow_projection',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).getWorkflowProjection({ id: input.id }),
+	)
 }
 
 export async function findWorkflowProjectionByIdempotencyKey(input: {
@@ -1530,13 +1826,20 @@ export async function findWorkflowProjectionByIdempotencyKey(input: {
 	idempotencyKey: string
 	bindingName?: string | null
 }): Promise<WorkflowProjectionRecord | null> {
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).findWorkflowProjectionByIdempotencyKey({
-		idempotencyKey: input.idempotencyKey,
-		bindingName: input.bindingName ?? null,
-	})
+	return await withDeadline(
+		{
+			label: 'run_log.find_workflow_projection_by_idempotency_key',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).findWorkflowProjectionByIdempotencyKey({
+				idempotencyKey: input.idempotencyKey,
+				bindingName: input.bindingName ?? null,
+			}),
+	)
 }
 
 /**
@@ -1549,13 +1852,20 @@ export async function findWorkflowProjectionByBindingIdempotencyKey(input: {
 	bindingName: string
 	idempotencyKey: string
 }): Promise<WorkflowProjectionRecord | null> {
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).findWorkflowProjectionByBindingIdempotencyKey({
-		bindingName: input.bindingName,
-		idempotencyKey: input.idempotencyKey,
-	})
+	return await withDeadline(
+		{
+			label: 'run_log.find_workflow_projection_by_binding_idempotency_key',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).findWorkflowProjectionByBindingIdempotencyKey({
+				bindingName: input.bindingName,
+				idempotencyKey: input.idempotencyKey,
+			}),
+	)
 }
 
 export async function listWorkflowProjections(input: {
@@ -1581,29 +1891,43 @@ export async function listWorkflowProjections(input: {
 		input.statuses
 			?.map((value) => normalizeOptionalString(value))
 			.filter((value): value is string => value != null) ?? null
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).listWorkflowProjections({
-		limit,
-		cursor: input.cursor ?? null,
-		status: input.status ?? null,
-		statuses,
-		bindingName: input.bindingName ?? null,
-		id: normalizeOptionalString(input.id),
-		packageId: normalizeOptionalString(input.packageId),
-		since: normalizeOptionalIsoTimestamp(input.since),
-	})
+	return await withDeadline(
+		{
+			label: 'run_log.list_workflow_projections',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).listWorkflowProjections({
+				limit,
+				cursor: input.cursor ?? null,
+				status: input.status ?? null,
+				statuses,
+				bindingName: input.bindingName ?? null,
+				id: normalizeOptionalString(input.id),
+				packageId: normalizeOptionalString(input.packageId),
+				since: normalizeOptionalIsoTimestamp(input.since),
+			}),
+	)
 }
 
 export async function countActiveWorkflowProjections(input: {
 	env: Env
 	userId: OwnerId
 }): Promise<number> {
-	const result = await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).countActiveWorkflowProjections()
+	const result = await withDeadline(
+		{
+			label: 'run_log.count_active_workflow_projections',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).countActiveWorkflowProjections(),
+	)
 	return result.count
 }
 
@@ -1612,10 +1936,17 @@ export async function reserveWorkflowProjectionSlot(input: {
 	userId: OwnerId
 	projection: WorkflowProjectionUpsertInput
 }): Promise<WorkflowProjectionReserveResult> {
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).reserveWorkflowProjectionSlot(input.projection)
+	return await withDeadline(
+		{
+			label: 'run_log.reserve_workflow_projection_slot',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).reserveWorkflowProjectionSlot(input.projection),
+	)
 }
 
 export async function deleteWorkflowProjectionIfCreating(input: {
@@ -1623,10 +1954,17 @@ export async function deleteWorkflowProjectionIfCreating(input: {
 	userId: OwnerId
 	id: string
 }): Promise<{ deleted: boolean }> {
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).deleteWorkflowProjectionIfCreating({ id: input.id })
+	return await withDeadline(
+		{
+			label: 'run_log.delete_workflow_projection_if_creating',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).deleteWorkflowProjectionIfCreating({ id: input.id }),
+	)
 }
 
 /**
@@ -1639,10 +1977,17 @@ export async function upsertJobRunObservability(input: {
 }): Promise<JobRunObservabilityRecord | null> {
 	if (!runLogBinding(input.env)) return null
 	try {
-		return await runLogRpc({
-			env: input.env,
-			userId: input.userId,
-		}).upsertJobRunObservability(input.outcome)
+		return await withDeadline(
+			{
+				label: 'run_log.upsert_job_run_observability',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				runLogRpc({
+					env: input.env,
+					userId: input.userId,
+				}).upsertJobRunObservability(input.outcome),
+		)
 	} catch (error) {
 		console.warn('job-run-observability-upsert-failed', error)
 		return null
@@ -1656,10 +2001,17 @@ export async function getJobRunObservability(input: {
 }): Promise<JobRunObservabilityRecord | null> {
 	if (!runLogBinding(input.env)) return null
 	try {
-		return await runLogRpc({
-			env: input.env,
-			userId: input.userId,
-		}).getJobRunObservability({ jobId: input.jobId })
+		return await withDeadline(
+			{
+				label: 'run_log.get_job_run_observability',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				runLogRpc({
+					env: input.env,
+					userId: input.userId,
+				}).getJobRunObservability({ jobId: input.jobId }),
+		)
 	} catch (error) {
 		console.warn('job-run-observability-get-failed', error)
 		return null
@@ -1677,10 +2029,17 @@ export async function getAdminInsightsSnapshot(input: {
 	if (!runLogBinding(input.env)) {
 		throw new Error('RUN_LOG Durable Object binding is not configured.')
 	}
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).getAdminInsightsSnapshot()
+	return await withDeadline(
+		{
+			label: 'run_log.get_admin_insights_snapshot',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).getAdminInsightsSnapshot(),
+	)
 }
 
 /**
@@ -1695,10 +2054,17 @@ export async function summarizePackageFailures(input: {
 	if (!runLogBinding(input.env)) {
 		throw new Error('RUN_LOG Durable Object binding is not configured.')
 	}
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).summarizePackageFailures(input.window)
+	return await withDeadline(
+		{
+			label: 'run_log.summarize_package_failures',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).summarizePackageFailures(input.window),
+	)
 }
 
 /**
@@ -1715,10 +2081,17 @@ export async function getSqlBillingStats(input: {
 	if (!runLogBinding(input.env)) {
 		throw new Error('RUN_LOG Durable Object binding is not configured.')
 	}
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).getSqlBillingStats()
+	return await withDeadline(
+		{
+			label: 'run_log.get_sql_billing_stats',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).getSqlBillingStats(),
+	)
 }
 
 /**
@@ -1734,10 +2107,17 @@ export async function inspectRunLogSqlBilling(input: {
 	if (!runLogBinding(input.env)) {
 		throw new Error('RUN_LOG Durable Object binding is not configured.')
 	}
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).inspectSqlBilling()
+	return await withDeadline(
+		{
+			label: 'run_log.inspect_sql_billing',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).inspectSqlBilling(),
+	)
 }
 
 export async function getJobRunObservabilityBatch(input: {
@@ -1747,10 +2127,17 @@ export async function getJobRunObservabilityBatch(input: {
 }): Promise<Array<JobRunObservabilityRecord>> {
 	if (!runLogBinding(input.env)) return []
 	try {
-		return await runLogRpc({
-			env: input.env,
-			userId: input.userId,
-		}).getJobRunObservabilityBatch({ jobIds: input.jobIds })
+		return await withDeadline(
+			{
+				label: 'run_log.get_job_run_observability_batch',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				runLogRpc({
+					env: input.env,
+					userId: input.userId,
+				}).getJobRunObservabilityBatch({ jobIds: input.jobIds }),
+		)
 	} catch (error) {
 		console.warn('job-run-observability-batch-failed', error)
 		return []
@@ -1767,10 +2154,17 @@ export async function listPackageRunSuccesses(input: {
 }): Promise<Array<PackageRunSuccessRecord>> {
 	if (!runLogBinding(input.env)) return []
 	try {
-		return await runLogRpc({
-			env: input.env,
-			userId: input.userId,
-		}).listPackageRunSuccesses()
+		return await withDeadline(
+			{
+				label: 'run_log.list_package_run_successes',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				runLogRpc({
+					env: input.env,
+					userId: input.userId,
+				}).listPackageRunSuccesses(),
+		)
 	} catch (error) {
 		console.warn('package-run-successes-list-failed', error)
 		return []
@@ -1783,10 +2177,17 @@ export async function listActivationMilestones(input: {
 }): Promise<Array<ActivationMilestoneRecord>> {
 	if (!runLogBinding(input.env)) return []
 	try {
-		return await runLogRpc({
-			env: input.env,
-			userId: input.userId,
-		}).listActivationMilestones()
+		return await withDeadline(
+			{
+				label: 'run_log.list_activation_milestones',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				runLogRpc({
+					env: input.env,
+					userId: input.userId,
+				}).listActivationMilestones(),
+		)
 	} catch (error) {
 		console.warn('activation-milestones-list-failed', error)
 		return []
@@ -1831,6 +2232,27 @@ export {
 	workflowProjectionReservationStatuses,
 } from './workflow-projection.ts'
 
+/** "Where runs happened" aggregate rows for the Overview seven-day window. */
+export async function loadRunLocationCounts(input: {
+	env: Env
+	userId: OwnerId
+	now?: Date
+}) {
+	if (!runLogBinding(input.env)) return []
+	const window = workspaceChartWindow(input.now)
+	return await withDeadline(
+		{
+			label: 'run_log.location_day_counts',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).locationDayCounts(window),
+	)
+}
+
 export async function loadWorkspaceRunCharts(input: {
 	env: Env
 	userId: OwnerId
@@ -1840,9 +2262,16 @@ export async function loadWorkspaceRunCharts(input: {
 	if (!runLogBinding(input.env)) {
 		return buildWorkspaceRunCharts(window, [], null)
 	}
-	const { buckets, countsSince } = await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).dashboardBuckets(window)
+	const { buckets, countsSince } = await withDeadline(
+		{
+			label: 'run_log.dashboard_buckets',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).dashboardBuckets(window),
+	)
 	return buildWorkspaceRunCharts(window, buckets, countsSince)
 }

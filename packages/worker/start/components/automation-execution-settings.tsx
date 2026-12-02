@@ -2,7 +2,8 @@
 import { Field } from './field.tsx'
 import { Button } from './button.tsx'
 import { css } from '@emotion/react'
-import { useEffect, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import {
 	loadAutomationExecution,
 	setAutomationExecution,
@@ -66,38 +67,45 @@ export function AutomationExecutionSettings(props: {
 	orgSlug: string
 	target: AutomationExecutionTarget
 }) {
-	const [loaded, setLoaded] = useState<Loaded | null>(null)
-	const [form, setForm] = useState<AutomationExecutionForm | null>(null)
 	const [status, setStatus] = useState<{
 		tone: 'error' | 'info'
 		text: string
 	} | null>(null)
 	const [saving, setSaving] = useState(false)
 	const targetKey = JSON.stringify(props.target)
-
-	useEffect(() => {
-		let cancelled = false
-		void (
-			loadAutomationExecution({
-				data: { orgSlug: props.orgSlug, target: props.target },
-			}) as Promise<Loaded | Failure>
-		)
-			.then((result) => {
-				if (cancelled || !result.ok) return
-				setLoaded(result)
-				setForm(
-					automationExecutionFormFrom(
-						result.setting.effective,
-						result.contexts,
-					),
-				)
-			})
-			.catch(() => {})
-		return () => {
-			cancelled = true
-		}
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [props.orgSlug, targetKey])
+	const queryClient = useQueryClient()
+	const queryKey = ['automation-execution', props.orgSlug, targetKey]
+	const loaded =
+		useQuery({
+			queryKey,
+			queryFn: async (): Promise<Loaded | null> => {
+				try {
+					const result = (await loadAutomationExecution({
+						data: {
+							orgSlug: props.orgSlug,
+							target: JSON.parse(targetKey) as typeof props.target,
+						},
+					})) as Loaded | Failure
+					return result.ok ? result : null
+				} catch {
+					return null
+				}
+			},
+			retry: false,
+			refetchOnWindowFocus: false,
+		}).data ?? null
+	const [draft, setDraft] = useState<{
+		key: string
+		form: AutomationExecutionForm
+	} | null>(null)
+	const form =
+		draft?.key === targetKey
+			? draft.form
+			: loaded
+				? automationExecutionFormFrom(loaded.setting.effective, loaded.contexts)
+				: null
+	const setForm = (next: AutomationExecutionForm) =>
+		setDraft({ key: targetKey, form: next })
 
 	if (!loaded || !form) return null
 	const nameFor = (ref: string) =>
@@ -126,10 +134,9 @@ export function AutomationExecutionSettings(props: {
 			})
 			return
 		}
-		setLoaded({ ...loaded!, setting: result.setting })
-		setForm(
-			automationExecutionFormFrom(result.setting.effective, loaded?.contexts),
-		)
+		const saved: Loaded = { ...loaded!, setting: result.setting }
+		queryClient.setQueryData(queryKey, saved)
+		setDraft(null)
 		setStatus({ tone: 'info', text: 'Saved.' })
 	}
 
@@ -147,7 +154,12 @@ export function AutomationExecutionSettings(props: {
 				Where it runs
 			</h3>
 			<p css={descriptionCss}>
-				Now: {describeAutomationExecution(setting.effective, nameFor)}
+				Now:{' '}
+				{describeAutomationExecution(
+					setting.effective,
+					nameFor,
+					setting.chainNames,
+				)}
 				{setting.override
 					? ' (set here, overriding the package)'
 					: setting.declared
@@ -156,25 +168,22 @@ export function AutomationExecutionSettings(props: {
 				. Runs use the access of the person this automation runs as, and
 				contexts never see credential values.
 			</p>
-			{setting.contextRunnable ? null : (
-				<AccountManagementMessage tone="error">
-					Its handler is not a package export, so it can only run on Kody cloud.
-				</AccountManagementMessage>
-			)}
 			<Field label="Run on">
 				<Select
 					css={selectCss}
 					value={form.mode}
-					disabled={!setting.contextRunnable}
 					onChange={(event) =>
 						update({
 							mode: event.target.value as AutomationExecutionForm['mode'],
 						})
 					}
 				>
-					<option value="cloud">
-						Kody cloud (your chain if it needs fs or lan)
+					<option value="default">
+						{setting.declared
+							? 'Use package setting (clear override)'
+							: 'Follows your chain (default)'}
 					</option>
+					<option value="cloud">Kody cloud</option>
 					<option value="context">One context</option>
 					<option value="chain">Its own chain</option>
 				</Select>
@@ -204,24 +213,32 @@ export function AutomationExecutionSettings(props: {
 			) : null}
 			{form.mode === 'chain' ? (
 				<div css={rowCss}>
-					{Array.from({ length: automationChainMaxContexts }, (_, index) => (
-						<label key={index} css={fieldCss}>
-							<span css={fieldLabelCss}>{index + 1}.</span>
-							<Select
-								css={selectCss}
-								value={form.chain[index] ?? ''}
-								aria-label={`Chain entry ${index + 1}`}
-								onChange={(event) => {
-									const chain = [...form.chain]
-									chain[index] = event.target.value
-									update({ chain: chain.filter(Boolean) })
-								}}
-							>
-								<option value="">None</option>
-								{contextOptions}
-							</Select>
-						</label>
-					))}
+					{Array.from(
+						{
+							length: Math.min(
+								automationChainMaxContexts,
+								form.chain.length + 1,
+							),
+						},
+						(_, index) => (
+							<label key={index} css={fieldCss}>
+								<span css={fieldLabelCss}>{index + 1}.</span>
+								<Select
+									css={selectCss}
+									value={form.chain[index] ?? ''}
+									aria-label={`Chain entry ${index + 1}`}
+									onChange={(event) => {
+										const chain = [...form.chain]
+										chain[index] = event.target.value
+										update({ chain: chain.filter(Boolean) })
+									}}
+								>
+									<option value="">None</option>
+									{contextOptions}
+								</Select>
+							</label>
+						),
+					)}
 					<label css={rowCss}>
 						<Checkbox
 							checked={form.cloudLast}
@@ -249,41 +266,48 @@ export function AutomationExecutionSettings(props: {
 					</label>
 				))}
 			</fieldset>
-			<div css={rowCss}>
-				<Field label="When offline">
-					<Select
-						css={selectCss}
-						value={form.whenOffline}
-						onChange={(event) =>
-							update({
-								whenOffline: event.target.value === 'queue' ? 'queue' : 'fail',
-							})
-						}
-					>
-						<option value="fail">Fail the run</option>
-						<option value="queue">Queue until it reconnects</option>
-					</Select>
-				</Field>
-				{form.whenOffline === 'queue' ? (
-					<Field label="Queue for (minutes)">
-						<Input
-							type="number"
-							min={1}
-							max={automationQueueMaxMinutes}
-							value={form.queueMinutes}
+			{form.mode !== 'default' || form.requires.length > 0 ? (
+				<div css={rowCss}>
+					<Field label="When offline">
+						<Select
+							css={selectCss}
+							value={form.whenOffline}
 							onChange={(event) =>
-								update({ queueMinutes: Number(event.target.value) || 1 })
+								update({
+									whenOffline:
+										event.target.value === 'queue' ? 'queue' : 'fail',
+								})
 							}
-						/>
+						>
+							<option value="fail">Fail the run</option>
+							<option value="queue">Queue until it reconnects</option>
+						</Select>
 					</Field>
-				) : null}
-			</div>
+					{form.whenOffline === 'queue' ? (
+						<Field label="Queue for (minutes)">
+							<Input
+								type="number"
+								min={1}
+								max={automationQueueMaxMinutes}
+								value={form.queueMinutes}
+								onChange={(event) =>
+									update({ queueMinutes: Number(event.target.value) || 1 })
+								}
+							/>
+						</Field>
+					) : null}
+				</div>
+			) : null}
 			<div css={rowCss}>
 				<Button
 					type="button"
 					variant="primary"
-					disabled={saving || !setting.contextRunnable}
+					disabled={saving}
 					onClick={() => {
+						if (form.mode === 'default' && !form.requires.length) {
+							void save(null)
+							return
+						}
 						const execution = automationExecutionFromForm(form)
 						if (!execution) {
 							setStatus({

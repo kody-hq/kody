@@ -15,7 +15,6 @@ import {
 	formatCliErrorJson,
 	packagePublishParams,
 	resolvePackagePublishTarget,
-	parseApiParamsJson,
 	positionalModuleFile,
 	resolveApiToken,
 	resolveCommand,
@@ -27,6 +26,7 @@ import { isPairedApiUrl } from '../src/api-token.js'
 import type { StoredApiToken } from '../src/api-token-store.js'
 import { formatToolResult } from '../src/tool-result.js'
 import { redact } from '../src/redact.js'
+import { localExecuteRunBeginPath } from '../src/local-execute-run-record.js'
 import {
 	createFileBackend,
 	fileStorePath,
@@ -135,7 +135,7 @@ test('packagePublishParams maps positional UUID vs kody_id; --params wins', () =
 	assert.deepEqual(
 		packagePublishParams({
 			positional: '@acme/pkg',
-			paramsJson: '{"kody_id":"@other/x","allow_force":true}',
+			params: { kody_id: '@other/x', allow_force: true },
 		}),
 		{ kody_id: '@other/x', allow_force: true },
 	)
@@ -292,14 +292,6 @@ test('runCli --json prints sent:false on connect-phase Open API failures', async
 	assert.equal(body.error, true)
 	assert.equal(body.sent, false)
 	assert.match(body.message, /The request was not sent/)
-})
-
-test('parseApiParamsJson requires a flat object', () => {
-	assert.deepEqual(parseApiParamsJson(undefined), {})
-	assert.deepEqual(parseApiParamsJson('{"query":"email"}'), { query: 'email' })
-	assert.throws(() => parseApiParamsJson('['), /valid JSON/)
-	assert.throws(() => parseApiParamsJson('[]'), /JSON object/)
-	assert.throws(() => parseApiParamsJson('"x"'), /JSON object/)
 })
 
 test('resolveCommand parses execute --local flags', () => {
@@ -705,6 +697,18 @@ test('--org selects an org for org-scoped commands and rejects a blank slug', as
 			})
 			assert.equal(wrongCommand, 1)
 			assert.match(stderr, /`--org` is not used with `kody install`/)
+
+			for (const command of ['secret', 'run']) {
+				stderr = ''
+				const orgScoped = await runCli([command, '--org', 'acme'], {
+					stderr: (text) => {
+						stderr += text
+					},
+				})
+				assert.equal(orgScoped, 1)
+				assert.doesNotMatch(stderr, /is not used with/)
+				assert.match(stderr, new RegExp(`Usage: kody ${command}`))
+			}
 		})
 	} finally {
 		if (previousMcpUrl === undefined) delete process.env.KODY_MCP_URL
@@ -988,9 +992,18 @@ test('execute --local with login (no API token) sends OAuth access token as Bear
 		if (previousMcpUrl === undefined) delete process.env.KODY_MCP_URL
 		else process.env.KODY_MCP_URL = previousMcpUrl
 	}
+	// The --local run record begin goes first with the same bearer as the run.
 	assert.deepEqual(
-		api.requests.map((request) => request.authorization),
-		[`Bearer ${credentials.accessToken}`],
+		api.requests.map((request) => [
+			new URL(request.url, api.apiUrl).pathname.endsWith(
+				localExecuteRunBeginPath,
+			),
+			request.authorization,
+		]),
+		[
+			[true, `Bearer ${credentials.accessToken}`],
+			[false, `Bearer ${credentials.accessToken}`],
+		],
 	)
 	assert.match(stderr, /feature_disabled[\s\S]*local-execute/)
 	assert.equal(stderr.includes(credentials.accessToken), false)
@@ -1047,9 +1060,18 @@ test('execute --local prefers --token over a stored login session', async () => 
 		if (previousMcpUrl === undefined) delete process.env.KODY_MCP_URL
 		else process.env.KODY_MCP_URL = previousMcpUrl
 	}
+	// The --local run record begin goes first with the same bearer as the run.
 	assert.deepEqual(
-		api.requests.map((request) => request.authorization),
-		['Bearer kody_at_explicit'],
+		api.requests.map((request) => [
+			new URL(request.url, api.apiUrl).pathname.endsWith(
+				localExecuteRunBeginPath,
+			),
+			request.authorization,
+		]),
+		[
+			[true, 'Bearer kody_at_explicit'],
+			[false, 'Bearer kody_at_explicit'],
+		],
 	)
 	assert.match(stderr, /feature_disabled/)
 })
@@ -1180,7 +1202,7 @@ test('buildExecuteToolArgs mints invoke into code and keeps params', () => {
 	assert.deepEqual(
 		buildExecuteToolArgs({
 			invoke: '@acme/skills#skill-get',
-			paramsJson: '{"name":"demo"}',
+			params: { name: 'demo' },
 			conversationId: 'conv-1',
 		}),
 		{

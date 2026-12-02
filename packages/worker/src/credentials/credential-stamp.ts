@@ -13,7 +13,9 @@ import {
 	forEachScannableModule,
 	shareModulePasses,
 	getNodeName,
+	isPackageAppAssetPath,
 	parseModule,
+	readPackageAppAssetsDirectory,
 	readModuleParseError,
 	resolveStringExpression,
 	scannableModuleFilePattern,
@@ -34,6 +36,14 @@ import {
 import type { ResolvedSecretProviderSlots } from '#worker/credentials/secret-provider-slots.ts'
 import type { PackageCodemodFinding } from '#worker/package-codemods/types.ts'
 import {
+	inferCredentialNames,
+	loadModuleNameSummary,
+	type ModuleNameSummary,
+	type StoredModuleNameSummary,
+	storeModuleNameSummary,
+	summarizeModuleNames,
+} from '#worker/package-codemods/codemods/0013-infer-credential-names.ts'
+import {
 	getPackageAppClientEntryPath,
 	getPackageAppEntryPath,
 	listPackageSubscriptions,
@@ -41,6 +51,8 @@ import {
 	parseAuthoredPackageJson,
 } from '#worker/package-registry/manifest.ts'
 import {
+	credentialSlotPrefixCoversName,
+	credentialSlotPrefixKindValues,
 	packageCredentialSlotKindValues,
 	secretProviderSlotKind,
 	packageCredentialSlotNamePattern,
@@ -66,13 +78,12 @@ export const credentialStampVersion = 1 as const
 export const credentialStampFileName = 'credential-stamp.json'
 
 /**
- * Soft cap for AST-walking a single module during stamp seal. Larger
- * prebuilt client bundles (e.g. @kentcdodds/world-builder's ~1.7MB
- * `public/client/main.js`) reset the Durable Object CPU budget when parsed.
- * Client/prebuilt assets never resolve credentials server-side, so
- * {@link omitOversizedCredentialStampModules} drops those modules from the
- * AST walks used by publish, fleet restamp, and credential-pattern-check.
- * UTF-8 byte length.
+ * Size above which a prebuilt client or static asset module is left out of
+ * the stamp walks. Larger prebuilt client bundles (e.g.
+ * @kentcdodds/world-builder's ~1.7MB `public/client/main.js`) reset the
+ * Durable Object CPU budget when parsed. The size never decides whether a
+ * module may be left out: only its path does
+ * ({@link isClientAssetCredentialStampPath}). UTF-8 byte length.
  */
 export const credentialStampMaxModuleScanBytes = 256 * 1024
 
@@ -82,18 +93,96 @@ export function measureCredentialStampModuleBytes(source: string): number {
 	return credentialStampUtf8Encoder.encode(source).byteLength
 }
 
+/** Directory names that hold build output, wherever they sit in a package. */
+const buildOutputDirectoryNames = new Set(['dist', 'build', 'out', '.output'])
+
 /**
- * Drop oversized scannable modules from a package file map before stamp
- * planning / sealing. Non-module assets and package.json are kept. Returns
- * `files` itself when nothing is dropped so the credential scans of one check
- * share one module index.
+ * The directory of the declared `kody.app.client` entry, or null when there
+ * is none or the entry sits at the package root.
  */
-export function omitOversizedCredentialStampModules(
+function readPackageAppClientDirectory(manifestSource: string | undefined) {
+	if (manifestSource == null) return null
+	let parsed: unknown
+	try {
+		parsed = JSON.parse(manifestSource)
+	} catch {
+		return null
+	}
+	const app = (parsed as { kody?: { app?: { client?: unknown } } } | null)?.kody
+		?.app
+	const client = app?.client
+	const entry =
+		typeof client === 'string'
+			? client
+			: typeof (client as { entry?: unknown } | null | undefined)?.entry ===
+				  'string'
+				? (client as { entry: string }).entry
+				: null
+	if (!entry?.trim()) return null
+	let normalized: string
+	try {
+		normalized = normalizePackageWorkspacePath(entry.trim())
+	} catch {
+		return null
+	}
+	const lastSlash = normalized.lastIndexOf('/')
+	return lastSlash > 0 ? normalized.slice(0, lastSlash) : null
+}
+
+/**
+ * Whether `path` is somewhere only the browser or a build tool reads: under
+ * the declared `kody.app.assets` directory, under the directory of the
+ * declared `kody.app.client` entry (when no server module lives there), or
+ * under a build output directory.
+ */
+function isClientAssetCredentialStampPath(
+	path: string,
+	directories: {
+		assets: string | null
+		client: string | null
+	},
+) {
+	if (isPackageAppAssetPath(path, directories.assets)) return true
+	if (directories.client != null && path.startsWith(`${directories.client}/`)) {
+		return true
+	}
+	return path
+		.split('/')
+		.slice(0, -1)
+		.some((segment) => buildOutputDirectoryNames.has(segment))
+}
+
+/**
+ * Drop oversized prebuilt client and static asset modules from a package
+ * file map before stamp planning / sealing. A module is dropped only when
+ * its path says it is client or build output
+ * ({@link isClientAssetCredentialStampPath}) and no server runtime root
+ * reaches it (`serverPaths`, from {@link collectServerRuntimeModulePaths}).
+ * Every other module is walked whatever its size, so a module that cannot
+ * be walked fails the check with its path instead of being skipped. Returns
+ * `files` itself when nothing is dropped so the credential scans of one
+ * check share one module index.
+ */
+export function omitOversizedClientCredentialStampModules(
 	files: Record<string, string>,
+	serverPaths: ReadonlySet<string>,
 ): Record<string, string> {
+	const manifestSource = files[packageManifestPath]
+	const clientDirectory = readPackageAppClientDirectory(manifestSource)
+	const directories = {
+		assets: readPackageAppAssetsDirectory(manifestSource),
+		// A directory that also holds server modules is not a client directory.
+		client:
+			clientDirectory != null &&
+			![...serverPaths].some((path) => path.startsWith(`${clientDirectory}/`))
+				? clientDirectory
+				: null,
+	}
 	const oversized = Object.entries(files).filter(
 		([path, content]) =>
+			!serverPaths.has(path) &&
 			scannableModuleFilePattern.test(path) &&
+			isClientAssetCredentialStampPath(path, directories) &&
 			measureCredentialStampModuleBytes(content) >
 				credentialStampMaxModuleScanBytes,
 	)
@@ -173,7 +262,10 @@ export type CredentialStampScan = {
 	oauthKeys: Array<string>
 	/** The credential inventory of the scanned modules, with sites. */
 	scan: PackageCredentialScan
-	/** Every 0010 legacy-pattern finding of the scanned modules. */
+	/**
+	 * Every 0010 legacy-pattern finding of the scanned modules.
+	 * Remove when: issue #3836 phase 3 enforces credential stamps on every package.
+	 */
 	legacyFindings: Array<PackageCodemodFinding>
 }
 
@@ -209,6 +301,7 @@ const packageManifestPath = 'package.json'
  * packageSecrets.get, and plain http still fail closed. Manifest-only
  * `kody.secretMounts` is a compat finding: publish may keep it for stale
  * static dependents, and it does not fail this gate.
+ * Remove when: issue #3836 phase 3 enforces credential stamps on every package.
  */
 const unstampableLegacyPatterns = new Set<LegacyCredentialPattern>([
 	'computed secret',
@@ -234,6 +327,8 @@ type ManifestCredentialSlot = {
 	provider?: string
 	package?: string
 	multiple?: boolean
+	/** As written; only `true` is valid, and only on a name-filled kind. */
+	prefix?: unknown
 }
 
 function readManifestCredentialSlots(
@@ -268,6 +363,7 @@ function readManifestCredentialSlots(
 		}
 		if (typeof slot.package === 'string') declared.package = slot.package.trim()
 		if (typeof slot.multiple === 'boolean') declared.multiple = slot.multiple
+		if (Object.hasOwn(slot, 'prefix')) declared.prefix = slot.prefix
 		slots[name] = declared
 	}
 	return slots
@@ -284,6 +380,7 @@ function toInventorySlots(
 			...(slot.kind ? { kind: slot.kind } : {}),
 			...(slot.provider ? { provider: slot.provider } : {}),
 			...(slot.multiple != null ? { multiple: slot.multiple } : {}),
+			...(slot.prefix === true ? { prefix: true as const } : {}),
 		}
 	}
 	return Object.keys(out).length > 0 ? out : undefined
@@ -468,7 +565,7 @@ const runtimeTypeScriptNodeTypes = new Set([
  * ambient `declare`, or in a type-only export. Such a reference cannot hand
  * the credential function to anything at run time.
  */
-function isErasedTypePosition(ancestors: ReadonlyArray<AstNode>) {
+export function isErasedTypePosition(ancestors: ReadonlyArray<AstNode>) {
 	for (const ancestor of ancestors) {
 		if (
 			ancestor.type.startsWith('TS') &&
@@ -491,7 +588,10 @@ function isErasedTypePosition(ancestors: ReadonlyArray<AstNode>) {
 }
 
 /** `typeof credential` in a runtime expression reads a string, not the value. */
-function isRuntimeTypeofOperand(node: AstNode, parent: AstNode | undefined) {
+export function isRuntimeTypeofOperand(
+	node: AstNode,
+	parent: AstNode | undefined,
+) {
 	return (
 		parent?.type === 'UnaryExpression' &&
 		parent.operator === 'typeof' &&
@@ -702,7 +802,14 @@ async function unparsedServerModuleFailure(
  * package source.
  */
 export const credentialStampConversionFixGuidance =
-	'Fix: declare every need with a real description in kody.credentials and call credential("SLOT") or credentials("SLOT") with its literal key. Callers can select a stable ID in the execute credentials call map ({ "SLOT": { "id": "credential-id" } }), with CLI --credential SLOT=id:credential-id, or with a stored mapping.'
+	'Fix: declare every need with a real description in kody.credentials. Call credential("SLOT") or credentials("SLOT") with its literal key, or use a name-filled placeholder or createAuthenticatedFetch whose name matches a declared slot (a "prefix": true slot also covers "SLOT-<account>"). Callers can select a stable ID in the execute credentials call map ({ "SLOT": { "id": "credential-id" } }), with CLI --credential SLOT=id:credential-id, or with a stored mapping.'
+
+/**
+ * Fix for a credential name built at run time: a hand-written slot it
+ * matches, by key or by a `prefix: true` slot's `<key>-` prefix.
+ */
+export const runTimeNameFixGuidance =
+	'Fix: declare each name it can build in kody.credentials with a real description. A slot covers its exact key; add "prefix": true (no kind, or kind "secret" or "oauth") to also cover "<key>-<account>" names, e.g. "kody": { "credentials": { "exampleApiKey": { "description": "Example API key; account work uses exampleApiKey-work.", "prefix": true } } }. A name a caller passes (account, secretName) must match a declared slot when it is used, or the run is refused.'
 
 function nonLiteralFixMessage(kind: string) {
 	return `${kind} Publish cannot stamp a credential whose name is only known at run time. ${credentialStampConversionFixGuidance}`
@@ -757,7 +864,7 @@ export async function collectServerRuntimeModulePaths(
 			}
 		}
 	}
-	void getPackageAppClientEntryPath(manifest)
+	getPackageAppClientEntryPath(manifest)
 
 	// Reachability alone keeps unreferenced static assets (multi-MB client
 	// bundles under kody.app.assets) off this set. Do not drop assets by
@@ -902,11 +1009,15 @@ async function scanServerEvalFailures(
  */
 export async function scanLiteralMcpServerKeys(
 	files: Record<string, string>,
+	serverPaths?: ReadonlySet<string>,
 ): Promise<{
 	keys: Array<string>
 	failures: Array<CredentialStampGateFailure>
 }> {
-	files = omitOversizedCredentialStampModules(files)
+	files = omitOversizedClientCredentialStampModules(
+		files,
+		serverPaths ?? (await collectServerRuntimeModulePaths(files)),
+	)
 	const keys = new Set<string>()
 	const failures: Array<CredentialStampGateFailure> = []
 	const declaredMcpKeys = declaredMcpCredentialKeys(
@@ -1688,11 +1799,17 @@ export type CredentialStampPasses = {
 	mcp: { keys: Array<string>; failures: Array<CredentialStampGateFailure> }
 	legacyFindings: Array<PackageCodemodFinding>
 	serverEvalFailures: Array<CredentialStampGateFailure>
+	/**
+	 * What each parsed module's run-time-built credential names can be, for
+	 * checking them against hand-written `kody.credentials` slots.
+	 */
+	nameSummaries: Array<{ path: string; summary: StoredModuleNameSummary }>
 }
 
 /**
  * Walk the modules of `files` for a credential stamp. `files` must already
- * be without oversized modules ({@link omitOversizedCredentialStampModules}).
+ * be without oversized client modules
+ * ({@link omitOversizedClientCredentialStampModules}).
  * When the file map adopted a module plan, only that plan's modules are
  * walked; {@link mergeCredentialStampPasses} joins the parts.
  */
@@ -1704,6 +1821,7 @@ export async function collectCredentialStampPasses(
 	const oauthKeys = new Set<string>()
 	const slots = readManifestCredentialSlots(files[packageManifestPath])
 	const moduleFailures: Array<CredentialStampGateFailure> = []
+	const nameSummaries: CredentialStampPasses['nameSummaries'] = []
 	// One parse of each module serves every scan below.
 	const [scan, , , mcp, legacyFindings, serverEvalFailures] =
 		await shareModulePasses(files, [
@@ -1778,12 +1896,18 @@ export async function collectCredentialStampPasses(
 					if (parsed) scanParsedCredentialKeys(parsed, constants, keyScan)
 					else scanUnparsedCredentialKeys(files[path]!, keyScan)
 				}),
-			() => scanLiteralMcpServerKeys(files),
+			() => scanLiteralMcpServerKeys(files, serverPaths),
 			() =>
 				detectLegacyCredentialPatternsCodemod.detect(files, {
 					packageName: '',
 				}),
 			() => scanServerEvalFailures(files, serverPaths),
+			() =>
+				forEachScannableModule(files, (path, parsed, constants) => {
+					if (!parsed) return
+					const summary = summarizeModuleNames(parsed, constants)
+					nameSummaries.push({ path, summary: storeModuleNameSummary(summary) })
+				}),
 		])
 
 	return {
@@ -1794,6 +1918,9 @@ export async function collectCredentialStampPasses(
 		mcp,
 		legacyFindings,
 		serverEvalFailures,
+		nameSummaries: nameSummaries.sort((left, right) =>
+			left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
+		),
 	}
 }
 
@@ -1848,12 +1975,14 @@ export function mergeCredentialStampPasses(
 		serverEvalFailures: parts
 			.flatMap((part) => part.serverEvalFailures)
 			.sort(compareFailurePaths),
+		nameSummaries: parts.flatMap((part) => part.nameSummaries),
 	}
 }
 
 /**
  * Scan package source for stampable literal credential keys and publish-time
  * gate failures (non-literal uses, unstampable legacy patterns, server eval).
+ * Remove when: #1909 phase 4 drops `package_kody_id_redirects`.
  */
 export async function scanCredentialStamp(
 	files: Record<string, string>,
@@ -1862,13 +1991,11 @@ export async function scanCredentialStamp(
 		secretProviders?: ResolvedSecretProviderSlots
 	} = {},
 ): Promise<CredentialStampScan> {
-	files = omitOversizedCredentialStampModules(files)
+	const serverPaths = await collectServerRuntimeModulePaths(files)
+	files = omitOversizedClientCredentialStampModules(files, serverPaths)
 	return sealCredentialStamp(
 		files[packageManifestPath],
-		await collectCredentialStampPasses(
-			files,
-			await collectServerRuntimeModulePaths(files),
-		),
+		await collectCredentialStampPasses(files, serverPaths),
 		options,
 	)
 }
@@ -1892,8 +2019,9 @@ export function sealCredentialStamp(
 	const slots = readManifestCredentialSlots(manifestSource)
 
 	for (const reference of scan.references) {
-		// `|scope=` is refused via the 0010 unstampable pattern list.
-		if (reference.scope != null) continue
+		// Package and session scopes are refused via the 0010 unstampable
+		// pattern list. `|scope=user` is the caller's own secret by name.
+		if (reference.scope != null && reference.scope !== 'user') continue
 		if (packageCredentialSlotNamePattern.test(reference.name)) {
 			keys.add(reference.name)
 			if (reference.nameKind === 'integration') oauthKeys.add(reference.name)
@@ -1962,9 +2090,18 @@ export function sealCredentialStamp(
 	for (const key of mcp.keys) keys.add(key)
 	failures.push(...mcp.failures)
 
+	const handWritten = checkRunTimeCredentialNames({
+		slots,
+		passes,
+		computedPaths: computedNamePaths(legacyFindings),
+	})
+	for (const key of handWritten.keys) keys.add(key)
+	failures.push(...handWritten.failures)
+
 	for (const finding of legacyFindings) {
 		const pattern = legacyCredentialPatternFromMessage(finding.message)
 		if (pattern == null || !unstampableLegacyPatterns.has(pattern)) continue
+		if (isComputedNamePattern(pattern)) continue
 		failures.push({
 			code: 'unstampable_pattern',
 			...(finding.path ? { path: finding.path } : {}),
@@ -1999,6 +2136,172 @@ export function sealCredentialStamp(
 		scan,
 		legacyFindings,
 	}
+}
+
+type ComputedNameKind = 'secret' | 'integration'
+
+function isComputedNamePattern(pattern: LegacyCredentialPattern) {
+	return pattern === 'computed secret' || pattern === 'computed integration'
+}
+
+/** Modules that build a credential name at run time, with the kinds built. */
+function computedNamePaths(findings: ReadonlyArray<PackageCodemodFinding>) {
+	const paths = new Map<string, Set<ComputedNameKind>>()
+	for (const finding of findings) {
+		const pattern = legacyCredentialPatternFromMessage(finding.message)
+		if (pattern == null || !isComputedNamePattern(pattern)) continue
+		const path = finding.path ?? 'package'
+		const kinds = paths.get(path) ?? new Set()
+		kinds.add(pattern === 'computed integration' ? 'integration' : 'secret')
+		paths.set(path, kinds)
+	}
+	return paths
+}
+
+/** The slot kinds a name-filled use of each kind resolves through. */
+const nameFillingSlotKinds: Record<ComputedNameKind, ReadonlySet<string>> = {
+	secret: new Set(['secret']),
+	integration: new Set(['oauth']),
+}
+
+type HandWrittenSlot = { key: string; prefix: boolean }
+
+/**
+ * The hand-written slots that can fill a name of `kind`: described, a valid
+ * key, no kind or the kind the name resolves to, and `prefix` only as
+ * `true` on a kind it applies to. Others are reported as malformed.
+ */
+function nameFillingSlots(
+	slots: Record<string, ManifestCredentialSlot>,
+	kind: ComputedNameKind,
+) {
+	const filling: Array<HandWrittenSlot> = []
+	for (const [key, slot] of Object.entries(slots)) {
+		if (slot.description == null) continue
+		if (!packageCredentialSlotNamePattern.test(key)) continue
+		if (slot.kind != null && !nameFillingSlotKinds[kind].has(slot.kind))
+			continue
+		if (slot.prefix !== undefined && slot.prefix !== true) continue
+		filling.push({ key, prefix: slot.prefix === true })
+	}
+	return filling
+}
+
+function malformedSlotFailures(slots: Record<string, ManifestCredentialSlot>) {
+	const failures: Array<CredentialStampGateFailure> = []
+	const prefixKinds: ReadonlyArray<string> = credentialSlotPrefixKindValues
+	for (const [key, slot] of Object.entries(slots)) {
+		if (slot.prefix === undefined) continue
+		if (slot.prefix !== true) {
+			failures.push({
+				code: 'invalid_key',
+				message: `kody.credentials "${key}" sets prefix to something other than true. Write "prefix": true to cover "${key}-<account>" names, or remove it.`,
+			})
+		} else if (slot.kind != null && !prefixKinds.includes(slot.kind)) {
+			failures.push({
+				code: 'invalid_key',
+				message: `kody.credentials "${key}" sets prefix: true with kind "${slot.kind}". prefix applies only to a slot with no kind, or kind "secret" or "oauth".`,
+			})
+		}
+	}
+	return failures
+}
+
+/** The slot that covers `name` the way the run-time check does, if any. */
+function coveringSlot(name: string, slots: ReadonlyArray<HandWrittenSlot>) {
+	const exact = slots.find((slot) => slot.key === name)
+	if (exact) return exact
+	let covering: HandWrittenSlot | null = null
+	for (const slot of slots) {
+		if (!slot.prefix || !credentialSlotPrefixCoversName(slot.key, name)) {
+			continue
+		}
+		if (!covering || slot.key.length > covering.key.length) covering = slot
+	}
+	return covering
+}
+
+/** A prefix slot covering every `<head>-<suffix>` name. */
+function coveringPrefixSlot(
+	head: string,
+	slots: ReadonlyArray<HandWrittenSlot>,
+) {
+	return (
+		slots.find((slot) => slot.prefix && slot.key === head) ??
+		coveringSlot(
+			head,
+			slots.filter((slot) => slot.prefix && slot.key !== head),
+		)
+	)
+}
+
+/**
+ * Check each credential name a module builds at run time against the
+ * hand-written `kody.credentials` slots. Every name the source says it can
+ * be (literal defaults, `<name>-<account>` conventions) must match a slot's
+ * key, or a `prefix: true` slot's `<key>-` prefix. A name its callers pass
+ * in is checked the same way when it is used: an undeclared name is refused
+ * at run time.
+ */
+function checkRunTimeCredentialNames(input: {
+	slots: Record<string, ManifestCredentialSlot>
+	passes: CredentialStampPasses
+	computedPaths: ReadonlyMap<string, ReadonlySet<ComputedNameKind>>
+}) {
+	const { slots, passes, computedPaths } = input
+	const keys = new Set<string>()
+	const failures = malformedSlotFailures(slots)
+	if (computedPaths.size === 0) return { keys, failures }
+	const summaries = new Map<string, ModuleNameSummary>(
+		passes.nameSummaries.map(({ path, summary }) => [
+			path,
+			loadModuleNameSummary(summary),
+		]),
+	)
+	for (const [path, kinds] of computedPaths) {
+		for (const kind of kinds) {
+			const filling = nameFillingSlots(slots, kind)
+			const uncoveredExact = new Set<string>()
+			const uncoveredPrefix = new Set<string>()
+			for (const site of summaries.get(path)?.sites ?? []) {
+				if (site.kind !== kind) continue
+				const inferred = inferCredentialNames(site.value, path, summaries)
+				for (const name of inferred.exact) {
+					const slot = coveringSlot(name, filling)
+					if (slot) keys.add(slot.key)
+					else uncoveredExact.add(name)
+				}
+				for (const head of inferred.prefix) {
+					const slot = coveringPrefixSlot(head, filling)
+					if (slot) keys.add(slot.key)
+					else uncoveredPrefix.add(head)
+				}
+			}
+			if (filling.length === 0) {
+				failures.push({
+					code: 'unstampable_pattern',
+					path,
+					message: `${path}: builds ${kind === 'integration' ? 'an integration' : 'a secret'} name at run time, and kody.credentials declares no slot it can match. ${runTimeNameFixGuidance}`,
+				})
+				continue
+			}
+			if (uncoveredExact.size + uncoveredPrefix.size > 0) {
+				const names = [
+					...[...uncoveredExact].sort().map((name) => `"${name}"`),
+					...[...uncoveredPrefix].sort().map((head) => `"${head}-<account>"`),
+				]
+				failures.push({
+					code: 'unstampable_pattern',
+					path,
+					message: `${path}: builds ${kind === 'integration' ? 'an integration' : 'a secret'} name at run time that can be ${names.join(', ')}, and no kody.credentials slot matches ${names.length === 1 ? 'it' : 'them'}. ${runTimeNameFixGuidance}`,
+				})
+				continue
+			}
+			// Names its callers pass are checked against these slots at run time.
+			for (const slot of filling) keys.add(slot.key)
+		}
+	}
+	return { keys, failures }
 }
 
 /**
@@ -2048,9 +2351,9 @@ function unstampablePatternFix(pattern: LegacyCredentialPattern): string {
 	switch (pattern) {
 		case 'computed secret':
 		case 'computed integration':
-			return credentialStampConversionFixGuidance
+			return runTimeNameFixGuidance
 		case '|scope=':
-			return `Remove |scope= (and any helper scope option). Prefer a declared kody.credentials need filled by an org Key or by a Key bound to this same package (package Keys fill that package's needs when the name matches or they are the only match). ${credentialStampConversionFixGuidance}`
+			return `Remove |scope=package and |scope=session (and any helper scope option); |scope=user is fine. Prefer a declared kody.credentials need filled by an org Key or by a Key bound to this same package (package Keys fill that package's needs when the name matches or they are the only match). ${credentialStampConversionFixGuidance}`
 		case 'secretMounts':
 			return `Keep kody.secretMounts entries that stale static dependents still read (check static_dependents). Delete a mount only once no stale dependent reads it. Removing a mount or deleting its secret breaks those dependents. New code uses a kody.credentials slot, not packageSecrets.get. ${credentialStampConversionFixGuidance}`
 		case 'packageSecrets.get':

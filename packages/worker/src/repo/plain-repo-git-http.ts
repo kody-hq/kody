@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	enforceWalletGuard,
@@ -46,6 +47,10 @@ import {
 	repoPushQueueUpstreamHeader,
 	repoPushQueueV1Path,
 } from '@kody-internal/shared/repo-push-queue-protocol.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const gitUploadPackService = 'git-upload-pack'
 const gitReceivePackService = 'git-receive-pack'
@@ -330,7 +335,10 @@ async function resolvePlainRepoGitTarget(input: {
 
 	let info: Awaited<ReturnType<typeof repo.info>>
 	try {
-		info = await repo.info()
+		info = await withDeadline(
+			{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+			() => repo.info(),
+		)
 	} catch {
 		return {
 			kind: 'unavailable',
@@ -547,14 +555,20 @@ async function proxyReceivePackViaQueue(input: {
 	)
 	let queued: Response
 	try {
-		queued = await input.pushQueue.fetch(
-			`https://push-queue.internal${repoPushQueueV1Path}`,
-			{
-				method: 'POST',
-				headers,
-				body: input.request.body,
-				duplex: 'half',
-			} as RequestInit,
+		// The push queue holds the push for its queue budget plus the upstream
+		// response grace, and the client uploads the pack meanwhile.
+		queued = await withDeadline(
+			{ label: 'repo_push_queue.handoff', timeoutMs: outboundTimeoutMs.git },
+			() =>
+				input.pushQueue.fetch(
+					`https://push-queue.internal${repoPushQueueV1Path}`,
+					{
+						method: 'POST',
+						headers,
+						body: input.request.body,
+						duplex: 'half',
+					} as RequestInit,
+				),
 		)
 	} catch (error) {
 		console.warn('repo-push-queue-handoff-failed', {
@@ -816,7 +830,8 @@ export async function handlePlainRepoGitHttpRequest(
 			await enforceWalletGuard({ ...gitGuard, mode: 'record' })
 		}
 		return response
-	} catch {
+	} catch (error) {
+		reportHandledError('handle-plain-repo-git-http-request-proxy', error)
 		return serviceUnavailableResponse(
 			'Failed to proxy git traffic to the artifact repository.',
 		)

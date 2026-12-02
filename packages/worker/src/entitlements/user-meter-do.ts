@@ -6,7 +6,11 @@ import {
 	type BudgetLimitErrorDetails,
 } from './errors.ts'
 import { DurableObject } from 'cloudflare:workers'
-import { writeLeaseTtlMs } from '#worker/account/write-lease-timing.ts'
+import {
+	endedRunWriteLeaseGraceMs,
+	endedRunWriteLeaseHolder,
+	writeLeaseTtlMs,
+} from '#worker/account/write-lease-timing.ts'
 import {
 	type DurableObjectPitrRpc,
 	getRecoveryBookmark,
@@ -294,6 +298,14 @@ export type UserMeterAcquireWriteLeaseResult = {
 
 export type UserMeterRenewWriteLeaseResult = {
 	renewed: boolean
+}
+
+export type UserMeterEndRunWriteLeaseResult = {
+	ended: boolean
+}
+
+export type UserMeterHoldRunWriteLeaseResult = {
+	held: boolean
 }
 
 export type UserMeterReleaseWriteLeaseResult = {
@@ -2089,11 +2101,70 @@ class UserMeterBase extends DurableObject<Env> {
 		const token = assertWriteLeaseToken(input.token)
 		this.dropLapsedWriteLeasesWhileDeleting()
 		const cursor = this.ctx.storage.sql.exec(
-			`UPDATE account_write_leases SET expires_at = ? WHERE token = ?`,
+			`UPDATE account_write_leases
+			SET expires_at = CASE WHEN holder = ? THEN ? ELSE ? END
+			WHERE token = ?`,
+			endedRunWriteLeaseHolder,
+			new Date(Date.now() + endedRunWriteLeaseGraceMs).toISOString(),
 			new Date(Date.now() + writeLeaseTtlMs).toISOString(),
 			token,
 		)
 		return { renewed: cursor.rowsWritten > 0 }
+	}
+
+	/**
+	 * Write lease shared by every write hop of one execution-context run: each
+	 * hop acquires or extends it in this one call. Refused once a deletion has
+	 * started, so the run's next write hop stops; hops already writing keep
+	 * the row (and renew it) until they finish.
+	 */
+	async holdRunWriteLease(input: {
+		token: string
+		holder: string
+		acquiredAt: string
+	}): Promise<UserMeterHoldRunWriteLeaseResult> {
+		const token = assertWriteLeaseToken(input.token)
+		const holder = assertWriteLeaseHolder(input.holder)
+		const acquiredAt = assertDeletionTimestamp('acquiredAt', input.acquiredAt)
+		if (this.readDeletingAt() != null) return { held: false }
+		const nowMs = Date.now()
+		this.deleteWriteLeasesExpiredBefore(nowMs - writeLeaseAbandonedAfterMs)
+		this.ctx.storage.sql.exec(
+			`INSERT INTO account_write_leases (
+				token, holder, acquired_at, pending_repair_id, expires_at
+			)
+			VALUES (?, ?, ?, NULL, ?)
+			ON CONFLICT(token) DO UPDATE SET expires_at = excluded.expires_at`,
+			token,
+			holder,
+			acquiredAt,
+			new Date(nowMs + writeLeaseTtlMs).toISOString(),
+		)
+		const row = this.readWriteLeaseRow(token)
+		return { held: row != null && row.pending_repair_id == null }
+	}
+
+	/**
+	 * A run ended: its shared lease lapses `endedRunWriteLeaseGraceMs` from
+	 * now instead of a full TTL. A hop still writing renews it by that grace
+	 * on each heartbeat, so deletion waits for that write and no longer.
+	 */
+	async endRunWriteLease(input: {
+		token: string
+	}): Promise<UserMeterEndRunWriteLeaseResult> {
+		const token = assertWriteLeaseToken(input.token)
+		const endsAt = new Date(
+			Date.now() + endedRunWriteLeaseGraceMs,
+		).toISOString()
+		const cursor = this.ctx.storage.sql.exec(
+			`UPDATE account_write_leases
+			SET holder = ?, expires_at = MIN(expires_at, ?)
+			WHERE token = ?`,
+			endedRunWriteLeaseHolder,
+			endsAt,
+			token,
+		)
+		return { ended: cursor.rowsWritten > 0 }
 	}
 
 	/**
@@ -2837,6 +2908,16 @@ export type UserMeterRpc = DurableObjectPitrRpc & {
 	renewWriteLease: (input: {
 		token: string
 	}) => Promise<UserMeterRenewWriteLeaseResult>
+	/** Acquire or extend an execution-context run's shared write lease. */
+	holdRunWriteLease: (input: {
+		token: string
+		holder: string
+		acquiredAt: string
+	}) => Promise<UserMeterHoldRunWriteLeaseResult>
+	/** Shorten an ended run's shared lease to a short grace. */
+	endRunWriteLease: (input: {
+		token: string
+	}) => Promise<UserMeterEndRunWriteLeaseResult>
 	/** Authoritative lease release. */
 	releaseWriteLease: (input: {
 		token: string

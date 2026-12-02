@@ -1,3 +1,4 @@
+import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -9,7 +10,6 @@ import type * as PackageAppAuthority from './package-app-authority.ts'
 import {
 	createPackageAppRequestVisit,
 	mintPackageAppVisitTicket,
-	resetPackageAppVisitNoncesForTests,
 } from './package-app-visit-ticket.ts'
 
 const seenBindings: Array<string> = []
@@ -45,13 +45,14 @@ vi.mock('./package-app-authority.ts', async (importOriginal) => {
 				org: { id: ownerIdFromStored('user-1'), slug: 'user' },
 				actor: { userId: personIdFromStored('user-1'), username: 'user' },
 				membership: { role: 'owner' },
+				credential: { profileId: null },
 			},
 		}),
 	}
 })
 
 test('credential client binding comes from the visit ticket so open and sign share it across RPC instances', async () => {
-	resetPackageAppVisitNoncesForTests()
+	resetIsolateState()
 	seenBindings.length = 0
 	const sharedBinding = 'run:shared-across-rpc-instances'
 	const visitAudience = {
@@ -174,7 +175,7 @@ test('plain credential(key) on an executor need is refused before any credential
 })
 
 test('an executor-only ticket answers identity only and acts as no visitor elsewhere', async () => {
-	resetPackageAppVisitNoncesForTests()
+	resetIsolateState()
 	const visitAudience = {
 		host: 'https://example.com',
 		packageId: 'package-1',
@@ -247,12 +248,13 @@ test('an executor-only ticket answers identity only and acts as no visitor elsew
 		email: '',
 		display_name: 'outsider',
 		org: { slug: 'org' },
+		profile: null,
 		scopes: ['profile', 'need:github'],
 	})
 })
 
 test('an anonymous request carries its own binding across RPC instances and stays anonymous', async () => {
-	resetPackageAppVisitNoncesForTests()
+	resetIsolateState()
 	seenBindings.length = 0
 	const visitAudience = {
 		host: 'https://example.com',

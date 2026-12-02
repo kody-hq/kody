@@ -1,4 +1,5 @@
 import { mcpReadSnapshotStorageKey } from './read-snapshot.ts'
+import { outboundMcpVersionNegotiation } from './reconnect.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
@@ -55,17 +56,20 @@ type ConnectBehavior =
 	| 'disconnected'
 	| 'connected'
 	| 'authenticating-no-url'
+	| 'probe-silent'
 
 type FakeManager = {
 	rows: Array<FakeServerRow>
 	mcpConnections: Record<string, FakeConnection>
 	connectCount: number
+	connectModes: Array<string>
 	registerCount: number
 	discoverCount: number
 	discoverSucceedsOn: 'never' | 'always' | 'legacy'
 	connectBehavior: ConnectBehavior
 	connectBehaviors: Array<ConnectBehavior>
 	registerFailuresRemaining: number
+	connectGate: Promise<void> | null
 	callbackMatches: boolean
 	callbackResult: {
 		serverId?: string
@@ -144,12 +148,14 @@ vi.mock('agents/mcp/client', () => ({
 		rows: Array<FakeServerRow> = []
 		mcpConnections: Record<string, FakeConnection> = {}
 		connectCount = 0
+		connectModes: Array<string> = []
 		registerCount = 0
 		discoverCount = 0
 		discoverSucceedsOn: 'never' | 'always' | 'legacy' = 'never'
 		connectBehavior: ConnectBehavior = 'oauth'
 		connectBehaviors: Array<ConnectBehavior> = []
 		registerFailuresRemaining = 0
+		connectGate: Promise<void> | null = null
 		callbackMatches = true
 		callbackResult = {
 			serverId: 'server-1',
@@ -219,10 +225,33 @@ vi.mock('agents/mcp/client', () => ({
 		async connectToServer(serverId: string) {
 			this.connectCount += 1
 			const connection = this.mcpConnections[serverId]
-			if (!connection) throw new Error('Missing fake connection.')
+			if (!connection) {
+				throw new Error(
+					`Server ${serverId} is not registered. Call registerServer() first.`,
+				)
+			}
+			await this.connectGate
 			const provider = connection.options.transport.authProvider
 			const connectBehavior =
 				this.connectBehaviors.shift() ?? this.connectBehavior
+			const mode =
+				Reflect.get(
+					Reflect.get(connection.options.client, 'versionNegotiation') ?? {},
+					'mode',
+				) ?? 'auto'
+			this.connectModes.push(String(mode))
+			if (connectBehavior === 'probe-silent') {
+				if (mode === 'legacy') {
+					connection.connectionState = 'connected'
+					connection.connectionError = null
+					return { state: 'connected' }
+				}
+				connection.connectionState = 'failed'
+				return {
+					state: 'failed',
+					error: 'Version negotiation probe timed out after 10000ms',
+				}
+			}
 			if (connectBehavior === 'ready') {
 				connection.connectionState = 'ready'
 				connection.connectionError = null
@@ -306,7 +335,7 @@ const legacyKey = 'mcp-legacy-handshake/server-1'
 const tokenKey = '/Kody/server-1/client-1/token'
 const noRefreshTokenMessage =
 	"This MCP server's stored access token is no longer usable and Kody has no refresh token to renew it"
-const autoClient = { versionNegotiation: { mode: 'auto' } }
+const autoClient = { versionNegotiation: outboundMcpVersionNegotiation }
 const legacyClient = { versionNegotiation: { mode: 'legacy' } }
 
 const testHubOwner = 'owner-test'
@@ -1399,6 +1428,75 @@ test('legacy fallback that parks on OAuth remembers the mark and keeps it after 
 	expect(await opened(values, legacyKey)).toBe('catalog-timeout')
 })
 
+test('a silent server/discover probe retries initialize on add, reconnect, and OAuth settle', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const { values, hub, manager } = createHub()
+	manager.connectBehavior = 'probe-silent'
+	manager.discoverSucceedsOn = 'legacy'
+
+	const added = await addServer(hub)
+	expect(added.state).toBe('ready')
+	expect(added.error ?? null).toBeNull()
+	expect(manager.connectModes).toEqual(['auto', 'legacy'])
+	expect(manager.mcpConnections['server-1']?.options.client).toEqual(
+		legacyClient,
+	)
+	expect(await opened(values, legacyKey)).toBe('catalog-timeout')
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'mcp connect retrying legacy handshake',
+		expect.objectContaining({
+			serverId: 'server-1',
+			mcpEndpoint: 'https://analytics.example/mcp',
+			error: 'Version negotiation probe timed out after 10000ms',
+		}),
+	)
+
+	manager.connectModes = []
+	const reconnected = await reconnect(hub)
+	expect(reconnected.state).toBe('ready')
+	expect(manager.connectModes).toEqual(['auto', 'legacy'])
+
+	const legacyConnection = manager.mcpConnections['server-1']!
+	Object.assign(legacyConnection.options.transport.authProvider, {
+		tokens: async () => ({
+			access_token: 'fresh-at',
+			refresh_token: 'fresh-rt',
+		}),
+	})
+	legacyConnection.connectionState = 'failed'
+	manager.connectModes = []
+	const refreshed = await reconnect(hub)
+	expect(refreshed.state).toBe('ready')
+	expect(manager.connectModes[0]).toBe('auto')
+
+	const connection = seedServer(manager)
+	connection.options.client = { ...autoClient }
+	acceptCallback(manager)
+	manager.connectModes = []
+	connection.connectionState = 'connecting'
+	const oauth = await oauthCallback(hub, 'ok')
+	expect(oauth.authSuccess).toBe(true)
+	expect(oauth.lastError).toBeNull()
+	expect(manager.connectModes).toEqual(['auto', 'legacy'])
+	expect(manager.mcpConnections['server-1']?.options.client).toEqual(
+		legacyClient,
+	)
+})
+
+test('refresh recovers a previously ready connector whose probe goes silent', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const { hub, manager } = createHub()
+	const connection = await seedReadyHomeServer(hub, manager)
+	connection.options.client = { ...autoClient }
+	connection.connectionState = 'disconnected'
+	manager.connectBehavior = 'probe-silent'
+	manager.discoverSucceedsOn = 'legacy'
+
+	const refreshed = await hub.refreshServer({ serverId: 'server-1' })
+	expect(refreshed.state).toBe('ready')
+	expect(manager.connectModes).toEqual(['auto', 'legacy'])
+})
+
 const preRegisteredClientKey = 'mcp-oauth-preregistered-client:server-1'
 
 function sealedClient(clientId: string) {
@@ -1595,4 +1693,43 @@ test('callback whose RFC 9207 iss names another authorization server is refused 
 	expect(handle).not.toHaveBeenCalled()
 	expect(outcome).toMatchObject({ serverId: 'server-1', authSuccess: false })
 	expect(outcome.authError).toContain('does not match')
+})
+
+test('refresh waits for an overlapping remove instead of dialing the removed connection', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const { hub, manager } = createHub()
+	const connection = await seedReadyHomeServer(hub, manager)
+	connection.connectionState = 'disconnected'
+	manager.connectBehavior = 'ready'
+	let openGate = () => {}
+	manager.connectGate = new Promise<void>((resolve) => {
+		openGate = resolve
+	})
+	// A snapshot reconnect holds the connect lock while it dials.
+	const snapshot = hub.getSnapshot()
+	await vi.waitFor(() => expect(manager.connectCount).toBe(1))
+	// The handshake reached `connected` but tools never list, so refresh
+	// replaces the connection for a legacy handshake and waits to dial it.
+	connection.connectionState = 'connected'
+	const refresh = hub.refreshServer({ serverId: 'server-1' })
+	await vi.waitFor(() => expect(manager.registerCount).toBe(1))
+	const remove = hub.removeServer({ serverId: 'server-1' })
+	openGate()
+	await snapshot
+	await expect(refresh).resolves.toMatchObject({ serverId: 'server-1' })
+	await remove
+	expect(manager.rows).toEqual([])
+	expect(manager.mcpConnections).toEqual({})
+})
+
+test('refresh of a server the hub has no record of reports a disconnected state', async () => {
+	const { hub } = createHub()
+	const refreshed = await hub.refreshServer({ serverId: 'server-1' })
+	expect(refreshed).toMatchObject({
+		serverId: 'server-1',
+		state: 'disconnected',
+		toolCount: 0,
+		error:
+			'Kody has this MCP server saved, but its connection is missing. Remove the server and add it again.',
+	})
 })

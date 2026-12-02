@@ -1,3 +1,4 @@
+import { ecpMaxChainContexts } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -16,7 +17,10 @@ import {
 	setAutomationExecutionOverride,
 } from '#worker/execution-contexts/automation-settings.ts'
 import { ExecutionContextError } from '#worker/execution-contexts/errors.ts'
-import { requireExecutionContextsCaller } from '#worker/execution-contexts/service.ts'
+import {
+	describeUserExecutionChain,
+	requireExecutionContextsCaller,
+} from '#worker/execution-contexts/service.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { loadDeclaredAutomation } from '#worker/package-invocations/automation-routing.ts'
 import { resolveSavedPackageRef } from '#worker/package-registry/repo.ts'
@@ -104,29 +108,46 @@ async function loadTarget(ctx: CapabilityContext, target: Target) {
 	}
 }
 
-async function describe(ctx: CapabilityContext, target: Target) {
+async function describe(
+	ctx: CapabilityContext,
+	target: Target,
+	notices?: Array<string>,
+) {
 	const loaded = await loadTarget(ctx, target)
-	const override = await getAutomationExecutionOverride(
-		loaded.caller.env.APP_DB,
-		{
+	const [override, chainSummary] = await Promise.all([
+		getAutomationExecutionOverride(loaded.caller.env.APP_DB, {
 			orgId: loaded.caller.orgId,
 			kind: target.kind,
 			targetId: loaded.targetId,
-		},
-	)
+		}),
+		describeUserExecutionChain(loaded.caller.env.APP_DB, {
+			orgId: loaded.caller.orgId,
+			userId: loaded.caller.userId,
+		}),
+	])
 	const declared = parseAutomationExecution(loaded.declared.declared)
+	const effective = override?.execution ?? declared
+	const effectivePlacement =
+		effective === null
+			? chainSummary.names.length > 0
+				? `Follows your chain (${chainSummary.summary})`
+				: 'Follows your chain'
+			: null
 	return {
 		kind: target.kind,
 		targetId: loaded.targetId,
 		declared,
 		override: override?.execution ?? null,
 		overrideUpdatedAt: override?.updatedAt ?? null,
-		effective: override?.execution ?? declared,
-		contextRunnable: loaded.declared.exportKey !== null,
+		effective,
+		...(effectivePlacement ? { effectivePlacement } : {}),
+		chainNames: chainSummary.names,
+		contextRunnable: true,
 		queueDefaults: {
 			defaultMinutes: automationQueueDefaultMinutes,
 			maxMinutes: automationQueueMaxMinutes,
 		},
+		...(notices?.length ? { notices } : {}),
 	}
 }
 
@@ -135,7 +156,7 @@ export const automationExecutionGetCapability = defineDomainCapability(domain, {
 	contextRuns: 'allow',
 	orgPermission: 'job:read',
 	description:
-		'Where a job, package webhook, or subscription runs: the `execution` its package declares, any override set here, and the effective setting (override wins). effective null runs on Kody cloud. contextRunnable false means its handler is not a package export, so it cannot run on an execution context.',
+		"Where a job, package webhook, or subscription runs: the `execution` its package declares, any override set here, and the effective setting (override wins). effective null follows the acting person's execution chain (contexts in order, then Kody cloud).",
 	keywords: [
 		'execution context',
 		'automation',
@@ -156,7 +177,7 @@ export const automationExecutionSetCapability = defineDomainCapability(domain, {
 	name: 'automationExecutionSet',
 	contextRuns: 'deny',
 	orgPermission: 'job:write',
-	description: `Choose where a job, package webhook, or subscription runs, overriding its manifest \`execution\`. Same rules as execute: \`context\` names one context (no fallback unless \`fallback: "chain"\`), or \`chain\` lists up to 3 contexts with "cloud" only last; \`requires\` skips entries without "fs"/"lan". Runs use the access of the person the automation runs as. \`whenOffline\`: "fail" (default) fails the run when nothing qualifies; "queue" waits for the context to reconnect for \`queueMinutes\` (default ${automationQueueDefaultMinutes}, max ${automationQueueMaxMinutes}). Pass execution null to clear the override.`,
+	description: `Choose where a job, package webhook, or subscription runs, overriding its manifest \`execution\`. Same rules as execute: \`context\` names one context (no fallback unless \`fallback: "chain"\`), or \`chain\` lists up to ${ecpMaxChainContexts} contexts with "cloud" only last; \`requires\` skips entries without "fs"/"lan". Runs use the access of the person the automation runs as. \`whenOffline\`: "fail" (default) fails the run when nothing qualifies; "queue" waits for the context to reconnect for \`queueMinutes\` (default ${automationQueueDefaultMinutes}, max ${automationQueueMaxMinutes}). Pass execution null to clear the override.`,
 	keywords: [
 		'execution context',
 		'automation',
@@ -175,13 +196,6 @@ export const automationExecutionSetCapability = defineDomainCapability(domain, {
 	async handler(args, ctx) {
 		const { execution, ...target } = args
 		const loaded = await loadTarget(ctx, target)
-		if (execution && loaded.declared.exportKey === null) {
-			throw new ExecutionContextError({
-				status: 400,
-				code: 'invalid_request',
-				message: `This ${target.kind}'s handler is not a package export, so an execution context cannot import it. Export it from the package first.`,
-			})
-		}
 		await setAutomationExecutionOverride(loaded.caller.env.APP_DB, {
 			orgId: loaded.caller.orgId,
 			kind: target.kind,
@@ -189,6 +203,19 @@ export const automationExecutionSetCapability = defineDomainCapability(domain, {
 			execution,
 			userId: loaded.caller.userId,
 		})
-		return await describe(ctx, target)
+		const notices: Array<string> = []
+		if (execution?.context === 'cloud' && !execution.requires?.length) {
+			const chainSummary = await describeUserExecutionChain(
+				loaded.caller.env.APP_DB,
+				{
+					orgId: loaded.caller.orgId,
+					userId: loaded.caller.userId,
+				},
+			)
+			if (chainSummary.cloudPinNotice) {
+				notices.push(chainSummary.cloudPinNotice)
+			}
+		}
+		return await describe(ctx, target, notices)
 	},
 })

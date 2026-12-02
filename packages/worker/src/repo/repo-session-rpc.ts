@@ -3,7 +3,7 @@ import type {
 	PackageCheckPrepareResult,
 } from './package-check-upload.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
-import type { PersistUploadedPublishBuildResult } from '#worker/publish-offload/types.ts'
+import type { StageUploadedPublishBuildResult } from '#worker/publish-offload/types.ts'
 import type { ArtifactBootstrapAccess } from './artifacts.ts'
 import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/published-bundle-artifacts.ts'
 import { repoSessionDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
@@ -32,14 +32,11 @@ import type {
 	RepoSessionSearchResult,
 	RepoSessionTreeResult,
 } from './types.ts'
-import type {
-	LinkedPublishArtifactSizes,
-	RepoCheckStep,
-} from './isolated-runner-limit-message.ts'
+import type { RepoCheckStep } from './isolated-runner-limit-message.ts'
 import type { PackageServingUpdate } from './package-serving-update.ts'
+import type { PackageMergeRequestResult } from './package-merge-result.ts'
 // Type-only: an inline `type` specifier keeps a runtime import of
 // publish-work.ts and creates an import cycle through checks.ts.
-// oxlint-disable-next-line import/consistent-type-specifier-style
 import type {
 	ExternalRefCloneRequest,
 	ExternalRefCloneResult,
@@ -217,18 +214,13 @@ export type RepoSessionRpc = {
 	runIsolatedArtifactRebuild: (
 		payload: IsolatedArtifactRebuildRequest,
 	) => Promise<IsolatedArtifactRebuildOutcome>
-	persistUploadedPublishBuild: (payload: {
+	stageUploadedPublishBuild: (payload: {
 		sessionId?: string
 		sourceId: string
 		userId: string
 		publishedCommit: string
 		buildId: string
-		diagnosticsId?: string
-		baseUrl?: string
-	}) => Promise<PersistUploadedPublishBuildResult>
-	getLinkedPublishArtifactSizes: (
-		diagnosticsId: string,
-	) => Promise<LinkedPublishArtifactSizes | null>
+	}) => Promise<StageUploadedPublishBuildResult>
 	rebuildPublishedPackageArtifact: (payload: {
 		sessionId?: string
 		sourceId?: string
@@ -254,7 +246,6 @@ export type RepoSessionRpc = {
 		rebuildPackageArtifacts?: boolean
 		expectedPackageScope?: string
 		commitMessage?: string
-		allowLockedPublish?: boolean
 		credentialNeedsApproved?: boolean
 		requestedByUserId?: string | null
 		promotePublished?: boolean
@@ -273,14 +264,40 @@ export type RepoSessionRpc = {
 		baseUrl?: string
 		rebuildPackageArtifacts?: boolean
 		expectedPackageScope?: string
-		allowLockedPublish?: boolean
+		protectedMainMerge?: boolean
 		credentialNeedsApproved?: boolean
+		requirePackageDocs?: boolean
+		enforceCredentialStamp?: boolean
 		requestedByUserId?: string | null
 		deferBundleCheckToRebuild?: boolean
 		uploadedBuildId?: string
 		resumeFinalize?: boolean
 		publisherRequest?: RequestContext | null
 	}) => Promise<RepoExternalPublishResult>
+	mergePackageRequest: (payload: {
+		sessionId: string
+		requestId: string
+		packageId: string
+		ownerUserId: string
+		sourceId: string
+		branch: string
+		title: string
+		defaultBranch: string
+		expectedHeadCommit: string
+		expectedBaseCommit: string
+		mergerUserId: string
+		mergerName: string
+		mergerEmail: string
+		via: 'website' | 'agent'
+		protectedMainMerge: boolean
+		credentialNeedsApproved: boolean
+		requestUrl: string
+	}) => Promise<PackageMergeRequestResult>
+	deleteMergeRequestBranch: (payload: {
+		sourceId: string
+		ownerUserId: string
+		branch: string
+	}) => Promise<void>
 	checkExternalRef: (payload: {
 		sourceId: string
 		userId: string

@@ -11,6 +11,7 @@ import { defineDomainCapability } from '#mcp/capabilities/define-domain-capabili
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { FreeOrgLimitError } from '#worker/orgs/billing.ts'
 import {
+	OrgRestoreNoOwnerError,
 	OrgRestoreWindowExpiredError,
 	restoreOrg,
 } from '#worker/orgs/soft-delete.ts'
@@ -108,6 +109,11 @@ export const adminOrgRestoreCapability = defineDomainCapability(
 						if (error instanceof OrgRestoreWindowExpiredError) {
 							throw new McpCallerError(
 								'The 30-day restore window for this organization has expired.',
+							)
+						}
+						if (error instanceof OrgRestoreNoOwnerError) {
+							throw new McpCallerError(
+								'No Owner of this organization is left to restore it with, so its members could not manage it. Restore refused.',
 							)
 						}
 						if (error instanceof FreeOrgLimitError) {

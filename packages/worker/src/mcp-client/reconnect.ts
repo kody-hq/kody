@@ -2,12 +2,22 @@ import { withoutPersistedMcpSession } from './transport-session.ts'
 
 export type McpVersionNegotiationMode = 'auto' | 'legacy'
 
-export const outboundMcpVersionNegotiation = { mode: 'auto' as const }
+/**
+ * Deadline for `server/discover` version negotiation, separate from the SDK
+ * request timeout. A silent auto-mode probe lets the hub retry with
+ * `initialize`.
+ */
+export const mcpVersionProbeTimeoutMs = 10_000
+
+export const outboundMcpVersionNegotiation = {
+	mode: 'auto' as const,
+	probe: { timeoutMs: mcpVersionProbeTimeoutMs },
+}
 export const legacyMcpVersionNegotiation = { mode: 'legacy' as const }
 
 function versionNegotiationFor(
 	mode: McpVersionNegotiationMode,
-): { mode: 'auto' } | { mode: 'legacy' } {
+): typeof outboundMcpVersionNegotiation | typeof legacyMcpVersionNegotiation {
 	return mode === 'legacy'
 		? legacyMcpVersionNegotiation
 		: outboundMcpVersionNegotiation
@@ -16,7 +26,11 @@ function versionNegotiationFor(
 export function outboundMcpClientOptions<T extends object>(
 	existing?: T,
 	mode: McpVersionNegotiationMode = 'auto',
-): T & { versionNegotiation: { mode: 'auto' } | { mode: 'legacy' } } {
+): T & {
+	versionNegotiation:
+		| typeof outboundMcpVersionNegotiation
+		| typeof legacyMcpVersionNegotiation
+} {
 	return {
 		...(existing ?? ({} as T)),
 		versionNegotiation: versionNegotiationFor(mode),
@@ -45,7 +59,11 @@ export function reconnectMcpServerOptions<
 ): {
 	client:
 		| (T['client'] & object)
-		| { versionNegotiation: { mode: 'auto' } | { mode: 'legacy' } }
+		| {
+				versionNegotiation:
+					| typeof outboundMcpVersionNegotiation
+					| typeof legacyMcpVersionNegotiation
+		  }
 	transport: T['transport'] & object
 } {
 	return {

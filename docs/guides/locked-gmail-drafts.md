@@ -34,8 +34,11 @@ Agent notes — for AI agents explaining or recreating this loop:
   tree of this package. That is the grant for jobs and named exports.
 - After publish lock, call `resourceLock({ kind: 'integration', name, package_id })` so
   execute and other packages cannot use createAuthenticatedFetch on that
-  connection. Agents can lock; unlocking or removing a grant is
-  website-only at /@<slug>/-/integrations/:name. integrationSave cannot
+  connection. Agents can lock a connection that is still any context. Once
+  it is locked, `resourceLock` with another package returns status
+  approval_required and an approval_url and adds nothing; only the owner
+  approves ([enforced by this test](../../packages/worker/src/mcp/capabilities/secrets/resource-lock.node.test.ts)). Unlocking or removing a grant is website-only at
+  /@<slug>/-/integrations/:name. integrationSave cannot
   change usageMode. The one-click /@<slug>/-/integrations/approve grant is
   a no-op while usage is still any context.
 - Do not lock a full @kody/google fork if it exports send. Author a thin
@@ -51,9 +54,9 @@ Agent notes — for AI agents explaining or recreating this loop:
   drafts.send in the smoke test, the export, or a job wrapper.
 - After the first successful publish, packageUpdate { locked: true },
   then `resourceLock({ kind: 'integration', name, package_id })` with the connection name and saved package_id.
-  Later publishes return locked with approval_url
-  /@username/:name/approve-publish?commit=<full 40-character SHA>. The owner
-  clicks Promote this commit. Promoting does not unlock.
+- After locking, push changes to a topic branch and open a merge request. The
+  owner reviews and merges it on the website. The default branch stays aligned
+  with the published version until that merge completes.
 -->
 
 Google's Gmail API has a send-only scope and no drafts-only scope. Creating a
@@ -64,8 +67,11 @@ locked Kody package is the grant that cannot.
 
 This is the usual complaint: an assistant should prepare the reply to an invoice
 or a support thread and leave it in Drafts. The human opens Gmail, edits, and
-sends. OAuth cannot say that. The published export can — and the publish lock
-keeps a later agent from widening it.
+sends. OAuth cannot say that. The published export can. The publish lock keeps a
+later agent from changing what this package runs, and the integration usage lock
+keeps a later agent from handing the token to another package without the
+owner's approval
+([test](../../packages/worker/src/mcp/capabilities/secrets/resource-lock.node.test.ts)).
 
 > [!WATCH] https://www.youtube.com/watch?v=_EJTrJFLa3g Watch: Make your agent
 > safe and autonomous
@@ -77,22 +83,27 @@ package-owned surfaces run the published tree. An **integration** is auth only.
 The Google token stays as wide as Google issued it.
 
 **Publish lock** (`locked_at` on the saved package) keeps serving that published
-tree. Agents and the five-minute reconcile job cannot advance
-`published_commit`. `packageUpdate` accepts `changes: { locked: true }`. Agents
-cannot unlock; send the owner to `/@{username}/{package-name}`.
+tree. The default branch is protected, and changes move through merge requests
+that the owner merges on the website. Agents and the five-minute reconcile job
+cannot advance `published_commit`. `packageUpdate` accepts
+`changes: { locked: true }` for callers with `package:publish`. The owner can
+unlock from `/@{username}/{package-name}`.
 
 Publish lock does **not** revoke send on the token. It stops _this_ package's
 jobs and exports from silently becoming a sender.
 
 **Integration usage lock** (`usage_mode` on the connection) is the token grant.
-`resourceLock({ kind: 'integration', name, package_id })` switches Usage to
-specific packages and adds that package id. Ad hoc execute cannot call
-`createAuthenticatedFetch`. Other packages are denied. Additional grants
-accumulate. Unlocking or removing a grant is website-only at
-`/@<slug>/-/integrations/:name`.
+`resourceLock({ kind: 'integration', name, package_id })` on a connection that
+any context can use switches Usage to specific packages and adds that package id
+(status `locked`). Ad hoc execute cannot call `createAuthenticatedFetch`. Other
+packages are denied. Once the connection is locked, agents cannot add packages:
+`resourceLock` with another `package_id` returns status `approval_required` and
+an `approval_url` (`/@<slug>/-/integrations/approve`), and nothing changes until
+the owner clicks **Approve** there. Unlocking or removing a grant is
+website-only at `/@<slug>/-/integrations/:name`.
 
-A connected MCP server uses the same tighten-only shape: lock the **server** to
-a package so execute and other packages cannot call `kody.mcp["name"]`. See
+A connected MCP server uses the same shape: lock the **server** to a package so
+execute and other packages cannot call `kody.mcp["name"]`. See
 [Lock an MCP server to a package](./locked-mcp-server.md). User secrets require
 a website grant on `allowed_packages`.
 `resourceLock({ kind: 'secret', name, package_id })` returns the approval URL
@@ -127,8 +138,8 @@ Usage detail: [Packages → Publish lock](../use/packages.md#publish-lock).
    `/@{username}/{package-name}`). Then call
    `resourceLock({ kind: 'integration', name, package_id })` with the connection
    name and this package's saved `package_id` so execute cannot use the token.
-   Say so in chat so the owner knows later publishes need their **Promote this
-   commit** click, and that unlocking usage is a website click on
+   Say so in chat so the owner knows later changes go through merge requests,
+   and that unlocking usage is a website click on
    `/@<slug>/-/integrations/:name`.
 
 ## Draft-create export
@@ -219,10 +230,9 @@ this export only. It does not grow a send path "for convenience."
 
 ## Later publishes
 
-Pushes still land on Artifacts HEAD. Publish tools return `locked` with
-`approval_url` `/@username/:name/approve-publish?commit=<sha>`, where `<sha>` is
-the full 40-character SHA-1. The owner opens that URL and clicks **Promote this
-commit**. Promoting one commit does not unlock the package.
+Push changes to a topic branch, then open a merge request. The owner reviews and
+merges it on the website. Protected changes do not advance the default branch
+until the merge completes.
 
 If an agent needs the lock off, it sends the owner to
 `/@{username}/{package-name}/settings`. It does not pass `locked: false`.

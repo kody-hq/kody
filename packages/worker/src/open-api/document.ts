@@ -23,6 +23,7 @@ import {
 	type CapabilityApiOperation,
 } from './operations.ts'
 import { nativeApiOperationDefinitions } from './native-operations.ts'
+import { isolateMemo } from '#worker/isolate-memo.ts'
 
 export const openApiVersion = '3.1.0'
 export const kodyApiVersion = '1.0.0'
@@ -139,7 +140,7 @@ const tagDescriptions: Record<ApiOperation['tag'], string> = {
 	community: 'Public packages in the community catalog, and profile.',
 	tokens: 'Scoped, short-lived API tokens.',
 	profiles:
-		'Profiles: scoped agent identities capped by you and every parent profile. Behind the `profiles` experiment: off answers 403 `feature_disabled`.',
+		'Profiles: scoped agent identities capped by you and every parent profile.',
 	'capability-proxy':
 		'Platform I/O for a local execute venue: CapabilityProxy hops (`kody:runtime` calls) and `POST /v1/local-execute/package-graph` (stamped `kody:@…` module download). Requires `org:execute` and a scoped API token or CLI `kody login` MCP OAuth bearer.',
 	execute:
@@ -687,18 +688,14 @@ function buildDocumentBody(registry: BuiltCapabilityRegistry) {
 	} satisfies Omit<OpenApiDocument, 'servers'>
 }
 
-let documentBodyMemo: Promise<Omit<OpenApiDocument, 'servers'>> | null = null
+const loadDocumentBody = isolateMemo(() =>
+	getStaticRegistry().then((registry) => buildDocumentBody(registry)),
+)
 
 /** The OpenAPI document, built once per isolate. */
 export async function buildOpenApiDocument(input: {
 	serverUrl: string
 }): Promise<OpenApiDocument> {
-	documentBodyMemo ??= getStaticRegistry()
-		.then((registry) => buildDocumentBody(registry))
-		.catch((error: unknown) => {
-			documentBodyMemo = null
-			throw error
-		})
-	const body = await documentBodyMemo
+	const body = await loadDocumentBody()
 	return { ...body, servers: [{ url: input.serverUrl }] }
 }

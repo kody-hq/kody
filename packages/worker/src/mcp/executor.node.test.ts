@@ -38,6 +38,7 @@ import {
 	type ClaimWorkerDayAttribution,
 	createSandboxRecordFetchAttemptSource,
 } from './executor.ts'
+import { sandboxCpuLimitExecutionMessage } from './sandbox-cpu-limit.ts'
 import {
 	durableObjectCodeUpdatedResetMessage,
 	executorSandboxTimeoutMessage,
@@ -240,8 +241,6 @@ function createMcpProxy(
 	return createKodyRemoteProxy({
 		entries,
 		entityLabel: 'MCP server',
-		shortEntityLabel: 'MCP server',
-		capabilityLabel: 'MCP tool',
 		callTool,
 	}) as Record<string, Record<string, (args: unknown) => Promise<unknown>>>
 }
@@ -252,6 +251,7 @@ test('kody namespaced proxy dispatches, enumerates tools, and reports entry/capa
 		[
 			mcpServerEntry('home', true, ['set_pin']),
 			mcpServerEntry('lights', false, []),
+			mcpServerEntry('fresh', true, []),
 		],
 		async (dispatchName, args) => {
 			calls.push({ dispatchName, args })
@@ -267,26 +267,40 @@ test('kody namespaced proxy dispatches, enumerates tools, and reports entry/capa
 	])
 	for (const name of ['missing', 'toString', 'constructor']) {
 		expect(() => mcp[name]).toThrow(
-			`Unknown MCP server "${name}". Available MCP servers: "home", "lights".`,
+			`Unknown MCP server "${name}". Available MCP servers: "home", "lights", "fresh".`,
 		)
 	}
-	expect(() => mcp['home']?.missing_tool).toThrow(
-		'Unknown MCP tool "missing_tool" for MCP server "home". Available capabilities: "set_pin".',
-	)
+	// A tool the saved list does not have goes to Kody, which asks the server
+	// for its current tools once before calling it or saying it is unknown.
+	calls.length = 0
+	await expect(mcp['home']?.new_tool?.({ volume: 3 })).resolves.toEqual({
+		ok: true,
+	})
+	expect(calls).toEqual([
+		{
+			dispatchName: 'mcpUnlistedToolCall',
+			args: { server: 'home', tool: 'new_tool', args: { volume: 3 } },
+		},
+	])
 	expect(() => mcp['lights']?.set_pin).toThrow(notConnected('lights'))
+	// A connected server with no saved tools yet is asked for its first tool.
+	calls.length = 0
+	await mcp['fresh']?.first_tool?.({})
+	expect(calls).toEqual([
+		{
+			dispatchName: 'mcpUnlistedToolCall',
+			args: { server: 'fresh', tool: 'first_tool', args: {} },
+		},
+	])
 
 	expect('home' in mcp).toBe(true)
-	expect(Object.keys(mcp).sort()).toEqual(['home', 'lights'])
+	expect(Object.keys(mcp).sort()).toEqual(['fresh', 'home', 'lights'])
 	const { home } = mcp
 	if (!home) throw new Error('Expected home MCP server proxy')
 	await expect(home.set_pin?.({ pin: '9999' })).resolves.toEqual({ ok: true })
 	expect(Object.keys(home)).toEqual(['set_pin'])
-	expect(() => {
-		const { missing_tool } = home
-		return missing_tool
-	}).toThrow(
-		'Unknown MCP tool "missing_tool" for MCP server "home". Available capabilities: "set_pin".',
-	)
+	const { missing_tool } = home
+	expect(typeof missing_tool).toBe('function')
 
 	// Disconnected servers still enumerate advertised tools but never dispatch.
 	const disconnected = createMcpProxy(
@@ -796,13 +810,30 @@ test('createExecuteExecutor reuses stable dynamic worker ids until binding conte
 	expect(invocationLoader.stats).toEqual(statsFor(3, 1))
 	expect(invocationLoader.evaluations.map((entry) => entry.invocation)).toEqual(
 		[
-			{ params: { room: 'office' }, packageContext: null, mcpServers: [] },
-			{ params: { room: 'kitchen' }, packageContext: null, mcpServers: [] },
-			{
+			expect.objectContaining({
+				params: { room: 'office' },
+				packageContext: null,
+				packageApps: {},
+				mcpServers: [],
+				timeoutMs: 90_000,
+				excludedHostname: 'heykody.dev',
+			}),
+			expect.objectContaining({
+				params: { room: 'kitchen' },
+				packageContext: null,
+				packageApps: {},
+				mcpServers: [],
+				timeoutMs: 90_000,
+				excludedHostname: 'heykody.dev',
+			}),
+			expect.objectContaining({
 				params: { room: 'office' },
 				packageContext: { packageId: 'pkg-1', kodyId: 'bot' },
+				packageApps: {},
 				mcpServers: [],
-			},
+				timeoutMs: 90_000,
+				excludedHostname: 'heykody.dev',
+			}),
 		],
 	)
 
@@ -832,9 +863,10 @@ test('createExecuteExecutor reuses stable dynamic worker ids until binding conte
 	expect(mcpStatusLoader.stats).toEqual(statsFor(2, 1))
 	const capabilities = [{ name: 'set_pin', dispatchName: 'mcphomeset_pin' }]
 	expect(mcpStatusLoader.evaluations.map((entry) => entry.invocation)).toEqual([
-		{
+		expect.objectContaining({
 			params: undefined,
 			packageContext: null,
+			packageApps: {},
 			mcpServers: [
 				{
 					name: 'home',
@@ -846,10 +878,11 @@ test('createExecuteExecutor reuses stable dynamic worker ids until binding conte
 					capabilities,
 				},
 			],
-		},
-		{
+		}),
+		expect.objectContaining({
 			params: undefined,
 			packageContext: null,
+			packageApps: {},
 			mcpServers: [
 				{
 					name: 'home',
@@ -861,7 +894,7 @@ test('createExecuteExecutor reuses stable dynamic worker ids until binding conte
 					capabilities,
 				},
 			],
-		},
+		}),
 	])
 })
 
@@ -1042,8 +1075,8 @@ test('a Kody harness change reloads the isolate but bills unchanged user code on
 	}
 	const env = createExecutorTestEnv(loader.loader)
 	const userModules = { 'lib.js': 'export const answer = 42' }
-	// Timeout is baked into the generated harness, so it stands in for a
-	// Kody deploy that changes executor bytes.
+	// Timeout arrives per request on evaluate(), so different timeouts
+	// reuse both the LOADER isolate and the billing worker day.
 	await runExecutor({
 		env,
 		claimWorkerDay,
@@ -1056,7 +1089,7 @@ test('a Kody harness change reloads the isolate but bills unchanged user code on
 		modules: userModules,
 		timeoutMs: 2_000,
 	})
-	expect(new Set(loader.ids).size).toBe(2)
+	expect(new Set(loader.ids).size).toBe(1)
 	expect(new Set(claimed).size).toBe(1)
 
 	await runExecutor(
@@ -1070,6 +1103,43 @@ test('a Kody harness change reloads the isolate but bills unchanged user code on
 		timeoutMs: 1_000,
 	})
 	expect(new Set(claimed).size).toBe(3)
+})
+
+test('a dynamic worker over its CPU limit is the owner outcome; other evaluate rejections still throw', async () => {
+	const cpuLimit = await runExecutor({
+		env: createExecutorTestEnv(
+			createEvaluateLoader(async () => {
+				throw new Error('Worker exceeded CPU time limit.')
+			}),
+		),
+	})
+	expect(cpuLimit).toEqual({
+		result: undefined,
+		error: sandboxCpuLimitExecutionMessage,
+		logs: [],
+		hostMediatedSideEffects: { dispatcherAttempts: 0, fetchAttempts: 0 },
+	})
+
+	await expect(
+		runExecutor({
+			env: createExecutorTestEnv(
+				createEvaluateLoader(async () => {
+					throw new Error(
+						'Package call failed: Worker exceeded CPU time limit.',
+					)
+				}),
+			),
+		}),
+	).rejects.toThrow('Package call failed: Worker exceeded CPU time limit.')
+	await expect(
+		runExecutor({
+			env: createExecutorTestEnv(
+				createEvaluateLoader(async () => {
+					throw new Error('Network connection lost.')
+				}),
+			),
+		}),
+	).rejects.toThrow('Network connection lost.')
 })
 
 test('createExecuteExecutor rejects reserved provider names, keeps side-effect counts on DO reset, and disables dispatchers after completion', async () => {
@@ -1725,7 +1795,7 @@ test('executor maps secret errors, formats guidance, and truncates on UTF-8 boun
 		alternativeAction: {
 			type: 'run_locally',
 			command: 'npx -y @kodycodes/cli@latest execute --local --file <file>',
-			requires: ['node>=22', 'kody_cli_signed_in'],
+			requires: ['node>=22.19', 'kody_cli_signed_in'],
 		},
 	})
 	// A build that ran out of room on Kody cloud names the local build, even
@@ -1746,7 +1816,7 @@ test('executor maps secret errors, formats guidance, and truncates on UTF-8 boun
 			command:
 				'npx -y @kodycodes/cli@latest package publish <package> --build local',
 			requires: [
-				'node>=22',
+				'node>=22.19',
 				'kody_cli_signed_in',
 				'execution_contexts_experiment',
 			],

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { z } from 'zod'
 import { waitUntil } from 'cloudflare:workers'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
@@ -29,6 +30,11 @@ import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import { getPackageScopeByUserId } from '#worker/package-registry/user-scope.ts'
 import { resolveArtifactSourceHead } from '#worker/repo/artifacts.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import { isAppStarterPackage } from '#worker/app-starters/repo.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const communityInstallPostSchema = z.object({
 	acknowledged: z.boolean().optional(),
@@ -105,12 +111,29 @@ export async function installWebsiteCommunityPackage(input: {
 		)
 		let expectedPinnedCommit = listing.pinnedCommit
 		if (listing.sourceId) {
-			const source = await getEntitySourceById(env.APP_DB, listing.sourceId)
-			if (source?.repo_id) {
+			const [source, isStarter] = await Promise.all([
+				getEntitySourceById(env.APP_DB, listing.sourceId),
+				isAppStarterPackage(env.APP_DB, listing.packageId),
+			])
+			if (source && isStarter) {
+				// Starter forks copy the published revision that passed the checks.
+				expectedPinnedCommit = source.published_commit || listing.pinnedCommit
+			} else if (source?.repo_id) {
 				try {
-					const head = await resolveArtifactSourceHead(env, source.repo_id)
+					const head = await withDeadline(
+						{
+							label: 'artifacts.source_head',
+							timeoutMs: outboundTimeoutMs.artifacts,
+						},
+						() => resolveArtifactSourceHead(env, source.repo_id),
+					)
 					if (head.commit) expectedPinnedCommit = head.commit
-				} catch {
+				} catch (error) {
+					reportHandledError(
+						'install-website-community-package-head-read',
+						error,
+					)
+
 					// Fall back to the listing pin when HEAD cannot be read.
 				}
 			}
@@ -137,7 +160,7 @@ export async function installWebsiteCommunityPackage(input: {
 		})
 		return installResultPayload(result)
 	} catch (error) {
-		return installErrorResult(error)
+		return installErrorResponse(error)
 	}
 }
 
@@ -215,7 +238,7 @@ export async function installWebsitePrivatePackageFork(input: {
 		) {
 			return notFound
 		}
-		return installErrorResult(error)
+		return installErrorResponse(error)
 	}
 }
 
@@ -234,9 +257,11 @@ function installResultPayload(
 				kind: check.kind,
 				message: check.message,
 			})),
+			leftoverOriginReferences: result.leftoverOriginReferences,
 			agentPrompt: buildInstallAdaptPrompt({
 				targetName: result.targetName,
 				sourceId: result.sourceId,
+				leftoverOriginReferences: result.leftoverOriginReferences,
 			}),
 		})
 	}
@@ -247,13 +272,15 @@ function installResultPayload(
 		sourceId: result.sourceId,
 		targetName: result.targetName,
 		...alreadyInstalledFields(result),
+		leftoverOriginReferences: result.leftoverOriginReferences,
 		agentPrompt: buildInstallSuccessPrompt({
 			targetName: result.targetName,
+			leftoverOriginReferences: result.leftoverOriginReferences,
 		}),
 	})
 }
 
-function installErrorResult(error: unknown) {
+function installErrorResponse(error: unknown) {
 	if (
 		error instanceof CommunityActionError ||
 		error instanceof EntitlementLimitError

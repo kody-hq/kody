@@ -17,7 +17,7 @@
 
 import type { OwnerId, PersonId } from './owner-person-ids.ts'
 import type { PackageAppMount } from './public-urls.ts'
-import type { OrgRole } from './request-context.ts'
+import type { OrgRole, RequestCredential } from './request-context.ts'
 
 /** Healthcheck endpoint served by the runtime Worker. */
 export const runtimeWorkerHealthPath = '/__runtime/health'
@@ -59,7 +59,25 @@ export type RuntimePackageAppVisitor = {
 	userId: PersonId
 	username: string
 	role: OrgRole | null
+	/**
+	 * The agent profile making the visit for the person (`appFetch`). The app
+	 * sees the same `userId` with this label added. Absent for the person
+	 * themselves.
+	 */
+	profile?: RuntimePackageAppVisitorProfile | null
+	/**
+	 * What the visiting credential narrows the person to: its token scopes and
+	 * profile chain. Absent for a browser session, which does not narrow.
+	 */
+	credential?: RuntimePackageAppVisitorCredential | null
 }
+
+export type RuntimePackageAppVisitorProfile = { id: string; name: string }
+
+export type RuntimePackageAppVisitorCredential = Pick<
+	RequestCredential,
+	'scopes' | 'profileId' | 'profileChain' | 'profileOrgId'
+>
 
 /**
  * A signed-in person who cannot run the app (no `app:execute` in the owning
@@ -71,6 +89,37 @@ export type RuntimePackageAppVisitor = {
 export type RuntimePackageAppIdentity = {
 	userId: PersonId
 	username: string
+}
+
+/**
+ * The agent credential a visit session acts as: what `appOpenLink` copied
+ * from the calling token. `profileOrgId` is always set with `profileId`.
+ */
+export type RuntimePackageAppVisitSessionCredential = Pick<
+	RequestCredential,
+	'kind' | 'id' | 'scopes'
+> & {
+	profileId?: string
+	profileChain?: ReadonlyArray<string>
+	profileOrgId?: OwnerId
+}
+
+/**
+ * The package-app session a signed-in visitor rides on: what a long-lived
+ * realtime socket needs to be authorized again the way the next HTTP request
+ * from the same session would be, and when that session's cookie expires.
+ * It names a credential by id and never carries a secret.
+ */
+export type RuntimePackageAppVisitSession = {
+	stableUserId: string
+	issuedAt: number
+	/** Epoch ms the session cookie expires; no request is served after it. */
+	expiresAt: number
+	/** Org handle and app slug the session was authorized for. */
+	handle: string
+	kodyId: string
+	/** Set for an agent's visit opened with `appOpenLink`. */
+	credential?: RuntimePackageAppVisitSessionCredential | null
 }
 
 export type RuntimePackageAppPath = {
@@ -106,8 +155,21 @@ export type RuntimePackageAppServeInput = {
 	 * when it is missing or the live published commit differs.
 	 */
 	approvedPublishedCommit?: string | null
+	/**
+	 * With a visitor: the session they were authorized from. Required for a
+	 * realtime upgrade, so the socket can be authorized again while it is open.
+	 */
+	visitSession?: RuntimePackageAppVisitSession | null
 	packagePath: RuntimePackageAppPath
-	dispatch?: { readonly synthetic: true }
+	/**
+	 * An agent visit (`appFetch`, or a session opened with `appOpenLink`), its
+	 * explicit smoke-test opt-in, and `appOpenLink`'s consent-only preflight.
+	 */
+	dispatch?: {
+		readonly agent?: true
+		readonly synthetic?: boolean
+		readonly preflight?: true
+	}
 }
 
 /**

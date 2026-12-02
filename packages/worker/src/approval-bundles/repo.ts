@@ -1,3 +1,4 @@
+import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	approvalItemKey,
 	parseApprovalItemKey,
@@ -135,9 +136,9 @@ type DecisionClaim = {
 }
 
 /**
- * How long an unfinalized claim blocks other requests. Longer than any single
- * approve (a publish included), so only a request that stopped part-way loses
- * its claim.
+ * How long an unfinalized claim blocks competing bundle decisions.
+ * A request may take a new claim after this interval, even if the earlier
+ * request is still running.
  */
 export const approvalBundleClaimLeaseMs = 10 * 60_000
 
@@ -151,11 +152,12 @@ const liveClaimElsewhere = `EXISTS (
 )`
 
 /**
- * Claims an item's decision before anything is approved or denied, so only
- * one request acts on an item, across every bundle in the org that holds it.
- * The row stays an in-flight claim (no `finalized_at`) until the approve or
- * deny finishes; a claim older than the lease is taken over. False when the
- * item is decided in this bundle or another request is deciding it.
+ * Claims an item before its approve or deny runs. A live claim blocks other
+ * claims for the same item key in the org.
+ *
+ * An unfinalized claim in this bundle can be replaced after its lease expires.
+ * Returns false for a finalized decision in this bundle or a competing live
+ * claim.
  */
 export async function claimApprovalBundleDecision(
 	db: D1Database,
@@ -218,8 +220,8 @@ export async function releaseApprovalBundleDecision(
 }
 
 /**
- * Turns the claim into a decision once its approve or deny is done; batched
- * with the audit row so a recorded decision is always audited.
+ * Prepares finalization after the action succeeds. The update matches only the
+ * original unfinalized claim. The caller batches it with the audit outbox row.
  */
 export function finalizeApprovalBundleDecisionStatement(
 	db: D1Database,
@@ -256,4 +258,41 @@ export async function deleteApprovalBundlesForMember(input: {
 		.bind(input.orgId, input.personId)
 		.run()
 	return result.meta?.changes ?? 0
+}
+
+/**
+ * Finds imports between the requested packages using their current published
+ * artifacts. Each pair points from the dependent to its dependency.
+ */
+export async function listPackageDependencyEdges(
+	db: D1Database,
+	input: { ownerUserId: string; packageIds: ReadonlyArray<string> },
+): Promise<Array<{ dependent: string; dependency: string }>> {
+	if (input.packageIds.length < 2) return []
+	const ids = JSON.stringify(input.packageIds)
+	const result = await db
+		.prepare(
+			`SELECT DISTINCT dependent.id AS dependent, dependency.id AS dependency
+			FROM published_bundle_artifacts AS artifact
+			JOIN entity_sources AS source
+				ON source.id = artifact.source_id
+				AND source.user_id = artifact.user_id
+				AND source.entity_kind = 'package'
+				AND source.published_commit = artifact.published_commit
+			JOIN saved_packages AS dependent
+				ON dependent.id = source.entity_id
+				AND dependent.user_id = artifact.user_id
+			JOIN json_each(artifact.dependencies_json) AS imported
+			JOIN saved_packages AS dependency
+				ON dependency.source_id = json_extract(imported.value, '$.sourceId')
+				AND dependency.user_id = artifact.user_id
+			WHERE artifact.user_id = ?
+				AND dependent.id IN (SELECT value FROM json_each(?))
+				AND dependency.id IN (SELECT value FROM json_each(?))
+				AND dependency.id <> dependent.id
+				${andLiveDeletedAtSql('source')}${andLiveDeletedAtSql('dependent')}${andLiveDeletedAtSql('dependency')}`,
+		)
+		.bind(input.ownerUserId, ids, ids)
+		.all<{ dependent: string; dependency: string }>()
+	return result.results ?? []
 }

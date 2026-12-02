@@ -29,12 +29,14 @@ export async function readRequestBodyUpTo(
 			if (!value || value.byteLength === 0) continue
 			total += value.byteLength
 			if (total > maxBytes) {
+				// Cancel is best-effort cleanup; the size result is already decided.
 				void reader.cancel().catch(() => {})
 				return { ok: false, byteLength: total }
 			}
 			chunks.push(value)
 		}
 	} catch (error) {
+		// Cancel is best-effort cleanup; the read error below is rethrown.
 		void reader.cancel().catch(() => {})
 		throw error
 	}

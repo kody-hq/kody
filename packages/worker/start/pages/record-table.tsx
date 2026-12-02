@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { createPortal } from 'react-dom'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import {
@@ -18,15 +19,15 @@ import {
 	revealDeepLinkedRecord,
 } from './record-deep-link.ts'
 import {
-	useEffect,
+	useCallback,
 	useId,
 	useRef,
-	useLayoutEffect,
 	useMemo,
 	useState,
 	type ReactNode,
 	type MouseEvent,
 } from 'react'
+import { useLayoutMeasure } from '../lib/primitives.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import {
 	colors,
@@ -78,8 +79,6 @@ export type RecordTableColumn = {
 	label: string
 	/** Numeric columns right-align and take tabular figures. */
 	align?: 'end'
-	/** Legacy layout hint. Columns now stay visible when the table narrows. */
-	drop?: 1 | 2 | 3
 	/**
 	 * The row's heading: carries the link, and is the card's title rather
 	 * than a labeled field below 620px. Exactly one column should set it.
@@ -268,14 +267,14 @@ const toolbarCss: CSSObject = {
 	alignItems: 'center',
 	gap: spacing.sm,
 	flexWrap: 'wrap' as const,
-	padding: `0.7rem ${spacing.md}`,
+	padding: `${spacing.sm} ${spacing.md}`,
 	borderBottom: `1px solid ${colors.borderSubtle}`,
 	// Conditional actions share field sizing so appearing buttons do not grow the row.
-	'& > button': {
+	'& > button:not([data-stack-toggle])': {
 		borderWidth: '1px',
 		fontSize: 'var(--control-font-size, 1rem)',
 		lineHeight: 'var(--control-line-height, 1.2)',
-		paddingBlock: 'var(--control-padding-y, 0.85rem)',
+		paddingBlock: `var(--control-padding-y, ${spacing.md})`,
 		minHeight: 'var(--control-min-height, auto)',
 	},
 	'@container (max-width: 620px)': {
@@ -321,7 +320,7 @@ const headCellCss: CSSObject = {
 }
 
 const cellCss: CSSObject = {
-	padding: `0.55rem ${spacing.md}`,
+	padding: `${spacing.sm} ${spacing.md}`,
 	borderBottom: `1px solid ${colors.borderSubtle}`,
 	verticalAlign: 'middle' as const,
 	color: colors.text,
@@ -336,7 +335,7 @@ const cardFallbackCss: CSSObject = {
 	'& tbody tr[data-record-row]': { padding: 0 },
 	'& tbody tr:not([data-record-row])': {
 		borderBottom: `1px solid ${colors.borderSubtle}`,
-		padding: `0.55rem ${spacing.md}`,
+		padding: `${spacing.sm} ${spacing.md}`,
 	},
 	'& td': {
 		textAlign: 'left',
@@ -362,7 +361,7 @@ const cardFallbackCss: CSSObject = {
 	'& td[data-primary]': {
 		display: 'block',
 		fontSize: typography.fontSize.base,
-		marginBottom: '0.2rem',
+		marginBottom: spacing.xs,
 	},
 	'& td[data-primary]::before': { content: 'none' },
 	'& tr[data-record-row] > td': { padding: 0 },
@@ -410,6 +409,9 @@ const primaryCellCss: CSSObject = {
 }
 
 const rowLinkCss: CSSObject = {
+	display: 'inline-flex',
+	alignItems: 'center',
+	minHeight: '24px',
 	color: colors.text,
 	textDecoration: 'none',
 	'&:hover': { textDecoration: 'underline' },
@@ -526,7 +528,7 @@ export function RecordTable(props: RecordTableProps) {
 					rowIndex: item.index,
 				}))
 			: rows.map((row, rowIndex) => ({ row, rowIndex }))
-		useLayoutEffect(() => {
+		useLayoutMeasure(() => {
 			if (!pendingFocus.current) return
 			const link = scrollElement.current?.querySelector<HTMLElement>(
 				`[data-browser-item="${CSS.escape(pendingFocus.current)}"]`,
@@ -535,7 +537,7 @@ export function RecordTable(props: RecordTableProps) {
 				pendingFocus.current = null
 				link.focus({ preventScroll: true })
 			}
-		})
+		}, [renderedRows])
 
 		const selectedId = resolved.selectedId
 		const hasSelection = Boolean(props.dataControls?.selection)
@@ -569,25 +571,27 @@ export function RecordTable(props: RecordTableProps) {
 			(props.recordLoading || props.busy),
 		)
 
-		const sectionRef = useRef<HTMLElement>(null)
-		useEffect(() => {
-			const target = sectionRef.current?.querySelector<HTMLElement>(
-				'[data-record-focus]',
-			)
-			if (
-				documentDeepLinkFocus({
-					// A fragment (such as #fill-placement) owns the landing spot.
-					spaNavigated:
-						document.documentElement.hasAttribute('data-spa-nav') ||
-						window.location.hash !== '',
-					// A create form (`/new`) is not a record a link points at.
-					hasTarget: Boolean(target) && selectedId !== recordTableCreateId,
-				}) &&
-				target
-			) {
-				revealDeepLinkedRecord(target)
-			}
-		}, [selectedId, expandedInTable, orphanedRecord])
+		const sectionRef = useCallback(
+			(section: HTMLElement | null) => {
+				if (!section) return
+				const target = section.querySelector<HTMLElement>('[data-record-focus]')
+				if (
+					documentDeepLinkFocus({
+						// A fragment (such as #fill-placement) owns the landing spot.
+						spaNavigated:
+							document.documentElement.hasAttribute('data-spa-nav') ||
+							window.location.hash !== '',
+						// A create form (`/new`) is not a record a link points at.
+						hasTarget: Boolean(target) && selectedId !== recordTableCreateId,
+					}) &&
+					target
+				) {
+					revealDeepLinkedRecord(target)
+				}
+			},
+			// oxlint-disable-next-line react/exhaustive-deps -- re-check the deep link when the record moves in or out of the table
+			[selectedId, expandedInTable, orphanedRecord],
+		)
 
 		const table = (
 			// oxlint-disable-next-line kody-custom/no-raw-table -- RecordTable owns its responsive card layout, sorting, and row selection.
@@ -627,10 +631,10 @@ export function RecordTable(props: RecordTableProps) {
 											? 'descending'
 											: undefined
 								}
-								data-drop={column.drop ? String(column.drop) : undefined}
 								css={[headCellCss, ...columnCss(column)]}
 							>
 								{model.getColumn(column.key)!.getCanSort() ? (
+									// oxlint-disable-next-line kody-custom/prefer-shared-button -- column header sort control that inherits the header text style
 									<button
 										type="button"
 										onClick={model
@@ -795,7 +799,6 @@ export function RecordTable(props: RecordTableProps) {
 										<td
 											key={column.key}
 											data-label={column.label}
-											data-drop={column.drop ? String(column.drop) : undefined}
 											data-primary={column.primary ? 'true' : undefined}
 											css={[
 												column.primary ? primaryCellCss : cellCss,
@@ -878,22 +881,23 @@ export function RecordTable(props: RecordTableProps) {
 							{props.countLabel}
 						</p>
 					) : null}
-					<button
+					<Button
 						hidden={virtualMode}
 						type="button"
+						variant="secondary"
+						size="xs"
+						iconOnly
+						data-stack-toggle=""
 						aria-label="Stack rows"
 						aria-pressed={stacked}
 						title={stacked ? 'Show table rows' : 'Stack rows'}
 						onClick={() => setStacked((value) => !value)}
 						css={{
 							marginInlineStart: props.countLabel ? undefined : 'auto',
-							display: virtualMode ? 'none' : 'inline-flex',
-							padding: '0.35rem',
-							border: `1px solid ${colors.border}`,
-							borderRadius: '0.3rem',
-							color: colors.text,
-							background: stacked ? colors.primarySoftest : colors.surface,
-							cursor: 'pointer',
+							display: virtualMode ? 'none' : undefined,
+							'&[aria-pressed="true"]': {
+								backgroundColor: colors.primarySoftest,
+							},
 						}}
 					>
 						<svg
@@ -909,7 +913,7 @@ export function RecordTable(props: RecordTableProps) {
 								d={stacked ? 'M1.5 6h13M1.5 10h13' : 'M1.5 6h13M6 6v8M10.5 6v8'}
 							/>
 						</svg>
-					</button>
+					</Button>
 					{/*
 					 * Out of flow, so announcing the refetch costs no layout.
 					 * Polite because this narrates something the reader started;
@@ -939,6 +943,7 @@ export function RecordTable(props: RecordTableProps) {
 				]}
 			>
 				<div
+					data-joined=""
 					css={[
 						paneCss,
 						virtualMode && {
@@ -955,7 +960,7 @@ export function RecordTable(props: RecordTableProps) {
 							boxShadow: 'none',
 							backgroundImage: 'none',
 							'& table': { tableLayout: 'auto', fontSize: '0.8rem' },
-							'& td, & th': { padding: '0.45rem 0.65rem' },
+							'& td, & th': { padding: `${spacing.sm} ${spacing.sm}` },
 							'& th': {
 								textTransform: 'none',
 								letterSpacing: 0,

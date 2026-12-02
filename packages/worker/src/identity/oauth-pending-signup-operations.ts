@@ -29,7 +29,7 @@ import {
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { reconcileSignupWelcomeCreditsIfPending } from '#worker/billing/signup-welcome-credits.ts'
 import { touchLastActiveAt } from '#worker/identity/activation-stamps.ts'
@@ -78,7 +78,7 @@ export async function completeOauthPendingSignup({
 
 	const pending = await readOauthPendingSignup(request)
 	if (!pending) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'oauth_signup',
@@ -105,7 +105,7 @@ export async function completeOauthPendingSignup({
 				? body.pendingCsrf
 				: ''
 	if (!csrf || !(await timingSafeEqualString(csrf, pending.csrf))) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'oauth_signup',
@@ -167,7 +167,7 @@ export async function completeOauthPendingSignup({
 				{ status: created.reason === 'username_exists' ? 409 : 400 },
 			)
 		}
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'oauth_signup',

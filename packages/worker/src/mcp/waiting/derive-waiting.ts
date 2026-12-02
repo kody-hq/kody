@@ -3,6 +3,7 @@ import {
 	noticePayload,
 } from '#worker/execution-contexts/notices.ts'
 import {
+	ownerIdFromStored,
 	personalOrgId,
 	type OwnerId,
 	type PersonId,
@@ -19,11 +20,14 @@ import type { McpClientHubSnapshot } from '#worker/mcp-client/types.ts'
 import { listMcpServerSettings } from '#worker/mcp-client/settings-service.ts'
 import { loadInboundMcpConnectionState } from '#worker/connected-mcp-agents.ts'
 import { resolveOAuthHelpers } from '#worker/oauth-helpers.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OAuthGrantListHelpers } from '#worker/oauth-grants.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 import { readEntitlementUsageSnapshot } from '#worker/entitlements/usage-snapshot.ts'
 import { getUserEntitlement } from '#worker/entitlements/service.ts'
 import { isSavedPackageLocked } from '#worker/package-registry/package-publish-lock.ts'
+import { listHeldForApprovalPackages } from '#worker/package-capabilities/held-for-approval.ts'
+import { loadPackageAppRunsAs } from '#worker/package-runtime/package-app-authority.ts'
 import { listJoinedIntegrations } from '#worker/integrations/service.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { listEnablementsForOrg } from '#worker/enablements/repo.ts'
@@ -45,13 +49,15 @@ import {
 	type WaitingSignals,
 } from '#universal/waiting.ts'
 
-import { getOrgById } from '#worker/orgs/repo.ts'
+import { getOrgById, loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 export type DeriveWaitingUser = {
 	userId: number
 	stableUserId: OwnerId
 	/** Person id for probes that are not org-owned, such as agent OAuth grants. */
 	actorStableUserId?: OwnerId
+	/** The signed-in person, for their role in the org. */
+	personId: PersonId
 	email: string
 	username: string
 	emailVerified: boolean
@@ -105,20 +111,20 @@ export async function deriveWaitingItemsForStableUser(input: {
 		const orgId =
 			input.orgId ??
 			(await loadPersonalOrgIdForPerson(input.env.APP_DB, input.personId))
-		let orgSlug = userRow.username?.trim() ?? ''
-		try {
-			const org = await getOrgById(input.env.APP_DB, orgId)
-			const slug = org?.slug?.trim()
-			if (slug) orgSlug = slug
-		} catch {
-			// Test doubles that do not model orgs keep the username slug.
-		}
+		const org = await getOrgById(input.env.APP_DB, orgId).catch(
+			(error: unknown) => {
+				reportHandledError('derive-waiting-items-org-read', error)
+				return null
+			},
+		)
+		const orgSlug = org?.slug?.trim() || (userRow.username?.trim() ?? '')
 		return await deriveWaitingItems({
 			env: input.env,
 			user: {
 				userId: userRow.id,
 				stableUserId: orgId,
 				actorStableUserId,
+				personId: input.personId,
 				email: input.email,
 				username: userRow.username,
 				emailVerified: Boolean(userRow.email_verified_at),
@@ -127,7 +133,8 @@ export async function deriveWaitingItemsForStableUser(input: {
 			now: input.now,
 			waitUntil: input.waitUntil,
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('derive-waiting-items-for-stable-user-read', error)
 		return []
 	}
 }
@@ -141,6 +148,11 @@ export async function collectWaitingSignals(input: {
 	const now = input.now ?? new Date()
 	const { env, user } = input
 
+	const packagesRead = probe(() =>
+		listSavedPackagesByUserId(env.APP_DB, {
+			userId: user.stableUserId,
+		}),
+	)
 	const [
 		onboardingDismissed,
 		hasMcpClient,
@@ -148,6 +160,7 @@ export async function collectWaitingSignals(input: {
 		integrationsProbe,
 		secretsProbe,
 		packagesProbe,
+		mergeRequestsProbe,
 		pendingEmailChange,
 		errorRate,
 		entitlementCaps,
@@ -157,11 +170,21 @@ export async function collectWaitingSignals(input: {
 		discordJoined,
 		enablementsProbe,
 		contextNoticesProbe,
+		heldPublishesProbe,
+		appsWithoutRunsAsProbe,
+		appCallsDeniedProbe,
+		sessionAnalyticsChoice,
 	] = await Promise.all([
 		readOnboardingChecklistDismissed({
 			env,
 			personId: user.actorStableUserId ?? user.stableUserId,
-		}).catch(() => true),
+		}).catch((error: unknown) => {
+			reportHandledError(
+				'collect-waiting-signals-onboarding-dismissed-read',
+				error,
+			)
+			return true
+		}),
 		userHasMcpOAuthGrants(env, user.actorStableUserId ?? user.stableUserId),
 		collectMcpServerSignals(env, user.stableUserId, input.waitUntil),
 		probe(() => listJoinedIntegrations({ env, userId: user.stableUserId })),
@@ -172,9 +195,37 @@ export async function collectWaitingSignals(input: {
 				scope: 'user',
 			}),
 		),
-		probe(() =>
-			listSavedPackagesByUserId(env.APP_DB, {
-				userId: user.stableUserId,
+		packagesRead,
+		packagesRead.then((packages) =>
+			probe(async () => {
+				if (!packages.ok || packages.value.length === 0) return []
+				const ids = packages.value.map((pkg) => pkg.id)
+				const placeholders = ids.map(() => '?').join(', ')
+				const { results } = await env.APP_DB.prepare(
+					`SELECT package_id, COUNT(*) AS request_count
+					FROM package_merge_requests
+					WHERE owner_user_id = ? AND status = 'open'
+						AND package_id IN (${placeholders})
+					GROUP BY package_id`,
+				)
+					.bind(user.stableUserId, ...ids)
+					.all<{ package_id: string; request_count: number }>()
+				const counts = new Map(
+					results.map((row) => [row.package_id, row.request_count]),
+				)
+				return packages.value.flatMap((pkg) => {
+					const count = counts.get(pkg.id) ?? 0
+					return count > 0
+						? [
+								{
+									id: pkg.id,
+									name: pkg.name,
+									kodyId: pkg.kodyId,
+									count,
+								},
+							]
+						: []
+				})
 			}),
 		),
 		collectPendingEmailChange(env, user.userId, now),
@@ -204,6 +255,36 @@ export async function collectWaitingSignals(input: {
 				orgId: user.stableUserId,
 			}),
 		),
+		packagesRead.then((packages) =>
+			probe(() =>
+				listHeldForApprovalPackages(
+					env.APP_DB,
+					packages.ok ? packages.value : [],
+				),
+			),
+		),
+		packagesRead.then((packages) =>
+			probe(() =>
+				appsWithoutRunsAs(
+					env,
+					user.stableUserId,
+					user.personId,
+					packages.ok ? packages.value : [],
+				),
+			),
+		),
+		packagesRead.then((packages) =>
+			probe(() =>
+				appCallsDenied(
+					env,
+					user.stableUserId,
+					user.personId,
+					packages.ok ? packages.value : [],
+					now.getTime(),
+				),
+			),
+		),
+		collectSessionAnalyticsChoice(env.APP_DB, user),
 	])
 
 	// A failed package probe leaves both inputs unknown so the checklist
@@ -224,10 +305,10 @@ export async function collectWaitingSignals(input: {
 			savedPackageCount: packagesProbe.value.length,
 		}),
 		now,
-	}).catch(() => ({
-		items: [],
-		complete: true,
-	}))
+	}).catch((error: unknown) => {
+		reportHandledError('collect-waiting-signals-onboarding-checklist', error)
+		return { items: [], complete: true }
+	})
 
 	return {
 		username: user.username,
@@ -252,9 +333,24 @@ export async function collectWaitingSignals(input: {
 		lockedPackages: packagesProbe.ok
 			? lockedSavedPackages(packagesProbe.value)
 			: [],
+		mergeRequests: mergeRequestsProbe.ok ? mergeRequestsProbe.value : [],
+		heldPublishes: heldPublishesProbe.ok
+			? heldPublishesProbe.value.map((held) => ({
+					id: held.packageId,
+					name: held.name,
+					kodyId: held.kodyId,
+					servingCommit: held.servingCommit,
+					heldCommit: held.heldCommit,
+				}))
+			: [],
+		appsWithoutRunsAs: appsWithoutRunsAsProbe.ok
+			? appsWithoutRunsAsProbe.value
+			: [],
+		appCallsDenied: appCallsDeniedProbe.ok ? appCallsDeniedProbe.value : [],
 		pendingEmailChange,
 		errorRate,
 		entitlementCaps,
+		sessionAnalyticsChoice,
 		contextNotices: contextNoticesProbe.ok
 			? contextNoticesProbe.value.map((notice) => ({
 					contextId: notice.contextId,
@@ -280,6 +376,34 @@ export async function collectWaitingSignals(input: {
 				: null,
 			discord: discordJoined,
 		}),
+	}
+}
+
+/**
+ * The org has not answered the session analytics question and the viewer is
+ * an Owner or Admin, the roles that can answer it. Fails closed to no item.
+ */
+async function collectSessionAnalyticsChoice(
+	db: D1Database,
+	user: DeriveWaitingUser,
+) {
+	try {
+		const row = await db
+			.prepare(
+				`SELECT o.display_name, o.slug
+				 FROM orgs o
+				 JOIN org_memberships m ON m.org_id = o.id
+				 WHERE o.id = ? AND m.user_id = ? AND m.role IN ('owner', 'admin')
+				   AND m.deleted_at IS NULL AND o.deleted_at IS NULL
+				   AND o.session_analytics = 'unset'
+				 LIMIT 1`,
+			)
+			.bind(user.stableUserId, user.actorStableUserId ?? user.stableUserId)
+			.first<{ display_name: string | null; slug: string }>()
+		return row ? { orgName: row.display_name?.trim() || row.slug } : null
+	} catch (error) {
+		reportHandledError('collect-session-analytics-choice-read', error)
+		return null
 	}
 }
 
@@ -323,7 +447,8 @@ async function userHasMcpOAuthGrants(env: WaitingEnv, stableUserId: OwnerId) {
 		if (!helpers) return false
 		const inbound = await loadInboundMcpConnectionState(helpers, stableUserId)
 		return inbound.uniqueClientCount > 0
-	} catch {
+	} catch (error) {
+		reportHandledError('user-has-mcp-oauth-grants-read', error)
 		return false
 	}
 }
@@ -334,7 +459,10 @@ async function collectMcpServerSignals(
 	waitUntil?: (promise: Promise<unknown>) => void,
 ): Promise<Array<WaitingMcpServerSignal>> {
 	const settings = await listMcpServerSettings({ env, userId }).catch(
-		() => [] as Awaited<ReturnType<typeof listMcpServerSettings>>,
+		(error: unknown): Awaited<ReturnType<typeof listMcpServerSettings>> => {
+			reportHandledError('collect-mcp-server-signals-settings-read', error)
+			return []
+		},
 	)
 	const enabled = settings.filter((server) => server.enabled)
 	if (enabled.length === 0) return []
@@ -346,7 +474,8 @@ async function collectMcpServerSignals(
 			userId,
 			waitUntil,
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('collect-mcp-server-signals-hub-read', error)
 		// A hub blip must not invent reconnect cards for every enabled server.
 		return []
 	}
@@ -418,6 +547,99 @@ function expiredUserSecrets(
 		.map((secret) => ({ name: secret.name }))
 }
 
+/** Owners only: they can fix it and can read every package in the org. */
+async function appsWithoutRunsAs(
+	env: WaitingEnv,
+	orgId: string,
+	personId: string,
+	packages: Awaited<ReturnType<typeof listSavedPackagesByUserId>>,
+) {
+	const apps = packages.filter((pkg) => pkg.hasApp)
+	if (apps.length === 0) return []
+	const binding = await loadOrgBindingForOrg(env.APP_DB, personId, orgId).catch(
+		(error: unknown) => {
+			console.warn(
+				'waiting: could not read the org role, so app-runs-as items are omitted',
+				error,
+			)
+			return null
+		},
+	)
+	if (binding?.role !== 'owner') return []
+	const resolved = await Promise.all(
+		apps.map(async (pkg) => ({
+			pkg,
+			runsAs: await loadPackageAppRunsAs({
+				env,
+				scope: { orgId: ownerIdFromStored(orgId), packageId: pkg.id },
+			}).catch((error: unknown) => {
+				console.warn(
+					'waiting: could not read who an app runs as, so its app-runs-as item is omitted',
+					error,
+				)
+				return null
+			}),
+		})),
+	)
+	return resolved.flatMap(({ pkg, runsAs }) =>
+		runsAs?.status === 'unavailable'
+			? [{ id: pkg.id, name: pkg.name, message: runsAs.message }]
+			: [],
+	)
+}
+
+const appCallDeniedWindowDays = 7
+
+/**
+ * Owners only: calls an app's hidden publisher profile was denied in the last
+ * week that its grants have not been set again since (ADR 0104).
+ */
+async function appCallsDenied(
+	env: WaitingEnv,
+	orgId: string,
+	personId: string,
+	packages: Awaited<ReturnType<typeof listSavedPackagesByUserId>>,
+	now: number,
+) {
+	const apps = new Map(
+		packages.filter((pkg) => pkg.hasApp).map((pkg) => [pkg.id, pkg]),
+	)
+	if (apps.size === 0) return []
+	const binding = await loadOrgBindingForOrg(env.APP_DB, personId, orgId)
+	if (binding?.role !== 'owner') return []
+	const since = new Date(now - appCallDeniedWindowDays * 86_400_000)
+		.toISOString()
+		.slice(0, 10)
+	const { results } = await env.APP_DB.prepare(
+		`SELECT r.package_id, r.call_name
+		 FROM package_app_authority_rejections r
+		 LEFT JOIN package_app_authority a
+			ON a.package_id = r.package_id AND a.owner_id = r.owner_id
+		 WHERE r.owner_id = ? AND r.difference_kind = 'profile_denied'
+			AND r.day >= ?
+			AND r.package_id IN (SELECT value FROM json_each(?))
+		 GROUP BY r.package_id, r.call_name
+		 HAVING max(r.last_seen_at) > coalesce(max(a.profile_grants_applied_at), '')
+		 ORDER BY max(r.last_seen_at) DESC
+		 LIMIT 20`,
+	)
+		.bind(orgId, since, JSON.stringify([...apps.keys()]))
+		.all<{ package_id: string; call_name: string }>()
+	return results.flatMap((row) => {
+		const pkg = apps.get(row.package_id)
+		return pkg
+			? [
+					{
+						id: pkg.id,
+						name: pkg.name,
+						kodyId: pkg.kodyId,
+						callName: row.call_name,
+					},
+				]
+			: []
+	})
+}
+
 function lockedSavedPackages(
 	packages: Awaited<ReturnType<typeof listSavedPackagesByUserId>>,
 ) {
@@ -448,7 +670,8 @@ async function probeActivationStamps(db: D1Database, userId: OwnerId) {
 			)
 			.bind(userId)
 			.first<ActivationStampRow>()
-	} catch {
+	} catch (error) {
+		reportHandledError('probe-activation-stamps-read', error)
 		return null
 	}
 }
@@ -464,7 +687,8 @@ async function probeHasMemory(db: D1Database, userId: OwnerId) {
 	try {
 		const rows = await listMemoriesByUserId(db, userId, { limit: 1 })
 		return rows.length > 0
-	} catch {
+	} catch (error) {
+		reportHandledError('probe-has-memory-read', error)
 		return null
 	}
 }
@@ -473,7 +697,8 @@ async function probeHasJob(env: WaitingEnv, userId: OwnerId) {
 	try {
 		const count = await jobsData(env).countJobsForUser({ userId })
 		return count > 0
-	} catch {
+	} catch (error) {
+		reportHandledError('probe-has-job-read', error)
 		return null
 	}
 }
@@ -494,7 +719,8 @@ async function collectPendingEmailChange(env: Env, userId: number, now: Date) {
 		}
 		const email = row.new_email?.trim()
 		return email ? email : null
-	} catch {
+	} catch (error) {
+		reportHandledError('collect-pending-email-change-read', error)
 		return null
 	}
 }
@@ -515,7 +741,8 @@ async function collectErrorRate(env: Env, userId: OwnerId, now: Date) {
 			errorCount: summary.errors,
 			eventCount: summary.total,
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('collect-error-rate-read', error)
 		return null
 	}
 }
@@ -553,7 +780,8 @@ async function collectEntitlementCaps(
 				resource: row.resource,
 				label: row.label,
 			}))
-	} catch {
+	} catch (error) {
+		reportHandledError('collect-entitlement-caps-read', error)
 		return []
 	}
 }

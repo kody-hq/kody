@@ -36,11 +36,9 @@ vi.mock('./package-subscriptions.ts', () => ({
 	integrationAuthSucceededTopic: 'integration.auth.succeeded',
 }))
 
-const {
-	IntegrationTokenRefreshCallerError,
-	integrationTokenRefreshCallerMarker,
-	refreshIntegrationTokens,
-} = await import('./token-refresh.ts')
+import { integrationTokenRefreshCallerMarker } from './token-refresh-caller-error.ts'
+const { IntegrationTokenRefreshCallerError, refreshIntegrationTokens } =
+	await import('./token-refresh.ts')
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 const failedEvents = mocks.dispatchIntegrationAuthFailedSubscriptionEvents
@@ -594,6 +592,38 @@ test('in-flight refreshes of the same connection share one provider POST and one
 		await refreshIntegrationTokens({ env, userId, name: 'github' })
 		expect(fetchMock).toHaveBeenCalledTimes(2)
 		expect(succeededEvents).toHaveBeenCalledTimes(2)
+	} finally {
+		vi.unstubAllGlobals()
+	}
+})
+
+test('in-flight refreshes of the same connection share one provider rejection and one failed emit', async () => {
+	const { env } = createHarness()
+	const userId = ownerIdFromStored('user-coalesce-refresh-rejected')
+	await seedPlatformConnection(env, userId, 'github')
+	failedEvents.mockClear()
+	let releaseTokenEndpoint: () => void = () => {}
+	const tokenEndpointOpened = new Promise<void>((resolve) => {
+		releaseTokenEndpoint = resolve
+	})
+	const fetchMock = vi.fn(async () => {
+		await tokenEndpointOpened
+		return jsonResponse({ error: 'invalid_grant' }, 400)
+	})
+	vi.stubGlobal('fetch', fetchMock)
+	try {
+		const first = refreshIntegrationTokens({ env, userId, name: 'github' })
+		const second = refreshIntegrationTokens({ env, userId, name: 'github' })
+		await expect.poll(() => fetchMock.mock.calls.length).toBe(1)
+		releaseTokenEndpoint()
+		const [firstResult, secondResult] = await Promise.allSettled([
+			first,
+			second,
+		])
+		expect(firstResult.status).toBe('rejected')
+		expect(secondResult.status).toBe('rejected')
+		expect(fetchMock).toHaveBeenCalledTimes(1)
+		expect(failedEvents).toHaveBeenCalledTimes(1)
 	} finally {
 		vi.unstubAllGlobals()
 	}

@@ -1,4 +1,5 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 
@@ -29,10 +30,6 @@ import {
 } from '#worker/package-registry/source.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import {
-	isAllowedPackagesSafetyWindowActive,
-	allowDuringAllowedPackagesSafetyWindow,
-} from '#worker/credentials/allowed-packages-safety-window.ts'
-import {
 	scheduleAllowedPackagesWouldBlock,
 	type AllowedPackagesWouldBlockAccessKind,
 } from '#worker/credentials/allowed-packages-would-block.ts'
@@ -40,6 +37,7 @@ import {
 	scheduleChangedIntrinsicsUse,
 	scheduleUnboundUseRefusal,
 } from '#worker/credentials/attribution-log.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 type SecretMountDefinition = {
 	name: string
@@ -84,10 +82,10 @@ export function isPackageSecretAccessUnavailableError(error: unknown) {
  * fetch-gateway resolves N secrets share one D1 load (KODY-9K). Cleared when
  * the promise settles so a later adopt/unadopt still re-reads.
  */
-const inflightImplicitUserSecretAccess = new WeakMap<
-	D1Database,
-	Map<string, Promise<AllowedPackagesWouldBlockAccessKind | null>>
->()
+const inflightImplicitUserSecretAccess =
+	createPromiseLruCacheByBinding<AllowedPackagesWouldBlockAccessKind | null>({
+		retainSettled: false,
+	})
 
 /**
  * Self-authored packages (no `community_forks` row) and adopted community
@@ -115,18 +113,10 @@ export async function implicitUserSecretReadAccessKind(input: {
 }): Promise<AllowedPackagesWouldBlockAccessKind | null> {
 	const db = input.env.APP_DB
 	const cacheKey = `${input.userId}\0${input.packageId}`
-	let inflight = inflightImplicitUserSecretAccess.get(db)
-	if (!inflight) {
-		inflight = new Map()
-		inflightImplicitUserSecretAccess.set(db, inflight)
-	}
-	const existing = inflight.get(cacheKey)
-	if (existing) return existing
-	const pending = loadImplicitUserSecretReadAccess(input).finally(() => {
-		if (inflight.get(cacheKey) === pending) inflight.delete(cacheKey)
+	return await inflightImplicitUserSecretAccess.for(db).getOrCreate({
+		cacheKey,
+		create: () => loadImplicitUserSecretReadAccess(input),
 	})
-	inflight.set(cacheKey, pending)
-	return pending
 }
 
 async function loadImplicitUserSecretReadAccess(input: {
@@ -177,8 +167,9 @@ export async function resolveSecretPageOrgSlug(input: {
 		const org = await getOrgById(input.db, input.userId)
 		const slug = org?.slug?.trim()
 		if (slug) return slug
-	} catch {
-		// Test doubles that do not model orgs keep the provided or username slug.
+	} catch (error) {
+		reportHandledError('resolve-secret-page-org-slug', error)
+		// An unreadable org falls back to the provided or caller slug.
 	}
 	const provided = input.orgSlug?.trim()
 	if (provided) return provided
@@ -208,7 +199,8 @@ async function lockedPackageNames(input: {
 				packageId,
 			})
 			if (saved?.kodyId) names.set(packageId, saved.kodyId)
-		} catch {
+		} catch (error) {
+			reportHandledError('locked-package-names', error)
 			// The refusal stands without the name.
 		}
 	}
@@ -357,8 +349,8 @@ export async function assertPackageCanAccessResolvedSecret(input: {
 		if (implicitKind && input.resolved.allowedPackages.length === 0) return
 		if (implicitKind) {
 			// A non-empty list is enforced for self-authored and adopted
-			// packages too (#4129). Keep the deduped marker (now a refusal or a
-			// safety-window allow) off the hot path; it never logs values.
+			// packages too (#4129). Keep the deduped refusal marker off the hot
+			// path; it never logs values.
 			const credentialId = input.resolved.credentialId?.trim()
 			if (credentialId) {
 				scheduleAllowedPackagesWouldBlock({
@@ -370,17 +362,6 @@ export async function assertPackageCanAccessResolvedSecret(input: {
 						accessKind: implicitKind,
 					},
 				})
-				if (
-					await allowDuringAllowedPackagesSafetyWindow({
-						env: input.env,
-						ownerId: String(input.userId),
-						credentialId,
-						packageId,
-						accessKind: implicitKind,
-					})
-				) {
-					return
-				}
 			}
 		}
 	}
@@ -569,10 +550,7 @@ export async function findMissingPackageApprovals(input: {
 		savedPackage,
 	})
 	// Self-authored and adopted packages only need approval on a non-empty
-	// list, and not while the #4129 safety window allows them anyway.
-	const implicitCoversNonEmptyLists =
-		implicit &&
-		(await isAllowedPackagesSafetyWindowActive({ db: input.env.APP_DB }))
+	// list.
 
 	const storageContext = {
 		sessionId: input.storageContext?.sessionId ?? null,
@@ -599,10 +577,7 @@ export async function findMissingPackageApprovals(input: {
 			if (resolved.allowedPackages.includes(savedPackage.id)) {
 				return null
 			}
-			if (
-				implicit &&
-				(resolved.allowedPackages.length === 0 || implicitCoversNonEmptyLists)
-			) {
+			if (implicit && resolved.allowedPackages.length === 0) {
 				return null
 			}
 			return {

@@ -28,15 +28,22 @@ export const ecpCommitGraceMs = 2_000
 /** Kody cancels a committed run this long after its deadline (`deadline`). */
 export const ecpDeadlineCancelGraceMs = 5_000
 export const ecpLostAfterDeadlineMs = 30_000
+/**
+ * A daemon with {@link ecpRunStartAckFeature} answers `run.commit` with
+ * `run.ready` and starts on `run.start`. A committed run with no `run.ready`
+ * this long after the commit is lost unstarted.
+ */
+export const ecpRunReadyWindowMs = 5_000
 export const ecpMaxRunLogLines = 200
 export const ecpMaxConcurrentRunsCap = 8
-export const ecpMaxChainContexts = 3
+export const ecpMaxChainContexts = 8
 export const ecpFramesPerSecond = 50
 
 export const ecpServerFrameTypes = [
 	'welcome',
 	'run.request',
 	'run.commit',
+	'run.start',
 	'run.abort',
 	'run.cancel',
 	'run.result.ack',
@@ -53,6 +60,7 @@ export const ecpContextFrameTypes = [
 	'capabilities.update',
 	'run.accept',
 	'run.reject',
+	'run.ready',
 	'run.log',
 	'run.result',
 	'run.cancel.ack',
@@ -123,7 +131,12 @@ export type EcpGrant = {
 	 * turn it off. The daemon also requires its local policy to allow it.
 	 */
 	commands?: EcpCommandsGrant
-	limits: { timeoutMs: number; memoryMb: number; maxConcurrent: number }
+	limits: {
+		timeoutMs: number
+		timeoutMsExplicit?: boolean
+		memoryMb: number
+		maxConcurrent: number
+	}
 	payload: {
 		maxRequestBytes: number
 		maxResultBytes: number
@@ -200,6 +213,15 @@ export type EcpPublishBuildSource = {
  */
 export const ecpHostOperatorOnlyFeature = 'host-operator-only'
 /**
+ * The daemon starts a committed run only after Kody confirms it heard the
+ * daemon was ready (`run.commit` with `startAck`, then `run.ready`, then
+ * `run.start`). A run lost before `run.ready` never started, so Kody can
+ * send it to the next target. Daemons from CLI releases before this feature
+ * start on `run.commit`; Kody keeps serving them, as it does for every
+ * feature here, and treats their lost runs as possibly started.
+ */
+export const ecpRunStartAckFeature = 'run-start-ack'
+/**
  * The daemon transpiles execute code as TypeScript, like Kody cloud. Older
  * daemons run it as plain JavaScript, so TypeScript skips them.
  */
@@ -209,6 +231,13 @@ export const ecpTypeScriptSourceFeature = 'typescript-source'
  * clones with. Kody routes publish builds only to contexts that advertise it.
  */
 export const ecpPublishBuildFeature = 'publish-build'
+/**
+ * The daemon's run store carries the package-bound runtime services a hosted
+ * run store carries (`packageStorage`, `readOnlyPackageStorage`,
+ * `packageSecrets`, `credential`). Older daemons lack them, so Kody skips them
+ * for code that loads saved packages.
+ */
+export const ecpPackageRuntimeStoreFeature = 'package-runtime-store'
 
 export type EcpRunRequestBody = {
 	runId: string
@@ -223,6 +252,8 @@ export type EcpRunRequestBody = {
 	source: EcpRunSource
 	params: unknown
 	conversationId?: string
+	/** Soft cap on the serialized result value, matching cloud `execute`. */
+	responseLimit?: number
 	credentialPicks: Record<string, Array<string>>
 	limits: { timeoutMs: number; maxResultBytes: number; memoryMb: number }
 	grantVersion: number
@@ -257,6 +288,25 @@ export type EcpRunTiming = {
 	packageGraphMs?: number
 	packageGraphCached?: boolean
 	executeMs: number
+	/** Number of CapabilityProxy HTTP hops made during the run. */
+	hopCount?: number
+	/** Total wall-clock ms spent waiting on CapabilityProxy HTTP hops. */
+	hopMs?: number
+	/** Median and slowest single hop, client wall time. */
+	hopP50Ms?: number
+	hopMaxMs?: number
+	/** Hops that opened a new connection, and their total DNS / TCP / TLS ms. */
+	hopNewConnections?: number
+	hopConnectMs?: number
+	/** Median of Kody's Server-Timing total, and of client time minus it (network). */
+	hopServerP50Ms?: number
+	hopWireP50Ms?: number
+	/** Median Server-Timing phases: lease check (and its time inside the session), run access, account state, dispatch. */
+	hopLeaseP50Ms?: number
+	hopLeaseSessionP50Ms?: number
+	hopAccessP50Ms?: number
+	hopAccountP50Ms?: number
+	hopDispatchP50Ms?: number
 	/** run.commit received until the result was sent. */
 	daemonMs: number
 }

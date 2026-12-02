@@ -29,18 +29,18 @@ include a compact inlined call shape (runtime accessor plus a
 whitespace-collapsed input type, truncated when long) so you can often call from
 **execute** without an immediate entity round trip. Prefer short task phrases
 over keyword lists. Prefer a matching **package export** hit over only the
-parent package when it fits. High-confidence top export hits may also inline the
-call contract (import specifier, usage, execute example, and signature/types —
-the same substance as `entity: package:{id}#{subpath}`); use it when present,
-otherwise open `entity` for the full contract.
+parent package when it fits. With `search-confident-match-detail` on, items
+judged very likely exactly what you searched for also carry their full entity
+detail (see below); use it when present, otherwise open `entity` for the full
+contract.
 
 Major MCP clients typically load **either** the markdown `content` **or**
 `structuredContent` into the model (not both). List-mode search therefore keeps
 those channels **semantically equivalent** for actionable fields (entity refs,
-why-matched terms, inlined call contracts, notices, and recommended next step)
-so content-preferring and structured-preferring hosts both get a one-shot
-execute path. Presentation differs; substance does not. Markdown never defers to
-structured for call details.
+why-matched terms, call shapes, exact-match detail, notices, and recommended
+next step) so content-preferring and structured-preferring hosts both get a
+one-shot execute path. Presentation differs; substance does not. Markdown never
+defers to structured for call details.
 
 ### Broad queries return domain overviews
 
@@ -117,7 +117,37 @@ surfaced automatically, so an unrelated query shows no memories
 
 Stage-2 Jev Score rerank runs only for **paid** plans (Standard / Pro / Max),
 and only when the post-hybrid candidate pool looks ambiguous (small clear pools
-skip). Paid searches also widen hybrid recall. Free and anonymous never get Jev.
+skip). Necessity is judged on the normal top-15 hybrid view; paid searches keep
+a wider recall pool that Jev sees only when it runs. Free and anonymous never
+get Jev.
+
+Repeat ranked searches reuse a short-lived result cache (60 seconds) keyed by
+caller, org, normalized query, page options, plan, the
+`search-confident-match-detail` flag, and a catalog version hashed from the
+packages, secrets, integrations, and capabilities the caller can see right now.
+Any change to that visible catalog misses on the next search. Per-org package
+rows (with any source already loaded for ranking) are reused for up to 5 minutes
+under the same kind of version. Entity-detail lookups never use either cache. A
+cache hit sets `phaseTimings.rankedResultCacheHit: true`.
+
+With `search-confident-match-detail` on, the same Jev call also marks every item
+it judges very likely exactly what was searched for (that item's own Score and
+confidence, any entity kind). The response includes the full
+`search({ entity })` detail for each marked item in `exactMatchDetails` and as
+an "Exact match" markdown block, so the next step is usually a direct `execute`.
+When Jev skips on a small pool or clear winner, only the hybrid top hit can be
+marked, and only when it leads the runner-up by at least 0.25 (or is the sole
+hit). Every mark must also contain each meaningful query word in its own name,
+title, or search text. When you omit `maxResponseSize`, exact-match detail gets
+its own budget of 8,000 characters beside the 4,000-character ranked list, so it
+never trims ranked matches. Pass `maxResponseSize` to cap the ranked text,
+detail included: detail then fits in half of that cap and can push lower-ranked
+matches out, so raise the cap when you need both. Marking never changes which
+results appear or their order.
+
+`telemetry.jevRerank` also reports `hybridTopGap`, `necessityReason`, and
+`items` (each kept item's entity kind, Jev `score`, `confidence`, and
+`exactMatch`), so you can check why Jev ran and what it marked.
 
 Ranked list-mode structured content includes **`telemetry.jevRerank`**
 (`applied`, `skipped-*`, or `fallback-*`) and **`phaseTimings.jevRerankMs`**.
@@ -163,11 +193,12 @@ list.
 Plan-limit or quota denials keep the existing error text and `isError` flag and
 add a focused `entitlement` object on structured content. Ordinary successful
 search results omit `entitlement`. Search is not a plan entitlement and has no
-usage-catalog quota. A high-ceiling per-user abuse rate limit (burst + daily)
-applies before embeddings / Jev: free 80/min and 1_000/day, standard 160/min and
-5_000/day, pro 200/min and 10_000/day, max 240/min and 25_000/day. When that
-trips, structured content includes a `rateLimit` object (`code: "rate_limited"`)
-so agents can back off — not an `entitlement` upgrade hint.
+usage-catalog quota. A high-ceiling per-user abuse rate limit (burst + daily) is
+checked before embeddings / Jev (it overlaps the account lookups): free 80/min
+and 1_000/day, standard 160/min and 5_000/day, pro 200/min and 10_000/day, max
+240/min and 25_000/day. When that trips, structured content includes a
+`rateLimit` object (`code: "rate_limited"`) so agents can back off, not an
+`entitlement` upgrade hint.
 
 Search responses also return top-level **`timing`** metadata with
 **`startedAt`**, **`endedAt`**, and **`durationMs`** so hosts can reason about

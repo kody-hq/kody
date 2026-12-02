@@ -1,5 +1,4 @@
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
-import { isProfilesEnabledFor } from './flag.ts'
 import { chainExpiry, profileStatus, type ProfileRow } from './rules.ts'
 import { loadProfileChain } from './store.ts'
 
@@ -29,12 +28,6 @@ export async function resolveProfileTokenTarget(input: {
 		throw new ProfileTokenError(403, 'Profile tokens need a signed-in person.')
 	}
 	const orgId = input.request.org.id
-	if (!(await isProfilesEnabledFor(input.db, actorId, orgId))) {
-		throw new ProfileTokenError(
-			404,
-			'Profiles are not enabled for this account. Turn on the Profiles experiment first.',
-		)
-	}
 	const chain = await loadProfileChain(input.db, {
 		orgId,
 		profileId: input.profileId,

@@ -192,7 +192,6 @@ export const convertCredentialStampsCodemod: PackageCodemod = {
 	id: credentialStampConvertCodemodId,
 	description:
 		'Convert published packages to sealed credential stamps when safe: declare allowlisted missing bare deps (remix), and fill inferred kody.credentials descriptions. Does not strip |scope= placeholders. Skips Kent holdouts and packages that still need an owner/API change (issue #3836).',
-	applyMode: 'published-only',
 	detect: detectConvertCredentialStamps,
 	transform: transformConvertCredentialStamps,
 }

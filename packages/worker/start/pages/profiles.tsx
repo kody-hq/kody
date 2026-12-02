@@ -8,7 +8,6 @@ import type { CSSObject } from '@emotion/react'
 import {
 	type FormEvent,
 	type KeyboardEvent,
-	useEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -16,7 +15,9 @@ import {
 import {
 	createProfile,
 	createProfileToken,
+	grantProfileAccess,
 	revokeProfile,
+	revokeProfileGrant,
 	revokeProfileToken,
 	shortenProfileExpiry,
 } from '#start/server/profiles'
@@ -47,6 +48,7 @@ import { orgResourcePath } from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
 import {
 	getSquircleCss,
+	visuallyHiddenCss,
 	fieldLabelCss,
 	fieldDescriptionCss,
 } from '#universal/styles/style-primitives.ts'
@@ -57,7 +59,6 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
-import { ExperimentOptIn } from '../components/experiment-opt-in.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import { useRefreshProfilesPage } from '../profiles-query.ts'
 import {
@@ -73,7 +74,7 @@ import {
 import { Input, Select } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 
-type EnabledData = Extract<ProfilesPageData, { enabled: true }>
+type EnabledData = ProfilesPageData
 
 type MutationResult =
 	| ({ ok: true } & Record<string, unknown>)
@@ -88,42 +89,6 @@ export function ProfilesRoute(props: {
 	currentHref: string
 }) {
 	const { payload, currentHref } = props
-	if (!payload.enabled) {
-		return (
-			<AccountManagementShell layout="list" currentHref={currentHref}>
-				<AccountPageHeader
-					entity="profiles"
-					title={pageTitle}
-					description={pageDescription}
-					currentHref={currentHref}
-				/>
-				<AccountManagementPanel>
-					<div data-testid="profiles-flag-off" data-flag="profiles">
-						<p css={{ margin: 0 }}>
-							Agent profiles are an experiment. Turn them on to give each agent
-							or bot you run its own identity with only the access you choose,
-							nest sub-profiles under it, set an expiry, and revoke it in one
-							step.
-						</p>
-						<p css={{ margin: '0.5rem 0 0', color: colors.textMuted }}>
-							Read the{' '}
-							<TextLink href={routes.docDetail.href({ slug: 'profiles' })}>
-								profiles guide
-							</TextLink>
-							, or manage every experiment on{' '}
-							<TextLink href={routes.accountExperiments.href()}>
-								Experiments
-							</TextLink>
-							.
-						</p>
-						<ExperimentOptIn experiment="profiles">
-							Try agent profiles
-						</ExperimentOptIn>
-					</div>
-				</AccountManagementPanel>
-			</AccountManagementShell>
-		)
-	}
 	return <EnabledPage payload={payload} currentHref={currentHref} />
 }
 
@@ -266,7 +231,7 @@ function EmptyState(props: { allMembers: boolean; onCreate: () => void }) {
 		>
 			<div
 				data-testid="profiles-empty"
-				css={{ display: 'grid', gap: '0.75rem' }}
+				css={{ display: 'grid', gap: spacing.md }}
 			>
 				<p css={{ margin: 0 }}>
 					A profile is a scoped identity for one agent or bot you run. It starts
@@ -278,7 +243,7 @@ function EmptyState(props: { allMembers: boolean; onCreate: () => void }) {
 				<ul
 					css={{
 						margin: 0,
-						paddingInlineStart: '1.2rem',
+						paddingInlineStart: spacing.md,
 						color: colors.textMuted,
 					}}
 				>
@@ -330,7 +295,7 @@ function ProfileStatusBadge(props: { status: ProfileStatus }) {
 			css={{
 				display: 'inline-flex',
 				alignItems: 'center',
-				padding: '0.05rem 0.5rem',
+				padding: `0.05rem ${spacing.sm}`,
 				borderRadius: radius.full,
 				border: '1px solid',
 				fontSize: typography.fontSize.xs,
@@ -356,9 +321,11 @@ function StatusLegend() {
 			css={{ fontSize: typography.fontSize.sm, color: colors.textMuted }}
 		>
 			<summary css={{ cursor: 'pointer' }}>What the statuses mean</summary>
-			<dl css={{ margin: '0.5rem 0 0', display: 'grid', gap: '0.4rem' }}>
+			<dl
+				css={{ margin: `${spacing.sm} 0 0`, display: 'grid', gap: spacing.sm }}
+			>
 				{statuses.map((status) => (
-					<div key={status} css={{ display: 'flex', gap: '0.5rem' }}>
+					<div key={status} css={{ display: 'flex', gap: spacing.sm }}>
 						<dt>
 							<ProfileStatusBadge status={status} />
 						</dt>
@@ -583,6 +550,15 @@ function ProfileDetail(props: {
 	const block = subProfileBlock(profile, viewer)
 	const tokens = tokensForProfile(payload.tokens, profile.id)
 	const editable = canEditProfile(profile, viewer)
+	const parent = profile.parentProfileId
+		? (payload.profiles.find((entry) => entry.id === profile.parentProfileId) ??
+			null)
+		: null
+	const grantOptions = profile.parentProfileId
+		? parent
+			? subProfileGrantOptions(parent, payload.profiles)
+			: []
+		: payload.grantOptions
 	const parentLimit =
 		profile.chain.length > 1
 			? (payload.profiles
@@ -600,7 +576,7 @@ function ProfileDetail(props: {
 				data-testid="profile-detail"
 				css={{ display: 'grid', gap: spacing.md }}
 			>
-				<div css={{ display: 'grid', gap: '0.35rem' }}>
+				<div css={{ display: 'grid', gap: spacing.xs }}>
 					<nav aria-label="Parent chain" css={chainCss}>
 						{profile.chain.map((link, index) => (
 							<span key={link.id}>
@@ -622,7 +598,7 @@ function ProfileDetail(props: {
 					<div
 						css={{
 							display: 'flex',
-							gap: '0.6rem',
+							gap: spacing.sm,
 							alignItems: 'center',
 							flexWrap: 'wrap',
 						}}
@@ -673,7 +649,21 @@ function ProfileDetail(props: {
 						},
 					]}
 				/>
-				<GrantsList grants={profile.grants} />
+				<GrantsList
+					orgSlug={payload.orgSlug}
+					grants={profile.grants}
+					options={grantOptions}
+					onRemoved={editable ? refresh : null}
+				/>
+				{editable ? (
+					<AddProfileGrantForm
+						orgSlug={payload.orgSlug}
+						profile={profile}
+						parentName={parent?.name ?? null}
+						options={grantOptions}
+						onDone={refresh}
+					/>
+				) : null}
 				<div css={accountActionsCss}>
 					{block === null ? (
 						<Button
@@ -727,9 +717,42 @@ function grantResourceLabel(type: string) {
 		: type[0]?.toUpperCase() + type.slice(1)
 }
 
-function GrantsList(props: { grants: ProfileItem['grants'] }) {
+function grantOptionKey(grant: { resourceType: string; resourceId: string }) {
+	return `${grant.resourceType}:${grant.resourceId}`
+}
+
+function GrantsList(props: {
+	orgSlug: string
+	grants: ProfileItem['grants']
+	options: ReadonlyArray<ProfileGrantOption>
+	/** Set when the viewer can remove grants. */
+	onRemoved: (() => Promise<unknown>) | null
+}) {
+	const [message, setMessage] = useState<string | null>(null)
+	const [pending, setPending] = useState<string | null>(null)
+	const labels = new Map(
+		props.options.map((option) => [grantOptionKey(option), option.label]),
+	)
+	const removable = props.onRemoved !== null
+
+	async function remove(grantId: string) {
+		setPending(grantId)
+		setMessage(null)
+		try {
+			const result = (await revokeProfileGrant({
+				data: { orgSlug: props.orgSlug, grantId },
+			})) as MutationResult
+			setMessage(failureText(result))
+			if (result.ok) await props.onRemoved?.()
+		} catch (error) {
+			setMessage(thrownText(error))
+		} finally {
+			setPending(null)
+		}
+	}
+
 	return (
-		<section aria-label="Grants" css={{ display: 'grid', gap: '0.5rem' }}>
+		<section aria-label="Grants" css={{ display: 'grid', gap: spacing.sm }}>
 			<h3 css={subheadCss}>What it can reach</h3>
 			{props.grants.length === 0 ? (
 				<p css={{ margin: 0, color: colors.textMuted }}>
@@ -744,38 +767,227 @@ function GrantsList(props: { grants: ProfileItem['grants'] }) {
 							<th scope="col">Resource</th>
 							<th scope="col">Type</th>
 							<th scope="col">Permissions</th>
+							{removable ? (
+								<th scope="col">
+									<span css={visuallyHiddenCss}>Actions</span>
+								</th>
+							) : null}
 						</tr>
 					</thead>
 					<tbody>
-						{props.grants.map((grant) => (
-							<tr key={`${grant.resourceType}:${grant.resourceId}`}>
-								<td>
-									{grant.href ? (
-										<TextLink href={grant.href}>
-											{grant.label ?? grant.resourceId}
-										</TextLink>
-									) : (
-										(grant.label ?? <code>{grant.resourceId}</code>)
-									)}
-								</td>
-								<td>{grantResourceLabel(grant.resourceType)}</td>
-								<td>
-									<span
-										css={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem' }}
-									>
-										{grant.permissions.map((permission) => (
-											<code key={permission} css={chipCss}>
-												{permission}
-											</code>
-										))}
-									</span>
-								</td>
-							</tr>
-						))}
+						{props.grants.map((grant) => {
+							const label =
+								grant.label ?? labels.get(grantOptionKey(grant)) ?? null
+							return (
+								<tr key={grantOptionKey(grant)}>
+									<td>
+										{grant.href ? (
+											<TextLink href={grant.href}>
+												{label ?? grant.resourceId}
+											</TextLink>
+										) : (
+											(label ?? <code>{grant.resourceId}</code>)
+										)}
+									</td>
+									<td>{grantResourceLabel(grant.resourceType)}</td>
+									<td>
+										<span
+											css={{
+												display: 'flex',
+												flexWrap: 'wrap',
+												gap: spacing.xs,
+											}}
+										>
+											{grant.permissions.map((permission) => (
+												<code key={permission} css={chipCss}>
+													{permission}
+												</code>
+											))}
+										</span>
+									</td>
+									{removable ? (
+										<td>
+											{grant.grantId ? (
+												<Button
+													type="button"
+													variant="danger"
+													disabled={pending !== null}
+													aria-label={`Remove ${label ?? grant.resourceId}`}
+													onClick={() => void remove(grant.grantId!)}
+												>
+													{pending === grant.grantId ? 'Removing…' : 'Remove'}
+												</Button>
+											) : null}
+										</td>
+									) : null}
+								</tr>
+							)
+						})}
 					</tbody>
 				</Table>
 			)}
+			{message ? (
+				<AccountManagementMessage tone="error">
+					{message}
+				</AccountManagementMessage>
+			) : null}
 		</section>
+	)
+}
+
+function AddProfileGrantForm(props: {
+	orgSlug: string
+	profile: ProfileItem
+	parentName: string | null
+	options: ReadonlyArray<ProfileGrantOption>
+	onDone: () => Promise<unknown>
+}) {
+	const [selected, setSelected] = useState('')
+	const [picked, setPicked] = useState<Set<string>>(() => new Set())
+	const [message, setMessage] = useState<string | null>(null)
+	const [pending, setPending] = useState(false)
+	const option =
+		props.options.find((entry) => grantOptionKey(entry) === selected) ?? null
+	const held = new Map(
+		props.profile.grants.map((grant) => [
+			grantOptionKey(grant),
+			grant.permissions,
+		]),
+	)
+
+	function choose(key: string) {
+		setSelected(key)
+		setPicked(new Set(held.get(key) ?? []))
+		setMessage(null)
+	}
+
+	async function submit(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault()
+		if (!option) return setMessage('Pick a resource to grant.')
+		const permissions = option.permissions.filter((permission) =>
+			picked.has(permission),
+		)
+		if (permissions.length === 0)
+			return setMessage('Pick at least one permission.')
+		setPending(true)
+		setMessage(null)
+		try {
+			const result = (await grantProfileAccess({
+				data: {
+					orgSlug: props.orgSlug,
+					profileId: props.profile.id,
+					grant: {
+						resourceType: option.resourceType,
+						resourceId: option.resourceId,
+						permissions,
+					},
+				},
+			})) as MutationResult
+			if (!result.ok) return setMessage(failureText(result))
+			setSelected('')
+			setPicked(new Set())
+			await props.onDone()
+		} catch (error) {
+			setMessage(thrownText(error))
+		} finally {
+			setPending(false)
+		}
+	}
+
+	return (
+		<form
+			onSubmit={submit}
+			noValidate
+			data-testid="profile-add-grant"
+			css={{ display: 'grid', gap: spacing.sm }}
+		>
+			<h3 css={subheadCss}>Give access</h3>
+			{props.options.length === 0 ? (
+				<p css={{ margin: 0, color: colors.textMuted }}>
+					{props.parentName
+						? `${props.parentName} holds no grants, so this sub-profile cannot get any.`
+						: 'Nothing you can grant yet.'}
+				</p>
+			) : (
+				<>
+					<Field
+						label="Resource"
+						description={
+							props.parentName
+								? `Only grants every parent profile still holds are offered. A new grant replaces this profile’s grant on that resource.`
+								: 'A package, credential, or org-level permission you hold. A new grant replaces this profile’s grant on that resource.'
+						}
+					>
+						<Select
+							value={selected}
+							onChange={(event) => choose(event.target.value)}
+						>
+							<option value="">Choose a resource</option>
+							{props.options.map((entry) => (
+								<option
+									key={grantOptionKey(entry)}
+									value={grantOptionKey(entry)}
+								>
+									{entry.resourceType === 'org'
+										? entry.label
+										: `${entry.label} (${grantResourceLabel(entry.resourceType)})`}
+								</option>
+							))}
+						</Select>
+					</Field>
+					{option ? (
+						<fieldset css={fieldsetCss}>
+							<legend css={fieldLabelCss}>Permissions</legend>
+							<span
+								css={{
+									display: 'flex',
+									flexWrap: 'wrap',
+									gap: `${spacing.xs} ${spacing.md}`,
+								}}
+							>
+								{option.permissions.map((permission) => (
+									<label key={permission} css={checkLabelCss}>
+										<Checkbox
+											checked={picked.has(permission)}
+											onChange={(event) =>
+												setPicked((current) => {
+													const next = new Set(current)
+													if (event.target.checked) next.add(permission)
+													else next.delete(permission)
+													return next
+												})
+											}
+										/>
+										{permission === 'secret:read_local' ? (
+											'read locally'
+										) : (
+											<code>{permission}</code>
+										)}
+									</label>
+								))}
+							</span>
+							<span css={fieldDescriptionCss}>
+								Kody refuses any permission you do not hold on that resource.
+							</span>
+						</fieldset>
+					) : null}
+					<div css={accountActionsCss}>
+						<Button
+							type="submit"
+							disabled={pending || !option}
+							variant="secondary"
+						>
+							{pending ? 'Granting…' : 'Grant access'}
+						</Button>
+					</div>
+				</>
+			)}
+			{message ? (
+				<AccountManagementMessage tone="error">
+					{message}
+				</AccountManagementMessage>
+			) : null}
+		</form>
 	)
 }
 
@@ -819,7 +1031,11 @@ function ShortenExpiryForm(props: {
 	}
 
 	return (
-		<form onSubmit={submit} noValidate css={{ display: 'grid', gap: '0.5rem' }}>
+		<form
+			onSubmit={submit}
+			noValidate
+			css={{ display: 'grid', gap: spacing.sm }}
+		>
 			<h3 css={subheadCss}>Expiry</h3>
 			<Field
 				label="Stops working at"
@@ -951,8 +1167,6 @@ function ProfileTokens(props: {
 	const [secret, setSecret] = useState<string | null>(null)
 	const [message, setMessage] = useState<string | null>(null)
 	const [pending, setPending] = useState(false)
-	useEffect(() => () => setSecret(null), [])
-
 	async function mint(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault()
 		if (!scopes.size) return setMessage('Pick at least one scope.')
@@ -994,7 +1208,7 @@ function ProfileTokens(props: {
 	return (
 		<section
 			aria-label="Profile tokens"
-			css={{ display: 'grid', gap: '0.6rem' }}
+			css={{ display: 'grid', gap: spacing.sm }}
 		>
 			<h3 css={subheadCss}>Tokens</h3>
 			{props.tokens.length === 0 ? (
@@ -1073,7 +1287,7 @@ function ProfileTokens(props: {
 				<form
 					onSubmit={mint}
 					noValidate
-					css={{ display: 'grid', gap: '0.5rem' }}
+					css={{ display: 'grid', gap: spacing.sm }}
 				>
 					<Field label="Token name">
 						<Input
@@ -1296,7 +1510,7 @@ function CreateProfilePanel(props: {
 									css={{
 										display: 'flex',
 										flexWrap: 'wrap',
-										gap: '0.3rem 0.9rem',
+										gap: `${spacing.xs} ${spacing.md}`,
 									}}
 								>
 									{option.permissions.map((permission) => (
@@ -1365,7 +1579,7 @@ function AgentHints(props: {
 			>
 				Do this from an agent (MCP or CLI)
 			</summary>
-			<p css={{ margin: '0.5rem 0 0', color: colors.textMuted }}>
+			<p css={{ margin: `${spacing.sm} 0 0`, color: colors.textMuted }}>
 				Every action here is the same capability agents call. Through Kody MCP{' '}
 				<code>execute</code>:
 			</p>
@@ -1387,8 +1601,8 @@ const layoutCss: CSSObject = {
 
 const segmentedCss: CSSObject = {
 	display: 'inline-flex',
-	gap: '0.25rem',
-	padding: '0.2rem',
+	gap: spacing.xs,
+	padding: spacing.xs,
 	border: `1px solid ${colors.border}`,
 	...getSquircleCss('sm'),
 	width: 'fit-content',
@@ -1396,7 +1610,7 @@ const segmentedCss: CSSObject = {
 
 function segmentCss(active: boolean): CSSObject {
 	return {
-		padding: '0.3rem 0.85rem',
+		padding: `${spacing.xs} ${spacing.md}`,
 		...getSquircleCss('xs'),
 		textDecoration: 'none',
 		fontSize: typography.fontSize.sm,
@@ -1410,16 +1624,16 @@ const treeCss: CSSObject = {
 	margin: 0,
 	padding: 0,
 	display: 'grid',
-	gap: '0.15rem',
+	gap: spacing.xs,
 }
 
 const groupCss: CSSObject = {
 	listStyle: 'none',
-	margin: '0.15rem 0 0 0.85rem',
-	padding: '0 0 0 0.9rem',
+	margin: `${spacing.xs} 0 0 ${spacing.md}`,
+	padding: `0 0 0 ${spacing.md}`,
 	borderInlineStart: `1px solid ${colors.border}`,
 	display: 'grid',
-	gap: '0.15rem',
+	gap: spacing.xs,
 }
 
 const treeItemCss: CSSObject = {
@@ -1443,9 +1657,9 @@ function rowCss(selected: boolean, inactive: boolean): CSSObject {
 	return {
 		display: 'flex',
 		alignItems: 'center',
-		gap: '0.5rem',
+		gap: spacing.sm,
 		minHeight: '2.1rem',
-		padding: '0.25rem 0.5rem',
+		padding: `${spacing.xs} ${spacing.sm}`,
 		borderRadius: radius.md,
 		cursor: 'pointer',
 		border: `1px solid ${selected ? colors.primary : 'transparent'}`,
@@ -1485,7 +1699,7 @@ const subheadCss: CSSObject = {
 
 const chipCss: CSSObject = {
 	fontSize: typography.fontSize.xs,
-	padding: '0.05rem 0.35rem',
+	padding: `0.05rem ${spacing.xs}`,
 	borderRadius: radius.sm,
 	border: `1px solid ${colors.border}`,
 	backgroundColor: colors.background,
@@ -1494,30 +1708,30 @@ const chipCss: CSSObject = {
 const fieldsetCss: CSSObject = {
 	border: `1px solid ${colors.border}`,
 	borderRadius: radius.md,
-	padding: '0.6rem 0.8rem',
+	padding: `${spacing.sm} ${spacing.md}`,
 	margin: 0,
 	display: 'grid',
-	gap: '0.6rem',
+	gap: spacing.sm,
 }
 
 const grantOptionCss: CSSObject = {
 	display: 'grid',
-	gap: '0.3rem',
-	paddingBottom: '0.5rem',
+	gap: spacing.xs,
+	paddingBottom: spacing.sm,
 	borderBottom: `1px solid ${colors.borderSubtle}`,
 }
 
 const checkLabelCss: CSSObject = {
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '0.35rem',
+	gap: spacing.xs,
 	fontSize: typography.fontSize.sm,
 }
 
 const secretCss: CSSObject = {
 	display: 'grid',
-	gap: '0.5rem',
-	padding: '0.75rem',
+	gap: spacing.sm,
+	padding: spacing.md,
 	borderRadius: radius.md,
 	border: `1px solid ${colors.warning}`,
 	backgroundColor: `color-mix(in srgb, ${colors.warning} 10%, transparent)`,
@@ -1526,14 +1740,14 @@ const secretCss: CSSObject = {
 const hintsCss: CSSObject = {
 	border: `1px solid ${colors.border}`,
 	borderRadius: radius.md,
-	padding: '0.75rem 1rem',
+	padding: `${spacing.md} ${spacing.md}`,
 	display: 'grid',
-	gap: '0.5rem',
+	gap: spacing.sm,
 }
 
 const preCss: CSSObject = {
 	margin: 0,
-	padding: '0.6rem 0.75rem',
+	padding: `${spacing.sm} ${spacing.md}`,
 	borderRadius: radius.sm,
 	backgroundColor: colors.background,
 	border: `1px solid ${colors.border}`,

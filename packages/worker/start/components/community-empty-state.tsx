@@ -14,7 +14,7 @@ import {
 	buildCommunityIndexHref,
 	type CommunityListingSort,
 } from '#universal/community-search.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { getButtonCss } from '#universal/styles/style-primitives.ts'
 
 function buildCreatePackagePrompt(query: string) {
@@ -101,7 +101,7 @@ export function renderCommunityEmptyState(
 			</h2>
 			<p css={emptyTextCss}>
 				Nobody has published a public package yet. Ask your agent to share
-				something useful — forks keep their own history.
+				something useful. Forks keep their own history.
 			</p>
 			<p css={emptyCtaCss}>
 				<Button href={routes.onboarding.href()} variant="primary" size="lg">
@@ -113,7 +113,7 @@ export function renderCommunityEmptyState(
 }
 
 const emptyCss = {
-	margin: '1.2rem 0 0',
+	margin: `${spacing.md} 0 0`,
 	maxWidth: '40rem',
 } satisfies CSSObject
 
@@ -130,20 +130,20 @@ const emptyTitleCss = {
 } satisfies CSSObject
 
 const emptyTextCss = {
-	margin: '0.9rem 0 0',
+	margin: `${spacing.md} 0 0`,
 	color: colors.textMuted,
 	maxWidth: '46ch',
 	textWrap: 'pretty' as const,
 } satisfies CSSObject
 
 const emptyCtaCss = {
-	margin: '1.5rem 0 0',
+	margin: `${spacing.lg} 0 0`,
 } satisfies CSSObject
 
 const createPackageCss = {
-	marginTop: '1.5rem',
+	marginTop: spacing.lg,
 	'&[open] > summary': {
-		marginBottom: '0.9rem',
+		marginBottom: spacing.md,
 	},
 	'& > summary': {
 		cursor: 'pointer',
@@ -156,14 +156,14 @@ const createPackageCss = {
 } satisfies CSSObject
 
 const promptPanelCss = {
-	padding: '1rem',
+	padding: spacing.md,
 	backgroundColor: colors.surface,
 	border: `1px solid ${colors.border}`,
 	borderRadius: '0.8rem',
 } satisfies CSSObject
 
 const promptIntroCss = {
-	margin: '0 0 0.65rem',
+	margin: `0 0 ${spacing.sm}`,
 	color: colors.textMuted,
 	fontSize: '0.9rem',
 } satisfies CSSObject
@@ -179,11 +179,11 @@ const promptCss = {
 } satisfies CSSObject
 
 const secondaryCtaCss = {
-	margin: '1rem 0 0',
+	margin: `${spacing.md} 0 0`,
 	display: 'flex',
 	alignItems: 'center',
 	flexWrap: 'wrap' as const,
-	gap: '0.9rem',
+	gap: spacing.md,
 } satisfies CSSObject
 
 const secondaryLinkCss = {

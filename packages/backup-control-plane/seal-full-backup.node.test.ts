@@ -2,11 +2,7 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 
-import {
-	pacedD1BackupSchemaVersion,
-	pacedD1RetentionTierForDay,
-	pacedD1SealedManifestKey,
-} from '@kody-internal/shared/backup-d1-paced.ts'
+import {} from '@kody-internal/shared/backup-d1-paced.ts'
 import {
 	backupBlobKey,
 	backupStagingSchemaVersion,
@@ -25,21 +21,11 @@ import { test, vi } from 'vitest'
 
 import {
 	MemoryBucket,
-	badSqlStatsFixture,
 	environment,
-	manifest,
-	putSqlStatsFixture,
-	signedManifest,
 	putPacedSeal,
 } from './backup-control-plane-test-support.ts'
-import {
-	BackupError,
-	backupPayload,
-	bindSourceDatabase,
-	objectKeyForBookmark,
-} from './backup-policy.ts'
+import { BackupError } from './backup-policy.ts'
 import type { BackupEnvironment } from './backup-types.ts'
-import { putImmutableManifest } from './immutable-storage.ts'
 import { createR2CallBudget } from './r2-call-budget.ts'
 import {
 	readFullManifest,
@@ -81,13 +67,10 @@ const auditSource = {
 	name: 'kody-audit',
 }
 
-/** Production shape: APP + AUDIT + JOBS paced, REST export off for all. */
+/** Production shape: APP + AUDIT + JOBS paced. */
 function usePacedOnlySources(env: BackupEnvironment) {
 	const app = { id: env.SOURCE_DATABASE_ID, name: env.SOURCE_DATABASE_NAME }
-	env.SOURCE_DATABASES = JSON.stringify([
-		{ ...app, restExport: false },
-		{ ...jobsSource, restExport: false },
-	])
+	env.SOURCE_DATABASES = JSON.stringify([app, jobsSource])
 	env.D1_PACED_SOURCES = JSON.stringify([app, auditSource, jobsSource])
 	env.ALLOWED_SOURCE_DATABASE_IDS = `${app.id},${jobsSource.id}`
 	return [app, auditSource, jobsSource]
@@ -96,42 +79,6 @@ function usePacedOnlySources(env: BackupEnvironment) {
 async function putBody(bucket: MemoryBucket, objectKey: string, body: string) {
 	await bucket.put(objectKey, body)
 	return { objectKey, bytes: body.length, sha256: sha256Text(body) }
-}
-
-async function putD1DayManifest(
-	bucket: MemoryBucket,
-	env: BackupEnvironment,
-	day: string,
-	sqlBody: string,
-) {
-	const payload = backupPayload(env, new Date(`${day}T12:00:00.000Z`))
-	const sqlKey = objectKeyForBookmark(payload.objectPrefix, 'bookmark-1')
-	await bucket.put(sqlKey, sqlBody)
-	const template = manifest({
-		bytes: sqlBody.length,
-		sha256: sha256Text(sqlBody),
-		r2Etag: createHash('md5').update(sqlBody).digest('hex'),
-	})
-	await putImmutableManifest(
-		bucket as unknown as R2Bucket,
-		payload.manifestKey,
-		signedManifest({
-			...template.payload,
-			source: {
-				...template.payload.source,
-				databaseId: env.SOURCE_DATABASE_ID,
-				databaseName: env.SOURCE_DATABASE_NAME,
-			},
-			export: {
-				bookmark: 'bookmark-1',
-				scheduledAt: `${day}T02:15:00.000Z`,
-				startedAt: `${day}T02:15:01.000Z`,
-				completedAt: `${day}T02:16:00.000Z`,
-			},
-			sql: { ...template.payload.sql, objectKey: sqlKey },
-		}),
-	)
-	return { sqlKey, manifestKey: payload.manifestKey }
 }
 
 async function seedCompleteDay(
@@ -144,12 +91,6 @@ async function seedCompleteDay(
 		bucket,
 		{ id: env.SOURCE_DATABASE_ID, name: env.SOURCE_DATABASE_NAME },
 		day,
-	)
-	const { sqlKey } = await putD1DayManifest(
-		bucket,
-		env,
-		day,
-		'CREATE TABLE t(id INTEGER);\n',
 	)
 	const ownerId = ownerIdFromStored('user-owner-1')
 	const index = (entries: Array<unknown>) =>
@@ -237,7 +178,6 @@ async function seedCompleteDay(
 	return {
 		env,
 		day,
-		sqlKey,
 		seal: (time = '04:00') =>
 			sealFullBackupDay(env, day, new Date(`${day}T${time}:00.000Z`)),
 		sealedManifest: () =>
@@ -281,14 +221,12 @@ test('sealFullBackupDay seals a complete day, is idempotent, short-circuits seal
 		`daily/full/${day}/mailbox-index.json`,
 	)
 	assert.ok(await bucket.head(sealedDumpKeys(day).mailbox))
-	assert.equal(sealed?.payload.d1Sources?.length, 1)
-	assert.equal(
-		sealed?.payload.d1Sources?.[0]?.databaseId,
-		env.SOURCE_DATABASE_ID,
-	)
-	assert.equal(
-		sealed?.payload.d1Sources?.[0]?.manifestKey,
-		backupPayload(env, new Date(`${day}T12:00:00.000Z`)).manifestKey,
+	assert.equal(sealed?.payload.d1Sources, undefined)
+	assert.deepEqual(
+		sealed?.payload.schemaVersion === 3
+			? sealed.payload.d1Paced.map((source) => source.databaseId)
+			: null,
+		[env.SOURCE_DATABASE_ID],
 	)
 
 	assert.deepEqual(await seeded.seal('04:01'), alreadySealed(day))
@@ -307,6 +245,25 @@ test('sealFullBackupDay seals a complete day, is idempotent, short-circuits seal
 	// (with no manifest yet) is checked.
 	addJobsSource(env)
 	assert.deepEqual(await seeded.seal('04:10'), alreadySealed(day))
+})
+
+test('a sealed REST-era day short-circuits as sealed instead of failing the scan', async () => {
+	vi.spyOn(console, 'log').mockImplementation(() => undefined)
+	const bucket = new MemoryBucket()
+	const seeded = await seedCompleteDay(bucket)
+	await seeded.seal()
+	const manifestKey = sealedFullManifestKey(seeded.day)
+	const stored = JSON.parse(await (await bucket.get(manifestKey))!.text()) as {
+		schemaVersion: number
+		payload: { schemaVersion: number }
+	}
+	stored.schemaVersion = 2
+	stored.payload.schemaVersion = 2
+	const restEraBody = JSON.stringify(stored)
+	await bucket.put(manifestKey, restEraBody)
+
+	assert.deepEqual(await seeded.seal('04:01'), alreadySealed(seeded.day))
+	assert.equal(await (await bucket.get(manifestKey))?.text(), restEraBody)
 })
 
 test('sealFullBackupDay completes over locked partial state and duplicate index entries', async () => {
@@ -338,7 +295,6 @@ test('sealFullBackupDay resumes a locked partial day without re-getting dump bod
 	bucket.enableLockPolicy()
 	const day = '2026-09-04'
 	const seeded = await seedCompleteDay(bucket, day)
-	await putSqlStatsFixture(bucket, day, seeded.sqlKey)
 
 	const sealedKeys = sealedDumpKeys(day)
 	await bucket.put(sealedKeys.storage, dumpBodies.storage)
@@ -403,35 +359,6 @@ test('sealFullBackupDay fails closed on staging storage or mailbox sha mismatche
 	}
 })
 
-test('missing or unrestorable REST SQL stats omit REST D1 evidence without blocking the seal', async () => {
-	const consoleLog = vi.spyOn(console, 'log')
-	consoleLog.mockImplementation(() => undefined)
-	vi.spyOn(console, 'error').mockImplementation(() => undefined)
-	const putBadStats = (bucket: MemoryBucket, day: string, sqlKey: string) =>
-		bucket.put(
-			`${sqlKey}.stats.json`,
-			JSON.stringify(badSqlStatsFixture(day, sqlKey)),
-		)
-
-	for (const [reason, prepare] of [
-		['backup-sql-stats-missing', async () => undefined],
-		['backup-unrestorable-statements', putBadStats],
-	] as const) {
-		const bucket = new MemoryBucket()
-		const seeded = await seedCompleteDay(bucket, '2026-07-31')
-		await prepare(bucket, seeded.day, seeded.sqlKey)
-		assert.equal((await seeded.seal()).kind, 'sealed')
-		const payload = (await seeded.sealedManifest())?.payload
-		assert.equal(payload?.d1ManifestKey, undefined)
-		assert.equal(payload?.schemaVersion === 3 ? payload.d1Paced.length : 0, 1)
-		const omitted = consoleLog.mock.calls
-			.map((call) => JSON.parse(String(call[0])) as Record<string, unknown>)
-			.filter((record) => record.event === 'full-backup-rest-d1-omitted')
-			.at(-1)
-		assert.equal(omitted?.errorCode, reason)
-	}
-})
-
 test('sealFullBackupDay is incomplete when the 501st referenced blob is missing', async () => {
 	const consoleError = vi.spyOn(console, 'error')
 	consoleError.mockImplementation(() => undefined)
@@ -464,69 +391,7 @@ test('sealFullBackupDay is incomplete when the 501st referenced blob is missing'
 	assert.equal(await bucket.head(sealedFullManifestKey(seeded.day)), null)
 })
 
-test('REST D1 evidence is recorded only when every REST source has a restorable manifest', async () => {
-	vi.spyOn(console, 'log').mockImplementation(() => undefined)
-	vi.spyOn(console, 'error').mockImplementation(() => undefined)
-	const partial = await seedCompleteDay(new MemoryBucket())
-	addJobsSource(partial.env)
-	// A REST export still in flight holds the seal until 12:00 UTC.
-	assert.deepEqual(await partial.seal('04:00'), {
-		kind: 'incomplete',
-		day: partial.day,
-		reason: 'rest-d1-pending',
-	})
-	assert.equal((await partial.seal('12:00')).kind, 'sealed')
-	assert.equal((await partial.sealedManifest())?.payload.d1Sources, undefined)
-
-	const corrupt = new MemoryBucket()
-	const corruptDay = await seedCompleteDay(corrupt)
-	await corrupt.put(
-		backupPayload(corruptDay.env, new Date(`${corruptDay.day}T12:00:00.000Z`))
-			.manifestKey,
-		'not json',
-	)
-	assert.equal((await corruptDay.seal()).kind, 'sealed')
-	assert.equal(
-		(await corruptDay.sealedManifest())?.payload.d1ManifestKey,
-		undefined,
-	)
-
-	const bucket = new MemoryBucket()
-	const seeded = await seedCompleteDay(bucket)
-	addJobsSource(seeded.env)
-	const jobs = await putD1DayManifest(
-		bucket,
-		bindSourceDatabase(seeded.env, jobsSource),
-		seeded.day,
-		'CREATE TABLE jobs(id INTEGER);\n',
-	)
-	const result = await seeded.seal()
-	assert.equal(result.kind, 'sealed')
-	assert.deepEqual(
-		(await seeded.sealedManifest())?.payload.d1Sources?.map((source) => ({
-			databaseId: source.databaseId,
-			databaseName: source.databaseName,
-			manifestKey: source.manifestKey,
-		})),
-		[
-			{
-				databaseId: seeded.env.SOURCE_DATABASE_ID,
-				databaseName: seeded.env.SOURCE_DATABASE_NAME,
-				manifestKey: backupPayload(
-					seeded.env,
-					new Date(`${seeded.day}T12:00:00.000Z`),
-				).manifestKey,
-			},
-			{
-				databaseId: jobsSource.id,
-				databaseName: 'kody-jobs',
-				manifestKey: jobs.manifestKey,
-			},
-		],
-	)
-})
-
-test('with restExport:false on every source, the full seal seals from the paced lane alone', async () => {
+test('the full seal seals from the paced lane alone', async () => {
 	vi.spyOn(console, 'log').mockImplementation(() => undefined)
 	const bucket = new MemoryBucket()
 	const seeded = await seedCompleteDay(bucket, '2026-11-17')
@@ -600,15 +465,27 @@ test('a persistent R2 put failure on one day stays isolated and is logged with i
 		}
 		return put(key, value, options)
 	}
-	await assert.rejects(
-		sealRecentCompleteDays(
-			failing.env,
-			new Date('2026-07-22T13:00:00.000Z'),
-			2,
-		),
+	vi.useFakeTimers({ toFake: ['setTimeout'] })
+	const scan = sealRecentCompleteDays(
+		failing.env,
+		new Date('2026-07-22T13:00:00.000Z'),
+		2,
+	)
+	const rejected = assert.rejects(
+		scan,
 		(error: unknown) =>
 			error instanceof BackupError && error.code === 'r2-platform-error',
 	)
+	let settled = false
+	void rejected.finally(() => (settled = true))
+	// Signing and hashing do real async work between retry waits.
+	const realDeadline = performance.now() + 10_000
+	while (!settled && performance.now() < realDeadline) {
+		await vi.advanceTimersByTimeAsync(100)
+		await new Promise((resolve) => setImmediate(resolve))
+	}
+	await rejected
+	vi.useRealTimers()
 	const failures = consoleError.mock.calls
 		.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
 		.filter((record) => record.event === 'full-backup-seal-failure')

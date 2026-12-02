@@ -1,4 +1,5 @@
 import { compareRequestedAndGrantedScopes } from '#worker/integrations/granted-scopes.ts'
+import { recordRecapEvent } from '#worker/usage/record-recap-event.ts'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
 import { toIntegrationAuthFailureView } from '#universal/connection-trouble.ts'
@@ -14,7 +15,11 @@ import {
 	assertSafeDeviceAuthorizationUrl,
 	assertSafeTokenUrl,
 } from './device-flow.ts'
-import { normalizeAllowedPackages } from '#mcp/secrets/allowed-packages.ts'
+import {
+	normalizeAllowedPackages,
+	planPackageLock,
+	type PackageLockOutcome,
+} from '#mcp/secrets/allowed-packages.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { stampFirstIntegration } from '#worker/identity/activation-stamps.ts'
 import {
@@ -73,7 +78,12 @@ import type {
 export type { IntegrationConfig, PlatformOauthApp }
 
 type IntegrationWriteEnv = Pick<Env, 'APP_DB'> &
-	Partial<Pick<Env, 'COMMUNITY_ASSETS' | 'IMAGES' | 'SECRET_STORE_KEY'>>
+	Partial<
+		Pick<
+			Env,
+			'COMMUNITY_ASSETS' | 'IMAGES' | 'SECRET_STORE_KEY' | 'RECAP_EVENTS'
+		>
+	>
 
 type LogoWriteInput = {
 	logoBase64?: string | null
@@ -456,6 +466,14 @@ export async function upsertIntegration(
 		},
 	})
 	if (!existing) {
+		if (input.audit?.actorUserId) {
+			recordRecapEvent(input.env, {
+				orgId: input.userId,
+				actorUserId: input.audit.actorUserId,
+				eventType: 'credential_connect',
+				entityId: appSlug,
+			})
+		}
 		await stampFirstIntegration(
 			input.env.APP_DB,
 			{ stableUserId: input.userId, at: now },
@@ -653,6 +671,14 @@ export async function upsertPlatformIntegration(input: {
 		},
 	})
 	if (!existing) {
+		if (input.audit?.actorUserId) {
+			recordRecapEvent(input.env, {
+				orgId: input.userId,
+				actorUserId: input.audit.actorUserId,
+				eventType: 'credential_connect',
+				entityId: input.platformAppSlug,
+			})
+		}
 		await stampFirstIntegration(
 			input.env.APP_DB,
 			{ stableUserId: input.userId, at: now },
@@ -1663,9 +1689,9 @@ export async function grantIntegrationPackage(input: {
 }
 
 /**
- * Tighten-only usage lock. Switches the connection from any context to
- * packages mode and adds `packageId`. Additional grants accumulate.
- * Unlocking or removing a grant is website-only.
+ * Agent-facing package lock. See `planPackageLock`: the first lock applies,
+ * widening an existing lock returns `approval_required` and changes nothing.
+ * Owners add packages on the website through `grantIntegrationPackage`.
  */
 export async function lockIntegrationToPackage(input: {
 	env: Pick<Env, 'APP_DB'>
@@ -1673,7 +1699,11 @@ export async function lockIntegrationToPackage(input: {
 	name: string
 	packageId: string
 	audit: OrgAuditWriter | null
-}): Promise<UserIntegrationConnection> {
+}): Promise<{
+	outcome: PackageLockOutcome
+	connection: UserIntegrationConnection
+	packageKodyId: string
+}> {
 	const name = canonicalIntegrationName(input.name)
 	const packageId = input.packageId.trim()
 	if (!name) {
@@ -1697,22 +1727,25 @@ export async function lockIntegrationToPackage(input: {
 	if (!savedPackage) {
 		throw new Error('Saved package not found for this user.')
 	}
-	if (
-		existing.connection.usageMode === 'packages' &&
-		existing.connection.allowedPackageIds.includes(packageId)
-	) {
-		return existing.connection
-	}
-	const allowedPackageIds = normalizeAllowedPackages([
-		...existing.connection.allowedPackageIds,
+	const plan = planPackageLock({
+		usageMode: existing.connection.usageMode,
+		allowedPackageIds: existing.connection.allowedPackageIds,
 		packageId,
-	])
+	})
+	const packageKodyId = savedPackage.kodyId
+	if (plan.outcome !== 'locked') {
+		return {
+			outcome: plan.outcome,
+			connection: existing.connection,
+			packageKodyId,
+		}
+	}
 	const updated = await updateIntegrationUsage({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name,
 		usageMode: 'packages',
-		allowedPackageIds,
+		allowedPackageIds: plan.allowedPackageIds,
 	})
 	if (!updated) {
 		throw new Error(`Unable to lock integration "${name}" to a package.`)
@@ -1731,7 +1764,7 @@ export async function lockIntegrationToPackage(input: {
 		before: existing.connection,
 		after: saved.connection,
 	})
-	return saved.connection
+	return { outcome: 'locked', connection: saved.connection, packageKodyId }
 }
 
 async function auditIntegrationUsage(input: {

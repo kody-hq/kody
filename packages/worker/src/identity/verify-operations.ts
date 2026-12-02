@@ -1,11 +1,12 @@
 import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { checkPublicFormProtection } from '#app/public-form-protection.ts'
 import { authOperationResult } from './auth-operation-result.ts'
 import { object, parseSafe, string } from 'remix/data-schema'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
 	createAuthCookie,
@@ -90,7 +91,7 @@ export async function verifyWebsiteTwoFactor({
 		twoFactorVerifyRateLimitConfig,
 	)
 	if (!rateLimit.allowed) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'login_2fa_verify',
@@ -135,7 +136,7 @@ export async function verifyWebsiteTwoFactor({
 			type: twoFactorVerificationType,
 		}))
 	if (!liveUserRecord || !codeValid) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'login_2fa_verify',
@@ -150,7 +151,9 @@ export async function verifyWebsiteTwoFactor({
 
 	// A completed sign-in should not leave the account's remaining
 	// attempt budget spent.
-	await releaseRateLimit(env.APP_DB, rateLimitKey).catch(() => undefined)
+	await releaseRateLimit(env.APP_DB, rateLimitKey).catch((error: unknown) =>
+		reportHandledError('verify-website-two-factor-release-rate-limit', error),
+	)
 
 	const secure = isSecureRequest(request)
 	const headers = new Headers({
@@ -177,7 +180,7 @@ export async function verifyWebsiteTwoFactor({
 		db: env.APP_DB,
 		userId: personalOrgIdFromUserRow(liveUserRecord),
 	})
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'login_2fa_verify',

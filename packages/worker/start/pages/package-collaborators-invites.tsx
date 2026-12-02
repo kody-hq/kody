@@ -4,7 +4,7 @@ import { Button } from '../components/button.tsx'
 import { useState, type FormEvent } from 'react'
 import { parkInviteHandoff, useInviteHandoff } from '../use-invite-handoff.ts'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
-import { SiteLink } from '../components/site-link.tsx'
+import { TextLink } from '../components/text-link.tsx'
 import { DetailParts } from '../components/detail-parts.tsx'
 import { formatTimestampDate } from '../components/local-timestamp.tsx'
 import {
@@ -155,7 +155,7 @@ export function PackageCollaboratorInvites({
 									css={presetRadioCss}
 									onChange={() => setPreset(option)}
 								/>
-								<span css={{ display: 'grid', gap: '0.15rem' }}>
+								<span css={{ display: 'grid', gap: spacing.xs }}>
 									<span css={{ fontWeight: 650 }}>
 										{packageCollaboratorPresetLabel(option)}
 									</span>
@@ -240,9 +240,9 @@ export function PackageCollaboratorInvites({
 								{renderIcon('plus', { size: '1.05rem' })}Create a team
 								organization
 							</Button>
-							<SiteLink href={routes.docDetail.href({ slug: 'organizations' })}>
+							<TextLink href={routes.docDetail.href({ slug: 'organizations' })}>
 								Learn more
-							</SiteLink>
+							</TextLink>
 						</div>
 					</div>
 				</aside>
@@ -316,7 +316,7 @@ const presetCardCss = {
 	display: 'flex',
 	alignItems: 'flex-start',
 	gap: spacing.sm,
-	padding: '0.75rem 0.9rem',
+	padding: `${spacing.md} ${spacing.md}`,
 	borderRadius: radius.card,
 	border: `1.5px solid ${colors.border}`,
 	backgroundColor: colors.surface,
@@ -330,7 +330,7 @@ const presetCardCheckedCss = {
 }
 
 const presetRadioCss = {
-	marginTop: '0.25rem',
+	marginTop: spacing.xs,
 	flexShrink: 0,
 	accentColor: colors.primary,
 }
@@ -365,8 +365,6 @@ const calloutCss = {
 	boxSizing: 'border-box' as const,
 	minWidth: 0,
 	maxWidth: '100%',
-	// Space above the next AccountManagementPanel border (Pending invites).
-	marginBottom: spacing.xl,
 	[mq.mobile]: {
 		flexDirection: 'column' as const,
 		alignItems: 'stretch',

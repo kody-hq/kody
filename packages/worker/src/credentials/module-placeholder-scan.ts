@@ -1078,6 +1078,11 @@ const sharedModulePasses = new WeakMap<
 	SharedModulePass
 >()
 
+/** Parks the error on the waiter; the pass rejects its scan with it. */
+function recordWaiterError(waiter: SharedModulePassWaiter, error: unknown) {
+	waiter.failure ??= { error }
+}
+
 async function visitModulesOnce(
 	files: Record<string, string>,
 	paths: ReadonlyArray<string>,
@@ -1092,7 +1097,7 @@ async function visitModulesOnce(
 			try {
 				await waiter.visit(path, parsed, constants)
 			} catch (error) {
-				waiter.failure = { error }
+				recordWaiterError(waiter, error)
 			}
 		}
 	}
@@ -1116,7 +1121,7 @@ async function runSharedModulePass(
 				waiters,
 			)
 		} catch (error) {
-			for (const waiter of waiters) waiter.failure ??= { error }
+			for (const waiter of waiters) recordWaiterError(waiter, error)
 		}
 		// Every parked scan resumes only now, so none can finish mid-walk.
 		pass.active = waiters.length
@@ -1157,6 +1162,7 @@ export async function shareModulePasses<
 				return await scan()
 			} finally {
 				pass.active -= 1
+				// oxlint-disable-next-line kody-custom/no-floating-promise -- runSharedModulePass catches every failure and settles each waiter, which callers await.
 				void runSharedModulePass(files, pass)
 			}
 		}),
@@ -1195,6 +1201,7 @@ export async function forEachScannableModule(
 				reject,
 			})
 			pass.active -= 1
+			// oxlint-disable-next-line kody-custom/no-floating-promise -- runSharedModulePass catches every failure and settles each waiter, which callers await.
 			void runSharedModulePass(files, pass)
 		})
 		return
@@ -1286,22 +1293,31 @@ export function getCalleeObjectName(callee: AstNode | undefined) {
 	return null
 }
 
-export async function parseModule(source: string) {
+async function parseModuleResult(
+	source: string,
+): Promise<
+	{ kind: 'parsed'; ast: AstNode } | { kind: 'unparseable'; message: string }
+> {
 	try {
-		return (await parseModuleSourceAllowingTypeAssertions(
+		const ast = (await parseModuleSourceAllowingTypeAssertions(
 			source,
 		)) as unknown as AstNode
-	} catch {
-		return null
+		return { kind: 'parsed', ast }
+	} catch (error) {
+		return {
+			kind: 'unparseable',
+			message: error instanceof Error ? error.message : String(error),
+		}
 	}
+}
+
+export async function parseModule(source: string) {
+	const result = await parseModuleResult(source)
+	return result.kind === 'parsed' ? result.ast : null
 }
 
 /** The parser's message for a module {@link parseModule} returns null for. */
 export async function readModuleParseError(source: string) {
-	try {
-		await parseModuleSourceAllowingTypeAssertions(source)
-		return null
-	} catch (error) {
-		return error instanceof Error ? error.message : String(error)
-	}
+	const result = await parseModuleResult(source)
+	return result.kind === 'unparseable' ? result.message : null
 }

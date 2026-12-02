@@ -60,6 +60,7 @@ export type CapabilityApiOperation = ApiOperationBase & {
 	 * the document stays unique while legacy path callers keep working.
 	 * Prefer putting the body-friendly path on `path` when identity inputs are
 	 * XOR (e.g. `repo_id` | `name`).
+	 * Remove when: request logs show no caller on the legacy path alias.
 	 */
 	aliasPaths?: ReadonlyArray<string>
 	/**
@@ -93,6 +94,8 @@ export const nativeApiOperationIds = [
 	'capabilityProxyCall',
 	'capabilityProxyGatewayFetch',
 	'localExecutePackageGraph',
+	'localExecuteRunBegin',
+	'localExecuteRunFinish',
 	'execute',
 	'searchTool',
 	'cliLoginDeviceToken',
@@ -197,6 +200,8 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 		['GET', '/v1/account/usage/trend', 'usageTrendGet'],
 		['GET', '/v1/account/usage/by-package', 'usageByPackageGet'],
 		['GET', '/v1/account/waiting', 'waitingSummary'],
+		['POST', '/v1/billing/checkout-link', 'billingCheckoutLink'],
+		['POST', '/v1/billing/manage-link', 'billingManageLink'],
 		['GET', '/v1/account/export', 'accountExportManifest'],
 		['GET', '/v1/account/export/{section}', 'accountExportSection'],
 		['GET', '/v1/account/feedback', 'metaPlatformFeedbackList'],
@@ -222,6 +227,8 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 		['POST', '/v1/access/invite-links/accept', 'inviteLinkAccept'],
 		['POST', '/v1/orgs', 'orgCreate'],
 		['PATCH', '/v1/orgs', 'orgUpdate'],
+		['GET', '/v1/orgs/session-insights', 'sessionInsightsGet'],
+		['POST', '/v1/orgs/session-insights/delete', 'sessionInsightsDelete'],
 		[
 			'GET',
 			'/v1/orgs/package-app-custom-hostnames',
@@ -350,6 +357,9 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 		['DELETE', '/v1/profiles/{profile_id}', 'profileRevoke'],
 	]),
 	...capabilityRoutes('packages', [
+		['GET', '/v1/apps', 'appList'],
+		['POST', '/v1/apps/fetch', 'appFetch'],
+		['POST', '/v1/apps/open-link', 'appOpenLink'],
 		['GET', '/v1/packages', 'packageList'],
 		['POST', '/v1/packages', 'packageSave'],
 		['POST', '/v1/packages/check', 'packageCheck'],
@@ -357,6 +367,47 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 		['GET', '/v1/packages/runs/{workflow_id}', 'packageRunResult'],
 		['POST', '/v1/packages/fork', 'packageFork'],
 		['GET', '/v1/packages/{package_id}', 'packageGet'],
+		['GET', '/v1/packages/{package_id}/branches', 'packageBranchList'],
+		[
+			'GET',
+			'/v1/packages/{package_id}/merge-requests',
+			'packageMergeRequestList',
+		],
+		[
+			'POST',
+			'/v1/packages/{package_id}/merge-requests',
+			'packageMergeRequestOpen',
+		],
+		[
+			'GET',
+			'/v1/packages/{package_id}/merge-requests/{request_id}',
+			'packageMergeRequestGet',
+		],
+		[
+			'PATCH',
+			'/v1/packages/{package_id}/merge-requests/{request_id}',
+			'packageMergeRequestUpdate',
+		],
+		[
+			'POST',
+			'/v1/packages/{package_id}/merge-requests/{request_id}/merge',
+			'packageMergeRequestMerge',
+		],
+		[
+			'POST',
+			'/v1/packages/{package_id}/merge-requests/{request_id}/reject',
+			'packageMergeRequestReject',
+		],
+		[
+			'POST',
+			'/v1/packages/{package_id}/merge-requests/{request_id}/close',
+			'packageMergeRequestClose',
+		],
+		[
+			'GET',
+			'/v1/packages/{package_id}/session-insights',
+			'packageSessionInsights',
+		],
 		[
 			'GET',
 			'/v1/packages/{package_id}/collaborators',
@@ -383,10 +434,6 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 			'packageAppConnectedPersonRevoke',
 		],
 		['PATCH', '/v1/packages/{package_id}', 'packageUpdate'],
-		// Body-only so `kody_id` works as well as `package_id`.
-		['POST', '/v1/packages/app-fetch', 'packageAppFetch'],
-		['GET', '/v1/packages/{package_id}/runs-as', 'packageAppRunsAsGet'],
-		['PUT', '/v1/packages/{package_id}/runs-as', 'packageAppRunsAsSet'],
 		['DELETE', '/v1/packages/{package_id}', 'packageDelete'],
 		[
 			'POST',
@@ -398,6 +445,7 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 				// path stays as an HTTP alias (and a distinct OpenAPI
 				// operationId) so existing `/v1/packages/{package_id}/git-remote`
 				// callers keep working. Same pattern as repoGetGitRemote.
+				// Remove when: request logs show no caller on the legacy path alias.
 				aliasPaths: ['/v1/packages/{package_id}/git-remote'],
 			},
 		],
@@ -414,6 +462,7 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 				// Preferred body-only path so CLI/OpenAPI can pass `name` or
 				// `package_id` without a path param. Legacy path stays as an
 				// HTTP alias.
+				// Remove when: request logs show no caller on the legacy path alias.
 				aliasPaths: ['/v1/packages/{package_id}/external-push'],
 			},
 		],
@@ -451,6 +500,7 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 				// alias (and a distinct OpenAPI operationId) so existing
 				// `/v1/repos/{repo_id}/git-remote` callers keep working;
 				// `{repo_id}` also accepts a repo name (see resolveOwnedUserRepo).
+				// Remove when: request logs show no caller on the legacy path alias.
 				aliasPaths: ['/v1/repos/{repo_id}/git-remote'],
 			},
 		],
@@ -489,6 +539,7 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 		['POST', '/v1/webhooks/{webhookName}/url', 'webhookUrlMint'],
 		['POST', '/v1/webhooks/{webhookName}/url/rotate', 'webhookUrlRotate'],
 		['GET', '/v1/webhooks/{webhookName}/deliveries', 'webhookDeliveryList'],
+		['DELETE', '/v1/webhooks/endpoints/{endpointId}', 'webhookEndpointDelete'],
 	]),
 	...capabilityRoutes('email', [
 		['GET', '/v1/email/inboxes', 'emailInboxList'],
@@ -748,6 +799,20 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 		'org:execute',
 		capabilityProxyRoute,
 	),
+	nativeRoute(
+		'POST',
+		'/v1/local-execute/runs',
+		'localExecuteRunBegin',
+		'org:execute',
+		capabilityProxyRoute,
+	),
+	nativeRoute(
+		'POST',
+		'/v1/local-execute/runs/finish',
+		'localExecuteRunFinish',
+		'org:execute',
+		capabilityProxyRoute,
+	),
 	nativeRoute('POST', '/v1/execute', 'execute', 'org:execute', {
 		tag: 'execute',
 	}),
@@ -830,14 +895,9 @@ function matchRoute(route: CompiledRoute, pathSegments: ReadonlyArray<string>) {
 			if (segment.value !== value) return null
 			continue
 		}
-		let decoded: string
-		try {
-			decoded = decodeURIComponent(value)
-		} catch {
-			return null
-		}
-		if (!decoded) return null
-		params[segment.name] = decoded
+		const decoded = decodePathSegment(value)
+		if (decoded.kind === 'invalid_encoding' || !decoded.value) return null
+		params[segment.name] = decoded.value
 	}
 	return params
 }
@@ -890,5 +950,15 @@ export function matchApiRoute(method: string, pathname: string): ApiRouteMatch {
 		kind: 'match',
 		operation: best.route.operation,
 		pathParams: best.params,
+	}
+}
+
+function decodePathSegment(
+	value: string,
+): { kind: 'ok'; value: string } | { kind: 'invalid_encoding' } {
+	try {
+		return { kind: 'ok', value: decodeURIComponent(value) }
+	} catch {
+		return { kind: 'invalid_encoding' }
 	}
 }

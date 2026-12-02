@@ -74,6 +74,8 @@ export type JobExecutionResult =
 			ok: true
 			result?: unknown
 			logs: Array<string>
+			/** True when execution handed off to an execution context that is still running. */
+			deferred?: boolean
 	  }
 	| {
 			ok: false

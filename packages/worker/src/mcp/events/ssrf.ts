@@ -16,7 +16,8 @@ import { mcpEventRequestTimeoutMs } from './constants.ts'
  * - Reject IP-literal hosts outside globally routable unicast space (IANA
  *   IPv4/IPv6 special-purpose registries: loopback, RFC 1918, CGNAT,
  *   link-local / metadata 169.254.0.0/16, ULA, mapped, NAT64, docs, ...).
- * - `redirect: 'error'` and a hard timeout.
+ * - `redirect: 'manual'` (rejecting any 3xx or opaque redirect) and a hard
+ *   timeout.
  *
  * Residual risk (accepted, see ADR 0059): a public hostname whose DNS answers
  * a private address. Worker egress runs on Cloudflare's network with
@@ -48,33 +49,45 @@ const blockedHostnameSuffixes = [
 ]
 
 export function assertMcpEventCallbackUrl(value: string): URL {
+	return assertPublicHttpsUrl(
+		value,
+		'delivery.url',
+		(message) => new McpEventCallbackUrlError(message),
+	)
+}
+
+/**
+ * Parses an outbound https URL and refuses credentials, fragments, and
+ * non-public hosts. `field` names the input in error messages.
+ */
+export function assertPublicHttpsUrl(
+	value: string,
+	field: string,
+	createError: (message: string) => Error = (message) => new Error(message),
+): URL {
 	let url: URL
 	try {
 		url = new URL(value)
 	} catch {
-		throw new McpEventCallbackUrlError('delivery.url must be an absolute URL.')
+		throw createError(`${field} must be an absolute URL.`)
 	}
 	if (url.protocol !== 'https:') {
-		throw new McpEventCallbackUrlError('delivery.url must use https.')
+		throw createError(`${field} must use https.`)
 	}
 	if (url.username || url.password) {
-		throw new McpEventCallbackUrlError(
-			'delivery.url must not include credentials.',
-		)
+		throw createError(`${field} must not include credentials.`)
 	}
 	if (url.hash) {
-		throw new McpEventCallbackUrlError(
-			'delivery.url must not include a fragment.',
-		)
+		throw createError(`${field} must not include a fragment.`)
 	}
 	const hostname = url.hostname.toLowerCase().replace(/\.$/, '')
 	if (!hostname) {
-		throw new McpEventCallbackUrlError('delivery.url must include a host.')
+		throw createError(`${field} must include a host.`)
 	}
 	if (hostname.startsWith('[')) {
 		if (!isPublicIpv6(hostname.slice(1, -1))) {
-			throw new McpEventCallbackUrlError(
-				'delivery.url must not target a private, loopback, link-local, or reserved IPv6 address.',
+			throw createError(
+				`${field} must not target a private, loopback, link-local, or reserved IPv6 address.`,
 			)
 		}
 		return url
@@ -82,8 +95,8 @@ export function assertMcpEventCallbackUrl(value: string): URL {
 	const ipv4 = parseIpv4(hostname)
 	if (ipv4) {
 		if (!isPublicIpv4(ipv4)) {
-			throw new McpEventCallbackUrlError(
-				'delivery.url must not target a private, loopback, link-local, or reserved IPv4 address.',
+			throw createError(
+				`${field} must not target a private, loopback, link-local, or reserved IPv4 address.`,
 			)
 		}
 		return url
@@ -92,13 +105,11 @@ export function assertMcpEventCallbackUrl(value: string): URL {
 		blockedHostnames.has(hostname) ||
 		blockedHostnameSuffixes.some((suffix) => hostname.endsWith(suffix))
 	) {
-		throw new McpEventCallbackUrlError(
-			`delivery.url host "${hostname}" is not a public hostname.`,
-		)
+		throw createError(`${field} host "${hostname}" is not a public hostname.`)
 	}
 	if (!hostname.includes('.')) {
-		throw new McpEventCallbackUrlError(
-			`delivery.url host "${hostname}" must be a fully qualified public hostname.`,
+		throw createError(
+			`${field} host "${hostname}" must be a fully qualified public hostname.`,
 		)
 	}
 	return url
@@ -114,13 +125,24 @@ export async function fetchMcpEventCallback(
 	init: { headers: Record<string, string>; body: string },
 ): Promise<Response> {
 	const validated = assertMcpEventCallbackUrl(url)
-	return await fetch(validated, {
+	const response = await fetch(validated, {
 		method: 'POST',
 		headers: init.headers,
 		body: init.body,
-		redirect: 'error',
+		// Workers reject `redirect: 'error'`; reject redirects explicitly below.
+		redirect: 'manual',
 		signal: AbortSignal.timeout(mcpEventRequestTimeoutMs),
 	})
+	if (
+		response.type === 'opaqueredirect' ||
+		(response.status >= 300 && response.status < 400)
+	) {
+		await response.body?.cancel()
+		throw new McpEventCallbackUrlError(
+			`delivery.url must not redirect (received ${response.status || 'opaque redirect'}).`,
+		)
+	}
+	return response
 }
 
 /**

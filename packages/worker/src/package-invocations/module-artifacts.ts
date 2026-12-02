@@ -69,6 +69,10 @@ import {
 import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
 import { publishOutsideCloudAdvice } from '#worker/repo/isolated-runner-limit-message.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export async function resolveSavedPackage(input: {
 	db: D1Database
@@ -193,7 +197,7 @@ export async function ensureModuleArtifact(input: {
 			manifest: packageManifest.manifest,
 			selector: input.selector,
 		})
-	return await loadModuleArtifactWithCommitCache({
+	const moduleArtifact = await loadModuleArtifactWithCommitCache({
 		userId: input.userId,
 		sourceId: input.savedPackage.sourceId,
 		publishedCommit: packageManifest.source.published_commit,
@@ -210,6 +214,7 @@ export async function ensureModuleArtifact(input: {
 				userId: input.userId,
 			}),
 	})
+	return moduleArtifact
 }
 
 async function ensureModuleArtifactUncached(input: {
@@ -381,7 +386,13 @@ async function rebuildModuleArtifactInIsolate(
 	) as unknown as IsolatedModuleArtifactRebuildStub
 	let outcome: IsolatedModuleArtifactRebuildOutcome
 	try {
-		outcome = await stub.rebuildIsolatedModuleArtifact(request)
+		outcome = await withDeadline(
+			{
+				label: 'stub.rebuild_isolated_module_artifact',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() => stub.rebuildIsolatedModuleArtifact(request),
+		)
 	} catch (error) {
 		if (
 			errorCauseChainIncludes(

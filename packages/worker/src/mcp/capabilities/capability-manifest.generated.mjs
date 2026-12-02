@@ -64,12 +64,13 @@ export const capabilityManifest = {
 								"enum": [
 									"user",
 									"team",
-									"org"
+									"org",
+									"profile"
 								],
-								"description": "user, team, or org. org means everyone in this organization: every current and future member, resolved live, so someone who leaves loses it at once. It covers only this one resource and is not available on resource_type org."
+								"description": "user, team, org, or profile. org means everyone in this organization: every current and future member, resolved live, so someone who leaves loses it at once. It covers only this one resource and is not available on resource_type org. profile is one of your agent profiles (subject_id from profileList): you must hold each permission, every parent profile must hold it too, and no manage access on the resource is needed."
 							},
 							"subject_id": {
-								"description": "Person id or team id. Omit when passing username or team_slug, and for an org subject.",
+								"description": "Person id, team id, or profile id (prf_...). Omit when passing username or team_slug, and for an org subject.",
 								"type": "string",
 								"minLength": 1
 							},
@@ -156,7 +157,8 @@ export const capabilityManifest = {
 										"enum": [
 											"user",
 											"team",
-											"org"
+											"org",
+											"profile"
 										]
 									},
 									"subject_id": {
@@ -223,13 +225,13 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AccessGrantInput = {\n\t/** package, app, job, credential, memory, email, or org. secret or integration take a name instead of a credential id. */\n\tresource_type: \"package\" | \"file\" | \"app\" | \"job\" | \"credential\" | \"memory\" | \"email\" | \"execution_context\" | \"machine_capability\" | \"org\" | \"secret\" | \"integration\"\n\tresource_id: string\n\t/** user, team, or org. org means everyone in this organization: every current and future member, resolved live, so someone who leaves loses it at once. It covers only this one resource and is not available on resource_type org. */\n\tsubject_type: \"user\" | \"team\" | \"org\"\n\t/** Person id or team id. Omit when passing username or team_slug, and for an org subject. */\n\tsubject_id?: string\n\tusername?: string\n\tteam_slug?: string\n\tpreset?: \"read\" | \"use\" | \"contribute\" | \"manage\"\n\t/** Advanced grant. Do not combine with preset. */\n\tpermissions?: Array<string>\n\t/** When the grant stops counting (ISO 8601, in the future). null never expires. Omit to keep an existing grant's expiry (a new grant never expires). */\n\texpires_at?: string | null\n\t/** Owners only. true lets this person or team push, publish, and change the package even while it has unmappable credentials (publisher-supplied or shared with app visitors), so they could make its code use those credentials. false (the default) keeps changes owner-only while the package has them; running it is unaffected. Omit to keep the grant's current choice. Not available for everyone-in-org or profile grants. */\n\tallow_changes_despite_unmappable_credentials?: boolean\n}",
-					"outputTypeDefinition": "type AccessGrantOutput = {\n\tgrant: {\n\tid: string\n\tresource_type: \"package\" | \"file\" | \"app\" | \"job\" | \"credential\" | \"memory\" | \"email\" | \"execution_context\" | \"machine_capability\" | \"org\"\n\tresource_id: string\n\tsubject_type: \"user\" | \"team\" | \"org\"\n\tsubject_id: string\n\tpreset: \"read\" | \"use\" | \"contribute\" | \"manage\" | null\n\tpermissions: Array<string>\n\t/** When the grant stops counting (ISO). Null never expires. */\n\texpires_at: string | null\n\t/** True when an org Owner or Admin let this subject change or publish the package even while it has unmappable credentials. */\n\tallow_changes_despite_unmappable_credentials: boolean\n}\n\t/** Share-time warnings, e.g. the package has unmappable credentials this grant could make its code use. The grant was still saved. */\n\twarnings: Array<string>\n}"
+					"inputTypeDefinition": "type AccessGrantInput = {\n\t/** package, app, job, credential, memory, email, or org. secret or integration take a name instead of a credential id. */\n\tresource_type: \"package\" | \"file\" | \"app\" | \"job\" | \"credential\" | \"memory\" | \"email\" | \"execution_context\" | \"machine_capability\" | \"org\" | \"secret\" | \"integration\"\n\tresource_id: string\n\t/** user, team, org, or profile. org means everyone in this organization: every current and future member, resolved live, so someone who leaves loses it at once. It covers only this one resource and is not available on resource_type org. profile is one of your agent profiles (subject_id from profileList): you must hold each permission, every parent profile must hold it too, and no manage access on the resource is needed. */\n\tsubject_type: \"user\" | \"team\" | \"org\" | \"profile\"\n\t/** Person id, team id, or profile id (prf_...). Omit when passing username or team_slug, and for an org subject. */\n\tsubject_id?: string\n\tusername?: string\n\tteam_slug?: string\n\tpreset?: \"read\" | \"use\" | \"contribute\" | \"manage\"\n\t/** Advanced grant. Do not combine with preset. */\n\tpermissions?: Array<string>\n\t/** When the grant stops counting (ISO 8601, in the future). null never expires. Omit to keep an existing grant's expiry (a new grant never expires). */\n\texpires_at?: string | null\n\t/** Owners only. true lets this person or team push, publish, and change the package even while it has unmappable credentials (publisher-supplied or shared with app visitors), so they could make its code use those credentials. false (the default) keeps changes owner-only while the package has them; running it is unaffected. Omit to keep the grant's current choice. Not available for everyone-in-org or profile grants. */\n\tallow_changes_despite_unmappable_credentials?: boolean\n}",
+					"outputTypeDefinition": "type AccessGrantOutput = {\n\tgrant: {\n\tid: string\n\tresource_type: \"package\" | \"file\" | \"app\" | \"job\" | \"credential\" | \"memory\" | \"email\" | \"execution_context\" | \"machine_capability\" | \"org\"\n\tresource_id: string\n\tsubject_type: \"user\" | \"team\" | \"org\" | \"profile\"\n\tsubject_id: string\n\tpreset: \"read\" | \"use\" | \"contribute\" | \"manage\" | null\n\tpermissions: Array<string>\n\t/** When the grant stops counting (ISO). Null never expires. */\n\texpires_at: string | null\n\t/** True when an org Owner or Admin let this subject change or publish the package even while it has unmappable credentials. */\n\tallow_changes_despite_unmappable_credentials: boolean\n}\n\t/** Share-time warnings, e.g. the package has unmappable credentials this grant could make its code use. The grant was still saved. */\n\twarnings: Array<string>\n}"
 				},
 				{
 					"name": "accessRevoke",
 					"domain": "access",
-					"description": "Revoke one live grant in the organization this request is bound to. You need manage access on that grant resource (or member:write for an organization grant).",
+					"description": "Revoke one live grant in the organization this request is bound to. You need manage access on that grant resource (or member:write for an organization grant). A profile grant (subject_type profile) is revoked by the person the profile acts for, or a profile above it.",
 					"keywords": [
 						"grant",
 						"revoke",
@@ -281,7 +283,7 @@ export const capabilityManifest = {
 				{
 					"name": "accessList",
 					"domain": "access",
-					"description": "List live grants in the organization this request is bound to. Filter by resource or subject when you already know which one you want. A grant whose expires_at has passed is still listed (until it is rewritten or revoked) but grants no access.",
+					"description": "List live grants in the organization this request is bound to. Filter by resource or subject when you already know which one you want. Pass subject_type profile to list the grants on your agent profiles. A grant whose expires_at has passed is still listed (until it is rewritten or revoked) but grants no access.",
 					"keywords": [
 						"grant",
 						"list",
@@ -322,11 +324,13 @@ export const capabilityManifest = {
 								"minLength": 1
 							},
 							"subject_type": {
+								"description": "profile lists the grants on your own agent profiles (needs profile:manage). Without it, profile grants are not listed.",
 								"type": "string",
 								"enum": [
 									"user",
 									"team",
-									"org"
+									"org",
+									"profile"
 								]
 							},
 							"subject_id": {
@@ -371,7 +375,8 @@ export const capabilityManifest = {
 											"enum": [
 												"user",
 												"team",
-												"org"
+												"org",
+												"profile"
 											]
 										},
 										"subject_id": {
@@ -431,8 +436,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AccessListInput = {\n\t/** secret or integration with a resource_id filter by that credential name. */\n\tresource_type?: \"package\" | \"file\" | \"app\" | \"job\" | \"credential\" | \"memory\" | \"email\" | \"execution_context\" | \"machine_capability\" | \"org\" | \"secret\" | \"integration\"\n\tresource_id?: string\n\tsubject_type?: \"user\" | \"team\" | \"org\"\n\tsubject_id?: string\n}",
-					"outputTypeDefinition": "type AccessListOutput = {\n\tgrants: Array<{\n\tid: string\n\tresource_type: \"package\" | \"file\" | \"app\" | \"job\" | \"credential\" | \"memory\" | \"email\" | \"execution_context\" | \"machine_capability\" | \"org\"\n\tresource_id: string\n\tsubject_type: \"user\" | \"team\" | \"org\"\n\tsubject_id: string\n\tpreset: \"read\" | \"use\" | \"contribute\" | \"manage\" | null\n\tpermissions: Array<string>\n\t/** When the grant stops counting (ISO). Null never expires. */\n\texpires_at: string | null\n\t/** True when an org Owner or Admin let this subject change or publish the package even while it has unmappable credentials. */\n\tallow_changes_despite_unmappable_credentials: boolean\n}>\n}"
+					"inputTypeDefinition": "type AccessListInput = {\n\t/** secret or integration with a resource_id filter by that credential name. */\n\tresource_type?: \"package\" | \"file\" | \"app\" | \"job\" | \"credential\" | \"memory\" | \"email\" | \"execution_context\" | \"machine_capability\" | \"org\" | \"secret\" | \"integration\"\n\tresource_id?: string\n\t/** profile lists the grants on your own agent profiles (needs profile:manage). Without it, profile grants are not listed. */\n\tsubject_type?: \"user\" | \"team\" | \"org\" | \"profile\"\n\tsubject_id?: string\n}",
+					"outputTypeDefinition": "type AccessListOutput = {\n\tgrants: Array<{\n\tid: string\n\tresource_type: \"package\" | \"file\" | \"app\" | \"job\" | \"credential\" | \"memory\" | \"email\" | \"execution_context\" | \"machine_capability\" | \"org\"\n\tresource_id: string\n\tsubject_type: \"user\" | \"team\" | \"org\" | \"profile\"\n\tsubject_id: string\n\tpreset: \"read\" | \"use\" | \"contribute\" | \"manage\" | null\n\tpermissions: Array<string>\n\t/** When the grant stops counting (ISO). Null never expires. */\n\texpires_at: string | null\n\t/** True when an org Owner or Admin let this subject change or publish the package even while it has unmappable credentials. */\n\tallow_changes_despite_unmappable_credentials: boolean\n}>\n}"
 				},
 				{
 					"name": "packageCollaboratorList",
@@ -725,7 +730,7 @@ export const capabilityManifest = {
 								"minLength": 1
 							},
 							"profile_id": {
-								"description": "A profile id from profileList (profiles experiment). Every parent profile must already hold the preset on this package; the profile never gets more than the person it acts for.",
+								"description": "A profile id from profileList. Every parent profile must already hold the preset on this package; the profile never gets more than the person it acts for.",
 								"type": "string",
 								"minLength": 1
 							},
@@ -923,7 +928,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageCollaboratorSetInput = {\n\t/** Package id or kody id. */\n\tpackage_id: string\n\tteam_slug?: string\n\tteam_id?: string\n\t/** Username of the person, without the leading @. People outside this organization become outside collaborators. */\n\tusername?: string\n\tuser_id?: string\n\t/** A profile id from profileList (profiles experiment). Every parent profile must already hold the preset on this package; the profile never gets more than the person it acts for. */\n\tprofile_id?: string\n\t/** true: everyone in this organization (current and future members). */\n\teveryone?: boolean\n\tpreset?: \"read\" | \"use\" | \"contribute\" | \"manage\"\n\t/** Advanced grant: package permissions (package:read, package:execute, package:write, package:publish, package:delete, package:manage_access). Do not combine with preset. */\n\tpermissions?: Array<string>\n\t/** Owners only. true lets this person or team push, publish, and change the package even while it has unmappable credentials (publisher-supplied or shared with app visitors), so they could make its code use those credentials. false (the default) keeps changes owner-only while the package has them; running it is unaffected. Omit to keep the grant's current choice. Not available for everyone-in-org or profile grants. */\n\tallow_changes_despite_unmappable_credentials?: boolean\n}",
+					"inputTypeDefinition": "type PackageCollaboratorSetInput = {\n\t/** Package id or kody id. */\n\tpackage_id: string\n\tteam_slug?: string\n\tteam_id?: string\n\t/** Username of the person, without the leading @. People outside this organization become outside collaborators. */\n\tusername?: string\n\tuser_id?: string\n\t/** A profile id from profileList. Every parent profile must already hold the preset on this package; the profile never gets more than the person it acts for. */\n\tprofile_id?: string\n\t/** true: everyone in this organization (current and future members). */\n\teveryone?: boolean\n\tpreset?: \"read\" | \"use\" | \"contribute\" | \"manage\"\n\t/** Advanced grant: package permissions (package:read, package:execute, package:write, package:publish, package:delete, package:manage_access). Do not combine with preset. */\n\tpermissions?: Array<string>\n\t/** Owners only. true lets this person or team push, publish, and change the package even while it has unmappable credentials (publisher-supplied or shared with app visitors), so they could make its code use those credentials. false (the default) keeps changes owner-only while the package has them; running it is unaffected. Omit to keep the grant's current choice. Not available for everyone-in-org or profile grants. */\n\tallow_changes_despite_unmappable_credentials?: boolean\n}",
 					"outputTypeDefinition": "type PackageCollaboratorSetOutput = {\n\tpackage: {\n\tid: string\n\tkody_id: string\n\tname: string\n}\n\tcollaborator: {\n\tgrant_id: string\n\tsubject_type: \"user\" | \"team\" | \"org\" | \"profile\"\n\tsubject_id: string\n\t/** org: everyone in this org, resolved live (current and future members). team: a team in this org. member: an org member. outside: holds this grant without membership (granted elsewhere). profile: an agent profile (ADR 0092), capped at run time by its parents and the person it acts for. */\n\tkind: \"org\" | \"team\" | \"member\" | \"outside\" | \"profile\"\n\tusername: string | null\n\tdisplay_name: string | null\n\tteam_slug: string | null\n\tteam_name: string | null\n\t/** The profile name, for a profile collaborator. */\n\tprofile_name: string | null\n\t/** For a profile collaborator: false once it or a parent is revoked or expired, so the grant no longer reaches anything. */\n\tprofile_active: boolean | null\n\t/** Null for an advanced grant; see permissions. */\n\tpreset: \"read\" | \"use\" | \"contribute\" | \"manage\" | null\n\tpermissions: Array<string>\n\tcreated_at: string\n\t/** True when an org Owner let this collaborator change or publish the package even while it has unmappable credentials. */\n\tallow_changes_despite_unmappable_credentials: boolean\n\t/** Set while the package has unmappable credentials and this grant can change or publish it. */\n\tunmappable_credential_warning: string | null\n}\n\t/** Share-time warnings, e.g. the package has unmappable credentials this collaborator could make its code use. The grant was still saved. */\n\twarnings: Array<string>\n}"
 				},
 				{
@@ -2671,7 +2676,7 @@ export const capabilityManifest = {
 		},
 		{
 			"name": "account",
-			"description": "Self-service account export, backup, migration, entitlement usage, daily usage trends, package credit attribution, and the current-state waiting queue (secrets never exported).",
+			"description": "Self-service account export, backup, migration, entitlement usage, daily usage trends, package credit attribution, and the current-state waiting queue, and Pro checkout links a person opens to pay (secrets never exported).",
 			"keywords": [
 				"account",
 				"export",
@@ -2683,6 +2688,9 @@ export const capabilityManifest = {
 				"by package",
 				"attribution",
 				"quota",
+				"billing",
+				"checkout",
+				"coupon",
 				"waiting",
 				"approvals",
 				"blockers",
@@ -3326,7 +3334,7 @@ export const capabilityManifest = {
 				{
 					"name": "usageByPackageGet",
 					"domain": "account",
-					"description": "Read the current UTC month past-include credit attribution for the org this connection is bound to (personal or team) by package (Where it went): Worker compute and Rows read credits only — not execute, jobs, or package exports. Optional packageId returns that package’s slice of the same period breakdown. Another org’s internal app that this org’s people visited shows up named as shared by its owner (this org paid for that metered work); in a publisher’s Visitors list, visitors from other orgs are flagged billedToVisitorOrg with no credits charged here. adHocConnections splits Ad hoc worker starts by connection so you can see which agent or token runs the most fresh code.",
+					"description": "Read the current UTC month credit attribution (credits beyond the included amount) for the org this connection is bound to (personal or team) by package (Where it went): Worker compute and Rows read credits only (not execute, jobs, or package exports). Optional packageId returns that package’s slice of the same period breakdown. Another org’s internal app that this org’s people visited shows up named as shared by its owner (this org paid for that metered work); in a publisher’s Visitors list, visitors from other orgs are flagged billedToVisitorOrg with no credits charged here. adHocConnections splits Ad hoc worker starts by connection so you can see which agent or token runs the most fresh code.",
 					"keywords": [
 						"account",
 						"usage",
@@ -3656,6 +3664,10 @@ export const capabilityManifest = {
 												"enablement-paused",
 												"secret-expired",
 												"publish-lock",
+												"publish-held",
+												"package-merge-requests",
+												"app-runs-as",
+												"app-call-denied",
 												"email-change",
 												"entitlement",
 												"error-rate",
@@ -3663,7 +3675,8 @@ export const capabilityManifest = {
 												"first-use",
 												"context-elevation",
 												"context-misconfigured",
-												"context-open-shell"
+												"context-open-shell",
+												"session-analytics-choice"
 											]
 										},
 										"title": {
@@ -3713,7 +3726,239 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type WaitingSummaryInput = Record<string, never>",
-					"outputTypeDefinition": "type WaitingSummaryOutput = {\n\tcount: number\n\twaiting_url: string\n\titems: Array<{\n\tid: string\n\tkind: \"verify-email\" | \"mcp-server\" | \"integration-auth\" | \"enablement-paused\" | \"secret-expired\" | \"publish-lock\" | \"email-change\" | \"entitlement\" | \"error-rate\" | \"onboarding\" | \"first-use\" | \"context-elevation\" | \"context-misconfigured\" | \"context-open-shell\"\n\ttitle: string\n\twhy: string\n\twho: \"you\"\n\tdo_label: string\n\thref: string\n\tseverity: \"block\" | \"degraded\" | \"setup\"\n}>\n}"
+					"outputTypeDefinition": "type WaitingSummaryOutput = {\n\tcount: number\n\twaiting_url: string\n\titems: Array<{\n\tid: string\n\tkind: \"verify-email\" | \"mcp-server\" | \"integration-auth\" | \"enablement-paused\" | \"secret-expired\" | \"publish-lock\" | \"publish-held\" | \"package-merge-requests\" | \"app-runs-as\" | \"app-call-denied\" | \"email-change\" | \"entitlement\" | \"error-rate\" | \"onboarding\" | \"first-use\" | \"context-elevation\" | \"context-misconfigured\" | \"context-open-shell\" | \"session-analytics-choice\"\n\ttitle: string\n\twhy: string\n\twho: \"you\"\n\tdo_label: string\n\thref: string\n\tseverity: \"block\" | \"degraded\" | \"setup\"\n}>\n}"
+				},
+				{
+					"name": "billingCheckoutLink",
+					"domain": "account",
+					"description": "Get a checkout link a person opens to upgrade an organization to Pro (start checkout, subscribe, apply a coupon or sale discount). Returns a kody.codes URL, never a payment page: hand it to the person. When they open it, Kody checks they are signed in and can manage billing for the organization, applies any running sale price they qualify for, and sends them to Stripe to pay. You cannot pay for them, and nothing is charged until they finish. Returns ok: false with a plain reason when checkout does not apply (already on a paid plan, no billing access, unknown organization, invalid plan or interval). An organization that already has a paid plan cannot use a promo: give the person `billingManageLink` instead. A new organization from `orgCreate` needs a connection to that organization first. `offer` says whether a running sale price will apply; when it will not, the link still works at the regular price.",
+					"keywords": [
+						"billing",
+						"checkout",
+						"checkout link",
+						"upgrade",
+						"subscribe",
+						"pro",
+						"plan",
+						"coupon",
+						"promo",
+						"discount",
+						"sale",
+						"pay",
+						"purchase"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"org": {
+								"description": "Handle of the organization to upgrade, with or without @. Defaults to the organization this connection works for, and must be that organization.",
+								"type": "string"
+							},
+							"plan": {
+								"description": "The plan to buy. Only \"pro\" is sold at checkout (default).",
+								"type": "string"
+							},
+							"interval": {
+								"description": "\"month\" (default) or \"year\". A promo code passed here is treated as `promoCode`.",
+								"type": "string"
+							},
+							"promoCode": {
+								"description": "Optional. A sale code the person has. It picks the billing interval that code is for. A running sale price applies with or without it. A code that cannot be used is left out and picks no interval: the link still works.",
+								"type": "string"
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"oneOf": [
+							{
+								"type": "object",
+								"properties": {
+									"ok": {
+										"type": "boolean",
+										"const": true
+									},
+									"url": {
+										"type": "string",
+										"description": "The kody.codes link to give the person. It does not expire and is safe to forward: every check runs again for whoever opens it."
+									},
+									"org": {
+										"type": "string"
+									},
+									"plan": {
+										"type": "string",
+										"const": "pro"
+									},
+									"interval": {
+										"type": "string",
+										"enum": [
+											"month",
+											"year"
+										]
+									},
+									"offer": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"applies": {
+														"type": "boolean"
+													},
+													"message": {
+														"type": "string",
+														"description": "The sale price the person will get, or why the sale price will not apply to them."
+													}
+												},
+												"required": [
+													"applies",
+													"message"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "null"
+											}
+										],
+										"description": "A running sale, or null when there is none."
+									},
+									"note": {
+										"description": "Present when the promo code you passed could not be applied. The link still works.",
+										"type": "string"
+									},
+									"message": {
+										"type": "string",
+										"description": "What to tell the person."
+									}
+								},
+								"required": [
+									"ok",
+									"url",
+									"org",
+									"plan",
+									"interval",
+									"offer",
+									"message"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"ok": {
+										"type": "boolean",
+										"const": false
+									},
+									"reason": {
+										"type": "string",
+										"description": "Why checkout does not apply, in plain words."
+									}
+								},
+								"required": [
+									"ok",
+									"reason"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type BillingCheckoutLinkInput = {\n\t/** Handle of the organization to upgrade, with or without @. Defaults to the organization this connection works for, and must be that organization. */\n\torg?: string\n\t/** The plan to buy. Only \"pro\" is sold at checkout (default). */\n\tplan?: string\n\t/** \"month\" (default) or \"year\". A promo code passed here is treated as `promoCode`. */\n\tinterval?: string\n\t/** Optional. A sale code the person has. It picks the billing interval that code is for. A running sale price applies with or without it. A code that cannot be used is left out and picks no interval: the link still works. */\n\tpromoCode?: string\n}",
+					"outputTypeDefinition": "type BillingCheckoutLinkOutput = {\n\tok: true\n\t/** The kody.codes link to give the person. It does not expire and is safe to forward: every check runs again for whoever opens it. */\n\turl: string\n\torg: string\n\tplan: \"pro\"\n\tinterval: \"month\" | \"year\"\n\t/** A running sale, or null when there is none. */\n\toffer: {\n\tapplies: boolean\n\t/** The sale price the person will get, or why the sale price will not apply to them. */\n\tmessage: string\n} | null\n\t/** Present when the promo code you passed could not be applied. The link still works. */\n\tnote?: string\n\t/** What to tell the person. */\n\tmessage: string\n} | {\n\tok: false\n\t/** Why checkout does not apply, in plain words. */\n\treason: string\n}"
+				},
+				{
+					"name": "billingManageLink",
+					"domain": "account",
+					"description": "Get the link to an organization's billing page, where a person changes or cancels a paid plan (manage a subscription, switch from a retired plan to current Pro, update billing). Returns a kody.codes URL to hand to the person. It starts no checkout and applies no promo: promos are for new subscriptions only, so use `billingCheckoutLink` for an organization on the Free plan. Returns ok: false with a plain reason when the caller cannot manage billing for the organization.",
+					"keywords": [
+						"billing",
+						"billing page",
+						"manage billing",
+						"manage subscription",
+						"subscription",
+						"change plan",
+						"switch plan",
+						"legacy plan",
+						"cancel",
+						"pro"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"org": {
+								"description": "Handle of the organization, with or without @. Defaults to the organization this connection works for, and must be that organization.",
+								"type": "string"
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"oneOf": [
+							{
+								"type": "object",
+								"properties": {
+									"ok": {
+										"type": "boolean",
+										"const": true
+									},
+									"url": {
+										"type": "string",
+										"description": "The organization's billing page on kody.codes."
+									},
+									"org": {
+										"type": "string"
+									},
+									"message": {
+										"type": "string",
+										"description": "What to tell the person."
+									}
+								},
+								"required": [
+									"ok",
+									"url",
+									"org",
+									"message"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"ok": {
+										"type": "boolean",
+										"const": false
+									},
+									"reason": {
+										"type": "string",
+										"description": "Why there is no link for this caller, in plain words."
+									}
+								},
+								"required": [
+									"ok",
+									"reason"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type BillingManageLinkInput = {\n\t/** Handle of the organization, with or without @. Defaults to the organization this connection works for, and must be that organization. */\n\torg?: string\n}",
+					"outputTypeDefinition": "type BillingManageLinkOutput = {\n\tok: true\n\t/** The organization's billing page on kody.codes. */\n\turl: string\n\torg: string\n\t/** What to tell the person. */\n\tmessage: string\n} | {\n\tok: false\n\t/** Why there is no link for this caller, in plain words. */\n\treason: string\n}"
 				},
 				{
 					"name": "guestClaimStart",
@@ -5488,7 +5733,7 @@ export const capabilityManifest = {
 							},
 							"includeSignature": {
 								"default": false,
-								"description": "Also list webhooks that declare an HMAC signature scheme. Totals always count them.",
+								"description": "Also list webhooks that declare an HMAC or oidc-jwt signature scheme. Totals always count them.",
 								"type": "boolean"
 							}
 						},
@@ -5535,6 +5780,11 @@ export const capabilityManifest = {
 										"minimum": 0,
 										"maximum": 9007199254740991
 									},
+									"oidc_jwt": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
 									"undeclared": {
 										"type": "integer",
 										"minimum": 0,
@@ -5560,6 +5810,7 @@ export const capabilityManifest = {
 									"implicit_url_secret",
 									"url_secret",
 									"signature",
+									"oidc_jwt",
 									"undeclared",
 									"manifest_unavailable",
 									"implicitUrlSecretOwners",
@@ -5605,6 +5856,7 @@ export const capabilityManifest = {
 												"implicit_url_secret",
 												"url_secret",
 												"signature",
+												"oidc_jwt",
 												"undeclared",
 												"manifest_unavailable"
 											]
@@ -5682,8 +5934,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminWebhookVerificationScanInput = {\n\t/** ISO 8601 lower bound for counting successful deliveries. Defaults to 30 days ago (RunLog retention). */\n\tsince?: string\n\t/** Also scan disabled (but undeleted) webhook URLs. Ingress 404s them until re-enabled. */\n\tincludeDisabled?: boolean\n\t/** Also list webhooks that declare an HMAC signature scheme. Totals always count them. */\n\tincludeSignature?: boolean\n}",
-					"outputTypeDefinition": "type AdminWebhookVerificationScanOutput = {\n\tsince: string\n\tendpointsScanned: number\n\t/** Owners whose RunLog could not be read. */\n\townersFailed: Array<string>\n\t/** True when a RunLog page cap cut an owner delivery count short. */\n\ttruncated: boolean\n\ttotals: {\n\timplicit_url_secret: number\n\turl_secret: number\n\tsignature: number\n\tundeclared: number\n\tmanifest_unavailable: number\n\timplicitUrlSecretOwners: number\n\timplicitUrlSecretDelivered: number\n}\n\tendpoints: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\tpackageKodyId: string | null\n\twebhookName: string\n\tenabled: boolean\n\tstatus: \"implicit_url_secret\" | \"url_secret\" | \"signature\" | \"undeclared\" | \"manifest_unavailable\"\n\tverification: {\n\ttype: string\n\theader: string | null\n\tsecretName: string | null\n} | null\n\t/** Successful deliveries since `since`. */\n\tdelivered: number\n\tlastDeliveredAt: string | null\n}>\n}"
+					"inputTypeDefinition": "type AdminWebhookVerificationScanInput = {\n\t/** ISO 8601 lower bound for counting successful deliveries. Defaults to 30 days ago (RunLog retention). */\n\tsince?: string\n\t/** Also scan disabled (but undeleted) webhook URLs. Ingress 404s them until re-enabled. */\n\tincludeDisabled?: boolean\n\t/** Also list webhooks that declare an HMAC or oidc-jwt signature scheme. Totals always count them. */\n\tincludeSignature?: boolean\n}",
+					"outputTypeDefinition": "type AdminWebhookVerificationScanOutput = {\n\tsince: string\n\tendpointsScanned: number\n\t/** Owners whose RunLog could not be read. */\n\townersFailed: Array<string>\n\t/** True when a RunLog page cap cut an owner delivery count short. */\n\ttruncated: boolean\n\ttotals: {\n\timplicit_url_secret: number\n\turl_secret: number\n\tsignature: number\n\toidc_jwt: number\n\tundeclared: number\n\tmanifest_unavailable: number\n\timplicitUrlSecretOwners: number\n\timplicitUrlSecretDelivered: number\n}\n\tendpoints: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\tpackageKodyId: string | null\n\twebhookName: string\n\tenabled: boolean\n\tstatus: \"implicit_url_secret\" | \"url_secret\" | \"signature\" | \"oidc_jwt\" | \"undeclared\" | \"manifest_unavailable\"\n\tverification: {\n\ttype: string\n\theader: string | null\n\tsecretName: string | null\n} | null\n\t/** Successful deliveries since `since`. */\n\tdelivered: number\n\tlastDeliveredAt: string | null\n}>\n}"
 				},
 				{
 					"name": "adminUserCreate",
@@ -8819,6 +9071,49 @@ export const capabilityManifest = {
 														"modulesTruncated": {
 															"type": "boolean"
 														},
+														"wasmModules": {
+															"type": "array",
+															"items": {
+																"type": "object",
+																"properties": {
+																	"sha256": {
+																		"type": "string"
+																	},
+																	"byteSize": {
+																		"type": "number"
+																	},
+																	"storage": {
+																		"type": "string",
+																		"enum": [
+																			"inline",
+																			"r2",
+																			"artifact"
+																		]
+																	},
+																	"imports": {
+																		"type": "array",
+																		"items": {
+																			"type": "string"
+																		}
+																	},
+																	"exports": {
+																		"type": "array",
+																		"items": {
+																			"type": "string"
+																		}
+																	}
+																},
+																"required": [
+																	"sha256",
+																	"byteSize",
+																	"storage",
+																	"imports",
+																	"exports"
+																],
+																"additionalProperties": false
+															},
+															"description": "Distinct Wasm binaries the modules point at, with size, storage, and import/export names (never bytes)."
+														},
 														"sizeBytes": {
 															"type": [
 																"number",
@@ -8859,6 +9154,7 @@ export const capabilityManifest = {
 														"bundleSha256",
 														"moduleCount",
 														"modulesTruncated",
+														"wasmModules",
 														"sizeBytes",
 														"modules"
 													],
@@ -8978,6 +9274,49 @@ export const capabilityManifest = {
 														"modulesTruncated": {
 															"type": "boolean"
 														},
+														"wasmModules": {
+															"type": "array",
+															"items": {
+																"type": "object",
+																"properties": {
+																	"sha256": {
+																		"type": "string"
+																	},
+																	"byteSize": {
+																		"type": "number"
+																	},
+																	"storage": {
+																		"type": "string",
+																		"enum": [
+																			"inline",
+																			"r2",
+																			"artifact"
+																		]
+																	},
+																	"imports": {
+																		"type": "array",
+																		"items": {
+																			"type": "string"
+																		}
+																	},
+																	"exports": {
+																		"type": "array",
+																		"items": {
+																			"type": "string"
+																		}
+																	}
+																},
+																"required": [
+																	"sha256",
+																	"byteSize",
+																	"storage",
+																	"imports",
+																	"exports"
+																],
+																"additionalProperties": false
+															},
+															"description": "Distinct Wasm binaries the modules point at, with size, storage, and import/export names (never bytes)."
+														},
 														"sizeBytes": {
 															"type": [
 																"number",
@@ -9018,6 +9357,7 @@ export const capabilityManifest = {
 														"bundleSha256",
 														"moduleCount",
 														"modulesTruncated",
+														"wasmModules",
 														"sizeBytes",
 														"modules"
 													],
@@ -9170,6 +9510,49 @@ export const capabilityManifest = {
 														"modulesTruncated": {
 															"type": "boolean"
 														},
+														"wasmModules": {
+															"type": "array",
+															"items": {
+																"type": "object",
+																"properties": {
+																	"sha256": {
+																		"type": "string"
+																	},
+																	"byteSize": {
+																		"type": "number"
+																	},
+																	"storage": {
+																		"type": "string",
+																		"enum": [
+																			"inline",
+																			"r2",
+																			"artifact"
+																		]
+																	},
+																	"imports": {
+																		"type": "array",
+																		"items": {
+																			"type": "string"
+																		}
+																	},
+																	"exports": {
+																		"type": "array",
+																		"items": {
+																			"type": "string"
+																		}
+																	}
+																},
+																"required": [
+																	"sha256",
+																	"byteSize",
+																	"storage",
+																	"imports",
+																	"exports"
+																],
+																"additionalProperties": false
+															},
+															"description": "Distinct Wasm binaries the modules point at, with size, storage, and import/export names (never bytes)."
+														},
 														"sizeBytes": {
 															"type": [
 																"number",
@@ -9191,6 +9574,7 @@ export const capabilityManifest = {
 														"bundleSha256",
 														"moduleCount",
 														"modulesTruncated",
+														"wasmModules",
 														"sizeBytes"
 													],
 													"additionalProperties": false
@@ -9300,7 +9684,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminPackageArtifactEvidenceInput = {\n\t/** Saved package id (UUID) of any owner. */\n\tpackageId?: string\n\t/** Scoped package name, @owner/name. */\n\tpackageName?: string\n\t/** Targets per page (default 10, max 20). */\n\tlimit?: number\n\t/** page.nextCursor from the previous page. Refused when the package state changed between pages; restart without a cursor. */\n\tcursor?: string\n}",
-					"outputTypeDefinition": "type AdminPackageArtifactEvidenceOutput = {\n\tpackage: {\n\tpackageId: string\n\tname: string\n\townerId: string\n\tsourceId: string\n}\n\tsource: {\n\tpublishedCommit: string | null\n\tservingCommit: string | null\n\tservingArtifactCommit: string | null\n} | null\n\tmanifest: {\n\t/** Declared targets come from the KV manifest snapshot only (never recovered or written on read). snapshot_missing and unavailable fall back to identity rows and jobs. */\n\tstatus: \"loaded\" | \"snapshot_missing\" | \"unavailable\"\n\t/** Commit the declared targets were read from (the serving commit). */\n\tcommit: string | null\n}\n\ttargets: Array<{\n\tkey: string\n\tkind: \"app\" | \"app-client\" | \"importable-module\" | \"job\" | \"module\"\n\tartifactName: string | null\n\tentryPoint: string | null\n\t/** Declared by the serving-commit manifest. */\n\tdeclared: boolean\n\t/** Which source pointer the runtime reader passes. */\n\tselector: \"serving_commit\" | \"serving_artifact_commit\"\n\t/** Newest-build identity row (published_bundle_artifacts). */\n\tidentityRow: {\n\tbuiltFromCommit: string\n\tbuiltFromCommitValid: boolean\n\tupdatedAt: string\n} | null\n\t/** Payload a runtime reader selects for this target. */\n\tselected: {\n\t/** Commit this KV key is keyed by. */\n\tcommit: string | null\n\t/** KV key the reader reads. Null when the stored identity-row key is not the derived commit-keyed form (kvKeyDerived false). */\n\tkvKey: string | null\n\tkvKeyDerived: boolean\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmalformedReason: \"invalid_json\" | \"not_object\" | \"unsupported_version\" | \"invalid_modules\" | null\n\t/** Identity fields the payload disagrees on (names only). */\n\tidentityMismatchFields: Array<string>\n\t/** publishedCommit embedded in the payload, when it is a commit SHA. */\n\tembeddedCommit: string | null\n\tembeddedCommitMatches: boolean | null\n\tmainModule: string | null\n\tmainModuleSha256: string | null\n\t/** SHA-256 over the main module name and sorted module path/hash pairs. */\n\tbundleSha256: string | null\n\tmoduleCount: number | null\n\tmodulesTruncated: boolean\n\tsizeBytes: number | null\n\tmodules: Array<{\n\tpath: string\n\tsha256: string\n}>\n} | null\n\t/** Stored bytes runtime serves: the app publish-time worker template (read first), the identity-row path, or none. */\n\tservedFrom: \"template\" | \"identity_row\" | \"none\"\n\truntimeLoads: boolean\n\t/** App only: publish-time worker template payload. */\n\ttemplate: {\n\t/** Commit this KV key is keyed by. */\n\tcommit: string | null\n\t/** KV key the reader reads. Null when the stored identity-row key is not the derived commit-keyed form (kvKeyDerived false). */\n\tkvKey: string | null\n\tkvKeyDerived: boolean\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmalformedReason: \"invalid_json\" | \"not_object\" | \"unsupported_version\" | \"invalid_modules\" | null\n\t/** Identity fields the payload disagrees on (names only). */\n\tidentityMismatchFields: Array<string>\n\t/** publishedCommit embedded in the payload, when it is a commit SHA. */\n\tembeddedCommit: string | null\n\tembeddedCommitMatches: boolean | null\n\tmainModule: string | null\n\tmainModuleSha256: string | null\n\t/** SHA-256 over the main module name and sorted module path/hash pairs. */\n\tbundleSha256: string | null\n\tmoduleCount: number | null\n\tmodulesTruncated: boolean\n\tsizeBytes: number | null\n\tmodules: Array<{\n\tpath: string\n\tsha256: string\n}>\n} | null\n\t/** App client only: template client pointer (picks the client module URL; bytes still come from selected). */\n\tclientPointer: {\n\tkvKey: string\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmainModule: string | null\n\tmatchesSelectedMainModule: boolean | null\n} | null\n\t/** Payload at the newest identity row commit, only when it differs from the selected commit. */\n\tnewestRow: {\n\t/** Commit this KV key is keyed by. */\n\tcommit: string | null\n\t/** KV key the reader reads. Null when the stored identity-row key is not the derived commit-keyed form (kvKeyDerived false). */\n\tkvKey: string | null\n\tkvKeyDerived: boolean\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmalformedReason: \"invalid_json\" | \"not_object\" | \"unsupported_version\" | \"invalid_modules\" | null\n\t/** Identity fields the payload disagrees on (names only). */\n\tidentityMismatchFields: Array<string>\n\t/** publishedCommit embedded in the payload, when it is a commit SHA. */\n\tembeddedCommit: string | null\n\tembeddedCommitMatches: boolean | null\n\tmainModule: string | null\n\tmainModuleSha256: string | null\n\t/** SHA-256 over the main module name and sorted module path/hash pairs. */\n\tbundleSha256: string | null\n\tmoduleCount: number | null\n\tmodulesTruncated: boolean\n\tsizeBytes: number | null\n} | null\n\tselectedMatchesNewestRowBytes: boolean | null\n\tjobs: Array<{\n\tjobId: string\n\tenabled: boolean\n\trecordedCommit: string | null\n}>\n}>\n\tpage: {\n\ttotal: number\n\toffset: number\n\tlimit: number\n\treturned: number\n\tnextCursor: string | null\n\tstateFingerprint: string\n}\n}"
+					"outputTypeDefinition": "type AdminPackageArtifactEvidenceOutput = {\n\tpackage: {\n\tpackageId: string\n\tname: string\n\townerId: string\n\tsourceId: string\n}\n\tsource: {\n\tpublishedCommit: string | null\n\tservingCommit: string | null\n\tservingArtifactCommit: string | null\n} | null\n\tmanifest: {\n\t/** Declared targets come from the KV manifest snapshot only (never recovered or written on read). snapshot_missing and unavailable fall back to identity rows and jobs. */\n\tstatus: \"loaded\" | \"snapshot_missing\" | \"unavailable\"\n\t/** Commit the declared targets were read from (the serving commit). */\n\tcommit: string | null\n}\n\ttargets: Array<{\n\tkey: string\n\tkind: \"app\" | \"app-client\" | \"importable-module\" | \"job\" | \"module\"\n\tartifactName: string | null\n\tentryPoint: string | null\n\t/** Declared by the serving-commit manifest. */\n\tdeclared: boolean\n\t/** Which source pointer the runtime reader passes. */\n\tselector: \"serving_commit\" | \"serving_artifact_commit\"\n\t/** Newest-build identity row (published_bundle_artifacts). */\n\tidentityRow: {\n\tbuiltFromCommit: string\n\tbuiltFromCommitValid: boolean\n\tupdatedAt: string\n} | null\n\t/** Payload a runtime reader selects for this target. */\n\tselected: {\n\t/** Commit this KV key is keyed by. */\n\tcommit: string | null\n\t/** KV key the reader reads. Null when the stored identity-row key is not the derived commit-keyed form (kvKeyDerived false). */\n\tkvKey: string | null\n\tkvKeyDerived: boolean\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmalformedReason: \"invalid_json\" | \"not_object\" | \"unsupported_version\" | \"invalid_modules\" | null\n\t/** Identity fields the payload disagrees on (names only). */\n\tidentityMismatchFields: Array<string>\n\t/** publishedCommit embedded in the payload, when it is a commit SHA. */\n\tembeddedCommit: string | null\n\tembeddedCommitMatches: boolean | null\n\tmainModule: string | null\n\tmainModuleSha256: string | null\n\t/** SHA-256 over the main module name and sorted module path/hash pairs. */\n\tbundleSha256: string | null\n\tmoduleCount: number | null\n\tmodulesTruncated: boolean\n\t/** Distinct Wasm binaries the modules point at, with size, storage, and import/export names (never bytes). */\n\twasmModules: Array<{\n\tsha256: string\n\tbyteSize: number\n\tstorage: \"inline\" | \"r2\" | \"artifact\"\n\timports: Array<string>\n\texports: Array<string>\n}>\n\tsizeBytes: number | null\n\tmodules: Array<{\n\tpath: string\n\tsha256: string\n}>\n} | null\n\t/** Stored bytes runtime serves: the app publish-time worker template (read first), the identity-row path, or none. */\n\tservedFrom: \"template\" | \"identity_row\" | \"none\"\n\truntimeLoads: boolean\n\t/** App only: publish-time worker template payload. */\n\ttemplate: {\n\t/** Commit this KV key is keyed by. */\n\tcommit: string | null\n\t/** KV key the reader reads. Null when the stored identity-row key is not the derived commit-keyed form (kvKeyDerived false). */\n\tkvKey: string | null\n\tkvKeyDerived: boolean\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmalformedReason: \"invalid_json\" | \"not_object\" | \"unsupported_version\" | \"invalid_modules\" | null\n\t/** Identity fields the payload disagrees on (names only). */\n\tidentityMismatchFields: Array<string>\n\t/** publishedCommit embedded in the payload, when it is a commit SHA. */\n\tembeddedCommit: string | null\n\tembeddedCommitMatches: boolean | null\n\tmainModule: string | null\n\tmainModuleSha256: string | null\n\t/** SHA-256 over the main module name and sorted module path/hash pairs. */\n\tbundleSha256: string | null\n\tmoduleCount: number | null\n\tmodulesTruncated: boolean\n\t/** Distinct Wasm binaries the modules point at, with size, storage, and import/export names (never bytes). */\n\twasmModules: Array<{\n\tsha256: string\n\tbyteSize: number\n\tstorage: \"inline\" | \"r2\" | \"artifact\"\n\timports: Array<string>\n\texports: Array<string>\n}>\n\tsizeBytes: number | null\n\tmodules: Array<{\n\tpath: string\n\tsha256: string\n}>\n} | null\n\t/** App client only: template client pointer (picks the client module URL; bytes still come from selected). */\n\tclientPointer: {\n\tkvKey: string\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmainModule: string | null\n\tmatchesSelectedMainModule: boolean | null\n} | null\n\t/** Payload at the newest identity row commit, only when it differs from the selected commit. */\n\tnewestRow: {\n\t/** Commit this KV key is keyed by. */\n\tcommit: string | null\n\t/** KV key the reader reads. Null when the stored identity-row key is not the derived commit-keyed form (kvKeyDerived false). */\n\tkvKey: string | null\n\tkvKeyDerived: boolean\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmalformedReason: \"invalid_json\" | \"not_object\" | \"unsupported_version\" | \"invalid_modules\" | null\n\t/** Identity fields the payload disagrees on (names only). */\n\tidentityMismatchFields: Array<string>\n\t/** publishedCommit embedded in the payload, when it is a commit SHA. */\n\tembeddedCommit: string | null\n\tembeddedCommitMatches: boolean | null\n\tmainModule: string | null\n\tmainModuleSha256: string | null\n\t/** SHA-256 over the main module name and sorted module path/hash pairs. */\n\tbundleSha256: string | null\n\tmoduleCount: number | null\n\tmodulesTruncated: boolean\n\t/** Distinct Wasm binaries the modules point at, with size, storage, and import/export names (never bytes). */\n\twasmModules: Array<{\n\tsha256: string\n\tbyteSize: number\n\tstorage: \"inline\" | \"r2\" | \"artifact\"\n\timports: Array<string>\n\texports: Array<string>\n}>\n\tsizeBytes: number | null\n} | null\n\tselectedMatchesNewestRowBytes: boolean | null\n\tjobs: Array<{\n\tjobId: string\n\tenabled: boolean\n\trecordedCommit: string | null\n}>\n}>\n\tpage: {\n\ttotal: number\n\toffset: number\n\tlimit: number\n\treturned: number\n\tnextCursor: string | null\n\tstateFingerprint: string\n}\n}"
 				},
 				{
 					"name": "adminPackageJobAttributionRepair",
@@ -10903,9 +11287,10 @@ export const capabilityManifest = {
 												"purged",
 												"failed",
 												"skipped_claim",
+												"skipped_sole_owner",
 												"would_claim"
 											],
-											"description": "purged: deleted and audited. failed: deleteUserAccount threw (see error/warnings); an audit row unverified_account_purge_failed was written. skipped_claim: the row was verified, linked, or fenced between select and claim. would_claim: dry-run candidate."
+											"description": "purged: deleted and audited. failed: deleteUserAccount threw (see error/warnings); an audit row unverified_account_purge_failed was written. skipped_claim: the row was verified, linked, or fenced between select and claim. skipped_sole_owner: the person is the only Owner of an organization that still has other members, so nothing was changed and an audit row unverified_account_purge_skipped was written. would_claim: dry-run candidate. A dry run reports skipped_sole_owner without writing the audit row."
 										},
 										"error": {
 											"description": "Compact failure reason, `<ErrorClassName>: <first warning or message>` truncated to 200 characters.",
@@ -10939,7 +11324,140 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminUnverifiedAccountPurgeRunInput = {\n\t/** When true, only list the accounts the next purge pass would claim. No claims, no deletes, no per-account audit rows. */\n\tdryRun?: boolean\n\t/** Accounts to inspect in this pass (1-20, default 5). */\n\tbatchSize?: number\n}",
-					"outputTypeDefinition": "type AdminUnverifiedAccountPurgeRunOutput = {\n\tdryRun: boolean\n\tscanned: number\n\tpurged: number\n\tfailed: number\n\ttimeBudgetExhausted: boolean\n\toutcomes: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\t/** Whole days since the account was created. */\n\tageDays: number\n\t/** purged: deleted and audited. failed: deleteUserAccount threw (see error/warnings); an audit row unverified_account_purge_failed was written. skipped_claim: the row was verified, linked, or fenced between select and claim. would_claim: dry-run candidate. */\n\toutcome: \"purged\" | \"failed\" | \"skipped_claim\" | \"would_claim\"\n\t/** Compact failure reason, `<ErrorClassName>: <first warning or message>` truncated to 200 characters. */\n\terror?: string\n\t/** Inventory or cleanup warnings that caused the failure. */\n\twarnings?: Array<string>\n}>\n}"
+					"outputTypeDefinition": "type AdminUnverifiedAccountPurgeRunOutput = {\n\tdryRun: boolean\n\tscanned: number\n\tpurged: number\n\tfailed: number\n\ttimeBudgetExhausted: boolean\n\toutcomes: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\t/** Whole days since the account was created. */\n\tageDays: number\n\t/** purged: deleted and audited. failed: deleteUserAccount threw (see error/warnings); an audit row unverified_account_purge_failed was written. skipped_claim: the row was verified, linked, or fenced between select and claim. skipped_sole_owner: the person is the only Owner of an organization that still has other members, so nothing was changed and an audit row unverified_account_purge_skipped was written. would_claim: dry-run candidate. A dry run reports skipped_sole_owner without writing the audit row. */\n\toutcome: \"purged\" | \"failed\" | \"skipped_claim\" | \"skipped_sole_owner\" | \"would_claim\"\n\t/** Compact failure reason, `<ErrorClassName>: <first warning or message>` truncated to 200 characters. */\n\terror?: string\n\t/** Inventory or cleanup warnings that caused the failure. */\n\twarnings?: Array<string>\n}>\n}"
+				},
+				{
+					"name": "adminMemberlessTeamOrgsCleanup",
+					"domain": "admin",
+					"description": "Admin-only maintenance for live team organizations that have no live members (leftovers from account deletions that removed the last member without deleting the organization). Personal organizations and creator-less platform organizations are never matched. dryRun defaults to true and only lists them with a package count. With dryRun false, each listed organization is soft-deleted and then hard-purged immediately, packages included; this cannot be undone. Audited.",
+					"keywords": [
+						"admin",
+						"organization",
+						"team",
+						"memberless",
+						"orphan",
+						"cleanup",
+						"maintenance"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"dryRun": {
+								"description": "Defaults to true (list only). Set false to soft-delete and hard-purge the listed organizations.",
+								"type": "boolean"
+							},
+							"limit": {
+								"description": "Organizations to list or purge in this pass (default 25).",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 100
+							},
+							"org_ids": {
+								"description": "Optional organization ids to inspect. Ids that are not memberless team organizations are skipped.",
+								"minItems": 1,
+								"maxItems": 100,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1
+								}
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"dryRun": {
+								"type": "boolean"
+							},
+							"total": {
+								"type": "integer",
+								"minimum": -9007199254740991,
+								"maximum": 9007199254740991,
+								"description": "All memberless team organizations matching the request, before limit."
+							},
+							"orgs": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"org_id": {
+											"type": "string"
+										},
+										"slug": {
+											"type": "string"
+										},
+										"created_at": {
+											"type": "string"
+										},
+										"creator_deleted": {
+											"type": "boolean",
+											"description": "True when the creating person's account is gone."
+										},
+										"package_count": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 9007199254740991
+										}
+									},
+									"required": [
+										"org_id",
+										"slug",
+										"created_at",
+										"creator_deleted",
+										"package_count"
+									],
+									"additionalProperties": false
+								}
+							},
+							"purged_org_ids": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"failures": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"org_id": {
+											"type": "string"
+										},
+										"error": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"org_id",
+										"error"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"dryRun",
+							"total",
+							"orgs",
+							"purged_org_ids",
+							"failures"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminMemberlessTeamOrgsCleanupInput = {\n\t/** Defaults to true (list only). Set false to soft-delete and hard-purge the listed organizations. */\n\tdryRun?: boolean\n\t/** Organizations to list or purge in this pass (default 25). */\n\tlimit?: number\n\t/** Optional organization ids to inspect. Ids that are not memberless team organizations are skipped. */\n\torg_ids?: Array<string>\n}",
+					"outputTypeDefinition": "type AdminMemberlessTeamOrgsCleanupOutput = {\n\tdryRun: boolean\n\t/** All memberless team organizations matching the request, before limit. */\n\ttotal: number\n\torgs: Array<{\n\torg_id: string\n\tslug: string\n\tcreated_at: string\n\t/** True when the creating person's account is gone. */\n\tcreator_deleted: boolean\n\tpackage_count: number\n}>\n\tpurged_org_ids: Array<string>\n\tfailures: Array<{\n\torg_id: string\n\terror: string\n}>\n}"
 				},
 				{
 					"name": "adminSoftDeletePurgeRun",
@@ -12148,7 +12666,10 @@ export const capabilityManifest = {
 												"needs_manual",
 												"skipped_drift",
 												"skipped_unpublished",
+												"skipped_opted_out",
 												"applied",
+												"proposed",
+												"declined",
 												"reverted",
 												"failed"
 											]
@@ -12188,6 +12709,12 @@ export const capabilityManifest = {
 											]
 										},
 										"afterCommit": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"proposedCommit": {
 											"type": [
 												"string",
 												"null"
@@ -12261,7 +12788,10 @@ export const capabilityManifest = {
 										"needs_manual",
 										"skipped_drift",
 										"skipped_unpublished",
+										"skipped_opted_out",
 										"applied",
+										"proposed",
+										"declined",
 										"reverted",
 										"failed"
 									]
@@ -12276,7 +12806,34 @@ export const capabilityManifest = {
 								"type": "integer",
 								"exclusiveMinimum": 0,
 								"maximum": 9007199254740991,
-								"description": "Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit."
+								"description": "Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished."
+							},
+							"runSummary": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string",
+									"enum": [
+										"detected",
+										"clean",
+										"dry_run_ok",
+										"dry_run_new_failures",
+										"needs_manual",
+										"skipped_drift",
+										"skipped_unpublished",
+										"skipped_opted_out",
+										"applied",
+										"proposed",
+										"declined",
+										"reverted",
+										"failed"
+									]
+								},
+								"additionalProperties": {
+									"type": "integer",
+									"minimum": 0,
+									"maximum": 9007199254740991
+								},
+								"description": "Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried."
 							},
 							"nextStep": {
 								"type": "string",
@@ -12291,12 +12848,13 @@ export const capabilityManifest = {
 							"nextCursor",
 							"summary",
 							"limit",
+							"runSummary",
 							"nextStep"
 						],
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminPackageCodemodScanInput = {\n\t/** Registered package codemod id. */\n\tcodemodId: string\n\t/** Optional saved package ids to limit the run (same as filters.packageIds). A continuation inherits the run's ids; different ids are rejected, so omit runId and cursor to start a new run for other packages. */\n\tpackageIds?: Array<string>\n\t/** Existing run id to continue; required with cursor when paging. */\n\trunId?: string\n\t/** Opaque pagination cursor from a previous nextCursor value. */\n\tcursor?: string\n\t/** Max packages to process in this step. Scan: default 20, max 50. Dry-run, apply, and revert are check-heavy: default 5, max 10 (higher values are clamped). One apply/dry-run/revert page per execute or workflow sandbox. */\n\tlimit?: number\n\t/** Optional fleet filters for canary or partial runs. */\n\tfilters?: {\n\t/** Optional user ids to canary or limit a fleet run. */\n\tuserIds?: Array<string>\n\t/** Optional saved package ids to limit a fleet run. */\n\tpackageIds?: Array<string>\n\t/** Optional saved package ids to record as needs_manual (operator excluded) instead of processing. */\n\texcludePackageIds?: Array<string>\n\t/** Keep the run to packages the credential-need enforcement can reach: team-org packages, personal-org packages in an org that grants access, unadopted community forks, and internet-visible packages. */\n\tscope?: \"credential-need-enforcement\"\n}\n}",
-					"outputTypeDefinition": "type AdminPackageCodemodScanOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"applied\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. */\n\tlimit: number\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
+					"outputTypeDefinition": "type AdminPackageCodemodScanOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"skipped_opted_out\" | \"applied\" | \"proposed\" | \"declined\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tproposedCommit?: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished. */\n\tlimit: number\n\t/** Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried. */\n\trunSummary: Record<string, number>\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
 				},
 				{
 					"name": "adminPackageCodemodDryRun",
@@ -12442,7 +13000,10 @@ export const capabilityManifest = {
 												"needs_manual",
 												"skipped_drift",
 												"skipped_unpublished",
+												"skipped_opted_out",
 												"applied",
+												"proposed",
+												"declined",
 												"reverted",
 												"failed"
 											]
@@ -12482,6 +13043,12 @@ export const capabilityManifest = {
 											]
 										},
 										"afterCommit": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"proposedCommit": {
 											"type": [
 												"string",
 												"null"
@@ -12555,7 +13122,10 @@ export const capabilityManifest = {
 										"needs_manual",
 										"skipped_drift",
 										"skipped_unpublished",
+										"skipped_opted_out",
 										"applied",
+										"proposed",
+										"declined",
 										"reverted",
 										"failed"
 									]
@@ -12570,7 +13140,34 @@ export const capabilityManifest = {
 								"type": "integer",
 								"exclusiveMinimum": 0,
 								"maximum": 9007199254740991,
-								"description": "Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit."
+								"description": "Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished."
+							},
+							"runSummary": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string",
+									"enum": [
+										"detected",
+										"clean",
+										"dry_run_ok",
+										"dry_run_new_failures",
+										"needs_manual",
+										"skipped_drift",
+										"skipped_unpublished",
+										"skipped_opted_out",
+										"applied",
+										"proposed",
+										"declined",
+										"reverted",
+										"failed"
+									]
+								},
+								"additionalProperties": {
+									"type": "integer",
+									"minimum": 0,
+									"maximum": 9007199254740991
+								},
+								"description": "Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried."
 							},
 							"nextStep": {
 								"type": "string",
@@ -12585,12 +13182,13 @@ export const capabilityManifest = {
 							"nextCursor",
 							"summary",
 							"limit",
+							"runSummary",
 							"nextStep"
 						],
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminPackageCodemodDryRunInput = {\n\t/** Registered package codemod id. */\n\tcodemodId: string\n\t/** Optional saved package ids to limit the run (same as filters.packageIds). A continuation inherits the run's ids; different ids are rejected, so omit runId and cursor to start a new run for other packages. */\n\tpackageIds?: Array<string>\n\t/** Existing run id to continue; required with cursor when paging. */\n\trunId?: string\n\t/** Opaque pagination cursor from a previous nextCursor value. */\n\tcursor?: string\n\t/** Max packages to process in this step. Scan: default 20, max 50. Dry-run, apply, and revert are check-heavy: default 5, max 10 (higher values are clamped). One apply/dry-run/revert page per execute or workflow sandbox. */\n\tlimit?: number\n\t/** Optional fleet filters for canary or partial runs. */\n\tfilters?: {\n\t/** Optional user ids to canary or limit a fleet run. */\n\tuserIds?: Array<string>\n\t/** Optional saved package ids to limit a fleet run. */\n\tpackageIds?: Array<string>\n\t/** Optional saved package ids to record as needs_manual (operator excluded) instead of processing. */\n\texcludePackageIds?: Array<string>\n\t/** Keep the run to packages the credential-need enforcement can reach: team-org packages, personal-org packages in an org that grants access, unadopted community forks, and internet-visible packages. */\n\tscope?: \"credential-need-enforcement\"\n}\n}",
-					"outputTypeDefinition": "type AdminPackageCodemodDryRunOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"applied\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. */\n\tlimit: number\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
+					"outputTypeDefinition": "type AdminPackageCodemodDryRunOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"skipped_opted_out\" | \"applied\" | \"proposed\" | \"declined\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tproposedCommit?: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished. */\n\tlimit: number\n\t/** Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried. */\n\trunSummary: Record<string, number>\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
 				},
 				{
 					"name": "adminPackageCodemodApply",
@@ -12736,7 +13334,10 @@ export const capabilityManifest = {
 												"needs_manual",
 												"skipped_drift",
 												"skipped_unpublished",
+												"skipped_opted_out",
 												"applied",
+												"proposed",
+												"declined",
 												"reverted",
 												"failed"
 											]
@@ -12776,6 +13377,12 @@ export const capabilityManifest = {
 											]
 										},
 										"afterCommit": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"proposedCommit": {
 											"type": [
 												"string",
 												"null"
@@ -12849,7 +13456,10 @@ export const capabilityManifest = {
 										"needs_manual",
 										"skipped_drift",
 										"skipped_unpublished",
+										"skipped_opted_out",
 										"applied",
+										"proposed",
+										"declined",
 										"reverted",
 										"failed"
 									]
@@ -12864,7 +13474,34 @@ export const capabilityManifest = {
 								"type": "integer",
 								"exclusiveMinimum": 0,
 								"maximum": 9007199254740991,
-								"description": "Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit."
+								"description": "Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished."
+							},
+							"runSummary": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string",
+									"enum": [
+										"detected",
+										"clean",
+										"dry_run_ok",
+										"dry_run_new_failures",
+										"needs_manual",
+										"skipped_drift",
+										"skipped_unpublished",
+										"skipped_opted_out",
+										"applied",
+										"proposed",
+										"declined",
+										"reverted",
+										"failed"
+									]
+								},
+								"additionalProperties": {
+									"type": "integer",
+									"minimum": 0,
+									"maximum": 9007199254740991
+								},
+								"description": "Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried."
 							},
 							"nextStep": {
 								"type": "string",
@@ -12879,12 +13516,13 @@ export const capabilityManifest = {
 							"nextCursor",
 							"summary",
 							"limit",
+							"runSummary",
 							"nextStep"
 						],
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminPackageCodemodApplyInput = {\n\t/** Registered package codemod id. */\n\tcodemodId: string\n\t/** Optional saved package ids to limit the run (same as filters.packageIds). A continuation inherits the run's ids; different ids are rejected, so omit runId and cursor to start a new run for other packages. */\n\tpackageIds?: Array<string>\n\t/** Existing run id to continue; required with cursor when paging. */\n\trunId?: string\n\t/** Opaque pagination cursor from a previous nextCursor value. */\n\tcursor?: string\n\t/** Max packages to process in this step. Scan: default 20, max 50. Dry-run, apply, and revert are check-heavy: default 5, max 10 (higher values are clamped). One apply/dry-run/revert page per execute or workflow sandbox. */\n\tlimit?: number\n\t/** Optional fleet filters for canary or partial runs. */\n\tfilters?: {\n\t/** Optional user ids to canary or limit a fleet run. */\n\tuserIds?: Array<string>\n\t/** Optional saved package ids to limit a fleet run. */\n\tpackageIds?: Array<string>\n\t/** Optional saved package ids to record as needs_manual (operator excluded) instead of processing. */\n\texcludePackageIds?: Array<string>\n\t/** Keep the run to packages the credential-need enforcement can reach: team-org packages, personal-org packages in an org that grants access, unadopted community forks, and internet-visible packages. */\n\tscope?: \"credential-need-enforcement\"\n}\n}",
-					"outputTypeDefinition": "type AdminPackageCodemodApplyOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"applied\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. */\n\tlimit: number\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
+					"outputTypeDefinition": "type AdminPackageCodemodApplyOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"skipped_opted_out\" | \"applied\" | \"proposed\" | \"declined\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tproposedCommit?: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished. */\n\tlimit: number\n\t/** Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried. */\n\trunSummary: Record<string, number>\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
 				},
 				{
 					"name": "adminPackageCodemodRevert",
@@ -13022,7 +13660,10 @@ export const capabilityManifest = {
 												"needs_manual",
 												"skipped_drift",
 												"skipped_unpublished",
+												"skipped_opted_out",
 												"applied",
+												"proposed",
+												"declined",
 												"reverted",
 												"failed"
 											]
@@ -13062,6 +13703,12 @@ export const capabilityManifest = {
 											]
 										},
 										"afterCommit": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"proposedCommit": {
 											"type": [
 												"string",
 												"null"
@@ -13135,7 +13782,10 @@ export const capabilityManifest = {
 										"needs_manual",
 										"skipped_drift",
 										"skipped_unpublished",
+										"skipped_opted_out",
 										"applied",
+										"proposed",
+										"declined",
 										"reverted",
 										"failed"
 									]
@@ -13150,7 +13800,34 @@ export const capabilityManifest = {
 								"type": "integer",
 								"exclusiveMinimum": 0,
 								"maximum": 9007199254740991,
-								"description": "Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit."
+								"description": "Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished."
+							},
+							"runSummary": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string",
+									"enum": [
+										"detected",
+										"clean",
+										"dry_run_ok",
+										"dry_run_new_failures",
+										"needs_manual",
+										"skipped_drift",
+										"skipped_unpublished",
+										"skipped_opted_out",
+										"applied",
+										"proposed",
+										"declined",
+										"reverted",
+										"failed"
+									]
+								},
+								"additionalProperties": {
+									"type": "integer",
+									"minimum": 0,
+									"maximum": 9007199254740991
+								},
+								"description": "Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried."
 							},
 							"nextStep": {
 								"type": "string",
@@ -13165,12 +13842,100 @@ export const capabilityManifest = {
 							"nextCursor",
 							"summary",
 							"limit",
+							"runSummary",
 							"nextStep"
 						],
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminPackageCodemodRevertInput = {\n\t/** Prior apply run id whose applied items should be reverted. */\n\trevertOfRunId: string\n\t/** Existing revert run id to continue; required with cursor when paging. */\n\trunId?: string\n\t/** Opaque pagination cursor from a previous nextCursor value. */\n\tcursor?: string\n\t/** Max items to revert in this step (default 5, max 10). Reverts republish packages: one page per execute or workflow sandbox. */\n\tlimit?: number\n\t/** Optional fleet filters for canary or partial runs. */\n\tfilters?: {\n\t/** Optional user ids to canary or limit a fleet run. */\n\tuserIds?: Array<string>\n\t/** Optional saved package ids to limit a fleet run. */\n\tpackageIds?: Array<string>\n\t/** Optional saved package ids to record as needs_manual (operator excluded) instead of processing. */\n\texcludePackageIds?: Array<string>\n\t/** Keep the run to packages the credential-need enforcement can reach: team-org packages, personal-org packages in an org that grants access, unadopted community forks, and internet-visible packages. */\n\tscope?: \"credential-need-enforcement\"\n}\n}",
-					"outputTypeDefinition": "type AdminPackageCodemodRevertOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"applied\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. */\n\tlimit: number\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
+					"outputTypeDefinition": "type AdminPackageCodemodRevertOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"skipped_opted_out\" | \"applied\" | \"proposed\" | \"declined\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tproposedCommit?: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished. */\n\tlimit: number\n\t/** Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried. */\n\trunSummary: Record<string, number>\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
+				},
+				{
+					"name": "adminPackageCodemodKodyCommitReport",
+					"domain": "admin",
+					"description": "Read-only counts of live packages each codemod wrote a commit to: how many were written before codemod commits kept their parent (so may have a parentless commit) and how many still serve the codemod commit. Counts only. Admin-only.",
+					"keywords": [
+						"admin",
+						"codemod",
+						"parentless",
+						"root commit",
+						"kody commit",
+						"blast radius",
+						"report"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"parentFixAt": {
+								"type": "string"
+							},
+							"byCodemod": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"codemodId": {
+											"type": "string"
+										},
+										"packages": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 9007199254740991,
+											"description": "Live packages a codemod wrote a commit to."
+										},
+										"packagesBeforeParentFix": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 9007199254740991,
+											"description": "Of those, packages written before the parent fix: upper bound on packages given a parentless commit."
+										},
+										"packagesStillServingKodyCommit": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 9007199254740991,
+											"description": "Packages still serving the codemod commit; packageGet reads the serving commit while a publish is held, so it reports kody_commit for them."
+										}
+									},
+									"required": [
+										"codemodId",
+										"packages",
+										"packagesBeforeParentFix",
+										"packagesStillServingKodyCommit"
+									],
+									"additionalProperties": false
+								}
+							},
+							"packagesBeforeParentFix": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991,
+								"description": "Distinct live packages any codemod wrote to before the parent fix."
+							}
+						},
+						"required": [
+							"parentFixAt",
+							"byCodemod",
+							"packagesBeforeParentFix"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminPackageCodemodKodyCommitReportInput = Record<string, never>",
+					"outputTypeDefinition": "type AdminPackageCodemodKodyCommitReportOutput = {\n\tparentFixAt: string\n\tbyCodemod: Array<{\n\tcodemodId: string\n\t/** Live packages a codemod wrote a commit to. */\n\tpackages: number\n\t/** Of those, packages written before the parent fix: upper bound on packages given a parentless commit. */\n\tpackagesBeforeParentFix: number\n\t/** Packages still serving the codemod commit; packageGet reads the serving commit while a publish is held, so it reports kody_commit for them. */\n\tpackagesStillServingKodyCommit: number\n}>\n\t/** Distinct live packages any codemod wrote to before the parent fix. */\n\tpackagesBeforeParentFix: number\n}"
 				},
 				{
 					"name": "adminPackageCodemodOwnerNotice",
@@ -14049,7 +14814,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminPublishFinalizeResume",
 					"domain": "admin",
-					"description": "Finish an interrupted publish of the live published commit for specific saved packages: a publish that moved published_commit but died (Durable Object reset or CPU limit) before the credential stamp, package projection and job attribution, publish note, and bundle artifacts landed. Re-runs checks and those steps at the current published commit only (a sealed commit with attributed jobs and a publish note skips straight to the artifact rebuild); never moves the source or published_commit, and skips packages whose published_commit is neither the Artifacts HEAD nor the kody-published tip (published-only codemod publishes). dryRun default is true (reports sealed, stale job count, whether the publish note exists, and unbuilt bundle artifact targets).",
+					"description": "Finish an interrupted publish of the live published commit for specific saved packages: a publish that moved published_commit but died (Durable Object reset or CPU limit) before the credential stamp, package projection and job attribution, publish note, and bundle artifacts landed. Re-runs checks and those steps at the current published commit only (a sealed commit with attributed jobs and a publish note skips straight to the artifact rebuild); never moves the source or published_commit, and skips packages whose published commit is neither the Artifacts HEAD nor a matching kody/codemod branch recorded in the migration ledger. dryRun default is true (reports sealed, stale job count, whether the publish note exists, and unbuilt bundle artifact targets).",
 					"keywords": [
 						"admin",
 						"package",
@@ -14791,6 +15556,202 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminCredentialAttributionLogReportOutput = {\n\tsinceDay: string\n\ttotals: Array<{\n\tkind: string\n\tsurface: string\n\tpattern: string\n\trows: number\n\tobservations: number\n\towners: number\n\tcredentials: number\n}>\n\t/** Largest groups first, capped. */\n\tpackages: Array<{\n\tkind: string\n\tsurface: string\n\tpattern: string\n\trunPackageId: string\n\tboundPackageId: string\n\tchangedIntrinsics: string\n\tobservations: number\n\towners: number\n\tcredentials: number\n\tfirstSeenAt: string\n\tlastSeenAt: string\n}>\n\tpackagesTruncated: boolean\n}"
 				},
 				{
+					"name": "adminAppDbStorageReport",
+					"domain": "admin",
+					"description": "Read-only APP_DB storage report: total D1 file size, the largest tables by bytes, and how close the database is to the 2 GB and 4 GB storage alerts and the 4.5 GB disaster recovery refusal. Uses dbstat when D1 allows it, otherwise estimates table bytes from row counts and sampled row lengths and says so. Table names and sizes only. Writes nothing.",
+					"keywords": [
+						"admin",
+						"d1",
+						"app_db",
+						"storage",
+						"size",
+						"tables"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"limit": {
+								"description": "Largest tables to return (default 20, max 100).",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 100
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"measuredAt": {
+								"type": "string"
+							},
+							"totalBytes": {
+								"anyOf": [
+									{
+										"type": "number",
+										"minimum": 0
+									},
+									{
+										"type": "null"
+									}
+								],
+								"description": "D1 database file size in bytes."
+							},
+							"totalSource": {
+								"type": "string",
+								"enum": [
+									"d1_meta_size_after",
+									"unavailable"
+								]
+							},
+							"tableSizeSource": {
+								"type": "string",
+								"enum": [
+									"dbstat",
+									"estimated"
+								],
+								"description": "dbstat: page bytes per table including indexes. estimated: row count times average sampled row length, without indexes (D1 refused dbstat)."
+							},
+							"dbstatError": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"tableCount": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"tables": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"name": {
+											"type": "string"
+										},
+										"bytes": {
+											"type": "number",
+											"minimum": 0
+										},
+										"rows": {
+											"anyOf": [
+												{
+													"type": "integer",
+													"minimum": 0,
+													"maximum": 9007199254740991
+												},
+												{
+													"type": "null"
+												}
+											]
+										}
+									},
+									"required": [
+										"name",
+										"bytes",
+										"rows"
+									],
+									"additionalProperties": false
+								},
+								"description": "Largest tables first."
+							},
+							"thresholds": {
+								"type": "object",
+								"properties": {
+									"warnBytes": {
+										"type": "number",
+										"minimum": 0
+									},
+									"actBytes": {
+										"type": "number",
+										"minimum": 0
+									},
+									"drRefusalBytes": {
+										"type": "number",
+										"minimum": 0
+									}
+								},
+								"required": [
+									"warnBytes",
+									"actBytes",
+									"drRefusalBytes"
+								],
+								"additionalProperties": false
+							},
+							"percentOf": {
+								"type": "object",
+								"properties": {
+									"warn": {
+										"anyOf": [
+											{
+												"type": "number",
+												"minimum": 0
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"act": {
+										"anyOf": [
+											{
+												"type": "number",
+												"minimum": 0
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"drRefusal": {
+										"anyOf": [
+											{
+												"type": "number",
+												"minimum": 0
+											},
+											{
+												"type": "null"
+											}
+										]
+									}
+								},
+								"required": [
+									"warn",
+									"act",
+									"drRefusal"
+								],
+								"additionalProperties": false
+							}
+						},
+						"required": [
+							"measuredAt",
+							"totalBytes",
+							"totalSource",
+							"tableSizeSource",
+							"dbstatError",
+							"tableCount",
+							"tables",
+							"thresholds",
+							"percentOf"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminAppDbStorageReportInput = {\n\t/** Largest tables to return (default 20, max 100). */\n\tlimit?: number\n}",
+					"outputTypeDefinition": "type AdminAppDbStorageReportOutput = {\n\tmeasuredAt: string\n\t/** D1 database file size in bytes. */\n\ttotalBytes: number | null\n\ttotalSource: \"d1_meta_size_after\" | \"unavailable\"\n\t/** dbstat: page bytes per table including indexes. estimated: row count times average sampled row length, without indexes (D1 refused dbstat). */\n\ttableSizeSource: \"dbstat\" | \"estimated\"\n\tdbstatError: string | null\n\ttableCount: number\n\t/** Largest tables first. */\n\ttables: Array<{\n\tname: string\n\tbytes: number\n\trows: number | null\n}>\n\tthresholds: {\n\twarnBytes: number\n\tactBytes: number\n\tdrRefusalBytes: number\n}\n\tpercentOf: {\n\twarn: number | null\n\tact: number | null\n\tdrRefusal: number | null\n}\n}"
+				},
+				{
 					"name": "adminListedPackageCredentialUseDetail",
 					"domain": "admin",
 					"description": "Read-only detail for one package on a credential's allowed packages list: which credentials list it and whether each has the same owner as the package, and, in the stored bundles that read fetch through the global object, how many refer to a listed credential by placeholder, to any credential by placeholder, or call a credential client. Counts and booleans only: no source text, names or values. Writes nothing. Resume with nextOffset until null and add the counts.",
@@ -15425,6 +16386,193 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type AdminPublishedCommitRefRepairInput = {\n\t/** When true (default), classify packages without writing. Set false (with packageIds) to repair repairable packages. */\n\tdryRun?: boolean\n\t/** Resume after this saved_packages.id from a prior nextCursor. Omit to start from the beginning. */\n\tcursor?: string\n\t/** Packages to inspect this step. Scan default 50 (max 200); apply max 3. */\n\tlimit?: number\n\t/** Only these saved package ids. Required when dryRun is false. */\n\tpackageIds?: Array<string>\n}",
 					"outputTypeDefinition": "type AdminPublishedCommitRefRepairOutput = {\n\tdryRun: boolean\n\tscannedPackages: number\n\tconsistent: number\n\trepairable: number\n\tunrecoverable: number\n\trepaired: number\n\tfailed: number\n\tskippedUnpublished: number\n\t/** Packages skipped because their owner is mid-deletion or deleted. */\n\tskippedOwnerDeleting: number\n\t/** Resume cursor (saved_packages.id). Keep paging until null. */\n\tnextCursor: string | null\n\t/** Non-consistent packages, plus every requested package when packageIds is set. */\n\toutcomes: Array<{\n\tpackageId: string\n\townerUserId: string\n\tsourceId: string\n\tpublishedCommit: string | null\n\toutcome: \"consistent\" | \"repairable\" | \"unrecoverable\" | \"repaired\" | \"skipped_unpublished\" | \"skipped_owner_deleting\" | \"failed\"\n\tdefaultBranch?: string\n\tdefaultBranchHead?: string | null\n\trepairedCommit?: string\n\tmovedSessionIds?: Array<string>\n\tbackupKey?: string\n\terror?: string\n}>\n}"
+				},
+				{
+					"name": "adminProtectedMainMigrate",
+					"domain": "admin",
+					"description": "Migrate pending commits from protected package default branches into pending branches and open merge requests. Dry-run is the default. Apply requires packageIds. Each package is backed up before refs change; the default branch is reset to published_commit only if it still points at the moved tip. Page dry-run scans with nextCursor.",
+					"keywords": [
+						"admin",
+						"package",
+						"protected main",
+						"migration",
+						"merge request"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"dryRun": {
+								"description": "Defaults to true.",
+								"type": "boolean"
+							},
+							"cursor": {
+								"type": "string",
+								"minLength": 1
+							},
+							"limit": {
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 200
+							},
+							"packageIds": {
+								"description": "Apply requires explicit packageIds.",
+								"minItems": 1,
+								"maxItems": 90,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1
+								}
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"dryRun": {
+								"type": "boolean"
+							},
+							"scannedPackages": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"migrated": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"pending": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"main_moved": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"never_published": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"failed": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"next_cursor": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"outcomes": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"package_id": {
+											"type": "string"
+										},
+										"owner_user_id": {
+											"type": "string"
+										},
+										"source_id": {
+											"type": "string"
+										},
+										"outcome": {
+											"type": "string",
+											"enum": [
+												"consistent",
+												"pending",
+												"migrated",
+												"main_moved",
+												"never_published",
+												"not_locked",
+												"failed"
+											]
+										},
+										"default_branch": {
+											"type": "string"
+										},
+										"default_branch_head": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"pending_branch": {
+											"type": "string"
+										},
+										"pending_commit": {
+											"type": "string"
+										},
+										"request_id": {
+											"type": "string"
+										},
+										"request_url": {
+											"type": "string"
+										},
+										"backup_key": {
+											"type": "string"
+										},
+										"tokens_checked": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 9007199254740991
+										},
+										"tokens_revoked": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 9007199254740991
+										},
+										"tokens_would_revoke": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 9007199254740991
+										},
+										"error": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"package_id",
+										"owner_user_id",
+										"source_id",
+										"outcome"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"dryRun",
+							"scannedPackages",
+							"migrated",
+							"pending",
+							"main_moved",
+							"never_published",
+							"failed",
+							"next_cursor",
+							"outcomes"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminProtectedMainMigrateInput = {\n\t/** Defaults to true. */\n\tdryRun?: boolean\n\tcursor?: string\n\tlimit?: number\n\t/** Apply requires explicit packageIds. */\n\tpackageIds?: Array<string>\n}",
+					"outputTypeDefinition": "type AdminProtectedMainMigrateOutput = {\n\tdryRun: boolean\n\tscannedPackages: number\n\tmigrated: number\n\tpending: number\n\tmain_moved: number\n\tnever_published: number\n\tfailed: number\n\tnext_cursor: string | null\n\toutcomes: Array<{\n\tpackage_id: string\n\towner_user_id: string\n\tsource_id: string\n\toutcome: \"consistent\" | \"pending\" | \"migrated\" | \"main_moved\" | \"never_published\" | \"not_locked\" | \"failed\"\n\tdefault_branch?: string\n\tdefault_branch_head?: string | null\n\tpending_branch?: string\n\tpending_commit?: string\n\trequest_id?: string\n\trequest_url?: string\n\tbackup_key?: string\n\ttokens_checked?: number\n\ttokens_revoked?: number\n\ttokens_would_revoke?: number\n\terror?: string\n}>\n}"
 				},
 				{
 					"name": "adminCredentialInventoryScan",
@@ -17347,6 +18495,11 @@ export const capabilityManifest = {
 													"minimum": 0,
 													"maximum": 9007199254740991
 												},
+												"computedImports": {
+													"type": "integer",
+													"minimum": 0,
+													"maximum": 9007199254740991
+												},
 												"unknownCapabilityNames": {
 													"type": "integer",
 													"minimum": 0,
@@ -17363,6 +18516,7 @@ export const capabilityManifest = {
 												"computedCalls",
 												"mcpCalls",
 												"unresolvedImports",
+												"computedImports",
 												"unknownCapabilityNames",
 												"credentialNamedCalls"
 											],
@@ -17420,7 +18574,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminPackageAppCapabilityMigrationReportInput = {\n\t/** Run id of a 0018-declare-package-app-capabilities dry run or apply. Scan runs only detect and record nothing to add, so they are refused. */\n\trunId: string\n\t/** One app's private list of capabilities the run would add, for that app's owner only. */\n\tpackageId?: string\n}",
-					"outputTypeDefinition": "type AdminPackageAppCapabilityMigrationReportOutput = {\n\trunId: string\n\tcodemodId: string\n\tmode: string\n\tstatus: string\n\titems: {\n\ttotal: number\n\tbyStatus: Record<string, number>\n}\n\t/** Apps the run adds at least one capability to. */\n\tappsAffected: number\n\townersAffected: number\n\tcapabilitiesAdded: {\n\ttotal: number\n\t/** Apps per added platform capability name. */\n\tbyCapability: Record<string, number>\n}\n\t/** Apps with calls the static scan cannot resolve even after gap filling from the runtime logs. Counts and package ids only. */\n\tunresolvedApps: {\n\tcount: number\n\tapps: Array<{\n\tpackageId: string\n\tcomputedCalls: number\n\tmcpCalls: number\n\tunresolvedImports: number\n\tunknownCapabilityNames: number\n\tcredentialNamedCalls: number\n}>\n}\n\t/** Only with packageId: that app’s private list. Show it to its owner only; never paste it into public text. */\n\tapp: {\n\tpackageId: string\n\taddedCapabilities: Array<string>\n} | null\n}"
+					"outputTypeDefinition": "type AdminPackageAppCapabilityMigrationReportOutput = {\n\trunId: string\n\tcodemodId: string\n\tmode: string\n\tstatus: string\n\titems: {\n\ttotal: number\n\tbyStatus: Record<string, number>\n}\n\t/** Apps the run adds at least one capability to. */\n\tappsAffected: number\n\townersAffected: number\n\tcapabilitiesAdded: {\n\ttotal: number\n\t/** Apps per added platform capability name. */\n\tbyCapability: Record<string, number>\n}\n\t/** Apps with calls the static scan cannot resolve even after gap filling from the runtime logs. Counts and package ids only. */\n\tunresolvedApps: {\n\tcount: number\n\tapps: Array<{\n\tpackageId: string\n\tcomputedCalls: number\n\tmcpCalls: number\n\tunresolvedImports: number\n\tcomputedImports: number\n\tunknownCapabilityNames: number\n\tcredentialNamedCalls: number\n}>\n}\n\t/** Only with packageId: that app’s private list. Show it to its owner only; never paste it into public text. */\n\tapp: {\n\tpackageId: string\n\taddedCapabilities: Array<string>\n} | null\n}"
 				},
 				{
 					"name": "adminPackageCredentialSupplierReport",
@@ -17678,6 +18832,65 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type AdminPackageScopedSecretReportInput = {\n\t/** Max packages in per-package detail, most secrets first. Totals and per-org counts are never capped. */\n\tpackageLimit?: number\n}",
 					"outputTypeDefinition": "type AdminPackageScopedSecretReportOutput = {\n\ttotals: {\n\torgs: number\n\tpackages: number\n\tsecrets: number\n\t/** Buckets whose package is no longer a live saved package. */\n\torphanedPackages: number\n}\n\torgs: Array<{\n\torgId: string\n\tpackages: number\n\tsecrets: number\n}>\n\tpackagesTruncated: boolean\n\t/** Per-package detail for internal decisions only. Do not paste into public PR, issue, or commit text; use totals. */\n\tpackages: Array<{\n\torgId: string\n\tpackageId: string\n\tpackageKodyId: string | null\n\tsecrets: number\n}>\n}"
+				},
+				{
+					"name": "adminPackageAppUnknownPublisherReport",
+					"domain": "admin",
+					"description": "Read-only counts of live app packages whose last publish had no known person (publisher_unknown), split into personal and team orgs. Each has no one to run as until someone publishes it again. Counts only. Admin-only.",
+					"keywords": [
+						"admin",
+						"package app",
+						"runs as",
+						"publisher unknown",
+						"publisher_unknown",
+						"report"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"unknownPublisherApps": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991,
+								"description": "Live app packages whose last publish had no known person."
+							},
+							"personalOrgApps": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991,
+								"description": "Of those, apps in a personal org."
+							},
+							"teamOrgApps": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991,
+								"description": "Of those, apps in a team org: no one to run as until someone publishes again."
+							}
+						},
+						"required": [
+							"unknownPublisherApps",
+							"personalOrgApps",
+							"teamOrgApps"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminPackageAppUnknownPublisherReportInput = Record<string, never>",
+					"outputTypeDefinition": "type AdminPackageAppUnknownPublisherReportOutput = {\n\t/** Live app packages whose last publish had no known person. */\n\tunknownPublisherApps: number\n\t/** Of those, apps in a personal org. */\n\tpersonalOrgApps: number\n\t/** Of those, apps in a team org: no one to run as until someone publishes again. */\n\tteamOrgApps: number\n}"
 				},
 				{
 					"name": "adminUnmappableCredentialLockReport",
@@ -18587,7 +19800,10 @@ export const capabilityManifest = {
 												"needs_manual",
 												"skipped_drift",
 												"skipped_unpublished",
+												"skipped_opted_out",
 												"applied",
+												"proposed",
+												"declined",
 												"reverted",
 												"failed"
 											]
@@ -18627,6 +19843,12 @@ export const capabilityManifest = {
 											]
 										},
 										"afterCommit": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"proposedCommit": {
 											"type": [
 												"string",
 												"null"
@@ -18700,7 +19922,10 @@ export const capabilityManifest = {
 										"needs_manual",
 										"skipped_drift",
 										"skipped_unpublished",
+										"skipped_opted_out",
 										"applied",
+										"proposed",
+										"declined",
 										"reverted",
 										"failed"
 									]
@@ -18715,7 +19940,34 @@ export const capabilityManifest = {
 								"type": "integer",
 								"exclusiveMinimum": 0,
 								"maximum": 9007199254740991,
-								"description": "Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit."
+								"description": "Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished."
+							},
+							"runSummary": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string",
+									"enum": [
+										"detected",
+										"clean",
+										"dry_run_ok",
+										"dry_run_new_failures",
+										"needs_manual",
+										"skipped_drift",
+										"skipped_unpublished",
+										"skipped_opted_out",
+										"applied",
+										"proposed",
+										"declined",
+										"reverted",
+										"failed"
+									]
+								},
+								"additionalProperties": {
+									"type": "integer",
+									"minimum": 0,
+									"maximum": 9007199254740991
+								},
+								"description": "Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried."
 							},
 							"nextStep": {
 								"type": "string",
@@ -18730,12 +19982,13 @@ export const capabilityManifest = {
 							"nextCursor",
 							"summary",
 							"limit",
+							"runSummary",
 							"nextStep"
 						],
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminCredentialStampMigrateInput = {\n\t/** When true (default), dry-run the conversion codemod without writing. Set false to apply: republish converted published trees that stay seal-ready after transform + checks. */\n\tdryRun?: boolean\n\t/** Optional canary: only these saved package ids. */\n\tpackageIds?: Array<string>\n\t/** Existing run id to continue; required with cursor when paging. */\n\trunId?: string\n\t/** Opaque pagination cursor from a previous nextCursor value. */\n\tcursor?: string\n\t/** Max packages this step (default 5, max 10). One page per execute/sandbox. */\n\tlimit?: number\n\t/** Optional fleet filters for canary or partial runs. */\n\tfilters?: {\n\tuserIds?: Array<string>\n\tpackageIds?: Array<string>\n}\n}",
-					"outputTypeDefinition": "type AdminCredentialStampMigrateOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"applied\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. */\n\tlimit: number\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
+					"outputTypeDefinition": "type AdminCredentialStampMigrateOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"skipped_opted_out\" | \"applied\" | \"proposed\" | \"declined\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tproposedCommit?: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished. */\n\tlimit: number\n\t/** Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried. */\n\trunSummary: Record<string, number>\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
 				},
 				{
 					"name": "adminJobOwnerEnablementBackfill",
@@ -21723,7 +22976,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminCreditWalletGet",
 					"domain": "admin",
-					"description": "Deprecated: use adminOrgGet with an org handle. Read one account’s prepaid credit wallet: balance, whether it is on the credit-eligible Pro plan, whether usage past the include runs on credits, and the 20 most recent ledger entries (top-ups, auto-refills, debits, and admin grants with the granting admin and note).",
+					"description": "Deprecated: use adminOrgGet with an org handle. Read one account’s prepaid credit wallet: balance, whether it is on the credit-eligible Pro plan, whether usage beyond your included amount runs on credits, and the 20 most recent ledger entries (top-ups, auto-refills, debits, and admin grants with the granting admin and note).",
 					"keywords": [
 						"admin",
 						"credits",
@@ -21794,7 +23047,7 @@ export const capabilityManifest = {
 							},
 							"unlocked": {
 								"type": "boolean",
-								"description": "True when eligible with a positive balance, so usage past the include runs on credits. False on an eligible wallet means usage past the include stops."
+								"description": "True when eligible with a positive balance, so usage beyond your included amount runs on credits. False on an eligible wallet means usage beyond your included amount stops."
 							},
 							"balanceMicroUsd": {
 								"type": "integer",
@@ -21870,7 +23123,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminCreditWalletGetInput = {\n\t/** Stable users.stable_user_id. */\n\tstableUserId?: string\n\t/** Recipient account email. */\n\temail?: string\n\t/** Recipient username. */\n\tusername?: string\n}",
-					"outputTypeDefinition": "type AdminCreditWalletGetOutput = {\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tplan: \"free\" | \"standard\" | \"pro\" | \"max\"\n\t/** True when the effective plan is Pro and the account is credit-eligible (purchasable Pro subscription or admin eligibility): usage past the Pro include runs on credits (debited, up to the credits ceiling) and stops at the include when the balance is $0 or less. Otherwise the balance is held without being used. */\n\teligible: boolean\n\t/** Admin-set eligibility (adminCreditEligibilitySet). Only counts while the effective plan is Pro. */\n\tadminCreditsEligible: boolean\n\t/** True when eligible with a positive balance, so usage past the include runs on credits. False on an eligible wallet means usage past the include stops. */\n\tunlocked: boolean\n\t/** Balance in micro-USD (1 USD = 1,000,000). May dip below 0. */\n\tbalanceMicroUsd: number\n\trecent: Array<{\n\tid: string\n\tkind: \"top_up\" | \"auto_refill\" | \"admin_grant\" | \"debit\"\n\tamountMicroUsd: number\n\tdescription: string\n\tcreatedAt: string\n\t/** Admin who granted (admin_grant entries only). */\n\tgrantedByUsername: string | null\n\tnote: string | null\n}>\n}"
+					"outputTypeDefinition": "type AdminCreditWalletGetOutput = {\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tplan: \"free\" | \"standard\" | \"pro\" | \"max\"\n\t/** True when the effective plan is Pro and the account is credit-eligible (purchasable Pro subscription or admin eligibility): usage past the Pro include runs on credits (debited, up to the credits ceiling) and stops at the include when the balance is $0 or less. Otherwise the balance is held without being used. */\n\teligible: boolean\n\t/** Admin-set eligibility (adminCreditEligibilitySet). Only counts while the effective plan is Pro. */\n\tadminCreditsEligible: boolean\n\t/** True when eligible with a positive balance, so usage beyond your included amount runs on credits. False on an eligible wallet means usage beyond your included amount stops. */\n\tunlocked: boolean\n\t/** Balance in micro-USD (1 USD = 1,000,000). May dip below 0. */\n\tbalanceMicroUsd: number\n\trecent: Array<{\n\tid: string\n\tkind: \"top_up\" | \"auto_refill\" | \"admin_grant\" | \"debit\"\n\tamountMicroUsd: number\n\tdescription: string\n\tcreatedAt: string\n\t/** Admin who granted (admin_grant entries only). */\n\tgrantedByUsername: string | null\n\tnote: string | null\n}>\n}"
 				},
 				{
 					"name": "adminCreditGrant",
@@ -21976,7 +23229,7 @@ export const capabilityManifest = {
 									},
 									"unlocked": {
 										"type": "boolean",
-										"description": "True when eligible with a positive balance, so usage past the include runs on credits. False on an eligible wallet means usage past the include stops."
+										"description": "True when eligible with a positive balance, so usage beyond your included amount runs on credits. False on an eligible wallet means usage beyond your included amount stops."
 									},
 									"balanceMicroUsd": {
 										"type": "integer",
@@ -22060,7 +23313,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminCreditGrantInput = {\n\t/** Stable users.stable_user_id. */\n\tstableUserId?: string\n\t/** Recipient account email. */\n\temail?: string\n\t/** Recipient username. */\n\tusername?: string\n\t/** Credits to add, in whole US cents (1000 = $10). */\n\tamountCents: number\n\t/** Why the grant was made. Stored on the ledger entry. */\n\tnote?: string\n\t/** Why the grant was made. Defaults to the legacy note. */\n\treason?: string\n}",
-					"outputTypeDefinition": "type AdminCreditGrantOutput = {\n\tentryId: string\n\tamountCents: number\n\twallet: {\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tplan: \"free\" | \"standard\" | \"pro\" | \"max\"\n\t/** True when the effective plan is Pro and the account is credit-eligible (purchasable Pro subscription or admin eligibility): usage past the Pro include runs on credits (debited, up to the credits ceiling) and stops at the include when the balance is $0 or less. Otherwise the balance is held without being used. */\n\teligible: boolean\n\t/** Admin-set eligibility (adminCreditEligibilitySet). Only counts while the effective plan is Pro. */\n\tadminCreditsEligible: boolean\n\t/** True when eligible with a positive balance, so usage past the include runs on credits. False on an eligible wallet means usage past the include stops. */\n\tunlocked: boolean\n\t/** Balance in micro-USD (1 USD = 1,000,000). May dip below 0. */\n\tbalanceMicroUsd: number\n\trecent: Array<{\n\tid: string\n\tkind: \"top_up\" | \"auto_refill\" | \"admin_grant\" | \"debit\"\n\tamountMicroUsd: number\n\tdescription: string\n\tcreatedAt: string\n\t/** Admin who granted (admin_grant entries only). */\n\tgrantedByUsername: string | null\n\tnote: string | null\n}>\n}\n}"
+					"outputTypeDefinition": "type AdminCreditGrantOutput = {\n\tentryId: string\n\tamountCents: number\n\twallet: {\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tplan: \"free\" | \"standard\" | \"pro\" | \"max\"\n\t/** True when the effective plan is Pro and the account is credit-eligible (purchasable Pro subscription or admin eligibility): usage past the Pro include runs on credits (debited, up to the credits ceiling) and stops at the include when the balance is $0 or less. Otherwise the balance is held without being used. */\n\teligible: boolean\n\t/** Admin-set eligibility (adminCreditEligibilitySet). Only counts while the effective plan is Pro. */\n\tadminCreditsEligible: boolean\n\t/** True when eligible with a positive balance, so usage beyond your included amount runs on credits. False on an eligible wallet means usage beyond your included amount stops. */\n\tunlocked: boolean\n\t/** Balance in micro-USD (1 USD = 1,000,000). May dip below 0. */\n\tbalanceMicroUsd: number\n\trecent: Array<{\n\tid: string\n\tkind: \"top_up\" | \"auto_refill\" | \"admin_grant\" | \"debit\"\n\tamountMicroUsd: number\n\tdescription: string\n\tcreatedAt: string\n\t/** Admin who granted (admin_grant entries only). */\n\tgrantedByUsername: string | null\n\tnote: string | null\n}>\n}\n}"
 				},
 				{
 					"name": "adminCreditEligibilitySet",
@@ -22160,7 +23413,7 @@ export const capabilityManifest = {
 									},
 									"unlocked": {
 										"type": "boolean",
-										"description": "True when eligible with a positive balance, so usage past the include runs on credits. False on an eligible wallet means usage past the include stops."
+										"description": "True when eligible with a positive balance, so usage beyond your included amount runs on credits. False on an eligible wallet means usage beyond your included amount stops."
 									},
 									"balanceMicroUsd": {
 										"type": "integer",
@@ -22243,7 +23496,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminCreditEligibilitySetInput = {\n\t/** Stable users.stable_user_id. */\n\tstableUserId?: string\n\t/** Recipient account email. */\n\temail?: string\n\t/** Recipient username. */\n\tusername?: string\n\t/** True turns on admin credit eligibility; false clears it (the balance stays on hold). */\n\tcreditsEligible: boolean\n\t/** Why eligibility changed. Stored on the admin audit event. */\n\tnote?: string\n\t/** Why eligibility changed. Defaults to the legacy note. */\n\treason?: string\n}",
-					"outputTypeDefinition": "type AdminCreditEligibilitySetOutput = {\n\tpreviousAdminCreditsEligible: boolean\n\twallet: {\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tplan: \"free\" | \"standard\" | \"pro\" | \"max\"\n\t/** True when the effective plan is Pro and the account is credit-eligible (purchasable Pro subscription or admin eligibility): usage past the Pro include runs on credits (debited, up to the credits ceiling) and stops at the include when the balance is $0 or less. Otherwise the balance is held without being used. */\n\teligible: boolean\n\t/** Admin-set eligibility (adminCreditEligibilitySet). Only counts while the effective plan is Pro. */\n\tadminCreditsEligible: boolean\n\t/** True when eligible with a positive balance, so usage past the include runs on credits. False on an eligible wallet means usage past the include stops. */\n\tunlocked: boolean\n\t/** Balance in micro-USD (1 USD = 1,000,000). May dip below 0. */\n\tbalanceMicroUsd: number\n\trecent: Array<{\n\tid: string\n\tkind: \"top_up\" | \"auto_refill\" | \"admin_grant\" | \"debit\"\n\tamountMicroUsd: number\n\tdescription: string\n\tcreatedAt: string\n\t/** Admin who granted (admin_grant entries only). */\n\tgrantedByUsername: string | null\n\tnote: string | null\n}>\n}\n}"
+					"outputTypeDefinition": "type AdminCreditEligibilitySetOutput = {\n\tpreviousAdminCreditsEligible: boolean\n\twallet: {\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tplan: \"free\" | \"standard\" | \"pro\" | \"max\"\n\t/** True when the effective plan is Pro and the account is credit-eligible (purchasable Pro subscription or admin eligibility): usage past the Pro include runs on credits (debited, up to the credits ceiling) and stops at the include when the balance is $0 or less. Otherwise the balance is held without being used. */\n\teligible: boolean\n\t/** Admin-set eligibility (adminCreditEligibilitySet). Only counts while the effective plan is Pro. */\n\tadminCreditsEligible: boolean\n\t/** True when eligible with a positive balance, so usage beyond your included amount runs on credits. False on an eligible wallet means usage beyond your included amount stops. */\n\tunlocked: boolean\n\t/** Balance in micro-USD (1 USD = 1,000,000). May dip below 0. */\n\tbalanceMicroUsd: number\n\trecent: Array<{\n\tid: string\n\tkind: \"top_up\" | \"auto_refill\" | \"admin_grant\" | \"debit\"\n\tamountMicroUsd: number\n\tdescription: string\n\tcreatedAt: string\n\t/** Admin who granted (admin_grant entries only). */\n\tgrantedByUsername: string | null\n\tnote: string | null\n}>\n}\n}"
 				},
 				{
 					"name": "adminOrgLimitsGet",
@@ -23066,6 +24319,138 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminOrgSeatQuantityReportOutput = {\n\tsyncs: {\n\tsince: string\n\tevents: number\n\torgs: number\n\tchanges: Array<{\n\tpreviousQuantity: number\n\tnextQuantity: number\n\torgs: number\n}>\n}\n\tstripe?: {\n\tchecked: number\n\tmatching: number\n\tmismatched: number\n\tskipped: number\n\tmismatches: Array<{\n\tstripeQuantity: number\n\tliveSeats: number\n\torgs: number\n}>\n\tnextOffset: number | null\n}\n}"
 				},
 				{
+					"name": "adminRecapRollupReport",
+					"domain": "admin",
+					"description": "Read aggregate recap rollup coverage (row, person, org, and month counts by source, plus NULL counts per field) to verify the recap backfill. Counts only, no ids or names. Read-only.",
+					"keywords": [
+						"admin",
+						"recap",
+						"rollup",
+						"wrapped",
+						"backfill",
+						"report"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"rows": {
+								"type": "integer",
+								"minimum": -9007199254740991,
+								"maximum": 9007199254740991
+							},
+							"users": {
+								"type": "integer",
+								"minimum": -9007199254740991,
+								"maximum": 9007199254740991
+							},
+							"orgs": {
+								"type": "integer",
+								"minimum": -9007199254740991,
+								"maximum": 9007199254740991
+							},
+							"months": {
+								"type": "integer",
+								"minimum": -9007199254740991,
+								"maximum": 9007199254740991
+							},
+							"firstMonth": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"lastMonth": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"bySource": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"source": {
+											"type": "string"
+										},
+										"rows": {
+											"type": "integer",
+											"minimum": -9007199254740991,
+											"maximum": 9007199254740991
+										},
+										"users": {
+											"type": "integer",
+											"minimum": -9007199254740991,
+											"maximum": 9007199254740991
+										},
+										"orgs": {
+											"type": "integer",
+											"minimum": -9007199254740991,
+											"maximum": 9007199254740991
+										}
+									},
+									"required": [
+										"source",
+										"rows",
+										"users",
+										"orgs"
+									],
+									"additionalProperties": false
+								}
+							},
+							"emptyFields": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"field": {
+											"type": "string"
+										},
+										"nullRows": {
+											"type": "integer",
+											"minimum": -9007199254740991,
+											"maximum": 9007199254740991
+										}
+									},
+									"required": [
+										"field",
+										"nullRows"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"rows",
+							"users",
+							"orgs",
+							"months",
+							"firstMonth",
+							"lastMonth",
+							"bySource",
+							"emptyFields"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminRecapRollupReportInput = Record<string, never>",
+					"outputTypeDefinition": "type AdminRecapRollupReportOutput = {\n\trows: number\n\tusers: number\n\torgs: number\n\tmonths: number\n\tfirstMonth: string | null\n\tlastMonth: string | null\n\tbySource: Array<{\n\tsource: string\n\trows: number\n\tusers: number\n\torgs: number\n}>\n\temptyFields: Array<{\n\tfield: string\n\tnullRows: number\n}>\n}"
+				},
+				{
 					"name": "adminOrgLimitOverridesSet",
 					"domain": "admin",
 					"description": "Set, change, or remove admin limit overrides on any org (daily, weekly, and monthly caps). An override only raises: the enforced limit is the larger of the plan limit and the override. Takes effect on the next counted check. Credits and billing are unchanged. Every change writes an org audit event with the admin, old and new values, and the reason.",
@@ -23497,7 +24882,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminOrgCreditGrant",
 					"domain": "admin",
-					"description": "Add a positive house-funded prepaid credit grant to one live organization wallet. No clawback or Stripe charge. Requires a reason and writes platform and organization audit events.",
+					"description": "Add a positive house-funded prepaid credit grant to one live organization wallet. No clawback or Stripe charge. Requires a reason and writes platform and organization audit events. Pass idempotencyKey so retries never grant twice.",
 					"keywords": [
 						"admin",
 						"org",
@@ -23538,6 +24923,12 @@ export const capabilityManifest = {
 								"type": "string",
 								"minLength": 1,
 								"maxLength": 500
+							},
+							"idempotencyKey": {
+								"description": "Optional caller-chosen key, unique per grant. A retry with the same key returns the original grant (replayed: true) instead of granting again; reusing it for a different org or amount fails.",
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 200
 							}
 						},
 						"required": [
@@ -23560,17 +24951,22 @@ export const capabilityManifest = {
 								"type": "integer",
 								"minimum": -9007199254740991,
 								"maximum": 9007199254740991
+							},
+							"replayed": {
+								"type": "boolean",
+								"description": "True when an earlier call with this idempotencyKey made the grant."
 							}
 						},
 						"required": [
 							"orgId",
 							"entryId",
-							"amountCents"
+							"amountCents",
+							"replayed"
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminOrgCreditGrantInput = {\n\t/** Org id (orgs.id). A personal org uses users.personal_org_id when set, otherwise users.stable_user_id — they are not always equal. */\n\torgId?: string\n\t/** Org slug / handle, with or without \"@\" (for example \"@kody\"). */\n\torg?: string\n\t/** House-funded prepaid credit grant, in whole US cents. */\n\tamountCents: number\n\treason: string\n}",
-					"outputTypeDefinition": "type AdminOrgCreditGrantOutput = {\n\torgId: string\n\tentryId: string\n\tamountCents: number\n}"
+					"inputTypeDefinition": "type AdminOrgCreditGrantInput = {\n\t/** Org id (orgs.id). A personal org uses users.personal_org_id when set, otherwise users.stable_user_id — they are not always equal. */\n\torgId?: string\n\t/** Org slug / handle, with or without \"@\" (for example \"@kody\"). */\n\torg?: string\n\t/** House-funded prepaid credit grant, in whole US cents. */\n\tamountCents: number\n\treason: string\n\t/** Optional caller-chosen key, unique per grant. A retry with the same key returns the original grant (replayed: true) instead of granting again; reusing it for a different org or amount fails. */\n\tidempotencyKey?: string\n}",
+					"outputTypeDefinition": "type AdminOrgCreditGrantOutput = {\n\torgId: string\n\tentryId: string\n\tamountCents: number\n\t/** True when an earlier call with this idempotencyKey made the grant. */\n\treplayed: boolean\n}"
 				},
 				{
 					"name": "adminOrgCreditEligibilitySet",
@@ -23855,7 +25251,8 @@ export const capabilityManifest = {
 																"durable_object_rows_read",
 																"durable_object_platform_rows_read",
 																"api_call",
-																"git_push"
+																"git_push",
+																"search_followup_entity_lookup"
 															]
 														},
 														"measure": {
@@ -23875,6 +25272,10 @@ export const capabilityManifest = {
 														},
 														"hypothesis": {
 															"type": "string"
+														},
+														"target": {
+															"type": "number",
+															"minimum": 0
 														}
 													},
 													"required": [
@@ -24390,7 +25791,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminFeatureFlagListInput = Record<string, never>",
-					"outputTypeDefinition": "type AdminFeatureFlagListOutput = {\n\tflags: Array<{\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n\tsuccessMetricNotice?: string\n}>\n}"
+					"outputTypeDefinition": "type AdminFeatureFlagListOutput = {\n\tflags: Array<{\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\" | \"search_followup_entity_lookup\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n\ttarget?: number\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n\tsuccessMetricNotice?: string\n}>\n}"
 				},
 				{
 					"name": "adminFeatureFlagSet",
@@ -24521,7 +25922,8 @@ export const capabilityManifest = {
 															"durable_object_rows_read",
 															"durable_object_platform_rows_read",
 															"api_call",
-															"git_push"
+															"git_push",
+															"search_followup_entity_lookup"
 														]
 													},
 													"measure": {
@@ -24541,6 +25943,10 @@ export const capabilityManifest = {
 													},
 													"hypothesis": {
 														"type": "string"
+													},
+													"target": {
+														"type": "number",
+														"minimum": 0
 													}
 												},
 												"required": [
@@ -25052,7 +26458,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminFeatureFlagSetInput = {\n\t/** Feature flag key from the code registry. */\n\tkey: string\n\t/** Whether the flag is globally enabled. */\n\tenabled: boolean\n\t/** Optional 0–100 percentage rollout when enabled. Null or omitted means 100% of users once enabled. */\n\trolloutPercent?: number | null\n\t/** Who the flag may turn on for after global/rollout evaluation. `everyone` (default) is unrestricted. `experiments_opt_in` limits to users who opted in at /account/experiments. Per-user overrides still win. Omit to leave the stored audience unchanged. */\n\taudience?: \"everyone\" | \"experiments_opt_in\"\n\t/** Optional operator note stored with the global flag state. */\n\tnote?: string\n}",
-					"outputTypeDefinition": "type AdminFeatureFlagSetOutput = {\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}\n}"
+					"outputTypeDefinition": "type AdminFeatureFlagSetOutput = {\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\" | \"search_followup_entity_lookup\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n\ttarget?: number\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}\n}"
 				},
 				{
 					"name": "adminFeatureFlagOverride",
@@ -25169,7 +26575,8 @@ export const capabilityManifest = {
 															"durable_object_rows_read",
 															"durable_object_platform_rows_read",
 															"api_call",
-															"git_push"
+															"git_push",
+															"search_followup_entity_lookup"
 														]
 													},
 													"measure": {
@@ -25189,6 +26596,10 @@ export const capabilityManifest = {
 													},
 													"hypothesis": {
 														"type": "string"
+													},
+													"target": {
+														"type": "number",
+														"minimum": 0
 													}
 												},
 												"required": [
@@ -25704,7 +27115,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminFeatureFlagOverrideInput = {\n\t/** Feature flag key from the code registry. */\n\tkey: string\n\t/** Stable users.stable_user_id. */\n\tstableUserId?: string\n\t/** Username for the override target when stableUserId is omitted. */\n\tusername?: string\n\t/** Override enabled state. Required unless clear is true. */\n\tenabled?: boolean\n\t/** When true, remove the per-user override instead of setting it. */\n\tclear?: boolean\n}",
-					"outputTypeDefinition": "type AdminFeatureFlagOverrideOutput = {\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}\n\tcleared: boolean\n}"
+					"outputTypeDefinition": "type AdminFeatureFlagOverrideOutput = {\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\" | \"search_followup_entity_lookup\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n\ttarget?: number\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}\n\tcleared: boolean\n}"
 				},
 				{
 					"name": "adminFeatureFlagOrgOverride",
@@ -25741,8 +27152,8 @@ export const capabilityManifest = {
 								"description": "Stable organization id (orgs.id) for the org row.",
 								"type": "string"
 							},
-							"orgSlug": {
-								"description": "Organization handle when orgId is omitted.",
+							"org": {
+								"description": "Org slug / handle, with or without \"@\" (for example \"@kody\"), when orgId is omitted.",
 								"type": "string"
 							},
 							"enabled": {
@@ -25827,7 +27238,8 @@ export const capabilityManifest = {
 															"durable_object_rows_read",
 															"durable_object_platform_rows_read",
 															"api_call",
-															"git_push"
+															"git_push",
+															"search_followup_entity_lookup"
 														]
 													},
 													"measure": {
@@ -25847,6 +27259,10 @@ export const capabilityManifest = {
 													},
 													"hypothesis": {
 														"type": "string"
+													},
+													"target": {
+														"type": "number",
+														"minimum": 0
 													}
 												},
 												"required": [
@@ -26361,8 +27777,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminFeatureFlagOrgOverrideInput = {\n\t/** Feature flag key from the code registry. */\n\tkey: string\n\t/** Stable organization id (orgs.id) for the org row. */\n\torgId?: string\n\t/** Organization handle when orgId is omitted. */\n\torgSlug?: string\n\t/** Org row enabled state. Required unless clear is true. */\n\tenabled?: boolean\n\t/** Operator note for why the org row exists. */\n\tnote?: string\n\t/** When true, remove the org row instead of setting it. */\n\tclear?: boolean\n}",
-					"outputTypeDefinition": "type AdminFeatureFlagOrgOverrideOutput = {\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}\n\tcleared: boolean\n}"
+					"inputTypeDefinition": "type AdminFeatureFlagOrgOverrideInput = {\n\t/** Feature flag key from the code registry. */\n\tkey: string\n\t/** Stable organization id (orgs.id) for the org row. */\n\torgId?: string\n\t/** Org slug / handle, with or without \"@\" (for example \"@kody\"), when orgId is omitted. */\n\torg?: string\n\t/** Org row enabled state. Required unless clear is true. */\n\tenabled?: boolean\n\t/** Operator note for why the org row exists. */\n\tnote?: string\n\t/** When true, remove the org row instead of setting it. */\n\tclear?: boolean\n}",
+					"outputTypeDefinition": "type AdminFeatureFlagOrgOverrideOutput = {\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\" | \"search_followup_entity_lookup\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n\ttarget?: number\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}\n\tcleared: boolean\n}"
 				},
 				{
 					"name": "adminFeatureFlagRepoOverride",
@@ -26779,7 +28195,8 @@ export const capabilityManifest = {
 																	"durable_object_rows_read",
 																	"durable_object_platform_rows_read",
 																	"api_call",
-																	"git_push"
+																	"git_push",
+																	"search_followup_entity_lookup"
 																]
 															},
 															"measure": {
@@ -26799,6 +28216,10 @@ export const capabilityManifest = {
 															},
 															"hypothesis": {
 																"type": "string"
+															},
+															"target": {
+																"type": "number",
+																"minimum": 0
 															}
 														},
 														"required": [
@@ -27319,7 +28740,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminFeatureFlagDeleteStaleInput = {\n\t/** Stale feature flag key (listed with stale: true by adminFeatureFlagList). Registry keys are refused. */\n\tkey: string\n\t/** When true, report the rows that would be deleted and keep them. */\n\tdryRun?: boolean\n}",
-					"outputTypeDefinition": "type AdminFeatureFlagDeleteStaleOutput = {\n\tkey: string\n\tdryRun: boolean\n\t/** Rows removed per table, or the rows that would be removed on a dry run. */\n\tdeleted: {\n\tglobal: number\n\tuserOverrides: number\n\torgOverrides: number\n\trepoOverrides: number\n}\n\t/** The flag as adminFeatureFlagList showed it before the delete (global row, user and org overrides). */\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n} | null\n}"
+					"outputTypeDefinition": "type AdminFeatureFlagDeleteStaleOutput = {\n\tkey: string\n\tdryRun: boolean\n\t/** Rows removed per table, or the rows that would be removed on a dry run. */\n\tdeleted: {\n\tglobal: number\n\tuserOverrides: number\n\torgOverrides: number\n\trepoOverrides: number\n}\n\t/** The flag as adminFeatureFlagList showed it before the delete (global row, user and org overrides). */\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\" | \"search_followup_entity_lookup\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n\ttarget?: number\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n} | null\n}"
 				},
 				{
 					"name": "adminRepoPushQueueCost",
@@ -27612,6 +29033,876 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type AdminRepoPushQueueCostInput = {\n\t/** UTC calendar days to include, ending today (default 7, max 31). */\n\tdays?: number\n}",
 					"outputTypeDefinition": "type AdminRepoPushQueueCostOutput = {\n\tdays: number\n\tstartDay: string\n\tendDay: string\n\t/** False when Analytics Engine is unreadable (local dev, missing credentials, query failure); paths are then all zero. */\n\tavailable: boolean\n\treason: string | null\n\tpaths: Array<{\n\t/** queued = repo-push-queue Durable Object (flag on); direct = isolate-local wait-and-retry proxy (flag off). */\n\tpath: \"queued\" | \"direct\"\n\tpushes: number\n\t/** 2xx responses (git ref rejections included). */\n\tok: number\n\t/** 503 + Retry-After because the repo was busy (queue full, or the direct wait ran out). */\n\tbusy: number\n\t/** Queue 90s budget expired (queued only). */\n\ttimeout: number\n\t/** Every other failure; see errors[] for names. */\n\terror: number\n\t/** (busy + timeout + error) / pushes. */\n\tfailureRate: number | null\n\t/** (busy + timeout) / pushes. */\n\tbusyOrTimeoutRate: number | null\n\t/** Average per-push wall time: Durable Object time (land + wait + send) for queued, proxy time for direct. */\n\tavgWallMs: number | null\n\tmaxWallMs: number\n\t/** Sum of per-push wall time. For queued, an upper bound on Durable Object active time (concurrent pushes to one repo overlap). */\n\ttotalWallSeconds: number\n\t/** Average time before the first Artifacts send. */\n\tavgWaitMs: number | null\n\tmaxWaitMs: number\n\t/** Average Artifacts sends per push. */\n\tavgAttempts: number | null\n\t/** Pushes with more than one Artifacts send. */\n\tretriedPushes: number\n\t/** Average queue depth on arrival (0 for direct). */\n\tavgQueueDepth: number | null\n\tmaxQueueDepth: number\n}>\n\t/** Failed pushes grouped by path and error name, largest first. */\n\terrors: Array<{\n\t/** queued = repo-push-queue Durable Object (flag on); direct = isolate-local wait-and-retry proxy (flag off). */\n\tpath: \"queued\" | \"direct\"\n\t/** busy, timeout, queue_unavailable, too_large, body_timeout, upstream_4xx, upstream_5xx, or proxy_error. */\n\terrorName: string\n\toutcome: \"busy\" | \"timeout\" | \"error\"\n\tpushes: number\n}>\n\t/** Current UTC month from D1 usage_rollups (hourly from Analytics Engine in production; direct in local dev). Both paths combined. */\n\tmonthRollup: {\n\tmonth: string\n\tpushes: number\n\terrors: number\n\tfailureRate: number | null\n\tavgWallMs: number | null\n} | null\n}"
+				},
+				{
+					"name": "adminAppStarterList",
+					"domain": "admin",
+					"description": "List the app starters recommended to agents, in rank order, with each package's kody.starter manifest and anything that keeps it from being recommended. Admin-only.",
+					"keywords": [
+						"admin",
+						"app starter",
+						"starter",
+						"template",
+						"recommended"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"starters": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"packageId": {
+											"type": "string"
+										},
+										"packageName": {
+											"type": "string"
+										},
+										"rank": {
+											"type": "integer",
+											"minimum": -9007199254740991,
+											"maximum": 9007199254740991
+										},
+										"enabled": {
+											"type": "boolean"
+										},
+										"note": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"updatedAt": {
+											"type": "string"
+										},
+										"listingId": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"checks": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string"
+													},
+													"label": {
+														"type": "string"
+													},
+													"ok": {
+														"type": "boolean"
+													},
+													"detail": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"id",
+													"label",
+													"ok",
+													"detail"
+												],
+												"additionalProperties": false
+											}
+										},
+										"starter": {
+											"anyOf": [
+												{
+													"type": "object",
+													"properties": {
+														"name": {
+															"type": "string"
+														},
+														"description": {
+															"type": "string"
+														},
+														"whenToUse": {
+															"type": "string"
+														},
+														"tags": {
+															"type": "array",
+															"items": {
+																"type": "string"
+															}
+														},
+														"preview": {
+															"type": "string"
+														},
+														"capabilities": {
+															"type": "array",
+															"items": {
+																"type": "string"
+															}
+														},
+														"customize": {
+															"type": "object",
+															"properties": {
+																"themeTokens": {
+																	"type": "string"
+																},
+																"routes": {
+																	"type": "string"
+																},
+																"content": {
+																	"type": "string"
+																}
+															},
+															"required": [
+																"themeTokens",
+																"routes",
+																"content"
+															],
+															"additionalProperties": false
+														}
+													},
+													"required": [
+														"name",
+														"description",
+														"whenToUse",
+														"tags",
+														"preview",
+														"capabilities",
+														"customize"
+													],
+													"additionalProperties": false
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"problems": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"field": {
+														"type": "string"
+													},
+													"message": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"field",
+													"message"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"packageId",
+										"packageName",
+										"rank",
+										"enabled",
+										"note",
+										"updatedAt",
+										"listingId",
+										"checks",
+										"starter",
+										"problems"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"starters"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminAppStarterListInput = Record<string, never>",
+					"outputTypeDefinition": "type AdminAppStarterListOutput = {\n\tstarters: Array<{\n\tpackageId: string\n\tpackageName: string\n\trank: number\n\tenabled: boolean\n\tnote: string | null\n\tupdatedAt: string\n\tlistingId: string | null\n\tchecks: Array<{\n\tid: string\n\tlabel: string\n\tok: boolean\n\tdetail: string\n}>\n\tstarter: {\n\tname: string\n\tdescription: string\n\twhenToUse: string\n\ttags: Array<string>\n\tpreview: string\n\tcapabilities: Array<string>\n\tcustomize: {\n\tthemeTokens: string\n\troutes: string\n\tcontent: string\n}\n} | null\n\tproblems: Array<{\n\tfield: string\n\tmessage: string\n}>\n}>\n}"
+				},
+				{
+					"name": "adminAppStarterAdd",
+					"domain": "admin",
+					"description": "Recommend an existing @kody package to agents as an app starter. Kody checks the published package.json kody.starter manifest, the app entry, and the public listing, and refuses the package with the failed fields named. Never creates packages. Admin-only.",
+					"keywords": [
+						"admin",
+						"app starter",
+						"starter",
+						"template",
+						"add"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"package": {
+								"type": "string",
+								"minLength": 1,
+								"description": "The starter package, as `@kody/package-name`."
+							},
+							"rank": {
+								"description": "1 is recommended first. Other starters shift to make room.",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 9007199254740991
+							},
+							"enabled": {
+								"description": "Defaults to true. Disabled starters stay on the list.",
+								"type": "boolean"
+							},
+							"note": {
+								"description": "Optional admin note shown on the starters page.",
+								"anyOf": [
+									{
+										"type": "string",
+										"maxLength": 500
+									},
+									{
+										"type": "null"
+									}
+								]
+							}
+						},
+						"required": [
+							"package"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"starters": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"packageId": {
+											"type": "string"
+										},
+										"packageName": {
+											"type": "string"
+										},
+										"rank": {
+											"type": "integer",
+											"minimum": -9007199254740991,
+											"maximum": 9007199254740991
+										},
+										"enabled": {
+											"type": "boolean"
+										},
+										"note": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"updatedAt": {
+											"type": "string"
+										},
+										"listingId": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"checks": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string"
+													},
+													"label": {
+														"type": "string"
+													},
+													"ok": {
+														"type": "boolean"
+													},
+													"detail": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"id",
+													"label",
+													"ok",
+													"detail"
+												],
+												"additionalProperties": false
+											}
+										},
+										"starter": {
+											"anyOf": [
+												{
+													"type": "object",
+													"properties": {
+														"name": {
+															"type": "string"
+														},
+														"description": {
+															"type": "string"
+														},
+														"whenToUse": {
+															"type": "string"
+														},
+														"tags": {
+															"type": "array",
+															"items": {
+																"type": "string"
+															}
+														},
+														"preview": {
+															"type": "string"
+														},
+														"capabilities": {
+															"type": "array",
+															"items": {
+																"type": "string"
+															}
+														},
+														"customize": {
+															"type": "object",
+															"properties": {
+																"themeTokens": {
+																	"type": "string"
+																},
+																"routes": {
+																	"type": "string"
+																},
+																"content": {
+																	"type": "string"
+																}
+															},
+															"required": [
+																"themeTokens",
+																"routes",
+																"content"
+															],
+															"additionalProperties": false
+														}
+													},
+													"required": [
+														"name",
+														"description",
+														"whenToUse",
+														"tags",
+														"preview",
+														"capabilities",
+														"customize"
+													],
+													"additionalProperties": false
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"problems": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"field": {
+														"type": "string"
+													},
+													"message": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"field",
+													"message"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"packageId",
+										"packageName",
+										"rank",
+										"enabled",
+										"note",
+										"updatedAt",
+										"listingId",
+										"checks",
+										"starter",
+										"problems"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"starters"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminAppStarterAddInput = {\n\t/** The starter package, as `@kody/package-name`. */\n\tpackage: string\n\t/** 1 is recommended first. Other starters shift to make room. */\n\trank?: number\n\t/** Defaults to true. Disabled starters stay on the list. */\n\tenabled?: boolean\n\t/** Optional admin note shown on the starters page. */\n\tnote?: string | null\n}",
+					"outputTypeDefinition": "type AdminAppStarterAddOutput = {\n\tstarters: Array<{\n\tpackageId: string\n\tpackageName: string\n\trank: number\n\tenabled: boolean\n\tnote: string | null\n\tupdatedAt: string\n\tlistingId: string | null\n\tchecks: Array<{\n\tid: string\n\tlabel: string\n\tok: boolean\n\tdetail: string\n}>\n\tstarter: {\n\tname: string\n\tdescription: string\n\twhenToUse: string\n\ttags: Array<string>\n\tpreview: string\n\tcapabilities: Array<string>\n\tcustomize: {\n\tthemeTokens: string\n\troutes: string\n\tcontent: string\n}\n} | null\n\tproblems: Array<{\n\tfield: string\n\tmessage: string\n}>\n}>\n}"
+				},
+				{
+					"name": "adminAppStarterUpdate",
+					"domain": "admin",
+					"description": "Rank, enable, disable, or change the note of an app starter on the recommended list. Admin-only.",
+					"keywords": [
+						"admin",
+						"app starter",
+						"starter",
+						"rank",
+						"enable",
+						"disable"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"package_id": {
+								"type": "string",
+								"minLength": 1,
+								"description": "Starter package id from adminAppStarterList."
+							},
+							"rank": {
+								"description": "1 is recommended first. Other starters shift to make room.",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 9007199254740991
+							},
+							"enabled": {
+								"type": "boolean"
+							},
+							"note": {
+								"description": "Optional admin note shown on the starters page.",
+								"anyOf": [
+									{
+										"type": "string",
+										"maxLength": 500
+									},
+									{
+										"type": "null"
+									}
+								]
+							}
+						},
+						"required": [
+							"package_id"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"starters": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"packageId": {
+											"type": "string"
+										},
+										"packageName": {
+											"type": "string"
+										},
+										"rank": {
+											"type": "integer",
+											"minimum": -9007199254740991,
+											"maximum": 9007199254740991
+										},
+										"enabled": {
+											"type": "boolean"
+										},
+										"note": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"updatedAt": {
+											"type": "string"
+										},
+										"listingId": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"checks": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string"
+													},
+													"label": {
+														"type": "string"
+													},
+													"ok": {
+														"type": "boolean"
+													},
+													"detail": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"id",
+													"label",
+													"ok",
+													"detail"
+												],
+												"additionalProperties": false
+											}
+										},
+										"starter": {
+											"anyOf": [
+												{
+													"type": "object",
+													"properties": {
+														"name": {
+															"type": "string"
+														},
+														"description": {
+															"type": "string"
+														},
+														"whenToUse": {
+															"type": "string"
+														},
+														"tags": {
+															"type": "array",
+															"items": {
+																"type": "string"
+															}
+														},
+														"preview": {
+															"type": "string"
+														},
+														"capabilities": {
+															"type": "array",
+															"items": {
+																"type": "string"
+															}
+														},
+														"customize": {
+															"type": "object",
+															"properties": {
+																"themeTokens": {
+																	"type": "string"
+																},
+																"routes": {
+																	"type": "string"
+																},
+																"content": {
+																	"type": "string"
+																}
+															},
+															"required": [
+																"themeTokens",
+																"routes",
+																"content"
+															],
+															"additionalProperties": false
+														}
+													},
+													"required": [
+														"name",
+														"description",
+														"whenToUse",
+														"tags",
+														"preview",
+														"capabilities",
+														"customize"
+													],
+													"additionalProperties": false
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"problems": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"field": {
+														"type": "string"
+													},
+													"message": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"field",
+													"message"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"packageId",
+										"packageName",
+										"rank",
+										"enabled",
+										"note",
+										"updatedAt",
+										"listingId",
+										"checks",
+										"starter",
+										"problems"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"starters"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminAppStarterUpdateInput = {\n\t/** Starter package id from adminAppStarterList. */\n\tpackage_id: string\n\t/** 1 is recommended first. Other starters shift to make room. */\n\trank?: number\n\tenabled?: boolean\n\t/** Optional admin note shown on the starters page. */\n\tnote?: string | null\n}",
+					"outputTypeDefinition": "type AdminAppStarterUpdateOutput = {\n\tstarters: Array<{\n\tpackageId: string\n\tpackageName: string\n\trank: number\n\tenabled: boolean\n\tnote: string | null\n\tupdatedAt: string\n\tlistingId: string | null\n\tchecks: Array<{\n\tid: string\n\tlabel: string\n\tok: boolean\n\tdetail: string\n}>\n\tstarter: {\n\tname: string\n\tdescription: string\n\twhenToUse: string\n\ttags: Array<string>\n\tpreview: string\n\tcapabilities: Array<string>\n\tcustomize: {\n\tthemeTokens: string\n\troutes: string\n\tcontent: string\n}\n} | null\n\tproblems: Array<{\n\tfield: string\n\tmessage: string\n}>\n}>\n}"
+				},
+				{
+					"name": "adminAppStarterRemove",
+					"domain": "admin",
+					"description": "Take a package off the recommended app starters list. The package itself stays as it is. Admin-only.",
+					"keywords": [
+						"admin",
+						"app starter",
+						"starter",
+						"remove"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"package_id": {
+								"type": "string",
+								"minLength": 1,
+								"description": "Starter package id from adminAppStarterList."
+							}
+						},
+						"required": [
+							"package_id"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"starters": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"packageId": {
+											"type": "string"
+										},
+										"packageName": {
+											"type": "string"
+										},
+										"rank": {
+											"type": "integer",
+											"minimum": -9007199254740991,
+											"maximum": 9007199254740991
+										},
+										"enabled": {
+											"type": "boolean"
+										},
+										"note": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"updatedAt": {
+											"type": "string"
+										},
+										"listingId": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"checks": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string"
+													},
+													"label": {
+														"type": "string"
+													},
+													"ok": {
+														"type": "boolean"
+													},
+													"detail": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"id",
+													"label",
+													"ok",
+													"detail"
+												],
+												"additionalProperties": false
+											}
+										},
+										"starter": {
+											"anyOf": [
+												{
+													"type": "object",
+													"properties": {
+														"name": {
+															"type": "string"
+														},
+														"description": {
+															"type": "string"
+														},
+														"whenToUse": {
+															"type": "string"
+														},
+														"tags": {
+															"type": "array",
+															"items": {
+																"type": "string"
+															}
+														},
+														"preview": {
+															"type": "string"
+														},
+														"capabilities": {
+															"type": "array",
+															"items": {
+																"type": "string"
+															}
+														},
+														"customize": {
+															"type": "object",
+															"properties": {
+																"themeTokens": {
+																	"type": "string"
+																},
+																"routes": {
+																	"type": "string"
+																},
+																"content": {
+																	"type": "string"
+																}
+															},
+															"required": [
+																"themeTokens",
+																"routes",
+																"content"
+															],
+															"additionalProperties": false
+														}
+													},
+													"required": [
+														"name",
+														"description",
+														"whenToUse",
+														"tags",
+														"preview",
+														"capabilities",
+														"customize"
+													],
+													"additionalProperties": false
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"problems": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"field": {
+														"type": "string"
+													},
+													"message": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"field",
+													"message"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"packageId",
+										"packageName",
+										"rank",
+										"enabled",
+										"note",
+										"updatedAt",
+										"listingId",
+										"checks",
+										"starter",
+										"problems"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"starters"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminAppStarterRemoveInput = {\n\t/** Starter package id from adminAppStarterList. */\n\tpackage_id: string\n}",
+					"outputTypeDefinition": "type AdminAppStarterRemoveOutput = {\n\tstarters: Array<{\n\tpackageId: string\n\tpackageName: string\n\trank: number\n\tenabled: boolean\n\tnote: string | null\n\tupdatedAt: string\n\tlistingId: string | null\n\tchecks: Array<{\n\tid: string\n\tlabel: string\n\tok: boolean\n\tdetail: string\n}>\n\tstarter: {\n\tname: string\n\tdescription: string\n\twhenToUse: string\n\ttags: Array<string>\n\tpreview: string\n\tcapabilities: Array<string>\n\tcustomize: {\n\tthemeTokens: string\n\troutes: string\n\tcontent: string\n}\n} | null\n\tproblems: Array<{\n\tfield: string\n\tmessage: string\n}>\n}>\n}"
 				},
 				{
 					"name": "adminReservedUsernameList",
@@ -27947,6 +30238,280 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type AdminReservedUsernameRemoveInput = {\n\t/** DNS-safe usernames to add or remove from the runtime reserved list. */\n\tusernames: Array<string>\n}",
 					"outputTypeDefinition": "type AdminReservedUsernameRemoveOutput = {\n\treservedUsernames: {\n\tbuiltIn: Array<string>\n\tadded: Array<string>\n\tremoved: Array<string>\n\tconflicts: Array<{\n\tusername: string\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n}>\n\tupdatedAt: string | null\n\tupdatedBy: string | null\n}\n}"
+				},
+				{
+					"name": "adminPackageWasmDenylist",
+					"domain": "admin",
+					"description": "List package WebAssembly binaries blocked by SHA-256, with reason, time, and the admin who blocked them. Admin-only.",
+					"keywords": [
+						"admin",
+						"wasm",
+						"webassembly",
+						"denylist",
+						"takedown"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"denylist": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"sha256": {
+											"type": "string"
+										},
+										"reason": {
+											"type": "string"
+										},
+										"deniedAt": {
+											"type": "string"
+										},
+										"deniedBy": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"sha256",
+										"reason",
+										"deniedAt",
+										"deniedBy"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"denylist"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminPackageWasmDenylistInput = Record<string, never>",
+					"outputTypeDefinition": "type AdminPackageWasmDenylistOutput = {\n\tdenylist: Array<{\n\tsha256: string\n\treason: string\n\tdeniedAt: string\n\tdeniedBy: string\n}>\n}"
+				},
+				{
+					"name": "adminPackageWasmDeny",
+					"domain": "admin",
+					"description": "Take down package WebAssembly binaries by SHA-256 everywhere: publishes that contain them fail, and package apps, exports, and jobs that load them stop within about a minute. Admin-only.",
+					"keywords": [
+						"admin",
+						"wasm",
+						"webassembly",
+						"denylist",
+						"takedown",
+						"block"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"sha256s": {
+								"minItems": 1,
+								"maxItems": 100,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"pattern": "^[0-9a-f]{64}$"
+								},
+								"description": "Lowercase hex SHA-256 values of package Wasm binaries."
+							},
+							"reason": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 500,
+								"description": "Why the binaries are blocked, kept for the audit trail."
+							}
+						},
+						"required": [
+							"sha256s",
+							"reason"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"denylist": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"sha256": {
+											"type": "string"
+										},
+										"reason": {
+											"type": "string"
+										},
+										"deniedAt": {
+											"type": "string"
+										},
+										"deniedBy": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"sha256",
+										"reason",
+										"deniedAt",
+										"deniedBy"
+									],
+									"additionalProperties": false
+								}
+							},
+							"added": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							}
+						},
+						"required": [
+							"denylist",
+							"added"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminPackageWasmDenyInput = {\n\t/** Lowercase hex SHA-256 values of package Wasm binaries. */\n\tsha256s: Array<string>\n\t/** Why the binaries are blocked, kept for the audit trail. */\n\treason: string\n}",
+					"outputTypeDefinition": "type AdminPackageWasmDenyOutput = {\n\tdenylist: Array<{\n\tsha256: string\n\treason: string\n\tdeniedAt: string\n\tdeniedBy: string\n}>\n\tadded: Array<string>\n}"
+				},
+				{
+					"name": "adminPackageWasmAllow",
+					"domain": "admin",
+					"description": "Remove package WebAssembly binaries from the SHA-256 denylist so they publish and load again. Admin-only.",
+					"keywords": [
+						"admin",
+						"wasm",
+						"webassembly",
+						"denylist",
+						"allow",
+						"restore"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"sha256s": {
+								"minItems": 1,
+								"maxItems": 100,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"pattern": "^[0-9a-f]{64}$"
+								},
+								"description": "Lowercase hex SHA-256 values of package Wasm binaries."
+							}
+						},
+						"required": [
+							"sha256s"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"denylist": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"sha256": {
+											"type": "string"
+										},
+										"reason": {
+											"type": "string"
+										},
+										"deniedAt": {
+											"type": "string"
+										},
+										"deniedBy": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"sha256",
+										"reason",
+										"deniedAt",
+										"deniedBy"
+									],
+									"additionalProperties": false
+								}
+							},
+							"removed": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"restored": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"sha256": {
+											"type": "string"
+										},
+										"reason": {
+											"type": "string"
+										},
+										"deniedAt": {
+											"type": "string"
+										},
+										"deniedBy": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"sha256",
+										"reason",
+										"deniedAt",
+										"deniedBy"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"denylist",
+							"removed",
+							"restored"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminPackageWasmAllowInput = {\n\t/** Lowercase hex SHA-256 values of package Wasm binaries. */\n\tsha256s: Array<string>\n}",
+					"outputTypeDefinition": "type AdminPackageWasmAllowOutput = {\n\tdenylist: Array<{\n\tsha256: string\n\treason: string\n\tdeniedAt: string\n\tdeniedBy: string\n}>\n\tremoved: Array<string>\n\trestored: Array<{\n\tsha256: string\n\treason: string\n\tdeniedAt: string\n\tdeniedBy: string\n}>\n}"
 				},
 				{
 					"name": "adminSystemEmailList",
@@ -28669,9 +31234,9 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminSystemEmailSendOutput = {\n\tfrom: string\n\tto: Array<string>\n\tprovider_message_id: string | null\n}"
 				},
 				{
-					"name": "adminWhatsNewRecipientList",
+					"name": "adminMarketingRecipientList",
 					"domain": "admin",
-					"description": "List verified, live users for What's New in Kody emails. Site admins only.",
+					"description": "List the marketing email opt-in list: verified, live users plus confirmed public sign-ups. Off unless the person opted in. Site admins only.",
 					"keywords": [],
 					"readOnly": true,
 					"idempotent": true,
@@ -28784,13 +31349,13 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminWhatsNewRecipientListInput = {\n\taudience: \"opted-in\" | \"all-users\"\n\t/** Stable users.stable_user_id. */\n\tcursor?: string\n\tlimit?: number\n}",
-					"outputTypeDefinition": "type AdminWhatsNewRecipientListOutput = {\n\tusers: Array<{\n\t/** Stable users.stable_user_id. */\n\tstable_user_id: string\n\topted_in: boolean\n\topt_in_updated_at: string | null\n\topt_in_source: \"signup\" | \"settings\" | \"email_link\" | \"admin\" | \"newsletter_page\" | null\n\temail: string\n\tusername: string\n\tunsubscribed: boolean\n}>\n\tnext_cursor: string | null\n}"
+					"inputTypeDefinition": "type AdminMarketingRecipientListInput = {\n\taudience: \"opted-in\" | \"all-users\"\n\t/** Stable users.stable_user_id. */\n\tcursor?: string\n\tlimit?: number\n}",
+					"outputTypeDefinition": "type AdminMarketingRecipientListOutput = {\n\tusers: Array<{\n\t/** Stable users.stable_user_id. */\n\tstable_user_id: string\n\topted_in: boolean\n\topt_in_updated_at: string | null\n\topt_in_source: \"signup\" | \"settings\" | \"email_link\" | \"admin\" | \"newsletter_page\" | null\n\temail: string\n\tusername: string\n\tunsubscribed: boolean\n}>\n\tnext_cursor: string | null\n}"
 				},
 				{
-					"name": "adminWhatsNewOptInSet",
+					"name": "adminMarketingOptInSet",
 					"domain": "admin",
-					"description": "Set or clear a user's What's New in Kody email consent. Site admins only.",
+					"description": "Set or clear a recipient's marketing email opt-in. Site admins only.",
 					"keywords": [],
 					"readOnly": false,
 					"idempotent": false,
@@ -28874,13 +31439,13 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminWhatsNewOptInSetInput = {\n\t/** Stable users.stable_user_id. */\n\tstable_user_id: string\n\topted_in: boolean\n\tsource?: \"email_link\" | \"admin\"\n\t/** When the person made the choice, if it was recorded elsewhere first. Defaults to now. Not in the future. A choice older than the saved one is not applied, and the saved one is returned. */\n\toccurred_at?: string\n}",
-					"outputTypeDefinition": "type AdminWhatsNewOptInSetOutput = {\n\t/** Stable users.stable_user_id. */\n\tstable_user_id: string\n\topted_in: boolean\n\topt_in_updated_at: string\n\topt_in_source: \"signup\" | \"settings\" | \"email_link\" | \"admin\" | \"newsletter_page\" | null\n}"
+					"inputTypeDefinition": "type AdminMarketingOptInSetInput = {\n\t/** Stable users.stable_user_id. */\n\tstable_user_id: string\n\topted_in: boolean\n\tsource?: \"email_link\" | \"admin\"\n\t/** When the person made the choice, if it was recorded elsewhere first. Defaults to now. Not in the future. A choice older than the saved one is not applied, and the saved one is returned. */\n\toccurred_at?: string\n}",
+					"outputTypeDefinition": "type AdminMarketingOptInSetOutput = {\n\t/** Stable users.stable_user_id. */\n\tstable_user_id: string\n\topted_in: boolean\n\topt_in_updated_at: string\n\topt_in_source: \"signup\" | \"settings\" | \"email_link\" | \"admin\" | \"newsletter_page\" | null\n}"
 				},
 				{
-					"name": "adminWhatsNewEmailSend",
+					"name": "adminMarketingEmailSend",
 					"domain": "admin",
-					"description": "Send one What's New in Kody email from news@. Site admins only; the package manages consent and signed unsubscribe links.",
+					"description": "Send one marketing email from news@ to an opted-in recipient. Site admins only; the package manages consent and signed unsubscribe links. Pass idempotency_key (stable per campaign and recipient) so a retry after a lost response returns the original result instead of sending again.",
 					"keywords": [],
 					"readOnly": false,
 					"idempotent": false,
@@ -28920,6 +31485,12 @@ export const capabilityManifest = {
 								"additionalProperties": {
 									"type": "string"
 								}
+							},
+							"idempotency_key": {
+								"description": "Stable per campaign and recipient. Reserved before the daily counter or Cloudflare is touched. A retry of a sent key returns the stored result with replayed true and sends nothing. A retry of an attempt that never finished is refused as outcome unknown and sends nothing. A key that failed before reaching Cloudflare can be retried. Reusing a key for another recipient is refused. Keys expire after 90 days.",
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 200
 							}
 						},
 						"required": [
@@ -28953,23 +31524,28 @@ export const capabilityManifest = {
 									"string",
 									"null"
 								]
+							},
+							"replayed": {
+								"type": "boolean",
+								"description": "True when idempotency_key matched an earlier finished send; nothing was sent by this call."
 							}
 						},
 						"required": [
 							"from",
 							"to",
 							"provider_message_id",
-							"send_id"
+							"send_id",
+							"replayed"
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminWhatsNewEmailSendInput = {\n\tto: string\n\tsubject: string\n\thtml?: string\n\ttext?: string\n\t/** Custom headers Cloudflare Email Sending accepts, such as List-Unsubscribe or X-*. Headers with their own field (Reply-To, From, To, Cc, Bcc, Subject) or that Cloudflare generates (Message-ID, Date) are rejected. */\n\theaders?: Record<string, string>\n}",
-					"outputTypeDefinition": "type AdminWhatsNewEmailSendOutput = {\n\tfrom: string\n\tto: Array<string>\n\tprovider_message_id: string | null\n\t/** The system_email_sends composite key encoded as JSON [provider_message_id, recipient]; null if the provider returned no message ID. */\n\tsend_id: string | null\n}"
+					"inputTypeDefinition": "type AdminMarketingEmailSendInput = {\n\tto: string\n\tsubject: string\n\thtml?: string\n\ttext?: string\n\t/** Custom headers Cloudflare Email Sending accepts, such as List-Unsubscribe or X-*. Headers with their own field (Reply-To, From, To, Cc, Bcc, Subject) or that Cloudflare generates (Message-ID, Date) are rejected. */\n\theaders?: Record<string, string>\n\t/** Stable per campaign and recipient. Reserved before the daily counter or Cloudflare is touched. A retry of a sent key returns the stored result with replayed true and sends nothing. A retry of an attempt that never finished is refused as outcome unknown and sends nothing. A key that failed before reaching Cloudflare can be retried. Reusing a key for another recipient is refused. Keys expire after 90 days. */\n\tidempotency_key?: string\n}",
+					"outputTypeDefinition": "type AdminMarketingEmailSendOutput = {\n\tfrom: string\n\tto: Array<string>\n\tprovider_message_id: string | null\n\t/** The system_email_sends composite key encoded as JSON [provider_message_id, recipient]; null if the provider returned no message ID. */\n\tsend_id: string | null\n\t/** True when idempotency_key matched an earlier finished send; nothing was sent by this call. */\n\treplayed: boolean\n}"
 				},
 				{
-					"name": "adminWhatsNewDeliveryEventList",
+					"name": "adminMarketingDeliveryEventList",
 					"domain": "admin",
-					"description": "List the latest matched delivery report per newsletter send, retained for 90 days. This is a mutable status snapshot, not a complete event history. Site admins only.",
+					"description": "List the latest matched delivery report per marketing email send, retained for 90 days. This is a mutable status snapshot, not a complete event history. Site admins only.",
 					"keywords": [],
 					"readOnly": true,
 					"idempotent": true,
@@ -29052,8 +31628,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminWhatsNewDeliveryEventListInput = {\n\tsince?: string\n\tcursor?: string\n\tlimit?: number\n}",
-					"outputTypeDefinition": "type AdminWhatsNewDeliveryEventListOutput = {\n\tevents: Array<{\n\tprovider_message_id: string\n\trecipient: string\n\tevent: \"delivered\" | \"deferred\" | \"bounced\" | \"failed\" | \"rejected\" | \"complained\"\n\toccurred_at: string\n}>\n\tnext_cursor: string | null\n}"
+					"inputTypeDefinition": "type AdminMarketingDeliveryEventListInput = {\n\tsince?: string\n\tcursor?: string\n\tlimit?: number\n}",
+					"outputTypeDefinition": "type AdminMarketingDeliveryEventListOutput = {\n\tevents: Array<{\n\tprovider_message_id: string\n\trecipient: string\n\tevent: \"delivered\" | \"deferred\" | \"bounced\" | \"failed\" | \"rejected\" | \"complained\"\n\toccurred_at: string\n}>\n\tnext_cursor: string | null\n}"
 				},
 				{
 					"name": "adminSystemEmailSendList",
@@ -32466,6 +35042,180 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type AdminPackageAppCustomHostnameRemoveInput = {\n\t/** Customer hostname to take down, for example apps.example.com. */\n\thostname: string\n\t/** Audit reason for the takedown (abuse report, phishing, etc.), at least 10 characters. */\n\treason: string\n}",
 					"outputTypeDefinition": "type AdminPackageAppCustomHostnameRemoveOutput = {\n\tok: true\n\tid: string\n\thostname: string\n\tbinding_kind: \"app\" | \"org\"\n\torg_id: string | null\n\tpackage_id: string | null\n\thostname_status: string\n}"
+				},
+				{
+					"name": "adminPreviewWorkerLogsQuery",
+					"domain": "admin",
+					"description": "Read-only query of recent Cloudflare Workers Observability logs for a PR preview Worker (strictly matching ^kody-pr-\\d+$). Bounded time window and result count. Fails closed when CLOUDFLARE_OBSERVABILITY_READ_TOKEN is not configured. Writes nothing.",
+					"keywords": [
+						"admin",
+						"preview",
+						"worker",
+						"logs",
+						"observability",
+						"handled_error",
+						"tail"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"scriptName": {
+								"type": "string",
+								"pattern": "^kody-pr-\\d+$",
+								"description": "PR preview Worker script name, strictly matching ^kody-pr-\\d+$ (for example \"kody-pr-5750\"). Production and staging Workers are rejected."
+							},
+							"windowMinutes": {
+								"description": "Lookback window in minutes ending now (default 15, max 180).",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 180
+							},
+							"limit": {
+								"description": "Maximum log events to return (default 100, max 200).",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 200
+							},
+							"messageContains": {
+								"description": "Optional substring filter on $metadata.message (case-sensitive; for example \"handled_error\").",
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 200
+							},
+							"level": {
+								"description": "Optional log level filter (debug, info, log, warn, error).",
+								"type": "string",
+								"enum": [
+									"debug",
+									"info",
+									"log",
+									"warn",
+									"error"
+								]
+							}
+						},
+						"required": [
+							"scriptName"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"ok": {
+								"type": "boolean"
+							},
+							"configured": {
+								"type": "boolean"
+							},
+							"error": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"scriptName": {
+								"type": "string"
+							},
+							"window": {
+								"type": "object",
+								"properties": {
+									"from": {
+										"type": "string"
+									},
+									"to": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"from",
+									"to"
+								],
+								"additionalProperties": false
+							},
+							"totalReturned": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"truncated": {
+								"type": "boolean"
+							},
+							"events": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"timestamp": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"level": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"message": {
+											"type": "string"
+										},
+										"requestId": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"outcome": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"statusCode": {
+											"type": [
+												"number",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"timestamp",
+										"level",
+										"message",
+										"requestId",
+										"outcome",
+										"statusCode"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"ok",
+							"configured",
+							"error",
+							"scriptName",
+							"window",
+							"totalReturned",
+							"truncated",
+							"events"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminPreviewWorkerLogsQueryInput = {\n\t/** PR preview Worker script name, strictly matching ^kody-pr-\\d+$ (for example \"kody-pr-5750\"). Production and staging Workers are rejected. */\n\tscriptName: string\n\t/** Lookback window in minutes ending now (default 15, max 180). */\n\twindowMinutes?: number\n\t/** Maximum log events to return (default 100, max 200). */\n\tlimit?: number\n\t/** Optional substring filter on $metadata.message (case-sensitive; for example \"handled_error\"). */\n\tmessageContains?: string\n\t/** Optional log level filter (debug, info, log, warn, error). */\n\tlevel?: \"debug\" | \"info\" | \"log\" | \"warn\" | \"error\"\n}",
+					"outputTypeDefinition": "type AdminPreviewWorkerLogsQueryOutput = {\n\tok: boolean\n\tconfigured: boolean\n\terror: string | null\n\tscriptName: string\n\twindow: {\n\tfrom: string\n\tto: string\n}\n\ttotalReturned: number\n\ttruncated: boolean\n\tevents: Array<{\n\ttimestamp: string | null\n\tlevel: string | null\n\tmessage: string\n\trequestId: string | null\n\toutcome: string | null\n\tstatusCode: number | null\n}>\n}"
 				}
 			]
 		},
@@ -32795,7 +35545,7 @@ export const capabilityManifest = {
 							},
 							"public_url": {
 								"type": "string",
-								"description": "Canonical shareable user URL ({base}/@{username}/{package-name-leaf}); share this URL with humans."
+								"description": "Shareable listing URL: {base}/@{username}/{kody-id} when available, otherwise {base}/community/{listing-id}."
 							},
 							"published_at": {
 								"type": "string"
@@ -32817,7 +35567,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type CommunityPublishInput = {\n\t/** Saved package id to publish as a public package. */\n\tpackage_id: string\n}",
-					"outputTypeDefinition": "type CommunityPublishOutput = {\n\tlisting_id: string\n\tname: string\n\tkody_id: string\n\tdescription: string\n\tcategory: \"integrations\" | \"examples\" | \"productivity\" | \"apps\" | \"utilities\" | \"other\"\n\tlicense: string\n\t/** package.json#version from the pinned listing snapshot, or null when the author did not set a string version. */\n\tversion: string | null\n\tpinned_commit: string\n\tstatus: \"active\" | \"delisted\"\n\t/** Canonical shareable user URL ({base}/@{username}/{package-name-leaf}); share this URL with humans. */\n\tpublic_url: string\n\tpublished_at: string\n}"
+					"outputTypeDefinition": "type CommunityPublishOutput = {\n\tlisting_id: string\n\tname: string\n\tkody_id: string\n\tdescription: string\n\tcategory: \"integrations\" | \"examples\" | \"productivity\" | \"apps\" | \"utilities\" | \"other\"\n\tlicense: string\n\t/** package.json#version from the pinned listing snapshot, or null when the author did not set a string version. */\n\tversion: string | null\n\tpinned_commit: string\n\tstatus: \"active\" | \"delisted\"\n\t/** Shareable listing URL: {base}/@{username}/{kody-id} when available, otherwise {base}/community/{listing-id}. */\n\tpublic_url: string\n\tpublished_at: string\n}"
 				},
 				{
 					"name": "communityUnpublish",
@@ -33045,7 +35795,7 @@ export const capabilityManifest = {
 										},
 										"public_url": {
 											"type": "string",
-											"description": "Canonical shareable user URL ({base}/@{username}/{package-name-leaf}); share this URL with humans."
+											"description": "Shareable listing URL: {base}/@{username}/{kody-id} when available, otherwise {base}/community/{listing-id}."
 										}
 									},
 									"required": [
@@ -33078,7 +35828,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type CommunitySearchInput = {\n\t/** Natural-language search query for public packages. */\n\tquery: string\n\t/** Maximum number of matches to return (default 10, max 50). */\n\tlimit?: number\n\t/** best (default) ranks by relevance and ratings. newest orders matching listings by last community publish, including republishes. */\n\tsort?: \"best\" | \"newest\"\n\t/** Optional browse category. integrations, examples, productivity, apps, and utilities come from package.json#kody.category (or tag inference). other is the uncategorized remainder. */\n\tcategory?: \"integrations\" | \"examples\" | \"productivity\" | \"apps\" | \"utilities\" | \"other\"\n}",
-					"outputTypeDefinition": "type CommunitySearchOutput = {\n\toutcome: \"matches\" | \"no_matches\"\n\tguidance: string\n\tmatches: Array<{\n\taverage_stars: number | null\n\trating_count: number\n\taverage_adaptation_effort: number | null\n\t/** Public forks only; private or hidden fork copies are not counted. */\n\tfork_count: number\n\tlisting_id: string\n\tname: string\n\tkody_id: string\n\tdescription: string\n\ttags: Array<string>\n\tcategory: \"integrations\" | \"examples\" | \"productivity\" | \"apps\" | \"utilities\" | \"other\"\n\t/** package.json#version from the pinned listing snapshot, or null when the author did not set a string version. */\n\tversion: string | null\n\towner_anonymous: true\n\t/** Always false. Catalog listings have no trusted-review mark. */\n\ttrusted: boolean\n\t/** Blended lexical and vector query relevance from 0 to 1; null when browsing with an empty query. */\n\trelevance: number | null\n\t/** Last community publish time for this listing. Republishing updates this timestamp. */\n\tpublished_at: string\n\t/** Canonical shareable user URL ({base}/@{username}/{package-name-leaf}); share this URL with humans. */\n\tpublic_url: string\n}>\n}"
+					"outputTypeDefinition": "type CommunitySearchOutput = {\n\toutcome: \"matches\" | \"no_matches\"\n\tguidance: string\n\tmatches: Array<{\n\taverage_stars: number | null\n\trating_count: number\n\taverage_adaptation_effort: number | null\n\t/** Public forks only; private or hidden fork copies are not counted. */\n\tfork_count: number\n\tlisting_id: string\n\tname: string\n\tkody_id: string\n\tdescription: string\n\ttags: Array<string>\n\tcategory: \"integrations\" | \"examples\" | \"productivity\" | \"apps\" | \"utilities\" | \"other\"\n\t/** package.json#version from the pinned listing snapshot, or null when the author did not set a string version. */\n\tversion: string | null\n\towner_anonymous: true\n\t/** Always false. Catalog listings have no trusted-review mark. */\n\ttrusted: boolean\n\t/** Blended lexical and vector query relevance from 0 to 1; null when browsing with an empty query. */\n\trelevance: number | null\n\t/** Last community publish time for this listing. Republishing updates this timestamp. */\n\tpublished_at: string\n\t/** Shareable listing URL: {base}/@{username}/{kody-id} when available, otherwise {base}/community/{listing-id}. */\n\tpublic_url: string\n}>\n}"
 				},
 				{
 					"name": "communityGet",
@@ -33209,7 +35959,7 @@ export const capabilityManifest = {
 							},
 							"public_url": {
 								"type": "string",
-								"description": "Canonical shareable user URL ({base}/@{username}/{package-name-leaf}); share this URL with humans."
+								"description": "Shareable listing URL: {base}/@{username}/{kody-id} when available, otherwise {base}/community/{listing-id}."
 							},
 							"published_at": {
 								"type": "string"
@@ -33255,7 +36005,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type CommunityGetInput = {\n\t/** Catalog entry id to load. */\n\tlisting_id: string\n}",
-					"outputTypeDefinition": "type CommunityGetOutput = {\n\taverage_stars: number | null\n\trating_count: number\n\taverage_adaptation_effort: number | null\n\t/** Public forks only; private or hidden fork copies are not counted. */\n\tfork_count: number\n\tlisting_id: string\n\tname: string\n\tkody_id: string\n\tdescription: string\n\ttags: Array<string>\n\tcategory: \"integrations\" | \"examples\" | \"productivity\" | \"apps\" | \"utilities\" | \"other\"\n\tlicense: string\n\t/** package.json#version from the pinned listing snapshot, or null when the author did not set a string version. */\n\tversion: string | null\n\tpinned_commit: string\n\tstatus: \"active\" | \"delisted\"\n\t/** Always false. Catalog listings have no trusted-review mark. */\n\ttrusted: boolean\n\t/** True when an admin featured this listing as an onboarding starter package. Featured is editorial placement, not a safety review. */\n\tfeatured: boolean\n\towner_username: string\n\towner_profile_url: string | null\n\t/** Canonical shareable user URL ({base}/@{username}/{package-name-leaf}); share this URL with humans. */\n\tpublic_url: string\n\tpublished_at: string\n\treadme_untrusted: string | null\n\tcontent_warning: string\n\tfork_instructions: string\n}"
+					"outputTypeDefinition": "type CommunityGetOutput = {\n\taverage_stars: number | null\n\trating_count: number\n\taverage_adaptation_effort: number | null\n\t/** Public forks only; private or hidden fork copies are not counted. */\n\tfork_count: number\n\tlisting_id: string\n\tname: string\n\tkody_id: string\n\tdescription: string\n\ttags: Array<string>\n\tcategory: \"integrations\" | \"examples\" | \"productivity\" | \"apps\" | \"utilities\" | \"other\"\n\tlicense: string\n\t/** package.json#version from the pinned listing snapshot, or null when the author did not set a string version. */\n\tversion: string | null\n\tpinned_commit: string\n\tstatus: \"active\" | \"delisted\"\n\t/** Always false. Catalog listings have no trusted-review mark. */\n\ttrusted: boolean\n\t/** True when an admin featured this listing as an onboarding starter package. Featured is editorial placement, not a safety review. */\n\tfeatured: boolean\n\towner_username: string\n\towner_profile_url: string | null\n\t/** Shareable listing URL: {base}/@{username}/{kody-id} when available, otherwise {base}/community/{listing-id}. */\n\tpublic_url: string\n\tpublished_at: string\n\treadme_untrusted: string | null\n\tcontent_warning: string\n\tfork_instructions: string\n}"
 				},
 				{
 					"name": "communityFork",
@@ -33353,6 +36103,35 @@ export const capabilityManifest = {
 									"additionalProperties": false
 								}
 							},
+							"leftover_origin_references": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"file": {
+											"type": "string",
+											"description": "Path in the fork."
+										},
+										"line": {
+											"type": "integer",
+											"exclusiveMinimum": 0,
+											"maximum": 9007199254740991,
+											"description": "1-based line number."
+										},
+										"snippet": {
+											"type": "string",
+											"description": "The line, or the part around the reference when the line is long."
+										}
+									},
+									"required": [
+										"file",
+										"line",
+										"snippet"
+									],
+									"additionalProperties": false
+								},
+								"description": "Lines in the fork that still name the origin package or scope after the fork rewrite, usually an escaped or encoded spelling the rewrite does not follow. Review each one and point it at the fork name where it should follow the fork. Empty when nothing is left. At most 50 entries."
+							},
 							"next_steps": {
 								"type": "string"
 							},
@@ -33390,13 +36169,14 @@ export const capabilityManifest = {
 							"origin_commit",
 							"already_forked",
 							"cross_scope_references",
+							"leftover_origin_references",
 							"next_steps",
 							"content_warning"
 						],
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type CommunityForkInput = {\n\t/** Catalog entry id to fork. */\n\tlisting_id: string\n\t/** Deprecated leftover alias for an optional package name leaf (or `@owner/leaf`). Prefer omitting this and using the listing leaf, or pass a leaf via future `name` once available. Omit to use the listing leaf, or the next free alternate when that leaf is already taken by an unrelated package. */\n\tkody_id?: string\n}",
-					"outputTypeDefinition": "type CommunityForkOutput = {\n\tfork_id: string\n\tpackage_id: string\n\tsource_id: string\n\ttarget_kody_id: string\n\ttarget_name: string\n\torigin_commit: string\n\t/** Files copied. Omitted when `already_forked` is true. */\n\tfiles_count?: number\n\t/** True when this returned an existing fork of the listing in this account instead of creating a new one. */\n\talready_forked: boolean\n\t/** Explains what happened when `already_forked` is true. */\n\tmessage?: string\n\tcross_scope_references: Array<{\n\tfile: string\n\tspecifier: string\n}>\n\tnext_steps: string\n\tcontent_warning: string\n\t/** Request-scoped phase timings. Same shape as execute serverTiming. Not stored. bootstrap-source includes Durable Object startup; subtract nested bootstrap-* phases to estimate cold start. */\n\tserverTiming?: Array<{\n\tname: string\n\tdurationMs: number\n}>\n}"
+					"outputTypeDefinition": "type CommunityForkOutput = {\n\tfork_id: string\n\tpackage_id: string\n\tsource_id: string\n\ttarget_kody_id: string\n\ttarget_name: string\n\torigin_commit: string\n\t/** Files copied. Omitted when `already_forked` is true. */\n\tfiles_count?: number\n\t/** True when this returned an existing fork of the listing in this account instead of creating a new one. */\n\talready_forked: boolean\n\t/** Explains what happened when `already_forked` is true. */\n\tmessage?: string\n\tcross_scope_references: Array<{\n\tfile: string\n\tspecifier: string\n}>\n\t/** Lines in the fork that still name the origin package or scope after the fork rewrite, usually an escaped or encoded spelling the rewrite does not follow. Review each one and point it at the fork name where it should follow the fork. Empty when nothing is left. At most 50 entries. */\n\tleftover_origin_references: Array<{\n\t/** Path in the fork. */\n\tfile: string\n\t/** 1-based line number. */\n\tline: number\n\t/** The line, or the part around the reference when the line is long. */\n\tsnippet: string\n}>\n\tnext_steps: string\n\tcontent_warning: string\n\t/** Request-scoped phase timings. Same shape as execute serverTiming. Not stored. bootstrap-source includes Durable Object startup; subtract nested bootstrap-* phases to estimate cold start. */\n\tserverTiming?: Array<{\n\tname: string\n\tdurationMs: number\n}>\n}"
 				},
 				{
 					"name": "communityForkAdopt",
@@ -33914,7 +36694,7 @@ export const capabilityManifest = {
 										},
 										"public_url": {
 											"type": "string",
-											"description": "Canonical shareable user URL ({base}/@{username}/{package-name-leaf}); share this URL with humans."
+											"description": "Shareable listing URL: {base}/@{username}/{kody-id} when available, otherwise {base}/community/{listing-id}."
 										}
 									},
 									"required": [
@@ -33941,7 +36721,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type CommunityProfileGetInput = {\n\t/** Username to load. Omit to load the authenticated caller’s own profile. */\n\tusername?: string\n}",
-					"outputTypeDefinition": "type CommunityProfileGetOutput = {\n\tuser_found: boolean\n\tprofile: {\n\tusername: string\n\tdisplay_name: string\n\tbio: string | null\n\tavatar_url: string | null\n\tvisibility: \"public\" | \"private\"\n\tjoined_at: string\n\tpublic_package_count: number\n\tlisting_count: number\n} | null\n\tpackages: Array<{\n\tpackage_id?: string\n\tname: string\n\tkody_id: string\n\tdescription: string\n\ttags: Array<string>\n\t/** Last time the owner edited the saved package. Independent of what is published to the community. */\n\tupdated_at: string\n\tcommunity_listing_id: string | null\n\t/** Last time the package was published to its catalog entry, or null when it has no active listing. */\n\tcommunity_published_at: string | null\n\t/** True when the active catalog entry pin is behind the package published commit. False when there is no listing, or the pin matches. Do not derive this from updated_at versus published_at. */\n\tneeds_republish: boolean\n\t/** Present only on the caller’s own profile. Hidden packages stay off ranked search. */\n\thidden?: boolean\n\t/** Present only on the caller’s own profile. Repo visibility (`saved_packages.is_private`), not package.json#private. */\n\tis_private?: boolean\n}>\n\trecent_activity: Array<{\n\ttype: \"listing_published\" | \"listing_updated\" | \"listing_forked\"\n\tactor_username: string\n\tactor_display_name: string\n\tactor_avatar_url: string | null\n\tlisting_id: string\n\tlisting_name: string\n\tlisting_kody_id: string\n\tcreated_at: string\n\t/** Canonical shareable user URL ({base}/@{username}/{package-name-leaf}); share this URL with humans. */\n\tpublic_url: string\n}>\n}"
+					"outputTypeDefinition": "type CommunityProfileGetOutput = {\n\tuser_found: boolean\n\tprofile: {\n\tusername: string\n\tdisplay_name: string\n\tbio: string | null\n\tavatar_url: string | null\n\tvisibility: \"public\" | \"private\"\n\tjoined_at: string\n\tpublic_package_count: number\n\tlisting_count: number\n} | null\n\tpackages: Array<{\n\tpackage_id?: string\n\tname: string\n\tkody_id: string\n\tdescription: string\n\ttags: Array<string>\n\t/** Last time the owner edited the saved package. Independent of what is published to the community. */\n\tupdated_at: string\n\tcommunity_listing_id: string | null\n\t/** Last time the package was published to its catalog entry, or null when it has no active listing. */\n\tcommunity_published_at: string | null\n\t/** True when the active catalog entry pin is behind the package published commit. False when there is no listing, or the pin matches. Do not derive this from updated_at versus published_at. */\n\tneeds_republish: boolean\n\t/** Present only on the caller’s own profile. Hidden packages stay off ranked search. */\n\thidden?: boolean\n\t/** Present only on the caller’s own profile. Repo visibility (`saved_packages.is_private`), not package.json#private. */\n\tis_private?: boolean\n}>\n\trecent_activity: Array<{\n\ttype: \"listing_published\" | \"listing_updated\" | \"listing_forked\"\n\tactor_username: string\n\tactor_display_name: string\n\tactor_avatar_url: string | null\n\tlisting_id: string\n\tlisting_name: string\n\tlisting_kody_id: string\n\tcreated_at: string\n\t/** Shareable listing URL: {base}/@{username}/{kody-id} when available, otherwise {base}/community/{listing-id}. */\n\tpublic_url: string\n}>\n}"
 				},
 				{
 					"name": "communityProfileUpdate",
@@ -34075,7 +36855,7 @@ export const capabilityManifest = {
 							"guide": {
 								"type": "string",
 								"minLength": 1,
-								"description": "Which guide to load (id or page slug, same as `guide:{id}` on search). `what_is_kody`: Start here. Kody is Your agents' cloud for individuals and teams. Connect the AI agent you already use over MCP and it gains durable memory, credentials it never reads, saved packages, and jobs that keep running while you are offline. Covers what Kody is, how it pairs with the agents you already use, what you cannot get elsewhere, the building blocks, real uses, and notes for an agent running a discovery interview. Nothing here requires an account. `search_and_execute`: Search finds capabilities, guides, packages, integrations, and secrets. execute runs an ephemeral module that calls what you found. Covers how they work together and the inputs an agent actually passes. The MCP api tool is documented separately. `how_kody_works`: The factory loop as a conversation: ask what your favorite bot shipped, save the answer as an export you can invoke from any agent, then a daily email that stays quiet until something actually ships. `kody_factory`: Map Kody's discovery, credentials, integrations, packages, storage, schedules, hosted surfaces, and memories—and know where the boundary is. `connect_your_agent`: The three-step Get started flow for people: connect the agent you already use over MCP, paste one prompt so that agent makes something useful in your account, then connect a second agent from another ecosystem and watch it reuse the same memory and package. Includes what approving access means, verified-email requirements, and which agents suit building versus using. `muse_chat`: Connect Meta Muse chat to Kody over MCP with a custom connector and a pre-registered OAuth client. Covers the exact redirect URIs, the search-only proof step, and the failures to check before diagnosing scope or grants. `onboarding`: First-run guide for a connected agent. Teach lightly what Kody is and is not, look at what is already in this agent (connections, skills, memories, instructions, repeating processes), propose a few to move into Kody, and help move one. If there is little to move, offer six first-win ideas instead. Set up integrations with clear difficulty. Then Step 3. `quick_example`: Agent playbook after Make something useful (`/onboarding/step-2`) or Connect your agent (`/onboarding/step-1`): run one useful ad hoc execute, show the result, persist that working code as a package they own, and offer optional triggers without recommending one. `portability`: Second-agent proof after a first win. Find what the account already has, reuse it once, and stop. Retrieved as guide:portability from Step 3. `first_win`: Optional agent playbook: send a welcome email, point the person at their own inbox to reply, look the reply up when they say it is sent, save what matters as memories, then offer a next step. After Connect your agent (`/onboarding/step-1`), Step 2 is Make something useful (`/onboarding/step-2`) and Step 3 is Connect a second agent (`/onboarding/step-3`); the optional climax guide is quick-example. Load this when someone wants the email loop. Includes the no-polling rule and troubleshooting for missing mail and unbound tools. `memory`: What a Kody memory is (personal-only), why it follows the person instead of one host's chat or a team org, how memories surface automatically on search and execute, the verify-first rule for writes, and what does not belong in memory (package state, config, credentials, shared org knowledge). Load this when someone asks what their agents remember about them or how memory travels between agents. `agent_guidance`: Progressive disclosure for agent guidance across MCP server instructions, package docs (README.md and AGENTS.md), export JSDoc, and memories. Load this when deciding where a fact or instruction should live, or before calling metaMemoryUpsert or metaSetMcpServerInstructions. Search phrases such as \"where should this guidance live\" should find this page. `credentials`: What a Kody credential is and every kind it comes in (Key, OAuth, MCP server, URL, login, signing), how scoped `credential(key)` clients place a value at the network boundary, how packages declare needs in `kody.credentials` (including publisher and executor credential needs that app visitors fill with `credential.visitor(key)`), how callers pick between credential IDs with call maps, the `credential_ambiguous` / `credential_unbound` errors, and webhook verification. Load this when someone asks how credentials work, which kind to use, or why a credential did not resolve. `secrets`: How Kody lets your agent use your API keys, tokens, and private keys without ever reading them: the no-secret_get rule, `{{secret:name}}` placeholders resolved at the network boundary, host approval, package approval (website Allow links via `resourceLock`), and expiry. Keys are one credential kind; the Credentials guide covers every kind. Load this when someone asks whether the agent can see a key. `secret_providers`: Use credentials from an external vault in secret-aware fetch without the agent ever reading them. `packages_integrations_mcp`: Packages are saved behavior. Integrations are account-owned logins. MCP servers are how agents connect. Use this when those three look interchangeable. `organizations`: Personal vs team orgs, Owner/Admin/Member/Billing roles, invite links, who automation runs as, the org-wide execute pool, connecting one client to several orgs, free-org limits, and paid seats. `text_your_agent`: How to let a spouse or friend talk to *your agent* over a familiar chat surface (iMessage worked example). Surface vs brain vs home: the agent holds the conversation; Kody is the home it reaches into for memory, secrets, packages, and jobs. Covers OpenClaw/Bezalel/Grok Bot patterns and a simpler SMS path with Twilio. `openmuse`: How and why to use OpenMuse, CopilotKit's open-source, self-hostable personal agent, alongside Kody. OpenMuse is the personal-agent app (phone and web chat, an agent computer, goals, reviewed actions); Kody is the home that agent shares with your other agents (memory, credentials it never reads, packages, jobs, webhooks, inbox). Covers what each is good at, what to put where, and how to connect OpenMuse's agent harness to Kody over MCP. `triggers`: How work runs when nobody is in the chat. Package-owned jobs for recurring schedules, workflows for deferred or long one-shot runs, inbound webhooks for provider events, subscriptions for events inside Kody, and the inbox — which to pick, how each is declared, and how to test one safely before enabling it. Load this when someone asks how to run something later, on a schedule, or when a provider knocks. `platform_efficiency`: How unique Dynamic Worker days work across execute, jobs, package exports, and other surfaces, and how the acting user plus a stable module graph reuse one isolate per UTC day. `local_execute`: Prefer @kodycodes/cli execute --local when Node ≥22 and the CLI are available. Orthogonal to Open API: use this guide for CLI setup and --local usage; see guide:open_api for HTTPS / MCP api fallback. `execution_contexts`: Run execute and automations on your own laptop or build server instead of Kody cloud. Credentials stay in Kody cloud; the machine adds host folders, LAN, and (after a local opt-in) shell commands via kody.command.run / kody.command.start, from execute or saved packages, with the execution_context:command grant. An experiment you turn on at /account/experiments. `profiles`: Give an agent or bot its own scoped identity in an org, with a snapshot of your access, an expiry that only shortens, and sub-profiles for the agents it starts. An experiment you turn on at /account/experiments. `auth_setup_git`: Server contract for `kody auth setup-git`: user-owned CLI tokens, `?org=`, and persistent HTTPS git auth with a long-lived `kody_at_…` on `https://kody.codes/@owner/name.git` (clone, fetch, and push). `open_api`: Call Kody over HTTPS at api.kody.codes. MCP api runs one operation (operationId + params), including tokenCreate / tokenList / tokenRevoke. Available to every signed-in account. `api_tokens`: List, inspect, rotate, and revoke your Kody API tokens (kody_at_ API keys) with tokenList / tokenGet / tokenRotate / tokenRevoke. These are Open API operations, reachable from the MCP api tool, HTTPS, or `kody api`, not from execute. `api_versioning`: How Kody versions the HTTP Open API under /v1, signals deprecations, and migrates without breaking people and their packages. `flake_hunter`: Homepage cron example: a package-owned daily job that scans CI for flaky end-to-end runs, stays quiet on a clean day, and only acts when a flake signal is present. Load this when someone asks how Flake Hunter works or how to hang a schedule on a package they own. `sentry_issues`: Homepage webhook example: a package-owned inbound URL that accepts a Sentry issue POST, verifies HMAC on the platform, and starts triage without a model in the request path. Load this when someone asks how Sentry Issues works or how to hang a vendor webhook on a package they own. `agent_inbox`: Homepage email example: every account has a platform inbox, inbound mail emits email.message.received, and a package can wake work from a plus-tag without a model reading the mailbox. Load this when someone asks how Agent inbox works or how to treat email as a trigger. `purchase_thanks`: Homepage event example: a verified purchase becomes a fact your factory already knows, and a package drafts a thank-you without anyone typing. Load this when someone asks how Purchase thanks works or how to react to an event Kody (or a package you own) already emitted. `package_lifecycle`: Choose between invoking existing behavior, temporary execute exploration, forking a close public package, deferred workflows, and creating a durable repo-backed package; session/tool-only lane validates with `repoRunChecks`, git lane with local checks plus `packagePublishExternalPush`; when the host can run the CLI use `kody dev` / mocks / `--local` before publish. `package_authoring`: START HERE when creating or materially changing a Kody package: shape, required README.md and AGENTS.md, README Intent, per-export JSDoc, runtime input checking, public-visibility hygiene, and secret-using approvals. `package_export_jsdoc`: Per-export JSDoc rules for Kody packages: what search's Exports Purpose column reads, the required what/when line, @param, @returns, and an importing @example, and where JSDoc must sit for types files and re-exports. `package_sharing`: Give a person or team Read, Use, Contribute, or Manage on one package with a grant, invite someone who is not in your organization yet, share private source with one person (Read, then they fork it), and know what each side can run, read, and pay for. Also covers unmappable credentials: share-time warnings, the owner-only change lock, and the per-grant \"allow changes despite unmappable credentials\" option. `shared_packages`: Build one package that many callers import, each with its own account of the same provider. Declare the need once, let each caller map it on its own package, pick per run, open several accounts with multiple, or pass a client in. `package_skills`: Put skills/<name>/SKILL.md in a package, publish, and expose them over MCP to hosts that support Skills-over-MCP. `package_apps`: Give a package a hosted Worker app on `*.kody.run`. Covers the fetch-handler contract, mount-stripped URLs, `packageContext` / `kody:runtime`, the platform-built browser client (`kody.app.client`) and static assets directory (`kody.app.assets`), session handoff, optional CLI local testing with `kody dev` when available, MCP-only validate via `repoRunChecks`, smoke tests with packageAppFetch, a Remix recipe (Example A), the same-origin proxy, lean forks, compiled clients, and listing verification. `package_app_custom_domains`: Serve an app on a domain you own. Covers which hostnames are allowed, the exact DNS records (DNS only, proxy off), how Kody checks status and emails you, and what pending, active, and needs attention mean. `package_subscriptions`: Use package.json#kody.subscriptions for package-owned event handlers; discover subscribers with packageSubscriptionsList; smoke-test one handler from interactive MCP with packageSubscriptionDispatch; follow metadata-first email, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, follow.published / follow.pushed follow notifiers, community.fork.upstream_updated fork notifiers, resource change events (credentials, packages, jobs, triggers, membership, memories), and repo / package lifecycle topics. `mcp_events`: Opt a package topic into MCP Events so ChatGPT (and other webhook-capable MCP clients) can subscribe. Delivery reuses the same package event bus as kody.subscriptions. Behind the mcp-events-extension flag. `wake_your_agent`: Recipe for waking a connected agent when something happens in Kody (a failed run, a package event, inbound mail). Lead with MCP Events when the MCP client supports the events extension (behind the mcp-events-extension flag; ChatGPT today). Otherwise use a package subscription or job that POSTs to the agent's webhook URL, or the email-wake pattern. Pick by what the client supports. `heavy_work_offload`: When package checks or publish rebuilds exceed isolate memory or CPU — usually a large npm graph such as PDF.js — keep the Kody package as a thin orchestrator and run the heavy work in a process the owner operates (Cloudflare Container, Fly machine, or similar). Do not provision paid infra without asking. `publish_large_packages`: When a cloud build hits the worker's memory, CPU, or payload limits, build the package on your own machine (`kody package publish --build local`) or on an execution context you operate (`--build context`). The CLI pushes HEAD first; Kody checks the upload against that commit, links any `kody:@` packages it imports, and writes the registry itself. `integration_bootstrap`: START HERE when a third-party integration must work before saving a dependent package or package app: inspect integration/secret state, stop for setup, run an authenticated smoke test, then communitySearch before building from scratch. `oauth`: START HERE for third-party OAuth: hosted /connect/oauth, the exact redirect URI (https://kody.codes/connect/oauth), required query params, PKCE vs confidential, the post-connect copyable agent prompt, and how it differs from MCP OAuth. `google_oauth`: Interactive transcript of a coding agent walking a naive user through Google OAuth for Gmail inbox reading: official guides first, one console step at a time, prefilled /connect/oauth, refuse secrets in chat, then a Gmail profile smoke test. `secret_backed_integration`: Default non-OAuth recipe for secret-backed integrations: research auth, collect secrets through /connect/secret-set, run a smoke test, build the downstream package, then surface package secret approval links (prefer bulk) before calling the work complete. `connect_secret`: Send the user a prefilled /connect/secret-set link when they must type a secret value such as an API key, PAT, or token into Kody themselves. Covers the URL shape, query params, approval policy, and post-hoc package approval URLs including bulk approve. `openapi_integrations`: Prefer a close community helpers package, then fork `@kody/openapi` to bind and call selected operations. `local_mcp_tunnels`: Run an MCP server beside a vault, CLI, or home device, publish it with Cloudflare Tunnel and Access, and connect its HTTPS URL to Kody. `locked_mcp_server`: Connected MCP servers expose every discovered tool to execute and every package. Lock the server to a thin package so only that published surface can call it. `locked_gmail_drafts`: Google has gmail.send but no drafts-only scope. gmail.compose can manage drafts and send. Publish a drafts-only package, lock it, then resourceLock the connection so execute cannot use the token. `provider_discord`: Verified walkthrough for connecting Discord to Kody: the OAuth user-token lane for identity and server membership, the bot-token lane required for reading or posting in servers, 7-day rotating tokens, prefilled connect links, and users/@me smoke tests for both lanes. `provider_dropbox`: Walkthrough for connecting Dropbox to Kody with your own Dropbox app: app console setup, the PKCE connect link with offline refresh tokens, the three Dropbox API hosts (api, content, notify), and a smoke test through @kentcdodds/dropbox. `provider_figma`: Verified walkthrough for connecting Figma to Kody (BYO OAuth or personal/plan access token), then using @kody/figma over Figma REST, not Figma's remote MCP. `provider_github`: Verified walkthrough for connecting GitHub to Kody: fine-grained personal access tokens, bring-your-own OAuth Apps, scope choices, prefilled connect links, and copy-paste smoke tests. `provider_google`: Verified walkthrough for connecting Google to Kody: bring-your-own OAuth client, Google Auth Platform console steps, the Testing-status 7-day refresh-token trap, and a Calendar or Gmail smoke test. `provider_notion`: Verified walkthrough for connecting Notion to Kody: the personal internal connection token lane (fastest), the public connection OAuth lane, the page-picker access model (Notion has no OAuth scopes), prefilled connect links, and a users/me smoke test for both lanes. `provider_origin`: Verified walkthrough for connecting Cursor Origin to Kody: Origin Apps with Ed25519 signing keys, installation access tokens, the community helpers package, and a rate-limit smoke test. Cloud Agents API keys are not Origin credentials. `provider_salesforce`: Verified connect walkthrough for Salesforce: bring-your-own Connected App or External Client App, the exact /connect/oauth callback, production vs sandbox login hosts, scopes, prefilled connect links, and a smoke test. `provider_slack`: Verified walkthrough for connecting Slack to Kody with a user-token Slack app, then calling it from `@kody/slack`. `provider_spotify`: Verified walkthrough for connecting Spotify to Kody: dashboard app creation, the Development Mode Premium requirement and endpoint limits in force since February 2026, the PKCE public-client connect link, listening and playback scopes, and a profile smoke test. `limited_browser_sign_in`: Sign in to a Kody package app from a browser that cannot run Kody's page JavaScript (e-readers, older Chromium, JavaScript off) with your email and password, or with Sign in with another device (short code plus QR code). `cant_open_or_get_mail`: Unblock NextDNS and similar DNS filters for kody.codes, and recover missing signup or verification mail when a provider is blocking our domain. `platform_friction`: Use for meaningful Kody friction, bugs, poor experiences, or suggestions: show the exact proposal and account-identity notification disclosure before asking for explicit approval, and write one actionable issue per submission (repro steps, expected vs actual, impact)."
+								"description": "Which guide to load (id or page slug, same as `guide:{id}` on search). `what_is_kody`: Start here. Kody is Your agents' cloud for individuals and teams. Connect the AI agent you already use over MCP and it gains durable memory, credentials it never reads, saved packages, and jobs that keep running while you are offline. Covers what Kody is, how it pairs with the agents you already use, what you cannot get elsewhere, the building blocks, real uses, and notes for an agent running a discovery interview. Nothing here requires an account. `search_and_execute`: Search finds capabilities, guides, packages, integrations, and secrets. execute runs an ephemeral module that calls what you found. Covers how they work together and the inputs an agent actually passes. The MCP api tool is documented separately. `how_kody_works`: The factory loop as a conversation: ask what your favorite bot shipped, save the answer as an export you can invoke from any agent, then a daily email that stays quiet until something actually ships. `kody_factory`: Map Kody's discovery, credentials, integrations, packages, storage, schedules, hosted surfaces, and memories—and know where the boundary is. `connect_your_agent`: The three-step Get started flow for people: connect the agent you already use over MCP, paste one prompt so that agent makes something useful in your account, then connect a second agent from another ecosystem and watch it reuse the same memory and package. Includes what approving access means, verified-email requirements, and which agents suit building versus using. `muse_chat`: Connect Meta Muse chat to Kody over MCP with a custom connector and a pre-registered OAuth client. Covers the exact redirect URIs, the search-only proof step, and the failures to check before diagnosing scope or grants. `onboarding`: First-run guide for a connected agent. Teach lightly what Kody is and is not, look at what is already in this agent (connections, skills, memories, instructions, repeating processes), propose a few to move into Kody, and help move one. If there is little to move, offer seven first-win ideas instead. Set up integrations with clear difficulty. Then Step 3. `quick_example`: Agent playbook after Make something useful (`/onboarding/step-2`) or Connect your agent (`/onboarding/step-1`): run one useful ad hoc execute, show the result, persist that working code as a package they own, and offer optional triggers without recommending one. `portability`: Second-agent proof after a first win. Find what the account already has, reuse it once, and stop. Retrieved as guide:portability from Step 3. `first_win`: Optional agent playbook: send a welcome email, point the person at their own inbox to reply, look the reply up when they say it is sent, save what matters as memories, then offer a next step. After Connect your agent (`/onboarding/step-1`), Step 2 is Make something useful (`/onboarding/step-2`) and Step 3 is Connect a second agent (`/onboarding/step-3`); the optional climax guide is quick-example. Load this when someone wants the email loop. Includes the no-polling rule and troubleshooting for missing mail and unbound tools. `memory`: What a Kody memory is (personal-only), why it follows the person instead of one host's chat or a team org, how memories surface automatically on search and execute, the verify-first rule for writes, and what does not belong in memory (package state, config, credentials, shared org knowledge). Load this when someone asks what their agents remember about them or how memory travels between agents. `agent_guidance`: Progressive disclosure for agent guidance across MCP server instructions, package docs (README.md and AGENTS.md), export JSDoc, and memories. Load this when deciding where a fact or instruction should live, or before calling metaMemoryUpsert or metaSetMcpServerInstructions. Search phrases such as \"where should this guidance live\" should find this page. `credentials`: What a Kody credential is and every kind it comes in (Key, OAuth, MCP server, URL, login, signing), how scoped `credential(key)` clients place a value at the network boundary, how packages declare needs in `kody.credentials` (including publisher and executor credential needs that app visitors fill with `credential.visitor(key)`), how callers pick between credential IDs with call maps, the `credential_ambiguous` / `credential_unbound` errors, and webhook verification. Load this when someone asks how credentials work, which kind to use, or why a credential did not resolve. `secrets`: How agents use stored API keys, tokens, and private keys through `{{secret:name}}` placeholders: what the API returns, what echo redaction masks, and how host approval, package approval, and expiry work. The Credentials guide covers all credential kinds. `secret_providers`: Use credentials from an external vault in secret-aware fetch without the agent ever reading them. `packages_integrations_mcp`: Packages are saved behavior. Integrations are account-owned logins. MCP servers are how agents connect. Use this when those three look interchangeable. `organizations`: Personal vs team orgs, Owner/Admin/Member/Billing roles, invite links, who automation runs as, the org-wide execute pool, connecting one client to several orgs, free-org limits, paid seats, and checkout links an agent hands a person to upgrade to Pro or apply a sale price (billingCheckoutLink). `text_your_agent`: How to let a spouse or friend talk to *your agent* over a familiar chat surface (iMessage worked example). Surface vs brain vs home: the agent holds the conversation; Kody is the home it reaches into for memory, secrets, packages, and jobs. Covers OpenClaw/Bezalel/Grok Bot patterns and a simpler SMS path with Twilio. `openmuse`: How and why to use OpenMuse, CopilotKit's open-source, self-hostable personal agent, alongside Kody. OpenMuse is the personal-agent app (phone and web chat, an agent computer, goals, reviewed actions); Kody is the home that agent shares with your other agents (memory, credentials it never reads, packages, jobs, webhooks, inbox). Covers what each is good at, what to put where, and how to connect OpenMuse's agent harness to Kody over MCP. `triggers`: How work runs when nobody is in the chat. Package-owned jobs for recurring schedules, workflows for deferred or long one-shot runs, inbound webhooks for provider events, subscriptions for events inside Kody, and the inbox — which to pick, how each is declared, and how to test one safely before enabling it. Load this when someone asks how to run something later, on a schedule, or when a provider knocks. `platform_efficiency`: How unique Dynamic Worker days work across execute, jobs, package exports, and other surfaces, and how the acting user plus a stable module graph reuse one isolate per UTC day. `local_execute`: Prefer @kodycodes/cli execute --local when Node ≥22.19 and the CLI are available. Orthogonal to Open API: use this guide for CLI setup and --local usage; see guide:open_api for HTTPS / MCP api fallback. `execution_contexts`: Run execute and automations on your own laptop or build server instead of Kody cloud. Credentials stay in Kody cloud; the machine adds host folders, LAN, and (after a local opt-in) shell commands via kody.command.run / kody.command.start, from execute or saved packages, with the execution_context:command grant. An experiment you turn on at /account/experiments. `profiles`: Give an agent or bot its own scoped identity in an org, with a snapshot of your access, an expiry that only shortens, and sub-profiles for the agents it starts. `agent_apps`: How an agent finds, calls, and opens the package apps its person can run. List them with appList, call one with appFetch or kody app fetch, and open one in the agent's own browser with appOpenLink or kody app open-link. Covers acting as the person with an optional profile label, consent links, profiles, and using hosted URLs as app addresses. `auth_setup_git`: Server contract for `kody auth setup-git`: user-owned CLI tokens, `?org=`, and persistent HTTPS git auth with a long-lived `kody_at_…` on `https://kody.codes/@owner/name.git` (clone, fetch, and push). `open_api`: Call Kody over HTTPS at api.kody.codes. MCP api runs one operation (operationId + params), including tokenCreate / tokenList / tokenRevoke. Available to every signed-in account. `api_tokens`: List, inspect, rotate, and revoke your Kody API tokens (kody_at_ API keys) with tokenList / tokenGet / tokenRotate / tokenRevoke. These are Open API operations, reachable from the MCP api tool, HTTPS, or `kody api`, not from execute. `api_versioning`: How Kody versions the HTTP Open API under /v1, signals deprecations, and migrates without breaking people and their packages. `flake_hunter`: Homepage cron example: a package-owned daily job that scans CI for flaky end-to-end runs, stays quiet on a clean day, and only acts when a flake signal is present. Load this when someone asks how Flake Hunter works or how to hang a schedule on a package they own. `sentry_issues`: Homepage webhook example: a package-owned inbound URL that accepts a Sentry issue POST, verifies HMAC on the platform, and starts triage without a model in the request path. Load this when someone asks how Sentry Issues works or how to hang a vendor webhook on a package they own. `agent_inbox`: Homepage email example: every account has a platform inbox, inbound mail emits email.message.received, and a package can wake work from a plus-tag without a model reading the mailbox. Load this when someone asks how Agent inbox works or how to treat email as a trigger. `purchase_thanks`: Homepage event example: a verified purchase becomes a fact your factory already knows, and a package drafts a thank-you without anyone typing. Load this when someone asks how Purchase thanks works or how to react to an event Kody (or a package you own) already emitted. `package_lifecycle`: Choose between invoking existing behavior, temporary execute exploration, forking a close public package, deferred workflows, and creating a durable repo-backed package; session/tool-only lane validates with `repoRunChecks`, git lane with local checks plus `packagePublishExternalPush`; when the host can run the CLI use `kody dev` / mocks / `--local` before publish. `package_authoring`: START HERE when creating or materially changing a Kody package: shape, required README.md and AGENTS.md, README Intent, per-export JSDoc, runtime input checking, public-visibility hygiene, and secret-using approvals. `package_export_jsdoc`: Per-export JSDoc rules for Kody packages: what search's Exports Purpose column reads, the required what/when line, @param, @returns, and an importing @example, and where JSDoc must sit for types files and re-exports. `package_sharing`: Give a person or team Read, Use, Contribute, or Manage on one package with a grant, invite someone who is not in your organization yet, share private source with one person (Read, then they fork it), and know what each side can run, read, and pay for. Also covers unmappable credentials: share-time warnings, the owner-only change lock, and the per-grant \"allow changes despite unmappable credentials\" option. `shared_packages`: Build one package that many callers import, each with its own account of the same provider. Declare the need once, let each caller map it on its own package, pick per run, open several accounts with multiple, or pass a client in. `package_skills`: Put skills/<name>/SKILL.md in a package, publish, and expose them over MCP to hosts that support Skills-over-MCP. `making_great_apps`: Start every package app from a recommended starter so it ships with light and dark themes, a mobile layout, accessible components, loading and error states, and sign-in and storage already wired up. Ask who the app is for, fork a starter, fill in content and logic, then run `kody app check`. `package_apps`: Give a package a hosted Worker app on `*.kody.run`. Covers the fetch-handler contract, mount-stripped URLs, `packageContext` / `kody:runtime`, the platform-built browser client (`kody.app.client`) and static assets directory (`kody.app.assets`), session handoff, optional CLI local testing with `kody dev` when available, MCP-only validate via `repoRunChecks`, smoke tests with appFetch, a Remix recipe (Example A), the same-origin proxy, lean forks, compiled clients, and listing verification. `package_app_custom_domains`: Serve an app on a domain you own. Covers which hostnames are allowed, the exact DNS records (DNS only, proxy off), how Kody checks status and emails you, and what pending, active, and needs attention mean. `package_subscriptions`: Use package.json#kody.subscriptions for package-owned event handlers; discover subscribers with packageSubscriptionsList; smoke-test one handler from interactive MCP with packageSubscriptionDispatch; follow metadata-first email, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, follow.published / follow.pushed follow notifiers, community.fork.upstream_updated fork notifiers, resource change events (credentials, packages, jobs, triggers, membership, memories), and repo / package lifecycle topics. `mcp_events`: Opt a package topic into MCP Events so ChatGPT (and other webhook-capable MCP clients) can subscribe. Delivery reuses the same package event bus as kody.subscriptions. Behind the mcp-events-extension flag. `wake_your_agent`: Recipe for waking a connected agent when something happens in Kody (a failed run, a package event, inbound mail). Lead with MCP Events when the MCP client supports the events extension (behind the mcp-events-extension flag; ChatGPT today). Otherwise use a package subscription or job that POSTs to the agent's webhook URL, or the email-wake pattern. Pick by what the client supports. `heavy_work_offload`: When package checks or publish rebuilds exceed isolate memory or CPU — usually a large npm graph such as PDF.js — keep the Kody package as a thin orchestrator and run the heavy work in a process the owner operates (Cloudflare Container, Fly machine, or similar). Do not provision paid infra without asking. `publish_large_packages`: When a cloud build hits the worker's memory, CPU, or payload limits, build the package on your own machine (`kody package publish --build local`) or on an execution context you operate (`--build context`). Local builds push HEAD first. Context builds use the pushed commit. Kody checks the upload, links its `kody:@` imports, and writes the registry. `integration_bootstrap`: START HERE when a third-party integration must work before saving a dependent package or package app: inspect integration/secret state, stop for setup, run an authenticated smoke test, then communitySearch before building from scratch. `oauth`: START HERE for third-party OAuth: hosted /connect/oauth, the exact redirect URI (https://kody.codes/connect/oauth), required query params, PKCE vs confidential, the post-connect copyable agent prompt, and how it differs from MCP OAuth. `google_oauth`: Interactive transcript of a coding agent walking a naive user through Google OAuth for Gmail inbox reading: official guides first, one console step at a time, prefilled /connect/oauth, refuse secrets in chat, then a Gmail profile smoke test. `secret_backed_integration`: Default non-OAuth recipe for secret-backed integrations: research auth, collect secrets through /connect/secret-set, run a smoke test, build the downstream package, then surface package secret approval links (prefer bulk) before calling the work complete. `connect_secret`: Send the user a prefilled /connect/secret-set link when they must type a secret value such as an API key, PAT, or token into Kody themselves. Covers the link URL shape and its parameters (name, description, allowed hosts, expiry as expiresAt, scope), approval policy, and post-hoc package approval URLs including bulk approve. `openapi_integrations`: Prefer a close community helpers package, then fork `@kody/openapi` to bind and call selected operations. `local_mcp_tunnels`: Run an MCP server beside a vault, CLI, or home device, publish it with Cloudflare Tunnel and Access, and connect its HTTPS URL to Kody. `locked_mcp_server`: Connected MCP servers expose every discovered tool to execute and every package. Lock the server to a thin package so only that published surface can call it. `locked_gmail_drafts`: Google has gmail.send but no drafts-only scope. gmail.compose can manage drafts and send. Publish a drafts-only package, lock it, then resourceLock the connection so execute cannot use the token. `provider_discord`: Verified walkthrough for connecting Discord to Kody: the OAuth user-token lane for identity and server membership, the bot-token lane required for reading or posting in servers, 7-day rotating tokens, prefilled connect links, and users/@me smoke tests for both lanes. `provider_dropbox`: Walkthrough for connecting Dropbox to Kody with your own Dropbox app: app console setup, the PKCE connect link with offline refresh tokens, the three Dropbox API hosts (api, content, notify), and a smoke test through @kentcdodds/dropbox. `provider_figma`: Verified walkthrough for connecting Figma to Kody (BYO OAuth or personal/plan access token), then using @kody/figma over Figma REST, not Figma's remote MCP. `provider_github`: Verified walkthrough for connecting GitHub to Kody: fine-grained personal access tokens, bring-your-own OAuth Apps, scope choices, prefilled connect links, and copy-paste smoke tests. `provider_google`: Verified walkthrough for connecting Google to Kody: bring-your-own OAuth client, Google Auth Platform console steps, the Testing-status 7-day refresh-token trap, and a Calendar or Gmail smoke test. `provider_notion`: Verified walkthrough for connecting Notion to Kody: the personal internal connection token lane (fastest), the public connection OAuth lane, the page-picker access model (Notion has no OAuth scopes), prefilled connect links, and a users/me smoke test for both lanes. `provider_origin`: Verified walkthrough for connecting Cursor Origin to Kody: Origin Apps with Ed25519 signing keys, installation access tokens, the community helpers package, and a rate-limit smoke test. Cloud Agents API keys are not Origin credentials. `provider_salesforce`: Verified connect walkthrough for Salesforce: bring-your-own Connected App or External Client App, the exact /connect/oauth callback, production vs sandbox login hosts, scopes, prefilled connect links, and a smoke test. `provider_slack`: Verified walkthrough for connecting Slack to Kody with a user-token Slack app, then calling it from `@kody/slack`. `provider_spotify`: Verified walkthrough for connecting Spotify to Kody: dashboard app creation, the Development Mode Premium requirement and endpoint limits in force since February 2026, the PKCE public-client connect link, listening and playback scopes, and a profile smoke test. `limited_browser_sign_in`: Sign in to a Kody package app from a browser that cannot run Kody's page JavaScript (e-readers, older Chromium, JavaScript off) with your email and password, or with Sign in with another device (short code plus QR code). `cant_open_or_get_mail`: Unblock NextDNS and similar DNS filters for kody.codes, and recover missing signup or verification mail when a provider is blocking our domain. `platform_friction`: Use for meaningful Kody friction, bugs, poor experiences, or suggestions: show the exact proposal and account-identity notification disclosure before asking for explicit approval, and write one actionable issue per submission (repro steps, expected vs actual, impact)."
 							},
 							"section": {
 								"description": "Optional heading title or slug, or a line anchor (`L165`, `L165-L180`). Oversized guides return a table of contents until a heading is requested. A missing heading or line fails instead of returning the whole guide.",
@@ -34217,7 +36997,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type CodingGuideGetInput = {\n\t/** Which guide to load (id or page slug, same as `guide:{id}` on search). `what_is_kody`: Start here. Kody is Your agents' cloud for individuals and teams. Connect the AI agent you already use over MCP and it gains durable memory, credentials it never reads, saved packages, and jobs that keep running while you are offline. Covers what Kody is, how it pairs with the agents you already use, what you cannot get elsewhere, the building blocks, real uses, and notes for an agent running a discovery interview. Nothing here requires an account. `search_and_execute`: Search finds capabilities, guides, packages, integrations, and secrets. execute runs an ephemeral module that calls what you found. Covers how they work together and the inputs an agent actually passes. The MCP api tool is documented separately. `how_kody_works`: The factory loop as a conversation: ask what your favorite bot shipped, save the answer as an export you can invoke from any agent, then a daily email that stays quiet until something actually ships. `kody_factory`: Map Kody's discovery, credentials, integrations, packages, storage, schedules, hosted surfaces, and memories—and know where the boundary is. `connect_your_agent`: The three-step Get started flow for people: connect the agent you already use over MCP, paste one prompt so that agent makes something useful in your account, then connect a second agent from another ecosystem and watch it reuse the same memory and package. Includes what approving access means, verified-email requirements, and which agents suit building versus using. `muse_chat`: Connect Meta Muse chat to Kody over MCP with a custom connector and a pre-registered OAuth client. Covers the exact redirect URIs, the search-only proof step, and the failures to check before diagnosing scope or grants. `onboarding`: First-run guide for a connected agent. Teach lightly what Kody is and is not, look at what is already in this agent (connections, skills, memories, instructions, repeating processes), propose a few to move into Kody, and help move one. If there is little to move, offer six first-win ideas instead. Set up integrations with clear difficulty. Then Step 3. `quick_example`: Agent playbook after Make something useful (`/onboarding/step-2`) or Connect your agent (`/onboarding/step-1`): run one useful ad hoc execute, show the result, persist that working code as a package they own, and offer optional triggers without recommending one. `portability`: Second-agent proof after a first win. Find what the account already has, reuse it once, and stop. Retrieved as guide:portability from Step 3. `first_win`: Optional agent playbook: send a welcome email, point the person at their own inbox to reply, look the reply up when they say it is sent, save what matters as memories, then offer a next step. After Connect your agent (`/onboarding/step-1`), Step 2 is Make something useful (`/onboarding/step-2`) and Step 3 is Connect a second agent (`/onboarding/step-3`); the optional climax guide is quick-example. Load this when someone wants the email loop. Includes the no-polling rule and troubleshooting for missing mail and unbound tools. `memory`: What a Kody memory is (personal-only), why it follows the person instead of one host's chat or a team org, how memories surface automatically on search and execute, the verify-first rule for writes, and what does not belong in memory (package state, config, credentials, shared org knowledge). Load this when someone asks what their agents remember about them or how memory travels between agents. `agent_guidance`: Progressive disclosure for agent guidance across MCP server instructions, package docs (README.md and AGENTS.md), export JSDoc, and memories. Load this when deciding where a fact or instruction should live, or before calling metaMemoryUpsert or metaSetMcpServerInstructions. Search phrases such as \"where should this guidance live\" should find this page. `credentials`: What a Kody credential is and every kind it comes in (Key, OAuth, MCP server, URL, login, signing), how scoped `credential(key)` clients place a value at the network boundary, how packages declare needs in `kody.credentials` (including publisher and executor credential needs that app visitors fill with `credential.visitor(key)`), how callers pick between credential IDs with call maps, the `credential_ambiguous` / `credential_unbound` errors, and webhook verification. Load this when someone asks how credentials work, which kind to use, or why a credential did not resolve. `secrets`: How Kody lets your agent use your API keys, tokens, and private keys without ever reading them: the no-secret_get rule, `{{secret:name}}` placeholders resolved at the network boundary, host approval, package approval (website Allow links via `resourceLock`), and expiry. Keys are one credential kind; the Credentials guide covers every kind. Load this when someone asks whether the agent can see a key. `secret_providers`: Use credentials from an external vault in secret-aware fetch without the agent ever reading them. `packages_integrations_mcp`: Packages are saved behavior. Integrations are account-owned logins. MCP servers are how agents connect. Use this when those three look interchangeable. `organizations`: Personal vs team orgs, Owner/Admin/Member/Billing roles, invite links, who automation runs as, the org-wide execute pool, connecting one client to several orgs, free-org limits, and paid seats. `text_your_agent`: How to let a spouse or friend talk to *your agent* over a familiar chat surface (iMessage worked example). Surface vs brain vs home: the agent holds the conversation; Kody is the home it reaches into for memory, secrets, packages, and jobs. Covers OpenClaw/Bezalel/Grok Bot patterns and a simpler SMS path with Twilio. `openmuse`: How and why to use OpenMuse, CopilotKit's open-source, self-hostable personal agent, alongside Kody. OpenMuse is the personal-agent app (phone and web chat, an agent computer, goals, reviewed actions); Kody is the home that agent shares with your other agents (memory, credentials it never reads, packages, jobs, webhooks, inbox). Covers what each is good at, what to put where, and how to connect OpenMuse's agent harness to Kody over MCP. `triggers`: How work runs when nobody is in the chat. Package-owned jobs for recurring schedules, workflows for deferred or long one-shot runs, inbound webhooks for provider events, subscriptions for events inside Kody, and the inbox — which to pick, how each is declared, and how to test one safely before enabling it. Load this when someone asks how to run something later, on a schedule, or when a provider knocks. `platform_efficiency`: How unique Dynamic Worker days work across execute, jobs, package exports, and other surfaces, and how the acting user plus a stable module graph reuse one isolate per UTC day. `local_execute`: Prefer @kodycodes/cli execute --local when Node ≥22 and the CLI are available. Orthogonal to Open API: use this guide for CLI setup and --local usage; see guide:open_api for HTTPS / MCP api fallback. `execution_contexts`: Run execute and automations on your own laptop or build server instead of Kody cloud. Credentials stay in Kody cloud; the machine adds host folders, LAN, and (after a local opt-in) shell commands via kody.command.run / kody.command.start, from execute or saved packages, with the execution_context:command grant. An experiment you turn on at /account/experiments. `profiles`: Give an agent or bot its own scoped identity in an org, with a snapshot of your access, an expiry that only shortens, and sub-profiles for the agents it starts. An experiment you turn on at /account/experiments. `auth_setup_git`: Server contract for `kody auth setup-git`: user-owned CLI tokens, `?org=`, and persistent HTTPS git auth with a long-lived `kody_at_…` on `https://kody.codes/@owner/name.git` (clone, fetch, and push). `open_api`: Call Kody over HTTPS at api.kody.codes. MCP api runs one operation (operationId + params), including tokenCreate / tokenList / tokenRevoke. Available to every signed-in account. `api_tokens`: List, inspect, rotate, and revoke your Kody API tokens (kody_at_ API keys) with tokenList / tokenGet / tokenRotate / tokenRevoke. These are Open API operations, reachable from the MCP api tool, HTTPS, or `kody api`, not from execute. `api_versioning`: How Kody versions the HTTP Open API under /v1, signals deprecations, and migrates without breaking people and their packages. `flake_hunter`: Homepage cron example: a package-owned daily job that scans CI for flaky end-to-end runs, stays quiet on a clean day, and only acts when a flake signal is present. Load this when someone asks how Flake Hunter works or how to hang a schedule on a package they own. `sentry_issues`: Homepage webhook example: a package-owned inbound URL that accepts a Sentry issue POST, verifies HMAC on the platform, and starts triage without a model in the request path. Load this when someone asks how Sentry Issues works or how to hang a vendor webhook on a package they own. `agent_inbox`: Homepage email example: every account has a platform inbox, inbound mail emits email.message.received, and a package can wake work from a plus-tag without a model reading the mailbox. Load this when someone asks how Agent inbox works or how to treat email as a trigger. `purchase_thanks`: Homepage event example: a verified purchase becomes a fact your factory already knows, and a package drafts a thank-you without anyone typing. Load this when someone asks how Purchase thanks works or how to react to an event Kody (or a package you own) already emitted. `package_lifecycle`: Choose between invoking existing behavior, temporary execute exploration, forking a close public package, deferred workflows, and creating a durable repo-backed package; session/tool-only lane validates with `repoRunChecks`, git lane with local checks plus `packagePublishExternalPush`; when the host can run the CLI use `kody dev` / mocks / `--local` before publish. `package_authoring`: START HERE when creating or materially changing a Kody package: shape, required README.md and AGENTS.md, README Intent, per-export JSDoc, runtime input checking, public-visibility hygiene, and secret-using approvals. `package_export_jsdoc`: Per-export JSDoc rules for Kody packages: what search's Exports Purpose column reads, the required what/when line, @param, @returns, and an importing @example, and where JSDoc must sit for types files and re-exports. `package_sharing`: Give a person or team Read, Use, Contribute, or Manage on one package with a grant, invite someone who is not in your organization yet, share private source with one person (Read, then they fork it), and know what each side can run, read, and pay for. Also covers unmappable credentials: share-time warnings, the owner-only change lock, and the per-grant \"allow changes despite unmappable credentials\" option. `shared_packages`: Build one package that many callers import, each with its own account of the same provider. Declare the need once, let each caller map it on its own package, pick per run, open several accounts with multiple, or pass a client in. `package_skills`: Put skills/<name>/SKILL.md in a package, publish, and expose them over MCP to hosts that support Skills-over-MCP. `package_apps`: Give a package a hosted Worker app on `*.kody.run`. Covers the fetch-handler contract, mount-stripped URLs, `packageContext` / `kody:runtime`, the platform-built browser client (`kody.app.client`) and static assets directory (`kody.app.assets`), session handoff, optional CLI local testing with `kody dev` when available, MCP-only validate via `repoRunChecks`, smoke tests with packageAppFetch, a Remix recipe (Example A), the same-origin proxy, lean forks, compiled clients, and listing verification. `package_app_custom_domains`: Serve an app on a domain you own. Covers which hostnames are allowed, the exact DNS records (DNS only, proxy off), how Kody checks status and emails you, and what pending, active, and needs attention mean. `package_subscriptions`: Use package.json#kody.subscriptions for package-owned event handlers; discover subscribers with packageSubscriptionsList; smoke-test one handler from interactive MCP with packageSubscriptionDispatch; follow metadata-first email, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, follow.published / follow.pushed follow notifiers, community.fork.upstream_updated fork notifiers, resource change events (credentials, packages, jobs, triggers, membership, memories), and repo / package lifecycle topics. `mcp_events`: Opt a package topic into MCP Events so ChatGPT (and other webhook-capable MCP clients) can subscribe. Delivery reuses the same package event bus as kody.subscriptions. Behind the mcp-events-extension flag. `wake_your_agent`: Recipe for waking a connected agent when something happens in Kody (a failed run, a package event, inbound mail). Lead with MCP Events when the MCP client supports the events extension (behind the mcp-events-extension flag; ChatGPT today). Otherwise use a package subscription or job that POSTs to the agent's webhook URL, or the email-wake pattern. Pick by what the client supports. `heavy_work_offload`: When package checks or publish rebuilds exceed isolate memory or CPU — usually a large npm graph such as PDF.js — keep the Kody package as a thin orchestrator and run the heavy work in a process the owner operates (Cloudflare Container, Fly machine, or similar). Do not provision paid infra without asking. `publish_large_packages`: When a cloud build hits the worker's memory, CPU, or payload limits, build the package on your own machine (`kody package publish --build local`) or on an execution context you operate (`--build context`). The CLI pushes HEAD first; Kody checks the upload against that commit, links any `kody:@` packages it imports, and writes the registry itself. `integration_bootstrap`: START HERE when a third-party integration must work before saving a dependent package or package app: inspect integration/secret state, stop for setup, run an authenticated smoke test, then communitySearch before building from scratch. `oauth`: START HERE for third-party OAuth: hosted /connect/oauth, the exact redirect URI (https://kody.codes/connect/oauth), required query params, PKCE vs confidential, the post-connect copyable agent prompt, and how it differs from MCP OAuth. `google_oauth`: Interactive transcript of a coding agent walking a naive user through Google OAuth for Gmail inbox reading: official guides first, one console step at a time, prefilled /connect/oauth, refuse secrets in chat, then a Gmail profile smoke test. `secret_backed_integration`: Default non-OAuth recipe for secret-backed integrations: research auth, collect secrets through /connect/secret-set, run a smoke test, build the downstream package, then surface package secret approval links (prefer bulk) before calling the work complete. `connect_secret`: Send the user a prefilled /connect/secret-set link when they must type a secret value such as an API key, PAT, or token into Kody themselves. Covers the URL shape, query params, approval policy, and post-hoc package approval URLs including bulk approve. `openapi_integrations`: Prefer a close community helpers package, then fork `@kody/openapi` to bind and call selected operations. `local_mcp_tunnels`: Run an MCP server beside a vault, CLI, or home device, publish it with Cloudflare Tunnel and Access, and connect its HTTPS URL to Kody. `locked_mcp_server`: Connected MCP servers expose every discovered tool to execute and every package. Lock the server to a thin package so only that published surface can call it. `locked_gmail_drafts`: Google has gmail.send but no drafts-only scope. gmail.compose can manage drafts and send. Publish a drafts-only package, lock it, then resourceLock the connection so execute cannot use the token. `provider_discord`: Verified walkthrough for connecting Discord to Kody: the OAuth user-token lane for identity and server membership, the bot-token lane required for reading or posting in servers, 7-day rotating tokens, prefilled connect links, and users/@me smoke tests for both lanes. `provider_dropbox`: Walkthrough for connecting Dropbox to Kody with your own Dropbox app: app console setup, the PKCE connect link with offline refresh tokens, the three Dropbox API hosts (api, content, notify), and a smoke test through @kentcdodds/dropbox. `provider_figma`: Verified walkthrough for connecting Figma to Kody (BYO OAuth or personal/plan access token), then using @kody/figma over Figma REST, not Figma's remote MCP. `provider_github`: Verified walkthrough for connecting GitHub to Kody: fine-grained personal access tokens, bring-your-own OAuth Apps, scope choices, prefilled connect links, and copy-paste smoke tests. `provider_google`: Verified walkthrough for connecting Google to Kody: bring-your-own OAuth client, Google Auth Platform console steps, the Testing-status 7-day refresh-token trap, and a Calendar or Gmail smoke test. `provider_notion`: Verified walkthrough for connecting Notion to Kody: the personal internal connection token lane (fastest), the public connection OAuth lane, the page-picker access model (Notion has no OAuth scopes), prefilled connect links, and a users/me smoke test for both lanes. `provider_origin`: Verified walkthrough for connecting Cursor Origin to Kody: Origin Apps with Ed25519 signing keys, installation access tokens, the community helpers package, and a rate-limit smoke test. Cloud Agents API keys are not Origin credentials. `provider_salesforce`: Verified connect walkthrough for Salesforce: bring-your-own Connected App or External Client App, the exact /connect/oauth callback, production vs sandbox login hosts, scopes, prefilled connect links, and a smoke test. `provider_slack`: Verified walkthrough for connecting Slack to Kody with a user-token Slack app, then calling it from `@kody/slack`. `provider_spotify`: Verified walkthrough for connecting Spotify to Kody: dashboard app creation, the Development Mode Premium requirement and endpoint limits in force since February 2026, the PKCE public-client connect link, listening and playback scopes, and a profile smoke test. `limited_browser_sign_in`: Sign in to a Kody package app from a browser that cannot run Kody's page JavaScript (e-readers, older Chromium, JavaScript off) with your email and password, or with Sign in with another device (short code plus QR code). `cant_open_or_get_mail`: Unblock NextDNS and similar DNS filters for kody.codes, and recover missing signup or verification mail when a provider is blocking our domain. `platform_friction`: Use for meaningful Kody friction, bugs, poor experiences, or suggestions: show the exact proposal and account-identity notification disclosure before asking for explicit approval, and write one actionable issue per submission (repro steps, expected vs actual, impact). */\n\tguide: string\n\t/** Optional heading title or slug, or a line anchor (`L165`, `L165-L180`). Oversized guides return a table of contents until a heading is requested. A missing heading or line fails instead of returning the whole guide. */\n\tsection?: string\n}",
+					"inputTypeDefinition": "type CodingGuideGetInput = {\n\t/** Which guide to load (id or page slug, same as `guide:{id}` on search). `what_is_kody`: Start here. Kody is Your agents' cloud for individuals and teams. Connect the AI agent you already use over MCP and it gains durable memory, credentials it never reads, saved packages, and jobs that keep running while you are offline. Covers what Kody is, how it pairs with the agents you already use, what you cannot get elsewhere, the building blocks, real uses, and notes for an agent running a discovery interview. Nothing here requires an account. `search_and_execute`: Search finds capabilities, guides, packages, integrations, and secrets. execute runs an ephemeral module that calls what you found. Covers how they work together and the inputs an agent actually passes. The MCP api tool is documented separately. `how_kody_works`: The factory loop as a conversation: ask what your favorite bot shipped, save the answer as an export you can invoke from any agent, then a daily email that stays quiet until something actually ships. `kody_factory`: Map Kody's discovery, credentials, integrations, packages, storage, schedules, hosted surfaces, and memories—and know where the boundary is. `connect_your_agent`: The three-step Get started flow for people: connect the agent you already use over MCP, paste one prompt so that agent makes something useful in your account, then connect a second agent from another ecosystem and watch it reuse the same memory and package. Includes what approving access means, verified-email requirements, and which agents suit building versus using. `muse_chat`: Connect Meta Muse chat to Kody over MCP with a custom connector and a pre-registered OAuth client. Covers the exact redirect URIs, the search-only proof step, and the failures to check before diagnosing scope or grants. `onboarding`: First-run guide for a connected agent. Teach lightly what Kody is and is not, look at what is already in this agent (connections, skills, memories, instructions, repeating processes), propose a few to move into Kody, and help move one. If there is little to move, offer seven first-win ideas instead. Set up integrations with clear difficulty. Then Step 3. `quick_example`: Agent playbook after Make something useful (`/onboarding/step-2`) or Connect your agent (`/onboarding/step-1`): run one useful ad hoc execute, show the result, persist that working code as a package they own, and offer optional triggers without recommending one. `portability`: Second-agent proof after a first win. Find what the account already has, reuse it once, and stop. Retrieved as guide:portability from Step 3. `first_win`: Optional agent playbook: send a welcome email, point the person at their own inbox to reply, look the reply up when they say it is sent, save what matters as memories, then offer a next step. After Connect your agent (`/onboarding/step-1`), Step 2 is Make something useful (`/onboarding/step-2`) and Step 3 is Connect a second agent (`/onboarding/step-3`); the optional climax guide is quick-example. Load this when someone wants the email loop. Includes the no-polling rule and troubleshooting for missing mail and unbound tools. `memory`: What a Kody memory is (personal-only), why it follows the person instead of one host's chat or a team org, how memories surface automatically on search and execute, the verify-first rule for writes, and what does not belong in memory (package state, config, credentials, shared org knowledge). Load this when someone asks what their agents remember about them or how memory travels between agents. `agent_guidance`: Progressive disclosure for agent guidance across MCP server instructions, package docs (README.md and AGENTS.md), export JSDoc, and memories. Load this when deciding where a fact or instruction should live, or before calling metaMemoryUpsert or metaSetMcpServerInstructions. Search phrases such as \"where should this guidance live\" should find this page. `credentials`: What a Kody credential is and every kind it comes in (Key, OAuth, MCP server, URL, login, signing), how scoped `credential(key)` clients place a value at the network boundary, how packages declare needs in `kody.credentials` (including publisher and executor credential needs that app visitors fill with `credential.visitor(key)`), how callers pick between credential IDs with call maps, the `credential_ambiguous` / `credential_unbound` errors, and webhook verification. Load this when someone asks how credentials work, which kind to use, or why a credential did not resolve. `secrets`: How agents use stored API keys, tokens, and private keys through `{{secret:name}}` placeholders: what the API returns, what echo redaction masks, and how host approval, package approval, and expiry work. The Credentials guide covers all credential kinds. `secret_providers`: Use credentials from an external vault in secret-aware fetch without the agent ever reading them. `packages_integrations_mcp`: Packages are saved behavior. Integrations are account-owned logins. MCP servers are how agents connect. Use this when those three look interchangeable. `organizations`: Personal vs team orgs, Owner/Admin/Member/Billing roles, invite links, who automation runs as, the org-wide execute pool, connecting one client to several orgs, free-org limits, paid seats, and checkout links an agent hands a person to upgrade to Pro or apply a sale price (billingCheckoutLink). `text_your_agent`: How to let a spouse or friend talk to *your agent* over a familiar chat surface (iMessage worked example). Surface vs brain vs home: the agent holds the conversation; Kody is the home it reaches into for memory, secrets, packages, and jobs. Covers OpenClaw/Bezalel/Grok Bot patterns and a simpler SMS path with Twilio. `openmuse`: How and why to use OpenMuse, CopilotKit's open-source, self-hostable personal agent, alongside Kody. OpenMuse is the personal-agent app (phone and web chat, an agent computer, goals, reviewed actions); Kody is the home that agent shares with your other agents (memory, credentials it never reads, packages, jobs, webhooks, inbox). Covers what each is good at, what to put where, and how to connect OpenMuse's agent harness to Kody over MCP. `triggers`: How work runs when nobody is in the chat. Package-owned jobs for recurring schedules, workflows for deferred or long one-shot runs, inbound webhooks for provider events, subscriptions for events inside Kody, and the inbox — which to pick, how each is declared, and how to test one safely before enabling it. Load this when someone asks how to run something later, on a schedule, or when a provider knocks. `platform_efficiency`: How unique Dynamic Worker days work across execute, jobs, package exports, and other surfaces, and how the acting user plus a stable module graph reuse one isolate per UTC day. `local_execute`: Prefer @kodycodes/cli execute --local when Node ≥22.19 and the CLI are available. Orthogonal to Open API: use this guide for CLI setup and --local usage; see guide:open_api for HTTPS / MCP api fallback. `execution_contexts`: Run execute and automations on your own laptop or build server instead of Kody cloud. Credentials stay in Kody cloud; the machine adds host folders, LAN, and (after a local opt-in) shell commands via kody.command.run / kody.command.start, from execute or saved packages, with the execution_context:command grant. An experiment you turn on at /account/experiments. `profiles`: Give an agent or bot its own scoped identity in an org, with a snapshot of your access, an expiry that only shortens, and sub-profiles for the agents it starts. `agent_apps`: How an agent finds, calls, and opens the package apps its person can run. List them with appList, call one with appFetch or kody app fetch, and open one in the agent's own browser with appOpenLink or kody app open-link. Covers acting as the person with an optional profile label, consent links, profiles, and using hosted URLs as app addresses. `auth_setup_git`: Server contract for `kody auth setup-git`: user-owned CLI tokens, `?org=`, and persistent HTTPS git auth with a long-lived `kody_at_…` on `https://kody.codes/@owner/name.git` (clone, fetch, and push). `open_api`: Call Kody over HTTPS at api.kody.codes. MCP api runs one operation (operationId + params), including tokenCreate / tokenList / tokenRevoke. Available to every signed-in account. `api_tokens`: List, inspect, rotate, and revoke your Kody API tokens (kody_at_ API keys) with tokenList / tokenGet / tokenRotate / tokenRevoke. These are Open API operations, reachable from the MCP api tool, HTTPS, or `kody api`, not from execute. `api_versioning`: How Kody versions the HTTP Open API under /v1, signals deprecations, and migrates without breaking people and their packages. `flake_hunter`: Homepage cron example: a package-owned daily job that scans CI for flaky end-to-end runs, stays quiet on a clean day, and only acts when a flake signal is present. Load this when someone asks how Flake Hunter works or how to hang a schedule on a package they own. `sentry_issues`: Homepage webhook example: a package-owned inbound URL that accepts a Sentry issue POST, verifies HMAC on the platform, and starts triage without a model in the request path. Load this when someone asks how Sentry Issues works or how to hang a vendor webhook on a package they own. `agent_inbox`: Homepage email example: every account has a platform inbox, inbound mail emits email.message.received, and a package can wake work from a plus-tag without a model reading the mailbox. Load this when someone asks how Agent inbox works or how to treat email as a trigger. `purchase_thanks`: Homepage event example: a verified purchase becomes a fact your factory already knows, and a package drafts a thank-you without anyone typing. Load this when someone asks how Purchase thanks works or how to react to an event Kody (or a package you own) already emitted. `package_lifecycle`: Choose between invoking existing behavior, temporary execute exploration, forking a close public package, deferred workflows, and creating a durable repo-backed package; session/tool-only lane validates with `repoRunChecks`, git lane with local checks plus `packagePublishExternalPush`; when the host can run the CLI use `kody dev` / mocks / `--local` before publish. `package_authoring`: START HERE when creating or materially changing a Kody package: shape, required README.md and AGENTS.md, README Intent, per-export JSDoc, runtime input checking, public-visibility hygiene, and secret-using approvals. `package_export_jsdoc`: Per-export JSDoc rules for Kody packages: what search's Exports Purpose column reads, the required what/when line, @param, @returns, and an importing @example, and where JSDoc must sit for types files and re-exports. `package_sharing`: Give a person or team Read, Use, Contribute, or Manage on one package with a grant, invite someone who is not in your organization yet, share private source with one person (Read, then they fork it), and know what each side can run, read, and pay for. Also covers unmappable credentials: share-time warnings, the owner-only change lock, and the per-grant \"allow changes despite unmappable credentials\" option. `shared_packages`: Build one package that many callers import, each with its own account of the same provider. Declare the need once, let each caller map it on its own package, pick per run, open several accounts with multiple, or pass a client in. `package_skills`: Put skills/<name>/SKILL.md in a package, publish, and expose them over MCP to hosts that support Skills-over-MCP. `making_great_apps`: Start every package app from a recommended starter so it ships with light and dark themes, a mobile layout, accessible components, loading and error states, and sign-in and storage already wired up. Ask who the app is for, fork a starter, fill in content and logic, then run `kody app check`. `package_apps`: Give a package a hosted Worker app on `*.kody.run`. Covers the fetch-handler contract, mount-stripped URLs, `packageContext` / `kody:runtime`, the platform-built browser client (`kody.app.client`) and static assets directory (`kody.app.assets`), session handoff, optional CLI local testing with `kody dev` when available, MCP-only validate via `repoRunChecks`, smoke tests with appFetch, a Remix recipe (Example A), the same-origin proxy, lean forks, compiled clients, and listing verification. `package_app_custom_domains`: Serve an app on a domain you own. Covers which hostnames are allowed, the exact DNS records (DNS only, proxy off), how Kody checks status and emails you, and what pending, active, and needs attention mean. `package_subscriptions`: Use package.json#kody.subscriptions for package-owned event handlers; discover subscribers with packageSubscriptionsList; smoke-test one handler from interactive MCP with packageSubscriptionDispatch; follow metadata-first email, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, follow.published / follow.pushed follow notifiers, community.fork.upstream_updated fork notifiers, resource change events (credentials, packages, jobs, triggers, membership, memories), and repo / package lifecycle topics. `mcp_events`: Opt a package topic into MCP Events so ChatGPT (and other webhook-capable MCP clients) can subscribe. Delivery reuses the same package event bus as kody.subscriptions. Behind the mcp-events-extension flag. `wake_your_agent`: Recipe for waking a connected agent when something happens in Kody (a failed run, a package event, inbound mail). Lead with MCP Events when the MCP client supports the events extension (behind the mcp-events-extension flag; ChatGPT today). Otherwise use a package subscription or job that POSTs to the agent's webhook URL, or the email-wake pattern. Pick by what the client supports. `heavy_work_offload`: When package checks or publish rebuilds exceed isolate memory or CPU — usually a large npm graph such as PDF.js — keep the Kody package as a thin orchestrator and run the heavy work in a process the owner operates (Cloudflare Container, Fly machine, or similar). Do not provision paid infra without asking. `publish_large_packages`: When a cloud build hits the worker's memory, CPU, or payload limits, build the package on your own machine (`kody package publish --build local`) or on an execution context you operate (`--build context`). Local builds push HEAD first. Context builds use the pushed commit. Kody checks the upload, links its `kody:@` imports, and writes the registry. `integration_bootstrap`: START HERE when a third-party integration must work before saving a dependent package or package app: inspect integration/secret state, stop for setup, run an authenticated smoke test, then communitySearch before building from scratch. `oauth`: START HERE for third-party OAuth: hosted /connect/oauth, the exact redirect URI (https://kody.codes/connect/oauth), required query params, PKCE vs confidential, the post-connect copyable agent prompt, and how it differs from MCP OAuth. `google_oauth`: Interactive transcript of a coding agent walking a naive user through Google OAuth for Gmail inbox reading: official guides first, one console step at a time, prefilled /connect/oauth, refuse secrets in chat, then a Gmail profile smoke test. `secret_backed_integration`: Default non-OAuth recipe for secret-backed integrations: research auth, collect secrets through /connect/secret-set, run a smoke test, build the downstream package, then surface package secret approval links (prefer bulk) before calling the work complete. `connect_secret`: Send the user a prefilled /connect/secret-set link when they must type a secret value such as an API key, PAT, or token into Kody themselves. Covers the link URL shape and its parameters (name, description, allowed hosts, expiry as expiresAt, scope), approval policy, and post-hoc package approval URLs including bulk approve. `openapi_integrations`: Prefer a close community helpers package, then fork `@kody/openapi` to bind and call selected operations. `local_mcp_tunnels`: Run an MCP server beside a vault, CLI, or home device, publish it with Cloudflare Tunnel and Access, and connect its HTTPS URL to Kody. `locked_mcp_server`: Connected MCP servers expose every discovered tool to execute and every package. Lock the server to a thin package so only that published surface can call it. `locked_gmail_drafts`: Google has gmail.send but no drafts-only scope. gmail.compose can manage drafts and send. Publish a drafts-only package, lock it, then resourceLock the connection so execute cannot use the token. `provider_discord`: Verified walkthrough for connecting Discord to Kody: the OAuth user-token lane for identity and server membership, the bot-token lane required for reading or posting in servers, 7-day rotating tokens, prefilled connect links, and users/@me smoke tests for both lanes. `provider_dropbox`: Walkthrough for connecting Dropbox to Kody with your own Dropbox app: app console setup, the PKCE connect link with offline refresh tokens, the three Dropbox API hosts (api, content, notify), and a smoke test through @kentcdodds/dropbox. `provider_figma`: Verified walkthrough for connecting Figma to Kody (BYO OAuth or personal/plan access token), then using @kody/figma over Figma REST, not Figma's remote MCP. `provider_github`: Verified walkthrough for connecting GitHub to Kody: fine-grained personal access tokens, bring-your-own OAuth Apps, scope choices, prefilled connect links, and copy-paste smoke tests. `provider_google`: Verified walkthrough for connecting Google to Kody: bring-your-own OAuth client, Google Auth Platform console steps, the Testing-status 7-day refresh-token trap, and a Calendar or Gmail smoke test. `provider_notion`: Verified walkthrough for connecting Notion to Kody: the personal internal connection token lane (fastest), the public connection OAuth lane, the page-picker access model (Notion has no OAuth scopes), prefilled connect links, and a users/me smoke test for both lanes. `provider_origin`: Verified walkthrough for connecting Cursor Origin to Kody: Origin Apps with Ed25519 signing keys, installation access tokens, the community helpers package, and a rate-limit smoke test. Cloud Agents API keys are not Origin credentials. `provider_salesforce`: Verified connect walkthrough for Salesforce: bring-your-own Connected App or External Client App, the exact /connect/oauth callback, production vs sandbox login hosts, scopes, prefilled connect links, and a smoke test. `provider_slack`: Verified walkthrough for connecting Slack to Kody with a user-token Slack app, then calling it from `@kody/slack`. `provider_spotify`: Verified walkthrough for connecting Spotify to Kody: dashboard app creation, the Development Mode Premium requirement and endpoint limits in force since February 2026, the PKCE public-client connect link, listening and playback scopes, and a profile smoke test. `limited_browser_sign_in`: Sign in to a Kody package app from a browser that cannot run Kody's page JavaScript (e-readers, older Chromium, JavaScript off) with your email and password, or with Sign in with another device (short code plus QR code). `cant_open_or_get_mail`: Unblock NextDNS and similar DNS filters for kody.codes, and recover missing signup or verification mail when a provider is blocking our domain. `platform_friction`: Use for meaningful Kody friction, bugs, poor experiences, or suggestions: show the exact proposal and account-identity notification disclosure before asking for explicit approval, and write one actionable issue per submission (repro steps, expected vs actual, impact). */\n\tguide: string\n\t/** Optional heading title or slug, or a line anchor (`L165`, `L165-L180`). Oversized guides return a table of contents until a heading is requested. A missing heading or line fails instead of returning the whole guide. */\n\tsection?: string\n}",
 					"outputTypeDefinition": "type CodingGuideGetOutput = {\n\t/** Guide title. */\n\ttitle: string\n\t/** Markdown body, a heading section, or a table of contents when the bundled guide exceeds the search response budget. */\n\tbody: string\n\t/** Whether body is the full guide, a contents index, one requested heading, or a line anchor. */\n\tbodyMode: \"full\" | \"toc\" | \"section\" | \"lines\"\n\t/** The resolved heading when bodyMode is section. */\n\tsection: {\n\ttitle: string\n\tslug: string\n} | null\n\t/** The resolved line window when bodyMode is lines. startLine/endLine include context around a single requested line. */\n\tlines: {\n\tstartLine: number\n\tendLine: number\n\trequestedStartLine: number\n\trequestedEndLine: number\n\ttotalLines: number\n} | null\n\t/** Headings that can be requested with section or guide:{id}#{slug}. Line anchors use L165 or L165-L180. */\n\tsections: Array<{\n\ttitle: string\n\tslug: string\n\tlevel: number\n}>\n}"
 				}
 			]
@@ -36745,7 +39525,7 @@ export const capabilityManifest = {
 				{
 					"name": "executionContextList",
 					"domain": "executionContexts",
-					"description": "List execution contexts (machines running `kody daemon`) visible in this org: yours, ones shared with you, and ones attached to this org. Each item says whether you can use it, why not (unusableReason), whether it is in your chain, and its grant summary. The response also lists usable contexts that are in none of your chain (unutilized).",
+					"description": "List execution contexts (machines running `kody daemon`) visible in this org: yours, ones shared with you, and ones attached to this org. Each item says whether you can use it, why not (unusableReason), whether it is in your chain, and its grant summary. The response also lists usable contexts that are in none of your chain (unutilized). Results are ordered by name and paged: pass nextCursor back as cursor until it is null.",
 					"keywords": [
 						"execution context",
 						"machine",
@@ -36764,10 +39544,23 @@ export const capabilityManifest = {
 					"inputSchema": {
 						"$schema": "https://json-schema.org/draft/2020-12/schema",
 						"type": "object",
-						"properties": {},
+						"properties": {
+							"cursor": {
+								"description": "nextCursor from a previous page. Omit for the first page.",
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 1024
+							},
+							"limit": {
+								"description": "Contexts per page, 20 by default and at most 100.",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 100
+							}
+						},
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type ExecutionContextListInput = Record<string, never>"
+					"inputTypeDefinition": "type ExecutionContextListInput = {\n\t/** nextCursor from a previous page. Omit for the first page. */\n\tcursor?: string\n\t/** Contexts per page, 20 by default and at most 100. */\n\tlimit?: number\n}"
 				},
 				{
 					"name": "executionContextGet",
@@ -36805,7 +39598,7 @@ export const capabilityManifest = {
 				{
 					"name": "executionContextUpdate",
 					"domain": "executionContexts",
-					"description": "Rename an execution context or change its grant (files, egress, Kody API runtime allowlist, limits), or turn host commands off (`grant.commands.enabled: false`; turning them on happens only on the machine). Every run on a context uses its requester's credentials exactly as in Kody cloud (requests leave from Kody cloud, so values never reach the machine). Needs Contribute or Manage on it.",
+					"description": "Rename an execution context or change its grant (files, egress, Kody API runtime allowlist, limits), or turn host commands off (`grant.commands.enabled: false`; turning them on happens only on the machine). Every run on a context uses its requester's credentials exactly as in Kody cloud (requests leave from Kody cloud, so values never reach the machine). Needs Contribute or Manage on it; changing `limits.maxConcurrent` needs Manage.",
 					"keywords": [
 						"execution context",
 						"grant",
@@ -38003,7 +40796,7 @@ export const capabilityManifest = {
 				{
 					"name": "executionContextDaemonConfig",
 					"domain": "executionContexts",
-					"description": "Change daemon config remotely: max_concurrent caps runs at once (a server limit, works while offline; the daemon uses the lower of it and its local setting) and auto_update turns automatic CLI updates on or off (needs the daemon online). Host folders and turning host commands on stay machine-side. Omit both to read the current values. Needs the operator or Manage on it.",
+					"description": "Change daemon config remotely: max_concurrent sets how many runs the daemon takes at once (stored by Kody, works while offline; a running daemon applies it live with no restart and runs in flight keep running) and auto_update turns automatic CLI updates on or off (needs the daemon online). Host folders and turning host commands on stay machine-side. Omit both to read the current values. Needs the operator or Manage on it.",
 					"keywords": [
 						"execution context",
 						"daemon",
@@ -38090,7 +40883,7 @@ export const capabilityManifest = {
 				{
 					"name": "executionChainGet",
 					"domain": "executionContexts",
-					"description": "Your execution chain in this org: the order Kody tries execution contexts for execute runs that do not name one, up to 3 contexts followed by Kody cloud (always last when present). Unusable entries stay listed with unusableReason and are skipped.",
+					"description": "Your execution chain in this org: the order Kody tries execution contexts for execute runs that do not name one, up to 8 contexts followed by Kody cloud (always last when present). Unusable entries stay listed with unusableReason and are skipped.",
 					"keywords": [
 						"execution chain",
 						"fallback",
@@ -38193,7 +40986,7 @@ export const capabilityManifest = {
 				{
 					"name": "automationExecutionGet",
 					"domain": "executionContexts",
-					"description": "Where a job, package webhook, or subscription runs: the `execution` its package declares, any override set here, and the effective setting (override wins). effective null runs on Kody cloud. contextRunnable false means its handler is not a package export, so it cannot run on an execution context.",
+					"description": "Where a job, package webhook, or subscription runs: the `execution` its package declares, any override set here, and the effective setting (override wins). effective null follows the acting person's execution chain (contexts in order, then Kody cloud).",
 					"keywords": [
 						"execution context",
 						"automation",
@@ -38247,7 +41040,7 @@ export const capabilityManifest = {
 				{
 					"name": "automationExecutionSet",
 					"domain": "executionContexts",
-					"description": "Choose where a job, package webhook, or subscription runs, overriding its manifest `execution`. Same rules as execute: `context` names one context (no fallback unless `fallback: \"chain\"`), or `chain` lists up to 3 contexts with \"cloud\" only last; `requires` skips entries without \"fs\"/\"lan\". Runs use the access of the person the automation runs as. `whenOffline`: \"fail\" (default) fails the run when nothing qualifies; \"queue\" waits for the context to reconnect for `queueMinutes` (default 60, max 1440). Pass execution null to clear the override.",
+					"description": "Choose where a job, package webhook, or subscription runs, overriding its manifest `execution`. Same rules as execute: `context` names one context (no fallback unless `fallback: \"chain\"`), or `chain` lists up to 8 contexts with \"cloud\" only last; `requires` skips entries without \"fs\"/\"lan\". Runs use the access of the person the automation runs as. `whenOffline`: \"fail\" (default) fails the run when nothing qualifies; \"queue\" waits for the context to reconnect for `queueMinutes` (default 60, max 1440). Pass execution null to clear the override.",
 					"keywords": [
 						"execution context",
 						"automation",
@@ -38310,9 +41103,9 @@ export const capabilityManifest = {
 												]
 											},
 											"chain": {
-												"description": "This automation's own ordered chain, replacing the default chain: up to 3 context names or ids, with \"cloud\" allowed only last.",
+												"description": "This automation's own ordered chain, replacing the default chain: up to 8 context names or ids, with \"cloud\" allowed only last.",
 												"minItems": 1,
-												"maxItems": 4,
+												"maxItems": 9,
 												"type": "array",
 												"items": {
 													"type": "string",
@@ -38360,7 +41153,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AutomationExecutionSetInput = {\n\t/** Which automation: a job, a package webhook, or a subscription. */\n\tkind: \"job\" | \"webhook\" | \"subscription\"\n\t/** Job id, for kind \"job\". */\n\tjobId?: string\n\t/** Package id or kody id, for kind \"webhook\" or \"subscription\". */\n\tpackageId?: string\n\t/** Webhook name or subscription topic. */\n\tname?: string\n\texecution: {\n\t/** Execution context to run on: its name or id (ec_...), or \"cloud\". Never falls back unless fallback is \"chain\". */\n\tcontext?: string\n\t/** \"chain\" lets a named context that cannot take the run fall back to the chain. */\n\tfallback?: \"chain\"\n\t/** This automation's own ordered chain, replacing the default chain: up to 3 context names or ids, with \"cloud\" allowed only last. */\n\tchain?: Array<string>\n\t/** Local access the run needs (\"fs\", \"lan\"). Skips Kody cloud. */\n\trequires?: Array<\"fs\" | \"lan\">\n\t/** \"fail\" (default) fails the run when no context can take it. \"queue\" waits for the first offline context to reconnect, up to queueMinutes. */\n\twhenOffline?: \"fail\" | \"queue\"\n\t/** How long a queued run waits for its context (default 60, max 1440). */\n\tqueueMinutes?: number\n} | null\n}"
+					"inputTypeDefinition": "type AutomationExecutionSetInput = {\n\t/** Which automation: a job, a package webhook, or a subscription. */\n\tkind: \"job\" | \"webhook\" | \"subscription\"\n\t/** Job id, for kind \"job\". */\n\tjobId?: string\n\t/** Package id or kody id, for kind \"webhook\" or \"subscription\". */\n\tpackageId?: string\n\t/** Webhook name or subscription topic. */\n\tname?: string\n\texecution: {\n\t/** Execution context to run on: its name or id (ec_...), or \"cloud\". Never falls back unless fallback is \"chain\". */\n\tcontext?: string\n\t/** \"chain\" lets a named context that cannot take the run fall back to the chain. */\n\tfallback?: \"chain\"\n\t/** This automation's own ordered chain, replacing the default chain: up to 8 context names or ids, with \"cloud\" allowed only last. */\n\tchain?: Array<string>\n\t/** Local access the run needs (\"fs\", \"lan\"). Skips Kody cloud. */\n\trequires?: Array<\"fs\" | \"lan\">\n\t/** \"fail\" (default) fails the run when no context can take it. \"queue\" waits for the first offline context to reconnect, up to queueMinutes. */\n\twhenOffline?: \"fail\" | \"queue\"\n\t/** How long a queued run waits for its context (default 60, max 1440). */\n\tqueueMinutes?: number\n} | null\n}"
 				}
 			]
 		},
@@ -42316,17 +45109,49 @@ export const capabilityManifest = {
 							},
 							"writes_enabled": {
 								"type": "boolean"
+							},
+							"storage": {
+								"type": "object",
+								"properties": {
+									"includedBytes": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"usedBytes": {
+										"anyOf": [
+											{
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"external": {
+										"type": "boolean"
+									}
+								},
+								"required": [
+									"includedBytes",
+									"usedBytes",
+									"external"
+								],
+								"additionalProperties": false
 							}
 						},
 						"required": [
 							"files",
 							"can_create",
-							"writes_enabled"
+							"writes_enabled",
+							"storage"
 						],
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type FileListInput = {\n\tinclude_trash?: boolean\n}",
-					"outputTypeDefinition": "type FileListOutput = {\n\tfiles: Array<{\n\tid: string\n\tname: string\n\tmediaType: string\n\tencoding?: \"utf8\" | \"base64\"\n\tparentId?: string\n\tmetadataVersion?: number\n\tcollaboration?: boolean\n\t/** Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints. */\n\theadVersion?: string\n\theadBytes?: number\n\taccessMode?: \"inherit\" | \"restricted\"\n\ttrashedAt?: string\n\trevisionId: string | null\n\tcreatedAt: string\n\tupdatedAt: string\n\trevisions: Array<{\n\tstorageId?: string\n\tcollaborationBytes?: number\n\tcollaborationSha256?: string\n\tid: string\n\tbytes: number\n\tsha256: string\n\tcreatedAt: string\n\tauthor: string\n}>\n\thistoryCursor?: string | null\n\trevisionCount?: number\n\taccess: {\n\tcomment?: boolean\n\twrite: boolean\n\tdelete: boolean\n\tmanage_access: boolean\n}\n}>\n\tcan_create: boolean\n\twrites_enabled: boolean\n}"
+					"outputTypeDefinition": "type FileListOutput = {\n\tfiles: Array<{\n\tid: string\n\tname: string\n\tmediaType: string\n\tencoding?: \"utf8\" | \"base64\"\n\tparentId?: string\n\tmetadataVersion?: number\n\tcollaboration?: boolean\n\t/** Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints. */\n\theadVersion?: string\n\theadBytes?: number\n\taccessMode?: \"inherit\" | \"restricted\"\n\ttrashedAt?: string\n\trevisionId: string | null\n\tcreatedAt: string\n\tupdatedAt: string\n\trevisions: Array<{\n\tstorageId?: string\n\tcollaborationBytes?: number\n\tcollaborationSha256?: string\n\tid: string\n\tbytes: number\n\tsha256: string\n\tcreatedAt: string\n\tauthor: string\n}>\n\thistoryCursor?: string | null\n\trevisionCount?: number\n\taccess: {\n\tcomment?: boolean\n\twrite: boolean\n\tdelete: boolean\n\tmanage_access: boolean\n}\n}>\n\tcan_create: boolean\n\twrites_enabled: boolean\n\tstorage: {\n\tincludedBytes: number\n\tusedBytes: number | null\n\texternal: boolean\n}\n}"
 				},
 				{
 					"name": "fileGet",
@@ -43131,7 +45956,7 @@ export const capabilityManifest = {
 				{
 					"name": "pagePatch",
 					"domain": "files",
-					"description": "Edit workspace page blocks by stable ID with an atomic batch of insert, replace, remove, and move operations. Read fileGet first, supply its headVersion (or revisionId when absent) as base_revision_id and a unique write_id. A null after_id inserts or moves to the beginning. Replacement retains the supplied block ID. Stale bases return a revision conflict without overwriting newer work. Reuse the same write_id and operations when retrying.",
+					"description": "Edit workspace page blocks by stable ID with an atomic batch of insert, replace, remove, and move operations. Read fileGet first; send its headVersion (or revisionId when absent) as base_revision_id and a new UUID as write_id. A null after_id places the block first. Replace keeps the supplied block id. Operations: insert {kind, after_id, block}; replace {kind, block}; remove {kind, block_id}; move {kind, block_id, after_id}. Blocks: paragraph|heading|bullet|numbered|task|quote|callout|code|mermaid {id, kind, text, checked?}; file {id, kind, fileId}; collapse {id, kind, title, text}; contents {id, kind}; link {id, kind, title, text}; table {id, kind, rows}. Example operations: insert {\"kind\":\"insert\",\"after_id\":null,\"block\":{\"id\":\"<new uuid>\",\"kind\":\"paragraph\",\"text\":\"Hello\"}}; replace {\"kind\":\"replace\",\"block\":{\"id\":\"<block id>\",\"kind\":\"table\",\"rows\":[[\"A\",\"B\"],[\"1\",\"2\"]]}}; move {\"kind\":\"move\",\"block_id\":\"<block id>\",\"after_id\":\"<other block id>\"}; remove {\"kind\":\"remove\",\"block_id\":\"<block id>\"}. A batch applies whole or not at all. When ok is false (code revision_conflict or invalid_patch), nothing was written: rebuild the operations from current, send current_revision_id as base_revision_id, and use a new write_id. Reuse a write_id only to resend the identical request.",
 					"keywords": [
 						"files",
 						"documents",
@@ -43160,12 +45985,14 @@ export const capabilityManifest = {
 							"write_id": {
 								"type": "string",
 								"format": "uuid",
-								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+								"description": "New UUID per batch. Reuse it only to retry the identical request."
 							},
 							"base_revision_id": {
 								"type": "string",
 								"format": "uuid",
-								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+								"description": "fileGet headVersion, or revisionId when headVersion is absent."
 							},
 							"operations": {
 								"minItems": 1,
@@ -43190,10 +46017,11 @@ export const capabilityManifest = {
 														{
 															"type": "null"
 														}
-													]
+													],
+													"description": "ID of the block to place this block after; null places it first."
 												},
 												"block": {
-													"anyOf": [
+													"oneOf": [
 														{
 															"type": "object",
 															"properties": {
@@ -43359,7 +46187,8 @@ export const capabilityManifest = {
 															],
 															"additionalProperties": false
 														}
-													]
+													],
+													"description": "A page block: its id, its kind, and the fields of that kind."
 												}
 											},
 											"required": [
@@ -43377,7 +46206,7 @@ export const capabilityManifest = {
 													"const": "replace"
 												},
 												"block": {
-													"anyOf": [
+													"oneOf": [
 														{
 															"type": "object",
 															"properties": {
@@ -43543,7 +46372,8 @@ export const capabilityManifest = {
 															],
 															"additionalProperties": false
 														}
-													]
+													],
+													"description": "The whole new block. Its id names the block to replace."
 												}
 											},
 											"required": [
@@ -43562,7 +46392,8 @@ export const capabilityManifest = {
 												"block_id": {
 													"type": "string",
 													"format": "uuid",
-													"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+													"description": "ID of the block to remove."
 												}
 											},
 											"required": [
@@ -43581,7 +46412,8 @@ export const capabilityManifest = {
 												"block_id": {
 													"type": "string",
 													"format": "uuid",
-													"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+													"description": "ID of the block to move."
 												},
 												"after_id": {
 													"anyOf": [
@@ -43593,7 +46425,8 @@ export const capabilityManifest = {
 														{
 															"type": "null"
 														}
-													]
+													],
+													"description": "ID of the block to place this block after; null places it first."
 												}
 											},
 											"required": [
@@ -43604,7 +46437,53 @@ export const capabilityManifest = {
 											"additionalProperties": false
 										}
 									]
-								}
+								},
+								"description": "1 to 100 edits, applied in order as one atomic batch.",
+								"examples": [
+									[
+										{
+											"kind": "insert",
+											"after_id": "6f1c2a40-0000-4000-8000-000000000001",
+											"block": {
+												"id": "6f1c2a40-0000-4000-8000-000000000003",
+												"kind": "paragraph",
+												"text": "New idea"
+											}
+										}
+									],
+									[
+										{
+											"kind": "replace",
+											"block": {
+												"id": "6f1c2a40-0000-4000-8000-000000000002",
+												"kind": "table",
+												"rows": [
+													[
+														"Scene",
+														"Owner"
+													],
+													[
+														"Opening",
+														"Writer A"
+													]
+												]
+											}
+										}
+									],
+									[
+										{
+											"kind": "move",
+											"block_id": "6f1c2a40-0000-4000-8000-000000000002",
+											"after_id": null
+										}
+									],
+									[
+										{
+											"kind": "remove",
+											"block_id": "6f1c2a40-0000-4000-8000-000000000001"
+										}
+									]
+								]
 							}
 						},
 						"required": [
@@ -43828,11 +46707,67 @@ export const capabilityManifest = {
 									"proposed"
 								],
 								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"ok": {
+										"type": "boolean",
+										"const": false
+									},
+									"code": {
+										"type": "string",
+										"const": "invalid_patch"
+									},
+									"message": {
+										"type": "string"
+									},
+									"operation_index": {
+										"anyOf": [
+											{
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											{
+												"type": "null"
+											}
+										],
+										"description": "Index of the operation that failed; null for the whole batch."
+									},
+									"current_revision_id": {
+										"anyOf": [
+											{
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											{
+												"type": "null"
+											}
+										],
+										"description": "Current head version. Use it as the next base_revision_id."
+									},
+									"current": {
+										"type": "string",
+										"description": "Current page JSON with every block id and kind."
+									}
+								},
+								"required": [
+									"ok",
+									"code",
+									"message",
+									"operation_index",
+									"current_revision_id",
+									"current"
+								],
+								"additionalProperties": false,
+								"description": "Nothing was written. Rebuild the batch from current."
 							}
 						]
 					},
-					"inputTypeDefinition": "type PagePatchInput = {\n\tfile_id: string\n\twrite_id: string\n\tbase_revision_id: string\n\toperations: Array<{\n\tkind: \"insert\"\n\tafter_id: string | null\n\tblock: {\n\tid: string\n\tkind: \"paragraph\" | \"heading\" | \"bullet\" | \"numbered\" | \"task\" | \"quote\" | \"callout\" | \"code\" | \"mermaid\"\n\ttext: string\n\tchecked?: boolean\n} | {\n\tid: string\n\tkind: \"file\"\n\tfileId: string\n} | {\n\tid: string\n\tkind: \"collapse\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"contents\"\n} | {\n\tid: string\n\tkind: \"link\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"table\"\n\trows: Array<Array<string>>\n}\n} | {\n\tkind: \"replace\"\n\tblock: {\n\tid: string\n\tkind: \"paragraph\" | \"heading\" | \"bullet\" | \"numbered\" | \"task\" | \"quote\" | \"callout\" | \"code\" | \"mermaid\"\n\ttext: string\n\tchecked?: boolean\n} | {\n\tid: string\n\tkind: \"file\"\n\tfileId: string\n} | {\n\tid: string\n\tkind: \"collapse\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"contents\"\n} | {\n\tid: string\n\tkind: \"link\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"table\"\n\trows: Array<Array<string>>\n}\n} | {\n\tkind: \"remove\"\n\tblock_id: string\n} | {\n\tkind: \"move\"\n\tblock_id: string\n\tafter_id: string | null\n}>\n}",
-					"outputTypeDefinition": "type PagePatchOutput = {\n\tok: true\n\tfile: {\n\tid: string\n\tname: string\n\tmediaType: string\n\tencoding?: \"utf8\" | \"base64\"\n\tparentId?: string\n\tmetadataVersion?: number\n\tcollaboration?: boolean\n\t/** Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints. */\n\theadVersion?: string\n\theadBytes?: number\n\taccessMode?: \"inherit\" | \"restricted\"\n\ttrashedAt?: string\n\trevisionId: string | null\n\tcreatedAt: string\n\tupdatedAt: string\n\trevisions: Array<{\n\tstorageId?: string\n\tcollaborationBytes?: number\n\tcollaborationSha256?: string\n\tid: string\n\tbytes: number\n\tsha256: string\n\tcreatedAt: string\n\tauthor: string\n}>\n\thistoryCursor?: string | null\n\trevisionCount?: number\n\tcontent: string\n}\n} | {\n\tok: false\n\tcode: \"revision_conflict\"\n\tcurrent_revision_id: string | null\n\tcurrent: string\n\tproposed: string\n}"
+					"inputTypeDefinition": "type PagePatchInput = {\n\tfile_id: string\n\t/** New UUID per batch. Reuse it only to retry the identical request. */\n\twrite_id: string\n\t/** fileGet headVersion, or revisionId when headVersion is absent. */\n\tbase_revision_id: string\n\t/** 1 to 100 edits, applied in order as one atomic batch. */\n\toperations: Array<{\n\tkind: \"insert\"\n\t/** ID of the block to place this block after; null places it first. */\n\tafter_id: string | null\n\t/** A page block: its id, its kind, and the fields of that kind. */\n\tblock: {\n\tid: string\n\tkind: \"paragraph\" | \"heading\" | \"bullet\" | \"numbered\" | \"task\" | \"quote\" | \"callout\" | \"code\" | \"mermaid\"\n\ttext: string\n\tchecked?: boolean\n} | {\n\tid: string\n\tkind: \"file\"\n\tfileId: string\n} | {\n\tid: string\n\tkind: \"collapse\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"contents\"\n} | {\n\tid: string\n\tkind: \"link\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"table\"\n\trows: Array<Array<string>>\n}\n} | {\n\tkind: \"replace\"\n\t/** The whole new block. Its id names the block to replace. */\n\tblock: {\n\tid: string\n\tkind: \"paragraph\" | \"heading\" | \"bullet\" | \"numbered\" | \"task\" | \"quote\" | \"callout\" | \"code\" | \"mermaid\"\n\ttext: string\n\tchecked?: boolean\n} | {\n\tid: string\n\tkind: \"file\"\n\tfileId: string\n} | {\n\tid: string\n\tkind: \"collapse\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"contents\"\n} | {\n\tid: string\n\tkind: \"link\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"table\"\n\trows: Array<Array<string>>\n}\n} | {\n\tkind: \"remove\"\n\t/** ID of the block to remove. */\n\tblock_id: string\n} | {\n\tkind: \"move\"\n\t/** ID of the block to move. */\n\tblock_id: string\n\t/** ID of the block to place this block after; null places it first. */\n\tafter_id: string | null\n}>\n}",
+					"outputTypeDefinition": "type PagePatchOutput = {\n\tok: true\n\tfile: {\n\tid: string\n\tname: string\n\tmediaType: string\n\tencoding?: \"utf8\" | \"base64\"\n\tparentId?: string\n\tmetadataVersion?: number\n\tcollaboration?: boolean\n\t/** Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints. */\n\theadVersion?: string\n\theadBytes?: number\n\taccessMode?: \"inherit\" | \"restricted\"\n\ttrashedAt?: string\n\trevisionId: string | null\n\tcreatedAt: string\n\tupdatedAt: string\n\trevisions: Array<{\n\tstorageId?: string\n\tcollaborationBytes?: number\n\tcollaborationSha256?: string\n\tid: string\n\tbytes: number\n\tsha256: string\n\tcreatedAt: string\n\tauthor: string\n}>\n\thistoryCursor?: string | null\n\trevisionCount?: number\n\tcontent: string\n}\n} | {\n\tok: false\n\tcode: \"revision_conflict\"\n\tcurrent_revision_id: string | null\n\tcurrent: string\n\tproposed: string\n} | {\n\tok: false\n\tcode: \"invalid_patch\"\n\tmessage: string\n\t/** Index of the operation that failed; null for the whole batch. */\n\toperation_index: number | null\n\t/** Current head version. Use it as the next base_revision_id. */\n\tcurrent_revision_id: string | null\n\t/** Current page JSON with every block id and kind. */\n\tcurrent: string\n}"
 				},
 				{
 					"name": "fileManage",
@@ -49628,6 +52563,13 @@ export const capabilityManifest = {
 							"guidance": {
 								"type": "string"
 							},
+							"exactMatchEntities": {
+								"description": "With search-confident-match-detail on: entity refs Jev judged very likely exactly what was searched for. Open one with the entity argument of the MCP search tool, search({ entity: ref }), for its full detail.",
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
 							"memories": {
 								"type": "object",
 								"properties": {
@@ -49713,6 +52655,51 @@ export const capabilityManifest = {
 													"kept-identity",
 													"empty"
 												]
+											},
+											"hybridTopGap": {
+												"description": "Hybrid top-1/top-2 `final` gap on the necessity view. Omitted under two candidates.",
+												"type": [
+													"number",
+													"null"
+												]
+											},
+											"necessityReason": {
+												"description": "Why necessity sent the pool to Jev. Present when Jev ran.",
+												"type": "string",
+												"enum": [
+													"large-pool",
+													"tight-gap",
+													"mixed-kinds",
+													"parent-export-clash"
+												]
+											},
+											"items": {
+												"description": "Per-item Jev answers for the kept page (up to the requested limit) in Jev order, before provider collapse and trimming. `exactMatch` is the Jev threshold judgment; a returned mark also needs the flag and query-word coverage. Entity kind and numbers only.",
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"type": {
+															"type": "string"
+														},
+														"score": {
+															"type": "number"
+														},
+														"confidence": {
+															"type": "number"
+														},
+														"exactMatch": {
+															"type": "boolean"
+														}
+													},
+													"required": [
+														"type",
+														"score",
+														"confidence",
+														"exactMatch"
+													],
+													"additionalProperties": false
+												}
 											},
 											"errorReason": {
 												"description": "Short reason when outcome is fallback-error (gateway auth/credits, incomplete Score answers). Omitted otherwise.",
@@ -49824,7 +52811,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type SearchInput = {\n\t/** Natural language description, or a scoped `@owner/leaf` name, current-origin account package URL, owner-matching hosted package URL, or an exact saved-package UUID (`package_id`) when the name is not known. Optional when \"domain\" is provided. */\n\tquery?: string\n\t/** Optional capability domain id (for example \"email\" or \"mcp:linear\"). With \"query\", ranks only that domain's capabilities; without \"query\", lists the domain's capabilities. */\n\tdomain?: string\n\t/** Max number of ranked results to return. Defaults to 15. */\n\tlimit?: number\n\t/** Optional short conversation identifier. Ties related calls together. If you already have a `conversationId` from an earlier response in the same conversation, pass it back unchanged. Otherwise omit this field to receive a server-generated ID, then reuse the returned `conversationId` on subsequent calls - this enables optimizations like reduced response size. Do not invent your own `conversationId`. */\n\tconversationId?: string\n\t/** Optional short, structured task context for memory retrieval. Keep it brief and factual rather than hidden reasoning. If durable memory may need to be written or deleted, agents should later run `metaMemoryVerify` before mutating memory. */\n\tmemoryContext?: {\n\t/** Optional task or goal summary for future memory retrieval. */\n\ttask?: string\n\t/** Optional task or goal summary for future memory retrieval. */\n\tquery?: string\n\t/** Optional short phrases that identify important entities, constraints, or references for future memory retrieval. */\n\tentities?: Array<string>\n\t/** Optional short phrases that identify important entities, constraints, or references for future memory retrieval. */\n\tconstraints?: Array<string>\n}\n\t/** Include hidden packages in search results (hidden packages are excluded by default). */\n\tincludeHiddenPackages?: boolean\n}",
-					"outputTypeDefinition": "type SearchOutput = {\n\tconversationId: string\n\tmatches: Array<unknown>\n\toffline: boolean\n\twarnings: Array<string>\n\t/** Execution-context notices that are new or changed since you last saw them (same shape as execute `notices`). */\n\tnotices?: Array<unknown>\n\tguidance?: string\n\tmemories?: {\n\tsurfaced: Array<unknown>\n\tsuppressedCount: number\n\tretrievalQuery: string\n}\n\t/** List-mode ranked search telemetry. Omitted when Jev never ran (entity-style short circuits, domain overview, domain browse, exact package identity). */\n\ttelemetry?: {\n\t/** Jev Score rerank stage for list-mode ranked search. Present when the ranked path ran or skipped the stage. Omitted for domain overview, domain browse, empty discovery, and exact-package identity. */\n\tjevRerank: {\n\tenabled: boolean\n\toutcome: \"applied\" | \"fallback-error\" | \"fallback-timeout\" | \"fallback-low-confidence\" | \"fallback-empty-after-drop\" | \"skipped-offline\" | \"skipped-no-ai\" | \"skipped-plan\" | \"skipped-small-pool\" | \"skipped-clear-winner\" | \"skipped-empty\"\n\tcandidatesBefore: number\n\tcandidatesAfter: number\n\tdroppedCount: number\n\tmeanConfidence: number | null\n\ttop1Type: string | null\n\t/** Adaptive keep path after Jev Score (`kept-high` | `kept-lowered` | `kept-identity` | `empty`). Present when Score ran and mean confidence cleared the floor. `kept-identity` keeps package name, kody id, or leaf hits when every Score misses the floors. */\n\tkeepPath?: \"kept-high\" | \"kept-lowered\" | \"kept-identity\" | \"empty\"\n\t/** Short reason when outcome is fallback-error (gateway auth/credits, incomplete Score answers). Omitted otherwise. */\n\terrorReason?: string\n\t/** Workers AI model when the Jev stage ran or attempted. Omitted when the flag is off. */\n\tmodel?: \"typesafe/jev\"\n\t/** Number of Score AI.run calls (one per question batch). Present with model. */\n\taiCallCount?: number\n\t/** Summed Workers AI / Gateway token usage across Score batches. Nulls when the binding omitted usage. */\n\tusage?: {\n\tinputTokens: number | null\n\toutputTokens: number | null\n}\n}\n}\n\t/** Exclusive Jev rerank wall time in milliseconds when the ranked path computed the stage. */\n\tphaseTimings?: {\n\tjevRerankMs?: number\n}\n\t/** Request-scoped phase timings. Same shape as execute serverTiming. Not stored. Includes jevRerank when the Jev stage ran on the ranked path. */\n\tserverTiming?: Array<{\n\tname: string\n\tdurationMs: number\n}>\n}"
+					"outputTypeDefinition": "type SearchOutput = {\n\tconversationId: string\n\tmatches: Array<unknown>\n\toffline: boolean\n\twarnings: Array<string>\n\t/** Execution-context notices that are new or changed since you last saw them (same shape as execute `notices`). */\n\tnotices?: Array<unknown>\n\tguidance?: string\n\t/** With search-confident-match-detail on: entity refs Jev judged very likely exactly what was searched for. Open one with the entity argument of the MCP search tool, search({ entity: ref }), for its full detail. */\n\texactMatchEntities?: Array<string>\n\tmemories?: {\n\tsurfaced: Array<unknown>\n\tsuppressedCount: number\n\tretrievalQuery: string\n}\n\t/** List-mode ranked search telemetry. Omitted when Jev never ran (entity-style short circuits, domain overview, domain browse, exact package identity). */\n\ttelemetry?: {\n\t/** Jev Score rerank stage for list-mode ranked search. Present when the ranked path ran or skipped the stage. Omitted for domain overview, domain browse, empty discovery, and exact-package identity. */\n\tjevRerank: {\n\tenabled: boolean\n\toutcome: \"applied\" | \"fallback-error\" | \"fallback-timeout\" | \"fallback-low-confidence\" | \"fallback-empty-after-drop\" | \"skipped-offline\" | \"skipped-no-ai\" | \"skipped-plan\" | \"skipped-small-pool\" | \"skipped-clear-winner\" | \"skipped-empty\"\n\tcandidatesBefore: number\n\tcandidatesAfter: number\n\tdroppedCount: number\n\tmeanConfidence: number | null\n\ttop1Type: string | null\n\t/** Adaptive keep path after Jev Score (`kept-high` | `kept-lowered` | `kept-identity` | `empty`). Present when Score ran and mean confidence cleared the floor. `kept-identity` keeps package name, kody id, or leaf hits when every Score misses the floors. */\n\tkeepPath?: \"kept-high\" | \"kept-lowered\" | \"kept-identity\" | \"empty\"\n\t/** Hybrid top-1/top-2 `final` gap on the necessity view. Omitted under two candidates. */\n\thybridTopGap?: number | null\n\t/** Why necessity sent the pool to Jev. Present when Jev ran. */\n\tnecessityReason?: \"large-pool\" | \"tight-gap\" | \"mixed-kinds\" | \"parent-export-clash\"\n\t/** Per-item Jev answers for the kept page (up to the requested limit) in Jev order, before provider collapse and trimming. `exactMatch` is the Jev threshold judgment; a returned mark also needs the flag and query-word coverage. Entity kind and numbers only. */\n\titems?: Array<{\n\ttype: string\n\tscore: number\n\tconfidence: number\n\texactMatch: boolean\n}>\n\t/** Short reason when outcome is fallback-error (gateway auth/credits, incomplete Score answers). Omitted otherwise. */\n\terrorReason?: string\n\t/** Workers AI model when the Jev stage ran or attempted. Omitted when the flag is off. */\n\tmodel?: \"typesafe/jev\"\n\t/** Number of Score AI.run calls (one per question batch). Present with model. */\n\taiCallCount?: number\n\t/** Summed Workers AI / Gateway token usage across Score batches. Nulls when the binding omitted usage. */\n\tusage?: {\n\tinputTokens: number | null\n\toutputTokens: number | null\n}\n}\n}\n\t/** Exclusive Jev rerank wall time in milliseconds when the ranked path computed the stage. */\n\tphaseTimings?: {\n\tjevRerankMs?: number\n}\n\t/** Request-scoped phase timings. Same shape as execute serverTiming. Not stored. Includes jevRerank when the Jev stage ran on the ranked path. */\n\tserverTiming?: Array<{\n\tname: string\n\tdurationMs: number\n}>\n}"
 				},
 				{
 					"name": "execute",
@@ -49918,6 +52905,40 @@ export const capabilityManifest = {
 								"type": "string",
 								"minLength": 1,
 								"maxLength": 256
+							},
+							"context": {
+								"description": "Execution context to run on: its id (ec_...) or name, or \"cloud\". A named context never falls back unless fallback is \"chain\". Omit to use your fallback chain.",
+								"type": "string",
+								"minLength": 1
+							},
+							"fallback": {
+								"description": "\"chain\" lets a named context that cannot take the run fall back to your chain.",
+								"type": "string",
+								"enum": [
+									"chain"
+								]
+							},
+							"requires": {
+								"description": "Local access the run needs (\"fs\", \"lan\"). Kody cloud is skipped when this is set.",
+								"maxItems": 2,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"enum": [
+										"fs",
+										"lan"
+									]
+								}
+							},
+							"chain": {
+								"description": "This run's own ordered chain, replacing your default chain: up to 8 context ids or names, with \"cloud\" allowed only last. Leaving out \"cloud\" means the run fails instead of falling back to Kody cloud. Entries that are offline, unusable, lack `requires`, are busy (at their concurrent-run limit), or belong to another person when the run can use credentials (a credentials map, a secret or integration placeholder, a kody:runtime credential helper or credentialed call, or any kody: package the code imports, directly or through other packages, that can use one) are skipped before the code starts; if none qualifies the error lists each one and why. On your own contexts a run uses your credentials exactly as in Kody cloud (requests leave from Kody cloud).",
+								"minItems": 1,
+								"maxItems": 9,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1
+								}
 							}
 						},
 						"required": [
@@ -49973,6 +52994,13 @@ export const capabilityManifest = {
 								"type": "array",
 								"items": {}
 							},
+							"warnings": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"ranOn": {},
 							"serverTiming": {
 								"type": "array",
 								"items": {
@@ -50001,8 +53029,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type ExecuteInput = {\n\t/** Single ESM module string with imports/exports and a default export to execute. */\n\tcode: string\n\t/** JSON object passed as the first argument to the default export. Put varying capability args here so the same `code` graph is reused. */\n\tparams?: Record<string, unknown>\n\t/** Soft cap on the size of the value returned from the module default export. */\n\tresponseLimit?: number\n\t/** Optional short conversation identifier. Ties related calls together. If you already have a `conversationId` from an earlier response in the same conversation, pass it back unchanged. Otherwise omit this field to receive a server-generated ID, then reuse the returned `conversationId` on subsequent calls - this enables optimizations like reduced response size. Do not invent your own `conversationId`. */\n\tconversationId?: string\n\t/** Optional short, structured task context for memory retrieval. Keep it brief and factual rather than hidden reasoning. If durable memory may need to be written or deleted, agents should later run `metaMemoryVerify` before mutating memory. */\n\tmemoryContext?: {\n\t/** Optional task or goal summary for future memory retrieval. */\n\ttask?: string\n\t/** Optional task or goal summary for future memory retrieval. */\n\tquery?: string\n\t/** Optional short phrases that identify important entities, constraints, or references for future memory retrieval. */\n\tentities?: Array<string>\n\t/** Optional short phrases that identify important entities, constraints, or references for future memory retrieval. */\n\tconstraints?: Array<string>\n}\n\t/** Optional caller-supplied idempotency key (max 256 chars). When set, replay a finished or in-progress run with the same key instead of starting another sandbox. Omit it for ordinary calls; those runs are still kept in Activity. */\n\tidempotencyKey?: string\n}",
-					"outputTypeDefinition": "type ExecuteOutput = {\n\tok: boolean\n\tconversationId: string\n\trunId?: string\n\treplayed?: boolean\n\tinProgress?: boolean\n\tstatus?: \"running\" | \"success\" | \"error\"\n\treturnedBytes?: number\n\ttruncated?: boolean\n\tnote?: string\n\tresult?: unknown\n\terror?: string\n\terrorDetails?: unknown\n\tentitlement?: unknown\n\tlogs: Array<unknown>\n\tserverTiming?: Array<{\n\tname: string\n\tdurationMs: number\n}>\n}"
+					"inputTypeDefinition": "type ExecuteInput = {\n\t/** Single ESM module string with imports/exports and a default export to execute. */\n\tcode: string\n\t/** JSON object passed as the first argument to the default export. Put varying capability args here so the same `code` graph is reused. */\n\tparams?: Record<string, unknown>\n\t/** Soft cap on the size of the value returned from the module default export. */\n\tresponseLimit?: number\n\t/** Optional short conversation identifier. Ties related calls together. If you already have a `conversationId` from an earlier response in the same conversation, pass it back unchanged. Otherwise omit this field to receive a server-generated ID, then reuse the returned `conversationId` on subsequent calls - this enables optimizations like reduced response size. Do not invent your own `conversationId`. */\n\tconversationId?: string\n\t/** Optional short, structured task context for memory retrieval. Keep it brief and factual rather than hidden reasoning. If durable memory may need to be written or deleted, agents should later run `metaMemoryVerify` before mutating memory. */\n\tmemoryContext?: {\n\t/** Optional task or goal summary for future memory retrieval. */\n\ttask?: string\n\t/** Optional task or goal summary for future memory retrieval. */\n\tquery?: string\n\t/** Optional short phrases that identify important entities, constraints, or references for future memory retrieval. */\n\tentities?: Array<string>\n\t/** Optional short phrases that identify important entities, constraints, or references for future memory retrieval. */\n\tconstraints?: Array<string>\n}\n\t/** Optional caller-supplied idempotency key (max 256 chars). When set, replay a finished or in-progress run with the same key instead of starting another sandbox. Omit it for ordinary calls; those runs are still kept in Activity. */\n\tidempotencyKey?: string\n\t/** Execution context to run on: its id (ec_...) or name, or \"cloud\". A named context never falls back unless fallback is \"chain\". Omit to use your fallback chain. */\n\tcontext?: string\n\t/** \"chain\" lets a named context that cannot take the run fall back to your chain. */\n\tfallback?: \"chain\"\n\t/** Local access the run needs (\"fs\", \"lan\"). Kody cloud is skipped when this is set. */\n\trequires?: Array<\"fs\" | \"lan\">\n\t/** This run's own ordered chain, replacing your default chain: up to 8 context ids or names, with \"cloud\" allowed only last. Leaving out \"cloud\" means the run fails instead of falling back to Kody cloud. Entries that are offline, unusable, lack `requires`, are busy (at their concurrent-run limit), or belong to another person when the run can use credentials (a credentials map, a secret or integration placeholder, a kody:runtime credential helper or credentialed call, or any kody: package the code imports, directly or through other packages, that can use one) are skipped before the code starts; if none qualifies the error lists each one and why. On your own contexts a run uses your credentials exactly as in Kody cloud (requests leave from Kody cloud). */\n\tchain?: Array<string>\n}",
+					"outputTypeDefinition": "type ExecuteOutput = {\n\tok: boolean\n\tconversationId: string\n\trunId?: string\n\treplayed?: boolean\n\tinProgress?: boolean\n\tstatus?: \"running\" | \"success\" | \"error\"\n\treturnedBytes?: number\n\ttruncated?: boolean\n\tnote?: string\n\tresult?: unknown\n\terror?: string\n\terrorDetails?: unknown\n\tentitlement?: unknown\n\tlogs: Array<unknown>\n\twarnings?: Array<string>\n\tranOn?: unknown\n\tserverTiming?: Array<{\n\tname: string\n\tdurationMs: number\n}>\n}"
 				},
 				{
 					"name": "metaListCapabilities",
@@ -52172,7 +55200,6 @@ export const capabilityManifest = {
 											"type": "string",
 											"enum": [
 												"execution-contexts",
-												"profiles",
 												"mcp-events"
 											]
 										},
@@ -52225,7 +55252,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type ExperimentListInput = Record<string, never>",
-					"outputTypeDefinition": "type ExperimentListOutput = {\n\texperiments: Array<{\n\tid: \"execution-contexts\" | \"profiles\" | \"mcp-events\"\n\ttitle: string\n\tsummary: string\n\tstage: string\n\t/** Whether it is on for this person now. */\n\tenabled: boolean\n\t/** `you`: the person turned it on or off. `kody`: Kody decided and the person has not chosen. */\n\tchoice: \"you\" | \"kody\"\n\tdocs_url: string\n\t/** Experiments page with every toggle. */\n\tmanage_url: string\n}>\n}"
+					"outputTypeDefinition": "type ExperimentListOutput = {\n\texperiments: Array<{\n\tid: \"execution-contexts\" | \"mcp-events\"\n\ttitle: string\n\tsummary: string\n\tstage: string\n\t/** Whether it is on for this person now. */\n\tenabled: boolean\n\t/** `you`: the person turned it on or off. `kody`: Kody decided and the person has not chosen. */\n\tchoice: \"you\" | \"kody\"\n\tdocs_url: string\n\t/** Experiments page with every toggle. */\n\tmanage_url: string\n}>\n}"
 				},
 				{
 					"name": "experimentSet",
@@ -52258,7 +55285,6 @@ export const capabilityManifest = {
 								"type": "string",
 								"enum": [
 									"execution-contexts",
-									"profiles",
 									"mcp-events"
 								],
 								"description": "Experiment id from experimentList."
@@ -52282,7 +55308,6 @@ export const capabilityManifest = {
 								"type": "string",
 								"enum": [
 									"execution-contexts",
-									"profiles",
 									"mcp-events"
 								]
 							},
@@ -52327,14 +55352,14 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type ExperimentSetInput = {\n\t/** Experiment id from experimentList. */\n\texperiment: \"execution-contexts\" | \"profiles\" | \"mcp-events\"\n\t/** true turns it on, false turns it off. */\n\tenabled: boolean\n}",
-					"outputTypeDefinition": "type ExperimentSetOutput = {\n\tid: \"execution-contexts\" | \"profiles\" | \"mcp-events\"\n\ttitle: string\n\tsummary: string\n\tstage: string\n\t/** Whether it is on for this person now. */\n\tenabled: boolean\n\t/** `you`: the person turned it on or off. `kody`: Kody decided and the person has not chosen. */\n\tchoice: \"you\" | \"kody\"\n\tdocs_url: string\n\t/** Experiments page with every toggle. */\n\tmanage_url: string\n}"
+					"inputTypeDefinition": "type ExperimentSetInput = {\n\t/** Experiment id from experimentList. */\n\texperiment: \"execution-contexts\" | \"mcp-events\"\n\t/** true turns it on, false turns it off. */\n\tenabled: boolean\n}",
+					"outputTypeDefinition": "type ExperimentSetOutput = {\n\tid: \"execution-contexts\" | \"mcp-events\"\n\ttitle: string\n\tsummary: string\n\tstage: string\n\t/** Whether it is on for this person now. */\n\tenabled: boolean\n\t/** `you`: the person turned it on or off. `kody`: Kody decided and the person has not chosen. */\n\tchoice: \"you\" | \"kody\"\n\tdocs_url: string\n\t/** Experiments page with every toggle. */\n\tmanage_url: string\n}"
 				}
 			]
 		},
 		{
 			"name": "profiles",
-			"description": "Profiles (an experiment: turn it on with experimentSet or at /account/experiments): scoped identities in an org for the agents and bots you run, with a snapshot of grants, an optional expiry that only shortens, sub-profiles up to 5 levels, and a final revoke that stops everything below. To let an agent act as a profile, mint a profile token through the api tool: tokenCreate with profile_id, or profileHandoff for a new sub-profile plus its token (profile tokens are not accepted by /mcp). Guide: guide:profiles.",
+			"description": "Profiles: scoped identities in an org for the agents and bots you run, with a snapshot of grants, an optional expiry that only shortens, sub-profiles up to 5 levels, and a final revoke that stops everything below. To let an agent act as a profile, mint a profile token through the api tool: tokenCreate with profile_id, or profileHandoff for a new sub-profile plus its token (profile tokens are not accepted by /mcp). Guide: guide:profiles.",
 			"keywords": [
 				"profile",
 				"profiles",
@@ -52371,7 +55396,6 @@ export const capabilityManifest = {
 					"orgPermission": "profile:manage",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
-					"featureFlag": "profiles",
 					"source": "builtin",
 					"inputSchema": {
 						"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -52408,7 +55432,6 @@ export const capabilityManifest = {
 					"orgPermission": "profile:manage",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
-					"featureFlag": "profiles",
 					"source": "builtin",
 					"inputSchema": {
 						"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -52450,7 +55473,6 @@ export const capabilityManifest = {
 					"orgPermission": "profile:manage",
 					"contextRuns": "deny",
 					"requiresLivePerson": "never",
-					"featureFlag": "profiles",
 					"source": "builtin",
 					"inputSchema": {
 						"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -52549,7 +55571,6 @@ export const capabilityManifest = {
 					"orgPermission": "profile:manage",
 					"contextRuns": "deny",
 					"requiresLivePerson": "never",
-					"featureFlag": "profiles",
 					"source": "builtin",
 					"inputSchema": {
 						"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -52609,7 +55630,6 @@ export const capabilityManifest = {
 					"orgPermission": "profile:manage",
 					"contextRuns": "deny",
 					"requiresLivePerson": "never",
-					"featureFlag": "profiles",
 					"source": "builtin",
 					"inputSchema": {
 						"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -52632,7 +55652,7 @@ export const capabilityManifest = {
 		},
 		{
 			"name": "orgs",
-			"description": "Organization lifecycle: profile, soft delete, restore, resource restore, and package-app custom domains.",
+			"description": "Organization lifecycle: profile, soft delete, restore, resource restore, package-app custom domains, and session analytics insights.",
 			"keywords": [
 				"org",
 				"organization",
@@ -52641,13 +55661,14 @@ export const capabilityManifest = {
 				"restore",
 				"purge",
 				"custom domain",
-				"hostname"
+				"hostname",
+				"session analytics"
 			],
 			"capabilities": [
 				{
 					"name": "orgUpdate",
 					"domain": "orgs",
-					"description": "Update the display name or page visibility of the organization this request is bound to. profile_visibility public shows kody.codes/@<slug> (name, photo, bio, public packages; never members) to everyone; private shows it only to members. The handle (slug, kody.codes/@<slug>) is permanent and cannot be changed; passing any other handle fails. Signup organizations keep the person’s account profile as their identity. In team organizations, members_can_create_packages (default false) lets every Member create packages, repos, and their apps, and members_can_create_credentials (default true) lets every Member add secrets, OAuth connections, and MCP servers; Owners always can, and package:create / secret:create / integration:create grants still work when a setting is off. usage_warnings (default true, personal and team orgs) controls the 80% and 100% usage emails and the once-a-month usage heads-up on hosted execute responses; false turns all of them off for the org.",
+					"description": "Update the display name or page visibility of the organization this request is bound to. profile_visibility public shows kody.codes/@<slug> (name, photo, bio, public packages; never members) to everyone; private shows it only to members. The handle (slug, kody.codes/@<slug>) is permanent and cannot be changed; passing any other handle fails. Signup organizations keep the person’s account profile as their identity. In team organizations, members_can_create_packages (default false) lets every Member create packages, repos, and their apps, and members_can_create_credentials (default true) lets every Member add secrets, OAuth connections, and MCP servers; Owners always can, and package:create / secret:create / integration:create grants still work when a setting is off. usage_warnings (default true, personal and team orgs) controls the 80% and 100% usage emails and the once-a-month usage heads-up on hosted execute responses; false turns all of them off for the org. session_analytics (personal and team orgs, off until someone turns it on) is the opt-in to session analytics: true lets Kody count a general work category, the outcome, and the stuck point of agent sessions so Kody can improve, and false turns it off and deletes everything it stored for the org right away. This choice belongs to a person: relay the question and pass session_analytics only after an Owner or Admin has answered it, never on your own initiative.",
 					"keywords": [
 						"org",
 						"organization",
@@ -52669,7 +55690,10 @@ export const capabilityManifest = {
 						"notifications",
 						"opt out",
 						"unsubscribe",
-						"heads-up"
+						"heads-up",
+						"session analytics",
+						"analytics opt in",
+						"help improve kody"
 					],
 					"readOnly": false,
 					"idempotent": true,
@@ -52710,6 +55734,10 @@ export const capabilityManifest = {
 							"usage_warnings": {
 								"description": "Personal and team orgs. Send the 80% and 100% usage emails and the monthly usage heads-up on execute responses (default true).",
 								"type": "boolean"
+							},
+							"session_analytics": {
+								"description": "Personal and team orgs. The answer a person gave to the session analytics question. true opts the org in; false opts it out and deletes everything session analytics stored for it.",
+								"type": "boolean"
 							}
 						},
 						"additionalProperties": false
@@ -52748,6 +55776,14 @@ export const capabilityManifest = {
 									},
 									"usage_warnings": {
 										"type": "boolean"
+									},
+									"session_analytics": {
+										"type": "string",
+										"enum": [
+											"unset",
+											"enabled",
+											"declined"
+										]
 									}
 								},
 								"required": [
@@ -52757,7 +55793,8 @@ export const capabilityManifest = {
 									"profile_visibility",
 									"members_can_create_packages",
 									"members_can_create_credentials",
-									"usage_warnings"
+									"usage_warnings",
+									"session_analytics"
 								],
 								"additionalProperties": false
 							}
@@ -52767,8 +55804,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type OrgUpdateInput = {\n\tdisplay_name?: string\n\t/** Must match the current handle. Handles are permanent and cannot be changed. */\n\tslug?: string\n\tprofile_visibility?: \"public\" | \"private\"\n\t/** Team orgs only. Let every Member create packages, repos, and their apps. */\n\tmembers_can_create_packages?: boolean\n\t/** Team orgs only. Let every Member add secrets, OAuth connections, and MCP servers. */\n\tmembers_can_create_credentials?: boolean\n\t/** Personal and team orgs. Send the 80% and 100% usage emails and the monthly usage heads-up on execute responses (default true). */\n\tusage_warnings?: boolean\n}",
-					"outputTypeDefinition": "type OrgUpdateOutput = {\n\torg: {\n\tid: string\n\tslug: string\n\tdisplay_name: string | null\n\tprofile_visibility: \"public\" | \"private\"\n\tmembers_can_create_packages: boolean\n\tmembers_can_create_credentials: boolean\n\tusage_warnings: boolean\n}\n}"
+					"inputTypeDefinition": "type OrgUpdateInput = {\n\tdisplay_name?: string\n\t/** Must match the current handle. Handles are permanent and cannot be changed. */\n\tslug?: string\n\tprofile_visibility?: \"public\" | \"private\"\n\t/** Team orgs only. Let every Member create packages, repos, and their apps. */\n\tmembers_can_create_packages?: boolean\n\t/** Team orgs only. Let every Member add secrets, OAuth connections, and MCP servers. */\n\tmembers_can_create_credentials?: boolean\n\t/** Personal and team orgs. Send the 80% and 100% usage emails and the monthly usage heads-up on execute responses (default true). */\n\tusage_warnings?: boolean\n\t/** Personal and team orgs. The answer a person gave to the session analytics question. true opts the org in; false opts it out and deletes everything session analytics stored for it. */\n\tsession_analytics?: boolean\n}",
+					"outputTypeDefinition": "type OrgUpdateOutput = {\n\torg: {\n\tid: string\n\tslug: string\n\tdisplay_name: string | null\n\tprofile_visibility: \"public\" | \"private\"\n\tmembers_can_create_packages: boolean\n\tmembers_can_create_credentials: boolean\n\tusage_warnings: boolean\n\tsession_analytics: \"unset\" | \"enabled\" | \"declined\"\n}\n}"
 				},
 				{
 					"name": "orgDelete",
@@ -52930,9 +55967,418 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type ResourceRestoreOutput = {\n\trestored: boolean\n}"
 				},
 				{
+					"name": "sessionInsightsGet",
+					"domain": "orgs",
+					"description": "Read session analytics for the organization this request is bound to: whether it is turned on, and the same insights Kody staff see, limited to your own data (scope mine) or the whole organization (scope org, Owners and Admins). Counts only: sessions, how they ended, where they got stuck, and by client, for the last 30 days. Nothing agents sent is stored, so there is no list of sessions. Entries can be deleted with sessionInsightsDelete and never edited.",
+					"keywords": [
+						"session analytics",
+						"session insights",
+						"agent sessions",
+						"stuck",
+						"analytics opt in"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "org:read",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"scope": {
+								"default": "mine",
+								"type": "string",
+								"enum": [
+									"mine",
+									"org"
+								],
+								"description": "mine: only your own sessions in this organization. org: every member combined, with no per-member breakdown (Owners and Admins only)."
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"session_analytics": {
+								"type": "string",
+								"enum": [
+									"unset",
+									"enabled",
+									"declined"
+								]
+							},
+							"scope": {
+								"type": "string",
+								"enum": [
+									"mine",
+									"org"
+								]
+							},
+							"window_days": {
+								"type": "number"
+							},
+							"summary": {
+								"type": "object",
+								"properties": {
+									"sessions": {
+										"type": "number"
+									},
+									"linked_sessions": {
+										"type": "number"
+									},
+									"ended_without_errors": {
+										"type": "number"
+									},
+									"stuck": {
+										"type": "number"
+									},
+									"recovered": {
+										"type": "number"
+									},
+									"nudged_sessions": {
+										"type": "number"
+									}
+								},
+								"required": [
+									"sessions",
+									"linked_sessions",
+									"ended_without_errors",
+									"stuck",
+									"recovered",
+									"nudged_sessions"
+								],
+								"additionalProperties": false
+							},
+							"entries": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"category_id": {
+											"type": "string"
+										},
+										"category": {
+											"type": "string"
+										},
+										"outcome": {
+											"type": "string",
+											"enum": [
+												"succeeded",
+												"recovered",
+												"stuck",
+												"abandoned",
+												"unknown"
+											]
+										},
+										"stuck_kind": {
+											"anyOf": [
+												{
+													"type": "string",
+													"enum": [
+														"user_code",
+														"credential_missing",
+														"credential_denied",
+														"validation",
+														"not_found",
+														"entitlement",
+														"timeout",
+														"platform",
+														"other"
+													]
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"stuck_tool": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"sessions": {
+											"type": "number"
+										},
+										"calls": {
+											"type": "number"
+										},
+										"errors": {
+											"type": "number"
+										}
+									},
+									"required": [
+										"category_id",
+										"category",
+										"outcome",
+										"stuck_kind",
+										"stuck_tool",
+										"sessions",
+										"calls",
+										"errors"
+									],
+									"additionalProperties": false
+								}
+							},
+							"clients": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"client": {
+											"type": "string"
+										},
+										"sessions": {
+											"type": "number"
+										},
+										"ended_without_errors": {
+											"type": "number"
+										},
+										"stuck": {
+											"type": "number"
+										}
+									},
+									"required": [
+										"client",
+										"sessions",
+										"ended_without_errors",
+										"stuck"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"session_analytics",
+							"scope",
+							"window_days",
+							"summary",
+							"entries",
+							"clients"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type SessionInsightsGetInput = {\n\t/** mine: only your own sessions in this organization. org: every member combined, with no per-member breakdown (Owners and Admins only). */\n\tscope?: \"mine\" | \"org\"\n}",
+					"outputTypeDefinition": "type SessionInsightsGetOutput = {\n\tsession_analytics: \"unset\" | \"enabled\" | \"declined\"\n\tscope: \"mine\" | \"org\"\n\twindow_days: number\n\tsummary: {\n\tsessions: number\n\tlinked_sessions: number\n\tended_without_errors: number\n\tstuck: number\n\trecovered: number\n\tnudged_sessions: number\n}\n\tentries: Array<{\n\tcategory_id: string\n\tcategory: string\n\toutcome: \"succeeded\" | \"recovered\" | \"stuck\" | \"abandoned\" | \"unknown\"\n\tstuck_kind: \"user_code\" | \"credential_missing\" | \"credential_denied\" | \"validation\" | \"not_found\" | \"entitlement\" | \"timeout\" | \"platform\" | \"other\" | null\n\tstuck_tool: string | null\n\tsessions: number\n\tcalls: number\n\terrors: number\n}>\n\tclients: Array<{\n\tclient: string\n\tsessions: number\n\tended_without_errors: number\n\tstuck: number\n}>\n}"
+				},
+				{
+					"name": "sessionInsightsDelete",
+					"domain": "orgs",
+					"description": "Delete session analytics entries for the organization this request is bound to. Pass entry (the category_id, outcome, stuck_kind, and stuck_tool of one row from sessionInsightsGet) to delete that entry, or all: true to delete everything in the scope. scope mine deletes only your own data; scope org deletes for every member and needs an Owner or Admin. Deleted numbers also leave the combined totals Kody staff and package publishers see. This cannot be undone, and entries cannot be edited.",
+					"keywords": [
+						"session analytics",
+						"session insights",
+						"delete",
+						"erase"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": true,
+					"orgPermission": "org:read",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"scope": {
+								"default": "mine",
+								"type": "string",
+								"enum": [
+									"mine",
+									"org"
+								],
+								"description": "mine: only your own sessions in this organization. org: every member combined, with no per-member breakdown (Owners and Admins only)."
+							},
+							"entry": {
+								"description": "One entry to delete, as returned by sessionInsightsGet.",
+								"type": "object",
+								"properties": {
+									"category_id": {
+										"type": "string"
+									},
+									"outcome": {
+										"type": "string",
+										"enum": [
+											"succeeded",
+											"recovered",
+											"stuck",
+											"abandoned",
+											"unknown"
+										]
+									},
+									"stuck_kind": {
+										"anyOf": [
+											{
+												"type": "string",
+												"enum": [
+													"user_code",
+													"credential_missing",
+													"credential_denied",
+													"validation",
+													"not_found",
+													"entitlement",
+													"timeout",
+													"platform",
+													"other"
+												]
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"stuck_tool": {
+										"type": [
+											"string",
+											"null"
+										]
+									}
+								},
+								"required": [
+									"category_id",
+									"outcome"
+								],
+								"additionalProperties": false
+							},
+							"all": {
+								"description": "true deletes every entry in the scope.",
+								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"scope": {
+								"type": "string",
+								"enum": [
+									"mine",
+									"org"
+								]
+							},
+							"deleted_rows": {
+								"type": "number"
+							}
+						},
+						"required": [
+							"scope",
+							"deleted_rows"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type SessionInsightsDeleteInput = {\n\t/** mine: only your own sessions in this organization. org: every member combined, with no per-member breakdown (Owners and Admins only). */\n\tscope?: \"mine\" | \"org\"\n\t/** One entry to delete, as returned by sessionInsightsGet. */\n\tentry?: {\n\tcategory_id: string\n\toutcome: \"succeeded\" | \"recovered\" | \"stuck\" | \"abandoned\" | \"unknown\"\n\tstuck_kind?: \"user_code\" | \"credential_missing\" | \"credential_denied\" | \"validation\" | \"not_found\" | \"entitlement\" | \"timeout\" | \"platform\" | \"other\" | null\n\tstuck_tool?: string | null\n}\n\t/** true deletes every entry in the scope. */\n\tall?: boolean\n}",
+					"outputTypeDefinition": "type SessionInsightsDeleteOutput = {\n\tscope: \"mine\" | \"org\"\n\tdeleted_rows: number\n}"
+				},
+				{
+					"name": "packageSessionInsights",
+					"domain": "orgs",
+					"description": "For a public package this organization publishes: how it does across agent sessions in other organizations that turned on session analytics, over the last 30 days. Combined totals only (sessions, organizations, share ended without errors, most common stuck kinds). Returns available: false until the package has at least 10 sessions from at least 5 organizations; each stuck kind needs the same minimum. No organization, person, or session is ever identified.",
+					"keywords": [
+						"package analytics",
+						"publisher analytics",
+						"session analytics",
+						"package usage"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "org:read",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"package_id": {
+								"type": "string",
+								"minLength": 1,
+								"description": "Saved package id."
+							}
+						},
+						"required": [
+							"package_id"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"available": {
+								"type": "boolean"
+							},
+							"window_days": {
+								"type": "number"
+							},
+							"min_sessions": {
+								"type": "number"
+							},
+							"min_orgs": {
+								"type": "number"
+							},
+							"sessions": {
+								"type": "number"
+							},
+							"orgs": {
+								"type": "number"
+							},
+							"ended_without_errors": {
+								"type": "number"
+							},
+							"stuck_kinds": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"stuck_kind": {
+											"type": "string",
+											"enum": [
+												"user_code",
+												"credential_missing",
+												"credential_denied",
+												"validation",
+												"not_found",
+												"entitlement",
+												"timeout",
+												"platform",
+												"other"
+											]
+										},
+										"sessions": {
+											"type": "number"
+										}
+									},
+									"required": [
+										"stuck_kind",
+										"sessions"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"available",
+							"window_days"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackageSessionInsightsInput = {\n\t/** Saved package id. */\n\tpackage_id: string\n}",
+					"outputTypeDefinition": "type PackageSessionInsightsOutput = {\n\tavailable: boolean\n\twindow_days: number\n\tmin_sessions?: number\n\tmin_orgs?: number\n\tsessions?: number\n\torgs?: number\n\tended_without_errors?: number\n\tstuck_kinds?: Array<{\n\tstuck_kind: \"user_code\" | \"credential_missing\" | \"credential_denied\" | \"validation\" | \"not_found\" | \"entitlement\" | \"timeout\" | \"platform\" | \"other\"\n\tsessions: number\n}>\n}"
+				},
+				{
 					"name": "packageAppCustomHostnameAdd",
 					"domain": "orgs",
-					"description": "Register a custom hostname for this organization’s package apps (Cloudflare for SaaS). App-level hostnames apply to one internet-visible public app and serve it at the host root. Org-level hostnames apply to private apps and serve them at /packages/{kodyId} on the custom host. Only org admins on a paid plan may add domains. Hostnames under Kody’s own domains (for example kody.codes, kody.run) and workers.dev are rejected. The result includes setup: the exact DNS records (all DNS only, proxy off) and plain steps. Kody re-checks pending hostnames automatically every few minutes, so there is no need to loop on packageAppCustomHostnameSync. Optional ssl_method=txt pre-validates the certificate via TXT before traffic switches. Guide: guide:package_app_custom_domains.",
+					"description": "Register a custom hostname for this organization’s package apps (Cloudflare for SaaS). App-level hostnames apply to one app and serve it at the host root: anyone for an internet-visible app, and behind Kody sign-in with the same access as its kody.run host for a private app. Org-level hostnames apply to private apps and serve them at /packages/{kodyId} on the custom host. Only org admins on a paid plan may add domains. Hostnames under Kody’s own domains (for example kody.codes, kody.run) and workers.dev are rejected. The result includes setup: the exact DNS records (all DNS only, proxy off) and plain steps. Kody re-checks pending hostnames automatically every few minutes, so there is no need to loop on packageAppCustomHostnameSync. Optional ssl_method=txt pre-validates the certificate via TXT before traffic switches. Guide: guide:package_app_custom_domains.",
 					"keywords": [
 						"custom domain",
 						"hostname",
@@ -52965,7 +56411,7 @@ export const capabilityManifest = {
 									"app",
 									"org"
 								],
-								"description": "app = one public internet-visible app; org = private apps."
+								"description": "app = one app at the host root (public or private); org = private apps."
 							},
 							"package_id": {
 								"description": "Required when binding_kind is app.",
@@ -53328,7 +56774,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageAppCustomHostnameAddInput = {\n\t/** Customer hostname to register. */\n\thostname: string\n\t/** app = one public internet-visible app; org = private apps. */\n\tbinding_kind: \"app\" | \"org\"\n\t/** Required when binding_kind is app. */\n\tpackage_id?: string\n\t/** Cloudflare SSL validation method. Default http. Use txt for pre-validation before switching traffic. */\n\tssl_method?: \"http\" | \"txt\"\n}",
+					"inputTypeDefinition": "type PackageAppCustomHostnameAddInput = {\n\t/** Customer hostname to register. */\n\thostname: string\n\t/** app = one app at the host root (public or private); org = private apps. */\n\tbinding_kind: \"app\" | \"org\"\n\t/** Required when binding_kind is app. */\n\tpackage_id?: string\n\t/** Cloudflare SSL validation method. Default http. Use txt for pre-validation before switching traffic. */\n\tssl_method?: \"http\" | \"txt\"\n}",
 					"outputTypeDefinition": "type PackageAppCustomHostnameAddOutput = {\n\thostname: {\n\tid: string\n\thostname: string\n\tbinding_kind: \"app\" | \"org\"\n\tpackage_id: string | null\n\torg_id: string | null\n\thostname_status: string\n\tssl_status: string\n\tverified_at: string | null\n\tdns_missing_since: string | null\n\tverification: {\n\townership_verification: {\n\ttype: string\n\tname: string\n\tvalue: string\n} | null\n\tssl_validation_records: Array<{\n\ttype: string\n\tname: string\n\tvalue: string\n}>\n}\n\t/** pending (Kody re-checks automatically), active, or needs_attention (Kody stopped re-checking; fix DNS and sync). */\n\tstatus: {\n\tstate: \"pending\" | \"active\" | \"needs_attention\"\n\treason: string | null\n}\n\tneeds_attention_at: string | null\n\tcreated_at: string\n\tupdated_at: string\n}\n\tdns: {\n\ttype: \"CNAME\"\n\tname: string\n\ttarget: string | null\n}\n\tverification: {\n\townership_verification: {\n\ttype: string\n\tname: string\n\tvalue: string\n} | null\n\tssl_validation_records: Array<{\n\ttype: string\n\tname: string\n\tvalue: string\n}>\n}\n\t/** DNS records and steps to finish setup. Kody re-checks pending hostnames automatically. */\n\tsetup: {\n\t/** Every DNS record to publish, exactly as shown. */\n\trecords: Array<{\n\ttype: \"CNAME\" | \"TXT\"\n\t/** Fully qualified record name. */\n\tname: string\n\t/** Record name without your domain (@ for the root). Most DNS provider forms want this. */\n\trelative_name: string\n\tvalue: string\n\t/** Publish as DNS only. Proxied records never validate. */\n\tproxy: \"dns_only\"\n\tpurpose: \"routing\" | \"ownership\" | \"certificate\"\n}>\n\t/** Plain step-by-step instructions. */\n\tsteps: Array<string>\n\t/** Short notes for common DNS providers. */\n\tprovider_notes: Array<string>\n}\n\tbilling_note: string | null\n}"
 				},
 				{
@@ -54108,7 +57554,7 @@ export const capabilityManifest = {
 								"description": "When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false."
 							},
 							"locked_at": {
-								"description": "When set, publishes require a website click at /@{username}/{kodyId}/approve-publish?commit=<full 40-character SHA>. Agents may lock via packageUpdate (`changes.locked: true`). Unlocking is website-only at /@{username}/{kodyId}/settings. Do not abbreviate the commit.",
+								"description": "When set, the default branch is protected. Push a topic branch and open a merge request for the owner to merge on the website. Agents need package:publish to lock via packageUpdate (`changes.locked: true`). Unlocking is website-only. Do not abbreviate commit values.",
 								"type": [
 									"string",
 									"null"
@@ -54188,39 +57634,36 @@ export const capabilityManifest = {
 								],
 								"description": "Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret."
 							},
-							"held_for_approval": {
-								"description": "Set when this internet-visible app now asks for more capabilities than the approved version. Everyone, members and the owner included, stays on serving_commit until the owner approves at approval_url; approving moves everyone to held_commit. Test the new version with local dev or a dev check. Null/omitted otherwise.",
-								"anyOf": [
-									{
-										"type": "object",
-										"properties": {
-											"serving_commit": {
-												"type": "string",
-												"description": "The approved commit everyone still runs."
-											},
-											"held_commit": {
-												"type": "string",
-												"description": "The published commit that waits for capability approval before it serves."
-											},
-											"approval_url": {
-												"type": "string"
-											},
-											"message": {
-												"type": "string"
-											}
-										},
-										"required": [
-											"serving_commit",
-											"held_commit",
-											"approval_url",
-											"message"
-										],
-										"additionalProperties": false
-									},
-									{
-										"type": "null"
-									}
-								]
+							"status": {
+								"type": "string",
+								"enum": [
+									"published",
+									"held_for_approval",
+									"merge_request_opened"
+								],
+								"description": "published: the saved files are live. held_for_approval: The new commit is built but not live. This internet-visible app now asks for more capabilities than the approved version, so everyone, members and the owner included, stays on serving_commit until the owner approves at approval_url. Approving moves everyone to held_commit. Test the new version with local dev or a dev check. Different from locked and approval_required, which pause a publish before it starts.. merge_request_opened: the protected package changes are ready for owner review."
+							},
+							"request_id": {
+								"type": "string"
+							},
+							"merge_request_url": {
+								"type": "string"
+							},
+							"serving_commit": {
+								"type": "string",
+								"description": "The approved commit everyone still runs."
+							},
+							"held_commit": {
+								"type": "string",
+								"description": "The commit this publish built. It serves nobody until the owner approves its capabilities."
+							},
+							"approval_url": {
+								"type": "string",
+								"description": "Owner page that approves held_commit and makes it live."
+							},
+							"message": {
+								"description": "Set with held_for_approval: what is held and how to approve.",
+								"type": "string"
 							}
 						},
 						"required": [
@@ -54239,17 +57682,18 @@ export const capabilityManifest = {
 							"created_at",
 							"updated_at",
 							"next_steps",
-							"pending_secret_package_approvals"
+							"pending_secret_package_approvals",
+							"status"
 						],
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type PackageSaveInput = {\n\t/** Optional saved package id to update in place. Omit to create a new saved package. */\n\tpackage_id?: string\n\t/** Full package file set to write. Must include package.json at the repo root. */\n\tfiles: Array<{\n\t/** Package-relative file path to write into the saved package repo. */\n\tpath: string\n\t/** Full file contents for this package file. Publish requires non-empty root README.md (human-focused, including a concise Intent section) and AGENTS.md (agent-focused: imports, smoke tests, edge cases). */\n\tcontent: string\n}>\n\t/** Set to true only when the user explicitly approved destructive overwrite of existing package source history. Promoting publishes replace advertised history with a new root commit (and drop leftover session refs); promotePublished:false stays additive. Restorable backups retain prior content — secret scrub of backups still needs packageDelete or an explicit purge. */\n\tconfirm_destructive_overwrite?: boolean\n\t/** Set to true only when the user explicitly approved changing package.json `\"private\"`. This flag does not change repo visibility: catalog listing is `packageUpdate` `changes.visibility`. Leftover `\"private\"` in manifests is ignored for the catalog. */\n\tconfirm_private_visibility_change?: boolean\n}",
-					"outputTypeDefinition": "type PackageSaveOutput = {\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). Kept as a compatibility alias; prefer `slug` or `name`. */\n\tkody_id: string\n\t/** Package name leaf (the path segment after the scope). Same value as `kody_id`. */\n\tslug: string\n\tname: string\n\tdescription: string\n\ttags: Array<string>\n\thas_app: boolean\n\thidden: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Private is owner-only. Independent of internet_visible. */\n\tvisibility: \"public\" | \"private\"\n\t/** When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false. */\n\tinternet_visible: boolean\n\t/** When set, publishes require a website click at /@{username}/{kodyId}/approve-publish?commit=<full 40-character SHA>. Agents may lock via packageUpdate (`changes.locked: true`). Unlocking is website-only at /@{username}/{kodyId}/settings. Do not abbreviate the commit. */\n\tlocked_at: string | null\n\tsource_id: string\n\tcreated_at: string\n\tupdated_at: string\n\t/** Follow-up guidance for continuing package work, including the git clone-edit-push lane for coding agents and any pending package secret approvals. */\n\tnext_steps: string\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Set when this internet-visible app now asks for more capabilities than the approved version. Everyone, members and the owner included, stays on serving_commit until the owner approves at approval_url; approving moves everyone to held_commit. Test the new version with local dev or a dev check. Null/omitted otherwise. */\n\theld_for_approval?: {\n\t/** The approved commit everyone still runs. */\n\tserving_commit: string\n\t/** The published commit that waits for capability approval before it serves. */\n\theld_commit: string\n\tapproval_url: string\n\tmessage: string\n} | null\n}"
+					"outputTypeDefinition": "type PackageSaveOutput = {\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). Kept as a compatibility alias; prefer `slug` or `name`. */\n\tkody_id: string\n\t/** Package name leaf (the path segment after the scope). Same value as `kody_id`. */\n\tslug: string\n\tname: string\n\tdescription: string\n\ttags: Array<string>\n\thas_app: boolean\n\thidden: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Private is owner-only. Independent of internet_visible. */\n\tvisibility: \"public\" | \"private\"\n\t/** When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false. */\n\tinternet_visible: boolean\n\t/** When set, the default branch is protected. Push a topic branch and open a merge request for the owner to merge on the website. Agents need package:publish to lock via packageUpdate (`changes.locked: true`). Unlocking is website-only. Do not abbreviate commit values. */\n\tlocked_at: string | null\n\tsource_id: string\n\tcreated_at: string\n\tupdated_at: string\n\t/** Follow-up guidance for continuing package work, including the git clone-edit-push lane for coding agents and any pending package secret approvals. */\n\tnext_steps: string\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** published: the saved files are live. held_for_approval: The new commit is built but not live. This internet-visible app now asks for more capabilities than the approved version, so everyone, members and the owner included, stays on serving_commit until the owner approves at approval_url. Approving moves everyone to held_commit. Test the new version with local dev or a dev check. Different from locked and approval_required, which pause a publish before it starts.. merge_request_opened: the protected package changes are ready for owner review. */\n\tstatus: \"published\" | \"held_for_approval\" | \"merge_request_opened\"\n\trequest_id?: string\n\tmerge_request_url?: string\n\t/** The approved commit everyone still runs. */\n\tserving_commit?: string\n\t/** The commit this publish built. It serves nobody until the owner approves its capabilities. */\n\theld_commit?: string\n\t/** Owner page that approves held_commit and makes it live. */\n\tapproval_url?: string\n\t/** Set with held_for_approval: what is held and how to approve. */\n\tmessage?: string\n}"
 				},
 				{
 					"name": "packageGet",
 					"domain": "packages",
-					"description": "Load one saved package metadata record for the signed-in user, including community-fork source listing provenance, the full export array, callable export contracts, and FYI metadata for associated package-scoped secrets (names and package_id, never values), its credential needs with how each resolves for you (`credentials.needs`), and the machine access it declares (`machine.needs`). For a single export contract, prefer search({ entity: \"package:{kodyId}#{subpath}\" }). Does not return README, AGENTS.md, or source files; use repoOpenSession + repoReadFile (or packageGetGitRemote) for those.",
+					"description": "Load one saved package metadata record for the signed-in user, including community-fork source listing provenance, the full export array, callable export contracts, and FYI metadata for associated package-scoped secrets (names and package_id, never values), its credential needs with how each resolves for you (`credentials.needs`), and the machine access it declares (`machine.needs`). `serving_commit` is the commit that is live; when a publish is held for capability approval the record describes the serving commit, and `held_commit` plus `approval_url` name the commit that waits (shown to people who can publish the package). For a single export contract, prefer search({ entity: \"package:{kodyId}#{subpath}\" }). Does not return README, AGENTS.md, or source files; use repoOpenSession + repoReadFile (or packageGetGitRemote) for those.",
 					"keywords": [
 						"package",
 						"get",
@@ -54325,7 +57769,7 @@ export const capabilityManifest = {
 								"description": "When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false."
 							},
 							"locked_at": {
-								"description": "When set, publishes require a website click at /@{username}/{kodyId}/approve-publish?commit=<full 40-character SHA>. Agents may lock via packageUpdate (`changes.locked: true`). Unlocking is website-only at /@{username}/{kodyId}/settings. Do not abbreviate the commit.",
+								"description": "When set, the default branch is protected. Push a topic branch and open a merge request for the owner to merge on the website. Agents need package:publish to lock via packageUpdate (`changes.locked: true`). Unlocking is website-only. Do not abbreviate commit values.",
 								"type": [
 									"string",
 									"null"
@@ -54492,11 +57936,68 @@ export const capabilityManifest = {
 								"additionalProperties": false
 							},
 							"published_commit": {
-								"description": "Current published Artifacts commit for this package source (same field as `repoShowPublishNote` defaults to). Null when nothing has been published yet.",
+								"description": "Latest commit whose publish completed and was not held for approval. Never the held commit: while a publish is held this is the serving commit. Null when nothing has been published yet.",
 								"type": [
 									"string",
 									"null"
 								]
+							},
+							"kody_commit": {
+								"description": "Set when Kody, not the owner, wrote the published commit (a platform codemod). A clone made before then does not have it, so fetch and merge it before the next push or the push is not a fast-forward.",
+								"anyOf": [
+									{
+										"type": "object",
+										"properties": {
+											"commit": {
+												"type": "string"
+											},
+											"codemod_id": {
+												"type": "string"
+											},
+											"written_at": {
+												"type": "string"
+											},
+											"message": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"commit",
+											"codemod_id",
+											"written_at",
+											"message"
+										],
+										"additionalProperties": false
+									},
+									{
+										"type": "null"
+									}
+								]
+							},
+							"serving_commit": {
+								"description": "The commit that is live: what apps, exports, jobs, and subscriptions run right now. It trails published_commit only while a new publish is still building. Null when nothing serves yet.",
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"held_commit": {
+								"description": "A commit that is built but held for capability approval. It serves nobody until the owner approves it at approval_url. Null when nothing is held, and for callers who cannot edit this package.",
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"approval_url": {
+								"description": "Owner page that approves held_commit. Null when held_commit is null.",
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"app_runs_as_warning": {
+								"description": "Present when the package has an app that has no one to run as: its server-side Kody calls that act as the publisher fail until it is published again by the person the app should act as.",
+								"type": "string"
 							},
 							"exports": {
 								"type": "array",
@@ -55829,6 +59330,9 @@ export const capabilityManifest = {
 							"listing_published_at",
 							"listing_ahead",
 							"published_commit",
+							"serving_commit",
+							"held_commit",
+							"approval_url",
 							"exports",
 							"package_secrets",
 							"credentials",
@@ -55837,12 +59341,12 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type PackageGetInput = {\n\tpackage_id: string\n}",
-					"outputTypeDefinition": "type PackageGetOutput = {\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). Kept as a compatibility alias; prefer `slug` or `name`. */\n\tkody_id: string\n\t/** Package name leaf (the path segment after the scope). Same value as `kody_id`. */\n\tslug: string\n\tname: string\n\tdescription: string\n\ttags: Array<string>\n\thas_app: boolean\n\thidden: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Private is owner-only. Independent of internet_visible. */\n\tvisibility: \"public\" | \"private\"\n\t/** When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false. */\n\tinternet_visible: boolean\n\t/** When set, publishes require a website click at /@{username}/{kodyId}/approve-publish?commit=<full 40-character SHA>. Agents may lock via packageUpdate (`changes.locked: true`). Unlocking is website-only at /@{username}/{kodyId}/settings. Do not abbreviate the commit. */\n\tlocked_at: string | null\n\tsource_id: string\n\tcreated_at: string\n\tupdated_at: string\n\t/** Catalog entry id this package was forked from, or null for a self-authored package. */\n\tsource_listing_id: string | null\n\t/** Whether the source catalog entry currently resolves to an active public package, or null for a self-authored package. */\n\tlisting_current: boolean | null\n\t/** Original public package name leaf recorded when this package was forked, or null for a self-authored package. */\n\tlisting_kody_id: string | null\n\t/** Current source listing package name when the listing is active, or null when this package is self-authored or the listing is gone. */\n\tlisting_name: string | null\n\t/** Listing pinned commit this fork last absorbed. Starts as the fork-time snapshot and moves when a later publish passes absorbed_upstream_commit. */\n\torigin_commit: string | null\n\t/** Current pinned commit of the source listing, or null when this package is self-authored or the listing is gone. */\n\tlisting_pinned_commit: string | null\n\t/** Last community publish time of the source listing, or null when this package is self-authored or the listing is gone. */\n\tlisting_published_at: string | null\n\t/** True only when this community fork is outdated: the listing pin is not an ancestor of the fork tip. Null for a self-authored package. Otherwise false. */\n\tlisting_ahead: boolean | null\n\t/** Where the published version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context). */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n}\n\t/** Informational record of the stored artifacts of the published commit: where each was built (Kody cloud, the publisher's CLI, or one of their execution contexts) and a SHA-256 of its modules. Null fields mean the artifact was stored before this was recorded. Kody does not check that an uploaded build was compiled from the pushed source, and nothing uses this record to allow or refuse a publish or a listing. */\n\tprovenance?: {\n\tcommit: string\n\tartifacts: Array<{\n\tkind: string\n\tname: string | null\n\tentry_point: string\n\tbuilt_in: \"cloud\" | \"cli\" | \"context\" | null\n\tcontext_name: string | null\n\tbundle_sha256: string | null\n}>\n}\n\t/** Current published Artifacts commit for this package source (same field as `repoShowPublishNote` defaults to). Null when nothing has been published yet. */\n\tpublished_commit: string | null\n\texports: Array<{\n\t/** Package export subpath from package.json exports. */\n\tsubpath: string\n\t/** Ready-to-use kody: import specifier for this export. */\n\timport_specifier: string\n\t/** Package-relative runtime source path for this export. */\n\truntime_target: string | null\n\t/** Package-relative types source path for this export, when declared. */\n\ttypes_path: string | null\n\t/** Export description parsed from JSDoc when available. */\n\tdescription: string | null\n\t/** Primary export type signature parsed from source when available. Null when the export has more than one callable function; use `functions` in that case. */\n\ttype_definition: string | null\n\t/** Callable functions extracted from this export. Namespace modules that export several helpers list each one here. */\n\tfunctions: Array<{\n\t/** Exported function name. Default exports use the name \"default\". */\n\tname: string\n\t/** Function JSDoc description when available. */\n\tdescription: string | null\n\t/** Function type signature parsed from source when available. */\n\ttype_definition: string | null\n}>\n\t/** Type, interface, enum, and `typeof` const definitions referenced by this export's callable functions. */\n\treferenced_types: Array<{\n\tname: string\n\tkind: \"type\" | \"interface\" | \"enum\" | \"const\"\n\t/** Source text of the referenced type, interface, or enum. For a `const` reached through `typeof`, the resolved schema input fields when the initializer is a schema builder, otherwise its declaration. */\n\tdefinition: string\n}>\n}>\n\t/** FYI metadata for package-scoped secrets owned by this package, including package_id. Never plaintext values. These are not execute-usable via search; using them still requires package context. */\n\tpackage_secrets: Array<{\n\tname: string\n\tscope: \"session\" | \"package\" | \"user\"\n\tdescription: string\n\tpackage_id: string | null\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tcreated_at: string\n\tupdated_at: string\n\texpires_at: string | null\n\tttl_ms: number | null\n\t/** Credential kind, returned when this call set opt-in fields. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\tprovider?: string | null\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders may be filled: headers (optionally named), query, path, and/or body. Null means not set (legacy): the gateway fills headers plus the parts it was seen used in before enforcement. New credentials default to headers-only. Distinct from inject. The gateway enforces it: query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** How fill placement was chosen: manifest (package declaration), default_unread (manifest could not be read), default_undeclared (package has no placement on this need), owner (credential page editor), explicit (secretSet / credentialUpdate placement input). Null on legacy rows. Query, path, and body take effect only after the owner opts in on the credential page. */\n\tplacement_origin: \"manifest\" | \"default_unread\" | \"default_undeclared\" | \"owner\" | \"explicit\" | null\n\t/** True when Disconnect cleared the value but kept the credential row (placement, hosts, grants). Reconnect with secretSet to restore the value. Distinct from Delete, which removes the row. */\n\tdisconnected: boolean\n}>\n\t/** Credential needs (ADR 0068): the published `kody.credentials` closure, including needs inherited from statically imported packages (`from`), each with how it resolves for you. Options list only credentials you can Use; never values. */\n\tcredentials: {\n\tneeds: Array<{\n\tkey: string\n\t/** When set, only credentials of this kind match. When omitted, any fetch-capable credential (secret, oauth, login) for the provider matches. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\"\n\tprovider: string\n\tdescription: string\n\tmultiple: boolean\n\t/** Who supplies the credential when the package-credential-suppliers flag is on: publisher (the org mapping, usable by app visitors through the app) or executor (each person who uses the package picks their own). Omitted for needs with no supplier, which keep the default package behavior. */\n\tsupplier?: \"publisher\" | \"executor\"\n\t/** Executor needs only: true when a visitor must connect a credential before the app serves (the default); false for an optional need. */\n\trequired?: boolean\n\t/** Older alias for supplier: \"publisher\". Still accepted in manifests. */\n\townerCredentialForVisitors?: true\n\t/** The imported package that declares this need, when inherited. */\n\tfrom?: string\n\t/** executor_supplied: a `supplier: \"executor\"` need; each app visitor or runner picks their own credential (on Sign in with Kody consent for apps), so your credentials and default mappings never fill it. ready: a stored default mapping (yours, then the org default) names a credential you can Use, or auto-resolve finds one (exactly one of your credentials matches the need kind filter and provider, or one Key bound to this package is named exactly like the need key); it resolves with no call map entry. ambiguous: several match, no default mapping applies, and no package-bound Key matches the need key by name; pick one with a call map or propose a default with credentialMappingPropose. unbound: none match, or a default maps the need to no credential on purpose. expired: the resolved Key is bound but past expires_at (not missing; refresh or wait for the package to rewrite it). */\n\tstatus: \"ready\" | \"ambiguous\" | \"unbound\" | \"expired\" | \"executor_supplied\"\n\t/** The credential name used when no call map entry is given. For a mapping of several credentials, the first one. */\n\tautoPick: string | null\n\t/** Where status and autoPick come from: visitor (an executor need; each visitor picks), mine (your own default mapping), org (the org default mapping), or auto (matched by kind and provider). A trigger run may use its own trigger mapping instead. */\n\tsource: \"mine\" | \"org\" | \"auto\" | \"visitor\"\n\t/** Credentials you can Use whose kind and provider match the need. For an executor need these are the credentials you would pick when you use the package yourself. */\n\tyourOptions: Array<{\n\tname: string\n\tscope: \"org\" | \"personal\"\n\torg?: string\n\thosts: Array<string>\n}>\n\t/** Matching-kind credentials you can Use that have no provider set. A call map may still pick one by name; set its provider to list and auto-resolve it. */\n\tpossibleMatchCount: number\n}>\n\t/** Published `kody.credentials` slots that fail the current slot schema, with the validation message. They are left out of `needs`, so nothing fills them. Fix each slot in package.json and republish. */\n\tinvalidSlots: Array<{\n\tkey: string\n\tmessage: string\n}>\n\t/** Whether the package-credential-suppliers early-access flag is on for the org that owns this package. When false, `supplier` and `required` in its manifest are ignored and executor needs behave like ordinary needs. */\n\tsuppliersEnabled: boolean\n}\n\t/** Machine access the package declares in `kody.machine`: named commands, local network destinations and host folders its code uses on an execution context. Only its own declarations; a package it imports does not pass access on. Declaring grants nothing: the machine defines each entry and its operator approves the package. */\n\tmachine: {\n\tneeds: Array<{\n\t/** The name the machine gives the entry. */\n\tname: string\n\tkind: \"command\" | \"lan\" | \"fs\"\n\tdescription: string\n\thosts?: Array<string>\n\tports?: Array<number>\n\tmode?: \"ro\" | \"rw\"\n}>\n}\n}"
+					"outputTypeDefinition": "type PackageGetOutput = {\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). Kept as a compatibility alias; prefer `slug` or `name`. */\n\tkody_id: string\n\t/** Package name leaf (the path segment after the scope). Same value as `kody_id`. */\n\tslug: string\n\tname: string\n\tdescription: string\n\ttags: Array<string>\n\thas_app: boolean\n\thidden: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Private is owner-only. Independent of internet_visible. */\n\tvisibility: \"public\" | \"private\"\n\t/** When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false. */\n\tinternet_visible: boolean\n\t/** When set, the default branch is protected. Push a topic branch and open a merge request for the owner to merge on the website. Agents need package:publish to lock via packageUpdate (`changes.locked: true`). Unlocking is website-only. Do not abbreviate commit values. */\n\tlocked_at: string | null\n\tsource_id: string\n\tcreated_at: string\n\tupdated_at: string\n\t/** Catalog entry id this package was forked from, or null for a self-authored package. */\n\tsource_listing_id: string | null\n\t/** Whether the source catalog entry currently resolves to an active public package, or null for a self-authored package. */\n\tlisting_current: boolean | null\n\t/** Original public package name leaf recorded when this package was forked, or null for a self-authored package. */\n\tlisting_kody_id: string | null\n\t/** Current source listing package name when the listing is active, or null when this package is self-authored or the listing is gone. */\n\tlisting_name: string | null\n\t/** Listing pinned commit this fork last absorbed. Starts as the fork-time snapshot and moves when a later publish passes absorbed_upstream_commit. */\n\torigin_commit: string | null\n\t/** Current pinned commit of the source listing, or null when this package is self-authored or the listing is gone. */\n\tlisting_pinned_commit: string | null\n\t/** Last community publish time of the source listing, or null when this package is self-authored or the listing is gone. */\n\tlisting_published_at: string | null\n\t/** True only when this community fork is outdated: the listing pin is not an ancestor of the fork tip. Null for a self-authored package. Otherwise false. */\n\tlisting_ahead: boolean | null\n\t/** Where the published version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context). */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n}\n\t/** Informational record of the stored artifacts of the published commit: where each was built (Kody cloud, the publisher's CLI, or one of their execution contexts) and a SHA-256 of its modules. Null fields mean the artifact was stored before this was recorded. Kody does not check that an uploaded build was compiled from the pushed source, and nothing uses this record to allow or refuse a publish or a listing. */\n\tprovenance?: {\n\tcommit: string\n\tartifacts: Array<{\n\tkind: string\n\tname: string | null\n\tentry_point: string\n\tbuilt_in: \"cloud\" | \"cli\" | \"context\" | null\n\tcontext_name: string | null\n\tbundle_sha256: string | null\n}>\n}\n\t/** Latest commit whose publish completed and was not held for approval. Never the held commit: while a publish is held this is the serving commit. Null when nothing has been published yet. */\n\tpublished_commit: string | null\n\t/** Set when Kody, not the owner, wrote the published commit (a platform codemod). A clone made before then does not have it, so fetch and merge it before the next push or the push is not a fast-forward. */\n\tkody_commit?: {\n\tcommit: string\n\tcodemod_id: string\n\twritten_at: string\n\tmessage: string\n} | null\n\t/** The commit that is live: what apps, exports, jobs, and subscriptions run right now. It trails published_commit only while a new publish is still building. Null when nothing serves yet. */\n\tserving_commit: string | null\n\t/** A commit that is built but held for capability approval. It serves nobody until the owner approves it at approval_url. Null when nothing is held, and for callers who cannot edit this package. */\n\theld_commit: string | null\n\t/** Owner page that approves held_commit. Null when held_commit is null. */\n\tapproval_url: string | null\n\t/** Present when the package has an app that has no one to run as: its server-side Kody calls that act as the publisher fail until it is published again by the person the app should act as. */\n\tapp_runs_as_warning?: string\n\texports: Array<{\n\t/** Package export subpath from package.json exports. */\n\tsubpath: string\n\t/** Ready-to-use kody: import specifier for this export. */\n\timport_specifier: string\n\t/** Package-relative runtime source path for this export. */\n\truntime_target: string | null\n\t/** Package-relative types source path for this export, when declared. */\n\ttypes_path: string | null\n\t/** Export description parsed from JSDoc when available. */\n\tdescription: string | null\n\t/** Primary export type signature parsed from source when available. Null when the export has more than one callable function; use `functions` in that case. */\n\ttype_definition: string | null\n\t/** Callable functions extracted from this export. Namespace modules that export several helpers list each one here. */\n\tfunctions: Array<{\n\t/** Exported function name. Default exports use the name \"default\". */\n\tname: string\n\t/** Function JSDoc description when available. */\n\tdescription: string | null\n\t/** Function type signature parsed from source when available. */\n\ttype_definition: string | null\n}>\n\t/** Type, interface, enum, and `typeof` const definitions referenced by this export's callable functions. */\n\treferenced_types: Array<{\n\tname: string\n\tkind: \"type\" | \"interface\" | \"enum\" | \"const\"\n\t/** Source text of the referenced type, interface, or enum. For a `const` reached through `typeof`, the resolved schema input fields when the initializer is a schema builder, otherwise its declaration. */\n\tdefinition: string\n}>\n}>\n\t/** FYI metadata for package-scoped secrets owned by this package, including package_id. Never plaintext values. These are not execute-usable via search; using them still requires package context. */\n\tpackage_secrets: Array<{\n\tname: string\n\tscope: \"session\" | \"package\" | \"user\"\n\tdescription: string\n\tpackage_id: string | null\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tcreated_at: string\n\tupdated_at: string\n\texpires_at: string | null\n\tttl_ms: number | null\n\t/** Credential kind, returned when this call set opt-in fields. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\tprovider?: string | null\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders may be filled: headers (optionally named), query, path, and/or body. Null means not set (legacy): the gateway fills headers plus the parts it was seen used in before enforcement. New credentials default to headers-only. Distinct from inject. The gateway enforces it: query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** How fill placement was chosen: manifest (package declaration), default_unread (manifest could not be read), default_undeclared (package has no placement on this need), owner (credential page editor), explicit (secretSet / credentialUpdate placement input). Null on legacy rows. Query, path, and body take effect only after the owner opts in on the credential page. */\n\tplacement_origin: \"manifest\" | \"default_unread\" | \"default_undeclared\" | \"owner\" | \"explicit\" | null\n\t/** True when Disconnect cleared the value but kept the credential row (placement, hosts, grants). Reconnect with secretSet to restore the value. Distinct from Delete, which removes the row. */\n\tdisconnected: boolean\n}>\n\t/** Credential needs (ADR 0068): the published `kody.credentials` closure, including needs inherited from statically imported packages (`from`), each with how it resolves for you. Options list only credentials you can Use; never values. */\n\tcredentials: {\n\tneeds: Array<{\n\tkey: string\n\t/** When set, only credentials of this kind match. When omitted, any fetch-capable credential (secret, oauth, login) for the provider matches. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\"\n\tprovider: string\n\tdescription: string\n\tmultiple: boolean\n\t/** Who supplies the credential when the package-credential-suppliers flag is on: publisher (the org mapping, usable by app visitors through the app) or executor (each person who uses the package picks their own). Omitted for needs with no supplier, which keep the default package behavior. */\n\tsupplier?: \"publisher\" | \"executor\"\n\t/** Executor needs only: true when a visitor must connect a credential before the app serves (the default); false for an optional need. */\n\trequired?: boolean\n\t/** Older alias for supplier: \"publisher\". Still accepted in manifests. */\n\townerCredentialForVisitors?: true\n\t/** The imported package that declares this need, when inherited. */\n\tfrom?: string\n\t/** executor_supplied: a `supplier: \"executor\"` need; each app visitor or runner picks their own credential (on Sign in with Kody consent for apps), so your credentials and default mappings never fill it. ready: a stored default mapping (yours, then the org default) names a credential you can Use, or auto-resolve finds one (exactly one of your credentials matches the need kind filter and provider, or one Key bound to this package is named exactly like the need key); it resolves with no call map entry. ambiguous: several match, no default mapping applies, and no package-bound Key matches the need key by name; pick one with a call map or propose a default with credentialMappingPropose. unbound: none match, or a default maps the need to no credential on purpose. expired: the resolved Key is bound but past expires_at (not missing; refresh or wait for the package to rewrite it). */\n\tstatus: \"ready\" | \"ambiguous\" | \"unbound\" | \"expired\" | \"executor_supplied\"\n\t/** The credential name used when no call map entry is given. For a mapping of several credentials, the first one. */\n\tautoPick: string | null\n\t/** Where status and autoPick come from: visitor (an executor need; each visitor picks), mine (your own default mapping), org (the org default mapping), or auto (matched by kind and provider). A trigger run may use its own trigger mapping instead. */\n\tsource: \"mine\" | \"org\" | \"auto\" | \"visitor\"\n\t/** Credentials you can Use whose kind and provider match the need. For an executor need these are the credentials you would pick when you use the package yourself. */\n\tyourOptions: Array<{\n\tname: string\n\tscope: \"org\" | \"personal\"\n\torg?: string\n\thosts: Array<string>\n}>\n\t/** Matching-kind credentials you can Use that have no provider set. A call map may still pick one by name; set its provider to list and auto-resolve it. */\n\tpossibleMatchCount: number\n}>\n\t/** Published `kody.credentials` slots that fail the current slot schema, with the validation message. They are left out of `needs`, so nothing fills them. Fix each slot in package.json and republish. */\n\tinvalidSlots: Array<{\n\tkey: string\n\tmessage: string\n}>\n\t/** Whether the package-credential-suppliers early-access flag is on for the org that owns this package. When false, `supplier` and `required` in its manifest are ignored and executor needs behave like ordinary needs. */\n\tsuppliersEnabled: boolean\n}\n\t/** Machine access the package declares in `kody.machine`: named commands, local network destinations and host folders its code uses on an execution context. Only its own declarations; a package it imports does not pass access on. Declaring grants nothing: the machine defines each entry and its operator approves the package. */\n\tmachine: {\n\tneeds: Array<{\n\t/** The name the machine gives the entry. */\n\tname: string\n\tkind: \"command\" | \"lan\" | \"fs\"\n\tdescription: string\n\thosts?: Array<string>\n\tports?: Array<number>\n\tmode?: \"ro\" | \"rw\"\n}>\n}\n}"
 				},
 				{
 					"name": "packageGetGitRemote",
 					"domain": "packages",
-					"description": "Start or continue the git lane for saved packages: mint a short-lived Cloudflare Artifacts git remote so coding agents with local filesystem/git access can clone into a temporary directory. When scope is omitted, defaults to write if you have write access to the package, otherwise read. Pass scope explicitly to force read or write; requesting write without write access is denied with guidance (use scope: 'read', ask an Owner for a grant, or communityFork a public package). A read remote rejects push with: this remote is read-only; request scope: 'write'. Pass `create: true` with a new `@scope/leaf` name (or the name leaf) to register a stub saved package and mint its remote in one call, so new packages can be authored via clone-edit-push instead of packageSave file blobs. Prefer the scoped name for existing packages; use `package_id` only when the name is not known. The result includes `git_author` (signed-in Kody account email and display name) and `setup_commands` that set local `user.email` / `user.name` to that identity — never invent a git email. Write access verifies the current package source has a restorable backup snapshot before clone/edit/publish. Individual files may be at most 10 MiB (10,485,760 stored bytes; UTF-8 for text, raw for binary): publish rejects anything larger with external-hosting guidance (commit a link or pointer instead), and the Artifacts remote itself fails pushes above ~32 MiB of pack content with a raw HTTP 413.",
+					"description": "Start or continue the git lane for saved packages: the remote is Kody's git endpoint (`https://<host>/@owner/name.git`) and uses a short-lived Kody credential so coding agents with local filesystem/git access can clone into a temporary directory. Pushes are checked per branch; branches under `kody/` and `sessions/`, and the `kody-published` and `kody-source-repair` refs, are reserved for Kody. For protected packages, push a topic branch and open a merge request. The protected default branch accepts updates through the website Merge action. When scope is omitted, defaults to write if you have write access to the package, otherwise read. Pass scope explicitly to force read or write; requesting write without write access is denied with guidance (use scope: 'read', ask an Owner for a grant, or communityFork a public package). A read remote rejects push with: this remote is read-only; request scope: 'write'. Pass `create: true` with a new `@scope/leaf` name (or the name leaf) to register a stub saved package and mint its remote in one call, so new packages can be authored via clone-edit-push instead of packageSave file blobs. Prefer the scoped name for existing packages; use `package_id` only when the name is not known. The result includes `git_author` (signed-in Kody account email and display name) and `setup_commands` that set local `user.email` / `user.name` to that identity — never invent a git email. Write access verifies the current package source has a restorable backup snapshot before clone/edit/publish. Individual files may be at most 10 MiB (10,485,760 stored bytes; UTF-8 for text, raw for binary): publish rejects anything larger with external-hosting guidance (commit a link or pointer instead), and pushes above ~32 MiB of pack content fail with a raw HTTP 413.",
 					"keywords": [
 						"package",
 						"create",
@@ -55898,7 +59402,7 @@ export const capabilityManifest = {
 								"maxLength": 200
 							},
 							"scope": {
-								"description": "Access scope for the minted Artifacts token. When omitted, defaults to write if you have write access to the package, otherwise read. Explicit scope is honored; requesting write without write access is denied. A read remote rejects push with: this remote is read-only; request scope: 'write'.",
+								"description": "Access scope for the short-lived Kody git credential. When omitted, defaults to write if you have write access to the package, otherwise read. Explicit scope is honored; requesting write without write access is denied. A read remote rejects push with: this remote is read-only; request scope: 'write'.",
 								"type": "string",
 								"enum": [
 									"read",
@@ -55978,6 +59482,38 @@ export const capabilityManifest = {
 								"items": {
 									"type": "string"
 								}
+							},
+							"kody_commit": {
+								"anyOf": [
+									{
+										"type": "object",
+										"properties": {
+											"commit": {
+												"type": "string"
+											},
+											"codemod_id": {
+												"type": "string"
+											},
+											"written_at": {
+												"type": "string"
+											},
+											"message": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"commit",
+											"codemod_id",
+											"written_at",
+											"message"
+										],
+										"additionalProperties": false
+									},
+									{
+										"type": "null"
+									}
+								],
+								"description": "Set when Kody, not the owner, wrote the published commit (a platform codemod). An existing local clone does not have it: fetch and merge it before pushing, or the push is not a fast-forward."
 							}
 						},
 						"required": [
@@ -55991,12 +59527,13 @@ export const capabilityManifest = {
 							"scope",
 							"expires_at",
 							"git_author",
-							"setup_commands"
+							"setup_commands",
+							"kody_commit"
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageGetGitRemoteInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackage_id?: string\n\t/** Package name (`@owner/leaf` or the name leaf). Prefer this when you know the name. */\n\tname?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkody_id?: string\n\t/** Set true with the new `@scope/leaf` name (or the name leaf) to register a new stub saved package (private, minimal scaffold) when none exists yet, then mint its remote in the same call. Existing packages are reused as-is. Prefer the scoped name for existing packages; use `package_id` only when the name is not known. */\n\tcreate?: boolean\n\t/** Package description used when `create: true` registers a new stub package. At most 200 characters (short public tagline). Ignored for existing packages. */\n\tdescription?: string\n\t/** Access scope for the minted Artifacts token. When omitted, defaults to write if you have write access to the package, otherwise read. Explicit scope is honored; requesting write without write access is denied. A read remote rejects push with: this remote is read-only; request scope: 'write'. */\n\tscope?: \"read\" | \"write\"\n\tttl_seconds?: number\n}",
-					"outputTypeDefinition": "type PackageGetGitRemoteOutput = {\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf (same value as `kody_id`). */\n\tslug: string\n\t/** True when this call registered a new stub saved package before minting the remote. */\n\tcreated: boolean\n\tremote: string\n\tauthenticated_remote: string\n\tgit_extra_header: string\n\tscope: \"read\" | \"write\"\n\texpires_at: string\n\t/** Git author for this clone: the signed-in Kody account. setup_commands set local user.name and user.email to these values. */\n\tgit_author: {\n\t/** Signed-in Kody account display name. Use as git user.name; do not guess a name. */\n\tname: string\n\t/** Signed-in Kody account email. Use as git user.email; never invent an email. */\n\temail: string\n}\n\tsetup_commands: Array<string>\n}"
+					"inputTypeDefinition": "type PackageGetGitRemoteInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackage_id?: string\n\t/** Package name (`@owner/leaf` or the name leaf). Prefer this when you know the name. */\n\tname?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkody_id?: string\n\t/** Set true with the new `@scope/leaf` name (or the name leaf) to register a new stub saved package (private, minimal scaffold) when none exists yet, then mint its remote in the same call. Existing packages are reused as-is. Prefer the scoped name for existing packages; use `package_id` only when the name is not known. */\n\tcreate?: boolean\n\t/** Package description used when `create: true` registers a new stub package. At most 200 characters (short public tagline). Ignored for existing packages. */\n\tdescription?: string\n\t/** Access scope for the short-lived Kody git credential. When omitted, defaults to write if you have write access to the package, otherwise read. Explicit scope is honored; requesting write without write access is denied. A read remote rejects push with: this remote is read-only; request scope: 'write'. */\n\tscope?: \"read\" | \"write\"\n\tttl_seconds?: number\n}",
+					"outputTypeDefinition": "type PackageGetGitRemoteOutput = {\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf (same value as `kody_id`). */\n\tslug: string\n\t/** True when this call registered a new stub saved package before minting the remote. */\n\tcreated: boolean\n\tremote: string\n\tauthenticated_remote: string\n\tgit_extra_header: string\n\tscope: \"read\" | \"write\"\n\texpires_at: string\n\t/** Git author for this clone: the signed-in Kody account. setup_commands set local user.name and user.email to these values. */\n\tgit_author: {\n\t/** Signed-in Kody account display name. Use as git user.name; do not guess a name. */\n\tname: string\n\t/** Signed-in Kody account email. Use as git user.email; never invent an email. */\n\temail: string\n}\n\tsetup_commands: Array<string>\n\t/** Set when Kody, not the owner, wrote the published commit (a platform codemod). An existing local clone does not have it: fetch and merge it before pushing, or the push is not a fast-forward. */\n\tkody_commit: {\n\tcommit: string\n\tcodemod_id: string\n\twritten_at: string\n\tmessage: string\n} | null\n}"
 				},
 				{
 					"name": "packageFork",
@@ -56093,6 +59630,35 @@ export const capabilityManifest = {
 									"additionalProperties": false
 								}
 							},
+							"leftover_origin_references": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"file": {
+											"type": "string",
+											"description": "Path in the fork."
+										},
+										"line": {
+											"type": "integer",
+											"exclusiveMinimum": 0,
+											"maximum": 9007199254740991,
+											"description": "1-based line number."
+										},
+										"snippet": {
+											"type": "string",
+											"description": "The line, or the part around the reference when the line is long."
+										}
+									},
+									"required": [
+										"file",
+										"line",
+										"snippet"
+									],
+									"additionalProperties": false
+								},
+								"description": "Lines in the fork that still name the origin package or scope after the fork rewrite, usually an escaped or encoded spelling the rewrite does not follow. Review each one and point it at the fork name where it should follow the fork. Empty when nothing is left. At most 50 entries."
+							},
 							"next_steps": {
 								"type": "string"
 							},
@@ -56109,13 +59675,14 @@ export const capabilityManifest = {
 							"origin_commit",
 							"already_forked",
 							"cross_scope_references",
+							"leftover_origin_references",
 							"next_steps",
 							"content_warning"
 						],
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type PackageForkInput = {\n\t/** The package to fork, as `@owner/package-name`. */\n\tpackage: string\n\t/** Optional package name leaf (or `@owner/leaf`) for the fork. Omit to use the source leaf, or the next free alternate when it is taken. */\n\tkody_id?: string\n}",
-					"outputTypeDefinition": "type PackageForkOutput = {\n\tfork_id: string\n\tpackage_id: string\n\tsource_id: string\n\ttarget_kody_id: string\n\ttarget_name: string\n\torigin_commit: string\n\t/** Files copied. Omitted when `already_forked` is true. */\n\tfiles_count?: number\n\t/** True when this returned an existing fork of the package in this org instead of creating a new one. */\n\talready_forked: boolean\n\tmessage?: string\n\tcross_scope_references: Array<{\n\tfile: string\n\tspecifier: string\n}>\n\tnext_steps: string\n\tcontent_warning: string\n}"
+					"outputTypeDefinition": "type PackageForkOutput = {\n\tfork_id: string\n\tpackage_id: string\n\tsource_id: string\n\ttarget_kody_id: string\n\ttarget_name: string\n\torigin_commit: string\n\t/** Files copied. Omitted when `already_forked` is true. */\n\tfiles_count?: number\n\t/** True when this returned an existing fork of the package in this org instead of creating a new one. */\n\talready_forked: boolean\n\tmessage?: string\n\tcross_scope_references: Array<{\n\tfile: string\n\tspecifier: string\n}>\n\t/** Lines in the fork that still name the origin package or scope after the fork rewrite, usually an escaped or encoded spelling the rewrite does not follow. Review each one and point it at the fork name where it should follow the fork. Empty when nothing is left. At most 50 entries. */\n\tleftover_origin_references: Array<{\n\t/** Path in the fork. */\n\tfile: string\n\t/** 1-based line number. */\n\tline: number\n\t/** The line, or the part around the reference when the line is long. */\n\tsnippet: string\n}>\n\tnext_steps: string\n\tcontent_warning: string\n}"
 				},
 				{
 					"name": "packageList",
@@ -56190,7 +59757,7 @@ export const capabilityManifest = {
 											"description": "When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false."
 										},
 										"locked_at": {
-											"description": "When set, publishes require a website click at /@{username}/{kodyId}/approve-publish?commit=<full 40-character SHA>. Agents may lock via packageUpdate (`changes.locked: true`). Unlocking is website-only at /@{username}/{kodyId}/settings. Do not abbreviate the commit.",
+											"description": "When set, the default branch is protected. Push a topic branch and open a merge request for the owner to merge on the website. Agents need package:publish to lock via packageUpdate (`changes.locked: true`). Unlocking is website-only. Do not abbreviate commit values.",
 											"type": [
 												"string",
 												"null"
@@ -56296,12 +59863,12 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type PackageListInput = Record<string, never>",
-					"outputTypeDefinition": "type PackageListOutput = {\n\tpackages: Array<{\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). Kept as a compatibility alias; prefer `slug` or `name`. */\n\tkody_id: string\n\t/** Package name leaf (the path segment after the scope). Same value as `kody_id`. */\n\tslug: string\n\tname: string\n\tdescription: string\n\ttags: Array<string>\n\thas_app: boolean\n\thidden: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Private is owner-only. Independent of internet_visible. */\n\tvisibility: \"public\" | \"private\"\n\t/** When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false. */\n\tinternet_visible: boolean\n\t/** When set, publishes require a website click at /@{username}/{kodyId}/approve-publish?commit=<full 40-character SHA>. Agents may lock via packageUpdate (`changes.locked: true`). Unlocking is website-only at /@{username}/{kodyId}/settings. Do not abbreviate the commit. */\n\tlocked_at: string | null\n\tsource_id: string\n\tcreated_at: string\n\tupdated_at: string\n\t/** Catalog entry id this package was forked from, or null for a self-authored package. */\n\tsource_listing_id: string | null\n\t/** Whether the source catalog entry currently resolves to an active public package, or null for a self-authored package. */\n\tlisting_current: boolean | null\n\t/** Original public package name leaf recorded when this package was forked, or null for a self-authored package. */\n\tlisting_kody_id: string | null\n\t/** Current source listing package name when the listing is active, or null when this package is self-authored or the listing is gone. */\n\tlisting_name: string | null\n\t/** Listing pinned commit this fork last absorbed. Starts as the fork-time snapshot and moves when a later publish passes absorbed_upstream_commit. */\n\torigin_commit: string | null\n\t/** Current pinned commit of the source listing, or null when this package is self-authored or the listing is gone. */\n\tlisting_pinned_commit: string | null\n\t/** Last community publish time of the source listing, or null when this package is self-authored or the listing is gone. */\n\tlisting_published_at: string | null\n\t/** True only when this community fork is outdated: the listing pin is not an ancestor of the fork tip. Null for a self-authored package. Otherwise false. */\n\tlisting_ahead: boolean | null\n}>\n}"
+					"outputTypeDefinition": "type PackageListOutput = {\n\tpackages: Array<{\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). Kept as a compatibility alias; prefer `slug` or `name`. */\n\tkody_id: string\n\t/** Package name leaf (the path segment after the scope). Same value as `kody_id`. */\n\tslug: string\n\tname: string\n\tdescription: string\n\ttags: Array<string>\n\thas_app: boolean\n\thidden: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Private is owner-only. Independent of internet_visible. */\n\tvisibility: \"public\" | \"private\"\n\t/** When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false. */\n\tinternet_visible: boolean\n\t/** When set, the default branch is protected. Push a topic branch and open a merge request for the owner to merge on the website. Agents need package:publish to lock via packageUpdate (`changes.locked: true`). Unlocking is website-only. Do not abbreviate commit values. */\n\tlocked_at: string | null\n\tsource_id: string\n\tcreated_at: string\n\tupdated_at: string\n\t/** Catalog entry id this package was forked from, or null for a self-authored package. */\n\tsource_listing_id: string | null\n\t/** Whether the source catalog entry currently resolves to an active public package, or null for a self-authored package. */\n\tlisting_current: boolean | null\n\t/** Original public package name leaf recorded when this package was forked, or null for a self-authored package. */\n\tlisting_kody_id: string | null\n\t/** Current source listing package name when the listing is active, or null when this package is self-authored or the listing is gone. */\n\tlisting_name: string | null\n\t/** Listing pinned commit this fork last absorbed. Starts as the fork-time snapshot and moves when a later publish passes absorbed_upstream_commit. */\n\torigin_commit: string | null\n\t/** Current pinned commit of the source listing, or null when this package is self-authored or the listing is gone. */\n\tlisting_pinned_commit: string | null\n\t/** Last community publish time of the source listing, or null when this package is self-authored or the listing is gone. */\n\tlisting_published_at: string | null\n\t/** True only when this community fork is outdated: the listing pin is not an ancestor of the fork tip. Null for a self-authored package. Otherwise false. */\n\tlisting_ahead: boolean | null\n}>\n}"
 				},
 				{
 					"name": "packageSubscriptionsList",
 					"domain": "packages",
-					"description": "List package.json#kody.subscriptions entries for the packages you can read in the org this connection is bound to, optionally filtered by exact event topic. Use this to discover package event handlers such as email receipt, delivery-update, repo.pushed / repo.created / repo.deleted Artifacts lifecycle notifiers, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, community.fork.upstream_updated fork notifiers, follow.published / follow.pushed follow notifiers, resource change events (credential.*, package.*, job.*, trigger.updated, membership.*, memory.*), admin platform-feedback, admin community-activity, admin community-listing-published, admin status-incident, admin fleet.package_owner_error_spike, admin fleet.users_affected.elevated, admin fleet.users_affected.resolved, admin fleet.entitlement.crossed, admin auth.denial.burst, admin email.delivery.burst, admin user.created / user.deleted / user.guest_claimed, admin user.email_verification.failed, admin user.email_verification.stalled, admin user.email_outbound.paused, or admin email.system-message.sent notification subscribers before debugging dispatch or building fan-out. Admin-only topics carry only their documented payload, and declaring one does not grant delivery; dispatch checks the package owner role fresh at delivery time.",
+					"description": "List package.json#kody.subscriptions entries for the packages you can read in the org this connection is bound to, optionally filtered by exact event topic. Use this to discover package event handlers such as email receipt, delivery-update, repo.pushed / repo.created / repo.deleted Artifacts lifecycle notifiers, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, community.fork.upstream_updated fork notifiers, follow.published / follow.pushed follow notifiers, package.merge_request.opened / package.merge_request.merged / package.merge_request.rejected / package.merge_request.closed merge-request activity, resource change events (credential.*, package.*, job.*, trigger.updated, membership.*, memory.*), admin platform-feedback, admin community-activity, admin community-listing-published, admin status-incident, admin fleet.package_owner_error_spike, admin fleet.users_affected.elevated, admin fleet.users_affected.resolved, admin fleet.entitlement.crossed, admin session.stuck_pattern.crossed, admin session.category.merged, admin auth.denial.burst, admin email.delivery.burst, admin d1.replica_reads.alert, admin ops.alert, admin user.created / user.deleted / user.guest_claimed, admin user.email_verification.failed, admin user.email_verification.stalled, admin user.email_outbound.paused, or admin email.system-message.sent notification subscribers before debugging dispatch or building fan-out. Admin-only topics carry only their documented payload, and declaring one does not grant delivery; dispatch checks the package owner role fresh at delivery time (a few admin topics, such as d1.replica_reads.alert and ops.alert, also reach packages owned by the trusted first-party orgs).",
 					"keywords": [
 						"package",
 						"package.json#kody.subscriptions",
@@ -56328,8 +59895,9 @@ export const capabilityManifest = {
 						"artifacts push",
 						"platform.feedback.submitted",
 						"platform feedback submitted",
-						"whats_new.consent.changed",
+						"marketing.consent.changed",
 						"newsletter consent changed",
+						"marketing consent changed",
 						"community.activity.recorded",
 						"community activity recorded",
 						"community.listing.published",
@@ -56361,6 +59929,8 @@ export const capabilityManifest = {
 						"fleet.users_affected.resolved",
 						"fleet users affected resolved",
 						"fleet.entitlement.crossed",
+						"session.stuck_pattern.crossed",
+						"session.category.merged",
 						"fleet entitlement crossed",
 						"entitlement crossing",
 						"user.created",
@@ -56379,6 +59949,10 @@ export const capabilityManifest = {
 						"auth denial burst",
 						"email.delivery.burst",
 						"email delivery burst",
+						"d1.replica_reads.alert",
+						"d1 replica alert",
+						"ops.alert",
+						"ops alert",
 						"account created",
 						"account deleted",
 						"integration.auth.failed",
@@ -56403,7 +59977,7 @@ export const capabilityManifest = {
 						"type": "object",
 						"properties": {
 							"topic": {
-								"description": "Optional exact event topic filter such as \"email.message.received\", \"repo.pushed\", \"run.error.recorded\", \"integration.auth.failed\", \"integration.auth.succeeded\", \"mcp.server.disconnected\", \"community.fork.upstream_updated\", \"follow.published\", \"follow.pushed\", \"credential.rotated\", \"package.updated\", \"membership.created\", \"platform.feedback.submitted\", \"community.activity.recorded\", \"community.listing.published\", \"status.incident.opened\", \"fleet.package_owner_error_spike\", \"fleet.users_affected.elevated\", \"fleet.users_affected.resolved\", \"fleet.entitlement.crossed\", \"auth.denial.burst\", \"email.delivery.burst\", \"user.created\", \"user.deleted\", \"user.guest_claimed\", \"user.email_verification.failed\", \"user.email_verification.stalled\", \"user.email_outbound.paused\", or \"email.system-message.sent\".",
+								"description": "Optional exact event topic filter such as \"email.message.received\", \"repo.pushed\", \"run.error.recorded\", \"integration.auth.failed\", \"integration.auth.succeeded\", \"mcp.server.disconnected\", \"community.fork.upstream_updated\", \"follow.published\", \"follow.pushed\", \"credential.rotated\", \"package.updated\", \"membership.created\", \"platform.feedback.submitted\", \"community.activity.recorded\", \"community.listing.published\", \"status.incident.opened\", \"fleet.package_owner_error_spike\", \"fleet.users_affected.elevated\", \"fleet.users_affected.resolved\", \"fleet.entitlement.crossed\", \"session.stuck_pattern.crossed\", \"session.category.merged\", \"auth.denial.burst\", \"email.delivery.burst\", \"d1.replica_reads.alert\", \"ops.alert\", \"user.created\", \"user.deleted\", \"user.guest_claimed\", \"user.email_verification.failed\", \"user.email_verification.stalled\", \"user.email_outbound.paused\", or \"email.system-message.sent\".",
 								"type": "string",
 								"minLength": 1
 							}
@@ -56479,28 +60053,31 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageSubscriptionsListInput = {\n\t/** Optional exact event topic filter such as \"email.message.received\", \"repo.pushed\", \"run.error.recorded\", \"integration.auth.failed\", \"integration.auth.succeeded\", \"mcp.server.disconnected\", \"community.fork.upstream_updated\", \"follow.published\", \"follow.pushed\", \"credential.rotated\", \"package.updated\", \"membership.created\", \"platform.feedback.submitted\", \"community.activity.recorded\", \"community.listing.published\", \"status.incident.opened\", \"fleet.package_owner_error_spike\", \"fleet.users_affected.elevated\", \"fleet.users_affected.resolved\", \"fleet.entitlement.crossed\", \"auth.denial.burst\", \"email.delivery.burst\", \"user.created\", \"user.deleted\", \"user.guest_claimed\", \"user.email_verification.failed\", \"user.email_verification.stalled\", \"user.email_outbound.paused\", or \"email.system-message.sent\". */\n\ttopic?: string\n}",
+					"inputTypeDefinition": "type PackageSubscriptionsListInput = {\n\t/** Optional exact event topic filter such as \"email.message.received\", \"repo.pushed\", \"run.error.recorded\", \"integration.auth.failed\", \"integration.auth.succeeded\", \"mcp.server.disconnected\", \"community.fork.upstream_updated\", \"follow.published\", \"follow.pushed\", \"credential.rotated\", \"package.updated\", \"membership.created\", \"platform.feedback.submitted\", \"community.activity.recorded\", \"community.listing.published\", \"status.incident.opened\", \"fleet.package_owner_error_spike\", \"fleet.users_affected.elevated\", \"fleet.users_affected.resolved\", \"fleet.entitlement.crossed\", \"session.stuck_pattern.crossed\", \"session.category.merged\", \"auth.denial.burst\", \"email.delivery.burst\", \"d1.replica_reads.alert\", \"ops.alert\", \"user.created\", \"user.deleted\", \"user.guest_claimed\", \"user.email_verification.failed\", \"user.email_verification.stalled\", \"user.email_outbound.paused\", or \"email.system-message.sent\". */\n\ttopic?: string\n}",
 					"outputTypeDefinition": "type PackageSubscriptionsListOutput = {\n\tsubscriptions: Array<{\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf (same value as `kody_id`). */\n\tslug: string\n\tname: string\n\ttopic: string\n\thandler: string\n\tdescription: string | null\n\tfilters: Record<string, unknown> | null\n}>\n}"
 				},
 				{
-					"name": "packageAppFetch",
+					"name": "appFetch",
 					"domain": "packages",
-					"description": "Invoke a published package app fetch handler with a synthetic HTTP request for post-publish smoke tests. Runs on the app_fetch surface with normal package context, packageStorage(), and secret mounts; handler side effects are real. Does not replace hosted-URL checks for browser UI, cookies, OAuth redirects, or websocket realtime flows.",
+					"description": "Send an HTTP request to a hosted package app as the signed-in person, e.g. appFetch({ app: \"@acme/board\", path: \"/api/cards\" }). Redirects within the app are followed by default and listed in redirects, with redirected: true and the final url; pass redirect: \"manual\" to get the 3xx response itself with its Location header. Use appList to find an address, including apps shared from another org. Calls can have real side effects, even with synthetic: true. See /docs/agent-apps for access and consent.",
 					"keywords": [
+						"app",
 						"package app",
 						"app fetch",
+						"call app",
+						"use app",
+						"visit",
+						"shared app",
 						"synthetic",
-						"test",
 						"smoke test",
-						"simulate",
-						"probe",
+						"redirect",
 						"hosted app",
-						"kody.app"
+						"kody.run"
 					],
 					"readOnly": false,
 					"idempotent": false,
 					"destructive": true,
-					"orgPermission": "app:execute",
+					"orgPermission": "none",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -56508,19 +60085,18 @@ export const capabilityManifest = {
 						"$schema": "https://json-schema.org/draft/2020-12/schema",
 						"type": "object",
 						"properties": {
-							"package_id": {
-								"description": "Saved-package UUID. Use when the scoped name is not known, or for a stable ref.",
+							"app": {
+								"description": "The app: @org/app (the owning org handle and the app name) or its hosted URL. A path in the address is used when path is omitted.",
 								"type": "string",
 								"minLength": 1
 							},
-							"kody_id": {
-								"deprecated": true,
-								"description": "Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`.",
+							"package_id": {
+								"description": "Saved package id of the app, as appList and packageList return it. Use instead of app.",
 								"type": "string",
 								"minLength": 1
 							},
 							"path": {
-								"description": "Path after the app mount that the handler sees. Defaults to /.",
+								"description": "Path after the app mount that the handler sees, with any query string. Defaults to /.",
 								"type": "string"
 							},
 							"method": {
@@ -56541,6 +60117,24 @@ export const capabilityManifest = {
 								"description": "Raw request body string for POST, PUT, or PATCH. At most 102,400 UTF-8 bytes; the schema bounds characters and the bytes are checked when the request is sent.",
 								"type": "string",
 								"maxLength": 102400
+							},
+							"synthetic": {
+								"description": "True marks the request as a smoke test with the Kody-Synthetic: true header. Omit it for a real visit. The handler still runs with real side effects either way.",
+								"type": "boolean"
+							},
+							"redirect": {
+								"description": "follow (default) sends each redirect within the app as a new request, up to 10, and returns the last response; a redirect to another site or app comes back as is. manual returns the first response, so a 3xx keeps its status and Location header.",
+								"type": "string",
+								"enum": [
+									"follow",
+									"manual"
+								]
+							},
+							"max_bytes": {
+								"description": "Most response body bytes to return before truncating. Defaults to 102,400. The Open API and the CLI (kody app fetch --out) may raise it to 10,485,760; MCP OAuth calls stay at 102,400.",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 10485760
 							}
 						},
 						"additionalProperties": false
@@ -56566,20 +60160,269 @@ export const capabilityManifest = {
 							"body": {
 								"type": "string"
 							},
+							"body_encoding": {
+								"type": "string",
+								"enum": [
+									"text",
+									"base64"
+								],
+								"description": "base64 when the response body is not text."
+							},
 							"truncated": {
 								"type": "boolean"
+							},
+							"redirected": {
+								"type": "boolean",
+								"description": "True when appFetch followed at least one redirect."
+							},
+							"url": {
+								"type": "string",
+								"description": "Hosted URL of the request that returned this response."
+							},
+							"redirects": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"status": {
+											"type": "integer",
+											"minimum": -9007199254740991,
+											"maximum": 9007199254740991
+										},
+										"url": {
+											"type": "string",
+											"description": "The request that redirected."
+										},
+										"location": {
+											"type": "string",
+											"description": "Where it redirected to."
+										}
+									},
+									"required": [
+										"status",
+										"url",
+										"location"
+									],
+									"additionalProperties": false
+								},
+								"description": "Each redirect appFetch followed, in order."
 							}
 						},
 						"required": [
 							"status",
 							"headers",
 							"body",
-							"truncated"
+							"body_encoding",
+							"truncated",
+							"redirected",
+							"url",
+							"redirects"
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageAppFetchInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackage_id?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkody_id?: string\n\t/** Path after the app mount that the handler sees. Defaults to /. */\n\tpath?: string\n\t/** HTTP method, case-insensitive: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Defaults to GET. */\n\tmethod?: string\n\t/** Extra request headers. Credential, internal, upgrade, and Kody-Synthetic headers are stripped. */\n\theaders?: Record<string, string>\n\t/** Raw request body string for POST, PUT, or PATCH. At most 102,400 UTF-8 bytes; the schema bounds characters and the bytes are checked when the request is sent. */\n\tbody?: string\n}",
-					"outputTypeDefinition": "type PackageAppFetchOutput = {\n\tstatus: number\n\theaders: Record<string, string>\n\tbody: string\n\ttruncated: boolean\n}"
+					"inputTypeDefinition": "type AppFetchInput = {\n\t/** The app: @org/app (the owning org handle and the app name) or its hosted URL. A path in the address is used when path is omitted. */\n\tapp?: string\n\t/** Saved package id of the app, as appList and packageList return it. Use instead of app. */\n\tpackage_id?: string\n\t/** Path after the app mount that the handler sees, with any query string. Defaults to /. */\n\tpath?: string\n\t/** HTTP method, case-insensitive: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Defaults to GET. */\n\tmethod?: string\n\t/** Extra request headers. Credential, internal, upgrade, and Kody-Synthetic headers are stripped. */\n\theaders?: Record<string, string>\n\t/** Raw request body string for POST, PUT, or PATCH. At most 102,400 UTF-8 bytes; the schema bounds characters and the bytes are checked when the request is sent. */\n\tbody?: string\n\t/** True marks the request as a smoke test with the Kody-Synthetic: true header. Omit it for a real visit. The handler still runs with real side effects either way. */\n\tsynthetic?: boolean\n\t/** follow (default) sends each redirect within the app as a new request, up to 10, and returns the last response; a redirect to another site or app comes back as is. manual returns the first response, so a 3xx keeps its status and Location header. */\n\tredirect?: \"follow\" | \"manual\"\n\t/** Most response body bytes to return before truncating. Defaults to 102,400. The Open API and the CLI (kody app fetch --out) may raise it to 10,485,760; MCP OAuth calls stay at 102,400. */\n\tmax_bytes?: number\n}",
+					"outputTypeDefinition": "type AppFetchOutput = {\n\tstatus: number\n\theaders: Record<string, string>\n\tbody: string\n\t/** base64 when the response body is not text. */\n\tbody_encoding: \"text\" | \"base64\"\n\ttruncated: boolean\n\t/** True when appFetch followed at least one redirect. */\n\tredirected: boolean\n\t/** Hosted URL of the request that returned this response. */\n\turl: string\n\t/** Each redirect appFetch followed, in order. */\n\tredirects: Array<{\n\tstatus: number\n\t/** The request that redirected. */\n\turl: string\n\t/** Where it redirected to. */\n\tlocation: string\n}>\n}"
+				},
+				{
+					"name": "appList",
+					"domain": "packages",
+					"description": "Find hosted package apps you have Use access to, including apps shared from another org. Pass the returned @org/app address to appFetch. To filter by org, call appList({ owner: \"acme\" }). See /docs/agent-apps for access and paging.",
+					"keywords": [
+						"app",
+						"apps",
+						"list apps",
+						"package app",
+						"shared app",
+						"apps I can run",
+						"hosted app"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"owner": {
+								"description": "Org handle (with or without @) to list one org only. Omit to list every app you can run.",
+								"type": "string",
+								"minLength": 1
+							},
+							"limit": {
+								"description": "Apps per page. Defaults to 100.",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 200
+							},
+							"cursor": {
+								"description": "next_cursor from the previous page.",
+								"type": "string"
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"apps": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"app": {
+											"type": "string",
+											"description": "The app address to pass to appFetch: @org/app."
+										},
+										"owner": {
+											"type": "string",
+											"description": "Handle of the org that owns the app."
+										},
+										"name": {
+											"type": "string",
+											"description": "Package name of the app."
+										},
+										"package_id": {
+											"type": "string"
+										},
+										"description": {
+											"type": "string"
+										},
+										"hosted_url": {
+											"type": "string",
+											"description": "Where a person opens the app in a browser. Call it with appFetch; the hosted URL does not accept tokens."
+										},
+										"visibility": {
+											"type": "string",
+											"enum": [
+												"public",
+												"private"
+											],
+											"description": "public: anyone on the internet can open it. private: only people it is shared with."
+										},
+										"shared": {
+											"type": "boolean",
+											"description": "True when the app was shared with you from an org you are not a member of."
+										}
+									},
+									"required": [
+										"app",
+										"owner",
+										"name",
+										"package_id",
+										"description",
+										"hosted_url",
+										"visibility",
+										"shared"
+									],
+									"additionalProperties": false
+								}
+							},
+							"next_cursor": {
+								"description": "Pass as cursor for the next page; null on the last page.",
+								"type": [
+									"string",
+									"null"
+								]
+							}
+						},
+						"required": [
+							"apps",
+							"next_cursor"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AppListInput = {\n\t/** Org handle (with or without @) to list one org only. Omit to list every app you can run. */\n\towner?: string\n\t/** Apps per page. Defaults to 100. */\n\tlimit?: number\n\t/** next_cursor from the previous page. */\n\tcursor?: string\n}",
+					"outputTypeDefinition": "type AppListOutput = {\n\tapps: Array<{\n\t/** The app address to pass to appFetch: @org/app. */\n\tapp: string\n\t/** Handle of the org that owns the app. */\n\towner: string\n\t/** Package name of the app. */\n\tname: string\n\tpackage_id: string\n\tdescription: string\n\t/** Where a person opens the app in a browser. Call it with appFetch; the hosted URL does not accept tokens. */\n\thosted_url: string\n\t/** public: anyone on the internet can open it. private: only people it is shared with. */\n\tvisibility: \"public\" | \"private\"\n\t/** True when the app was shared with you from an org you are not a member of. */\n\tshared: boolean\n}>\n\t/** Pass as cursor for the next page; null on the last page. */\n\tnext_cursor: string | null\n}"
+				},
+				{
+					"name": "appOpenLink",
+					"domain": "packages",
+					"description": "Get a link that opens a hosted package app in your own browser as the signed-in person, e.g. appOpenLink({ app: \"@acme/board\" }). The link works once, within 5 minutes, and signs that browser in to that one app for an hour with this credential's profile and scopes. Use appFetch for programmatic calls. See /docs/agent-apps.",
+					"keywords": [
+						"app",
+						"package app",
+						"open app",
+						"open link",
+						"browser",
+						"sign in",
+						"signed url",
+						"visit",
+						"hosted app",
+						"kody.run",
+						"screenshot"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"app": {
+								"description": "The app: @org/app (the owning org handle and the app name) or its hosted URL. A path in the address is used when path is omitted.",
+								"type": "string",
+								"minLength": 1
+							},
+							"package_id": {
+								"description": "Saved package id of the app, as appList and packageList return it. Use instead of app.",
+								"type": "string",
+								"minLength": 1
+							},
+							"path": {
+								"description": "Page to open, as a path after the app mount with any query string. Defaults to /.",
+								"type": "string"
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"url": {
+								"type": "string",
+								"description": "Open this in a browser once. Treat it like a password until it is used or expires."
+							},
+							"app": {
+								"type": "string",
+								"description": "The app the link opens: @org/app."
+							},
+							"expires_at": {
+								"type": "string",
+								"description": "When the unused link stops working (ISO 8601)."
+							},
+							"expires_in_seconds": {
+								"type": "integer",
+								"minimum": -9007199254740991,
+								"maximum": 9007199254740991
+							},
+							"session_seconds": {
+								"type": "integer",
+								"minimum": -9007199254740991,
+								"maximum": 9007199254740991,
+								"description": "How long the browser stays signed in to this app after the link is opened."
+							}
+						},
+						"required": [
+							"url",
+							"app",
+							"expires_at",
+							"expires_in_seconds",
+							"session_seconds"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AppOpenLinkInput = {\n\t/** The app: @org/app (the owning org handle and the app name) or its hosted URL. A path in the address is used when path is omitted. */\n\tapp?: string\n\t/** Saved package id of the app, as appList and packageList return it. Use instead of app. */\n\tpackage_id?: string\n\t/** Page to open, as a path after the app mount with any query string. Defaults to /. */\n\tpath?: string\n}",
+					"outputTypeDefinition": "type AppOpenLinkOutput = {\n\t/** Open this in a browser once. Treat it like a password until it is used or expires. */\n\turl: string\n\t/** The app the link opens: @org/app. */\n\tapp: string\n\t/** When the unused link stops working (ISO 8601). */\n\texpires_at: string\n\texpires_in_seconds: number\n\t/** How long the browser stays signed in to this app after the link is opened. */\n\tsession_seconds: number\n}"
 				},
 				{
 					"name": "packageSubscriptionDispatch",
@@ -56733,7 +60576,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageUpdate",
 					"domain": "packages",
-					"description": "Update mutable settings for a saved package: hidden search-discovery, publish lock (`changes.locked: true`; agents cannot unlock), repo visibility / forkable (`changes.visibility`), and internet-visible app serving (`changes.internet_visible`). Making a package public lists it on /community with full source and fork. Before setting visibility public, review source, README, Intent, description, tags, examples, and hardcoded identifiers for overly personal material. If anything looks personal or household-specific, do not publish yet — tell the user what you found, suggest how to generalize, and wait for explicit go-ahead. No MIT, logo, or Intent platform gates. Making it private unlists it (public URLs 404; forks keep their copies) — pass confirm_name matching the package slug after the owner typed that name. Internet-visible is independent of forkable and requires owner capability approval on the website. Canonical package metadata such as name, description, and tags remains derived from package.json. Visibility is not package.json#private.",
+					"description": "Update mutable settings for a saved package: hidden search-discovery, publish protection (`changes.locked: true`; agents need package:publish and only the owner can unlock on the website), repo visibility / forkable (`changes.visibility`), and internet-visible app serving (`changes.internet_visible`). Locking a package protects its default branch and migrates pending commits into a merge request. Push later changes to a branch and open a merge request for the owner to merge on the website. Making a package public lists it on /community with full source and fork. Before setting visibility public, review source, README, Intent, description, tags, examples, and hardcoded identifiers for overly personal material. If anything looks personal or household-specific, do not publish yet: tell the user what you found, suggest how to generalize, and wait for explicit go-ahead. No MIT, logo, or Intent platform gates. Making it private unlists it (public URLs 404; forks keep their copies). Pass confirm_name matching the package slug after the owner typed that name. Internet-visible is independent of forkable and requires owner capability approval on the website. Canonical package metadata such as name, description, and tags remains derived from package.json. Visibility is not package.json#private.",
 					"keywords": [
 						"package",
 						"update",
@@ -56770,7 +60613,7 @@ export const capabilityManifest = {
 										"type": "boolean"
 									},
 									"locked": {
-										"description": "When true, lock publishes so later agent publishes need a website click. Agents can lock but cannot unlock; send the owner to the package page (/@{username}/{kodyId}) to unlock.",
+										"description": "When true, protect the default branch and route changes through merge requests. Agents need package:publish to lock. Only the owner can unlock on the website.",
 										"type": "boolean"
 									},
 									"visibility": {
@@ -56782,7 +60625,7 @@ export const capabilityManifest = {
 										]
 									},
 									"internet_visible": {
-										"description": "Internet-visible app serving. Independent of visibility/forkable. Setting true makes the package internet-visible right away when either (1) self-publish applies (the resolved capability set is empty, nothing in the dependency tree declares a credential or another capability, a security audit with verdict pass is recorded for the current published commit + fingerprint, and the caller may package:publish), or (2) the owner already approved the current capability set (matching pin) — then went_public is approved without another Approve click. An unpublished package is refused with an error: publish it first. Otherwise agents cannot approve the capability set: it returns an approval_url for the owner website and self_publish_blocker (or self_publish_error when applying a matching pin failed) says why. When the published version has no security audit, it also returns security_audit: run that audit and record it with packageSecurityAuditRecord using security_audit.args. Recording verdict pass re-evaluates the pending request and self-publishes when everything else allows it; otherwise hand the owner approval_url. Calling this again with internet_visible true also re-evaluates. Setting false turns off public app serving (requires confirm_name).",
+										"description": "Internet-visible app serving. Independent of visibility/forkable. Setting true makes the package internet-visible right away when either (1) self-publish applies (the resolved capability set is empty, nothing in the dependency tree declares a credential or another capability, a security audit with verdict pass is recorded for the current published commit + fingerprint, and the caller may package:publish), or (2) the owner already approved the current capability set (matching pin) — then went_public is approved without another Approve click. An unpublished package is refused with an error: publish it first. Otherwise agents cannot approve the capability set: it returns an approval_url for the owner website and self_publish_blocker (or self_publish_error when applying a matching pin failed) says why. When the published version has no security audit, it also returns security_audit: run that audit and record it with packageSecurityAuditRecord using security_audit.args. Recording an audit whose computed verdict is pass re-evaluates the pending request and self-publishes when everything else allows it; otherwise hand the owner approval_url. Calling this again with internet_visible true also re-evaluates. Setting false turns off public app serving (requires confirm_name).",
 										"type": "boolean"
 									}
 								},
@@ -56853,7 +60696,7 @@ export const capabilityManifest = {
 										"description": "When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false."
 									},
 									"locked_at": {
-										"description": "When set, publishes require a website click at /@{username}/{kodyId}/approve-publish?commit=<full 40-character SHA>. Agents may lock via packageUpdate (`changes.locked: true`). Unlocking is website-only at /@{username}/{kodyId}/settings. Do not abbreviate the commit.",
+										"description": "When set, the default branch is protected. Push a topic branch and open a merge request for the owner to merge on the website. Agents need package:publish to lock via packageUpdate (`changes.locked: true`). Unlocking is website-only. Do not abbreviate commit values.",
 										"type": [
 											"string",
 											"null"
@@ -56928,7 +60771,7 @@ export const capabilityManifest = {
 											"fingerprint"
 										],
 										"additionalProperties": false,
-										"description": "Exact values for packageSecurityAuditRecord. Add verdict (\"pass\" or \"concerns\"), summary, and optionally auditor."
+										"description": "Exact values for packageSecurityAuditRecord. Add summary, criteria (a grade for every rubric criterion in audit_prompt), and optional metadata; the server computes the verdict."
 									},
 									"audit_prompt": {
 										"type": "string",
@@ -56950,7 +60793,7 @@ export const capabilityManifest = {
 								"const": true
 							},
 							"self_publish_blocker": {
-								"description": "Why internet_visible waits on owner Approve instead of self-publishing: the capability set has credentials or storage to approve, a package in the tree is unpublished, a dependency republished since this package's publish (stale_dependencies: publish this package again), the tree declares credentials, the tree declares other capabilities, the current published commit + fingerprint has no security audit (not_audited) or one with verdict concerns (audit_concerns), or the caller may not publish this package. For not_audited: audit, record verdict pass with packageSecurityAuditRecord; that re-evaluates the pending request.",
+								"description": "Why internet_visible waits on owner Approve instead of self-publishing: the capability set has credentials or storage to approve, a package in the tree is unpublished, a dependency republished since this package's publish (stale_dependencies: publish this package again), the tree declares credentials, the tree declares other capabilities, the current published commit + fingerprint has no security audit (not_audited) or one whose computed verdict is fix_first or do_not_approve (audit_not_passed), or the caller may not publish this package. For not_audited: audit, record graded criteria that compute verdict pass with packageSecurityAuditRecord; that re-evaluates the pending request.",
 								"type": "string",
 								"enum": [
 									"unpublished",
@@ -56958,7 +60801,7 @@ export const capabilityManifest = {
 									"declares_credentials",
 									"declares_capabilities",
 									"not_audited",
-									"audit_concerns",
+									"audit_not_passed",
 									"not_permitted"
 								]
 							},
@@ -57080,10 +60923,18 @@ export const capabilityManifest = {
 																"type": "string",
 																"enum": [
 																	"packageStorage",
+																	"readOnlyPackageStorage",
 																	"storageQuery",
 																	"storageExport",
 																	"kodyBracket",
 																	"bracketKey"
+																]
+															},
+															"access": {
+																"type": "string",
+																"enum": [
+																	"read",
+																	"write"
 																]
 															},
 															"snippet": {
@@ -57095,6 +60946,7 @@ export const capabilityManifest = {
 															"line",
 															"column",
 															"pattern",
+															"access",
 															"snippet"
 														],
 														"additionalProperties": false
@@ -57204,11 +61056,19 @@ export const capabilityManifest = {
 											"properties": {
 												"kind": {
 													"type": "string",
-													"const": "audit_concerns"
+													"const": "audit_not_passed"
+												},
+												"verdict": {
+													"type": "string",
+													"enum": [
+														"fix_first",
+														"do_not_approve"
+													]
 												}
 											},
 											"required": [
-												"kind"
+												"kind",
+												"verdict"
 											],
 											"additionalProperties": false
 										},
@@ -57235,6 +61095,61 @@ export const capabilityManifest = {
 							"self_publish_error": {
 								"description": "Present when self-publish applied but its approval failed; internet_visible waits on owner Approve at approval_url instead.",
 								"type": "string"
+							},
+							"protected_main_migration": {
+								"description": "Present when this call locks the package. Reports the protected-main migration result and merge request when pending commits were found.",
+								"type": "object",
+								"properties": {
+									"outcome": {
+										"type": "string"
+									},
+									"default_branch": {
+										"type": "string"
+									},
+									"default_branch_head": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"pending_branch": {
+										"type": "string"
+									},
+									"pending_commit": {
+										"type": "string"
+									},
+									"request_id": {
+										"type": "string"
+									},
+									"request_url": {
+										"type": "string"
+									},
+									"backup_key": {
+										"type": "string"
+									},
+									"tokens_checked": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"tokens_revoked": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"tokens_would_revoke": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"error": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"outcome"
+								],
+								"additionalProperties": false
 							}
 						},
 						"required": [
@@ -57243,13 +61158,13 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageUpdateInput = {\n\t/** Saved package id. */\n\tpackage_id: string\n\tchanges: {\n\t/** When true, hide the package from ranked search discovery by default. */\n\thidden?: boolean\n\t/** When true, lock publishes so later agent publishes need a website click. Agents can lock but cannot unlock; send the owner to the package page (/@{username}/{kodyId}) to unlock. */\n\tlocked?: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Before setting public, review the package for overly personal content (package_authoring visibility). If anything looks personal, stop, tell the user, suggest generalizing, and wait for explicit go-ahead. Private is owner-only. Changing to private unlists the catalog entry; existing forks keep their copies. Independent of internet_visible. */\n\tvisibility?: \"public\" | \"private\"\n\t/** Internet-visible app serving. Independent of visibility/forkable. Setting true makes the package internet-visible right away when either (1) self-publish applies (the resolved capability set is empty, nothing in the dependency tree declares a credential or another capability, a security audit with verdict pass is recorded for the current published commit + fingerprint, and the caller may package:publish), or (2) the owner already approved the current capability set (matching pin) — then went_public is approved without another Approve click. An unpublished package is refused with an error: publish it first. Otherwise agents cannot approve the capability set: it returns an approval_url for the owner website and self_publish_blocker (or self_publish_error when applying a matching pin failed) says why. When the published version has no security audit, it also returns security_audit: run that audit and record it with packageSecurityAuditRecord using security_audit.args. Recording verdict pass re-evaluates the pending request and self-publishes when everything else allows it; otherwise hand the owner approval_url. Calling this again with internet_visible true also re-evaluates. Setting false turns off public app serving (requires confirm_name). */\n\tinternet_visible?: boolean\n}\n\t/** Required when changes.visibility is private or changes.internet_visible is false. Must equal the package slug (URL name). Confirm with the user first. */\n\tconfirm_name?: string\n}",
-					"outputTypeDefinition": "type PackageUpdateOutput = {\n\tok: true\n\tpackage: {\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). Kept as a compatibility alias; prefer `slug` or `name`. */\n\tkody_id: string\n\t/** Package name leaf (the path segment after the scope). Same value as `kody_id`. */\n\tslug: string\n\tname: string\n\tdescription: string\n\ttags: Array<string>\n\thas_app: boolean\n\thidden: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Private is owner-only. Independent of internet_visible. */\n\tvisibility: \"public\" | \"private\"\n\t/** When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false. */\n\tinternet_visible: boolean\n\t/** When set, publishes require a website click at /@{username}/{kodyId}/approve-publish?commit=<full 40-character SHA>. Agents may lock via packageUpdate (`changes.locked: true`). Unlocking is website-only at /@{username}/{kodyId}/settings. Do not abbreviate the commit. */\n\tlocked_at: string | null\n\tsource_id: string\n\tcreated_at: string\n\tupdated_at: string\n}\n\t/** Present when internet_visible was requested and is waiting on owner Approve (went_public). One Approve on that page records the capability set and turns internet-visible on. */\n\tapproval_url?: string\n\t/** True when other package changes applied but internet-visible is waiting on owner Approve. */\n\tinternet_visible_pending?: boolean\n\t/** Present when internet-visible is pending and the published version has no security audit. Do this before handing the owner approval_url: audit, then record with packageSecurityAuditRecord. */\n\tsecurity_audit?: {\n\tnext_step: string\n\toperation: \"packageSecurityAuditRecord\"\n\thttp_route: string\n\t/** Exact values for packageSecurityAuditRecord. Add verdict (\"pass\" or \"concerns\"), summary, and optionally auditor. */\n\targs: {\n\tpackage_id: string\n\tpublished_commit: string\n\tfingerprint: string\n}\n\t/** What to review and how to record it, as the owner would ask. */\n\taudit_prompt: string\n}\n\t/** Present when internet_visible was turned on without owner Approve because the package declares no credential or capability. The package cannot use any credential while public this way. */\n\tself_published?: true\n\t/** Why internet_visible waits on owner Approve instead of self-publishing: the capability set has credentials or storage to approve, a package in the tree is unpublished, a dependency republished since this package's publish (stale_dependencies: publish this package again), the tree declares credentials, the tree declares other capabilities, the current published commit + fingerprint has no security audit (not_audited) or one with verdict concerns (audit_concerns), or the caller may not publish this package. For not_audited: audit, record verdict pass with packageSecurityAuditRecord; that re-evaluates the pending request. */\n\tself_publish_blocker?: \"unpublished\" | \"stale_dependencies\" | \"declares_credentials\" | \"declares_capabilities\" | \"not_audited\" | \"audit_concerns\" | \"not_permitted\"\n\t/** Structured reasons for self_publish_blocker: which capability (storage, mounts, jobs, webhooks, credentials, etc.), and for text-detected storage which file and line matched. */\n\tself_publish_blocker_reasons?: Array<{\n\tkind: \"unpublished\"\n\tsourceId: string\n} | {\n\tkind: \"stale_dependencies\"\n\tsourceId: string\n\tpinnedCommit: string\n\tlivePublishedCommit: string | null\n} | {\n\tkind: \"credential_entry\"\n\tcredentialId?: string\n\tname?: string\n\tvia: Array<string>\n} | {\n\tkind: \"storage_entry\"\n\tstorageId: string\n\tvia: Array<string>\n\tassumed?: true\n\tmatches?: Array<{\n\tpath: string\n\tline: number\n\tcolumn: number\n\tpattern: \"packageStorage\" | \"storageQuery\" | \"storageExport\" | \"kodyBracket\" | \"bracketKey\"\n\tsnippet: string\n}>\n} | {\n\tkind: \"realtime_entry\"\n\tanonymousRealtime: \"receive\" | \"two-way\"\n} | {\n\tkind: \"manifest_field\"\n\tfield: \"secretMounts\" | \"secretProvider\" | \"subscriptions\" | \"emits\" | \"jobs\" | \"webhooks\"\n\tsourceId: string\n} | {\n\tkind: \"credential_needs\"\n\tsourceId: string\n\tneedCount: number\n\texecutorNeedCount?: number\n} | {\n\tkind: \"not_audited\"\n} | {\n\tkind: \"audit_concerns\"\n} | {\n\tkind: \"not_permitted\"\n}>\n\t/** Readable one-or-two sentence explanation of self_publish_blocker, including the approval URL when present. */\n\tself_publish_blocker_message?: string\n\t/** Present when self-publish applied but its approval failed; internet_visible waits on owner Approve at approval_url instead. */\n\tself_publish_error?: string\n}"
+					"inputTypeDefinition": "type PackageUpdateInput = {\n\t/** Saved package id. */\n\tpackage_id: string\n\tchanges: {\n\t/** When true, hide the package from ranked search discovery by default. */\n\thidden?: boolean\n\t/** When true, protect the default branch and route changes through merge requests. Agents need package:publish to lock. Only the owner can unlock on the website. */\n\tlocked?: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Before setting public, review the package for overly personal content (package_authoring visibility). If anything looks personal, stop, tell the user, suggest generalizing, and wait for explicit go-ahead. Private is owner-only. Changing to private unlists the catalog entry; existing forks keep their copies. Independent of internet_visible. */\n\tvisibility?: \"public\" | \"private\"\n\t/** Internet-visible app serving. Independent of visibility/forkable. Setting true makes the package internet-visible right away when either (1) self-publish applies (the resolved capability set is empty, nothing in the dependency tree declares a credential or another capability, a security audit with verdict pass is recorded for the current published commit + fingerprint, and the caller may package:publish), or (2) the owner already approved the current capability set (matching pin) — then went_public is approved without another Approve click. An unpublished package is refused with an error: publish it first. Otherwise agents cannot approve the capability set: it returns an approval_url for the owner website and self_publish_blocker (or self_publish_error when applying a matching pin failed) says why. When the published version has no security audit, it also returns security_audit: run that audit and record it with packageSecurityAuditRecord using security_audit.args. Recording an audit whose computed verdict is pass re-evaluates the pending request and self-publishes when everything else allows it; otherwise hand the owner approval_url. Calling this again with internet_visible true also re-evaluates. Setting false turns off public app serving (requires confirm_name). */\n\tinternet_visible?: boolean\n}\n\t/** Required when changes.visibility is private or changes.internet_visible is false. Must equal the package slug (URL name). Confirm with the user first. */\n\tconfirm_name?: string\n}",
+					"outputTypeDefinition": "type PackageUpdateOutput = {\n\tok: true\n\tpackage: {\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). Kept as a compatibility alias; prefer `slug` or `name`. */\n\tkody_id: string\n\t/** Package name leaf (the path segment after the scope). Same value as `kody_id`. */\n\tslug: string\n\tname: string\n\tdescription: string\n\ttags: Array<string>\n\thas_app: boolean\n\thidden: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Private is owner-only. Independent of internet_visible. */\n\tvisibility: \"public\" | \"private\"\n\t/** When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false. */\n\tinternet_visible: boolean\n\t/** When set, the default branch is protected. Push a topic branch and open a merge request for the owner to merge on the website. Agents need package:publish to lock via packageUpdate (`changes.locked: true`). Unlocking is website-only. Do not abbreviate commit values. */\n\tlocked_at: string | null\n\tsource_id: string\n\tcreated_at: string\n\tupdated_at: string\n}\n\t/** Present when internet_visible was requested and is waiting on owner Approve (went_public). One Approve on that page records the capability set and turns internet-visible on. */\n\tapproval_url?: string\n\t/** True when other package changes applied but internet-visible is waiting on owner Approve. */\n\tinternet_visible_pending?: boolean\n\t/** Present when internet-visible is pending and the published version has no security audit. Do this before handing the owner approval_url: audit, then record with packageSecurityAuditRecord. */\n\tsecurity_audit?: {\n\tnext_step: string\n\toperation: \"packageSecurityAuditRecord\"\n\thttp_route: string\n\t/** Exact values for packageSecurityAuditRecord. Add summary, criteria (a grade for every rubric criterion in audit_prompt), and optional metadata; the server computes the verdict. */\n\targs: {\n\tpackage_id: string\n\tpublished_commit: string\n\tfingerprint: string\n}\n\t/** What to review and how to record it, as the owner would ask. */\n\taudit_prompt: string\n}\n\t/** Present when internet_visible was turned on without owner Approve because the package declares no credential or capability. The package cannot use any credential while public this way. */\n\tself_published?: true\n\t/** Why internet_visible waits on owner Approve instead of self-publishing: the capability set has credentials or storage to approve, a package in the tree is unpublished, a dependency republished since this package's publish (stale_dependencies: publish this package again), the tree declares credentials, the tree declares other capabilities, the current published commit + fingerprint has no security audit (not_audited) or one whose computed verdict is fix_first or do_not_approve (audit_not_passed), or the caller may not publish this package. For not_audited: audit, record graded criteria that compute verdict pass with packageSecurityAuditRecord; that re-evaluates the pending request. */\n\tself_publish_blocker?: \"unpublished\" | \"stale_dependencies\" | \"declares_credentials\" | \"declares_capabilities\" | \"not_audited\" | \"audit_not_passed\" | \"not_permitted\"\n\t/** Structured reasons for self_publish_blocker: which capability (storage, mounts, jobs, webhooks, credentials, etc.), and for text-detected storage which file and line matched. */\n\tself_publish_blocker_reasons?: Array<{\n\tkind: \"unpublished\"\n\tsourceId: string\n} | {\n\tkind: \"stale_dependencies\"\n\tsourceId: string\n\tpinnedCommit: string\n\tlivePublishedCommit: string | null\n} | {\n\tkind: \"credential_entry\"\n\tcredentialId?: string\n\tname?: string\n\tvia: Array<string>\n} | {\n\tkind: \"storage_entry\"\n\tstorageId: string\n\tvia: Array<string>\n\tassumed?: true\n\tmatches?: Array<{\n\tpath: string\n\tline: number\n\tcolumn: number\n\tpattern: \"packageStorage\" | \"readOnlyPackageStorage\" | \"storageQuery\" | \"storageExport\" | \"kodyBracket\" | \"bracketKey\"\n\taccess: \"read\" | \"write\"\n\tsnippet: string\n}>\n} | {\n\tkind: \"realtime_entry\"\n\tanonymousRealtime: \"receive\" | \"two-way\"\n} | {\n\tkind: \"manifest_field\"\n\tfield: \"secretMounts\" | \"secretProvider\" | \"subscriptions\" | \"emits\" | \"jobs\" | \"webhooks\"\n\tsourceId: string\n} | {\n\tkind: \"credential_needs\"\n\tsourceId: string\n\tneedCount: number\n\texecutorNeedCount?: number\n} | {\n\tkind: \"not_audited\"\n} | {\n\tkind: \"audit_not_passed\"\n\tverdict: \"fix_first\" | \"do_not_approve\"\n} | {\n\tkind: \"not_permitted\"\n}>\n\t/** Readable one-or-two sentence explanation of self_publish_blocker, including the approval URL when present. */\n\tself_publish_blocker_message?: string\n\t/** Present when self-publish applied but its approval failed; internet_visible waits on owner Approve at approval_url instead. */\n\tself_publish_error?: string\n\t/** Present when this call locks the package. Reports the protected-main migration result and merge request when pending commits were found. */\n\tprotected_main_migration?: {\n\toutcome: string\n\tdefault_branch?: string\n\tdefault_branch_head?: string | null\n\tpending_branch?: string\n\tpending_commit?: string\n\trequest_id?: string\n\trequest_url?: string\n\tbackup_key?: string\n\ttokens_checked?: number\n\ttokens_revoked?: number\n\ttokens_would_revoke?: number\n\terror?: string\n}\n}"
 				},
 				{
 					"name": "packagePublishExternalPush",
 					"domain": "packages",
-					"description": "Publish the current Artifacts git HEAD for a saved package after a packageGetGitRemote clone/edit/push workflow and server-side checks pass. Non-fast-forward publishes require explicit destructive overwrite confirmation and a verified restorable backup snapshot. Full check-time esbuild is deferred to the published artifact rebuild so callable and importable targets are bundled once; unchanged targets are copied from the previous published commit when their reachable inputs match, and a rebuild failure returns checks_failed with a bundle check. Published and already_published responses include hosted_app_url when the package declares an app, plus bounded static dependent metadata so agents can decide whether stale kody:@ bundled snapshots need inspection or dependent republish; Kody does not republish dependents automatically. already_published means the package tip already matched HEAD before this request began; a true no-op (same checker version, prior success) skips checks, while a missing or older stored checker version re-runs checks, refreshes the stamp, and sets checks_rerun true with a message. It still runs the artifact rebuild and sets artifacts_rebuilt true when any target needed rebuild or a forced snapshot repair ran. If published_commit moved relative to that pre-request tip — including a durable step retry after an earlier attempt advanced the tip — the status is published with previous_commit set to the baseline tip, even when RepoSession reported tip==HEAD. Those success results also include phase_timings with optional millisecond fields clone_ms, checks_typecheck_ms, checks_bundle_ms, rebuild_ms, dependents_ms, and total_ms — omitted keys did not run; checks_bundle_ms is omitted when bundle validation is deferred to rebuild; checks_bundle_ms and rebuild_ms stay separate. The publish always runs as a durable workflow, never in the calling request: this capability returns status dispatched with a workflow_id right away (idempotent per acting caller plus the full semantic publish input, including force/overwrite flags). Poll packageRunResult({ workflow_id }) until its `status` is terminal; the same answer then carries the full publish result. Active and published durable runs still dedupe. A durable run whose publish did not publish (checks_failed, not_fast_forward, locked, approval_required) ends errored with the reason in packageRunResult `last_error`, and like any terminal failure (for example a Durable Object reset because its code was updated) it releases the idempotency key so retrying the same commit starts a fresh attempt. dispatched includes phase_timings.total_ms as time-to-dispatch.",
+					"description": "Publish the current Artifacts git HEAD for a saved package after a packageGetGitRemote clone/edit/push workflow and server-side checks pass. Non-fast-forward publishes require explicit destructive overwrite confirmation and a verified restorable backup snapshot. Full check-time esbuild is deferred to the published artifact rebuild so callable and importable targets are bundled once; unchanged targets are copied from the previous published commit when their reachable inputs match, and a rebuild failure returns checks_failed with a bundle check. A publish whose commit is built but not live returns held_for_approval, never published or already_published: an internet-visible app asked for more capabilities than its approved version, so everyone stays on serving_commit until the owner approves held_commit at approval_url (ADR 0069). That is different from locked and approval_required, which pause a publish before it starts. Published, already_published, and held_for_approval responses include hosted_app_url when the package declares an app, plus bounded static dependent metadata so agents can decide whether stale kody:@ bundled snapshots need inspection or dependent republish; Kody does not republish dependents automatically. already_published means the package tip already matched HEAD before this request began; a true no-op (same checker version, prior success) skips checks, while a missing or older stored checker version re-runs checks, refreshes the stamp, and sets checks_rerun true with a message. It still runs the artifact rebuild and sets artifacts_rebuilt true when any target needed rebuild or a forced snapshot repair ran. If published_commit moved relative to that pre-request tip — including a durable step retry after an earlier attempt advanced the tip — the status is published with previous_commit set to the baseline tip, even when RepoSession reported tip==HEAD. Those success results also include phase_timings with optional millisecond fields clone_ms, checks_typecheck_ms, checks_bundle_ms, rebuild_ms, dependents_ms, and total_ms — omitted keys did not run; checks_bundle_ms is omitted when bundle validation is deferred to rebuild; checks_bundle_ms and rebuild_ms stay separate. The publish always runs as a durable workflow, never in the calling request: this capability returns status dispatched with a workflow_id right away (idempotent per acting caller plus the full semantic publish input, including force/overwrite flags). Poll packageRunResult({ workflow_id }) until its `status` is terminal; the same answer then carries the full publish result. Active and published durable runs still dedupe. A durable run whose publish did not go live (checks_failed, not_fast_forward, locked, approval_required, held_for_approval) ends errored with the reason in packageRunResult `last_error`, and like any terminal failure (for example a Durable Object reset because its code was updated) retrying the same commit starts a fresh run with a new workflow_id. dispatched includes phase_timings.total_ms as time-to-dispatch.",
 					"keywords": [
 						"package",
 						"publish",
@@ -57313,6 +61228,55 @@ export const capabilityManifest = {
 								"description": "Execution context name or id to build this publish on, or \"cloud\" (execution-contexts and publish-offload flags). Overrides the package's kody.publish.execution.context binding and your chain, and never falls back. Without it, a bound package builds only on its bound context, and any other package follows your execution context chain like execute (contexts in order, Kody cloud last unless the chain is strict).",
 								"type": "string",
 								"minLength": 1
+							},
+							"publish_build_routing": {
+								"type": "object",
+								"properties": {
+									"via": {
+										"type": "string"
+									},
+									"fellBackToCloud": {
+										"type": "boolean"
+									},
+									"reason": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"attempts": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"target": {
+													"type": "string"
+												},
+												"name": {
+													"type": "string"
+												},
+												"outcome": {
+													"type": "string"
+												},
+												"reason": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"target",
+												"outcome"
+											],
+											"additionalProperties": false
+										}
+									}
+								},
+								"required": [
+									"via",
+									"fellBackToCloud",
+									"reason",
+									"attempts"
+								],
+								"additionalProperties": false
 							}
 						},
 						"additionalProperties": false
@@ -57626,40 +61590,6 @@ export const capabilityManifest = {
 											"null"
 										]
 									},
-									"held_for_approval": {
-										"description": "Set when this internet-visible app now asks for more capabilities than the approved version. Everyone, members and the owner included, stays on serving_commit until the owner approves at approval_url; approving moves everyone to held_commit. Test the new version with local dev or a dev check. Null/omitted otherwise.",
-										"anyOf": [
-											{
-												"type": "object",
-												"properties": {
-													"serving_commit": {
-														"type": "string",
-														"description": "The approved commit everyone still runs."
-													},
-													"held_commit": {
-														"type": "string",
-														"description": "The published commit that waits for capability approval before it serves."
-													},
-													"approval_url": {
-														"type": "string"
-													},
-													"message": {
-														"type": "string"
-													}
-												},
-												"required": [
-													"serving_commit",
-													"held_commit",
-													"approval_url",
-													"message"
-												],
-												"additionalProperties": false
-											},
-											{
-												"type": "null"
-											}
-										]
-									},
 									"listing": {
 										"type": "object",
 										"properties": {
@@ -57755,6 +61685,40 @@ export const capabilityManifest = {
 													"string",
 													"null"
 												]
+											},
+											"fell_back_to_cloud": {
+												"type": "boolean"
+											},
+											"fallback_reason": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"attempts": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"target": {
+															"type": "string"
+														},
+														"name": {
+															"type": "string"
+														},
+														"outcome": {
+															"type": "string"
+														},
+														"reason": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"target",
+														"outcome"
+													],
+													"additionalProperties": false
+												}
 											}
 										},
 										"required": [
@@ -57762,7 +61726,7 @@ export const capabilityManifest = {
 											"context_name"
 										],
 										"additionalProperties": false,
-										"description": "Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context)."
+										"description": "Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud."
 									}
 								},
 								"required": [
@@ -57806,7 +61770,7 @@ export const capabilityManifest = {
 								"properties": {
 									"status": {
 										"type": "string",
-										"const": "locked"
+										"const": "protected"
 									},
 									"previous_commit": {
 										"type": [
@@ -57815,12 +61779,10 @@ export const capabilityManifest = {
 										]
 									},
 									"pending_commit": {
-										"type": "string",
-										"description": "Full 40-character SHA-1 of the HEAD commit that passed checks. Promote it on the website approval page. Do not abbreviate it."
+										"type": "string"
 									},
-									"approval_url": {
-										"type": "string",
-										"description": "Owner page for pending_commit. The commit query is that full 40-character SHA-1."
+									"merge_request_url": {
+										"type": "string"
 									},
 									"message": {
 										"type": "string"
@@ -57830,7 +61792,7 @@ export const capabilityManifest = {
 									"status",
 									"previous_commit",
 									"pending_commit",
-									"approval_url",
+									"merge_request_url",
 									"message"
 								],
 								"additionalProperties": false
@@ -58056,6 +62018,14 @@ export const capabilityManifest = {
 												},
 												"message": {
 													"type": "string"
+												},
+												"failureOrigin": {
+													"description": "platform when Kody infrastructure failed the check, not the package; retry instead of editing it.",
+													"type": "string",
+													"enum": [
+														"platform",
+														"author"
+													]
 												}
 											},
 											"required": [
@@ -58136,6 +62106,14 @@ export const capabilityManifest = {
 												},
 												"message": {
 													"type": "string"
+												},
+												"failureOrigin": {
+													"description": "platform when Kody infrastructure failed the check, not the package; retry instead of editing it.",
+													"type": "string",
+													"enum": [
+														"platform",
+														"author"
+													]
 												}
 											},
 											"required": [
@@ -58420,38 +62398,465 @@ export const capabilityManifest = {
 											"null"
 										]
 									},
-									"held_for_approval": {
-										"description": "Set when this internet-visible app now asks for more capabilities than the approved version. Everyone, members and the owner included, stays on serving_commit until the owner approves at approval_url; approving moves everyone to held_commit. Test the new version with local dev or a dev check. Null/omitted otherwise.",
+									"listing": {
+										"type": "object",
+										"properties": {
+											"pinnedVersion": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"promotedVersion": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"behind": {
+												"type": "boolean",
+												"const": true
+											},
+											"updateHint": {
+												"type": "string"
+											},
+											"updateUrl": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"pinnedVersion",
+											"promotedVersion",
+											"behind",
+											"updateHint",
+											"updateUrl"
+										],
+										"additionalProperties": false,
+										"description": "Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required."
+									},
+									"phase_timings": {
+										"type": "object",
+										"properties": {
+											"clone_ms": {
+												"description": "Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone.",
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"checks_typecheck_ms": {
+												"description": "Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published).",
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"checks_bundle_ms": {
+												"description": "Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild.",
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"rebuild_ms": {
+												"description": "Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms.",
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"dependents_ms": {
+												"description": "Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals.",
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"total_ms": {
+												"description": "Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch.",
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											}
+										},
+										"additionalProperties": false,
+										"description": "Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate."
+									},
+									"build_origin": {
+										"type": "object",
+										"properties": {
+											"origin": {
+												"type": "string",
+												"enum": [
+													"cloud",
+													"cli",
+													"context"
+												]
+											},
+											"context_name": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"fell_back_to_cloud": {
+												"type": "boolean"
+											},
+											"fallback_reason": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"attempts": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"target": {
+															"type": "string"
+														},
+														"name": {
+															"type": "string"
+														},
+														"outcome": {
+															"type": "string"
+														},
+														"reason": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"target",
+														"outcome"
+													],
+													"additionalProperties": false
+												}
+											}
+										},
+										"required": [
+											"origin",
+											"context_name"
+										],
+										"additionalProperties": false,
+										"description": "Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud."
+									}
+								},
+								"required": [
+									"status",
+									"previous_commit",
+									"published_commit",
+									"manifest",
+									"checks",
+									"hosted_app_url",
+									"static_dependents",
+									"pending_secret_package_approvals",
+									"phase_timings"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"status": {
+										"type": "string",
+										"const": "held_for_approval"
+									},
+									"unmappable_credentials_notice": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"previous_commit": {
+										"description": "The package tip before this publish request.",
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"serving_commit": {
+										"type": "string",
+										"description": "The approved commit everyone still runs."
+									},
+									"held_commit": {
+										"type": "string",
+										"description": "The commit this publish built. It serves nobody until the owner approves its capabilities."
+									},
+									"approval_url": {
+										"type": "string",
+										"description": "Owner page that approves held_commit and makes it live."
+									},
+									"message": {
+										"type": "string"
+									},
+									"hosted_app_url": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"test_hints": {
+										"type": "object",
+										"properties": {
+											"app": {
+												"type": "string"
+											},
+											"subscriptions": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"topic": {
+															"type": "string"
+														},
+														"snippet": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"topic",
+														"snippet"
+													],
+													"additionalProperties": false
+												}
+											},
+											"enablements": {
+												"type": "object",
+												"properties": {
+													"message": {
+														"type": "string",
+														"description": "Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email)."
+													},
+													"triggers": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"kind": {
+																	"type": "string",
+																	"enum": [
+																		"cron",
+																		"subscription",
+																		"webhook"
+																	]
+																},
+																"name": {
+																	"type": "string"
+																},
+																"reason": {
+																	"type": "string",
+																	"enum": [
+																		"missing",
+																		"paused"
+																	]
+																},
+																"call": {
+																	"description": "Exact enablementEnable call when applicable; null for Approve-only triggers.",
+																	"type": [
+																		"string",
+																		"null"
+																	]
+																}
+															},
+															"required": [
+																"kind",
+																"name",
+																"reason",
+																"call"
+															],
+															"additionalProperties": false
+														}
+													}
+												},
+												"required": [
+													"message",
+													"triggers"
+												],
+												"additionalProperties": false
+											}
+										},
+										"additionalProperties": false
+									},
+									"static_dependents": {
+										"type": "object",
+										"properties": {
+											"total": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991,
+												"description": "Total direct static dependent packages found."
+											},
+											"stale": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991,
+												"description": "Count of direct static dependent packages with stale bundled snapshots."
+											},
+											"truncated": {
+												"type": "boolean",
+												"description": "True when more dependent packages exist than are returned in items."
+											},
+											"items": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"package_id": {
+															"type": "string",
+															"description": "Saved package id of the dependent package."
+														},
+														"kody_id": {
+															"type": "string",
+															"description": "Package name leaf of the dependent package."
+														},
+														"name": {
+															"type": "string",
+															"description": "Scoped package.json name of the dependent package."
+														},
+														"source_id": {
+															"type": "string",
+															"description": "Repo-backed source id for the dependent package."
+														},
+														"published_commit": {
+															"description": "Current published commit of the dependent package.",
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"stale": {
+															"type": "boolean",
+															"description": "True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit."
+														},
+														"artifact_count": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991,
+															"description": "Number of published bundle artifacts that reference this dependency."
+														},
+														"entrypoints": {
+															"type": "array",
+															"items": {
+																"type": "string"
+															},
+															"description": "Bounded list of dependent bundle entrypoints referencing this dependency."
+														},
+														"entrypoints_truncated": {
+															"type": "boolean",
+															"description": "True when the dependent has more matching entrypoints than returned."
+														},
+														"bundled_dependency_commit": {
+															"description": "Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits.",
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"current_dependency_commit": {
+															"type": "string",
+															"description": "Current published commit for the referenced dependency package."
+														},
+														"recommended_action": {
+															"type": "string",
+															"description": "Agent guidance for this dependent package."
+														}
+													},
+													"required": [
+														"package_id",
+														"kody_id",
+														"name",
+														"source_id",
+														"published_commit",
+														"stale",
+														"artifact_count",
+														"entrypoints",
+														"entrypoints_truncated",
+														"bundled_dependency_commit",
+														"current_dependency_commit",
+														"recommended_action"
+													],
+													"additionalProperties": false,
+													"description": "A direct static dependent package from persisted bundle metadata."
+												},
+												"description": "Bounded direct static dependent package summaries."
+											},
+											"recommended_next_action": {
+												"type": "string",
+												"description": "Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically."
+											}
+										},
+										"required": [
+											"total",
+											"stale",
+											"truncated",
+											"items",
+											"recommended_next_action"
+										],
+										"additionalProperties": false,
+										"description": "Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports."
+									},
+									"pending_secret_package_approvals": {
 										"anyOf": [
 											{
 												"type": "object",
 												"properties": {
-													"serving_commit": {
+													"package_id": {
 														"type": "string",
-														"description": "The approved commit everyone still runs."
+														"description": "Saved package id that needs approvals."
 													},
-													"held_commit": {
+													"kody_id": {
 														"type": "string",
-														"description": "The published commit that waits for capability approval before it serves."
+														"description": "Package name leaf that needs approvals (same value as `slug`)."
 													},
-													"approval_url": {
-														"type": "string"
+													"slug": {
+														"type": "string",
+														"description": "Package name leaf that needs approvals."
 													},
-													"message": {
-														"type": "string"
+													"secrets": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"secret_name": {
+																	"type": "string"
+																},
+																"approval_url": {
+																	"type": "string",
+																	"description": "Per-secret package approval URL in the account UI."
+																}
+															},
+															"required": [
+																"secret_name",
+																"approval_url"
+															],
+															"additionalProperties": false
+														},
+														"description": "User secrets that still need package approval."
+													},
+													"bulk_approval_url": {
+														"description": "One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links.",
+														"type": [
+															"string",
+															"null"
+														]
 													}
 												},
 												"required": [
-													"serving_commit",
-													"held_commit",
-													"approval_url",
-													"message"
+													"package_id",
+													"kody_id",
+													"slug",
+													"secrets",
+													"bulk_approval_url"
 												],
 												"additionalProperties": false
 											},
 											{
 												"type": "null"
 											}
+										],
+										"description": "Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret."
+									},
+									"allowed_packages_publish_notice": {
+										"description": "Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish.",
+										"type": [
+											"string",
+											"null"
 										]
 									},
 									"listing": {
@@ -58549,6 +62954,40 @@ export const capabilityManifest = {
 													"string",
 													"null"
 												]
+											},
+											"fell_back_to_cloud": {
+												"type": "boolean"
+											},
+											"fallback_reason": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"attempts": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"target": {
+															"type": "string"
+														},
+														"name": {
+															"type": "string"
+														},
+														"outcome": {
+															"type": "string"
+														},
+														"reason": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"target",
+														"outcome"
+													],
+													"additionalProperties": false
+												}
 											}
 										},
 										"required": [
@@ -58556,21 +62995,23 @@ export const capabilityManifest = {
 											"context_name"
 										],
 										"additionalProperties": false,
-										"description": "Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context)."
+										"description": "Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud."
 									}
 								},
 								"required": [
 									"status",
 									"previous_commit",
-									"published_commit",
-									"manifest",
-									"checks",
+									"serving_commit",
+									"held_commit",
+									"approval_url",
+									"message",
 									"hosted_app_url",
 									"static_dependents",
 									"pending_secret_package_approvals",
 									"phase_timings"
 								],
-								"additionalProperties": false
+								"additionalProperties": false,
+								"description": "The new commit is built but not live. This internet-visible app now asks for more capabilities than the approved version, so everyone, members and the owner included, stays on serving_commit until the owner approves at approval_url. Approving moves everyone to held_commit. Test the new version with local dev or a dev check. Different from locked and approval_required, which pause a publish before it starts."
 							},
 							{
 								"type": "object",
@@ -58656,6 +63097,40 @@ export const capabilityManifest = {
 													"string",
 													"null"
 												]
+											},
+											"fell_back_to_cloud": {
+												"type": "boolean"
+											},
+											"fallback_reason": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"attempts": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"target": {
+															"type": "string"
+														},
+														"name": {
+															"type": "string"
+														},
+														"outcome": {
+															"type": "string"
+														},
+														"reason": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"target",
+														"outcome"
+													],
+													"additionalProperties": false
+												}
 											}
 										},
 										"required": [
@@ -58663,7 +63138,7 @@ export const capabilityManifest = {
 											"context_name"
 										],
 										"additionalProperties": false,
-										"description": "Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context)."
+										"description": "Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud."
 									}
 								},
 								"required": [
@@ -58679,13 +63154,13 @@ export const capabilityManifest = {
 							}
 						]
 					},
-					"inputTypeDefinition": "type PackagePublishExternalPushInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackage_id?: string\n\t/** Package name (`@owner/leaf` or the name leaf). Prefer this when you know the name. */\n\tname?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkody_id?: string\n\tallow_force?: boolean\n\t/** Set to true only when the user explicitly approved destructive overwrite of existing package source history. Promoting publishes replace advertised history with a new root commit (and drop leftover session refs); promotePublished:false stays additive. Restorable backups retain prior content — secret scrub of backups still needs packageDelete or an explicit purge. */\n\tconfirm_destructive_overwrite?: boolean\n\tbaseline_published_commit?: string | null\n\texpected_head?: string\n\t/** Publish offload (publish-offload flag): the id of a publish build whose bundles were built by the Kody CLI or an execution context and uploaded for this exact commit. The server re-runs the cheap checks, verifies the uploaded tree and bundles, and only then serves the commit. Set by `kody package publish --build local|context`; agents should not set it by hand. */\n\tpublish_build_id?: string\n\t/** Execution context name or id to build this publish on, or \"cloud\" (execution-contexts and publish-offload flags). Overrides the package's kody.publish.execution.context binding and your chain, and never falls back. Without it, a bound package builds only on its bound context, and any other package follows your execution context chain like execute (contexts in order, Kody cloud last unless the chain is strict). */\n\tcontext?: string\n}",
-					"outputTypeDefinition": "type PackagePublishExternalPushOutput = {\n\tstatus: \"already_published\"\n\t/** Set when the package has unmappable credentials: explains that changes and publishes are owner-only unless a grant allows them, and how to allow one collaborator. */\n\tunmappable_credentials_notice?: string | null\n\tpublished_commit: string | null\n\t/** True when this already_published result still rebuilt one or more package bundle artifacts (true no-op tip that still repaired leftovers). False when every target was already current. Only present on already_published; a tip move relative to the pre-request tip always returns published. */\n\tartifacts_rebuilt: boolean\n\t/** True when tip already matched HEAD but publish checks were re-run because the stored check/stamp used an older checker version (or a prior attempt never sealed success). False/omitted on a true no-op (same commit, current checker, prior success). */\n\tchecks_rerun?: boolean\n\t/** When checks_rerun is true, explains that same-commit checks were re-validated and the stamp refreshed. Omitted on a true no-op. */\n\tmessage?: string\n\thosted_app_url: string | null\n\ttest_hints?: {\n\tapp?: string\n\tsubscriptions?: Array<{\n\ttopic: string\n\tsnippet: string\n}>\n\tenablements?: {\n\t/** Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email). */\n\tmessage: string\n\ttriggers: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n\treason: \"missing\" | \"paused\"\n\t/** Exact enablementEnable call when applicable; null for Approve-only triggers. */\n\tcall: string | null\n}>\n}\n}\n\t/** Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports. */\n\tstatic_dependents: {\n\t/** Total direct static dependent packages found. */\n\ttotal: number\n\t/** Count of direct static dependent packages with stale bundled snapshots. */\n\tstale: number\n\t/** True when more dependent packages exist than are returned in items. */\n\ttruncated: boolean\n\t/** Bounded direct static dependent package summaries. */\n\titems: Array<{\n\t/** Saved package id of the dependent package. */\n\tpackage_id: string\n\t/** Package name leaf of the dependent package. */\n\tkody_id: string\n\t/** Scoped package.json name of the dependent package. */\n\tname: string\n\t/** Repo-backed source id for the dependent package. */\n\tsource_id: string\n\t/** Current published commit of the dependent package. */\n\tpublished_commit: string | null\n\t/** True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit. */\n\tstale: boolean\n\t/** Number of published bundle artifacts that reference this dependency. */\n\tartifact_count: number\n\t/** Bounded list of dependent bundle entrypoints referencing this dependency. */\n\tentrypoints: Array<string>\n\t/** True when the dependent has more matching entrypoints than returned. */\n\tentrypoints_truncated: boolean\n\t/** Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits. */\n\tbundled_dependency_commit: string | null\n\t/** Current published commit for the referenced dependency package. */\n\tcurrent_dependency_commit: string\n\t/** Agent guidance for this dependent package. */\n\trecommended_action: string\n}>\n\t/** Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically. */\n\trecommended_next_action: string\n}\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish. */\n\tallowed_packages_publish_notice?: string | null\n\t/** Set when this internet-visible app now asks for more capabilities than the approved version. Everyone, members and the owner included, stays on serving_commit until the owner approves at approval_url; approving moves everyone to held_commit. Test the new version with local dev or a dev check. Null/omitted otherwise. */\n\theld_for_approval?: {\n\t/** The approved commit everyone still runs. */\n\tserving_commit: string\n\t/** The published commit that waits for capability approval before it serves. */\n\theld_commit: string\n\tapproval_url: string\n\tmessage: string\n} | null\n\t/** Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required. */\n\tlisting?: {\n\tpinnedVersion: string | null\n\tpromotedVersion: string | null\n\tbehind: true\n\tupdateHint: string\n\tupdateUrl: string\n}\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context). */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n}\n} | {\n\tstatus: \"not_fast_forward\"\n\tprevious_commit: string\n\tpublished_commit: string\n\tmessage: string\n} | {\n\tstatus: \"locked\"\n\tprevious_commit: string | null\n\t/** Full 40-character SHA-1 of the HEAD commit that passed checks. Promote it on the website approval page. Do not abbreviate it. */\n\tpending_commit: string\n\t/** Owner page for pending_commit. The commit query is that full 40-character SHA-1. */\n\tapproval_url: string\n\tmessage: string\n} | {\n\tstatus: \"approval_required\"\n\tprevious_commit: string | null\n\t/** HEAD commit that passed checks. The previously published commit keeps serving until the owner approves this one. */\n\tpending_commit: string\n\tapproval_url: string\n\t/** Present when other paused publishes also wait on the owner: one page that approves them together. */\n\tapproval_bundle_url?: string\n\tcredential_need_changes: Array<{\n\tkey: string\n\tchange: \"added\"\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n} | {\n\tkey: string\n\tchange: \"changed\"\n\tbefore: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n}>\n\tmessage: string\n} | {\n\tstatus: \"checks_failed\"\n\tfailed_checks: Array<{\n\tkind: \"manifest\" | \"docs\" | \"skills\" | \"dependencies\" | \"bundle\" | \"typecheck\" | \"lint\" | \"credentials\" | \"capabilities\" | \"smoke\"\n\tok: boolean\n\tmessage: string\n}>\n\t/** Parsed package.json when available; null when the manifest itself failed validation or was missing. */\n\tmanifest: unknown | null\n\t/** Deprecated and no longer returned: it was an internal check-attempt id that runGet cannot load. Use packageRunResult for a dispatched publish. */\n\trun_id?: string\n} | {\n\tstatus: \"published\"\n\t/** Set when the package has unmappable credentials: explains that changes and publishes are owner-only unless a grant allows them, and how to allow one collaborator. */\n\tunmappable_credentials_notice?: string | null\n\tprevious_commit: string | null\n\tpublished_commit: string\n\tmanifest: unknown\n\tchecks: Array<{\n\tkind: \"manifest\" | \"docs\" | \"skills\" | \"dependencies\" | \"bundle\" | \"typecheck\" | \"lint\" | \"credentials\" | \"capabilities\" | \"smoke\"\n\tok: boolean\n\tmessage: string\n}>\n\thosted_app_url: string | null\n\ttest_hints?: {\n\tapp?: string\n\tsubscriptions?: Array<{\n\ttopic: string\n\tsnippet: string\n}>\n\tenablements?: {\n\t/** Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email). */\n\tmessage: string\n\ttriggers: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n\treason: \"missing\" | \"paused\"\n\t/** Exact enablementEnable call when applicable; null for Approve-only triggers. */\n\tcall: string | null\n}>\n}\n}\n\t/** Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports. */\n\tstatic_dependents: {\n\t/** Total direct static dependent packages found. */\n\ttotal: number\n\t/** Count of direct static dependent packages with stale bundled snapshots. */\n\tstale: number\n\t/** True when more dependent packages exist than are returned in items. */\n\ttruncated: boolean\n\t/** Bounded direct static dependent package summaries. */\n\titems: Array<{\n\t/** Saved package id of the dependent package. */\n\tpackage_id: string\n\t/** Package name leaf of the dependent package. */\n\tkody_id: string\n\t/** Scoped package.json name of the dependent package. */\n\tname: string\n\t/** Repo-backed source id for the dependent package. */\n\tsource_id: string\n\t/** Current published commit of the dependent package. */\n\tpublished_commit: string | null\n\t/** True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit. */\n\tstale: boolean\n\t/** Number of published bundle artifacts that reference this dependency. */\n\tartifact_count: number\n\t/** Bounded list of dependent bundle entrypoints referencing this dependency. */\n\tentrypoints: Array<string>\n\t/** True when the dependent has more matching entrypoints than returned. */\n\tentrypoints_truncated: boolean\n\t/** Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits. */\n\tbundled_dependency_commit: string | null\n\t/** Current published commit for the referenced dependency package. */\n\tcurrent_dependency_commit: string\n\t/** Agent guidance for this dependent package. */\n\trecommended_action: string\n}>\n\t/** Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically. */\n\trecommended_next_action: string\n}\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish. */\n\tallowed_packages_publish_notice?: string | null\n\t/** Set when this internet-visible app now asks for more capabilities than the approved version. Everyone, members and the owner included, stays on serving_commit until the owner approves at approval_url; approving moves everyone to held_commit. Test the new version with local dev or a dev check. Null/omitted otherwise. */\n\theld_for_approval?: {\n\t/** The approved commit everyone still runs. */\n\tserving_commit: string\n\t/** The published commit that waits for capability approval before it serves. */\n\theld_commit: string\n\tapproval_url: string\n\tmessage: string\n} | null\n\t/** Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required. */\n\tlisting?: {\n\tpinnedVersion: string | null\n\tpromotedVersion: string | null\n\tbehind: true\n\tupdateHint: string\n\tupdateUrl: string\n}\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context). */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n}\n} | {\n\tstatus: \"dispatched\"\n\tworkflow_id: string\n\tworkflow_name: string\n\tidempotency_key: string\n\trun_status: string | null\n\tmessage: string\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context). */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n}\n}"
+					"inputTypeDefinition": "type PackagePublishExternalPushInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackage_id?: string\n\t/** Package name (`@owner/leaf` or the name leaf). Prefer this when you know the name. */\n\tname?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkody_id?: string\n\tallow_force?: boolean\n\t/** Set to true only when the user explicitly approved destructive overwrite of existing package source history. Promoting publishes replace advertised history with a new root commit (and drop leftover session refs); promotePublished:false stays additive. Restorable backups retain prior content — secret scrub of backups still needs packageDelete or an explicit purge. */\n\tconfirm_destructive_overwrite?: boolean\n\tbaseline_published_commit?: string | null\n\texpected_head?: string\n\t/** Publish offload (publish-offload flag): the id of a publish build whose bundles were built by the Kody CLI or an execution context and uploaded for this exact commit. The server re-runs the cheap checks, verifies the uploaded tree and bundles, and only then serves the commit. Set by `kody package publish --build local|context`; agents should not set it by hand. */\n\tpublish_build_id?: string\n\t/** Execution context name or id to build this publish on, or \"cloud\" (execution-contexts and publish-offload flags). Overrides the package's kody.publish.execution.context binding and your chain, and never falls back. Without it, a bound package builds only on its bound context, and any other package follows your execution context chain like execute (contexts in order, Kody cloud last unless the chain is strict). */\n\tcontext?: string\n\tpublish_build_routing?: {\n\tvia: string\n\tfellBackToCloud: boolean\n\treason: string | null\n\tattempts: Array<{\n\ttarget: string\n\tname?: string\n\toutcome: string\n\treason?: string\n}>\n}\n}",
+					"outputTypeDefinition": "type PackagePublishExternalPushOutput = {\n\tstatus: \"already_published\"\n\t/** Set when the package has unmappable credentials: explains that changes and publishes are owner-only unless a grant allows them, and how to allow one collaborator. */\n\tunmappable_credentials_notice?: string | null\n\tpublished_commit: string | null\n\t/** True when this already_published result still rebuilt one or more package bundle artifacts (true no-op tip that still repaired leftovers). False when every target was already current. Only present on already_published; a tip move relative to the pre-request tip always returns published. */\n\tartifacts_rebuilt: boolean\n\t/** True when tip already matched HEAD but publish checks were re-run because the stored check/stamp used an older checker version (or a prior attempt never sealed success). False/omitted on a true no-op (same commit, current checker, prior success). */\n\tchecks_rerun?: boolean\n\t/** When checks_rerun is true, explains that same-commit checks were re-validated and the stamp refreshed. Omitted on a true no-op. */\n\tmessage?: string\n\thosted_app_url: string | null\n\ttest_hints?: {\n\tapp?: string\n\tsubscriptions?: Array<{\n\ttopic: string\n\tsnippet: string\n}>\n\tenablements?: {\n\t/** Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email). */\n\tmessage: string\n\ttriggers: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n\treason: \"missing\" | \"paused\"\n\t/** Exact enablementEnable call when applicable; null for Approve-only triggers. */\n\tcall: string | null\n}>\n}\n}\n\t/** Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports. */\n\tstatic_dependents: {\n\t/** Total direct static dependent packages found. */\n\ttotal: number\n\t/** Count of direct static dependent packages with stale bundled snapshots. */\n\tstale: number\n\t/** True when more dependent packages exist than are returned in items. */\n\ttruncated: boolean\n\t/** Bounded direct static dependent package summaries. */\n\titems: Array<{\n\t/** Saved package id of the dependent package. */\n\tpackage_id: string\n\t/** Package name leaf of the dependent package. */\n\tkody_id: string\n\t/** Scoped package.json name of the dependent package. */\n\tname: string\n\t/** Repo-backed source id for the dependent package. */\n\tsource_id: string\n\t/** Current published commit of the dependent package. */\n\tpublished_commit: string | null\n\t/** True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit. */\n\tstale: boolean\n\t/** Number of published bundle artifacts that reference this dependency. */\n\tartifact_count: number\n\t/** Bounded list of dependent bundle entrypoints referencing this dependency. */\n\tentrypoints: Array<string>\n\t/** True when the dependent has more matching entrypoints than returned. */\n\tentrypoints_truncated: boolean\n\t/** Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits. */\n\tbundled_dependency_commit: string | null\n\t/** Current published commit for the referenced dependency package. */\n\tcurrent_dependency_commit: string\n\t/** Agent guidance for this dependent package. */\n\trecommended_action: string\n}>\n\t/** Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically. */\n\trecommended_next_action: string\n}\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish. */\n\tallowed_packages_publish_notice?: string | null\n\t/** Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required. */\n\tlisting?: {\n\tpinnedVersion: string | null\n\tpromotedVersion: string | null\n\tbehind: true\n\tupdateHint: string\n\tupdateUrl: string\n}\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud. */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n\tfell_back_to_cloud?: boolean\n\tfallback_reason?: string | null\n\tattempts?: Array<{\n\ttarget: string\n\tname?: string\n\toutcome: string\n\treason?: string\n}>\n}\n} | {\n\tstatus: \"not_fast_forward\"\n\tprevious_commit: string\n\tpublished_commit: string\n\tmessage: string\n} | {\n\tstatus: \"protected\"\n\tprevious_commit: string | null\n\tpending_commit: string\n\tmerge_request_url: string\n\tmessage: string\n} | {\n\tstatus: \"approval_required\"\n\tprevious_commit: string | null\n\t/** HEAD commit that passed checks. The previously published commit keeps serving until the owner approves this one. */\n\tpending_commit: string\n\tapproval_url: string\n\t/** Present when other paused publishes also wait on the owner: one page that approves them together. */\n\tapproval_bundle_url?: string\n\tcredential_need_changes: Array<{\n\tkey: string\n\tchange: \"added\"\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n} | {\n\tkey: string\n\tchange: \"changed\"\n\tbefore: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n}>\n\tmessage: string\n} | {\n\tstatus: \"checks_failed\"\n\tfailed_checks: Array<{\n\tkind: \"manifest\" | \"docs\" | \"skills\" | \"dependencies\" | \"bundle\" | \"typecheck\" | \"lint\" | \"credentials\" | \"capabilities\" | \"smoke\"\n\tok: boolean\n\tmessage: string\n\t/** platform when Kody infrastructure failed the check, not the package; retry instead of editing it. */\n\tfailureOrigin?: \"platform\" | \"author\"\n}>\n\t/** Parsed package.json when available; null when the manifest itself failed validation or was missing. */\n\tmanifest: unknown | null\n\t/** Deprecated and no longer returned: it was an internal check-attempt id that runGet cannot load. Use packageRunResult for a dispatched publish. */\n\trun_id?: string\n} | {\n\tstatus: \"published\"\n\t/** Set when the package has unmappable credentials: explains that changes and publishes are owner-only unless a grant allows them, and how to allow one collaborator. */\n\tunmappable_credentials_notice?: string | null\n\tprevious_commit: string | null\n\tpublished_commit: string\n\tmanifest: unknown\n\tchecks: Array<{\n\tkind: \"manifest\" | \"docs\" | \"skills\" | \"dependencies\" | \"bundle\" | \"typecheck\" | \"lint\" | \"credentials\" | \"capabilities\" | \"smoke\"\n\tok: boolean\n\tmessage: string\n\t/** platform when Kody infrastructure failed the check, not the package; retry instead of editing it. */\n\tfailureOrigin?: \"platform\" | \"author\"\n}>\n\thosted_app_url: string | null\n\ttest_hints?: {\n\tapp?: string\n\tsubscriptions?: Array<{\n\ttopic: string\n\tsnippet: string\n}>\n\tenablements?: {\n\t/** Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email). */\n\tmessage: string\n\ttriggers: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n\treason: \"missing\" | \"paused\"\n\t/** Exact enablementEnable call when applicable; null for Approve-only triggers. */\n\tcall: string | null\n}>\n}\n}\n\t/** Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports. */\n\tstatic_dependents: {\n\t/** Total direct static dependent packages found. */\n\ttotal: number\n\t/** Count of direct static dependent packages with stale bundled snapshots. */\n\tstale: number\n\t/** True when more dependent packages exist than are returned in items. */\n\ttruncated: boolean\n\t/** Bounded direct static dependent package summaries. */\n\titems: Array<{\n\t/** Saved package id of the dependent package. */\n\tpackage_id: string\n\t/** Package name leaf of the dependent package. */\n\tkody_id: string\n\t/** Scoped package.json name of the dependent package. */\n\tname: string\n\t/** Repo-backed source id for the dependent package. */\n\tsource_id: string\n\t/** Current published commit of the dependent package. */\n\tpublished_commit: string | null\n\t/** True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit. */\n\tstale: boolean\n\t/** Number of published bundle artifacts that reference this dependency. */\n\tartifact_count: number\n\t/** Bounded list of dependent bundle entrypoints referencing this dependency. */\n\tentrypoints: Array<string>\n\t/** True when the dependent has more matching entrypoints than returned. */\n\tentrypoints_truncated: boolean\n\t/** Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits. */\n\tbundled_dependency_commit: string | null\n\t/** Current published commit for the referenced dependency package. */\n\tcurrent_dependency_commit: string\n\t/** Agent guidance for this dependent package. */\n\trecommended_action: string\n}>\n\t/** Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically. */\n\trecommended_next_action: string\n}\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish. */\n\tallowed_packages_publish_notice?: string | null\n\t/** Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required. */\n\tlisting?: {\n\tpinnedVersion: string | null\n\tpromotedVersion: string | null\n\tbehind: true\n\tupdateHint: string\n\tupdateUrl: string\n}\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud. */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n\tfell_back_to_cloud?: boolean\n\tfallback_reason?: string | null\n\tattempts?: Array<{\n\ttarget: string\n\tname?: string\n\toutcome: string\n\treason?: string\n}>\n}\n} | {\n\tstatus: \"held_for_approval\"\n\tunmappable_credentials_notice?: string | null\n\t/** The package tip before this publish request. */\n\tprevious_commit: string | null\n\t/** The approved commit everyone still runs. */\n\tserving_commit: string\n\t/** The commit this publish built. It serves nobody until the owner approves its capabilities. */\n\theld_commit: string\n\t/** Owner page that approves held_commit and makes it live. */\n\tapproval_url: string\n\tmessage: string\n\thosted_app_url: string | null\n\ttest_hints?: {\n\tapp?: string\n\tsubscriptions?: Array<{\n\ttopic: string\n\tsnippet: string\n}>\n\tenablements?: {\n\t/** Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email). */\n\tmessage: string\n\ttriggers: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n\treason: \"missing\" | \"paused\"\n\t/** Exact enablementEnable call when applicable; null for Approve-only triggers. */\n\tcall: string | null\n}>\n}\n}\n\t/** Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports. */\n\tstatic_dependents: {\n\t/** Total direct static dependent packages found. */\n\ttotal: number\n\t/** Count of direct static dependent packages with stale bundled snapshots. */\n\tstale: number\n\t/** True when more dependent packages exist than are returned in items. */\n\ttruncated: boolean\n\t/** Bounded direct static dependent package summaries. */\n\titems: Array<{\n\t/** Saved package id of the dependent package. */\n\tpackage_id: string\n\t/** Package name leaf of the dependent package. */\n\tkody_id: string\n\t/** Scoped package.json name of the dependent package. */\n\tname: string\n\t/** Repo-backed source id for the dependent package. */\n\tsource_id: string\n\t/** Current published commit of the dependent package. */\n\tpublished_commit: string | null\n\t/** True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit. */\n\tstale: boolean\n\t/** Number of published bundle artifacts that reference this dependency. */\n\tartifact_count: number\n\t/** Bounded list of dependent bundle entrypoints referencing this dependency. */\n\tentrypoints: Array<string>\n\t/** True when the dependent has more matching entrypoints than returned. */\n\tentrypoints_truncated: boolean\n\t/** Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits. */\n\tbundled_dependency_commit: string | null\n\t/** Current published commit for the referenced dependency package. */\n\tcurrent_dependency_commit: string\n\t/** Agent guidance for this dependent package. */\n\trecommended_action: string\n}>\n\t/** Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically. */\n\trecommended_next_action: string\n}\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish. */\n\tallowed_packages_publish_notice?: string | null\n\t/** Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required. */\n\tlisting?: {\n\tpinnedVersion: string | null\n\tpromotedVersion: string | null\n\tbehind: true\n\tupdateHint: string\n\tupdateUrl: string\n}\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud. */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n\tfell_back_to_cloud?: boolean\n\tfallback_reason?: string | null\n\tattempts?: Array<{\n\ttarget: string\n\tname?: string\n\toutcome: string\n\treason?: string\n}>\n}\n} | {\n\tstatus: \"dispatched\"\n\tworkflow_id: string\n\tworkflow_name: string\n\tidempotency_key: string\n\trun_status: string | null\n\tmessage: string\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud. */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n\tfell_back_to_cloud?: boolean\n\tfallback_reason?: string | null\n\tattempts?: Array<{\n\ttarget: string\n\tname?: string\n\toutcome: string\n\treason?: string\n}>\n}\n}"
 				},
 				{
 					"name": "packagePublishBuildCreate",
 					"domain": "packages",
-					"description": "Publish offload (publish-offload feature flag; off by default). Start a build of the package's pushed Artifacts HEAD outside Kody cloud, for packages too large to bundle inside a Worker. `origin: cli` returns a per-build upload ticket so the Kody CLI builds on this machine and uploads content-addressed chunks; `origin: context` runs the build on an execution context you operate. Then publish with `packagePublishExternalPush({ publish_build_id })`: the server re-runs the cheap checks, verifies the uploaded tree and every bundle against the pushed commit, and only then serves the commit. The upload is the published artifact: Kody does not build it again, so Kody cloud build limits do not apply to it. Use `kody package publish --build local|context` instead of calling this by hand. Docs: https://kody.codes/docs/publish-large-packages",
+					"description": "Prepare an off-cloud build of the package's pushed Artifacts HEAD. Prefer `kody package publish --build local|context`. Requires the publish-offload flag. `origin: cli` returns a ticket for uploading and sealing the build. `origin: context` waits for a context you operate to build and seal it. Pass `package_id` and the sealed `publish_build_id` to `packagePublishExternalPush` to verify and publish the build. Details: https://kody.codes/docs/publish-large-packages",
 					"keywords": [
 						"package",
 						"publish",
@@ -58731,7 +63206,7 @@ export const capabilityManifest = {
 								"description": "`cli`: return an upload ticket so this machine builds and uploads. `context`: build on an execution context you operate; the call waits for the context to build and seal the upload."
 							},
 							"context": {
-								"description": "Execution context name or id for `origin: context`. Defaults to the first online context you operate.",
+								"description": "Execution context name or id for `origin: context`. Omit to try eligible contexts in your execution chain. A context must take the build.",
 								"type": "string",
 								"minLength": 1
 							},
@@ -58783,7 +63258,7 @@ export const capabilityManifest = {
 							},
 							"source_root": {
 								"type": "string",
-								"description": "Package source root in the repo; the builder applies its `.kodyignore`."
+								"description": "Package source root in the repo; the builder applies its `.kodyignore` to the checked-out files after cloning."
 							},
 							"manifest_path": {
 								"type": "string",
@@ -58832,13 +63307,13 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackagePublishBuildCreateInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackage_id?: string\n\t/** Package name (`@owner/leaf` or the name leaf). Prefer this when you know the name. */\n\tname?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkody_id?: string\n\t/** `cli`: return an upload ticket so this machine builds and uploads. `context`: build on an execution context you operate; the call waits for the context to build and seal the upload. */\n\torigin: \"cli\" | \"context\"\n\t/** Execution context name or id for `origin: context`. Defaults to the first online context you operate. */\n\tcontext?: string\n\t/** The commit the caller is about to build (the CLI sends its pushed HEAD). Refused unless it is the commit Kody sees at the head of the package repo. */\n\texpected_commit?: string\n}",
-					"outputTypeDefinition": "type PackagePublishBuildCreateOutput = {\n\tbuild_id: string\n\tpackage_id: string\n\tcommit: string\n\torigin: \"cli\" | \"context\"\n\tstatus: \"uploading\" | \"sealed\"\n\t/** `cli` only. Bearer token for this one build; it cannot publish. */\n\tupload_ticket?: string\n\t/** Upload API path; join it with the Open API host the caller uses. */\n\tupload_path: string\n\t/** Package source root in the repo; the builder applies its `.kodyignore`. */\n\tsource_root: string\n\t/** Repo path of the package.json the builder reads. */\n\tmanifest_path: string\n\texpires_at: string\n\tbuilder_version: number\n\tchunk_bytes: number\n\tmax_source_bytes: number\n\tmax_target_bytes: number\n\tcontext_name?: string | null\n\tdocs_url: string\n}"
+					"inputTypeDefinition": "type PackagePublishBuildCreateInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackage_id?: string\n\t/** Package name (`@owner/leaf` or the name leaf). Prefer this when you know the name. */\n\tname?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkody_id?: string\n\t/** `cli`: return an upload ticket so this machine builds and uploads. `context`: build on an execution context you operate; the call waits for the context to build and seal the upload. */\n\torigin: \"cli\" | \"context\"\n\t/** Execution context name or id for `origin: context`. Omit to try eligible contexts in your execution chain. A context must take the build. */\n\tcontext?: string\n\t/** The commit the caller is about to build (the CLI sends its pushed HEAD). Refused unless it is the commit Kody sees at the head of the package repo. */\n\texpected_commit?: string\n}",
+					"outputTypeDefinition": "type PackagePublishBuildCreateOutput = {\n\tbuild_id: string\n\tpackage_id: string\n\tcommit: string\n\torigin: \"cli\" | \"context\"\n\tstatus: \"uploading\" | \"sealed\"\n\t/** `cli` only. Bearer token for this one build; it cannot publish. */\n\tupload_ticket?: string\n\t/** Upload API path; join it with the Open API host the caller uses. */\n\tupload_path: string\n\t/** Package source root in the repo; the builder applies its `.kodyignore` to the checked-out files after cloning. */\n\tsource_root: string\n\t/** Repo path of the package.json the builder reads. */\n\tmanifest_path: string\n\texpires_at: string\n\tbuilder_version: number\n\tchunk_bytes: number\n\tmax_source_bytes: number\n\tmax_target_bytes: number\n\tcontext_name?: string | null\n\tdocs_url: string\n}"
 				},
 				{
 					"name": "packageCheck",
 					"domain": "packages",
-					"description": "Dry-run a git-push publish on an uploaded package tree without saving, pushing, or publishing anything. Upload the tree first (`POST /v1/packages/check-uploads`, see packageCheckUploadCreate), then pass its `upload_id`. The check always runs as a durable workflow, never in the calling request: this returns `{ status: \"dispatched\", workflow_id }` right away. Poll packageRunResult({ workflow_id }) until its `status` is terminal (its `progress` shows the current phase and artifact chunk counts); the same answer then carries the result. Cancel with workflowRunCancel. The tree goes through what a git-push publish does after its clone, in the same throwaway isolates: `.kodyignore`, the checked-out tree cap, the same checks with the same options (manifest, credential stamp gate, docs, skills, dependencies, typecheck, lint), then every published artifact built the way the publish rebuild builds it (same targets, per-isolate batches, and waves), saving nothing. Not run: cloning the pushed commit from Artifacts. In the result, `ok: false` means publish would refuse this tree with the same messages in `checks`. A run that ends errored hit a Kody infrastructure failure, not a package problem. Calling again with the same upload while its run is active returns that run. `kody dev check` calls this.",
+					"description": "Dry-run a git-push publish on an uploaded package tree without saving, pushing, or publishing anything. Upload the tree first (`POST /v1/packages/check-uploads`, see packageCheckUploadCreate), then pass its `upload_id`. The check always runs as a durable workflow, never in the calling request: this returns `{ status: \"dispatched\", workflow_id }` right away. Poll packageRunResult({ workflow_id }) until its `status` is terminal (its `progress` shows the current phase and artifact chunk counts); the same answer then carries the result. Cancel with workflowRunCancel. The tree goes through what a git-push publish does after its clone, in the same throwaway isolates: `.kodyignore`, the checked-out tree cap, the same checks with the same options (manifest, credential stamp gate, docs, skills, dependencies, typecheck, lint), then every published artifact built the way the publish rebuild builds it (same targets, per-isolate batches, and waves), saving nothing. Not run: cloning the pushed commit from Artifacts, which downloads every tracked file at the commit before `.kodyignore` applies and has its own 20 MiB clone limit. In the result, `ok: false` means publish would refuse this tree with the same messages in `checks`. A run that ends errored hit a Kody infrastructure failure, not a package problem. Calling again with the same upload while its run is active returns that run. `kody dev check` calls this.",
 					"keywords": [
 						"package",
 						"check",
@@ -58869,7 +63344,7 @@ export const capabilityManifest = {
 								"description": "Removed. Sending the tree inline is refused with `upgrade_required`; upload it and pass `upload_id`."
 							}
 						},
-						"additionalProperties": false
+						"additionalProperties": {}
 					},
 					"outputSchema": {
 						"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -58909,7 +63384,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageCheckInput = {\n\t/** Id returned by `POST /v1/packages/check-uploads` for the uploaded tree. Required. */\n\tupload_id?: string\n\t/** Removed. Sending the tree inline is refused with `upgrade_required`; upload it and pass `upload_id`. */\n\tfiles?: unknown\n}",
+					"inputTypeDefinition": "type PackageCheckInput = {\n\t/** Id returned by `POST /v1/packages/check-uploads` for the uploaded tree. Required. */\n\tupload_id?: string\n\t/** Removed. Sending the tree inline is refused with `upgrade_required`; upload it and pass `upload_id`. */\n\tfiles?: unknown\n\t[key: string]: unknown\n}",
 					"outputTypeDefinition": "type PackageCheckOutput = {\n\tstatus: \"dispatched\"\n\t/** Poll with packageRunResult({ workflow_id }). */\n\tworkflow_id: string\n\tworkflow_name: string\n\tidempotency_key: string\n\trun_status: string | null\n\tmessage: string\n}"
 				},
 				{
@@ -59156,7 +63631,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageSecurityAuditRecord",
 					"domain": "packages",
-					"description": "Record an informational security audit for the exact published version of a saved package: its published commit plus capability-set fingerprint (both shown in the security audit prompt on the package capability approval page, and in the security_audit next step packageUpdate returns when a package moves toward internet-visible). Review that version first: declared vs used credentials, leaked credentials, unintended public exposure, risky network hosts, and package storage use. Then record verdict pass or concerns with a plain-language summary. The audit is tied to that commit and fingerprint; a new publish or changed capability set reads as not audited again. Recording an audit approves nothing by itself. One exception: when a request to make the package internet-visible is already pending (packageUpdate internet_visible: true), recording verdict pass re-evaluates self-publish, which makes the package internet-visible without the owner click (self_published: true) when the resolved capability set is empty and nothing in its dependency tree declares a credential or another capability. Otherwise hand the owner approval_url next. Requires package:read (to review the source) as well as package:write. Token-shaped strings in the summary are redacted.",
+					"description": "Record an informational security audit for the exact published version of a saved package: its published commit plus capability-set fingerprint (both shown in the security audit prompt on the package capability approval page, and in the security_audit next step packageUpdate returns when a package moves toward internet-visible). Review that version against the graded rubric in the audit prompt (13 criteria with fixed severities: credentials, secrets, exposure, capability-expansion, hosts, untrusted-input, inbound-auth, destructive, supply-chain, data-handling, resource-abuse, reviewability, prior-diff), then record a plain-language summary plus a grade for every criterion (pass, fail, not_applicable, or not_checked; a fail needs evidence and one fix step) and optional self-reported metadata (model, harness_name, harness_version, started_at, source_coverage; use unknown when you cannot say). The server computes the verdict from the grades: any critical fail is do_not_approve; any high fail, or a critical or high criterion left not_checked, is fix_first; otherwise pass. It fills the rubric version, package version, reviewer actor, and recorded_at itself. The audit is tied to that commit and fingerprint; a new publish or changed capability set reads as not audited again. Recording an audit approves nothing by itself. One exception: when a request to make the package internet-visible is already pending (packageUpdate internet_visible: true), recording an audit whose computed verdict is pass re-evaluates self-publish, which makes the package internet-visible without the owner click (self_published: true) when the resolved capability set is empty and nothing in its dependency tree declares a credential or another capability. Otherwise hand the owner approval_url next. Requires package:read (to review the source) as well as package:write. Token-shaped strings in the summary, evidence, fixes, notes, and metadata are redacted. When the package is internet-visible, its public package page shows the grades and metadata (not the summary).",
 					"keywords": [
 						"package",
 						"security",
@@ -59193,32 +63668,114 @@ export const capabilityManifest = {
 								"minLength": 1,
 								"description": "Capability-set fingerprint that was reviewed. Must match the package current capability fingerprint."
 							},
-							"verdict": {
-								"type": "string",
-								"enum": [
-									"pass",
-									"concerns"
-								],
-								"description": "`pass` when nothing concerning was found; `concerns` when the owner should look closer before approving."
-							},
 							"summary": {
 								"type": "string",
 								"minLength": 1,
 								"maxLength": 4000,
 								"description": "Plain-language summary for the package owner: what was checked, what was found, and anything they should look at before approving. No secret values."
 							},
-							"auditor": {
-								"description": "Optional name of the agent or person who performed the review, shown as \"Audited by …\". Defaults to the signed-in user.",
-								"type": "string",
-								"maxLength": 120
+							"criteria": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"enum": [
+												"credentials",
+												"secrets",
+												"exposure",
+												"capability-expansion",
+												"hosts",
+												"untrusted-input",
+												"inbound-auth",
+												"destructive",
+												"supply-chain",
+												"data-handling",
+												"resource-abuse",
+												"reviewability",
+												"prior-diff"
+											],
+											"description": "Rubric criterion id."
+										},
+										"grade": {
+											"type": "string",
+											"enum": [
+												"pass",
+												"fail",
+												"not_applicable",
+												"not_checked"
+											],
+											"description": "`pass`, `fail`, `not_applicable`, or `not_checked` (could not review it; never guess a pass)."
+										},
+										"evidence": {
+											"description": "Where: `file:line` or a short equivalent. Required for `fail`.",
+											"type": "string",
+											"maxLength": 500
+										},
+										"fix": {
+											"description": "One concrete fix step. Required for `fail`.",
+											"type": "string",
+											"maxLength": 500
+										},
+										"note": {
+											"description": "Optional short note.",
+											"type": "string",
+											"maxLength": 500
+										}
+									},
+									"required": [
+										"id",
+										"grade"
+									],
+									"additionalProperties": false
+								},
+								"description": "One grade for every rubric criterion id (kody-package-audit-2026-11): credentials, secrets, exposure, capability-expansion, hosts, untrusted-input, inbound-auth, destructive, supply-chain, data-handling, resource-abuse, reviewability, prior-diff."
+							},
+							"metadata": {
+								"type": "object",
+								"properties": {
+									"model": {
+										"description": "Model that performed the review. Omit or send \"unknown\" when you cannot say.",
+										"type": "string",
+										"maxLength": 120
+									},
+									"harness_name": {
+										"description": "Agent harness (for example a CLI or IDE). Omit or send \"unknown\" when you cannot say.",
+										"type": "string",
+										"maxLength": 120
+									},
+									"harness_version": {
+										"description": "Harness version. Omit or send \"unknown\" when you cannot say.",
+										"type": "string",
+										"maxLength": 120
+									},
+									"started_at": {
+										"description": "ISO time the review started (the server records the end time). Omit or send \"unknown\" when you cannot say.",
+										"type": "string",
+										"maxLength": 120
+									},
+									"source_coverage": {
+										"description": "How much source was reviewed: `full_source`, `partial`, `minified`, or `unknown` (default).",
+										"type": "string",
+										"enum": [
+											"full_source",
+											"partial",
+											"minified",
+											"unknown"
+										]
+									}
+								},
+								"additionalProperties": false,
+								"description": "Optional self-reported audit metadata. Never guess."
 							}
 						},
 						"required": [
 							"package_id",
 							"published_commit",
 							"fingerprint",
-							"verdict",
-							"summary"
+							"summary",
+							"criteria"
 						],
 						"additionalProperties": false
 					},
@@ -59246,8 +63803,146 @@ export const capabilityManifest = {
 								"type": "string",
 								"enum": [
 									"pass",
-									"concerns"
-								]
+									"fix_first",
+									"do_not_approve"
+								],
+								"description": "Computed by the server from the grades."
+							},
+							"rubric_version": {
+								"type": "string"
+							},
+							"criteria": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string"
+										},
+										"title": {
+											"type": "string"
+										},
+										"severity": {
+											"type": "string",
+											"enum": [
+												"critical",
+												"high",
+												"medium"
+											]
+										},
+										"grade": {
+											"type": "string",
+											"enum": [
+												"pass",
+												"fail",
+												"not_applicable",
+												"not_checked"
+											]
+										},
+										"evidence": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"fix": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"note": {
+											"type": [
+												"string",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"id",
+										"title",
+										"severity",
+										"grade",
+										"evidence",
+										"fix",
+										"note"
+									],
+									"additionalProperties": false
+								},
+								"description": "Every rubric criterion in order, with its fixed severity."
+							},
+							"metadata": {
+								"type": "object",
+								"properties": {
+									"rubric_version": {
+										"type": "string"
+									},
+									"published_commit": {
+										"type": "string"
+									},
+									"fingerprint": {
+										"type": "string"
+									},
+									"package_version": {
+										"type": "string"
+									},
+									"model": {
+										"type": "string"
+									},
+									"harness_name": {
+										"type": "string"
+									},
+									"harness_version": {
+										"type": "string"
+									},
+									"source_coverage": {
+										"type": "string",
+										"enum": [
+											"full_source",
+											"partial",
+											"minified",
+											"unknown"
+										]
+									},
+									"reviewer_actor": {
+										"type": "string",
+										"enum": [
+											"user",
+											"agent",
+											"unknown"
+										]
+									},
+									"request_source": {
+										"type": "string",
+										"enum": [
+											"mcp",
+											"api",
+											"web",
+											"unknown"
+										]
+									},
+									"started_at": {
+										"type": "string"
+									},
+									"recorded_at": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"rubric_version",
+									"published_commit",
+									"fingerprint",
+									"package_version",
+									"model",
+									"harness_name",
+									"harness_version",
+									"source_coverage",
+									"reviewer_actor",
+									"request_source",
+									"started_at",
+									"recorded_at"
+								],
+								"additionalProperties": false
 							},
 							"recorded_at": {
 								"type": "string"
@@ -59276,7 +63971,7 @@ export const capabilityManifest = {
 									"declares_credentials",
 									"declares_capabilities",
 									"not_audited",
-									"audit_concerns",
+									"audit_not_passed",
 									"not_permitted"
 								]
 							},
@@ -59398,10 +64093,18 @@ export const capabilityManifest = {
 																"type": "string",
 																"enum": [
 																	"packageStorage",
+																	"readOnlyPackageStorage",
 																	"storageQuery",
 																	"storageExport",
 																	"kodyBracket",
 																	"bracketKey"
+																]
+															},
+															"access": {
+																"type": "string",
+																"enum": [
+																	"read",
+																	"write"
 																]
 															},
 															"snippet": {
@@ -59413,6 +64116,7 @@ export const capabilityManifest = {
 															"line",
 															"column",
 															"pattern",
+															"access",
 															"snippet"
 														],
 														"additionalProperties": false
@@ -59522,11 +64226,19 @@ export const capabilityManifest = {
 											"properties": {
 												"kind": {
 													"type": "string",
-													"const": "audit_concerns"
+													"const": "audit_not_passed"
+												},
+												"verdict": {
+													"type": "string",
+													"enum": [
+														"fix_first",
+														"do_not_approve"
+													]
 												}
 											},
 											"required": [
-												"kind"
+												"kind",
+												"verdict"
 											],
 											"additionalProperties": false
 										},
@@ -59558,6 +64270,9 @@ export const capabilityManifest = {
 							"published_commit",
 							"fingerprint",
 							"verdict",
+							"rubric_version",
+							"criteria",
+							"metadata",
 							"recorded_at",
 							"audit_url",
 							"approval_url",
@@ -59565,8 +64280,352 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageSecurityAuditRecordInput = {\n\t/** Saved package id that was audited. */\n\tpackage_id: string\n\t/** Published commit SHA that was reviewed. Must match the package current published commit. */\n\tpublished_commit: string\n\t/** Capability-set fingerprint that was reviewed. Must match the package current capability fingerprint. */\n\tfingerprint: string\n\t/** `pass` when nothing concerning was found; `concerns` when the owner should look closer before approving. */\n\tverdict: \"pass\" | \"concerns\"\n\t/** Plain-language summary for the package owner: what was checked, what was found, and anything they should look at before approving. No secret values. */\n\tsummary: string\n\t/** Optional name of the agent or person who performed the review, shown as \"Audited by …\". Defaults to the signed-in user. */\n\tauditor?: string\n}",
-					"outputTypeDefinition": "type PackageSecurityAuditRecordOutput = {\n\tok: true\n\taudit_id: string\n\tpackage_id: string\n\tpublished_commit: string\n\tfingerprint: string\n\tverdict: \"pass\" | \"concerns\"\n\trecorded_at: string\n\taudit_url: string\n\t/** The package approval page to hand the owner next. */\n\tapproval_url: string\n\tnext_step: string\n\t/** Present when this pass made the package internet-visible through self-publish for a pending internet-visible request. */\n\tself_published?: true\n\t/** Present when an internet-visible request is pending and self-publish still does not apply; the owner approves at approval_url. Same values as packageUpdate self_publish_blocker. */\n\tself_publish_blocker?: \"unpublished\" | \"stale_dependencies\" | \"declares_credentials\" | \"declares_capabilities\" | \"not_audited\" | \"audit_concerns\" | \"not_permitted\"\n\t/** Structured reasons for self_publish_blocker (same shape as packageUpdate). */\n\tself_publish_blocker_reasons?: Array<{\n\tkind: \"unpublished\"\n\tsourceId: string\n} | {\n\tkind: \"stale_dependencies\"\n\tsourceId: string\n\tpinnedCommit: string\n\tlivePublishedCommit: string | null\n} | {\n\tkind: \"credential_entry\"\n\tcredentialId?: string\n\tname?: string\n\tvia: Array<string>\n} | {\n\tkind: \"storage_entry\"\n\tstorageId: string\n\tvia: Array<string>\n\tassumed?: true\n\tmatches?: Array<{\n\tpath: string\n\tline: number\n\tcolumn: number\n\tpattern: \"packageStorage\" | \"storageQuery\" | \"storageExport\" | \"kodyBracket\" | \"bracketKey\"\n\tsnippet: string\n}>\n} | {\n\tkind: \"realtime_entry\"\n\tanonymousRealtime: \"receive\" | \"two-way\"\n} | {\n\tkind: \"manifest_field\"\n\tfield: \"secretMounts\" | \"secretProvider\" | \"subscriptions\" | \"emits\" | \"jobs\" | \"webhooks\"\n\tsourceId: string\n} | {\n\tkind: \"credential_needs\"\n\tsourceId: string\n\tneedCount: number\n\texecutorNeedCount?: number\n} | {\n\tkind: \"not_audited\"\n} | {\n\tkind: \"audit_concerns\"\n} | {\n\tkind: \"not_permitted\"\n}>\n\t/** Readable explanation of self_publish_blocker, including approval_url. */\n\tself_publish_blocker_message?: string\n}"
+					"inputTypeDefinition": "type PackageSecurityAuditRecordInput = {\n\t/** Saved package id that was audited. */\n\tpackage_id: string\n\t/** Published commit SHA that was reviewed. Must match the package current published commit. */\n\tpublished_commit: string\n\t/** Capability-set fingerprint that was reviewed. Must match the package current capability fingerprint. */\n\tfingerprint: string\n\t/** Plain-language summary for the package owner: what was checked, what was found, and anything they should look at before approving. No secret values. */\n\tsummary: string\n\t/** One grade for every rubric criterion id (kody-package-audit-2026-11): credentials, secrets, exposure, capability-expansion, hosts, untrusted-input, inbound-auth, destructive, supply-chain, data-handling, resource-abuse, reviewability, prior-diff. */\n\tcriteria: Array<{\n\t/** Rubric criterion id. */\n\tid: \"credentials\" | \"secrets\" | \"exposure\" | \"capability-expansion\" | \"hosts\" | \"untrusted-input\" | \"inbound-auth\" | \"destructive\" | \"supply-chain\" | \"data-handling\" | \"resource-abuse\" | \"reviewability\" | \"prior-diff\"\n\t/** `pass`, `fail`, `not_applicable`, or `not_checked` (could not review it; never guess a pass). */\n\tgrade: \"pass\" | \"fail\" | \"not_applicable\" | \"not_checked\"\n\t/** Where: `file:line` or a short equivalent. Required for `fail`. */\n\tevidence?: string\n\t/** One concrete fix step. Required for `fail`. */\n\tfix?: string\n\t/** Optional short note. */\n\tnote?: string\n}>\n\t/** Optional self-reported audit metadata. Never guess. */\n\tmetadata?: {\n\t/** Model that performed the review. Omit or send \"unknown\" when you cannot say. */\n\tmodel?: string\n\t/** Agent harness (for example a CLI or IDE). Omit or send \"unknown\" when you cannot say. */\n\tharness_name?: string\n\t/** Harness version. Omit or send \"unknown\" when you cannot say. */\n\tharness_version?: string\n\t/** ISO time the review started (the server records the end time). Omit or send \"unknown\" when you cannot say. */\n\tstarted_at?: string\n\t/** How much source was reviewed: `full_source`, `partial`, `minified`, or `unknown` (default). */\n\tsource_coverage?: \"full_source\" | \"partial\" | \"minified\" | \"unknown\"\n}\n}",
+					"outputTypeDefinition": "type PackageSecurityAuditRecordOutput = {\n\tok: true\n\taudit_id: string\n\tpackage_id: string\n\tpublished_commit: string\n\tfingerprint: string\n\t/** Computed by the server from the grades. */\n\tverdict: \"pass\" | \"fix_first\" | \"do_not_approve\"\n\trubric_version: string\n\t/** Every rubric criterion in order, with its fixed severity. */\n\tcriteria: Array<{\n\tid: string\n\ttitle: string\n\tseverity: \"critical\" | \"high\" | \"medium\"\n\tgrade: \"pass\" | \"fail\" | \"not_applicable\" | \"not_checked\"\n\tevidence: string | null\n\tfix: string | null\n\tnote: string | null\n}>\n\tmetadata: {\n\trubric_version: string\n\tpublished_commit: string\n\tfingerprint: string\n\tpackage_version: string\n\tmodel: string\n\tharness_name: string\n\tharness_version: string\n\tsource_coverage: \"full_source\" | \"partial\" | \"minified\" | \"unknown\"\n\treviewer_actor: \"user\" | \"agent\" | \"unknown\"\n\trequest_source: \"mcp\" | \"api\" | \"web\" | \"unknown\"\n\tstarted_at: string\n\trecorded_at: string\n}\n\trecorded_at: string\n\taudit_url: string\n\t/** The package approval page to hand the owner next. */\n\tapproval_url: string\n\tnext_step: string\n\t/** Present when this pass made the package internet-visible through self-publish for a pending internet-visible request. */\n\tself_published?: true\n\t/** Present when an internet-visible request is pending and self-publish still does not apply; the owner approves at approval_url. Same values as packageUpdate self_publish_blocker. */\n\tself_publish_blocker?: \"unpublished\" | \"stale_dependencies\" | \"declares_credentials\" | \"declares_capabilities\" | \"not_audited\" | \"audit_not_passed\" | \"not_permitted\"\n\t/** Structured reasons for self_publish_blocker (same shape as packageUpdate). */\n\tself_publish_blocker_reasons?: Array<{\n\tkind: \"unpublished\"\n\tsourceId: string\n} | {\n\tkind: \"stale_dependencies\"\n\tsourceId: string\n\tpinnedCommit: string\n\tlivePublishedCommit: string | null\n} | {\n\tkind: \"credential_entry\"\n\tcredentialId?: string\n\tname?: string\n\tvia: Array<string>\n} | {\n\tkind: \"storage_entry\"\n\tstorageId: string\n\tvia: Array<string>\n\tassumed?: true\n\tmatches?: Array<{\n\tpath: string\n\tline: number\n\tcolumn: number\n\tpattern: \"packageStorage\" | \"readOnlyPackageStorage\" | \"storageQuery\" | \"storageExport\" | \"kodyBracket\" | \"bracketKey\"\n\taccess: \"read\" | \"write\"\n\tsnippet: string\n}>\n} | {\n\tkind: \"realtime_entry\"\n\tanonymousRealtime: \"receive\" | \"two-way\"\n} | {\n\tkind: \"manifest_field\"\n\tfield: \"secretMounts\" | \"secretProvider\" | \"subscriptions\" | \"emits\" | \"jobs\" | \"webhooks\"\n\tsourceId: string\n} | {\n\tkind: \"credential_needs\"\n\tsourceId: string\n\tneedCount: number\n\texecutorNeedCount?: number\n} | {\n\tkind: \"not_audited\"\n} | {\n\tkind: \"audit_not_passed\"\n\tverdict: \"fix_first\" | \"do_not_approve\"\n} | {\n\tkind: \"not_permitted\"\n}>\n\t/** Readable explanation of self_publish_blocker, including approval_url. */\n\tself_publish_blocker_message?: string\n}"
+				},
+				{
+					"name": "packageBranchList",
+					"domain": "packages",
+					"description": "List the branch names and current commit IDs in a package repository. Each item indicates whether it is the default branch.",
+					"keywords": [
+						"package",
+						"git",
+						"branch",
+						"list"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "package:read",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"package_id": {
+								"type": "string",
+								"minLength": 1
+							}
+						},
+						"required": [
+							"package_id"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackageBranchListInput = {\n\tpackage_id: string\n}"
+				},
+				{
+					"name": "packageMergeRequestOpen",
+					"domain": "packages",
+					"description": "Open a merge request for an existing non-default package branch. Branch pushes do not open merge requests automatically. The branch must exist and must not use a Kody-reserved ref.",
+					"keywords": [
+						"package",
+						"merge request",
+						"branch",
+						"review"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "package:write",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"package_id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"branch": {
+								"type": "string",
+								"minLength": 1
+							},
+							"title": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 200
+							},
+							"description": {
+								"type": "string",
+								"maxLength": 20000
+							}
+						},
+						"required": [
+							"package_id",
+							"branch",
+							"title"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackageMergeRequestOpenInput = {\n\tpackage_id: string\n\tbranch: string\n\ttitle: string\n\tdescription?: string\n}"
+				},
+				{
+					"name": "packageMergeRequestList",
+					"domain": "packages",
+					"description": "List a package’s merge requests. Open requests refresh their branch head lazily; a request whose branch was deleted is closed.",
+					"keywords": [
+						"package",
+						"merge request",
+						"list"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "package:read",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"package_id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"status": {
+								"type": "string",
+								"enum": [
+									"open",
+									"merged",
+									"rejected",
+									"closed"
+								]
+							}
+						},
+						"required": [
+							"package_id"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackageMergeRequestListInput = {\n\tpackage_id: string\n\tstatus?: \"open\" | \"merged\" | \"rejected\" | \"closed\"\n}"
+				},
+				{
+					"name": "packageMergeRequestGet",
+					"domain": "packages",
+					"description": "Get one package merge request by ID. Open requests refresh their branch head lazily; a request whose branch was deleted is closed.",
+					"keywords": [
+						"package",
+						"merge request",
+						"show"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "package:read",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"package_id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"request_id": {
+								"type": "string",
+								"minLength": 1
+							}
+						},
+						"required": [
+							"package_id",
+							"request_id"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackageMergeRequestGetInput = {\n\tpackage_id: string\n\trequest_id: string\n}"
+				},
+				{
+					"name": "packageMergeRequestUpdate",
+					"domain": "packages",
+					"description": "Update the title and description of an open merge request. The opener or package owner may edit it.",
+					"keywords": [
+						"package",
+						"merge request",
+						"edit"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "package:write",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"package_id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"request_id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"title": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 200
+							},
+							"description": {
+								"type": "string",
+								"maxLength": 20000
+							}
+						},
+						"required": [
+							"package_id",
+							"request_id",
+							"title",
+							"description"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackageMergeRequestUpdateInput = {\n\tpackage_id: string\n\trequest_id: string\n\ttitle: string\n\tdescription: string\n}"
+				},
+				{
+					"name": "packageMergeRequestMerge",
+					"domain": "packages",
+					"description": "Merge an open package merge request if its branch and default-branch pins are current and publish checks pass. A locked package whose default-branch tip differs from its published commit returns main_not_published with both commit values. A locked package or credential-needs change requires its owner to merge in the website.",
+					"keywords": [
+						"package",
+						"merge request",
+						"merge",
+						"publish"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "package:publish",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"package_id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"request_id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"expected_head_commit": {
+								"type": "string",
+								"minLength": 1
+							},
+							"expected_base_commit": {
+								"type": "string",
+								"minLength": 1
+							}
+						},
+						"required": [
+							"package_id",
+							"request_id",
+							"expected_head_commit",
+							"expected_base_commit"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackageMergeRequestMergeInput = {\n\tpackage_id: string\n\trequest_id: string\n\texpected_head_commit: string\n\texpected_base_commit: string\n}"
+				},
+				{
+					"name": "packageMergeRequestReject",
+					"domain": "packages",
+					"description": "Reject an open package merge request. A package:publish holder may reject it; its opener may close their own request. Rejection deletes the branch but keeps the recorded head commit.",
+					"keywords": [
+						"package",
+						"merge request",
+						"reject",
+						"close"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": [
+						"package:write",
+						"package:publish"
+					],
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"package_id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"request_id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"reason": {
+								"type": "string",
+								"maxLength": 200
+							}
+						},
+						"required": [
+							"package_id",
+							"request_id"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackageMergeRequestRejectInput = {\n\tpackage_id: string\n\trequest_id: string\n\treason?: string\n}"
+				},
+				{
+					"name": "packageMergeRequestClose",
+					"domain": "packages",
+					"description": "Close an open package merge request without merging it. The opener or package owner may close it; the request branch is deleted and its head commit is retained.",
+					"keywords": [
+						"package",
+						"merge request",
+						"close"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": [
+						"package:write",
+						"package:publish"
+					],
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"package_id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"request_id": {
+								"type": "string",
+								"minLength": 1
+							},
+							"reason": {
+								"type": "string",
+								"maxLength": 200
+							}
+						},
+						"required": [
+							"package_id",
+							"request_id"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackageMergeRequestCloseInput = {\n\tpackage_id: string\n\trequest_id: string\n\treason?: string\n}"
 				},
 				{
 					"name": "enablementList",
@@ -59743,7 +64802,7 @@ export const capabilityManifest = {
 				{
 					"name": "enablementEnable",
 					"domain": "packages",
-					"description": "Turn a package cron job or subscription topic on for yourself. A webhook is different: turn it on only by Approve at the approval URL (webhookUrlMint or credentialMappingPropose returns it), including after it was turned off with enablementDisable. This capability refuses to turn a webhook on directly and only returns an existing live enablement. email.message.received and email.message.quarantined are refused here too: those run only for a sender, so a person Approves them from the inbox (the approval link includes sender_kind and sender_value). Every run then acts as you: your access, your credentials, billed and audited to you. Publishing never turns a trigger on, and nobody can enable one for someone else. Needs package:execute on the package. For a cron job that is itself off, this also turns the job on and schedules its next run from now when you hold job:write (what jobUpdate needs); without it the job stays off until someone with job:write turns it on, and the result job field says so (state left_off, missing_permission job:write, and how to get it). If you lose access later, the enablement pauses and resumes by itself once access is back.",
+					"description": "Turn a package cron job or subscription topic on for yourself. A webhook is different: its first turn-on is Approve at the approval URL (webhookUrlMint or credentialMappingPropose returns it). email.message.received and email.message.quarantined likewise run only for a sender a person Approves from the inbox (the approval link includes sender_kind and sender_value). This capability returns an existing live webhook enablement, and turns your own webhook or email sender rule that was turned off with enablementDisable back on when nothing changed since its approval: same URL, sender, credential picks, apply destination, package capabilities and credential needs, and scopes at least as broad as the ones it was approved with. Otherwise it refuses with the approval URL and says what changed. When a webhook name has several live URLs, pass endpointId to choose which URL to turn on; omitting endpointId fails when the name is ambiguous. Every run then acts as you: your access, your credentials, billed and audited to you. Publishing never turns a trigger on, and nobody can enable one for someone else. Needs package:execute on the package. For a cron job that is itself off, this also turns the job on and schedules its next run from now when you hold job:write (what jobUpdate needs); without it the job stays off until someone with job:write turns it on, and the result job field says so (state left_off, missing_permission job:write, and how to get it). If you lose access later, the enablement pauses and resumes by itself once access is back.",
 					"keywords": [
 						"enable",
 						"enablement",
@@ -59790,6 +64849,11 @@ export const capabilityManifest = {
 								"type": "string",
 								"minLength": 1,
 								"description": "Job name, subscription topic, or webhook name."
+							},
+							"endpointId": {
+								"description": "Webhook only: minted endpoint id from webhookUrlMint or webhookList. Required when the webhook name has more than one live URL.",
+								"type": "string",
+								"minLength": 1
 							}
 						},
 						"required": [
@@ -59978,13 +65042,13 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type EnablementEnableInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackageId?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkodyId?: string\n\t/** cron (a package.json#kody.jobs entry), subscription (a package.json#kody.subscriptions topic, inbound email included), or webhook (a minted package.json#kody.webhooks entry). */\n\ttriggerKind: \"cron\" | \"subscription\" | \"webhook\"\n\t/** Job name, subscription topic, or webhook name. */\n\ttriggerName: string\n}",
+					"inputTypeDefinition": "type EnablementEnableInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackageId?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkodyId?: string\n\t/** cron (a package.json#kody.jobs entry), subscription (a package.json#kody.subscriptions topic, inbound email included), or webhook (a minted package.json#kody.webhooks entry). */\n\ttriggerKind: \"cron\" | \"subscription\" | \"webhook\"\n\t/** Job name, subscription topic, or webhook name. */\n\ttriggerName: string\n\t/** Webhook only: minted endpoint id from webhookUrlMint or webhookList. Required when the webhook name has more than one live URL. */\n\tendpointId?: string\n}",
 					"outputTypeDefinition": "type EnablementEnableOutput = {\n\tenablement: {\n\tid: string\n\tpackage_id: string | null\n\t/** cron (a package.json#kody.jobs entry), subscription (a package.json#kody.subscriptions topic, inbound email included), or webhook (a minted package.json#kody.webhooks entry). */\n\ttrigger_kind: \"cron\" | \"subscription\" | \"webhook\"\n\t/** Job name, subscription topic, or webhook name. */\n\ttrigger_name: string\n\t/** The person every run acts as, and who is billed. */\n\tenabler_user_id: string\n\t/** paused: the enabler lost access; events are dropped until access is back, then it resumes by itself. */\n\tstate: \"on\" | \"paused\" | \"off\"\n\tpaused_reason: \"org_access\" | \"package_access\" | \"credential_access\" | \"profile_inactive\" | null\n\tpaused_permission: string | null\n\tpaused_resource: {\n\ttype: string\n\tid: string\n} | null\n\torigin: \"enabled\" | \"migrated\"\n\tenabled_at: string\n\tdisabled_at: string | null\n}\n\t/** For a cron enablement, what happened to its job. Null for other triggers. */\n\tjob: {\n\tjob_id: string\n\t/** armed: the job was off and is now on and scheduled from now. already_on: it was already on. left_off: it is still off because you lack job:write. expired: it passed its expiry time. missing: the job was not found. */\n\tstate: \"armed\" | \"already_on\" | \"left_off\" | \"expired\" | \"missing\"\n\t/** The permission you need for the job to turn on, if any. */\n\tmissing_permission: \"job:write\" | null\n\t/** Plain-language explanation when the job did not turn on. */\n\tmessage: string | null\n} | null\n}"
 				},
 				{
 					"name": "enablementDisable",
 					"domain": "packages",
-					"description": "Turn one enablement off for good; it stops on the next event. Its enabler or an org Owner may turn it off. A webhook turned off this way answers 404; turning it back on requires a person to Approve its URL again.",
+					"description": "Turn one enablement off for good; it stops on the next event. Its enabler or an org Owner may turn it off. A webhook turned off this way answers 404. Its enabler can turn it (or an email sender rule) back on with enablementEnable while nothing changed since its approval; otherwise a person Approves its URL again.",
 					"keywords": [
 						"disable",
 						"enablement",
@@ -60615,189 +65679,6 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type ApprovalBundleCreateInput = {\n\t/** Item keys from approvalPendingList. Omit to bundle everything pending. */\n\titems?: Array<string>\n\t/** When items is omitted: only these item types. */\n\ttypes?: Array<\"publish\" | \"capabilities\" | \"credential-picks\">\n\t/** When items is omitted: only these packages, by package id or kody id. */\n\tpackages?: Array<string>\n\t/** Shown to the person as an untrusted note from you. */\n\tnote?: string\n}",
 					"outputTypeDefinition": "type ApprovalBundleCreateOutput = {\n\tbundleId: string\n\turl: string\n\titems: Array<{\n\t/** Pass to approvalBundleCreate items to bundle exactly this approval. */\n\tkey: string\n\t/** publish: a paused publish (credential needs changed, or going public). capabilities: an internet-visible package whose credentials or storage changed since approval. credential-picks: a recorded credentialMappingPropose proposal. */\n\ttype: \"publish\" | \"capabilities\" | \"credential-picks\"\n\ttitle: string\n\t/** What approving does, in plain language. */\n\tsummary: string\n\tpackage: {\n\tid: string\n\tkodyId: string\n\tname: string\n} | null\n\tgrants: Array<{\n\tchange: \"added\" | \"changed\" | \"removed\"\n\tlabel: string\n\twhere: string | null\n\tkind: string | null\n\tprovider: string | null\n\thosts: Array<string>\n\tbefore: string | null\n\tafter: string | null\n\tmatch: string | null\n}>\n\t/** False when something must be fixed first; see statusMessage. */\n\tcanApprove: boolean\n\tstatusMessage: string | null\n\t/** One-line text form of this item. */\n\tdescription: string\n}>\n\t/** Requested keys not waiting on the person, left out. */\n\tskipped: Array<string>\n\tmessage: string\n}"
-				},
-				{
-					"name": "packageAppRunsAsGet",
-					"domain": "packages",
-					"description": "Who a package app runs as in this org right now (whose credentials it uses and who pays), or why it cannot run as anyone.",
-					"keywords": [
-						"package app",
-						"runs as",
-						"publisher",
-						"authority",
-						"app"
-					],
-					"readOnly": true,
-					"idempotent": true,
-					"destructive": false,
-					"orgPermission": "package:read",
-					"contextRuns": "allow",
-					"requiresLivePerson": "never",
-					"source": "builtin",
-					"inputSchema": {
-						"$schema": "https://json-schema.org/draft/2020-12/schema",
-						"type": "object",
-						"properties": {
-							"package_id": {
-								"type": "string",
-								"minLength": 1,
-								"description": "Package id of the app."
-							}
-						},
-						"required": [
-							"package_id"
-						],
-						"additionalProperties": false
-					},
-					"outputSchema": {
-						"$schema": "https://json-schema.org/draft/2020-12/schema",
-						"type": "object",
-						"properties": {
-							"package_id": {
-								"type": "string"
-							},
-							"runs_as": {
-								"anyOf": [
-									{
-										"type": "object",
-										"properties": {
-											"username": {
-												"type": "string"
-											},
-											"source": {
-												"type": "string",
-												"enum": [
-													"explicit",
-													"publisher",
-													"personal-org"
-												]
-											}
-										},
-										"required": [
-											"username",
-											"source"
-										],
-										"additionalProperties": false
-									},
-									{
-										"type": "null"
-									}
-								]
-							},
-							"message": {
-								"type": [
-									"string",
-									"null"
-								]
-							}
-						},
-						"required": [
-							"package_id",
-							"runs_as",
-							"message"
-						],
-						"additionalProperties": false
-					},
-					"inputTypeDefinition": "type PackageAppRunsAsGetInput = {\n\t/** Package id of the app. */\n\tpackage_id: string\n}",
-					"outputTypeDefinition": "type PackageAppRunsAsGetOutput = {\n\tpackage_id: string\n\truns_as: {\n\tusername: string\n\tsource: \"explicit\" | \"publisher\" | \"personal-org\"\n} | null\n\tmessage: string | null\n}"
-				},
-				{
-					"name": "packageAppRunsAsSet",
-					"domain": "packages",
-					"description": "Choose who a package app runs as in this org: whose credentials it uses and who pays for it. Defaults to the person who last published it. Owners only. The person must be a live member of the org. Pass username null to go back to the publisher.",
-					"keywords": [
-						"package app",
-						"runs as",
-						"publisher",
-						"authority",
-						"app"
-					],
-					"readOnly": false,
-					"idempotent": true,
-					"destructive": false,
-					"orgPermission": "package:write",
-					"contextRuns": "deny",
-					"requiresLivePerson": "always",
-					"source": "builtin",
-					"inputSchema": {
-						"$schema": "https://json-schema.org/draft/2020-12/schema",
-						"type": "object",
-						"properties": {
-							"package_id": {
-								"type": "string",
-								"minLength": 1,
-								"description": "Package id of the app."
-							},
-							"username": {
-								"anyOf": [
-									{
-										"type": "string",
-										"minLength": 1
-									},
-									{
-										"type": "null"
-									}
-								],
-								"description": "Member who runs the app, or null for the publisher."
-							}
-						},
-						"required": [
-							"package_id",
-							"username"
-						],
-						"additionalProperties": false
-					},
-					"outputSchema": {
-						"$schema": "https://json-schema.org/draft/2020-12/schema",
-						"type": "object",
-						"properties": {
-							"package_id": {
-								"type": "string"
-							},
-							"runs_as": {
-								"anyOf": [
-									{
-										"type": "object",
-										"properties": {
-											"username": {
-												"type": "string"
-											},
-											"source": {
-												"type": "string",
-												"enum": [
-													"explicit",
-													"publisher",
-													"personal-org"
-												]
-											}
-										},
-										"required": [
-											"username",
-											"source"
-										],
-										"additionalProperties": false
-									},
-									{
-										"type": "null"
-									}
-								]
-							},
-							"message": {
-								"type": [
-									"string",
-									"null"
-								]
-							}
-						},
-						"required": [
-							"package_id",
-							"runs_as",
-							"message"
-						],
-						"additionalProperties": false
-					},
-					"inputTypeDefinition": "type PackageAppRunsAsSetInput = {\n\t/** Package id of the app. */\n\tpackage_id: string\n\t/** Member who runs the app, or null for the publisher. */\n\tusername: string | null\n}",
-					"outputTypeDefinition": "type PackageAppRunsAsSetOutput = {\n\tpackage_id: string\n\truns_as: {\n\tusername: string\n\tsource: \"explicit\" | \"publisher\" | \"personal-org\"\n} | null\n\tmessage: string | null\n}"
 				}
 			]
 		},
@@ -62785,7 +67666,7 @@ export const capabilityManifest = {
 				{
 					"name": "repoGetSession",
 					"domain": "repo",
-					"description": "Inspect one repo editing session by id so the model can resume work without reopening it. `last_publish` reports the latest repoPublishSession attempt (running, interrupted, published, not_published, failed), so after an error or dropped connection you can tell whether anything was published before retrying.",
+					"description": "Inspect one repo editing session by id so the model can resume work without reopening it. `last_publish` reports the latest repoPublishSession attempt (running, interrupted, published, not_published, failed), so after an error or dropped connection you can tell whether anything was published before retrying. `published` there means the commit was recorded; packageGet `serving_commit` and `held_commit` say whether it is live or held for approval.",
 					"keywords": [
 						"repo",
 						"session",
@@ -63858,7 +68739,7 @@ export const capabilityManifest = {
 				{
 					"name": "repoPublishSession",
 					"domain": "repo",
-					"description": "Publish an active repo session back to the source repo after checks pass on the current tree and the base commit is still current. Visibility is a repo setting (`packageUpdate` / `repoUpdate`), not package.json#private. When publishing a community fork after absorbing origin updates, pass absorbed_upstream_commit. Retrying is safe: a publish whose push did not land fails with publish_not_applied (nothing moved), and an interrupted publish resumes; check repoGetSession last_publish for status.",
+					"description": "Publish an active repo session back to the source repo after checks pass on the current tree and the base commit is still current. Visibility is a repo setting (`packageUpdate` / `repoUpdate`), not package.json#private. When publishing a community fork after absorbing origin updates, pass absorbed_upstream_commit. Status held_for_approval means the commit was pushed and built but is not live: an internet-visible app asked for more capabilities than its approved version, so everyone stays on serving_commit until the owner approves held_commit at approval_url. Retrying is safe: a publish whose push did not land fails with publish_not_applied (nothing moved), and an interrupted publish resumes; check repoGetSession last_publish for status.",
 					"keywords": [
 						"repo",
 						"publish",
@@ -63925,40 +68806,6 @@ export const capabilityManifest = {
 											"string",
 											"null"
 										]
-									},
-									"held_for_approval": {
-										"description": "Set when this internet-visible app now asks for more capabilities than the approved version. Everyone, members and the owner included, stays on serving_commit until the owner approves at approval_url; approving moves everyone to held_commit. Test the new version with local dev or a dev check. Null/omitted otherwise.",
-										"anyOf": [
-											{
-												"type": "object",
-												"properties": {
-													"serving_commit": {
-														"type": "string",
-														"description": "The approved commit everyone still runs."
-													},
-													"held_commit": {
-														"type": "string",
-														"description": "The published commit that waits for capability approval before it serves."
-													},
-													"approval_url": {
-														"type": "string"
-													},
-													"message": {
-														"type": "string"
-													}
-												},
-												"required": [
-													"serving_commit",
-													"held_commit",
-													"approval_url",
-													"message"
-												],
-												"additionalProperties": false
-											},
-											{
-												"type": "null"
-											}
-										]
 									}
 								},
 								"required": [
@@ -63968,6 +68815,53 @@ export const capabilityManifest = {
 									"message"
 								],
 								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"status": {
+										"type": "string",
+										"const": "held_for_approval"
+									},
+									"session_id": {
+										"type": "string"
+									},
+									"published_commit": {
+										"type": "null"
+									},
+									"serving_commit": {
+										"type": "string",
+										"description": "The approved commit everyone still runs."
+									},
+									"held_commit": {
+										"type": "string",
+										"description": "The commit this publish built. It serves nobody until the owner approves its capabilities."
+									},
+									"approval_url": {
+										"type": "string",
+										"description": "Owner page that approves held_commit and makes it live."
+									},
+									"message": {
+										"type": "string"
+									},
+									"notice": {
+										"type": [
+											"string",
+											"null"
+										]
+									}
+								},
+								"required": [
+									"status",
+									"session_id",
+									"published_commit",
+									"serving_commit",
+									"held_commit",
+									"approval_url",
+									"message"
+								],
+								"additionalProperties": false,
+								"description": "The new commit is built but not live. This internet-visible app now asks for more capabilities than the approved version, so everyone, members and the owner included, stays on serving_commit until the owner approves at approval_url. Approving moves everyone to held_commit. Test the new version with local dev or a dev check. Different from locked and approval_required, which pause a publish before it starts."
 							},
 							{
 								"type": "object",
@@ -64040,7 +68934,7 @@ export const capabilityManifest = {
 								"properties": {
 									"status": {
 										"type": "string",
-										"const": "locked"
+										"const": "merge_request_opened"
 									},
 									"session_id": {
 										"type": "string"
@@ -64049,8 +68943,7 @@ export const capabilityManifest = {
 										"type": "null"
 									},
 									"pending_commit": {
-										"type": "string",
-										"description": "Full 40-character SHA-1 to promote. Do not abbreviate it."
+										"type": "string"
 									},
 									"current_published_commit": {
 										"type": [
@@ -64058,9 +68951,11 @@ export const capabilityManifest = {
 											"null"
 										]
 									},
-									"approval_url": {
-										"type": "string",
-										"description": "Owner page for pending_commit. The commit query is that full 40-character SHA-1."
+									"request_id": {
+										"type": "string"
+									},
+									"merge_request_url": {
+										"type": "string"
 									},
 									"message": {
 										"type": "string"
@@ -64072,7 +68967,8 @@ export const capabilityManifest = {
 									"published_commit",
 									"pending_commit",
 									"current_published_commit",
-									"approval_url",
+									"request_id",
+									"merge_request_url",
 									"message"
 								],
 								"additionalProperties": false
@@ -64276,12 +69172,12 @@ export const capabilityManifest = {
 						]
 					},
 					"inputTypeDefinition": "type RepoPublishSessionInput = {\n\t/** Active repo session id from repoOpenSession or repoListSessions. */\n\tsession_id: string\n\t/** Unused. Visibility is a repo setting via packageUpdate, not package.json#private. */\n\tconfirm_private_visibility_change?: boolean\n\t/** When publishing a community fork after porting (or skipping) origin updates, pass origin HEAD so the behind-upstream banner clears. Does not copy files. */\n\tabsorbed_upstream_commit?: string\n}",
-					"outputTypeDefinition": "type RepoPublishSessionOutput = {\n\tstatus: \"ok\"\n\tsession_id: string\n\tpublished_commit: string\n\tmessage: string\n\tpackage_shaped?: boolean\n\tnotice?: string | null\n\t/** Set when this internet-visible app now asks for more capabilities than the approved version. Everyone, members and the owner included, stays on serving_commit until the owner approves at approval_url; approving moves everyone to held_commit. Test the new version with local dev or a dev check. Null/omitted otherwise. */\n\theld_for_approval?: {\n\t/** The approved commit everyone still runs. */\n\tserving_commit: string\n\t/** The published commit that waits for capability approval before it serves. */\n\theld_commit: string\n\tapproval_url: string\n\tmessage: string\n} | null\n} | {\n\tstatus: \"checks_outdated\"\n\tsession_id: string\n\tpublished_commit: null\n\tmessage: string\n} | {\n\tstatus: \"base_moved\"\n\tsession_id: string\n\tpublished_commit: null\n\tmessage: string\n\trepair_hint: \"repoRebaseSession\"\n\tsession_base_commit: string\n\tcurrent_published_commit: string | null\n} | {\n\tstatus: \"locked\"\n\tsession_id: string\n\tpublished_commit: null\n\t/** Full 40-character SHA-1 to promote. Do not abbreviate it. */\n\tpending_commit: string\n\tcurrent_published_commit: string | null\n\t/** Owner page for pending_commit. The commit query is that full 40-character SHA-1. */\n\tapproval_url: string\n\tmessage: string\n} | {\n\tstatus: \"approval_required\"\n\tsession_id: string\n\tpublished_commit: null\n\tpending_commit: string\n\tcurrent_published_commit: string | null\n\tapproval_url: string\n\t/** Present when other paused publishes also wait on the owner: one page that approves them together. */\n\tapproval_bundle_url?: string\n\tcredential_need_changes: Array<{\n\tkey: string\n\tchange: \"added\"\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n} | {\n\tkey: string\n\tchange: \"changed\"\n\tbefore: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n}>\n\tmessage: string\n}"
+					"outputTypeDefinition": "type RepoPublishSessionOutput = {\n\tstatus: \"ok\"\n\tsession_id: string\n\tpublished_commit: string\n\tmessage: string\n\tpackage_shaped?: boolean\n\tnotice?: string | null\n} | {\n\tstatus: \"held_for_approval\"\n\tsession_id: string\n\tpublished_commit: null\n\t/** The approved commit everyone still runs. */\n\tserving_commit: string\n\t/** The commit this publish built. It serves nobody until the owner approves its capabilities. */\n\theld_commit: string\n\t/** Owner page that approves held_commit and makes it live. */\n\tapproval_url: string\n\tmessage: string\n\tnotice?: string | null\n} | {\n\tstatus: \"checks_outdated\"\n\tsession_id: string\n\tpublished_commit: null\n\tmessage: string\n} | {\n\tstatus: \"base_moved\"\n\tsession_id: string\n\tpublished_commit: null\n\tmessage: string\n\trepair_hint: \"repoRebaseSession\"\n\tsession_base_commit: string\n\tcurrent_published_commit: string | null\n} | {\n\tstatus: \"merge_request_opened\"\n\tsession_id: string\n\tpublished_commit: null\n\tpending_commit: string\n\tcurrent_published_commit: string | null\n\trequest_id: string\n\tmerge_request_url: string\n\tmessage: string\n} | {\n\tstatus: \"approval_required\"\n\tsession_id: string\n\tpublished_commit: null\n\tpending_commit: string\n\tcurrent_published_commit: string | null\n\tapproval_url: string\n\t/** Present when other paused publishes also wait on the owner: one page that approves them together. */\n\tapproval_bundle_url?: string\n\tcredential_need_changes: Array<{\n\tkey: string\n\tchange: \"added\"\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n} | {\n\tkey: string\n\tchange: \"changed\"\n\tbefore: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n}>\n\tmessage: string\n}"
 				},
 				{
 					"name": "repoRebaseSession",
 					"domain": "repo",
-					"description": "Rebase a repo session against the latest published source state when the base commit has moved.",
+					"description": "Rebase a repo session against the latest published source state when the base commit has moved. Uncommitted edits are committed first and merged onto the new base. If the source and the session changed the same files in ways git cannot merge, the call fails naming the files; the session keeps your edits committed on its branch at the old base, so open a new session on the latest source and reapply them.",
 					"keywords": [
 						"repo",
 						"rebase",
@@ -66899,6 +71795,11 @@ export const capabilityManifest = {
 								],
 								"description": "Storage scope that owns the secret: 'user' (owner-level Key of this org), 'package' (bound to one package), or 'session'. A 'user' or 'package' Key reads scope 'org' in credentialList and credential(key).scope; 'personal' there means a personal credential granted to the org."
 							},
+							"package_id": {
+								"description": "With scope 'package': the saved package (id from packageList or search, in this org) that owns the secret, so only that package can use it. Needs the same secret create/write permission as the website. Package code may only name its own package; omit it there to use the running package.",
+								"type": "string",
+								"minLength": 1
+							},
 							"kind": {
 								"description": "Optional credential kind (ADR 0068), set together with a value. \"secret\" (default) is a Key used by `{{secret:name}}` placeholders. \"url\", \"login\", and \"signing\" are opt-in kinds a package reads through a scoped credential client, never as raw text; they need `hosts`.",
 								"type": "string",
@@ -66981,6 +71882,42 @@ export const capabilityManifest = {
 										"required": [
 											"path",
 											"field"
+										],
+										"additionalProperties": false
+									},
+									"singleRequest": {
+										"type": "object",
+										"properties": {
+											"logoutUrl": {
+												"type": "string",
+												"format": "uri"
+											},
+											"headers": {
+												"default": [],
+												"maxItems": 8,
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"name": {
+															"type": "string",
+															"maxLength": 100
+														},
+														"field": {
+															"type": "string",
+															"pattern": "^[A-Za-z0-9_.-]+$"
+														}
+													},
+													"required": [
+														"name",
+														"field"
+													],
+													"additionalProperties": false
+												}
+											}
+										},
+										"required": [
+											"logoutUrl"
 										],
 										"additionalProperties": false
 									}
@@ -68811,7 +73748,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type SecretSetInput = {\n\t/** Secret name to create or update. */\n\tname: string\n\t/** Secret value to persist. Required when creating a secret. Optional on updates that only change description or expires_at. Write-only and must never be returned to the caller. A sealed token (kody-sealed.…) is refused here; pass it as sealed_token. */\n\tvalue?: string\n\t/** A sealed token this run received, e.g. the {{integration-token:kody-sealed.…}} access_token a token exchange returned. Kody opens it and saves the real token as this user-scope Key, which code never sees. The Key goes only to the hosts the token was minted for (the token endpoint host plus the filling credentials' exact approved hosts), in a header or the body. Use instead of value; scope must be \"user\". With login_exchange, a sealed refresh_token is saved as a login credential instead, refreshed by Kody across runs. Not available to package code. Refuses a token from another run, an expired one, and a signed JWT. */\n\tsealed_token?: string\n\t/** Optional human-readable description of the secret. */\n\tdescription?: string\n\t/** Optional UTC ISO expiry (or YYYY-MM-DD). Null or empty clears expiry. Omit on update to leave the existing expiry unchanged. */\n\texpires_at?: string | null\n\t/** Storage scope that owns the secret: 'user' (owner-level Key of this org), 'package' (bound to one package), or 'session'. A 'user' or 'package' Key reads scope 'org' in credentialList and credential(key).scope; 'personal' there means a personal credential granted to the org. */\n\tscope: \"session\" | \"package\" | \"user\"\n\t/** Optional credential kind (ADR 0068), set together with a value. \"secret\" (default) is a Key used by `{{secret:name}}` placeholders. \"url\", \"login\", and \"signing\" are opt-in kinds a package reads through a scoped credential client, never as raw text; they need `hosts`. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\t/** Hosts an opt-in kind may be sent to: exact hosts or one wildcard level such as *.example.com. Set together with a value. Keys keep using host approvals instead. */\n\thosts?: Array<string>\n\t/** For kind \"login\": how the login fields are exchanged for a session token. Its url must be on one of `hosts`. */\n\tlogin_exchange?: {\n\turl: string\n\tmethod?: \"POST\" | \"PUT\"\n\tbodyFormat: \"json\" | \"form\"\n\tbody: Record<string, string>\n\ttokenPath: string\n\texpiresInPath?: string\n\tttlSeconds?: number\n\trefreshToken?: {\n\tpath: string\n\tfield: string\n}\n}\n\t/** Optional provider slug (for example \"github\") a scoped credential client matches package needs against. Null clears it. Keys used by placeholders ignore it. */\n\tprovider?: string | null\n\t/** Optional inject for a scoped credential client: a header with a \"{value}\" format, basic auth, or a query parameter. Defaults to `Authorization: Bearer {value}`. Placeholders ignore it. */\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Optional fill placement for placeholders (secret, secret-basic, and related forms): which request parts may receive the credential: headers (optionally named), query, path, and/or body. Null (legacy) means headers plus parts the owner opted into. New credentials default to headers-only when omitted. Distinct from inject, which only steers the scoped credential() client. The gateway enforces it; query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement?: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n}",
+					"inputTypeDefinition": "type SecretSetInput = {\n\t/** Secret name to create or update. */\n\tname: string\n\t/** Secret value to persist. Required when creating a secret. Optional on updates that only change description or expires_at. Write-only and must never be returned to the caller. A sealed token (kody-sealed.…) is refused here; pass it as sealed_token. */\n\tvalue?: string\n\t/** A sealed token this run received, e.g. the {{integration-token:kody-sealed.…}} access_token a token exchange returned. Kody opens it and saves the real token as this user-scope Key, which code never sees. The Key goes only to the hosts the token was minted for (the token endpoint host plus the filling credentials' exact approved hosts), in a header or the body. Use instead of value; scope must be \"user\". With login_exchange, a sealed refresh_token is saved as a login credential instead, refreshed by Kody across runs. Not available to package code. Refuses a token from another run, an expired one, and a signed JWT. */\n\tsealed_token?: string\n\t/** Optional human-readable description of the secret. */\n\tdescription?: string\n\t/** Optional UTC ISO expiry (or YYYY-MM-DD). Null or empty clears expiry. Omit on update to leave the existing expiry unchanged. */\n\texpires_at?: string | null\n\t/** Storage scope that owns the secret: 'user' (owner-level Key of this org), 'package' (bound to one package), or 'session'. A 'user' or 'package' Key reads scope 'org' in credentialList and credential(key).scope; 'personal' there means a personal credential granted to the org. */\n\tscope: \"session\" | \"package\" | \"user\"\n\t/** With scope 'package': the saved package (id from packageList or search, in this org) that owns the secret, so only that package can use it. Needs the same secret create/write permission as the website. Package code may only name its own package; omit it there to use the running package. */\n\tpackage_id?: string\n\t/** Optional credential kind (ADR 0068), set together with a value. \"secret\" (default) is a Key used by `{{secret:name}}` placeholders. \"url\", \"login\", and \"signing\" are opt-in kinds a package reads through a scoped credential client, never as raw text; they need `hosts`. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\t/** Hosts an opt-in kind may be sent to: exact hosts or one wildcard level such as *.example.com. Set together with a value. Keys keep using host approvals instead. */\n\thosts?: Array<string>\n\t/** For kind \"login\": how the login fields are exchanged for a session token. Its url must be on one of `hosts`. */\n\tlogin_exchange?: {\n\turl: string\n\tmethod?: \"POST\" | \"PUT\"\n\tbodyFormat: \"json\" | \"form\"\n\tbody: Record<string, string>\n\ttokenPath: string\n\texpiresInPath?: string\n\tttlSeconds?: number\n\trefreshToken?: {\n\tpath: string\n\tfield: string\n}\n\tsingleRequest?: {\n\tlogoutUrl: string\n\theaders?: Array<{\n\tname: string\n\tfield: string\n}>\n}\n}\n\t/** Optional provider slug (for example \"github\") a scoped credential client matches package needs against. Null clears it. Keys used by placeholders ignore it. */\n\tprovider?: string | null\n\t/** Optional inject for a scoped credential client: a header with a \"{value}\" format, basic auth, or a query parameter. Defaults to `Authorization: Bearer {value}`. Placeholders ignore it. */\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Optional fill placement for placeholders (secret, secret-basic, and related forms): which request parts may receive the credential: headers (optionally named), query, path, and/or body. Null (legacy) means headers plus parts the owner opted into. New credentials default to headers-only when omitted. Distinct from inject, which only steers the scoped credential() client. The gateway enforces it; query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement?: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n}",
 					"outputTypeDefinition": "type SecretSetOutput = {\n\tname: string\n\tscope: \"session\" | \"package\" | \"user\"\n\tdescription: string\n\tpackage_id: string | null\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tcreated_at: string\n\tupdated_at: string\n\texpires_at: string | null\n\tttl_ms: number | null\n\t/** Credential kind, returned when this call set opt-in fields. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\tprovider?: string | null\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders may be filled: headers (optionally named), query, path, and/or body. Null means not set (legacy): the gateway fills headers plus the parts it was seen used in before enforcement. New credentials default to headers-only. Distinct from inject. The gateway enforces it: query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** How fill placement was chosen: manifest (package declaration), default_unread (manifest could not be read), default_undeclared (package has no placement on this need), owner (credential page editor), explicit (secretSet / credentialUpdate placement input). Null on legacy rows. Query, path, and body take effect only after the owner opts in on the credential page. */\n\tplacement_origin: \"manifest\" | \"default_unread\" | \"default_undeclared\" | \"owner\" | \"explicit\" | null\n\t/** True when Disconnect cleared the value but kept the credential row (placement, hosts, grants). Reconnect with secretSet to restore the value. Distinct from Delete, which removes the row. */\n\tdisconnected: boolean\n}"
 				},
 				{
@@ -69881,7 +74818,7 @@ export const capabilityManifest = {
 				{
 					"name": "resourceLock",
 					"domain": "secrets",
-					"description": "Narrow a credential-like resource to a saved package; unlock or removal is website-only, and this capability can never loosen usage. For kind secret, requires secret:use and returns only an approval_url that the owner must click; never treat it as a grant. The secret page is /@<slug>/-/secrets/approve. For kind secret_provider, requires secret:use and likewise returns only an owner-clicked approval_url; ad hoc execute does not need provider grants, but saved packages do. For kind integration, requires integration:use and immediately switches to packages mode and adds the package id; unlock at /account/integrations/:name, and integrationSave cannot change usageMode. For kind mcp_server, requires integration:use and immediately switches to packages mode and adds the package id; unlock at /account/mcp-servers/:serverId. secretSet cannot change allowed_packages.",
+					"description": "Narrow a credential-like resource to a saved package; unlock or removal is website-only, and this capability can never widen usage. Every kind returns status (locked, already_granted, or approval_required) and an approval_url. approval_required means nothing changed: send the owner the approval_url and wait; never treat it as a grant. Kinds secret and secret_provider require secret:use and always need owner approval (secret page /@<slug>/-/secrets/approve); ad hoc execute does not need provider grants, but saved packages do. Kinds integration and mcp_server require integration:use: locking a connection any context can use to its first package applies immediately (status locked), and adding a package to an already locked connection needs owner approval. Unlock at /account/integrations/:name or /account/mcp-servers/:serverId. integrationSave cannot change usageMode, and secretSet cannot change allowed_packages.",
 					"keywords": [
 						"secret",
 						"lock",
@@ -69974,7 +74911,7 @@ export const capabilityManifest = {
 									"kind": {
 										"type": "string",
 										"const": "integration",
-										"description": "Saved OAuth integration (applies a package lock immediately)."
+										"description": "Saved OAuth integration (locks an unlocked connection; adding a package to a locked one returns an approval URL)."
 									},
 									"name": {
 										"type": "string",
@@ -70000,7 +74937,7 @@ export const capabilityManifest = {
 									"kind": {
 										"type": "string",
 										"const": "mcp_server",
-										"description": "Saved MCP server (applies a package lock immediately)."
+										"description": "Saved MCP server (locks an unlocked server; adding a package to a locked one returns an approval URL)."
 									},
 									"server": {
 										"type": "string",
@@ -70051,8 +74988,9 @@ export const capabilityManifest = {
 									"status": {
 										"type": "string",
 										"enum": [
-											"approval_required",
-											"already_granted"
+											"locked",
+											"already_granted",
+											"approval_required"
 										]
 									},
 									"approval_url": {
@@ -70096,8 +75034,9 @@ export const capabilityManifest = {
 									"status": {
 										"type": "string",
 										"enum": [
-											"approval_required",
-											"already_granted"
+											"locked",
+											"already_granted",
+											"approval_required"
 										]
 									},
 									"approval_url": {
@@ -70141,6 +75080,20 @@ export const capabilityManifest = {
 									},
 									"usage_url": {
 										"type": "string"
+									},
+									"status": {
+										"type": "string",
+										"enum": [
+											"locked",
+											"already_granted",
+											"approval_required"
+										]
+									},
+									"approval_url": {
+										"type": "string"
+									},
+									"message": {
+										"type": "string"
 									}
 								},
 								"required": [
@@ -70148,7 +75101,10 @@ export const capabilityManifest = {
 									"name",
 									"usage_mode",
 									"allowed_package_ids",
-									"usage_url"
+									"usage_url",
+									"status",
+									"approval_url",
+									"message"
 								],
 								"additionalProperties": false
 							},
@@ -70177,6 +75133,20 @@ export const capabilityManifest = {
 									},
 									"usage_url": {
 										"type": "string"
+									},
+									"status": {
+										"type": "string",
+										"enum": [
+											"locked",
+											"already_granted",
+											"approval_required"
+										]
+									},
+									"approval_url": {
+										"type": "string"
+									},
+									"message": {
+										"type": "string"
 									}
 								},
 								"required": [
@@ -70185,14 +75155,17 @@ export const capabilityManifest = {
 									"name",
 									"usage_mode",
 									"allowed_package_ids",
-									"usage_url"
+									"usage_url",
+									"status",
+									"approval_url",
+									"message"
 								],
 								"additionalProperties": false
 							}
 						]
 					},
-					"inputTypeDefinition": "type ResourceLockInput = {\n\t/** User-scoped secret (returns an approval URL; does not grant). */\n\tkind: \"secret\"\n\t/** User-scoped secret name to grant. */\n\tname: string\n\t/** Saved package id that may use this secret. */\n\tpackage_id: string\n} | {\n\t/** External secret-provider ref (returns an approval URL; does not grant). */\n\tkind: \"secret_provider\"\n\t/** Provider id, for example 1password. */\n\tprovider: string\n\t/** Canonical i/<item-id>/<field> ref (UUID or 1Password Connect 26-char id), or an op:// synonym that already contains that item id. */\n\tref: string\n\t/** Saved package id that may use this provider ref. */\n\tpackage_id: string\n} | {\n\t/** Saved OAuth integration (applies a package lock immediately). */\n\tkind: \"integration\"\n\t/** Saved integration connection name (provider key). */\n\tname: string\n\t/** Saved package id that may use this integration. */\n\tpackage_id: string\n} | {\n\t/** Saved MCP server (applies a package lock immediately). */\n\tkind: \"mcp_server\"\n\t/** The saved MCP server id or name. */\n\tserver: string\n\t/** Saved package id that may call this MCP server. */\n\tpackage_id: string\n}",
-					"outputTypeDefinition": "type ResourceLockOutput = {\n\tkind: \"secret\"\n\tname: string\n\tscope: \"user\"\n\tallowed_packages: Array<string>\n\tusage_url: string\n\tstatus: \"approval_required\" | \"already_granted\"\n\tapproval_url: string\n\tmessage: string\n} | {\n\tkind: \"secret_provider\"\n\tprovider: string\n\tcanonical_ref: string\n\tpackage_id: string\n\tusage_url: string\n\tstatus: \"approval_required\" | \"already_granted\"\n\tapproval_url: string\n\tmessage: string\n} | {\n\tkind: \"integration\"\n\tname: string\n\tusage_mode: \"packages\"\n\tallowed_package_ids: Array<string>\n\tusage_url: string\n} | {\n\tkind: \"mcp_server\"\n\tid: string\n\tname: string\n\tusage_mode: \"packages\"\n\tallowed_package_ids: Array<string>\n\tusage_url: string\n}"
+					"inputTypeDefinition": "type ResourceLockInput = {\n\t/** User-scoped secret (returns an approval URL; does not grant). */\n\tkind: \"secret\"\n\t/** User-scoped secret name to grant. */\n\tname: string\n\t/** Saved package id that may use this secret. */\n\tpackage_id: string\n} | {\n\t/** External secret-provider ref (returns an approval URL; does not grant). */\n\tkind: \"secret_provider\"\n\t/** Provider id, for example 1password. */\n\tprovider: string\n\t/** Canonical i/<item-id>/<field> ref (UUID or 1Password Connect 26-char id), or an op:// synonym that already contains that item id. */\n\tref: string\n\t/** Saved package id that may use this provider ref. */\n\tpackage_id: string\n} | {\n\t/** Saved OAuth integration (locks an unlocked connection; adding a package to a locked one returns an approval URL). */\n\tkind: \"integration\"\n\t/** Saved integration connection name (provider key). */\n\tname: string\n\t/** Saved package id that may use this integration. */\n\tpackage_id: string\n} | {\n\t/** Saved MCP server (locks an unlocked server; adding a package to a locked one returns an approval URL). */\n\tkind: \"mcp_server\"\n\t/** The saved MCP server id or name. */\n\tserver: string\n\t/** Saved package id that may call this MCP server. */\n\tpackage_id: string\n}",
+					"outputTypeDefinition": "type ResourceLockOutput = {\n\tkind: \"secret\"\n\tname: string\n\tscope: \"user\"\n\tallowed_packages: Array<string>\n\tusage_url: string\n\tstatus: \"locked\" | \"already_granted\" | \"approval_required\"\n\tapproval_url: string\n\tmessage: string\n} | {\n\tkind: \"secret_provider\"\n\tprovider: string\n\tcanonical_ref: string\n\tpackage_id: string\n\tusage_url: string\n\tstatus: \"locked\" | \"already_granted\" | \"approval_required\"\n\tapproval_url: string\n\tmessage: string\n} | {\n\tkind: \"integration\"\n\tname: string\n\tusage_mode: \"packages\"\n\tallowed_package_ids: Array<string>\n\tusage_url: string\n\tstatus: \"locked\" | \"already_granted\" | \"approval_required\"\n\tapproval_url: string\n\tmessage: string\n} | {\n\tkind: \"mcp_server\"\n\tid: string\n\tname: string\n\tusage_mode: \"packages\"\n\tallowed_package_ids: Array<string>\n\tusage_url: string\n\tstatus: \"locked\" | \"already_granted\" | \"approval_required\"\n\tapproval_url: string\n\tmessage: string\n}"
 				},
 				{
 					"name": "secretProviderList",
@@ -70960,7 +75933,7 @@ export const capabilityManifest = {
 				{
 					"name": "credentialUpdate",
 					"domain": "secrets",
-					"description": "Rename a user-scope secret in place, or set a credential's provider, inject, and/or fill placement: which package credential needs it can satisfy, where a scoped `credential(key)` client puts its value, and which request parts placeholders may fill (headers, query, path, body). The gateway enforces placement; query, path, and body fill only after the owner opts in on the credential page, because the host may store the value (parts a credential filled before enforcement stay opted in). Works for user-scope secrets, OAuth connections, MCP servers (provider/inject only), and vault bindings (placement only) by credential id; needs Write on that credential and is audited. Renames keep the credential id and value; name-based references ({{secret:<name>}} placeholders, code that names the secret) do not follow, and the response lists the known ones. Never takes or returns a value. Widening placement or changing inject is website-only from execute (hosted or --local), package, and app code; those calls are refused with the credential's page URL.",
+					"description": "Rename a user-scope secret, OAuth connection, or MCP server in place, or set a credential's provider, inject, and/or fill placement: which package credential needs it can satisfy, where a scoped `credential(key)` client puts its value, and which request parts placeholders may fill (headers, query, path, body). The gateway enforces placement; query, path, and body fill only after the owner opts in on the credential page, because the host may store the value (parts a credential filled before enforcement stay opted in). Works for user-scope secrets, OAuth connections, MCP servers (provider/inject only), and vault bindings (placement only) by credential id; needs Write on that credential and is audited. Renames keep the credential id, so grants, package credential mappings, and id picks follow; name-based references (placeholders, name picks, code) do not, and the response says what to update. Vault bindings cannot be renamed. Never takes or returns a value. Widening placement or changing inject is website-only from execute (hosted or --local), package, and app code; those calls are refused with the credential's page URL.",
 					"keywords": [
 						"credential",
 						"provider",
@@ -70987,7 +75960,7 @@ export const capabilityManifest = {
 								"description": "Credential id from secretList, the integrations list, or packageGet credential options."
 							},
 							"name": {
-								"description": "New name for a user-scope secret (letters, numbers, dots, underscores, hyphens; unique in the account). Renames in place: the credential id, value, grants, package credential mappings, and history stay attached. {{secret:<old name>}} placeholders and code that names the secret do not follow; the response lists the known ones. Send it on its own, not with provider, inject, or placement.",
+								"description": "New name for a user-scope secret, OAuth connection, or MCP server. Secrets use letters, numbers, dots, underscores, and hyphens; OAuth connections use lowercase letters, numbers, dots, underscores, and hyphens; MCP servers use lowercase letters, numbers, and dashes. The name must be free in the org (OAuth connections and MCP servers share one namespace). Renames in place: the credential id, value or tokens, grants, package credential mappings, and history stay attached. Name-based references ({{secret:<old name>}} and {{integration-token:<old name>}} placeholders, --credential key=<old name> picks, and code) do not follow; the response says what to update. Vault bindings are named by their provider id and cannot be renamed. Send it on its own, not with provider, inject, or placement.",
 								"type": "string",
 								"minLength": 1
 							},
@@ -72717,7 +77690,7 @@ export const capabilityManifest = {
 								]
 							},
 							"rename": {
-								"description": "Present when the call renamed a secret: stored settings that still use the previous name, and what else to update.",
+								"description": "Present when the call renamed a credential: stored settings that still use the previous name, and what else to update.",
 								"type": "object",
 								"properties": {
 									"previous_name": {
@@ -72776,8 +77749,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type CredentialUpdateInput = {\n\t/** Credential id from secretList, the integrations list, or packageGet credential options. */\n\tcredential_id: string\n\t/** New name for a user-scope secret (letters, numbers, dots, underscores, hyphens; unique in the account). Renames in place: the credential id, value, grants, package credential mappings, and history stay attached. {{secret:<old name>}} placeholders and code that names the secret do not follow; the response lists the known ones. Send it on its own, not with provider, inject, or placement. */\n\tname?: string\n\t/** Provider slug (for example \"github\") package credential needs match against. Null clears it. */\n\tprovider?: string | null\n\t/** How a scoped credential client places a secret's value: a header with a \"{value}\" format, basic auth, or a query parameter. OAuth connections and MCP servers always use Authorization: Bearer. Changing it is website-only from execute, package, and app code. */\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders for this credential may be filled: headers (optionally named), query, path, and/or body. Null means anywhere. New credentials default to headers-only. Distinct from inject. Applies to secrets, OAuth integration tokens, and vault bindings. From execute, package, and app code only narrowing works; widening is website-only. */\n\tplacement?: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n}",
-					"outputTypeDefinition": "type CredentialUpdateOutput = {\n\tcredential_id: string\n\tcredential_kind: \"secret\" | \"integration\" | \"mcp-server\" | \"vault\"\n\tname: string\n\tprovider: string | null\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** Present when the call renamed a secret: stored settings that still use the previous name, and what else to update. */\n\trename?: {\n\tprevious_name: string\n\tknown_references: Array<{\n\tkind: \"webhook-verification\" | \"secret-provider-door\"\n\tid: string\n\tpackage_id: string\n\tlabel: string\n}>\n\tnote: string\n}\n}"
+					"inputTypeDefinition": "type CredentialUpdateInput = {\n\t/** Credential id from secretList, the integrations list, or packageGet credential options. */\n\tcredential_id: string\n\t/** New name for a user-scope secret, OAuth connection, or MCP server. Secrets use letters, numbers, dots, underscores, and hyphens; OAuth connections use lowercase letters, numbers, dots, underscores, and hyphens; MCP servers use lowercase letters, numbers, and dashes. The name must be free in the org (OAuth connections and MCP servers share one namespace). Renames in place: the credential id, value or tokens, grants, package credential mappings, and history stay attached. Name-based references ({{secret:<old name>}} and {{integration-token:<old name>}} placeholders, --credential key=<old name> picks, and code) do not follow; the response says what to update. Vault bindings are named by their provider id and cannot be renamed. Send it on its own, not with provider, inject, or placement. */\n\tname?: string\n\t/** Provider slug (for example \"github\") package credential needs match against. Null clears it. */\n\tprovider?: string | null\n\t/** How a scoped credential client places a secret's value: a header with a \"{value}\" format, basic auth, or a query parameter. OAuth connections and MCP servers always use Authorization: Bearer. Changing it is website-only from execute, package, and app code. */\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders for this credential may be filled: headers (optionally named), query, path, and/or body. Null means anywhere. New credentials default to headers-only. Distinct from inject. Applies to secrets, OAuth integration tokens, and vault bindings. From execute, package, and app code only narrowing works; widening is website-only. */\n\tplacement?: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n}",
+					"outputTypeDefinition": "type CredentialUpdateOutput = {\n\tcredential_id: string\n\tcredential_kind: \"secret\" | \"integration\" | \"mcp-server\" | \"vault\"\n\tname: string\n\tprovider: string | null\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** Present when the call renamed a credential: stored settings that still use the previous name, and what else to update. */\n\trename?: {\n\tprevious_name: string\n\tknown_references: Array<{\n\tkind: \"webhook-verification\" | \"secret-provider-door\"\n\tid: string\n\tpackage_id: string\n\tlabel: string\n}>\n\tnote: string\n}\n}"
 				},
 				{
 					"name": "credentialPlacementApprovalLink",
@@ -73591,6 +78564,7 @@ export const capabilityManifest = {
 																		"too_many",
 																		"not_allowed",
 																		"webhook_not_minted",
+																		"webhook_ambiguous",
 																		"webhook_other_enabler",
 																		"email_approval_required"
 																	]
@@ -73707,6 +78681,7 @@ export const capabilityManifest = {
 																		"too_many",
 																		"not_allowed",
 																		"webhook_not_minted",
+																		"webhook_ambiguous",
 																		"webhook_other_enabler",
 																		"email_approval_required"
 																	]
@@ -73767,7 +78742,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type CredentialMappingProposeInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackageId?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkodyId?: string\n\t/** Org default mappings, keyed by need key. */\n\tdefaults?: Record<string, {\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n} | Array<{\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n}>>\n\t/** Your own default mappings, keyed by need key. */\n\tmine?: Record<string, {\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n} | Array<{\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n}>>\n\ttriggers?: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\t/** Job name, subscription topic, or webhook name. */\n\tname: string\n\t/** Mappings for your instance of this trigger, keyed by need key. */\n\tcredentials: Record<string, {\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n} | Array<{\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n}>>\n}>\n\t/** Triggers to turn on for the approver even though they map nothing, such as a webhook with no credential needs. */\n\tenable?: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\t/** Job name, subscription topic, or webhook name. */\n\tname: string\n}>\n\t/** Shown to the approver as an untrusted note. */\n\treason?: string\n\t/** Sender an inbound-email subscription runs for. Required when enabling email.message.received or email.message.quarantined. */\n\tsender?: {\n\tkind: \"member\" | \"address\" | \"domain\" | \"any_authenticated\"\n\t/** Person id, email address, or bare domain. Omit for any_authenticated. */\n\tvalue?: string | null\n}\n}",
-					"outputTypeDefinition": "type CredentialMappingProposeOutput = {\n\tapprovalUrl: string\n\tview: {\n\tok: true\n\tpackage: {\n\tid: string\n\tkodyId: string\n}\n\treason: string | null\n\tcanApprove: boolean\n\tfingerprint: string\n\tchanges: Array<{\n\ttarget: {\n\ttype: \"default\"\n\tlayer: \"org\" | \"mine\"\n} | {\n\ttype: \"trigger\"\n\ttrigger: {\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n}\n}\n\tneedKey: string\n\tneed: {\n\tkind: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | null\n\tprovider: string\n\tdescription: string\n\tmultiple: boolean\n} | null\n\t/** The stored override today; null means it inherits. */\n\tbefore: Array<{\n\tid: string\n\tname: string\n\tscope: \"org\" | \"personal\"\n\tkind: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\"\n}> | null\n\t/** Stored credential ids left out of before because you can no longer use them (deleted or Use revoked). */\n\tbeforeUnusableIds: Array<string>\n\tafter: Array<{\n\tid: string\n\tname: string\n\tscope: \"org\" | \"personal\"\n\tkind: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\"\n}>\n\t/** Approving turns this trigger on for the approver. */\n\twillEnable: boolean\n\terror: {\n\tcode: \"need_unknown\" | \"trigger_unknown\" | \"credential_not_found\" | \"credential_ambiguous\" | \"kind_mismatch\" | \"provider_mismatch\" | \"too_many\" | \"not_allowed\" | \"webhook_not_minted\" | \"webhook_other_enabler\" | \"email_approval_required\"\n\tmessage: string\n\tcreateUrl?: string\n} | null\n}>\n\t/** Sender stored when this proposal turns on an inbound-email subscription. Null when the link names no sender. */\n\tsender: {\n\tkind: \"member\" | \"address\" | \"domain\" | \"any_authenticated\"\n\tvalue: string | null\n} | null\n\tenable: Array<{\n\ttrigger: {\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n}\n\t/** False when it is already on for the approver. */\n\twillEnable: boolean\n\terror: {\n\tcode: \"need_unknown\" | \"trigger_unknown\" | \"credential_not_found\" | \"credential_ambiguous\" | \"kind_mismatch\" | \"provider_mismatch\" | \"too_many\" | \"not_allowed\" | \"webhook_not_minted\" | \"webhook_other_enabler\" | \"email_approval_required\"\n\tmessage: string\n} | null\n}>\n\terrors: Array<string>\n}\n\tmessage: string\n}"
+					"outputTypeDefinition": "type CredentialMappingProposeOutput = {\n\tapprovalUrl: string\n\tview: {\n\tok: true\n\tpackage: {\n\tid: string\n\tkodyId: string\n}\n\treason: string | null\n\tcanApprove: boolean\n\tfingerprint: string\n\tchanges: Array<{\n\ttarget: {\n\ttype: \"default\"\n\tlayer: \"org\" | \"mine\"\n} | {\n\ttype: \"trigger\"\n\ttrigger: {\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n}\n}\n\tneedKey: string\n\tneed: {\n\tkind: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | null\n\tprovider: string\n\tdescription: string\n\tmultiple: boolean\n} | null\n\t/** The stored override today; null means it inherits. */\n\tbefore: Array<{\n\tid: string\n\tname: string\n\tscope: \"org\" | \"personal\"\n\tkind: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\"\n}> | null\n\t/** Stored credential ids left out of before because you can no longer use them (deleted or Use revoked). */\n\tbeforeUnusableIds: Array<string>\n\tafter: Array<{\n\tid: string\n\tname: string\n\tscope: \"org\" | \"personal\"\n\tkind: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\"\n}>\n\t/** Approving turns this trigger on for the approver. */\n\twillEnable: boolean\n\terror: {\n\tcode: \"need_unknown\" | \"trigger_unknown\" | \"credential_not_found\" | \"credential_ambiguous\" | \"kind_mismatch\" | \"provider_mismatch\" | \"too_many\" | \"not_allowed\" | \"webhook_not_minted\" | \"webhook_ambiguous\" | \"webhook_other_enabler\" | \"email_approval_required\"\n\tmessage: string\n\tcreateUrl?: string\n} | null\n}>\n\t/** Sender stored when this proposal turns on an inbound-email subscription. Null when the link names no sender. */\n\tsender: {\n\tkind: \"member\" | \"address\" | \"domain\" | \"any_authenticated\"\n\tvalue: string | null\n} | null\n\tenable: Array<{\n\ttrigger: {\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n}\n\t/** False when it is already on for the approver. */\n\twillEnable: boolean\n\terror: {\n\tcode: \"need_unknown\" | \"trigger_unknown\" | \"credential_not_found\" | \"credential_ambiguous\" | \"kind_mismatch\" | \"provider_mismatch\" | \"too_many\" | \"not_allowed\" | \"webhook_not_minted\" | \"webhook_ambiguous\" | \"webhook_other_enabler\" | \"email_approval_required\"\n\tmessage: string\n} | null\n}>\n\terrors: Array<string>\n}\n\tmessage: string\n}"
 				},
 				{
 					"name": "credentialOrgGrant",
@@ -74280,7 +79255,7 @@ export const capabilityManifest = {
 				{
 					"name": "secretJwtSign",
 					"domain": "secrets",
-					"description": "Sign a JWT with a key stored in a saved secret without revealing the key or the JWT. The returned jwt is a sealed handle: put it in a fetch header or body to the domain of an https aud claim or of send_to_host and Kody fills the signed JWT there. Pass send_to_host when aud is not an https URL; starting 2026-12-02 (America/Denver) a call with neither is refused. A token endpoint's access_token comes back sealed the same way. HMAC algorithms (HS256, HS384, HS512) use key material from the secret; RS*, PS*, ES*, and EdDSA use a PKCS#8 PEM private key. This generic primitive only signs caller-provided header and claims; package or execute code should perform any OAuth token exchange separately.",
+					"description": "Sign a JWT with a key stored in a saved secret without revealing the key or the JWT. The returned jwt is a sealed handle: put it in a fetch header or body to the domain of an https aud claim or of send_to_host and Kody fills the signed JWT there. Pass send_to_host when aud is not an https URL; starting 2026-12-02 (America/Denver) a call with neither is refused. A token endpoint's access_token comes back sealed the same way. HMAC algorithms (HS256, HS384, HS512) use key material from the secret; RS*, PS*, ES*, and EdDSA use a PEM private key (PKCS#8, PKCS#1 RSA, or SEC1 EC). This generic primitive only signs caller-provided header and claims; package or execute code should perform any OAuth token exchange separately.",
 					"keywords": [
 						"jwt",
 						"sign",
@@ -74312,7 +79287,7 @@ export const capabilityManifest = {
 							"private_key_secret_name": {
 								"type": "string",
 								"minLength": 1,
-								"description": "Saved signing-key secret name, or an opaque {{secret:…}} ref from packageSecrets.get. PKCS#8 PEM for RS*, PS*, ES*, and EdDSA, or HMAC key material for HS*."
+								"description": "Saved signing-key secret name, or an opaque {{secret:…}} ref from packageSecrets.get. PEM private key (PKCS#8, PKCS#1 RSA, or SEC1 EC) for RS*, PS*, ES*, and EdDSA, or HMAC key material for HS*."
 							},
 							"private_key_secret_scope": {
 								"description": "Optional secret scope. When omitted, Kody checks accessible scopes in precedence order.",
@@ -74420,7 +79395,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type SecretJwtSignInput = {\n\t/** Saved signing-key secret name, or an opaque {{secret:…}} ref from packageSecrets.get. PKCS#8 PEM for RS*, PS*, ES*, and EdDSA, or HMAC key material for HS*. */\n\tprivate_key_secret_name: string\n\t/** Optional secret scope. When omitted, Kody checks accessible scopes in precedence order. */\n\tprivate_key_secret_scope?: \"session\" | \"package\" | \"user\"\n\t/** Optional JSON object field containing the signing key, for example \"private_key\" for service-account JSON. */\n\tprivate_key_json_field?: string\n\talgorithm?: \"RS256\" | \"RS384\" | \"RS512\" | \"PS256\" | \"PS384\" | \"PS512\" | \"ES256\" | \"ES384\" | \"ES512\" | \"EdDSA\" | \"HS256\" | \"HS384\" | \"HS512\"\n\t/** HMAC key encoding when algorithm is HS256, HS384, or HS512. Defaults to base64 (DoorDash Drive signing_secret). Not valid for RS*, PS*, ES*, or EdDSA. */\n\tkey_encoding?: \"base64\" | \"utf8\" | \"base64url\"\n\t/** Host the sealed JWT will be sent to, for example \"api.github.com\". The sealed JWT then fills only on that host's registrable domain. Required when the \"aud\" claim is not an https URL, starting 2026-12-02. */\n\tsend_to_host?: string\n\t/** Optional JWT header fields. \"alg\" must match the requested algorithm when provided. */\n\theader?: Record<string, unknown>\n\t/** JWT claims to sign. */\n\tclaims: Record<string, unknown>\n}",
+					"inputTypeDefinition": "type SecretJwtSignInput = {\n\t/** Saved signing-key secret name, or an opaque {{secret:…}} ref from packageSecrets.get. PEM private key (PKCS#8, PKCS#1 RSA, or SEC1 EC) for RS*, PS*, ES*, and EdDSA, or HMAC key material for HS*. */\n\tprivate_key_secret_name: string\n\t/** Optional secret scope. When omitted, Kody checks accessible scopes in precedence order. */\n\tprivate_key_secret_scope?: \"session\" | \"package\" | \"user\"\n\t/** Optional JSON object field containing the signing key, for example \"private_key\" for service-account JSON. */\n\tprivate_key_json_field?: string\n\talgorithm?: \"RS256\" | \"RS384\" | \"RS512\" | \"PS256\" | \"PS384\" | \"PS512\" | \"ES256\" | \"ES384\" | \"ES512\" | \"EdDSA\" | \"HS256\" | \"HS384\" | \"HS512\"\n\t/** HMAC key encoding when algorithm is HS256, HS384, or HS512. Defaults to base64 (DoorDash Drive signing_secret). Not valid for RS*, PS*, ES*, or EdDSA. */\n\tkey_encoding?: \"base64\" | \"utf8\" | \"base64url\"\n\t/** Host the sealed JWT will be sent to, for example \"api.github.com\". The sealed JWT then fills only on that host's registrable domain. Required when the \"aud\" claim is not an https URL, starting 2026-12-02. */\n\tsend_to_host?: string\n\t/** Optional JWT header fields. \"alg\" must match the requested algorithm when provided. */\n\theader?: Record<string, unknown>\n\t/** JWT claims to sign. */\n\tclaims: Record<string, unknown>\n}",
 					"outputTypeDefinition": "type SecretJwtSignOutput = {\n\tjwt: string\n\talgorithm: \"RS256\" | \"RS384\" | \"RS512\" | \"PS256\" | \"PS384\" | \"PS512\" | \"ES256\" | \"ES384\" | \"ES512\" | \"EdDSA\" | \"HS256\" | \"HS384\" | \"HS512\"\n\t/** Deprecation notice when the sealed JWT may fill on any host. Pass send_to_host to bind it; starting 2026-12-02 the call is refused instead. */\n\twarning?: string\n}"
 				}
 			]
@@ -74460,7 +79435,7 @@ export const capabilityManifest = {
 							"storage_id": {
 								"type": "string",
 								"minLength": 1,
-								"description": "Durable storage id to inspect."
+								"description": "Durable storage id to inspect. A saved package's packageStorage() bucket is package:<encodeURIComponent(packageId)>; a bare package id is rejected."
 							},
 							"page_size": {
 								"type": "integer",
@@ -74536,13 +79511,13 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type StorageExportInput = {\n\t/** Durable storage id to inspect. */\n\tstorage_id: string\n\tpage_size?: number\n\tstart_after?: string\n}",
+					"inputTypeDefinition": "type StorageExportInput = {\n\t/** Durable storage id to inspect. A saved package's packageStorage() bucket is package:<encodeURIComponent(packageId)>; a bare package id is rejected. */\n\tstorage_id: string\n\tpage_size?: number\n\tstart_after?: string\n}",
 					"outputTypeDefinition": "type StorageExportOutput = {\n\tstorage_id: string\n\texport: {\n\tentries: Array<{\n\tkey: string\n\tvalue: unknown\n}>\n\testimatedBytes: number\n\ttruncated: boolean\n\tnextStartAfter: string | null\n\tpageSize: number\n}\n}"
 				},
 				{
 					"name": "storageQuery",
 					"domain": "storage",
-					"description": "Run SQL against one durable storage bucket. Requires package:write whenever storage_id resolves to a package bucket — including writable:false SELECT/EXPLAIN/PRAGMA inspection. Defaults to read-only SQL and only allows SELECT, EXPLAIN, and schema PRAGMA queries unless writable is explicitly true. A large read is allowed and metered; warning is set once the scan crosses the oversized-read line, and the call stops only after the documented row ceiling.",
+					"description": "Run SQL against one durable storage bucket. Requires package:write whenever storage_id resolves to a package bucket — including writable:false SELECT/EXPLAIN/PRAGMA inspection. Defaults to read-only SQL and only allows one SELECT (including WITH ... SELECT), EXPLAIN, or schema PRAGMA statement unless writable is explicitly true. A large read is allowed and metered; warning is set once the scan crosses the oversized-read line, and the call stops only after the documented row ceiling.",
 					"keywords": [
 						"storage",
 						"sql",
@@ -74564,7 +79539,7 @@ export const capabilityManifest = {
 							"storage_id": {
 								"type": "string",
 								"minLength": 1,
-								"description": "Durable storage id to inspect."
+								"description": "Durable storage id to inspect. A saved package's packageStorage() bucket is package:<encodeURIComponent(packageId)>; a bare package id is rejected."
 							},
 							"query": {
 								"type": "string",
@@ -74667,7 +79642,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type StorageQueryInput = {\n\t/** Durable storage id to inspect. */\n\tstorage_id: string\n\tquery: string\n\t/** Optional positional SQL bindings. */\n\tparams?: Array<string | number | boolean | null>\n\t/** Optional write access toggle. Defaults to false for inspection workflows. */\n\twritable?: boolean\n}",
+					"inputTypeDefinition": "type StorageQueryInput = {\n\t/** Durable storage id to inspect. A saved package's packageStorage() bucket is package:<encodeURIComponent(packageId)>; a bare package id is rejected. */\n\tstorage_id: string\n\tquery: string\n\t/** Optional positional SQL bindings. */\n\tparams?: Array<string | number | boolean | null>\n\t/** Optional write access toggle. Defaults to false for inspection workflows. */\n\twritable?: boolean\n}",
 					"outputTypeDefinition": "type StorageQueryOutput = {\n\tok: true\n\tstorage_id: string\n\tquery: string\n\tcolumns: Array<string>\n\trows: Array<Record<string, string | number | null>>\n\trow_count: number\n\trows_read: number\n\trows_written: number\n\ttruncated: boolean\n\t/** Set when this statement examined at least 1000000 rows. The read is allowed and metered on the monthly Rows read include. Null under that line. A read stops after 1000000000 rows. */\n\twarning: string | null\n\twritable: boolean\n}"
 				}
 			]
@@ -74696,7 +79671,7 @@ export const capabilityManifest = {
 				{
 					"name": "webhookList",
 					"domain": "webhooks",
-					"description": "List package.json#kody.webhooks declarations across the signed-in user's saved packages, joined with minted handles and approval state. Declaring a webhook does not open ingress until webhookUrlMint is called; open approval_url and click Approve to turn it on, or use enablementDisable to turn it off. URL secrets and credential URLs are never returned.",
+					"description": "List package.json#kody.webhooks declarations across the signed-in user's saved packages, joined with minted handles and approval state. Declaring a webhook does not open ingress until webhookUrlMint is called; open approval_url and click Approve to turn it on, or use enablementDisable to turn it off. orphaned_endpoints lists minted URLs whose webhook name the package no longer declares; remove one with webhookEndpointDelete. URL secrets and credential URLs are never returned.",
 					"keywords": [
 						"webhook",
 						"list",
@@ -74837,6 +79812,34 @@ export const capabilityManifest = {
 															},
 															"required": [
 																"type"
+															],
+															"additionalProperties": false
+														},
+														{
+															"type": "object",
+															"properties": {
+																"type": {
+																	"type": "string",
+																	"const": "oidc-jwt"
+																},
+																"issuer": {
+																	"type": "string"
+																},
+																"jwksUrl": {
+																	"type": "string"
+																},
+																"audience": {
+																	"type": "string"
+																},
+																"email": {
+																	"type": "string"
+																}
+															},
+															"required": [
+																"type",
+																"issuer",
+																"jwksUrl",
+																"audience"
 															],
 															"additionalProperties": false
 														}
@@ -75257,15 +80260,70 @@ export const capabilityManifest = {
 									],
 									"additionalProperties": false
 								}
+							},
+							"orphaned_endpoints": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"package_id": {
+											"type": "string"
+										},
+										"package_kody_id": {
+											"type": "string"
+										},
+										"package_name": {
+											"type": "string"
+										},
+										"name": {
+											"type": "string",
+											"description": "Webhook name the URL was minted for. No longer declared."
+										},
+										"endpoint_id": {
+											"type": "string",
+											"description": "Pass to webhookEndpointDelete."
+										},
+										"instance_label": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"handle": {
+											"type": "string"
+										},
+										"approved": {
+											"type": "boolean",
+											"description": "True when an enablement is still live for this endpoint."
+										},
+										"created_at": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"package_id",
+										"package_kody_id",
+										"package_name",
+										"name",
+										"endpoint_id",
+										"instance_label",
+										"handle",
+										"approved",
+										"created_at"
+									],
+									"additionalProperties": false
+								},
+								"description": "Minted URLs whose webhook name the package no longer declares. They cannot run. Remove one with webhookEndpointDelete."
 							}
 						},
 						"required": [
-							"webhooks"
+							"webhooks",
+							"orphaned_endpoints"
 						],
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type WebhookListInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackageId?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkodyId?: string\n}",
-					"outputTypeDefinition": "type WebhookListOutput = {\n\twebhooks: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\tname: string\n\texport_name: string\n\tdescription: string | null\n\tresponse_mode: \"ack\" | \"sync\"\n\tinput_mode: \"request\" | \"params\"\n\trate_limit_per_minute: number\n\tverification: {\n\ttype: \"hmac-sha256\" | \"hmac-sha1\"\n\theader: string\n\tsecretName?: string\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\tsignedPayload?: \"body\" | \"timestamp.body\"\n\tprofile?: \"standard-webhooks\"\n} | {\n\ttype: \"url-secret\"\n} | null\n\treplay: {\n\ttimestampHeader?: string\n\ttimestampFormat?: \"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\"\n\ttoleranceSeconds?: number\n\tdeliveryIdHeader?: string\n} | null\n\t/** Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a secret-store name, never a value). Null when not declared. */\n\tchallenge: {\n\ttype: \"subscription-challenge\"\n\tmethod: \"GET\" | \"POST\"\n\tchallenge: {\n\tin: \"query\" | \"json\"\n\tkey: string\n}\n\twhen?: {\n\tquery?: Record<string, string | Array<string>>\n\tjson?: Record<string, string>\n}\n\tprove?: {\n\tkind: \"none\"\n} | {\n\tkind: \"verify-token\"\n\tin: \"query\"\n\tkey: string\n\tsecretName: string\n\trequired?: boolean\n} | {\n\tkind: \"hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n} | {\n\tkind: \"request-hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\ttimestampHeader: string\n\tsignatureHeader: string\n\tsignedPayload: \"v0.timestamp.body\"\n}\n\trespond: {\n\tas: \"text\"\n} | {\n\tas: \"json\"\n\tkey: string\n} | {\n\tas: \"json-hmac\"\n\tkey: string\n}\n} | null\n\t/** True when a URL secret has been minted for this webhook. */\n\tminted: boolean\n\t/** True when this webhook has a live enablement. */\n\tapproved: boolean\n\t/** Open this and click Approve to turn the webhook on. Null when approved or not minted. */\n\tapproval_url: string | null\n\t/** Webhook endpoint id when minted. Pass to rotate when several URLs share the name. Turn it off with enablementDisable. Null when not minted. */\n\tendpoint_id: string | null\n\t/** Short label when several URLs share the declared webhook name. Null when unlabeled or not minted. */\n\tinstance_label: string | null\n\t/** Opaque handle for webhookUrlApply. Null when not minted. Never a credential. */\n\thandle: string | null\n\t/** Public hostname of the ingress origin. Null when not minted. */\n\turl_host: string | null\n\tcreated_at: string | null\n\trotated_at: string | null\n\t/** ISO timestamp while the previous URL still accepts deliveries after rotate. Null when there is no live overlap. */\n\tprevious_url_active_until: string | null\n}>\n}"
+					"outputTypeDefinition": "type WebhookListOutput = {\n\twebhooks: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\tname: string\n\texport_name: string\n\tdescription: string | null\n\tresponse_mode: \"ack\" | \"sync\"\n\tinput_mode: \"request\" | \"params\"\n\trate_limit_per_minute: number\n\tverification: {\n\ttype: \"hmac-sha256\" | \"hmac-sha1\"\n\theader: string\n\tsecretName?: string\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\tsignedPayload?: \"body\" | \"timestamp.body\"\n\tprofile?: \"standard-webhooks\"\n} | {\n\ttype: \"url-secret\"\n} | {\n\ttype: \"oidc-jwt\"\n\tissuer: string\n\tjwksUrl: string\n\taudience: string\n\temail?: string\n} | null\n\treplay: {\n\ttimestampHeader?: string\n\ttimestampFormat?: \"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\"\n\ttoleranceSeconds?: number\n\tdeliveryIdHeader?: string\n} | null\n\t/** Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a secret-store name, never a value). Null when not declared. */\n\tchallenge: {\n\ttype: \"subscription-challenge\"\n\tmethod: \"GET\" | \"POST\"\n\tchallenge: {\n\tin: \"query\" | \"json\"\n\tkey: string\n}\n\twhen?: {\n\tquery?: Record<string, string | Array<string>>\n\tjson?: Record<string, string>\n}\n\tprove?: {\n\tkind: \"none\"\n} | {\n\tkind: \"verify-token\"\n\tin: \"query\"\n\tkey: string\n\tsecretName: string\n\trequired?: boolean\n} | {\n\tkind: \"hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n} | {\n\tkind: \"request-hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\ttimestampHeader: string\n\tsignatureHeader: string\n\tsignedPayload: \"v0.timestamp.body\"\n}\n\trespond: {\n\tas: \"text\"\n} | {\n\tas: \"json\"\n\tkey: string\n} | {\n\tas: \"json-hmac\"\n\tkey: string\n}\n} | null\n\t/** True when a URL secret has been minted for this webhook. */\n\tminted: boolean\n\t/** True when this webhook has a live enablement. */\n\tapproved: boolean\n\t/** Open this and click Approve to turn the webhook on. Null when approved or not minted. */\n\tapproval_url: string | null\n\t/** Webhook endpoint id when minted. Pass to rotate when several URLs share the name. Turn it off with enablementDisable. Null when not minted. */\n\tendpoint_id: string | null\n\t/** Short label when several URLs share the declared webhook name. Null when unlabeled or not minted. */\n\tinstance_label: string | null\n\t/** Opaque handle for webhookUrlApply. Null when not minted. Never a credential. */\n\thandle: string | null\n\t/** Public hostname of the ingress origin. Null when not minted. */\n\turl_host: string | null\n\tcreated_at: string | null\n\trotated_at: string | null\n\t/** ISO timestamp while the previous URL still accepts deliveries after rotate. Null when there is no live overlap. */\n\tprevious_url_active_until: string | null\n}>\n\t/** Minted URLs whose webhook name the package no longer declares. They cannot run. Remove one with webhookEndpointDelete. */\n\torphaned_endpoints: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\t/** Webhook name the URL was minted for. No longer declared. */\n\tname: string\n\t/** Pass to webhookEndpointDelete. */\n\tendpoint_id: string\n\tinstance_label: string | null\n\thandle: string\n\t/** True when an enablement is still live for this endpoint. */\n\tapproved: boolean\n\tcreated_at: string\n}>\n}"
 				},
 				{
 					"name": "webhookUrlMint",
@@ -75807,6 +80865,80 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type WebhookDeliveryListInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackageId?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkodyId?: string\n\twebhookName: string\n\tlimit?: number\n}",
 					"outputTypeDefinition": "type WebhookDeliveryListOutput = {\n\tdeliveries: Array<{\n\tid: string\n\tpackage_id: string\n\twebhook_name: string\n\treceived_at: string\n\t/** Terminal result; `pending` while an ack delivery is accepted, queued, or started. */\n\toutcome: \"delivered\" | \"rejected\" | \"failed\" | \"pending\"\n\t/** Delivery lifecycle: accepted (row written before the 202), queued, started (a consumer attempt is running), then succeeded, failed, or rejected. */\n\tstate: \"accepted\" | \"queued\" | \"started\" | \"succeeded\" | \"failed\" | \"rejected\"\n\t/** Queue delivery attempts so far (ack mode); null for sync. */\n\tattempts: number | null\n\thttp_status: number\n\terror: string | null\n\tpayload_bytes: number\n}>\n}"
+				},
+				{
+					"name": "webhookEndpointDelete",
+					"domain": "webhooks",
+					"description": "Remove a minted webhook URL whose webhook name the package no longer declares (an orphaned endpoint from webhookList orphaned_endpoints). The URL stops resolving and any enablement for it is turned off. A URL for a webhook the package still declares is refused: turn that off with enablementDisable, or rotate it.",
+					"keywords": [
+						"webhook",
+						"delete",
+						"remove",
+						"orphaned",
+						"endpoint",
+						"cleanup"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "package:write",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"packageId": {
+								"description": "Saved-package UUID. Use when the scoped name is not known, or for a stable ref.",
+								"type": "string",
+								"minLength": 1
+							},
+							"kodyId": {
+								"deprecated": true,
+								"description": "Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`.",
+								"type": "string",
+								"minLength": 1
+							},
+							"endpointId": {
+								"type": "string",
+								"minLength": 1,
+								"description": "endpoint_id from webhookList orphaned_endpoints."
+							}
+						},
+						"required": [
+							"endpointId"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"deleted": {
+								"type": "boolean",
+								"const": true
+							},
+							"package_kody_id": {
+								"type": "string"
+							},
+							"name": {
+								"type": "string"
+							},
+							"endpoint_id": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"deleted",
+							"package_kody_id",
+							"name",
+							"endpoint_id"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type WebhookEndpointDeleteInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackageId?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkodyId?: string\n\t/** endpoint_id from webhookList orphaned_endpoints. */\n\tendpointId: string\n}",
+					"outputTypeDefinition": "type WebhookEndpointDeleteOutput = {\n\tdeleted: true\n\tpackage_kody_id: string\n\tname: string\n\tendpoint_id: string\n}"
 				},
 				{
 					"name": "webhookSyntheticDispatch",

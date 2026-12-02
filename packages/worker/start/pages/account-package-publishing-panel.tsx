@@ -5,7 +5,6 @@ import { css } from '@emotion/react'
 import { SiteLink } from '../components/site-link.tsx'
 import { shortCommunityCommit } from '#universal/community-display.ts'
 import { routes } from '#universal/routes.ts'
-import { getAccentCalloutCss } from '#universal/styles/style-primitives.ts'
 import {
 	colors,
 	radius,
@@ -13,6 +12,7 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import type { AccountPackageDetail } from '#universal/loader-data.ts'
+import { AccountManagementPanel } from './account-management-components.tsx'
 
 function hasUnpublishedPackageCommit(packageDetail: AccountPackageDetail) {
 	if (!packageDetail.pendingCommitKnown) return false
@@ -63,7 +63,7 @@ function primaryPublishLabel(packageDetail: AccountPackageDetail) {
 	if (!hasUnpublishedPackageCommit(packageDetail)) {
 		return 'Review publish status'
 	}
-	if (packageDetail.lockedAt) return 'Promote this commit'
+	if (packageDetail.lockedAt) return 'Review merge requests'
 	return 'Publish HEAD'
 }
 
@@ -78,6 +78,18 @@ function unpublishedCommitCountCopy(packageDetail: AccountPackageDetail) {
 	const count = list.commits.length
 	if (list.truncated) return `More than ${count} commits not yet published`
 	return `${count} commit${count === 1 ? '' : 's'} not yet published`
+}
+
+function publicReleaseIntro(
+	packageDetail: Pick<AccountPackageDetail, 'lockedAt' | 'heldForApproval'>,
+) {
+	if (packageDetail.lockedAt) {
+		return 'The last reviewed commit stays live while you review changes in merge requests.'
+	}
+	if (packageDetail.heldForApproval) {
+		return 'Which version is live? The last approved commit. A newer one is built and goes live when you approve its new capabilities.'
+	}
+	return 'Which version is live? The newest published commit. Protect the default branch when changes should go through merge requests.'
 }
 
 /**
@@ -99,6 +111,11 @@ export function PackagePublishingPanel(input: {
 		username: ownerUsername,
 		kodyId: packageDetail.kodyId,
 	})
+	const mergeRequestsHref = routes.communityPackageMergeRequests.href({
+		username: ownerUsername,
+		kodyId: packageDetail.kodyId,
+	})
+	const publishHref = packageDetail.lockedAt ? mergeRequestsHref : approveHref
 	const needsAction =
 		!packageDetail.pendingCommitKnown ||
 		hasUnpublishedPackageCommit(packageDetail)
@@ -110,27 +127,16 @@ export function PackagePublishingPanel(input: {
 		: []
 
 	return (
-		<section
-			data-testid="package-publishing-panel"
-			aria-labelledby={headingId}
-			css={css({
-				...getAccentCalloutCss(),
-				display: 'grid',
-				gap: spacing.sm,
-				minWidth: 0,
-			})}
+		<AccountManagementPanel
+			testId="package-publishing-panel"
+			headingId={headingId}
+			title="Public release"
+			description={
+				<span data-testid="package-public-release-intro">
+					{publicReleaseIntro(packageDetail)}
+				</span>
+			}
 		>
-			<div css={css({ display: 'grid', gap: spacing.xs })}>
-				<h3 id={headingId} css={headingCss}>
-					Public release
-				</h3>
-				<p
-					css={css({ margin: 0, color: colors.textMuted })}
-					data-testid="package-public-release-intro"
-				>
-					Choose which version of this package is live.
-				</p>
-			</div>
 			<div css={css({ display: 'grid', gap: spacing.xs })}>
 				<p
 					css={css({ margin: 0, color: colors.text })}
@@ -147,14 +153,14 @@ export function PackagePublishingPanel(input: {
 									packageDetail.heldForApproval.servingCommit,
 								)}
 							</code>
-							{'. Published commit '}
+							{'. Held for approval: commit '}
 							<code
 								data-testid="package-held-commit"
 								title={packageDetail.heldForApproval.heldCommit}
 							>
 								{shortCommunityCommit(packageDetail.heldForApproval.heldCommit)}
 							</code>
-							{' is waiting for you to approve its new capabilities.'}
+							{' is built but not live until you approve its new capabilities.'}
 						</>
 					) : packageDetail.publishedCommit ? (
 						<>
@@ -187,7 +193,7 @@ export function PackagePublishingPanel(input: {
 						data-testid="package-publishing-empty"
 					>
 						{packageDetail.lockedAt
-							? 'No unpublished commit is waiting. Publishes stay on this reviewed tree until you promote a newer commit.'
+							? 'No unpublished commit is waiting. Review open merge requests for proposed changes.'
 							: 'No unpublished commit is waiting. Lock publishes if you want agents to ask before going live.'}
 					</p>
 				) : null}
@@ -210,7 +216,7 @@ export function PackagePublishingPanel(input: {
 			>
 				{needsAction ? (
 					<Button
-						href={approveHref}
+						href={publishHref}
 						data-testid="account-approve-publish"
 						variant="primary"
 					>
@@ -218,7 +224,7 @@ export function PackagePublishingPanel(input: {
 					</Button>
 				) : (
 					<SiteLink
-						href={approveHref}
+						href={publishHref}
 						data-testid="account-approve-publish"
 						css={css({
 							color: colors.textMuted,
@@ -238,7 +244,11 @@ export function PackagePublishingPanel(input: {
 						{pickerCommits.map((commit, index) => (
 							<li key={commit.commit}>
 								<SiteLink
-									href={commitApproveHref(approveHref, commit.commit)}
+									href={
+										packageDetail.lockedAt
+											? mergeRequestsHref
+											: commitApproveHref(approveHref, commit.commit)
+									}
 									data-testid="package-release-commit-option"
 									data-commit={commit.commit}
 									css={pickerLinkCss}
@@ -274,19 +284,12 @@ export function PackagePublishingPanel(input: {
 				data-testid="package-public-release-lock"
 			>
 				{packageDetail.lockedAt
-					? 'Publish lock is on. Agents cannot publish without your approval.'
+					? 'The default branch is protected. Review merge requests and merge changes on the website.'
 					: 'Publish lock is off. Click the lock icon above so agents cannot publish without your approval.'}
 			</p>
-		</section>
+		</AccountManagementPanel>
 	)
 }
-
-const headingCss = css({
-	margin: 0,
-	fontSize: typography.fontSize.base,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.text,
-})
 
 const pickerCss = css({
 	display: 'grid',

@@ -8,6 +8,8 @@ import type { ApiTokenRecord } from '#worker/api-tokens/service.ts'
 import type { CapabilityOpenApiPrincipal } from '#mcp/capabilities/types.ts'
 import type { CredentialCallMap } from '#worker/credentials/credential-call-map.ts'
 import type { ExecutionContextRunPackages } from '#worker/execution-contexts/run-packages.ts'
+import type { AutomationInternalHandler } from '#worker/execution-contexts/automation-settings.ts'
+import type { ServerTimingEntry } from '#worker/server-timing.ts'
 
 /**
  * Who is calling the Open API.
@@ -49,6 +51,10 @@ export type ApiPrincipal =
 			callMap?: CredentialCallMap | null
 			/** Saved packages Kody served to this run; absent for ad hoc code. */
 			packages?: ExecutionContextRunPackages
+			/** Declared non-exported automation handler authorized for this run only. */
+			automationHandler?: AutomationInternalHandler | null
+			/** Server-authoritative package name owning this automation run. */
+			automationPackageName?: string | null
 	  }
 
 export function toCapabilityOpenApiPrincipal(
@@ -79,8 +85,12 @@ export type ApiInvocationContext = {
 	waitUntil?: (promise: Promise<unknown>) => void
 	/** The HTTP caller's IP, when the request came over HTTP. */
 	clientIp?: string | null
+	/** Module kinds the HTTP client can load (`x-kody-client-capabilities`). */
+	clientCapabilities?: ReadonlySet<string>
 	/** Worker entrypoint exports for hosted execute loopback. */
 	loopbackExports?: Cloudflare.Exports
+	/** Request-scoped Server-Timing entries emitted on the HTTP response. */
+	serverTiming?: Array<ServerTimingEntry>
 	/** Memoized per invocation; resolves on first flag-gated check. */
 	getFeatureFlags: () => Promise<CallerFeatureFlags>
 }

@@ -7,6 +7,7 @@
  */
 import { maxD1BoundParameters } from '@kody-internal/shared/chunk.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import { deferWork } from '#worker/deferred-work.ts'
 import {
 	bumpCredentialMappingGeneration,
 	credentialMappingGenerationOf,
@@ -101,8 +102,7 @@ type PendingCredentialMappingRequest = {
 	enablementIds: ReadonlyArray<string>
 	needKey: string | undefined
 	includeInvalid?: boolean
-	resolve: (rows: Array<CredentialMappingRow>) => void
-	reject: (error: unknown) => void
+	resolve: (rows: Promise<Array<CredentialMappingRow>>) => void
 }
 
 /**
@@ -244,48 +244,41 @@ async function flushCredentialMappingBatch(db: D1Database) {
 		else byScope.set(key, [request])
 	}
 
-	await Promise.all(
-		[...byScope.values()].map(async (requests) => {
-			const [first] = requests
-			if (!first) return
-			try {
-				const needKeys = requests.map((request) => request.needKey)
-				const wantsAll = needKeys.some((key) => key === undefined)
-				const uniqueNeedKeys = [
-					...new Set(
-						needKeys.filter((key): key is string => key !== undefined),
-					),
-				]
-				// orgId + packageId + optional personId + enablementIds + need keys.
-				const fixedBinds =
-					2 + (first.personId ? 1 : 0) + first.enablementIds.length
-				const needKeyBindsFit =
-					uniqueNeedKeys.length > 0 &&
-					fixedBinds + uniqueNeedKeys.length <= maxD1BoundParameters
-				const rows = await queryCredentialMappings({
-					db,
-					orgId: first.orgId,
-					packageId: first.packageId,
-					personId: first.personId,
-					enablementIds: first.enablementIds,
-					...(wantsAll || !needKeyBindsFit
-						? {}
-						: uniqueNeedKeys.length === 1
-							? { needKey: uniqueNeedKeys[0] }
-							: { needKeys: uniqueNeedKeys }),
-				})
-				for (const request of requests) {
-					request.resolve(
-						rowsForNeedKey(rows, request.needKey, request.includeInvalid),
-					)
-				}
-			} catch (error) {
-				// Isolate failures per scope so one D1 error does not reject
-				// unrelated lookups that share the same microtask flush.
-				for (const request of requests) request.reject(error)
-			}
-		}),
-	)
+	for (const requests of byScope.values()) {
+		const [first] = requests
+		if (!first) continue
+		const needKeys = requests.map((request) => request.needKey)
+		const wantsAll = needKeys.some((key) => key === undefined)
+		const uniqueNeedKeys = [
+			...new Set(needKeys.filter((key): key is string => key !== undefined)),
+		]
+		// orgId + packageId + optional personId + enablementIds + need keys.
+		const fixedBinds = 2 + (first.personId ? 1 : 0) + first.enablementIds.length
+		const needKeyBindsFit =
+			uniqueNeedKeys.length > 0 &&
+			fixedBinds + uniqueNeedKeys.length <= maxD1BoundParameters
+		const loading = queryCredentialMappings({
+			db,
+			orgId: first.orgId,
+			packageId: first.packageId,
+			personId: first.personId,
+			enablementIds: first.enablementIds,
+			...(wantsAll || !needKeyBindsFit
+				? {}
+				: uniqueNeedKeys.length === 1
+					? { needKey: uniqueNeedKeys[0] }
+					: { needKeys: uniqueNeedKeys }),
+		})
+		// Each lookup settles from its own scope's query, so one D1 error
+		// rejects only the lookups that share that scope.
+		for (const request of requests) {
+			request.resolve(
+				loading.then((rows) =>
+					rowsForNeedKey(rows, request.needKey, request.includeInvalid),
+				),
+			)
+		}
+	}
 }
 
 /**
@@ -303,7 +296,10 @@ export async function loadCredentialMappings(input: {
 	enablementIds?: ReadonlyArray<string>
 	needKey?: string
 	request?: RequestContext | null
-	/** Compatibility fills must not fall back by name after invalid mappings. */
+	/**
+	 * Compatibility fills must not fall back by name after invalid mappings.
+	 * Remove when: issue #3836 phase 3 enforces credential stamps on every package.
+	 */
 	includeInvalid?: boolean
 }): Promise<Array<CredentialMappingRow>> {
 	const enablementIds = input.enablementIds ?? []
@@ -325,19 +321,21 @@ export async function loadCredentialMappings(input: {
 		}
 		let allRows = byScope.get(scopeKey)
 		if (!allRows) {
-			allRows = queryCredentialMappings({
-				db: input.db,
-				...scope,
-			})
+			const loading: ReturnType<typeof queryCredentialMappings> =
+				queryCredentialMappings({
+					db: input.db,
+					...scope,
+				}).catch((error: unknown) => {
+					if (byScope.get(scopeKey) === loading) byScope.delete(scopeKey)
+					throw error
+				})
+			allRows = loading
 			byScope.set(scopeKey, allRows)
-			allRows.catch(() => {
-				if (byScope.get(scopeKey) === allRows) byScope.delete(scopeKey)
-			})
 		}
 		return rowsForNeedKey(await allRows, input.needKey, input.includeInvalid)
 	}
 	const db = input.db
-	return await new Promise<Array<CredentialMappingRow>>((resolve, reject) => {
+	return await new Promise<Array<CredentialMappingRow>>((resolve) => {
 		const pending = pendingCredentialMappingBatches.get(db)
 		const request: PendingCredentialMappingRequest = {
 			orgId: input.orgId,
@@ -347,7 +345,6 @@ export async function loadCredentialMappings(input: {
 			needKey: input.needKey,
 			includeInvalid: input.includeInvalid,
 			resolve,
-			reject,
 		}
 		if (pending) {
 			pending.push(request)
@@ -355,7 +352,9 @@ export async function loadCredentialMappings(input: {
 		}
 		pendingCredentialMappingBatches.set(db, [request])
 		queueMicrotask(() => {
-			void flushCredentialMappingBatch(db)
+			deferWork('credential-mapping-batch-failed', () =>
+				flushCredentialMappingBatch(db),
+			)
 		})
 	})
 }

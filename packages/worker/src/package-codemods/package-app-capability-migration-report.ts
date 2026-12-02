@@ -103,6 +103,7 @@ export async function buildPackageAppCapabilityMigrationReport(input: {
 				computedCalls: Number(unresolved.computedCalls) || 0,
 				mcpCalls: Number(unresolved.mcpCalls) || 0,
 				unresolvedImports: Number(unresolved.unresolvedImports) || 0,
+				computedImports: Number(unresolved.computedImports) || 0,
 				unknownCapabilityNames: Number(unresolved.unknownCapabilityNames) || 0,
 				credentialNamedCalls: Number(unresolved.credentialNamedCalls) || 0,
 			})

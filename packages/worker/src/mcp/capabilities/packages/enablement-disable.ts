@@ -13,7 +13,7 @@ export const enablementDisableCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: 'org:read',
 		description:
-			'Turn one enablement off for good; it stops on the next event. Its enabler or an org Owner may turn it off. A webhook turned off this way answers 404; turning it back on requires a person to Approve its URL again.',
+			'Turn one enablement off for good; it stops on the next event. Its enabler or an org Owner may turn it off. A webhook turned off this way answers 404. Its enabler can turn it (or an email sender rule) back on with enablementEnable while nothing changed since its approval; otherwise a person Approves its URL again.',
 		keywords: ['disable', 'enablement', 'turn off', 'stop', 'trigger'],
 		readOnly: false,
 		idempotent: true,
@@ -37,6 +37,7 @@ export const enablementDisableCapability = defineDomainCapability(
 				enablementId: args.enablementId,
 				reason: args.reason,
 				cause: orgAuditCauseFromCaller(ctx.callerContext),
+				baseUrl: ctx.callerContext.baseUrl,
 			})
 			return { enablement: toEnablementOutput(enablement) }
 		},

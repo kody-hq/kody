@@ -8,7 +8,7 @@ import {
 	deleteOrganizationDomain,
 } from '#start/server/org-settings-mutations'
 import type { CSSObject } from '@emotion/react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { orgDomainMutationOptions } from './org-domain-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
@@ -45,10 +45,12 @@ export function OrgSettingsCustomDomains({
 		text: string
 		tone: 'info' | 'error'
 	} | null>(null)
-	const noticeRef = useRef<HTMLDivElement>(null)
-	useEffect(() => {
-		if (notice) noticeRef.current?.scrollIntoView({ block: 'nearest' })
-	}, [notice])
+	const noticeRef = useCallback(
+		(node: HTMLDivElement | null) => {
+			if (node && notice) node.scrollIntoView({ block: 'nearest' })
+		},
+		[notice],
+	)
 	const [hostname, setHostname] = useState('')
 	const [bindingKind, setBindingKind] = useState<'org' | 'app'>('org')
 	const [packageId, setPackageId] = useState('')
@@ -112,7 +114,7 @@ export function OrgSettingsCustomDomains({
 									</div>
 									<span css={identityDetailCss}>
 										{row.bindingKind === 'app'
-											? 'One public app at /'
+											? 'One app at /'
 											: 'Private apps at /packages/…'}
 									</span>
 									{row.status.reason ? (
@@ -224,9 +226,7 @@ export function OrgSettingsCustomDomains({
 							}
 						>
 							<option value="org">Org (private apps at /packages/…)</option>
-							<option value="app">
-								App (one public internet-visible app at /)
-							</option>
+							<option value="app">App (one app at /)</option>
 						</Select>
 					</Field>
 					{bindingKind === 'app' ? (
@@ -277,7 +277,6 @@ const mutedCopyCss: CSSObject = {
 const formCss: CSSObject = {
 	display: 'grid',
 	gap: spacing.lg,
-	marginTop: spacing.md,
 }
 
 const handleValueCss: CSSObject = {
@@ -293,7 +292,7 @@ const identityDetailCss: CSSObject = {
 
 const hostnameListCss: CSSObject = {
 	listStyle: 'none',
-	margin: `${spacing.md} 0 0`,
+	margin: 0,
 	padding: 0,
 	display: 'grid',
 	gap: spacing.md,
@@ -312,7 +311,7 @@ const hostnameRowCss: CSSObject = {
 
 const hostnameMetaCss: CSSObject = {
 	display: 'grid',
-	gap: '0.2rem',
+	gap: spacing.xs,
 	minWidth: 0,
 }
 

@@ -2,22 +2,29 @@
 id: secrets
 title: Secrets
 summary:
-  How Kody lets your agent use your API keys, tokens, and private keys without
-  ever reading them: the no-secret_get rule, `{{secret:name}}` placeholders
-  resolved at the network boundary, host approval, package approval (website
-  Allow links via `resourceLock`), and expiry. Keys are one credential kind; the
-  Credentials guide covers every kind. Load this when someone asks whether the
-  agent can see a key.
+  How agents use stored API keys, tokens, and private keys through
+  `{{secret:name}}` placeholders: what the API returns, what echo redaction
+  masks, and how host approval, package approval, and expiry work. The
+  Credentials guide covers all credential kinds.
 category: platform
 ---
 
 # Secrets
 
-A secret is a credential stored on your Kody account — an API key, a personal
-access token, a webhook signing secret, a private key. Your agent can write code
-that uses a secret. It can never read one — including via `packageSecrets.get`,
-which returns only an opaque `{{secret:…}}` placeholder for platform use sites
-(fetch, `secretHeaders`, `secretJwtSign`) to resolve.
+A secret is a credential stored on your Kody account, such as an API key, token,
+or private key. A successful
+[`packageSecrets.get` call](../../packages/worker/src/credentials/package-secret-get-never-returns-value.node.test.ts)
+returns an opaque `{{secret:…}}` placeholder, not the stored value. Secret-aware
+operations such as `fetch`, `secretHeaders`, and `secretJwtSign` resolve the
+placeholder.
+
+If a remote service echoes a value the gateway filled,
+[echo redaction](../../packages/worker/src/mcp/secrets/echo-redaction.node.test.ts)
+can redact strong values inside surrounding text. For short or repetitive values
+it redacts only standalone matches; a weak value embedded in longer text or
+returned as a JSON number in a full JSON response can remain visible. See
+[Requests with credentials](./credentials.md#requests-with-credentials) for the
+redaction rules.
 
 Watch:
 [Make your agent safe and autonomous](https://www.youtube.com/watch?v=_EJTrJFLa3g)
@@ -41,10 +48,7 @@ metadata and an `approval_url` for the owner to click; it does not apply the
 grant. External vaults use [custom secret providers](./secret-providers.md)
 (`secretProvider*` capabilities and `{{secret/<provider>:<ref>}}` placeholders).
 
-This is why you can hand an agent a job that needs your GitHub token without the
-token ever entering the prompt, the transcript, or the model provider's logs.
-The same is true for every agent connected to the account: the secret is shared;
-the value is shared with none of them.
+Give the agent the secret's name rather than pasting its value into a prompt.
 
 ## How code uses a secret
 
@@ -78,14 +82,14 @@ boundary, on the final serialized request, and only for hosts you approved.
   handle in a fetch header or body and Kody fills the JWT on egress. HMAC
   (`HS256` / `HS384` / `HS512`) reads key material from the saved secret
   (`key_encoding` defaults to `base64`) and rejects keys shorter than 32, 48, or
-  64 bytes (JWA). `RS*`, `PS*`, `ES*`, and `EdDSA` use a PKCS#8 PEM private key.
-  Pass the secret as `private_key_secret_name` (a saved secret name **or** the
-  opaque ref from `packageSecrets.get`). When `aud` is not an https URL, pass
-  **`send_to_host`** (bare host) so the sealed JWT fills on that host's
-  registrable domain. An https `aud` already names the fill domain. A token a
-  token endpoint returns for the JWT (Google's `oauth2.googleapis.com/token`)
-  fills on the exact hosts approved on the signing key; `send_to_host` does not
-  change where that token goes. See
+  64 bytes (JWA). `RS*`, `PS*`, `ES*`, and `EdDSA` use a PEM private key
+  (PKCS#8, PKCS#1 RSA, or SEC1 EC). Pass the secret as `private_key_secret_name`
+  (a saved secret name **or** the opaque ref from `packageSecrets.get`). When
+  `aud` is not an https URL, pass **`send_to_host`** (bare host) so the sealed
+  JWT fills on that host's registrable domain. An https `aud` already names the
+  fill domain. A token a token endpoint returns for the JWT (Google's
+  `oauth2.googleapis.com/token`) fills on the exact hosts approved on the
+  signing key; `send_to_host` does not change where that token goes. See
   [Signing JWTs with saved secrets](../use/secrets-and-values.md#signing-jwts-with-saved-secrets).
 
 - **Saving a token from a token exchange**: a token response (`access_token`,
@@ -156,11 +160,9 @@ already-allowed package.
   keyed by the package id, and can be used only with package context.
   `secretList` and `packageGet` expose their metadata with `package_id` even
   outside an active package run. Search does not return or rank those
-  references. **Creating or updating package-scoped secrets from
-  `kody execute --local` is unavailable** — local CapabilityProxy does not
-  attach package secret authority (and must not trust a client-supplied package
-  id). Prefer hosted package execute, `/connect/secret-set`, or Open API
-  `secretSet` outside local execute. Details:
+  references. To create or update one from execute, the Open API, or
+  `kody execute --local`, pass `package_id` to `secretSet` (a saved package in
+  this org); Kody applies the same permission check as the website. Details:
   [Local CLI execute](./local-execute.md#failure).
 
 A Use collaborator running your package in **your** org uses **your** org's
@@ -186,7 +188,9 @@ Providers do not always offer the scope you want. Gmail has a send scope and no
 drafts-only scope. When the token can do more than the job should, publish the
 narrow behavior as a package, lock the package, and lock the integration to it.
 After that, `execute` cannot borrow the token and a later publish cannot quietly
-add a send path. See [Gmail drafts without send](./locked-gmail-drafts.md) and
+add a send path. Push changes to a branch and open a merge request for the owner
+to merge on the website. See
+[Gmail drafts without send](./locked-gmail-drafts.md) and
 [Lock an MCP server to a package](./locked-mcp-server.md) for the same pattern
 on connected tool servers.
 
@@ -230,7 +234,9 @@ old name and fail until you update them. The `credentialUpdate` response returns
 `rename.known_references` for the settings Kody stores by name (webhook
 verification secrets, secret provider door keys). Kody does not index package or
 execute source, so search your packages for the old name too. Send `name` on its
-own call, not with `provider`, `inject`, or `placement`.
+own call, not with `provider`, `inject`, or `placement`. OAuth connections and
+MCP servers rename the same way; see
+[Renaming a credential](./credentials.md#renaming-a-credential).
 
 ## Where to go next
 

@@ -14,6 +14,7 @@ import {
 	auditAdminCapabilityInvocation,
 	resolveActingAdminPerson,
 } from './admin-shared.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 const pageSizeMax = 50
 const reportTtlSeconds = 24 * 60 * 60
@@ -232,7 +233,11 @@ export async function scanPackageCredentialSupplierReportStep(input: {
 				})
 			}
 			mergeCounts(input.state.counts, packageCounts)
-		} catch {
+		} catch (error) {
+			reportHandledError(
+				'scan-package-credential-supplier-report-package',
+				error,
+			)
 			input.state.counts.packagesSkipped += 1
 		}
 		input.state.cursor = savedPackage.id

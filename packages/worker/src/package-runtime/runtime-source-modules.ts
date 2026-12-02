@@ -6,6 +6,7 @@ import {
 	packageBoundRuntimeCreatorNames,
 	packageBoundRuntimeExportNames,
 } from './package-bound-runtime-exports.ts'
+import { gatewayRunLogWarningHeaderNames } from '#mcp/secrets/path-segment-encoding-warning.ts'
 import { packageSpecifierPrefix } from './package-import-resolution.ts'
 import {
 	decodePathKey,
@@ -167,7 +168,13 @@ export function __kodyCreatePackageBoundFetch(packageId) {
 			}
 			return __kodyReflectApply(__kodyCapturedGlobalFetch, undefined, [input, init]);
 		}
-		return binding.fetch(input, init);
+		return binding.fetch(input, init).then((response) => {
+			for (const name of ${JSON.stringify(gatewayRunLogWarningHeaderNames)}) {
+				const warning = response.headers.get(name);
+				if (warning) console.warn(warning);
+			}
+			return response;
+		});
 	};
 }
 export function __kodyCreatePackageBoundKody(packageId) {
@@ -635,24 +642,40 @@ function __kodyCreateRuntimeRecordExport(exportName) {
 
 // A package's own modules read its own id even when an export runs inside
 // another run (ad hoc execute, another package): the run's context when the
-// run belongs to this package, else just \`{ packageId }\`.
+// run belongs to this package, else \`{ packageId }\` plus the package's own
+// \`hostedUrl\` / \`appBasePath\` from the run's host-set \`packageApps\`.
 export function __kodyCreatePackageBoundPackageContext(packageId) {
 	const own = Object.freeze({ packageId });
+	let ownAppSource = null;
+	let ownApp = own;
 	return __kodyCreateRecordProxy('packageContext', () => {
-		const run = __kodyGetRuntimeStore()?.packageContext ?? null;
-		return run != null && run.packageId === packageId ? run : own;
+		const store = __kodyGetRuntimeStore();
+		const run = store?.packageContext ?? null;
+		if (run != null && run.packageId === packageId) return run;
+		const app = store?.packageApps?.[packageId] ?? null;
+		if (app == null) return own;
+		if (app !== ownAppSource) {
+			ownAppSource = app;
+			ownApp = Object.freeze({
+				packageId,
+				hostedUrl: app.hostedUrl,
+				appBasePath: app.appBasePath,
+			});
+		}
+		return ownApp;
 	});
 }
 
-function __kodyResolvePackageStorage(packageId) {
+function __kodyResolvePackageStorage(packageId, readOnly) {
 	const currentRuntime = __kodyRuntimeStorage.getStore();
 	const factory = currentRuntime?.__kodyPackageStorage;
 	if (typeof factory !== 'function') {
 		throw new Error(
-			'packageStorage() is not available in this execution context. It is bound for bundled module runs (execute calls and saved-package invocations) with an authenticated user.',
+			(readOnly ? 'readOnlyPackageStorage()' : 'packageStorage()') +
+				' is not available in this execution context. It is bound for bundled module runs (execute calls and saved-package invocations) with an authenticated user.',
 		);
 	}
-	return factory(packageId);
+	return readOnly ? factory(packageId, { readOnly: true }) : factory(packageId);
 }
 
 // Factory for the bundler's per-package virtual runtime modules: each module
@@ -664,12 +687,32 @@ function __kodyResolvePackageStorage(packageId) {
 // the bound package, so naming another granted id is denied. Without a
 // binding the run store's factory answers, and the host lets unbound calls
 // reach only the run package's own bucket.
-function __kodyCreateBindingPackageStorage(binding, packageId) {
+function __kodyCreateBindingPackageStorage(binding, packageId, readOnly) {
 	const call = async (toolName, args) =>
 		await __kodyReflectApply(binding.packageStorageCall, binding, [
 			toolName,
 			args,
 		]);
+	if (readOnly) {
+		// readOnlyPackageStorage(): no write methods, and the host rejects any
+		// write the readOnly flag rides on.
+		return {
+			id: 'package:' + __kodyEncodeURIComponent(packageId),
+			readOnly: true,
+			get: async (key) =>
+				(await call('packageStorageGet', { packageId, key, readOnly: true })).value,
+			list: async (options = {}) =>
+				await call('packageStorageList', { ...options, packageId, readOnly: true }),
+			sql: async (query, params = []) =>
+				await call('packageStorageSql', {
+					packageId,
+					query,
+					params,
+					writable: false,
+					readOnly: true,
+				}),
+		};
+	}
 	return {
 		id: 'package:' + __kodyEncodeURIComponent(packageId),
 		get: async (key) => (await call('packageStorageGet', { packageId, key })).value,
@@ -683,13 +726,48 @@ function __kodyCreateBindingPackageStorage(binding, packageId) {
 		clear: async () => await call('packageStorageClear', { packageId }),
 	};
 }
-export function __kodyCreatePackageBoundStorage(packageId) {
-	return function packageStorage() {
+// \`options.readOnly\` builds \`readOnlyPackageStorage\` for the same package.
+export function __kodyCreatePackageBoundStorage(packageId, options) {
+	const readOnly = options?.readOnly === true;
+	const resolve = () => {
 		const binding = __kodyPackageBindingFor(packageId);
 		if (binding != null && typeof binding.packageStorageCall === 'function') {
-			return __kodyCreateBindingPackageStorage(binding, packageId);
+			return __kodyCreateBindingPackageStorage(binding, packageId, readOnly);
 		}
-		return __kodyResolvePackageStorage(packageId);
+		return __kodyResolvePackageStorage(packageId, readOnly);
+	};
+	return readOnly
+		? function readOnlyPackageStorage() {
+				return resolve();
+			}
+		: function packageStorage() {
+				return resolve();
+			};
+}
+
+// Factory for the per-package virtual runtime modules: events.dispatch from a
+// package's modules emits as that package wherever the module runs (its own
+// run, ad hoc execute, another package's run). With a trusted binding in
+// scope the host-bound dispatcher stamps the package; without one only the
+// run's own package may use the run's events helper.
+export function __kodyCreatePackageBoundEvents(packageId) {
+	return {
+		dispatch: async (input) => {
+			const binding = __kodyPackageBindingFor(packageId);
+			if (binding != null && typeof binding.packageEventDispatch === 'function') {
+				return await __kodyReflectApply(binding.packageEventDispatch, binding, [
+					input ?? {},
+				]);
+			}
+			__kodyAssertUnboundIsRunPackage(packageId, 'events.dispatch');
+			const runEvents = __kodyGetRuntimeStore()?.events;
+			if (runEvents == null || typeof runEvents.dispatch !== 'function') {
+				throw new __kodyErrorCtor(
+					'events.dispatch is not available in this execution context.',
+				);
+			}
+			return await runEvents.dispatch(input ?? {});
+		},
 	};
 }
 
@@ -928,7 +1006,19 @@ export function packageStorage() {
 				'or import(specifier) when the package name is data.',
 		);
 	}
-	return __kodyResolvePackageStorage(declaringPackageId);
+	return __kodyResolvePackageStorage(declaringPackageId, false);
+}
+
+export function readOnlyPackageStorage() {
+	const currentRuntime = __kodyRuntimeStorage.getStore();
+	const declaringPackageId = currentRuntime?.packageContext?.packageId;
+	if (typeof declaringPackageId !== 'string' || declaringPackageId === '') {
+		throw new Error(
+			'readOnlyPackageStorage() requires package provenance: this module was not bundled from a saved package and the run has no package context. ' +
+				"Read a package's data from that package's own module (statically import kody:@scope/package/export).",
+		);
+	}
+	return __kodyResolvePackageStorage(declaringPackageId, true);
 }
 
 // \`kody\` keeps its preload late-binding (imported before any store exists)
@@ -1057,6 +1147,7 @@ const __kodyRuntimeNamedExports = {
 	hasScope,
 	hasVisitorCredential,
 	packageStorage,
+	readOnlyPackageStorage,
 	createAuthenticatedFetch,
 	secretHeaders,
 	oauthClientCredentials,
@@ -1202,7 +1293,8 @@ export function parsePackageRuntimeModulePathPackageId(modulePath: string) {
 
 /**
  * Late-bound `kody:runtime` exports that package code may import verbatim
- * from the shared runtime. `packageStorage`, `packageSecrets`, `default`, and
+ * from the shared runtime. `packageStorage`, `readOnlyPackageStorage`,
+ * `packageSecrets`, `default`, and
  * `KodyRuntime` are added per facade. Everything else the shared runtime
  * exports (stamp, bound-secret, bound-storage, and metering helpers) is
  * bundler-internal: the bound creators act as whatever package id they are
@@ -1234,6 +1326,7 @@ export function createPublicRuntimeModuleSource() {
 	const exportNames = [
 		...kodyRuntimeSharedExportNames,
 		'packageStorage',
+		'readOnlyPackageStorage',
 		'packageSecrets',
 		'KodyRuntime',
 		'default',

@@ -16,7 +16,12 @@ import { honeypotFieldName } from '#universal/public-form-protection.ts'
 import { passwordManagerIgnoreProps } from '#client/password-manager-ignore.ts'
 import { renderIcon } from '../components/icon.tsx'
 import { turnstileWidgetClassName } from '#client/public-form-protection.ts'
-import { colors, transitions, typography } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	transitions,
+	typography,
+	spacing,
+} from '#universal/styles/tokens.ts'
 import {
 	fieldCss,
 	fieldLabelCss,
@@ -27,10 +32,7 @@ import {
 	hoverMq,
 	visuallyHiddenCss,
 } from '#universal/styles/style-primitives.ts'
-import {
-	UsernameChoiceField,
-	type UsernameAvailabilityView,
-} from '../components/username-choice-field.tsx'
+import { UsernameChoiceField } from '../components/username-choice-field.tsx'
 import type { AuthStatus } from './login.tsx'
 import { Input } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
@@ -61,7 +63,21 @@ export function renderMobileBrand() {
 	return renderBrand(authBrandMobileCss)
 }
 
-export function renderLoginVisualPanel() {
+export type AuthVisitor = 'returning' | 'new'
+
+const authGreetings: Record<AuthVisitor, { title: string; body: string }> = {
+	returning: {
+		title: 'Good to see you.',
+		body: 'Your packages, jobs, and memory: right where you left them.',
+	},
+	new: {
+		title: 'Make yourself at home.',
+		body: 'Memory, secrets, and packages your agents can carry everywhere.',
+	},
+}
+
+export function renderLoginVisualPanel(visitor: AuthVisitor = 'returning') {
+	const greeting = authGreetings[visitor]
 	return (
 		<aside data-parallax-scope aria-hidden="true" css={authVisualCss}>
 			{renderBrand(authBrandCss, { decorative: true })}
@@ -69,10 +85,8 @@ export function renderLoginVisualPanel() {
 				<div css={authStageWrapCss}>
 					<HeroStage size="auth" alt="" />
 				</div>
-				<p css={authGreetingCss}>Good to see you.</p>
-				<p css={authGreetingSubCss}>
-					Your packages, jobs, and memory: right where you left them.
-				</p>
+				<p css={authGreetingCss}>{greeting.title}</p>
+				<p css={authGreetingSubCss}>{greeting.body}</p>
 			</div>
 			<p css={authFactCss}>
 				Fully isolated per user. Your capabilities are yours alone.
@@ -145,7 +159,6 @@ export function AuthForm(
 		usernameConfirming: boolean
 		onSignupUsernameInput: (value: string) => void
 		onSignupEmailInput: (value: string) => void
-		onUsernameAvailabilityChange: (view: UsernameAvailabilityView) => void
 		submitLabel: string
 		submitBusyLabel: string
 		onSubmit: (event: FormEvent<HTMLFormElement>) => void
@@ -192,8 +205,6 @@ export function AuthForm(
 				<UsernameChoiceField
 					value={props.signupUsername}
 					onChange={props.onSignupUsernameInput}
-					onAvailabilityChange={props.onUsernameAvailabilityChange}
-					seeds={{ email: props.signupEmail }}
 					autoFocus
 					inputId={`${props.handleId}-username`}
 					confirming={props.usernameConfirming}
@@ -276,8 +287,8 @@ export function AuthForm(
 			) : null}
 			{props.isSignup ? (
 				<label css={rememberCss}>
-					<Checkbox name="whatsNewEmailOptIn" css={rememberInputCss} />
-					<span>Send me What's New in Kody emails</span>
+					<Checkbox name="marketingEmailOptIn" css={rememberInputCss} />
+					<span>Send me Kody marketing emails, like What's New in Kody</span>
 				</label>
 			) : (
 				<label css={rememberCss}>
@@ -345,8 +356,8 @@ const authVisualCss: CSSObject = {
 	display: 'flex',
 	flexDirection: 'column' as const,
 	justifyContent: 'space-between',
-	gap: '2rem',
-	padding: 'clamp(1.5rem, 3vw, 2.5rem)',
+	gap: spacing.xl,
+	padding: `clamp(${spacing.lg}, 3vw, ${spacing['2xl']})`,
 	borderRight: `1px solid ${colors.border}`,
 	backgroundColor: colors.background,
 	overflow: 'hidden',
@@ -377,7 +388,7 @@ const authVisualCss: CSSObject = {
 const brandBaseCss: CSSObject = {
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '0.6rem',
+	gap: spacing.sm,
 	font: `700 1.25rem/1 ${typography.fontFamilyDisplay}`,
 	color: colors.text,
 	textDecoration: 'none',
@@ -421,14 +432,14 @@ const authStageWrapCss: CSSObject = {
 }
 
 const authGreetingCss: CSSObject = {
-	margin: '1.6rem auto 0',
+	margin: `${spacing.lg} auto 0`,
 	font: `800 clamp(1.7rem, 2.4vw, 2.1rem)/1.1 ${typography.fontFamilyDisplay}`,
 	letterSpacing: '-0.02em',
 	color: colors.text,
 }
 
 const authGreetingSubCss: CSSObject = {
-	margin: '0.7rem auto 0',
+	margin: `${spacing.sm} auto 0`,
 	color: colors.textMuted,
 	maxWidth: '34ch',
 }
@@ -444,7 +455,7 @@ const authFactCss: CSSObject = {
 const authFormCss: CSSObject = {
 	display: 'flex',
 	flexDirection: 'column' as const,
-	gap: '1.1rem',
+	gap: spacing.md,
 }
 
 /* Fields sit on the lighter surface, so they take the canvas tone and read
@@ -472,7 +483,7 @@ const signupConsentCss: CSSObject = {
 const rememberCss: CSSObject = {
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '0.6rem',
+	gap: spacing.sm,
 	fontSize: '0.95rem',
 	color: colors.text,
 	cursor: 'pointer',
@@ -515,7 +526,7 @@ export const formMessageCss: CSSObject = {
 const authSubmitCss = [
 	getSwapLabelCss(),
 	{
-		marginTop: '0.3rem',
+		marginTop: spacing.xs,
 		'&:disabled, &[aria-disabled="true"]': {
 			opacity: 0.7,
 			cursor: 'progress',

@@ -1,5 +1,9 @@
 import { readArtifactFileAtCommit } from '#worker/repo/artifact-file.ts'
 import { plainRepoPackageShapedNotice } from '#worker/repo/user-repos.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export async function isPlainRepoPackageShapedAtCommit(input: {
 	env: Env
@@ -7,12 +11,19 @@ export async function isPlainRepoPackageShapedAtCommit(input: {
 	commit: string | null
 }) {
 	if (!input.commit) return false
-	const bytes = await readArtifactFileAtCommit({
-		env: input.env,
-		repoId: input.repoId,
-		commit: input.commit,
-		filePath: 'package.json',
-	})
+	const bytes = await withDeadline(
+		{
+			label: 'artifacts.read_file_at_commit',
+			timeoutMs: outboundTimeoutMs.git,
+		},
+		() =>
+			readArtifactFileAtCommit({
+				env: input.env,
+				repoId: input.repoId,
+				commit: input.commit!,
+				filePath: 'package.json',
+			}),
+	)
 	return bytes != null
 }
 

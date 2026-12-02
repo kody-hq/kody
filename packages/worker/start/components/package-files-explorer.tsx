@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { appHotkeys } from '../commands/hotkeys.ts'
+import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { Button } from './button.tsx'
 import { Menu, MenuCheckboxItem, MenuContent, MenuTrigger } from './menu.tsx'
 import { useHotkeys } from '@tanstack/react-hotkeys'
@@ -13,7 +15,7 @@ import type { CSSObject } from '@emotion/react'
 import {
 	type ReactNode,
 	useId,
-	useLayoutEffect,
+	useCallback,
 	useMemo,
 	useRef,
 	useState,
@@ -154,27 +156,33 @@ function PackageFilesExplorerContent({
 	const fullView = canOpen && fullPath === data.selectedPath
 	const wasFullView = useRef(false)
 
-	useLayoutEffect(() => {
-		if (wasFullView.current === fullView) return
-		wasFullView.current = fullView
-		if (fullView) {
-			fileView.current?.focus({ preventScroll: true })
-			return
-		}
-		const frame = requestAnimationFrame(() => {
-			const selected = columns.current?.querySelector<HTMLElement>(
-				`[data-browser-item="${CSS.escape(data.selectedPath)}"]`,
-			)
-			const target = selected ?? viewToggle.current
-			target?.focus({ preventScroll: true })
-		})
-		return () => cancelAnimationFrame(frame)
-	}, [data.selectedPath, fullView])
+	// The explorer stays mounted while the preview comes and goes, so it owns
+	// focus handoff between the file view and the columns.
+	const explorerRef = useCallback(
+		(node: HTMLDivElement | null) => {
+			explorer.current = node
+			if (!node || wasFullView.current === fullView) return
+			wasFullView.current = fullView
+			if (fullView) {
+				fileView.current?.focus({ preventScroll: true })
+				return
+			}
+			const frame = requestAnimationFrame(() => {
+				const selected = columns.current?.querySelector<HTMLElement>(
+					`[data-browser-item="${CSS.escape(data.selectedPath)}"]`,
+				)
+				const target = selected ?? viewToggle.current
+				target?.focus({ preventScroll: true })
+			})
+			return () => cancelAnimationFrame(frame)
+		},
+		[data.selectedPath, fullView],
+	)
 
 	useHotkeys(
 		[
 			{
-				hotkey: 'Mod+O',
+				hotkey: appHotkeys['files.open'],
 				callback: (event) => {
 					const item = (event.target as Element).closest<HTMLElement>(
 						'[data-browser-item]',
@@ -190,7 +198,7 @@ function PackageFilesExplorerContent({
 				},
 			},
 			{
-				hotkey: 'Escape',
+				hotkey: appHotkeys['files.parent'],
 				callback: (event) => {
 					if (
 						!fullView ||
@@ -263,39 +271,44 @@ function PackageFilesExplorerContent({
 			tabIndex={fullView ? -1 : undefined}
 			data-file-column-browser={fullView ? true : undefined}
 		>
-			<FileContent
+			<div
 				key={data.contentPath ?? data.selectedPath}
-				data={data}
-				fileHref={hrefForFile}
-				wrapLines={wrapLines}
-				onWrapLinesChange={setWrapLines}
-				fullBreadcrumbs={
-					fullView ? (
-						<WorkspaceBreadcrumbs
-							files={entries}
-							directory={entries.find(
-								(entry) => entry.id === data.selectedPath,
-							)}
-							orgSlug={data.username ?? ''}
-							rootHref={hrefForFile('')}
-							itemHref={hrefForFile}
-						/>
-					) : undefined
-				}
-				viewAction={
-					canOpen && !fullView ? (
-						<Button
-							ref={viewToggle}
-							type="button"
-							variant="secondary"
-							css={[rawLinkCss, openButtonCss]}
-							onClick={() => setFullPath(data.selectedPath)}
-						>
-							Open
-						</Button>
-					) : undefined
-				}
-			/>
+				ref={resetPreviewScroll}
+				css={{ display: 'contents' }}
+			>
+				<FileContent
+					data={data}
+					fileHref={hrefForFile}
+					wrapLines={wrapLines}
+					onWrapLinesChange={setWrapLines}
+					fullBreadcrumbs={
+						fullView ? (
+							<WorkspaceBreadcrumbs
+								files={entries}
+								directory={entries.find(
+									(entry) => entry.id === data.selectedPath,
+								)}
+								orgSlug={data.username ?? ''}
+								rootHref={hrefForFile('')}
+								itemHref={hrefForFile}
+							/>
+						) : undefined
+					}
+					viewAction={
+						canOpen && !fullView ? (
+							<Button
+								ref={viewToggle}
+								type="button"
+								variant="secondary"
+								css={[rawLinkCss, openButtonCss]}
+								onClick={() => setFullPath(data.selectedPath)}
+							>
+								Open
+							</Button>
+						) : undefined
+					}
+				/>
+			</div>
 		</section>
 	)
 
@@ -353,13 +366,14 @@ function PackageFilesExplorerContent({
 			<Panel>
 				{installStrip}
 				<div
-					ref={explorer}
+					ref={explorerRef}
 					css={[
 						layoutCss,
 						embedded && { marginTop: 0 },
 						fillHeight && { flex: 1, minHeight: 0 },
 					]}
 				>
+					<ShortcutContext id="files" />
 					{!hideExplorer && (
 						<div
 							ref={columns}
@@ -432,8 +446,30 @@ function PackageFilesExplorerContent({
 											fullView
 												? undefined
 												: (file) =>
-														file.id === data.selectedPath ? (
-															preview
+														file.id === data.selectedPath ||
+														data.kind === 'file' ? (
+															// The previous file stays readable until the
+															// next one arrives, instead of a blank column.
+															// The wrapper is always present so the kept file
+															// keeps its scroll position and view state.
+															<div
+																{...(file.id === data.selectedPath
+																	? {}
+																	: {
+																			'aria-busy': 'true',
+																			'data-stale-preview': '',
+																			// Its buttons would act on a file the
+																			// reader has left.
+																			inert: true,
+																		})}
+																css={
+																	file.id === data.selectedPath
+																		? { display: 'contents' }
+																		: stalePreviewCss
+																}
+															>
+																{preview}
+															</div>
 														) : (
 															<LoadingIndicator label="Loading file" />
 														)
@@ -468,6 +504,21 @@ function PackageFilesExplorerContent({
 	)
 }
 
+/** A new file starts at its first line, even when the preview column was reused. */
+function resetPreviewScroll(node: HTMLElement | null) {
+	node?.closest('[data-workspace-item]')?.scrollTo({ top: 0, left: 0 })
+}
+
+const stalePreviewCss: CSSObject = {
+	display: 'flex',
+	flexDirection: 'column',
+	flex: 1,
+	minWidth: 0,
+	minHeight: 0,
+	animation: 'stale-preview-dim 0.2s ease 300ms forwards',
+	'@media (prefers-reduced-motion: reduce)': { animationDuration: '0s' },
+}
+
 const maxFilterMatches = 100
 
 function renderMatches(
@@ -490,6 +541,7 @@ function renderMatches(
 					<li key={path}>
 						<SiteLink
 							href={fileHref(path)}
+							resetScroll={false}
 							aria-current={data.selectedPath === path ? 'page' : undefined}
 							css={data.selectedPath === path ? rowCurrentCss : rowCss}
 						>
@@ -538,7 +590,7 @@ function FileContent({
 				<div
 					css={[
 						contentToolbarCss,
-						{ padding: '0.4rem 0.65rem', flexShrink: 0 },
+						{ padding: `${spacing.sm} ${spacing.sm}`, flexShrink: 0 },
 					]}
 				>
 					<div css={contentHeadingWrapCss}>
@@ -599,7 +651,10 @@ function FileContent({
 			css={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 }}
 		>
 			<div
-				css={[contentToolbarCss, { padding: '0.4rem 0.65rem', flexShrink: 0 }]}
+				css={[
+					contentToolbarCss,
+					{ padding: `${spacing.sm} ${spacing.sm}`, flexShrink: 0 },
+				]}
 			>
 				{viewAction}
 				<div
@@ -672,7 +727,8 @@ function FileContent({
 								<Button
 									href={data.rawHref}
 									download={
-										data.rawHref.startsWith('data:')
+										new URL(data.rawHref, 'https://kody.local').protocol ===
+										'data:'
 											? packageFileBaseName(heading)
 											: undefined
 									}
@@ -726,17 +782,7 @@ function FileContent({
 									},
 								]}
 							>
-								<svg
-									aria-hidden="true"
-									width="16"
-									height="16"
-									viewBox="0 0 16 16"
-									fill="currentColor"
-								>
-									<circle cx="3" cy="8" r="1.2" />
-									<circle cx="8" cy="8" r="1.2" />
-									<circle cx="13" cy="8" r="1.2" />
-								</svg>
+								{renderIcon('dots-horizontal', { size: '16px' })}
 							</MenuTrigger>
 							<MenuContent align="end" aria-label="Preview options">
 								<MenuCheckboxItem
@@ -958,7 +1004,7 @@ const filterInputCss = {
 	width: '100%',
 	minWidth: 0,
 	height: '2.25rem',
-	padding: `0 ${spacing.sm} 0 1.875rem`,
+	padding: `0 ${spacing.sm} 0 ${spacing.xl}`,
 } satisfies CSSObject
 
 const treeScrollCss = {
@@ -1156,7 +1202,7 @@ const markdownCss = {
 		width: 'max-content',
 		maxWidth: '100%',
 		overflowX: 'auto',
-		margin: '1.15rem 0 0',
+		margin: `${spacing.md} 0 0`,
 		borderCollapse: 'collapse',
 		fontSize: typography.fontSize.sm,
 	},
@@ -1178,7 +1224,7 @@ const markdownCss = {
 		display: 'block',
 		maxWidth: '100%',
 		height: 'auto',
-		margin: '1.15rem 0 0',
+		margin: `${spacing.md} 0 0`,
 		borderRadius: radius.md,
 		border: `1px solid ${colors.border}`,
 	},

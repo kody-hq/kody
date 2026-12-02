@@ -1,12 +1,14 @@
+import { ecpMaxChainContexts } from '@kody-internal/shared/execution-context-protocol/frames.ts'
 /**
- * Website contract for execution contexts: the list, detail and chain shapes
- * the API returns (docs/design execution-contexts-ui-plan section 12), plus the
- * pure chain helpers and labels the page uses. Kody cloud is always the last
- * chain entry; contexts are ordered above it.
+ * Website contracts and helpers for context pages and chains. If a chain
+ * includes Kody cloud, it is last.
  */
 
-export const maxChainContexts = 3
+export const maxChainContexts = ecpMaxChainContexts
 const unutilizedNamedMax = 3
+
+export const executionContextListDefaultLimit = 20
+export const executionContextListMaxLimit = 100
 const revokedVisibleDays = 30
 
 const executionContextUnusableReasons = [
@@ -374,8 +376,14 @@ export type ExecutionContextsPageData =
 			teams: Array<{ slug: string; name: string; orgSlug: string }>
 			attachableOrgs: Array<{ slug: string; name?: string }>
 			contexts: Array<ExecutionContextListItem>
+			/** The page's cursor; null on the first page. */
+			cursor: string | null
+			/** Cursor for the next page; null when this page is the last. */
+			nextCursor: string | null
 			chain: ExecutionChain
 			unutilized: ExecutionContextUnutilized | null
+			/** Resolved context details for chain entries outside this page. */
+			chainContexts: Array<ExecutionContextListItem>
 			selected: ExecutionContextListItem | null
 			selectedMissing: boolean
 	  }

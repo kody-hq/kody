@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { listSavedPackagesPage } from '#worker/package-registry/repo.ts'
@@ -317,6 +318,10 @@ export async function runPublishedSourceSnapshotBackfill(input: {
 				outcome: 'rebuilt',
 			})
 		} catch (error) {
+			reportHandledError(
+				'run-published-source-snapshot-backfill-package',
+				error,
+			)
 			failedPackages += 1
 			outcomes.push({
 				packageId: savedPackage.id,

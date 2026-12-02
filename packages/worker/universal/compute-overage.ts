@@ -33,6 +33,7 @@ import {
  * redirect to the signed-in person's personal-org usage Credits section.
  * Prefer `orgUsageCreditsPath` from `#universal/org-pages.ts` when the
  * organization slug is known.
+ * Remove when: legacy `/account/usage` and `/account/credits` links get no traffic.
  */
 export const accountCreditsPath = '/account/usage#credits'
 
@@ -113,7 +114,7 @@ export const computeOverageResourceVisibility = {
 		whatCounts:
 			'Counts each distinct worker used for your account once per UTC day, rolled up for the month. Reusing the same worker on the same UTC day does not add another unit.',
 		howToReduce:
-			'Keep package code stable so the same worker stays warm. For ad hoc execute, reuse the same module graph and vary args via params, or run locally with `npx -y @kodycodes/cli@latest execute --local` (Node 22+); if it is not signed in, call `api` with `cliCredentialBootstrap` and run its `cli_command`. Consolidate one-off execute runs into saved packages or jobs.',
+			'Keep package code stable so the same worker stays warm. For ad hoc execute, reuse the same module graph and vary args via params, or run locally with `npx -y @kodycodes/cli@latest execute --local` (Node 22.19+); if it is not signed in, call `api` with `cliCredentialBootstrap` and run its `cli_command`. Consolidate one-off execute runs into saved packages or jobs.',
 	},
 	durable_object_rows_read: {
 		group: 'monthly',
@@ -307,9 +308,9 @@ export function buildComputeOverageCreditsGuidance(
 	const rate = creditDebitRates[resource].label
 	switch (creditWallet) {
 		case 'funded':
-			return `Usage past the include is charged from your credits at ${rate} and stops when they run out.`
+			return `Usage beyond your included amount is charged from your credits at ${rate} and stops when they run out.`
 		case 'empty':
-			return `With no credits left, usage past the include stops. Add credits at ${accountCreditsPath} to keep going; usage past the include is charged at ${rate}.`
+			return `With no credits left, usage beyond your included amount stops. Add credits at ${accountCreditsPath} to keep going; usage beyond your included amount is charged at ${rate}.`
 		case 'none':
 			if (plan === 'max') return ''
 			return plan === 'free'

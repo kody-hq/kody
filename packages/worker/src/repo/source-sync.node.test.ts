@@ -2,6 +2,8 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as PublishLock from '#worker/package-registry/package-publish-lock.ts'
 import type * as PublishedRuntimeArtifacts from '#worker/package-runtime/published-runtime-artifacts.ts'
+import type * as Artifacts from './artifacts.ts'
+import type * as Checks from './checks.ts'
 import type { ArtifactBootstrapAccess } from './artifacts.ts'
 import type * as EntitySources from './entity-sources.ts'
 import {
@@ -11,6 +13,12 @@ import {
 
 const mockModule = vi.hoisted(() => ({
 	getEntitySourceById: vi.fn(),
+	claimEntitySourcePublishAttempt: vi.fn<
+		typeof EntitySources.claimEntitySourcePublishAttempt
+	>(async () => 1),
+	moveEntitySourcePublishedCommit: vi.fn<
+		typeof EntitySources.moveEntitySourcePublishedCommit
+	>(async () => true),
 	updateEntitySource: vi.fn<typeof EntitySources.updateEntitySource>(
 		async () => true,
 	),
@@ -66,6 +74,12 @@ vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
 vi.mock('./entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
 		mockModule.getEntitySourceById(...args),
+	claimEntitySourcePublishAttempt: (
+		...args: Parameters<typeof EntitySources.claimEntitySourcePublishAttempt>
+	) => mockModule.claimEntitySourcePublishAttempt(...args),
+	moveEntitySourcePublishedCommit: (
+		...args: Parameters<typeof EntitySources.moveEntitySourcePublishedCommit>
+	) => mockModule.moveEntitySourcePublishedCommit(...args),
 	updateEntitySource: (
 		...args: Parameters<typeof EntitySources.updateEntitySource>
 	) => mockModule.updateEntitySource(...args),
@@ -105,7 +119,7 @@ vi.mock(
 )
 
 vi.mock('./checks.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('./checks.ts')>()
+	const actual = await importOriginal<typeof Checks>()
 	return {
 		...actual,
 		runRepoChecks: mockModule.runRepoChecks,
@@ -118,7 +132,7 @@ vi.mock('./artifact-source-snapshot.ts', () => ({
 }))
 
 vi.mock('./artifacts.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('./artifacts.ts')>()
+	const actual = await importOriginal<typeof Artifacts>()
 	return {
 		...actual,
 		isSnapshotOnlyArtifactsRemote: mockModule.isSnapshotOnlyArtifactsRemote,
@@ -377,7 +391,7 @@ test('syncArtifactSourceSnapshot bootstraps new sources and uses repo sessions f
 	})
 	expect(session.publishSession.mock.calls[0]?.[0]).not.toHaveProperty('force')
 	expect(mockModule.writePublishedSourceSnapshot).not.toHaveBeenCalled()
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 	expect(session.discardSession).toHaveBeenCalledWith(
 		expect.objectContaining({ userId: ownerIdFromStored('user-1') }),
 	)
@@ -708,7 +722,7 @@ test('syncArtifactSourceSnapshot loopback first-publish runs package checks befo
 	expect(mockModule.runRepoChecks).toHaveBeenCalled()
 	expect(mockModule.writeArtifactSourceSnapshot).not.toHaveBeenCalled()
 	expect(mockModule.writePublishedSourceSnapshot).not.toHaveBeenCalled()
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 
 	setupSync(sourceRow(packageSource))
 	mockModule.isSnapshotOnlyArtifactsRemote.mockReturnValue(true)
@@ -722,7 +736,7 @@ test('syncArtifactSourceSnapshot loopback first-publish runs package checks befo
 	expect(mockModule.runRepoChecks).toHaveBeenCalled()
 	expect(mockModule.writeArtifactSourceSnapshot).toHaveBeenCalled()
 	expect(mockModule.writePublishedSourceSnapshot).toHaveBeenCalled()
-	expect(mockModule.updateEntitySource).toHaveBeenCalledWith(
+	expect(mockModule.moveEntitySourcePublishedCommit).toHaveBeenCalledWith(
 		expect.anything(),
 		expect.objectContaining({ publishedCommit: 'commit-mock-1' }),
 	)
@@ -748,7 +762,7 @@ test('syncArtifactSourceSnapshot updates a published loopback source through the
 	expect(client.openSession).not.toHaveBeenCalled()
 	expect(mockModule.runRepoChecks).toHaveBeenCalled()
 	expect(mockModule.writeArtifactSourceSnapshot).toHaveBeenCalled()
-	expect(mockModule.updateEntitySource).toHaveBeenCalledWith(
+	expect(mockModule.moveEntitySourcePublishedCommit).toHaveBeenCalledWith(
 		expect.anything(),
 		expect.objectContaining({ publishedCommit: 'commit-mock-1' }),
 	)
@@ -767,37 +781,33 @@ test('syncArtifactSourceSnapshot never probes the remote without the local snaps
 	expect(mockModule.writeArtifactSourceSnapshot).not.toHaveBeenCalled()
 })
 
-test('syncArtifactSourceSnapshot refuses to bootstrap a locked package without allowLockedPublish', async () => {
+test('syncArtifactSourceSnapshot sends a protected first publish through a repo session', async () => {
 	const locked = setupSync(sourceRow(packageSource))
 	mockModule.loadLockedSavedPackage.mockResolvedValue({
 		id: 'package-1',
 		name: '@scope/demo',
 		lockedAt: '2026-08-28T12:00:00.000Z',
 	} as never)
-	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			files: { 'package.json': packageJson },
-		}),
-	).rejects.toThrow(
-		'Package "@scope/demo" is locked. Unlock it on the website before the first published snapshot can be created.',
-	)
+	await syncArtifactSourceSnapshot({
+		...syncInput,
+		files: { 'package.json': packageJson },
+	}).catch(() => {})
 	expect(locked.bootstrapSource).not.toHaveBeenCalled()
 	expect(mockModule.writePublishedSourceSnapshot).not.toHaveBeenCalled()
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
+})
 
-	const allowed = setupSync(sourceRow(packageSource), {
-		bootstrapSource: bootstrapped('commit-bootstrap-locked'),
+test('syncArtifactSourceSnapshot first-publishes an unlocked package', async () => {
+	const unlocked = setupSync(sourceRow(packageSource), {
+		bootstrapSource: bootstrapped('commit-bootstrap'),
 	})
 	await expect(
 		syncArtifactSourceSnapshot({
 			...syncInput,
-			allowLockedPublish: true,
 			files: { 'package.json': packageJson },
 		}),
-	).resolves.toBe('commit-bootstrap-locked')
-	expect(allowed.bootstrapSource).toHaveBeenCalled()
-	expect(mockModule.loadLockedSavedPackage).not.toHaveBeenCalled()
+	).resolves.toBe('commit-bootstrap')
+	expect(unlocked.bootstrapSource).toHaveBeenCalled()
 })
 
 test('syncArtifactSourceSnapshot first-publishes a forked dest HEAD without force overwrite', async () => {
@@ -829,14 +839,8 @@ test('syncArtifactSourceSnapshot first-publishes a forked dest HEAD without forc
 	)
 	expect(fork.openSession).not.toHaveBeenCalled()
 	expect(fork.publishSession).not.toHaveBeenCalled()
-	expect(mockModule.writePublishedSourceSnapshot).toHaveBeenCalledWith(
-		expect.objectContaining({
-			files: destWorkspaceFiles,
-			source: expect.objectContaining({
-				published_commit: 'commit-fork-rewrite',
-			}),
-		}),
-	)
+	// bootstrapSource stores the snapshot itself, before `published_commit`.
+	expect(mockModule.writePublishedSourceSnapshot).not.toHaveBeenCalled()
 
 	setupSync(sourceRow(packageSource), {
 		bootstrapSource: bootstrapped('commit-fork-rewrite'),

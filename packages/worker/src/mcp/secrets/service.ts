@@ -101,6 +101,7 @@ import {
 import { auditDatabaseFromEnv } from '#worker/audit-log.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { stampFirstSecret } from '#worker/identity/activation-stamps.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 type SecretOwnerContext = {
 	userId: OwnerId
@@ -215,7 +216,10 @@ export type ResolvedSecret = {
 	allowedPackages: Array<string>
 	/** Null means anywhere (placeholders may fill any request part). */
 	placement: CredentialFillPlacement | null
-	/** How fill placement was chosen; null/omitted on legacy rows or when not found. */
+	/**
+	 * How fill placement was chosen; null/omitted on legacy rows or when not found.
+	 * Remove when: every secret credential row has a stored placement (null placements backfilled).
+	 */
 	placementOrigin?: CredentialPlacementOrigin | null
 }
 
@@ -267,7 +271,8 @@ async function secretValueChanged(input: {
 			userSecretContext(input.userId),
 		)
 		return previous !== input.nextValue
-	} catch {
+	} catch (error) {
+		reportHandledError('secret-value-changed-decrypt', error)
 		return true
 	}
 }
@@ -445,7 +450,8 @@ export async function saveSecret(
 				existingEntry.encrypted_value,
 				userSecretContext(input.userId),
 			)
-		} catch {
+		} catch (error) {
+			reportHandledError('save-secret-previous-decrypt', error)
 			previousPlaintext = null
 		}
 	}
@@ -1047,7 +1053,11 @@ export async function updateUserSecretsForPackageAtomically(input: {
 				entry.existingEntry.encrypted_value,
 				userSecretContext(input.userId),
 			)
-		} catch {
+		} catch (error) {
+			reportHandledError(
+				'update-user-secrets-for-package-previous-decrypt',
+				error,
+			)
 			continue
 		}
 		const nextValue = input.secrets.find(
@@ -1375,7 +1385,8 @@ async function saveSecretsAtomically(input: {
 					entry.existingEntry.encrypted_value,
 					userSecretContext(input.userId),
 				)
-			} catch {
+			} catch (error) {
+				reportHandledError('save-secrets-atomically-previous-decrypt', error)
 				continue
 			}
 			const trimmedNext = nextValue.trim()
@@ -2012,7 +2023,8 @@ export async function updateSecret(
 				existingEntry.encrypted_value,
 				userSecretContext(input.userId),
 			)
-		} catch {
+		} catch (error) {
+			reportHandledError('update-secret-previous-decrypt', error)
 			previousPlaintext = null
 		}
 	}

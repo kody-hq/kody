@@ -10,7 +10,7 @@ import {
 	useMutationState,
 	useQueryClient,
 } from '@tanstack/react-query'
-import { SiteLink } from '../components/site-link.tsx'
+import { TextLink } from '../components/text-link.tsx'
 import {
 	grantPackageCollaborator,
 	revokePackageCollaborator,
@@ -75,6 +75,8 @@ import {
 import { Select } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 
+const collaboratorPreviewCount = 20
+
 export function PackageCollaboratorsRoute({
 	payload,
 	actorKey,
@@ -96,6 +98,7 @@ export function PackageCollaboratorsRoute({
 	const messageTone = feedback?.tone ?? 'info'
 
 	const [warnings, setWarnings] = useState<Array<string>>([])
+	const [showAllCollaborators, setShowAllCollaborators] = useState(false)
 	const [teamId, setTeamId] = useState('')
 	const [memberId, setMemberId] = useState('')
 	const [teamPreset, setTeamPreset] = useState<PackageCollaboratorPreset>('use')
@@ -317,7 +320,10 @@ export function PackageCollaboratorsRoute({
 				{profiles.length === 0 ? (
 					<p css={mutedCopyCss}>
 						You have no active profiles in this organization.{' '}
-						<SiteLink href="/docs/profiles">Learn about profiles</SiteLink>.
+						<TextLink tone="prose" href="/docs/profiles">
+							Learn about profiles
+						</TextLink>
+						.
 					</p>
 				) : (
 					<form
@@ -611,7 +617,11 @@ export function PackageCollaboratorsRoute({
 				{view.options.teams.length === 0 ? (
 					<p css={mutedCopyCss}>
 						Every team in this organization already has access, or there are no
-						teams yet. <SiteLink href={teamsHref}>Manage teams</SiteLink>.
+						teams yet.{' '}
+						<TextLink tone="prose" href={teamsHref}>
+							Manage teams
+						</TextLink>
+						.
 					</p>
 				) : (
 					<form
@@ -816,9 +826,25 @@ export function PackageCollaboratorsRoute({
 								</p>
 							) : (
 								<ul css={listCss} data-testid="package-collaborators-list">
-									{view.collaborators.map(renderCollaborator)}
+									{(showAllCollaborators
+										? view.collaborators
+										: view.collaborators.slice(0, collaboratorPreviewCount)
+									).map(renderCollaborator)}
 								</ul>
 							)}
+							{!showAllCollaborators &&
+							view.collaborators.length > collaboratorPreviewCount ? (
+								<Button
+									type="button"
+									variant="ghost"
+									size="sm"
+									css={{ justifySelf: 'start' }}
+									data-testid="package-collaborators-show-all"
+									onClick={() => setShowAllCollaborators(true)}
+								>
+									Show all ({view.collaborators.length})
+								</Button>
+							) : null}
 						</AccountManagementPanel>
 						{view.org.personal ? null : renderAddEveryone(view)}
 						{view.org.personal ? null : renderAddTeam(view)}

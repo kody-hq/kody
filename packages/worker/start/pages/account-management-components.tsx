@@ -1,10 +1,11 @@
 /** @jsxImportSource @emotion/react */
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
+import { Inline, Stack } from '../components/layout.tsx'
 import { useMatches, useRouteContext } from '@tanstack/react-router'
 import type { MatchedPageNavigation } from '../page-navigation.ts'
 import { appShellForMatches } from '../app-shell.ts'
 import type { CSSObject } from '@emotion/react'
-import { useContext, type ReactNode, type FormEvent } from 'react'
+import { useContext, type ReactNode, type FormEvent, type Ref } from 'react'
 import { surfaceCardCss } from '#universal/styles/surface.ts'
 import { WorkspaceSwitcher } from '../components/workspace-switcher.tsx'
 import { WorkspaceLayoutContext } from '../workspace-layout-context.ts'
@@ -64,17 +65,20 @@ export {
 /** Shared account section card. */
 const accountSectionCss: CSSObject = {
 	...surfaceCardCss,
-	padding: 'clamp(1rem, 2vw, 1.5rem)',
+	padding: `clamp(${spacing.md}, 2vw, ${spacing.lg})`,
 	scrollMarginTop: '5.5rem',
 	display: 'grid',
+	gridTemplateColumns: 'minmax(0, 1fr)',
 	gap: spacing.md,
 }
 
 /** `.account-section h2` — display face, quiet weight. */
 const accountSectionTitleCss: CSSObject = {
 	margin: 0,
-	fontSize: '1.25rem',
-	fontWeight: 600,
+	minWidth: 0,
+	overflowWrap: 'anywhere',
+	fontSize: typography.fontSize.lg,
+	fontWeight: typography.fontWeight.semibold,
 	letterSpacing: '-0.014em',
 	color: colors.text,
 	lineHeight: 1.2,
@@ -84,7 +88,7 @@ const accountSectionTitleCss: CSSObject = {
 const accountSectionLedeCss: CSSObject = {
 	margin: 0,
 	color: colors.textMuted,
-	fontSize: '0.98rem',
+	fontSize: typography.fontSize.base,
 	maxWidth: '60ch',
 	textWrap: 'balance' as const,
 }
@@ -95,7 +99,7 @@ const accountSectionLedeCss: CSSObject = {
 export const accountActionsCss: CSSObject = {
 	display: 'flex',
 	flexWrap: 'wrap' as const,
-	gap: '0.7rem',
+	gap: spacing.sm,
 }
 
 /** `.account-more` — quiet green disclosure ("Change email"). */
@@ -107,13 +111,13 @@ export const accountDisclosureCss: CSSObject = {
 		width: 'fit-content',
 		minHeight: '44px',
 		boxSizing: 'border-box' as const,
-		paddingBlock: '0.55rem',
+		paddingBlock: spacing.sm,
 		transition: `color ${transitions.fast}`,
 	},
 	[hoverMq]: {
 		'& > summary:hover': { color: colors.text },
 	},
-	'&[open] > summary': { marginBottom: '0.4rem' },
+	'&[open] > summary': { marginBottom: spacing.sm },
 	'& > :not(summary)': {
 		'@media (prefers-reduced-motion: no-preference)': {
 			transition: `opacity 200ms ${transitions.easeOut}, translate 200ms ${transitions.easeOut}`,
@@ -156,6 +160,7 @@ type AccountManagementShellProps = {
 	 * loading copy.
 	 */
 	busy?: boolean
+	ref?: Ref<HTMLElement>
 	children: AccountManagementSlot
 }
 
@@ -170,6 +175,7 @@ export function AccountManagementShell(props: AccountManagementShellProps) {
 	)
 	return (
 		<section
+			ref={props.ref}
 			data-account-shell
 			data-workspace-page-layout={
 				sharedLayout ? (props.layout ?? 'detail') : undefined
@@ -194,7 +200,7 @@ export function AccountManagementShell(props: AccountManagementShellProps) {
 				...(hasNavigation
 					? {
 							gridTemplateColumns: '200px minmax(0, 1fr)',
-							columnGap: 'clamp(2rem, 5vw, 4.5rem)',
+							columnGap: `clamp(${spacing.xl}, 5vw, calc(${spacing['2xl']} + ${spacing.lg}))`,
 						}
 					: {}),
 				[accountManagementNarrowMq]: { gridTemplateColumns: 'minmax(0, 1fr)' },
@@ -243,7 +249,7 @@ export function ShellWorkspaceSwitcher({
 			data-rail-switcher
 			css={{
 				flexShrink: 0,
-				padding: '0 1rem 0.75rem',
+				padding: `0 ${spacing.md} ${spacing.md}`,
 				transition: 'padding 240ms cubic-bezier(.22,1,.36,1)',
 				// Narrow layouts use the drawer switcher inside the mobile menu.
 				[accountManagementNarrowMq]: { display: 'none' },
@@ -273,7 +279,9 @@ export function ShellNavigation({
 			data-account-navigation
 			css={{
 				minWidth: 0,
-				[accountManagementNarrowMq]: { paddingTop: 'clamp(2rem, 5vw, 3.5rem)' },
+				[accountManagementNarrowMq]: {
+					paddingTop: `clamp(${spacing.xl}, 5vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
+				},
 			}}
 		>
 			<AccountManagementLinkNav
@@ -326,16 +334,9 @@ export function AccountManagementHeader(props: AccountManagementHeaderProps) {
 				flexWrap: 'wrap',
 			}}
 		>
-			<div css={{ display: 'grid', gap: '0.6rem', minWidth: 0 }}>
+			<Stack gap="sm" css={{ minWidth: 0 }}>
 				{props.eyebrow ?? null}
-				<div
-					css={{
-						display: 'flex',
-						alignItems: 'center',
-						gap: '0.15rem',
-						minWidth: 0,
-					}}
-				>
+				<Inline gap="xs" wrap={false}>
 					<h1
 						css={{
 							fontSize: 'clamp(1.75rem, 3vw, 2rem)',
@@ -349,24 +350,14 @@ export function AccountManagementHeader(props: AccountManagementHeaderProps) {
 						{props.title}
 					</h1>
 					{props.titleAside ?? null}
-				</div>
+				</Inline>
 				{props.description ? (
 					<p css={{ color: colors.textMuted, margin: 0 }}>
 						{props.description}
 					</p>
 				) : null}
-			</div>
-			{props.actions ? (
-				<div
-					css={{
-						display: 'flex',
-						gap: spacing.sm,
-						flexWrap: 'wrap',
-					}}
-				>
-					{props.actions}
-				</div>
-			) : null}
+			</Stack>
+			{props.actions ? <Inline>{props.actions}</Inline> : null}
 		</header>
 	)
 }
@@ -407,6 +398,12 @@ const adminNavItems = [
 		label: 'Platform integrations',
 		icon: 'globe',
 		id: 'platform-integrations',
+	},
+	{
+		href: '/admin/starter-templates',
+		label: 'Starter templates',
+		icon: 'box',
+		id: 'starter-templates',
 	},
 	{
 		href: '/admin/provider-marks',
@@ -543,7 +540,6 @@ function pageRail(input: {
 			role,
 			profileUsername: session?.username,
 			executionContexts: isFeatureFlagEnabled(session, 'execution-contexts'),
-			profiles: isFeatureFlagEnabled(session, 'profiles'),
 			files: isFeatureFlagEnabled(session, 'files-workspace'),
 		}),
 	}
@@ -619,46 +615,88 @@ export function AccountManagementMessage(props: AccountManagementMessageProps) {
 
 type AccountManagementPanelProps = {
 	id?: string
-	title?: string
+	title?: AccountManagementSlot
 	description?: AccountManagementSlot
 	children?: AccountManagementSlot
 	asForm?: boolean
 	onSubmit?: (event: FormEvent<HTMLFormElement>) => void
 	ariaLabel?: string
+	/** Heading id; the section is then labelled by its heading. */
+	headingId?: string
+	/** Controls on the heading row, aligned to the end. */
+	actions?: AccountManagementSlot
+	/** `attention` marks a section that lists something to fix. */
+	tone?: 'default' | 'attention'
+	testId?: string
+	/** Marks the section `aria-busy` while its content loads or saves. */
+	busy?: boolean
 }
 
 export function AccountManagementPanel(props: AccountManagementPanelProps) {
+	const title = props.title ? (
+		<h2 id={props.headingId} css={accountSectionTitleCss}>
+			{props.title}
+		</h2>
+	) : null
 	const content = () => (
 		<>
-			{props.title || props.description ? (
-				<div css={{ display: 'grid', gap: '0.6rem' }}>
-					{props.title ? (
-						<h2 css={accountSectionTitleCss}>{props.title}</h2>
-					) : null}
+			{props.title || props.description || props.actions ? (
+				<Stack gap="sm">
+					{props.actions ? (
+						<Inline justify="between" gap="sm">
+							{title}
+							<Inline>{props.actions}</Inline>
+						</Inline>
+					) : (
+						title
+					)}
 					{props.description ? (
 						<p css={accountSectionLedeCss}>{props.description}</p>
 					) : null}
-				</div>
+				</Stack>
 			) : null}
 			{props.children}
 		</>
 	)
+	const sectionCss =
+		props.tone === 'attention'
+			? [accountSectionCss, accountSectionAttentionCss]
+			: accountSectionCss
 
 	return props.asForm ? (
 		<form
 			id={props.id}
 			method="post"
 			noValidate
-			css={accountSectionCss}
+			css={sectionCss}
+			data-testid={props.testId}
+			data-account-section=""
 			onSubmit={props.onSubmit}
 		>
 			{content()}
 		</form>
 	) : (
-		<section id={props.id} aria-label={props.ariaLabel} css={accountSectionCss}>
+		<section
+			id={props.id}
+			aria-label={props.headingId ? undefined : props.ariaLabel}
+			aria-labelledby={props.headingId}
+			aria-busy={props.busy || undefined}
+			data-testid={props.testId}
+			data-account-section=""
+			css={sectionCss}
+		>
 			{content()}
 		</section>
 	)
+}
+
+/** Warning edge on the shared card; the copy carries the message. */
+const accountSectionAttentionCss: CSSObject = {
+	borderColor: `color-mix(in srgb, ${colors.warning} 55%, ${colors.borderSubtle})`,
+	boxShadow: `inset 3px 0 0 ${colors.warning}`,
+	'@media (prefers-color-scheme: dark)': {
+		boxShadow: `inset 3px 0 0 ${colors.warning}`,
+	},
 }
 
 type MetadataGridProps = {
@@ -728,7 +766,7 @@ export function IdValue(props: {
 			css={{
 				display: 'flex',
 				alignItems: 'center',
-				gap: '0.35rem',
+				gap: spacing.xs,
 				minWidth: 0,
 			}}
 		>
@@ -742,7 +780,7 @@ export function IdValue(props: {
 					userSelect: 'all',
 					fontFamily: 'monospace',
 					fontSize: typography.fontSize.sm,
-					padding: '0.2rem 0.42rem',
+					padding: `${spacing.xs} ${spacing.sm}`,
 					borderRadius: radius.sm,
 					border: `1px solid ${colors.border}`,
 					backgroundColor: colors.background,

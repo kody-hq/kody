@@ -57,6 +57,10 @@ import {
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { fileStoreRpc } from '#worker/files/client.ts'
 import { assertMemoryGrantsAllowedOnOrg } from '#mcp/memory/memory-owner.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const grantPresetSchema = z.enum(grantPresets)
 
@@ -108,11 +112,14 @@ export async function resolveGrantTarget(
 /** Org membership roles, including Admin (Owner authority without `org:delete`). */
 export const orgRoleSchema = z.enum(['owner', 'admin', 'member', 'billing'])
 
+/** Grant subjects `accessGrant`, `accessRevoke`, and `accessList` take. */
+export const accessSubjectTypes = [...grantSubjectTypes, 'profile'] as const
+
 export const accessGrantSchema = z.object({
 	id: z.string(),
 	resource_type: grantResourceTypeSchema,
 	resource_id: z.string(),
-	subject_type: z.enum(grantSubjectTypes),
+	subject_type: z.enum(accessSubjectTypes),
 	subject_id: z.string(),
 	preset: grantPresetSchema.nullable(),
 	permissions: z.array(z.string()),
@@ -312,9 +319,12 @@ async function grantTargetCheck(
 			}
 		}
 		case 'file': {
-			const file = await fileStoreRpc(ctx.env, orgId).metadata(
-				orgId,
-				resourceId,
+			const file = await withDeadline(
+				{
+					label: 'file_store.metadata',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => fileStoreRpc(ctx.env, orgId).metadata(orgId, resourceId),
 			)
 			if (!file?.revisionId && purpose === 'grant')
 				throw new McpCallerError('File was not found in this organization.')
@@ -406,6 +416,33 @@ export async function authorizeGrantRevoke(
 	resourceId: string,
 ) {
 	return await authorizeGrantChange(ctx, resourceType, resourceId, 'revoke')
+}
+
+/**
+ * Resolves the target's permission family without checking manage access.
+ * The profile grant path separately checks the caller's and parent profiles'
+ * permissions (ADR 0092).
+ */
+export async function grantTargetFamily(
+	ctx: GrantChangeContext,
+	resourceType: GrantResourceType,
+	resourceId: string,
+) {
+	const request = requireMcpRequest(ctx.callerContext)
+	if (resourceType === 'memory') {
+		await assertMemoryGrantsAllowedOnOrg(ctx.env.APP_DB, request.org.id)
+	}
+	// A profile may get run access the person it acts for already holds, as
+	// profileCreate allows; the caller-holds check covers the context itself.
+	if (resourceType === 'execution_context') return resourceType
+	const check = await grantTargetCheck(
+		ctx,
+		request.org.id,
+		resourceType,
+		resourceId,
+		'grant',
+	)
+	return check.family
 }
 
 async function authorizeGrantChange(

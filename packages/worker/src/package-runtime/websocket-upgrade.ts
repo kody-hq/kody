@@ -1,3 +1,7 @@
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 /**
  * WebSocket upgrade helpers for package-app realtime.
  *
@@ -47,6 +51,7 @@ export function fetchPreservingWebSocketUpgrade(
 	request: Request,
 ): Promise<Response> {
 	if (!isWebSocketUpgradeRequest(request)) {
+		// oxlint-disable-next-line kody-custom/require-outbound-deadline -- forwards a package app request to the runtime worker, which enforces the package's own limits
 		return fetcher.fetch(request)
 	}
 	const init: RequestInit = {
@@ -59,5 +64,12 @@ export function fetchPreservingWebSocketUpgrade(
 		// Workers require duplex when forwarding a streaming body.
 		;(init as RequestInit & { duplex: 'half' }).duplex = 'half'
 	}
-	return fetcher.fetch(request.url, init)
+	// No signal: the deadline covers only the wait for the 101, never the live socket.
+	return withDeadline(
+		{
+			label: 'package_app.websocket_upgrade',
+			timeoutMs: outboundTimeoutMs.http,
+		},
+		() => fetcher.fetch(request.url, init),
+	)
 }

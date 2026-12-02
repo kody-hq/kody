@@ -45,9 +45,13 @@ Workspace pages on a team org (`/@<slug>/-/…`):
 [Share a package](../guides/package-sharing.md#access-for-one-person) and
 [Organizations](../guides/organizations.md#access-for-one-person) (Grants and
 per-person Access), [Triggers](../guides/triggers.md) next to
-[Inbound webhooks](./webhooks.md), and
+[Inbound webhooks](./webhooks.md),
 [Move a Pro plan](../guides/organizations.md#move-a-pro-plan)
-(`/-/billing/move-plan`).
+(`/-/billing/move-plan`), and
+[Help someone check out Pro](../guides/organizations.md#help-someone-check-out-pro)
+(`billingCheckoutLink`, `kody billing checkout-link`, `/-/billing/checkout`;
+`billingManageLink`, `kody billing manage-link` for an org that already has a
+paid plan).
 
 ## Field reference
 
@@ -79,8 +83,8 @@ The pages below are the MCP-level field contracts those guides link into.
   destinations, notify-self sends, and replies
 - [Inbound webhooks](./webhooks.md) — user-owned HTTPS endpoints that dispatch
   provider POSTs to a saved-package export
-- [Package app fetch](./package-app-fetch.md) — platform-marked real-surface
-  `app_fetch` smoke tests after publish
+- [App fetch](./app-fetch.md) — call a package app you can run, as you, from an
+  agent or the CLI (`appFetch`, `appList`, `kody app fetch`)
 - [Synthetic event dispatch](./synthetic-event-dispatch.md) — interactive MCP
   post-publish smoke test for one subscription handler; webhook sibling is
   `webhookSyntheticDispatch` on

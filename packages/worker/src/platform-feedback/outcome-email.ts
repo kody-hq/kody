@@ -183,6 +183,7 @@ export async function sendPlatformFeedbackOutcomeEmail(input: {
 	try {
 		sendResult = await sendGatedTransactionalEmail({
 			db: input.env.APP_DB,
+			notificationEnv: input.env,
 			config: {
 				accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
 				apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,

@@ -3,7 +3,7 @@ import type { CSSObject } from '@emotion/react'
 import type { CSSProperties } from 'react'
 import type { DocsConnectLoaderData } from '#universal/loader-data.ts'
 import { docHref } from '#universal/docs-nav.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
 	articleMeasure,
 	pageHeadCss,
@@ -11,6 +11,7 @@ import {
 import { SiteLink } from '../components/site-link.tsx'
 import {
 	docListCss,
+	docsGroupCss,
 	docsGroupHeadingCss,
 	renderDocListItem,
 	renderDocsShell,
@@ -43,7 +44,7 @@ export function DocsConnectRoute({
 					<p data-rise style={{ '--rise': '2' } as CSSProperties}>
 						How to connect Discord, GitHub, Google, Notion, Origin, Salesforce,
 						Slack, or Spotify to Kody. Each walkthrough is verified against the
-						real console — append <code>.md</code> to hand it to your agent.
+						real console. Append <code>.md</code> to hand it to your agent.
 					</p>
 					<p data-rise style={{ '--rise': '3' } as CSSProperties}>
 						Provider not listed? Follow{' '}
@@ -64,13 +65,13 @@ export function DocsConnectRoute({
 
 				{guides !== null ? (
 					<>
-						<section>
+						<section css={docsGroupCss}>
 							<h2 css={docsGroupHeadingCss}>Providers</h2>
 							<ul css={docListCss}>
 								{guides.map((guide, index) => renderDocListItem(guide, index))}
 							</ul>
 						</section>
-						<section>
+						<section css={docsGroupCss}>
 							<h2 css={docsGroupHeadingCss}>Related</h2>
 							<ul css={docListCss}>
 								<li data-rise style={{ '--rise': '2' } as CSSProperties}>
@@ -107,9 +108,12 @@ export function DocsConnectRoute({
 }
 
 const connectPageCss = {
+	display: 'grid',
+	gridTemplateColumns: 'minmax(0, 1fr)',
+	gap: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
 	maxWidth: articleMeasure,
 	minWidth: 0,
-	padding: 'clamp(2.5rem, 6vw, 4rem) 0 clamp(4rem, 8vw, 6.5rem)',
+	padding: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) 0 clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 } satisfies CSSObject
 
 const connectEyebrowCss = {
@@ -127,16 +131,18 @@ const connectHintCss = {
 } satisfies CSSObject
 
 const connectHeadCss = {
+	display: 'grid',
+	gap: spacing.sm,
 	...pageHeadCss,
 	textAlign: 'left' as const,
 	'& h1': {
 		...pageHeadCss['& h1'],
-		margin: '0.6rem 0 0',
+		margin: 0,
 		fontSize: 'clamp(2.1rem, 5vw, 3rem)',
 	},
 	'& > p': {
 		...pageHeadCss['& > p'],
-		margin: '1rem 0 0',
+		margin: 0,
 	},
 	'& > p:first-of-type': connectEyebrowCss,
 	'& > p:last-of-type': connectHintCss,
@@ -148,8 +154,9 @@ const connectHeadCss = {
 } satisfies CSSObject
 
 const relatedLinkCss = {
-	display: 'block',
-	padding: '1.05rem 0',
+	display: 'grid',
+	gap: spacing.xs,
+	padding: `${spacing.md} 0`,
 	textDecoration: 'none',
 	color: 'inherit',
 	'& strong': {
@@ -162,7 +169,6 @@ const relatedLinkCss = {
 
 const relatedSummaryCss = {
 	display: 'block',
-	marginTop: '0.35rem',
 	color: colors.textMuted,
 	fontSize: '0.95rem',
 	lineHeight: 1.5,

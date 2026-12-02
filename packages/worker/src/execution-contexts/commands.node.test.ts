@@ -22,6 +22,7 @@ import { ensureShellCapability } from './machine-capabilities.ts'
 import {
 	type ExecutionContextCaller,
 	setSharing,
+	daemonConfig,
 	updateContext,
 } from './service.ts'
 import { getExecutionContext, loadContextAccess, parseGrant } from './store.ts'
@@ -37,10 +38,6 @@ vi.mock('#worker/authorization/authorize.ts', async (original) => ({
 
 const published = vi.hoisted(() => ({
 	machine: new Map<string, Record<string, unknown>>(),
-}))
-
-vi.mock('#worker/profiles/flag.ts', () => ({
-	isProfilesEnabledFor: async () => true,
 }))
 
 vi.mock('#worker/repo/published-source.ts', () => ({
@@ -366,6 +363,25 @@ test('the website/API can turn commands off but never on', async () => {
 	expect(on.audits).toContainEqual(
 		expect.objectContaining({ event: 'commands_disabled' }),
 	)
+})
+
+test('changing how many runs a context takes at once needs Manage, not Contribute', async () => {
+	const s = setup()
+	const owner = s.callerFor(operator)
+	await setSharing(owner, 'ec_mac', {
+		add: [
+			{ subject: { type: 'user', id: 'user_friend' }, preset: 'contribute' },
+		],
+	})
+	await expect(
+		updateContext(s.callerFor('user_friend'), 'ec_mac', {
+			grant: { limits: { maxConcurrent: 8 } } as never,
+		}),
+	).rejects.toMatchObject({ code: 'not_granted' })
+	await daemonConfig(owner, 'ec_mac', { maxConcurrent: 4 })
+	const row = await getExecutionContext(s.db, 'ec_mac')
+	expect(parseGrant(row!).limits.maxConcurrent).toBe(4)
+	expect(parseGrant(row!).limits.timeoutMsExplicit).toBeUndefined()
 })
 
 test('fitAuditDetail keeps command_started detail under the audit cut as valid JSON', async () => {

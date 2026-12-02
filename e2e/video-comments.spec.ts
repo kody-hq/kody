@@ -25,16 +25,55 @@ test('video comments persist and seek from the scrubber and discussion list', as
 
 	const scrubber = page.getByRole('slider', { name: 'Video progress' })
 	await expect(scrubber).toBeEnabled()
+
+	const video = page.locator('video')
+	await video.click({ position: { x: 20, y: 20 } })
+	await page.keyboard.press('End')
+	await expect(scrubber).toHaveValue('1000')
+	await page.keyboard.press('5')
+	await expect(scrubber).toHaveValue('500')
+	await page.keyboard.press('Home')
+	await expect(scrubber).toHaveValue('0')
+	await page.keyboard.press('m')
+	await expect(page.getByRole('button', { name: 'Unmute' })).toBeVisible()
+	await page.keyboard.press('m')
+	await page.keyboard.press('Shift+>')
+	await expect(page.getByLabel('Playback speed 1.25x')).toBeVisible()
+	await page.keyboard.press('Shift+<')
+	await expect(page.getByLabel('Playback speed 1.25x')).toHaveCount(0)
+
+	await page.keyboard.press('Shift+?')
+	const shortcuts = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
+	await expect(
+		shortcuts.getByRole('heading', { name: 'Global', exact: true }),
+	).toBeVisible()
+	await expect(shortcuts.getByText('Go to overview')).toBeVisible()
+	await expect(shortcuts.locator('details summary').first()).toContainText(
+		'Video and audio player',
+	)
+	await expect(shortcuts.locator('details[open] summary')).toContainText([
+		'Video and audio player',
+	])
+	await expect(shortcuts.getByText('Comment at the current time')).toBeVisible()
+	await page.keyboard.press('5')
+	await page.keyboard.press('Escape')
+	await expect(shortcuts).not.toBeVisible()
+	await expect(scrubber).toHaveValue('0')
 	await scrubber.fill('500')
-	await page
-		.getByRole('button', { name: 'Comment at 0:00.5', exact: true })
-		.click()
+	await page.keyboard.press('c')
 	const rail = page.getByRole('complementary', { name: 'File comments' })
 	await rail
 		.getByRole('combobox', { name: 'New comment', exact: true })
 		.fill('Hold this frame a little longer.')
 	await rail.getByRole('button', { name: 'Post comment' }).click()
 	await expect(rail.getByText('Hold this frame a little longer.')).toBeVisible()
+	await page.keyboard.press('Shift+?')
+	await expect(shortcuts.locator('details[open] summary')).toContainText([
+		'Video and audio player',
+		'Comments',
+	])
+	await page.keyboard.press('Shift+?')
+	await expect(shortcuts).not.toBeVisible()
 
 	await page.reload()
 	await expect(scrubber).toBeEnabled()

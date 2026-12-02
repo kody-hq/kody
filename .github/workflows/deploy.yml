@@ -886,7 +886,11 @@ jobs:
           OIDC_SIGNING_KEY_ID: ${{ secrets.OIDC_SIGNING_KEY_ID }}
           CLOUDFLARE_CUSTOM_HOSTNAMES_API_TOKEN:
             ${{ secrets.CLOUDFLARE_CUSTOM_HOSTNAMES_API_TOKEN }}
+          CLOUDFLARE_OBSERVABILITY_READ_TOKEN:
+            ${{ secrets.CLOUDFLARE_OBSERVABILITY_READ_TOKEN }}
           PACKAGE_APP_TICKET_KEYS: ${{ secrets.PACKAGE_APP_TICKET_KEYS }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
         run: >
           node tools/ci/sync-worker-secrets.ts --env production --config
           "$WRANGLER_CONFIG" --set-from-env COOKIE_SECRET
@@ -908,7 +912,10 @@ jobs:
           --set-from-env-optional YOUTUBE_DATA_API_KEY --set-from-env
           OIDC_SIGNING_PRIVATE_KEY_PEM --set-from-env OIDC_SIGNING_KEY_ID
           --set-from-env-optional CLOUDFLARE_CUSTOM_HOSTNAMES_API_TOKEN
+          --set-from-env-optional CLOUDFLARE_OBSERVABILITY_READ_TOKEN
           --set-from-env-optional PACKAGE_APP_TICKET_KEYS
+          --set-from-env-optional VAPID_PRIVATE_KEY --set-from-env-optional
+          VAPID_SUBJECT
 
       # Runtime-lane secret allowlist (ADR 0016): only the secrets the
       # package runtime lane actually reads. COOKIE_SECRET/SECRET_STORE_KEY
@@ -993,6 +1000,8 @@ jobs:
           OIDC_SIGNING_KEY_ID: ${{ secrets.OIDC_SIGNING_KEY_ID }}
           CLOUDFLARE_CUSTOM_HOSTNAMES_API_TOKEN:
             ${{ secrets.CLOUDFLARE_CUSTOM_HOSTNAMES_API_TOKEN }}
+          CLOUDFLARE_OBSERVABILITY_READ_TOKEN:
+            ${{ secrets.CLOUDFLARE_OBSERVABILITY_READ_TOKEN }}
           ECP_FRAME_SIGNING_KEYS: ${{ secrets.ECP_FRAME_SIGNING_KEYS }}
         run: >
           node tools/ci/sync-worker-secrets.ts
@@ -1015,6 +1024,7 @@ jobs:
           --set-from-env-optional STATUS_INCIDENT_EVENT_SECRET --set-from-env
           OIDC_SIGNING_PRIVATE_KEY_PEM --set-from-env OIDC_SIGNING_KEY_ID
           --set-from-env-optional CLOUDFLARE_CUSTOM_HOSTNAMES_API_TOKEN
+          --set-from-env-optional CLOUDFLARE_OBSERVABILITY_READ_TOKEN
           --set-from-env-optional ECP_FRAME_SIGNING_KEYS
 
       - name: 🗄️ Apply D1 Migrations
@@ -1536,6 +1546,31 @@ jobs:
           echo "Execute smoke check failed after ${attempts} attempts: ${smoke_url}" >&2
           exit 1
 
+      - name: 🌍 Multi-region healthcheck (production)
+        if: >-
+          needs.sha-guard.outputs.deploy_main == 'true' ||
+          steps.resources.outputs.origin_deploy_mode == 'fresh'
+        shell: bash
+        env:
+          DEPLOY_URL: ${{ steps.deploy.outputs.url }}
+          EXPECTED_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+        run: |
+          set -euo pipefail
+          # The healthcheck above runs from this US runner only. Globalping
+          # probes in Europe and the US catch a colo that cannot load the new
+          # Worker version (Cloudflare error 1105, 2026-11-20). Older deploy
+          # SHAs lack the script and skip.
+          # Remove when: every deployable main SHA includes
+          # tools/ci/regional-health-check.ts (drop the -f guard below).
+          if [ ! -f tools/ci/regional-health-check.ts ]; then exit 0; fi
+          if [ -z "${DEPLOY_URL:-}" ]; then
+            echo "::warning::Missing deploy URL output; skipping multi-region healthcheck."
+            exit 0
+          fi
+          REGIONAL_HEALTH_URL="${DEPLOY_URL%/}/health" \
+            REGIONAL_HEALTH_WINDOW_SECONDS=150 \
+            node tools/ci/regional-health-check.ts
+
       - name: 🧭 Reindex capability vectors (Vectorize)
         shell: bash
         env:
@@ -1600,6 +1635,8 @@ jobs:
             toJSON(secrets.CLOUDFLARE_APP_API_TOKEN) }},
             "CLOUDFLARE_CUSTOM_HOSTNAMES_API_TOKEN": ${{
             toJSON(secrets.CLOUDFLARE_CUSTOM_HOSTNAMES_API_TOKEN) }},
+            "CLOUDFLARE_OBSERVABILITY_READ_TOKEN": ${{
+            toJSON(secrets.CLOUDFLARE_OBSERVABILITY_READ_TOKEN) }},
             "CLOUDFLARE_RUNTIME_API_TOKEN": ${{
             toJSON(secrets.CLOUDFLARE_RUNTIME_API_TOKEN) }}, "COOKIE_SECRET":
             ${{ toJSON(secrets.COOKIE_SECRET) }}, "DISCORD_BOT_TOKEN": ${{
@@ -1636,8 +1673,9 @@ jobs:
             toJSON(secrets.STATUS_INCIDENT_EVENT_SECRET) }},
             "STRIPE_SECRET_KEY": ${{ toJSON(secrets.STRIPE_SECRET_KEY) }},
             "STRIPE_WEBHOOK_SECRET": ${{ toJSON(secrets.STRIPE_WEBHOOK_SECRET)
-            }}, "YOUTUBE_DATA_API_KEY": ${{ toJSON(secrets.YOUTUBE_DATA_API_KEY)
-            }}}
+            }}, "VAPID_PRIVATE_KEY": ${{ toJSON(secrets.VAPID_PRIVATE_KEY) }},
+            "VAPID_SUBJECT": ${{ toJSON(secrets.VAPID_SUBJECT) }},
+            "YOUTUBE_DATA_API_KEY": ${{ toJSON(secrets.YOUTUBE_DATA_API_KEY) }}}
         run: |
           if [ ! -f tools/ci/collect-wrangler-logs.ts ]; then exit 0; fi
           node tools/ci/collect-wrangler-logs.ts --from "$HOME/.config/.wrangler/logs" --out "$RUNNER_TEMP/wrangler-logs"
@@ -1801,6 +1839,27 @@ jobs:
           fi
           printf '%s' "$STATUS_INCIDENT_EVENT_SECRET" | npx wrangler secret put \
             STATUS_INCIDENT_EVENT_SECRET --config packages/status/wrangler.jsonc
+
+      - name: 🔐 Sync status worker Grok Bot wake secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          STATUS_GROK_BOT_WAKE_URL: ${{ secrets.STATUS_GROK_BOT_WAKE_URL }}
+          STATUS_GROK_BOT_WAKE_TOKEN: ${{ secrets.STATUS_GROK_BOT_WAKE_TOKEN }}
+        run: |
+          set -euo pipefail
+          # The status worker wakes the Grok Bot directly (never through
+          # kody.codes). Missing GitHub secrets skip the sync; the worker then
+          # logs one skip warning per wake batch.
+          for name in STATUS_GROK_BOT_WAKE_URL STATUS_GROK_BOT_WAKE_TOKEN; do
+            value="${!name:-}"
+            if [ -z "$value" ]; then
+              echo "::warning::$name GitHub secret unset; skipping status worker sync."
+              continue
+            fi
+            printf '%s' "$value" | npx wrangler secret put "$name" \
+              --config packages/status/wrangler.jsonc
+          done
 
       - name: 🩺 Healthcheck (status worker)
         shell: bash

@@ -3,7 +3,6 @@ import { Button } from '../components/button.tsx'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import type { CSSObject } from '@emotion/react'
 import {
-	useEffect,
 	useState,
 	useRef,
 	useCallback,
@@ -11,6 +10,7 @@ import {
 	useSyncExternalStore,
 	type CSSProperties,
 } from 'react'
+import { useExternalInstanceSync } from '../lib/primitives.ts'
 import { useRouter } from '@tanstack/react-router'
 import type { OnboardingPayload } from '#universal/onboarding-types.ts'
 import {
@@ -50,7 +50,12 @@ import {
 import { WizardStepsNav } from './onboarding-wizard-chrome.tsx'
 import { ProviderIcon } from '../components/provider-icons.tsx'
 import { routes } from '#universal/routes.ts'
-import { colors, transitions, typography } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	transitions,
+	typography,
+	spacing,
+} from '#universal/styles/tokens.ts'
 const subscribeHydration = () => () => {}
 export function OnboardingRoute({
 	payload,
@@ -78,7 +83,6 @@ export function OnboardingRoute({
 			? (readRememberedOnboardingAgentChooser() ?? initialAgentChooser)
 			: initialAgentChooser,
 	)
-	useEffect(() => rememberOnboardingAgentChooser(agentChooser), [agentChooser])
 	const storedAgent = useMemo(
 		() => (hydrated ? readRememberedOnboardingSelectedAgent() : null),
 		[hydrated],
@@ -89,12 +93,8 @@ export function OnboardingRoute({
 	const [selectedRememberedAgent, setRememberedAgent] =
 		useState<McpClientKind | null>(null)
 	const rememberedAgent = selectedRememberedAgent ?? storedAgent
-	const sectionRef = useRef<HTMLElement>(null)
 	const animationArmed = useRef(false)
 
-	useEffect(() => {
-		closeOnboardingMcpOAuthPopupIfOpened()
-	}, [])
 	const {
 		loggedIn,
 		mcpServerUrl,
@@ -142,7 +142,7 @@ export function OnboardingRoute({
 	function selectStep(step: OnboardingWizardStepNumber) {
 		animationArmed.current = true
 		void router
-			.navigate({ to: buildStepHref(step), resetScroll: false })
+			.navigate({ to: buildStepHref(step) })
 			.then(() =>
 				document
 					.getElementById(onboardingWizardStepByNumber(step).panelId)
@@ -160,12 +160,12 @@ export function OnboardingRoute({
 		setPreviousSelectedAgent(selectedAgent)
 		setRememberedAgent(selectedAgent)
 	}
-	useEffect(() => {
+	useExternalInstanceSync(() => {
 		if (activeStep === 1 && selectedAgent) {
 			rememberOnboardingSelectedAgent(selectedAgent)
 		}
 	}, [activeStep, selectedAgent])
-	useEffect(() => {
+	useExternalInstanceSync(() => {
 		if (activeStep === 3 && selectedAgent && !visibleSelectedAgent)
 			void router.navigate({
 				to: onboardingSecondAgentHref(null, search),
@@ -173,16 +173,24 @@ export function OnboardingRoute({
 				resetScroll: false,
 			})
 	}, [activeStep, selectedAgent, visibleSelectedAgent, router, search])
-	useEffect(() => {
-		const node = sectionRef.current
-		if (!node) return
-		const arm = () => {
-			if (visibleSelectedAgent) setConnectActionAgent(visibleSelectedAgent)
-		}
-		node.addEventListener(onboardingCopiedConnectActionEvent, arm)
-		return () =>
-			node.removeEventListener(onboardingCopiedConnectActionEvent, arm)
-	}, [visibleSelectedAgent])
+	const sectionRef = useCallback(
+		(node: HTMLElement | null) => {
+			if (!node) return
+			rememberOnboardingAgentChooser(agentChooser)
+			closeOnboardingMcpOAuthPopupIfOpened()
+			const controller = new AbortController()
+			listenForOnboardingMcpOAuthDone(refresh, controller.signal)
+			const arm = () => {
+				if (visibleSelectedAgent) setConnectActionAgent(visibleSelectedAgent)
+			}
+			node.addEventListener(onboardingCopiedConnectActionEvent, arm)
+			return () => {
+				controller.abort()
+				node.removeEventListener(onboardingCopiedConnectActionEvent, arm)
+			}
+		},
+		[agentChooser, refresh, visibleSelectedAgent],
+	)
 	function noteOnboardingConnectAction(event: { target: EventTarget | null }) {
 		if (
 			event.target instanceof Element &&
@@ -195,7 +203,7 @@ export function OnboardingRoute({
 		username: payload.username,
 		connected: payload.hasMcpClient,
 	})
-	useEffect(() => {
+	useExternalInstanceSync(() => {
 		const previous = previousConnection.current
 		previousConnection.current = {
 			username: payload.username,
@@ -218,7 +226,6 @@ export function OnboardingRoute({
 			animationArmed.current = true
 			void router.navigate({
 				to: onboardingWizardStepHref(2, search),
-				resetScroll: false,
 			})
 		}
 	}, [
@@ -229,11 +236,6 @@ export function OnboardingRoute({
 		router,
 		search,
 	])
-	useEffect(() => {
-		const controller = new AbortController()
-		listenForOnboardingMcpOAuthDone(refresh, controller.signal)
-		return () => controller.abort()
-	}, [refresh])
 
 	const entrance = useCallback((node: HTMLElement | null) => {
 		if (
@@ -371,8 +373,7 @@ export function OnboardingRoute({
 const onboardCss: CSSObject = {
 	maxWidth: '56rem',
 	marginInline: 'auto',
-	padding:
-		'clamp(2.5rem, 6vw, 4.5rem) clamp(1.25rem, 4vw, 2.5rem) clamp(3rem, 7vw, 5rem)',
+	padding: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.lg})) clamp(${spacing.lg}, 4vw, ${spacing['2xl']}) clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.xl}))`,
 }
 
 /* The shirt fabric welcomes you in, same whisper as the landing close. */
@@ -411,12 +412,12 @@ const onboardHeadCss: CSSObject = {
 
 /* Nested surfaces step down to the page ground so they read as wells. */
 const discordInviteWrapCss: CSSObject = {
-	margin: 'clamp(2rem, 4.5vw, 2.8rem) 0 0',
+	margin: `clamp(${spacing.xl}, 4.5vw, ${spacing['2xl']}) 0 0`,
 }
 
 const discordInviteLinkCss: CSSObject = {
 	width: 'fit-content',
-	gap: '0.4rem',
-	padding: '0.4rem 0.85rem 0.4rem 0.65rem',
+	gap: spacing.sm,
+	padding: `${spacing.sm} ${spacing.md} ${spacing.sm} ${spacing.sm}`,
 	font: `600 0.92rem/1 ${typography.fontFamilyBody}`,
 }

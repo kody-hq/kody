@@ -5,7 +5,7 @@ import { loadLiveOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { jsonResponse } from '#worker/json-response.ts'
 import {
@@ -125,7 +125,7 @@ export async function handleAgentClaimTokenRequest(input: {
 			500,
 		)
 	}
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'agent_registration_token',

@@ -19,6 +19,7 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import type { RunExternalWrite } from '#worker/run-records/external-writes.ts'
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 
 export const packageWorkflowsInvocationMocks = (() => ({
@@ -140,11 +141,31 @@ export const packageWorkflowsRunRecordMocks = (() => {
 		},
 	)
 
+	/** External writes by run id, or `workflow:<workflowId>` for earlier attempts. */
+	const externalWrites = new Map<string, Array<RunExternalWrite>>()
+
 	return {
 		projectionsByUser,
+		externalWrites,
 		resetProjections() {
 			projectionsByUser.clear()
+			externalWrites.clear()
 		},
+		recordExternalWrite(runId: string, write: RunExternalWrite) {
+			externalWrites.set(runId, [...(externalWrites.get(runId) ?? []), write])
+		},
+		ensureRunRecordStarted: vi.fn(async () => true),
+		readWorkflowStepExternalWrites: vi.fn(
+			async (input: {
+				workflowId: string
+				runId: string | null
+			}): Promise<{ count: number; writes: Array<RunExternalWrite> }> => {
+				const writes =
+					externalWrites.get(input.runId ?? `workflow:${input.workflowId}`) ??
+					[]
+				return { count: writes.length, writes }
+			},
+		),
 		listForUser(userId: string) {
 			return [...(projectionsByUser.get(userId)?.values() ?? [])]
 		},
@@ -170,25 +191,6 @@ export const packageWorkflowsRunRecordMocks = (() => {
 			): Promise<Array<string>> => [],
 		),
 		upsertWorkflowProjection,
-		releaseWorkflowProjectionIdempotencyKey: vi.fn(
-			async (input: { env: Env; userId: string; id: string }) => {
-				const store = userStore(input.userId)
-				const existing = store.get(input.id)
-				if (!existing) {
-					return { released: false, previousKey: null }
-				}
-				if (existing.idempotencyKey.startsWith('released:')) {
-					return { released: false, previousKey: existing.idempotencyKey }
-				}
-				const previousKey = existing.idempotencyKey
-				store.set(input.id, {
-					...existing,
-					idempotencyKey: `released:${input.id}`,
-					updatedAt: new Date().toISOString(),
-				})
-				return { released: true, previousKey }
-			},
-		),
 		getWorkflowProjection: vi.fn(
 			async (input: { env: Env; userId: string; id: string }) =>
 				userStore(input.userId).get(input.id) ?? null,
@@ -209,7 +211,7 @@ export const packageWorkflowsRunRecordMocks = (() => {
 								? row.bindingName === input.bindingName
 								: true),
 					)
-					.sort((left, right) => left.createdAt.localeCompare(right.createdAt))
+					.sort((left, right) => right.createdAt.localeCompare(left.createdAt))
 				return matches[0] ?? null
 			},
 		),

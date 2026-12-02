@@ -118,14 +118,13 @@ export const runUpdateBulkCapability = defineDomainCapability(
 		outputSchema,
 		async handler(args, ctx) {
 			requireMcpUser(ctx.callerContext)
-			await authorizeOrgWide(
-				{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-				'job:write',
-			)
+			const request = requireMcpRequest(ctx.callerContext)
+			await authorizeOrgWide({ env: ctx.env, request }, 'job:write')
 			const errorTriage = args.triage === 'open' ? null : args.triage
 			const result = await bulkUpdateRunErrorTriage({
 				env: ctx.env,
 				userId: ownerIdFromCaller(ctx.callerContext),
+				triagedBy: request.actor?.userId ?? null,
 				runIds: args.run_ids ?? null,
 				filter: args.filter
 					? {

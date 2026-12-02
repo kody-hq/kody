@@ -9,6 +9,7 @@ import {
 } from '#worker/caller-disconnect.ts'
 import {
 	claimPackageInvocationRecord,
+	ensureRunRecordStarted,
 	finishPackageInvocationRecord,
 	getPackageInvocationRecord,
 	releasePackageInvocationRecord,
@@ -16,6 +17,12 @@ import {
 	touchPackageInvocationRecord,
 	type PackageInvocationLedgerRecord,
 } from '#worker/run-records/service.ts'
+import { sessionStub } from '#worker/execution-contexts/store.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type {
 	RunRecordContext,
 	RunRecordHandle,
@@ -30,7 +37,6 @@ import {
 	resolveInvocationRuntimeSurface,
 	type PackageInvocationActor,
 	type PackageModuleSelector,
-	type PackageRuntimeToolFactories,
 } from './common.ts'
 import {
 	createRequestHash,
@@ -175,7 +181,6 @@ export async function invokeSavedPackageModule(input: {
 	topic: string | null
 	notFoundCode: 'export_not_found' | 'subscription_not_found'
 	runtimeInvokeDepth?: number
-	toolFactories: PackageRuntimeToolFactories
 	waitUntil?: (promise: Promise<unknown>) => void
 	/**
 	 * Artifact already prepared by a host invoke check phase moments
@@ -201,10 +206,12 @@ export async function invokeSavedPackageModule(input: {
 		input.actor.orgId,
 	).then(
 		(user) => ({ ok: true as const, user }),
-		(error: unknown) =>
-			isAccountSuspendedError(error)
-				? { ok: false as const, suspension: error }
-				: { ok: false as const, suspension: null },
+		(error: unknown) => {
+			if (isAccountSuspendedError(error)) {
+				return { ok: false as const, suspension: error }
+			}
+			return { ok: false as const, suspension: null }
+		},
 	)
 	if (!backgroundIdentity.ok && backgroundIdentity.suspension) {
 		return buildJsonErrorResponse({
@@ -531,7 +538,6 @@ export async function invokeSavedPackageModule(input: {
 		topic: input.topic,
 		notFoundCode: input.notFoundCode,
 		runtimeInvokeDepth: input.runtimeInvokeDepth,
-		toolFactories: input.toolFactories,
 		waitUntil: input.waitUntil,
 		preloadedModuleArtifact: input.preloadedModuleArtifact,
 		executorTimeoutMs: input.executorTimeoutMs,
@@ -615,16 +621,62 @@ export async function invokeSavedPackageModule(input: {
 			return outcome.response
 		}
 		case 'completed': {
+			const deferredContextRun = outcome.deferredContextRun
+			let parentAttached = false
+			if (deferredContextRun && claimed.handle) {
+				await ensureRunRecordStarted({
+					env: input.env,
+					handle: claimed.handle,
+				})
+				if (deferredContextRun.contextId) {
+					try {
+						const attachResult = await withDeadline(
+							{
+								label: 'session.attach_parent_run_record',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() =>
+								sessionStub(
+									input.env,
+									deferredContextRun.contextId!,
+								).attachParentRunRecord({
+									runId: deferredContextRun.runId,
+									parentRunRecord: claimed.handle!,
+								}),
+						)
+						parentAttached = attachResult.attached === true
+					} catch (attachError: unknown) {
+						reportHandledError(
+							'package-invocation-attach-parent-run-record',
+							attachError,
+						)
+					}
+				}
+			}
+			const finishDeferredParentAsError = Boolean(
+				deferredContextRun && claimed.handle && !parentAttached,
+			)
 			try {
 				const finished = await finishPackageInvocationRecord({
 					env: input.env,
 					userId: input.actor.orgId,
-					handle: claimed.handle,
+					handle: deferredContextRun
+						? finishDeferredParentAsError
+							? claimed.handle
+							: null
+						: claimed.handle,
 					invocationId: claimed.invocationId,
 					claimUpdatedAt: claimed.claimUpdatedAt,
 					ledgerStatus: 'completed',
 					responseJson: boundedResponseJson(outcome.response),
-					status: 'success',
+					status: finishDeferredParentAsError ? 'error' : 'success',
+					...(finishDeferredParentAsError
+						? {
+								error: new Error(
+									'Deferred execution-context run could not attach its parent run record for terminal settlement.',
+								),
+							}
+						: {}),
 					logs: outcome.logs,
 					result: outcome.result,
 					waitUntil: input.waitUntil,
@@ -654,11 +706,22 @@ export async function invokeSavedPackageModule(input: {
 					const staged = await stagePackageInvocationResultRecord({
 						env: input.env,
 						userId: input.actor.orgId,
-						handle: claimed.handle,
+						handle: deferredContextRun
+							? finishDeferredParentAsError
+								? claimed.handle
+								: null
+							: claimed.handle,
 						invocationId: claimed.invocationId,
 						claimUpdatedAt: claimed.claimUpdatedAt,
 						responseJson,
-						status: 'success',
+						status: finishDeferredParentAsError ? 'error' : 'success',
+						...(finishDeferredParentAsError
+							? {
+									error: new Error(
+										'Deferred execution-context run could not attach its parent run record for terminal settlement.',
+									),
+								}
+							: {}),
 						logs: outcome.logs,
 						result: outcome.result,
 						waitUntil: input.waitUntil,

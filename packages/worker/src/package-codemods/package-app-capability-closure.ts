@@ -9,10 +9,8 @@ import type {
 	AuthoredPackageJson,
 	SavedPackageRecord,
 } from '#worker/package-registry/types.ts'
-import {
-	collectBundlerResolvedSpecifiers,
-	collectModuleImportNodes,
-} from '#worker/package-runtime/import-specifiers.ts'
+import { collectModuleImportNodes } from '#worker/package-runtime/import-specifiers.ts'
+import { collectAppEntryReachableFiles } from '#worker/package-runtime/app-entry-import-graph.ts'
 import { resolvePackageExportSourcePath } from '#worker/package-runtime/module-graph-workspace.ts'
 import {
 	packageSpecifierPrefix,
@@ -20,6 +18,7 @@ import {
 } from '#worker/package-runtime/package-import-resolution.ts'
 import { collectModuleKodyCalls } from './codemods/0017-detect-package-app-visitor-authority.ts'
 import type { PackageAppCapabilityHostFacts } from './types.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 /** Bounds one app's closure walk; anything past it counts as unresolved. */
 const maxClosurePackages = 50
@@ -42,54 +41,73 @@ function isPackageSpecifier(specifier: string) {
 	return specifier.startsWith(packageSpecifierPrefix)
 }
 
-async function countComputedImports(source: string) {
-	try {
-		return (
-			await collectModuleImportNodes(source)
-		).dynamicImportExpressions.filter((node) => node.literalSpecifier == null)
-			.length
-	} catch {
-		return 1
-	}
-}
-
 /**
- * Kody calls reachable from an app through the packages it imports: each
- * `kody:@scope/name/export` is followed from that export's entry module along
- * relative imports, and into the packages those modules import. Only what an
- * import can reach counts, so an app never gains a capability a helper merely
- * contains.
+ * Kody calls reachable from an app through the packages its app entry imports:
+ * each static `kody:@scope/name/export` is followed from that export's entry
+ * module along relative imports, and into the packages those modules import.
+ * Only what an import can reach counts, so an app never gains a capability a
+ * sibling file or helper merely contains.
  */
 export async function scanPackageAppImportClosure(input: {
 	appPackageId: string
 	appFiles: Record<string, string>
 	loadPackage: ClosurePackageLoader
+	manifest?: Pick<AuthoredPackageJson, 'kody' | 'name'> | null
+	entryPoint?: string | null
 }): Promise<PackageAppCapabilityHostFacts['closure']> {
 	const names = new Set<string>()
 	let computedCalls = 0
 	let mcpCalls = 0
 	let unresolvedImports = 0
+	let computedImports = 0
 	const loaded = new Map<string, ClosurePackage | null>()
 	const visitedModules = new Set<string>()
 	const pendingImports: Array<string> = []
 
-	const queueImportsFrom = async (source: string) => {
-		const specifiers = await collectBundlerResolvedSpecifiers(source)
-		if (specifiers == null) {
-			unresolvedImports += 1
+	// An app file the import scan cannot parse is not an import of another
+	// package, but what it loads is still unknown.
+	const queueImportsFrom = async (source: string, own: boolean) => {
+		let parsed: Awaited<ReturnType<typeof collectModuleImportNodes>>
+		try {
+			parsed = await collectModuleImportNodes(source)
+		} catch (error) {
+			reportHandledError('scan-package-app-import-closure-parse', error)
+			if (own) computedImports += 1
+			else unresolvedImports += 1
 			return []
 		}
-		unresolvedImports += await countComputedImports(source)
+		if (parsed.parseError) {
+			if (own) computedImports += 1
+			else unresolvedImports += 1
+			return []
+		}
+		const computed = parsed.dynamicImportExpressions.filter(
+			(node) => node.literalSpecifier == null,
+		).length
+		if (own) computedImports += computed
+		else unresolvedImports += computed
 		const relative: Array<string> = []
-		for (const specifier of specifiers) {
-			if (isPackageSpecifier(specifier)) pendingImports.push(specifier)
-			else relative.push(specifier)
+		for (const node of parsed.literalImports) {
+			if (isPackageSpecifier(node.specifier)) {
+				// Literal dynamic `import('kody:@...')` is rewritten to an
+				// unconditional error helper at runtime, so it never grants
+				// or pulls in imported package capabilities.
+				if (node.kind === 'static') pendingImports.push(node.specifier)
+			} else {
+				relative.push(node.specifier)
+			}
 		}
 		return relative
 	}
 
-	for (const path of await listScannableModulePaths(input.appFiles)) {
-		await queueImportsFrom(input.appFiles[path]!)
+	const appReachable = await collectAppEntryReachableFiles({
+		files: input.appFiles,
+		manifest: input.manifest,
+		entryPoint: input.entryPoint,
+	})
+	const rootFiles = appReachable ? appReachable.reachableFiles : input.appFiles
+	for (const path of await listScannableModulePaths(rootFiles)) {
+		await queueImportsFrom(rootFiles[path]!, true)
 	}
 
 	while (pendingImports.length > 0) {
@@ -146,7 +164,7 @@ export async function scanPackageAppImportClosure(input: {
 			for (const name of calls.names) names.add(name)
 			computedCalls += calls.computedCalls
 			mcpCalls += calls.mcpCalls
-			for (const relative of await queueImportsFrom(source)) {
+			for (const relative of await queueImportsFrom(source, false)) {
 				const target = resolveRelativeModulePath(path, relative, modulePaths)
 				if (target) queue.push(target)
 			}
@@ -158,6 +176,7 @@ export async function scanPackageAppImportClosure(input: {
 		computedCalls,
 		mcpCalls,
 		unresolvedImports,
+		computedImports,
 	}
 }
 
@@ -219,7 +238,8 @@ export function createSavedPackageClosureLoader(input: {
 			})
 			if (source.source.published_commit == null) return null
 			return { id: row.id, files: source.files, manifest: source.manifest }
-		} catch {
+		} catch (error) {
+			reportHandledError('load-saved-package-closure-source', error)
 			return null
 		}
 	}

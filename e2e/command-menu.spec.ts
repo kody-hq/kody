@@ -130,33 +130,42 @@ test('custom shortcuts detect conflicts, survive reload, and work with a narrow 
 		.getByRole('button', { name: 'Search and commands', exact: true })
 		.click()
 	const dialog = page.getByRole('dialog', { name: 'Search and commands' })
+	const shortcuts = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
+	const custom = page.getByRole('dialog', {
+		name: 'Customize keyboard shortcuts',
+	})
 	await dialog
 		.getByRole('button', { name: 'Keyboard shortcuts', exact: true })
 		.click()
-	const change = dialog.getByRole('button', {
+	await expect(dialog).not.toBeVisible()
+	await expect(shortcuts.locator('details[open]')).toHaveCount(0)
+	await shortcuts
+		.getByRole('button', { name: 'Customize shortcuts', exact: true })
+		.click()
+	const change = custom.getByRole('button', {
 		name: 'Change Go to jobs shortcut',
 		exact: true,
 	})
 	await change.click()
 	await change.press(`${mod}+k`)
 	await change.press('Enter')
-	await expect(dialog.getByRole('alert')).toBeVisible()
+	await expect(custom.getByRole('alert')).toBeVisible()
 	await change.press('Escape')
 	await change.click()
 	await change.press('Control+Shift+9')
 	await change.press('Enter')
 	await expect(
-		dialog.getByRole('button', {
+		custom.getByRole('button', {
 			name: 'Reset Go to jobs shortcut',
 			exact: true,
 		}),
 	).toBeVisible()
-	await dialog
-		.getByRole('button', { name: 'Back to search', exact: true })
+	await custom
+		.getByRole('button', { name: 'Back to shortcuts', exact: true })
 		.click()
-	await dialog
-		.getByRole('combobox', { name: 'Search Kody', exact: true })
-		.press('Escape')
+	await expect(shortcuts.getByText('Go to jobs', { exact: true })).toBeVisible()
+	await page.keyboard.press('Escape')
+	await expect(shortcuts).not.toBeVisible()
 	await page.reload()
 	await waitForClientHydration(page)
 	await page
@@ -189,7 +198,12 @@ test('custom shortcuts detect conflicts, survive reload, and work with a narrow 
 	await dialog
 		.getByRole('button', { name: 'Keyboard shortcuts', exact: true })
 		.click()
-	const openShortcut = dialog.getByRole('button', {
+	await expect(dialog).not.toBeVisible()
+	await expect(shortcuts.locator('details[open]')).toHaveCount(0)
+	await shortcuts
+		.getByRole('button', { name: 'Customize shortcuts', exact: true })
+		.click()
+	const openShortcut = custom.getByRole('button', {
 		name: 'Change Search and commands shortcut',
 		exact: true,
 	})
@@ -199,26 +213,26 @@ test('custom shortcuts detect conflicts, survive reload, and work with a narrow 
 	await change.click()
 	await change.press(`${mod}+k`)
 	await change.press('Enter')
-	await dialog
+	await custom
 		.getByRole('button', {
 			name: 'Reset Search and commands shortcut',
 			exact: true,
 		})
 		.click()
-	await expect(dialog.getByRole('alert')).toContainText('Go to jobs')
-	await dialog
+	await expect(custom.getByRole('alert')).toContainText('Go to jobs')
+	await custom
 		.getByRole('button', { name: 'Reset Go to jobs shortcut', exact: true })
 		.click()
-	await dialog
+	await custom
 		.getByRole('button', {
 			name: 'Reset Search and commands shortcut',
 			exact: true,
 		})
 		.click()
-	await expect(dialog.getByRole('alert')).toHaveCount(0)
-	await dialog
-		.getByRole('button', { name: 'Back to search', exact: true })
+	await expect(custom.getByRole('alert')).toHaveCount(0)
+	await custom
+		.getByRole('button', { name: 'Back to shortcuts', exact: true })
 		.click()
 	await page.keyboard.press('Escape')
-	await expect(dialog).not.toBeVisible()
+	await expect(shortcuts).not.toBeVisible()
 })

@@ -1,8 +1,16 @@
 /** @jsxImportSource @emotion/react */
+import { useHotkeys } from '@tanstack/react-hotkeys'
+import { appHotkeys } from '../commands/hotkeys.ts'
+import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { Button } from '../components/button.tsx'
 import { css } from '@emotion/react'
 import { useRefreshExecutionContextsPage } from '../execution-contexts-query.ts'
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useRef, useState } from 'react'
+import {
+	useExternalInstanceSync,
+	useLayoutMeasure,
+	useResourceLifetime,
+} from '../lib/primitives.ts'
 import { setExecutionChain } from '#start/server/execution-contexts'
 import {
 	type ExecutionChain,
@@ -107,7 +115,7 @@ export function ExecutionChainPanel(props: {
 	const listRef = useRef<HTMLOListElement | null>(null)
 	const focusAfterMove = useRef<string | null>(null)
 
-	useEffect(() => {
+	useLayoutMeasure(() => {
 		const target = focusAfterMove.current
 		if (!target || !listRef.current) return
 		focusAfterMove.current = null
@@ -118,14 +126,17 @@ export function ExecutionChainPanel(props: {
 			)
 		const other = control === 'up' ? 'down' : 'up'
 		;(find(control ?? 'handle') ?? find(other) ?? find('handle'))?.focus()
-	})
+	}, [chain])
 
-	useEffect(() => {
-		if (timer.current) return
-		committed.current = props.chain
-		setChain(props.chain)
+	const [syncedChain, setSyncedChain] = useState(props.chain)
+	if (props.chain !== syncedChain) {
+		setSyncedChain(props.chain)
+		if (!timer.current) setChain(props.chain)
+	}
+	useExternalInstanceSync(() => {
+		if (!timer.current) committed.current = props.chain
 	}, [props.chain])
-	useEffect(
+	useResourceLifetime(
 		() => () => {
 			if (timer.current) clearTimeout(timer.current)
 		},
@@ -240,32 +251,63 @@ export function ExecutionChainPanel(props: {
 		setDragId(null)
 	}
 
-	function onHandleKey(event: KeyboardEvent<HTMLButtonElement>, id: string) {
-		if (event.key === ' ' || event.key === 'Enter') {
-			event.preventDefault()
-			if (grabbed?.id === id) {
-				setGrabbed(null)
-				persist(chain, `${nameFor(id)} dropped.`)
-			} else {
-				setGrabbed({ id, snapshot: chain })
-				setAnnouncement(
-					`${nameFor(id)} grabbed. Use the arrow keys to move it, Space to drop, Escape to cancel.`,
-				)
-			}
-		} else if (
-			grabbed?.id === id &&
-			(event.key === 'ArrowUp' || event.key === 'ArrowDown')
-		) {
-			event.preventDefault()
-			move(id, event.key === 'ArrowUp' ? -1 : 1, false)
-		} else if (grabbed?.id === id && event.key === 'Escape') {
-			event.preventDefault()
-			focusAfterMove.current = `${id}|handle`
-			setChain(grabbed.snapshot)
+	function handleId(event: globalThis.KeyboardEvent) {
+		const handle =
+			event.target instanceof Element
+				? event.target.closest<HTMLElement>('[data-chain-focus$="|handle"]')
+				: null
+		return handle?.dataset.chainFocus?.split('|')[0]
+	}
+	function toggleGrab(event: globalThis.KeyboardEvent) {
+		const id = handleId(event)
+		if (!id) return
+		event.preventDefault()
+		if (grabbed?.id === id) {
 			setGrabbed(null)
-			setAnnouncement(`Move cancelled. ${nameFor(id)} is back where it was.`)
+			persist(chain, `${nameFor(id)} dropped.`)
+		} else {
+			setGrabbed({ id, snapshot: chain })
+			setAnnouncement(
+				`${nameFor(id)} grabbed. Use the arrow keys to move it, Space to drop, Escape to cancel.`,
+			)
 		}
 	}
+	function moveGrabbed(event: globalThis.KeyboardEvent, direction: -1 | 1) {
+		const id = handleId(event)
+		if (!id || grabbed?.id !== id) return
+		event.preventDefault()
+		move(id, direction, false)
+	}
+	// The reorder handles are buttons, so these read their own activation keys.
+	useHotkeys(
+		[
+			{ hotkey: appHotkeys['chain.grab'], callback: toggleGrab },
+			{ hotkey: appHotkeys['chain.grabEnter'], callback: toggleGrab },
+			{
+				hotkey: appHotkeys['chain.moveUp'],
+				callback: (event) => moveGrabbed(event, -1),
+			},
+			{
+				hotkey: appHotkeys['chain.moveDown'],
+				callback: (event) => moveGrabbed(event, 1),
+			},
+			{
+				hotkey: appHotkeys['chain.cancel'],
+				callback: (event) => {
+					const id = handleId(event)
+					if (!id || !grabbed || grabbed.id !== id) return
+					event.preventDefault()
+					focusAfterMove.current = `${id}|handle`
+					setChain(grabbed.snapshot)
+					setGrabbed(null)
+					setAnnouncement(
+						`Move cancelled. ${nameFor(id)} is back where it was.`,
+					)
+				},
+			},
+		],
+		{ target: listRef, ignoreInputs: false, preventDefault: false },
+	)
 
 	return (
 		<section
@@ -337,6 +379,7 @@ export function ExecutionChainPanel(props: {
 				</div>
 			) : null}
 			<ol ref={listRef} css={listCss} aria-label="Fallback chain">
+				<ShortcutContext id="chain" />
 				{contextEntries.map((entry, index) => {
 					const context = byId.get(entry.id)
 					const status = context ? contextDisplayStatus(context) : 'offline'
@@ -355,6 +398,7 @@ export function ExecutionChainPanel(props: {
 								dropOn(entry.id)
 							}}
 						>
+							{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- drag handle with a grab affordance, not an action */}
 							<button
 								type="button"
 								css={handleCss}
@@ -368,7 +412,6 @@ export function ExecutionChainPanel(props: {
 									event.dataTransfer.setData('text/plain', entry.id)
 								}}
 								onDragEnd={() => setDragId(null)}
-								onKeyDown={(event) => onHandleKey(event, entry.id)}
 							>
 								⠿
 							</button>

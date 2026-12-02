@@ -145,8 +145,8 @@ test('stripe client request contracts for checkout, subscriptions, and portal', 
 			customer: null,
 			'automatic_tax[enabled]': 'true',
 			'tax_id_collection[enabled]': 'true',
-			// Kody validates promo codes itself (monthly only); Stripe's code
-			// box would let one-month codes apply to annual.
+			// Kody validates promo codes itself (per billing interval); Stripe's
+			// code box would let one-month codes apply to annual.
 			allow_promotion_codes: null,
 			'discounts[0][promotion_code]': null,
 			'customer_update[address]': null,
@@ -845,6 +845,31 @@ test('isStripeIdempotencyParameterMismatchError detects Stripe idempotency body 
 			}),
 		),
 	).toBe(false)
+})
+
+test('listSubscriptions follows has_more pages', async () => {
+	const subscription = (id: string) => ({
+		id,
+		status: 'active',
+		cancel_at: null,
+		items: { data: [{ price: { id: 'price_1' } }] },
+	})
+	using fetchMock = fetchReturning(
+		jsonResponse({ data: [subscription('sub_page1')], has_more: true }),
+		jsonResponse({ data: [subscription('sub_page2')], has_more: false }),
+	)
+	const subscriptions = await listSubscriptions(
+		{ ...env, STRIPE_API_BASE_URL: 'https://stripe.mock' },
+		'cus_1',
+	)
+	expect(subscriptions.map((item) => item.id)).toEqual([
+		'sub_page1',
+		'sub_page2',
+	])
+	expect(queryOf(fetchMock.mock.calls[1]?.[0])).toMatchObject({
+		customer: 'cus_1',
+		starting_after: 'sub_page1',
+	})
 })
 
 test('listPaymentIntentsForCustomer follows has_more pages', async () => {

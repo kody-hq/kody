@@ -8,6 +8,8 @@
  */
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
+	hasApprovedOffWebhookEnablement,
+	isNarrowableEmailCatchAll,
 	listDeclaredTriggers,
 	type DeclaredTrigger,
 } from '#worker/enablements/service.ts'
@@ -280,7 +282,7 @@ function storedView(
 	}
 }
 
-function effectiveMapping(
+export function effectiveMapping(
 	scope: PackageMappingScope,
 	need: SavedCredentialNeed,
 	input: { trigger: CredentialMappingRow | null; createUrl: string },
@@ -488,126 +490,153 @@ export async function buildPackageCredentialsView(
 		if (members) members.push(trigger)
 		else groupedTriggers.set(key, [trigger])
 	}
-	const triggers = [...groupedTriggers.values()].map(
-		(members): PackageTriggerView => {
-			const primary = members[0]!
-			const merged = {
-				...primary,
-				instanceId:
-					members.find((member) => member.instanceId)?.instanceId ?? null,
-				enablements: members.flatMap((member) => member.enablements),
-			}
-			const { enablement, otherEnabler } = viewerEnablement(
-				merged,
-				scope.actorId,
-			)
-			const ref = { kind: primary.kind, name: primary.name }
-			const emailTopic =
-				primary.kind === 'subscription' &&
-				isInboundEmailApprovalTopic(primary.name)
-			const ownRows = merged.enablements.filter(
-				(row) => String(row.enablerUserId) === scope.actorId,
-			)
-			const liveOwnCount = ownRows.filter((row) => row.state !== 'off').length
-			const mappingRowsFor = (
-				row: EnablementRecord | null,
-				options: { recordIncomplete: boolean },
-			) =>
-				otherEnabler
-					? []
-					: scope.needs.map((need) => {
-							const override = row
-								? findStoredRow(scope, need.key, {
-										target: 'enablement',
-										enablementId: row.id,
-										personId: scope.actorId,
-									})
-								: null
-							const effective = effectiveMapping(scope, need, {
-								trigger: override,
-								createUrl: createUrlFor(need.key),
-							})
-							if (
-								options.recordIncomplete &&
-								row &&
-								isIncomplete(effective.status)
-							) {
-								incomplete.push({
-									needKey: need.key,
-									where: {
-										type: 'trigger',
-										trigger: ref,
-										// Disambiguate only when the viewer has several live instances.
-										...(liveOwnCount > 1 ? { enablementId: row.id } : {}),
-									},
-									status: effective.status,
-									...possibleMatchesOf(effective),
+	const triggers = await Promise.all(
+		[...groupedTriggers.values()].map(
+			async (members): Promise<PackageTriggerView> => {
+				const primary = members[0]!
+				const merged = {
+					...primary,
+					instanceId:
+						members.find((member) => member.instanceId)?.instanceId ?? null,
+					enablements: members.flatMap((member) => member.enablements),
+				}
+				const { enablement, otherEnabler } = viewerEnablement(
+					merged,
+					scope.actorId,
+				)
+				const ref = { kind: primary.kind, name: primary.name }
+				const emailTopic =
+					primary.kind === 'subscription' &&
+					isInboundEmailApprovalTopic(primary.name)
+				const ownRows = merged.enablements.filter(
+					(row) => String(row.enablerUserId) === scope.actorId,
+				)
+				const liveOwnCount = ownRows.filter((row) => row.state !== 'off').length
+				const mappingRowsFor = (
+					row: EnablementRecord | null,
+					options: { recordIncomplete: boolean },
+				) =>
+					otherEnabler
+						? []
+						: scope.needs.map((need) => {
+								const override = row
+									? findStoredRow(scope, need.key, {
+											target: 'enablement',
+											enablementId: row.id,
+											personId: scope.actorId,
+										})
+									: null
+								const effective = effectiveMapping(scope, need, {
+									trigger: override,
+									createUrl: createUrlFor(need.key),
 								})
-							}
-							return {
-								needKey: need.key,
-								override: storedView(scope, override),
-								effective,
-							}
-						})
-			const canEditPrimary =
-				primary.kind === 'webhook'
-					? merged.instanceId !== null && !otherEnabler
-					: true
-			const labelFor = (row: EnablementRecord) =>
-				members.find((member) => member.instanceId === row.instanceId)
-					?.instanceLabel ?? null
-			const instances: Array<PackageTriggerInstanceView> = otherEnabler
-				? enablement
-					? [
-							{
-								enablement: {
-									id: enablement.id,
-									state: enablement.state,
-									enabledByYou: false,
+								if (
+									options.recordIncomplete &&
+									row &&
+									isIncomplete(effective.status)
+								) {
+									incomplete.push({
+										needKey: need.key,
+										where: {
+											type: 'trigger',
+											trigger: ref,
+											// Disambiguate only when the viewer has several live instances.
+											...(liveOwnCount > 1 ? { enablementId: row.id } : {}),
+										},
+										status: effective.status,
+										...possibleMatchesOf(effective),
+									})
+								}
+								return {
+									needKey: need.key,
+									override: storedView(scope, override),
+									effective,
+								}
+							})
+				const canEditPrimary =
+					primary.kind === 'webhook'
+						? merged.instanceId !== null && !otherEnabler
+						: true
+				const labelFor = (row: EnablementRecord) =>
+					members.find((member) => member.instanceId === row.instanceId)
+						?.instanceLabel ?? null
+				const instances: Array<PackageTriggerInstanceView> = otherEnabler
+					? enablement
+						? [
+								{
+									enablement: {
+										id: enablement.id,
+										state: enablement.state,
+										enabledByYou: false,
+									},
+									canEdit: false,
+									endpointId:
+										primary.kind === 'webhook' ? enablement.instanceId : null,
+									instanceLabel: labelFor(enablement),
+									mappings: [],
 								},
-								canEdit: false,
-								endpointId:
-									primary.kind === 'webhook' ? enablement.instanceId : null,
-								instanceLabel: labelFor(enablement),
-								mappings: [],
+							]
+						: []
+					: ownRows.map((row) => ({
+							enablement: {
+								id: row.id,
+								state: row.state,
+								enabledByYou: true,
+								...(emailTopic && row.senderKind
+									? {
+											emailSender: {
+												kind: row.senderKind,
+												value: row.senderValue,
+												narrowable: isNarrowableEmailCatchAll(row),
+											},
+										}
+									: {}),
 							},
-						]
-					: []
-				: ownRows.map((row) => ({
-						enablement: {
-							id: row.id,
-							state: row.state,
-							enabledByYou: true,
-						},
-						canEdit: canEditPrimary,
-						endpointId: primary.kind === 'webhook' ? row.instanceId : null,
-						instanceLabel: labelFor(row),
-						mappings: mappingRowsFor(row, { recordIncomplete: true }),
-					}))
-			// An off trigger still lists need rows (null overrides) so the editor
-			// can turn it on by saving a pick, same shape as before instances.
-			const mappings = otherEnabler
-				? []
-				: (instances[0]?.mappings ??
-					mappingRowsFor(null, { recordIncomplete: false }))
-			return {
-				trigger: ref,
-				instanceId: merged.instanceId,
-				enablement: enablement
-					? {
-							id: enablement.id,
-							state: enablement.state,
-							enabledByYou: !otherEnabler,
-						}
-					: null,
-				canEdit: canEditPrimary,
-				mappings,
-				instances,
-				canAddInstance:
-					canEditPrimary && !emailTopic && merged.instanceId !== null,
-			}
-		},
+							canEdit: canEditPrimary,
+							endpointId: primary.kind === 'webhook' ? row.instanceId : null,
+							instanceLabel: labelFor(row),
+							mappings: mappingRowsFor(row, { recordIncomplete: true }),
+						}))
+				// An off trigger still lists need rows (null overrides) so the editor
+				// can turn it on by saving a pick, same shape as before instances.
+				const mappings = otherEnabler
+					? []
+					: (instances[0]?.mappings ??
+						mappingRowsFor(null, { recordIncomplete: false }))
+				const hasApprovedOffEnablement =
+					primary.kind === 'webhook' &&
+					enablement === null &&
+					!otherEnabler &&
+					merged.instanceId !== null
+						? await hasApprovedOffWebhookEnablement({
+								db: scope.env.APP_DB,
+								orgId: scope.savedPackage.userId,
+								instanceId: merged.instanceId,
+								triggerName: primary.name,
+								enablerUserId: scope.actorId,
+							})
+						: false
+				return {
+					trigger: ref,
+					instanceId: merged.instanceId,
+					enablement: enablement
+						? {
+								id: enablement.id,
+								state: enablement.state,
+								enabledByYou: !otherEnabler,
+							}
+						: null,
+					canEdit: canEditPrimary,
+					mappings,
+					instances,
+					canAddInstance:
+						canEditPrimary && !emailTopic && merged.instanceId !== null,
+					...(hasApprovedOffEnablement
+						? { hasApprovedOffEnablement: true }
+						: {}),
+				}
+			},
+		),
 	)
 	const listed = await listCredentialsForViewer({
 		env: scope.env,

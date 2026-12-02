@@ -11,6 +11,7 @@ import { runCapabilityProxyAuthenticatedFetch } from './capability-proxy-authent
 import { runCapabilityProxyOauthClientCredentials } from './capability-proxy-oauth-client-credentials.ts'
 import { createCapabilityProxyPackageHostTools } from './capability-proxy-package-grants.ts'
 import { runCapabilityProxyCall } from './capability-proxy.ts'
+import { everyFeatureFlag } from '#worker/test-support/feature-flag-map.ts'
 
 const storageToolCalls = vi.hoisted(
 	() =>
@@ -54,6 +55,23 @@ const mcpToolCalls = vi.hoisted(
 	() => [] as Array<{ localPackageStamp: unknown; args: unknown }>,
 )
 
+/** The home server's saved tool list is one restart behind until a refresh. */
+const homeServer = vi.hoisted(() => ({
+	refreshed: false,
+	refreshes: [] as Array<string>,
+	refreshState: 'ready',
+}))
+
+vi.mock('#worker/mcp-client/hub-client.ts', () => ({
+	createMcpClientHubClient: () => ({
+		refreshServer: async (input: { serverId: string }) => {
+			homeServer.refreshes.push(input.serverId)
+			homeServer.refreshed = homeServer.refreshState === 'ready'
+			return { state: homeServer.refreshState, toolCount: 2, error: null }
+		},
+	}),
+}))
+
 vi.mock('#mcp/run-kody-registry.ts', () => ({
 	buildKodyFns: async () => ({}),
 	createWorkflowTools: () => ({ create: async () => null }),
@@ -73,10 +91,35 @@ vi.mock('#mcp/run-kody-registry.ts', () => ({
 					message: 'connected',
 					unavailableMessage: 'unavailable',
 				},
-				capabilities: [{ name: 'lights_on', dispatchName: 'mcphomelights_on' }],
+				capabilities: [
+					{ name: 'lights_on', dispatchName: 'mcphomelights_on' },
+					...(homeServer.refreshed
+						? [{ name: 'play_video', dispatchName: 'mcphomeplay_video' }]
+						: []),
+				],
+			},
+			{
+				name: 'fresh',
+				serverId: 'fresh-server',
+				status: {
+					state: 'ready',
+					connected: true,
+					toolCount: 0,
+					message: 'connected',
+					unavailableMessage: 'unavailable',
+				},
+				capabilities: homeServer.refreshed
+					? [{ name: 'first_tool', dispatchName: 'mcpfreshfirst_tool' }]
+					: [],
 			},
 		],
 		tools: {
+			...(homeServer.refreshed
+				? { 'mcp:fresh:first_tool': async () => ({ first: true }) }
+				: {}),
+			...(homeServer.refreshed
+				? { 'mcp:home:play_video': async () => ({ playing: true }) }
+				: {}),
 			'mcp:home:lights_on': async (args: unknown) => {
 				mcpToolCalls.push({
 					localPackageStamp: options?.localPackageStamp ?? null,
@@ -156,18 +199,7 @@ function createContext(db: D1Database): ApiInvocationContext {
 		env: testEnv(db),
 		callerContext: { ...callerContext, user: callerContext.user },
 		principal: { kind: 'mcp' },
-		getFeatureFlags: async () => ({
-			'files-workspace': false,
-			'demo-indicator': false,
-			profiles: false,
-			'mcp-events-extension': false,
-			'package-credential-suppliers': false,
-			'repo-push-queue': false,
-			'execution-contexts': false,
-			'publish-offload': false,
-			'credential-need-enforcement': false,
-			'credential-allowed-packages-safety-window': false,
-		}),
+		getFeatureFlags: async () => everyFeatureFlag(false),
 	}
 }
 
@@ -418,4 +450,64 @@ test('local kody.mcp calls refuse a binding for another package or a bare claim'
 		localMcpCall(db, [{}, await bindingFor(db, ownedPackageId)]),
 	).rejects.toThrow(/second argument must be an object/)
 	expect(mcpToolCalls).toEqual([])
+})
+
+function resetHomeServer(refreshState = 'ready') {
+	homeServer.refreshed = false
+	homeServer.refreshes.length = 0
+	homeServer.refreshState = refreshState
+}
+
+test('a tool the server added after a restart works without a manual refresh', async () => {
+	const { db } = createDb()
+	resetHomeServer()
+	await expect(
+		runCapabilityProxyCall({
+			ctx: createContext(db),
+			call: { path: ['kody', 'mcp', 'home', 'play_video'], args: [{}] },
+		}),
+	).resolves.toEqual({ result: { playing: true } })
+	expect(homeServer.refreshes).toEqual(['home-server'])
+})
+
+test('a connected server with no saved tools is asked for its first tool', async () => {
+	const { db } = createDb()
+	resetHomeServer()
+	await expect(
+		runCapabilityProxyCall({
+			ctx: createContext(db),
+			call: { path: ['kody', 'mcp', 'fresh', 'first_tool'], args: [{}] },
+		}),
+	).resolves.toEqual({ result: { first: true } })
+	expect(homeServer.refreshes).toEqual(['fresh-server'])
+})
+
+test('a known tool never refreshes, and a truly unknown tool refreshes once then lists the fresh tools', async () => {
+	const { db } = createDb()
+	resetHomeServer()
+	await localMcpCall(db, [{ room: 'office' }])
+	expect(homeServer.refreshes).toEqual([])
+	await expect(
+		runCapabilityProxyCall({
+			ctx: createContext(db),
+			call: { path: ['kody', 'mcp', 'home', 'no_such_tool'], args: [{}] },
+		}),
+	).rejects.toThrow(
+		'Unknown tool "no_such_tool" for MCP server "home". Available tools: lights_on, play_video.',
+	)
+	expect(homeServer.refreshes).toEqual(['home-server'])
+})
+
+test('an unknown tool keeps the saved list when the server cannot be asked', async () => {
+	const { db } = createDb()
+	resetHomeServer('failed')
+	await expect(
+		runCapabilityProxyCall({
+			ctx: createContext(db),
+			call: { path: ['kody', 'mcp', 'home', 'play_video'], args: [{}] },
+		}),
+	).rejects.toThrow(
+		'Unknown tool "play_video" for MCP server "home". Available tools: lights_on.',
+	)
+	expect(homeServer.refreshes).toEqual(['home-server'])
 })

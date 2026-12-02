@@ -3,6 +3,7 @@ import {
 	getErrorMessage,
 } from '@kody-internal/shared/error-message.ts'
 import { isArtifactsGitMissingObjectMessage } from './artifacts-git-retry.ts'
+import { isExternalPublishCloneTooLargeMessage } from './publish-clone-pack-scan.ts'
 import { isArtifactsHeadChangedBeforePublishMessage } from './publish-concurrency-caller-error.ts'
 
 /**
@@ -117,7 +118,10 @@ export function classifyExternalPublishCloneError(
 	commit: string,
 ): ExternalPublishCloneFailure {
 	const message = getErrorMessage(error)
-	if (isArtifactsHeadChangedBeforePublishMessage(message)) {
+	if (
+		isArtifactsHeadChangedBeforePublishMessage(message) ||
+		isExternalPublishCloneTooLargeMessage(message)
+	) {
 		return { kind: 'rethrow' }
 	}
 	const unknownCommit = unknownRequestedCommitError(error, commit)

@@ -8,11 +8,28 @@
  * Nothing here reaches hosted Kody or reads a real secret.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
-import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+	createHash,
+	createHmac,
+	generateKeyPairSync,
+	randomBytes,
+} from 'node:crypto'
+import {
+	existsSync,
+	linkSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	rmdirSync,
+	unlinkSync,
+	writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:net'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
 import { orgPermissions } from '@kody-internal/shared/org-permissions.ts'
@@ -43,6 +60,8 @@ export type StartDevRuntimeInput = {
 	/** Built runtime directory (defaults to this package's `dist`). */
 	distDir?: string
 	onLog?: (line: DevRuntimeLogLine) => void
+	/** Human-readable startup phase updates (migrations, workers, serving). */
+	onStatus?: (message: string) => void
 	/** Max wait for the origin `/health`. */
 	readyTimeoutMs?: number
 	/** Opt-in simulations; approximations, not exact Cloudflare timing. */
@@ -172,10 +191,74 @@ function listenOnce(port: number, host: string): Promise<number> {
 	})
 }
 
+const portClaimDir = join(
+	tmpdir(),
+	`kody-dev-runtime-ports-${process.getuid?.() ?? 'shared'}`,
+)
+
+function isLiveProcess(pid: number) {
+	try {
+		process.kill(pid, 0)
+		return true
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === 'EPERM'
+	}
+}
+
+/** Write this pid to `target` atomically: create (`link`) or replace (`rename`). */
+function publishClaim(target: string, replace: boolean) {
+	const temp = `${target}.${process.pid}.tmp`
+	writeFileSync(temp, String(process.pid))
+	try {
+		if (replace) renameSync(temp, target)
+		else linkSync(temp, target)
+	} finally {
+		if (!replace) unlinkSync(temp)
+	}
+}
+
+function claimOwnerIsLive(file: string) {
+	const owner = Number.parseInt(readFileSync(file, 'utf8'), 10)
+	return owner === process.pid || (owner > 0 && isLiveProcess(owner))
+}
+
 /**
- * A port free on both loopbacks and not already handed out by this process.
- * `localhost` can resolve to `::1` first, so a port that is only free on
- * 127.0.0.1 can be answered by a different server (#5267).
+ * Claim `port` for this process across every local runtime. A free port is
+ * released until Wrangler binds it, so a runtime starting in another process
+ * (parallel test files, two `kody dev`s) could otherwise bind it first and
+ * answer this origin's `/health`. A claim of an exited process is taken over
+ * under a `.lock` directory, rechecking the owner inside it.
+ */
+function claimPort(port: number) {
+	mkdirSync(portClaimDir, { recursive: true })
+	const file = join(portClaimDir, String(port))
+	try {
+		publishClaim(file, false)
+		return true
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+	}
+	if (claimOwnerIsLive(file)) return false
+	const lock = `${file}.lock`
+	try {
+		mkdirSync(lock)
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false
+		throw error
+	}
+	try {
+		if (claimOwnerIsLive(file)) return false
+		publishClaim(file, true)
+		return true
+	} finally {
+		rmdirSync(lock)
+	}
+}
+
+/**
+ * A port free on both loopbacks and not already handed out to any live local
+ * runtime. `localhost` can resolve to `::1` first, so a port that is only free
+ * on 127.0.0.1 can be answered by a different server (#5267).
  */
 export async function getFreePort(): Promise<number> {
 	for (let attempt = 0; attempt < 20; attempt++) {
@@ -193,7 +276,7 @@ export async function getFreePort(): Promise<number> {
 				throw error
 			},
 		)
-		if (!ipv6Free || handedOutPorts.has(port)) continue
+		if (!ipv6Free || handedOutPorts.has(port) || !claimPort(port)) continue
 		handedOutPorts.add(port)
 		return port
 	}
@@ -317,29 +400,96 @@ function spawnWrangler(input: {
 	return child
 }
 
-async function runWrangler(input: {
-	args: Array<string>
-	cwd: string
-	onLog?: StartDevRuntimeInput['onLog']
-	onSpawn?: StartDevRuntimeInput['onSpawn']
-	onExit?: StartDevRuntimeInput['onExit']
-}) {
-	const lines: Array<string> = []
-	const child = spawnWrangler({
-		...input,
-		source: 'wrangler',
-		onLog: (line) => {
-			lines.push(line.line)
-			input.onLog?.(line)
-		},
-	})
-	const code = await new Promise<number | null>((done) =>
-		child.once('exit', done),
+const miniflareD1UniqueKey = 'miniflare-D1DatabaseObject'
+
+/** Miniflare v3 deterministic SQLite path for a local D1 `database_id`. */
+function miniflareD1SqlitePath(persistDir: string, databaseId: string) {
+	const key = createHash('sha256').update(miniflareD1UniqueKey).digest()
+	const nameHmac = createHmac('sha256', key)
+		.update(databaseId)
+		.digest()
+		.subarray(0, 16)
+	const hmac = createHmac('sha256', key)
+		.update(nameHmac)
+		.digest()
+		.subarray(0, 16)
+	return join(
+		persistDir,
+		'v3',
+		'd1',
+		miniflareD1UniqueKey,
+		`${Buffer.concat([nameHmac, hmac]).toString('hex')}.sqlite`,
 	)
-	if (code !== 0) {
-		throw new Error(
-			`wrangler ${input.args.slice(0, 3).join(' ')} failed (${code}):\n${lines.slice(-20).join('\n')}`,
+}
+
+/**
+ * Apply pending D1 SQL migrations directly to Miniflare's local SQLite file.
+ * Running `wrangler d1 migrations apply` over 250+ files takes ~2 minutes per
+ * fresh state dir; executing them directly with `node:sqlite` finishes in ~1s
+ * and produces the same `d1_migrations` ledger Wrangler expects.
+ */
+function applyLocalD1Migrations(input: {
+	persistDir: string
+	databaseId: string
+	migrationsDir: string
+}) {
+	const dbPath = miniflareD1SqlitePath(input.persistDir, input.databaseId)
+	mkdirSync(dirname(dbPath), { recursive: true })
+	const db = new DatabaseSync(dbPath)
+	try {
+		db.exec(`CREATE TABLE IF NOT EXISTS d1_migrations(
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			name TEXT UNIQUE,
+			applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
+		);`)
+		const applied = new Set(
+			(
+				db.prepare('SELECT name FROM d1_migrations').all() as Array<{
+					name: string
+				}>
+			).map((row) => row.name),
 		)
+		const files = readdirSync(input.migrationsDir)
+			.filter((name) => name.endsWith('.sql'))
+			.sort()
+		const insert = db.prepare('INSERT INTO d1_migrations (name) VALUES (?)')
+		for (const file of files) {
+			if (applied.has(file)) continue
+			const sql = readFileSync(join(input.migrationsDir, file), 'utf8')
+			db.exec('PRAGMA defer_foreign_keys = ON;')
+			db.exec('BEGIN TRANSACTION;')
+			try {
+				db.exec(sql)
+				insert.run(file)
+				db.exec('COMMIT;')
+			} catch (error) {
+				try {
+					db.exec('ROLLBACK;')
+				} catch {
+					// Transaction may already be aborted.
+				}
+				throw new Error(
+					`Local D1 migration ${input.databaseId}/${file} failed: ${error instanceof Error ? error.message : String(error)}`,
+				)
+			}
+		}
+	} finally {
+		db.close()
+	}
+}
+
+function executeLocalD1Sql(input: {
+	persistDir: string
+	databaseId: string
+	sql: string
+}) {
+	const dbPath = miniflareD1SqlitePath(input.persistDir, input.databaseId)
+	mkdirSync(dirname(dbPath), { recursive: true })
+	const db = new DatabaseSync(dbPath)
+	try {
+		db.exec(input.sql)
+	} finally {
+		db.close()
 	}
 }
 
@@ -464,6 +614,9 @@ export async function startDevRuntime(
 		}
 		writeLocalState(stateDir, state)
 	}
+	// Saved ports keep their numbers (the origin is persisted); claiming them
+	// stops another runtime's getFreePort from handing them out while we run.
+	for (const saved of Object.values(state.ports)) claimPort(saved)
 	const port = state.ports.origin
 	const mockPort = state.ports.mockCloudflare
 	const origin = `http://localhost:${port}`
@@ -507,52 +660,35 @@ export async function startDevRuntime(
 			},
 		})
 		const persist = ['--local', '--persist-to', persistDir]
-		for (const [binding, config] of [
-			['APP_DB', configs.origin],
-			['AUDIT_DB', configs.origin],
-			['JOBS_DB', configs.jobs],
+		input.onStatus?.(
+			state.apiToken
+				? 'Applying local D1 migrations...'
+				: 'Applying local D1 migrations (first run)...',
+		)
+		for (const [databaseId, migrationsDir] of [
+			['local-app_db', join(distDir, 'migrations', 'app')],
+			['local-audit_db', join(distDir, 'migrations', 'audit')],
+			['local-jobs_db', join(distDir, 'migrations', 'jobs')],
 		] as const) {
-			await runWrangler({
-				args: ['d1', 'migrations', 'apply', binding, ...persist, '-c', config],
-				cwd: stateDir,
-				onLog: input.onLog,
-				onSpawn: input.onSpawn,
-				onExit: input.onExit,
-			})
+			applyLocalD1Migrations({ persistDir, databaseId, migrationsDir })
 		}
 		if (!state.apiToken) {
 			const userId = seedStableUserIdFromEmail(state.email)
 			const token = buildLocalApiTokenSql({ userId })
-			const seedPath = join(stateDir, 'seed.sql')
-			writeFileSync(
-				seedPath,
-				`${buildSeedUserSql({
-					email: state.email,
-					username: state.username,
-					passwordHash: await createPasswordHash(state.password),
-				})}\n${token.sql}\n`,
-				{ mode: 0o600 },
-			)
-			await runWrangler({
-				args: [
-					'd1',
-					'execute',
-					'APP_DB',
-					...persist,
-					'-c',
-					configs.origin,
-					'--file',
-					seedPath,
-					'--yes',
-				],
-				cwd: stateDir,
-				onLog: input.onLog,
-				onSpawn: input.onSpawn,
-				onExit: input.onExit,
+			const seedSql = `${buildSeedUserSql({
+				email: state.email,
+				username: state.username,
+				passwordHash: await createPasswordHash(state.password),
+			})}\n${token.sql}\n`
+			executeLocalD1Sql({
+				persistDir,
+				databaseId: 'local-app_db',
+				sql: seedSql,
 			})
 			state.apiToken = token.token
 			writeLocalState(stateDir, state)
 		}
+		input.onStatus?.('Starting local Kody workers...')
 		const mock = spawnWrangler({
 			args: [
 				'dev',
@@ -607,6 +743,7 @@ export async function startDevRuntime(
 		).catch(() => {})
 		await waitForOk(`${origin}/health`, timeout, kody, () => kodyLogTail)
 		const sessionCookie = await login(origin, state)
+		input.onStatus?.(`Local Kody serving at ${origin}.`)
 		return {
 			origin,
 			username: state.username,

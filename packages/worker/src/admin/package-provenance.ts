@@ -18,6 +18,7 @@ import {
 	servingCommitForSource,
 } from '#worker/repo/serving-commit.ts'
 import { listWorkflowProjections } from '#worker/run-records/service.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 const packageProvenanceRecentRunLimit = 20
 
@@ -228,7 +229,8 @@ async function loadPublishWorkflowRuns(input: {
 				completedAt: projection.completedAt,
 				errorClass: classifyStoredError(projection.lastError),
 			}))
-	} catch {
+	} catch (error) {
+		reportHandledError('load-publish-workflow-runs-read', error)
 		return null
 	}
 }

@@ -13,7 +13,7 @@ import {
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { adminOperationResult } from './operation-result.ts'
 import {
@@ -34,6 +34,7 @@ import {
 	listPackageCodemods,
 } from '#worker/package-codemods/registry.ts'
 import { readPositiveInt } from '#worker/query-params.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 const recentRunsLimit = 50
 
@@ -349,7 +350,7 @@ export async function adminCodemodsRun({
 		})
 
 		const requestIp = getRequestIp(request) ?? undefined
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'admin',
 			action: 'package_codemod_run_step',
@@ -369,6 +370,7 @@ export async function adminCodemodsRun({
 
 		return adminOperationResult({ ok: true, ...result })
 	} catch (error) {
+		reportHandledError('admin-codemods-run-request', error)
 		return adminOperationResult(
 			{ ok: false, error: getErrorMessage(error) },
 			400,
@@ -427,7 +429,7 @@ export async function adminCodemodsRunStop({
 		})
 	}
 	const requestIp = getRequestIp(request) ?? undefined
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'admin',
 		action: 'package_codemod_run_stop',

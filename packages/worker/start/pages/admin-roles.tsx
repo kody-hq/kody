@@ -1,6 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import { spacing, typography } from '#universal/styles/tokens.ts'
 import {
 	AccountManagementMessage,
 	AccountManagementPanel,

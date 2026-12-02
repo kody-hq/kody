@@ -102,6 +102,7 @@ function buildMainGeneratedConfig(envName: string) {
 			'COMMUNITY_ASSETS',
 			'EMAIL_BLOBS',
 			'REPO_SESSION_BLOBS',
+			'PACKAGE_WASM',
 			'OPERATOR_BACKUPS',
 		].map((binding) => ({
 			binding,
@@ -446,4 +447,42 @@ test('only the runtime Worker binds the legacy package-app mount counter', async
 		binding: 'PACKAGE_APP_LEGACY_EVENTS',
 		dataset: 'kody_package_app_legacy_events_preview',
 	})
+})
+
+// Readers before writers: every Worker that hydrates published artifacts
+// must bind PACKAGE_WASM, or a Wasm-bearing artifact fails at request time.
+// Validate gates deploys, so a missing binding fails the deploy here.
+test('every Worker env that reads bundle artifacts binds PACKAGE_WASM', async () => {
+	type Env = {
+		kv_namespaces?: Array<{ binding?: string }>
+		r2_buckets?: Array<{ binding?: string }>
+	}
+	const configPaths = [
+		'packages/worker/wrangler.jsonc',
+		'packages/runtime-worker/wrangler.jsonc',
+		'packages/platform-worker/wrangler.jsonc',
+		'packages/jobs-worker/wrangler.jsonc',
+		'packages/api-worker/wrangler.jsonc',
+	]
+	let checked = 0
+	for (const configPath of configPaths) {
+		const config = parseJsonc<Env & { env?: Record<string, Env> }>(
+			await readFile(configPath, 'utf8'),
+		)
+		for (const [envName, env] of [
+			['top-level', config] as const,
+			...Object.entries(config.env ?? {}),
+		]) {
+			const readsArtifacts = env.kv_namespaces?.some(
+				(namespace) => namespace.binding === 'BUNDLE_ARTIFACTS_KV',
+			)
+			if (!readsArtifacts) continue
+			checked++
+			expect(
+				env.r2_buckets?.map((bucket) => bucket.binding),
+				`${configPath} ${envName}`,
+			).toContain('PACKAGE_WASM')
+		}
+	}
+	expect(checked).toBeGreaterThanOrEqual(7)
 })
