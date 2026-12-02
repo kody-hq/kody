@@ -1928,7 +1928,8 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			if (!row) return
 			const lease = JSON.parse(row.lease_json) as ExecutionContextLease
 			const person = await this.env.APP_DB.prepare(
-				`SELECT personal_org_id FROM users WHERE stable_user_id = ?`,
+				`SELECT personal_org_id FROM users
+				 WHERE stable_user_id = ? AND deleted_at IS NULL`,
 			)
 				.bind(lease.requester.userId)
 				.first<{ personal_org_id: string | null }>()
