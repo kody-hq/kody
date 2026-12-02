@@ -161,6 +161,7 @@ test('installGitCredentialConfig writes helper + useHttpPath', () => {
 	const installed = installGitCredentialConfig({
 		host: 'kody.codes',
 		helperCommand: '!kody git-credential',
+		runGitGet: () => ({ status: 1, stdout: '', stderr: '' }),
 		runGit: (args) => {
 			calls.push([...args])
 			return { status: 0, stderr: '' }
@@ -171,10 +172,17 @@ test('installGitCredentialConfig writes helper + useHttpPath', () => {
 		[
 			'config',
 			'--global',
+			'--add',
 			'credential.https://kody.codes.helper',
 			'!kody git-credential',
 		],
-		['config', '--global', 'credential.https://kody.codes.useHttpPath', 'true'],
+		[
+			'config',
+			'--global',
+			'--replace-all',
+			'credential.https://kody.codes.useHttpPath',
+			'true',
+		],
 	])
 })
 
@@ -317,8 +325,10 @@ test('refreshGitCredentialHelperPinIfNeeded rewrites major-only pins', () => {
 	assert.deepEqual(writes[0], [
 		'config',
 		'--global',
+		'--replace-all',
 		'credential.https://kody.codes.helper',
 		'!npx -y @kodycodes/cli@1.16.5 git-credential',
+		'^(!npx -y @kodycodes/cli@1 git-credential)$',
 	])
 })
 
@@ -477,6 +487,7 @@ test('authSetupGit installs the helper for the saved credential without minting'
 		mcpUrl: 'https://kody.codes/mcp',
 		helperCommand: '!kody git-credential',
 		resolveToken: async () => savedToken,
+		runGitGet: () => ({ status: 1, stdout: '', stderr: '' }),
 		runGit: (args) => {
 			gitCalls.push([...args])
 			return { status: 0, stderr: '' }
@@ -575,6 +586,10 @@ test('isKodyGitCredentialHelperValue recognizes npx pins and kody helpers', () =
 		true,
 	)
 	assert.equal(isKodyGitCredentialHelperValue('osxkeychain'), false)
+	assert.equal(
+		isKodyGitCredentialHelperValue('!/usr/local/bin/git-credential-kody-sso'),
+		false,
+	)
 })
 
 test('authRemoveGit clears helpers, revokes token, deletes store; idempotent when empty', async () => {
@@ -604,11 +619,12 @@ test('authRemoveGit clears helpers, revokes token, deletes store; idempotent whe
 		runGitGet: (args) => {
 			const scope = args[1] as string
 			const mode = args[2]
-			const key = args[3] as string
+			const key = args.at(-1) as string
 			if (mode === '--get-all') {
 				const value = config[`${scope}\t${key}`]
 				if (!value) return { status: 1, stdout: '', stderr: '' }
-				return { status: 0, stdout: value, stderr: '' }
+				const nul = args.includes('-z')
+				return { status: 0, stdout: nul ? `${value}\0` : value, stderr: '' }
 			}
 			return { status: 1, stdout: '', stderr: '' }
 		},
@@ -632,6 +648,18 @@ test('authRemoveGit clears helpers, revokes token, deletes store; idempotent whe
 	})
 
 	assert.equal(result.removedHelpers.length, 2)
+	assert.deepEqual(
+		unsets.find(
+			(args) => args[1] === '--global' && args[3]?.endsWith('.helper'),
+		),
+		[
+			'config',
+			'--global',
+			'--unset-all',
+			'credential.https://kody.codes.helper',
+			'^(!npx -y @kodycodes/cli@1 git-credential)$',
+		],
+	)
 	assert.ok(
 		result.removedHelpers.some((entry) =>
 			entry.value.includes('@kodycodes/cli@1'),
@@ -697,5 +725,26 @@ test('authSetupGit 401 on the saved credential tells the user to run kody login'
 					)) as typeof fetch,
 			}),
 		/kody login/,
+	)
+})
+
+test('installGitCredentialConfig appends after a reset when the Kody entry is in another global file', () => {
+	const calls: Array<Array<string>> = []
+	installGitCredentialConfig({
+		host: 'kody.codes',
+		helperCommand: '!npx -y @kodycodes/cli@3.70.0 git-credential',
+		runGitGet: () => ({
+			status: 0,
+			stdout: '!npx -y @kodycodes/cli@3.46.6 git-credential\0\0',
+			stderr: '',
+		}),
+		runGit: (args) => {
+			calls.push([...args])
+			return { status: args.includes('--unset-all') ? 5 : 0, stderr: '' }
+		},
+	})
+	assert.deepEqual(
+		calls.map((args) => args[2]),
+		['--unset-all', '--add', '--replace-all'],
 	)
 })

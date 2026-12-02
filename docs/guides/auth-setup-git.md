@@ -93,6 +93,13 @@ git config --global credential.https://kody.codes.helper '!kody git-credential'
 git config --global credential.https://kody.codes.useHttpPath true
 ```
 
+The helper key can hold several values. Setup and the automatic pin refresh (any
+newer CLI command) replace only Kody's entry and keep the others in order,
+including an empty `helper =` placed first to stop inherited helpers (such as a
+system `osxkeychain`) from also answering. If the refresh cannot write git
+config, the command still runs and prints a one-line warning to stderr; set
+`KODY_SKIP_GIT_HELPER_REFRESH=1` to skip the check.
+
 ## Authenticated git HTTP
 
 Canonical URL:
