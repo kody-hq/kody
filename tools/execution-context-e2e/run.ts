@@ -24,7 +24,11 @@ import {
 	executionContextE2ePackageName,
 	isStaleExecutionContextE2ePackage,
 } from './accounts.ts'
-import { shouldRetryExecutionContextCli } from './retry.ts'
+import {
+	capabilityReportErrorText,
+	shouldRetryExecutionContextCapabilityReport,
+	shouldRetryExecutionContextCli,
+} from './retry.ts'
 
 const appOrigin = (process.env.PREVIEW_ORIGIN ?? '').replace(/\/+$/, '')
 const { protocol, hostname: host } = new URL(appOrigin || 'https://invalid')
@@ -99,10 +103,32 @@ async function cli(env: NodeJS.ProcessEnv, args: Array<string>) {
 		return runCli(env, args)
 	} catch (error) {
 		if (!shouldRetryExecutionContextCli(error, args)) throw error
-		log(`retrying ${args.join(' ')} after a transient API fetch failure`)
+		log(`retrying ${args.join(' ')} after a transient API failure`)
 		await delay(cliRetryDelayMs)
 		return runCli(env, args)
 	}
+}
+
+type CapabilityReport = {
+	contexts: Array<{ id: string; error?: string }>
+}
+
+async function reportCapability(env: NodeJS.ProcessEnv, args: Array<string>) {
+	const parse = async () => JSON.parse(await cli(env, args)) as CapabilityReport
+	let result = await parse()
+	if (shouldRetryExecutionContextCapabilityReport(result.contexts, args)) {
+		log(
+			`retrying ${args.join(' ')} after a transient capability report failure`,
+		)
+		await delay(cliRetryDelayMs)
+		result = await parse()
+	}
+	return result
+}
+
+function throwIfCapabilityRejected(result: CapabilityReport, message: string) {
+	const errors = capabilityReportErrorText(result.contexts)
+	if (errors) throw new Error(`${message} ${errors}`)
 }
 
 function workerdProcesses() {
@@ -379,35 +405,36 @@ server.listen(0, '127.0.0.1', () => console.log(server.address().port))`,
 			lanFile,
 			JSON.stringify({ name: 'e2e-lan', hosts: ['192.0.2.10'], ports: [443] }),
 		)
-		const defined = JSON.parse(
-			await cli(env, [
-				'context',
-				'capability',
-				'add',
-				'lan',
-				lanFile,
-				'--json',
-			]),
-		) as { contexts: Array<{ id: string; error?: string }> }
+		const defined = await reportCapability(env, [
+			'context',
+			'capability',
+			'add',
+			'lan',
+			lanFile,
+			'--json',
+		])
+		throwIfCapabilityRejected(
+			defined,
+			"Kody did not accept this machine's capability report:",
+		)
 		const told = defined.contexts.find((context) => context.id === ecid)
-		if (!told || told.error) {
+		if (!told) {
 			throw new Error(
-				`Kody did not accept this machine's capability report: ${told?.error ?? 'context not reported'}`,
+				"Kody did not accept this machine's capability report: context not reported",
 			)
 		}
-		const removed = JSON.parse(
-			await cli(env, [
-				'context',
-				'capability',
-				'remove',
-				'lan',
-				'e2e-lan',
-				'--json',
-			]),
-		) as { contexts: Array<{ id: string; error?: string }> }
-		if (removed.contexts.some((context) => context.error)) {
-			throw new Error('Kody did not accept the capability removal.')
-		}
+		const removed = await reportCapability(env, [
+			'context',
+			'capability',
+			'remove',
+			'lan',
+			'e2e-lan',
+			'--json',
+		])
+		throwIfCapabilityRejected(
+			removed,
+			'Kody did not accept the capability removal:',
+		)
 		log('machine access definition reported to Kody and removed')
 		const commandFile = join(folder, 'command.json')
 		writeFileSync(
@@ -422,19 +449,15 @@ server.listen(0, '127.0.0.1', () => console.log(server.address().port))`,
 				args: [[{ pattern: '[a-z]+' }]],
 			}),
 		)
-		const named = JSON.parse(
-			await cli(env, [
-				'context',
-				'capability',
-				'add',
-				'command',
-				commandFile,
-				'--json',
-			]),
-		) as { contexts: Array<{ id: string; error?: string }> }
-		if (named.contexts.some((context) => context.error)) {
-			throw new Error('Kody did not accept the named command.')
-		}
+		const named = await reportCapability(env, [
+			'context',
+			'capability',
+			'add',
+			'command',
+			commandFile,
+			'--json',
+		])
+		throwIfCapabilityRejected(named, 'Kody did not accept the named command:')
 		const [lanPortLine] = (await once(lanServer.stdout, 'data')) as [Buffer]
 		const lanPort = Number(String(lanPortLine).trim())
 		if (!Number.isInteger(lanPort) || lanPort < 1) {
@@ -448,19 +471,18 @@ server.listen(0, '127.0.0.1', () => console.log(server.address().port))`,
 				ports: [lanPort],
 			}),
 		)
-		const local = JSON.parse(
-			await cli(env, [
-				'context',
-				'capability',
-				'add',
-				'lan',
-				lanFile,
-				'--json',
-			]),
-		) as { contexts: Array<{ id: string; error?: string }> }
-		if (local.contexts.some((context) => context.error)) {
-			throw new Error('Kody did not accept the local network destination.')
-		}
+		const local = await reportCapability(env, [
+			'context',
+			'capability',
+			'add',
+			'lan',
+			lanFile,
+			'--json',
+		])
+		throwIfCapabilityRejected(
+			local,
+			'Kody did not accept the local network destination:',
+		)
 
 		const daemon = fork(
 			join(import.meta.dirname, 'daemon-host.cjs'),
