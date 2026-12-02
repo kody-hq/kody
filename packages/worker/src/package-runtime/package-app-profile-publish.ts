@@ -130,7 +130,12 @@ export async function scanPackageAppForProfile(input: {
 			}
 			if (closure.unresolvedImports > 0) {
 				reasons.push(
-					`${closure.unresolvedImports} import(s) could not be resolved statically.`,
+					`${closure.unresolvedImports} import(s) of other packages could not be resolved statically.`,
+				)
+			}
+			if (closure.computedImports > 0) {
+				reasons.push(
+					`The app's own files have ${closure.computedImports} import(s) that cannot be followed statically (a computed \`import()\` or a file that does not parse), so what they load is unknown.`,
 				)
 			}
 		}
