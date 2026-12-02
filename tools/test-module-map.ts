@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /**
@@ -15,9 +15,8 @@ export const testModuleMapArtifactPrefix = 'test-module-map-'
 type Shard = { index: number; count: number }
 
 /**
- * One CI shard's observations. `modules` dedupes paths and `hashes` holds each
- * one's git blob hash, so a later tree finds its changed modules by content
- * without needing the CI commit. `projects` index into `modules`. `tree` is
+ * One CI shard's observations. `modules` dedupes paths and `projects` index
+ * into it. `tree` is
  * the tested git tree: a PR run tests a merge commit nobody has locally, but
  * its tree is the tree of the squash commit that lands on `main`.
  */
@@ -27,14 +26,12 @@ export type TestModuleMapShard = {
 	tree: string | null
 	shard: Shard | null
 	modules: Array<string>
-	hashes: Array<string | null>
 	projects: Record<string, Record<string, Array<number>>>
 }
 
 export type TestModuleMap = {
 	commit: string
 	tree: string | null
-	hashes: Map<string, string | null>
 	projects: Map<string, Map<string, ReadonlySet<string>>>
 }
 
@@ -46,21 +43,11 @@ export function readFileOrNull(path: string) {
 	}
 }
 
-/** Same as `git hash-object`; null when the file does not exist. */
-export function gitBlobHash(content: Buffer | null) {
-	if (content === null) return null
-	return createHash('sha1')
-		.update(`blob ${content.byteLength}\0`)
-		.update(content)
-		.digest('hex')
-}
-
 export function encodeTestModuleMapShard(input: {
 	commit: string
 	tree: string | null
 	shard: Shard | null
 	projects: ReadonlyMap<string, ReadonlyMap<string, Iterable<string>>>
-	hashOf: (path: string) => string | null
 }): TestModuleMapShard {
 	const modules: Array<string> = []
 	const indexes = new Map<string, number>()
@@ -86,7 +73,6 @@ export function encodeTestModuleMapShard(input: {
 		tree: input.tree,
 		shard: input.shard,
 		modules,
-		hashes: modules.map(input.hashOf),
 		projects,
 	}
 }
@@ -102,12 +88,8 @@ export function mergeTestModuleMapShards(
 	if (!commit || shards.some((shard) => shard.commit !== commit)) return null
 	const seen = new Map<string, { count: number; indexes: Set<number> }>()
 	const projects = new Map<string, Map<string, ReadonlySet<string>>>()
-	const hashes = new Map<string, string | null>()
 	for (const shard of shards) {
 		if (shard.version !== 1) return null
-		shard.modules.forEach((path, index) => {
-			hashes.set(path, shard.hashes[index] ?? null)
-		})
 		for (const [project, tests] of Object.entries(shard.projects)) {
 			const count = shard.shard?.count ?? 1
 			const entry = seen.get(project) ?? { count, indexes: new Set() }
@@ -124,46 +106,32 @@ export function mergeTestModuleMapShards(
 	for (const [project, { count, indexes }] of seen) {
 		if (indexes.size !== count) projects.delete(project)
 	}
-	return { commit, tree: shards[0]?.tree ?? null, hashes, projects }
+	return { commit, tree: shards[0]?.tree ?? null, projects }
 }
 
 /**
  * The first map (newest first) with `project` whose tree is in the local
- * history, so the hash diff holds only local changes. Otherwise the newest
- * map with `project`: still correct, but `main` changes since the branch
- * point count as changed too. Stops reading `maps` at the first match.
+ * history, so its import edges match this branch's base. Otherwise the newest
+ * map with `project`. Stops reading `maps` at the first match.
  */
 export function pickTestModuleMap(
 	maps: Iterable<TestModuleMap | null>,
 	project: string,
 	localTrees: ReadonlySet<string>,
-): { map: TestModuleMap; inHistory: boolean } | null {
+): TestModuleMap | null {
 	let newest: TestModuleMap | null = null
 	for (const map of maps) {
 		if (!map?.projects.has(project)) continue
-		if (map.tree && localTrees.has(map.tree)) return { map, inHistory: true }
+		if (map.tree && localTrees.has(map.tree)) return map
 		newest ??= map
 	}
-	return newest && { map: newest, inHistory: false }
-}
-
-/** Mapped modules whose content differs from the mapped run (or were deleted). */
-export function changedModulePaths(
-	map: Pick<TestModuleMap, 'hashes'>,
-	currentHash: (path: string) => string | null,
-) {
-	const changed = new Set<string>()
-	for (const [path, hash] of map.hashes) {
-		if (currentHash(path) !== hash) changed.add(path)
-	}
-	return changed
+	return newest
 }
 
 /**
- * Tests that loaded a changed module in the mapped run, plus tests the map has
- * not seen (new files). A test that loaded no changed module runs the same
- * code it ran in CI: any new import edge lives in a module it already loaded,
- * and that module changed.
+ * Tests that loaded a pushed module in the mapped run, plus tests the map has
+ * not seen (new files). Import edges added since the mapped run are not
+ * followed: pre-push is fast feedback and CI runs the full suites.
  */
 export function selectObservedTests(input: {
 	observed: ReadonlyMap<string, ReadonlySet<string>>
@@ -191,6 +159,76 @@ export function selectObservedTests(input: {
 		}
 	}
 	return { selected, unmapped }
+}
+
+/**
+ * Pre-push test files per project. A shared module (a run log, a search tool
+ * definition) relates to most of a project, so above the cap the hook keeps
+ * the closest tests and leaves the rest to CI's full suites.
+ */
+export const prePushTestCaps: Readonly<Record<string, number>> = {
+	'node-unit': 150,
+	'workers-unit': 40,
+}
+
+const testFileSuffixPattern = /\.test\.[cm]?[jt]sx?$/
+const sourceExtensionPattern = /\.[cm]?[jt]sx?$/
+
+function directorySegments(path: string) {
+	const dir = posix.dirname(path)
+	return dir === '.' ? [] : dir.split('/')
+}
+
+/**
+ * 0 for a pushed test, 1 for a test named after a pushed module
+ * (`run-log-do.ts` and `run-log-do.workers.test.ts`), then 2 plus the number
+ * of directory steps to the nearest pushed path.
+ */
+export function prePushTestDistance(
+	testFile: string,
+	pushed: ReadonlyArray<string>,
+) {
+	if (pushed.includes(testFile)) return 0
+	const testStem = posix.basename(testFile).replace(testFileSuffixPattern, '')
+	const testDir = directorySegments(testFile)
+	let best = Number.POSITIVE_INFINITY
+	for (const path of pushed) {
+		const stem = posix.basename(path).replace(sourceExtensionPattern, '')
+		const pushedDir = directorySegments(path)
+		let shared = 0
+		while (
+			shared < testDir.length &&
+			shared < pushedDir.length &&
+			testDir[shared] === pushedDir[shared]
+		) {
+			shared++
+		}
+		const steps = testDir.length + pushedDir.length - 2 * shared
+		if (steps === 0 && (testStem === stem || testStem.startsWith(`${stem}.`))) {
+			return 1
+		}
+		best = Math.min(best, 2 + steps)
+	}
+	return best
+}
+
+/** The `cap` selected tests closest to the pushed paths, and the rest. */
+export function capPrePushTests(input: {
+	selected: ReadonlyArray<string>
+	pushed: ReadonlyArray<string>
+	cap: number
+}) {
+	const ranked = input.selected
+		.map((file) => ({
+			file,
+			distance: prePushTestDistance(file, input.pushed),
+		}))
+		.sort((a, b) => a.distance - b.distance || a.file.localeCompare(b.file))
+		.map((entry) => entry.file)
+	return {
+		run: ranked.slice(0, input.cap),
+		skipped: ranked.slice(input.cap),
+	}
 }
 
 /**

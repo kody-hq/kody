@@ -1,12 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { dirname, relative } from 'node:path'
 import type { Reporter, TestModule, Vitest } from 'vitest/node'
 import type {} from './vitest-module-map-setup.ts'
 import {
 	encodeTestModuleMapShard,
-	gitBlobHash,
-	readFileOrNull,
 	testModuleMapOutEnv,
 } from './test-module-map.ts'
 import {
@@ -74,7 +72,6 @@ export default class TestModuleMapReporter implements Reporter {
 	onTestRunEnd() {
 		const out = process.env[testModuleMapOutEnv]
 		if (!out) return
-		const root = this.#vitest?.config.root ?? process.cwd()
 		const shard = this.#vitest?.config.shard
 		const git = (rev: string) =>
 			execFileSync('git', ['rev-parse', rev], { encoding: 'utf8' }).trim()
@@ -88,7 +85,6 @@ export default class TestModuleMapReporter implements Reporter {
 					tree: git(`${commit}^{tree}`),
 					shard: shard ? { index: shard.index, count: shard.count } : null,
 					projects: this.#projects,
-					hashOf: (path) => gitBlobHash(readFileOrNull(join(root, path))),
 				}),
 			),
 		)
