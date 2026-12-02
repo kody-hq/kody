@@ -8,6 +8,7 @@ import {
 	countWorkflowStepEffects,
 	isWorkflowEffectRequest,
 	journaledWorkflowEffectFetch,
+	markWorkflowEffectUnreplayable,
 	pruneExpiredWorkflowEffects,
 	readWorkflowEffectScopeForRun,
 	workflowEffectBodyMaxBytes,
@@ -201,6 +202,36 @@ test('a write that never reached the service, or got 429 or 5xx, is sent again',
 	})
 	expect(await done.text()).toBe('done')
 	expect(calls).toBe(3)
+})
+
+test('a response bound to one attempt is not journaled', async () => {
+	const db = createDb()
+	const { calls, perform } = upstream(() =>
+		markWorkflowEffectUnreplayable(
+			new Response('{"access_token":"sealed"}', { status: 200 }),
+		),
+	)
+	await journaledWorkflowEffectFetch({
+		db,
+		scope: scope(1),
+		request: post(),
+		perform,
+	})
+	await journaledWorkflowEffectFetch({
+		db,
+		scope: scope(2),
+		request: post(),
+		perform,
+	})
+	expect(calls).toHaveLength(2)
+	expect(
+		await countWorkflowStepEffects({
+			db,
+			userId,
+			workflowId: 'wf-1',
+			step: 'run step',
+		}),
+	).toBe(0)
 })
 
 test('a large or streaming response passes through and replays without its body', async () => {

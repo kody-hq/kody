@@ -66,6 +66,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	isWorkflowEffectRequest,
 	journaledWorkflowEffectFetch,
+	markWorkflowEffectUnreplayable,
 	withoutWorkflowEffectMarker,
 	type WorkflowEffectScope,
 } from '#worker/package-runtime/workflow-effect-journal.ts'
@@ -384,6 +385,7 @@ async function fetchThroughGateway(
 	let deadline: OutboundFetchDeadline | undefined
 	let logout: (() => Promise<void>) | undefined
 	let streamingResponse = false
+	let sealedForAttempt = false
 	let meteredEntityId = readMeteredRequestHostname(resolved.request.url, null)
 	input = resolved
 
@@ -595,6 +597,9 @@ async function fetchThroughGateway(
 					filledValues: substitutedValues,
 					org: input.props.userId,
 					binding: input.props.credentialClientBinding ?? null,
+					onSealed: () => {
+						sealedForAttempt = true
+					},
 				})
 			}
 		} catch (error) {
@@ -628,7 +633,8 @@ async function fetchThroughGateway(
 				})
 			: redacted
 		streamingResponse = result.body !== null
-		return result
+		// A sealed token is bound to this attempt, so a retry cannot replay it.
+		return sealedForAttempt ? markWorkflowEffectUnreplayable(result) : result
 	} catch (error) {
 		deadline?.fail()
 		throw asCallerFacingBodyFillError(error)

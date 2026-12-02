@@ -281,6 +281,14 @@ function recordedHeaders(headers: Headers) {
 }
 
 /** Statuses that say the service did not take the write, so a retry may send it again. */
+const unreplayableResponses = new WeakSet<Response>()
+
+/** Keep a response out of the journal when a later attempt cannot reuse it. */
+export function markWorkflowEffectUnreplayable(response: Response) {
+	unreplayableResponses.add(response)
+	return response
+}
+
 function retryableStatus(status: number) {
 	return status === 429 || status >= 500
 }
@@ -363,7 +371,7 @@ export async function journaledWorkflowEffectFetch(input: {
 		await forget()
 		throw error
 	}
-	if (retryableStatus(response.status)) {
+	if (retryableStatus(response.status) || unreplayableResponses.has(response)) {
 		await forget()
 		return response
 	}
