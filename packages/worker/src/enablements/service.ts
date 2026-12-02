@@ -199,7 +199,7 @@ async function resolveDeclaredTrigger(input: {
 				) {
 					throw new TriggerEnablementError(
 						'webhook_not_minted',
-						`Webhook "${name}" has no live URL with endpointId "${requestedEndpointId}". List live URLs with webhookList or mint one with webhookUrlMint.`,
+						`Webhook "${name}" has no live URL with endpointId "${requestedEndpointId}". List live URLs with webhookList.`,
 					)
 				}
 			} else {
