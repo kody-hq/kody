@@ -95,8 +95,12 @@ test('first search emits once even when the stamp is repeated', async () => {
 		},
 	} as unknown as D1Database
 	const env = { ONBOARDING_FUNNEL_EVENTS: { writeDataPoint } }
-	expect(await stampFirstSearch(db, { stableUserId: userId }, env)).toBe(true)
-	expect(await stampFirstSearch(db, { stableUserId: userId }, env)).toBe(false)
+	expect(await stampFirstSearch(db, { stableUserId: userId }, env)).toBe(
+		'claimed',
+	)
+	expect(await stampFirstSearch(db, { stableUserId: userId }, env)).toBe(
+		'already-set',
+	)
 	expect(writeDataPoint).toHaveBeenCalledOnce()
 	expect(writeDataPoint.mock.calls[0]?.[0]).toMatchObject({
 		blobs: ['first_search', '', '', ''],

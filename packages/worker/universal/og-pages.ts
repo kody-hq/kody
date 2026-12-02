@@ -47,7 +47,7 @@ export const publicOgPages = {
 		imageTitle: 'Public packages',
 		imageSubtitle:
 			'Browse packages shared by Kody users, fork them into your own assistant, and rate what works.',
-		ogTitle: 'Public packages — Kody',
+		ogTitle: 'Public packages | Kody',
 		ogDescription: 'Browse public packages shared by Kody users.',
 		path: '/community',
 	},
@@ -55,7 +55,7 @@ export const publicOgPages = {
 		imageTitle: 'Kody Blog',
 		imageSubtitle:
 			'Essays, how-to guides, release notes, and customer stories about Kody.',
-		ogTitle: 'Blog — Kody',
+		ogTitle: 'Blog | Kody',
 		ogDescription:
 			'Essays, how-to guides, release notes, and customer stories about Kody, from Kent C. Dodds.',
 		path: '/blog',
@@ -64,7 +64,7 @@ export const publicOgPages = {
 		imageTitle: 'Your agents\u2019 cloud',
 		imageSubtitle:
 			"For all the agents you use today,\nand the ones you'll use tomorrow",
-		ogTitle: 'Sign in — Kody',
+		ogTitle: 'Sign in | Kody',
 		ogDescription:
 			"For all the agents you use today, and the ones you'll use tomorrow.",
 		path: '/login',
@@ -73,7 +73,7 @@ export const publicOgPages = {
 		imageTitle: 'Your agents\u2019 cloud',
 		imageSubtitle:
 			"For all the agents you use today,\nand the ones you'll use tomorrow",
-		ogTitle: 'Sign up — Kody',
+		ogTitle: 'Sign up | Kody',
 		ogDescription:
 			"For all the agents you use today, and the ones you'll use tomorrow.",
 		path: '/signup',
@@ -189,7 +189,7 @@ export const publicOgPages = {
 	pricing: {
 		imageTitle: 'Simple Kody pricing',
 		imageSubtitle: 'Every plan is the whole factory. You pay for volume.',
-		ogTitle: 'Pricing — Kody',
+		ogTitle: 'Pricing | Kody',
 		ogDescription:
 			'Every plan is the whole factory. You pay for volume. Paid plans raise the caps.',
 		path: '/pricing',
@@ -198,7 +198,7 @@ export const publicOgPages = {
 		imageTitle: 'FAQ',
 		imageSubtitle:
 			'What Kody is, what it is not, and how your assistant stays yours.',
-		ogTitle: 'FAQ — Kody',
+		ogTitle: 'FAQ | Kody',
 		ogDescription:
 			'Common questions about what Kody is, what it is not, and how your assistant stays yours.',
 		path: '/faq',
@@ -206,10 +206,10 @@ export const publicOgPages = {
 	'case-studies': {
 		imageTitle: 'Case studies',
 		imageSubtitle:
-			'Longer notes from people using Kody — how it shows up in their work.',
-		ogTitle: 'Case studies — Kody',
+			'Longer notes from people using Kody: how it shows up in their work.',
+		ogTitle: 'Case studies | Kody',
 		ogDescription:
-			'Longer notes from people using Kody — how it shows up in their work.',
+			'Longer notes from people using Kody: how it shows up in their work.',
 		path: '/case-studies',
 	},
 	believe: {
@@ -224,7 +224,7 @@ export const publicOgPages = {
 	support: {
 		imageTitle: 'Support',
 		imageSubtitle: 'Contact the hosted kody.codes service.',
-		ogTitle: 'Support — Kody',
+		ogTitle: 'Support | Kody',
 		ogDescription: 'Contact support for the hosted Kody service at kody.codes.',
 		path: '/support',
 	},
@@ -249,7 +249,7 @@ export const publicOgPages = {
 	'brand-guide': {
 		imageTitle: 'Brand guide',
 		imageSubtitle: 'Download the Kody mark and follow simple usage rules.',
-		ogTitle: 'Brand guide — Kody',
+		ogTitle: 'Brand guide | Kody',
 		ogDescription:
 			'Download the Kody koala mark as SVG or PNG, and see light and dark treatments.',
 		path: '/brand-guide',
@@ -266,7 +266,7 @@ export const publicOgPages = {
 		imageTitle: 'Privacy',
 		imageSubtitle:
 			'How Kody stores your data and what a deployment admin can see.',
-		ogTitle: 'Privacy — Kody',
+		ogTitle: 'Privacy | Kody',
 		ogDescription:
 			'How Kody stores your data and what a deployment admin can see.',
 		path: '/privacy',
@@ -274,7 +274,7 @@ export const publicOgPages = {
 	terms: {
 		imageTitle: 'Terms',
 		imageSubtitle: 'Terms and acceptable use for this Kody deployment.',
-		ogTitle: 'Terms — Kody',
+		ogTitle: 'Terms | Kody',
 		ogDescription: 'Terms and acceptable use for this Kody deployment.',
 		path: '/terms',
 	},
@@ -282,7 +282,7 @@ export const publicOgPages = {
 		imageTitle: 'Kody Discord',
 		imageSubtitle:
 			'Join the official server and connect your Kody account for member and plan roles.',
-		ogTitle: 'Discord — Kody',
+		ogTitle: 'Discord | Kody',
 		ogDescription:
 			'Join the official Kody Discord and connect your account so we can assign member and plan roles.',
 		path: '/discord',
@@ -291,7 +291,7 @@ export const publicOgPages = {
 		imageTitle: 'Get started with Kody',
 		imageSubtitle:
 			'Connect your AI agent host and set up Kody for you or your team.',
-		ogTitle: 'Get started — Kody',
+		ogTitle: 'Get started | Kody',
 		ogDescription:
 			'Connect your AI agent host and set up Kody for you or your team.',
 		path: '/onboarding',
@@ -299,7 +299,7 @@ export const publicOgPages = {
 	'reset-password': {
 		imageTitle: 'Reset your password',
 		imageSubtitle: 'Choose a new password for your kody account.',
-		ogTitle: 'Reset password — Kody',
+		ogTitle: 'Reset password | Kody',
 		ogDescription: 'Choose a new password for your kody account.',
 		path: '/reset-password',
 	},

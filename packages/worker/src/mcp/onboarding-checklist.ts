@@ -8,6 +8,7 @@ import {
 	userHasFirstExecute,
 	userHasFirstSearch,
 } from '#worker/identity/activation-stamps.ts'
+import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import type {
 	OnboardingChecklistItem,
 	OnboardingChecklistItemId,
@@ -19,6 +20,7 @@ import type {
  */
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 export type { OnboardingChecklistItem, OnboardingChecklistItemId }
 
 export type OnboardingChecklist = {
@@ -43,11 +45,29 @@ export async function loadOnboardingAccessWin(
 	personId: OwnerId,
 ): Promise<boolean> {
 	const [firstSearch, execute, memories, savedPackages] = await Promise.all([
-		userHasFirstSearch(env.APP_DB, personId).catch(() => false),
-		userHasFirstExecute(env.APP_DB, personId).catch(() => false),
+		// Search stamps `first_search_at` on the primary just before this.
+		runOnD1Primary(() => userHasFirstSearch(env.APP_DB, personId)).catch(
+			(searchError: unknown) => {
+				reportHandledError(
+					'load-onboarding-access-win-first-search',
+					searchError,
+				)
+				return false
+			},
+		),
+		userHasFirstExecute(env.APP_DB, personId).catch((executeError: unknown) => {
+			reportHandledError(
+				'load-onboarding-access-win-first-execute',
+				executeError,
+			)
+			return false
+		}),
 		listMemoriesByUserId(env.APP_DB, userId, { limit: 1 })
 			.then((rows) => rows.length > 0)
-			.catch(() => false),
+			.catch((memoryError: unknown) => {
+				reportHandledError('load-onboarding-access-win-memories', memoryError)
+				return false
+			}),
 		readCurrentEntitlementResourceUsage({
 			db: env.APP_DB,
 			env,
@@ -56,7 +76,13 @@ export async function loadOnboardingAccessWin(
 			now: new Date(),
 		})
 			.then((count) => count > 0)
-			.catch(() => false),
+			.catch((usageError: unknown) => {
+				reportHandledError(
+					'load-onboarding-access-win-saved-packages',
+					usageError,
+				)
+				return false
+			}),
 	])
 	return firstSearch || execute || memories || savedPackages
 }
@@ -78,7 +104,8 @@ export async function loadOnboardingAccessWinMemorySubject(
 		})
 		const subject = rows[0]?.subject.trim()
 		return subject ? subject : null
-	} catch {
+	} catch (error) {
+		reportHandledError('load-onboarding-access-win-memory-subject', error)
 		return null
 	}
 }
@@ -107,7 +134,13 @@ export async function deriveOnboardingChecklist(input: {
 				userId,
 				resource: 'saved_packages',
 				now,
-			}).catch(() => 0),
+			}).catch((usageError: unknown) => {
+				reportHandledError(
+					'derive-onboarding-checklist-saved-packages',
+					usageError,
+				)
+				return 0
+			}),
 	])
 
 	const items: Array<OnboardingChecklistItem> = [
@@ -136,7 +169,8 @@ export async function readOnboardingChecklistDismissed(input: {
 			input.personId,
 		)
 		return Boolean(dismissedAt)
-	} catch {
+	} catch (error) {
+		reportHandledError('read-onboarding-checklist-dismissed', error)
 		return false
 	}
 }

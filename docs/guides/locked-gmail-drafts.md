@@ -54,9 +54,9 @@ Agent notes — for AI agents explaining or recreating this loop:
   drafts.send in the smoke test, the export, or a job wrapper.
 - After the first successful publish, packageUpdate { locked: true },
   then `resourceLock({ kind: 'integration', name, package_id })` with the connection name and saved package_id.
-  Later publishes return locked with approval_url
-  /@username/:name/approve-publish?commit=<full 40-character SHA>. The owner
-  clicks Promote this commit. Promoting does not unlock.
+- After locking, push changes to a topic branch and open a merge request. The
+  owner reviews and merges it on the website. The default branch stays aligned
+  with the published version until that merge completes.
 -->
 
 Google's Gmail API has a send-only scope and no drafts-only scope. Creating a
@@ -83,9 +83,11 @@ package-owned surfaces run the published tree. An **integration** is auth only.
 The Google token stays as wide as Google issued it.
 
 **Publish lock** (`locked_at` on the saved package) keeps serving that published
-tree. Agents and the five-minute reconcile job cannot advance
-`published_commit`. `packageUpdate` accepts `changes: { locked: true }`. Agents
-cannot unlock; send the owner to `/@{username}/{package-name}`.
+tree. The default branch is protected, and changes move through merge requests
+that the owner merges on the website. Agents and the five-minute reconcile job
+cannot advance `published_commit`. `packageUpdate` accepts
+`changes: { locked: true }` for callers with `package:publish`. The owner can
+unlock from `/@{username}/{package-name}`.
 
 Publish lock does **not** revoke send on the token. It stops _this_ package's
 jobs and exports from silently becoming a sender.
@@ -136,8 +138,8 @@ Usage detail: [Packages → Publish lock](../use/packages.md#publish-lock).
    `/@{username}/{package-name}`). Then call
    `resourceLock({ kind: 'integration', name, package_id })` with the connection
    name and this package's saved `package_id` so execute cannot use the token.
-   Say so in chat so the owner knows later publishes need their **Promote this
-   commit** click, and that unlocking usage is a website click on
+   Say so in chat so the owner knows later changes go through merge requests,
+   and that unlocking usage is a website click on
    `/@<slug>/-/integrations/:name`.
 
 ## Draft-create export
@@ -228,10 +230,9 @@ this export only. It does not grow a send path "for convenience."
 
 ## Later publishes
 
-Pushes still land on Artifacts HEAD. Publish tools return `locked` with
-`approval_url` `/@username/:name/approve-publish?commit=<sha>`, where `<sha>` is
-the full 40-character SHA-1. The owner opens that URL and clicks **Promote this
-commit**. Promoting one commit does not unlock the package.
+Push changes to a topic branch, then open a merge request. The owner reviews and
+merges it on the website. Protected changes do not advance the default branch
+until the merge completes.
 
 If an agent needs the lock off, it sends the owner to
 `/@{username}/{package-name}/settings`. It does not pass `locked: false`.

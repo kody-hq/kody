@@ -162,6 +162,16 @@ owner/member checks need no invite round trip:
   `--org preview-team` (or `--org user-me`) to `control-kody execute` while it
   exists. Removing the label does not delete the org.
 
+The `preview-seed:first-party-packages` PR label installs real first-party
+packages (`cloudflare`, `github`, `stripe`, `notion`, `postmark`, `jira`,
+`telegram`) into the seed account so search ranking changes can be checked on
+the preview. The deploy clones each one from its public
+`kody.codes/@kody/<name>.git` route, renames it to `@user-me/<name>`, and saves
+it with `packageSave` after the preview is healthy. Each push updates them to
+the current source. Removing the label does not delete them. The list lives in
+`tools/preview-seed-first-party-packages.ts`, and every package on it must pass
+the current publish checks.
+
 Sign in as the member with
 `npm run control-kody -- login --origin <preview> --email preview-member@example.com --password ilikecode`
 (or `/login` in a browser).
@@ -228,7 +238,11 @@ with `--remote` refuses every wrangler env except `preview`.
 
 `execution-contexts` and `mcp-events-extension` are on the allowlist. Label
 `preview-flag:execution-contexts` or `preview-flag:mcp-events-extension` makes
-the seed step run the matching `--enable-flag`. For execution contexts:
+the seed step run the matching `--enable-flag`. Every preview also seeds one
+`ec-e2e-<runner>@example.com` account per
+[execution context e2e](./execution-context-e2e.md) runner (`--extra-email`), so
+a reseed after a label is removed clears its flag on those accounts too. For
+execution contexts:
 
 ```bash
 node tools/seed-test-data.ts --remote --config "$WRANGLER_CONFIG" \
@@ -243,10 +257,16 @@ the flagged page:
 npm run control-kody -- browse --origin <preview> --path /@user-me/-/execution-contexts
 ```
 
-Without the label, the next preview seed deletes that allowlisted override, and
-the flagged page does not appear. An unknown `preview-flag:` label fails the
-seed step. Adding or removing the label on a closed pull request does not
-deploy.
+The label also writes an org row for the seed user's personal org (`user-me`)
+and, with `preview-seed:team-org`, for `preview-team`. Org-scoped checks such as
+Files sharing links (`filePublicLinkSet`) read the org row, then the global
+flag, and ignore user overrides. While the global `files-workspace` flag is off,
+a preview needs `preview-flag:files-workspace` to turn Links on.
+
+Without the label, the next preview seed deletes those allowlisted overrides and
+the org rows it wrote, and the flagged page does not appear. An unknown
+`preview-flag:` label fails the seed step. Adding or removing the label on a
+closed pull request does not deploy.
 
 ## Paid plan on the preview seed
 
@@ -300,6 +320,20 @@ also get a read-only production data check after deploy.
 Do not point Playwright at the preview for the repo E2E suite. Local E2E
 (`npm run test:e2e:run`) boots its own worker against `.wrangler/state/e2e`.
 `control-kody browse` is the intentional headed exception for preview UI demos.
+
+## Query preview Worker logs
+
+Use `adminPreviewWorkerLogsQuery` to inspect recent Cloudflare Workers
+Observability events for a PR preview. Start with
+`{ scriptName: "kody-pr-42" }`.
+
+The default is the last 15 minutes and up to 100 events. Set `windowMinutes`
+(1–180), `limit` (1–200), `messageContains`, or `level` to narrow the results.
+The
+[query tests](../../packages/worker/src/mcp/capabilities/admin/admin-preview-worker-logs-query.node.test.ts)
+verify that the capability requires the admin role and accepts only script names
+matching `^kody-pr-\d+$`. The query requires `CLOUDFLARE_ACCOUNT_ID` and
+`CLOUDFLARE_OBSERVABILITY_READ_TOKEN` (Account > Workers Observability: Read).
 
 ## If the script cannot find a preview
 

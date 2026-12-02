@@ -19,6 +19,7 @@ export const scheduledLaneNames = [
 	'unverified_account_purge',
 	'soft_delete_purge',
 	'usage_aggregation',
+	'recap_rollups',
 	'durable_object_duration_attribution',
 	'auth_denial_alert',
 	'dlq_depth_alert',
@@ -34,6 +35,9 @@ export const scheduledLaneNames = [
 	'dr_d1_paced_restore_drill',
 	'job_schedule_watchdog',
 	'fleet_users_affected_alert',
+	'd1_replica_read_alert',
+	'app_db_storage_alert',
+	'vectorize_account_alert',
 	'org_audit_outbox',
 	'package_app_custom_hostnames_reconcile',
 	'follow_maintenance',
@@ -190,6 +194,11 @@ export function shouldRunUsageAggregationCron(now: Date) {
  * Hourly at minute 20: Cloudflare's per-object Durable Object analytics lag
  * a few minutes, and minute 0 already carries the heavier usage lanes.
  */
+/** Hourly at :40, clear of usage aggregation (:00) and DO attribution (:20). */
+export function shouldRunRecapRollupsCron(now: Date) {
+	return now.getUTCMinutes() === 40
+}
+
 export function shouldRunDurableObjectDurationAttributionCron(now: Date) {
 	return now.getUTCMinutes() === 20
 }
@@ -306,6 +315,21 @@ export function shouldRunFleetUsersAffectedAlertCron(now: Date) {
 	return now.getUTCMinutes() % jobScheduleWatchdogIntervalMinutes === 0
 }
 
+/** Every 5 minutes over a 15-minute window, see `d1-replica-read-alert.ts`. */
+export function shouldRunD1ReplicaReadAlertCron(now: Date) {
+	return now.getUTCMinutes() % 5 === 0
+}
+
+/** Hourly at minute 30, see `app-db-storage-alert.ts`. */
+export function shouldRunAppDbStorageAlertCron(now: Date) {
+	return now.getUTCMinutes() >= 30 && now.getUTCMinutes() < 35
+}
+
+/** Hourly at :35, see `vectorize/vectorize-account-alert.ts`. */
+export function shouldRunVectorizeAccountAlertCron(now: Date) {
+	return now.getUTCMinutes() === 35
+}
+
 /**
  * One-time reminder for the package app host migration: the lane only runs
  * from 2026-12-03 00:00 UTC (fresh fleet scan, then the mail) for one week.
@@ -351,6 +375,9 @@ export function getScheduledLaneCadence(
 	}
 	if (shouldRunUsageAggregationCron(scheduledAt)) {
 		lanes.push('usage_aggregation')
+	}
+	if (shouldRunRecapRollupsCron(scheduledAt)) {
+		lanes.push('recap_rollups')
 	}
 	if (shouldRunDurableObjectDurationAttributionCron(scheduledAt)) {
 		lanes.push('durable_object_duration_attribution')
@@ -399,6 +426,15 @@ export function getScheduledLaneCadence(
 	}
 	if (shouldRunFleetUsersAffectedAlertCron(scheduledAt)) {
 		lanes.push('fleet_users_affected_alert')
+	}
+	if (shouldRunD1ReplicaReadAlertCron(scheduledAt)) {
+		lanes.push('d1_replica_read_alert')
+	}
+	if (shouldRunAppDbStorageAlertCron(scheduledAt)) {
+		lanes.push('app_db_storage_alert')
+	}
+	if (shouldRunVectorizeAccountAlertCron(scheduledAt)) {
+		lanes.push('vectorize_account_alert')
 	}
 	return lanes
 }

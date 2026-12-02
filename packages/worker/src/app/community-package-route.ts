@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { loadPackagePage } from '#app/package-page.ts'
 import {
 	getCommunityPackageHref,
@@ -89,7 +90,8 @@ async function resolveSourceDefaultTreeRef(
 		})
 		const branch = head.branch?.trim()
 		return branch || fallbackDefaultBranchName
-	} catch {
+	} catch (error) {
+		reportHandledError('resolve-source-default-tree-ref-head-read', error)
 		return fallbackDefaultBranchName
 	}
 }
@@ -105,7 +107,8 @@ async function resolveListingDefaultTreeRef(
 			includeDelisted: false,
 		})
 		return resolveSourceDefaultTreeRef(env, listing?.sourceId ?? null, request)
-	} catch {
+	} catch (error) {
+		reportHandledError('resolve-listing-default-tree-ref-listing-read', error)
 		return fallbackDefaultBranchName
 	}
 }

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { loadWritableAccountSavedPackage } from '#app/account-package-write-access.ts'
 import { adoptAccountPackageFork } from '#app/account-package-adopt.ts'
 import {
@@ -71,7 +72,10 @@ export function createAccountPackagesApiHandler(env: Env) {
 			holder: 'website:account-packages-json',
 			env,
 			write: async () => {
-				const body = await request.json().catch(() => null)
+				const body = await request.json().catch((error: unknown) => {
+					reportHandledError('account-packages-api-body-read', error)
+					return null
+				})
 				if (!body || typeof body !== 'object' || Array.isArray(body)) {
 					return jsonResponse(
 						{ ok: false, error: 'Invalid request body.' },

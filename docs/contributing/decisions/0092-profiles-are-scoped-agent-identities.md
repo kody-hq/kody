@@ -52,8 +52,9 @@ Kent decided on 2026-10-29 (Bot identities plan, decisions 1 to 23):
     context) report the profile and its ancestors; grants alone enforce access.
 11. **Purge.** Revoked or expired profiles are purged after 30 days.
 
-Everything is behind the `profiles` feature flag (Experiments opt-in). Direct
-profile tokens on `/mcp` and `asProfile` are out of scope;
+Profiles first shipped behind the `profiles` feature flag (Experiments opt-in).
+The flag is gone, and profiles are on for everyone. Direct profile tokens on
+`/mcp` and `asProfile` are out of scope;
 [0053](./0053-scoped-api-tokens-are-not-mcp-oauth-scopes.md) is unchanged.
 
 ## Consequences

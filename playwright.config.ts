@@ -1,4 +1,6 @@
+import { existsSync } from 'node:fs'
 import { defineConfig, devices } from '@playwright/test'
+import { disposableE2ePersistPath } from './tools/check-stale-local-migrations.ts'
 import { parseCiShard } from './tools/ci-shard.ts'
 
 const hasExplicitBaseUrl = Boolean(process.env.PLAYWRIGHT_BASE_URL)
@@ -33,6 +35,20 @@ export default defineConfig({
 		: 'list',
 	use: {
 		baseURL,
+		// Tests run with the Black Friday 2026 banner dismissed: it counts down
+		// and disappears on Dec 4, so it must not be part of what they assert.
+		// Remove when: packages/worker/start/campaigns/black-friday-2026 is deleted.
+		storageState: {
+			cookies: [],
+			origins: [
+				{
+					origin: baseURL,
+					localStorage: [
+						{ name: 'kody.campaign.blackfriday-2026.dismissed', value: '1' },
+					],
+				},
+			],
+		},
 		trace: 'on-first-retry',
 	},
 	// When PLAYWRIGHT_BASE_URL is set, reuse that origin (targeted specs against
@@ -46,7 +62,12 @@ export default defineConfig({
 		// parallel unit workers during `validate`, and the default 60s budget
 		// times out on 4-core CI runners. Both budgets also cover one 60s
 		// mock-start retry (`startCloudflareMockWithRetry`).
-		timeout: process.env.CI ? 300_000 : 150_000,
+		// A fresh local persist dir first applies every APP_DB migration (about
+		// two minutes on an 8-core VM), so it gets the CI budget too.
+		timeout:
+			process.env.CI || !existsSync(disposableE2ePersistPath)
+				? 300_000
+				: 150_000,
 		reuseExistingServer: hasExplicitBaseUrl,
 		// Playwright ignores webServer stdout by default, which hid why a start
 		// failed (`Exit code: 1` and nothing else, #4916). Vite, wrangler and

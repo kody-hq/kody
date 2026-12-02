@@ -1,0 +1,20 @@
+# UI audit routes beyond tools/app-perf/routes.txt (authenticated lines there
+# run as the owner). Format: `<account> <path>`. Accounts: owner, empty.
+# Placeholders: {org} {package} {pairPackage} {team} {credential} {empty}
+owner /@{org}/-/credentials/{credential}
+owner /@{org}/-/credits
+owner /@{pairPackage}/settings
+owner /@{team}
+owner /@{team}/-/members
+owner /@{team}/-/settings
+owner /account/credentials
+empty /@{empty}
+empty /@{empty}/-/overview
+empty /@{empty}/-/apps
+empty /@{empty}/-/jobs
+empty /@{empty}/-/credentials
+empty /@{empty}/-/memories
+empty /@{empty}/-/webhooks
+empty /@{empty}/-/usage
+empty /@{empty}/-/members
+empty /account

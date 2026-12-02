@@ -129,7 +129,11 @@ script owns no Durable Object classes.
 - `OAUTH_PURGE_COORDINATOR` (Durable Objects; class hosted on the platform
   worker)
 - `COMMUNITY_ASSETS` (R2; community listing assets)
-- `CAPABILITY_VECTOR_INDEX` (Vectorize; capability/memory/job/package vectors)
+- `CAPABILITY_VECTOR_INDEX` (Vectorize; capability/memory/job/package vectors;
+  optional sharded `CAPABILITY_VECTOR_INDEX_0..15` selected by
+  `CAPABILITY_VECTOR_INDEX_LAYOUT` in
+  `packages/worker/src/vectorize/vector-index-resolver.ts` — see
+  [ADR 0047](../../decisions/0047-vectorize-per-user-namespaces-until-5k-users.md#addendum-2026-11-30-split-built-off-by-default))
 - `ASSETS` (static assets bucket)
 - `USAGE_EVENTS` (Analytics Engine dataset, production/preview only; see
   [Usage metering](../usage-metering.md))
@@ -154,6 +158,10 @@ script owns no Durable Object classes.
   point per MCP `search` call with wall clock, exclusive-tile remainder, and
   intent/trim signals; see
   [Usage metering](../usage-metering.md#mcp-search-duration))
+- `D1_REPLICA_READ_EVENTS` (Analytics Engine dataset, production/preview only;
+  one point per request that read a D1 replica: retry reason, 5xx, document
+  route failure, colo; the `d1_replica_read_alert` lane reads it, see
+  [Admin events](../../../guides/admin-events.md#d1replica_readsalert-admins))
 - `ONBOARDING_FUNNEL_EVENTS` (Analytics Engine dataset, production/preview only;
   one best-effort point per onboarding stage, indexed by stable user id, no
   prompts or secrets; admin insights reads unique users for 7 and 28 days. See

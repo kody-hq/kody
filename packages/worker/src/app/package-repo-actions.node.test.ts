@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest'
 import {
 	buildPackageRepoActions,
+	buildPackageRepoActionsForPage,
 	resolvePackageAppLinks,
 } from '#app/package-repo-actions.ts'
 import type { PublicCommunityListing } from '#universal/community-public-types.ts'
@@ -26,7 +27,26 @@ vi.mock('#app/package-app-owner.ts', () => ({
 
 vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
 	resolveSavedPackageForPackageAppSlug: async () => ({
-		savedPackage: { id: 'pkg-demo', hasApp: true },
+		savedPackage: { id: 'pkg-demo', hasApp: true, sourceId: 'src-demo' },
+	}),
+}))
+
+const desktopManifest = vi.hoisted(() => ({
+	desktop: null as Record<string, unknown> | null,
+}))
+
+vi.mock('#worker/package-registry/source.ts', () => ({
+	loadPackageManifestBySourceId: async () => ({
+		manifest: {
+			kody: {
+				app: {
+					entry: './src/app.ts',
+					...(desktopManifest.desktop
+						? { desktop: desktopManifest.desktop }
+						: {}),
+				},
+			},
+		},
 	}),
 }))
 
@@ -172,4 +192,49 @@ test('open app for public readers falls back to the kody.run hosted URL', async 
 		packageAppHref: 'https://pkg-owner.kody.run/demo-app',
 		packageAppOriginHref: null,
 	})
+})
+
+test('install target follows Open app onto the hosted app origin', async () => {
+	publicLocation.hostedUrl = 'https://demo-app--pkg-owner.kody.run/'
+	const env = {
+		PACKAGE_APP_BASE_URL: 'https://kody.run',
+		APP_BASE_URL: 'https://kody.test',
+	} as unknown as Env
+	const page = {
+		kind: 'page',
+		username: 'pkg-owner',
+		kodyId: 'demo-app',
+		listing: { listing, viewerInstall: null },
+		ownerPackage: null,
+		hasPackage: true,
+		viewerIsOwner: false,
+		viewerCanManage: false,
+		loggedIn: true,
+		viewerMayRun: true,
+		ownerUserId: 'org-owner',
+	} as unknown as Parameters<typeof buildPackageRepoActionsForPage>[0]
+	const actions = await buildPackageRepoActionsForPage(page, env)
+	expect(actions.packageAppHref).toBe('/@pkg-owner/packages/demo-app/open')
+	expect(actions.packageAppInstall).toEqual({
+		owner: 'pkg-owner',
+		packageName: 'demo-app',
+		name: '@pkg-owner/demo-app',
+		appOrigin: 'https://demo-app--pkg-owner.kody.run',
+		iconUrl: '/community/listing-1/icon/abc1234567890',
+		installIconUrl: null,
+		menuBar: null,
+	})
+	desktopManifest.desktop = {
+		icon: '/icons/icon-512.png',
+		menuBar: { path: '/menubar', tooltip: 'Demo now' },
+	}
+	const declared = await buildPackageRepoActionsForPage(page, env)
+	expect(declared.packageAppInstall).toMatchObject({
+		installIconUrl: 'https://demo-app--pkg-owner.kody.run/icons/icon-512.png',
+		menuBar: { path: '/menubar', tooltip: 'Demo now' },
+	})
+	desktopManifest.desktop = null
+	publicLocation.hostedUrl = null
+	const inline = await buildPackageRepoActionsForPage(page, env)
+	expect(inline.packageAppInstall).toBeNull()
 })

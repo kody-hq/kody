@@ -56,9 +56,13 @@ Leftover preview Workers keep their Durable Object namespaces, and the account
 allows 500. When that cap is hit, every preview deploy fails (Cloudflare code
 10067). Two more paths keep previews from piling up:
 
-- A failed PR preview deploy runs the same cleanup before the job ends. The next
-  push re-creates the preview from scratch. Branch previews keep their state
-  after a failed deploy so a
+- A failed PR preview deploy cleans up only the resources that run's `ensure`
+  created (`ensure --record-created <path>`, then
+  `cleanup --only-created <path>`). Resources from an earlier deploy that were
+  already serving stay in place, and the next push re-creates only what is
+  missing. Without a record, cleanup keeps everything. `ensure` retries
+  transient Cloudflare errors, including R2 lifecycle `[code: 10500]`, before it
+  fails. Branch previews keep their state after a failed deploy so a
   [migration rehearsal](../preview-migration-rehearsal.md) can inspect it.
 - `.github/workflows/preview-sweep.yml` runs hourly (and on `workflow_dispatch`,
   with `max` and `dry_run` inputs). It lists the account's Worker scripts,
@@ -172,6 +176,8 @@ If you ever need to do the same operations manually, use:
 
 - `node tools/ci/preview-resources.ts ensure --worker-name <name> --out-config <path>`
 - `node tools/ci/preview-resources.ts cleanup --worker-name <name>`
+  (`--only-created <path>` limits it to a record written by
+  `ensure --record-created <path>`)
 - `node tools/ci/preview-resources.ts reset-d1 --worker-name <name>` (per-PR
   app, audit, and jobs D1; see migration renumber race below)
 - `node tools/ci/production-resources.ts ensure --out-config <path>`

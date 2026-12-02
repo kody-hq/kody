@@ -599,8 +599,8 @@ export function renderPanelContent(
 			return (
 				<>
 					<p>
-						OpenMuse (CopilotKit) does not ship a Kody connector — wire Kody
-						into the harness behind your OpenMuse fork. See the{' '}
+						OpenMuse (CopilotKit) does not ship a Kody connector. Wire Kody into
+						the harness behind your OpenMuse fork. See the{' '}
 						<SiteLink href={openMuseGuideUrl}>OpenMuse and Kody</SiteLink>{' '}
 						guide.
 					</p>
@@ -840,8 +840,8 @@ export function renderPanelWarning(
 			return (
 				<ClientWarning>
 					{surface === 'mobile'
-						? "Muse Code is for a computer. Change selection and pick a host with a mobile app, or run these steps later on a computer. Do not paste npx @kodycodes/cli install into Muse chat — that runs in Muse's Linux VM and cannot configure Muse."
-						: "Do not paste npx @kodycodes/cli install into Muse chat — that runs in Muse's Linux VM and cannot configure Muse."}
+						? "Muse Code is for a computer. Change selection and pick a host with a mobile app, or run these steps later on a computer. Do not paste npx @kodycodes/cli install into Muse chat. That runs in Muse's Linux VM and cannot configure Muse."
+						: "Do not paste npx @kodycodes/cli install into Muse chat. That runs in Muse's Linux VM and cannot configure Muse."}
 				</ClientWarning>
 			)
 		case 'wajo':
@@ -857,7 +857,7 @@ export function renderPanelWarning(
 				<ClientWarning>
 					{surface === 'mobile'
 						? 'OpenMuse is self-hosted. Wire Kody into your OpenMuse fork on a computer (see the OpenMuse and Kody guide), then use the phone or web app.'
-						: 'OpenMuse is distinct from Muse Code. Wire Kody into your OpenMuse fork or AG-UI harness — there is no one-click connector yet.'}
+						: 'OpenMuse is distinct from Muse Code. Wire Kody into your OpenMuse fork or AG-UI harness. There is no one-click connector yet.'}
 				</ClientWarning>
 			)
 		case 'dots':

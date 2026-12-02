@@ -1,4 +1,8 @@
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import { listLiveOrgExecutionContexts } from '#worker/execution-contexts/store.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { runLocationFromMetadata } from '#worker/run-records/run-location.ts'
+import type { RunLocation } from '#universal/run-locations.ts'
 import {
 	executeWorkerIdMetadataKey,
 	readExecuteEntry,
@@ -38,6 +42,10 @@ import {
 	type AccountActivityTriageFilter,
 	type AccountActivityViewFilter,
 } from '#universal/account-activity-filters.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export {
 	readAccountActivityFilters,
@@ -73,6 +81,7 @@ export type AccountActivityRunListItem = {
 	idempotencyKey: string | null
 	entry: ExecuteEntry | null
 	workerId: string | null
+	ranOn: RunLocation
 	startedBy: RunStartedBy | null
 }
 
@@ -115,6 +124,9 @@ export type AccountActivityLoaderData = {
 	statusFilter: AccountActivityStatusFilter
 	surfaceFilter: AccountActivitySurfaceFilter
 	triageFilter: AccountActivityTriageFilter
+	ranOnFilter: string
+	/** Registered execution contexts for the Ran on filter. */
+	ranOnContexts: Array<{ id: string; name: string }>
 	summary: AccountActivitySummary
 	runs: Array<AccountActivityRunListItem>
 	nextCursor: string | null
@@ -142,10 +154,17 @@ async function loadPackageAppPerformance(input: {
 }): Promise<PackageAppCpuSummary | null> {
 	if (input.cursor) return null
 	try {
-		return await runLogRpc({
-			env: input.env,
-			userId: input.userId,
-		}).packageAppCpuSummary()
+		return await withDeadline(
+			{
+				label: 'run_log.package_app_cpu_summary',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				runLogRpc({
+					env: input.env,
+					userId: input.userId,
+				}).packageAppCpuSummary(),
+		)
 	} catch (error) {
 		console.warn('activity-package-app-performance-failed', {
 			error: error instanceof Error ? error.message : String(error),
@@ -218,7 +237,9 @@ function readMetadataString(
 	return typeof value === 'string' && value.trim() ? value : null
 }
 
-function toListItem(run: RunRecord): AccountActivityRunListItem {
+export function toActivityRunListItem(
+	run: RunRecord,
+): AccountActivityRunListItem {
 	return {
 		id: run.id,
 		surface: run.surface,
@@ -236,6 +257,7 @@ function toListItem(run: RunRecord): AccountActivityRunListItem {
 		idempotencyKey: run.idempotencyKey,
 		entry: readExecuteEntry(run.metadata),
 		workerId: readMetadataString(run.metadata, executeWorkerIdMetadataKey),
+		ranOn: runLocationFromMetadata(run.metadata).location,
 		startedBy: run.startedBy,
 	}
 }
@@ -247,7 +269,7 @@ async function toDetail(
 	serverTiming?: Array<ServerTimingEntry>,
 ): Promise<AccountActivityRunDetail> {
 	return {
-		...toListItem(run),
+		...toActivityRunListItem(run),
 		kodyId: run.kodyId,
 		sourceId: run.sourceId,
 		publishedCommit: run.publishedCommit,
@@ -275,7 +297,7 @@ async function toDetail(
 	}
 }
 
-function summarySince(now: Date) {
+export function activitySummarySince(now: Date) {
 	return new Date(now.getTime() - accountActivitySummaryWindowMs).toISOString()
 }
 
@@ -287,6 +309,8 @@ export async function loadAccountActivityData(input: {
 	statusFilter: AccountActivityStatusFilter
 	surfaceFilter: AccountActivitySurfaceFilter
 	triageFilter: AccountActivityTriageFilter
+	/** `all`, `cloud`, `local`, or an execution context id. */
+	ranOnFilter?: string
 	cursor: string | null
 	now?: Date
 	serverTiming?: Array<ServerTimingEntry>
@@ -304,43 +328,65 @@ export async function loadAccountActivityData(input: {
 		triageFilter,
 		cursor,
 	} = input
-	const since = summarySince(now)
+	const ranOnFilter = input.ranOnFilter ?? 'all'
+	const since = activitySummarySince(now)
 
-	const [summary, page, selectedRecord, toggleChanges, packageAppPerformance] =
-		await Promise.all([
-			summarizeRunRecords({
-				env: input.env,
-				userId,
+	const [
+		summary,
+		page,
+		selectedRecord,
+		toggleChanges,
+		packageAppPerformance,
+		ranOnContexts,
+	] = await Promise.all([
+		summarizeRunRecords({
+			env: input.env,
+			userId,
+			since,
+		}),
+		listRunRecords({
+			env: input.env,
+			userId,
+			filter: {
+				status: statusFilterToRunStatus(statusFilter),
+				surface: surfaceFilterToRunSurface(surfaceFilter),
 				since,
-			}),
-			listRunRecords({
-				env: input.env,
-				userId,
-				filter: {
-					status: statusFilterToRunStatus(statusFilter),
-					surface: surfaceFilterToRunSurface(surfaceFilter),
-					since,
-					errorTriage: triageFilter,
-				},
-				limit: defaultPageSize,
-				cursor,
-			}),
-			selectedRunId
-				? getRunRecord({
-						env: input.env,
-						userId,
-						runId: selectedRunId,
-					})
-				: Promise.resolve(null),
-			loadToggleChanges({
-				env: input.env,
-				user: input.user,
-				orgId: userId,
-				since,
-				cursor,
-			}),
-			loadPackageAppPerformance({ env: input.env, userId, cursor }),
-		])
+				errorTriage: triageFilter,
+				...(ranOnFilter === 'all' ? {} : { ranOn: ranOnFilter }),
+			},
+			limit: defaultPageSize,
+			cursor,
+		}),
+		selectedRunId
+			? withDeadline(
+					{
+						label: 'run_log.get_run',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						getRunRecord({
+							env: input.env,
+							userId,
+							runId: selectedRunId,
+						}),
+				)
+			: Promise.resolve(null),
+		loadToggleChanges({
+			env: input.env,
+			user: input.user,
+			orgId: userId,
+			since,
+			cursor,
+		}),
+		loadPackageAppPerformance({ env: input.env, userId, cursor }),
+		listLiveOrgExecutionContexts(input.env.APP_DB, userId).then(
+			(rows) => rows.map((row) => ({ id: row.id, name: row.name })),
+			(error: unknown) => {
+				reportHandledError('activity-ran-on-contexts', error)
+				return []
+			},
+		),
+	])
 
 	return {
 		ok: true,
@@ -348,6 +394,8 @@ export async function loadAccountActivityData(input: {
 		statusFilter,
 		surfaceFilter,
 		triageFilter,
+		ranOnFilter,
+		ranOnContexts,
 		summary: {
 			since: summary.since,
 			total: summary.total,
@@ -356,7 +404,7 @@ export async function loadAccountActivityData(input: {
 			resolved: summary.resolved,
 			running: summary.running,
 		},
-		runs: page.runs.map(toListItem),
+		runs: page.runs.map(toActivityRunListItem),
 		nextCursor: page.nextCursor,
 		selectedRun: selectedRecord
 			? await toDetail(

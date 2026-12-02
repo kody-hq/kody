@@ -23,6 +23,7 @@ import {
 	clearRecipientSuppression,
 	recordVerificationRecipientHardBounce,
 } from './recipient-suppression.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export type DeliveryCursorGuard = {
 	/** The cursor still names this event. */
@@ -254,7 +255,14 @@ export async function applyDeliverabilitySideEffectsOnce(input: {
 		])
 	} catch (error) {
 		if (isMissingPolicyTableError(error)) {
-			await markApplied.run().catch(() => {})
+			await markApplied
+				.run()
+				.catch((markError) =>
+					reportHandledError(
+						'apply-deliverability-side-effects-mark-applied',
+						markError,
+					),
+				)
 			return
 		}
 		await input.db

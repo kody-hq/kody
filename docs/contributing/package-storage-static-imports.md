@@ -82,9 +82,14 @@ facts, one rule each:
 The grant set says which buckets a run may reach; the calling package says whose
 bucket it is. Importer code and other packages in the same run cannot read or
 write A's bucket by passing A's id to `kody.packageStorage*` or the app bridge.
-Only A's own `packageStorage()` reaches it. The same holds for `credential()`: a
-credential client opens as the calling package (its needs, mappings, and bound
-Keys), so naming A's id on `kody.credentialClient*` or the app bridge is denied.
+Only A's own `packageStorage()` reaches it. `readOnlyPackageStorage()` routes
+the same way (same creator, `{ readOnly: true }`), and the host rejects writes
+on that handle. A package app whose recorded app grant for its bucket is
+`package:read` only (the app entry graph only used `readOnlyPackageStorage()`)
+also rejects writes from any handle in the app worker; jobs, webhooks, exports,
+and execute keep read and write. The same holds for `credential()`: a credential
+client opens as the calling package (its needs, mappings, and bound Keys), so
+naming A's id on `kody.credentialClient*` or the app bridge is denied.
 
 **Composition:** static `import` when the name is known (library in this
 isolate). Computed `import(specifier)` when the name is data (caller-owned /

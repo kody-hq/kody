@@ -23,6 +23,12 @@ if (process.isMainFrame && location.origin === origin) {
 					},
 				}
 			: {}),
+		apps: {
+			install: (app) => ipcRenderer.invoke('kody:package-apps', 'install', app),
+			list: () => ipcRenderer.invoke('kody:package-apps', 'list'),
+			uninstall: (app) =>
+				ipcRenderer.invoke('kody:package-apps', 'uninstall', app),
+		},
 		execution: {
 			// Machine sign-in approves in an app window when the session allows.
 			approvesInApp: true,
@@ -52,6 +58,16 @@ if (process.isMainFrame && location.origin === origin) {
 				const listener = () => callback()
 				ipcRenderer.on('kody:machine-menu', listener)
 				return () => ipcRenderer.removeListener('kody:machine-menu', listener)
+			},
+		},
+		architecture: {
+			initialState: ipcRenderer.sendSync('kody:architecture-initial-state'),
+			download: () => ipcRenderer.invoke('kody:architecture-download'),
+			onChange: (callback) => {
+				const listener = (_event, state) => callback(state)
+				ipcRenderer.on('kody:architecture-state', listener)
+				return () =>
+					ipcRenderer.removeListener('kody:architecture-state', listener)
 			},
 		},
 		navigation: {

@@ -20,7 +20,10 @@ import {
 	userMeterRpc,
 } from './user-meter-client.ts'
 import { UserMeter, userMeterMirrorUpdatedAtToken } from './user-meter-do.ts'
-import { writeLeaseTtlMs } from '#worker/account/write-lease-timing.ts'
+import {
+	endedRunWriteLeaseGraceMs,
+	writeLeaseTtlMs,
+} from '#worker/account/write-lease-timing.ts'
 import { withPatchedDbPrepare } from '#worker/test-support/user-meter.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
@@ -1395,3 +1398,80 @@ test('UserMeter write leases lapse without renewal, and a deletion claims the la
 		vi.useRealTimers()
 	}
 }, 30_000)
+
+test('UserMeter run write leases are acquired or extended in one call and refused once deletion starts', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		const { meter } = await seedFreeUser('meter-run-lease')
+		const run = 'run-' + 'e'.repeat(48)
+		const hold = () =>
+			meter.holdRunWriteLease({
+				token: run,
+				holder: 'execution-context run',
+				acquiredAt: '2026-08-01 10:00:00',
+			})
+		expect(await hold()).toEqual({ held: true })
+		vi.setSystemTime(Date.now() + writeLeaseTtlMs - 1_000)
+		expect(await hold()).toEqual({ held: true })
+		vi.setSystemTime(Date.now() + 2_000)
+		// Extended by the second hop, so still live past the first expiry.
+		expect(await meter.countActiveWriteLeases()).toEqual({ count: 1 })
+
+		expect(
+			await meter.markDeleting({ deletingAt: '2026-08-01 10:10:00' }),
+		).toMatchObject({ leaseCount: 1 })
+		expect(await hold()).toEqual({ held: false })
+		// A hop already writing still renews the row it holds.
+		expect(await meter.renewWriteLease({ token: run })).toEqual({
+			renewed: true,
+		})
+		// Ending the run leaves a short grace instead of a full TTL.
+		expect(await meter.endRunWriteLease({ token: run })).toEqual({
+			ended: true,
+		})
+		// A hop still writing renews only the grace, not a full TTL.
+		expect(await meter.renewWriteLease({ token: run })).toEqual({
+			renewed: true,
+		})
+		vi.setSystemTime(Date.now() + endedRunWriteLeaseGraceMs + 1_000)
+		expect(await meter.countActiveWriteLeases()).toEqual({ count: 0 })
+	} finally {
+		vi.useRealTimers()
+	}
+}, 30_000)
+
+test('concurrent daily consumes at the limit admit exactly the available units', async () => {
+	const now = recentDailyCounterNow()
+	const resource = 'email_sends_per_day'
+	const { userId } = await seedFreeUser('meter-concurrent-limit')
+	const day = utcDayKey(now)
+	const updatedAt = now.toISOString()
+	const limit = planLimits.free.maxEmailSendsPerDay
+	await runInDurableObject(meterStub(userId), async (instance: UserMeter) => {
+		await instance.initialize({ resource, day, count: 0, updatedAt })
+		for (let count = 0; count < limit - 1; count += 1) {
+			const result = await instance.consume({
+				resource,
+				day,
+				limit,
+				updatedAt,
+			})
+			expect(result).toMatchObject({ outcome: 'ready', consumed: true })
+		}
+		const results = await Promise.all(
+			Array.from({ length: 8 }, () =>
+				instance.consume({ resource, day, limit, updatedAt }),
+			),
+		)
+
+		expect(
+			results.filter((result) => result.outcome === 'ready' && result.consumed),
+		).toHaveLength(1)
+		expect(
+			await instance.read({ resource, day, now: updatedAt }),
+		).toMatchObject({
+			outcome: 'ready',
+			count: limit,
+		})
+	})
+})

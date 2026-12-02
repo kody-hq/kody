@@ -8,6 +8,7 @@
  * the cache and register logout with the caller.
  * Neither the fields, the login response, nor the session ever reach code.
  */
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 import { z } from 'zod'
@@ -327,9 +328,15 @@ async function runExchange(
 			response.status < 500 &&
 			readOAuthError(
 				parseJson(
-					await readBoundedBody(response, maxErrorBodyBytes).catch(() => null),
+					await readBoundedBody(response, maxErrorBodyBytes).catch(
+						(error: unknown) => {
+							reportHandledError('run-exchange-error-body', error)
+							return null
+						},
+					),
 				),
 			) === 'invalid_grant'
+		// Draining is cleanup; the login failure below is thrown.
 		await response.body?.cancel().catch(() => {})
 		throw new CredentialLoginFailedError(response.status, {
 			invalidGrant,
@@ -337,7 +344,12 @@ async function runExchange(
 		})
 	}
 	const payload = parseJson(
-		await readBoundedBody(response, maxExchangeResponseBytes).catch(() => null),
+		await readBoundedBody(response, maxExchangeResponseBytes).catch(
+			(error: unknown) => {
+				reportHandledError('run-exchange-response-body', error)
+				return null
+			},
+		),
 	)
 	const token = readPath(payload, exchange.tokenPath)
 	if (typeof token !== 'string' || token === '') {
@@ -420,7 +432,8 @@ async function logoutOnce(url: string, headers: Headers) {
 			signal: AbortSignal.timeout(logoutTimeoutMs),
 		})
 		await response.body?.cancel()
-	} catch {
+	} catch (error) {
+		reportHandledError('logout-once', error)
 		// Cleanup must not replace the protected request's result or error.
 	}
 }
@@ -444,7 +457,8 @@ async function auditRotatedValue(
 				details: { replacedBy: 'login_exchange.refreshToken' },
 			},
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('audit-rotated-value', error)
 		// The value already committed; a failed audit row is reported, not thrown.
 	}
 }

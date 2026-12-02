@@ -246,6 +246,26 @@ test('guide entity detail returns full bodies, a TOC for oversized guides, and f
 	}
 })
 
+test('admin events search offers a topic map with working section links', () => {
+	const detail = guideDetail('admin_events')
+	expect(detail.structured).toMatchObject({ bodyMode: 'toc' })
+	expect(detail.markdown).toContain('guide:admin_events#find-a-topic')
+
+	const map = guideDetail('admin_events', 'find-a-topic')
+	expect(map.structured).toMatchObject({ bodyMode: 'section' })
+	const topicLinks = [
+		...map.markdown.matchAll(/\/docs\/admin-events#([\w.-]+)\)/g),
+	]
+	expect(topicLinks.map(([, slug]) => slug)).toContain(
+		'd1.replica_reads.alert-admins',
+	)
+	for (const [, slug] of topicLinks) {
+		expect(guideDetail('admin_events', slug).structured).toMatchObject({
+			bodyMode: 'section',
+		})
+	}
+})
+
 test('guide entity detail focuses line anchors and rejects lines past the end', () => {
 	const body = Array.from(
 		{ length: 200 },
@@ -320,6 +340,10 @@ test('queries where the user must supply a secret rank guide:connect_secret firs
 		'save a secret',
 		'connect secret',
 		'secret setup url',
+		'ask the user to enter an API key secret',
+		'/connect/secret-set link parameters name hosts description for user to enter an API key',
+		'/connect/secret-set expiresAt',
+		'/connect/secret-set expiry',
 	]) {
 		const { matches } = await searchUnified({
 			env: {} as Env,
@@ -333,4 +357,18 @@ test('queries where the user must supply a secret rank guide:connect_secret firs
 			top: expect.objectContaining({ type: 'guide', id: 'connect_secret' }),
 		})
 	}
+})
+
+test('a title match outranks another guide whose summary matches', async () => {
+	const fullRegistry = await getStaticRegistry()
+	const { matches } = await searchUnified({
+		env: {} as Env,
+		query: 'connect your agent to Kody',
+		limit: 5,
+		registry: fullRegistry,
+		optionalRows: emptyOptionalRows,
+	})
+	expect(matches[0]).toEqual(
+		expect.objectContaining({ type: 'guide', id: 'connect_your_agent' }),
+	)
 })

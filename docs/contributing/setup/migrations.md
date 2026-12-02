@@ -30,6 +30,15 @@ in [Seed test account](./seeding.md).
   `tools/check-stale-local-migrations.ts` runs before each local apply and fails
   when `d1_migrations` records a filename that is no longer on disk, naming the
   stale file and the `rm -rf <state dir>` reset to run before retrying.
+- If a lower prefix still lands on `main` after a higher one (two migration PRs
+  merged minutes apart), that merge's push Validate fails `migrations:check`
+  because the file is new relative to the push-before commit. Do not rename the
+  landed file; its ledger entry is history now. The next push to `main` compares
+  against a base that already holds the file and passes, so fix forward with the
+  next merge. Immediately before merging a migration PR, run
+  `git fetch origin main` and then
+  `node tools/check-migration-prefix-against-main.ts`, and stop on a non-zero
+  exit.
 - Do not edit migration files that have already landed in `main` and been
   deployed. New migration files that only exist on your branch can be revised
   freely until they land in `main`; once deployed, any schema correction should

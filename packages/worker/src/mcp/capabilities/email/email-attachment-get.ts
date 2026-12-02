@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -44,7 +45,9 @@ export const emailAttachmentGetCapability = defineDomainCapability(
 				attachmentId: args.attachment_id,
 			})
 			if (!attachment) {
-				throw new Error(`Email attachment not found: ${args.attachment_id}`)
+				throw new McpCallerError(
+					`Email attachment not found: ${args.attachment_id}`,
+				)
 			}
 			await authorizeEmailMessageChange({
 				env: ctx.env,

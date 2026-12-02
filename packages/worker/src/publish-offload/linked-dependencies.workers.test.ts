@@ -82,6 +82,7 @@ async function ensureSchema() {
 		is_private INTEGER NOT NULL DEFAULT 1 CHECK (is_private IN (0, 1)),
 		is_internet_visible INTEGER NOT NULL DEFAULT 0,
 		locked_at TEXT,
+		codemods_opted_out_at TEXT,
 		created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
 		updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
 	)`)
@@ -89,6 +90,7 @@ async function ensureSchema() {
 		'is_private INTEGER NOT NULL DEFAULT 1',
 		'is_internet_visible INTEGER NOT NULL DEFAULT 0',
 		'locked_at TEXT',
+		'codemods_opted_out_at TEXT',
 	]) {
 		try {
 			await runSql(`ALTER TABLE saved_packages ADD COLUMN ${column}`)
@@ -319,7 +321,7 @@ async function uploadedEntry(input: {
 	}
 }
 
-/** The verify + link half of `persistUploadedPublishBuild` for one target. */
+/** The verify + link half of `persistUploadedPublishBuildTargets` for one target. */
 async function commitUploadedTarget(input: {
 	userId: string
 	ownPackageId: string

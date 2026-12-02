@@ -31,6 +31,7 @@ type NeedShape = Pick<
 	| 'provider'
 	| 'package'
 	| 'multiple'
+	| 'prefix'
 	| 'ownerCredentialForVisitors'
 	| 'supplier'
 	| 'required'
@@ -84,6 +85,7 @@ function shape(need: CredentialNeed): NeedShape {
 		provider: need.provider,
 		...(need.package ? { package: need.package } : {}),
 		multiple: need.multiple,
+		...(need.prefix ? { prefix: true as const } : {}),
 		...(need.ownerCredentialForVisitors
 			? { ownerCredentialForVisitors: true as const }
 			: {}),
@@ -145,6 +147,8 @@ export function diffCredentialNeeds(
 			prior.provider !== need.provider ||
 			prior.package !== need.package ||
 			prior.multiple !== need.multiple ||
+			// A prefix slot covers more names; dropping it only narrows.
+			(need.prefix === true && prior.prefix !== true) ||
 			sharesWithVisitors ||
 			supplierChanged(prior, need)
 		) {
@@ -168,6 +172,9 @@ function describeNeedKind(kind: NeedShape['kind']) {
 
 function describeNeedTail(need: NeedShape) {
 	const viaMultiple = need.multiple ? ' (several allowed)' : ''
+	const viaPrefix = need.prefix
+		? ' (and names that start with this key and a hyphen)'
+		: ''
 	const forVisitors = need.ownerCredentialForVisitors
 		? ' (app visitors may use your credential)'
 		: need.supplier === 'publisher'
@@ -178,7 +185,7 @@ function describeNeedTail(need: NeedShape) {
 					: ' (each person who uses it supplies their own, required)'
 				: ''
 	if (need.package) return `secret provider package ${need.package}`
-	return `${describeNeedKind(need.kind)} from ${need.provider}${viaMultiple}${forVisitors}`
+	return `${describeNeedKind(need.kind)} from ${need.provider}${viaMultiple}${viaPrefix}${forVisitors}`
 }
 
 /**
@@ -243,6 +250,54 @@ async function computeNeeds(input: {
 	return { before, after }
 }
 
+async function computeCredentialNeedsChanges(input: {
+	env: Env
+	source: EntitySourceRow
+	pendingCommit: string
+	files: Record<string, string>
+	savedPackage: Awaited<ReturnType<typeof getSavedPackageById>>
+}): Promise<ReturnType<typeof diffCredentialNeeds> | null> {
+	if (
+		input.source.entity_kind !== 'package' ||
+		!input.source.published_commit ||
+		input.source.published_commit === input.pendingCommit ||
+		!input.savedPackage?.isInternetVisible
+	) {
+		return null
+	}
+	let needs: Awaited<ReturnType<typeof computeNeeds>>
+	try {
+		needs = await computeNeeds(input)
+	} catch (error) {
+		Sentry.captureException(error, {
+			tags: { scope: 'credentials.needs-approval.compute' },
+			extra: {
+				sourceId: input.source.id,
+				pendingCommit: input.pendingCommit,
+			},
+		})
+		return null
+	}
+	if (!needs) return null
+	const changes = diffCredentialNeeds(needs.before, needs.after)
+	return changes.length > 0 ? changes : null
+}
+
+/** Compute the publish credential-needs delta without enqueueing an approval. */
+export async function diffCredentialNeedsForPublish(input: {
+	env: Env
+	source: EntitySourceRow
+	pendingCommit: string
+	files: Record<string, string>
+}): Promise<ReturnType<typeof diffCredentialNeeds> | null> {
+	if (input.source.entity_kind !== 'package') return null
+	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
+		userId: input.source.user_id as OwnerId,
+		packageId: input.source.entity_id,
+	})
+	return await computeCredentialNeedsChanges({ ...input, savedPackage })
+}
+
 /**
  * Queues an approval and returns it when publishing `pendingCommit` would
  * change an **internet-visible** package's credential needs; null when the
@@ -272,19 +327,11 @@ export async function requireCredentialNeedsApproval(input: {
 	// (`went_public` / capability approval). Runtime credential checks and
 	// host/secret approval are unchanged.
 	if (!savedPackage.isInternetVisible) return null
-	let needs: Awaited<ReturnType<typeof computeNeeds>>
-	try {
-		needs = await computeNeeds(input)
-	} catch (error) {
-		Sentry.captureException(error, {
-			tags: { scope: 'credentials.needs-approval.compute' },
-			extra: { sourceId: input.source.id, pendingCommit: input.pendingCommit },
-		})
-		return null
-	}
-	if (!needs) return null
-	const changes = diffCredentialNeeds(needs.before, needs.after)
-	if (changes.length === 0) return null
+	const changes = await computeCredentialNeedsChanges({
+		...input,
+		savedPackage,
+	})
+	if (!changes) return null
 	const request = await enqueuePackageApprovalRequest(input.env.APP_DB, {
 		packageId: savedPackage.id,
 		ownerUserId: input.source.user_id,

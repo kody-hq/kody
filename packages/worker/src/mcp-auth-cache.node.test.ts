@@ -6,7 +6,10 @@ import {
 	assignUserRole,
 	removeUserRole,
 } from '#worker/identity/permissions-db.ts'
-import { readMcpAuthCache } from '#worker/mcp-auth-cache.ts'
+import {
+	mcpAuthCacheEntryMatches,
+	readMcpAuthCache,
+} from '#worker/mcp-auth-cache.ts'
 import { buildMcpAuthContextCached } from '#worker/mcp-auth-user-context.ts'
 import {
 	addOrgMember,
@@ -53,6 +56,35 @@ vi.mock('#worker/jobs/manager-client.ts', () => ({
 
 beforeEach(() => {
 	resetIsolateState()
+})
+
+test('MCP auth cache misses when the bound org changes with valid org epochs', () => {
+	const entry = {
+		userRowId: 7,
+		personalOrgEpoch: 3,
+		boundOrgId: 'org-from-cache',
+		boundOrgEpoch: 5,
+		roles: [],
+		permissions: [],
+		orgBinding: null,
+	}
+	expect(
+		mcpAuthCacheEntryMatches({
+			entry,
+			userRowId: 7,
+			boundOrgId: 'org-from-current-request',
+			personalOrg: {
+				access_epoch: 3,
+				deleting_at: null,
+				suspended_at: null,
+			},
+			boundOrg: {
+				access_epoch: 5,
+				deleting_at: null,
+				suspended_at: null,
+			},
+		}),
+	).toBe(false)
 })
 
 async function setup() {

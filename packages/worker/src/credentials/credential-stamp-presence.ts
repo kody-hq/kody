@@ -75,9 +75,11 @@ export async function packageCarriesCredentialStamp(input: {
 	const cacheKey = `${input.orgId}\n${input.packageId}`
 	let pending = byPackage.get(cacheKey)
 	if (!pending) {
-		pending = load()
+		pending = load().catch((error: unknown) => {
+			byPackage.delete(cacheKey)
+			throw error
+		})
 		byPackage.set(cacheKey, pending)
-		pending.catch(() => byPackage.delete(cacheKey))
 	}
 	return pending
 }

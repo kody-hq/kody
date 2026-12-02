@@ -1008,6 +1008,30 @@ test('ad hoc execute attaches published artifact modules unchanged and bundles o
 	expect(attachedPaths).toContain(resolved?.path.slice('./'.length))
 })
 
+test('a package B export that imports Wasm attaches its Wasm module unchanged in package A', async () => {
+	mockModule.createWorker.mockImplementation(async () => ({
+		mainModule: 'bundle.js',
+		modules: { 'bundle.js': 'export default () => "caller"' },
+		dependencies: [],
+	}))
+	const bytes = Uint8Array.from({ length: 256 }, (_, index) => index)
+	await setUpCallableArtifact(undefined, {
+		modules: {
+			'bundle.js': `import add from "./add.wasm"\nexport default function callable() { return add }`,
+			'add.wasm': { wasm: bytes.slice().buffer },
+		},
+	})
+
+	const bundle = await buildAdHoc()
+
+	const wasmPath = Object.keys(bundle.modules).find(
+		(path) =>
+			path.includes('.__published_bundle__/') && path.endsWith('/add.wasm'),
+	)
+	const module = bundle.modules[wasmPath ?? ''] as { wasm: ArrayBuffer }
+	expect(new Uint8Array(module.wasm)).toEqual(bytes)
+})
+
 test('ad hoc execute reuses the entry bundle until an imported package serves a new commit', async () => {
 	mockModule.createWorker.mockImplementation(async () => ({
 		mainModule: 'bundle.js',

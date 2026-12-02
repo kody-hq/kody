@@ -3,7 +3,6 @@ import {
 	CAPABILITY_EMBEDDING_DIMENSIONS,
 	deterministicEmbedding,
 	embedTextForVectorize,
-	getCapabilityVectorIndex,
 	isCapabilitySearchOffline,
 } from '#worker/vectorize/embedding.ts'
 import {
@@ -15,6 +14,7 @@ import {
 	sortIdsByScore,
 	tokenizeSearchText,
 } from '#worker/vectorize/scoring.ts'
+import { vectorIndexForRead } from '#worker/vectorize/vector-index-resolver.ts'
 import { BUILTIN_VECTOR_NAMESPACE } from '#worker/vectorize/vector-namespaces.ts'
 
 /**
@@ -156,6 +156,11 @@ export async function searchCapabilities(input: {
 	 * once and pass the vector here to avoid a second Workers AI round-trip.
 	 */
 	queryVector?: ReadonlyArray<number>
+	/**
+	 * Caller's owner namespace. Builtins are duplicated into every split index,
+	 * so reading them from the caller's index keeps one search on one index.
+	 */
+	callerNamespace?: string | null
 }): Promise<{ matches: Array<CapabilitySearchHit>; offline: boolean }> {
 	const q = input.query.trim()
 	const specs = input.specs
@@ -204,13 +209,15 @@ export async function searchCapabilities(input: {
 		vectorOrder = sortIdsByScore(ids, (id) => vectorScoreById[id]!)
 		vectorHitIds = new Set(ids)
 	} else {
-		const index = getCapabilityVectorIndex(input.env)
-		if (!index) {
+		const vectorIndex = vectorIndexForRead(input.env, {
+			namespace: BUILTIN_VECTOR_NAMESPACE,
+			callerNamespace: input.callerNamespace,
+		})
+		if (!vectorIndex) {
 			throw new Error(
-				'CAPABILITY_VECTOR_INDEX binding is required for capability search outside offline mode.',
+				'A capability vector index binding is required for capability search outside offline mode.',
 			)
 		}
-		const vectorIndex = index
 		// Clone at the Vectorize boundary — Workers may mutate the query array.
 		const qVec = [
 			...(input.queryVector ?? (await embedTextForVectorize(input.env, q))),

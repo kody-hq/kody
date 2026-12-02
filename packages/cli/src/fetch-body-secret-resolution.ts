@@ -4,13 +4,16 @@
  * `packages/worker/src/credentials/fetch-body-secret-resolution.ts` — keep the two copies
  * identical. Publish and `kody dev check` both call this; neither fails.
  *
- * Clear cases only. A call is skipped when the init value is not an object
- * literal, or when a literal headers object sets `x-kody-secret-resolution` to
- * anything other than `on` (trim + lowercase, matching the gateway). A body
- * that is a literal, or
+ * Clear cases only. The init and headers values are read as object literals,
+ * written inline or held in a `const` the module binds once and the call can
+ * see. A call is skipped when the init value is neither, or when the headers
+ * object sets `x-kody-secret-resolution` to anything other than `on` (trim +
+ * lowercase, matching the gateway). A body that is a literal, or
  * `JSON.stringify` / `new URLSearchParams` of literal data, is author-written
- * and is not warned. Helpers that build headers in a variable, and header
- * spreads, still warn: the scanner cannot see `headers-only` on those bags.
+ * and is not warned. Headers built by a helper, header spreads, and names
+ * bound more than once still warn: the scanner cannot see `headers-only` on
+ * those bags. Comments, strings, regex literals, and template text are not
+ * code, so a fetch written inside them (a browser script string) is skipped.
  */
 
 const fetchBodySecretResolutionWarningLead =
@@ -26,9 +29,10 @@ export type FetchBodySecretResolutionHit = {
 export function findFetchBodiesMissingSecretResolution(
 	source: string,
 ): Array<FetchBodySecretResolutionHit> {
+	const scan = scanModule(source)
 	const hits: Array<FetchBodySecretResolutionHit> = []
-	for (const call of findFetchLikeCalls(source)) {
-		if (callSendsUnresolvedDynamicBody(call.args)) {
+	for (const call of scan.calls) {
+		if (callSendsUnresolvedDynamicBody(call, scan)) {
 			hits.push({ line: lineAt(source, call.index) })
 		}
 	}
@@ -57,26 +61,61 @@ type FetchLikeCall = {
 	args: Array<string>
 }
 
-function findFetchLikeCalls(source: string): Array<FetchLikeCall> {
-	const calls: Array<FetchLikeCall> = []
-	scanCode(source, 0, 'eof', calls)
-	return calls
+/** A `const NAME = { ... }` binding, visible inside its enclosing braces. */
+type ConstObjectBinding = {
+	name: string
+	text: string
+	scopeStart: number
+	scopeEnd: number
+}
+
+type ModuleScan = {
+	calls: Array<FetchLikeCall>
+	constObjects: Array<ConstObjectBinding>
+	/** How many `const` / `let` / `var` / `function` / `class` bind each name. */
+	declarationCounts: Map<string, number>
+	openBraces: Array<number>
+}
+
+const declarationKeywords = new Set([
+	'const',
+	'let',
+	'var',
+	'function',
+	'class',
+])
+
+function emptyModuleScan(): ModuleScan {
+	return {
+		calls: [],
+		constObjects: [],
+		declarationCounts: new Map(),
+		openBraces: [],
+	}
+}
+
+function scanModule(source: string): ModuleScan {
+	const scan = emptyModuleScan()
+	scanCode(source, 0, 'eof', scan)
+	return scan
 }
 
 /**
- * Scan code, recording `fetch(` and `new Request(` calls. Template expressions
- * are scanned too. Returns the index to resume after a closing `}` when
- * `stop` is `brace`.
+ * Scan code, recording `fetch(` and `new Request(` calls and `const` object
+ * bindings. Template expressions are scanned too. Returns the index to resume
+ * after a closing `}` when `stop` is `brace`.
  */
 function scanCode(
 	source: string,
 	start: number,
 	stop: 'eof' | 'brace',
-	calls: Array<FetchLikeCall>,
+	scan: ModuleScan,
 ): number {
 	let index = start
 	let lastWord = ''
 	let braceDepth = 0
+	let ternaryDepth = 0
+	const openParens: Array<number> = []
 	while (index < source.length) {
 		const char = source[index]!
 		if (isWhitespace(char)) {
@@ -91,13 +130,18 @@ function scanCode(
 			index = skipBlockComment(source, index)
 			continue
 		}
+		if (char === '/' && regexCanStartAt(source, index)) {
+			index = skipRegex(source, index)
+			lastWord = ''
+			continue
+		}
 		if (char === "'" || char === '"') {
 			index = skipQuotedString(source, index)
 			lastWord = ''
 			continue
 		}
 		if (char === '`') {
-			index = skipTemplate(source, index, calls)
+			index = skipTemplate(source, index, scan)
 			lastWord = ''
 			continue
 		}
@@ -106,19 +150,44 @@ function scanCode(
 			index += 1
 			while (index < source.length && isIdentPart(source[index]!)) index += 1
 			const word = source.slice(wordStart, index)
+			if (declarationKeywords.has(lastWord)) {
+				recordDeclaration(source, index, word, lastWord, scan)
+			}
 			const openParen = skipWhitespaceAndComments(source, index)
+			if (source.startsWith('=>', openParen)) countBinding(scan, word)
 			const isFetch =
 				word === 'fetch' && lastWord !== 'function' && lastWord !== 'async'
 			const isRequest = word === 'Request' && lastWord === 'new'
 			if ((isFetch || isRequest) && source[openParen] === '(') {
 				const call = readCallArguments(source, openParen)
-				if (call) calls.push({ index: wordStart, args: call.args })
+				if (call) scan.calls.push({ index: wordStart, args: call.args })
 			}
 			lastWord = word
 			continue
 		}
+		if ((char === '{' || char === '[') && declarationKeywords.has(lastWord)) {
+			countPatternBindings(source, index, scan)
+		}
+		if (char === '(') openParens.push(index)
+		if (char === ')') {
+			const open = openParens.pop()
+			const next = skipWhitespaceAndComments(source, index + 1)
+			const follows = source[next]
+			const opensBody =
+				follows === '{' ||
+				source.startsWith('=>', next) ||
+				(follows === ':' && ternaryDepth === 0)
+			if (open != null && opensBody) {
+				countNames(source.slice(open, index), scan)
+			}
+		}
+		if (char === '?' && !'?.:'.includes(source[index + 1] ?? '')) {
+			if (source[index - 1] !== '?') ternaryDepth += 1
+		}
+		if (char === ':' && ternaryDepth > 0) ternaryDepth -= 1
 		if (char === '{') {
 			braceDepth += 1
+			scan.openBraces.push(index)
 			lastWord = ''
 			index += 1
 			continue
@@ -126,6 +195,7 @@ function scanCode(
 		if (char === '}') {
 			if (stop === 'brace' && braceDepth === 0) return index + 1
 			braceDepth -= 1
+			closeBrace(scan, index)
 			lastWord = ''
 			index += 1
 			continue
@@ -136,9 +206,138 @@ function scanCode(
 	return index
 }
 
-function callSendsUnresolvedDynamicBody(args: Array<string>): boolean {
-	const init = args[1]?.trim()
-	if (init == null || !init.startsWith('{')) return false
+function countBinding(scan: ModuleScan, name: string) {
+	scan.declarationCounts.set(name, (scan.declarationCounts.get(name) ?? 0) + 1)
+}
+
+/**
+ * Count every name in a parameter list or destructuring pattern. `scanCode`
+ * also passes `if (...) {` and similar conditions, which only make resolution
+ * more cautious.
+ */
+function countNames(text: string, scan: ModuleScan) {
+	for (const name of text.match(/[A-Za-z_$][A-Za-z0-9_$]*/g) ?? []) {
+		countBinding(scan, name)
+	}
+}
+
+function countPatternBindings(source: string, open: number, scan: ModuleScan) {
+	const close = source[open] === '{' ? '}' : ']'
+	const group = readBalanced(source, open, source[open]!, close)
+	if (group != null) countNames(group.text, scan)
+}
+
+function recordDeclaration(
+	source: string,
+	afterName: number,
+	name: string,
+	keyword: string,
+	scan: ModuleScan,
+) {
+	countBinding(scan, name)
+	if (keyword !== 'const') return
+	const text = readConstObjectInitializer(source, afterName)
+	if (text == null) return
+	scan.constObjects.push({
+		name,
+		text,
+		scopeStart: scan.openBraces.at(-1) ?? -1,
+		scopeEnd: source.length,
+	})
+}
+
+function closeBrace(scan: ModuleScan, index: number) {
+	const open = scan.openBraces.pop()
+	if (open == null) return
+	for (const binding of scan.constObjects) {
+		if (binding.scopeStart === open) binding.scopeEnd = index
+	}
+}
+
+/**
+ * The object literal after `NAME` in `const NAME = { ... }` (an optional type
+ * annotation, `as` or `satisfies` allowed), or null for any other initializer.
+ */
+function readConstObjectInitializer(
+	source: string,
+	afterName: number,
+): string | null {
+	let index = skipWhitespaceAndComments(source, afterName)
+	if (source[index] === ':') {
+		const assign = findTypeAnnotationEnd(source, index + 1)
+		if (assign == null) return null
+		index = assign
+	}
+	if (source[index] !== '=' || source[index + 1] === '=') return null
+	index = skipWhitespaceAndComments(source, index + 1)
+	if (source[index] !== '{') return null
+	const object = readBalanced(source, index, '{', '}')
+	if (object == null) return null
+	const next = skipWhitespaceAndComments(source, object.end)
+	if (next >= source.length) return object.text
+	const char = source[next]!
+	if (char === ';' || char === ',' || char === '}') return object.text
+	if (/^(?:as|satisfies)[^A-Za-z0-9_$]/.test(source.slice(next, next + 10))) {
+		return object.text
+	}
+	const endsLine = source.slice(object.end, next).includes('\n')
+	return endsLine && !/[.[(?+\-*/%&|^<>=!`]/.test(char) ? object.text : null
+}
+
+/** Index of the `=` that ends a `: Type` annotation. */
+function findTypeAnnotationEnd(source: string, start: number): number | null {
+	let depth = 0
+	let index = start
+	while (index < source.length) {
+		const char = source[index]!
+		if (char === "'" || char === '"') {
+			index = skipQuotedString(source, index)
+			continue
+		}
+		if ((char === '\n' || char === ';') && depth === 0) return null
+		if (char === '=' && source[index + 1] === '>') {
+			index += 2
+			continue
+		}
+		if (char === '=' && depth === 0) return index
+		if (char === '<' || char === '(' || char === '{' || char === '[') {
+			depth += 1
+		} else if (char === '>' || char === ')' || char === '}' || char === ']') {
+			depth -= 1
+		}
+		index += 1
+	}
+	return null
+}
+
+/**
+ * The object literal an init or headers value holds: the value itself when it
+ * is inline, or the `const` it names when the module binds that name once and
+ * the call sits inside the binding's braces.
+ */
+function resolveObjectLiteral(
+	expression: string,
+	scan: ModuleScan,
+	at: number,
+): string | null {
+	const text = expression.trim()
+	if (text.startsWith('{')) return text
+	if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(text)) return null
+	if (scan.declarationCounts.get(text) !== 1) return null
+	const binding = scan.constObjects.find((entry) => entry.name === text)
+	if (binding == null) return null
+	if (at < binding.scopeStart || at > binding.scopeEnd) return null
+	return binding.text
+}
+
+function callSendsUnresolvedDynamicBody(
+	call: FetchLikeCall,
+	scan: ModuleScan,
+): boolean {
+	const initArg = call.args[1]
+	if (initArg == null) return false
+	const init = resolveObjectLiteral(initArg, scan, call.index)
+	if (init == null) return false
 	const properties = readObjectProperties(init)
 	if (properties == null) return false
 	// Last same-key wins, matching object-literal evaluation.
@@ -148,19 +347,18 @@ function callSendsUnresolvedDynamicBody(args: Array<string>): boolean {
 	const headers = lastProperty(properties, 'headers')
 	if (headers == null) return true
 	if (headers.spread || headers.method) return true
-	return headersLeaveBodyResolutionOn(headers.value)
+	const headersObject = resolveObjectLiteral(headers.value, scan, call.index)
+	if (headersObject == null) return true
+	return headersLeaveBodyResolutionOn(headersObject)
 }
 
 /**
- * True when this headers value still fills the body. A non-literal headers
- * value (variable / helper) or a spread warns: we cannot prove headers-only.
- * A literal bag that sets the resolution mode to something other than `on`
- * opts out.
+ * True when this headers object literal still fills the body. A spread warns:
+ * we cannot prove headers-only. A bag that sets the resolution mode to
+ * something other than `on` opts out.
  */
-function headersLeaveBodyResolutionOn(headersValue: string): boolean {
-	const text = headersValue.trim()
-	if (!text.startsWith('{')) return true
-	const properties = readObjectProperties(text)
+function headersLeaveBodyResolutionOn(headersObject: string): boolean {
+	const properties = readObjectProperties(headersObject)
 	if (properties == null) return true
 	if (properties.some((property) => property.spread)) return true
 	const resolution = lastProperty(properties, secretResolutionHeaderName, {
@@ -308,12 +506,16 @@ function readUntilSeparator(source: string, start: number): number | null {
 			index = skipBlockComment(source, index)
 			continue
 		}
+		if (char === '/' && regexCanStartAt(source, index)) {
+			index = skipRegex(source, index)
+			continue
+		}
 		if (char === "'" || char === '"') {
 			index = skipQuotedString(source, index)
 			continue
 		}
 		if (char === '`') {
-			index = skipTemplate(source, index, [])
+			index = skipTemplate(source, index, emptyModuleScan())
 			continue
 		}
 		if (char === '(') paren += 1
@@ -366,12 +568,16 @@ function readCallArguments(
 			index = skipBlockComment(source, index)
 			continue
 		}
+		if (char === '/' && regexCanStartAt(source, index)) {
+			index = skipRegex(source, index)
+			continue
+		}
 		if (char === "'" || char === '"') {
 			index = skipQuotedString(source, index)
 			continue
 		}
 		if (char === '`') {
-			index = skipTemplate(source, index, [])
+			index = skipTemplate(source, index, emptyModuleScan())
 			continue
 		}
 		if (char === '(') paren += 1
@@ -412,12 +618,16 @@ function readBalanced(
 			index = skipBlockComment(source, index)
 			continue
 		}
+		if (char === '/' && regexCanStartAt(source, index)) {
+			index = skipRegex(source, index)
+			continue
+		}
 		if (char === "'" || char === '"') {
 			index = skipQuotedString(source, index)
 			continue
 		}
 		if (char === '`') {
-			index = skipTemplate(source, index, [])
+			index = skipTemplate(source, index, emptyModuleScan())
 			continue
 		}
 		if (char === open) depth += 1
@@ -567,12 +777,16 @@ function endOfCall(source: string, openParen: number): number {
 	let paren = 0
 	while (index < source.length) {
 		const char = source[index]!
+		if (char === '/' && regexCanStartAt(source, index)) {
+			index = skipRegex(source, index)
+			continue
+		}
 		if (char === "'" || char === '"') {
 			index = skipQuotedString(source, index)
 			continue
 		}
 		if (char === '`') {
-			index = skipTemplate(source, index, [])
+			index = skipTemplate(source, index, emptyModuleScan())
 			continue
 		}
 		if (char === '(') paren += 1
@@ -585,11 +799,7 @@ function endOfCall(source: string, openParen: number): number {
 	return source.length
 }
 
-function skipTemplate(
-	source: string,
-	start: number,
-	calls: Array<FetchLikeCall>,
-): number {
+function skipTemplate(source: string, start: number, scan: ModuleScan): number {
 	let index = start + 1
 	while (index < source.length) {
 		const char = source[index]!
@@ -599,12 +809,89 @@ function skipTemplate(
 		}
 		if (char === '`') return index + 1
 		if (char === '$' && source[index + 1] === '{') {
-			index = scanCode(source, index + 2, 'brace', calls)
+			index = scanCode(source, index + 2, 'brace', scan)
 			continue
 		}
 		index += 1
 	}
 	return index
+}
+
+const regexPrefixKeywords = new Set([
+	'return',
+	'typeof',
+	'instanceof',
+	'in',
+	'of',
+	'new',
+	'delete',
+	'void',
+	'throw',
+	'case',
+	'do',
+	'else',
+	'yield',
+	'await',
+])
+
+/**
+ * True when a `/` at `index` starts a regex literal rather than dividing: it
+ * follows an operator, punctuation, a keyword, or the start of the source
+ * (comments between are skipped).
+ */
+function regexCanStartAt(source: string, index: number): boolean {
+	let cursor = index - 1
+	while (cursor >= 0) {
+		if (isWhitespace(source[cursor]!)) {
+			cursor -= 1
+		} else if (source[cursor] === '/' && source[cursor - 1] === '*') {
+			// The first `/*` after the previous `*/`, so a glob like `public/*`
+			// inside the comment is not taken for its start.
+			const previousEnd = source.lastIndexOf('*/', cursor - 2)
+			const commentStart = source.indexOf(
+				'/*',
+				previousEnd === -1 ? 0 : previousEnd + 2,
+			)
+			if (commentStart === -1 || commentStart >= cursor - 1) break
+			cursor = commentStart - 1
+		} else {
+			break
+		}
+	}
+	if (cursor < 0) return true
+	const char = source[cursor]!
+	if (isIdentPart(char)) {
+		let wordStart = cursor
+		while (wordStart > 0 && isIdentPart(source[wordStart - 1]!)) wordStart -= 1
+		return regexPrefixKeywords.has(source.slice(wordStart, cursor + 1))
+	}
+	// `</` closes a JSX tag; `a < /re/` is not worth reading as a regex.
+	return !')]}<\'"`'.includes(char)
+}
+
+/** End of the regex literal at `start`, or `start + 1` when it is not one. */
+function skipRegex(source: string, start: number): number {
+	let index = start + 1
+	let inClass = false
+	while (index < source.length) {
+		const char = source[index]!
+		if (char === '\n') return start + 1
+		if (char === '\\') {
+			index += 2
+			continue
+		}
+		if (inClass) {
+			if (char === ']') inClass = false
+		} else if (char === '[') {
+			inClass = true
+		} else if (char === '/') {
+			index += 1
+			while (index < source.length && isIdentPart(source[index]!)) index += 1
+			return index
+		}
+		index += 1
+	}
+	return start + 1
 }
 
 function skipQuotedString(source: string, start: number): number {

@@ -64,6 +64,7 @@ export function createDevWatcher(input: {
 		ignoreInitial: true,
 		ignored,
 		atomic: true,
+		followSymlinks: false,
 	})
 	watcher.on('all', (_event, path) => {
 		if (!ignored(path)) input.onChange(path)

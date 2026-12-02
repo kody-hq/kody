@@ -8,20 +8,27 @@ async function orgContext(slug: string, section: string) {
 		{ loadPersonalCollection },
 		{ loadOrgBindingForSlug },
 		{ deriveRequestContext },
+		{ recordServerTiming },
 	] = await Promise.all([
 		import('./collection-context.ts'),
 		import('#worker/orgs/repo.ts'),
 		import('#worker/request-context/request-context.ts'),
+		import('../../src/request-context.ts'),
 	])
 	const {
 		bindings,
 		request,
 		user: authenticated,
 	} = await loadPersonalCollection(`/@${encodeURIComponent(slug)}/-/${section}`)
-	const binding = await loadOrgBindingForSlug(
-		bindings.APP_DB,
-		authenticated.mcpUser.userId,
-		slug,
+	const binding = await recordServerTiming(
+		'org',
+		() =>
+			loadOrgBindingForSlug(
+				bindings.APP_DB,
+				authenticated.mcpUser.userId,
+				slug,
+			),
+		request,
 	)
 	if (!binding) throw notFound()
 	const user = {
@@ -80,6 +87,29 @@ export const loadOrgSettings = createServerFn({ method: 'GET' })
 		}
 
 		return loadOrgSettingsData({ ...input, org: access.org })
+	})
+
+export const loadOrgSessionInsights = createServerFn({ method: 'GET' })
+	.validator(slugInput)
+	.handler(async ({ data }) => {
+		const input = await orgContext(data.slug, 'settings/session-insights')
+		const [{ resolveOrgManagementAccess }, { loadOrgSessionInsightsData }] =
+			await Promise.all([
+				import('../../src/app/org-management-access.ts'),
+				import('../../src/app/handlers/session-insights.ts'),
+			])
+		const access = await resolveOrgManagementAccess({
+			...input,
+			permission: 'org:read',
+		})
+		if (!access.ok) {
+			if (access.status === 404) throw notFound()
+			const { setResponseStatus } = await import('@tanstack/react-start/server')
+			setResponseStatus(403)
+			throw new PermissionDeniedError(access.error)
+		}
+
+		return loadOrgSessionInsightsData({ ...input, org: access.org })
 	})
 
 export const loadOrgTeams = createServerFn({ method: 'GET' })
@@ -214,128 +244,105 @@ export const loadOrgInvite = createServerFn({ method: 'GET' })
 		})
 	})
 
+async function overviewContext(slug: string) {
+	const input = await orgContext(slug, 'overview')
+	if (input.binding.role === null) throw notFound()
+	return { ...input, slug: input.binding.org.slug ?? slug }
+}
+
+/** Overview data awaited by the route loader: repositories, upcoming jobs, and run history. */
 export const loadOrgOverview = createServerFn({ method: 'GET' })
 	.validator(slugInput)
 	.handler(async ({ data }) => {
-		const input = await orgContext(data.slug, 'overview')
-		const { personalOrgIdForPerson } =
-			await import('../../src/orgs/personal-org-id.ts')
-		const resolution = input.binding
-		const slug = resolution.org.slug ?? data.slug
-		if (resolution.role === null) throw notFound()
-
+		const input = await overviewContext(data.slug)
 		const [
-			{ loadProfileData },
 			{ loadOrgRepositoriesData },
-			{ loadAccountActivityData },
-			{ loadAccountJobsData },
-			{ loadWorkspaceRunCharts },
-			{ loadOrgUsagePageResult },
-			{ overviewExecutionTotals },
+			{
+				loadOverviewRunHistory,
+				loadOverviewUpcomingJobs,
+				overviewRepositoriesLimit,
+			},
+			{ canReadOrgRunHistory },
+			{ recordServerTiming },
 		] = await Promise.all([
-			import('../../src/app/profile-data.ts'),
 			import('../../src/app/org-repositories-data.ts'),
-			import('../../src/app/account-activity-data.ts'),
-			import('../../src/app/account-jobs-data.ts'),
-			import('../../src/run-records/service.ts'),
-			import('../../src/app/handlers/org-usage.ts'),
-			import('../../universal/workspace-charts.ts'),
+			import('../../src/app/workspace-overview-data.ts'),
+			import('#app/run-history-access.ts'),
+			import('../../src/request-context.ts'),
 		])
-		const { loadSkillMetrics } = await import('#app/skill-metrics.ts')
-		const { createMcpCallerContext } = await import('#mcp/context.ts')
-		const { canReadOrgRunHistory } = await import('#app/run-history-access.ts')
-		const canReadRuns = await canReadOrgRunHistory({
-			env: input.env,
-			request: input.user.request,
-		})
-		const [skillMetrics, repositories, activity, jobs, charts, usage] =
-			await Promise.all([
-				loadSkillMetrics({
-					env: input.env,
-					callerContext: {
-						...createMcpCallerContext({
-							baseUrl: new URL(input.request.url).origin,
-							user: input.user.mcpUser,
-							source: { kind: 'session' },
-						}),
+		const orgId = input.user.request.org.id
+		const [repositories, upcomingJobs, runHistory] = await recordServerTiming(
+			'page',
+			() =>
+				Promise.all([
+					loadOrgRepositoriesData({
+						...input,
+						query: '',
+						limit: overviewRepositoriesLimit,
+					}),
+					loadOverviewUpcomingJobs({ env: input.env, userId: orgId }),
+					// Run history reads only after the org-wide job:read check passes.
+					canReadOrgRunHistory({
+						env: input.env,
 						request: input.user.request,
-					},
-					failOnError: false,
-				}),
-				resolution.org.id === personalOrgIdForPerson(input.user.mcpUser)
-					? loadProfileData(
-							input.env,
-							input.request,
-							input.user.username,
-							undefined,
-							{ query: '', limit: 5 },
-						)
-					: loadOrgRepositoriesData({ ...input, query: '', limit: 5 }),
-				canReadRuns
-					? loadAccountActivityData({
-							...input,
-							selectedRunId: null,
-							viewFilter: 'recent',
-							statusFilter: 'all',
-							surfaceFilter: 'all',
-							triageFilter: 'all',
-							cursor: null,
-						})
-					: null,
-				loadAccountJobsData({ ...input, selectedJobId: null }),
-				canReadRuns
-					? loadWorkspaceRunCharts({
-							env: input.env,
-							userId: input.user.request.org.id,
-						})
-					: null,
-				loadOrgUsagePageResult({
-					...input,
-					orgSlug: slug,
-					credits: null,
-					error: null,
-					topup: null,
-					sessionId: null,
-				}),
-			])
-		if (!repositories) throw notFound()
-		// Total runs and Running match the chart window/filters. Open errors
-		// stays Activity's untriaged count (live "is anything broken?") and is
-		// labeled separately in the UI so it does not contradict Error bars.
-		const runHistory =
-			activity && charts
-				? (() => {
-						const chartTotals = overviewExecutionTotals(charts)
-						return {
-							charts,
-							summary: {
-								...activity.summary,
-								since: charts.since,
-								total: chartTotals.total,
-								running: chartTotals.running,
-								errors: activity.summary.errors,
-							},
-							runs: activity.runs.slice(0, 6),
-						}
-					})()
-				: null
+					}).then((canReadRuns) =>
+						canReadRuns
+							? loadOverviewRunHistory({ env: input.env, userId: orgId })
+							: null,
+					),
+				]),
+			input.request,
+		)
 		return {
-			slug,
-			skillMetrics,
+			slug: input.slug,
 			runHistory,
-			billing:
-				usage.kind === 'data'
-					? {
-							whereItWent: usage.payload.whereItWent,
-							includedCompute: usage.payload.includedCompute,
-							creditsAlarm: usage.payload.creditsAlarm,
-						}
-					: null,
 			repositories: repositories.packages,
-			upcomingJobs: jobs.jobs
-				.filter((job) => job.enabled && !job.killSwitchEnabled && !job.expired)
-				.sort((a, b) => Date.parse(a.nextRunAt) - Date.parse(b.nextRunAt))
-				.slice(0, 4),
+			upcomingJobs,
+		}
+	})
+
+/**
+ * Independent Overview billing read. No workspace role yields not-found;
+ * the billing summary loader returns null on billing denial or missing data.
+ */
+export const loadOrgOverviewBilling = createServerFn({ method: 'GET' })
+	.validator(slugInput)
+	.handler(async ({ data }) => {
+		const input = await overviewContext(data.slug)
+		const { loadOrgBillingSummary } =
+			await import('../../src/app/handlers/org-usage.ts')
+		return {
+			billing: await loadOrgBillingSummary({
+				env: input.env,
+				user: input.user,
+				orgSlug: input.slug,
+			}),
+		}
+	})
+
+/** Independent Overview read for skill usage metrics. */
+export const loadOrgOverviewSkills = createServerFn({ method: 'GET' })
+	.validator(slugInput)
+	.handler(async ({ data }) => {
+		const input = await overviewContext(data.slug)
+		const [{ loadSkillMetrics }, { createMcpCallerContext }] =
+			await Promise.all([
+				import('#app/skill-metrics.ts'),
+				import('#mcp/context.ts'),
+			])
+		return {
+			skillMetrics: await loadSkillMetrics({
+				env: input.env,
+				callerContext: {
+					...createMcpCallerContext({
+						baseUrl: new URL(input.request.url).origin,
+						user: input.user.mcpUser,
+						source: { kind: 'session' },
+					}),
+					request: input.user.request,
+				},
+				failOnError: false,
+			}),
 		}
 	})
 
@@ -348,36 +355,17 @@ export const loadOrgRepositories = createServerFn({ method: 'GET' })
 	)
 	.handler(async ({ data }) => {
 		const input = await orgContext(data.slug, 'repositories')
-		const [
-			{ orgSectionDenial },
-			{ personalOrgIdForPerson },
-			{ loadOrgRepositoriesData },
-			{ loadProfileData },
-		] = await Promise.all([
-			import('../../src/app/org-request-binding.ts'),
-			import('../../src/orgs/personal-org-id.ts'),
-			import('../../src/app/org-repositories-data.ts'),
-			import('../../src/app/profile-data.ts'),
-		])
-		const binding = input.binding
-		if (orgSectionDenial(binding, 'repositories')) throw notFound()
-		const payload =
-			binding.org.id === personalOrgIdForPerson(input.user.mcpUser)
-				? await loadProfileData(
-						input.env,
-						input.request,
-						input.user.username,
-						undefined,
-						{ query: data.query, limit: data.limit },
-					)
-				: await loadOrgRepositoriesData({
-						...input,
-						binding,
-						query: data.query,
-						limit: data.limit,
-					})
-		if (!payload) throw notFound()
-		return payload
+		const [{ orgSectionDenial }, { loadOrgRepositoriesData }] =
+			await Promise.all([
+				import('../../src/app/org-request-binding.ts'),
+				import('../../src/app/org-repositories-data.ts'),
+			])
+		if (orgSectionDenial(input.binding, 'repositories')) throw notFound()
+		return loadOrgRepositoriesData({
+			...input,
+			query: data.query,
+			limit: data.limit,
+		})
 	})
 
 export const loadOrgApps = createServerFn({ method: 'GET' })
@@ -386,35 +374,21 @@ export const loadOrgApps = createServerFn({ method: 'GET' })
 		const input = await orgContext(data.slug, 'apps')
 		const [
 			{ orgSectionDenial },
-			{ personalOrgIdForPerson },
 			{ loadOrgRepositoriesData },
-			{ loadProfileData },
 			{ resolvePackageAppLinks },
 			{ mapWithConcurrency },
 		] = await Promise.all([
 			import('../../src/app/org-request-binding.ts'),
-			import('../../src/orgs/personal-org-id.ts'),
 			import('../../src/app/org-repositories-data.ts'),
-			import('../../src/app/profile-data.ts'),
 			import('../../src/app/package-repo-actions.ts'),
-			import('../../src/webhooks/delivery-outcomes.ts'),
+			import('../../src/concurrency.ts'),
 		])
 		if (orgSectionDenial(input.binding, 'apps')) throw notFound()
-		const payload =
-			input.binding.org.id === personalOrgIdForPerson(input.user.mcpUser)
-				? await loadProfileData(
-						input.env,
-						input.request,
-						input.user.username,
-						undefined,
-						{ query: '' },
-					)
-				: await loadOrgRepositoriesData({
-						...input,
-						query: '',
-						includeAppGrants: true,
-					})
-		if (!payload) throw notFound()
+		const payload = await loadOrgRepositoriesData({
+			...input,
+			query: '',
+			includeAppGrants: true,
+		})
 		const username = payload.profile.username
 		const apps = await mapWithConcurrency(
 			payload.packages.filter((pkg) => pkg.hasApp),

@@ -1,8 +1,8 @@
+import { mapWithConcurrency } from '#worker/concurrency.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	listWebhookOwners,
-	mapWithConcurrency,
 	readWebhookDeliveries,
 	webhookOwnerScanConcurrency,
 	type WebhookDelivery,
@@ -223,7 +223,7 @@ async function isOnCooldown(input: {
 			input.now.getTime() - lastSentMs < input.cooldownMinutes * 60_000
 		)
 	} catch (error) {
-		console.debug('webhook-auth-regression-cooldown-read-failed', error)
+		console.info('webhook-auth-regression-cooldown-read-failed', error)
 		return false
 	}
 }

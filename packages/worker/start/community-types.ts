@@ -1,3 +1,4 @@
+import type { PackageSecurityAuditView } from '#universal/package-security-audit-rubric.ts'
 import type { PackageRepoActions } from '#universal/package-repo-actions.ts'
 import type { HighlightedCode } from '#universal/highlighted-code.ts'
 import type {
@@ -33,6 +34,21 @@ export type CommunityDetailApiPayload = {
 	kodyId: string
 	isPrivate: boolean
 	invocationUrlOrigin: string
+	/** Graded security audit, only for an internet-visible package. */
+	securityAudit?: PackageSecurityAuditView | null
+	pendingChanges?: {
+		packageId: string
+		openCount: number
+		openRequests: Array<{
+			id: string
+			title: string
+			branch: string
+		}>
+		branchesWithoutRequests: Array<{
+			branch: string
+			commit: string
+		}>
+	}
 }
 
 export type CommunityInstallApiPayload = {
@@ -43,6 +59,15 @@ export type CommunityInstallApiPayload = {
 	targetName?: string
 	agentPrompt?: string
 	failedChecks?: Array<{ kind: string; message: string }>
+	/**
+	 * Lines of the fork that still name the origin package or scope after the
+	 * fork rewrite. `agentPrompt` lists them too.
+	 */
+	leftoverOriginReferences?: Array<{
+		file: string
+		line: number
+		snippet: string
+	}>
 	/** The account already had this fork; nothing new was created. */
 	alreadyInstalled?: boolean
 	message?: string | null

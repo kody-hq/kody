@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { operationResult } from '../operation-result.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
@@ -10,7 +11,7 @@ import {
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { userHasMcpOAuthGrants } from '#app/onboarding-data.ts'
@@ -37,13 +38,15 @@ import {
 	subscriptionHasPrice,
 } from '#worker/billing/billing-config.ts'
 import {
+	checkoutLinkReasons,
+	orgBillingPageUrl,
+} from '#worker/billing/checkout-link.ts'
+import {
 	attachPromoReservationSession,
 	existingSubscriptionPromoRejection,
-	hasPersonClaimedPromo,
 	parsePromoCodeInput,
-	promoAlreadyClaimedRejection,
 	promoClaimMetadata,
-	promoIntervalRejection,
+	promoClaimedRejection,
 	promoRejectedByStripe,
 	releasePromoReservation,
 	reservePromoClaim,
@@ -53,6 +56,7 @@ import {
 	BillingLinkError,
 	linkStripeCustomerFromCheckoutSessionAttribution,
 } from '#worker/billing/subscription-sync.ts'
+import { resolveBlackFridayCheckoutPromo } from '../../../start/campaigns/black-friday-2026/server.ts'
 import { enqueuePlatformFeedbackDispatch } from '#worker/platform-feedback/dispatch-queue-producer.ts'
 import { isPlatformFeedbackDomainError } from '#worker/platform-feedback/errors.ts'
 import { submitPlatformFeedback } from '#worker/platform-feedback/service.ts'
@@ -264,7 +268,7 @@ export async function completeOrgBillingCheckout({
 			sessionId,
 			orgId: org.id,
 		})
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'billing_checkout_linked',
@@ -291,8 +295,9 @@ export async function completeOrgBillingCheckout({
 		const needsOnboarding = !user.emailVerified || !hasMcpClient
 		return { ok: true as const, needsOnboarding }
 	} catch (error) {
+		reportHandledError('complete-org-billing-checkout-link', error)
 		const code = error instanceof BillingLinkError ? error.code : 'link_failed'
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'billing_checkout_linked',
@@ -393,6 +398,11 @@ export async function startWebsiteCheckout(input: {
 	user: AuthenticatedAppUser
 	orgSlug?: string
 	body: unknown
+	/**
+	 * Refuse an organization that already has a Kody subscription instead of
+	 * sending it to the Stripe portal to change plans.
+	 */
+	newSubscriptionOnly?: boolean
 }) {
 	const { env, request, user } = input
 	const access = await resolveOrgBillingAccess({
@@ -425,18 +435,6 @@ export async function startWebsiteCheckout(input: {
 	const promo = parsePromoCodeInput(body?.promoCode)
 	if (!promo.ok) {
 		return operationResult({ ok: false, error: promo.error }, 400)
-	}
-	if (promo.code) {
-		const intervalRejection = promoIntervalRejection(interval)
-		if (intervalRejection) {
-			return operationResult({ ok: false, error: intervalRejection }, 400)
-		}
-		if (await hasPersonClaimedPromo(env.APP_DB, user.mcpUser.userId)) {
-			return operationResult(
-				{ ok: false, error: promoAlreadyClaimedRejection },
-				409,
-			)
-		}
 	}
 	const priceId = getPriceIdForPlan(env, plan, interval)
 	if (!isBillingConfigured(env) || !priceId) {
@@ -471,6 +469,18 @@ export async function startWebsiteCheckout(input: {
 				env,
 				await listSubscriptions(env, customerId),
 			)
+			if (planRetaining.length > 0 && input.newSubscriptionOnly) {
+				return operationResult(
+					{
+						ok: false,
+						error: checkoutLinkReasons.alreadySubscribed(
+							org.slug,
+							orgBillingPageUrl(org.slug, input.request.url),
+						),
+					},
+					409,
+				)
+			}
 			if (planRetaining.length > 0 && promo.code) {
 				return operationResult(
 					{ ok: false, error: existingSubscriptionPromoRejection },
@@ -515,7 +525,7 @@ export async function startWebsiteCheckout(input: {
 						quantity: seatQuantity,
 					},
 				})
-				void logAuditEvent({
+				deferAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'account',
 					action: 'billing_plan_change_started',
@@ -547,68 +557,89 @@ export async function startWebsiteCheckout(input: {
 			}
 		}
 
-		let promotionCodeId: string | undefined
+		let promoClaim: { promotionCodeId: string; claimKey: string } | undefined
+		// A code the person did not type must never fail their checkout.
+		// Remove when: the Black Friday 2026 campaign folder is deleted (any
+		// time after 2026-12-04); see its README.
+		let promoIsOptional = false
 		if (promo.code) {
 			const resolved = await resolveCheckoutPromotionCode(env, {
 				code: promo.code,
+				interval,
 				now: new Date(),
 			})
 			if (!resolved.ok) {
 				return operationResult({ ok: false, error: resolved.error }, 400)
 			}
-			promotionCodeId = resolved.id
+			promoClaim = { promotionCodeId: resolved.id, claimKey: resolved.claimKey }
+		} else {
+			promoClaim =
+				(await resolveBlackFridayCheckoutPromo({
+					env,
+					userId: user.mcpUser.userId,
+					orgId: org.id,
+					interval,
+					now: new Date(),
+				})) ?? undefined
+			promoIsOptional = promoClaim !== undefined
+		}
+		if (promoClaim) {
 			const reserved = await reservePromoClaim({
 				db: env.APP_DB,
 				userId: user.mcpUser.userId,
-				promotionCodeId,
+				...promoClaim,
 				orgId: org.id,
 				now: new Date(),
 			})
-			if (!reserved) {
+			if (!reserved && !promoIsOptional) {
 				return operationResult(
-					{ ok: false, error: promoAlreadyClaimedRejection },
+					{ ok: false, error: promoClaimedRejection(promoClaim.claimKey) },
 					409,
 				)
 			}
+			if (!reserved) promoClaim = undefined
 		}
 
 		// Org is the billing subject; the signed-in member only authorizes.
 		const clientReferenceId = await createBillingLinkReference(env, org.id)
 		const successUrl = `${orgBillingUrl(request, org.slug, 'success').toString()}?session_id={CHECKOUT_SESSION_ID}`
-		let session: { id: string; url: string }
-		try {
-			session = await createCheckoutSession(env, {
+		const createSession = (claim: typeof promoClaim) =>
+			createCheckoutSession(env, {
 				priceId,
 				clientReferenceId,
 				successUrl,
 				cancelUrl: billingUrl,
 				quantity: seatQuantity,
 				...(customerId ? { customerId } : { customerEmail: user.email }),
-				...(promotionCodeId ? { promotionCodeId } : {}),
+				...(claim ? { promotionCodeId: claim.promotionCodeId } : {}),
 				// Org identity on Stripe objects (ADR 0065). HMAC client_reference_id
 				// is also org-backed and verified on link.
 				metadata: {
 					...buildOrgBillingMetadata(org.id),
 					kody_plan: plan,
-					...(promotionCodeId
+					...(claim
 						? promoClaimMetadata({
 								userId: user.mcpUser.userId,
-								promotionCodeId,
+								...claim,
 							})
 						: {}),
 				},
 			})
+		let session: { id: string; url: string }
+		try {
+			session = await createSession(promoClaim)
 		} catch (error) {
-			if (promotionCodeId) {
+			if (promoClaim) {
 				await releasePromoReservation({
 					db: env.APP_DB,
 					userId: user.mcpUser.userId,
+					claimKey: promoClaim.claimKey,
 				})
 			}
 			// The code passed Kody's checks, so a 400 here is Stripe's own
 			// coupon rule (product restriction, first-time-only).
 			if (
-				promotionCodeId &&
+				promoClaim &&
 				error instanceof StripeApiError &&
 				error.status === 400
 			) {
@@ -616,14 +647,23 @@ export async function startWebsiteCheckout(input: {
 					orgId: org.id,
 					code: error.code,
 				})
-				return operationResult({ ok: false, error: promoRejectedByStripe }, 400)
+				if (!promoIsOptional) {
+					return operationResult(
+						{ ok: false, error: promoRejectedByStripe },
+						400,
+					)
+				}
+				promoClaim = undefined
+				session = await createSession(undefined)
+			} else {
+				throw error
 			}
-			throw error
 		}
-		if (promotionCodeId) {
+		if (promoClaim) {
 			await attachPromoReservationSession({
 				db: env.APP_DB,
 				userId: user.mcpUser.userId,
+				claimKey: promoClaim.claimKey,
 				checkoutSessionId: session.id,
 			})
 		}
@@ -632,7 +672,7 @@ export async function startWebsiteCheckout(input: {
 			userId: org.id,
 			plan,
 		})
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'billing_checkout_started',
@@ -711,7 +751,7 @@ export async function submitWebsiteCancellationFeedback(input: {
 		} catch (error) {
 			console.error('platform-feedback-dispatch-enqueue-failed', error)
 		}
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'billing_cancellation_feedback',

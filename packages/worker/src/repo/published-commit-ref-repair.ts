@@ -1,3 +1,5 @@
+import { isGitObjectNotFoundError } from './isomorphic-git-fs.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { listOwnerIdsPendingDeletion } from '#worker/account/owner-deletion-state.ts'
@@ -10,7 +12,10 @@ import {
 	listArtifactServerRefs,
 	resolveExistingArtifactSourceRepo,
 } from './artifacts.ts'
-import { runArtifactsGitWithRetry } from './artifacts-git-retry.ts'
+import {
+	runArtifactsGitWithRetry,
+	wrapArtifactsGitHttpError,
+} from './artifacts-git-retry.ts'
 import {
 	confirmRemoteRefAtCommit,
 	toFullBranchRef,
@@ -22,6 +27,10 @@ import { loadIsomorphicGit } from './isomorphic-git-lazy.ts'
 import { syncWorkspaceFiles } from './published-source-sync.ts'
 import { listRepoSessionsBySource, updateRepoSession } from './repo-sessions.ts'
 import type { EntitySourceRow } from './types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Repair for package sources whose `published_commit` is not reachable from
@@ -90,7 +99,7 @@ export type PublishedCommitRefRepairResult = {
 
 type GitApi = Awaited<ReturnType<typeof loadIsomorphicGit>>
 
-type RemoteInspection = {
+export type RemoteInspection = {
 	remote: string
 	token: string
 	defaultBranch: string
@@ -123,12 +132,13 @@ export function isPublishedCommitAdvertised(input: {
 	)
 }
 
-async function inspectRemote(input: {
+export async function inspectRemote(input: {
 	env: Env
 	source: EntitySourceRow
 	publishedCommit: string
 	scope: 'read' | 'write'
 	keepWorkspace: boolean
+	requirePublishedCommit?: boolean
 }): Promise<RemoteInspection> {
 	const repo = await resolveExistingArtifactSourceRepo(
 		input.env,
@@ -137,12 +147,21 @@ async function inspectRemote(input: {
 	if (!repo) {
 		throw new Error(`Artifact repo "${input.source.repo_id}" was not found.`)
 	}
-	const info = await repo.info()
+	const info = await withDeadline(
+		{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+		() => repo.info(),
+	)
 	if (!info?.remote) {
 		throw new Error('Artifact repo remote URL is unavailable.')
 	}
 	const token = (
-		await repo.createToken(input.scope, input.scope === 'write' ? 1800 : 300)
+		await withDeadline(
+			{
+				label: 'artifacts.create_token',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => repo.createToken(input.scope, input.scope === 'write' ? 1800 : 300),
+		)
 	).plaintext
 	const defaultBranch = info.defaultBranch || 'main'
 	const refs = (
@@ -177,26 +196,82 @@ async function inspectRemote(input: {
 	const gitApi = await loadIsomorphicGit()
 	const { git, http } = gitApi
 	const auth = buildArtifactsGitAuth({ token })
-	const workspace = await runArtifactsGitWithRetry(async () => {
-		const next = createEphemeralGitWorkspace()
-		await git.init({ fs: next.fs, dir: next.dir })
-		await git.addRemote({
-			fs: next.fs,
-			dir: next.dir,
-			remote: 'origin',
-			url: buildAuthenticatedArtifactsRemote({ remote: info.remote, token }),
+	const { workspace, fetchedPublishedCommitByOid } =
+		await runArtifactsGitWithRetry(async () => {
+			const next = createEphemeralGitWorkspace()
+			await git.init({ fs: next.fs, dir: next.dir })
+			await git.addRemote({
+				fs: next.fs,
+				dir: next.dir,
+				remote: 'origin',
+				url: buildAuthenticatedArtifactsRemote({
+					remote: info.remote,
+					token,
+				}),
+			})
+			await withDeadline(
+				{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+				() =>
+					git.fetch({
+						fs: next.fs,
+						http,
+						dir: next.dir,
+						remote: 'origin',
+						singleBranch: false,
+						tags: false,
+						onAuth: () => auth,
+					}),
+			)
+			let fetchedPublishedCommitByOid = false
+			if (input.requirePublishedCommit) {
+				try {
+					await git.readCommit({
+						fs: next.fs,
+						dir: next.dir,
+						oid: input.publishedCommit,
+					})
+				} catch (error) {
+					if (!isGitObjectNotFoundError(error)) throw error
+					try {
+						await withDeadline(
+							{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+							() =>
+								git.fetch({
+									fs: next.fs,
+									http,
+									dir: next.dir,
+									remote: 'origin',
+									ref: input.publishedCommit,
+									depth: 1,
+									singleBranch: true,
+									tags: false,
+									onAuth: () => auth,
+								}),
+						)
+					} catch (fetchError) {
+						throw wrapArtifactsGitHttpError({
+							operation: 'git fetch',
+							remote: info.remote,
+							error: fetchError,
+						})
+					}
+					try {
+						await git.readCommit({
+							fs: next.fs,
+							dir: next.dir,
+							oid: input.publishedCommit,
+						})
+					} catch (readError) {
+						throw new Error(
+							`Published commit "${input.publishedCommit}" could not be fetched into the workspace: ${getErrorMessage(readError)}`,
+							{ cause: readError },
+						)
+					}
+					fetchedPublishedCommitByOid = true
+				}
+			}
+			return { workspace: next, fetchedPublishedCommitByOid }
 		})
-		await git.fetch({
-			fs: next.fs,
-			http,
-			dir: next.dir,
-			remote: 'origin',
-			singleBranch: false,
-			tags: false,
-			onAuth: () => auth,
-		})
-		return next
-	})
 	let reachable = false
 	try {
 		await git.readCommit({
@@ -204,8 +279,17 @@ async function inspectRemote(input: {
 			dir: workspace.dir,
 			oid: input.publishedCommit,
 		})
-		reachable = true
-	} catch {
+		reachable = !fetchedPublishedCommitByOid
+	} catch (error) {
+		if (input.requirePublishedCommit) {
+			throw new Error(
+				`Published commit "${input.publishedCommit}" is not readable in the Artifacts workspace: ${getErrorMessage(error)}`,
+				{ cause: error },
+			)
+		}
+		if (!isGitObjectNotFoundError(error)) {
+			reportHandledError('published-commit-ref-repair-read-commit', error)
+		}
 		reachable = false
 	}
 	return {
@@ -378,7 +462,7 @@ async function applyRepair(input: {
 		rebuildPackageArtifacts: false,
 		// Repair re-points the already published tree; a package lock blocks
 		// new content, not restoring what is already live.
-		allowLockedPublish: true,
+		restoringLiveTree: true,
 	})
 	await input.rebuildArtifacts({
 		sourceId: live.id,
@@ -598,6 +682,7 @@ export async function runPublishedCommitRefRepair(input: {
 				...repaired,
 			})
 		} catch (error) {
+			reportHandledError('run-published-commit-ref-repair-source', error)
 			result.failed += 1
 			result.outcomes.push({
 				...base,

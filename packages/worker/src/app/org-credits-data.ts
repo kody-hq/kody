@@ -40,6 +40,10 @@ import {
 	readUserBudgetMicroUsd,
 } from '#worker/orgs/billing.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const orgCreditsLedgerPageSize = 50
 
@@ -216,10 +220,17 @@ async function readBudgetSpend(input: {
 	automationMicroUsd: number
 } | null> {
 	try {
-		return await userMeterRpc({
-			env: input.env,
-			userId: input.orgId,
-		}).getBudgetSpend({ month: input.month })
+		return await withDeadline(
+			{
+				label: 'user_meter.get_budget_spend',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				userMeterRpc({
+					env: input.env,
+					userId: input.orgId,
+				}).getBudgetSpend({ month: input.month }),
+		)
 	} catch (error) {
 		console.error('org_credits_budget_spend_read_failed', {
 			orgId: input.orgId,

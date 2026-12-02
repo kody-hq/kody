@@ -1,4 +1,4 @@
-import { withDeadline } from '#worker/outbound/with-deadline.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import {
@@ -11,7 +11,7 @@ import {
 
 const progressKvDeadlineMs = 2_000
 
-type ApiRequestProgressScope = { requestId: string; kv: KVNamespace }
+type ApiRequestProgressScope = { requestId: string; kv: KVNamespace | null }
 
 const apiRequestProgressStorage =
 	new AsyncLocalStorage<ApiRequestProgressScope>()
@@ -25,17 +25,17 @@ function progressKv(env: Env) {
 }
 
 /**
- * Bind the edge's request id for this `KodyApi` request so long operations
- * can record their step with {@link recordApiRequestProgress}.
+ * Bind the edge's request id for this `KodyApi` request so long operations can
+ * record their step with {@link recordApiRequestProgress} (when progress KV is
+ * bound) and error handlers can read {@link currentApiRequestId}.
  */
 export async function runWithApiRequestProgress<T>(
 	input: { env: Env; requestId: string | null },
 	callback: () => Promise<T>,
 ): Promise<T> {
-	const kv = progressKv(input.env)
-	if (!kv || !isApiRequestId(input.requestId)) return await callback()
+	if (!isApiRequestId(input.requestId)) return await callback()
 	return await apiRequestProgressStorage.run(
-		{ requestId: input.requestId, kv },
+		{ requestId: input.requestId, kv: progressKv(input.env) ?? null },
 		callback,
 	)
 }
@@ -46,12 +46,13 @@ export async function runWithApiRequestProgress<T>(
  */
 export async function recordApiRequestProgress(progress: ApiRequestProgress) {
 	const scope = apiRequestProgressStorage.getStore()
-	if (!scope) return
+	if (!scope?.kv) return
+	const kv = scope.kv
 	try {
 		await withDeadline(
 			{ label: 'api_request_progress.write', timeoutMs: progressKvDeadlineMs },
 			() =>
-				scope.kv.put(
+				kv.put(
 					apiRequestProgressKvKey(scope.requestId, progress.step),
 					JSON.stringify(progress),
 					{ expirationTtl: progressTtlSeconds },
@@ -60,6 +61,11 @@ export async function recordApiRequestProgress(progress: ApiRequestProgress) {
 	} catch (error) {
 		reportHandledError('api_request_progress.write', error)
 	}
+}
+
+/** The edge's request id for the current `KodyApi` request, or null. */
+export function currentApiRequestId(): string | null {
+	return apiRequestProgressStorage.getStore()?.requestId ?? null
 }
 
 /** The last step a request recorded, or null when it recorded none. */

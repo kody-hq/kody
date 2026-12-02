@@ -8,6 +8,7 @@ import {
 import { CopyTextButton } from './copy-text-button.tsx'
 import { buildCommunityIndexHref } from '#universal/community-search.ts'
 import { workspaceAppsAgentPrompt } from '#universal/workspace-apps-agent-prompt.ts'
+import { spacing } from '#universal/styles/tokens.ts'
 
 /**
  * First-use panel when a workspace has no hosted apps yet. Copying the
@@ -22,7 +23,7 @@ export function WorkspaceAppsEmptyState(props: { orgSlug: string }) {
 	return (
 		<AccountManagementPanel
 			title="No apps in this workspace yet"
-			description="Apps are dashboards and tools your agent builds and hosts in Kody. Ask your agent to build one for this workspace — a dashboard is a good first win."
+			description="Apps are dashboards and tools your agent builds and hosts in Kody. Ask your agent to build one for this workspace. A dashboard is a good first win."
 		>
 			<div css={emptyActionsCss} data-testid="workspace-apps-empty">
 				<div css={accountActionsCss}>
@@ -49,5 +50,5 @@ export function WorkspaceAppsEmptyState(props: { orgSlug: string }) {
 
 const emptyActionsCss = css({
 	display: 'grid',
-	gap: 12,
+	gap: spacing.md,
 })

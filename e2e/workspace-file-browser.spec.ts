@@ -22,7 +22,7 @@ const files = [
 test.beforeAll(async () => {
 	const result = await build({
 		stdin: {
-			contents: `import React,{useState,useRef,useSyncExternalStore}from'react';import{createRoot}from'react-dom/client';import{WorkspaceFileBrowser,WorkspaceIconGrid,packagesFolder}from'./packages/worker/start/pages/workspace-file-browser.tsx';import{useFileItemHotkeys}from'./packages/worker/start/components/use-file-item-hotkeys.ts';import{workspaceUploadTarget}from'./packages/worker/start/components/workspace-upload-target.ts';import{WorkspaceGallery}from'./packages/worker/start/pages/workspace-gallery.tsx';import{WorkspaceViewControls,ThumbnailSizeControl}from'./packages/worker/start/pages/workspace-view-controls.tsx';const files=${JSON.stringify(files)}.concat(new URLSearchParams(location.search).has('large')?Array.from({length:5000},(_,index)=>({id:'large-'+index,name:'File '+index+'.txt',mediaType:'text/plain'})):[]).map(file=>({...file,revisionId:null,access:{write:true}}));function App(){const query=useSyncExternalStore(cb=>{window.addEventListener('popstate',cb);return()=>window.removeEventListener('popstate',cb)},()=>location.search);const params=new URLSearchParams(query);const active=params.get('active')??undefined;const track=params.has('history');const[size,setSize]=useState(132);const[view,setView]=useState(new URL(location.href).searchParams.has('icons')?'icons':'columns');const root=useRef(null);const[drop,setDrop]=useState('');const[action,setAction]=useState('');const[renaming,setRenaming]=useState(null);useFileItemHotkeys({target:root,onOpen:id=>setAction('open:'+id),onRename:id=>{setAction('rename:'+id);if(params.has('inline'))setRenaming(id)}});const props={files,orgSlug:'jane',renderIcon:()=>null};return <><input aria-label="Outside browser"/><output aria-label="File action">{action}</output><output aria-label="Drop destination">{drop}</output><div ref={root} style={{display:'flex',flexDirection:'column',height:700}} onDrop={event=>{event.preventDefault();const target=workspaceUploadTarget(event.target,files,'b');setDrop(target?target.id??'root':'blocked')}}><input aria-label="Browser search"/>{view==='icons'&&<ThumbnailSizeControl size={size} onChange={setSize}/>}<WorkspaceViewControls view={view} changeView={setView} browserRoot={root}/>{view==='icons'?<WorkspaceIconGrid {...props} thumbnailSize={size}/>:view==='gallery'?<WorkspaceGallery {...props} activeId={active} onSelect={id=>{if(track){const next=new URL(location.href);next.searchParams.set('active',id);history.pushState(null,'',next);dispatchEvent(new PopStateEvent('popstate'))}}} renderPreview={file=><p>Gallery content: {file.name}</p>}/>:view==='list'?<p>Detailed list content</p>:<WorkspaceFileBrowser {...props} systemFolder={params.has('packages')?packagesFolder:undefined} renamingId={renaming} onRenameDone={()=>setRenaming(null)} onCommitRename={async(id,name)=>{setAction('saved:'+id+':'+name);return true}} rootId={active==='root'?undefined:active??(params.has('nested')?'b':undefined)} selectionKey={track?active:undefined} onSelectionChange={track?(id)=>{const next=new URL(location.href);next.searchParams.set('active',id??'root');history.pushState(null,'',next);dispatchEvent(new PopStateEvent('popstate'))}:undefined} renderPreview={file=><p>Preview content: {file.name}</p>}/>}</div></>}createRoot(document.getElementById('root')).render(<App/>);`,
+			contents: `import React,{useState,useRef,useSyncExternalStore}from'react';import{createRoot}from'react-dom/client';import{WorkspaceFileBrowser,WorkspaceIconGrid,packagesFolder}from'./packages/worker/start/pages/workspace-file-browser.tsx';import{useFileItemHotkeys}from'./packages/worker/start/components/use-file-item-hotkeys.ts';import{workspaceUploadTarget}from'./packages/worker/start/components/workspace-upload-target.ts';import{WorkspaceGallery}from'./packages/worker/start/pages/workspace-gallery.tsx';import{WorkspaceViewControls,ThumbnailSizeControl}from'./packages/worker/start/pages/workspace-view-controls.tsx';const files=${JSON.stringify(files)}.concat(new URLSearchParams(location.search).has('large')?Array.from({length:5000},(_,index)=>({id:'large-'+index,name:'File '+index+'.txt',mediaType:'text/plain'})):[]).concat(new URLSearchParams(location.search).has('long')?[{id:'long',name:'A file name long enough to need a wider column.txt',mediaType:'text/plain'}]:[]).map(file=>({...file,revisionId:null,access:{write:true}}));function App(){const query=useSyncExternalStore(cb=>{window.addEventListener('popstate',cb);return()=>window.removeEventListener('popstate',cb)},()=>location.search);const params=new URLSearchParams(query);const active=params.get('active')??undefined;const track=params.has('history');const[size,setSize]=useState(132);const[view,setView]=useState(new URL(location.href).searchParams.has('icons')?'icons':'columns');const root=useRef(null);const[drop,setDrop]=useState('');const[action,setAction]=useState('');const[renaming,setRenaming]=useState(null);useFileItemHotkeys({target:root,onOpen:id=>setAction('open:'+id),onRename:id=>{setAction('rename:'+id);if(params.has('inline'))setRenaming(id)}});const props={files,orgSlug:'jane',renderIcon:()=>null};return <><input aria-label="Outside browser"/><output aria-label="File action">{action}</output><output aria-label="Drop destination">{drop}</output><div ref={root} style={{display:'flex',flexDirection:'column',height:700}} onDrop={event=>{event.preventDefault();const target=workspaceUploadTarget(event.target,files,'b');setDrop(target?target.id??'root':'blocked')}}><input aria-label="Browser search"/>{view==='icons'&&<ThumbnailSizeControl size={size} onChange={setSize}/>}<WorkspaceViewControls view={view} changeView={setView} browserRoot={root}/>{view==='icons'?<WorkspaceIconGrid {...props} thumbnailSize={size}/>:view==='gallery'?<WorkspaceGallery {...props} activeId={active} onSelect={id=>{if(track){const next=new URL(location.href);next.searchParams.set('active',id);history.pushState(null,'',next);dispatchEvent(new PopStateEvent('popstate'))}}} renderPreview={file=><p>Gallery content: {file.name}</p>}/>:view==='list'?<p>Detailed list content</p>:<WorkspaceFileBrowser {...props} systemFolder={params.has('packages')?packagesFolder:undefined} renamingId={renaming} onRenameDone={()=>setRenaming(null)} onCommitRename={async(id,name)=>{setAction('saved:'+id+':'+name);return true}} rootId={active==='root'?undefined:active??(params.has('nested')?'b':undefined)} selectionKey={track?active:undefined} onSelectionChange={track?(id)=>{const next=new URL(location.href);next.searchParams.set('active',id??'root');history.pushState(null,'',next);dispatchEvent(new PopStateEvent('popstate'))}:undefined} renderPreview={file=><p>Preview content: {file.name}</p>}/>}</div></>}createRoot(document.getElementById('root')).render(<App/>);`,
 			resolveDir: process.cwd(),
 			loader: 'tsx',
 		},
@@ -551,4 +551,136 @@ test('selecting a column item never scrolls the window', async ({ page }) => {
 		.poll(() => columns.evaluate((node) => node.scrollLeft))
 		.toBeGreaterThan(0)
 	expect(await page.evaluate(() => window.scrollY)).toBe(0)
+})
+
+test('each column separator resizes its own column, Option resizes all, double-click fits, and widths persist', async ({
+	page,
+}) => {
+	await page.setViewportSize({ width: 1200, height: 800 })
+	await page.goto('https://browser.test/')
+	await page.locator('[data-workspace-item="a"]').click()
+	const columns = page.locator('[data-file-column-browser] > nav')
+	const widths = () =>
+		columns.evaluateAll((navs) =>
+			navs.map((nav) => (nav as HTMLElement).offsetWidth),
+		)
+	await expect.poll(widths).toEqual([220, 220])
+	const root = page.getByRole('separator', {
+		name: 'Resize Workspace root column',
+	})
+	const assets = page.getByRole('separator', { name: 'Resize Assets column' })
+	await expect(root).toHaveAttribute('aria-valuenow', '220')
+	await expect(root).toHaveAttribute('aria-valuemin', '180')
+	await expect(root).toHaveAttribute('aria-valuemax', '480')
+	await expect(root).toHaveAttribute('aria-orientation', 'vertical')
+	await expect(root).toHaveCSS('cursor', 'col-resize')
+	const drag = async (separator: typeof root, by: number) => {
+		const box = (await separator.boundingBox())!
+		await page.mouse.move(box.x + 3, box.y + 100)
+		await page.mouse.down()
+		await page.mouse.move(box.x + 3 + by, box.y + 100, { steps: 4 })
+		await page.mouse.up()
+	}
+	// Dragging one divider resizes only the column before it.
+	await drag(root, 100)
+	await expect(root).toHaveAttribute('aria-valuenow', '320')
+	await expect.poll(widths).toEqual([320, 220])
+	await assets.press('ArrowRight')
+	await expect.poll(widths).toEqual([320, 236])
+	await root.press('ArrowLeft')
+	await expect(root).toHaveAttribute('aria-valuenow', '304')
+	await root.press('End')
+	await expect(root).toHaveAttribute('aria-valuenow', '480')
+	await root.press('Home')
+	await expect(root).toHaveAttribute('aria-valuenow', '180')
+	await expect.poll(widths).toEqual([180, 236])
+	// An Option-click without movement is not a resize.
+	await assets.click({ modifiers: ['Alt'] })
+	await expect.poll(widths).toEqual([180, 236])
+	// Arrow keys on the separator resize; they leave the selection alone.
+	await expect(page.locator('[data-workspace-item="a"]')).toHaveAttribute(
+		'aria-current',
+		'true',
+	)
+	// Option-drag resizes every column, and new columns open at that width.
+	await page.keyboard.down('Alt')
+	await drag(assets, 40)
+	await page.keyboard.up('Alt')
+	await expect.poll(widths).toEqual([276, 276])
+	await page.locator('[data-workspace-item="b"]').click()
+	await expect.poll(widths).toEqual([276, 276, 276])
+	await assets.press('Alt+ArrowLeft')
+	await expect.poll(widths).toEqual([260, 260, 260])
+	// Double-click fits the column to its longest name, within the limits.
+	await root.dblclick()
+	await expect.poll(widths).toEqual([180, 260, 260])
+	expect(
+		await columns
+			.first()
+			.locator('[data-browser-name]')
+			.evaluateAll((names) =>
+				names.every((name) => name.scrollWidth <= name.clientWidth),
+			),
+	).toBe(true)
+	await page.reload()
+	await expect.poll(widths).toEqual([180])
+	await page.locator('[data-workspace-item="a"]').click()
+	await page.locator('[data-workspace-item="b"]').click()
+	await expect.poll(widths).toEqual([180, 260, 260])
+})
+
+test('double-click widens a column until its longest name fits', async ({
+	page,
+}) => {
+	await page.setViewportSize({ width: 1200, height: 800 })
+	await page.goto('https://browser.test/?long')
+	const root = page.getByRole('separator', {
+		name: 'Resize Workspace root column',
+	})
+	const name = page
+		.locator('[data-workspace-item="long"] [data-browser-name]')
+		.first()
+	const truncated = () =>
+		name.evaluate((node) => node.scrollWidth > node.clientWidth)
+	expect(await truncated()).toBe(true)
+	await root.dblclick()
+	const width = Number(await root.getAttribute('aria-valuenow'))
+	expect(width).toBeGreaterThan(220)
+	expect(width).toBeLessThan(480)
+	expect(await truncated()).toBe(false)
+})
+
+test('narrow column separators stay within the screen and keep columns scrolling', async ({
+	page,
+}) => {
+	await page.setViewportSize({ width: 390, height: 700 })
+	await page.goto('https://browser.test/')
+	const separator = page.getByRole('separator', {
+		name: 'Resize Workspace root column',
+	})
+	await expect(separator).toHaveAttribute('aria-valuemax', '220')
+	await separator.press('End')
+	await expect(separator).toHaveAttribute('aria-valuenow', '220')
+	await separator.press('ArrowLeft')
+	await expect(separator).toHaveAttribute('aria-valuenow', '204')
+	const select = (id: string) =>
+		page
+			.locator(`[data-workspace-item="${id}"]`)
+			.first()
+			.evaluate((node: HTMLElement) => node.click())
+	await select('a')
+	await select('b')
+	await select('c')
+	await expect(
+		page.getByRole('region', { name: 'Preview Mark.png' }),
+	).toBeVisible()
+	const columns = page.getByLabel('Browse workspace columns')
+	await expect
+		.poll(() => columns.evaluate((node) => node.scrollLeft))
+		.toBeGreaterThan(0)
+	expect(
+		await page.evaluate(
+			() => document.documentElement.scrollWidth <= window.innerWidth,
+		),
+	).toBe(true)
 })

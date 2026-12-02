@@ -1,3 +1,4 @@
+import { isolateMemo } from '#worker/isolate-memo.ts'
 /**
  * Load isomorphic-git (and `@cloudflare/shell/git`'s `createGit`) from the
  * deferred additional module. Specifier must stay
@@ -18,9 +19,8 @@ export type IsomorphicGit = {
 	git: typeof import('isomorphic-git').default
 	http: typeof import('isomorphic-git/http/web').default
 	createGit: typeof import('@cloudflare/shell/git').createGit
+	Inflate: typeof import('pako').Inflate
 }
-
-let memo: Promise<IsomorphicGit> | null = null
 
 /**
  * isomorphic-git builds large lookup tables when its module evaluates. Every
@@ -33,12 +33,7 @@ let memo: Promise<IsomorphicGit> | null = null
  * pre-bundled additional module instead. Import this helper; never import
  * those packages on the startup path.
  */
-export function loadIsomorphicGit(): Promise<IsomorphicGit> {
-	memo ??= (
-		import('./node_modules/.kody-generated/isomorphic-git.mjs') as Promise<IsomorphicGit>
-	).catch((error: unknown) => {
-		memo = null
-		throw error
-	})
-	return memo
-}
+export const loadIsomorphicGit: () => Promise<IsomorphicGit> = isolateMemo(
+	() =>
+		import('./node_modules/.kody-generated/isomorphic-git.mjs') as Promise<IsomorphicGit>,
+)

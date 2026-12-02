@@ -241,6 +241,30 @@ export function createDatabase(
 							if (writeLeaseDb.supportsDeletingAtQuery(query)) {
 								return writeLeaseDb.deletingAtFirstResult() as T
 							}
+							if (
+								query.startsWith('UPDATE entity_sources') &&
+								query.includes('RETURNING publish_attempt_seq')
+							) {
+								const existing = selectOne(
+									'entity_sources',
+									(row) =>
+										row['id'] === params[0] &&
+										row['user_id'] === params[1] &&
+										row['deleted_at'] == null,
+								)
+								if (!existing) return null
+								const publishAttemptSeq =
+									Number(existing['publish_attempt_seq'] ?? 0) + 1
+								upsert(
+									'entity_sources',
+									(row) =>
+										row['id'] === params[0] && row['user_id'] === params[1],
+									{ ...existing, publish_attempt_seq: publishAttemptSeq },
+								)
+								return {
+									publish_attempt_seq: publishAttemptSeq,
+								} as T
+							}
 							if (query.includes('SELECT 1 AS ok FROM orgs')) {
 								return null
 							}
@@ -815,7 +839,7 @@ export function createDatabase(
 								return { meta: { changes: 1, last_row_id: 0 } }
 							}
 							const entitySourceUpdate =
-								/^UPDATE entity_sources\s+SET ([\s\S]+?)\s+WHERE id = \? AND user_id = \?( AND published_commit = \?)?/.exec(
+								/^UPDATE entity_sources\s+SET ([\s\S]+?)\s+WHERE id = \? AND user_id = \?([\s\S]*)$/.exec(
 									query,
 								)
 							if (entitySourceUpdate?.[1]) {
@@ -824,16 +848,35 @@ export function createDatabase(
 									.map((assignment) => assignment.replace(/=\s*\?/, '').trim())
 								const id = params[columns.length]
 								const userId = params[columns.length + 1]
-								const expectedPublishedCommit = entitySourceUpdate[2]
-									? params[columns.length + 2]
-									: undefined
+								const where = entitySourceUpdate[2] ?? ''
+								let conditionIndex = columns.length + 2
+								const expectedPublishedCommit =
+									/\bAND published_commit\s+(?:=|IS)\s+\?/.test(where)
+										? params[conditionIndex++]
+										: undefined
+								const expectedPublishedAttempt =
+									/\bAND published_attempt = \?/.test(where)
+										? params[conditionIndex++]
+										: undefined
+								const maximumPublishedAttempt =
+									/\bAND published_attempt < \?/.test(where)
+										? params[conditionIndex++]
+										: undefined
 								const existing = selectOne(
 									'entity_sources',
 									(row) =>
 										row['id'] === id &&
 										row['user_id'] === userId &&
+										(!where.includes('deleted_at IS NULL') ||
+											row['deleted_at'] == null) &&
 										(expectedPublishedCommit === undefined ||
-											row['published_commit'] === expectedPublishedCommit),
+											row['published_commit'] === expectedPublishedCommit) &&
+										(expectedPublishedAttempt === undefined ||
+											Number(row['published_attempt'] ?? 0) ===
+												Number(expectedPublishedAttempt)) &&
+										(maximumPublishedAttempt === undefined ||
+											Number(row['published_attempt'] ?? 0) <
+												Number(maximumPublishedAttempt)),
 								)
 								if (!existing) {
 									return { meta: { changes: 0, last_row_id: 0 } }

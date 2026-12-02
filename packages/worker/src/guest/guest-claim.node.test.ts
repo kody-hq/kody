@@ -5,13 +5,22 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	createGuestAccount,
+	guestClaimReservationStaleWindowMs,
 	readClaimedGuestOrgForSlug,
 	readGuestAccountByPerson,
+	reserveGuestClaim,
 } from './guest-accounts.ts'
-import { guestClaimDonePath } from './guest-claim.ts'
+import {
+	convertGuestInPlace,
+	guestClaimDonePath,
+	mergeGuestIntoAccount,
+} from './guest-claim.ts'
 import { recordSystemEmailSends } from '#worker/email/system-email-sends.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
-import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import {
+	consoleError,
+	consoleWarn,
+} from '#worker/test-support/console-spies.ts'
 import {
 	describeClaimCodeDelivery,
 	finishGuestClaim,
@@ -29,11 +38,17 @@ const sendGatedTransactionalEmail = vi.hoisted(() =>
 )
 const runtime = vi.hoisted(() => ({ nonProduction: true }))
 const maybeGrantSignupWelcomeCredits = vi.hoisted(() => vi.fn(async () => {}))
+const scheduleFounderWelcomeEmail = vi.hoisted(() => vi.fn())
+const runOrgResourceTransfer = vi.hoisted(() => vi.fn())
+vi.mock('#worker/org-transfer/apply.ts', () => ({ runOrgResourceTransfer }))
 vi.mock('#worker/email/transactional-send-policy.ts', () => ({
 	sendGatedTransactionalEmail,
 }))
 vi.mock('#worker/billing/signup-welcome-credits.ts', () => ({
 	maybeGrantSignupWelcomeCredits,
+}))
+vi.mock('#app/founder-welcome-email.ts', () => ({
+	scheduleFounderWelcomeEmail,
 }))
 vi.mock('#app/deployment-env.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof DeploymentEnv>()),
@@ -128,6 +143,232 @@ test('agent-led claim emails a code, then converts the guest in place keeping th
 			personId: 'someone-else',
 		}),
 	).toBeNull()
+})
+
+test('racing in-place claims only convert the guest and schedule one welcome email', async () => {
+	const { sqlite, db, env, guest, created } = await setup()
+	const originalBatch = db.batch.bind(db)
+	let batchCalls = 0
+	let firstBatchEntered!: () => void
+	let releaseBatches!: () => void
+	const firstBatch = new Promise<void>((resolve) => {
+		firstBatchEntered = resolve
+	})
+	const batchGate = new Promise<void>((resolve) => {
+		releaseBatches = resolve
+	})
+	db.batch = async (statements) => {
+		batchCalls++
+		if (batchCalls === 1) firstBatchEntered()
+		await batchGate
+		return await originalBatch(statements)
+	}
+	scheduleFounderWelcomeEmail.mockClear()
+	maybeGrantSignupWelcomeCredits.mockClear()
+
+	const firstClaim = convertGuestInPlace({
+		env,
+		guest,
+		email: 'first@example.test',
+		username: 'first-claimer',
+		now: start,
+	})
+	await firstBatch
+	await expect(
+		convertGuestInPlace({
+			env,
+			guest,
+			email: 'second@example.test',
+			username: 'second-claimer',
+			now: start,
+		}),
+	).rejects.toMatchObject({
+		code: 'already_claimed',
+		message: 'This guest account was already claimed.',
+	})
+	releaseBatches()
+
+	await expect(firstClaim).resolves.toMatchObject({ username: 'first-claimer' })
+	expect(batchCalls).toBe(1)
+	expect(
+		sqlite
+			.prepare('SELECT username FROM users WHERE stable_user_id = ?')
+			.get(created.personId),
+	).toEqual({ username: 'first-claimer' })
+	expect(
+		sqlite
+			.prepare('SELECT slug FROM orgs WHERE id = ?')
+			.get(created.personalOrgId),
+	).toEqual({ slug: 'first-claimer' })
+	expect(
+		sqlite
+			.prepare('SELECT handle FROM handles WHERE org_id = ?')
+			.all(created.personalOrgId),
+	).toEqual([{ handle: 'first-claimer' }])
+	expect(scheduleFounderWelcomeEmail).toHaveBeenCalledTimes(1)
+	expect(maybeGrantSignupWelcomeCredits).toHaveBeenCalledTimes(1)
+})
+
+test('a concurrent merge loses its reservation without transferring resources', async () => {
+	const { sqlite, db, env, guest, created } = await setup()
+	runOrgResourceTransfer.mockClear()
+	expect(
+		await reserveGuestClaim(db, {
+			personId: guest.personId,
+			attemptId: 'first-merge',
+			now: start.toISOString(),
+			staleBefore: new Date(
+				start.getTime() - guestClaimReservationStaleWindowMs,
+			).toISOString(),
+		}),
+	).toBe(true)
+	await expect(
+		mergeGuestIntoAccount({
+			env,
+			guest,
+			target: {
+				dbUserId: 2,
+				personId: 'target-person',
+				personalOrgId: 'target-org',
+				username: 'target',
+				email: 'target@example.test',
+			},
+			baseUrl: 'https://kody.test',
+			now: start,
+		}),
+	).rejects.toMatchObject({ code: 'already_claimed' })
+	expect(runOrgResourceTransfer).not.toHaveBeenCalled()
+	expect(
+		sqlite
+			.prepare('SELECT username FROM users WHERE stable_user_id = ?')
+			.get(created.personId),
+	).toEqual({ username: created.username })
+	expect(
+		(await readGuestAccountByPerson(db, guest.personId))?.claimedAt,
+	).toBeNull()
+})
+
+test('a merge stops before the next step after its reservation is taken over', async () => {
+	const { sqlite, db, env, guest, created } = await setup()
+	const originalBatch = db.batch.bind(db)
+	let batchCalls = 0
+	db.batch = async (statements) => {
+		batchCalls++
+		return await originalBatch(statements)
+	}
+	runOrgResourceTransfer.mockReset().mockImplementationOnce(async () => {
+		await db
+			.prepare(
+				`UPDATE guest_accounts SET claim_attempt_id = ?, claim_attempt_at = ?
+				 WHERE person_id = ? AND claimed_at IS NULL`,
+			)
+			.bind('replacement-attempt', new Date().toISOString(), guest.personId)
+			.run()
+		return { outcome: 'completed', leftovers: {} }
+	})
+
+	await expect(
+		mergeGuestIntoAccount({
+			env,
+			guest,
+			target: {
+				dbUserId: 2,
+				personId: 'target-person',
+				personalOrgId: 'target-org',
+				username: 'target',
+				email: 'target@example.test',
+			},
+			baseUrl: 'https://kody.test',
+			now: start,
+		}),
+	).rejects.toMatchObject({
+		code: 'already_claimed',
+		message: 'This guest account was already claimed.',
+	})
+	expect(runOrgResourceTransfer).toHaveBeenCalledTimes(1)
+	expect(batchCalls).toBe(0)
+	expect(
+		sqlite
+			.prepare('SELECT username FROM users WHERE stable_user_id = ?')
+			.get(created.personId),
+	).toEqual({ username: created.username })
+	expect(
+		sqlite
+			.prepare(
+				'SELECT claim_attempt_id FROM guest_accounts WHERE person_id = ?',
+			)
+			.get(guest.personId),
+	).toEqual({ claim_attempt_id: 'replacement-attempt' })
+})
+
+test('a merge reservation prevents a concurrent in-place conversion', async () => {
+	const { sqlite, db, env, guest, created } = await setup()
+	expect(
+		await reserveGuestClaim(db, {
+			personId: guest.personId,
+			attemptId: 'first-merge',
+			now: start.toISOString(),
+			staleBefore: new Date(
+				start.getTime() - guestClaimReservationStaleWindowMs,
+			).toISOString(),
+		}),
+	).toBe(true)
+	await expect(
+		convertGuestInPlace({
+			env,
+			guest,
+			email: 'second@example.test',
+			username: 'second-claimer',
+			now: start,
+		}),
+	).rejects.toMatchObject({ code: 'already_claimed' })
+	expect(
+		sqlite
+			.prepare('SELECT username FROM users WHERE stable_user_id = ?')
+			.get(created.personId),
+	).toEqual({ username: created.username })
+})
+
+test('a failed merge transfer releases its reservation so the guest can retry', async () => {
+	const { sqlite, env, guest } = await setup()
+	consoleError.mockImplementation(() => {})
+	runOrgResourceTransfer.mockReset().mockResolvedValue({
+		outcome: 'failed',
+		failure: { failed_step: 'test' },
+		refusals: [],
+	})
+	await expect(
+		mergeGuestIntoAccount({
+			env,
+			guest,
+			target: {
+				dbUserId: 2,
+				personId: 'target-person',
+				personalOrgId: 'target-org',
+				username: 'target',
+				email: 'target@example.test',
+			},
+			baseUrl: 'https://kody.test',
+			now: start,
+		}),
+	).rejects.toMatchObject({ code: 'merge_blocked' })
+	expect(
+		sqlite
+			.prepare(
+				'SELECT claim_attempt_id FROM guest_accounts WHERE person_id = ?',
+			)
+			.get(guest.personId),
+	).toEqual({ claim_attempt_id: null })
+	await expect(
+		convertGuestInPlace({
+			env,
+			guest,
+			email: 'retry@example.test',
+			username: 'retry-claimer',
+			now: start,
+		}),
+	).resolves.toMatchObject({ username: 'retry-claimer' })
+	consoleError.mockRestore()
 })
 
 test('claim codes stop working after too many wrong tries or once expired', async () => {

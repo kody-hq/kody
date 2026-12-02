@@ -106,9 +106,10 @@ longer typechecks. Hook Node processes, `tools/run-nx.ts`, and
 `NODE_OPTIONS` already sets `--max-old-space-size`, so Cloud Agent VMs do not
 OOM at Node's default ~2GB limit during pre-push typecheck or parallel
 `validate` (#4114, #4531). Non-docs pushes run typecheck, Knip and related
-node-unit and workers-unit tests, chosen from which modules each test loaded in
-the newest Validate run (needs an authenticated `gh`; otherwise
-`vitest related --run`). See [checks](./setup/checks.md). Global
+node-unit and workers-unit tests for the paths changed since the last push,
+chosen from which modules each test loaded in a recent Validate run (needs an
+authenticated `gh`; otherwise `vitest related --run`) and capped per project,
+with the rest left to CI. See [checks](./setup/checks.md). Global
 configuration/setup/migration inputs or unreadable paths fall back to full
 `npm run test:push`; only full suites record test provenance. Existing
 validate-recorded Knip/test tree skips remain. See [checks](./setup/checks.md)

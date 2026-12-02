@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../../components/button.tsx'
 import { publicAsset } from '../../public-assets.ts'
 import { useCallback, useRef, useState } from 'react'
 import { SiteLink } from '../../components/site-link.tsx'
@@ -18,9 +19,12 @@ const initialBrief: Brief = {
 	deadline: 'October 28',
 	copy: 'A product page for the new collection.',
 }
+const recordLimit = 4
+
 export function AppsFeature() {
 	const [draft, setDraft] = useState({ ...initialBrief })
 	const [records, setRecords] = useState<Brief[]>([{ ...initialBrief }])
+	const [showAllRecords, setShowAllRecords] = useState(false)
 	const [view, setView] = useState<'form' | 'records' | 'detail'>('form')
 	const [opened, setOpened] = useState<Brief | undefined>()
 	const [saved, setSaved] = useState(false)
@@ -75,7 +79,9 @@ export function AppsFeature() {
 		setView('form')
 	}
 	function recordList() {
-		return records.map((record) => (
+		const visible = showAllRecords ? records : records.slice(0, recordLimit)
+		const rows = visible.map((record) => (
+			// oxlint-disable-next-line kody-custom/prefer-shared-button -- saved brief row hit target
 			<button
 				key={record.id}
 				className="ia-record"
@@ -95,6 +101,21 @@ export function AppsFeature() {
 				<span>Open brief ↗</span>
 			</button>
 		))
+		if (records.length <= recordLimit) return rows
+		return (
+			<>
+				{rows}
+				<Button
+					type="button"
+					size="xs"
+					variant="ghost"
+					aria-expanded={showAllRecords}
+					onClick={() => setShowAllRecords((value) => !value)}
+				>
+					{showAllRecords ? 'Show fewer' : `Show all (${records.length})`}
+				</Button>
+			</>
+		)
 	}
 	return (
 		<div className="study apps">
@@ -162,26 +183,28 @@ export function AppsFeature() {
 									{saved ? 'Saved in this demo' : 'Example brief'}
 								</p>
 								<div className="pw-apx-actions">
-									<button
+									<Button
+										size="sm"
+										variant="secondary"
 										type="button"
-										className="run"
 										onClick={() => {
 											setView('form')
 											setPromptShot((value) => value + 1)
 										}}
 									>
 										Edit brief
-									</button>
-									<button
+									</Button>
+									<Button
+										size="sm"
+										variant="secondary"
 										type="button"
-										className="run"
 										onClick={() => {
 											setPromptShot((value) => value + 1)
 											newBrief()
 										}}
 									>
 										New brief
-									</button>
+									</Button>
 								</div>
 							</div>
 						)}
@@ -213,7 +236,7 @@ export function AppsFeature() {
 					<div className="ia-return-scene">
 						<AppsReturnScene records={records} openedId={opened?.id} />
 						<p className="visually-hidden">
-							{`Tomorrow, ${records.map((record) => record.name).join(', ')} ${records.length === 1 ? 'is' : 'are'} still saved, and ${tomorrowBrief.name} was added.`}
+							{`Tomorrow, ${records.length === 1 ? `${records[0]!.name} is` : `${records.length} briefs are`} still saved, and ${tomorrowBrief.name} was added.`}
 						</p>
 						<div className="ia-saved-head">
 							<h3>Saved briefs</h3>
@@ -233,9 +256,10 @@ export function AppsFeature() {
 								</p>
 								<p>{opened.copy}</p>
 								<div className="ia-record-actions">
-									<button
+									<Button
+										size="sm"
+										variant="secondary"
 										type="button"
-										className="run"
 										onClick={() => {
 											if (opened) {
 												setDraft({ ...opened })
@@ -245,7 +269,7 @@ export function AppsFeature() {
 										}}
 									>
 										Edit this brief
-									</button>
+									</Button>
 									<SiteLink href="#intake-demo">Go to intake form ↑</SiteLink>
 								</div>
 							</div>

@@ -78,6 +78,33 @@ export type ServicePaths = {
 	workingDir: string
 }
 
+/**
+ * Present once Kody refused this context for good (revoked or deleted). The
+ * daemon, `kody context revoke|delete`, and any signed call Kody rejects that
+ * way write it; name lookups and per-context commands skip such contexts.
+ */
+function contextStoppedPath(apiUrl: string, ecid: string) {
+	return join(contextDir(apiUrl, ecid), 'stopped.json')
+}
+
+export function markContextGoneForGood(
+	apiUrl: string,
+	ecid: string,
+	reason: 'revoked' | 'deleted',
+) {
+	writeJson(contextStoppedPath(apiUrl, ecid), {
+		reason:
+			reason === 'revoked'
+				? 'Kody revoked this context'
+				: 'Kody no longer knows this context (deleted)',
+		at: new Date().toISOString(),
+	})
+}
+
+export function isContextGoneForGood(apiUrl: string, ecid: string) {
+	return existsSync(contextStoppedPath(apiUrl, ecid))
+}
+
 export function servicePaths(input: {
 	apiUrl: string
 	ecid: string
@@ -108,7 +135,7 @@ export function servicePaths(input: {
 						),
 		logPath: join(dir, 'daemon.log'),
 		statePath: join(dir, 'daemon.json'),
-		stoppedPath: join(dir, 'stopped.json'),
+		stoppedPath: contextStoppedPath(input.apiUrl, input.ecid),
 		stopRequestedPath: join(dir, 'stop-requested.json'),
 		workingDir: dir,
 	}
@@ -154,7 +181,6 @@ export type UnitInput = {
 	apiUrl: string
 	program: DaemonProgram
 	paths: ServicePaths
-	maxConcurrent?: number
 	env?: NodeJS.ProcessEnv
 	platform?: NodeJS.Platform
 	/** `kody daemon env` variables plus hand-added ones kept from the old file. */
@@ -171,9 +197,6 @@ function daemonArgs(input: UnitInput) {
 		input.ecid,
 		'--api-url',
 		input.apiUrl,
-		...(input.maxConcurrent === undefined
-			? []
-			: ['--max-concurrent', String(input.maxConcurrent)]),
 	]
 }
 
@@ -313,7 +336,7 @@ ${Object.entries(env)
 	<key>ExitTimeOut</key>
 	<integer>90</integer>
 	<key>ProcessType</key>
-	<string>Background</string>
+	<string>Interactive</string>
 	<key>StandardOutPath</key>
 	<string>${xml(input.paths.logPath)}</string>
 	<key>StandardErrorPath</key>

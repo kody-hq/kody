@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { useState } from 'react'
 import { KodyMark } from '../components/kody-mark.tsx'
 import { SiteLink } from '../components/site-link.tsx'
@@ -69,7 +70,9 @@ export function BusinessRoute() {
 							role="group"
 							aria-label="Choose a workflow"
 						>
-							<button
+							<Button
+								size="sm"
+								variant={current === 'invoices' ? 'primary' : 'secondary'}
 								data-example="invoices"
 								type="button"
 								aria-pressed={current === 'invoices' ? 'true' : 'false'}
@@ -78,8 +81,10 @@ export function BusinessRoute() {
 								}}
 							>
 								Monthly invoicing
-							</button>
-							<button
+							</Button>
+							<Button
+								size="sm"
+								variant={current === 'audit' ? 'primary' : 'secondary'}
 								data-example="audit"
 								type="button"
 								aria-pressed={current === 'audit' ? 'true' : 'false'}
@@ -88,8 +93,10 @@ export function BusinessRoute() {
 								}}
 							>
 								Nightly audits
-							</button>
-							<button
+							</Button>
+							<Button
+								size="sm"
+								variant={current === 'onboarding' ? 'primary' : 'secondary'}
 								data-example="onboarding"
 								type="button"
 								aria-pressed={current === 'onboarding' ? 'true' : 'false'}
@@ -98,7 +105,7 @@ export function BusinessRoute() {
 								}}
 							>
 								Client onboarding
-							</button>
+							</Button>
 						</div>
 						<div className="app">
 							<aside className="studio">
@@ -150,6 +157,7 @@ export function BusinessRoute() {
 												role="group"
 												aria-label="Client interface"
 											>
+												{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- segmented tab inside the illustrated client app */}
 												<button
 													data-mode="app"
 													type="button"
@@ -160,6 +168,7 @@ export function BusinessRoute() {
 												>
 													App
 												</button>
+												{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- segmented tab inside the illustrated client app */}
 												<button
 													data-mode="agent"
 													type="button"

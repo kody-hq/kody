@@ -1,21 +1,20 @@
 /** @jsxImportSource @emotion/react */
+import { Stack } from '../components/layout.tsx'
 import { SkillMetricsPanel } from './skill-metrics.tsx'
 import type { SkillMetrics } from '#universal/skill-metrics.ts'
 import { EntityExplainer, resolveEntityExplainer } from './entity-explainer.tsx'
 import { WorkspaceCharts } from './workspace-charts.tsx'
-import type {
-	WorkspaceRunCharts,
-	WorkspaceBilling,
-} from '#universal/workspace-charts.ts'
+import { WorkspaceRunLocations } from './workspace-run-locations.tsx'
+import type { WorkspaceBilling } from '#universal/workspace-charts.ts'
 import type { CSSObject } from '@emotion/react'
 import type {
-	AccountActivityRunListItem,
-	AccountActivitySummary,
-} from '#app/account-activity-data.ts'
-import type { AccountJobListItem } from '#app/account-jobs-data.ts'
+	OverviewRunHistory,
+	OverviewUpcomingJob,
+} from '#app/workspace-overview-data.ts'
 import type { PublicProfilePackageItem } from '#universal/community-public-types.ts'
 import { AccountManagementShell } from './account-management-components.tsx'
 import { SiteLink } from '../components/site-link.tsx'
+import { Button } from '../components/button.tsx'
 import { RunHistoryAccessNotice } from '../components/run-history-access-notice.tsx'
 import { formatTimestamp } from '../components/local-timestamp.tsx'
 import { renderIcon } from '../components/icon.tsx'
@@ -31,23 +30,35 @@ import {
 	dashboardLinkCss,
 	dashboardIconCss,
 } from './workspace-dashboard-styles.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 
 type OverviewData = {
-	skillMetrics: SkillMetrics
 	/** Null when the viewer lacks org-wide job:read. */
-	runHistory: {
-		charts: WorkspaceRunCharts
-		summary: AccountActivitySummary
-		runs: Array<AccountActivityRunListItem>
-	} | null
-	billing: WorkspaceBilling | null
+	runHistory: OverviewRunHistory | null
 	slug: string
 	repositories: Array<PublicProfilePackageItem>
-	upcomingJobs: Array<AccountJobListItem>
+	upcomingJobs: Array<OverviewUpcomingJob>
 }
 
-export function WorkspaceOverview({ data }: { data: OverviewData }) {
+/**
+ * Render the core overview without waiting for billing or skills data.
+ * Undefined means the card has no data yet; `cardErrors` carries retry
+ * actions. A null billing result omits billing content.
+ */
+export function WorkspaceOverview({
+	data,
+	billing,
+	skillMetrics,
+	cardErrors,
+}: {
+	data: OverviewData
+	billing: WorkspaceBilling | null | undefined
+	skillMetrics: SkillMetrics | undefined
+	cardErrors?: {
+		billing?: { retry: () => void }
+		skills?: { retry: () => void }
+	}
+}) {
 	const explainer = resolveEntityExplainer('overview')
 	const base = `/@${encodeURIComponent(data.slug)}/-`
 	const activity = `${base}/activity?view=recent&status=all&triage=all`
@@ -59,14 +70,14 @@ export function WorkspaceOverview({ data }: { data: OverviewData }) {
 				data-workspace-overview
 				data-testid="workspace-dashboard"
 			>
-				<div css={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+				<div css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}>
 					<h1 css={{ margin: 0, fontSize: '1.5rem', lineHeight: 1.3 }}>
 						Overview
 					</h1>
 					{explainer ? <EntityExplainer copy={explainer} /> : null}
 				</div>
 				{runHistory ? (
-					<section aria-labelledby="execution-summary">
+					<Stack as="section" gap="md" aria-labelledby="execution-summary">
 						<h2 id="execution-summary" css={headingCss}>
 							Executions <span css={mutedCss}>Last 7 days</span>
 						</h2>
@@ -128,16 +139,25 @@ export function WorkspaceOverview({ data }: { data: OverviewData }) {
 								</SiteLink>
 							))}
 						</div>
-					</section>
+					</Stack>
 				) : (
 					<RunHistoryAccessNotice orgSlug={data.slug} />
 				)}
 
+				{cardErrors?.billing ? (
+					<OverviewCardError label="Billing" retry={cardErrors.billing.retry} />
+				) : null}
 				<WorkspaceCharts
 					charts={runHistory?.charts ?? null}
-					billing={data.billing}
+					billing={billing ?? null}
 					base={base}
 				/>
+				{runHistory ? (
+					<WorkspaceRunLocations
+						locations={runHistory.locations}
+						orgSlug={data.slug}
+					/>
+				) : null}
 				<div css={columnsCss}>
 					<div css={stackCss}>
 						<section css={panelCss} aria-labelledby="recent-repositories">
@@ -161,7 +181,9 @@ export function WorkspaceOverview({ data }: { data: OverviewData }) {
 													{renderIcon('box', { size: '1.2rem' })}
 												</span>
 												<span css={copyCss}>
-													<strong css={nameCss}>{repo.name}</strong>
+													<strong css={nameCss} title={repo.name}>
+														{repo.name}
+													</strong>
 													<span css={mutedCss}>
 														Updated {formatTimestamp(repo.updatedAt)}
 													</span>
@@ -204,7 +226,9 @@ export function WorkspaceOverview({ data }: { data: OverviewData }) {
 												css={rowCss}
 											>
 												<span css={copyCss}>
-													<strong css={nameCss}>{runDisplayName(run)}</strong>
+													<strong css={nameCss} title={runDisplayName(run)}>
+														{runDisplayName(run)}
+													</strong>
 													<span css={mutedCss}>
 														{formatTimestamp(run.startedAt)}
 													</span>
@@ -236,11 +260,22 @@ export function WorkspaceOverview({ data }: { data: OverviewData }) {
 							},
 						}}
 					>
-						<SkillMetricsPanel
-							metrics={data.skillMetrics}
-							href={`${base}/skills`}
-							compact
-						/>
+						{skillMetrics ? (
+							<SkillMetricsPanel
+								metrics={skillMetrics}
+								href={`${base}/skills`}
+								compact
+							/>
+						) : cardErrors?.skills ? (
+							<OverviewCardError
+								label="Skill reads"
+								retry={cardErrors.skills.retry}
+							/>
+						) : (
+							<section css={panelCss} aria-label="Skill reads" aria-busy="true">
+								<p css={emptyCss}>Loading skill reads…</p>
+							</section>
+						)}
 						<section css={panelCss} aria-labelledby="upcoming-jobs">
 							<div css={panelHeaderCss}>
 								<h2 id="upcoming-jobs" css={headingCss}>
@@ -259,7 +294,9 @@ export function WorkspaceOverview({ data }: { data: OverviewData }) {
 												css={rowCss}
 											>
 												<span css={copyCss}>
-													<strong css={nameCss}>{job.name}</strong>
+													<strong css={nameCss} title={job.name}>
+														{job.name}
+													</strong>
 													<span css={mutedCss}>
 														{job.dueNow
 															? 'Due now'
@@ -284,7 +321,7 @@ export function WorkspaceOverview({ data }: { data: OverviewData }) {
 
 const dashboardCss: CSSObject = {
 	display: 'grid',
-	gap: '1.25rem',
+	gap: spacing.lg,
 	'& a:focus-visible': {
 		outline: `2px solid ${colors.primary}`,
 		outlineOffset: 3,
@@ -294,10 +331,10 @@ const columnsCss: CSSObject = {
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1.6fr) minmax(16rem, 1fr)',
 	alignItems: 'start',
-	gap: '1.25rem',
+	gap: spacing.lg,
 	'@media (max-width: 1100px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
 }
-const stackCss: CSSObject = { display: 'grid', gap: '1.25rem', minWidth: 0 }
+const stackCss: CSSObject = { display: 'grid', gap: spacing.lg, minWidth: 0 }
 const headingCss: CSSObject = {
 	...dashboardHeadingCss,
 	flexWrap: 'wrap',
@@ -314,27 +351,26 @@ const hintCss: CSSObject = {
 const summaryCss: CSSObject = {
 	display: 'grid',
 	gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 16rem), 1fr))',
-	gap: '0.75rem',
-	marginTop: '0.75rem',
+	gap: spacing.md,
 	'@media (max-width: 600px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
 }
 const metricCopyCss: CSSObject = {
 	display: 'grid',
-	gap: '0.35rem',
+	gap: spacing.xs,
 	minWidth: 0,
 }
 const metricCss: CSSObject = {
 	...dashboardPanelCss,
 	display: 'flex',
 	alignItems: 'center',
-	gap: '1rem',
-	padding: '1.25rem',
+	gap: spacing.md,
+	padding: spacing.lg,
 	color: colors.text,
 	textDecoration: 'none',
 	'&:hover': {
 		borderColor: `color-mix(in srgb, ${colors.primary} 20%, transparent)`,
 	},
-	'@media (max-width: 600px)': { padding: '1rem', gap: '0.75rem' },
+	'@media (max-width: 600px)': { padding: spacing.md, gap: spacing.md },
 }
 const panelCss = dashboardPanelCss
 const panelHeaderCss = dashboardHeaderCss
@@ -347,24 +383,30 @@ const listCss: CSSObject = {
 }
 const rowCss: CSSObject = {
 	display: 'flex',
-	gap: '0.75rem',
+	gap: spacing.md,
 	alignItems: 'center',
-	padding: '1rem 1.25rem',
+	padding: `${spacing.md} ${spacing.lg}`,
 	color: colors.text,
 	textDecoration: 'none',
 	'&:hover': { background: colors.primarySoftest },
 }
 const copyCss: CSSObject = {
 	display: 'grid',
-	gap: '0.15rem',
+	gap: spacing.xs,
 	flex: 1,
 	minWidth: 0,
 	overflowWrap: 'anywhere',
 }
-const nameCss: CSSObject = { fontSize: '0.875rem', fontWeight: 600 }
+const nameCss: CSSObject = {
+	fontSize: '0.875rem',
+	fontWeight: 600,
+	overflow: 'hidden',
+	textOverflow: 'ellipsis',
+	whiteSpace: 'nowrap',
+}
 const iconCss = dashboardIconCss
 const statusCss: CSSObject = {
-	padding: '0.3rem 0.55rem',
+	padding: `${spacing.xs} ${spacing.sm}`,
 	borderRadius: '0.5rem',
 	fontSize: '0.8rem',
 	fontWeight: 550,
@@ -372,8 +414,27 @@ const statusCss: CSSObject = {
 }
 const emptyCss: CSSObject = {
 	margin: 0,
-	padding: '0.8rem',
+	padding: spacing.md,
 	fontSize: '0.875rem',
 	color: colors.textMuted,
-	'& p': { margin: '0 0 0.5rem' },
+	'& p': { margin: `0 0 ${spacing.sm}` },
+}
+
+function OverviewCardError({
+	label,
+	retry,
+}: {
+	label: string
+	retry: () => void
+}) {
+	return (
+		<section css={panelCss} aria-label={label} role="alert">
+			<p css={emptyCss}>
+				{label} could not load.{' '}
+				<Button type="button" variant="ghost" size="xs" onClick={retry}>
+					Try again
+				</Button>
+			</p>
+		</section>
+	)
 }

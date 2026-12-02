@@ -207,6 +207,11 @@ need their own looser policies to run author-authored code.
 
 ## Hosted package app origin isolation
 
+Production serves package apps on a separate domain from Kody's signed-in app.
+Start with [host routing](#package-app-host-routing), or see
+[open-link exchange and visit access](../use/app-fetch.md#link-exchange-and-visit-access)
+for agent browser visits.
+
 Hosted package apps execute author-supplied HTML, JS, and worker code. In
 production they run on per-user subdomains of the package-app domain
 (`https://{username}.kody.run/{leaf}/...`); confirmed non-production runtimes
@@ -307,8 +312,10 @@ only when the preferred base is claimable but taken; a substring-eligible
 reserved base skips to a random compact candidate because `support-2` still
 contains `support`.
 
-Dispatch lives in `packages/worker/src/app/package-app-origin.ts`, called first
-in the Worker `fetch` handler:
+### Package app host routing
+
+[`package-app-origin.ts`](../../packages/worker/src/app/package-app-origin.ts)
+dispatches hosted app requests by hostname and path:
 
 - **App origin, `/@{username}/packages/*`:** never executes package code.
   Anonymous visitors and signed-in outsiders stay on the app origin. A
@@ -426,10 +433,12 @@ code runs with publisher authority and bills the owning org (ADR 0095). The
 - **Receive-only** sockets never run app hooks. Inbound frames close with `1008`
   and `kody:ping` is answered by `setWebSocketAutoResponse`, so a stranger
   cannot run owner code, and keepalive pings never wake the Durable Object.
-- **Pin:** hooks for a public socket build only from its approved commit (a
-  mismatch closes it with `1012`), and an alarm rechecks the approved commit
-  every 5 minutes so republishing or turning off internet visibility drops open
-  public sockets.
+- **Pin:**
+  [public socket hooks build only from the socket's approved commit](../../packages/worker/src/package-runtime/realtime-session.ts).
+  The access alarm is scheduled to recheck it every minute and
+  [closes the socket with `1012` (`app-updated`)](../../packages/worker/src/package-runtime/realtime-session-anonymous.workers.test.ts)
+  if the app stops serving that approved commit, for example after visibility is
+  turned off or a new commit starts serving.
 - **Visitor context:** hooks get `visitor` (`null` when anonymous) and sessions
   carry `anonymous`, so app code cannot mistake a stranger for a member.
 - **Caps** (public sockets only, `anonymousRealtimeLimits`): 2,000 per app, 20
@@ -440,8 +449,52 @@ code runs with publisher authority and bills the owning org (ADR 0095). The
   is stored under its own key, so a busy socket does not rewrite every session's
   state.
 
-Team-org realtime (team-scoped sockets) is still not supported
-([#5067](https://github.com/kody-hq/kody/issues/5067)).
+### Member realtime re-authorization
+
+A member upgrade without a package-app visit session
+[gets `403`](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts).
+The Durable Object stores the person id, session `issuedAt` and cookie expiry,
+org handle and app slug, plus credential kind, token id, scopes, and profile
+chain for an `appOpenLink` visit. Member sockets close with `1008` in these
+cases:
+
+- `session-expired`: the access alarm
+  [closes an expired session](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts).
+  It targets the cookie's expiry, with a minimum scheduling delay of one second.
+  The
+  [app-message handlers](../../packages/worker/src/package-runtime/realtime-session.ts)
+  check expiry before sending a message or passing an inbound message to the
+  app.
+- `signed-out`:
+  [app logout](../../packages/worker/src/app/package-app-oauth-host-auth.ts)
+  clears the cookie and makes a best-effort request to
+  [close the sockets opened by that visit session](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts).
+  If closing fails, the socket can remain open until the cookie expires.
+- `access-revoked`: the
+  [next recheck that detects lost access](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts)
+  closes the socket. The one-minute alarm uses
+  [`checkPackageAppVisitSession`](../../packages/worker/src/app/package-app-visit-authorization.ts),
+  which calls the same `authorizePackageAppVisitorForOrg` used for HTTP visits.
+  [If the check throws](../../packages/worker/src/package-runtime/realtime-session.ts),
+  the alarm logs the error and retries on a later alarm rather than closing the
+  socket based on that error.
+
+Realtime serves apps a team org owns the same way. The upgrade goes through the
+HTTP serving path, so the visitor is resolved and authorized against the owning
+org exactly as for a page load, and a visitor HTTP would refuse gets no socket.
+Hooks run as the app's
+[runs-as person](../../packages/worker/src/package-runtime/package-app-authority.ts)
+in the owning org, checked live. When the app has nobody to run as (no chosen
+person and no known publisher, or that person left the org or is suspended),
+[the hook is refused](../../packages/worker/src/package-runtime/realtime-session.workers.test.ts)
+instead of running as anyone else. A team-org hook serves every socket, so the
+visit it carries
+[names no visitor](../../packages/worker/src/package-runtime/realtime-session.node.test.ts):
+the runs-as person's identity, storage and consent are never handed to whoever
+sent the frame. Public sockets keep the approved-commit pin and the anonymous
+caps for team-org apps too.
+
+### Redirects and origin configuration
 
 - **No redirect cycle:** the app origin only ever redirects _to_ a package-app
   subdomain, the apex only redirects to a subdomain or the app origin, and a
@@ -521,7 +574,10 @@ Deploy health checks hit the origin at `APP_BASE_URL/health` when that var is
 set, and fall back to the workers.dev URL from `wrangler deploy` output.
 Platform and runtime health checks always use the workers.dev URL
 (`/__platform/health`, `/__runtime/health`). Those exact probe paths stay
-reachable on any host; every other workers.dev path in production is `404`.
+reachable on any host; every other workers.dev path that reaches a Worker in
+production is `404`. Public static files that Cloudflare serves before the
+Worker runs (`/favicon.svg`, `/fonts/…`, `/images/…`, hashed `/assets/…`
+bundles) answer on any host; they carry no user data and set no cookies.
 
 ## Auth rate limiting
 
@@ -912,7 +968,8 @@ change to these decisions here so future agents do not relitigate them.
   cache (`packages/worker/src/identity/background-mcp-user.ts`), so a triggered
   run that calls a site-admin capability also re-reads the role for the person
   it acts for from D1, and every such call writes an `admin` audit row naming
-  the trigger type and id. See
+  the trigger type and id. A package app's site-admin call is checked the same
+  way against its publisher's live role (ADR 0104). See
   [Site-admin capabilities from triggered runs](./architecture/authorization.md#site-admin-capabilities-from-triggered-runs).
 - **Package inbound webhook replay protection is opt-in.** HMAC over the raw
   body without a `replay` declaration does not bind a timestamp or delivery id,

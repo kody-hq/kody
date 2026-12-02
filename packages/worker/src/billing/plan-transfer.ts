@@ -1218,7 +1218,7 @@ export async function advancePlanTransfer(input: {
 		const code = errorCode(error)
 		console.error('billing_plan_transfer_step_failed', {
 			transferId: row.id,
-			code,
+			code: errorCode(error),
 		})
 		await releaseLease(db, row.id, leaseExpiresAt, 'needs_retry', code, now)
 		return await readPlanTransfer(db, row.id)

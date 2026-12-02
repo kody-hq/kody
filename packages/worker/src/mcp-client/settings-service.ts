@@ -26,6 +26,7 @@ import {
 	resolveMcpClientMetadataUrl,
 } from './client-id-metadata.ts'
 import { createMcpClientHubClient } from './hub-client.ts'
+import { isIntegrationNameTaken } from '#worker/integrations/repo.ts'
 import {
 	allowedPackagesAuditChange,
 	credentialAuditActions,
@@ -54,6 +55,7 @@ import {
 	listMcpServerSettingRows,
 	updateMcpServerSettingLastErrorRow,
 	updateMcpServerSettingRow,
+	renameMcpServerSettingRow,
 	updateMcpServerSettingUsageRow,
 } from './settings-repo.ts'
 import type {
@@ -69,6 +71,7 @@ import {
 	normalizeMcpServerUsageMode,
 	type McpServerUsageMode,
 } from './usage-mode.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export { mcpServerOAuthCallbackPath } from './client-id-metadata.ts'
 
@@ -381,6 +384,68 @@ export async function setMcpServerEnabled(input: {
 	return toMetadata(row)
 }
 
+/**
+ * Renames a saved server in place. Its id stays, so grants, package
+ * credential mappings, OAuth state, and history follow.
+ */
+export async function renameMcpServer(input: {
+	env: Env
+	userId: OwnerId
+	id: string
+	name: string
+}): Promise<McpServerSettingMetadata> {
+	const name = validateNameOrThrow(input.name)
+	const existing = await getMcpServerSettingRowById({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		id: input.id,
+	})
+	if (!existing) {
+		throw new McpCallerError(mcpServerSettingNotFoundMessage)
+	}
+	const hub = createMcpClientHubClient({
+		env: input.env,
+		userId: input.userId,
+	})
+	if (existing.name === name) {
+		// Repairs the hub label when an earlier rename saved the name first.
+		await hub.renameServer({ serverId: existing.id, name })
+		return toMetadata(existing)
+	}
+	if (
+		await isIntegrationNameTaken({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			name,
+		})
+	) {
+		throw new McpCallerError(
+			`An OAuth connection or MCP server named "${name}" already exists in this org. Pick another name.`,
+		)
+	}
+	const row = {
+		...existing,
+		name,
+		updated_at: new Date().toISOString(),
+	} satisfies McpServerSettingRow
+	const updated = await renameMcpServerSettingRow({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		id: existing.id,
+		fromName: existing.name,
+		toName: name,
+		updatedAt: row.updated_at,
+	})
+	if (!updated) {
+		throw new McpCallerError(
+			'The server changed while renaming it. Try the rename again.',
+		)
+	}
+	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
+	await hub.renameServer({ serverId: existing.id, name })
+	return toMetadata(row)
+}
+
 export async function deleteMcpServer(input: {
 	env: Env
 	userId: OwnerId
@@ -674,7 +739,8 @@ export async function persistMcpServerLastErrorIfChanged(input: {
 			id: input.id,
 			lastError: input.lastError,
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('persist-mcp-server-last-error-write', error)
 		// Status reads and reconnect results stay valid if D1 persist fails.
 	}
 }

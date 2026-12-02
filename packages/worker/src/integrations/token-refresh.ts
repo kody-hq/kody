@@ -12,6 +12,7 @@ import {
 	resolveIntegrationRefreshTokenForLease,
 	resolveUserOauthAppClientSecret,
 } from './credentials.ts'
+import { integrationTokenRefreshCallerMarker } from './token-refresh-caller-error.ts'
 import {
 	claimIntegrationTokenRefreshLease,
 	releaseIntegrationTokenRefreshLease,
@@ -30,6 +31,7 @@ import { getJoinedIntegration } from './service.ts'
 import type { JoinedIntegration } from './types.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 /**
  * `refreshed: false` is the clear skip for `not_applicable` connections
@@ -117,19 +119,6 @@ export class IntegrationTokenRefreshCallerError extends Error {
 	}
 }
 
-/**
- * Trailing marker on every `IntegrationTokenRefreshCallerError` message. MCP
- * observability and Sentry `beforeSend` match this so reconnectable OAuth
- * state stays on structured `mcp-event` logs and out of Sentry — without
- * over-matching unrelated "Integration …" strings elsewhere.
- */
-export const integrationTokenRefreshCallerMarker =
-	'(integrationTokenRefresh caller state)'
-
-export function isIntegrationTokenRefreshCallerMessage(message: string) {
-	return message.includes(integrationTokenRefreshCallerMarker)
-}
-
 function callerRefreshError(
 	message: string,
 	options: ErrorOptions & {
@@ -185,7 +174,10 @@ async function maybePersistGoogleAccountLabel(input: {
 			},
 		)
 		if (!response.ok) return
-		const payload = (await response.json().catch(() => null)) as {
+		const payload = (await response.json().catch((error) => {
+			reportHandledError('persist-google-account-label-parse-userinfo', error)
+			return null
+		})) as {
 			email?: unknown
 		} | null
 		const email = typeof payload?.email === 'string' ? payload.email.trim() : ''
@@ -199,7 +191,8 @@ async function maybePersistGoogleAccountLabel(input: {
 		)
 			.bind(email, now, input.userId, input.name)
 			.run()
-	} catch {
+	} catch (error) {
+		reportHandledError('persist-google-account-label-write', error)
 		// Identity capture is best-effort and must never fail a successful refresh.
 	}
 }
@@ -727,10 +720,10 @@ async function exchangeRefreshTokenWithLease({
 		}
 		throw error
 	}
-	const payload = (await response.json().catch(() => null)) as Record<
-		string,
-		unknown
-	> | null
+	const payload = (await response.json().catch((error) => {
+		reportHandledError('exchange-refresh-token-parse-json', error)
+		return null
+	})) as Record<string, unknown> | null
 	if (!response.ok) {
 		const provider = readProviderTokenError(payload)
 		const providerDetail = formatProviderTokenError(payload)

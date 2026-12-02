@@ -1,4 +1,5 @@
 import { compareRequestedAndGrantedScopes } from '#worker/integrations/granted-scopes.ts'
+import { recordRecapEvent } from '#worker/usage/record-recap-event.ts'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
 import { toIntegrationAuthFailureView } from '#universal/connection-trouble.ts'
@@ -77,7 +78,12 @@ import type {
 export type { IntegrationConfig, PlatformOauthApp }
 
 type IntegrationWriteEnv = Pick<Env, 'APP_DB'> &
-	Partial<Pick<Env, 'COMMUNITY_ASSETS' | 'IMAGES' | 'SECRET_STORE_KEY'>>
+	Partial<
+		Pick<
+			Env,
+			'COMMUNITY_ASSETS' | 'IMAGES' | 'SECRET_STORE_KEY' | 'RECAP_EVENTS'
+		>
+	>
 
 type LogoWriteInput = {
 	logoBase64?: string | null
@@ -460,6 +466,14 @@ export async function upsertIntegration(
 		},
 	})
 	if (!existing) {
+		if (input.audit?.actorUserId) {
+			recordRecapEvent(input.env, {
+				orgId: input.userId,
+				actorUserId: input.audit.actorUserId,
+				eventType: 'credential_connect',
+				entityId: appSlug,
+			})
+		}
 		await stampFirstIntegration(
 			input.env.APP_DB,
 			{ stableUserId: input.userId, at: now },
@@ -657,6 +671,14 @@ export async function upsertPlatformIntegration(input: {
 		},
 	})
 	if (!existing) {
+		if (input.audit?.actorUserId) {
+			recordRecapEvent(input.env, {
+				orgId: input.userId,
+				actorUserId: input.audit.actorUserId,
+				eventType: 'credential_connect',
+				entityId: input.platformAppSlug,
+			})
+		}
 		await stampFirstIntegration(
 			input.env.APP_DB,
 			{ stableUserId: input.userId, at: now },

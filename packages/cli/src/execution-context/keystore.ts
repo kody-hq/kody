@@ -296,6 +296,23 @@ export async function saveContext(input: {
 	)
 }
 
+/** Updates the stored name after the context was renamed in Kody. */
+export function renameStoredContext(
+	apiUrl: string,
+	ecid: string,
+	name: string,
+) {
+	const stored = readStoredContext(apiUrl, ecid)
+	if (!stored || stored.name === name) return
+	const path = join(contextDir(apiUrl, ecid), 'context.json')
+	// Renamed into place, so a failed write never leaves the metadata unreadable.
+	const temp = `${path}.${process.pid}.tmp`
+	writeFileSync(temp, `${JSON.stringify({ ...stored, name }, null, 2)}\n`, {
+		mode: 0o600,
+	})
+	renameSync(temp, path)
+}
+
 /** The stored context metadata, without touching its key. */
 export function readStoredContext(apiUrl: string, ecid: string) {
 	try {

@@ -17,6 +17,8 @@ export const entitySourceRowSchema = z.object({
 	entity_id: z.string(),
 	repo_id: z.string(),
 	published_commit: z.string().nullable(),
+	publish_attempt_seq: z.number().default(0),
+	published_attempt: z.number().default(0),
 	/**
 	 * Last published commit whose every bundle artifact target is saved.
 	 * Runtime readers serve this commit; see `toServingSourceView`.
@@ -39,10 +41,12 @@ export const entitySourceRowSchema = z.object({
 
 export type EntitySourceRow = Omit<
 	z.infer<typeof entitySourceRowSchema>,
-	'user_id'
+	'user_id' | 'publish_attempt_seq' | 'published_attempt'
 > & {
 	/** Owner id bytes as stored. Storage keys use this value untrimmed. */
 	user_id: OwnerId
+	publish_attempt_seq?: number
+	published_attempt?: number
 }
 
 export const repoSessionStatusValues = repoSessionState.values
@@ -312,14 +316,15 @@ export type RepoSessionPublishResult =
 			repairHint: 'repoRebaseSession'
 	  }
 	| {
-			status: 'locked'
+			status: 'merge_request_ready'
 			sessionId: string
-			message: string
 			publishedCommit: null
 			pendingCommit: string
 			currentPublishedCommit: string | null
 			packageId: string
 			packageName: string
+			branch: string
+			title: string
 			credentialNotice: string | null
 	  }
 	| {
@@ -386,7 +391,7 @@ export type RepoExternalPublishResult =
 			allowed_packages_publish_notice?: string | null
 	  }
 	| {
-			status: 'locked'
+			status: 'protected'
 			previous_commit: string | null
 			pending_commit: string
 			message: string

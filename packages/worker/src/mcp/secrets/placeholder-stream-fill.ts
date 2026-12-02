@@ -315,6 +315,19 @@ export type ResolveBodyPlaceholders = (
 	batch: PlaceholderReferenceBatch,
 ) => Promise<ReadonlyArray<string>>
 
+/**
+ * A non-empty body is never forwarded empty: if filling would send no bytes
+ * for a body that had some, the request fails with this instead.
+ */
+export class EmptiedBodyError extends Error {
+	constructor(sourceBytes: number) {
+		super(
+			`The gateway read a ${sourceBytes}-byte request body but would have forwarded it empty, so the request was stopped. Retry it; if this repeats, send the body with x-kody-secret-resolution: headers-only and report the body size.`,
+		)
+		this.name = 'EmptiedBodyError'
+	}
+}
+
 export type PlaceholderStreamFill = {
 	stream: ReadableStream<Uint8Array>
 	/** Settles when the source is fully consumed, cancelled, or failed. */
@@ -364,6 +377,7 @@ export function createPlaceholderFillStream(input: {
 			reject(error)
 		}
 	})
+	// Marks done handled; callers that await done see the rejection.
 	done.catch(() => {})
 
 	let carry = ''
@@ -411,6 +425,18 @@ export function createPlaceholderFillStream(input: {
 		})
 	}
 
+	let sourceBytes = 0
+	let emittedBytes = 0
+	const emit = (
+		controller: ReadableStreamDefaultController<Uint8Array>,
+		text: string,
+	) => {
+		if (text.length === 0) return false
+		emittedBytes += text.length
+		controller.enqueue(binaryToBytes(text))
+		return true
+	}
+
 	const reader = input.source.getReader()
 	const stream = new ReadableStream<Uint8Array>({
 		async pull(controller) {
@@ -434,9 +460,10 @@ export function createPlaceholderFillStream(input: {
 							}
 							const filled = await fillCompletePlaceholders(carry)
 							carry = ''
-							if (filled.length > 0) {
-								controller.enqueue(binaryToBytes(filled))
-							}
+							emit(controller, filled)
+						}
+						if (sourceBytes > 0 && emittedBytes === 0) {
+							throw new EmptiedBodyError(sourceBytes)
 						}
 						controller.close()
 						settleDone()
@@ -445,6 +472,7 @@ export function createPlaceholderFillStream(input: {
 					// Hold and scan original body bytes only. Filling before
 					// holdback would re-scan credential text on the next chunk
 					// when a value ends with an unclosed `{{secret…` opener.
+					sourceBytes += value.byteLength
 					const text = carry + bytesToBinary(value)
 					carry = ''
 					const hold = streamingHoldBytes(text)
@@ -461,10 +489,8 @@ export function createPlaceholderFillStream(input: {
 						const filled = await fillCompletePlaceholders(
 							text.slice(0, emitLength),
 						)
-						if (filled.length > 0) {
-							controller.enqueue(binaryToBytes(filled))
-						}
-						return
+						// A chunk that filled to nothing reads on, or the stream stalls.
+						if (emit(controller, filled)) return
 					}
 				}
 			} catch (error) {
@@ -474,7 +500,7 @@ export function createPlaceholderFillStream(input: {
 				} catch {
 					// Reader may already be released.
 				}
-				controller.error(error)
+				throw error
 			}
 		},
 		cancel(reason) {

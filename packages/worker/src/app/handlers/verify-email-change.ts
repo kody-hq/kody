@@ -2,7 +2,7 @@ import type { EmailVerificationResult } from '#universal/token-outcomes.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
 	createAuthCookie,
@@ -16,7 +16,7 @@ import {
 	verifyEmailChangeToken,
 } from '#app/email-change.ts'
 import { waitUntil } from 'cloudflare:workers'
-import { recordWhatsNewVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
+import { recordMarketingVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
 import { onEmailVerified } from '#worker/identity/email-verified.ts'
 
 function getRequestCountry(request: Request) {
@@ -73,7 +73,7 @@ export async function executeVerifyEmailChange({
 	const requestIp = getRequestIp(request) ?? undefined
 
 	if (!result.ok) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_change_verify',
@@ -105,11 +105,11 @@ export async function executeVerifyEmailChange({
 
 	// Newsletter subscribers keep their choice; the ledger learns the new address.
 	waitUntil(
-		recordWhatsNewVerifiedAccount({ env, stableUserId: result.stableUserId }),
+		recordMarketingVerifiedAccount({ env, stableUserId: result.stableUserId }),
 	)
 	await onEmailVerified({ env, stableUserId: result.stableUserId })
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'account',
 		action: 'email_change_verify',

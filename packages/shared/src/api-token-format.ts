@@ -23,6 +23,8 @@ const apiTokenPattern = /^kody_at_([a-z0-9]{20})_([A-Za-z0-9_-]{43})$/
 export const apiTokenSearchPattern = /kody_at_[a-z0-9]{20}_[A-Za-z0-9_-]{43}/g
 export const cliBootstrapCodeSearchPattern =
 	/kody_bc_[a-z0-9]{16}_[A-Za-z0-9_-]{32}/g
+export const packageGitRemoteCredentialSearchPattern =
+	/kody_gr1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g
 
 export type ParsedApiToken = {
 	tokenId: string
@@ -61,10 +63,9 @@ export function redactApiTokens(value: string) {
 }
 
 export function redactKodyCredentials(value: string) {
-	return redactApiTokens(value).replace(
-		cliBootstrapCodeSearchPattern,
-		'kody_bc_[redacted]',
-	)
+	return redactApiTokens(value)
+		.replace(cliBootstrapCodeSearchPattern, 'kody_bc_[redacted]')
+		.replace(packageGitRemoteCredentialSearchPattern, 'kody_gr1.[redacted]')
 }
 
 export function redactKodyCredentialsDeep(value: unknown): unknown {

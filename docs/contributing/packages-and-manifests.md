@@ -676,9 +676,10 @@ esbuild for targets whose reachable inputs and bundler root config are unchanged
 versus the previous published snapshot, and copies those artifacts onto the new
 commit key so the identity row never points at a hole. Shared modules, stale
 captured `kody:@` dependency commits, missing prior artifacts, first publish,
-force, and mismatched `already_published` snapshot rewrites still rebuild. Same
-tip + current `publishChecksVersion` is a true no-op (skips checks). Same tip
-with a missing or older stored checker version re-runs authoring checks,
+force, and mismatched `already_published` snapshot rewrites still rebuild. The
+same tip with a current `publishChecksVersion` skips checks unless an explicit
+app publish requests a profile refresh or an admin repair resumes finalize. The
+same tip with a missing or older checker version re-runs authoring checks,
 refreshes the credential stamp, writes the current checks version, and returns
 `already_published` with `checks_rerun: true` (no tip move, no follower notify).
 Check failures before promotion return the failed checks and do not mutate D1,
@@ -715,11 +716,31 @@ The scheduled reconcile job in
 `packages/worker/src/jobs/reconcile-artifacts-pushes.ts` is a safety net for
 pushed-but-unpublished commits. Every five minutes it scans a small batch of
 stale `entity_sources` rows, compares Artifacts HEAD with `published_commit`,
-and calls the same external publish path when they differ. Locked packages are
-skipped so reconcile cannot bypass the website gate.
-`entity_sources.last_external_check_at` throttles the scan. At 03:00 UTC the job
-also asks each checked repo to revoke expired Artifacts tokens through
-`revokeStaleArtifactsTokens`.
+and dispatches one durable `packagePublishReconciledPush` run per source and
+commit when they differ. The tick never publishes inline: the workflow engine
+runs the publish as a native step (`jobs/reconciled-push-publish.ts`), only for
+a run that carries the reconcile job's lineage, and the run settles the source's
+reconcile state. Locked packages are skipped so reconcile cannot bypass the
+website gate. `entity_sources.last_external_check_at` throttles the scan. At
+03:00 UTC the job also asks each checked repo to revoke expired Artifacts tokens
+through `revokeStaleArtifactsTokens`.
+
+A publish superseded by a newer push or publish settles as an owner outcome and
+[reopens the source's reconcile horizon](../../packages/worker/src/jobs/reconciled-push-publish.ts).
+The next scan can dispatch the current HEAD if it still differs from the
+published commit.
+
+### External clone limits
+
+External publish uses a shallow, in-memory checkout rather than the interactive
+repo session's SQLite workspace. The initial clone receives at most 20 MiB of
+upload-pack response data, before `.kodyignore` applies. The
+[streaming pack scanner](../../packages/worker/src/repo/publish-clone-pack-scan.ts)
+can keep reading past that limit to name large tracked files in the error.
+Deepening fetches history separately. A separate 32 MiB cap applies to the
+collected source snapshot. See the
+[clone implementation](../../packages/worker/src/repo/external-publish-clone.ts)
+for checkout, history deepening, and size hints.
 
 ## Search and discovery
 

@@ -87,10 +87,15 @@ wrote during that fetch) so the next cron can skip the synthetic.
   Objects. The rubric for choosing between D1, a per-user Durable Object, and
   Analytics Engine is recorded in decision record
   [0002 — Data placement](../decisions/0002-data-placement.md).
+- [Notifications](./notifications.md): per-person notification preferences, the
+  one preference check, and web push.
 - [Usage Metering](./usage-metering.md): per-user usage events (including
   Cloudflare-measured Worker Loader CPU and Durable Object duration), the
   `recordUsage()` helper contract, the D1 rollup table, and the usage-state
   campaign machine.
+- [Recap rollups](./recap-rollups.md): long-term monthly activity summaries per
+  person and per org (`recap_monthly_rollups`, `RECAP_ARCHIVE`, `RECAP_EVENTS`)
+  kept separate from billing rollups.
 - [Worker startup budget](./startup-budget.md): what counts toward Cloudflare's
   startup CPU limit, how to profile it with `wrangler check startup`, the
   lazy-loading rules for capability domains and heavy libraries, and the
@@ -200,3 +205,13 @@ metadata. See [OAuth integrations](./integrations.md).
   Runtime injection is wired through
   `packages/worker/src/mcp/run-kody-registry.ts` for bundled code and
   `packages/worker/src/package-runtime/package-app.ts` for package apps.
+- Workflow step external writes: the fetch gateway counts each non-idempotent
+  outbound write on the run named by `workflowStepRunId` (the workflow step
+  attempt's run for cloud runs, the execution-context run for capability proxy
+  calls). `recordExternalWrite` on the run log Durable Object adds it to that
+  run's metadata and to its running parents, so the workflow step run sees
+  writes from a context run under it. A step that fails after a write fails once
+  (`failed_after_side_effect`) unless the workflow set `safeToRepeat`. New
+  outbound write paths from workflow code must go through the gateway so they
+  are counted. See
+  [External writes and step retries](../../use/workflows.md#external-writes-and-step-retries).

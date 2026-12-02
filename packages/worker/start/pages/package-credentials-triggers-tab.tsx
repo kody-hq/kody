@@ -3,8 +3,10 @@ import { Table } from '../components/table.tsx'
 import { Switch } from '../components/choice-controls.tsx'
 import { Button } from '../components/button.tsx'
 import { AutomationExecutionSettings } from '../components/automation-execution-settings.tsx'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { TextLink } from '../components/text-link.tsx'
+import { Field } from '../components/field.tsx'
+import { Input, Select } from '../components/input.tsx'
 import {
 	canEditTrigger,
 	triggerMappingRows,
@@ -15,13 +17,16 @@ import {
 } from './account-management-components.tsx'
 import {
 	type CredentialMappingTarget,
+	type NarrowedEmailSender,
 	type PackageTriggerInstanceView,
 	type PackageTriggerView,
 	buildCredentialApprovalHref,
+	normalizeNarrowedEmailSenderValue,
 } from '#universal/credential-contracts.ts'
 import {
 	canToggleTriggerEnablement,
 	describeTrigger,
+	emailSenderRuleLabel,
 	triggerEnablementStateLabel,
 	triggerStateLabel,
 	withheldTriggerMappingsNote,
@@ -248,6 +253,30 @@ function renderInstanceCard(
 					<span css={mutedCss}>{stateLabel}</span>
 				) : null}
 			</div>
+			{instance.enablement.emailSender ? (
+				<p
+					css={{ ...mutedCss, margin: 0 }}
+					data-testid={`package-trigger-sender-${instance.enablement.id}`}
+				>
+					{emailSenderRuleLabel(instance.enablement.emailSender)}
+				</p>
+			) : null}
+			{instance.enablement.emailSender?.narrowable &&
+			instance.canEdit &&
+			context.setTriggerEnablement ? (
+				<NarrowEmailSenderForm
+					enablementId={instance.enablement.id}
+					busy={Boolean(context.enablementBusyKey)}
+					onNarrow={(narrowTo) =>
+						context.setTriggerEnablement?.({
+							trigger: trigger.trigger,
+							state: 'on',
+							enablementId: instance.enablement.id,
+							narrowTo,
+						})
+					}
+				/>
+			) : null}
 			{renderTriggerMappings(context, trigger, instance)}
 			<details css={accountDisclosureCss}>
 				<summary>Details</summary>
@@ -298,6 +327,7 @@ export function renderTriggersTab(context: PackageTabContext): ReactNode {
 					trigger.trigger.kind === 'webhook' &&
 					trigger.instanceId !== null &&
 					trigger.enablement === null &&
+					!trigger.hasApprovedOffEnablement &&
 					trigger.canEdit
 				const approveHref = webhookNeedsApprove
 					? buildCredentialApprovalHref({
@@ -410,5 +440,73 @@ export function renderTriggersTab(context: PackageTabContext): ReactNode {
 				)
 			})}
 		</>
+	)
+}
+
+function NarrowEmailSenderForm(props: {
+	enablementId: string
+	busy: boolean
+	onNarrow: (sender: NarrowedEmailSender) => void
+}) {
+	const [error, setError] = useState<string | null>(null)
+	return (
+		<form
+			noValidate
+			data-testid={`package-trigger-narrow-${props.enablementId}`}
+			css={{ display: 'grid', gap: spacing.sm, justifyItems: 'start' }}
+			onSubmit={(event) => {
+				event.preventDefault()
+				const form = event.currentTarget
+				if (!(form instanceof HTMLFormElement)) return
+				const fields = new FormData(form)
+				const kind =
+					fields.get('senderKind') === 'domain' ? 'domain' : 'address'
+				const raw = fields.get('senderValue')
+				const value = normalizeNarrowedEmailSenderValue(
+					kind,
+					typeof raw === 'string' ? raw : '',
+				)
+				if (!value) {
+					setError(
+						kind === 'domain'
+							? 'Enter a bare domain, like example.com.'
+							: 'Enter an email address, like person@example.com.',
+					)
+					return
+				}
+				setError(null)
+				props.onNarrow({ kind, value })
+			}}
+		>
+			<p css={{ margin: 0 }}>
+				This rule came from your earlier inbox setup. You can limit it to one
+				address or one domain. This rule then stops running for mail from anyone
+				else.
+			</p>
+			<div css={{ ...rowCss, alignItems: 'end' }}>
+				<Field label="Limit to">
+					<Select name="senderKind" defaultValue="address">
+						<option value="address">One address</option>
+						<option value="domain">One domain</option>
+					</Select>
+				</Field>
+				<Field label="Address or domain">
+					<Input
+						name="senderValue"
+						autoComplete="off"
+						placeholder="person@example.com"
+						aria-invalid={error ? true : undefined}
+					/>
+				</Field>
+				<Button type="submit" variant="secondary" disabled={props.busy}>
+					Limit senders
+				</Button>
+			</div>
+			{error ? (
+				<p role="alert" css={{ margin: 0, color: colors.danger }}>
+					{error}
+				</p>
+			) : null}
+		</form>
 	)
 }

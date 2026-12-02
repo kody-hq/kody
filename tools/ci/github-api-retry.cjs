@@ -1,13 +1,14 @@
 'use strict'
 
 /**
- * Bounded retries for transient GitHub API 5xx responses in preview workflow
- * github-script steps. Kept as CommonJS so `actions/github-script` can
+ * Bounded retries for transient GitHub API 5xx responses and short secondary
+ * rate limits in preview workflow github-script steps. Kept as CommonJS so `actions/github-script` can
  * `require` it without a TypeScript loader.
  */
 
 const defaultMaxAttempts = 4
 const defaultBaseDelayMs = 1_000
+const maxRateLimitWaitMs = 60_000
 
 function isRetryableGithubApiStatus(status) {
 	return Number.isInteger(status) && status >= 500 && status < 600
@@ -23,6 +24,38 @@ function githubApiErrorStatus(error) {
 		typeof response.status === 'number'
 	) {
 		return response.status
+	}
+	return undefined
+}
+
+function githubApiErrorHeader(error, name) {
+	const headers = error?.response?.headers
+	if (headers == null || typeof headers !== 'object') return undefined
+	const value = headers[name]
+	return value == null ? undefined : String(value)
+}
+
+/**
+ * How long a GitHub rate limit asks callers to wait, from `retry-after` or
+ * `x-ratelimit-reset`. Infinite when a rate limit names no wait, undefined when
+ * the error is not a rate limit.
+ */
+function githubRateLimitWaitMs(error, nowMs = Date.now()) {
+	const status = githubApiErrorStatus(error)
+	if (status !== 403 && status !== 429) return undefined
+	const message =
+		error instanceof Error ? error.message : String(error?.message ?? '')
+	const retryAfter = Number(githubApiErrorHeader(error, 'retry-after'))
+	const remaining = githubApiErrorHeader(error, 'x-ratelimit-remaining')
+	const reset = Number(githubApiErrorHeader(error, 'x-ratelimit-reset'))
+	if (Number.isFinite(retryAfter) && retryAfter >= 0) return retryAfter * 1_000
+	if (remaining === '0' && Number.isFinite(reset)) {
+		return Math.max(0, reset * 1_000 - nowMs)
+	}
+	// No named wait: GitHub wants a growing backoff of a minute or more, which
+	// outlasts the preview job budgets, so fail now with the rate-limit error.
+	if (status === 429 || /rate limit/i.test(message)) {
+		return Number.POSITIVE_INFINITY
 	}
 	return undefined
 }
@@ -51,6 +84,10 @@ function isRetryableGithubNetworkError(error) {
 }
 
 function isRetryableGithubApiError(error) {
+	const rateLimitWaitMs = githubRateLimitWaitMs(error)
+	if (rateLimitWaitMs !== undefined) {
+		return rateLimitWaitMs <= maxRateLimitWaitMs
+	}
 	const status = githubApiErrorStatus(error)
 	if (status !== undefined) return isRetryableGithubApiStatus(status)
 	return isRetryableGithubNetworkError(error)
@@ -91,7 +128,10 @@ async function withGithubApiRetry(run, options = {}) {
 			if (attempt === maxAttempts || !isRetryable(error)) {
 				throw error
 			}
-			const delayMs = baseDelayMs * 2 ** (attempt - 1)
+			const delayMs = Math.max(
+				baseDelayMs * 2 ** (attempt - 1),
+				githubRateLimitWaitMs(error) ?? 0,
+			)
 			onRetry?.({ attempt, maxAttempts, delayMs, error })
 			await sleep(delayMs)
 		}
@@ -102,6 +142,8 @@ async function withGithubApiRetry(run, options = {}) {
 module.exports = {
 	defaultMaxAttempts,
 	defaultBaseDelayMs,
+	maxRateLimitWaitMs,
+	githubRateLimitWaitMs,
 	isRetryableGithubApiStatus,
 	githubApiErrorStatus,
 	isRetryableGithubNetworkError,

@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -62,7 +63,7 @@ export const emailSenderRuleSetCapability = defineDomainCapability(
 					error instanceof EmailSenderRuleValidationError ||
 					error instanceof EmailSenderRuleLimitError
 				) {
-					throw new Error(error.message)
+					throw new McpCallerError(error.message)
 				}
 				throw error
 			}

@@ -1,13 +1,13 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { fnv1a32 } from '@kody-internal/shared/fnv1a.ts'
+import { hasVectorIndex } from './vector-index-resolver.ts'
 
 /**
- * Workers AI embedding and Vectorize index access for every corpus that shares
- * the `CAPABILITY_VECTOR_INDEX` binding (builtin capabilities, saved packages,
- * memories, jobs). Lives outside `#mcp/*` because non-MCP subsystems — the
- * package registry, community search, job reindexing — embed and query the same
- * index, and used to reach into `#mcp/capabilities/capability-search.ts` to do
- * it.
+ * Workers AI embedding for every corpus stored in the capability vector index
+ * set (builtin capabilities, saved packages, memories, jobs; index resolution
+ * lives in `vector-index-resolver.ts`). Lives outside `#mcp/*` because non-MCP
+ * subsystems — the package registry, community search, job reindexing — share
+ * the same embedding path.
  *
  * The `CAPABILITY_` name prefix refers to that shared binding, not to builtin
  * capabilities specifically.
@@ -16,7 +16,6 @@ import { fnv1a32 } from '@kody-internal/shared/fnv1a.ts'
 type VectorizeRuntimeEnv = {
 	AI?: Ai
 	AI_GATEWAY_ID?: string
-	CAPABILITY_VECTOR_INDEX?: VectorizeIndex
 	SENTRY_ENVIRONMENT?: string
 	WRANGLER_IS_LOCAL_DEV?: string
 }
@@ -24,10 +23,6 @@ type VectorizeRuntimeEnv = {
 type WorkersAiEmbeddingResponse = {
 	data?: unknown
 	shape?: unknown
-}
-
-export function getCapabilityVectorIndex(env: Env): VectorizeIndex | undefined {
-	return (env as unknown as VectorizeRuntimeEnv).CAPABILITY_VECTOR_INDEX
 }
 
 /** Must match Vectorize index dimensions for production indexes. */
@@ -65,10 +60,7 @@ export function isCapabilitySearchOffline(env: Env): boolean {
 	const runtime = env as unknown as Record<string, string | undefined>
 	if (runtime['SENTRY_ENVIRONMENT'] === 'test') return true
 	if (runtime['WRANGLER_IS_LOCAL_DEV'] === 'true') return true
-	if (
-		!getCapabilityVectorIndex(env) &&
-		runtime['SENTRY_ENVIRONMENT'] !== 'production'
-	)
+	if (!hasVectorIndex(env) && runtime['SENTRY_ENVIRONMENT'] !== 'production')
 		return true
 	return false
 }

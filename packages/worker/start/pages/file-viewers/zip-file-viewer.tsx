@@ -1,30 +1,13 @@
 /** @jsxImportSource @emotion/react */
 import { WorkspaceEmptyFolder } from '../workspace-empty-folder.tsx'
+import { Button } from '../../components/button.tsx'
 import { WorkspaceFileStatus } from '../workspace-file-status.tsx'
-import { colors } from '#universal/styles/tokens.ts'
-import {
-	getButtonCss,
-	getSquircleCss,
-} from '#universal/styles/style-primitives.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { renderIcon } from '../../components/icon.tsx'
 import { LoadingIndicator } from '../../components/loading-indicator.tsx'
 import { useState } from 'react'
 import { useExternalInstanceSync } from '../../lib/primitives.ts'
 import { zipDirectory } from '#universal/zip-directory.ts'
-
-const control = {
-	...getButtonCss({ variant: 'secondary', size: 'lg' }),
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: 6,
-	minHeight: 28,
-	padding: '4px 7px',
-	...getSquircleCss('xs'),
-	fontSize: 12,
-	whiteSpace: 'nowrap',
-	textDecoration: 'none',
-	flexShrink: 0,
-} as const
 
 type Entry = ReturnType<typeof zipDirectory>[number]
 const size = (bytes: number) =>
@@ -95,7 +78,7 @@ export default function ZipFileViewer({
 				overflow: 'auto',
 				color: colors.text,
 				background: colors.background,
-				padding: '0 16px 16px',
+				padding: `0 ${spacing.md} ${spacing.md}`,
 			}}
 		>
 			<nav
@@ -103,20 +86,22 @@ export default function ZipFileViewer({
 				css={{
 					display: 'flex',
 					alignItems: 'center',
-					gap: 8,
+					gap: spacing.sm,
 					position: 'sticky',
 					top: 0,
 					zIndex: 1,
 					minHeight: 44,
 					background: colors.background,
 					borderBottom: `1px solid ${colors.border}`,
-					marginInline: -16,
-					paddingInline: 12,
+					marginInline: `calc(-1 * ${spacing.md})`,
+					paddingInline: spacing.md,
 					overflowX: 'auto',
 				}}
 			>
-				<button
-					css={control}
+				<Button
+					variant="secondary"
+					size="xs"
+					iconOnly
 					aria-label="Up one level"
 					disabled={!folder}
 					onClick={() =>
@@ -126,14 +111,15 @@ export default function ZipFileViewer({
 					}
 				>
 					{renderIcon('chevron-up', { size: '14px' })}
-				</button>
-				<button
-					css={control}
+				</Button>
+				<Button
+					variant="secondary"
+					size="xs"
 					aria-current={!folder ? 'page' : undefined}
 					onClick={() => setFolder('')}
 				>
 					Archive
-				</button>
+				</Button>
 				{parts.map((part, index) => (
 					<span
 						key={index}
@@ -147,9 +133,10 @@ export default function ZipFileViewer({
 						<span aria-hidden css={{ color: colors.textMuted }}>
 							{renderIcon('chevron-right', { size: '12px' })}
 						</span>
-						<button
+						<Button
+							variant="secondary"
+							size="xs"
 							css={{
-								...control,
 								display: 'block',
 								maxWidth: 180,
 								overflow: 'hidden',
@@ -162,12 +149,18 @@ export default function ZipFileViewer({
 							}
 						>
 							{part}
-						</button>
+						</Button>
 					</span>
 				))}
-				<a href={download} css={{ ...control, marginLeft: 'auto' }}>
+				<Button
+					href={download}
+					reloadDocument
+					variant="secondary"
+					size="xs"
+					css={{ marginLeft: 'auto' }}
+				>
 					Download ZIP
-				</a>
+				</Button>
 			</nav>
 			{rows.size ? (
 				// oxlint-disable-next-line kody-custom/no-raw-table -- dense archive listing with full-row buttons.
@@ -179,7 +172,7 @@ export default function ZipFileViewer({
 						fontSize: 13,
 						textAlign: 'left',
 						'th,td': {
-							padding: '0 8px',
+							padding: `0 ${spacing.sm}`,
 							height: 38,
 							borderBottom: `1px solid ${colors.borderSubtle}`,
 						},
@@ -209,7 +202,7 @@ export default function ZipFileViewer({
 							minHeight: 38,
 							display: 'flex',
 							alignItems: 'center',
-							gap: 10,
+							gap: spacing.sm,
 							textAlign: 'left',
 							font: 'inherit',
 							'&:focus-visible': {
@@ -237,6 +230,7 @@ export default function ZipFileViewer({
 								<tr key={(row.folder ? 'folder:' : 'file:') + row.name}>
 									<td>
 										{row.folder ? (
+											// oxlint-disable-next-line kody-custom/prefer-shared-button -- folder row hit target
 											<button
 												onClick={() => setFolder(folder + row.name)}
 												aria-label={`Open folder ${row.name.slice(0, -1)}`}
@@ -269,7 +263,7 @@ export default function ZipFileViewer({
 												css={{
 													display: 'flex',
 													alignItems: 'center',
-													gap: 10,
+													gap: spacing.sm,
 													minWidth: 0,
 												}}
 											>

@@ -36,7 +36,7 @@ test('block batches preserve ids and unrelated blocks, and reject broken anchors
 			{ kind: 'remove', block_id: b },
 			{ kind: 'move', block_id: a, after_id: c },
 		]),
-	).toThrow('destination not found')
+	).toThrow('operations[1]: No block has after_id')
 	expect(readWorkspacePage(content)?.blocks).toHaveLength(2)
 	expect(() =>
 		patchWorkspacePage(content, [
@@ -49,7 +49,7 @@ test('block batches preserve ids and unrelated blocks, and reject broken anchors
 	).toThrow('already exists')
 	expect(() =>
 		patchWorkspacePage(content, [{ kind: 'move', block_id: a, after_id: a }]),
-	).toThrow('itself')
+	).toThrow('operations[0]: Set after_id to a different block')
 })
 
 test('Markdown exports preserve tasks, multiline quotes, literal markup, code fences and attachment links', () => {

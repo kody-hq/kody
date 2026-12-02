@@ -2,6 +2,7 @@ import {
 	normalizePackageExportKey,
 	normalizePackageWorkspacePath,
 } from '#worker/package-registry/manifest.ts'
+import { bytesToSnapshotString } from '#universal/package-file-media.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import { packageBindingRewriteVersion } from './pre-binding-artifact-repair.ts'
 import {
@@ -144,8 +145,22 @@ function materializeArtifactModuleSource(input: {
 	if (input.module.json !== undefined) {
 		return JSON.stringify(input.module.json)
 	}
+	if (input.module.wasm !== undefined) {
+		// Latin1, the encoding binary source files use, so the bytes survive
+		// the string graph and the Wasm plugin or attach step reads them back.
+		return bytesToSnapshotString(
+			new Uint8Array(input.module.wasm),
+			input.modulePath,
+		)
+	}
 	throw new Error(
 		`Saved package published bundle module "${input.modulePath}" uses an unsupported artifact module shape for import composition.`,
+	)
+}
+
+export function hasWasmArtifactModules(modules: WorkerLoaderModules) {
+	return Object.values(modules).some(
+		(module) => typeof module !== 'string' && module.wasm !== undefined,
 	)
 }
 

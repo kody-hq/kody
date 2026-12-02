@@ -24,6 +24,7 @@ import { createKvCachifiedCache } from '#worker/kv-cachified.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { joinOrgsOnPersonalOrgIdSql } from '#worker/orgs/personal-org-sql.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export const adminUsageMetrics = [
 	'execute',
@@ -218,7 +219,7 @@ async function loadMeasuredDurableObjectDuration(input: {
 			lastDay: row.last_day,
 		}))
 	} catch (error) {
-		console.debug('measured-durable-object-duration-read-failed', error)
+		reportHandledError('load-user-measured-durable-object-duration-read', error)
 		return []
 	}
 }

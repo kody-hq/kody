@@ -7,6 +7,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { saveSecret, setSecretAllowedHosts } from '#mcp/secrets/service.ts'
 import { ensureCreditWalletTestSchema } from '#worker/billing/test-schema.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
+import { seedPackageAppPublisherProfile } from '#worker/test-support/package-app-publisher-profile.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import {
 	buildPackageAppWorker,
@@ -298,6 +299,13 @@ async function publishApp(userId: string, appSource: string) {
 		`UPDATE saved_packages SET has_app = 1 WHERE id = ?`,
 		savedPackage.id,
 	)
+	await seedPackageAppPublisherProfile({
+		db: env.APP_DB,
+		orgId: userId,
+		packageId: savedPackage.id,
+		publisherId: userId,
+		credentials: ['wakeToken', 'locked'],
+	})
 	await persistPublishedSourceSnapshot({
 		env,
 		userId,

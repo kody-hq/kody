@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {
 	pacedD1RetentionTierForDay,
@@ -108,7 +109,8 @@ async function countLiveTable(
 		}
 		const row = await db.prepare(sql).first<{ n: number }>()
 		return row ? Number(row.n) : null
-	} catch {
+	} catch (error) {
+		reportHandledError('count-restored-d1-table-rows', error)
 		return null
 	}
 }
@@ -423,6 +425,7 @@ async function drillSourceSlice(input: {
 			day: input.day,
 		})
 	} catch (error) {
+		reportHandledError('load-paced-d1-restore-chain', error)
 		await finish({
 			databaseName: input.source.name,
 			databaseId: input.source.id,

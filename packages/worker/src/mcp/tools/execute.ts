@@ -1,8 +1,13 @@
+import { callerOrgSessionAnalyticsEnabled } from '#worker/session-analytics/consent.ts'
+import {
+	importedPackageNames,
+	observeSessionToolCall,
+} from '#worker/session-analytics/record.ts'
 import { walletGuardActorUserId } from '#worker/wallet-guard/enforce.ts'
 import { attachGuestResultBlock } from '#worker/guest/guest-result-block.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { ExecutionContextError } from '#worker/execution-contexts/errors.ts'
-import { loadOrgUsageWarningsEnabled } from '#worker/orgs/usage-warnings.ts'
+import { planLimitAgentHeadsUpEnabled } from '#worker/notifications/plan-limit-heads-up.ts'
 import {
 	computeIncludeHeadsUpClaimTtlSeconds,
 	computeIncludeHeadsUpKvKey,
@@ -15,6 +20,7 @@ import {
 	executeRoutingInputFields,
 	routeExecuteForCaller,
 } from '#worker/execution-contexts/execute-routing.ts'
+import { describeUserExecutionChain } from '#worker/execution-contexts/service.ts'
 import {
 	describeRanOn,
 	describeRanOnWithWorkerUnits,
@@ -36,12 +42,9 @@ import {
 	resolveCallerFeatureFlags,
 } from '#mcp/capabilities/access-control.ts'
 import { runWithRequestPermissions } from '#worker/authorization/authorize.ts'
-import {
-	executeInvokeRemovedMessage,
-	hasRemovedExecuteInvoke,
-} from '#mcp/execute-invoke-removed.ts'
 import { buildExecuteAttributionMetadata } from '#worker/run-records/execute-attribution.ts'
 import { executeToolDescription } from '#mcp/instructions/execute-tool-description.ts'
+import { limitExecutionContextRunResult } from '@kody-internal/shared/execution-result-limit.ts'
 import {
 	defaultExecutionResponseLimitBytes,
 	formatLimitedExecutionOutput,
@@ -74,7 +77,8 @@ import {
 } from '#mcp/observability.ts'
 import {
 	conversationIdInputField,
-	memoryContextInputField,
+	type memoryContextInputField,
+	memoryContextInputFieldFor,
 	resolveConversationId,
 } from './tool-call-context.ts'
 import {
@@ -146,6 +150,11 @@ import {
 	ownerIdFromCaller,
 } from '#worker/request-context/owner-id.ts'
 import type { StructuredContentFromFields } from './mcp-tool-output.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const executeTool = {
 	name: 'execute',
@@ -282,7 +291,7 @@ export const executeToolOutputSchema = {
 		.unknown()
 		.optional()
 		.describe(
-			'Where the run happened, on every routed response (input errors before routing may omit it): { kind: "cloud" | "context", id: "cloud" | context id, name: "Kody cloud" | context name, yours?, timing?, attempts, fellBackToCloud, workerUnits? }. workerUnits is the Worker compute units charged by the worker of this call: 0 on an execution context or when that worker already ran today, 1 when Kody cloud started it today; omitted while a cloud run is still in progress. attempts lists contexts that passed on it (offline, busy, skipped) with reasons. timing (ms, context runs that reported it): queueMs, setupMs (packageGraphMs, packageGraphCached), executeMs and daemonMs on the machine, serverMs on Kody, transitMs = serverMs - daemonMs for dispatch plus return.',
+			'Where the run happened, on every routed response (input errors before routing may omit it): { kind: "cloud" | "context", id: "cloud" | context id, name: "Kody cloud" | context name, yours?, timing?, attempts, fellBackToCloud, workerUnits? }. workerUnits is the Worker compute units charged by the worker of this call: 0 on an execution context or when that worker already ran today, 1 when Kody cloud started it today; omitted while a cloud run is still in progress. attempts lists contexts that passed on it (offline, busy, skipped, or lost: it dropped before it started the run, so the run moved to the next target) with reasons. timing (ms, context runs that reported it): queueMs, setupMs (packageGraphMs, packageGraphCached), executeMs, hopCount, hopMs (hopP50Ms, hopMaxMs, hopNewConnections, hopConnectMs, and Kody per-hop medians hopServerP50Ms, hopWireP50Ms, hopLeaseP50Ms, hopLeaseSessionP50Ms, hopAccessP50Ms, hopAccountP50Ms, hopDispatchP50Ms), and daemonMs on the machine, serverMs on Kody, transitMs = serverMs - daemonMs for dispatch plus return.',
 		),
 	executionContext: z
 		.unknown()
@@ -317,6 +326,10 @@ export async function registerExecuteTool(agent: McpRegistrationAgent) {
 	)
 	const executionContextsEnabled =
 		featureFlags[executionContextsFlagKey] === true
+	const sessionAnalyticsEnabled = await callerOrgSessionAnalyticsEnabled(
+		agent.getEnv(),
+		agent.getCallerContext(),
+	)
 	agent.server.registerTool(
 		executeTool.name,
 		{
@@ -324,49 +337,37 @@ export async function registerExecuteTool(agent: McpRegistrationAgent) {
 			description: executeTool.description,
 			outputSchema: executeToolOutputSchema,
 			...(icons ? { icons } : {}),
-			inputSchema: z
-				.object({
-					code: z
-						.string({ error: executeCodeMissingError })
-						.describe(executeCodeFieldDescription),
-					params: z
-						.record(z.string(), z.unknown())
-						.optional()
-						.describe(
-							'JSON object passed as the first argument to the default export. Put varying capability args here so the same `code` graph is reused.',
-						),
-					responseLimit: z
-						.number()
-						.int()
-						.min(1)
-						.optional()
-						.describe(
-							"Soft cap on the default export's JSON/text result. Oversized results are truncated. Project large API payloads before returning. Protocol __mcpContent media uses a separate limit and fails explicitly when oversized; oversized text-only protocol content is truncated.",
-						),
-					conversationId: conversationIdInputField,
-					memoryContext: memoryContextInputField,
-					idempotencyKey: z
-						.string()
-						.min(1)
-						.max(runRecordMaxIdempotencyKeyLength)
-						.optional()
-						.describe(
-							'Optional idempotency key. Omit it for ordinary calls. If the call is still running at the transport budget, Kody assigns one and returns it with runId. Reuse that key to read the in-progress or retained run instead of starting the mutation again.',
-						),
-					credentials: credentialCallMapSchema.optional(),
-					...(executionContextsEnabled ? executeRoutingInputFields : {}),
-				})
-				// Unknown keys pass through so a removed `invoke` reaches the
-				// check below instead of being silently stripped.
-				.loose()
-				.refine((args) => !hasRemovedExecuteInvoke(args), {
-					error: (issue) =>
-						executeInvokeRemovedMessage(
-							(issue.input as Record<string, unknown>)['invoke'],
-						),
-					path: ['invoke'],
-					when: () => true,
-				}),
+			inputSchema: z.object({
+				code: z
+					.string({ error: executeCodeMissingError })
+					.describe(executeCodeFieldDescription),
+				params: z
+					.record(z.string(), z.unknown())
+					.optional()
+					.describe(
+						'JSON object passed as the first argument to the default export. Put varying capability args here so the same `code` graph is reused.',
+					),
+				responseLimit: z
+					.number()
+					.int()
+					.min(1)
+					.optional()
+					.describe(
+						"Soft cap on the default export's JSON/text result. Oversized results are truncated. Project large API payloads before returning. Protocol __mcpContent media uses a separate limit and fails explicitly when oversized; oversized text-only protocol content is truncated.",
+					),
+				conversationId: conversationIdInputField,
+				memoryContext: memoryContextInputFieldFor(sessionAnalyticsEnabled),
+				idempotencyKey: z
+					.string()
+					.min(1)
+					.max(runRecordMaxIdempotencyKeyLength)
+					.optional()
+					.describe(
+						'Optional idempotency key. Omit it for ordinary calls. If the call is still running at the transport budget, Kody assigns one and returns it with runId. Reuse that key to read the in-progress or retained run instead of starting the mutation again.',
+					),
+				credentials: credentialCallMapSchema.optional(),
+				...(executionContextsEnabled ? executeRoutingInputFields : {}),
+			}),
 			annotations: executeTool.annotations,
 		},
 		async (args, toolExtra) =>
@@ -393,7 +394,25 @@ export type ExecuteToolCallArgs = {
 	credentials?: CredentialCallMapInput
 } & ExecuteRoutingArgs
 
-export async function runExecuteToolCall(input: {
+export async function runExecuteToolCall(
+	input: Parameters<typeof runExecuteToolCallUnobserved>[0],
+) {
+	return await observeSessionToolCall({
+		env: input.env,
+		callerContext: input.callerContext,
+		tool: 'execute',
+		conversationId: input.args.conversationId,
+		memoryContext: input.args.memoryContext,
+		waitUntil: input.waitUntil,
+		packageNames:
+			typeof input.args.code === 'string'
+				? importedPackageNames(input.args.code)
+				: [],
+		run: () => runExecuteToolCallUnobserved(input),
+	})
+}
+
+async function runExecuteToolCallUnobserved(input: {
 	env: Env
 	callerContext: ReturnType<McpRegistrationAgent['getCallerContext']>
 	loopbackExports: Cloudflare.Exports
@@ -442,6 +461,7 @@ export async function runExecuteToolCall(input: {
 		hasUser,
 		userId,
 		conversationId: resolvedConversationId,
+		hasMemoryContext: memoryContext != null,
 		...(activeStorageId ? { storageId: activeStorageId } : {}),
 	}
 	let claimedRunHandle: RunRecordHandle | null = null
@@ -496,6 +516,7 @@ export async function runExecuteToolCall(input: {
 			error.name = 'TimeoutError'
 			detachable.abort(error)
 		}, limitMs)
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- The detached work is awaited by its owner; this settlement observer only clears the deadline timer.
 		void work.finally(() => clearTimeout(timer))
 	}
 
@@ -619,7 +640,7 @@ export async function runExecuteToolCall(input: {
 					timing,
 					error: error.message,
 					...(errorDetails ? { errorDetails } : {}),
-					...entitlementStructuredContent(error),
+					...entitlementStructuredContent(cause),
 					...executeAdmissionStructuredContent(error),
 					...(error instanceof ExecutionContextError
 						? { errorCode: error.code, ...error.details }
@@ -670,7 +691,8 @@ export async function runExecuteToolCall(input: {
 					email: entitlementEmail,
 				}).then(
 					() => undefined,
-					() => undefined,
+					// Warm-up only: the entitlement reads after admission surface their own error.
+					() => {},
 				)
 			: null
 		const liveFlags = await liveFlagsPromise
@@ -689,10 +711,8 @@ export async function runExecuteToolCall(input: {
 			env,
 			callerContext,
 		})
+		// Marks the early start handled; registryPromise is awaited after quota.
 		void registryPromise.catch(() => {})
-		if (hasRemovedExecuteInvoke(input.args)) {
-			throw new McpCallerError(executeInvokeRemovedMessage(input.args.invoke))
-		}
 		const moduleCode = code?.trim() ? code : undefined
 		if (!moduleCode) {
 			throw new McpCallerError(executeCodeRequiredMessage)
@@ -756,6 +776,7 @@ export async function runExecuteToolCall(input: {
 					})
 				: null
 		let admissionPromise = deferAdmission ? null : startAdmission()
+		// Marks the early start handled; admissionPromise is awaited before the run.
 		void admissionPromise?.catch(() => {})
 
 		if (storageOwnerId) {
@@ -843,11 +864,24 @@ export async function runExecuteToolCall(input: {
 		const recordDetachedExecuteFailure = async (cause: unknown) => {
 			if (!claimedRunHandle) return
 			try {
-				const current = await getRunRecord({
-					env,
-					userId: claimedRunHandle.userId,
-					runId: claimedRunHandle.id,
-				}).catch(() => null)
+				const current = await withDeadline(
+					{
+						label: 'run_log.get_run',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						getRunRecord({
+							env,
+							userId: claimedRunHandle!.userId,
+							runId: claimedRunHandle!.id,
+						}),
+				).catch((readError: unknown) => {
+					reportHandledError(
+						'record-detached-execute-failure-run-read',
+						readError,
+					)
+					return null
+				})
 				if (current && current.run.status !== 'running') return
 				// The caller already left with this run id. Persist the
 				// failure for runGet even if the running row is not
@@ -867,11 +901,18 @@ export async function runExecuteToolCall(input: {
 			let current: { run: RunRecord } | null = null
 			try {
 				started = await ensureRunRecordStarted({ env, handle })
-				current = await getRunRecord({
-					env,
-					userId: handle.userId,
-					runId: handle.id,
-				})
+				current = await withDeadline(
+					{
+						label: 'run_log.get_run',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						getRunRecord({
+							env,
+							userId: handle.userId,
+							runId: handle.id,
+						}),
+				)
 			} catch (error) {
 				console.warn('execute-transport-budget-read-failed', error)
 			}
@@ -910,6 +951,7 @@ export async function runExecuteToolCall(input: {
 			code: moduleCode,
 			params,
 			conversationId: resolvedConversationId,
+			...(responseLimit !== undefined ? { responseLimit } : {}),
 			credentials: normalizedCallMap,
 			waitMs: remainingTransportBudgetMs({
 				startedAtMs: timingStart.startedAtMs,
@@ -978,20 +1020,24 @@ export async function runExecuteToolCall(input: {
 				callerContext,
 				ranOnContext.ranOnFields.ranOn,
 			)
+			const boundedResult = limitExecutionContextRunResult(
+				routed.result,
+				responseLimit ?? defaultExecutionResponseLimitBytes,
+			)
 			return {
 				content: prependToolMetadataContent(resolvedConversationId, [
-					...(routed.result.content as Array<ContentBlock>),
+					...(boundedResult.content as Array<ContentBlock>),
 					...ranOnContext.ranOnContent,
 				]),
 				structuredContent: {
-					...routed.result.structuredContent,
+					...boundedResult.structuredContent,
 					conversationId: resolvedConversationId,
 					timing,
 					...(claimedRunHandle ? { runId: claimedRunHandle.id } : {}),
 					...ranOnContext.ranOnFields,
 					...(notices.length > 0 ? { notices } : {}),
 				},
-				isError: routed.result.isError,
+				isError: boundedResult.isError,
 			}
 		}
 		if (deferAdmission) {
@@ -1096,11 +1142,21 @@ export async function runExecuteToolCall(input: {
 						// running claimed row only — if the registry already
 						// wrote a terminal row, do not double-finish.
 						if (claimedRunHandle) {
-							const current = await getRunRecord({
-								env,
-								userId: claimedRunHandle.userId,
-								runId: claimedRunHandle.id,
-							}).catch(() => null)
+							const current = await withDeadline(
+								{
+									label: 'run_log.get_run',
+									timeoutMs: outboundTimeoutMs.durableObject,
+								},
+								() =>
+									getRunRecord({
+										env,
+										userId: claimedRunHandle!.userId,
+										runId: claimedRunHandle!.id,
+									}),
+							).catch((readError: unknown) => {
+								reportHandledError('execute-bundle-failure-run-read', readError)
+								return null
+							})
 							if (!current || current.run.status === 'running') {
 								await finishRunRecord({
 									env,
@@ -1238,7 +1294,24 @@ export async function runExecuteToolCall(input: {
 				: {}),
 		}
 		const durationMs = timing.durationMs
+		const cloudPinNotices: Array<string> = []
+		if (
+			liveFlags[executionContextsFlagKey] === true &&
+			input.args.context?.trim() === 'cloud' &&
+			!input.args.requires?.length &&
+			callerContext.request?.actor &&
+			callerContext.request?.org.id
+		) {
+			const chainSummary = await describeUserExecutionChain(env.APP_DB, {
+				orgId: callerContext.request.org.id,
+				userId: callerContext.request.actor.userId,
+			})
+			if (chainSummary.cloudPinNotice) {
+				cloudPinNotices.push(chainSummary.cloudPinNotice)
+			}
+		}
 		const rawFetchHostNudges = [
+			...cloudPinNotices,
 			...credentialCallMapWarnings,
 			...(await resolveRawFetchHostNudges({
 				agent: input.mcpAgent ?? agentlessNudgeState(),
@@ -1776,8 +1849,9 @@ async function resolveRawFetchHostNudges(input: {
 }
 
 /**
- * Once a month per org, the hosted execute call that mints a new worker
- * while the org is at or past 80% of its included Worker compute says so.
+ * Monthly compute heads-up on a hosted execute that starts a new worker,
+ * for an org with usage warnings enabled, a credit wallet, and at least
+ * 80% of its included monthly Worker compute used.
  */
 async function resolveComputeIncludeHeadsUp(input: {
 	env: Env
@@ -1792,7 +1866,12 @@ async function resolveComputeIncludeHeadsUp(input: {
 		const now = input.claimed?.claimedAt ?? new Date()
 		const key = computeIncludeHeadsUpKvKey(ownerId, now)
 		if (await kv.get(key)) return []
-		if (!(await loadOrgUsageWarningsEnabled(input.env.APP_DB, ownerId))) {
+		if (
+			!(await planLimitAgentHeadsUpEnabled(input.env.APP_DB, {
+				orgId: ownerId,
+				userId: input.callerContext.user?.userId,
+			}))
+		) {
 			return []
 		}
 		const [entitlement, usage] = await Promise.all([
@@ -1933,7 +2012,8 @@ async function executeContextNotices(
 				`${callerContext.baseUrl}${orgResourcePath(slug, 'execution-contexts', notice.contextId)}`,
 			),
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('execute-context-notices', error)
 		return []
 	}
 }

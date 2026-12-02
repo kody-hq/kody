@@ -41,7 +41,16 @@ import type {
 	RepoSessionPublishResult,
 } from '#worker/repo/types.ts'
 import type { AccountPackagePendingApproval } from '#universal/loader-data.ts'
+import { routes } from '#universal/routes.ts'
+import {
+	loadOrgSlug,
+	loadOrgUsernameFallback,
+} from '#worker/orgs/owner-emails.ts'
 import { isUserCodeError } from '#worker/user-code-error.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 function reasonLabel(reason: PackageApprovalReason) {
 	switch (reason) {
@@ -274,27 +283,30 @@ export async function approveCredentialNeedsRequest(input: {
 		if (!sessionRow) return await sessionGone()
 		let sessionResult: RepoSessionPublishResult
 		try {
-			sessionResult = await repoSessionRpc(
-				input.env,
-				pausedSession.sessionId,
-			).publishSession({
-				sessionId: pausedSession.sessionId,
-				userId: input.ownerUserId,
-				force: pausedSession.force,
-				destructiveOverwriteConfirmed:
-					pausedSession.destructiveOverwriteConfirmed,
-				privateVisibilityChangeConfirmed:
-					pausedSession.privateVisibilityChangeConfirmed,
-				...(pausedSession.expectedPackageScope !== undefined
-					? { expectedPackageScope: pausedSession.expectedPackageScope }
-					: {}),
-				allowLockedPublish: true,
-				credentialNeedsApproved: true,
-				expectedHeadCommit: approval.pendingCommit,
-				// The app runs as whoever pushed, not as the approver.
-				requestedByUserId: approval.requestedByUserId ?? null,
-				rebuildPackageArtifacts: true,
-			})
+			sessionResult = await withDeadline(
+				{
+					label: 'repo_session.publish_session',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() =>
+					repoSessionRpc(input.env, pausedSession.sessionId).publishSession({
+						sessionId: pausedSession.sessionId,
+						userId: input.ownerUserId,
+						force: pausedSession.force,
+						destructiveOverwriteConfirmed:
+							pausedSession.destructiveOverwriteConfirmed,
+						privateVisibilityChangeConfirmed:
+							pausedSession.privateVisibilityChangeConfirmed,
+						...(pausedSession.expectedPackageScope !== undefined
+							? { expectedPackageScope: pausedSession.expectedPackageScope }
+							: {}),
+						credentialNeedsApproved: true,
+						expectedHeadCommit: approval.pendingCommit,
+						// The app runs as whoever pushed, not as the approver.
+						requestedByUserId: approval.requestedByUserId ?? null,
+						rebuildPackageArtifacts: true,
+					}),
+			)
 		} catch (error) {
 			// Other failures may be transient, so the request stays pending.
 			if (isPausedSessionMovedError(error)) return await sessionGone()
@@ -310,7 +322,29 @@ export async function approveCredentialNeedsRequest(input: {
 			case 'base_moved':
 			case 'checks_outdated':
 				return await supersede()
-			case 'locked':
+			case 'merge_request_ready':
+				const mergeRequestsUsername =
+					(await loadOrgSlug(input.env.APP_DB, input.ownerUserId)) ??
+					(await loadOrgUsernameFallback(
+						input.env.APP_DB,
+						input.ownerUserId,
+					)) ??
+					'packages'
+				const mergeRequestsUrl = new URL(
+					routes.communityPackageMergeRequests.href({
+						username: mergeRequestsUsername,
+						kodyId: input.savedPackage.kodyId,
+					}),
+					getAppBaseUrl({
+						env: input.env,
+						requestUrl: input.request.url,
+					}),
+				).toString()
+				return {
+					ok: false as const,
+					status: 409 as const,
+					error: `This package is protected. Push changes to a branch and open a merge request: ${mergeRequestsUrl}`,
+				}
 			case 'approval_required':
 				return { ok: false, status: 409, error: sessionResult.message }
 			default: {
@@ -326,24 +360,30 @@ export async function approveCredentialNeedsRequest(input: {
 	})
 	let result: RepoExternalPublishResult
 	try {
-		result = await repoSessionRpc(input.env, sessionId).publishFromExternalRef({
-			sessionId,
-			sourceId: source.id,
-			userId: input.ownerUserId,
-			newCommit: approval.pendingCommit,
-			// A newer push replaces this request; never publish an older commit
-			// over it.
-			expectedHead: approval.pendingCommit,
-			...overwriteOptions,
-			allowLockedPublish: true,
-			credentialNeedsApproved: true,
-			// The app runs as whoever pushed, not as the approver.
-			requestedByUserId: approval.requestedByUserId,
-			baseUrl,
-			rebuildPackageArtifacts: !uploadedBuildId,
-			...(uploadedBuildId ? { uploadedBuildId } : {}),
-			deferBundleCheckToRebuild: true,
-		})
+		result = await withDeadline(
+			{
+				label: 'repo_session.publish_from_external_ref',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() =>
+				repoSessionRpc(input.env, sessionId).publishFromExternalRef({
+					sessionId,
+					sourceId: source.id,
+					userId: input.ownerUserId,
+					newCommit: approval.pendingCommit,
+					// A newer push replaces this request; never publish an older commit
+					// over it.
+					expectedHead: approval.pendingCommit,
+					...overwriteOptions,
+					credentialNeedsApproved: true,
+					// The app runs as whoever pushed, not as the approver.
+					requestedByUserId: approval.requestedByUserId,
+					baseUrl,
+					rebuildPackageArtifacts: !uploadedBuildId,
+					...(uploadedBuildId ? { uploadedBuildId } : {}),
+					deferBundleCheckToRebuild: true,
+				}),
+		)
 	} catch (error) {
 		if (isArtifactsHeadChangedBeforePublishMessage(getErrorMessage(error))) {
 			return await supersede()
@@ -406,7 +446,7 @@ export async function approveCredentialNeedsRequest(input: {
 				error:
 					'Publish checks failed for this commit. Fix the package and publish again.',
 			}
-		case 'locked':
+		case 'protected':
 		case 'approval_required':
 			return { ok: false, status: 409, error: result.message }
 		default: {

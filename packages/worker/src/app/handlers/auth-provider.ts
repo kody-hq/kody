@@ -37,6 +37,11 @@ import {
 	type AccountEmailRejectionCode,
 } from '#worker/identity/account-email-policy.ts'
 import { serializeReferralCookie } from '#universal/referral-cookie.ts'
+import {
+	findRestorableDeletedAccountByEmail,
+	findRestorableDeletedAccountById,
+	startAccountRecovery,
+} from '#worker/identity/account-recovery-operations.ts'
 import { routes } from '#universal/routes.ts'
 import { resolvePostAuthLandingPath } from '#universal/safe-redirect.ts'
 import {
@@ -46,7 +51,7 @@ import {
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { reconcileSignupWelcomeCreditsIfPending } from '#worker/billing/signup-welcome-credits.ts'
 import { getUniqueConstraintField } from '#worker/database-errors.ts'
@@ -230,7 +235,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 		const session = (await readLiveAuthSession(request, env)).parsed?.session
 
 		function fail(code: OauthLoginErrorCode, reason: string) {
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'oauth_login',
@@ -339,7 +344,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 					{ stableUserId, email: user.email, rememberMe: false },
 					secure,
 				)
-				void logAuditEvent({
+				deferAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'auth',
 					action: 'oauth_login_2fa_challenge',
@@ -376,7 +381,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 					personIdFromStored(user.stable_user_id),
 				),
 			})
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'oauth_login',
@@ -490,6 +495,35 @@ export function createAuthProviderCallbackHandler(env: Env) {
 				? await findSoftDeletedAccountById(env.APP_DB, connection.user_id)
 				: null
 		const releasedUsernames: Array<string> = []
+		// Inside the restore window the person chooses on the restore page:
+		// restore the account, or release it and start a new one.
+		if (!session && !loginState.guestClaim) {
+			const restorable = supersededAccount
+				? await findRestorableDeletedAccountById(
+						env.APP_DB,
+						supersededAccount.id,
+					)
+				: // An identity linked to a live account signs in to that account.
+					// An unverified deleted signup may be someone else's; it takes
+					// the supersede path below instead of coming back to life.
+					!connection && profile.email && profile.emailVerified
+					? await findRestorableDeletedAccountByEmail(
+							env.APP_DB,
+							normalizeEmail(profile.email),
+						)
+					: null
+			if (restorable && (supersededAccount || restorable.emailVerified)) {
+				return redirect(routes.restoreAccount.href(), [
+					...(await startAccountRecovery({
+						env,
+						request,
+						account: restorable,
+						proof: 'provider',
+					})),
+					clearStateCookie,
+				])
+			}
+		}
 		if (supersededAccount) connection = null
 
 		// 0. Claiming a guest account from /claim/<code>.
@@ -550,7 +584,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 				discordUserId: profile.providerUserId,
 				accessToken,
 			})
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'oauth_connection_linked',
@@ -644,7 +678,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 						)
 					}
 					sessionIssuedAt = reclaim.changedAtMs + 1
-					void logAuditEvent({
+					deferAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'social_link_reclaimed_unverified_account',
@@ -758,7 +792,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 			},
 			secure,
 		)
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'oauth_signup_pending',

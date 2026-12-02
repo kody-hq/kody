@@ -27,6 +27,8 @@ import { addInProcessExecuteBundleIsolates } from '#worker/test-support/execute-
 import { durableObjectIsolateMemoryResetMessage } from '#worker/sentry-options.ts'
 import * as runRecords from '#worker/run-records/service.ts'
 import * as mcpExecutor from '#mcp/executor.ts'
+import * as mcpHubClient from '#worker/mcp-client/hub-client.ts'
+import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
 import * as packageRepo from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import * as packageAppProfileHost from '#worker/package-app-profile-host.ts'
@@ -151,7 +153,7 @@ const meCaller = () =>
 // Runs resolve each run package's app location; these fixtures have no saved
 // package rows unless a test says so.
 beforeEach(() => {
-	vi.spyOn(packageRepo, 'getSavedPackageByIdInAnyOrg').mockResolvedValue(null)
+	vi.spyOn(packageRepo, 'listSavedPackagesByIdsInAnyOrg').mockResolvedValue([])
 })
 
 function mockExecutor(
@@ -277,6 +279,100 @@ test('buildKodyToolContext forwards localExecuteHop to capability handlers only 
 	await expect(requireFn(direct.tools, 'hopProbe')({})).resolves.toEqual({
 		localExecuteHop: null,
 	})
+})
+
+test('a kody.mcp call for a tool the saved list lacks refreshes the server once, then calls the tool or says it is unknown', async () => {
+	silenceIncidentalRuntimeWarnings()
+	const homeTool = (toolName: string) =>
+		defineDomainCapability('meta', {
+			name: `mcp:home:${toolName}`,
+			orgPermission: 'none',
+			contextRuns: 'allow',
+			description: `Home ${toolName}`,
+			source: 'mcp-server',
+			mcpServer: {
+				serverId: 'server-home',
+				serverName: 'Home',
+				kodyName: 'home',
+				mcpToolName: toolName,
+				toolName,
+			},
+			inputSchema: { type: 'object', properties: {} },
+			handler: async (args) => ({ toolName, args }),
+		})
+	const registryWith = (...toolNames: Array<string>) =>
+		buildCapabilityRegistry([
+			{
+				name: 'meta',
+				description: 'Meta capabilities',
+				capabilities: toolNames.map(homeTool),
+			},
+		])
+	const refreshes: Array<string> = []
+	let refreshState = 'ready'
+	vi.spyOn(mcpHubClient, 'createMcpClientHubClient').mockReturnValue({
+		refreshServer: async (input: { serverId: string }) => {
+			refreshes.push(input.serverId)
+			return { state: refreshState, toolCount: 2, error: null }
+		},
+	} as unknown as ReturnType<typeof mcpHubClient.createMcpClientHubClient>)
+	// The registry Kody reads after the refresh has the server's new tool.
+	const reads = vi
+		.spyOn(registryModule, 'getCapabilityRegistryForContext')
+		.mockResolvedValue(registryWith('set_pin', 'new_tool'))
+	const callerContext = createMcpCallerContext({
+		source: { kind: 'mcp-oauth' },
+		baseUrl: 'https://example.com',
+		user: {
+			userId: personIdFromStored('user-1'),
+			email: 'user@example.com',
+			displayName: 'user',
+			roles: ['user'],
+		},
+	})
+	const { tools, mcpServers } = await buildKodyToolContext(
+		{} as Env,
+		callerContext,
+		{ capabilityRegistry: registryWith('set_pin') },
+	)
+	expect(mcpServers[0]?.capabilities.map((entry) => entry.name)).toEqual([
+		'set_pin',
+	])
+	const unlisted = requireFn(tools, kodyMcpUnlistedToolDispatchName)
+
+	await expect(
+		unlisted({ server: 'home', tool: 'new_tool', args: { volume: 3 } }),
+	).resolves.toEqual({ toolName: 'new_tool', args: { volume: 3 } })
+	expect(refreshes).toEqual(['server-home'])
+	expect(reads).toHaveBeenCalledTimes(1)
+
+	// The run's list is still the old one, so the next call lands here too.
+	// It reuses what the refresh found.
+	await expect(
+		unlisted({ server: 'home', tool: 'new_tool', args: {} }),
+	).resolves.toEqual({ toolName: 'new_tool', args: {} })
+	expect(refreshes).toEqual(['server-home'])
+
+	// Still unknown after one refresh: one error naming the fresh list.
+	await expect(
+		unlisted({ server: 'home', tool: 'nope', args: {} }),
+	).rejects.toThrow(
+		'Unknown MCP tool "nope" for MCP server "home". Available capabilities: "new_tool", "set_pin".',
+	)
+	expect(refreshes).toEqual(['server-home', 'server-home'])
+
+	// A server that cannot be refreshed keeps the list Kody had.
+	refreshState = 'error'
+	await expect(
+		unlisted({ server: 'home', tool: 'later_tool', args: {} }),
+	).rejects.toThrow('Available capabilities: "new_tool", "set_pin".')
+	expect(reads).toHaveBeenCalledTimes(2)
+
+	// An unknown server is never refreshed.
+	await expect(
+		unlisted({ server: 'garage', tool: 'open', args: {} }),
+	).rejects.toThrow('Unknown MCP tool "open" for MCP server "garage"')
+	expect(refreshes).toHaveLength(3)
 })
 
 test('buildKodyFns rejects role-gated capabilities even when passed an unfiltered registry', async () => {
@@ -910,13 +1006,16 @@ test('runModuleWithRegistry passes each run package its hosted app URL', async (
 	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockResolvedValue(
 		emptyRegistry,
 	)
-	vi.spyOn(packageRepo, 'getSavedPackageByIdInAnyOrg').mockImplementation(
-		async (_db, packageId) =>
-			({
-				id: packageId,
-				name: packageId === 'pkg-rooms' ? '@kody/rooms' : '@kody/lib',
-				hasApp: packageId === 'pkg-rooms',
-			}) as SavedPackageRecord,
+	vi.spyOn(packageRepo, 'listSavedPackagesByIdsInAnyOrg').mockImplementation(
+		async (_db, packageIds) =>
+			[...packageIds].map(
+				(packageId) =>
+					({
+						id: packageId,
+						name: packageId === 'pkg-rooms' ? '@kody/rooms' : '@kody/lib',
+						hasApp: packageId === 'pkg-rooms',
+					}) as SavedPackageRecord,
+			),
 	)
 	vi.spyOn(packageAppProfileHost, 'hasProfilePackageApp').mockResolvedValue(
 		false,

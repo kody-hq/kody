@@ -6,10 +6,15 @@ import {
 	parseInboundDeliveryEffectsQueueMessage,
 } from '#worker/email/inbound-effects-queue.ts'
 import {
-	deliverWhatsNewConsentOutboxRow,
-	isWhatsNewConsentOutboxQueueBody,
-	parseWhatsNewConsentOutboxQueueMessage,
+	deliverMarketingConsentOutboxRow,
+	isMarketingConsentOutboxQueueBody,
+	parseMarketingConsentOutboxQueueMessage,
 } from '#worker/newsletter/consent-outbox.ts'
+import {
+	deliverSessionCategoryMerged,
+	isSessionCategoryMergedQueueBody,
+	parseSessionCategoryMergedQueueMessage,
+} from '#worker/session-analytics/category-merged-delivery.ts'
 import {
 	claimPackageEventSlot,
 	releasePackageEventSlot,
@@ -19,6 +24,10 @@ import {
 	parsePackageEventsDispatchQueueMessage,
 	type PackageEventsDispatchQueueMessage,
 } from './dispatch-queue-producer.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const packageEventsDispatchRetryDelaySeconds = 30
 /** Matches this consumer's `max_retries` in wrangler.jsonc. */
@@ -40,12 +49,15 @@ export async function handlePackageEventsDispatchQueue(
 ) {
 	const inboundEffects: Array<Message<unknown>> = []
 	const consentOutbox: Array<Message<unknown>> = []
+	const categoryMerges: Array<Message<unknown>> = []
 	const packageEvents: Array<Message<unknown>> = []
 	for (const queueMessage of batch.messages) {
 		if (isInboundDeliveryEffectsQueueBody(queueMessage.body)) {
 			inboundEffects.push(queueMessage)
-		} else if (isWhatsNewConsentOutboxQueueBody(queueMessage.body)) {
+		} else if (isMarketingConsentOutboxQueueBody(queueMessage.body)) {
 			consentOutbox.push(queueMessage)
+		} else if (isSessionCategoryMergedQueueBody(queueMessage.body)) {
+			categoryMerges.push(queueMessage)
 		} else {
 			packageEvents.push(queueMessage)
 		}
@@ -64,38 +76,77 @@ export async function handlePackageEventsDispatchQueue(
 					),
 			),
 		),
-		handleWhatsNewConsentOutboxQueueMessages(consentOutbox, env, ctx),
+		handleMarketingConsentOutboxQueueMessages(consentOutbox, env, ctx),
+		handleSessionCategoryMergedQueueMessages(categoryMerges, env, ctx),
 		handlePackageEventsQueueMessages(packageEvents, env, ctx),
 	])
 }
 
 // One at a time and in order: two changes for one recipient must reach the
 // subscriber in the order they happened.
-async function handleWhatsNewConsentOutboxQueueMessages(
+async function handleMarketingConsentOutboxQueueMessages(
 	messages: Array<Message<unknown>>,
 	env: Env,
 	ctx: ExecutionContext,
 ) {
 	for (const queueMessage of messages) {
-		const message = parseWhatsNewConsentOutboxQueueMessage(queueMessage.body)
+		const message = parseMarketingConsentOutboxQueueMessage(queueMessage.body)
 		if (!message) {
-			console.error('whats-new-consent-outbox-message-invalid', {
+			console.error('marketing-consent-outbox-message-invalid', {
 				queueMessageId: queueMessage.id,
 			})
 			queueMessage.ack()
 			continue
 		}
 		try {
-			await deliverWhatsNewConsentOutboxRow({
+			await deliverMarketingConsentOutboxRow({
 				env,
 				outboxId: message.outboxId,
 				waitUntil: (promise) => ctx.waitUntil(promise),
 			})
 			queueMessage.ack()
 		} catch (error) {
-			console.error('whats-new-consent-outbox-queue-processing-failed', {
+			console.error('marketing-consent-outbox-queue-processing-failed', {
 				queueMessageId: queueMessage.id,
 				outboxId: message.outboxId,
+				error,
+			})
+			queueMessage.retry({
+				delaySeconds: packageEventsDispatchRetryDelaySeconds,
+			})
+		}
+	}
+}
+
+/**
+ * A failed delivery is retried after `packageEventsDispatchRetryDelaySeconds`
+ * until this consumer's `max_retries`, then the Queue dead-letters it.
+ */
+async function handleSessionCategoryMergedQueueMessages(
+	messages: Array<Message<unknown>>,
+	env: Env,
+	ctx: ExecutionContext,
+) {
+	for (const queueMessage of messages) {
+		const message = parseSessionCategoryMergedQueueMessage(queueMessage.body)
+		if (!message) {
+			console.error('session-category-merged-message-invalid', {
+				queueMessageId: queueMessage.id,
+			})
+			queueMessage.ack()
+			continue
+		}
+		try {
+			await deliverSessionCategoryMerged({
+				env,
+				event: message.event,
+				waitUntil: (promise) => ctx.waitUntil(promise),
+			})
+			queueMessage.ack()
+		} catch (error) {
+			console.error('session-category-merged-queue-processing-failed', {
+				queueMessageId: queueMessage.id,
+				categoryId: message.event.from.id,
 				error,
 			})
 			queueMessage.retry({
@@ -234,13 +285,20 @@ async function deferPackageEvent(
 	const deferrals = message.deferrals ?? 0
 	const priorAttempts = failedAttempts(queueMessage, message)
 	try {
-		await env.PACKAGE_EVENTS_DISPATCH_QUEUE.send(
+		await withDeadline(
 			{
-				...message,
-				deferrals: deferrals + 1,
-				...(priorAttempts > 0 ? { priorAttempts } : {}),
-			} satisfies PackageEventsDispatchQueueMessage,
-			{ delaySeconds: ownerCapDeferralDelaySeconds(deferrals) },
+				label: 'package_events_dispatch_queue.send',
+				timeoutMs: outboundTimeoutMs.queue,
+			},
+			() =>
+				env.PACKAGE_EVENTS_DISPATCH_QUEUE.send(
+					{
+						...message,
+						deferrals: deferrals + 1,
+						...(priorAttempts > 0 ? { priorAttempts } : {}),
+					} satisfies PackageEventsDispatchQueueMessage,
+					{ delaySeconds: ownerCapDeferralDelaySeconds(deferrals) },
+				),
 		)
 		queueMessage.ack()
 	} catch (error) {

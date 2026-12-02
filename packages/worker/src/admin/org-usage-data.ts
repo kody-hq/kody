@@ -36,6 +36,7 @@ import {
 } from '#worker/entitlements/service.ts'
 import { createKvCachifiedCache } from '#worker/kv-cachified.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 const rollupCacheTtlMs = 5 * 60 * 1000
 
@@ -239,7 +240,7 @@ async function loadMeasuredDurableObjectDuration(input: {
 			lastDay: row.last_day,
 		}))
 	} catch (error) {
-		console.debug('measured-durable-object-duration-read-failed', error)
+		reportHandledError('load-org-measured-durable-object-duration-read', error)
 		return []
 	}
 }

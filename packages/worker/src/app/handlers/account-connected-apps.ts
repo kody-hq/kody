@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import {
@@ -29,7 +30,7 @@ import type {
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
 	loadInboundMcpConnectionState,
@@ -47,7 +48,7 @@ import {
 } from '#worker/package-invocations/module-artifacts.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
-import { mapWithConcurrency } from '#worker/webhooks/delivery-outcomes.ts'
+import { mapWithConcurrency } from '#worker/concurrency.ts'
 import {
 	personalOrgId,
 	type PersonId,
@@ -90,11 +91,14 @@ export async function loadAccountConnectedAppsData(input: {
 					env: input.env,
 				}),
 			)
-			.catch((): InboundMcpConnectionState => ({
-				uniqueClientCount: 0,
-				agents: [],
-				listingFailed: true,
-			})),
+			.catch((error: unknown): InboundMcpConnectionState => {
+				reportHandledError('load-account-connected-apps-agent-state', error)
+				return {
+					uniqueClientCount: 0,
+					agents: [],
+					listingFailed: true,
+				}
+			}),
 	])
 	const orgsByHandle = new Map<
 		string,
@@ -205,7 +209,8 @@ async function describeAppGrant(
 				}
 			}
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('describe-app-grant-package-read', error)
 		// The grant still lists (and can be revoked) when the app is gone.
 	}
 	const orderedScopes = [...grant.scopes].sort()
@@ -419,7 +424,7 @@ export async function revokeAccountConnectedApp({
 			}),
 		)
 	}
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'package_app_grant_revoke',
@@ -500,7 +505,7 @@ export async function revokeAccountConnectedAppScope({
 			)
 		}
 	}
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'package_app_grant_scope_revoke',
@@ -611,7 +616,7 @@ export async function revokeAccountConnectedAppAgent({
 			404,
 		)
 	}
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'mcp_inbound_grant_revoke',

@@ -12,6 +12,7 @@
  */
 
 import * as Sentry from '@sentry/cloudflare'
+import { recordServerTiming } from '#worker/request-context.ts'
 import {
 	destroyAuthCookie,
 	getAuthSessionExpiresAtMs,
@@ -297,7 +298,11 @@ export function loadResolvedRequestAuth(
 ): Promise<ResolvedRequestAuth> {
 	let promise = requestAuthStore.get(request)
 	if (!promise) {
-		promise = resolveRequestAuth(request, env)
+		promise = recordServerTiming(
+			'auth',
+			() => resolveRequestAuth(request, env),
+			request,
+		)
 		requestAuthStore.set(request, promise)
 	}
 	return promise

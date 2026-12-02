@@ -4,6 +4,7 @@
  * Never throws: activation metering must not break MCP, execute, or package paths.
  */
 
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { utcSqliteTimestamp } from '@kody-internal/shared/date-keys.ts'
 import type { OnboardingFunnelStage } from '#universal/onboarding-funnel-point.ts'
 import type { OnboardingFunnelEnv } from './onboarding-funnel-event.ts'
@@ -63,7 +64,7 @@ export async function stampFirstMcpConnected(
 			.bind(at, clientName, utcSqliteTimestamp(), input.stableUserId)
 			.run()
 	} catch (error) {
-		console.debug('activation-stamp-mcp-failed', error)
+		reportHandledError('activation-stamp-mcp-failed', error)
 	}
 }
 
@@ -82,7 +83,8 @@ export async function userHasFirstExecute(
 			.bind(userId)
 			.first<{ first_execute_at: string | null }>()
 		return Boolean(row?.first_execute_at)
-	} catch {
+	} catch (error) {
+		reportHandledError('user-has-first-execute', error)
 		return false
 	}
 }
@@ -102,7 +104,8 @@ export async function userHasFirstSearch(
 			.bind(userId)
 			.first<{ first_search_at: string | null }>()
 		return Boolean(row?.first_search_at)
-	} catch {
+	} catch (error) {
+		reportHandledError('user-has-first-search', error)
 		return false
 	}
 }
@@ -183,20 +186,31 @@ function recordClaimedFunnelStage(
 	}
 }
 
+export type ActivationClaimStatus = 'claimed' | 'already-set' | 'failed'
+
+type ActivationClaimInput = {
+	column: ActivationClaimColumn
+	stableUserId: string
+	at?: string
+	debugLabel: string
+	telemetry?: OnboardingFunnelEnv | null
+}
+
 /**
  * Write-once claim. Returns true only when this call stored the timestamp.
  * Subsequent calls still refresh last_active_at. Never throws.
  */
 async function claimActivationStamp(
 	db: D1Database,
-	input: {
-		column: ActivationClaimColumn
-		stableUserId: string
-		at?: string
-		debugLabel: string
-		telemetry?: OnboardingFunnelEnv | null
-	},
+	input: ActivationClaimInput,
 ): Promise<boolean> {
+	return (await claimActivationStampStatus(db, input)) === 'claimed'
+}
+
+async function claimActivationStampStatus(
+	db: D1Database,
+	input: ActivationClaimInput,
+): Promise<ActivationClaimStatus> {
 	try {
 		const at = nowIso(input.at)
 		const result = await db
@@ -209,17 +223,17 @@ async function claimActivationStamp(
 				stableUserId: input.stableUserId,
 				at,
 			})
-			return false
+			return 'already-set'
 		}
 		recordClaimedFunnelStage(
 			input.telemetry,
 			activationClaimStage[input.column],
 			input.stableUserId,
 		)
-		return true
+		return 'claimed'
 	} catch (error) {
-		console.debug(input.debugLabel, error)
-		return false
+		reportHandledError(input.debugLabel, error)
+		return 'failed'
 	}
 }
 
@@ -237,12 +251,13 @@ export async function stampFirstExecute(
 	})
 }
 
+/** Search memoizes 'claimed' and 'already-set' per day and retries 'failed'. */
 export async function stampFirstSearch(
 	db: D1Database,
 	input: { stableUserId: string; at?: string },
 	telemetry?: OnboardingFunnelEnv | null,
-): Promise<boolean> {
-	return claimActivationStamp(db, {
+): Promise<ActivationClaimStatus> {
+	return claimActivationStampStatus(db, {
 		column: 'first_search_at',
 		stableUserId: input.stableUserId,
 		at: input.at,
@@ -325,6 +340,6 @@ export async function touchLastActiveAt(
 			.bind(at, utcSqliteTimestamp(), input.stableUserId)
 			.run()
 	} catch (error) {
-		console.debug('activation-touch-last-active-failed', error)
+		reportHandledError('activation-touch-last-active-failed', error)
 	}
 }

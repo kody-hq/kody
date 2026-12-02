@@ -36,7 +36,7 @@ export async function ensureNxCacheResources(options: { dryRun: boolean }) {
 		name: NX_CACHE_R2_BUCKET_NAME,
 		dryRun: options.dryRun,
 	})
-	const lifecycle = ensureR2BucketLifecycle({
+	const lifecycle = await ensureR2BucketLifecycle({
 		name: NX_CACHE_R2_BUCKET_NAME,
 		policy: nxCacheLifecyclePolicy,
 		dryRun: options.dryRun,

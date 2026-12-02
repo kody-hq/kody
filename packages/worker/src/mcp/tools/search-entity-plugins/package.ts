@@ -4,7 +4,6 @@ import { listingAheadSearchNotice } from '#universal/community-listing-ahead.ts'
 import {
 	deterministicEmbedding,
 	embedTextForVectorize,
-	getCapabilityVectorIndex,
 } from '#worker/vectorize/embedding.ts'
 import {
 	CAPABILITY_SEARCH_RRF_K,
@@ -13,6 +12,7 @@ import {
 	reciprocalRankFusion,
 	sortIdsByScore,
 } from '#worker/vectorize/scoring.ts'
+import { vectorIndexForRead } from '#worker/vectorize/vector-index-resolver.ts'
 import { userVectorNamespace } from '#worker/vectorize/vector-namespaces.ts'
 import {
 	buildPackageSearchDocument,
@@ -309,8 +309,11 @@ async function queryPackageVectorScores(input: {
 	limit: number
 	queryVector?: ReadonlyArray<number>
 }): Promise<Map<string, number> | null> {
-	const index = getCapabilityVectorIndex(input.env)
-	if (!index || !input.userId) return null
+	if (!input.userId) return null
+	const index = vectorIndexForRead(input.env, {
+		namespace: userVectorNamespace(input.userId),
+	})
+	if (!index) return null
 	const recordIdByVectorId = new Map(
 		input.rows.map(
 			(row) => [savedPackageVectorId(row.record.id), row.record.id] as const,
@@ -672,9 +675,6 @@ export const packageSearchEntityPlugin = {
 			hidden: match.hidden,
 			...(exportSubpath ? { exportSubpath } : {}),
 			...(match.listingAhead === true ? { listingAhead: true as const } : {}),
-			...(match.exportCallContract
-				? { exportCallContract: match.exportCallContract }
-				: {}),
 			hostedUrl:
 				match.hasApp && username
 					? buildPackageHostedUrl({
@@ -741,9 +741,10 @@ export const packageSearchEntityPlugin = {
 				webhook.rateLimitPerMinute ?? webhookDefaultRateLimitPerMinute,
 			replay: webhook.replay ?? null,
 			signedPayload:
-				webhook.verification?.type === 'url-secret'
-					? null
-					: (webhook.verification?.signedPayload ?? null),
+				webhook.verification?.type === 'hmac-sha256' ||
+				webhook.verification?.type === 'hmac-sha1'
+					? (webhook.verification.signedPayload ?? null)
+					: null,
 			challenge: webhook.challenge ?? null,
 		}))
 		const appEntry = detail.manifest.kody.app?.entry ?? null

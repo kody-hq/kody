@@ -67,14 +67,20 @@ Usage:
   kody git-credential <get|store|erase>
   kody whoami [--org <slug>] [--target prod|mock] [--mcp-url <url>] [--token <token>] [--api-url <url>] [--json]
   kody search [query] [--org <slug>] [--entity <ref>] [--domain <id>] [--limit <n>] [--target prod|mock] [--token <token>] [--api-url <url>] [--json]
-  kody api <operationId> [--org <slug>] [--params <json>] [--token <token>] [--api-url <url>] [--json]
+  kody api <operationId> [--org <slug>] [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--json]
   kody secret get <name>… [--format raw|env|json] [--reveal] [--org <slug>] [--token <token>] [--api-url <url>]
   kody run --secret <name>[=ENV_NAME]… [--org <slug>] [--token <token>] [--api-url <url>] -- <command> [args…]
-  kody package publish [<@owner/leaf|package_id>] [--build local|context] [--context <name|cloud>] [--org <slug>] [--params <json>] [--token <token>] [--api-url <url>] [--json]
+  kody package publish [<@owner/leaf|package_id>] [--build local|context] [--context <name|cloud>] [--org <slug>] [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--json]
   kody package collaborators <package> [--org <slug>] [--json] [--token <token>] [--api-url <url>]
   kody package grant <package> (--team <slug> | --user <username>) [--preset read|use|contribute|manage] [--allow-changes-despite-unmappable-credentials | --disallow-changes-despite-unmappable-credentials] [--org <slug>] [--json]
   kody package revoke <package> (--team <slug> | --user <username> | --grant <grant_id>) [--org <slug>] [--json]
-  kody execute [--org <slug>] [--invoke <ref> | --code <esm> | --file <path>] [--params <json>] [--conversation-id <id>] [--json]
+  kody package mr open <package> --branch <branch> --title <title> [--description <text>] [--org <slug>] [--json]
+  kody package mr list <package> [--org <slug>] [--json]
+  kody package mr show <package> <request_id> [--org <slug>] [--json]
+  kody package mr merge <package> <request_id> [--org <slug>] [--json]
+  kody package mr reject <package> <request_id> [--reason <text>] [--org <slug>] [--json]
+  kody package mr close <package> <request_id> [--reason <text>] [--org <slug>] [--json]
+  kody execute [--org <slug>] [--invoke <ref> | --code <esm> | --file <path>] [--params <json> | --params-file <path|->] [--conversation-id <id>] [--json]
   kody context register --name <name> [--org <slug>] | kody context list [--json]
   kody context revoke <name|ec id> | kody context delete <name|ec id> [--org <slug>] [--json]
   kody context cancel-run <name|ec id> <run id> [--org <slug>] [--json]
@@ -83,8 +89,8 @@ Usage:
   kody context grant [show] | allow <path> [--mode ro|rw] | remove <path> | lan on|off [--context <name|ec id>] [--json]
   kody chain show | add <name> | remove <name> [--org <slug>] [--json]
   kody connect --name <name> [--org <slug>] [--no-install] [--key-storage keyring|file] [--yes]
-  kody daemon [--context <ec id>] [--max-concurrent <n>]
-  kody daemon install [--context <ec id>] [--max-concurrent <n>] [--key-storage keyring|file] [--yes]
+  kody daemon [--context <ec id>]
+  kody daemon install [--context <ec id>] [--key-storage keyring|file] [--yes]
   kody daemon status [--context <ec id>] [--json] | logs [--lines <n>] [--follow] | restart | start | stop
   kody daemon health [--context <ec id>] [--max-age <seconds>] [--json]
   kody daemon uninstall [--context <ec id>] [--unregister | --no-unregister]
@@ -98,6 +104,11 @@ Usage:
   kody dev emit <event> --body <event.json> [--target prod|mock] [--dry-run] [--json]
   kody dev check [--target prod|mock] [--build local] [--offline] [--debug] [--json]
   kody app check [<package-dir>] [--out <dir>] [--target prod|mock] [--org <slug>] [--json]
+  kody app fetch <@org/app | hosted-url> [path] [--method <verb>] [--header "Name: value"] [--body <text | @file>] [--out <file>] [--redirect <follow | manual>] [--synthetic] [--json]
+  kody app list [--org <slug>] [--json]
+  kody app open-link <@org/app | hosted-url> [path] [--json]
+  kody billing checkout-link [--org <slug>] [--interval month|year] [--promo-code <code>] [--json]
+  kody billing manage-link [--org <slug>] [--json]
   kody install [--mcp-url <url>] [--clients <ids>] [--yes] [--project] [--json]
   kody skill install [--project]
 
@@ -225,6 +236,9 @@ ${orgBlock}
              JSON (same shape as the MCP \`api\` tool). Uses scoped API
              auth only (\`--token\` / ${apiTokenEnvVar} / stored bootstrap).
              Prints JSON. Example: \`kody api usageGet --params '{}'\`.
+             Large params: \`--params-file patch.json\`, or pipe them with
+             \`--params -\` (\`--params-file -\` also reads stdin). Params
+             must be one JSON object.
              Credential fill placement via \`secretSet\` /
              \`credentialUpdate\` params, e.g. \`placement:{"headers":true}\`
              (new secrets default headers-only when omitted). The gateway
@@ -248,7 +262,10 @@ ${orgBlock}
              run that failed, and for refusal/rejection
              statuses (\`checks_failed\`, \`locked\`, \`approval_required\`,
              \`not_fast_forward\`) — the API \`message\` (or a checks summary)
-             goes to stderr, like npm. Auth / permission / network failures
+             goes to stderr, like npm. Exit 1 for \`held_for_approval\` too:
+             the commit is built but not live until the owner approves its
+             new capabilities at \`approval_url\` (also printed to stderr);
+             \`serving_commit\` is what still runs. Auth / permission / network failures
              also exit 1; with \`--json\`, stdout also gets
              \`{ error, message, sent }\` where \`sent\` is \`false\` (connect
              phase — request not sent) or \`"unknown"\` (may have reached the
@@ -317,7 +334,7 @@ ${orgBlock}
              Skip targets that lack local files (fs) or the local network
              (lan); Kody cloud never satisfies either.
   --chain <a,b,cloud>
-             This run's own ordered chain (up to 3 contexts, \`cloud\` only
+             This run's own ordered chain (up to 8 contexts, \`cloud\` only
              last), replacing your default chain. Skipped entries are listed
              with a reason when nothing qualifies.
              Automations set theirs with
@@ -477,6 +494,43 @@ ${orgBlock}
              Playwright, axe-core, Lighthouse, and Chromium into the Kody
              cache (\`KODY_CACHE_DIR\`) and reuses them after that. Run it
              during development and fix what it shows.
+
+  kody app fetch
+             Call a hosted package app you can run, as you: one HTTP request
+             through the Kody API (\`appFetch\`), answered with the app's
+             status and body. Name the app as \`@org/app\` or by its hosted
+             URL; apps shared with you from other orgs work too. This is a
+             real visit with real side effects. Your token goes to the Kody
+             API only, never to the app's hosted URL. If the app needs your
+             one-time confirmation, the error gives the link to open. The
+             body prints to stdout (up to 102400 bytes); \`--out <file>\`
+             writes up to 10 MB to a file.
+
+  kody app list
+             List the package apps you can run, across your orgs and apps
+             shared with you. \`--org <slug>\` lists one org only.
+
+  kody app open-link
+             Print a one-time link that opens a hosted package app in a
+             browser as you (\`appOpenLink\`), for an agent that needs the
+             app in its own browser. The link works once, within 5 minutes,
+             and signs that browser in to that one app for 60 minutes with
+             the same access as \`kody app fetch\`. It is not a Kody
+             sign-in, and your token never goes to the app's hosted URL.
+
+  kody billing checkout-link
+             Print a kody.codes link that starts Pro checkout for an org
+             (\`billingCheckoutLink\`). Whoever opens it signs in, needs to
+             be an owner or billing admin, and pays on Stripe; a running sale
+             price is applied for people who qualify. Prints the reason and
+             exits 1 when checkout does not apply. \`--promo-code <code>\` is
+             optional: a sale code picks its own billing interval, and a code
+             that cannot be used is left out.
+
+  kody billing manage-link
+             Print the link to an org's billing page (\`billingManageLink\`),
+             where a person changes or cancels a paid plan or switches from
+             an older plan to current Pro. No checkout, no promo.
 
 Environment:
   KODY_MCP_URL        Override the default MCP URL (${defaultMcpUrl})

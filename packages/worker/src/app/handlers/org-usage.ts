@@ -1,7 +1,10 @@
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { BillingPageOrg } from '#app/account-billing-data.ts'
-import { loadAccountUsageData } from '#app/account-usage-data.ts'
+import {
+	loadAccountBillingSummary,
+	loadAccountUsageData,
+} from '#app/account-usage-data.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	authorize,
@@ -115,7 +118,7 @@ export async function completeOrgCreditTopUp(input: {
 		query = { credits: 'added' }
 	} catch (error) {
 		const code = error instanceof CreditTopUpError ? error.code : 'topup_failed'
-		console.error('credit_top_up_confirm_failed', { code })
+		console.error('credit_top_up_confirm_failed', { code, error })
 		query = {
 			error: readMessage(creditsErrorMessages, code) ? code : 'topup_failed',
 		}
@@ -161,6 +164,24 @@ export async function loadOrgUsagePageResult(input: {
 	if (!payload)
 		return { kind: 'denied' as const, status: 404 as const, error: 'Not found' }
 	return { kind: 'data' as const, payload }
+}
+
+/** The Overview billing card, or null when the viewer lacks `billing:read`. */
+export async function loadOrgBillingSummary(input: {
+	env: Env
+	user: AuthenticatedAppUser
+	orgSlug: string
+}) {
+	const access = await resolveOrgUsageAccess({
+		...input,
+		permission: 'billing:read',
+	})
+	if (!access.ok) return null
+	return loadAccountBillingSummary({
+		env: input.env,
+		userId: input.user.userId,
+		org: access.org,
+	})
 }
 
 /**

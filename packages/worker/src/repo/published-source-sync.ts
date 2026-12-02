@@ -6,52 +6,24 @@ import {
 	buildAuthenticatedArtifactsRemote,
 	hasArtifactsAccess,
 	isSnapshotOnlyArtifactsRemote,
+	listArtifactServerRefs,
 	resolveArtifactSourceRepo,
-	kodyPublishedBranchName,
-	kodyPublishedRef,
 } from './artifacts.ts'
-import { writeArtifactSourceSnapshot } from './artifact-source-snapshot.ts'
 import {
 	runArtifactsGitWithRetry,
 	wrapArtifactsGitHttpError,
 } from './artifacts-git-retry.ts'
 import { createEphemeralGitWorkspace } from './ephemeral-git-workspace.ts'
 import { getEntitySourceById } from './entity-sources.ts'
-import { finalizePublishedEntitySource } from './external-publish.ts'
 import { loadIsomorphicGit } from './isomorphic-git-lazy.ts'
 import {
-	attachPublishGitNoteBestEffort,
-	buildPublishGitNote,
-} from './publish-git-notes.ts'
-export { kodyPublishedBranchName, kodyPublishedRef }
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
-const publishedOnlyCommitAuthor = {
+const packageCodemodCommitAuthor = {
 	name: 'Kody Package Codemod',
 	email: 'package-codemod@local.invalid',
-}
-
-export type SyncPublishedSourceOnlyInput = {
-	env: Env
-	userId: OwnerId
-	baseUrl: string
-	sourceId: string
-	files: Record<string, string>
-	/** Git commit message for the published-only commit. */
-	commitMessage: string
-	/**
-	 * Published commit the caller transformed. Refuse if
-	 * `entity_sources.published_commit` moved (owner published concurrently).
-	 */
-	expectedPublishedCommit: string
-	/** Website or platform-owned rewrites may promote a locked package. */
-	allowLockedPublish?: boolean
-	/**
-	 * When false, push the durable ref but do not advance published_commit.
-	 * Published-only fleet apply always promotes (including locked packages
-	 * via {@link allowLockedPublish}) so migrations never leave a pending tip.
-	 * Kept for callers that intentionally stage without promoting.
-	 */
-	promotePublished?: boolean
 }
 
 function canSyncPublishedSource(env: Env) {
@@ -69,17 +41,30 @@ function canSyncPublishedSource(env: Env) {
 async function ensureWriteAccess(input: {
 	env: Env
 	repoId: string
-}): Promise<{ remote: string; token: string }> {
-	const repo = await resolveArtifactSourceRepo(input.env, input.repoId)
-	const info = await repo.info()
+}): Promise<{ remote: string; token: string; defaultBranch: string }> {
+	const repo = await withDeadline(
+		{ label: 'artifacts.source_repo', timeoutMs: outboundTimeoutMs.artifacts },
+		() => resolveArtifactSourceRepo(input.env, input.repoId),
+	)
+	const info = await withDeadline(
+		{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+		() => repo.info(),
+	)
 	if (!info?.remote) {
 		throw new Error('Artifact repo remote URL is unavailable.')
 	}
-	const token = await repo.createToken('write', 3600)
+	const token = await withDeadline(
+		{ label: 'artifacts.create_token', timeoutMs: outboundTimeoutMs.artifacts },
+		() => repo.createToken('write', 3600),
+	)
 	if (typeof token.plaintext !== 'string' || token.plaintext.length === 0) {
 		throw new Error('Artifacts createToken result is missing plaintext.')
 	}
-	return { remote: info.remote, token: token.plaintext }
+	return {
+		remote: info.remote,
+		token: token.plaintext,
+		defaultBranch: info.defaultBranch || 'main',
+	}
 }
 
 async function materializePublishedCommitWorkspace(input: {
@@ -107,35 +92,22 @@ async function materializePublishedCommitWorkspace(input: {
 			remote: 'origin',
 			url: authenticatedRemote,
 		})
-		// Prefer the durable published tip (keeps prior published-only OIDs
-		// fetchable after default-branch drift). Fall back to fetching the
-		// published commit OID directly when the ref does not exist yet.
 		try {
-			await git.fetch({
-				fs: next.fs,
-				http,
-				dir: next.dir,
-				remote: 'origin',
-				ref: kodyPublishedRef,
-				singleBranch: true,
-				tags: false,
-				onAuth,
-			})
-		} catch {
-			// First published-only write: ref may not exist yet.
-		}
-		try {
-			await git.fetch({
-				fs: next.fs,
-				http,
-				dir: next.dir,
-				remote: 'origin',
-				ref: input.publishedCommit,
-				depth: 1,
-				singleBranch: true,
-				tags: false,
-				onAuth,
-			})
+			await withDeadline(
+				{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+				() =>
+					git.fetch({
+						fs: next.fs,
+						http,
+						dir: next.dir,
+						remote: 'origin',
+						ref: input.publishedCommit,
+						depth: 1,
+						singleBranch: true,
+						tags: false,
+						onAuth,
+					}),
+			)
 		} catch (error) {
 			throw wrapArtifactsGitHttpError({
 				operation: 'git fetch',
@@ -150,14 +122,14 @@ async function materializePublishedCommitWorkspace(input: {
 			await git.branch({
 				fs: next.fs,
 				dir: next.dir,
-				ref: 'kody-published-checkout',
+				ref: 'codemod-source-checkout',
 				object: input.publishedCommit,
 				force: true,
 			})
 			await git.checkout({
 				fs: next.fs,
 				dir: next.dir,
-				ref: 'kody-published-checkout',
+				ref: 'codemod-source-checkout',
 				force: true,
 			})
 		} catch (error) {
@@ -213,6 +185,235 @@ export async function syncWorkspaceFiles(input: {
 	})
 }
 
+export async function writePackageCodemodBranch(input: {
+	env: Env
+	userId: OwnerId
+	sourceId: string
+	files: Record<string, string>
+	editPaths: ReadonlyArray<string>
+	expectedPublishedCommit: string
+	branch: string
+	commitMessage: string
+}): Promise<string> {
+	if (!canSyncPublishedSource(input.env)) {
+		throw new Error('Package codemod branches require an Artifacts Git remote.')
+	}
+	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
+	if (!source || source.entity_kind !== 'package') {
+		throw new Error('Package source was not found for codemod branch writing.')
+	}
+	if (source.user_id !== input.userId) {
+		throw new Error(
+			'Package source ownership mismatch for codemod branch writing.',
+		)
+	}
+	if (source.published_commit !== input.expectedPublishedCommit) {
+		throw new Error(
+			`Published commit moved for source "${source.id}" (expected ${input.expectedPublishedCommit}, found ${source.published_commit ?? 'null'}).`,
+		)
+	}
+	if (
+		!input.branch.startsWith('kody/codemod-') &&
+		!input.branch.startsWith('kody/revert-')
+	) {
+		throw new Error(
+			'Package codemod branches must use a Kody migration prefix.',
+		)
+	}
+	const access = await ensureWriteAccess({
+		env: input.env,
+		repoId: source.repo_id,
+	})
+	if (isSnapshotOnlyArtifactsRemote(input.env, access.remote)) {
+		throw new Error('Package codemod branches require an Artifacts Git remote.')
+	}
+	const { git, http, workspace, onAuth } =
+		await materializePublishedCommitWorkspace({
+			remote: access.remote,
+			token: access.token,
+			publishedCommit: input.expectedPublishedCommit,
+		})
+	const existing = await git.listFiles({ fs: workspace.fs, dir: workspace.dir })
+	for (const path of input.editPaths) {
+		if (path.split('/').includes('.git')) continue
+		const absolute = `${workspace.dir}/${path}`.replace(/\/+/g, '/')
+		const content = input.files[path]
+		if (content === undefined) {
+			if (existing.includes(path)) {
+				await workspace.filesystem.rm(absolute)
+				await git.remove({
+					fs: workspace.fs,
+					dir: workspace.dir,
+					filepath: path,
+				})
+			}
+			continue
+		}
+		const parent = absolute.slice(0, absolute.lastIndexOf('/'))
+		if (parent && parent !== workspace.dir) {
+			await workspace.filesystem.mkdir(parent, { recursive: true })
+		}
+		await workspace.filesystem.writeFileBytes(
+			absolute,
+			snapshotStringToBytes(content, path),
+		)
+		await git.add({ fs: workspace.fs, dir: workspace.dir, filepath: path })
+	}
+	const commit = await commitPublishedOnlyTree({
+		git,
+		fs: workspace.fs,
+		dir: workspace.dir,
+		message: input.commitMessage,
+		parentCommit: input.expectedPublishedCommit,
+	})
+	await git.branch({
+		fs: workspace.fs,
+		dir: workspace.dir,
+		ref: input.branch,
+		object: commit,
+		force: true,
+	})
+	await git.push({
+		fs: workspace.fs,
+		http,
+		dir: workspace.dir,
+		remote: 'origin',
+		ref: input.branch,
+		remoteRef: `refs/heads/${input.branch}`,
+		force: true,
+		onAuth,
+	})
+	return commit
+}
+
+export async function fastForwardPackageCodemodBranch(input: {
+	env: Env
+	userId: OwnerId
+	sourceId: string
+	branch: string
+	commit: string
+	expectedDefaultBranchCommit: string
+}): Promise<'fast_forwarded' | 'main_moved'> {
+	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
+	if (!source || source.entity_kind !== 'package') {
+		throw new Error('Package source was not found for codemod branch publish.')
+	}
+	if (source.user_id !== input.userId) {
+		throw new Error(
+			'Package source ownership mismatch for codemod branch publish.',
+		)
+	}
+	const access = await ensureWriteAccess({
+		env: input.env,
+		repoId: source.repo_id,
+	})
+	if (isSnapshotOnlyArtifactsRemote(input.env, access.remote)) {
+		throw new Error('Package codemod branches require an Artifacts Git remote.')
+	}
+	const refs = await listArtifactServerRefs({
+		remote: access.remote,
+		token: access.token,
+	})
+	const mainRef = `refs/heads/${access.defaultBranch}`
+	const currentMain = refs.find((ref) => ref.ref === mainRef)?.oid ?? null
+	if (currentMain !== input.expectedDefaultBranchCommit) return 'main_moved'
+	const branchRef = `refs/heads/${input.branch}`
+	if (refs.find((ref) => ref.ref === branchRef)?.oid !== input.commit) {
+		throw new Error('Codemod branch moved before it could be published.')
+	}
+
+	const workspace = createEphemeralGitWorkspace()
+	const { git, http } = await loadIsomorphicGit()
+	const auth = buildArtifactsGitAuth({ token: access.token })
+	await git.init({ fs: workspace.fs, dir: workspace.dir })
+	await git.addRemote({
+		fs: workspace.fs,
+		dir: workspace.dir,
+		remote: 'origin',
+		url: buildAuthenticatedArtifactsRemote({
+			remote: access.remote,
+			token: access.token,
+		}),
+	})
+	for (const ref of [access.defaultBranch, input.branch]) {
+		await withDeadline(
+			{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+			() =>
+				git.fetch({
+					fs: workspace.fs,
+					http,
+					dir: workspace.dir,
+					remote: 'origin',
+					ref,
+					singleBranch: true,
+					tags: false,
+					onAuth: () => auth,
+				}),
+		)
+	}
+	await git.branch({
+		fs: workspace.fs,
+		dir: workspace.dir,
+		ref: input.branch,
+		object: input.commit,
+		force: true,
+	})
+	if (
+		!(await git.isDescendent({
+			fs: workspace.fs,
+			dir: workspace.dir,
+			oid: input.commit,
+			ancestor: input.expectedDefaultBranchCommit,
+		}))
+	) {
+		throw new Error('Codemod branch is not based on the published commit.')
+	}
+	let mainMoved = false
+	try {
+		await withDeadline(
+			{ label: 'git.push', timeoutMs: outboundTimeoutMs.git },
+			() =>
+				git.push({
+					fs: workspace.fs,
+					http,
+					dir: workspace.dir,
+					remote: 'origin',
+					ref: input.branch,
+					remoteRef: mainRef,
+					onPrePush({ remoteRef }) {
+						if (remoteRef.oid === input.expectedDefaultBranchCommit) return true
+						mainMoved = true
+						return false
+					},
+					onAuth: () => auth,
+				}),
+		)
+	} catch (error) {
+		const latestRefs = await listArtifactServerRefs({
+			remote: access.remote,
+			token: access.token,
+			prefix: mainRef,
+		})
+		const latestMain =
+			latestRefs.find((ref) => ref.ref === mainRef)?.oid ?? null
+		if (mainMoved || latestMain !== input.expectedDefaultBranchCommit) {
+			return 'main_moved'
+		}
+		throw error
+	}
+	const latestRefs = await listArtifactServerRefs({
+		remote: access.remote,
+		token: access.token,
+		prefix: mainRef,
+	})
+	const latestMain = latestRefs.find((ref) => ref.ref === mainRef)?.oid ?? null
+	if (latestMain === input.commit) return 'fast_forwarded'
+	if (latestMain !== input.expectedDefaultBranchCommit) return 'main_moved'
+	throw new Error(
+		'Codemod branch fast-forward did not update the default branch.',
+	)
+}
+
 async function commitPublishedOnlyTree(input: {
 	git: Awaited<ReturnType<typeof loadIsomorphicGit>>['git']
 	fs: ReturnType<typeof createEphemeralGitWorkspace>['fs']
@@ -235,276 +436,7 @@ async function commitPublishedOnlyTree(input: {
 		fs: input.fs,
 		dir: input.dir,
 		message: input.message,
-		author: publishedOnlyCommitAuthor,
-		committer: publishedOnlyCommitAuthor,
+		author: packageCodemodCommitAuthor,
+		committer: packageCodemodCommitAuthor,
 	})
-}
-
-async function resolveRemoteKodyPublishedTip(input: {
-	git: Awaited<ReturnType<typeof loadIsomorphicGit>>['git']
-	http: Awaited<ReturnType<typeof loadIsomorphicGit>>['http']
-	fs: ReturnType<typeof createEphemeralGitWorkspace>['fs']
-	dir: string
-	onAuth: () => { username: string; password: string }
-}): Promise<string | null> {
-	try {
-		await input.git.fetch({
-			fs: input.fs,
-			http: input.http,
-			dir: input.dir,
-			remote: 'origin',
-			ref: kodyPublishedRef,
-			singleBranch: true,
-			tags: false,
-			onAuth: input.onAuth,
-		})
-	} catch {
-		return null
-	}
-	try {
-		return await input.git.resolveRef({
-			fs: input.fs,
-			dir: input.dir,
-			ref: `refs/remotes/origin/${kodyPublishedBranchName}`,
-		})
-	} catch {
-		try {
-			return await input.git.resolveRef({
-				fs: input.fs,
-				dir: input.dir,
-				ref: kodyPublishedRef,
-			})
-		} catch {
-			return null
-		}
-	}
-}
-
-async function pushKodyPublishedRef(input: {
-	git: Awaited<ReturnType<typeof loadIsomorphicGit>>['git']
-	http: Awaited<ReturnType<typeof loadIsomorphicGit>>['http']
-	fs: ReturnType<typeof createEphemeralGitWorkspace>['fs']
-	dir: string
-	remote: string
-	token: string
-	commitOid: string
-	expectedPublishedCommit: string
-	/**
-	 * Re-read durable published_commit on non-fast-forward. When it still
-	 * matches expected, force-updating recovers leftover tips after a push that
-	 * never finalized. When it moved, a concurrent winner already finalized.
-	 */
-	readPublishedCommit: () => Promise<string | null>
-	onAuth: () => { username: string; password: string }
-}) {
-	// Point a local branch at the new commit, then push only that ref so the
-	// default-branch tip (owner unpublished work) is never updated.
-	await input.git.branch({
-		fs: input.fs,
-		dir: input.dir,
-		ref: kodyPublishedBranchName,
-		object: input.commitOid,
-		force: true,
-	})
-	try {
-		await input.git.push({
-			fs: input.fs,
-			http: input.http,
-			dir: input.dir,
-			remote: 'origin',
-			ref: kodyPublishedBranchName,
-			remoteRef: kodyPublishedRef,
-			onAuth: input.onAuth,
-		})
-		return
-	} catch (error) {
-		const remoteTip = await resolveRemoteKodyPublishedTip({
-			git: input.git,
-			http: input.http,
-			fs: input.fs,
-			dir: input.dir,
-			onAuth: input.onAuth,
-		})
-		if (remoteTip == null) {
-			throw new Error(
-				`Artifacts git push failed for ${input.remote} (${kodyPublishedRef}): ${getErrorMessage(error)}`,
-				{ cause: error },
-			)
-		}
-		// TOCTOU: a concurrent apply may have pushed + finalized since the
-		// caller's expectedPublishedCommit check. Re-read before force.
-		const livePublishedCommit = await input.readPublishedCommit()
-		if (livePublishedCommit !== input.expectedPublishedCommit) {
-			throw new Error(
-				`Artifacts git push non-fast-forward for ${input.remote} (${kodyPublishedRef}): concurrent published-only update (published_commit moved from ${input.expectedPublishedCommit} to ${livePublishedCommit ?? 'null'}; remote tip ${remoteTip}).`,
-				{ cause: error },
-			)
-		}
-		// published_commit still at expected: remote tip is a leftover after a
-		// push that never finalized, a mid-flight sibling, or a stale tip from
-		// a prior published era. Force so retries can recover.
-		try {
-			await input.git.push({
-				fs: input.fs,
-				http: input.http,
-				dir: input.dir,
-				remote: 'origin',
-				ref: kodyPublishedBranchName,
-				remoteRef: kodyPublishedRef,
-				force: true,
-				onAuth: input.onAuth,
-			})
-		} catch (forceError) {
-			throw new Error(
-				`Artifacts git push failed for ${input.remote} (${kodyPublishedRef}): ${getErrorMessage(forceError instanceof Error ? forceError : error)}`,
-				{ cause: forceError instanceof Error ? forceError : error },
-			)
-		}
-	}
-}
-
-/**
- * Commit `files` as a child of the current `published_commit`, push that
- * commit to {@link kodyPublishedRef} (never the default branch), and optionally
- * advance `published_commit` + KV via {@link finalizePublishedEntitySource}.
- *
- * Used by fleet codemods with `applyMode: 'published-only'` when Artifacts
- * HEAD has drifted from the published snapshot.
- */
-export async function syncPublishedSourceSnapshotOnly(
-	input: SyncPublishedSourceOnlyInput,
-): Promise<string | null> {
-	if (!input.sourceId || !canSyncPublishedSource(input.env)) {
-		return null
-	}
-	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
-	if (!source) return null
-	if (source.user_id !== input.userId) {
-		throw new Error(
-			'Entity source ownership mismatch: refusing to sync a published-only snapshot for another user.',
-		)
-	}
-	const publishedCommit = source.published_commit
-	if (publishedCommit == null) {
-		throw new Error(
-			`Source "${source.id}" has no published commit; published-only sync requires an existing published snapshot.`,
-		)
-	}
-	if (publishedCommit !== input.expectedPublishedCommit) {
-		throw new Error(
-			`Published commit moved for source "${source.id}" (expected ${input.expectedPublishedCommit}, found ${publishedCommit}). Refusing published-only sync so a concurrent owner publish is not overwritten.`,
-		)
-	}
-	if (source.entity_kind !== 'package') {
-		throw new Error(
-			`Published-only sync is only supported for packages (got "${source.entity_kind}").`,
-		)
-	}
-
-	const access = await ensureWriteAccess({
-		env: input.env,
-		repoId: source.repo_id,
-	})
-
-	if (isSnapshotOnlyArtifactsRemote(input.env, access.remote)) {
-		const snapshot = await writeArtifactSourceSnapshot({
-			env: input.env,
-			repoId: source.repo_id,
-			files: input.files,
-		})
-		if (input.promotePublished === false) {
-			return snapshot.published_commit
-		}
-		await finalizePublishedEntitySource({
-			env: input.env,
-			source,
-			publishedCommit: snapshot.published_commit,
-			files: input.files,
-			baseUrl: input.baseUrl,
-			allowLockedPublish: input.allowLockedPublish,
-		})
-		return snapshot.published_commit
-	}
-
-	const { git, http, workspace, onAuth } =
-		await materializePublishedCommitWorkspace({
-			remote: access.remote,
-			token: access.token,
-			publishedCommit,
-		})
-
-	await syncWorkspaceFiles({
-		git,
-		filesystem: workspace.filesystem,
-		fs: workspace.fs,
-		dir: workspace.dir,
-		files: input.files,
-	})
-
-	const newCommit = await commitPublishedOnlyTree({
-		git,
-		fs: workspace.fs,
-		dir: workspace.dir,
-		message: input.commitMessage,
-		parentCommit: publishedCommit,
-	})
-
-	if (newCommit !== publishedCommit) {
-		await pushKodyPublishedRef({
-			git,
-			http,
-			fs: workspace.fs,
-			dir: workspace.dir,
-			remote: access.remote,
-			token: access.token,
-			commitOid: newCommit,
-			expectedPublishedCommit: input.expectedPublishedCommit,
-			readPublishedCommit: async () => {
-				const latest = await getEntitySourceById(
-					input.env.APP_DB,
-					input.sourceId,
-				)
-				return latest?.published_commit ?? null
-			},
-			onAuth,
-		})
-	}
-
-	if (input.promotePublished === false) {
-		return newCommit
-	}
-
-	await finalizePublishedEntitySource({
-		env: input.env,
-		source,
-		publishedCommit: newCommit,
-		files: input.files,
-		baseUrl: input.baseUrl,
-		allowLockedPublish: input.allowLockedPublish,
-	})
-
-	await attachPublishGitNoteBestEffort({
-		filesystem: workspace.filesystem,
-		dir: workspace.dir,
-		commitOid: newCommit,
-		remote: access.remote,
-		token: access.token,
-		remoteName: 'origin',
-		note: buildPublishGitNote({
-			publishedBy: 'external_push',
-			source: {
-				id: source.id,
-				entity_kind: source.entity_kind,
-				entity_id: source.entity_id,
-				repo_id: source.repo_id,
-				published_commit: publishedCommit,
-			},
-			commit: newCommit,
-			previousPublishedCommit: publishedCommit,
-			baseCommit: publishedCommit,
-		}),
-		scope: 'repo.syncPublishedSourceSnapshotOnly.publish-git-note',
-	})
-
-	return newCommit
 }

@@ -1,4 +1,12 @@
 import * as Sentry from '@sentry/cloudflare'
+import {
+	beginD1ReplicaReads,
+	installD1ReplicaReads,
+	renderWithReplicaReads,
+} from '#worker/d1-replica-reads.ts'
+import { runWithDeferredWork } from '#worker/deferred-work.ts'
+import { runWithRequestContext } from '#worker/request-context.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { OAuthProvider } from '@cloudflare/workers-oauth-provider'
 import { getWorkerSentryOptions } from './sentry-options.ts'
 import { handleRequest } from '../start/http-entry.ts'
@@ -109,12 +117,13 @@ import { handleOidcLogoutRequest } from '#worker/oidc/logout.ts'
 import { enrichOAuthTokenResponse } from '#worker/oidc/token-enrichment.ts'
 import { handleMcpOAuthTokenRequest } from '#worker/oauth-refresh-family.ts'
 import { runWithDynamicWorkerEvaluationBudget } from '#worker/dynamic-worker-evaluation-budget.ts'
+import { mediaType } from '@kody-internal/shared/media-type.ts'
+import { isolateMemo } from '#worker/isolate-memo.ts'
 
 // Immutable caching is only safe when asset URLs are versioned by a real
 // commit sha. In local dev the build id falls back to a constant ('dev'), so
 // an immutable header would pin browsers to a stale bundle across rebuilds.
 type LegacyMcpFetch = Parameters<typeof handleMcpRequest>[0]['fetchMcp']
-let legacyMcpFetchMemo: Promise<LegacyMcpFetch> | null = null
 
 /**
  * The legacy MCP lane routes through the `MCP` Durable Object stub via the
@@ -123,19 +132,13 @@ let legacyMcpFetchMemo: Promise<LegacyMcpFetch> | null = null
  * for it instead and the served fetch is cached for the isolate.
  * Remove when: MCP protocol metrics show no 2025-era lane traffic.
  */
-function loadLegacyMcpFetch(): Promise<LegacyMcpFetch> {
-	legacyMcpFetchMemo ??= import('./mcp/index.ts')
-		.then(
-			({ MCP }) =>
-				MCP.serve(mcpResourcePath, { binding: 'MCP_OBJECT' })
-					.fetch as LegacyMcpFetch,
-		)
-		.catch((error: unknown) => {
-			legacyMcpFetchMemo = null
-			throw error
-		})
-	return legacyMcpFetchMemo
-}
+const loadLegacyMcpFetch: () => Promise<LegacyMcpFetch> = isolateMemo(() =>
+	import('./mcp/index.ts').then(
+		({ MCP }) =>
+			MCP.serve(mcpResourcePath, { binding: 'MCP_OBJECT' })
+				.fetch as LegacyMcpFetch,
+	),
+)
 
 function shouldApplyLongLivedAssetCaching(pathname: string, env: Env) {
 	if (
@@ -146,11 +149,7 @@ function shouldApplyLongLivedAssetCaching(pathname: string, env: Env) {
 		return true
 	const commitSha = (env as { APP_COMMIT_SHA?: string }).APP_COMMIT_SHA?.trim()
 	if (!commitSha) return false
-	return (
-		pathname === '/client-entry.js' ||
-		pathname === '/styles.css' ||
-		pathname.startsWith('/assets/')
-	)
+	return pathname === '/client-entry.js' || pathname === '/styles.css'
 }
 
 // Credential-accepting POST endpoints share one per-IP auth rate-limit bucket
@@ -170,6 +169,7 @@ const authDocumentFormPaths = new Set(['/login', '/verify'])
 // Sign-in documents a limited browser is sent to without the app bundle.
 const plainDocumentPaths = new Set([
 	...authDocumentFormPaths,
+	'/restore-account',
 	packageAppOauthPaths.authorize,
 ])
 
@@ -315,7 +315,10 @@ const appHandler = withCors({
 			const body = (await request
 				.clone()
 				.json()
-				.catch(() => ({}))) as Record<string, unknown>
+				.catch((error: unknown) => {
+					reportHandledError('verify-public-form-protection-body-json', error)
+					return {}
+				})) as Record<string, unknown>
 			const protection = await verifyPublicFormProtection({
 				env,
 				request,
@@ -478,15 +481,25 @@ const oauthProvidersByResource = new Map<string, OAuthProvider>()
 
 const mcpApiHandler = {
 	async fetch(request: Request, env: Env, ctx: ExecutionContext) {
-		return handleMcpRequest({
-			request,
-			env,
-			ctx,
-			fetchMcp: (mcpRequest, mcpEnv, mcpContext) =>
-				loadLegacyMcpFetch().then((fetchLegacy) =>
-					fetchLegacy(mcpRequest, mcpEnv, mcpContext),
-				),
-		})
+		installD1ReplicaReads(env)
+		return runWithDeferredWork(
+			(promise) => ctx.waitUntil(promise),
+			() =>
+				runWithRequestContext(request, () => {
+					beginD1ReplicaReads(request, env, 'mcp')
+					return renderWithReplicaReads(request, (attempt) =>
+						handleMcpRequest({
+							request: attempt,
+							env,
+							ctx,
+							fetchMcp: (mcpRequest, mcpEnv, mcpContext) =>
+								loadLegacyMcpFetch().then((fetchLegacy) =>
+									fetchLegacy(mcpRequest, mcpEnv, mcpContext),
+								),
+						}),
+					)
+				}),
+		)
 	},
 } satisfies ExportedHandler<Env>
 
@@ -576,12 +589,15 @@ const internalTokenGrantTypes = new Set([
  * RFC 8628 device grant or the auth.md claim grant (ADR 0091).
  */
 async function readInternalTokenGrantForm(request: Request) {
-	const contentType = request.headers.get('Content-Type') ?? ''
-	if (!contentType.includes('application/x-www-form-urlencoded')) return null
+	const contentType = mediaType(request.headers.get('Content-Type'))
+	if (contentType !== 'application/x-www-form-urlencoded') return null
 	const form = await request
 		.clone()
 		.formData()
-		.catch(() => null)
+		.catch((error: unknown) => {
+			reportHandledError('read-internal-token-grant-form', error)
+			return null
+		})
 	const grantType = form?.get('grant_type')
 	return form &&
 		typeof grantType === 'string' &&
@@ -681,6 +697,7 @@ async function readRequestTextUpTo(
 	let timedOut = false
 	const timeoutId = setTimeout(() => {
 		timedOut = true
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- Timeout cleanup must not wait for cancellation of the original request body.
 		void reader.cancel()
 	}, deadlineMs)
 	try {
@@ -694,6 +711,7 @@ async function readRequestTextUpTo(
 				// Do not await cancel: tee-branch cancellation can stay pending
 				// until the sibling branch is consumed, which would stall
 				// oauthProvider.fetch on the original request.
+				// oxlint-disable-next-line kody-custom/no-floating-promise -- Tee-branch cancellation can wait for the sibling request body.
 				void reader.cancel()
 				return null
 			}
@@ -769,7 +787,8 @@ async function peekMcpJsonRpcRequestIds(
 			peek: classifyParsedMcpJsonRpcBody(JSON.parse(text)),
 			cloned: true,
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('peek-mcp-json-rpc-request-ids', error)
 		return { peek: { kind: 'unknown' }, cloned: true }
 	}
 }

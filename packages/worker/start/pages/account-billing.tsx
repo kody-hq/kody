@@ -568,7 +568,7 @@ export function AccountBillingPage({
 						>
 							{cancellationFeedbackSent ? (
 								<p css={descriptionCss}>
-									Thank you — your feedback is on its way.
+									Thank you. Your feedback is on its way.
 								</p>
 							) : (
 								<div css={{ display: 'grid', gap: spacing.sm }}>

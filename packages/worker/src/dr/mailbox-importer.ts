@@ -43,6 +43,10 @@ import {
 	type MailboxDumpSummary,
 } from '#worker/dr/mailbox-import-snapshot.ts'
 import { sha256Hex } from '#worker/dr/sha256.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const mailboxImportRunTimeBudgetMs = 20_000
 export const mailboxImportReplaceConfirmation =
@@ -666,7 +670,13 @@ export async function runMailboxImportTick(input: {
 		})
 
 		if (cursor.phase === 'prepare') {
-			const current = await mailbox.inspectRestoreState({ ownerId: target })
+			const current = await withDeadline(
+				{
+					label: 'mailbox.inspect_restore_state',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => mailbox.inspectRestoreState({ ownerId: target }),
+			)
 			const nonEmpty = !current.empty
 			if (nonEmpty && conflictPolicy === 'refuse') {
 				throw failure(
@@ -675,15 +685,34 @@ export async function runMailboxImportTick(input: {
 				)
 			}
 			if (nonEmpty) {
-				const preflightState = await preflightMailbox.inspectRestoreState({
-					ownerId: preflightId,
-				})
+				const preflightState = await withDeadline(
+					{
+						label: 'preflight_mailbox.inspect_restore_state',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						preflightMailbox.inspectRestoreState({
+							ownerId: preflightId,
+						}),
+				)
 				if (!preflightState.empty) {
-					await preflightMailbox.purge({ ownerId: preflightId })
+					await withDeadline(
+						{
+							label: 'preflight_mailbox.purge',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() => preflightMailbox.purge({ ownerId: preflightId }),
+					)
 				}
 				cursor.phase = 'preflight-threads'
 			} else {
-				await mailbox.beginRestore({ ownerId: target })
+				await withDeadline(
+					{
+						label: 'mailbox.begin_restore',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => mailbox.beginRestore({ ownerId: target }),
+				)
 				cursor.phase = 'threads'
 			}
 			cursor.rowIndex = 0
@@ -805,20 +834,45 @@ export async function runMailboxImportTick(input: {
 		}
 
 		if (cursor.phase === 'preflight-verify' && !budgetExhausted()) {
-			const preflightCounts = await preflightMailbox.countMailbox({
-				restore: true,
-			})
+			const preflightCounts = await withDeadline(
+				{
+					label: 'preflight_mailbox.count_mailbox',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					preflightMailbox.countMailbox({
+						restore: true,
+					}),
+			)
 			if (!mailboxCountsEqual(preflightCounts, dump.counts)) {
 				throw failure(
 					`Mailbox restore preflight count mismatch for ${owner.ownerId}`,
 					progressFor(cursor, owners.length, rowsProcessed),
 				)
 			}
-			const current = await mailbox.inspectRestoreState({ ownerId: target })
+			const current = await withDeadline(
+				{
+					label: 'mailbox.inspect_restore_state',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => mailbox.inspectRestoreState({ ownerId: target }),
+			)
 			if (!current.empty) {
-				await mailbox.purge({ ownerId: target })
+				await withDeadline(
+					{
+						label: 'mailbox.purge',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => mailbox.purge({ ownerId: target }),
+				)
 			}
-			await mailbox.beginRestore({ ownerId: target })
+			await withDeadline(
+				{
+					label: 'mailbox.begin_restore',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => mailbox.beginRestore({ ownerId: target }),
+			)
 			cursor.ownersReplaced += 1
 			cursor.phase = 'threads'
 			cursor.rowIndex = 0
@@ -826,10 +880,23 @@ export async function runMailboxImportTick(input: {
 
 		if (cursor.phase === 'verify' && !budgetExhausted()) {
 			const priorDrillResult = drill
-				? await mailbox.readDrillResult({ ownerId: target })
+				? await withDeadline(
+						{
+							label: 'mailbox.read_drill_result',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() => mailbox.readDrillResult({ ownerId: target }),
+					)
 				: null
 			const actual =
-				priorDrillResult ?? (await mailbox.countMailbox({ restore: true }))
+				priorDrillResult ??
+				(await withDeadline(
+					{
+						label: 'mailbox.count_mailbox',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => mailbox.countMailbox({ restore: true }),
+				))
 			const matches = mailboxCountsEqual(actual, dump.counts)
 			ownerResults.push({
 				sourceOwnerId: owner.ownerId,
@@ -840,21 +907,47 @@ export async function runMailboxImportTick(input: {
 				drill,
 			})
 			if (drill && priorDrillResult === null) {
-				await mailbox.completeDrill({ ownerId: target, result: actual })
+				await withDeadline(
+					{
+						label: 'mailbox.complete_drill',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => mailbox.completeDrill({ ownerId: target, result: actual }),
+				)
 			}
 			if (matches) {
 				cursor.ownersPassed += 1
-				if (!drill) await mailbox.finalizeRestore({ ownerId: target })
+				if (!drill)
+					await withDeadline(
+						{
+							label: 'mailbox.finalize_restore',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() => mailbox.finalizeRestore({ ownerId: target }),
+					)
 			} else {
 				cursor.ownersMismatched += 1
 				warnings.push(`Mailbox count mismatch for ${owner.ownerId}`)
 			}
 			if (conflictPolicy === 'replace') {
-				const preflightState = await preflightMailbox.inspectRestoreState({
-					ownerId: preflightId,
-				})
+				const preflightState = await withDeadline(
+					{
+						label: 'preflight_mailbox.inspect_restore_state',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						preflightMailbox.inspectRestoreState({
+							ownerId: preflightId,
+						}),
+				)
 				if (!preflightState.empty) {
-					await preflightMailbox.purge({ ownerId: preflightId })
+					await withDeadline(
+						{
+							label: 'preflight_mailbox.purge',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() => preflightMailbox.purge({ ownerId: preflightId }),
+					)
 				}
 			}
 			cursor.ownerIndex += 1

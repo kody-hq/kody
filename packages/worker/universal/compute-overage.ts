@@ -308,9 +308,9 @@ export function buildComputeOverageCreditsGuidance(
 	const rate = creditDebitRates[resource].label
 	switch (creditWallet) {
 		case 'funded':
-			return `Usage past the include is charged from your credits at ${rate} and stops when they run out.`
+			return `Usage beyond your included amount is charged from your credits at ${rate} and stops when they run out.`
 		case 'empty':
-			return `With no credits left, usage past the include stops. Add credits at ${accountCreditsPath} to keep going; usage past the include is charged at ${rate}.`
+			return `With no credits left, usage beyond your included amount stops. Add credits at ${accountCreditsPath} to keep going; usage beyond your included amount is charged at ${rate}.`
 		case 'none':
 			if (plan === 'max') return ''
 			return plan === 'free'

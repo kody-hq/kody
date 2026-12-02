@@ -488,7 +488,7 @@ async function readState(
 	try {
 		return { state: parseState(await kv.get(kvKey(queueName))), failed: false }
 	} catch (error) {
-		console.debug('dlq-depth-alert-state-read-failed', { queueName, error })
+		console.info('dlq-depth-alert-state-read-failed', { queueName, error })
 		return { state: {}, failed: true }
 	}
 }

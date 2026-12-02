@@ -46,6 +46,11 @@ import {
 } from './account-management-components.tsx'
 import { OrgMembersInviteLinks } from './org-members-invite-links.tsx'
 import { useOrgPeopleMutation } from './org-people-mutation.ts'
+import {
+	ListWindowMore,
+	ListWindowToolbar,
+	useListWindow,
+} from './org-list-window.tsx'
 import { Input, Select } from '../components/input.tsx'
 const memberRoles = ['owner', 'admin', 'member', 'billing'] as const
 const adminLimitsCopy =
@@ -97,9 +102,14 @@ function OrgMembersContent({
 			'owner' | 'admin' | 'member' | 'billing'
 		>('member'),
 		[invitePrompt, setInvitePrompt] = useState<string | null>(null),
-		[confirmed, setConfirmed] = useState<string | null>(null),
-		[inviteRevision, setInviteRevision] = useState(0)
+		[confirmed, setConfirmed] = useState<string | null>(null)
 	const args = { orgSlug: data.org.slug }
+	const members = useListWindow(data.members, (member) =>
+		[member.displayName, member.username, member.roleLabel].join(' '),
+	)
+	const invites = useListWindow(data.invites, (invite) =>
+		[invite.inviteeEmail, invite.inviteeUsername, invite.roleLabel].join(' '),
+	)
 	const ownerCount = data.members.filter(
 		(member) => member.role === 'owner',
 	).length
@@ -161,8 +171,13 @@ function OrgMembersContent({
 							: 'Only an Owner or Admin can change or remove an Owner or Admin.'}
 					</p>
 				) : null}
+				<ListWindowToolbar
+					window={members}
+					label="Search members"
+					noun="members"
+				/>
 				<ul css={listCss} data-testid="org-members">
-					{data.members.map((member) => {
+					{members.shown.map((member) => {
 						const lastOwner = member.role === 'owner' && ownerCount <= 1
 						const targetLocked = roleLocked(member.role)
 						const lockedTitle = targetLocked
@@ -192,7 +207,9 @@ function OrgMembersContent({
 										variant="well"
 									/>
 									<span css={rowTextCss}>
-										<span css={rowNameCss}>{memberName(member)}</span>
+										<span css={rowNameCss} title={memberName(member)}>
+											{memberName(member)}
+										</span>
 										<span css={rowDetailCss}>
 											{member.username
 												? `@${member.username} · ${member.roleLabel}`
@@ -283,25 +300,22 @@ function OrgMembersContent({
 						)
 					})}
 				</ul>
+				<ListWindowMore window={members} />
 			</AccountManagementPanel>
 			{data.canManage ? (
-				<>
-					<OrgMembersInviteLinks
-						clearRevision={inviteRevision}
-						links={data.inviteLinks}
-						teams={data.teams}
-						slug={data.org.slug}
-						queryKey={queryKey}
-						onMessage={(text, tone) => setMessage({ text, tone })}
-					/>
-					<AccountManagementPanel title="Invite by email or username">
+				<OrgMembersInviteLinks
+					links={data.inviteLinks}
+					teams={data.teams}
+					slug={data.org.slug}
+					queryKey={queryKey}
+					onMessage={(text, tone) => setMessage({ text, tone })}
+					emailTabContent={
 						<form
 							data-testid="org-invite-form"
 							css={formCss}
 							onSubmit={(event) => {
 								event.preventDefault()
 								setInvitePrompt(null)
-								setInviteRevision((value) => value + 1)
 								post(
 									() =>
 										inviteMutation.mutateAsync({
@@ -367,13 +381,18 @@ function OrgMembersContent({
 								</Button>
 							</div>
 						</form>
-					</AccountManagementPanel>
-				</>
+					}
+				/>
 			) : null}
 			{data.canManage && data.invites.length > 0 ? (
 				<AccountManagementPanel title="Pending invites">
+					<ListWindowToolbar
+						window={invites}
+						label="Search invites"
+						noun="invites"
+					/>
 					<ul css={listCss} data-testid="org-invites">
-						{data.invites.map((invite) => (
+						{invites.shown.map((invite) => (
 							<li key={invite.id} css={rowItemCss} data-testid="org-invite">
 								<div css={rowCss}>
 									<span aria-hidden="true" css={inviteIconCss}>
@@ -421,6 +440,7 @@ function OrgMembersContent({
 							</li>
 						))}
 					</ul>
+					<ListWindowMore window={invites} />
 				</AccountManagementPanel>
 			) : null}
 		</AccountManagementShell>
@@ -443,7 +463,7 @@ const rowCss: CSSObject = {
 	alignItems: 'center',
 	gap: spacing.md,
 	minWidth: 0,
-	padding: '0.85rem 1rem',
+	padding: `${spacing.md} ${spacing.md}`,
 	borderRadius: radius.card,
 	border: `1.5px solid ${colors.border}`,
 	backgroundColor: colors.surface,
@@ -457,7 +477,7 @@ const rowCss: CSSObject = {
 
 const rowTextCss: CSSObject = {
 	display: 'grid',
-	gap: '0.15rem',
+	gap: spacing.xs,
 	minWidth: 0,
 	flex: '1 1 auto',
 	// Zero basis keeps a long detail beside the avatar on a phone row.

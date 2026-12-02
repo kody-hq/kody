@@ -39,6 +39,7 @@ import { Route as PendingVerificationRouteImport } from './routes/pending-verifi
 import { Route as PricingRouteImport } from './routes/pricing'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
+import { Route as RestoreAccountRouteImport } from './routes/restore-account'
 import { Route as RobotsDottxtRouteImport } from './routes/robots[.]txt'
 import { Route as SentryTunnelRouteImport } from './routes/sentry-tunnel'
 import { Route as SessionRouteImport } from './routes/session'
@@ -144,6 +145,7 @@ import { Route as AppAccountJobsRouteImport } from './routes/_app.account_.jobs'
 import { Route as AppAccountMcpOauthClientsRouteImport } from './routes/_app.account_.mcp-oauth-clients'
 import { Route as AppAccountMcpServersRouteImport } from './routes/_app.account_.mcp-servers'
 import { Route as AppAccountMemoriesRouteImport } from './routes/_app.account_.memories'
+import { Route as AppAccountNotificationsRouteImport } from './routes/_app.account_.notifications'
 import { Route as AppAccountOrganizationsRouteImport } from './routes/_app.account_.organizations'
 import { Route as AppAccountPasskeysRouteImport } from './routes/_app.account_.passkeys'
 import { Route as AppAccountProfilesRouteImport } from './routes/_app.account_.profiles'
@@ -234,6 +236,7 @@ import { Route as AppAtChar123usernameChar125KodyIdConnectedPeopleRouteImport } 
 import { Route as AppAtChar123usernameChar125KodyIdCredentialsRouteImport } from './routes/_app.@{$username}_.$kodyId_.credentials'
 import { Route as AppAtChar123usernameChar125KodyIdForksRouteImport } from './routes/_app.@{$username}_.$kodyId_.forks'
 import { Route as AppAtChar123usernameChar125KodyIdMappingsRouteImport } from './routes/_app.@{$username}_.$kodyId_.mappings'
+import { Route as AppAtChar123usernameChar125KodyIdMergeRequestsRouteImport } from './routes/_app.@{$username}_.$kodyId_.merge-requests'
 import { Route as AppAtChar123usernameChar125KodyIdSettingsRouteImport } from './routes/_app.@{$username}_.$kodyId_.settings'
 import { Route as AppAtChar123usernameChar125KodyIdTriggersRouteImport } from './routes/_app.@{$username}_.$kodyId_.triggers'
 import { Route as AppAccountActivityRunIdRouteImport } from './routes/_app.account_.activity_.$runId'
@@ -257,6 +260,7 @@ import { Route as AppAccountSecretsApproveRouteImport } from './routes/_app.acco
 import { Route as AppAccountSecretsNewRouteImport } from './routes/_app.account_.secrets_.new'
 import { Route as AppAccountWorkflowsWorkflowIdRouteImport } from './routes/_app.account_.workflows_.$workflowId'
 import { Route as AppAdminAccountDeletionsApprovalIdRouteImport } from './routes/_app.admin.account-deletions_.$approvalId'
+import { Route as AppAdminInsightsSessionsRouteImport } from './routes/_app.admin.insights_.sessions'
 import { Route as AppAdminOrgsOrgSlugRouteImport } from './routes/_app.admin.orgs_.$orgSlug'
 import { Route as AppAdminPlatformIntegrationsSlugRouteImport } from './routes/_app.admin.platform-integrations_.$slug'
 import { Route as AppAdminPlatformIntegrationsNewRouteImport } from './routes/_app.admin.platform-integrations_.new'
@@ -280,6 +284,7 @@ import { Route as AppAtChar123orgSlugChar125ActivityRunIdRouteImport } from './r
 import { Route as AppAtChar123orgSlugChar125AgentsNewRouteImport } from './routes/_app.@{$orgSlug}_.-.agents_.new'
 import { Route as AppAtChar123orgSlugChar125AgentsUsageRouteImport } from './routes/_app.@{$orgSlug}_.-.agents_.usage'
 import { Route as AppAtChar123orgSlugChar125ApprovalsBundleIdRouteImport } from './routes/_app.@{$orgSlug}_.-.approvals.$bundleId'
+import { Route as AppAtChar123orgSlugChar125BillingCheckoutRouteImport } from './routes/_app.@{$orgSlug}_.-.billing_.checkout'
 import { Route as AppAtChar123orgSlugChar125BillingMovePlanRouteImport } from './routes/_app.@{$orgSlug}_.-.billing_.move-plan'
 import { Route as AppAtChar123orgSlugChar125BillingSuccessRouteImport } from './routes/_app.@{$orgSlug}_.-.billing_.success'
 import { Route as AppAtChar123orgSlugChar125CredentialsCredentialIdRouteImport } from './routes/_app.@{$orgSlug}_.-.credentials_.$credentialId'
@@ -298,8 +303,10 @@ import { Route as AppAtChar123orgSlugChar125RepositoriesNewRouteImport } from '.
 import { Route as AppAtChar123orgSlugChar125SecretProvidersApproveRouteImport } from './routes/_app.@{$orgSlug}_.-.secret-providers_.approve'
 import { Route as AppAtChar123orgSlugChar125SecretsApproveRouteImport } from './routes/_app.@{$orgSlug}_.-.secrets_.approve'
 import { Route as AppAtChar123orgSlugChar125SecretsNewRouteImport } from './routes/_app.@{$orgSlug}_.-.secrets_.new'
+import { Route as AppAtChar123orgSlugChar125SettingsSessionInsightsRouteImport } from './routes/_app.@{$orgSlug}_.-.settings_.session-insights'
 import { Route as AppAtChar123orgSlugChar125WorkflowsWorkflowIdRouteImport } from './routes/_app.@{$orgSlug}_.-.workflows_.$workflowId'
 import { Route as AppAtChar123usernameChar125KodyIdFilesSplatRouteImport } from './routes/_app.@{$username}_.$kodyId_.files.$'
+import { Route as AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRouteImport } from './routes/_app.@{$username}_.$kodyId_.merge-requests_.$requestId'
 import { Route as AppAccountAgentsNewAgentRouteImport } from './routes/_app.account_.agents_.new_.$agent'
 import { Route as AppAccountConnectionsNewAgentRouteImport } from './routes/_app.account_.connections_.new_.$agent'
 import { Route as AppAccountIntegrationsAppsAppSlugRouteImport } from './routes/_app.account_.integrations_.apps.$appSlug'
@@ -469,6 +476,11 @@ const PrivacyRoute = PrivacyRouteImport.update({
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
   id: '/reset-password',
   path: '/reset-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RestoreAccountRoute = RestoreAccountRouteImport.update({
+  id: '/restore-account',
+  path: '/restore-account',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RobotsDottxtRoute = RobotsDottxtRouteImport.update({
@@ -1015,6 +1027,11 @@ const AppAccountMemoriesRoute = AppAccountMemoriesRouteImport.update({
   path: '/account/memories',
   getParentRoute: () => AppRoute,
 } as any)
+const AppAccountNotificationsRoute = AppAccountNotificationsRouteImport.update({
+  id: '/account_/notifications',
+  path: '/account/notifications',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppAccountOrganizationsRoute = AppAccountOrganizationsRouteImport.update({
   id: '/account_/organizations',
   path: '/account/organizations',
@@ -1520,6 +1537,12 @@ const AppAtChar123usernameChar125KodyIdMappingsRoute =
     path: '/@{$username}/$kodyId/mappings',
     getParentRoute: () => AppRoute,
   } as any)
+const AppAtChar123usernameChar125KodyIdMergeRequestsRoute =
+  AppAtChar123usernameChar125KodyIdMergeRequestsRouteImport.update({
+    id: '/@{$username}_/$kodyId_/merge-requests',
+    path: '/@{$username}/$kodyId/merge-requests',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppAtChar123usernameChar125KodyIdSettingsRoute =
   AppAtChar123usernameChar125KodyIdSettingsRouteImport.update({
     id: '/@{$username}_/$kodyId_/settings',
@@ -1649,6 +1672,12 @@ const AppAdminAccountDeletionsApprovalIdRoute =
   AppAdminAccountDeletionsApprovalIdRouteImport.update({
     id: '/admin/account-deletions_/$approvalId',
     path: '/admin/account-deletions/$approvalId',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppAdminInsightsSessionsRoute =
+  AppAdminInsightsSessionsRouteImport.update({
+    id: '/admin/insights_/sessions',
+    path: '/admin/insights/sessions',
     getParentRoute: () => AppRoute,
   } as any)
 const AppAdminOrgsOrgSlugRoute = AppAdminOrgsOrgSlugRouteImport.update({
@@ -1788,6 +1817,12 @@ const AppAtChar123orgSlugChar125ApprovalsBundleIdRoute =
     path: '/@{$orgSlug}/-/approvals/$bundleId',
     getParentRoute: () => AppRoute,
   } as any)
+const AppAtChar123orgSlugChar125BillingCheckoutRoute =
+  AppAtChar123orgSlugChar125BillingCheckoutRouteImport.update({
+    id: '/@{$orgSlug}_/-/billing_/checkout',
+    path: '/@{$orgSlug}/-/billing/checkout',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppAtChar123orgSlugChar125BillingMovePlanRoute =
   AppAtChar123orgSlugChar125BillingMovePlanRouteImport.update({
     id: '/@{$orgSlug}_/-/billing_/move-plan',
@@ -1896,6 +1931,12 @@ const AppAtChar123orgSlugChar125SecretsNewRoute =
     path: '/@{$orgSlug}/-/secrets/new',
     getParentRoute: () => AppRoute,
   } as any)
+const AppAtChar123orgSlugChar125SettingsSessionInsightsRoute =
+  AppAtChar123orgSlugChar125SettingsSessionInsightsRouteImport.update({
+    id: '/@{$orgSlug}_/-/settings_/session-insights',
+    path: '/@{$orgSlug}/-/settings/session-insights',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute =
   AppAtChar123orgSlugChar125WorkflowsWorkflowIdRouteImport.update({
     id: '/@{$orgSlug}_/-/workflows_/$workflowId',
@@ -1906,6 +1947,12 @@ const AppAtChar123usernameChar125KodyIdFilesSplatRoute =
   AppAtChar123usernameChar125KodyIdFilesSplatRouteImport.update({
     id: '/@{$username}_/$kodyId_/files/$',
     path: '/@{$username}/$kodyId/files/$',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute =
+  AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRouteImport.update({
+    id: '/@{$username}_/$kodyId_/merge-requests_/$requestId',
+    path: '/@{$username}/$kodyId/merge-requests/$requestId',
     getParentRoute: () => AppRoute,
   } as any)
 const AppAccountAgentsNewAgentRoute =
@@ -2071,6 +2118,7 @@ export interface FileRoutesByFullPath {
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/restore-account': typeof RestoreAccountRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sentry-tunnel': typeof SentryTunnelRoute
   '/session': typeof SessionRoute
@@ -2176,6 +2224,7 @@ export interface FileRoutesByFullPath {
   '/account/mcp-oauth-clients': typeof AppAccountMcpOauthClientsRoute
   '/account/mcp-servers': typeof AppAccountMcpServersRoute
   '/account/memories': typeof AppAccountMemoriesRoute
+  '/account/notifications': typeof AppAccountNotificationsRoute
   '/account/organizations': typeof AppAccountOrganizationsRoute
   '/account/passkeys': typeof AppAccountPasskeysRoute
   '/account/profiles': typeof AppAccountProfilesRoute
@@ -2266,6 +2315,7 @@ export interface FileRoutesByFullPath {
   '/@{$username}/$kodyId/credentials': typeof AppAtChar123usernameChar125KodyIdCredentialsRoute
   '/@{$username}/$kodyId/forks': typeof AppAtChar123usernameChar125KodyIdForksRoute
   '/@{$username}/$kodyId/mappings': typeof AppAtChar123usernameChar125KodyIdMappingsRoute
+  '/@{$username}/$kodyId/merge-requests': typeof AppAtChar123usernameChar125KodyIdMergeRequestsRoute
   '/@{$username}/$kodyId/settings': typeof AppAtChar123usernameChar125KodyIdSettingsRoute
   '/@{$username}/$kodyId/triggers': typeof AppAtChar123usernameChar125KodyIdTriggersRoute
   '/account/activity/$runId': typeof AppAccountActivityRunIdRoute
@@ -2288,6 +2338,7 @@ export interface FileRoutesByFullPath {
   '/account/secrets/new': typeof AppAccountSecretsNewRoute
   '/account/workflows/$workflowId': typeof AppAccountWorkflowsWorkflowIdRoute
   '/admin/account-deletions/$approvalId': typeof AppAdminAccountDeletionsApprovalIdRoute
+  '/admin/insights/sessions': typeof AppAdminInsightsSessionsRoute
   '/admin/orgs/$orgSlug': typeof AppAdminOrgsOrgSlugRoute
   '/admin/platform-integrations/$slug': typeof AppAdminPlatformIntegrationsSlugRoute
   '/admin/platform-integrations/new': typeof AppAdminPlatformIntegrationsNewRoute
@@ -2312,6 +2363,7 @@ export interface FileRoutesByFullPath {
   '/@{$orgSlug}/-/agents/new': typeof AppAtChar123orgSlugChar125AgentsNewRoute
   '/@{$orgSlug}/-/agents/usage': typeof AppAtChar123orgSlugChar125AgentsUsageRoute
   '/@{$orgSlug}/-/approvals/$bundleId': typeof AppAtChar123orgSlugChar125ApprovalsBundleIdRoute
+  '/@{$orgSlug}/-/billing/checkout': typeof AppAtChar123orgSlugChar125BillingCheckoutRoute
   '/@{$orgSlug}/-/billing/move-plan': typeof AppAtChar123orgSlugChar125BillingMovePlanRoute
   '/@{$orgSlug}/-/billing/success': typeof AppAtChar123orgSlugChar125BillingSuccessRoute
   '/@{$orgSlug}/-/credentials/$credentialId': typeof AppAtChar123orgSlugChar125CredentialsCredentialIdRoute
@@ -2330,8 +2382,10 @@ export interface FileRoutesByFullPath {
   '/@{$orgSlug}/-/secret-providers/approve': typeof AppAtChar123orgSlugChar125SecretProvidersApproveRoute
   '/@{$orgSlug}/-/secrets/approve': typeof AppAtChar123orgSlugChar125SecretsApproveRoute
   '/@{$orgSlug}/-/secrets/new': typeof AppAtChar123orgSlugChar125SecretsNewRoute
+  '/@{$orgSlug}/-/settings/session-insights': typeof AppAtChar123orgSlugChar125SettingsSessionInsightsRoute
   '/@{$orgSlug}/-/workflows/$workflowId': typeof AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute
   '/@{$username}/$kodyId/files/$': typeof AppAtChar123usernameChar125KodyIdFilesSplatRoute
+  '/@{$username}/$kodyId/merge-requests/$requestId': typeof AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute
   '/account/agents/new/$agent': typeof AppAccountAgentsNewAgentRoute
   '/account/connections/new/$agent': typeof AppAccountConnectionsNewAgentRoute
   '/account/integrations/apps/$appSlug': typeof AppAccountIntegrationsAppsAppSlugRoute
@@ -2383,6 +2437,7 @@ export interface FileRoutesByTo {
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/restore-account': typeof RestoreAccountRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sentry-tunnel': typeof SentryTunnelRoute
   '/session': typeof SessionRoute
@@ -2488,6 +2543,7 @@ export interface FileRoutesByTo {
   '/account/mcp-oauth-clients': typeof AppAccountMcpOauthClientsRoute
   '/account/mcp-servers': typeof AppAccountMcpServersRoute
   '/account/memories': typeof AppAccountMemoriesRoute
+  '/account/notifications': typeof AppAccountNotificationsRoute
   '/account/organizations': typeof AppAccountOrganizationsRoute
   '/account/passkeys': typeof AppAccountPasskeysRoute
   '/account/profiles': typeof AppAccountProfilesRoute
@@ -2578,6 +2634,7 @@ export interface FileRoutesByTo {
   '/@{$username}/$kodyId/credentials': typeof AppAtChar123usernameChar125KodyIdCredentialsRoute
   '/@{$username}/$kodyId/forks': typeof AppAtChar123usernameChar125KodyIdForksRoute
   '/@{$username}/$kodyId/mappings': typeof AppAtChar123usernameChar125KodyIdMappingsRoute
+  '/@{$username}/$kodyId/merge-requests': typeof AppAtChar123usernameChar125KodyIdMergeRequestsRoute
   '/@{$username}/$kodyId/settings': typeof AppAtChar123usernameChar125KodyIdSettingsRoute
   '/@{$username}/$kodyId/triggers': typeof AppAtChar123usernameChar125KodyIdTriggersRoute
   '/account/activity/$runId': typeof AppAccountActivityRunIdRoute
@@ -2600,6 +2657,7 @@ export interface FileRoutesByTo {
   '/account/secrets/new': typeof AppAccountSecretsNewRoute
   '/account/workflows/$workflowId': typeof AppAccountWorkflowsWorkflowIdRoute
   '/admin/account-deletions/$approvalId': typeof AppAdminAccountDeletionsApprovalIdRoute
+  '/admin/insights/sessions': typeof AppAdminInsightsSessionsRoute
   '/admin/orgs/$orgSlug': typeof AppAdminOrgsOrgSlugRoute
   '/admin/platform-integrations/$slug': typeof AppAdminPlatformIntegrationsSlugRoute
   '/admin/platform-integrations/new': typeof AppAdminPlatformIntegrationsNewRoute
@@ -2624,6 +2682,7 @@ export interface FileRoutesByTo {
   '/@{$orgSlug}/-/agents/new': typeof AppAtChar123orgSlugChar125AgentsNewRoute
   '/@{$orgSlug}/-/agents/usage': typeof AppAtChar123orgSlugChar125AgentsUsageRoute
   '/@{$orgSlug}/-/approvals/$bundleId': typeof AppAtChar123orgSlugChar125ApprovalsBundleIdRoute
+  '/@{$orgSlug}/-/billing/checkout': typeof AppAtChar123orgSlugChar125BillingCheckoutRoute
   '/@{$orgSlug}/-/billing/move-plan': typeof AppAtChar123orgSlugChar125BillingMovePlanRoute
   '/@{$orgSlug}/-/billing/success': typeof AppAtChar123orgSlugChar125BillingSuccessRoute
   '/@{$orgSlug}/-/credentials/$credentialId': typeof AppAtChar123orgSlugChar125CredentialsCredentialIdRoute
@@ -2642,8 +2701,10 @@ export interface FileRoutesByTo {
   '/@{$orgSlug}/-/secret-providers/approve': typeof AppAtChar123orgSlugChar125SecretProvidersApproveRoute
   '/@{$orgSlug}/-/secrets/approve': typeof AppAtChar123orgSlugChar125SecretsApproveRoute
   '/@{$orgSlug}/-/secrets/new': typeof AppAtChar123orgSlugChar125SecretsNewRoute
+  '/@{$orgSlug}/-/settings/session-insights': typeof AppAtChar123orgSlugChar125SettingsSessionInsightsRoute
   '/@{$orgSlug}/-/workflows/$workflowId': typeof AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute
   '/@{$username}/$kodyId/files/$': typeof AppAtChar123usernameChar125KodyIdFilesSplatRoute
+  '/@{$username}/$kodyId/merge-requests/$requestId': typeof AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute
   '/account/agents/new/$agent': typeof AppAccountAgentsNewAgentRoute
   '/account/connections/new/$agent': typeof AppAccountConnectionsNewAgentRoute
   '/account/integrations/apps/$appSlug': typeof AppAccountIntegrationsAppsAppSlugRoute
@@ -2698,6 +2759,7 @@ export interface FileRoutesById {
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/restore-account': typeof RestoreAccountRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sentry-tunnel': typeof SentryTunnelRoute
   '/session': typeof SessionRoute
@@ -2803,6 +2865,7 @@ export interface FileRoutesById {
   '/_app/account_/mcp-oauth-clients': typeof AppAccountMcpOauthClientsRoute
   '/_app/account_/mcp-servers': typeof AppAccountMcpServersRoute
   '/_app/account_/memories': typeof AppAccountMemoriesRoute
+  '/_app/account_/notifications': typeof AppAccountNotificationsRoute
   '/_app/account_/organizations': typeof AppAccountOrganizationsRoute
   '/_app/account_/passkeys': typeof AppAccountPasskeysRoute
   '/_app/account_/profiles': typeof AppAccountProfilesRoute
@@ -2893,6 +2956,7 @@ export interface FileRoutesById {
   '/_app/@{$username}_/$kodyId_/credentials': typeof AppAtChar123usernameChar125KodyIdCredentialsRoute
   '/_app/@{$username}_/$kodyId_/forks': typeof AppAtChar123usernameChar125KodyIdForksRoute
   '/_app/@{$username}_/$kodyId_/mappings': typeof AppAtChar123usernameChar125KodyIdMappingsRoute
+  '/_app/@{$username}_/$kodyId_/merge-requests': typeof AppAtChar123usernameChar125KodyIdMergeRequestsRoute
   '/_app/@{$username}_/$kodyId_/settings': typeof AppAtChar123usernameChar125KodyIdSettingsRoute
   '/_app/@{$username}_/$kodyId_/triggers': typeof AppAtChar123usernameChar125KodyIdTriggersRoute
   '/_app/account_/activity_/$runId': typeof AppAccountActivityRunIdRoute
@@ -2915,6 +2979,7 @@ export interface FileRoutesById {
   '/_app/account_/secrets_/new': typeof AppAccountSecretsNewRoute
   '/_app/account_/workflows_/$workflowId': typeof AppAccountWorkflowsWorkflowIdRoute
   '/_app/admin/account-deletions_/$approvalId': typeof AppAdminAccountDeletionsApprovalIdRoute
+  '/_app/admin/insights_/sessions': typeof AppAdminInsightsSessionsRoute
   '/_app/admin/orgs_/$orgSlug': typeof AppAdminOrgsOrgSlugRoute
   '/_app/admin/platform-integrations_/$slug': typeof AppAdminPlatformIntegrationsSlugRoute
   '/_app/admin/platform-integrations_/new': typeof AppAdminPlatformIntegrationsNewRoute
@@ -2939,6 +3004,7 @@ export interface FileRoutesById {
   '/_app/@{$orgSlug}_/-/agents_/new': typeof AppAtChar123orgSlugChar125AgentsNewRoute
   '/_app/@{$orgSlug}_/-/agents_/usage': typeof AppAtChar123orgSlugChar125AgentsUsageRoute
   '/_app/@{$orgSlug}_/-/approvals/$bundleId': typeof AppAtChar123orgSlugChar125ApprovalsBundleIdRoute
+  '/_app/@{$orgSlug}_/-/billing_/checkout': typeof AppAtChar123orgSlugChar125BillingCheckoutRoute
   '/_app/@{$orgSlug}_/-/billing_/move-plan': typeof AppAtChar123orgSlugChar125BillingMovePlanRoute
   '/_app/@{$orgSlug}_/-/billing_/success': typeof AppAtChar123orgSlugChar125BillingSuccessRoute
   '/_app/@{$orgSlug}_/-/credentials_/$credentialId': typeof AppAtChar123orgSlugChar125CredentialsCredentialIdRoute
@@ -2957,8 +3023,10 @@ export interface FileRoutesById {
   '/_app/@{$orgSlug}_/-/secret-providers_/approve': typeof AppAtChar123orgSlugChar125SecretProvidersApproveRoute
   '/_app/@{$orgSlug}_/-/secrets_/approve': typeof AppAtChar123orgSlugChar125SecretsApproveRoute
   '/_app/@{$orgSlug}_/-/secrets_/new': typeof AppAtChar123orgSlugChar125SecretsNewRoute
+  '/_app/@{$orgSlug}_/-/settings_/session-insights': typeof AppAtChar123orgSlugChar125SettingsSessionInsightsRoute
   '/_app/@{$orgSlug}_/-/workflows_/$workflowId': typeof AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute
   '/_app/@{$username}_/$kodyId_/files/$': typeof AppAtChar123usernameChar125KodyIdFilesSplatRoute
+  '/_app/@{$username}_/$kodyId_/merge-requests_/$requestId': typeof AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute
   '/_app/account_/agents_/new_/$agent': typeof AppAccountAgentsNewAgentRoute
   '/_app/account_/connections_/new_/$agent': typeof AppAccountConnectionsNewAgentRoute
   '/_app/account_/integrations_/apps/$appSlug': typeof AppAccountIntegrationsAppsAppSlugRoute
@@ -3013,6 +3081,7 @@ export interface FileRouteTypes {
     | '/pricing'
     | '/privacy'
     | '/reset-password'
+    | '/restore-account'
     | '/robots.txt'
     | '/sentry-tunnel'
     | '/session'
@@ -3118,6 +3187,7 @@ export interface FileRouteTypes {
     | '/account/mcp-oauth-clients'
     | '/account/mcp-servers'
     | '/account/memories'
+    | '/account/notifications'
     | '/account/organizations'
     | '/account/passkeys'
     | '/account/profiles'
@@ -3208,6 +3278,7 @@ export interface FileRouteTypes {
     | '/@{$username}/$kodyId/credentials'
     | '/@{$username}/$kodyId/forks'
     | '/@{$username}/$kodyId/mappings'
+    | '/@{$username}/$kodyId/merge-requests'
     | '/@{$username}/$kodyId/settings'
     | '/@{$username}/$kodyId/triggers'
     | '/account/activity/$runId'
@@ -3230,6 +3301,7 @@ export interface FileRouteTypes {
     | '/account/secrets/new'
     | '/account/workflows/$workflowId'
     | '/admin/account-deletions/$approvalId'
+    | '/admin/insights/sessions'
     | '/admin/orgs/$orgSlug'
     | '/admin/platform-integrations/$slug'
     | '/admin/platform-integrations/new'
@@ -3254,6 +3326,7 @@ export interface FileRouteTypes {
     | '/@{$orgSlug}/-/agents/new'
     | '/@{$orgSlug}/-/agents/usage'
     | '/@{$orgSlug}/-/approvals/$bundleId'
+    | '/@{$orgSlug}/-/billing/checkout'
     | '/@{$orgSlug}/-/billing/move-plan'
     | '/@{$orgSlug}/-/billing/success'
     | '/@{$orgSlug}/-/credentials/$credentialId'
@@ -3272,8 +3345,10 @@ export interface FileRouteTypes {
     | '/@{$orgSlug}/-/secret-providers/approve'
     | '/@{$orgSlug}/-/secrets/approve'
     | '/@{$orgSlug}/-/secrets/new'
+    | '/@{$orgSlug}/-/settings/session-insights'
     | '/@{$orgSlug}/-/workflows/$workflowId'
     | '/@{$username}/$kodyId/files/$'
+    | '/@{$username}/$kodyId/merge-requests/$requestId'
     | '/account/agents/new/$agent'
     | '/account/connections/new/$agent'
     | '/account/integrations/apps/$appSlug'
@@ -3325,6 +3400,7 @@ export interface FileRouteTypes {
     | '/pricing'
     | '/privacy'
     | '/reset-password'
+    | '/restore-account'
     | '/robots.txt'
     | '/sentry-tunnel'
     | '/session'
@@ -3430,6 +3506,7 @@ export interface FileRouteTypes {
     | '/account/mcp-oauth-clients'
     | '/account/mcp-servers'
     | '/account/memories'
+    | '/account/notifications'
     | '/account/organizations'
     | '/account/passkeys'
     | '/account/profiles'
@@ -3520,6 +3597,7 @@ export interface FileRouteTypes {
     | '/@{$username}/$kodyId/credentials'
     | '/@{$username}/$kodyId/forks'
     | '/@{$username}/$kodyId/mappings'
+    | '/@{$username}/$kodyId/merge-requests'
     | '/@{$username}/$kodyId/settings'
     | '/@{$username}/$kodyId/triggers'
     | '/account/activity/$runId'
@@ -3542,6 +3620,7 @@ export interface FileRouteTypes {
     | '/account/secrets/new'
     | '/account/workflows/$workflowId'
     | '/admin/account-deletions/$approvalId'
+    | '/admin/insights/sessions'
     | '/admin/orgs/$orgSlug'
     | '/admin/platform-integrations/$slug'
     | '/admin/platform-integrations/new'
@@ -3566,6 +3645,7 @@ export interface FileRouteTypes {
     | '/@{$orgSlug}/-/agents/new'
     | '/@{$orgSlug}/-/agents/usage'
     | '/@{$orgSlug}/-/approvals/$bundleId'
+    | '/@{$orgSlug}/-/billing/checkout'
     | '/@{$orgSlug}/-/billing/move-plan'
     | '/@{$orgSlug}/-/billing/success'
     | '/@{$orgSlug}/-/credentials/$credentialId'
@@ -3584,8 +3664,10 @@ export interface FileRouteTypes {
     | '/@{$orgSlug}/-/secret-providers/approve'
     | '/@{$orgSlug}/-/secrets/approve'
     | '/@{$orgSlug}/-/secrets/new'
+    | '/@{$orgSlug}/-/settings/session-insights'
     | '/@{$orgSlug}/-/workflows/$workflowId'
     | '/@{$username}/$kodyId/files/$'
+    | '/@{$username}/$kodyId/merge-requests/$requestId'
     | '/account/agents/new/$agent'
     | '/account/connections/new/$agent'
     | '/account/integrations/apps/$appSlug'
@@ -3639,6 +3721,7 @@ export interface FileRouteTypes {
     | '/pricing'
     | '/privacy'
     | '/reset-password'
+    | '/restore-account'
     | '/robots.txt'
     | '/sentry-tunnel'
     | '/session'
@@ -3744,6 +3827,7 @@ export interface FileRouteTypes {
     | '/_app/account_/mcp-oauth-clients'
     | '/_app/account_/mcp-servers'
     | '/_app/account_/memories'
+    | '/_app/account_/notifications'
     | '/_app/account_/organizations'
     | '/_app/account_/passkeys'
     | '/_app/account_/profiles'
@@ -3834,6 +3918,7 @@ export interface FileRouteTypes {
     | '/_app/@{$username}_/$kodyId_/credentials'
     | '/_app/@{$username}_/$kodyId_/forks'
     | '/_app/@{$username}_/$kodyId_/mappings'
+    | '/_app/@{$username}_/$kodyId_/merge-requests'
     | '/_app/@{$username}_/$kodyId_/settings'
     | '/_app/@{$username}_/$kodyId_/triggers'
     | '/_app/account_/activity_/$runId'
@@ -3856,6 +3941,7 @@ export interface FileRouteTypes {
     | '/_app/account_/secrets_/new'
     | '/_app/account_/workflows_/$workflowId'
     | '/_app/admin/account-deletions_/$approvalId'
+    | '/_app/admin/insights_/sessions'
     | '/_app/admin/orgs_/$orgSlug'
     | '/_app/admin/platform-integrations_/$slug'
     | '/_app/admin/platform-integrations_/new'
@@ -3880,6 +3966,7 @@ export interface FileRouteTypes {
     | '/_app/@{$orgSlug}_/-/agents_/new'
     | '/_app/@{$orgSlug}_/-/agents_/usage'
     | '/_app/@{$orgSlug}_/-/approvals/$bundleId'
+    | '/_app/@{$orgSlug}_/-/billing_/checkout'
     | '/_app/@{$orgSlug}_/-/billing_/move-plan'
     | '/_app/@{$orgSlug}_/-/billing_/success'
     | '/_app/@{$orgSlug}_/-/credentials_/$credentialId'
@@ -3898,8 +3985,10 @@ export interface FileRouteTypes {
     | '/_app/@{$orgSlug}_/-/secret-providers_/approve'
     | '/_app/@{$orgSlug}_/-/secrets_/approve'
     | '/_app/@{$orgSlug}_/-/secrets_/new'
+    | '/_app/@{$orgSlug}_/-/settings_/session-insights'
     | '/_app/@{$orgSlug}_/-/workflows_/$workflowId'
     | '/_app/@{$username}_/$kodyId_/files/$'
+    | '/_app/@{$username}_/$kodyId_/merge-requests_/$requestId'
     | '/_app/account_/agents_/new_/$agent'
     | '/_app/account_/connections_/new_/$agent'
     | '/_app/account_/integrations_/apps/$appSlug'
@@ -3954,6 +4043,7 @@ export interface RootRouteChildren {
   PricingRoute: typeof PricingRoute
   PrivacyRoute: typeof PrivacyRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
+  RestoreAccountRoute: typeof RestoreAccountRoute
   RobotsDottxtRoute: typeof RobotsDottxtRoute
   SentryTunnelRoute: typeof SentryTunnelRoute
   SessionRoute: typeof SessionRoute
@@ -4285,6 +4375,13 @@ declare module '@tanstack/react-router' {
       path: '/reset-password'
       fullPath: '/reset-password'
       preLoaderRoute: typeof ResetPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/restore-account': {
+      id: '/restore-account'
+      path: '/restore-account'
+      fullPath: '/restore-account'
+      preLoaderRoute: typeof RestoreAccountRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/robots.txt': {
@@ -5022,6 +5119,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAccountMemoriesRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/account_/notifications': {
+      id: '/_app/account_/notifications'
+      path: '/account/notifications'
+      fullPath: '/account/notifications'
+      preLoaderRoute: typeof AppAccountNotificationsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/account_/organizations': {
       id: '/_app/account_/organizations'
       path: '/account/organizations'
@@ -5652,6 +5756,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAtChar123usernameChar125KodyIdMappingsRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/@{$username}_/$kodyId_/merge-requests': {
+      id: '/_app/@{$username}_/$kodyId_/merge-requests'
+      path: '/@{$username}/$kodyId/merge-requests'
+      fullPath: '/@{$username}/$kodyId/merge-requests'
+      preLoaderRoute: typeof AppAtChar123usernameChar125KodyIdMergeRequestsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/@{$username}_/$kodyId_/settings': {
       id: '/_app/@{$username}_/$kodyId_/settings'
       path: '/@{$username}/$kodyId/settings'
@@ -5811,6 +5922,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/account-deletions/$approvalId'
       fullPath: '/admin/account-deletions/$approvalId'
       preLoaderRoute: typeof AppAdminAccountDeletionsApprovalIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/admin/insights_/sessions': {
+      id: '/_app/admin/insights_/sessions'
+      path: '/admin/insights/sessions'
+      fullPath: '/admin/insights/sessions'
+      preLoaderRoute: typeof AppAdminInsightsSessionsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/admin/orgs_/$orgSlug': {
@@ -5974,6 +6092,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAtChar123orgSlugChar125ApprovalsBundleIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/@{$orgSlug}_/-/billing_/checkout': {
+      id: '/_app/@{$orgSlug}_/-/billing_/checkout'
+      path: '/@{$orgSlug}/-/billing/checkout'
+      fullPath: '/@{$orgSlug}/-/billing/checkout'
+      preLoaderRoute: typeof AppAtChar123orgSlugChar125BillingCheckoutRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/@{$orgSlug}_/-/billing_/move-plan': {
       id: '/_app/@{$orgSlug}_/-/billing_/move-plan'
       path: '/@{$orgSlug}/-/billing/move-plan'
@@ -6100,6 +6225,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAtChar123orgSlugChar125SecretsNewRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/@{$orgSlug}_/-/settings_/session-insights': {
+      id: '/_app/@{$orgSlug}_/-/settings_/session-insights'
+      path: '/@{$orgSlug}/-/settings/session-insights'
+      fullPath: '/@{$orgSlug}/-/settings/session-insights'
+      preLoaderRoute: typeof AppAtChar123orgSlugChar125SettingsSessionInsightsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/@{$orgSlug}_/-/workflows_/$workflowId': {
       id: '/_app/@{$orgSlug}_/-/workflows_/$workflowId'
       path: '/@{$orgSlug}/-/workflows/$workflowId'
@@ -6112,6 +6244,13 @@ declare module '@tanstack/react-router' {
       path: '/@{$username}/$kodyId/files/$'
       fullPath: '/@{$username}/$kodyId/files/$'
       preLoaderRoute: typeof AppAtChar123usernameChar125KodyIdFilesSplatRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/@{$username}_/$kodyId_/merge-requests_/$requestId': {
+      id: '/_app/@{$username}_/$kodyId_/merge-requests_/$requestId'
+      path: '/@{$username}/$kodyId/merge-requests/$requestId'
+      fullPath: '/@{$username}/$kodyId/merge-requests/$requestId'
+      preLoaderRoute: typeof AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/account_/agents_/new_/$agent': {
@@ -6299,6 +6438,7 @@ interface AppRouteChildren {
   AppAccountMcpOauthClientsRoute: typeof AppAccountMcpOauthClientsRoute
   AppAccountMcpServersRoute: typeof AppAccountMcpServersRoute
   AppAccountMemoriesRoute: typeof AppAccountMemoriesRoute
+  AppAccountNotificationsRoute: typeof AppAccountNotificationsRoute
   AppAccountOrganizationsRoute: typeof AppAccountOrganizationsRoute
   AppAccountPasskeysRoute: typeof AppAccountPasskeysRoute
   AppAccountProfilesRoute: typeof AppAccountProfilesRoute
@@ -6363,6 +6503,7 @@ interface AppRouteChildren {
   AppAtChar123usernameChar125KodyIdCredentialsRoute: typeof AppAtChar123usernameChar125KodyIdCredentialsRoute
   AppAtChar123usernameChar125KodyIdForksRoute: typeof AppAtChar123usernameChar125KodyIdForksRoute
   AppAtChar123usernameChar125KodyIdMappingsRoute: typeof AppAtChar123usernameChar125KodyIdMappingsRoute
+  AppAtChar123usernameChar125KodyIdMergeRequestsRoute: typeof AppAtChar123usernameChar125KodyIdMergeRequestsRoute
   AppAtChar123usernameChar125KodyIdSettingsRoute: typeof AppAtChar123usernameChar125KodyIdSettingsRoute
   AppAtChar123usernameChar125KodyIdTriggersRoute: typeof AppAtChar123usernameChar125KodyIdTriggersRoute
   AppAccountActivityRunIdRoute: typeof AppAccountActivityRunIdRoute
@@ -6385,6 +6526,7 @@ interface AppRouteChildren {
   AppAccountSecretsNewRoute: typeof AppAccountSecretsNewRoute
   AppAccountWorkflowsWorkflowIdRoute: typeof AppAccountWorkflowsWorkflowIdRoute
   AppAdminAccountDeletionsApprovalIdRoute: typeof AppAdminAccountDeletionsApprovalIdRoute
+  AppAdminInsightsSessionsRoute: typeof AppAdminInsightsSessionsRoute
   AppAdminOrgsOrgSlugRoute: typeof AppAdminOrgsOrgSlugRoute
   AppAdminPlatformIntegrationsSlugRoute: typeof AppAdminPlatformIntegrationsSlugRoute
   AppAdminPlatformIntegrationsNewRoute: typeof AppAdminPlatformIntegrationsNewRoute
@@ -6396,6 +6538,7 @@ interface AppRouteChildren {
   AppAtChar123orgSlugChar125AgentsNewRoute: typeof AppAtChar123orgSlugChar125AgentsNewRoute
   AppAtChar123orgSlugChar125AgentsUsageRoute: typeof AppAtChar123orgSlugChar125AgentsUsageRoute
   AppAtChar123orgSlugChar125ApprovalsBundleIdRoute: typeof AppAtChar123orgSlugChar125ApprovalsBundleIdRoute
+  AppAtChar123orgSlugChar125BillingCheckoutRoute: typeof AppAtChar123orgSlugChar125BillingCheckoutRoute
   AppAtChar123orgSlugChar125BillingMovePlanRoute: typeof AppAtChar123orgSlugChar125BillingMovePlanRoute
   AppAtChar123orgSlugChar125BillingSuccessRoute: typeof AppAtChar123orgSlugChar125BillingSuccessRoute
   AppAtChar123orgSlugChar125CredentialsCredentialIdRoute: typeof AppAtChar123orgSlugChar125CredentialsCredentialIdRoute
@@ -6414,8 +6557,10 @@ interface AppRouteChildren {
   AppAtChar123orgSlugChar125SecretProvidersApproveRoute: typeof AppAtChar123orgSlugChar125SecretProvidersApproveRoute
   AppAtChar123orgSlugChar125SecretsApproveRoute: typeof AppAtChar123orgSlugChar125SecretsApproveRoute
   AppAtChar123orgSlugChar125SecretsNewRoute: typeof AppAtChar123orgSlugChar125SecretsNewRoute
+  AppAtChar123orgSlugChar125SettingsSessionInsightsRoute: typeof AppAtChar123orgSlugChar125SettingsSessionInsightsRoute
   AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute: typeof AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute
   AppAtChar123usernameChar125KodyIdFilesSplatRoute: typeof AppAtChar123usernameChar125KodyIdFilesSplatRoute
+  AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute: typeof AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute
   AppAccountAgentsNewAgentRoute: typeof AppAccountAgentsNewAgentRoute
   AppAccountConnectionsNewAgentRoute: typeof AppAccountConnectionsNewAgentRoute
   AppAccountIntegrationsAppsAppSlugRoute: typeof AppAccountIntegrationsAppsAppSlugRoute
@@ -6457,6 +6602,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppAccountMcpOauthClientsRoute: AppAccountMcpOauthClientsRoute,
   AppAccountMcpServersRoute: AppAccountMcpServersRoute,
   AppAccountMemoriesRoute: AppAccountMemoriesRoute,
+  AppAccountNotificationsRoute: AppAccountNotificationsRoute,
   AppAccountOrganizationsRoute: AppAccountOrganizationsRoute,
   AppAccountPasskeysRoute: AppAccountPasskeysRoute,
   AppAccountProfilesRoute: AppAccountProfilesRoute,
@@ -6550,6 +6696,8 @@ const AppRouteChildren: AppRouteChildren = {
     AppAtChar123usernameChar125KodyIdForksRoute,
   AppAtChar123usernameChar125KodyIdMappingsRoute:
     AppAtChar123usernameChar125KodyIdMappingsRoute,
+  AppAtChar123usernameChar125KodyIdMergeRequestsRoute:
+    AppAtChar123usernameChar125KodyIdMergeRequestsRoute,
   AppAtChar123usernameChar125KodyIdSettingsRoute:
     AppAtChar123usernameChar125KodyIdSettingsRoute,
   AppAtChar123usernameChar125KodyIdTriggersRoute:
@@ -6577,6 +6725,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppAccountWorkflowsWorkflowIdRoute: AppAccountWorkflowsWorkflowIdRoute,
   AppAdminAccountDeletionsApprovalIdRoute:
     AppAdminAccountDeletionsApprovalIdRoute,
+  AppAdminInsightsSessionsRoute: AppAdminInsightsSessionsRoute,
   AppAdminOrgsOrgSlugRoute: AppAdminOrgsOrgSlugRoute,
   AppAdminPlatformIntegrationsSlugRoute: AppAdminPlatformIntegrationsSlugRoute,
   AppAdminPlatformIntegrationsNewRoute: AppAdminPlatformIntegrationsNewRoute,
@@ -6593,6 +6742,8 @@ const AppRouteChildren: AppRouteChildren = {
     AppAtChar123orgSlugChar125AgentsUsageRoute,
   AppAtChar123orgSlugChar125ApprovalsBundleIdRoute:
     AppAtChar123orgSlugChar125ApprovalsBundleIdRoute,
+  AppAtChar123orgSlugChar125BillingCheckoutRoute:
+    AppAtChar123orgSlugChar125BillingCheckoutRoute,
   AppAtChar123orgSlugChar125BillingMovePlanRoute:
     AppAtChar123orgSlugChar125BillingMovePlanRoute,
   AppAtChar123orgSlugChar125BillingSuccessRoute:
@@ -6629,10 +6780,14 @@ const AppRouteChildren: AppRouteChildren = {
     AppAtChar123orgSlugChar125SecretsApproveRoute,
   AppAtChar123orgSlugChar125SecretsNewRoute:
     AppAtChar123orgSlugChar125SecretsNewRoute,
+  AppAtChar123orgSlugChar125SettingsSessionInsightsRoute:
+    AppAtChar123orgSlugChar125SettingsSessionInsightsRoute,
   AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute:
     AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute,
   AppAtChar123usernameChar125KodyIdFilesSplatRoute:
     AppAtChar123usernameChar125KodyIdFilesSplatRoute,
+  AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute:
+    AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute,
   AppAccountAgentsNewAgentRoute: AppAccountAgentsNewAgentRoute,
   AppAccountConnectionsNewAgentRoute: AppAccountConnectionsNewAgentRoute,
   AppAccountIntegrationsAppsAppSlugRoute:
@@ -6736,6 +6891,7 @@ const rootRouteChildren: RootRouteChildren = {
   PricingRoute: PricingRoute,
   PrivacyRoute: PrivacyRoute,
   ResetPasswordRoute: ResetPasswordRoute,
+  RestoreAccountRoute: RestoreAccountRoute,
   RobotsDottxtRoute: RobotsDottxtRoute,
   SentryTunnelRoute: SentryTunnelRoute,
   SessionRoute: SessionRoute,

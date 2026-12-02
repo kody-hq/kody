@@ -1,7 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import type { CSSObject } from '@emotion/react'
 import type { ComponentProps } from 'react'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 
 export type BadgeTone = 'neutral' | 'accent' | 'warning' | 'danger'
 
@@ -13,7 +13,7 @@ const badgeBoxCss = {
 	display: 'inline-flex',
 	alignItems: 'center',
 	justifyContent: 'center',
-	gap: '0.3rem',
+	gap: spacing.xs,
 	boxSizing: 'border-box',
 	flex: 'none',
 	margin: 0,
@@ -22,7 +22,7 @@ const badgeBoxCss = {
 	fontWeight: 650,
 	lineHeight: 1.2,
 	borderRadius: '999px',
-	padding: '0.15rem 0.6rem',
+	padding: `${spacing.xs} ${spacing.sm}`,
 	border: '1px solid transparent',
 	whiteSpace: 'nowrap',
 	verticalAlign: 'middle',

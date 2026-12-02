@@ -1,3 +1,13 @@
+import {
+	bundledWasmModulePath,
+	packageWasmModuleMaxBytes,
+	packageWasmPackageMaxBytes,
+} from '@kody-internal/shared/wasm-bundle-plugin.ts'
+import {
+	readWasmBinaryInfo,
+	type WasmBinaryInfo,
+	WasmBinaryError,
+} from '@kody-internal/shared/wasm-binary.ts'
 import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/package-artifact-targets.ts'
 import { isKodyVirtualImportSpecifier } from '#worker/package-runtime/import-specifiers.ts'
 import {
@@ -116,6 +126,31 @@ function targetKey(target: {
 }
 
 /** Exactly the targets the server derives from the manifest, no more. */
+/**
+ * The uploaded entries for one batch of `expected` targets. The whole set
+ * was matched once by {@link matchUploadedTargets}; a batch only needs its
+ * own entries, and a missing one still fails.
+ */
+export function selectUploadedTargets(input: {
+	expected: ReadonlyArray<PublishedPackageArtifactBuildTarget>
+	uploaded: ReadonlyArray<PublishBuildTargetEntry>
+}) {
+	const wanted = new Set(
+		input.expected.map((target) =>
+			targetKey({
+				kind: target.kind,
+				bundleKind: target.bundleKind,
+				artifactName: target.artifactName ?? null,
+				entryPoint: target.entryPoint,
+			}),
+		),
+	)
+	return matchUploadedTargets({
+		expected: input.expected,
+		uploaded: input.uploaded.filter((target) => wanted.has(targetKey(target))),
+	})
+}
+
 export function matchUploadedTargets(input: {
 	expected: ReadonlyArray<PublishedPackageArtifactBuildTarget>
 	uploaded: ReadonlyArray<PublishBuildTargetEntry>
@@ -162,6 +197,34 @@ const linkedPathPattern = /(^|\/)\.__kody_linked__\//
 const kodyModuleMarkerPattern = /__kody_(?:virtual|linked)__/i
 const platformModuleMarkerPattern = /__kody_virtual__/i
 const boundCreatorPrefix = '__kodyCreatePackageBound'
+
+/**
+ * `readOnlyPackageStorage` is the storage creator with `{ readOnly: true }`
+ * (minifiers write `!0`). Only that exact literal may follow the id.
+ */
+function isReadOnlyStorageOptions(node: AstNode | undefined) {
+	if (node?.type !== 'ObjectExpression') return false
+	const properties = node.properties as Array<AstNode>
+	if (properties.length !== 1) return false
+	const [property] = properties
+	if (property?.type !== 'ObjectProperty' || property.computed) return false
+	const key = property.key as AstNode
+	const keyName =
+		key.type === 'Identifier'
+			? key.name
+			: key.type === 'StringLiteral'
+				? key.value
+				: null
+	if (keyName !== 'readOnly') return false
+	const value = property.value as AstNode
+	if (value.type === 'BooleanLiteral') return value.value === true
+	return (
+		value.type === 'UnaryExpression' &&
+		value.operator === '!' &&
+		(value.argument as AstNode).type === 'NumericLiteral' &&
+		(value.argument as AstNode).value === 0
+	)
+}
 const preBindingRepairNames = [
 	'__kodyPreBindingBoundFetch',
 	'__kodyPreBindingBoundKody',
@@ -325,7 +388,11 @@ async function inspectUploadedModule(input: { source: string; label: string }) {
 		}
 		allowedCreatorNodes.add(callee)
 		const args = node.arguments as Array<AstNode>
-		const literal = args.length === 1 ? readPlainLiteral(args[0]) : null
+		const literal =
+			args.length === 1 ||
+			(args.length === 2 && isReadOnlyStorageOptions(args[1]))
+				? readPlainLiteral(args[0])
+				: null
 		boundIds.push(literal?.value ?? null)
 	}
 
@@ -477,6 +544,42 @@ function assertImportsStayInPackage(input: {
  * step (6C), so an upload that binds another package id inlined it or
  * forged it.
  */
+/**
+ * The checks the server Wasm bundle plugin runs, again on uploaded bytes: a
+ * build made outside Kody cloud is not trusted to have run them. The path
+ * must be the content address the plugin emits for these bytes.
+ */
+async function assertUploadedWasmModule(input: {
+	path: string
+	bytes: Uint8Array
+	label: string
+}) {
+	const { bytes, label } = input
+	if (bytes.byteLength > packageWasmModuleMaxBytes) {
+		fail(
+			`${label} is ${bytes.byteLength} bytes, over the ${packageWasmModuleMaxBytes} byte limit per WebAssembly module.`,
+		)
+	}
+	const sha256 = await sha256Hex(bytes as Uint8Array<ArrayBuffer>)
+	if (
+		input.path !== bundledWasmModulePath(sha256) &&
+		!input.path.endsWith(`/${bundledWasmModulePath(sha256)}`)
+	) {
+		fail(`${label} is WebAssembly at a path that is not its content address.`)
+	}
+	let info: WasmBinaryInfo
+	try {
+		info = readWasmBinaryInfo(bytes)
+	} catch (error) {
+		if (error instanceof WasmBinaryError) fail(`${label}: ${error.message}`)
+		throw error
+	}
+	if (info.sharedMemory) {
+		fail(`${label} declares shared memory (threads), which Workers cannot run.`)
+	}
+	return bytes.byteLength
+}
+
 export async function verifyUploadedTargetModules(input: {
 	uploaded: PublishBuildTargetEntry
 	modules: WorkerLoaderModules
@@ -499,6 +602,7 @@ export async function verifyUploadedTargetModules(input: {
 		)
 	}
 	let totalBytes = 0
+	let wasmBytes = 0
 	for (const path of received) {
 		assertSafeModulePath(path)
 		const bytes = workerLoaderModuleBytes(input.modules[path]!)
@@ -518,6 +622,14 @@ export async function verifyUploadedTargetModules(input: {
 		const label = `module "${path}" of "${uploaded.entryPoint}"`
 		if (typeof module !== 'string' && module.cjs !== undefined) {
 			fail(`${label} is a CommonJS module, which a build never produces.`)
+		}
+		if (typeof module !== 'string' && module.wasm instanceof ArrayBuffer) {
+			wasmBytes += await assertUploadedWasmModule({
+				path,
+				bytes: new Uint8Array(module.wasm),
+				label,
+			})
+			continue
 		}
 		const source = typeof module === 'string' ? module : (module.js ?? null)
 		if (source === null) continue
@@ -545,6 +657,11 @@ export async function verifyUploadedTargetModules(input: {
 			linkedImports: input.linkedImports,
 			referenced: referencedLinkedImports,
 		})
+	}
+	if (wasmBytes > packageWasmPackageMaxBytes) {
+		fail(
+			`target "${uploaded.entryPoint}" has ${wasmBytes} bytes of WebAssembly, over the ${packageWasmPackageMaxBytes} byte limit per package.`,
+		)
 	}
 	if (totalBytes > publishOffloadLimits.maxTargetBytes) {
 		fail(

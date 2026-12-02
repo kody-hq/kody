@@ -92,7 +92,7 @@ function normalizeHookPath(filePath: string) {
 
 export function isDocsOnlyHookPath(filePath: string) {
 	const path = normalizeHookPath(filePath)
-	if (path.length === 0 || path.startsWith('../') || path.includes('/../')) {
+	if (path.length === 0 || path.split('/').includes('..')) {
 		return false
 	}
 	if (path.startsWith('docs/')) return true
@@ -613,7 +613,7 @@ export async function runGitHookChecks(input: {
 					)
 					log(
 						relatedPaths.length > 0
-							? `pre-push: related tests for ${relatedPaths.length} non-deleted source paths (a pass skips them on the next push of this tree, not test:push)`
+							? `pre-push: related tests for ${relatedPaths.length} source path${relatedPaths.length === 1 ? '' : 's'} changed since ${pushBaseSummary(git, input.stdin ?? null)} (${formatPathList(relatedPaths)}); a pass skips them on the next push of this tree, not test:push`
 							: 'pre-push: skipping unit tests (no pushed source paths differ from main)',
 					)
 				}
@@ -910,6 +910,27 @@ function formatPathList(paths: ReadonlyArray<string>) {
 function codePathSummary(paths: ReadonlyArray<string>) {
 	const codePaths = paths.filter((path) => !isDocsOnlyHookPath(path)).sort()
 	return codePaths[0] ?? 'a non-docs path'
+}
+
+/** Where the pushed diff starts: the remote tip, or a new branch's base. */
+function pushBaseSummary(git: GitRunner, stdin: string | null) {
+	const bases = new Set<string>()
+	for (const update of parsePrePushUpdates(stdin) ?? []) {
+		if (isZeroSha(update.localSha)) continue
+		if (!isZeroSha(update.remoteSha)) {
+			bases.add(`the pushed ${update.remoteSha.slice(0, 12)}`)
+			continue
+		}
+		const base = resolveNewRefBase(git, update.localRef, update.localSha)
+		bases.add(
+			base === null
+				? 'an unknown base'
+				: /^[0-9a-f]{40}$/i.test(base)
+					? `the merge base ${base.slice(0, 12)}`
+					: `the tip of ${base} (no merge base in this shallow clone)`,
+		)
+	}
+	return [...bases].join(', ') || 'the remote'
 }
 
 function listPushedPaths(

@@ -5,7 +5,7 @@ import {
 	resolveCreditsAlarm,
 } from './usage-presentation.ts'
 
-test('Free compute past the include is never charged', () => {
+test('Free compute beyond your included amount is never charged', () => {
 	expect(
 		presentIncludedComputeMeter({
 			resource: 'unique_worker_days',
@@ -17,7 +17,7 @@ test('Free compute past the include is never charged', () => {
 	).toMatchObject({ informational: true, onCreditsMicroUsd: 0 })
 })
 
-test('funded Pro charges only usage past the include', () => {
+test('funded Pro charges only usage beyond your included amount', () => {
 	const meters = presentIncludedCompute({
 		plan: 'pro',
 		creditWallet: 'funded',
@@ -40,7 +40,7 @@ test('funded Pro charges only usage past the include', () => {
 	})
 })
 
-test('an empty Pro wallet does not debit usage past the include', () => {
+test('an empty Pro wallet does not debit usage beyond your included amount', () => {
 	expect(
 		presentIncludedComputeMeter({
 			resource: 'unique_worker_days',

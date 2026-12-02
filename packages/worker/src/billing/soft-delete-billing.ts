@@ -45,13 +45,18 @@ export async function cancelKodySubscriptionsForSoftDelete(input: {
 	env: Env
 	/** Org id or personal stable user id that owns the Stripe customer. */
 	ownerId: string
-}): Promise<{ canceled: number; customerId: string | null }> {
+}): Promise<{
+	canceled: number
+	/** Billable subscriptions left active because Stripe refused, or 1 when listing failed. */
+	failed: number
+	customerId: string | null
+}> {
 	const customerId = await readStripeCustomerIdIncludingSoftDeleted(
 		input.env.APP_DB,
 		input.ownerId,
 	)
 	if (!customerId) {
-		return { canceled: 0, customerId: null }
+		return { canceled: 0, failed: 0, customerId: null }
 	}
 	let subscriptions: Awaited<ReturnType<typeof listSubscriptions>>
 	try {
@@ -61,7 +66,7 @@ export async function cancelKodySubscriptionsForSoftDelete(input: {
 			ownerId: input.ownerId,
 			error: getErrorMessage(error),
 		})
-		return { canceled: 0, customerId }
+		return { canceled: 0, failed: 1, customerId }
 	}
 	const billable = subscriptions.filter(
 		(subscription) =>
@@ -69,11 +74,13 @@ export async function cancelKodySubscriptionsForSoftDelete(input: {
 			isKodySubscription(input.env, subscription),
 	)
 	let canceled = 0
+	let failed = 0
 	for (const subscription of billable) {
 		try {
 			await cancelSubscription(input.env, subscription.id)
 			canceled += 1
 		} catch (error) {
+			failed += 1
 			console.warn('soft-delete-stripe-cancel-failed', {
 				ownerId: input.ownerId,
 				subscriptionId: subscription.id,
@@ -81,5 +88,5 @@ export async function cancelKodySubscriptionsForSoftDelete(input: {
 			})
 		}
 	}
-	return { canceled, customerId }
+	return { canceled, failed, customerId }
 }

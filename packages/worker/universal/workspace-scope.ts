@@ -49,7 +49,7 @@ export function workspaceScopeActionLabel(
 export function workspaceScopeAgentNote(
 	scope: Pick<WorkspaceScope, 'slug' | 'kind'>,
 ) {
-	return `This request acts in ${workspaceScopeHandle(scope.slug)} (${workspaceScopeKindLabel(scope.kind)}). Local execute is a compute venue; it does not mean personal workspace. Credentials created in the wrong workspace cannot be moved — reconnect under the right workspace instead.`
+	return `This request acts in ${workspaceScopeHandle(scope.slug)} (${workspaceScopeKindLabel(scope.kind)}). Local execute is a compute venue; it does not mean personal workspace. Credentials created in the wrong workspace cannot be moved. Reconnect under the right workspace instead.`
 }
 
 /**

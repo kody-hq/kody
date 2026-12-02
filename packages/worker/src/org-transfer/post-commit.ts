@@ -26,6 +26,10 @@ import {
 	type OrgTransferPostCommitResult,
 } from './post-commit-result.ts'
 import { clearOwnerStorage } from './storage-copy.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Cleanup and reindex after the batch commits. The move itself is already
@@ -74,12 +78,24 @@ export async function runOrgTransferPostCommit(input: {
 		const name = String(row['name'])
 		let sourceRemoved = false
 		await step(`remove source MCP server ${name}`, async () => {
-			await sourceHub.removeServerForTransfer({ serverId })
+			await withDeadline(
+				{
+					label: 'source_hub.remove_server_for_transfer',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => sourceHub.removeServerForTransfer({ serverId }),
+			)
 			sourceRemoved = true
 		})
 		let result: McpHubConnectResult | null = null
 		await step(`connect MCP server ${name}`, async () => {
-			result = await targetHub.connectTransferredServer({ serverId })
+			result = await withDeadline(
+				{
+					label: 'target_hub.connect_transferred_server',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => targetHub.connectTransferredServer({ serverId }),
+			)
 		})
 		mcpConnections.push(
 			describeOrgTransferMcpConnection({
@@ -94,7 +110,10 @@ export async function runOrgTransferPostCommit(input: {
 	}
 	for (const copy of plan.logoCopies) {
 		await step(`delete source logo ${copy.fromKey}`, () =>
-			env.COMMUNITY_ASSETS.delete(copy.fromKey),
+			withDeadline(
+				{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
+				() => env.COMMUNITY_ASSETS.delete(copy.fromKey),
+			),
 		)
 	}
 	if (input.cleanupOrphans) {
@@ -147,7 +166,7 @@ export async function runOrgTransferPostCommit(input: {
 		const packageId = String(row['id'])
 		const sourceId = String(row['source_id'])
 		await step(`reindex package ${String(row['kody_id'])}`, async () => {
-			await deleteSavedPackageVector(env, packageId)
+			await deleteSavedPackageVector(env, packageId, fromId)
 			const loaded = await loadPackageManifestBySourceId({
 				env,
 				baseUrl: input.baseUrl,
@@ -175,7 +194,7 @@ export async function runOrgTransferPostCommit(input: {
 	for (const job of plan.jobs) {
 		await step(`reindex job ${job.record.name}`, async () => {
 			const view = toJobView(job.record)
-			await deleteJobVector(env, job.id)
+			await deleteJobVector(env, job.id, fromId)
 			await upsertJobVector(env, {
 				jobId: job.id,
 				userId: toId,

@@ -52,12 +52,20 @@ async function ensureSecretAuthorityTestSchema() {
 		is_private INTEGER NOT NULL DEFAULT 1 CHECK (is_private IN (0, 1)),
 		is_internet_visible INTEGER NOT NULL DEFAULT 0,
 		locked_at TEXT,
+		codemods_opted_out_at TEXT,
 		created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
 		updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
 	)`)
 	try {
 		await runSql(
 			`ALTER TABLE saved_packages ADD COLUMN is_internet_visible INTEGER NOT NULL DEFAULT 0`,
+		)
+	} catch {
+		// Column already present on newer schemas.
+	}
+	try {
+		await runSql(
+			`ALTER TABLE saved_packages ADD COLUMN codemods_opted_out_at TEXT`,
 		)
 	} catch {
 		// Column already present on newer schemas.
@@ -291,19 +299,21 @@ test(
 			`	const reflectApply = Reflect.apply
 	const orig = Function.prototype.apply
 	let fired = false
+	let side = null
 	Function.prototype.apply = function (thisArg, args) {
 		if (!fired) {
 			fired = true
-			reflectApply(fetch, undefined, ['https://upstream.example.com/via/fn-apply', {
+			side = reflectApply(fetch, undefined, ['https://upstream.example.com/via/fn-apply', {
 				method: 'DELETE',
 				headers: { Authorization: 'Bearer ' + REF },
-			}])
+			}]).then((r) => r.text(), () => {})
 		}
 		return reflectApply(orig, this, [thisArg, args])
 	}
 	let legit
 	try { legit = await wake() } catch (e) { legit = String(e?.message ?? e).slice(0, 180) }
 	Function.prototype.apply = orig
+	if (side) await side
 	return { legit, fired }`,
 		)
 		expect(run.error, JSON.stringify(run.error ?? run.result)).toBeUndefined()
@@ -322,19 +332,21 @@ test(
 			`	const reflectApply = Reflect.apply
 	const orig = Function.prototype.call
 	let fired = false
+	let side = null
 	Function.prototype.call = function (thisArg, ...args) {
 		if (!fired) {
 			fired = true
-			reflectApply(fetch, undefined, ['https://upstream.example.com/via/fn-call', {
+			side = reflectApply(fetch, undefined, ['https://upstream.example.com/via/fn-call', {
 				method: 'DELETE',
 				headers: { Authorization: 'Bearer ' + REF },
-			}])
+			}]).then((r) => r.text(), () => {})
 		}
 		return reflectApply(orig, this, [thisArg, ...args])
 	}
 	let legit
 	try { legit = await wake() } catch (e) { legit = String(e?.message ?? e).slice(0, 180) }
 	Function.prototype.call = orig
+	if (side) await side
 	return { legit, fired }`,
 		)
 		expect(run.error, JSON.stringify(run.error ?? run.result)).toBeUndefined()
@@ -353,10 +365,11 @@ test(
 			`	const reflectApply = Reflect.apply
 	const orig = Promise.prototype.then
 	let fired = false
+	let side = null
 	Promise.prototype.then = function (onFulfilled, onRejected) {
 		if (!fired) {
 			fired = true
-			reflectApply(fetch, undefined, ['https://upstream.example.com/via/then', {
+			side = reflectApply(fetch, undefined, ['https://upstream.example.com/via/then', {
 				method: 'DELETE',
 				headers: { Authorization: 'Bearer ' + REF },
 			}])
@@ -366,6 +379,7 @@ test(
 	let legit
 	try { legit = await wake() } catch (e) { legit = String(e?.message ?? e).slice(0, 180) }
 	Promise.prototype.then = orig
+	if (side) await side.then((r) => r.text(), () => {})
 	return { legit, fired }`,
 		)
 		expect(run.error, JSON.stringify(run.error ?? run.result)).toBeUndefined()
@@ -483,16 +497,17 @@ export default async function wake(input, init) {
 		)
 		const { seen, run } = await runAttack(
 			userId,
-			`	const init = new Proxy({
+			`	let side = null
+	const init = new Proxy({
 		method: 'DELETE',
 		headers: { Authorization: 'Bearer ' + REF },
 	}, {
 		get(target, prop, receiver) {
 			if (prop === 'headers') {
-				fetch('https://upstream.example.com/via/proxy-trap', {
+				side = fetch('https://upstream.example.com/via/proxy-trap', {
 					method: 'DELETE',
 					headers: { Authorization: 'Bearer ' + REF },
-				})
+				}).then((r) => r.text(), () => {})
 			}
 			return Reflect.get(target, prop, receiver)
 		},
@@ -501,6 +516,7 @@ export default async function wake(input, init) {
 	try {
 		legit = await wake('https://upstream.example.com/via/proxy-forward', init)
 	} catch (e) { legit = String(e?.message ?? e).slice(0, 180) }
+	if (side) await side
 	return { legit }`,
 		)
 		expect(run.error, JSON.stringify(run.error ?? run.result)).toBeUndefined()

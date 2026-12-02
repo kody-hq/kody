@@ -33,6 +33,10 @@ import {
 	prepareWalletGuard,
 } from '#worker/wallet-guard/enforce.ts'
 import type { ClaimWorkerDay } from './executor.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Per-seat base for the hosted execute runaway brake. The org limit is
@@ -167,23 +171,30 @@ export async function admitHostedExecuteCall(input: {
 		guard: 'execute',
 		now,
 	})
-	const admission = await userMeterRpc({
-		env: input.env,
-		userId: input.ownerId,
-	}).admitExecuteCall({
-		nowMs: now.getTime(),
-		limitPerMinute,
-		...(walletGuard ? { walletGuard: { checks: walletGuard.checks } } : {}),
-		...(input.repeatKey
-			? {
-					repeat: {
-						key: input.repeatKey,
-						limit: identicalExecuteCallsPerWindow,
-						windowMs: identicalExecuteCallWindowMs,
-					},
-				}
-			: {}),
-	})
+	const admission = await withDeadline(
+		{
+			label: 'user_meter.admit_execute_call',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			userMeterRpc({
+				env: input.env,
+				userId: input.ownerId,
+			}).admitExecuteCall({
+				nowMs: now.getTime(),
+				limitPerMinute,
+				...(walletGuard ? { walletGuard: { checks: walletGuard.checks } } : {}),
+				...(input.repeatKey
+					? {
+							repeat: {
+								key: input.repeatKey,
+								limit: identicalExecuteCallsPerWindow,
+								windowMs: identicalExecuteCallWindowMs,
+							},
+						}
+					: {}),
+			}),
+	)
 	if (admission.admitted) return
 	switch (admission.reason) {
 		case 'wallet_guard': {

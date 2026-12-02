@@ -2,6 +2,7 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { DatabaseSync } from 'node:sqlite'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { ensureNotificationTestSchema } from '#worker/test-support/notification-test-schema.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import {
@@ -24,6 +25,7 @@ async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
 	await ensureOrgsTestSchema(db)
+	await ensureNotificationTestSchema(db)
 	await db
 		.prepare(
 			`CREATE TABLE users (

@@ -198,16 +198,23 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 		name: 'api',
 		summary: 'Call one Open API operation by operationId',
 		usage: [
-			'kody api <operationId> [--org <slug>] [--params <json>] [--token <token>] [--api-url <url>] [--json]',
+			'kody api <operationId> [--org <slug>] [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--json]',
 		],
 		flags: [
 			orgFlag,
 			['--params <json>', 'Flat JSON params (same shape as the MCP api tool)'],
+			[
+				'--params-file <path|->',
+				'Read the params object from a file, or - for stdin',
+			],
 			tokenFlag,
 			apiUrlFlag,
 			jsonFlag,
 		],
-		notes: ["Example: kody api usageGet --params '{}'"],
+		notes: [
+			"Example: kody api usageGet --params '{}'",
+			'Large params: kody api pagePatch --params-file patch.json (or pipe them with --params -)',
+		],
 	},
 	{
 		name: 'secret',
@@ -270,7 +277,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 				summary:
 					'Publish the package in this git repo (packagePublishExternalPush)',
 				usage: [
-					'kody package publish [<@owner/leaf|package_id>] [--build local|context] [--context <name|cloud>] [--org <slug>] [--params <json>] [--token <token>] [--api-url <url>] [--json]',
+					'kody package publish [<@owner/leaf|package_id>] [--build local|context] [--context <name|cloud>] [--org <slug>] [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--json]',
 				],
 				flags: [
 					[
@@ -283,6 +290,10 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 					],
 					orgFlag,
 					['--params <json>', 'Extra publish fields, e.g. allow_force'],
+					[
+						'--params-file <path|->',
+						'Read the extra fields from a file, or - for stdin',
+					],
 					tokenFlag,
 					apiUrlFlag,
 					jsonFlag,
@@ -338,6 +349,28 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 					jsonFlag,
 				],
 			},
+			{
+				name: 'mr',
+				summary: 'Open, review, merge, reject, or close package changes',
+				usage: [
+					'kody package mr open <package> --branch <branch> --title <title> [--description <text>] [--org <slug>] [--json]',
+					'kody package mr list <package> [--org <slug>] [--json]',
+					'kody package mr show <package> <request_id> [--org <slug>] [--json]',
+					'kody package mr merge <package> <request_id> [--org <slug>] [--json]',
+					'kody package mr reject <package> <request_id> [--reason <text>] [--org <slug>] [--json]',
+					'kody package mr close <package> <request_id> [--reason <text>] [--org <slug>] [--json]',
+				],
+				flags: [
+					['--branch <branch>', 'Branch to propose'],
+					['--title <title>', 'Merge request title'],
+					['--description <text>', 'Merge request description'],
+					['--reason <text>', 'Reason for rejection or closing'],
+					orgFlag,
+					tokenFlag,
+					apiUrlFlag,
+					jsonFlag,
+				],
+			},
 		],
 	},
 	{
@@ -345,7 +378,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 		summary:
 			'Run a module on Kody cloud, an execution context, or this machine',
 		usage: [
-			'kody execute [--org <slug>] [--invoke <ref> | --code <esm> | --file <path>] [--params <json>] [--conversation-id <id>] [--json]',
+			'kody execute [--org <slug>] [--invoke <ref> | --code <esm> | --file <path>] [--params <json> | --params-file <path|->] [--conversation-id <id>] [--json]',
 			'             [--credential <key=id:credential-id>]… [--context <id|name>] [--fallback chain] [--requires fs,lan] [--chain <a,b,cloud>] [--target prod|mock] [--token <token>] [--api-url <url>] [--local] [--allow-private-network]',
 		],
 		flags: [
@@ -356,7 +389,11 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 			],
 			['--code <esm>', 'Run this module source'],
 			['--file <path>', 'Bundle and run this file'],
-			['--params <json>', 'Params passed to the module'],
+			['--params <json>', 'Params passed to the module (- reads stdin)'],
+			[
+				'--params-file <path|->',
+				'Read the params object from a file, or - for stdin',
+			],
 			['--conversation-id <id>', 'Conversation to attach the run to'],
 			[
 				'--credential <key=id:credential-id>',
@@ -536,8 +573,46 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 		],
 	},
 	{
+		name: 'billing',
+		summary: 'Get a checkout link a person opens to pay',
+		usage: ['kody billing <command> [flags]'],
+		subcommands: [
+			{
+				name: 'checkout-link',
+				summary: 'Print a kody.codes link that starts Pro checkout',
+				usage: [
+					'kody billing checkout-link [--org <slug>] [--interval month|year] [--promo-code <code>] [--json]',
+				],
+				notes: [
+					'Prints a link, not a payment page. Whoever opens it signs in, needs to be an owner or billing admin of the org, and pays on Stripe. Nothing is charged until they finish.',
+					'A running sale price is applied for people who qualify. Otherwise checkout is at the regular price.',
+					'When checkout does not apply (the org already has a paid plan, or you cannot manage its billing), prints the reason and exits 1. For an org with a paid plan, use `kody billing manage-link`.',
+				],
+				flags: [
+					orgFlag,
+					['--interval month|year', 'Billing interval (default month)'],
+					[
+						'--promo-code <code>',
+						'Optional sale code. It picks the interval the code is for. A code that cannot be used is left out and the link still works',
+					],
+					jsonFlag,
+				],
+			},
+			{
+				name: 'manage-link',
+				summary: "Print the link to an org's billing page",
+				usage: ['kody billing manage-link [--org <slug>] [--json]'],
+				notes: [
+					'For an org that already has a paid plan: the person changes or cancels it on that page, including switching from an older plan to current Pro. It starts no checkout and applies no promo.',
+					"When you cannot manage the org's billing, prints the reason and exits 1.",
+				],
+				flags: [orgFlag, jsonFlag],
+			},
+		],
+	},
+	{
 		name: 'app',
-		summary: 'Check a package app in a real browser',
+		summary: 'Call, list, and check package apps',
 		usage: ['kody app <command> [flags]'],
 		subcommands: [
 			{
@@ -560,6 +635,58 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 					orgFlag,
 					jsonFlag,
 				],
+			},
+			{
+				name: 'fetch',
+				summary: 'Call a hosted package app you can run, as you',
+				usage: [
+					'kody app fetch <@org/app | hosted-url> [path] [--method <verb>] [--header "Name: value"] [--body <text | @file>] [--out <file>] [--redirect <follow | manual>] [--synthetic] [--json]',
+				],
+				notes: [
+					'A real visit with real side effects, authorized like opening the app in a browser: you need Use on the app. Works for apps in your orgs and apps shared with you (kody app list).',
+					'The request goes to the Kody API (appFetch), which calls the app for you. Your token is never sent to the app or its hosted URL.',
+					'With a profile token (KODY_API_TOKEN) the app sees you plus the profile, and the profile needs Use on the app.',
+					'If the app needs your one-time confirmation, the error gives the link to open in a browser. Open it once, then run the command again.',
+					'The body prints to stdout, up to 102400 bytes. --out <file> writes it to a file instead, up to 10 MB.',
+					'Redirects within the app are followed, and the status line names each one (HTTP 200 after redirect 303 to <url>). --redirect manual prints the 3xx itself; its Location is in --json headers.',
+				],
+				flags: [
+					['--method <verb>', 'HTTP method (default GET)'],
+					['--header "Name: value"', 'Extra request header; repeatable'],
+					['--body <text | @file>', 'Request body text, or @file to read it'],
+					['--out <file>', 'Write the response body here (up to 10 MB)'],
+					[
+						'--redirect <follow | manual>',
+						'follow (default) follows redirects within the app; manual returns the first response',
+					],
+					[
+						'--synthetic',
+						'Mark the request as a smoke test (Kody-Synthetic: true)',
+					],
+					jsonFlag,
+				],
+			},
+			{
+				name: 'list',
+				summary: 'List the package apps you can run',
+				usage: ['kody app list [--org <slug>] [--json]'],
+				notes: [
+					'Lists apps in every org you belong to and apps shared with you. A profile token lists only the apps its profile can run.',
+				],
+				flags: [['--org <slug>', 'List one org only'], jsonFlag],
+			},
+			{
+				name: 'open-link',
+				summary: 'Get a one-time link that opens an app in a browser as you',
+				usage: ['kody app open-link <@org/app | hosted-url> [path] [--json]'],
+				notes: [
+					'For an agent that needs the app in its own browser: open the printed link there. No one has to sign in to Kody in that browser first.',
+					'The link works once, within 5 minutes. It signs that browser in to that one app for 60 minutes, with the same access as kody app fetch: you need Use on the app, and a profile token (KODY_API_TOKEN) visits as its profile.',
+					'It is not a Kody sign-in: the browser gets a cookie for that app only. Your token is never sent to the app or its hosted URL.',
+					'Only the link prints to stdout. Treat it like a password until it is used or expires.',
+					'If the app needs your one-time confirmation, the error gives the link to open in a browser. Open it once, then run the command again.',
+				],
+				flags: [jsonFlag],
 			},
 		],
 	},
@@ -662,7 +789,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 							'kody context capability add lan <file.json> [--json]',
 						],
 						notes: [
-							'command: {"name", "exec": ["program", "fixed args"], "args": [["word", {"pattern": "[a-z0-9-]+"}]], "cwd"?, "background"?, "timeoutMs"?}. A call must match one "args" entry exactly.',
+							'command: {"name", "exec": ["program", "fixed args"], "args": [["word", {"pattern": "[a-z0-9-]+"}]], "cwd"?, "background"?, "timeoutMs"?, "description"?}. A call must match one "args" entry exactly. A pattern is a JavaScript regular expression that must match the whole argument; [[]] allows a call with no arguments. Guide: https://kody.codes/docs/execution-contexts#define-a-named-command',
 							'lan: {"name", "hosts": ["192.168.1.10", "10.0.0.0/24"], "ports": [443]}.',
 						],
 						flags: [jsonFlag],
@@ -794,16 +921,11 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 		name: 'daemon',
 		summary:
 			'Run the execution-context daemon, or manage its background service',
-		usage: [
-			'kody daemon [--context <ec id>] [--max-concurrent <n>]',
-			'kody daemon <command> [flags]',
-		],
-		flags: [
-			ecContextFlag,
-			['--max-concurrent <n>', 'Runs at once (foreground daemon)'],
-		],
+		usage: ['kody daemon [--context <ec id>]', 'kody daemon <command> [flags]'],
+		flags: [ecContextFlag],
 		notes: [
 			'With no command, runs the daemon in the foreground until Ctrl-C.',
+			'Kody sets how many runs the daemon takes at once (kody daemon config set max-concurrent <n>, default 2); a change applies live, with no restart.',
 			'The service is systemd --user on Linux (and WSL with systemd), a LaunchAgent on macOS, and a Task Scheduler logon task on Windows.',
 		],
 		subcommands: [
@@ -811,11 +933,10 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 				name: 'install',
 				summary: 'Install the daemon as a per-user background service',
 				usage: [
-					'kody daemon install [--context <ec id>] [--max-concurrent <n>] [--env KEY=VALUE]... [--key-storage keyring|file] [--yes]',
+					'kody daemon install [--context <ec id>] [--env KEY=VALUE]... [--key-storage keyring|file] [--yes]',
 				],
 				flags: [
 					ecContextFlag,
-					['--max-concurrent <n>', 'Runs at once'],
 					[
 						'--env KEY=VALUE',
 						'Set a service environment variable (repeatable; saved like `kody daemon env set`)',
@@ -957,7 +1078,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 						],
 						flags: [ecContextFlag, jsonFlag],
 						notes: [
-							'max-concurrent is a server limit and works while the machine is offline; auto-update needs the daemon online.',
+							'max-concurrent is how many runs the daemon takes at once. Kody stores it, so it works while the machine is offline, and a running daemon applies it live with no restart; runs in flight keep running. auto-update needs the daemon online.',
 						],
 					},
 				],

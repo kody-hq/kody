@@ -3,15 +3,12 @@ import { expect, test, vi } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
 	embedTextForVectorize: vi.fn(),
-	getCapabilityVectorIndex: vi.fn(),
 	isCapabilitySearchOffline: vi.fn(),
 }))
 
 vi.mock('#worker/vectorize/embedding.ts', () => ({
 	embedTextForVectorize: (...args: Array<unknown>) =>
 		mockModule.embedTextForVectorize(...args),
-	getCapabilityVectorIndex: (...args: Array<unknown>) =>
-		mockModule.getCapabilityVectorIndex(...args),
 	isCapabilitySearchOffline: (...args: Array<unknown>) =>
 		mockModule.isCapabilitySearchOffline(...args),
 }))
@@ -31,13 +28,13 @@ test('job vectors use the same length-safe id for upsert and delete', async () =
 	const vectorId = jobVectorId(rawJobId)
 	const upsert = vi.fn(async () => {})
 	const deleteByIds = vi.fn(async () => {})
-	const env = {} as Env
+	const env = {
+		CAPABILITY_VECTOR_INDEX: { upsert, deleteByIds },
+	} as unknown as Env
 
 	mockModule.embedTextForVectorize.mockReset()
-	mockModule.getCapabilityVectorIndex.mockReset()
 	mockModule.isCapabilitySearchOffline.mockReset()
 	mockModule.embedTextForVectorize.mockResolvedValue([0.1, 0.2, 0.3])
-	mockModule.getCapabilityVectorIndex.mockReturnValue({ upsert, deleteByIds })
 	mockModule.isCapabilitySearchOffline.mockReturnValue(false)
 
 	expect(byteLength(`job_${rawJobId}`)).toBeGreaterThan(64)
@@ -49,7 +46,7 @@ test('job vectors use the same length-safe id for upsert and delete', async () =
 		userId: ownerIdFromStored('user-1'),
 		embedText: 'event runner job',
 	})
-	await deleteJobVector(env, rawJobId)
+	await deleteJobVector(env, rawJobId, ownerIdFromStored('user-1'))
 
 	expect(upsert).toHaveBeenCalledWith([
 		{

@@ -9,7 +9,9 @@ import {
 	revokePackageAppOauthGrantsForPersonApp,
 	upsertPackageAppOauthGrant,
 } from '#app/package-app-oauth-grants.ts'
+import { authorize } from '#worker/authorization/authorize.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
+import { createProfile, type ProfilesCaller } from '#worker/profiles/service.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -17,6 +19,10 @@ import {
 	createPackageAppVisitorCredentialRequest,
 	createPackageAppVisitorPersonalRequest,
 	createPackageAppCredentialAuthority,
+	findPackageAppPublishRequester,
+	findPackageAppPusher,
+	notePackageGitWriteMinter,
+	clearExpiredPackageGitWriteMinters,
 	forgetPackageAppRunsAs,
 	loadPackageAppRunsAs,
 	notePackageAppPublishRequester,
@@ -25,7 +31,6 @@ import {
 	recordPackageAppPublish,
 	recordPackageAppPublisher,
 	recordPackageAppPublisherUnknown,
-	setPackageAppRunsAsPerson,
 } from './package-app-authority.ts'
 
 vi.mock(
@@ -35,6 +40,15 @@ vi.mock(
 			await import('#worker/credentials/cached-migrations.test-support.ts')
 		).withCachedMigrations(await importOriginal()),
 )
+
+vi.mock('./package-app-profile.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('./package-app-profile.ts')>()),
+	loadPackageAppProfile: async () => ({
+		status: 'ready',
+		profileId: 'prf_app',
+		chain: ['prf_app'],
+	}),
+}))
 
 const now = '2026-10-24T08:00:00.000Z'
 
@@ -113,19 +127,13 @@ test('an app runs as its publisher with their live role in the owning org', asyn
 	expect(runsAs.request.actor?.userId).toBe(t.member)
 })
 
-test('a Member republishing keeps the runs-as person an Owner chose', async () => {
+test('a new publisher moves the app to them', async () => {
 	const t = await setup()
 	await recordPackageAppPublisher({
 		db: t.db,
 		scope: t.scope,
 		personId: t.owner,
 	})
-	await setPackageAppRunsAsPerson({
-		db: t.db,
-		scope: t.scope,
-		personId: t.owner,
-	})
-
 	await recordPackageAppPublisher({
 		db: t.db,
 		scope: t.scope,
@@ -133,13 +141,123 @@ test('a Member republishing keeps the runs-as person an Owner chose', async () =
 	})
 	expect(await t.runsAs()).toMatchObject({
 		status: 'ready',
-		personId: t.owner,
-		source: 'explicit',
-		role: 'owner',
+		personId: t.member,
+		source: 'publisher',
+		role: 'member',
 	})
 })
 
-test('a publish with no known person forgets the publisher and keeps the Owner pick', async () => {
+test('a personal-org app published with no known person fails closed', async () => {
+	const t = await setup()
+	const scope = {
+		orgId: ownerIdFromStored(t.owner),
+		packageId: `pkg-${crypto.randomUUID()}`,
+	}
+	await recordPackageAppPublisher({ db: t.db, scope, personId: t.owner })
+	await recordPackageAppPublisherUnknown({ db: t.db, scope })
+	forgetPackageAppRunsAs(scope)
+	expect(await loadPackageAppRunsAs({ env: t.env, scope })).toMatchObject({
+		status: 'unavailable',
+		reason: 'not-set',
+	})
+})
+
+test('a git push notes the pusher, and only a live member of the org is found for that commit', async () => {
+	const t = await setup()
+	const commit = 'a'.repeat(40)
+	await notePackageAppPublishRequester({
+		db: t.db,
+		scope: t.scope,
+		personId: t.member,
+		commit,
+	})
+	expect(
+		await findPackageAppPublishRequester({ db: t.db, scope: t.scope, commit }),
+	).toBe(t.member)
+	await notePackageAppPublishRequester({
+		db: t.db,
+		scope: t.scope,
+		personId: t.owner,
+		commit,
+	})
+	expect(
+		await findPackageAppPublishRequester({ db: t.db, scope: t.scope, commit }),
+	).toBe(t.owner)
+	expect(
+		await findPackageAppPublishRequester({
+			db: t.db,
+			scope: t.scope,
+			commit: 'b'.repeat(40),
+		}),
+	).toBeNull()
+
+	const outsiderCommit = 'c'.repeat(40)
+	await notePackageAppPublishRequester({
+		db: t.db,
+		scope: t.scope,
+		personId: t.outsider,
+		commit: outsiderCommit,
+	})
+	expect(
+		await findPackageAppPublishRequester({
+			db: t.db,
+			scope: t.scope,
+			commit: outsiderCommit,
+		}),
+	).toBeNull()
+})
+
+test('a push with a git remote write token publishes as the one person who minted it', async () => {
+	const t = await setup()
+	const commit = 'd'.repeat(40)
+	const expiresAt = new Date(Date.now() + 60_000).toISOString()
+	const pusher = () =>
+		findPackageAppPusher({ db: t.db, scope: t.scope, commit })
+	expect(await pusher()).toBeNull()
+	await notePackageGitWriteMinter({
+		db: t.db,
+		scope: t.scope,
+		personId: t.outsider,
+		expiresAt,
+	})
+	expect(await pusher()).toBeNull()
+	await notePackageGitWriteMinter({
+		db: t.db,
+		scope: t.scope,
+		personId: t.member,
+		expiresAt,
+	})
+	expect(await pusher()).toBe(t.member)
+	await notePackageGitWriteMinter({
+		db: t.db,
+		scope: t.scope,
+		personId: t.owner,
+		expiresAt,
+	})
+	expect(await pusher()).toBeNull()
+	await clearExpiredPackageGitWriteMinters({
+		db: t.db,
+		scope: t.scope,
+		now: new Date(Date.now() + 120_000),
+	})
+	expect(await pusher()).toBeNull()
+	await notePackageGitWriteMinter({
+		db: t.db,
+		scope: t.scope,
+		personId: t.member,
+		expiresAt: new Date(Date.now() - 60_000).toISOString(),
+	})
+	expect(await pusher()).toBe(t.member)
+	await notePackageAppPublishRequester({
+		db: t.db,
+		scope: t.scope,
+		personId: t.owner,
+		commit,
+	})
+	expect(await pusher()).toBe(t.owner)
+})
+
+test('a publish with no known person forgets the publisher', async () => {
 	const t = await setup()
 	await recordPackageAppPublisher({
 		db: t.db,
@@ -151,21 +269,64 @@ test('a publish with no known person forgets the publisher and keeps the Owner p
 		status: 'unavailable',
 		reason: 'not-set',
 	})
+})
 
-	await setPackageAppRunsAsPerson({
-		db: t.db,
-		scope: t.scope,
-		personId: t.owner,
-	})
-	await recordPackageAppPublisherUnknown({ db: t.db, scope: t.scope })
-	expect(await t.runsAs()).toMatchObject({
-		status: 'ready',
-		personId: t.owner,
-		source: 'explicit',
+test('an older unknown-publisher attempt cannot clear the newer publisher', async () => {
+	const t = await setup()
+	const sourceId = 'source-publisher-attempt'
+	t.sqlite
+		.prepare(
+			`INSERT INTO entity_sources (
+				id, user_id, entity_kind, entity_id, repo_id, manifest_path,
+				source_root, created_at, updated_at, publish_attempt_seq
+			) VALUES (?, ?, 'package', ?, 'repo-1', 'package.json', '/', ?, ?, 1)`,
+		)
+		.run(sourceId, t.orgId, t.scope.packageId, now, now)
+
+	expect(
+		await recordPackageAppPublisher({
+			db: t.db,
+			scope: t.scope,
+			personId: t.member,
+			attempt: { sourceId, attempt: 1 },
+			now: new Date(now),
+		}),
+	).toBe(true)
+	t.sqlite
+		.prepare('UPDATE entity_sources SET publish_attempt_seq = 2 WHERE id = ?')
+		.run(sourceId)
+	expect(
+		await recordPackageAppPublisher({
+			db: t.db,
+			scope: t.scope,
+			personId: t.owner,
+			attempt: { sourceId, attempt: 2 },
+			now: new Date(now),
+		}),
+	).toBe(true)
+
+	expect(
+		await recordPackageAppPublisherUnknown({
+			db: t.db,
+			scope: t.scope,
+			attempt: { sourceId, attempt: 1 },
+			now: new Date(now),
+		}),
+	).toBe(false)
+	expect(
+		t.sqlite
+			.prepare(
+				`SELECT published_by_person_id, publisher_unknown
+				FROM package_app_authority WHERE package_id = ?`,
+			)
+			.get(t.scope.packageId),
+	).toEqual({
+		published_by_person_id: t.owner,
+		publisher_unknown: 0,
 	})
 })
 
-test('a publish that finishes as the org itself records the person who asked for that commit and keeps the Owner pick', async () => {
+test('a publish that finishes as the org itself records the latest person who asked for that commit', async () => {
 	const t = await setup()
 	await recordPackageAppPublish({
 		db: t.db,
@@ -183,7 +344,6 @@ test('a publish that finishes as the org itself records the person who asked for
 		personId: t.owner,
 		source: 'publisher',
 	})
-	// Someone else asking for the same commit does not replace the first.
 	await notePackageAppPublishRequester({
 		db: t.db,
 		scope: t.scope,
@@ -199,35 +359,12 @@ test('a publish that finishes as the org itself records the person who asked for
 	})
 	expect(await t.runsAs()).toMatchObject({
 		status: 'ready',
-		personId: t.member,
+		personId: t.owner,
 		source: 'publisher',
-	})
-
-	await setPackageAppRunsAsPerson({
-		db: t.db,
-		scope: t.scope,
-		personId: t.owner,
-	})
-	await notePackageAppPublishRequester({
-		db: t.db,
-		scope: t.scope,
-		personId: t.member,
-		commit: 'commit-3',
-	})
-	await recordPackageAppPublish({
-		db: t.db,
-		scope: t.scope,
-		personId: t.orgId,
-		commit: 'commit-3',
-	})
-	expect(await t.runsAs()).toMatchObject({
-		status: 'ready',
-		personId: t.owner,
-		source: 'explicit',
 	})
 })
 
-test('a publish by an id that is no member, with nobody noted for that commit, forgets the publisher but keeps the Owner pick', async () => {
+test('a publish by an id that is no member, with nobody noted for that commit, forgets the publisher', async () => {
 	const t = await setup()
 	await recordPackageAppPublish({
 		db: t.db,
@@ -267,23 +404,6 @@ test('a publish by an id that is no member, with nobody noted for that commit, f
 		status: 'unavailable',
 		reason: 'not-set',
 	})
-
-	await setPackageAppRunsAsPerson({
-		db: t.db,
-		scope: t.scope,
-		personId: t.owner,
-	})
-	await recordPackageAppPublish({
-		db: t.db,
-		scope: t.scope,
-		personId: t.orgId,
-		commit: 'commit-5',
-	})
-	expect(await t.runsAs()).toMatchObject({
-		status: 'ready',
-		personId: t.owner,
-		source: 'explicit',
-	})
 })
 
 test('overlapping publishes of one package each record the person who asked for their commit', async () => {
@@ -322,26 +442,7 @@ test('overlapping publishes of one package each record the person who asked for 
 	})
 })
 
-test('an Owner republishing keeps the runs-as person they chose', async () => {
-	const t = await setup()
-	await setPackageAppRunsAsPerson({
-		db: t.db,
-		scope: t.scope,
-		personId: t.member,
-	})
-	await recordPackageAppPublisher({
-		db: t.db,
-		scope: t.scope,
-		personId: t.owner,
-	})
-	expect(await t.runsAs()).toMatchObject({
-		status: 'ready',
-		personId: t.member,
-		source: 'explicit',
-	})
-})
-
-test('a runs-as person who left the org, or was suspended, fails clearly instead of running as nobody', async () => {
+test('a publisher who left the org, or was suspended, fails clearly instead of running as nobody', async () => {
 	const t = await setup()
 	await recordPackageAppPublisher({
 		db: t.db,
@@ -376,9 +477,9 @@ test('a runs-as person who left the org, or was suspended, fails clearly instead
 	})
 })
 
-test('an explicit runs-as person must be live too: someone outside the org never runs the app', async () => {
+test('a publisher outside the org never runs the app', async () => {
 	const t = await setup()
-	await setPackageAppRunsAsPerson({
+	await recordPackageAppPublisher({
 		db: t.db,
 		scope: t.scope,
 		personId: t.outsider,
@@ -386,21 +487,6 @@ test('an explicit runs-as person must be live too: someone outside the org never
 	expect(await t.runsAs()).toMatchObject({
 		status: 'unavailable',
 		reason: 'person-unavailable',
-	})
-})
-
-test('a personal-org app runs as the person who owns that org', async () => {
-	const t = await setup()
-	const scope = {
-		orgId: ownerIdFromStored(t.owner),
-		packageId: `pkg-${crypto.randomUUID()}`,
-	}
-	forgetPackageAppRunsAs(scope)
-	expect(await loadPackageAppRunsAs({ env: t.env, scope })).toMatchObject({
-		status: 'ready',
-		personId: t.owner,
-		source: 'personal-org',
-		role: 'owner',
 	})
 })
 
@@ -556,4 +642,86 @@ test('runs-as credential handles resolve as the live runs-as person, and stop wh
 		.run(now, t.orgId, t.member)
 	forgetPackageAppRunsAs(t.scope)
 	expect(await authority.runsAsRequest()).toBeNull()
+})
+
+test('credential gap: a profile visitor only reaches a visitor-need credential its profile was granted', async () => {
+	const t = await setup()
+	const personalOrg = personalOrgId(personIdFromStored(t.outsider))
+	const credentialId = 'cred_github'
+	const credential = {
+		type: 'credential' as const,
+		id: credentialId,
+		orgId: personalOrg,
+	}
+	// The person consented to the app's github need in a browser.
+	await upsertPackageAppOauthGrant({
+		db: t.db,
+		personId: t.outsider,
+		orgUsername: 'acme',
+		kodyId: 'board',
+		scopes: ['profile', 'need:github'],
+	})
+	const me = {
+		env: t.env,
+		orgId: personalOrg,
+		actor: { userId: t.outsider, profileId: null, isOwner: true },
+		holds: () => true,
+	} as unknown as ProfilesCaller
+	const granted = await createProfile(me, {
+		name: 'with-github',
+		grants: [
+			{
+				resourceType: 'credential',
+				resourceId: credentialId,
+				permissions: ['secret:use'],
+			},
+		],
+	})
+	const ungranted = await createProfile(me, { name: 'app-only' })
+
+	async function visitorNeedRequestFor(profileId: string | null) {
+		const visitorRequest = await createPackageAppVisitorPersonalRequest({
+			db: t.db,
+			visitor: {
+				userId: personIdFromStored(t.outsider),
+				username: 'outsider',
+				credential: profileId
+					? {
+							scopes: null,
+							profileId,
+							profileChain: [profileId],
+							profileOrgId: personalOrg,
+						}
+					: null,
+			},
+		})
+		const authority = createPackageAppCredentialAuthority({
+			env: t.env,
+			scope: t.scope,
+			grantScope: { orgSlug: 'acme', kodyId: 'board' },
+			visitorRequest,
+			issue: { visitorNeed: 'github' },
+		})
+		return await authority.visitorNeedRequest('github')
+	}
+	const use = async (profileId: string | null) =>
+		await authorize(
+			{ env: t.env, request: await visitorNeedRequestFor(profileId) },
+			'secret:use',
+			credential,
+		)
+
+	// The person, and a profile granted the credential, resolve the need.
+	await expect(use(null)).resolves.toBeUndefined()
+	await expect(use(granted.id)).resolves.toBeUndefined()
+	// The live consent grant covers the need, yet the profile was never
+	// granted the credential, so the visit cannot use it.
+	const request = await visitorNeedRequestFor(ungranted.id)
+	expect(request).toMatchObject({
+		actor: { userId: t.outsider },
+		credential: { profileId: ungranted.id },
+	})
+	await expect(use(ungranted.id)).rejects.toMatchObject({
+		code: 'profile_grant',
+	})
 })

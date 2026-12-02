@@ -7,6 +7,15 @@ import type {
 	RequestLineage,
 } from '@kody-internal/shared/request-context.ts'
 import { sessionRequestLineage } from '#worker/test-support/request-context.ts'
+import {
+	reconciledPushPublishWorkflowCode,
+	reconciledPushPublishWorkflowName,
+} from '#worker/jobs/reconciled-push-publish.constants.ts'
+import {
+	publishedCommitMovedDuringPublishMessage,
+	buildArtifactsHeadChangedBeforePublishMessage,
+} from '#worker/repo/publish-concurrency-caller-error.ts'
+import { publishBuildContextRunDeadlineMs } from '#worker/publish-offload/policy.ts'
 import type * as PackageInvocationsService from '#worker/package-invocations/service.ts'
 import type * as RunKodyRegistry from '#mcp/run-kody-registry.ts'
 import type * as RunRecordsServiceModule from '#worker/run-records/service.ts'
@@ -25,8 +34,11 @@ import {
 	filterSentryEvent,
 } from '#worker/sentry-options.ts'
 import type { ErrorEvent } from '@sentry/cloudflare'
-import { isMcpCallerError } from '#mcp/caller-error.ts'
-import { buildArtifactsHeadChangedBeforePublishMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
+import { McpCallerError, isMcpCallerError } from '#mcp/caller-error.ts'
+import {
+	buildExternalPublishSnapshotTooLargeMessage,
+	externalPublishSnapshotMaxTotalBytes,
+} from '#worker/repo/external-publish-clone.ts'
 import { durablePublishWorkflowCode } from './durable-publish-result.ts'
 import {
 	DynamicCallableWorkflowBase,
@@ -48,10 +60,40 @@ vi.mock('#worker/package-invocations/service.ts', () => ({
 	) => invocationMocks.invokePackageExport(...args),
 }))
 
+const publishRunMocks = vi.hoisted(() => ({
+	routeDurablePublishBuild: vi.fn(),
+	publishReconciledPush: vi.fn(),
+	backOffReconciledPush: vi.fn(),
+}))
+
+vi.mock('#worker/publish-offload/durable-publish-route.ts', () => ({
+	routeDurablePublishBuild: (...args: Array<unknown>) =>
+		publishRunMocks.routeDurablePublishBuild(...args),
+}))
+
+vi.mock('#worker/jobs/reconciled-push-publish.ts', async (original) => ({
+	...(await original<
+		typeof import('#worker/jobs/reconciled-push-publish.ts')
+	>()),
+	publishReconciledPush: (...args: Array<unknown>) =>
+		publishRunMocks.publishReconciledPush(...args),
+	backOffReconciledPush: (...args: Array<unknown>) =>
+		publishRunMocks.backOffReconciledPush(...args),
+}))
+
 vi.mock('#mcp/run-kody-registry.ts', () => ({
 	runModuleWithRegistry: (
 		...args: Parameters<typeof RunKodyRegistry.runModuleWithRegistry>
 	) => invocationMocks.runModuleWithRegistry(...args),
+}))
+
+const opsAlertMocks = vi.hoisted(() => ({
+	dispatchOpsAlert: vi.fn(async (_input: unknown) => 'notified' as const),
+}))
+
+vi.mock('#worker/ops-alert.ts', async (original) => ({
+	...(await original<typeof import('#worker/ops-alert.ts')>()),
+	dispatchOpsAlert: (input: unknown) => opsAlertMocks.dispatchOpsAlert(input),
 }))
 
 const backgroundUserMocks = vi.hoisted(() => ({
@@ -80,6 +122,11 @@ vi.mock('#worker/run-records/service.ts', () => ({
 			typeof RunRecordsServiceModule.closeStoppedWorkflowAttemptRuns
 		>
 	) => runRecordMocks.closeStoppedWorkflowAttemptRuns(...args),
+	ensureRunRecordStarted: () => runRecordMocks.ensureRunRecordStarted(),
+	readWorkflowStepExternalWrites: (input: {
+		workflowId: string
+		runId: string | null
+	}) => runRecordMocks.readWorkflowStepExternalWrites(input),
 	updateRunErrorTriage: vi.fn(async () => ({ ok: true as const, run: {} })),
 	upsertWorkflowProjection: (...args: Array<unknown>) =>
 		runRecordMocks.upsertWorkflowProjection(
@@ -358,6 +405,7 @@ test('DynamicCallableWorkflowBase executes queued inline code and records comple
 				packageContext: null,
 				executorTimeoutMs: backgroundExecutorTimeoutMs,
 				runSurface: 'workflow',
+				workflowStepRunId: 'run-1',
 			},
 		)
 		// The step outlasts the 5-minute sandbox so the sandbox timeout and run
@@ -473,6 +521,7 @@ test('package-created inline workflows retain package secret authorization conte
 			packageContext,
 			executorTimeoutMs: backgroundExecutorTimeoutMs,
 			runSurface: 'workflow',
+			workflowStepRunId: 'run-1',
 		},
 	)
 })
@@ -595,11 +644,12 @@ test('suspended owners fail inline and package workflow steps once without retri
 			},
 		})
 
-		await expect(run()).rejects.toSatisfy(
-			(error: unknown) =>
-				error instanceof NonRetryableError &&
-				error.message === accountSuspendedMessage,
-		)
+		const failure = await run().catch((caught: unknown) => caught)
+		if (!(failure instanceof NonRetryableError)) {
+			throw new Error('Expected a NonRetryableError.')
+		}
+		expect(failure.message).toBe(accountSuspendedMessage)
+		expect(sentryEventFor(failure)).toBeNull()
 		expect(invocationMocks.runModuleWithRegistry).not.toHaveBeenCalled()
 		expect(
 			attempts.get(
@@ -636,12 +686,14 @@ test('inline code that throws a kody-terminal error fails its step once with tha
 		logs: [],
 	})
 
-	await expect(run()).rejects.toSatisfy(
-		(error: unknown) =>
-			error instanceof NonRetryableError &&
-			error.message ===
-				'packagePublishExternalPush returned checks_failed: bundle: too big',
+	const failure = await run().catch((caught: unknown) => caught)
+	if (!(failure instanceof NonRetryableError)) {
+		throw new Error('Expected a NonRetryableError.')
+	}
+	expect(failure.message).toBe(
+		'packagePublishExternalPush returned checks_failed: bundle: too big',
 	)
+	expect(sentryEventFor(failure)).toBeNull()
 	expect(attempts.get('execute inline workflow code')).toBe(1)
 	expect(findRun(created.id)).toMatchObject({
 		status: 'errored',
@@ -690,7 +742,7 @@ test.each([
 		expect(attempts.get('execute inline workflow code')).toBe(1)
 		expect(findRun(created.id)).toMatchObject({
 			status: 'errored',
-			lastError: expect.stringContaining('Publish applied:'),
+			lastError: expect.stringContaining('Package state:'),
 		})
 		expect(findRun(created.id)?.lastError).toContain(message)
 		expect(lastFinish()).toMatchObject({
@@ -740,7 +792,10 @@ function sentryEventFor(error: Error) {
 	return filterSentryEvent(event, { originalException: error })
 }
 
-async function failDurablePublish(idempotencyKey: string, error: string) {
+async function failDurablePublish(
+	idempotencyKey: string,
+	outcome: { error: string } | { result: unknown },
+) {
 	const { step, attempts } = createRetryingStep()
 	const { env, queued, created, run } = await queueWorkflow(
 		{
@@ -754,7 +809,7 @@ async function failDurablePublish(idempotencyKey: string, error: string) {
 	)
 	const invoke = invocationMocks.runModuleWithRegistry
 	invoke.mockReset()
-	invoke.mockResolvedValue({ result: undefined, error, logs: [] })
+	invoke.mockResolvedValue({ result: undefined, ...outcome, logs: [] })
 	try {
 		const failure = await run({
 			...(queued.params as object),
@@ -783,25 +838,64 @@ test('a durable publish that loses the HEAD race fails off Sentry and reopens re
 		'a'.repeat(40),
 		'b'.repeat(40),
 	)
-	const result = await failDurablePublish('publish-head-race', race)
+	const result = await failDurablePublish('publish-head-race', { error: race })
 	expect(result.failure).toBeInstanceOf(NonRetryableError)
 	expect(isMcpCallerError(result.failure)).toBe(true)
 	expect(sentryEventFor(result.failure)).toBeNull()
 	expect(result.attempts).toBe(1)
 	expect(result.run).toMatchObject({
 		status: 'errored',
-		lastError: expect.stringContaining('Publish workflow: Publish applied:'),
+		lastError: expect.stringMatching(/^Publish workflow: .* Package state: /),
 	})
 	expect(result.run?.lastError).toContain(race)
 	expect(result.externalCheckUntil).not.toBeNull()
 })
 
+test('a durable publish refused by its checks fails once off Sentry', async () => {
+	runRecordMocks.resetProjections()
+	const result = await failDurablePublish('publish-checks-failed', {
+		result: {
+			status: 'checks_failed',
+			failed_checks: [{ kind: 'bundle', ok: false, message: 'too big' }],
+		},
+	})
+	expect(result.failure).toBeInstanceOf(NonRetryableError)
+	expect(sentryEventFor(result.failure)).toBeNull()
+	expect(result.attempts).toBe(1)
+	expect(result.run?.lastError).toContain(
+		'packagePublishExternalPush returned checks_failed: bundle: too big',
+	)
+})
+
+test('a durable publish refused by a check Kody itself failed still reaches Sentry', async () => {
+	runRecordMocks.resetProjections()
+	const result = await failDurablePublish('publish-checks-platform', {
+		result: {
+			status: 'checks_failed',
+			failed_checks: [
+				{
+					kind: 'dependencies',
+					ok: false,
+					message: 'saved dependency manifest would not load',
+					failureOrigin: 'platform',
+				},
+			],
+		},
+	})
+	expect(result.failure).toBeInstanceOf(NonRetryableError)
+	expect(isMcpCallerError(result.failure)).toBe(false)
+	expect(sentryEventFor(result.failure)).not.toBeNull()
+	expect(result.attempts).toBe(1)
+	expect(result.run?.lastError).toContain(
+		'dependencies: saved dependency manifest would not load',
+	)
+})
+
 test('an unrelated durable publish failure still reaches Sentry', async () => {
 	runRecordMocks.resetProjections()
-	const result = await failDurablePublish(
-		'publish-server-fault',
-		'Artifacts fetch failed with status 500.',
-	)
+	const result = await failDurablePublish('publish-server-fault', {
+		error: 'Artifacts fetch failed with status 500.',
+	})
 	expect(isMcpCallerError(result.failure)).toBe(false)
 	expect(sentryEventFor(result.failure)).not.toBeNull()
 	expect(result.run?.lastError).toContain(
@@ -1077,7 +1171,8 @@ test('workflow steps use the live org role of their starter, not the enqueue sna
 		await expect(run()).rejects.toSatisfy(
 			(error: unknown) =>
 				error instanceof NonRetryableError &&
-				error.message.includes('no longer has access'),
+				error.message.includes('no longer has access') &&
+				sentryEventFor(error) === null,
 		)
 		expect(invocationMocks.runModuleWithRegistry).not.toHaveBeenCalled()
 		expect(invocationMocks.invokePackageExport).not.toHaveBeenCalled()
@@ -1224,10 +1319,13 @@ test('pinned package workflows run only the enqueue commit and fail once when it
 			},
 		}),
 	)
-	await expect(run()).rejects.toSatisfy(
-		(error: unknown) =>
-			error instanceof NonRetryableError && error.message === refusal,
-	)
+	const failure = await run().catch((caught: unknown) => caught)
+	if (!(failure instanceof NonRetryableError)) {
+		throw new Error('Expected a NonRetryableError.')
+	}
+	expect(failure.message).toBe(refusal)
+	// The owner's republish is not a platform defect.
+	expect(sentryEventFor(failure)).toBeNull()
 	// The engine must not retry the refused step.
 	expect(invocationMocks.invokePackageExport).toHaveBeenCalledTimes(1)
 	expect(pinnedStep.attempts.get('invoke saved package workflow export')).toBe(
@@ -1354,4 +1452,513 @@ test('the final failed attempt notifies subscribers and closes stopped attempts 
 		runRecordMocks.closeStoppedWorkflowAttemptRuns.mock.lastCall?.[0],
 	).toMatchObject({ workflowId: created.id, outcome: 'failed' })
 	invocationMocks.runModuleWithRegistry.mockReset()
+})
+
+const publishPackageContext = {
+	packageId: 'package-1',
+	kodyId: 'demo',
+	sourceId: 'source-1',
+}
+
+async function queuePublishRun(params: Record<string, unknown>) {
+	runRecordMocks.resetProjections()
+	publishRunMocks.routeDurablePublishBuild.mockReset()
+	const invoke = invocationMocks.runModuleWithRegistry
+	invoke.mockReset()
+	invoke.mockResolvedValue({ result: { status: 'published' }, logs: [] })
+	const { step, attempts } = createRetryingStep()
+	const queued = await queueWorkflow(
+		{
+			code: durablePublishWorkflowCode,
+			workflowName: 'packagePublishExternalPush',
+			runAt,
+			idempotencyKey: 'publish-route',
+			params,
+		},
+		publishPackageContext,
+		{ step },
+	)
+	const run = () =>
+		queued.run({
+			...(queued.queued.params as Record<string, unknown>),
+			enqueuedCommit: 'commit-new',
+		})
+	return { ...queued, run, step, attempts, invoke }
+}
+
+test('a durable publish routes its build in its own step and publishes with the build a context sealed', async () => {
+	const { run, step, invoke } = await queuePublishRun({
+		package_id: 'package-1',
+		context: 'laptop',
+	})
+	publishRunMocks.routeDurablePublishBuild.mockResolvedValueOnce({
+		kind: 'context',
+		buildId: 'build-1',
+		contextName: 'laptop',
+	})
+	await run()
+	expect(publishRunMocks.routeDurablePublishBuild).toHaveBeenCalledWith(
+		expect.objectContaining({
+			ownerUserId: ownerIdFromStored('user-1'),
+			packageId: 'package-1',
+			sourceId: 'source-1',
+			commit: 'commit-new',
+			requestedContext: 'laptop',
+			// Routing follows the person who started the run.
+			callerContext: expect.objectContaining({
+				request: expect.objectContaining({
+					actor: expect.objectContaining({ userId: 'user-1' }),
+				}),
+			}),
+		}),
+	)
+	// The step outlasts a context build and never starts a second one.
+	expect(step.do).toHaveBeenCalledWith(
+		'route publish build',
+		{
+			retries: expect.objectContaining({ limit: 0 }),
+			timeout: publishBuildContextRunDeadlineMs + 60_000,
+		},
+		expect.any(Function),
+	)
+	expect(invoke.mock.calls[0]?.[3]).toEqual({
+		package_id: 'package-1',
+		context: 'laptop',
+		publish_build_id: 'build-1',
+		expected_head: 'commit-new',
+	})
+})
+
+test('a durable publish routed to Kody cloud publishes without a build id and forwards fallback routing', async () => {
+	const { run, invoke } = await queuePublishRun({ package_id: 'package-1' })
+	publishRunMocks.routeDurablePublishBuild.mockResolvedValueOnce({
+		kind: 'cloud',
+		via: 'chain',
+		fellBackToCloud: true,
+		reason: 'jaguar: busy',
+		attempts: [{ target: 'ec_1', name: 'jaguar', outcome: 'busy' }],
+	})
+	await run()
+	expect(invoke.mock.calls[0]?.[3]).toEqual({
+		package_id: 'package-1',
+		publish_build_routing: {
+			via: 'chain',
+			fellBackToCloud: true,
+			reason: 'jaguar: busy',
+			attempts: [{ target: 'ec_1', name: 'jaguar', outcome: 'busy' }],
+		},
+		expected_head: 'commit-new',
+	})
+})
+
+test('a durable publish with an uploaded build does not route', async () => {
+	const params = { publish_build_id: 'build-uploaded' }
+	const { run, invoke } = await queuePublishRun(params)
+	await run()
+	expect(publishRunMocks.routeDurablePublishBuild).not.toHaveBeenCalled()
+	expect(invoke.mock.calls[0]?.[3]).toEqual({
+		...params,
+		expected_head: 'commit-new',
+	})
+})
+
+test('a durable publish with cloud named skips routing and records requested_cloud', async () => {
+	const params = { context: 'cloud' }
+	const { run, invoke } = await queuePublishRun(params)
+	await run()
+	expect(publishRunMocks.routeDurablePublishBuild).not.toHaveBeenCalled()
+	expect(invoke.mock.calls[0]?.[3]).toEqual({
+		...params,
+		publish_build_routing: {
+			via: 'requested',
+			fellBackToCloud: false,
+			reason: 'requested_cloud',
+			attempts: [],
+		},
+		expected_head: 'commit-new',
+	})
+})
+
+test('a durable publish whose routing is refused fails once with the refusal and never publishes', async () => {
+	const { created, run, attempts, invoke } = await queuePublishRun({
+		context: 'laptop',
+	})
+	publishRunMocks.routeDurablePublishBuild.mockRejectedValueOnce(
+		new Error('Package "demo" is bound to execution context "laptop"'),
+	)
+	await expect(run()).rejects.toBeInstanceOf(NonRetryableError)
+	expect(attempts.get('route publish build')).toBe(1)
+	expect(invoke).not.toHaveBeenCalled()
+	expect(findRun(created.id)).toMatchObject({
+		status: 'errored',
+		lastError: expect.stringContaining('bound to execution context'),
+	})
+})
+
+test('a durable publish whose owner was suspended before routing fails once off Sentry', async () => {
+	const { created, run, attempts, invoke } = await queuePublishRun({
+		context: 'laptop',
+	})
+	publishRunMocks.routeDurablePublishBuild.mockRejectedValueOnce(
+		new AccountSuspendedError(),
+	)
+	const failure = await run().catch((caught: unknown) => caught)
+	if (!(failure instanceof NonRetryableError)) {
+		throw new Error('Expected a NonRetryableError.')
+	}
+	expect(failure.message).toBe(accountSuspendedMessage)
+	expect(sentryEventFor(failure)).toBeNull()
+	expect(attempts.get('route publish build')).toBe(1)
+	expect(invoke).not.toHaveBeenCalled()
+	expect(findRun(created.id)).toMatchObject({
+		status: 'errored',
+		lastError: accountSuspendedMessage,
+	})
+})
+
+const reconcileLineage: RequestLineage = {
+	actor: null,
+	attribution: {
+		kind: 'automation',
+		source: 'event',
+		sourceId: 'artifacts-reconcile',
+	},
+	credential: {
+		kind: 'platform-event',
+		id: 'artifacts-reconcile',
+		orgId: ownerIdFromStored('user-1'),
+		scopes: null,
+	},
+	membership: null,
+}
+
+const reconciledPushParams = {
+	source_id: 'source-1',
+	package_id: 'package-1',
+	commit: 'commit-new',
+	base_url: 'https://app.example.com',
+	pusher: 'user-pusher',
+}
+
+async function queueReconciledPush(lineage: RequestLineage) {
+	runRecordMocks.resetProjections()
+	publishRunMocks.publishReconciledPush.mockReset()
+	publishRunMocks.backOffReconciledPush.mockReset()
+	invocationMocks.runModuleWithRegistry.mockReset()
+	const { step, attempts } = createRetryingStep()
+	const queued = await queueWorkflow(
+		{
+			code: reconciledPushPublishWorkflowCode,
+			workflowName: reconciledPushPublishWorkflowName,
+			runAt,
+			idempotencyKey: 'reconciled-push',
+			params: reconciledPushParams,
+		},
+		null,
+		{ step, lineage },
+	)
+	return { ...queued, step, attempts }
+}
+
+test('a reconciled push run publishes in one native step and completes', async () => {
+	const { created, run, step } = await queueReconciledPush(reconcileLineage)
+	publishRunMocks.publishReconciledPush.mockResolvedValueOnce({
+		status: 'published',
+		commit: 'commit-new',
+	})
+	await expect(run()).resolves.toEqual({
+		status: 'published',
+		commit: 'commit-new',
+	})
+	expect(publishRunMocks.publishReconciledPush).toHaveBeenCalledWith(
+		expect.objectContaining({
+			userId: ownerIdFromStored('user-1'),
+			params: reconciledPushParams,
+		}),
+	)
+	expect(step.do).toHaveBeenCalledWith(
+		'publish pushed head',
+		{ retries: expect.objectContaining({ limit: 0 }), timeout: '10 minutes' },
+		expect.any(Function),
+	)
+	expect(invocationMocks.runModuleWithRegistry).not.toHaveBeenCalled()
+	expect(publishRunMocks.backOffReconciledPush).not.toHaveBeenCalled()
+	expect(findRun(created.id)).toMatchObject({ status: 'complete' })
+})
+
+test('a reconciled push run that dies backs its head off and fails without a second publish', async () => {
+	const { created, run, attempts } = await queueReconciledPush(reconcileLineage)
+	publishRunMocks.publishReconciledPush.mockRejectedValue(
+		new Error('step timed out'),
+	)
+	const failure = await run().catch((error: unknown) => error)
+	if (!(failure instanceof Error)) throw new Error('Expected a failure.')
+	expect(failure.message).toBe('step timed out')
+	expect(sentryEventFor(failure)).not.toBeNull()
+	expect(attempts.get('publish pushed head')).toBe(1)
+	expect(publishRunMocks.backOffReconciledPush).toHaveBeenCalledWith(
+		expect.objectContaining({ params: reconciledPushParams }),
+	)
+	expect(findRun(created.id)).toMatchObject({ status: 'errored' })
+})
+
+test('a reconciled push over the publish snapshot limit fails once as a caller error', async () => {
+	const { created, run, attempts } = await queueReconciledPush(reconcileLineage)
+	const tooLarge = buildExternalPublishSnapshotTooLargeMessage({
+		totalBytes: 34_200_000,
+		limitBytes: externalPublishSnapshotMaxTotalBytes,
+		fileCount: 43,
+	})
+	// What the RepoSession RPC hands back: a plain Error that kept its name.
+	const rpcError = new Error(tooLarge)
+	rpcError.name = new McpCallerError(tooLarge).name
+	publishRunMocks.publishReconciledPush.mockRejectedValue(rpcError)
+	const failure = await run().catch((error: unknown) => error)
+	if (!(failure instanceof Error)) throw new Error('Expected a failure.')
+	expect(failure.message).toBe(tooLarge)
+	expect(isMcpCallerError(failure)).toBe(true)
+	expect(sentryEventFor(failure)).toBeNull()
+	expect(attempts.get('publish pushed head')).toBe(1)
+	expect(findRun(created.id)).toMatchObject({
+		status: 'errored',
+		lastError: tooLarge,
+	})
+})
+
+test('a reconciled push run that did not publish fails so the same head can be dispatched again', async () => {
+	const { created, run } = await queueReconciledPush(reconcileLineage)
+	publishRunMocks.publishReconciledPush.mockResolvedValueOnce({
+		status: 'checks_failed',
+		commit: 'commit-new',
+		failed_checks: [
+			{ kind: 'typecheck', ok: false, message: 'TS2322 in index.ts' },
+		],
+	})
+	const failure = (await run().catch((error: unknown) => error)) as Error
+	expect(failure).toBeInstanceOf(NonRetryableError)
+	expect(isMcpCallerError(failure)).toBe(true)
+	expect(sentryEventFor(failure)).toBeNull()
+	// The publish already recorded the failed head.
+	expect(publishRunMocks.backOffReconciledPush).not.toHaveBeenCalled()
+	expect(findRun(created.id)).toMatchObject({
+		status: 'errored',
+		lastError:
+			'Publishing pushed commit commit-new returned checks_failed: typecheck: TS2322 in index.ts',
+	})
+})
+
+test('a reconciled push superseded by a newer publish fails once as the owner outcome, off Sentry', async () => {
+	const { created, run, attempts } = await queueReconciledPush(reconcileLineage)
+	publishRunMocks.publishReconciledPush.mockResolvedValueOnce({
+		status: 'superseded',
+		commit: 'commit-new',
+		message: publishedCommitMovedDuringPublishMessage,
+	})
+	const failure = (await run().catch((error: unknown) => error)) as Error
+	expect(failure).toBeInstanceOf(NonRetryableError)
+	expect(isMcpCallerError(failure)).toBe(true)
+	expect(sentryEventFor(failure)).toBeNull()
+	expect(attempts.get('publish pushed head')).toBe(1)
+	// The newer publish won; this head is not a failed head to back off.
+	expect(publishRunMocks.backOffReconciledPush).not.toHaveBeenCalled()
+	expect(findRun(created.id)).toMatchObject({
+		status: 'errored',
+		lastError: `Publishing pushed commit commit-new returned superseded: ${publishedCommitMovedDuringPublishMessage}`,
+	})
+})
+
+test('a reconciled push refused by a check Kody itself failed still reaches Sentry', async () => {
+	const { created, run } = await queueReconciledPush(reconcileLineage)
+	publishRunMocks.publishReconciledPush.mockResolvedValueOnce({
+		status: 'checks_failed',
+		commit: 'commit-new',
+		failed_checks: [
+			{
+				kind: 'dependencies',
+				ok: false,
+				message: 'saved dependency manifest would not load',
+				failureOrigin: 'platform',
+			},
+		],
+	})
+	const failure = (await run().catch((error: unknown) => error)) as Error
+	expect(failure).toBeInstanceOf(NonRetryableError)
+	expect(isMcpCallerError(failure)).toBe(false)
+	expect(sentryEventFor(failure)).not.toBeNull()
+	expect(findRun(created.id)?.lastError).toContain(
+		'dependencies: saved dependency manifest would not load',
+	)
+})
+
+test('a run a person starts with the reconciled push name and code is ordinary inline code, not a publish', async () => {
+	const { run } = await queueReconciledPush(sessionRequestLineage('user-1'))
+	invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
+		result: null,
+		logs: [],
+	})
+	await run()
+	expect(publishRunMocks.publishReconciledPush).not.toHaveBeenCalled()
+	expect(invocationMocks.runModuleWithRegistry).toHaveBeenCalledTimes(1)
+})
+
+const sentWrite = {
+	method: 'POST',
+	target: 'https://chat.example.test',
+	status: 200,
+	at: '2026-12-01T00:00:00.000Z',
+}
+
+/**
+ * The incident shape: a step makes an external write through Kody's
+ * credentialed fetch boundary, then a later call in the same step throws.
+ */
+function writeThenThrow({ write = true }: { write?: boolean } = {}) {
+	const sent: Array<{ runId: string | null }> = []
+	let attempt = 0
+	invocationMocks.runModuleWithRegistry.mockReset()
+	invocationMocks.runModuleWithRegistry.mockImplementation(
+		async (...args: Array<unknown>) => {
+			attempt += 1
+			const { workflowStepRunId = null } = args[4] as {
+				workflowStepRunId?: string | null
+			}
+			if (write) {
+				sent.push({ runId: workflowStepRunId })
+				if (workflowStepRunId) {
+					runRecordMocks.recordExternalWrite(workflowStepRunId, sentWrite)
+				}
+			}
+			if (attempt === 1) {
+				return {
+					result: undefined,
+					error: 'Error: a later call in this step is unavailable.',
+					logs: [],
+				}
+			}
+			return { result: { posted: true }, logs: [] }
+		},
+	)
+	return sent
+}
+
+async function queueRetryingWorkflow(input: {
+	idempotencyKey: string
+	safeToRepeat?: boolean
+}) {
+	runRecordMocks.resetProjections()
+	runRecordMocks.finishRunRecord.mockClear()
+	opsAlertMocks.dispatchOpsAlert.mockClear()
+	const { step, attempts } = createRetryingStep()
+	const queued = await queueWorkflow(
+		{
+			code: 'export default async function main() { return null }',
+			runAt,
+			...input,
+		},
+		null,
+		{ step },
+	)
+	return { ...queued, attempts }
+}
+
+test('a step that fails after an external write fails the run once and does not send the write again', async () => {
+	const { created, run, attempts } = await queueRetryingWorkflow({
+		idempotencyKey: 'write-then-throw',
+	})
+	const sent = writeThenThrow()
+
+	await expect(run()).rejects.toThrow(/^failed_after_side_effect: /)
+	expect(attempts.get('execute inline workflow code')).toBe(1)
+	expect(sent).toEqual([{ runId: 'run-1' }])
+	const [finish] = runRecordMocks.finishRunRecord.mock.calls.map(
+		([input]) => input,
+	)
+	expect(finish?.status).toBe('error')
+	expect(finish?.skipErrorSubscriptions).toBe(false)
+	expect(finish?.handle?.context.metadata).toMatchObject({
+		failed_after_side_effect: true,
+		side_effect_count: 1,
+		side_effect_writes: [sentWrite],
+	})
+	expect(String(finish?.error)).toContain(
+		'a later call in this step is unavailable',
+	)
+	expect(opsAlertMocks.dispatchOpsAlert).toHaveBeenCalledTimes(1)
+	expect(opsAlertMocks.dispatchOpsAlert.mock.calls[0]?.[0]).toMatchObject({
+		event: {
+			event: 'ops.alert',
+			alert: 'workflow_failed_after_side_effect',
+			details: { workflow_id: created.id, effect_count: 1 },
+		},
+	})
+	invocationMocks.runModuleWithRegistry.mockReset()
+})
+
+test('a step that fails before any external write keeps its normal retry', async () => {
+	const { run, attempts } = await queueRetryingWorkflow({
+		idempotencyKey: 'throw-before-write',
+	})
+	writeThenThrow({ write: false })
+
+	await run()
+	expect(attempts.get('execute inline workflow code')).toBe(2)
+	expect(opsAlertMocks.dispatchOpsAlert).not.toHaveBeenCalled()
+	invocationMocks.runModuleWithRegistry.mockReset()
+})
+
+test('a safeToRepeat step retries normally after an external write', async () => {
+	const { run, attempts } = await queueRetryingWorkflow({
+		idempotencyKey: 'write-then-throw-safe',
+		safeToRepeat: true,
+	})
+	const sent = writeThenThrow()
+
+	await run()
+	expect(attempts.get('execute inline workflow code')).toBe(2)
+	// The author said a repeat is fine, so Kody does not count the writes.
+	expect(sent).toEqual([{ runId: null }, { runId: null }])
+	expect(opsAlertMocks.dispatchOpsAlert).not.toHaveBeenCalled()
+	invocationMocks.runModuleWithRegistry.mockReset()
+})
+
+test('a retry after an attempt that stopped after a write does not run the step again', async () => {
+	runRecordMocks.resetProjections()
+	opsAlertMocks.dispatchOpsAlert.mockClear()
+	const { env, created, queued } = await queueWorkflow({
+		code: 'export default async function main() { return null }',
+		runAt,
+		idempotencyKey: 'killed-after-write',
+	})
+	// The killed attempt's run row has the write on it.
+	runRecordMocks.recordExternalWrite(`workflow:${created.id}`, sentWrite)
+	invocationMocks.runModuleWithRegistry.mockReset()
+	await expect(
+		new DynamicCallableWorkflowBase(
+			{ waitUntil: vi.fn() } as unknown as ExecutionContext,
+			env,
+		).run(
+			{
+				payload: queued.params as DynamicCallableWorkflowPayload,
+				timestamp: new Date(),
+				instanceId: created.id,
+				workflowName: 'dynamic-callable-workflow',
+			},
+			createInlineStep(2),
+		),
+	).rejects.toThrow(/^failed_after_side_effect: /)
+	expect(invocationMocks.runModuleWithRegistry).not.toHaveBeenCalled()
+	expect(opsAlertMocks.dispatchOpsAlert).toHaveBeenCalledTimes(1)
+	expect(
+		runRecordMocks.closeStoppedWorkflowAttemptRuns.mock.lastCall?.[0],
+	).toMatchObject({ workflowId: created.id, outcome: 'failed' })
+})
+
+test('workflows.create validates safeToRepeat', async () => {
+	await expect(
+		queueWorkflow({
+			code: 'export default async function main() { return null }',
+			runAt,
+			safeToRepeat: 'yes',
+		}),
+	).rejects.toThrow('workflows.create safeToRepeat must be a boolean.')
 })

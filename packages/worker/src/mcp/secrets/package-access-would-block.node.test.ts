@@ -30,10 +30,6 @@ vi.mock('#worker/orgs/repo.ts', () => ({
 	getOrgById: (...args: Array<unknown>) => mockModule.getOrgById(...args),
 }))
 
-vi.mock('#worker/credentials/allowed-packages-safety-window.ts', () => ({
-	allowDuringAllowedPackagesSafetyWindow: vi.fn(async () => false),
-}))
-
 vi.mock('#worker/credentials/allowed-packages-would-block.ts', () => ({
 	scheduleAllowedPackagesWouldBlock: (...args: Array<unknown>) =>
 		mockModule.scheduleAllowedPackagesWouldBlock(...args),

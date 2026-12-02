@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parseModuleSource } from '#worker/module-source.ts'
 import { collectLiteralImportNodes } from './import-specifiers.ts'
 import { packageSpecifierPrefix } from './package-import-resolution.ts'
@@ -34,7 +35,8 @@ async function collectDeprecatedPackagesMemberKinds(
 	let program: unknown
 	try {
 		program = await parseModuleSource(source)
-	} catch {
+	} catch (error) {
+		reportHandledError('collect-deprecated-packages-member-kinds-parse', error)
 		return kinds
 	}
 

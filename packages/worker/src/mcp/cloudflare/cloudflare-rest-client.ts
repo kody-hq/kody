@@ -1,3 +1,7 @@
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 /**
  * Minimal Cloudflare API v4 HTTP client (Bearer token) for internal Worker-side
  * Cloudflare API calls and tests. User-facing Cloudflare API access is via
@@ -6,6 +10,9 @@
  *
  * @see https://developers.cloudflare.com/fundamentals/api/how-to/make-api-calls/
  */
+
+/** `.` / `..`, including percent-encoded forms that `URL` also resolves. */
+const dotSegmentPattern = /^(?:\.|%2e){1,2}$/i
 
 export function assertSafeCloudflareApiV4Path(path: string) {
 	const trimmed = path.trim()
@@ -19,7 +26,8 @@ export function assertSafeCloudflareApiV4Path(path: string) {
 			'path must start with `/client/v4/` — see https://developers.cloudflare.com/fundamentals/api/how-to/make-api-calls/',
 		)
 	}
-	if (trimmed.includes('..')) {
+	const [pathname = ''] = trimmed.split('?', 1)
+	if (pathname.split('/').some((segment) => dotSegmentPattern.test(segment))) {
 		throw new Error('path must not contain `..` segments.')
 	}
 	if (/[\s#]/.test(trimmed)) {
@@ -123,8 +131,16 @@ export class CloudflareRestClient {
 			init.body = JSON.stringify(input.body)
 		}
 
-		const response = await (this.fetcher?.fetch(url.toString(), init) ??
-			fetch(url.toString(), init))
+		const response = await withDeadline(
+			{ label: 'cloudflare_api.request', timeoutMs: outboundTimeoutMs.http },
+			(signal) => {
+				const signaled = { ...init, signal }
+				return (
+					this.fetcher?.fetch(url.toString(), signaled) ??
+					fetch(url.toString(), signaled)
+				)
+			},
+		)
 		const text = await response.text()
 		const cfRay = response.headers.get('cf-ray')
 

@@ -14,7 +14,9 @@ import {
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, normalize, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
+import semver from 'semver'
 import { killProcessTree } from '../process-tree.js'
 import { cliConfigDir } from '../store.js'
 
@@ -50,56 +52,16 @@ const healthyAfterMs = 60_000
 
 // --- versions -----------------------------------------------------------
 
-const versionPattern = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/
-
-function parseVersion(value: string) {
-	const match = versionPattern.exec(value.trim())
-	if (!match) return null
-	return {
-		parts: [Number(match[1]), Number(match[2]), Number(match[3])] as const,
-		prerelease: match[4] ?? null,
-	}
-}
-
 /** Negative when a < b, positive when a > b, 0 when equal or unparseable. */
 export function compareVersions(a: string, b: string) {
-	const left = parseVersion(a)
-	const right = parseVersion(b)
-	if (!left || !right) return 0
-	for (let index = 0; index < 3; index++) {
-		const diff = left.parts[index]! - right.parts[index]!
-		if (diff !== 0) return diff
-	}
-	if (left.prerelease === right.prerelease) return 0
-	if (left.prerelease === null) return 1
-	if (right.prerelease === null) return -1
-	return left.prerelease < right.prerelease ? -1 : 1
+	return semver.valid(a) && semver.valid(b) ? semver.compare(a, b) : 0
 }
 
 export const isNewer = (candidate: string, than: string) =>
 	compareVersions(candidate, than) > 0
 
-/** The npm ranges @kodycodes/cli uses for its dependencies: ^, ~, exact, >=, *. */
 export function satisfies(version: string, range: string) {
-	const parsed = parseVersion(version)
-	const trimmed = range.trim()
-	if (!parsed) return false
-	if (trimmed === '*' || trimmed === '') return true
-	const op = /^(\^|~|>=)?\s*v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(
-		trimmed,
-	)
-	if (!op) return false
-	const base = op[2]!
-	const [major, minor] = parseVersion(base)!.parts
-	if (compareVersions(version, base) < 0) return false
-	if (parsed.prerelease && !base.includes('-')) return false
-	if (!op[1]) return compareVersions(version, base) === 0
-	if (op[1] === '>=') return true
-	if (op[1] === '~')
-		return parsed.parts[0] === major && parsed.parts[1] === minor
-	if (major !== 0) return parsed.parts[0] === major
-	if (minor !== 0) return parsed.parts[0] === 0 && parsed.parts[1] === minor
-	return compareVersions(version, base) === 0
+	return semver.valid(version) !== null && semver.satisfies(version, range)
 }
 
 // --- paths and state ----------------------------------------------------
@@ -170,7 +132,7 @@ export function readCurrent(store = cliStoreDir()): CurrentVersion | null {
 		!current ||
 		typeof current.version !== 'string' ||
 		typeof current.entry !== 'string' ||
-		!parseVersion(current.version) ||
+		!semver.valid(current.version) ||
 		!isAbsolute(current.entry) ||
 		!isWithinDir(current.entry, join(store, 'versions'))
 	) {
@@ -274,15 +236,52 @@ export function newerInstalledVersion(input: {
 
 export type AutoUpdateSetting = {
 	enabled: boolean
-	source: 'default' | 'policy' | 'env'
+	source: 'default' | 'policy' | 'env' | 'source-build'
 	changedAt?: string
 }
 
-/** On by default; the local policy file or KODY_DAEMON_AUTO_UPDATE turns it off. */
-export function autoUpdateSetting(
-	policy: { autoUpdate?: { enabled: boolean; changedAt?: string } } | null,
-	env: NodeJS.ProcessEnv = process.env,
-): AutoUpdateSetting {
+const cliDir = dirname(fileURLToPath(import.meta.url))
+
+function inGitCheckout(dir: string) {
+	for (let current = dir; ; current = dirname(current)) {
+		if (existsSync(join(current, '.git'))) return true
+		if (dirname(current) === current) return false
+	}
+}
+
+/**
+ * A CLI run from a source or branch checkout: the unreleased `0.0.0-...`
+ * placeholder version inside a git work tree. (The desktop app bundles the
+ * same placeholder version, but outside a checkout.) Such a daemon runs its
+ * own code: it never hands off to an installed release and never
+ * auto-updates.
+ */
+export function isSourceBuild(version: string, dir: string = cliDir) {
+	const parsed = semver.parse(version)
+	const placeholder =
+		parsed === null ||
+		(parsed.major === 0 && parsed.minor === 0 && parsed.patch === 0)
+	return placeholder && inGitCheckout(dir)
+}
+
+/** One line a source-built daemon prints at start. */
+export function sourceBuildLine(version: string) {
+	return `Source build of kody (${version}): this daemon keeps running its own code, with no handoff to an installed release and no auto-update.`
+}
+
+/**
+ * On by default for released CLIs; the local policy file or
+ * KODY_DAEMON_AUTO_UPDATE turns it off. Always off for a source build.
+ */
+export function autoUpdateSetting(input: {
+	policy: { autoUpdate?: { enabled: boolean; changedAt?: string } } | null
+	sourceBuild: boolean
+	env?: NodeJS.ProcessEnv
+}): AutoUpdateSetting {
+	const { policy, env = process.env } = input
+	if (input.sourceBuild) {
+		return { enabled: false, source: 'source-build' }
+	}
 	const forced = env[autoUpdateEnvVar]?.trim().toLowerCase()
 	if (forced && ['0', 'off', 'false', 'no'].includes(forced)) {
 		return { enabled: false, source: 'env' }
@@ -328,7 +327,7 @@ async function fetchLatestVersion(input: {
 		dist?: { tarball?: unknown; integrity?: unknown }
 	}
 	if (body.name !== packageName) throw new Error('npm returned another package')
-	if (typeof body.version !== 'string' || !parseVersion(body.version)) {
+	if (typeof body.version !== 'string' || !semver.valid(body.version)) {
 		throw new Error('npm returned no valid version')
 	}
 	const integrity = body.dist?.integrity
@@ -729,7 +728,7 @@ function pruneVersions(store: string, keep: Array<string>) {
 		return
 	}
 	const versions = names
-		.filter((name) => parseVersion(name))
+		.filter((name) => semver.valid(name))
 		.sort((a, b) => compareVersions(b, a))
 	for (const name of versions.slice(3)) {
 		if (keep.includes(name)) continue
@@ -992,8 +991,10 @@ export type DaemonUpdater = {
 
 /**
  * Checks on start and every ~4h. When a newer version is installed, waits
- * until no runs or background host commands are in flight (at most
- * `maxIdleWaitMs`), then calls `onReady` so the daemon drains and relaunches.
+ * until no background host commands are running (at most `maxIdleWaitMs`),
+ * then calls `onReady` so the daemon drains and relaunches. Runs do not hold
+ * the update: the drain lets runs in flight finish and sends new ones to the
+ * next context, so a context that always has a run going still updates.
  */
 export function startDaemonUpdater(input: {
 	selfVersion: string
@@ -1026,7 +1027,7 @@ export function startDaemonUpdater(input: {
 		let forced = false
 		while (!stopped) {
 			const busy = input.busy()
-			if (busy.runs === 0 && busy.background === 0) break
+			if (busy.background === 0) break
 			if (Date.now() >= deadline) {
 				input.log(
 					`Auto-update: still busy after ${Math.round((input.maxIdleWaitMs ?? maxIdleWaitMs) / 3_600_000)}h; updating now. Runs in flight finish first; background commands stop.`,
@@ -1037,7 +1038,7 @@ export function startDaemonUpdater(input: {
 			if (!said) {
 				said = true
 				input.log(
-					`Auto-update: kody ${current.version} is ready. Waiting for ${busy.runs} run(s) and ${busy.background} background command(s) to finish first.`,
+					`Auto-update: kody ${current.version} is ready. Waiting for ${busy.background} background command(s) to finish first.`,
 				)
 			}
 			await new Promise((resolve) => {
@@ -1058,11 +1059,13 @@ export function startDaemonUpdater(input: {
 			.catch((): AutoUpdateSetting => ({ enabled: true, source: 'default' }))
 		if (setting.enabled !== lastEnabled) {
 			lastEnabled = setting.enabled
-			input.log(
-				setting.enabled
-					? `Auto-update is on (kody ${input.selfVersion}; checks every ~4h). Turn it off with: kody daemon auto-update off`
-					: `Auto-update is off${setting.source === 'env' ? ` (${autoUpdateEnvVar})` : ''}. Turn it on with: kody daemon auto-update on`,
-			)
+			// The daemon already said so at start (sourceBuildLine).
+			if (setting.source !== 'source-build')
+				input.log(
+					setting.enabled
+						? `Auto-update is on (kody ${input.selfVersion}; checks every ~4h). Turn it off with: kody daemon auto-update off`
+						: `Auto-update is off${setting.source === 'env' ? ` (${autoUpdateEnvVar})` : ''}. Turn it on with: kody daemon auto-update on`,
+				)
 		}
 		const result = await checkForUpdate({
 			selfVersion: input.selfVersion,

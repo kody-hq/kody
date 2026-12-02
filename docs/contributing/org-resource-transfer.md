@@ -44,7 +44,7 @@ These stay with the source org:
 
 Packages are renamed to `@<target slug>/<kody id>` in the registry. Their
 sources still say the old scope, so run codemod
-[`0011-owner-scope-follows-registry`](./package-codemods.md#0011-owner-scope-follows-registry)
+[`0011-owner-scope-follows-registry`](./package-codemod-catalog.md#0011-owner-scope-follows-registry)
 after the transfer.
 
 ## Dry-run

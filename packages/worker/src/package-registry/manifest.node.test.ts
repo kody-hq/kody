@@ -130,6 +130,34 @@ const messageIdSchema = {
 	additionalProperties: false,
 }
 
+test('kody.app.desktop declares an install icon and a menu-bar page inside the app', () => {
+	const manifest = parse('@kentcdodds/weather', {
+		app: {
+			entry: './src/app.ts',
+			desktop: {
+				icon: '/icons/icon-512.png',
+				menuBar: { path: '/menubar', tooltip: 'Weather now' },
+			},
+		},
+	})
+	expect(manifest.kody.app?.desktop).toEqual({
+		icon: '/icons/icon-512.png',
+		menuBar: { path: '/menubar', tooltip: 'Weather now' },
+	})
+	for (const desktop of [
+		{ icon: 'https://evil.example/icon.png' },
+		{ icon: '//evil.example/icon.png' },
+		{ menuBar: { path: 'menubar' } },
+		{ menuBar: { path: '/menubar', size: '360x480' } },
+		{ window: true },
+	])
+		expect(() =>
+			parse('@kentcdodds/weather', {
+				app: { entry: './src/app.ts', desktop },
+			}),
+		).toThrow()
+})
+
 test('parseAuthoredPackageJson accepts kody.app.client and kody.app.assets next to the Worker entry', () => {
 	const manifest = parse('@kentcdodds/browser-app', {
 		app: {
@@ -1306,4 +1334,64 @@ test('parseAuthoredPackageJson authoring refuses leaves that break the per-app h
 	expect(
 		parse(`@twelve-chars/${tooLong}`, app, { mode: 'published' }).kody.id,
 	).toBe(tooLong)
+})
+
+test('oidc-jwt verification validates at publish and projects as its own scheme', () => {
+	const pushExports = { exports: { './push': './src/push.ts' } }
+	const pushHook = (verification: Record<string, unknown>) => ({
+		webhooks: [{ name: 'push', export: './push', verification }],
+	})
+	const oidc = {
+		type: 'oidc-jwt',
+		issuer: 'https://idp.acme.dev',
+		jwksUrl: 'https://idp.acme.dev/.well-known/jwks.json',
+		audience: 'https://hooks.acme.dev/pubsub-push',
+		email: 'push-sender@acme.dev',
+	}
+	const parsed = parse('@acme/pubsub-push', pushHook(oidc), pushExports)
+	expect(parsed.kody.webhooks?.[0]?.verification).toEqual(oidc)
+	expect(buildPackageSearchProjection(parsed).webhooks).toEqual([
+		{
+			...webhookDefaults,
+			name: 'push',
+			exportName: './push',
+			verification: oidc,
+		},
+	])
+	const { email: _email, ...withoutEmail } = oidc
+	expect(
+		parse('@acme/pubsub-push', pushHook(withoutEmail), pushExports).kody
+			.webhooks?.[0]?.verification,
+	).toEqual(withoutEmail)
+
+	const rejects = (verification: Record<string, unknown>) =>
+		expect(() =>
+			parse('@acme/pubsub-push', pushHook(verification), pushExports),
+		).toThrow(/verification/)
+	rejects({ ...oidc, issuer: undefined })
+	rejects({ ...oidc, jwksUrl: undefined })
+	rejects({ ...oidc, audience: undefined })
+	rejects({ ...oidc, issuer: 'http://idp.acme.dev' })
+	rejects({ ...oidc, issuer: 'idp.acme.dev' })
+	rejects({ ...oidc, audience: 'pubsub-push' })
+	rejects({ ...oidc, jwksUrl: 'http://idp.acme.dev/jwks' })
+	rejects({ ...oidc, jwksUrl: 'https://user:pass@idp.acme.dev/jwks' })
+	rejects({ ...oidc, jwksUrl: 'https://idp.acme.dev/jwks#keys' })
+	rejects({ ...oidc, issuer: 'https://idp.acme.dev#tenant' })
+	rejects({ ...oidc, issuer: 'https://idp.acme.dev#' })
+	rejects({ ...oidc, jwksUrl: '' })
+	rejects({ ...oidc, jwksUrl: 'not a url' })
+	const fragmentAudience = {
+		...oidc,
+		audience: 'https://push.acme.dev/hook#rx',
+	}
+	expect(
+		parse('@acme/pubsub-push', pushHook(fragmentAudience), pushExports).kody
+			.webhooks?.[0]?.verification,
+	).toEqual(fragmentAudience)
+	rejects({ ...oidc, email: 'not-an-email' })
+	rejects({ ...oidc, email: '' })
+	rejects({ ...oidc, claims: { sub: '123' } })
+	rejects({ ...oidc, header: 'x-token' })
+	rejects({ ...oidc, type: 'google-oidc' })
 })

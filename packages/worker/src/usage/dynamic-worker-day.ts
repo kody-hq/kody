@@ -7,6 +7,10 @@ import {
 } from '#worker/entitlements/user-meter-client.ts'
 import { recordUsage, type UsageEnv } from '#worker/usage/record-usage.ts'
 import type { DynamicWorkerDaySurface } from './dynamic-worker-day-surface.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type DynamicWorkerDayEnv = UsageEnv & UserMeterEnv
 
@@ -36,6 +40,8 @@ export async function recordUniqueDynamicWorkerDay(input: {
 	packageId?: string | null
 	/** Present for package-app claims; empty string means anonymous. */
 	packageAppVisitorUserId?: string
+	/** The agent profile behind the visit, when one acted for the visitor. */
+	packageAppVisitorProfileId?: string
 	/** From `usageConnectionKey`; attributes the first claim to a credential. */
 	connectionKey?: string | null
 	now?: Date
@@ -44,14 +50,21 @@ export async function recordUniqueDynamicWorkerDay(input: {
 		if (!input.userId) return
 		if (!userMeterNamespace(input.env)) return
 		const now = input.now ?? new Date()
-		const claimed = await userMeterRpc({
-			env: input.env,
-			userId: input.userId,
-		}).claimDynamicWorkerDay({
-			workerId: input.workerId,
-			day: utcDayKey(now),
-			createdAt: now.toISOString(),
-		})
+		const claimed = await withDeadline(
+			{
+				label: 'user_meter.claim_dynamic_worker_day',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				userMeterRpc({
+					env: input.env,
+					userId: input.userId!,
+				}).claimDynamicWorkerDay({
+					workerId: input.workerId,
+					day: utcDayKey(now),
+					createdAt: now.toISOString(),
+				}),
+		)
 		if (claimed.created) {
 			await recordUsage(input.env, {
 				userId: input.userId,
@@ -65,6 +78,9 @@ export async function recordUniqueDynamicWorkerDay(input: {
 					: {}),
 				...(input.packageAppVisitorUserId !== undefined
 					? { packageAppVisitorUserId: input.packageAppVisitorUserId }
+					: {}),
+				...(input.packageAppVisitorProfileId
+					? { packageAppVisitorProfileId: input.packageAppVisitorProfileId }
 					: {}),
 				...(input.connectionKey ? { connectionKey: input.connectionKey } : {}),
 			})

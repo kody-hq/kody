@@ -71,6 +71,10 @@ import {
 	shouldRunDrExportCatchUpCron,
 	shouldRunDrExportCron,
 } from '#worker/dr/exporter-schedule.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export {
 	drExportCatchUpLookbackDays,
@@ -246,6 +250,11 @@ export type DrExporterProgress = {
 	blobsWritten: number
 	blobsReused: number
 	warnings: Array<string>
+	/**
+	 * `sourceId@commit` of sources whose published commit has no snapshot and
+	 * has no bundle either: that commit never built, so there is nothing to back up.
+	 */
+	neverBundledSources: Array<string>
 }
 
 type ProgressSession = {
@@ -271,6 +280,7 @@ export type DrExportTickResult = {
 	blobsWritten: number
 	blobsReused: number
 	warnings: number
+	neverBundledSources: number
 	summaryWritten: boolean
 }
 
@@ -379,6 +389,7 @@ function createInitialProgress(day: string, now: Date): DrExporterProgress {
 		blobsWritten: 0,
 		blobsReused: 0,
 		warnings: [],
+		neverBundledSources: [],
 	}
 }
 
@@ -411,7 +422,13 @@ function parseProgress(value: unknown): DrExporterProgress | null {
 	) {
 		return null
 	}
-	return { ...(value as DrExporterProgress), revision }
+	// A day that was in flight before this list existed resumes with it empty.
+	// Remove when: no export day checkpointed before this list shipped can still
+	// be resumed (scheduled catch-up or an operator resume).
+	const neverBundledSources = Array.isArray(record.neverBundledSources)
+		? (record.neverBundledSources as Array<string>)
+		: []
+	return { ...(value as DrExporterProgress), revision, neverBundledSources }
 }
 
 function isNonNegativeInteger(candidate: unknown): candidate is number {
@@ -960,13 +977,20 @@ async function exportMailboxPhase(input: {
 		dumpKey: stagingMailboxDumpKey,
 		dumpPartKey: stagingMailboxDumpPartKey,
 		async fetchPage(ownerId, startAfter) {
-			const page = await mailboxRpc({
-				env: input.env,
-				userId: ownerId,
-			}).exportMailbox({
-				pageSize: ownerExportPageSize,
-				startAfter,
-			})
+			const page = await withDeadline(
+				{
+					label: 'mailbox.export_mailbox',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					mailboxRpc({
+						env: input.env,
+						userId: ownerId,
+					}).exportMailbox({
+						pageSize: ownerExportPageSize,
+						startAfter,
+					}),
+			)
 			return { ...page, entries: page.rows }
 		},
 		onDumpCompleted: () => {
@@ -998,13 +1022,20 @@ async function exportRunLogPhase(input: {
 		dumpKey: stagingRunLogDumpKey,
 		dumpPartKey: stagingRunLogDumpPartKey,
 		async fetchPage(ownerId, startAfter) {
-			const page = await runLogRpc({
-				env: input.env,
-				userId: ownerId,
-			}).exportRuns({
-				pageSize: ownerExportPageSize,
-				startAfter,
-			})
+			const page = await withDeadline(
+				{
+					label: 'run_log.export_runs',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					runLogRpc({
+						env: input.env,
+						userId: ownerId,
+					}).exportRuns({
+						pageSize: ownerExportPageSize,
+						startAfter,
+					}),
+			)
 			return {
 				entries: runLogDumpEntries(page),
 				nextStartAfter: page.nextStartAfter,
@@ -1062,15 +1093,22 @@ async function exportStoragePhase(input: {
 		item: StorageInventoryEntry,
 		startAfter: string | null,
 	): Promise<StoragePage> =>
-		await storageRunnerRpc({
-			env,
-			userId: item.userId,
-			storageId: item.storageId,
-		}).exportStorage({
-			pageSize: storageExportPageSize,
-			startAfter,
-			maxBytes: drExportStoragePageMaxBytes,
-		})
+		await withDeadline(
+			{
+				label: 'storage_runner.export_storage',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() =>
+				storageRunnerRpc({
+					env,
+					userId: item.userId,
+					storageId: item.storageId,
+				}).exportStorage({
+					pageSize: storageExportPageSize,
+					startAfter,
+					maxBytes: drExportStoragePageMaxBytes,
+				}),
+		)
 
 	const nextIdentity = () => {
 		const partial = progress.storagePartialIdentity
@@ -1389,10 +1427,14 @@ async function exportR2Phase(input: {
 			})
 			for (;;) {
 				if (Date.now() - input.startedAtMs >= input.timeBudgetMs) return true
-				const listed = await bucket.list({
-					cursor: progress.r2ListCursor ?? undefined,
-					limit: 100,
-				})
+				const listed = await withDeadline(
+					{ label: 'bucket.list', timeoutMs: outboundTimeoutMs.r2 },
+					() =>
+						bucket.list({
+							cursor: progress.r2ListCursor ?? undefined,
+							limit: 100,
+						}),
+				)
 				// Finish the whole list page before checking the tick budget.
 				// Persisting mid-page without advancing r2ListCursor would replay
 				// its index lines. List pages are bounded (≤100).
@@ -1425,7 +1467,10 @@ async function exportR2Phase(input: {
 						input.counts.r2ObjectsProcessed += 1
 						continue
 					}
-					const body = await bucket.get(object.key)
+					const body = await withDeadline(
+						{ label: 'bucket.get', timeoutMs: outboundTimeoutMs.r2 },
+						() => bucket.get(object.key),
+					)
 					if (!body) {
 						progress.warnings.push(
 							`Missing ${label} object during export: ${object.key}`,
@@ -1557,9 +1602,17 @@ async function exportArtifactsPhase(input: {
 				}
 			}
 			if (snapshotSha256 === null) {
-				progress.warnings.push(
-					`Missing source snapshot KV key ${kvKey} for source ${item.sourceId}`,
-				)
+				if (item.hasBundle) {
+					progress.warnings.push(
+						`Missing source snapshot KV key ${kvKey} for source ${item.sourceId}`,
+					)
+				} else {
+					// The published commit never built, so there is nothing to
+					// back up. A warning is for a snapshot that went missing.
+					progress.neverBundledSources.push(
+						`${item.sourceId}@${item.publishedCommit}`,
+					)
+				}
 				continue
 			}
 			progress.artifactPendingEntries.push({
@@ -1710,6 +1763,7 @@ async function finalizeExport(input: {
 		blobsWritten: progress.blobsWritten,
 		blobsReused: progress.blobsReused,
 		warnings: progress.warnings,
+		neverBundledSources: progress.neverBundledSources,
 	}
 	await putCompletionSummary({
 		s3,
@@ -1765,6 +1819,7 @@ export async function runDrExportTick(input: {
 		blobsWritten: 0,
 		blobsReused: 0,
 		warnings: 0,
+		neverBundledSources: 0,
 		summaryWritten: false,
 	})
 
@@ -1962,6 +2017,7 @@ export async function runDrExportTick(input: {
 			blobsWritten: progress.blobsWritten,
 			blobsReused: progress.blobsReused,
 			warnings: progress.warnings.length,
+			neverBundledSources: progress.neverBundledSources.length,
 			summaryWritten,
 		}
 		console.info('dr_export_tick', JSON.stringify(result))

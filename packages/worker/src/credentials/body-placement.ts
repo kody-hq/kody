@@ -154,6 +154,7 @@ export async function readJsonPlacementBody(request: Request) {
 			if (done) break
 			bytes += value.byteLength
 			if (bytes > maxBodyBytes) {
+				// Cancel is cleanup; the refusal below is thrown.
 				void reader.cancel().catch(() => {})
 				refuse('The credential placement request body is too large.')
 			}
@@ -162,6 +163,7 @@ export async function readJsonPlacementBody(request: Request) {
 		text += decoder.decode()
 	} catch (error) {
 		if (error instanceof CredentialRequestRefusedError) throw error
+		// Cancel is cleanup; the refusal below is thrown.
 		void reader.cancel().catch(() => {})
 		refuse('The credential placement requires a UTF-8 JSON body.')
 	} finally {

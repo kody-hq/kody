@@ -305,6 +305,11 @@ export type RunRecordFilter = {
 	startedByUserId?: string | null
 	/** Exact match on the execution context a run ran on or tried. */
 	executionContextId?: string | null
+	/**
+	 * Where the run finished: `cloud`, `local` (CLI --local), or an execution
+	 * context id. Same values as the Activity `ranOn` query param.
+	 */
+	ranOn?: string | null
 }
 
 export type RunRecordPage = {

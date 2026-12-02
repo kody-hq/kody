@@ -52,7 +52,7 @@ export const packageSummarySchema = z.object({
 		.string()
 		.nullable()
 		.describe(
-			'When set, publishes require a website click at /@{username}/{kodyId}/approve-publish?commit=<full 40-character SHA>. Agents may lock via packageUpdate (`changes.locked: true`). Unlocking is website-only at /@{username}/{kodyId}/settings. Do not abbreviate the commit.',
+			'When set, the default branch is protected. Push a topic branch and open a merge request for the owner to merge on the website. Agents need package:publish to lock via packageUpdate (`changes.locked: true`). Unlocking is website-only. Do not abbreviate commit values.',
 		),
 	source_id: z.string(),
 	created_at: z.string(),
@@ -387,7 +387,43 @@ export const packageDetailSchema =
 			.string()
 			.nullable()
 			.describe(
-				'Current published Artifacts commit for this package source (same field as `repoShowPublishNote` defaults to). Null when nothing has been published yet.',
+				'Latest commit whose publish completed and was not held for approval. Never the held commit: while a publish is held this is the serving commit. Null when nothing has been published yet.',
+			),
+		kody_commit: z
+			.object({
+				commit: z.string(),
+				codemod_id: z.string(),
+				written_at: z.string(),
+				message: z.string(),
+			})
+			.nullable()
+			.optional()
+			.describe(
+				'Set when Kody, not the owner, wrote the published commit (a platform codemod). A clone made before then does not have it, so fetch and merge it before the next push or the push is not a fast-forward.',
+			),
+		serving_commit: z
+			.string()
+			.nullable()
+			.describe(
+				'The commit that is live: what apps, exports, jobs, and subscriptions run right now. It trails published_commit only while a new publish is still building. Null when nothing serves yet.',
+			),
+		held_commit: z
+			.string()
+			.nullable()
+			.describe(
+				'A commit that is built but held for capability approval. It serves nobody until the owner approves it at approval_url. Null when nothing is held, and for callers who cannot edit this package.',
+			),
+		approval_url: z
+			.string()
+			.nullable()
+			.describe(
+				'Owner page that approves held_commit. Null when held_commit is null.',
+			),
+		app_runs_as_warning: z
+			.string()
+			.optional()
+			.describe(
+				'Present when the package has an app that has no one to run as: its server-side Kody calls that act as the publisher fail until it is published again by the person the app should act as.',
 			),
 		exports: z.array(packageExportSurfaceSchema),
 		package_secrets: z

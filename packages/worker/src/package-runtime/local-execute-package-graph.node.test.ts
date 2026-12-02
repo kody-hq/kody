@@ -1,6 +1,8 @@
+import { verifyLocalExecuteWasmGrant } from './local-execute-package-wasm-grant.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi, beforeEach } from 'vitest'
 import type * as PublishedBundleArtifactsModule from './published-bundle-artifacts.ts'
+import type { WorkerLoaderModule } from '#worker/worker-loader-types.ts'
 import {
 	moduleGraphMockModule as mockModule,
 	createSavedPackageRecord,
@@ -103,7 +105,7 @@ function makeArtifactHit(input: {
 	artifactName: string
 	entryPoint: string
 	mainModule: string
-	modules: Record<string, string>
+	modules: Record<string, WorkerLoaderModule>
 }) {
 	return {
 		row: { id: `artifact-${input.artifactName}` },
@@ -307,12 +309,12 @@ export default async function main() { return typeof advance }`,
 
 		const moduleNames = new Set(graph.modules.map((module) => module.name))
 		const grokBundles = graph.modules.filter((module) =>
-			module.esModule.includes('return "woke"'),
+			module.esModule!.includes('return "woke"'),
 		)
 		expect(grokBundles).toHaveLength(1)
 		expect(grokBundles[0]?.name).toContain('/.__published_bundle__/')
 		for (const module of graph.modules) {
-			for (const [, specifier] of module.esModule.matchAll(
+			for (const [, specifier] of module.esModule!.matchAll(
 				/(?:from|import) ["'](\.[^"']*(?:__kody_linked__|bundle\.js)[^"']*)["']/g,
 			)) {
 				expect(
@@ -430,7 +432,7 @@ export default async function main() { return typeof advance }`,
 
 	expect(
 		graph.modules.some((module) =>
-			module.esModule.includes('./not-an-import.js'),
+			module.esModule!.includes('./not-an-import.js'),
 		),
 	).toBe(true)
 })
@@ -1794,6 +1796,111 @@ export default async () => hello()`
 			exports: { './hello': './src/hello.ts' },
 			files: {
 				'src/hello.ts': 'export default function hello() { return "hi" }',
+			},
+		}),
+	)
+	await expect(
+		buildLocalExecutePackageGraph({ ...graphInput, code }),
+	).rejects.toMatchObject({
+		code: 'package_import_unpublished',
+	} satisfies Partial<LocalExecutePackageGraphError>)
+})
+
+function mockWasmDependency() {
+	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
+	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
+		makeLoadedSource({
+			exports: { './advance': './src/advance.ts' },
+			files: { 'src/advance.ts': 'export default async function advance() {}' },
+		}),
+	)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
+		makeArtifactHit({
+			artifactName: './advance',
+			entryPoint: 'src/advance.ts',
+			mainModule: 'dist/advance.js',
+			modules: {
+				'dist/advance.js':
+					'import engine from "./engine.wasm";\nexport default async function advance() { return engine }\n',
+				'dist/engine.wasm': {
+					wasm: new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]).buffer,
+				},
+			},
+		}),
+	)
+}
+
+const wasmDependencyCode = `import advance from 'kody:@kentcdodds/example-package/advance'
+export default async function main() { return typeof advance }`
+
+const emptyWasmSha256 =
+	'93a44bbb96c751218e4c00d479e4c14358122a389acca16205b1e4d0dc5f9476'
+
+function graphInputWithWasmBucket(stored: boolean) {
+	return {
+		...graphInput,
+		env: {
+			...graphInput.env,
+			BUNDLE_ARTIFACTS_KV: {
+				list: async () => ({ keys: [], list_complete: true }),
+			},
+			PACKAGE_WASM: { head: async () => (stored ? {} : null) },
+		} as unknown as Env,
+	}
+}
+
+test("buildLocalExecutePackageGraph carries a published dependency's Wasm as bytes when R2 does not hold them", async () => {
+	mockWasmDependency()
+	const graph = await buildLocalExecutePackageGraph({
+		...graphInputWithWasmBucket(false),
+		code: wasmDependencyCode,
+	})
+	const wasm = graph.modules.find((module) => module.wasm !== undefined)
+	expect(wasm?.name).toMatch(/\/dist\/engine\.wasm$/)
+	expect(wasm?.wasm).toEqual({
+		sha256: emptyWasmSha256,
+		byteSize: 8,
+		base64: 'AGFzbQEAAAA=',
+	})
+})
+
+test('buildLocalExecutePackageGraph names R2-held Wasm by sha256 with a grant for this caller', async () => {
+	mockWasmDependency()
+	const input = graphInputWithWasmBucket(true)
+	const graph = await buildLocalExecutePackageGraph({
+		...input,
+		code: wasmDependencyCode,
+	})
+	const wasm = graph.modules.find((module) => module.wasm !== undefined)?.wasm
+	expect(wasm).toMatchObject({ sha256: emptyWasmSha256, byteSize: 8 })
+	expect(wasm?.base64).toBeUndefined()
+	expect(
+		await verifyLocalExecuteWasmGrant({
+			env: input.env,
+			token: wasm?.grant ?? null,
+			sha256: emptyWasmSha256,
+		}),
+	).toBe(true)
+	expect(
+		await verifyLocalExecuteWasmGrant({
+			env: input.env,
+			token: wasm?.grant ?? null,
+			sha256: 'f'.repeat(64),
+		}),
+	).toBe(false)
+})
+
+test('buildLocalExecutePackageGraph reports a missing artifact before unused Wasm in the source snapshot', async () => {
+	const code = `import hello from 'kody:@kentcdodds/example-package/hello'
+export default async () => hello()`
+	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
+	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(null)
+	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
+		makeLoadedSource({
+			exports: { './hello': './src/hello.ts' },
+			files: {
+				'src/hello.ts': 'export default function hello() { return "hi" }',
+				'vendor/engine.wasm': '\0asm',
 			},
 		}),
 	)

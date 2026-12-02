@@ -26,7 +26,8 @@ const mockModule = vi.hoisted(() => ({
 	createIsolatedArtifactRebuildRunner: vi.fn(),
 	isPublishedPackageArtifactBuiltForCommit: vi.fn(),
 	reusePublishedPackageArtifactIfUnchanged: vi.fn(),
-	persistUploadedPublishBuild: vi.fn(),
+	stageUploadedPublishBuild: vi.fn(),
+	finishPublishBuild: vi.fn(),
 	loadPublishedBundleArtifactsForPackageTargets: vi.fn(),
 	publishedBundleArtifactForPackageTarget: vi.fn(),
 }))
@@ -48,9 +49,14 @@ vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
 			mockModule.stagePublishedPackageArtifactRebuild(...args),
 		rebuildPublishedPackageArtifact: (...args: Array<unknown>) =>
 			mockModule.rebuildPublishedPackageArtifact(...args),
-		persistUploadedPublishBuild: (...args: Array<unknown>) =>
-			mockModule.persistUploadedPublishBuild(...args),
+		stageUploadedPublishBuild: (...args: Array<unknown>) =>
+			mockModule.stageUploadedPublishBuild(...args),
 	}),
+}))
+
+vi.mock('#worker/publish-offload/store.ts', () => ({
+	finishPublishBuild: (...args: Array<unknown>) =>
+		mockModule.finishPublishBuild(...args),
 }))
 
 vi.mock('#worker/repo/isolated-artifact-rebuild.ts', async () => {
@@ -118,11 +124,13 @@ beforeEach(() => {
 function setup({
 	targets = sampleTargets,
 	run = vi.fn(async () => ({ ok: true, message: 'rebuilt' })),
+	persistUploaded = vi.fn(),
 	isolated = true,
 	stageKey = stagingKey,
 }: {
 	targets?: Array<Target>
 	run?: ReturnType<typeof vi.fn>
+	persistUploaded?: ReturnType<typeof vi.fn>
 	isolated?: boolean
 	stageKey?: string | null
 } = {}) {
@@ -155,6 +163,7 @@ function setup({
 	const runner = {
 		touch: vi.fn(async () => undefined),
 		run,
+		persistUploaded,
 		discard: vi.fn(async () => undefined),
 	}
 	mockModule.createIsolatedArtifactRebuildRunner.mockReturnValue(
@@ -661,25 +670,166 @@ const uploadedBuild = {
 }
 
 test('an uploaded build that fails verification throws and never advances serving_commit', async () => {
-	mockModule.persistUploadedPublishBuild.mockResolvedValueOnce({
+	const persistUploaded = vi.fn()
+	setup({ persistUploaded })
+	mockModule.stageUploadedPublishBuild.mockResolvedValueOnce({
 		ok: false,
 		message: 'The build manifest does not match the pushed commit.',
 	})
 	await expect(rebuild({ uploadedBuild })).rejects.toThrow(
 		/does not match the pushed commit/,
 	)
+	expect(persistUploaded).not.toHaveBeenCalled()
+	expect(mockModule.finishPublishBuild).not.toHaveBeenCalled()
 	expect(advanceEntitySourceServingCommit).not.toHaveBeenCalled()
 	expect(mockModule.listPublishedPackageArtifactTargets).not.toHaveBeenCalled()
 })
 
-test('an uploaded build advances serving_commit only after every target is written', async () => {
-	mockModule.persistUploadedPublishBuild.mockResolvedValueOnce({
+/** Shaped like a large forked package: many exports, each a callable and an importable target. */
+const manyExportTargets = Array.from({ length: 59 }, (_, index) =>
+	(['module', 'importable-module'] as const).map((kind) => ({
+		kind,
+		bundleKind: kind,
+		artifactName: `./export-${index}`,
+		entryPoint: `src/exports/export-${index}.ts`,
+	})),
+).flat()
+type ManyExportTarget = (typeof manyExportTargets)[number]
+
+function stageManyExports() {
+	mockModule.stageUploadedPublishBuild.mockResolvedValue({
 		ok: true,
-		targetCount: 3,
+		stagingKey,
+		targets: manyExportTargets.map((target) => ({
+			target,
+			uploadedBytes: 80_000,
+		})),
 	})
+}
+
+function storedResults(targets: Array<ManyExportTarget>, skipped = false) {
+	return targets.map((target) => ({
+		ok: true,
+		message: 'stored',
+		...(skipped ? { skipped: true } : {}),
+		kvKey: skipped ? null : `kv:${target.entryPoint}`,
+		target,
+	}))
+}
+
+test('an uploaded build is stored in bounded batches and serves only after every batch', async () => {
+	const { uploadedBuildPersistChunkSize } =
+		await import('#worker/repo/isolated-artifact-rebuild.ts')
+	const persistUploaded = vi.fn(
+		async (
+			input: { targets: Array<ManyExportTarget> },
+			_limitMessage: string,
+		) => {
+			// Nothing serves and the build stays sealed while batches run.
+			expect(advanceEntitySourceServingCommit).not.toHaveBeenCalled()
+			expect(mockModule.finishPublishBuild).not.toHaveBeenCalled()
+			return {
+				ok: true,
+				message: 'stored',
+				results: storedResults(input.targets),
+			}
+		},
+	)
+	const { discard } = setup({ persistUploaded })
+	stageManyExports()
+
 	await expect(rebuild({ uploadedBuild })).resolves.toEqual({
-		rebuiltTargetCount: 3,
+		rebuiltTargetCount: manyExportTargets.length,
 	})
+
+	const batches = persistUploaded.mock.calls.map((call) => call[0].targets)
+	// Per-invocation work is bounded by the batch size, not by the package.
+	for (const batch of batches) {
+		expect(batch.length).toBeLessThanOrEqual(uploadedBuildPersistChunkSize)
+	}
+	expect(batches).toHaveLength(
+		Math.ceil(manyExportTargets.length / uploadedBuildPersistChunkSize),
+	)
+	expect(batches.flat()).toEqual(manyExportTargets)
+	expect(persistUploaded.mock.calls[0]?.[0]).toMatchObject({
+		stagingKey,
+		buildId: uploadedBuild.buildId,
+		publishedCommit: 'commit-1',
+	})
+	expect(persistUploaded.mock.calls[0]?.[1]).toContain(
+		'Kody ran out of CPU time or memory while storing this uploaded build',
+	)
+	expect(mockModule.finishPublishBuild).toHaveBeenCalledWith(
+		expect.objectContaining({
+			buildId: uploadedBuild.buildId,
+			status: 'committed',
+		}),
+	)
 	expect(advanceEntitySourceServingCommit).toHaveBeenCalledTimes(1)
+	expect(discard).toHaveBeenCalledWith(stagingKey)
 	expect(mockModule.rebuildPublishedPackageArtifact).not.toHaveBeenCalled()
+})
+
+test('a failed uploaded-build batch keeps the commit off serving, and a retry resumes after the stored batches', async () => {
+	const stored = new Set<string>()
+	const storedPerCall: Array<Array<ManyExportTarget>> = []
+	let failOnCall: number | null = 3
+	const persistUploaded = vi.fn(
+		async (input: { targets: Array<ManyExportTarget> }) => {
+			if (persistUploaded.mock.calls.length === failOnCall) {
+				const message = 'Writing uploaded artifacts failed: KV unavailable'
+				return {
+					ok: false,
+					message,
+					results: input.targets.map((target) => ({
+						ok: false,
+						message,
+						target,
+					})),
+				}
+			}
+			// Mirrors the throwaway isolate: targets stored for this commit skip.
+			const pending = input.targets.filter(
+				(target) => !stored.has(JSON.stringify(target)),
+			)
+			const done = input.targets.filter((target) => !pending.includes(target))
+			for (const target of pending) stored.add(JSON.stringify(target))
+			storedPerCall.push(pending)
+			return {
+				ok: true,
+				message: 'stored',
+				results: [...storedResults(done, true), ...storedResults(pending)],
+			}
+		},
+	)
+	setup({ persistUploaded })
+	stageManyExports()
+
+	await expect(rebuild({ uploadedBuild })).rejects.toThrow(
+		'Writing uploaded artifacts failed: KV unavailable',
+	)
+	// The failed wave settles, and no later wave starts.
+	expect(persistUploaded).toHaveBeenCalledTimes(4)
+	expect(mockModule.finishPublishBuild).not.toHaveBeenCalled()
+	expect(advanceEntitySourceServingCommit).not.toHaveBeenCalled()
+	const storedBeforeRetry = new Set(stored)
+	expect(storedBeforeRetry.size).toBeGreaterThan(0)
+	expect(storedBeforeRetry.size).toBeLessThan(manyExportTargets.length)
+
+	failOnCall = null
+	persistUploaded.mockClear()
+	storedPerCall.length = 0
+	await expect(rebuild({ uploadedBuild })).resolves.toEqual({
+		rebuiltTargetCount: manyExportTargets.length,
+	})
+	expect(stored.size).toBe(manyExportTargets.length)
+	const storedOnRetry = storedPerCall.flat()
+	expect(storedOnRetry).toHaveLength(
+		manyExportTargets.length - storedBeforeRetry.size,
+	)
+	for (const target of storedOnRetry) {
+		expect(storedBeforeRetry.has(JSON.stringify(target))).toBe(false)
+	}
+	expect(mockModule.finishPublishBuild).toHaveBeenCalledTimes(1)
+	expect(advanceEntitySourceServingCommit).toHaveBeenCalledTimes(1)
 })

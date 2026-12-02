@@ -135,3 +135,20 @@ test('account deletion statements never bind a LIKE or GLOB pattern (D1 caps pat
 		}
 	}
 })
+
+test('exported account tables keep a rowid for export keyset paging', () => {
+	using db = createMigratedDb()
+	const exportedTables = new Set(['users'])
+	for (const target of accountUserDataTargets) {
+		if (isExcludedFromAccountExport(target)) continue
+		exportedTables.add(matchFor(target).table)
+	}
+	const withoutRowid = [...exportedTables].filter((table) => {
+		const tableList = db
+			.prepare('SELECT wr FROM pragma_table_list WHERE name = ?')
+			.get(table) as { wr?: number } | undefined
+		return tableList?.wr === 1
+	})
+	// accountExportSection pages d1_table rows by rowid (export.ts).
+	expect(withoutRowid).toEqual([])
+})

@@ -27,6 +27,7 @@ import type {
 	McpServerSnapshot,
 	McpServerToolDescriptor,
 } from '#worker/mcp-client/types.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 type McpServerToolCapabilityBinding = {
 	capabilityName: string
@@ -154,7 +155,10 @@ function createCapabilityFromTool(input: {
 					env: ctx.env,
 					userId: orgUserId,
 					ref,
-				}).catch(() => null)
+				}).catch((statusError: unknown) => {
+					reportHandledError('mcp-server-capability-status-read', statusError)
+					return null
+				})
 				if (status && (!status.ready || status.toolCount === 0)) {
 					throw new McpCallerError(formatMcpServerUnavailableMessage(status), {
 						cause: error,

@@ -172,7 +172,6 @@ export const packageAppHostUrlsCodemod: PackageCodemod = {
 	description:
 		'Rewrite full https://{user}.kody.run/{leaf} (and /packages/{leaf}) URLs of the package’s own app to https://{leaf}--{user}.kody.run; flag files with origin checks and scheme-less mentions for manual review.',
 	// The published tree is what the app serves, so drifted apps are updated too.
-	applyMode: 'published-only',
 	detect: detectPackageAppHostUrls,
 	transform: transformPackageAppHostUrls,
 }

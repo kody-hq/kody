@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { appHotkeys } from '../commands/hotkeys.ts'
+import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { Button } from '../components/button.tsx'
 import { FileGlyph } from '../components/file-glyph.tsx'
 import { renderIcon } from '../components/icon.tsx'
@@ -128,7 +130,7 @@ const compactHeight = {
 }
 const compactControl = {
 	...compactHeight,
-	padding: '3px 9px',
+	padding: `${spacing.xs} ${spacing.sm}`,
 	...getSquircleCss('xs'),
 	fontSize: typography.fontSize.xs,
 }
@@ -184,7 +186,7 @@ const menuCss = {
 	background: colors.surface,
 	border: `1px solid ${colors.border}`,
 	borderRadius: 7,
-	padding: 4,
+	padding: spacing.xs,
 	boxShadow: '0 8px 24px #0002',
 	display: 'grid',
 	'& > button, & > a': {
@@ -210,7 +212,7 @@ const sourceCss = {
 	width: '100%',
 	minHeight: '55vh',
 	resize: 'vertical' as const,
-	padding: '12px 16px',
+	padding: `${spacing.md} ${spacing.md}`,
 	border: 0,
 	borderRadius: 5,
 	background: colors.surface,
@@ -1034,19 +1036,14 @@ export function FilesPage({
 	}
 
 	useHotkey(
-		'Mod+S',
+		appHotkeys['editor.save'],
 		() => {
-			if (dirty) void save()
+			if (dirty && !busy) void save()
 		},
-		{
-			target: fileSurface,
-			enabled: isPage && !!editable,
-			ignoreInputs: false,
-			meta: { name: 'Save page' },
-		},
+		{ target: fileSurface, enabled: !!editable, ignoreInputs: false },
 	)
 	useHotkey(
-		'Escape',
+		appHotkeys['files.parent'],
 		(event) => {
 			if (
 				event.defaultPrevented ||
@@ -1103,7 +1100,7 @@ export function FilesPage({
 					<span
 						css={{
 							display: 'inline-flex',
-							marginInlineEnd: 10,
+							marginInlineEnd: spacing.sm,
 							verticalAlign: 'middle',
 							'& svg': { width: 25, height: 25 },
 						}}
@@ -1235,6 +1232,7 @@ export function FilesPage({
 					flexDirection: 'column',
 				}}
 			>
+				<ShortcutContext id="files" />
 				{dropTarget !== null && (
 					<div
 						role="status"
@@ -1249,10 +1247,10 @@ export function FilesPage({
 							boxSizing: 'border-box',
 							border: `1px solid ${dropTarget ? colors.primary : colors.border}`,
 							borderRadius: 8,
-							padding: '10px 14px',
+							padding: `${spacing.sm} ${spacing.md}`,
 							display: 'flex',
 							alignItems: 'center',
-							gap: 8,
+							gap: spacing.sm,
 							background: colors.surface,
 							color: dropTarget ? colors.text : colors.textMuted,
 							boxShadow: '0 4px 16px #0002',
@@ -1285,9 +1283,9 @@ export function FilesPage({
 						css={{
 							display: 'flex',
 							flexWrap: 'wrap',
-							gap: 8,
+							gap: spacing.sm,
 							alignItems: 'center',
-							padding: '8px 16px',
+							padding: `${spacing.sm} ${spacing.md}`,
 							fontSize: 13,
 							color: colors.textMuted,
 						}}
@@ -1345,7 +1343,7 @@ export function FilesPage({
 								css={{
 									...row,
 									justifyContent: 'space-between',
-									marginBottom: 9,
+									marginBottom: spacing.sm,
 									padding: '2px 1px',
 								}}
 							>
@@ -1363,8 +1361,8 @@ export function FilesPage({
 											alignItems: 'center',
 											whiteSpace: 'nowrap',
 											width: 'auto',
-											gap: 6,
-											paddingInline: 6,
+											gap: spacing.sm,
+											paddingInline: spacing.sm,
 											fontSize: 13,
 											textDecoration: 'none',
 										},
@@ -1409,7 +1407,7 @@ export function FilesPage({
 									css={{
 										minHeight: 28,
 										fontSize: typography.fontSize.xs,
-										padding: '4px 30px 4px 26px',
+										padding: `${spacing.xs} ${spacing.xl} ${spacing.xs} ${spacing.lg}`,
 										borderColor: 'transparent',
 										background: hover,
 									}}
@@ -1506,9 +1504,9 @@ export function FilesPage({
 											css={{
 												display: 'flex',
 												alignItems: 'center',
-												gap: 7,
+												gap: spacing.sm,
 												flex: 1,
-												padding: '4px 4px 4px 0',
+												padding: `${spacing.xs} ${spacing.xs} ${spacing.xs} 0`,
 												fontSize: 12,
 												color: colors.text,
 												textDecoration: 'none',
@@ -1604,9 +1602,9 @@ export function FilesPage({
 												css={{
 													display: 'flex',
 													alignItems: 'center',
-													gap: 7,
+													gap: spacing.sm,
 													minWidth: 0,
-													padding: '4px 4px 4px 0',
+													padding: `${spacing.xs} ${spacing.xs} ${spacing.xs} 0`,
 													flex: 1,
 													borderRadius: 5,
 													fontSize: typography.fontSize.xs,
@@ -1678,9 +1676,9 @@ export function FilesPage({
 										{
 											display: 'flex',
 											alignItems: 'center',
-											gap: 7,
+											gap: spacing.sm,
 											textDecoration: 'none',
-											marginTop: 16,
+											marginTop: spacing.md,
 											background: showTrash ? hover : 'transparent',
 										},
 									]}
@@ -1790,7 +1788,10 @@ export function FilesPage({
 											justifyContent: 'space-between',
 											marginBottom: fullMediaPreview ? 0 : spacing.md,
 											...(fullMediaPreview
-												? { padding: '10px 12px 0', flexShrink: 0 }
+												? {
+														padding: `${spacing.sm} ${spacing.md} 0`,
+														flexShrink: 0,
+													}
 												: {}),
 										}}
 									>
@@ -1800,7 +1801,7 @@ export function FilesPage({
 													display: 'flex',
 													flexWrap: 'wrap',
 													alignItems: 'end',
-													gap: 12,
+													gap: spacing.md,
 													width: '100%',
 													minWidth: 0,
 												}}
@@ -1808,7 +1809,7 @@ export function FilesPage({
 												<label
 													css={{
 														display: 'grid',
-														gap: 5,
+														gap: spacing.xs,
 														flex: '1 1 220px',
 														minWidth: 0,
 														fontSize: 12,
@@ -1829,7 +1830,7 @@ export function FilesPage({
 													<label
 														css={{
 															display: 'grid',
-															gap: 5,
+															gap: spacing.xs,
 															flex: '0 1 160px',
 															minWidth: 0,
 															fontSize: 12,
@@ -2132,13 +2133,13 @@ export function FilesPage({
 												display: 'flex',
 												flexWrap: 'wrap',
 												alignItems: 'end',
-												gap: 8,
+												gap: spacing.sm,
 											}}
 										>
 											<label
 												css={{
 													display: 'grid',
-													gap: 4,
+													gap: spacing.xs,
 													flex: '1 1 230px',
 													minWidth: 0,
 													maxWidth: 440,
@@ -2239,7 +2240,7 @@ export function FilesPage({
 											css={{
 												...panel,
 												display: 'grid',
-												gap: 10,
+												gap: spacing.sm,
 												marginBottom: spacing.md,
 												background: colors.surface,
 											}}
@@ -2283,7 +2284,7 @@ export function FilesPage({
 													tabIndex={0}
 													css={{
 														margin: 0,
-														padding: '10px 12px',
+														padding: `${spacing.sm} ${spacing.md}`,
 														background: colors.background,
 														border: `1px solid ${colors.borderSubtle}`,
 														borderRadius: 6,
@@ -2335,7 +2336,7 @@ export function FilesPage({
 											css={{
 												color: colors.textMuted,
 												fontSize: 12,
-												margin: '0 0 12px',
+												margin: `0 0 ${spacing.md}`,
 											}}
 										>
 											Viewing a saved version. Restoring creates a new revision.
@@ -2394,9 +2395,9 @@ export function FilesPage({
 															href={fileHref(file.id)}
 															css={{
 																display: 'flex',
-																gap: 8,
+																gap: spacing.sm,
 																alignItems: 'center',
-																padding: '5px 0',
+																padding: `${spacing.xs} 0`,
 															}}
 														>
 															<FileGlyph
@@ -2436,7 +2437,7 @@ export function FilesPage({
 											css={{
 												maxWidth: workspaceProse.width,
 												margin: '0 auto',
-												padding: '0 0 38px',
+												padding: `0 0 ${spacing.xl}`,
 											}}
 										>
 											<Suspense
@@ -2470,9 +2471,9 @@ export function FilesPage({
 															href={fileHref(file.id)}
 															css={{
 																display: 'flex',
-																gap: 8,
+																gap: spacing.sm,
 																alignItems: 'center',
-																padding: '5px 0',
+																padding: `${spacing.xs} 0`,
 															}}
 														>
 															<FileGlyph
@@ -2502,27 +2503,21 @@ export function FilesPage({
 											fill={fullHtmlPreview}
 										/>
 									) : (
-										// oxlint-disable-next-line kody-custom/no-raw-form-control -- borderless source editor surface
-										<textarea
-											css={sourceCss}
-											aria-label="Document text"
-											spellCheck={false}
-											readOnly={!editable || busy}
-											value={draft}
-											onChange={(event) => {
-												setDraft(event.target.value)
-												setMessage('')
-											}}
-											onKeyDown={(event) => {
-												if (
-													(event.metaKey || event.ctrlKey) &&
-													event.key === 's'
-												) {
-													event.preventDefault()
-													void save()
-												}
-											}}
-										/>
+										<>
+											<ShortcutContext id="editor" />
+											{/* oxlint-disable-next-line kody-custom/no-raw-form-control -- borderless source editor surface */}
+											<textarea
+												css={sourceCss}
+												aria-label="Document text"
+												spellCheck={false}
+												readOnly={!editable || busy}
+												value={draft}
+												onChange={(event) => {
+													setDraft(event.target.value)
+													setMessage('')
+												}}
+											/>
+										</>
 									)}
 									<div
 										css={{
@@ -2632,7 +2627,7 @@ function TrashView({
 			file.name.toLowerCase().includes(search.toLowerCase()),
 	)
 	return (
-		<div css={{ width: '100%', margin: '8px auto 0' }}>
+		<div css={{ width: '100%', margin: `${spacing.sm} auto 0` }}>
 			<WorkspaceHeader>
 				<WorkspaceBreadcrumbs
 					files={[]}
@@ -2647,7 +2642,7 @@ function TrashView({
 						data-workspace-item={file.id}
 						css={{
 							...row,
-							padding: '8px 10px',
+							padding: `${spacing.sm} ${spacing.sm}`,
 							minHeight: 36,
 							borderBottom: `1px solid ${colors.borderSubtle}`,
 						}}
@@ -2810,7 +2805,7 @@ function WorkspaceRepoBrowser({
 	}
 	const fullFile = open && active && !folder && selectedRepo
 	useHotkey(
-		'Escape',
+		appHotkeys['files.parent'],
 		(event) => {
 			if (!fullFile || !active) return
 			event.preventDefault()
@@ -2821,23 +2816,26 @@ function WorkspaceRepoBrowser({
 	)
 	if (fullFile && active)
 		return (
-			<WorkspaceRepoPreview
-				owner={owner}
-				repo={selectedRepo.kodyId}
-				path={path}
-				refName={tree.data?.commit}
-				file={active}
-				orgSlug={orgSlug}
-				header={
-					<WorkspaceBreadcrumbs
-						files={[...entries.values()].map(({ file }) => file)}
-						directory={active}
-						orgSlug={orgSlug}
-						itemHref={href}
-						collection={{ name: 'Apps & Packages', href: root }}
-					/>
-				}
-			/>
+			<>
+				<ShortcutContext id="files" />
+				<WorkspaceRepoPreview
+					owner={owner}
+					repo={selectedRepo.kodyId}
+					path={path}
+					refName={tree.data?.commit}
+					file={active}
+					orgSlug={orgSlug}
+					header={
+						<WorkspaceBreadcrumbs
+							files={[...entries.values()].map(({ file }) => file)}
+							directory={active}
+							orgSlug={orgSlug}
+							itemHref={href}
+							collection={{ name: 'Apps & Packages', href: root }}
+						/>
+					}
+				/>
+			</>
 		)
 
 	if (isNotFound(query.error))
@@ -2960,7 +2958,7 @@ function WorkspaceOpenFile({ href }: { href: string }) {
 				{
 					display: 'inline-flex',
 					alignItems: 'center',
-					gap: 6,
+					gap: spacing.sm,
 					textDecoration: 'none',
 				},
 			]}
@@ -3137,7 +3135,7 @@ function WorkspaceHome({
 	})
 
 	useHotkey(
-		'Escape',
+		appHotkeys['files.parent'],
 		(event) => {
 			if (event.defaultPrevented || !onSelectionChange) return
 			const item = (event.target as Element).closest<HTMLElement>(
@@ -3264,9 +3262,10 @@ function WorkspaceHome({
 			}}
 			css={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 }}
 		>
+			<ShortcutContext id="files" />
 			<div
 				css={{
-					margin: '8px auto 0',
+					margin: `${spacing.sm} auto 0`,
 					display: 'flex',
 					flexDirection: 'column',
 					minHeight: 0,
@@ -3306,7 +3305,12 @@ function WorkspaceHome({
 					{view === 'list' ? (
 						<div
 							ref={setTableToolbar}
-							css={{ display: 'flex', flex: 1, minWidth: 160, marginLeft: 8 }}
+							css={{
+								display: 'flex',
+								flex: 1,
+								minWidth: 160,
+								marginLeft: spacing.sm,
+							}}
 						/>
 					) : (
 						<span css={{ flex: 1 }} />
@@ -3523,7 +3527,7 @@ function WorkspaceHome({
 														css={{
 															display: 'flex',
 															alignItems: 'center',
-															gap: 8,
+															gap: spacing.sm,
 														}}
 													>
 														<FileGlyph
@@ -3570,7 +3574,7 @@ function WorkspaceHome({
 												css={{
 													display: 'flex',
 													alignItems: 'center',
-													gap: 8,
+													gap: spacing.sm,
 													minWidth: 0,
 												}}
 											>
@@ -3768,7 +3772,7 @@ function FileEmbed({
 			{chrome && (
 				<figcaption
 					css={{
-						padding: '6px 10px',
+						padding: `${spacing.sm} ${spacing.sm}`,
 						background: colors.background,
 						borderBottom: `1px solid ${colors.borderSubtle}`,
 					}}
@@ -3778,7 +3782,7 @@ function FileEmbed({
 						css={{
 							display: 'inline-flex',
 							alignItems: 'center',
-							gap: 6,
+							gap: spacing.sm,
 							maxWidth: '100%',
 							'& > svg': { flexShrink: 0 },
 							fontWeight: 600,

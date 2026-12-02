@@ -12,6 +12,7 @@ import {
 } from '#mcp/context.ts'
 import {
 	deriveRequestContext,
+	enablementIdOf,
 	inheritRequest,
 	parseRequestLineage,
 	requestLineage,
@@ -415,6 +416,54 @@ test('context-run lineage keeps the operator marker across a durable boundary', 
 		credential: { ...sharedRun.credential, contextRunByOperator: 'true' },
 	})
 	expect(malformed?.credential.contextRunByOperator).toBeUndefined()
+})
+
+test('a context run reads its routed enablement only from the lease source', () => {
+	const routed = deriveRequestContext({
+		user,
+		source: {
+			kind: 'execution-context-run',
+			ecid: 'ec_1',
+			runId: 'run_1',
+			enablementId: 'enablement-1',
+		},
+	})
+	expect(enablementIdOf(routed)).toBe('enablement-1')
+	expect(routed.credential).toMatchObject({
+		kind: 'execution-context-run',
+		id: 'run_1',
+	})
+	// Lineage keeps it, so a run nested in the context run reads it too.
+	const parsed = parseRequestLineage(
+		JSON.parse(JSON.stringify(requestLineage(routed))),
+	)
+	expect(parsed?.credential.contextRunEnablementId).toBe('enablement-1')
+	expect(
+		enablementIdOf(
+			deriveRequestContext({
+				user,
+				source: { kind: 'inherited', lineage: parsed! },
+			}),
+		),
+	).toBe('enablement-1')
+
+	const interactive = deriveRequestContext({
+		user,
+		source: { kind: 'execution-context-run', ecid: 'ec_1', runId: 'run_2' },
+	})
+	expect(enablementIdOf(interactive)).toBeNull()
+	expect(interactive.credential.contextRunEnablementId).toBeUndefined()
+	// Another credential kind cannot claim one.
+	expect(
+		parseRequestLineage({
+			...JSON.parse(JSON.stringify(requestLineage(interactive))),
+			credential: {
+				...interactive.credential,
+				kind: 'api-token',
+				contextRunEnablementId: 'enablement-1',
+			},
+		})?.credential.contextRunEnablementId,
+	).toBeUndefined()
 })
 
 test('profile binding and its frozen chain survive a lineage round trip', () => {

@@ -1,3 +1,8 @@
+import {
+	executionContextListDefaultLimit,
+	executionContextListMaxLimit,
+} from '#universal/execution-contexts.ts'
+import { ecpMaxChainContexts } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { z } from 'zod'
 import { ExecutionContextError } from '#worker/execution-contexts/errors.ts'
@@ -97,7 +102,7 @@ export const executionContextListCapability = defineDomainCapability(domain, {
 	contextRuns: 'allow',
 	orgPermission: 'execution_context:read',
 	description:
-		'List execution contexts (machines running `kody daemon`) visible in this org: yours, ones shared with you, and ones attached to this org. Each item says whether you can use it, why not (unusableReason), whether it is in your chain, and its grant summary. The response also lists usable contexts that are in none of your chain (unutilized).',
+		'List execution contexts (machines running `kody daemon`) visible in this org: yours, ones shared with you, and ones attached to this org. Each item says whether you can use it, why not (unusableReason), whether it is in your chain, and its grant summary. The response also lists usable contexts that are in none of your chain (unutilized). Results are ordered by name and paged: pass nextCursor back as cursor until it is null.',
 	keywords: [
 		'execution context',
 		'machine',
@@ -109,9 +114,25 @@ export const executionContextListCapability = defineDomainCapability(domain, {
 	readOnly: true,
 	idempotent: true,
 	destructive: false,
-	inputSchema: z.object({}),
-	async handler(_args, ctx) {
-		return await listContexts(await caller(ctx))
+	inputSchema: z.object({
+		cursor: z
+			.string()
+			.min(1)
+			.max(1024)
+			.optional()
+			.describe('nextCursor from a previous page. Omit for the first page.'),
+		limit: z
+			.number()
+			.int()
+			.min(1)
+			.max(executionContextListMaxLimit)
+			.optional()
+			.describe(
+				`Contexts per page, ${executionContextListDefaultLimit} by default and at most ${executionContextListMaxLimit}.`,
+			),
+	}),
+	async handler(args, ctx) {
+		return await listContexts(await caller(ctx), args)
 	},
 })
 
@@ -186,7 +207,7 @@ export const executionContextUpdateCapability = defineDomainCapability(domain, {
 	contextRuns: 'deny',
 	orgPermission: 'execution_context:write',
 	description:
-		"Rename an execution context or change its grant (files, egress, Kody API runtime allowlist, limits), or turn host commands off (`grant.commands.enabled: false`; turning them on happens only on the machine). Every run on a context uses its requester's credentials exactly as in Kody cloud (requests leave from Kody cloud, so values never reach the machine). Needs Contribute or Manage on it.",
+		"Rename an execution context or change its grant (files, egress, Kody API runtime allowlist, limits), or turn host commands off (`grant.commands.enabled: false`; turning them on happens only on the machine). Every run on a context uses its requester's credentials exactly as in Kody cloud (requests leave from Kody cloud, so values never reach the machine). Needs Contribute or Manage on it; changing `limits.maxConcurrent` needs Manage.",
 	keywords: ['execution context', 'grant', 'rename'],
 	readOnly: false,
 	idempotent: true,
@@ -683,8 +704,7 @@ export const executionChainGetCapability = defineDomainCapability(domain, {
 	name: 'executionChainGet',
 	contextRuns: 'allow',
 	orgPermission: 'execution_context:read',
-	description:
-		'Your execution chain in this org: the order Kody tries execution contexts for execute runs that do not name one, up to 3 contexts followed by Kody cloud (always last when present). Unusable entries stay listed with unusableReason and are skipped.',
+	description: `Your execution chain in this org: the order Kody tries execution contexts for execute runs that do not name one, up to ${ecpMaxChainContexts} contexts followed by Kody cloud (always last when present). Unusable entries stay listed with unusableReason and are skipped.`,
 	keywords: ['execution chain', 'fallback', 'order'],
 	readOnly: true,
 	idempotent: true,
@@ -921,7 +941,7 @@ export const executionContextDaemonConfigCapability = defineDomainCapability(
 		contextRuns: daemonContextRuns,
 		orgPermission: 'execution_context:write',
 		description:
-			'Change daemon config remotely: max_concurrent caps runs at once (a server limit, works while offline; the daemon uses the lower of it and its local setting) and auto_update turns automatic CLI updates on or off (needs the daemon online). Host folders and turning host commands on stay machine-side. Omit both to read the current values. Needs the operator or Manage on it.',
+			'Change daemon config remotely: max_concurrent sets how many runs the daemon takes at once (stored by Kody, works while offline; a running daemon applies it live with no restart and runs in flight keep running) and auto_update turns automatic CLI updates on or off (needs the daemon online). Host folders and turning host commands on stay machine-side. Omit both to read the current values. Needs the operator or Manage on it.',
 		keywords: [
 			'execution context',
 			'daemon',

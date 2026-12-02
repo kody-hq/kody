@@ -101,6 +101,7 @@ function targetDb() {
 			is_private INTEGER NOT NULL DEFAULT 1,
 			is_internet_visible INTEGER NOT NULL DEFAULT 0,
 			locked_at TEXT,
+			codemods_opted_out_at TEXT,
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL,
 			deleted_at TEXT

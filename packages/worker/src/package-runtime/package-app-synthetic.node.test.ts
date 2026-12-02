@@ -50,3 +50,10 @@ test('trusted synthetic dispatch exposes Kody-Synthetic only after platform opt-
 		),
 	).toBe(false)
 })
+
+test('createPackageCodeRequest never follows the app redirects', () => {
+	const request = createPackageCodeRequest(
+		new Request('https://apps.example.com/demo/save', { method: 'POST' }),
+	)
+	expect(request.redirect).toBe('manual')
+})

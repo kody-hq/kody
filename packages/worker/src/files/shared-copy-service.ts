@@ -21,6 +21,10 @@ import {
 } from './public-copy.ts'
 import { fileStoreRpc } from './client.ts'
 import { writeFile } from './service.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const publicCopySourceSchema = z.object({
 	orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/),
@@ -154,10 +158,14 @@ export async function copySharedItem(
 		plan.token,
 		entry.sourceId,
 	)
-	const source = await fileStoreRpc(ctx.env, visible.ownerId).read(
-		visible.ownerId,
-		entry.sourceId,
-		entry.revisionId,
+	const source = await withDeadline(
+		{ label: 'file_store.read', timeoutMs: outboundTimeoutMs.durableObject },
+		() =>
+			fileStoreRpc(ctx.env, visible.ownerId).read(
+				visible.ownerId,
+				entry.sourceId,
+				entry.revisionId,
+			),
 	)
 	const result = await writeFile(ctx, {
 		file_id: entry.targetId,

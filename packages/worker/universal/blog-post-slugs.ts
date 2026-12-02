@@ -24,6 +24,7 @@ export const blogPostSlugs = [
 	'give-staff-and-their-bots-access-to-your-kody-org',
 	'how-to-roll-out-ai-agents-to-your-team',
 	'how-to-turn-agent-work-into-software-you-own',
+	'i-gave-effect-a-real-trial',
 	'internal-tools-built-with-ai-team-credentials',
 	'kody-weekly-2026-03-20',
 	'kody-weekly-2026-03-27',
@@ -61,6 +62,7 @@ export const blogPostSlugs = [
 	'kody-weekly-2026-11-06',
 	'kody-weekly-2026-11-13',
 	'kody-weekly-2026-11-20',
+	'kody-weekly-2026-11-27',
 	'least-privilege-for-ai-agents',
 	'mcp-security-checklist-for-engineering-managers',
 	'openclaw-2-needs-a-home',
@@ -79,6 +81,7 @@ export const blogPostSlugs = [
 	'whose-credentials-does-this-app-use',
 	'why-ai-agent-costs-keep-growing',
 	'why-aws-lambda-breaks-down-for-ai-agent-teams',
+	'why-we-moved-kody-from-remix-3-to-tanstack-start',
 	'your-assistants-home',
 	'zero-inference-calls',
 ] as const

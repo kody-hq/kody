@@ -289,6 +289,7 @@ export class FileRoomClient {
 		this.stagedUpdate = undefined
 		clearTimeout(staged.timer)
 		staged.apply()
+		if (!this.disposed) this.schedulePersist()
 	}
 	private receive(message: RoomServerMessage) {
 		if (
@@ -424,6 +425,9 @@ export class FileRoomClient {
 				message: message.message,
 			})
 		}
+		this.schedulePersist()
+	}
+	private schedulePersist() {
 		if (this.persistTimer) clearTimeout(this.persistTimer)
 		this.persistTimer = setTimeout(() => void this.persist(), 100)
 	}

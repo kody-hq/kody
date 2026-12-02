@@ -6,7 +6,7 @@ import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { css } from '@emotion/react'
 import { useQuery } from '@tanstack/react-query'
 import { useRefreshExecutionContextsPage } from '../execution-contexts-query.ts'
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { useRouter } from '@tanstack/react-router'
 import { orgResourcePath } from '#universal/org-pages.ts'
 import {
@@ -64,12 +64,25 @@ import {
 	sharingSummary,
 	unusableReasonCopy,
 } from '#universal/execution-contexts.ts'
-import { colors, radius, spacing } from '#universal/styles/tokens.ts'
+import { Inline, Stack } from '../components/layout.tsx'
+import {
+	colors,
+	radius,
+	spacing,
+	typography,
+} from '#universal/styles/tokens.ts'
 import { UndoToast } from '../components/undo-toast.tsx'
 import { useUndoableAction } from '../components/use-undoable-action.ts'
-import { AccountManagementMessage } from './account-management-components.tsx'
+import {
+	AccountManagementMessage,
+	AccountManagementPanel,
+	AccountManagementShell,
+	AccountPageHeader,
+	accountDisclosureCss,
+} from './account-management-components.tsx'
+import { Badge } from '../components/badge.tsx'
+import { TextLink } from '../components/text-link.tsx'
 import { selectCss } from './package-collaborators-parts.tsx'
-import { recordBodyCss } from './record-table.tsx'
 import {
 	formatTimestamp,
 	formatTimestampDate,
@@ -79,15 +92,26 @@ import { Checkbox } from '../components/choice-controls.tsx'
 
 const sectionCss = css({ display: 'grid', gap: spacing.sm })
 const mutedCss = css({ color: colors.textMuted, margin: 0 })
-const dlCss = css({
-	display: 'grid',
-	gridTemplateColumns: 'max-content minmax(0, 1fr)',
-	gap: `${spacing.xs} ${spacing.md}`,
+const subheadingCss = css({
 	margin: 0,
-	'& dd': { margin: 0, overflowWrap: 'anywhere' },
-	'@container (max-width: 480px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
+	fontSize: typography.fontSize.base,
+	fontWeight: typography.fontWeight.semibold,
+})
+const smallMutedCss = css({
+	color: colors.textMuted,
+	margin: 0,
+	fontSize: typography.fontSize.sm,
 })
 const target = css({ minHeight: 44 })
+const calloutCss = css({
+	display: 'grid',
+	gap: spacing.sm,
+	padding: `${spacing.sm} ${spacing.md}`,
+	border: `1px solid ${colors.border}`,
+	borderRadius: radius.md,
+	background: colors.primarySoftest,
+	'& p, & ul': { margin: 0 },
+})
 
 type Failure = { ok: false; error: string; message: string }
 
@@ -112,149 +136,170 @@ function subjectLabel(grant: ExecutionContextShareGrant) {
 		: `team ${grant.subject.slug}`
 }
 
-export function ExecutionContextDetail(props: {
+export function ExecutionContextDetailPage(props: {
 	orgSlug: string
 	context: ExecutionContextListItem
 	chain: ExecutionChain
 	contexts: ReadonlyArray<ExecutionContextListItem>
+	accessLabel: string
+	backHref: string
+	currentHref: string
 }) {
 	const { context, orgSlug } = props
 	const refresh = useRefreshExecutionContextsPage()
 	const status = contextDisplayStatus(context)
 	const position = chainPosition(props.chain.entries, context.id)
+	const daemon = useDaemonControls({ orgSlug, context, onChanged: refresh })
 	const nameForId = (id: string) =>
 		props.contexts.find((item) => item.id === id)?.name
+	const operator = context.isOperator
+		? 'A machine you operate.'
+		: `A machine @${context.operator.handle} operates.`
+	const chainSentence =
+		context.status === 'revoked'
+			? 'It is revoked.'
+			: position !== null
+				? `It is ${ordinal(position)} in your chain for @${orgSlug}.`
+				: context.chainUsage.chainCount === 0
+					? 'It is not in any chain.'
+					: 'It is not in your chain.'
+	return (
+		<AccountManagementShell layout="detail" currentHref={props.currentHref}>
+			<Stack gap="sm">
+				<TextLink href={props.backHref} data-testid="execution-context-back">
+					Back to execution contexts
+				</TextLink>
+				<AccountPageHeader
+					title={context.name}
+					description={`${operator} ${chainSentence}`}
+					actions={daemon.headerActions}
+					currentHref={props.currentHref}
+				/>
+			</Stack>
+			<Stack gap="lg" data-testid="execution-context-detail">
+				<Inline gap="sm" align="center">
+					<Badge
+						tone={
+							status === 'online' || status === 'busy' ? 'accent' : 'neutral'
+						}
+						data-testid="context-status"
+					>
+						{displayStatusLabel(status)}
+					</Badge>
+					{context.client?.outdated && context.client.latestVersion ? (
+						<Badge tone="warning" data-testid="context-daemon-outdated">
+							Update to CLI {context.client.latestVersion}
+						</Badge>
+					) : null}
+					{context.status === 'revoked' && context.revokedAt ? (
+						<span css={smallMutedCss}>
+							Revoked {formatTimestampDate(context.revokedAt)}
+						</span>
+					) : context.lastSeenAt ? (
+						<span css={smallMutedCss}>
+							Last seen {formatTimestamp(context.lastSeenAt)}
+						</span>
+					) : null}
+				</Inline>
+				{!context.usable && context.unusableReason ? (
+					<AccountManagementMessage>
+						{unusableReasonCopy({
+							reason: context.unusableReason,
+							name: context.name,
+							operator: context.operator.handle,
+							orgSlug,
+						})}
+					</AccountManagementMessage>
+				) : null}
+				<NoticesPanel orgSlug={orgSlug} context={context} onChanged={refresh} />
+				<AccountManagementPanel title="Overview">
+					<dl css={factGridCss}>
+						<Fact label="Operator">
+							{context.isOperator ? 'You' : `@${context.operator.handle}`}
+						</Fact>
+						<Fact label="Owned by">@{context.ownerOrg.slug}</Fact>
+						<Fact label="Your access" testId="context-chain-usage">
+							{context.status === 'revoked' ? 'Revoked' : props.accessLabel}
+						</Fact>
+						<Fact label="Exposes">
+							{grantSummaryDetail(context.grantSummary)}
+						</Fact>
+					</dl>
+				</AccountManagementPanel>
+				{daemon.panel}
+				<CommandsPanel
+					orgSlug={orgSlug}
+					context={context}
+					onChanged={refresh}
+				/>
+				<AccountManagementPanel
+					title="Access"
+					headingId="context-access-title"
+					description="Who can send runs here, and what those runs may do on the machine."
+				>
+					<Stack gap="lg">
+						{context.sharing ? (
+							<SharingPanel {...props} onChanged={refresh} />
+						) : null}
+						<OptInControls {...props} onChanged={refresh} />
+						<MachineAccessPanel
+							orgSlug={orgSlug}
+							context={context}
+							onChanged={refresh}
+						/>
+					</Stack>
+				</AccountManagementPanel>
+				<AccountManagementPanel
+					title="Activity"
+					headingId="context-activity-title"
+				>
+					<Stack gap="lg">
+						<RunHistory
+							orgSlug={orgSlug}
+							context={context}
+							nameForId={nameForId}
+						/>
+						<details css={accountDisclosureCss}>
+							<summary>Audit log</summary>
+							<AuditLog orgSlug={orgSlug} context={context} />
+						</details>
+					</Stack>
+				</AccountManagementPanel>
+				<DeleteControls
+					orgSlug={orgSlug}
+					context={context}
+					onDeleted={refresh}
+				/>
+			</Stack>
+		</AccountManagementShell>
+	)
+}
+
+const factGridCss = css({
+	display: 'grid',
+	gridTemplateColumns: 'repeat(auto-fit, minmax(10rem, 1fr))',
+	alignItems: 'start',
+	gap: spacing.md,
+	margin: 0,
+})
+
+function Fact(props: { label: string; testId?: string; children: ReactNode }) {
 	return (
 		<div
-			data-testid="execution-context-detail"
 			css={{
-				...recordBodyCss,
 				display: 'grid',
-				gap: spacing.lg,
-				containerType: 'inline-size',
+				gap: spacing.xs,
+				alignContent: 'start',
+				minWidth: 0,
 			}}
 		>
-			<dl css={dlCss}>
-				<dt>Status</dt>
-				<dd data-testid="context-status">
-					{displayStatusLabel(status)}
-					{context.status === 'revoked' && context.revokedAt ? (
-						<>, {formatTimestampDate(context.revokedAt)}</>
-					) : context.lastSeenAt && status === 'offline' ? (
-						<>, last seen {formatTimestamp(context.lastSeenAt)}</>
-					) : null}
-				</dd>
-				<dt>Operator</dt>
-				<dd>{context.isOperator ? 'You' : `@${context.operator.handle}`}</dd>
-				<dt>Owned by</dt>
-				<dd>@{context.ownerOrg.slug}</dd>
-				<dt>Chains</dt>
-				<dd data-testid="context-chain-usage">
-					{context.chainUsage.chainCount === 0
-						? 'Not in any chain'
-						: position !== null
-							? `${ordinal(position)} in your chain`
-							: 'Not in your chain'}
-				</dd>
-				<dt>Exposes</dt>
-				<dd>{grantSummaryDetail(context.grantSummary)}</dd>
-				{context.client?.version ? (
-					<>
-						<dt>Daemon</dt>
-						<dd data-testid="context-daemon-version">
-							{context.client.name} {context.client.version}
-							{context.client.outdated && context.client.latestVersion ? (
-								<span css={outdatedCss} data-testid="context-daemon-outdated">
-									Outdated: {context.client.latestVersion} is out. Run{' '}
-									<code>kody update</code> on the machine
-								</span>
-							) : null}
-						</dd>
-						<dt>Auto-update</dt>
-						<dd data-testid="context-daemon-auto-update">
-							{context.capabilities?.autoUpdate === 'on'
-								? 'On'
-								: context.capabilities?.autoUpdate === 'off'
-									? 'Off'
-									: 'Not reported'}
-							{context.isOperator && context.status !== 'revoked' ? (
-								<span css={hintCss}>
-									{context.capabilities?.autoUpdate === 'on' ? (
-										<>
-											Moves onto new CLI versions after runs finish. Turn it off
-											on the machine with{' '}
-											<code>kody daemon auto-update off</code>
-										</>
-									) : context.capabilities?.autoUpdate === 'off' ? (
-										<>
-											Turn it on on the machine with{' '}
-											<code>kody daemon auto-update on</code>
-										</>
-									) : (
-										<>
-											This daemon predates auto-update. Restart it once (or run{' '}
-											<code>kody update</code>) and it stays current
-										</>
-									)}
-								</span>
-							) : null}
-						</dd>
-						<dt>Runs as</dt>
-						<dd data-testid="context-daemon-service">
-							{daemonRunsAsLabel(context.capabilities?.service, context.status)}
-							{context.isOperator &&
-							!context.capabilities?.service &&
-							context.status !== 'revoked' ? (
-								<span css={hintCss}>
-									{context.status === 'offline' ? (
-										<>
-											Run{' '}
-											<code>kody daemon install --context {context.id}</code> to
-											keep it running
-										</>
-									) : (
-										<>
-											To keep it running, wait for in-flight runs to finish,
-											stop the terminal daemon (Ctrl+C), then run:
-											<br />
-											<code>kody daemon install --context {context.id}</code>
-										</>
-									)}
-								</span>
-							) : null}
-						</dd>
-					</>
-				) : null}
-				{context.sharing ? (
-					<>
-						<dt>Shared with</dt>
-						<dd>{sharingSummary(context.sharing, orgSlug)}</dd>
-					</>
-				) : null}
-			</dl>
-			{!context.usable && context.unusableReason ? (
-				<AccountManagementMessage>
-					{unusableReasonCopy({
-						reason: context.unusableReason,
-						name: context.name,
-						operator: context.operator.handle,
-						orgSlug,
-					})}
-				</AccountManagementMessage>
-			) : null}
-			<NoticesPanel orgSlug={orgSlug} context={context} onChanged={refresh} />
-			<DaemonPanel orgSlug={orgSlug} context={context} onChanged={refresh} />
-			<CommandsPanel orgSlug={orgSlug} context={context} onChanged={refresh} />
-			<OptInControls {...props} onChanged={refresh} />
-			{context.sharing ? <SharingPanel {...props} onChanged={refresh} /> : null}
-			<MachineAccessPanel
-				orgSlug={orgSlug}
-				context={context}
-				onChanged={refresh}
-			/>
-			<RunHistory orgSlug={orgSlug} context={context} nameForId={nameForId} />
-			<AuditLog orgSlug={orgSlug} context={context} />
-			<DeleteControls orgSlug={orgSlug} context={context} onDeleted={refresh} />
+			<dt css={smallMutedCss}>{props.label}</dt>
+			<dd
+				data-testid={props.testId}
+				css={{ margin: 0, overflowWrap: 'anywhere' }}
+			>
+				{props.children}
+			</dd>
 		</div>
 	)
 }
@@ -291,32 +336,25 @@ function DeleteControls(props: {
 	}
 
 	return (
-		<section
-			css={sectionCss}
-			aria-labelledby="context-delete-title"
-			data-testid="context-delete"
+		<AccountManagementPanel
+			title="Remove this context"
+			headingId="context-delete-title"
+			description={`${context.name} is revoked. Deleting it removes it from this list for good. Past runs keep its name in their history.`}
 		>
-			<h3 id="context-delete-title" css={{ margin: 0 }}>
-				Delete
-			</h3>
-			<p css={mutedCss}>
-				This context is revoked. Deleting it removes it from this list for good.
-				Past runs keep its name in their history.
-			</p>
-			<div>
+			<Inline gap="sm" data-testid="context-delete">
 				<Button
 					type="button"
 					data-testid="context-delete-open"
 					variant="danger"
-					css={target}
+					size="sm"
 					onClick={() => {
 						setError(null)
 						setDialogOpen(true)
 					}}
 				>
-					Delete context
+					Delete {context.name}
 				</Button>
-			</div>
+			</Inline>
 			<Dialog
 				open={dialogOpen}
 				onClose={() => setDialogOpen(false)}
@@ -339,7 +377,7 @@ function DeleteControls(props: {
 					<Button
 						type="button"
 						variant="secondary"
-						css={target}
+						size="sm"
 						onClick={() => setDialogOpen(false)}
 					>
 						Cancel
@@ -348,7 +386,7 @@ function DeleteControls(props: {
 						type="button"
 						data-testid="context-delete-confirm"
 						variant="danger"
-						css={target}
+						size="sm"
 						disabled={busy}
 						onClick={() => void remove()}
 					>
@@ -356,7 +394,7 @@ function DeleteControls(props: {
 					</Button>
 				</DialogActions>
 			</Dialog>
-		</section>
+		</AccountManagementPanel>
 	)
 }
 
@@ -426,10 +464,7 @@ function ShellUse(props: { use: ExecutionContextShellUse }) {
 				))}
 			</ul>
 			{use.morePrograms > 0 ? (
-				<p css={{ margin: 0 }}>
-					And {use.morePrograms} more.{' '}
-					<code>executionContextShellSuggestions</code> has examples of each.
-				</p>
+				<p css={{ margin: 0 }}>And {use.morePrograms} more.</p>
 			) : null}
 		</div>
 	)
@@ -475,7 +510,7 @@ function NoticesPanel(props: {
 			aria-label="Notices"
 		>
 			{misconfigurations.length > 0 ? (
-				<div role="alert" data-testid="context-misconfigured">
+				<div role="alert" data-testid="context-misconfigured" css={calloutCss}>
 					<strong>This machine needs fixing</strong>
 					<ul css={{ margin: 0 }}>
 						{misconfigurations.map((code) => (
@@ -485,29 +520,30 @@ function NoticesPanel(props: {
 				</div>
 			) : null}
 			{openShell ? (
-				<div role="status" data-testid="context-open-shell">
+				<div role="status" data-testid="context-open-shell" css={calloutCss}>
 					<p css={{ margin: 0 }}>
-						<strong>{context.name} has an unrestricted shell.</strong> Every run
+						<strong>This machine has an unrestricted shell.</strong> Every run
 						of yours here can run any command, including every package you wrote
-						or adopted. Limit the shell to listed packages with{' '}
-						<code>executionContextMachineAccessPackagesSet</code>, or define
-						named commands on the machine and turn the shell off there with{' '}
-						<code>kody context commands off</code>.
+						or adopted. Limit it on the machine (list the packages that may use
+						the shell, or define named commands and turn the shell off), or keep
+						it as it is.
 					</p>
 					{openShell.use ? <ShellUse use={openShell.use} /> : null}
-					<Button
-						type="button"
-						variant="primary"
-						css={target}
-						disabled={busy}
-						onClick={() => void dismiss(openShell.fingerprint)}
-					>
-						Keep the shell as it is
-					</Button>
+					<Inline gap="sm">
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							disabled={busy}
+							onClick={() => void dismiss(openShell.fingerprint)}
+						>
+							Keep the shell as it is
+						</Button>
+					</Inline>
 				</div>
 			) : null}
 			{elevation ? (
-				<div role="status" data-testid="context-elevation">
+				<div role="status" data-testid="context-elevation" css={calloutCss}>
 					<p css={{ margin: 0 }}>
 						<strong>
 							{context.name} can do {elevation.entries.length} thing
@@ -521,19 +557,21 @@ function NoticesPanel(props: {
 							<li key={entryText(entry)}>{entryText(entry)}</li>
 						))}
 					</ul>
-					<Button
-						type="button"
-						variant="primary"
-						css={target}
-						disabled={busy}
-						onClick={() => void dismiss(elevation.fingerprint)}
-					>
-						Dismiss
-					</Button>
+					<Inline gap="sm">
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							disabled={busy}
+							onClick={() => void dismiss(elevation.fingerprint)}
+						>
+							Dismiss
+						</Button>
+					</Inline>
 				</div>
 			) : null}
 			{review.length > 0 ? (
-				<details data-testid="context-access-review">
+				<details data-testid="context-access-review" css={calloutCss}>
 					<summary>
 						Access review: {review.length}{' '}
 						{review.length === 1 ? 'person has' : 'people have'} less access
@@ -564,7 +602,7 @@ const daemonActionBusyLabel: Record<DaemonAction, string> = {
 	logs: 'Loading…',
 }
 
-function DaemonPanel(props: {
+function useDaemonControls(props: {
 	orgSlug: string
 	context: ExecutionContextListItem
 	onChanged: () => void
@@ -576,14 +614,16 @@ function DaemonPanel(props: {
 	const [confirmingPause, setConfirmingPause] = useState(false)
 	const [reason, setReason] = useState('')
 	const [logLines, setLogLines] = useState<Array<string> | null>(null)
-	if (context.status === 'revoked') return null
 	const canPause = context.canPause === true
 	const canResume = context.canResume === true
 	const canControl = context.canControlDaemon === true
-	if (!canPause && !canResume && !canControl && !context.paused) return null
+	const visible =
+		context.status !== 'revoked' &&
+		(canPause || canResume || canControl || Boolean(context.paused))
 	const paused = context.paused ?? null
 	const online = context.status === 'online'
 	const serviceManaged = Boolean(context.capabilities?.service)
+	const showPauseForm = confirmingPause && visible && canPause && !paused
 
 	async function run(action: DaemonAction) {
 		setBusy(action)
@@ -627,76 +667,102 @@ function DaemonPanel(props: {
 		}
 	}
 
-	const rowCss = css({
-		display: 'flex',
-		flexWrap: 'wrap',
-		gap: spacing.sm,
-		alignItems: 'center',
-	})
-	return (
-		<section
-			css={[
-				sectionCss,
-				{
-					border: `1px solid ${paused ? colors.warning : colors.border}`,
-					borderRadius: radius.lg,
-					padding: spacing.md,
-				},
-			]}
-			aria-labelledby="context-daemon-title"
-			data-testid="context-daemon"
-		>
-			<div css={[rowCss, { justifyContent: 'space-between' }]}>
-				<h2 id="context-daemon-title" css={{ margin: 0, fontSize: '1rem' }}>
-					Daemon
-				</h2>
-				<span
-					data-testid="context-daemon-state"
-					css={{
-						display: 'inline-flex',
-						alignItems: 'center',
-						gap: spacing.xs,
-						fontWeight: 600,
-						color: paused || !online ? colors.textMuted : colors.text,
-					}}
+	const headerActions = !visible ? null : showPauseForm ? null : (
+		<Inline gap="sm">
+			{paused && canResume ? (
+				<Button
+					type="button"
+					variant="primary"
+					size="sm"
+					disabled={busy !== null}
+					onClick={() => void run('resume')}
+					data-testid="context-daemon-resume"
 				>
-					<span
-						aria-hidden
-						css={{
-							width: 8,
-							height: 8,
-							borderRadius: 999,
-							background: paused
-								? colors.warning
-								: online
-									? colors.primary
-									: colors.borderSubtle,
-						}}
-					/>
-					{paused ? 'Paused' : online ? 'Running' : 'Offline'}
-				</span>
-			</div>
-			{paused ? (
-				<p css={mutedCss} data-testid="context-daemon-paused">
-					Paused {formatTimestamp(paused.at)}
-					{paused.by ? ` by @${paused.by}` : ''}
-					{paused.reason ? `: ${paused.reason}` : ''}. Chains skip{' '}
-					{context.name}, queued runs fail and host commands are refused until
-					it is resumed. The daemon stays connected.
-					{!canResume && canPause
-						? ` Only ${context.isOperator ? 'you' : `@${context.operator.handle}`} or someone with Manage on it can resume it.`
-						: ''}
-				</p>
-			) : (
-				<p css={mutedCss}>
-					{online
-						? `${context.name} takes runs from chains it is in.`
-						: `${context.name} is offline, so chains skip it. Start it on the machine with `}
-					{online ? null : <code>kody daemon start</code>}
-					{online ? null : '.'} Pause it to stop routing runs to it from
-					anywhere, even while it is offline.
-				</p>
-			)}
+					{busy === 'resume' ? daemonActionBusyLabel.resume : 'Resume'}
+				</Button>
+			) : null}
+			{!paused && canPause ? (
+				<Button
+					type="button"
+					variant="secondary"
+					size="sm"
+					disabled={busy !== null}
+					onClick={() => setConfirmingPause(true)}
+					data-testid="context-daemon-pause"
+				>
+					Pause
+				</Button>
+			) : null}
+			{canControl ? (
+				<>
+					<Button
+						type="button"
+						variant="secondary"
+						size="sm"
+						disabled={busy !== null || !online || !serviceManaged}
+						title={
+							!online
+								? 'The daemon is offline'
+								: !serviceManaged
+									? 'Runs in a terminal: restart it there, or install it as a service'
+									: undefined
+						}
+						onClick={() => void run('restart')}
+						data-testid="context-daemon-restart"
+					>
+						{busy === 'restart' ? daemonActionBusyLabel.restart : 'Restart'}
+					</Button>
+					<Button
+						type="button"
+						variant="secondary"
+						size="sm"
+						disabled={busy !== null || !online}
+						title={!online ? 'The daemon is offline' : undefined}
+						onClick={() => void run('update')}
+						data-testid="context-daemon-update"
+					>
+						{busy === 'update' ? daemonActionBusyLabel.update : 'Update now'}
+					</Button>
+				</>
+			) : null}
+		</Inline>
+	)
+
+	const pauseForm = showPauseForm ? (
+		<Inline gap="sm" align="end">
+			<label css={{ display: 'grid', gap: spacing.xs, flex: '1 1 16rem' }}>
+				<span>Reason (optional, shown on the context)</span>
+				<Input
+					value={reason}
+					maxLength={200}
+					onChange={(event) => setReason(event.target.value)}
+					data-testid="context-daemon-pause-reason"
+				/>
+			</label>
+			<Button
+				type="button"
+				variant="danger"
+				size="sm"
+				disabled={busy !== null}
+				onClick={() => void run('pause')}
+				data-testid="context-daemon-pause-confirm"
+			>
+				{busy === 'pause' ? daemonActionBusyLabel.pause : 'Pause'}
+			</Button>
+			<Button
+				type="button"
+				variant="secondary"
+				size="sm"
+				disabled={busy !== null}
+				onClick={() => setConfirmingPause(false)}
+			>
+				Cancel
+			</Button>
+		</Inline>
+	) : null
+
+	const messages = (
+		<>
 			{error ? (
 				<AccountManagementMessage tone="error">
 					{error}
@@ -705,145 +771,163 @@ function DaemonPanel(props: {
 			{notice ? (
 				<AccountManagementMessage>{notice}</AccountManagementMessage>
 			) : null}
-			{confirmingPause ? (
-				<div css={rowCss}>
-					<label css={{ display: 'grid', gap: spacing.xs, flex: '1 1 16rem' }}>
-						<span>Reason (optional, shown on the context)</span>
-						<Input
-							css={target}
-							value={reason}
-							maxLength={200}
-							onChange={(event) => setReason(event.target.value)}
-							data-testid="context-daemon-pause-reason"
-						/>
-					</label>
-					<Button
-						type="button"
-						variant="danger"
-						css={target}
-						disabled={busy !== null}
-						onClick={() => void run('pause')}
-						data-testid="context-daemon-pause-confirm"
-					>
-						{busy === 'pause' ? daemonActionBusyLabel.pause : 'Pause'}
-					</Button>
+		</>
+	)
+
+	const panel = (
+		<AccountManagementPanel
+			title="Daemon"
+			headingId="context-daemon-title"
+			description={daemonStatusLine(context)}
+			actions={
+				context.canReadDaemonLogs ? (
 					<Button
 						type="button"
 						variant="secondary"
-						css={target}
-						disabled={busy !== null}
-						onClick={() => setConfirmingPause(false)}
+						size="sm"
+						disabled={busy !== null || !online}
+						title={!online ? 'The daemon is offline' : undefined}
+						onClick={() => void run('logs')}
+						data-testid="context-daemon-logs"
 					>
-						Cancel
+						{busy === 'logs'
+							? daemonActionBusyLabel.logs
+							: logLines
+								? 'Refresh log'
+								: 'View log'}
 					</Button>
-				</div>
-			) : (
-				<div css={rowCss}>
-					{paused && canResume ? (
-						<Button
-							type="button"
-							variant="primary"
-							css={target}
-							disabled={busy !== null}
-							onClick={() => void run('resume')}
-							data-testid="context-daemon-resume"
-						>
-							{busy === 'resume' ? daemonActionBusyLabel.resume : 'Resume'}
-						</Button>
-					) : null}
-					{!paused && canPause ? (
-						<Button
-							type="button"
-							variant="secondary"
-							css={target}
-							disabled={busy !== null}
-							onClick={() => setConfirmingPause(true)}
-							data-testid="context-daemon-pause"
-						>
-							Pause
-						</Button>
-					) : null}
-					{canControl ? (
+				) : undefined
+			}
+		>
+			<Stack gap="sm" data-testid="context-daemon">
+				{paused ? (
+					<p css={mutedCss} data-testid="context-daemon-paused">
+						Paused {formatTimestamp(paused.at)}
+						{paused.by ? ` by @${paused.by}` : ''}
+						{paused.reason ? `: ${paused.reason}` : ''}. Chains skip{' '}
+						{context.name}, queued runs fail and host commands are refused until
+						it is resumed. The daemon stays connected.
+						{!canResume && canPause
+							? ` Only ${context.isOperator ? 'you' : `@${context.operator.handle}`} or someone with Manage on it can resume it.`
+							: ''}
+					</p>
+				) : null}
+				{pauseForm}
+				{messages}
+				{logLines ? (
+					<pre
+						data-testid="context-daemon-log"
+						css={{
+							margin: 0,
+							maxHeight: '16rem',
+							overflow: 'auto',
+							padding: spacing.sm,
+							borderRadius: radius.md,
+							border: `1px solid ${colors.border}`,
+							background: colors.surface,
+							fontSize: typography.fontSize.xs,
+							whiteSpace: 'pre-wrap',
+							wordBreak: 'break-word',
+						}}
+					>
+						{logLines.length ? logLines.join('\n') : 'No log lines yet.'}
+					</pre>
+				) : null}
+				<DaemonHints context={context} />
+			</Stack>
+		</AccountManagementPanel>
+	)
+
+	return {
+		headerActions,
+		panel: visible || context.client?.version ? panel : null,
+	}
+}
+
+function daemonStatusLine(context: ExecutionContextListItem) {
+	const online = context.status === 'online'
+	const state = context.paused
+		? 'Paused.'
+		: context.status === 'revoked'
+			? 'Revoked.'
+			: !online
+				? 'Offline, so chains skip it.'
+				: context.capabilities?.service
+					? `${daemonRunsAsLabel(context.capabilities.service, context.status)}.`
+					: 'Running in a terminal session.'
+	const autoUpdate =
+		context.capabilities?.autoUpdate === 'on'
+			? ' Auto-update is on.'
+			: context.capabilities?.autoUpdate === 'off'
+				? ' Auto-update is off.'
+				: ''
+	const version = context.client?.version
+		? ` ${context.client.name} ${context.client.version}.`
+		: ''
+	return `${state}${autoUpdate}${version}`
+}
+
+function DaemonHints(props: { context: ExecutionContextListItem }) {
+	const { context } = props
+	if (!context.isOperator || context.status === 'revoked') return null
+	const autoUpdate = context.capabilities?.autoUpdate
+	return (
+		<details css={accountDisclosureCss} data-testid="context-daemon-hints">
+			<summary>Install, auto-update, and CLI hints</summary>
+			<Stack gap="sm">
+				{context.status === 'offline' ? (
+					<p css={smallMutedCss}>
+						Start it on the machine with <code>kody daemon start</code>.
+					</p>
+				) : null}
+				{!context.capabilities?.service ? (
+					<p css={smallMutedCss} data-testid="context-daemon-service">
+						{context.status === 'offline' ? (
+							<>
+								Run <code>kody daemon install --context {context.id}</code> to
+								keep it running.
+							</>
+						) : (
+							<>
+								To keep it running after the terminal closes, wait for in-flight
+								runs to finish, stop the daemon (Ctrl+C), then run{' '}
+								<code>kody daemon install --context {context.id}</code>.
+							</>
+						)}
+					</p>
+				) : null}
+				<p css={smallMutedCss} data-testid="context-daemon-auto-update">
+					{autoUpdate === 'on' ? (
 						<>
-							<Button
-								type="button"
-								variant="secondary"
-								css={target}
-								disabled={busy !== null || !online || !serviceManaged}
-								title={
-									!online
-										? 'The daemon is offline'
-										: !serviceManaged
-											? 'Runs in a terminal: restart it there, or install it as a service'
-											: undefined
-								}
-								onClick={() => void run('restart')}
-								data-testid="context-daemon-restart"
-							>
-								{busy === 'restart' ? daemonActionBusyLabel.restart : 'Restart'}
-							</Button>
-							<Button
-								type="button"
-								variant="secondary"
-								css={target}
-								disabled={busy !== null || !online}
-								title={!online ? 'The daemon is offline' : undefined}
-								onClick={() => void run('update')}
-								data-testid="context-daemon-update"
-							>
-								{busy === 'update'
-									? daemonActionBusyLabel.update
-									: 'Update now'}
-							</Button>
+							Auto-update moves onto new CLI versions after runs finish. Turn it
+							off on the machine with <code>kody daemon auto-update off</code>.
+						</>
+					) : autoUpdate === 'off' ? (
+						<>
+							Turn auto-update on with <code>kody daemon auto-update on</code>.
+						</>
+					) : (
+						<>
+							This daemon predates auto-update. Restart it once (or run{' '}
+							<code>kody update</code>) and it stays current.
+						</>
+					)}
+					{context.client?.outdated && context.client.latestVersion ? (
+						<>
+							{' '}
+							To get {context.client.latestVersion} now, run{' '}
+							<code>kody update</code> on the machine, or use Update now above.
 						</>
 					) : null}
-				</div>
-			)}
-			{context.canReadDaemonLogs ? (
-				<div css={{ display: 'grid', gap: spacing.sm }}>
-					<div css={rowCss}>
-						<Button
-							type="button"
-							variant="secondary"
-							css={target}
-							disabled={busy !== null || !online}
-							title={!online ? 'The daemon is offline' : undefined}
-							onClick={() => void run('logs')}
-							data-testid="context-daemon-logs"
-						>
-							{busy === 'logs'
-								? daemonActionBusyLabel.logs
-								: logLines
-									? 'Refresh log'
-									: 'View recent log'}
-						</Button>
-						<span css={mutedCss}>
-							Only you see this. Or run{' '}
-							<code>kody daemon logs --context {context.name}</code>
-						</span>
-					</div>
-					{logLines ? (
-						<pre
-							data-testid="context-daemon-log"
-							css={{
-								margin: 0,
-								maxHeight: '16rem',
-								overflow: 'auto',
-								padding: spacing.sm,
-								borderRadius: radius.md,
-								border: `1px solid ${colors.border}`,
-								background: colors.surface,
-								fontSize: '0.75rem',
-								whiteSpace: 'pre-wrap',
-								wordBreak: 'break-word',
-							}}
-						>
-							{logLines.length ? logLines.join('\n') : 'No log lines yet.'}
-						</pre>
-					) : null}
-				</div>
-			) : null}
-		</section>
+				</p>
+				{context.canReadDaemonLogs ? (
+					<p css={smallMutedCss}>
+						Only you see the log. Or run{' '}
+						<code>kody daemon logs --context {context.name}</code>.
+					</p>
+				) : null}
+			</Stack>
+		</details>
 	)
 }
 
@@ -883,105 +967,65 @@ function CommandsPanel(props: {
 	}
 
 	return (
-		<section
-			css={[
-				sectionCss,
-				{
-					border: `1px solid ${colors.border}`,
-					borderRadius: radius.lg,
-					padding: spacing.md,
-				},
-			]}
-			aria-labelledby="context-commands-title"
-			data-testid="context-commands"
-		>
-			<div
-				css={{
-					display: 'flex',
-					flexWrap: 'wrap',
-					gap: spacing.sm,
-					alignItems: 'center',
-					justifyContent: 'space-between',
-				}}
-			>
-				<h2 id="context-commands-title" css={{ margin: 0, fontSize: '1rem' }}>
-					Host commands
-				</h2>
-				<span
-					data-testid="context-commands-state"
-					css={{
-						display: 'inline-flex',
-						alignItems: 'center',
-						gap: spacing.xs,
-						fontWeight: 600,
-						color: on ? colors.text : colors.textMuted,
-					}}
-				>
-					<span
-						aria-hidden
-						css={{
-							width: 36,
-							height: 20,
-							borderRadius: 999,
-							background: on ? colors.primary : colors.borderSubtle,
-							border: `1px solid ${on ? colors.primary : colors.border}`,
-							position: 'relative',
-							'&::after': {
-								content: '""',
-								position: 'absolute',
-								top: 2,
-								left: on ? 18 : 2,
-								width: 14,
-								height: 14,
-								borderRadius: 999,
-								background: colors.surface,
-							},
-						}}
-					/>
-					{on ? 'On' : 'Off'}
-				</span>
-			</div>
-			{on ? (
-				<p css={mutedCss}>
-					Runs on {context.name} that have the command grant can run any shell
-					command as{' '}
-					{context.isOperator ? 'your' : `@${context.operator.handle}'s`} user
-					account on that machine, with no approval per command. Every command
-					is recorded in the audit log below.{' '}
-					{canRun
-						? 'You have the command grant here.'
-						: 'You do not have the command grant here.'}
-				</p>
-			) : (
-				<p css={mutedCss}>
-					Runs on {context.name} cannot run shell commands.
-					{context.isOperator ? (
-						<>
-							{' '}
-							Only the machine can turn them on: run{' '}
-							<code>
-								kody context commands on --context {context.name}
-							</code>{' '}
-							there, or choose Machine › Allow commands in the Kody desktop app.
-						</>
-					) : null}
-				</p>
-			)}
-			{error ? (
-				<AccountManagementMessage tone="error">
-					{error}
-				</AccountManagementMessage>
-			) : null}
-			{on && canTurnOff ? (
-				confirming ? (
-					<div
-						css={{
-							display: 'flex',
-							flexWrap: 'wrap',
-							gap: spacing.sm,
-							alignItems: 'center',
-						}}
+		<AccountManagementPanel
+			title="Host commands"
+			headingId="context-commands-title"
+			actions={
+				<Inline gap="sm" align="center">
+					<Badge
+						tone={on ? 'accent' : 'neutral'}
+						data-testid="context-commands-state"
 					>
+						{on ? 'On' : 'Off'}
+					</Badge>
+					{on && canTurnOff && !confirming ? (
+						<Button
+							type="button"
+							variant="ghost"
+							size="sm"
+							onClick={() => setConfirming(true)}
+							data-testid="context-commands-off"
+						>
+							Turn off
+						</Button>
+					) : null}
+				</Inline>
+			}
+		>
+			<Stack gap="sm" data-testid="context-commands">
+				{on ? (
+					<p css={smallMutedCss}>
+						Runs with the command grant can run any shell command as{' '}
+						{context.isOperator ? 'your' : `@${context.operator.handle}'s`}{' '}
+						account on this machine, with no approval per command. Every command
+						is recorded in Activity.{' '}
+						{canRun
+							? 'You have the command grant here.'
+							: 'You do not have the command grant here.'}
+					</p>
+				) : (
+					<p css={smallMutedCss}>
+						Runs here cannot run shell commands.
+						{context.isOperator ? (
+							<>
+								{' '}
+								Only the machine can turn them on: run{' '}
+								<code>
+									kody context commands on --context {context.name}
+								</code>{' '}
+								there, or choose Machine, then Allow commands in the Kody
+								desktop app.
+							</>
+						) : null}
+					</p>
+				)}
+				{error ? (
+					<AccountManagementMessage tone="error">
+						{error}
+					</AccountManagementMessage>
+				) : null}
+				{on && canTurnOff && confirming ? (
+					<Inline gap="sm" align="center">
 						<span>
 							Turn off commands? Background commands stop right away. Turning
 							them back on needs the machine.
@@ -989,7 +1033,7 @@ function CommandsPanel(props: {
 						<Button
 							type="button"
 							variant="danger"
-							css={target}
+							size="sm"
 							disabled={busy}
 							onClick={() => void turnOff()}
 							data-testid="context-commands-off-confirm"
@@ -999,28 +1043,16 @@ function CommandsPanel(props: {
 						<Button
 							type="button"
 							variant="secondary"
-							css={target}
+							size="sm"
 							disabled={busy}
 							onClick={() => setConfirming(false)}
 						>
 							Cancel
 						</Button>
-					</div>
-				) : (
-					<div>
-						<Button
-							type="button"
-							variant="danger"
-							css={target}
-							onClick={() => setConfirming(true)}
-							data-testid="context-commands-off"
-						>
-							Turn off commands
-						</Button>
-					</div>
-				)
-			) : null}
-		</section>
+					</Inline>
+				) : null}
+			</Stack>
+		</AccountManagementPanel>
 	)
 }
 
@@ -1139,18 +1171,13 @@ function OptInControls(props: {
 									? 'This also removes it from your chain.'
 									: 'Your runs stop using it.'}
 							</span>
-							<Button
-								type="button"
-								variant="danger"
-								css={target}
-								onClick={optOut}
-							>
+							<Button type="button" variant="danger" size="sm" onClick={optOut}>
 								Confirm leave
 							</Button>
 							<Button
 								type="button"
 								variant="secondary"
-								css={target}
+								size="sm"
 								onClick={() => setConfirmLeave(false)}
 							>
 								Cancel
@@ -1160,7 +1187,7 @@ function OptInControls(props: {
 						<Button
 							type="button"
 							variant="secondary"
-							css={target}
+							size="sm"
 							onClick={() => (inChain ? setConfirmLeave(true) : optOut())}
 						>
 							Leave
@@ -1177,7 +1204,7 @@ function OptInControls(props: {
 						type="button"
 						data-testid="context-opt-in"
 						variant="primary"
-						css={target}
+						size="sm"
 						onClick={() => {
 							setAddToChain(false)
 							setError(null)
@@ -1217,12 +1244,15 @@ function OptInControls(props: {
 	)
 }
 
+const rosterPreviewCount = 12
+
 function AccessRosterPanel(props: {
 	roster: NonNullable<
 		NonNullable<ExecutionContextListItem['sharing']>['accessRoster']
 	>
 }) {
 	const { roster } = props
+	const [showAllNoAccess, setShowAllNoAccess] = useState(false)
 	return (
 		<div
 			data-testid="context-access-roster"
@@ -1234,13 +1264,13 @@ function AccessRosterPanel(props: {
 			<ul
 				css={{
 					margin: 0,
-					paddingLeft: '1.2rem',
+					paddingLeft: spacing.md,
 					display: 'grid',
 					gap: spacing.xs,
 				}}
 			>
 				<li>
-					Machine operator @{roster.operator.handle} —{' '}
+					Machine operator @{roster.operator.handle}:{' '}
 					{accessBitsLabel(roster.operator)}
 				</li>
 				{roster.people.map((person) => (
@@ -1248,14 +1278,14 @@ function AccessRosterPanel(props: {
 						@{person.handle}
 						{person.outside ? ' (outside collaborator)' : ''}
 						{person.source === 'all_members'
-							? ` — everyone in @${roster.orgSlug}`
-							: ''}{' '}
-						— {accessBitsLabel(person)}
+							? ` (everyone in @${roster.orgSlug})`
+							: ''}
+						: {accessBitsLabel(person)}
 					</li>
 				))}
 				{roster.teams.map((team) => (
 					<li key={`team:${team.grantId}`}>
-						Team {team.name ?? team.slug} — {accessBitsLabel(team)}
+						Team {team.name ?? team.slug}: {accessBitsLabel(team)}
 					</li>
 				))}
 			</ul>
@@ -1267,15 +1297,29 @@ function AccessRosterPanel(props: {
 					<ul
 						css={{
 							margin: 0,
-							paddingLeft: '1.2rem',
+							paddingLeft: spacing.md,
 							display: 'grid',
 							gap: spacing.xs,
 						}}
 					>
-						{roster.noAccess.map((member) => (
+						{(showAllNoAccess
+							? roster.noAccess
+							: roster.noAccess.slice(0, rosterPreviewCount)
+						).map((member) => (
 							<li key={member.handle}>@{member.handle}</li>
 						))}
 					</ul>
+					{!showAllNoAccess && roster.noAccess.length > rosterPreviewCount ? (
+						<Button
+							type="button"
+							variant="ghost"
+							size="xs"
+							css={{ justifySelf: 'start' }}
+							onClick={() => setShowAllNoAccess(true)}
+						>
+							Show all ({roster.noAccess.length})
+						</Button>
+					) : null}
 				</>
 			) : (
 				<p css={mutedCss}>
@@ -1387,10 +1431,10 @@ function SharingPanel(props: {
 			aria-labelledby="context-sharing-title"
 			data-testid="context-sharing"
 		>
-			<h3 id="context-sharing-title" css={{ margin: 0 }}>
-				Sharing
+			<h3 id="context-sharing-title" css={subheadingCss}>
+				Who can use it
 			</h3>
-			<p css={mutedCss}>{sharingSummary(sharing, props.orgSlug)}</p>
+			<p css={smallMutedCss}>{sharingSummary(sharing, props.orgSlug)}</p>
 			{sharing.accessRoster ? (
 				<AccessRosterPanel roster={sharing.accessRoster} />
 			) : null}
@@ -1410,7 +1454,7 @@ function SharingPanel(props: {
 							<Button
 								type="button"
 								variant="danger"
-								css={target}
+								size="sm"
 								onClick={() => void stopSharingWithEveryone()}
 							>
 								Stop sharing
@@ -1418,7 +1462,7 @@ function SharingPanel(props: {
 							<Button
 								type="button"
 								variant="secondary"
-								css={target}
+								size="sm"
 								onClick={() => setConfirmRemove(null)}
 							>
 								Cancel
@@ -1427,8 +1471,8 @@ function SharingPanel(props: {
 					) : (
 						<Button
 							type="button"
-							variant="secondary"
-							css={target}
+							variant="ghost"
+							size="xs"
 							onClick={() => setConfirmRemove(allMembersKey)}
 						>
 							Remove
@@ -1440,7 +1484,7 @@ function SharingPanel(props: {
 				<ul
 					css={{
 						margin: 0,
-						paddingLeft: '1.2rem',
+						paddingLeft: spacing.md,
 						display: 'grid',
 						gap: spacing.xs,
 					}}
@@ -1457,7 +1501,7 @@ function SharingPanel(props: {
 									<Button
 										type="button"
 										variant="danger"
-										css={target}
+										size="sm"
 										onClick={() => void remove(grant.grantId)}
 									>
 										Stop sharing
@@ -1465,7 +1509,7 @@ function SharingPanel(props: {
 									<Button
 										type="button"
 										variant="secondary"
-										css={target}
+										size="sm"
 										onClick={() => setConfirmRemove(null)}
 									>
 										Cancel
@@ -1474,8 +1518,8 @@ function SharingPanel(props: {
 							) : (
 								<Button
 									type="button"
-									variant="secondary"
-									css={target}
+									variant="ghost"
+									size="xs"
 									onClick={() => setConfirmRemove(grant.grantId)}
 								>
 									Remove
@@ -1486,97 +1530,99 @@ function SharingPanel(props: {
 				</ul>
 			) : null}
 			{canAdd ? (
-				<form
-					css={{ display: 'grid', gap: spacing.sm }}
-					onSubmit={(event) => {
-						event.preventDefault()
-						void share()
-					}}
-				>
-					{copy.paragraphs.map((paragraph) => (
-						<p key={paragraph} css={{ margin: 0 }}>
-							{paragraph}
-						</p>
-					))}
-					{copy.lan ? <p css={{ margin: 0 }}>{copy.lan}</p> : null}
-					{sharing.grants.length === 0 ? (
-						<p css={mutedCss}>{copy.firstShareRuntimeNote}</p>
-					) : null}
-					<p css={mutedCss}>{copy.noInviteLinksNote}</p>
-					<div
-						css={{
-							display: 'flex',
-							flexWrap: 'wrap',
-							gap: spacing.sm,
-							alignItems: 'end',
+				<details css={accountDisclosureCss} data-testid="context-share-form">
+					<summary>Share {context.name}</summary>
+					<form
+						css={{ display: 'grid', gap: spacing.sm }}
+						onSubmit={(event) => {
+							event.preventDefault()
+							void share()
 						}}
 					>
-						<label css={{ display: 'grid', gap: 2 }}>
-							Share with
-							<Select
-								value={kind}
-								css={[target, selectCss]}
-								onChange={(event) => setKind(event.target.value as typeof kind)}
-							>
-								<option value="user">A person</option>
-								<option value="team">A team</option>
-								<option value="org">Everyone in @{props.orgSlug}</option>
-							</Select>
-						</label>
-						{kind === 'org' ? null : (
+						{copy.paragraphs.map((paragraph) => (
+							<p key={paragraph} css={{ margin: 0 }}>
+								{paragraph}
+							</p>
+						))}
+						{copy.lan ? <p css={{ margin: 0 }}>{copy.lan}</p> : null}
+						{sharing.grants.length === 0 ? (
+							<p css={mutedCss}>{copy.firstShareRuntimeNote}</p>
+						) : null}
+						<p css={mutedCss}>{copy.noInviteLinksNote}</p>
+						<div
+							css={{
+								display: 'flex',
+								flexWrap: 'wrap',
+								gap: spacing.sm,
+								alignItems: 'end',
+							}}
+						>
 							<label css={{ display: 'grid', gap: 2 }}>
-								{kind === 'user' ? 'Username' : 'Team slug'}
-								<Input
-									value={value}
-									required
-									css={target}
-									onChange={(event) => setValue(event.target.value)}
-								/>
+								Share with
+								<Select
+									value={kind}
+									css={[target, selectCss]}
+									onChange={(event) =>
+										setKind(event.target.value as typeof kind)
+									}
+								>
+									<option value="user">A person</option>
+									<option value="team">A team</option>
+									<option value="org">Everyone in @{props.orgSlug}</option>
+								</Select>
 							</label>
-						)}
-						<label css={{ display: 'grid', gap: 2 }}>
-							Access
-							<Select
-								value={preset}
-								css={[target, selectCss]}
-								onChange={(event) =>
-									setPreset(event.target.value as ExecutionContextPreset)
-								}
+							{kind === 'org' ? null : (
+								<label css={{ display: 'grid', gap: 2 }}>
+									{kind === 'user' ? 'Username' : 'Team slug'}
+									<Input
+										value={value}
+										required
+										css={target}
+										onChange={(event) => setValue(event.target.value)}
+									/>
+								</label>
+							)}
+							<label css={{ display: 'grid', gap: 2 }}>
+								Access
+								<Select
+									value={preset}
+									css={[target, selectCss]}
+									onChange={(event) =>
+										setPreset(event.target.value as ExecutionContextPreset)
+									}
+								>
+									{(['use', 'contribute', 'manage'] as const).map((item) => (
+										<option key={item} value={item}>
+											{presetLabels[item]}
+										</option>
+									))}
+								</Select>
+							</label>
+							<Button type="submit" variant="primary" size="sm" disabled={busy}>
+								{excessWarning === `${kind}:${value}`
+									? 'Share anyway'
+									: 'Share'}
+							</Button>
+						</div>
+						{excessWarning === `${kind}:${value}` ? (
+							<p
+								role="alert"
+								data-testid="context-share-excess-warning"
+								css={{ margin: 0 }}
 							>
-								{(['use', 'contribute', 'manage'] as const).map((item) => (
-									<option key={item} value={item}>
-										{presetLabels[item]}
-									</option>
-								))}
-							</Select>
-						</label>
-						<Button
-							type="submit"
-							variant="primary"
-							css={target}
-							disabled={busy}
-						>
-							{excessWarning === `${kind}:${value}` ? 'Share anyway' : 'Share'}
-						</Button>
-					</div>
-					{excessWarning === `${kind}:${value}` ? (
-						<p
-							role="alert"
-							data-testid="context-share-excess-warning"
-							css={{ margin: 0 }}
-						>
-							{context.name} is logged in as an account that can do things{' '}
-							{kind === 'team' ? 'some members of this team' : 'this person'}{' '}
-							can't do with their own access. Their runs still use only their
-							own access, but anyone with host access on the machine acts with
-							its login. See the{' '}
-							<a href="/docs/execution-contexts#shared-box-best-practices">
-								shared-box best practices
-							</a>
-							.
-						</p>
-					) : null}
-				</form>
+								{context.name} is logged in as an account that can do things{' '}
+								{kind === 'team' ? 'some members of this team' : 'this person'}{' '}
+								can't do with their own access. Their runs still use only their
+								own access, but anyone with host access on the machine acts with
+								its login. See the{' '}
+								<a href="/docs/execution-contexts#shared-box-best-practices">
+									shared-box best practices
+								</a>
+								.
+							</p>
+						) : null}
+					</form>
+				</details>
 			) : (
 				<p css={mutedCss}>{copy.ownerWithoutManageNote}</p>
 			)}
@@ -1587,6 +1633,11 @@ function SharingPanel(props: {
 type MachineAccessSubjectKind = 'user' | 'team' | 'org' | 'profile'
 
 const machineAccessKinds = ['shell', 'command', 'lan', 'fs'] as const
+
+function formatNameList(names: Array<string>, max = 5) {
+	if (names.length <= max) return names.join(', ')
+	return `${names.slice(0, max).join(', ')} and ${names.length - max} more`
+}
 
 function MachineAccessPanel(props: {
 	orgSlug: string
@@ -1617,8 +1668,8 @@ function MachineAccessPanel(props: {
 			aria-labelledby="context-machine-access-title"
 			data-testid="context-machine-access"
 		>
-			<h3 id="context-machine-access-title" css={{ margin: 0 }}>
-				Machine access
+			<h3 id="context-machine-access-title" css={subheadingCss}>
+				What runs may do on the machine
 			</h3>
 			<p css={mutedCss}>
 				{access.canGrant
@@ -1644,7 +1695,9 @@ function MachineAccessPanel(props: {
 				if (entries.length === 0) return null
 				return (
 					<div key={kind} css={{ display: 'grid', gap: spacing.sm }}>
-						<h4 css={{ margin: 0 }}>{machineAccessKindLabels[kind]}</h4>
+						<h4 css={{ margin: 0, fontSize: typography.fontSize.sm }}>
+							{machineAccessKindLabels[kind]}
+						</h4>
 						{kind === 'shell' ? (
 							<p css={mutedCss}>
 								Any command, as the machine's user. It is for the operator's
@@ -1687,11 +1740,16 @@ function MachineAccessPanel(props: {
 										<span css={mutedCss}>{entry.description}</span>
 									) : null}
 									{entry.allowedPackages?.length ? (
-										<span css={mutedCss}>
-											Only these packages may use it:{' '}
-											{entry.allowedPackages
+										<span
+											css={mutedCss}
+											title={entry.allowedPackages
 												.map((item) => item.name)
 												.join(', ')}
+										>
+											Only these packages may use it:{' '}
+											{formatNameList(
+												entry.allowedPackages.map((item) => item.name),
+											)}
 										</span>
 									) : null}
 									{!entry.shareable ? null : entry.grants.length === 0 ? (
@@ -1700,7 +1758,7 @@ function MachineAccessPanel(props: {
 										<ul
 											css={{
 												margin: 0,
-												paddingLeft: '1.2rem',
+												paddingLeft: spacing.md,
 												display: 'grid',
 												gap: spacing.xs,
 											}}
@@ -1722,7 +1780,7 @@ function MachineAccessPanel(props: {
 																<Button
 																	type="button"
 																	variant="danger"
-																	css={target}
+																	size="sm"
 																	onClick={() => void remove(grant.grantId)}
 																>
 																	Take back
@@ -1730,7 +1788,7 @@ function MachineAccessPanel(props: {
 																<Button
 																	type="button"
 																	variant="secondary"
-																	css={target}
+																	size="sm"
 																	onClick={() => setConfirmRemove(null)}
 																>
 																	Cancel
@@ -1740,7 +1798,7 @@ function MachineAccessPanel(props: {
 															<Button
 																type="button"
 																variant="secondary"
-																css={target}
+																size="sm"
 																aria-label={`Remove ${label} from ${entry.name}`}
 																onClick={() => setConfirmRemove(grant.grantId)}
 															>
@@ -1881,7 +1939,7 @@ function MachineAccessGrantForm(props: {
 						/>
 					</label>
 				)}
-				<Button type="submit" variant="secondary" css={target} disabled={busy}>
+				<Button type="submit" variant="secondary" size="sm" disabled={busy}>
 					Give access
 				</Button>
 			</div>
@@ -1976,7 +2034,7 @@ function RunHistory(props: {
 			aria-labelledby="context-runs-title"
 			data-testid="context-runs"
 		>
-			<h3 id="context-runs-title" css={{ margin: 0 }}>
+			<h3 id="context-runs-title" css={subheadingCss}>
 				Runs
 			</h3>
 			{manager ? (
@@ -2092,7 +2150,7 @@ function RunHistory(props: {
 					<Button
 						type="button"
 						variant="secondary"
-						css={target}
+						size="sm"
 						onClick={() =>
 							setCursors([...cursors, last.nextCursor ?? undefined])
 						}
@@ -2121,7 +2179,7 @@ function RunCancelControl(props: {
 				<Button
 					type="button"
 					variant="secondary"
-					css={target}
+					size="sm"
 					onClick={props.onConfirm}
 				>
 					Stop run
@@ -2129,7 +2187,7 @@ function RunCancelControl(props: {
 				<Button
 					type="button"
 					variant="secondary"
-					css={target}
+					size="sm"
 					onClick={props.onKeep}
 				>
 					Keep running
@@ -2141,7 +2199,7 @@ function RunCancelControl(props: {
 		<Button
 			type="button"
 			variant="secondary"
-			css={target}
+			size="sm"
 			aria-label={`Cancel run ${props.runId}`}
 			onClick={props.onAsk}
 		>
@@ -2189,7 +2247,7 @@ function AuditLog(props: {
 			aria-labelledby="context-audit-title"
 			data-testid="context-audit"
 		>
-			<h3 id="context-audit-title" css={{ margin: 0 }}>
+			<h3 id="context-audit-title" css={subheadingCss}>
 				Audit log
 			</h3>
 			{failed?.error === 'not_granted' ? (
@@ -2207,7 +2265,7 @@ function AuditLog(props: {
 				<ul
 					css={{
 						margin: 0,
-						paddingLeft: '1.2rem',
+						paddingLeft: spacing.md,
 						display: 'grid',
 						gap: spacing.xs,
 					}}
@@ -2234,7 +2292,7 @@ function AuditLog(props: {
 					<Button
 						type="button"
 						variant="secondary"
-						css={target}
+						size="sm"
 						onClick={() =>
 							setCursors([...cursors, last.nextCursor ?? undefined])
 						}
@@ -2246,19 +2304,6 @@ function AuditLog(props: {
 		</section>
 	)
 }
-
-const outdatedCss = css({
-	display: 'block',
-	marginTop: spacing.xs,
-	color: colors.warningText,
-	fontWeight: 600,
-})
-
-const hintCss = css({
-	display: 'block',
-	marginTop: spacing.xs,
-	color: colors.textMuted,
-})
 
 function ContextOptInForm(props: {
 	copy: ReturnType<typeof optInCopy>
@@ -2304,7 +2349,7 @@ function ContextOptInForm(props: {
 				<Button
 					type="button"
 					variant="secondary"
-					css={target}
+					size="sm"
 					onClick={props.onCancel}
 				>
 					Cancel
@@ -2312,7 +2357,7 @@ function ContextOptInForm(props: {
 				<Button
 					type="button"
 					variant="primary"
-					css={target}
+					size="sm"
 					disabled={props.busy}
 					onClick={props.onConfirm}
 				>

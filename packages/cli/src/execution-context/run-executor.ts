@@ -2,6 +2,10 @@ import type {
 	EcpGrant,
 	EcpRunRequestBody,
 } from '@kody-internal/shared/execution-context-protocol/index.ts'
+import {
+	defaultExecutionResponseLimitBytes,
+	limitExecutionContextRunResult,
+} from '@kody-internal/shared/execution-result-limit.ts'
 import { egressPolicyFromGrant, type LocalLanRule } from '../local-egress.js'
 import type { EffectiveFs } from './fs-access.js'
 import type { HostCommands } from './host-commands.js'
@@ -107,11 +111,7 @@ export async function runContextRun(input: {
 			? {
 					packageGraphCache: input.packageGraphCache.slot({
 						apiUrl: input.apiUrl,
-						userId: input.request.requestedBy.userId,
-						orgId: input.request.requestedBy.orgId,
-						...(input.request.conversationId
-							? { conversationId: input.request.conversationId }
-							: {}),
+						requester: `${input.request.requestedBy.orgId}:${input.request.requestedBy.userId}`,
 						code: source.code,
 					}),
 				}
@@ -120,17 +120,28 @@ export async function runContextRun(input: {
 			timing = value
 		},
 	})
-	return {
-		isError: result.isError === true,
-		content: Array.isArray(result.content) ? result.content : [],
-		...(result.structuredContent && typeof result.structuredContent === 'object'
-			? {
-					structuredContent: result.structuredContent as Record<
-						string,
-						unknown
-					>,
-				}
-			: {}),
-		...(timing ? { timing } : {}),
-	}
+	const responseLimitBytes = Math.min(
+		input.request.responseLimit ?? defaultExecutionResponseLimitBytes,
+		Math.max(
+			defaultExecutionResponseLimitBytes,
+			input.request.limits.maxResultBytes,
+		),
+	)
+	return limitExecutionContextRunResult(
+		{
+			isError: result.isError === true,
+			content: Array.isArray(result.content) ? result.content : [],
+			...(result.structuredContent &&
+			typeof result.structuredContent === 'object'
+				? {
+						structuredContent: result.structuredContent as Record<
+							string,
+							unknown
+						>,
+					}
+				: {}),
+			...(timing ? { timing } : {}),
+		},
+		responseLimitBytes,
+	)
 }

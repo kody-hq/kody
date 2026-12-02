@@ -120,7 +120,7 @@ export function parseAuthoredPackageJson(input: {
 	 * `authoring` (default) is write/publish: leftover `kody.app.runtime` is
 	 * rejected so kits cannot hide a removed mode. `published` is snapshot
 	 * load: the field is inert (every entry is a fetch handler) and must not
-	 * brick host-setup / packageAppFetch.
+	 * brick host-setup / appFetch.
 	 */
 	mode?: PackageManifestParseMode
 }): AuthoredPackageJson {
@@ -529,12 +529,33 @@ export type PackageWebhookHmacVerificationEntry = {
 
 export type PackageWebhookUrlSecretVerificationEntry = { type: 'url-secret' }
 
-/** The declared HMAC scheme, or null for url-secret and undeclared webhooks. */
+export type PackageWebhookOidcJwtVerificationEntry = {
+	type: 'oidc-jwt'
+	issuer: string
+	jwksUrl: string
+	audience: string
+	email?: string
+}
+
+/** The declared HMAC scheme, or null for url-secret, oidc-jwt, and undeclared webhooks. */
 export function webhookHmacVerification(
 	verification: PackageWebhookManifestEntry['verification'] | undefined,
 ): PackageWebhookHmacVerificationEntry | null {
-	if (!verification || verification.type === 'url-secret') return null
+	if (
+		!verification ||
+		verification.type === 'url-secret' ||
+		verification.type === 'oidc-jwt'
+	) {
+		return null
+	}
 	return verification
+}
+
+/** The declared OIDC JWT scheme, or null for every other webhook. */
+export function webhookOidcJwtVerification(
+	verification: PackageWebhookManifestEntry['verification'] | undefined,
+): PackageWebhookOidcJwtVerificationEntry | null {
+	return verification?.type === 'oidc-jwt' ? verification : null
 }
 
 export type PackageWebhookManifestEntry = {
@@ -547,6 +568,7 @@ export type PackageWebhookManifestEntry = {
 	verification:
 		| PackageWebhookHmacVerificationEntry
 		| PackageWebhookUrlSecretVerificationEntry
+		| PackageWebhookOidcJwtVerificationEntry
 		| null
 	replay: {
 		timestampHeader?: string
@@ -577,23 +599,33 @@ export function listPackageWebhooks(
 				? null
 				: webhook.verification.type === 'url-secret'
 					? { type: 'url-secret' as const }
-					: {
-							type: webhook.verification.type,
-							header: webhook.verification.header,
-							...(webhook.verification.secretName !== undefined
-								? { secretName: webhook.verification.secretName }
-								: {}),
-							encoding: webhook.verification.encoding,
-							...(webhook.verification.prefix !== undefined
-								? { prefix: webhook.verification.prefix }
-								: {}),
-							...(webhook.verification.signedPayload !== undefined
-								? { signedPayload: webhook.verification.signedPayload }
-								: {}),
-							...(webhook.verification.profile
-								? { profile: webhook.verification.profile }
-								: {}),
-						},
+					: webhook.verification.type === 'oidc-jwt'
+						? {
+								type: 'oidc-jwt' as const,
+								issuer: webhook.verification.issuer,
+								jwksUrl: webhook.verification.jwksUrl,
+								audience: webhook.verification.audience,
+								...(webhook.verification.email !== undefined
+									? { email: webhook.verification.email }
+									: {}),
+							}
+						: {
+								type: webhook.verification.type,
+								header: webhook.verification.header,
+								...(webhook.verification.secretName !== undefined
+									? { secretName: webhook.verification.secretName }
+									: {}),
+								encoding: webhook.verification.encoding,
+								...(webhook.verification.prefix !== undefined
+									? { prefix: webhook.verification.prefix }
+									: {}),
+								...(webhook.verification.signedPayload !== undefined
+									? { signedPayload: webhook.verification.signedPayload }
+									: {}),
+								...(webhook.verification.profile
+									? { profile: webhook.verification.profile }
+									: {}),
+							},
 			replay: webhook.replay
 				? {
 						...(webhook.replay.timestampHeader !== undefined
@@ -1913,13 +1945,16 @@ export function buildPackageSearchDocument(
 			webhook.rateLimitPerMinute !== webhookDefaultRateLimitPerMinute
 				? `rate:${webhook.rateLimitPerMinute}`
 				: '',
-			webhook.verification?.type === 'url-secret'
-				? 'verify:url-secret'
+			webhook.verification?.type === 'url-secret' ||
+			webhook.verification?.type === 'oidc-jwt'
+				? `verify:${webhook.verification.type}`
 				: webhook.verification
 					? `verify:${webhook.verification.header}`
 					: '',
-			webhook.verification?.type !== 'url-secret' &&
-			webhook.verification?.signedPayload
+			webhook.verification &&
+			webhook.verification.type !== 'url-secret' &&
+			webhook.verification.type !== 'oidc-jwt' &&
+			webhook.verification.signedPayload
 				? `signed:${webhook.verification.signedPayload}`
 				: '',
 			webhook.replay?.timestampHeader

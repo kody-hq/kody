@@ -37,6 +37,14 @@ export type FeatureFlagSuccessMetric = {
 	goal: 'increase' | 'decrease'
 	/** One human sentence stating the hypothesis behind the flag. */
 	hypothesis: string
+	/**
+	 * Optional numeric target in the same units as the admin comparison measure:
+	 * `event_count` is per-user events in the readout window, `error_rate` is a
+	 * 0-1 rate, `avg_duration_ms` is milliseconds. When set, the admin table and
+	 * editor show progress of the fair on cohort toward this target. When
+	 * omitted, they fall back to on vs off.
+	 */
+	target?: number
 }
 
 /**
@@ -103,6 +111,17 @@ export const featureFlagDefinitions = [
 		},
 	},
 	{
+		key: 'd1-replica-reads',
+		removeWhen:
+			'Factory plan plan_b06be7edb75a49ef ships replica reads to everyone or drops them; delete the flag and its rollout read.',
+		reviewBy: '2027-02-01',
+		defaultEnabled: false,
+		description:
+			'Read-only requests read the app database from the nearest D1 read replica: plain page GET and HEAD loads, GET server functions, POST server functions marked read-only, and read-only /mcp calls (search, tools/list) on the stateless lane. Writes, and every other request, read the primary. Only the global switch and rollout percent apply (audience and per-user or per-org overrides are ignored), and a change takes up to 30 seconds to reach every Worker instance.',
+		// Intentionally no successMetric: judged by the d1 Server-Timing
+		// fields per region, which no usage event stream records.
+	},
+	{
 		key: 'demo-indicator',
 		reviewBy: '2027-05-19',
 		defaultEnabled: false,
@@ -113,20 +132,15 @@ export const featureFlagDefinitions = [
 		// admin notice), not to move a product metric.
 	},
 	{
-		key: 'profiles',
-		removeWhen: 'Profiles graduate (ADR 0092); delete the flag and gate sites.',
-		reviewBy: '2027-02-01',
+		key: 'package-wasm-modules',
+		removeWhen:
+			'Direct WebAssembly imports in packages ship to every org; delete the flag and the publish gate.',
+		reviewBy: '2027-03-01',
 		defaultEnabled: false,
-		defaultAudience: 'experiments_opt_in',
 		description:
-			'Profiles (ADR 0092): scoped identities a person creates for agents and bots, with snapshot grants capped by the parent chain, shorten-only expiry, and terminal revoke. Off by default; experimenters opt in at /account/experiments. Delete the flag and gate sites when profiles graduate.',
-		successMetric: {
-			eventType: 'execute',
-			measure: 'event_count',
-			goal: 'increase',
-			hypothesis:
-				'Experimenters who create profiles give their agents narrower identities and keep executing through them.',
-		},
+			'Lets packages owned by an org publish `.wasm` imports (server bundles). Enable per org with an org override on the owning org; readers in every Worker hydrate stored Wasm, so turning it off never strands a published package.',
+		// Intentionally no successMetric yet: the production probe decides
+		// whether the flag widens past the first org.
 	},
 	{
 		key: 'mcp-events-extension',
@@ -212,17 +226,36 @@ export const featureFlagDefinitions = [
 		// metric; the readout is the codemod rescan and credential_need_undeclared errors.
 	},
 	{
-		key: 'credential-allowed-packages-safety-window',
+		key: 'desktop-install-package-apps',
 		removeWhen:
-			'The issue #4129 30-day safety window has closed; delete the flag and gate sites.',
-		reviewBy: '2026-12-01',
-		defaultEnabled: true,
+			'Installing package apps as desktop apps is on for everyone, or we drop it; delete the flag and every gate site.',
+		reviewBy: '2027-02-25',
+		defaultEnabled: false,
 		description:
-			"Global switch (audience and rollout are ignored) for the issue #4129 30-day safety window before allowed-packages enforcement cutover. While on and inside the window, nothing is refused for a self-authored or adopted package that a user credential's non-empty allowed-packages list leaves out. The use is allowed with a log line (credential_allowed_packages_safety_window_allow) and keeps its would-block marker; the allowed-packages list is never written, so an owner's removal sticks. The owner is never notified. From cutover the rule is strict whether or not this flag is on. Delete the flag and gate sites once the window has closed.",
-		// Intentionally no successMetric: a credential authority boundary, not
-		// a product experiment; the readout is the safety_window_allow log lines and would-block markers.
+			'Install package apps as desktop apps: the Install control on package pages and hosted apps, per-app windows and OS launchers in the Kody desktop shell, kody://app links, and the permissioned app desktop bridge. Off by default; dogfood with org overrides. Anonymous visitors always see it off. When off, Install is hidden, kody://app install links are ignored, and installed app windows get no desktop bridge.',
+		// Intentionally no successMetric yet: no usage event records installs.
+		// Add one when install is instrumented.
+	},
+	{
+		key: 'search-confident-match-detail',
+		removeWhen:
+			'search_followup_entity_lookups per session drops with the flag on and marked items stay correct; make exact-match detail always on and delete the flag.',
+		reviewBy: '2027-01-31',
+		defaultEnabled: false,
+		description:
+			'In the Jev call ranked search already makes, every item Jev judges very likely exactly what was searched for (its own score and confidence, any entity kind) is marked, and the response includes the full search({ entity }) detail for each marked item. When Jev skips, nothing is marked. Results and ranking do not change. Off by default (no inlined detail); dogfood with org overrides.',
+		successMetric: {
+			eventType: 'search_followup_entity_lookup',
+			measure: 'event_count',
+			goal: 'decrease',
+			hypothesis:
+				'Including full detail for Jev-marked exact matches means fewer follow-up search({ entity }) calls per session without worse results.',
+		},
 	},
 ] as const satisfies ReadonlyArray<FeatureFlagDefinition>
+
+export const searchConfidentMatchDetailFlagKey =
+	'search-confident-match-detail' satisfies FeatureFlagKey
 
 export type FeatureFlagKey = (typeof featureFlagDefinitions)[number]['key']
 
@@ -237,15 +270,12 @@ export const repoPushQueueFlagKey = 'repo-push-queue' satisfies FeatureFlagKey
 export const executionContextsFlagKey =
 	'execution-contexts' satisfies FeatureFlagKey
 
-export const profilesFlagKey = 'profiles' satisfies FeatureFlagKey
-
 export const publishOffloadFlagKey = 'publish-offload' satisfies FeatureFlagKey
+export const packageWasmModulesFlagKey =
+	'package-wasm-modules' satisfies FeatureFlagKey
 
 export const credentialNeedEnforcementFlagKey =
 	'credential-need-enforcement' satisfies FeatureFlagKey
-
-export const credentialAllowedPackagesSafetyWindowFlagKey =
-	'credential-allowed-packages-safety-window' satisfies FeatureFlagKey
 
 export const featureFlagKeys: ReadonlyArray<FeatureFlagKey> =
 	featureFlagDefinitions.map((definition) => definition.key)

@@ -1,6 +1,7 @@
 import { vi } from 'vitest'
 import type { Workspace } from '@cloudflare/shell'
 import type isomorphicGit from 'isomorphic-git'
+import { packageAppProfileIsCurrent } from '#worker/package-runtime/package-app-authority.ts'
 import type * as publishedBundleArtifactsModule from '#worker/package-runtime/published-bundle-artifacts.ts'
 import type * as publishedRuntimeArtifactsModule from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type * as savedPackageRepoModule from '#worker/package-registry/repo.ts'
@@ -145,7 +146,9 @@ export const repoSessionMockModule = (() => {
 		rawCommit: vi.fn<typeof isomorphicGit.commit>(
 			async () => 'commit-orphan-root',
 		),
-		rawPull: vi.fn<typeof isomorphicGit.pull>(async () => undefined),
+		rawFetch: vi.fn<typeof isomorphicGit.fetch>(),
+		rawMerge: vi.fn<typeof isomorphicGit.merge>(),
+		rawCheckout: vi.fn<typeof isomorphicGit.checkout>(async () => undefined),
 		rawResolveRef: vi.fn<typeof isomorphicGit.resolveRef>(
 			async () => gitState.headCommit,
 		),
@@ -194,6 +197,15 @@ export const repoSessionMockModule = (() => {
 				..._args: Parameters<typeof entitySourcesModule.updateEntitySource>
 			) => undefined,
 		),
+		claimEntitySourcePublishAttempt: vi.fn<
+			typeof entitySourcesModule.claimEntitySourcePublishAttempt
+		>(async () => 1),
+		moveEntitySourcePublishedCommit: vi.fn<
+			typeof entitySourcesModule.moveEntitySourcePublishedCommit
+		>(async () => true),
+		revertEntitySourcePublishedCommitTo: vi.fn<
+			typeof entitySourcesModule.revertEntitySourcePublishedCommitTo
+		>(async () => true),
 		markEntitySourcePendingExternalReconcile: vi.fn<
 			typeof entitySourcesModule.markEntitySourcePendingExternalReconcile
 		>(async () => true),
@@ -339,6 +351,9 @@ export function restoreRepoSessionMockBaseline() {
 		mocks.storagePut,
 		mocks.updateRepoSession,
 		mocks.updateEntitySource,
+		mocks.claimEntitySourcePublishAttempt,
+		mocks.moveEntitySourcePublishedCommit,
+		mocks.revertEntitySourcePublishedCommitTo,
 		mocks.resolveArtifactDefaultBranchHead,
 		mocks.resolveArtifactSourceHead,
 		mocks.listArtifactServerRefs,
@@ -354,7 +369,9 @@ export function restoreRepoSessionMockBaseline() {
 		mocks.getSavedPackageById,
 		mocks.rawPush,
 		mocks.rawCommit,
-		mocks.rawPull,
+		mocks.rawFetch,
+		mocks.rawMerge,
+		mocks.rawCheckout,
 		mocks.rawResolveRef,
 		mocks.rawWriteRef,
 		mocks.workspaceExists,
@@ -369,6 +386,9 @@ export function restoreRepoSessionMockBaseline() {
 	mocks.deleteStorageBucketInventory.mockClear()
 	mocks.storageBucketInventoryExists.mockClear()
 	mocks.storageBucketInventoryExists.mockResolvedValue(false)
+	mocks.claimEntitySourcePublishAttempt.mockResolvedValue(1)
+	mocks.moveEntitySourcePublishedCommit.mockResolvedValue(true)
+	mocks.revertEntitySourcePublishedCommitTo.mockResolvedValue(true)
 	mocks.isPublishedPackageArtifactBuiltForCommit.mockResolvedValue(false)
 	mocks.loadPublishedBundleArtifactsForPackageTargets.mockResolvedValue(
 		new Map(),
@@ -386,6 +406,15 @@ export function restoreRepoSessionMockBaseline() {
 		createExternalClone(gitState.headCommit),
 	)
 	mocks.rawResolveRef.mockImplementation(async () => gitState.headCommit)
+	mocks.rawFetch.mockImplementation(async () => ({
+		defaultBranch: 'refs/heads/main',
+		fetchHead: 'commit-source-head',
+		fetchHeadDescription: "branch 'main' of origin",
+	}))
+	mocks.rawMerge.mockImplementation(async () => ({
+		oid: 'commit-merged',
+		mergeCommit: true,
+	}))
 	mocks.rawCommit.mockImplementation(async () => {
 		gitState.headCommit = 'commit-orphan-root'
 		return gitState.headCommit
@@ -607,6 +636,8 @@ export function sessionRow(overrides: Record<string, unknown> = {}) {
 
 export function setCommonSessionFixtures() {
 	restoreRepoSessionMockBaseline()
+	// Callers auto-mock package-app-authority.ts.
+	vi.mocked(packageAppProfileIsCurrent).mockResolvedValue(true)
 	repoSessionMockModule.getRepoSessionById.mockResolvedValue(sessionRow())
 	repoSessionMockModule.getEntitySourceById.mockResolvedValue({
 		id: 'source-1',

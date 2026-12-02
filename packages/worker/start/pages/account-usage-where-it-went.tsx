@@ -1,7 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
-import { surfaceCardCss } from '#universal/styles/surface.ts'
 import { whereItWentSectionId } from '#universal/org-pages.ts'
 import { useState } from 'react'
 import { AreaChart } from '../charts/area-chart.tsx'
@@ -20,6 +19,7 @@ import { formatOnCreditsMicroUsd } from '#universal/usage-presentation.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { descriptionCss } from '#universal/styles/style-primitives.ts'
 import { Input } from '../components/input.tsx'
+import { Inline, Section, Toolbar, stackCss } from '../components/layout.tsx'
 
 /**
  * "Where it went" on `/account/usage`: ranked packages + Ad hoc for this
@@ -105,12 +105,14 @@ export function WhereItWentPanel({
 			title="Where it went"
 			description={
 				breakdown.totalCreditsMicroUsd > 0
-					? `Credits past this month's include, by package. Total ${formatOnCreditsMicroUsd(breakdown.totalCreditsMicroUsd)}.`
-					: "Credits past this month's include, by package. Nothing on credits yet."
+					? `Credits beyond this month's included amount, by package. Total ${formatOnCreditsMicroUsd(breakdown.totalCreditsMicroUsd)}.`
+					: "Credits beyond this month's included amount, by package. Nothing on credits yet."
 			}
 		>
 			{rows.length === 0 ? (
-				<p css={descriptionCss}>No past-include credits this period.</p>
+				<p css={descriptionCss}>
+					No credits beyond your included amount this period.
+				</p>
 			) : (
 				<ul data-where-it-went css={listCss}>
 					{rows.map((row) => (
@@ -174,14 +176,16 @@ export function WhereItWentPanel({
 				</ul>
 			)}
 			{hiddenCount > 0 ? (
-				<button
-					type="button"
-					data-where-it-went-show-all
-					onClick={() => setShowAll(true)}
-					css={showAllCss}
-				>
-					Show all ({formatIntegerNumber(packageRows.length)} packages)
-				</button>
+				<Inline>
+					<Button
+						type="button"
+						variant="secondary"
+						data-where-it-went-show-all
+						onClick={() => setShowAll(true)}
+					>
+						Show all ({formatIntegerNumber(packageRows.length)} packages)
+					</Button>
+				</Inline>
 			) : null}
 		</AccountManagementPanel>
 	)
@@ -197,7 +201,7 @@ function AdHocConnectionList({
 			<p css={descriptionCss}>
 				Ad hoc workers started by each connection since{' '}
 				{formatDayLabel(connections.sinceDay)} (Worker compute units, inside and
-				past the include):
+				beyond your included amount):
 			</p>
 			<ul css={{ margin: 0, paddingLeft: spacing.lg }}>
 				{connections.rows.map((row) => (
@@ -237,41 +241,60 @@ function PackageVisitorsTable({
 		(currentPage + 1) * pageSize,
 	)
 	return (
-		<section data-package-visitors>
-			<h3 css={{ margin: 0, fontSize: typography.fontSize.lg }}>Visitors</h3>
-			<label css={{ display: 'grid', gap: spacing.xs }}>
-				Search visitors
-				<Input
-					type="search"
-					value={search}
-					onChange={(event) => {
-						setSearch(event.currentTarget.value)
-						setPage(0)
-					}}
-					placeholder="Search usernames"
-					data-visitors-search
-				/>
-			</label>
-			<div css={{ display: 'flex', gap: spacing.sm }}>
-				<Button
-					type="button"
-					aria-pressed={sort === 'credits'}
-					onClick={() => setSort('credits')}
-					data-visitors-sort="credits"
-					variant={sort === 'credits' ? 'primary' : 'secondary'}
-				>
-					Sort by credits
-				</Button>
-				<Button
-					type="button"
-					aria-pressed={sort === 'username'}
-					onClick={() => setSort('username')}
-					data-visitors-sort="username"
-					variant={sort === 'username' ? 'primary' : 'secondary'}
-				>
-					Sort by username
-				</Button>
-			</div>
+		<Section
+			title="Visitors"
+			headingId="package-visitors-heading"
+			data-package-visitors
+		>
+			<Toolbar
+				aria-label="Visitor search and sort"
+				search={
+					<label css={stackCss('xs')}>
+						Search visitors
+						<Input
+							type="search"
+							value={search}
+							onChange={(event) => {
+								setSearch(event.currentTarget.value)
+								setPage(0)
+							}}
+							placeholder="Search usernames"
+							data-visitors-search
+						/>
+					</label>
+				}
+				controls={
+					<>
+						<Button
+							type="button"
+							aria-pressed={sort === 'credits'}
+							onClick={() => setSort('credits')}
+							data-visitors-sort="credits"
+							variant={sort === 'credits' ? 'primary' : 'secondary'}
+						>
+							Sort by credits
+						</Button>
+						<Button
+							type="button"
+							aria-pressed={sort === 'username'}
+							onClick={() => setSort('username')}
+							data-visitors-sort="username"
+							variant={sort === 'username' ? 'primary' : 'secondary'}
+						>
+							Sort by username
+						</Button>
+					</>
+				}
+				count={
+					<span data-visitors-count>
+						Showing {formatIntegerNumber(visible.length)} of{' '}
+						{formatIntegerNumber(filtered.length)} visitors
+						{truncated
+							? ` (top ${formatIntegerNumber(rows.length)} of ${formatIntegerNumber(total)})`
+							: ''}
+					</span>
+				}
+			/>
 			{rows.some((row) => row.billedToVisitorOrg) ? (
 				<p css={descriptionCss} data-visitors-billed-elsewhere>
 					Visitors marked "their org pays" came from another organization. Their
@@ -279,13 +302,6 @@ function PackageVisitorsTable({
 					no credits here. You still pay the app's Worker compute.
 				</p>
 			) : null}
-			<p css={descriptionCss} data-visitors-count>
-				Showing {formatIntegerNumber(visible.length)} of{' '}
-				{formatIntegerNumber(filtered.length)} visitors
-				{truncated
-					? ` (top ${formatIntegerNumber(rows.length)} of ${formatIntegerNumber(total)})`
-					: ''}
-			</p>
 			<RecordTable
 				mode="none"
 				ariaLabel="Visitors"
@@ -300,9 +316,13 @@ function PackageVisitorsTable({
 				rows={visible.map((row, index) => ({
 					id: `${row.displayName}-${row.lastDay}-${index}`,
 					cells: {
-						visitor: row.billedToVisitorOrg
-							? `${row.displayName} (their org pays)`
-							: row.displayName,
+						visitor: [
+							row.displayName,
+							row.agentProfiles?.length
+								? ` (via agent ${row.agentProfiles.length === 1 ? 'profile' : 'profiles'} ${row.agentProfiles.join(', ')})`
+								: '',
+							row.billedToVisitorOrg ? ' (their org pays)' : '',
+						].join(''),
 						credits: formatOnCreditsMicroUsd(row.creditsMicroUsd),
 						meters: row.meters
 							.map(
@@ -315,7 +335,7 @@ function PackageVisitorsTable({
 				}))}
 			/>
 			{pageCount > 1 ? (
-				<div css={{ display: 'flex', gap: spacing.sm, alignItems: 'center' }}>
+				<Inline>
 					<Button
 						type="button"
 						disabled={currentPage === 0}
@@ -335,9 +355,9 @@ function PackageVisitorsTable({
 					>
 						Next
 					</Button>
-				</div>
+				</Inline>
 			) : null}
-		</section>
+		</Section>
 	)
 }
 
@@ -350,7 +370,7 @@ export function PackageCreditAttributionPanel({
 	return (
 		<AccountManagementPanel
 			title="Credits this period"
-			description="Past-include credits for this package this UTC month."
+			description="Credits beyond your included amount for this package this UTC month."
 		>
 			<p
 				data-package-credits-total
@@ -386,6 +406,7 @@ const listCss = {
 	padding: 0,
 	listStyle: 'none',
 	display: 'grid',
+	gridTemplateColumns: 'minmax(0, 1fr)',
 	gap: spacing.sm,
 }
 
@@ -425,16 +446,8 @@ const metaCss = {
 
 const expandCss = {
 	display: 'grid',
+	gridTemplateColumns: 'minmax(0, 1fr)',
 	gap: spacing.sm,
 	paddingTop: spacing.sm,
 	paddingBottom: spacing.xs,
-}
-
-const showAllCss = {
-	marginTop: spacing.sm,
-	padding: `${spacing.xs} ${spacing.md}`,
-	...surfaceCardCss,
-	color: colors.text,
-	cursor: 'pointer',
-	fontSize: typography.fontSize.sm,
 }

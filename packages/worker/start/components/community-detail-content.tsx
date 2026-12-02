@@ -1,8 +1,18 @@
 /** @jsxImportSource @emotion/react */
 /** @jsxRuntime automatic */
 import { Badge } from '../components/badge.tsx'
-import type { CSSProperties, ReactNode } from 'react'
+import {
+	useState,
+	type CSSProperties,
+	type FormEvent,
+	type ReactNode,
+} from 'react'
+import { useRouter } from '@tanstack/react-router'
 import { SiteLink } from './site-link.tsx'
+import { Button } from './button.tsx'
+import { Input, Textarea } from './input.tsx'
+import { openPackageMergeRequestFromWebsite } from '#start/server/package-mutations'
+import { routes } from '#universal/routes.ts'
 import type { PublicCommunityListing } from '#universal/community-public-types.ts'
 import { communityPackageCategoryCopy } from '#universal/community-categories.ts'
 import { buildCommunityIndexHref } from '#universal/community-search.ts'
@@ -26,7 +36,7 @@ import {
 } from './package-repo-nav.tsx'
 import { packageForksHref } from '#universal/package-forks.ts'
 import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 
 /**
  * Server-rendered package head (the `community-detail` frame): GitHub-style
@@ -64,6 +74,12 @@ export type CommunityDetailContentProps = {
 	 */
 	packageShaped?: boolean
 	iconUrl?: string | null
+	pendingChanges?: {
+		packageId: string
+		openCount: number
+		openRequests: Array<{ id: string; title: string; branch: string }>
+		branchesWithoutRequests: Array<{ branch: string; commit: string }>
+	}
 }
 
 export function CommunityDetailContent(props: CommunityDetailContentProps) {
@@ -83,6 +99,7 @@ export function CommunityDetailContent(props: CommunityDetailContentProps) {
 		hasPackage,
 		packageShaped,
 		iconUrl,
+		pendingChanges,
 		children,
 	} = props
 	const markUrl = listing?.iconUrl ?? iconUrl ?? null
@@ -127,6 +144,14 @@ export function CommunityDetailContent(props: CommunityDetailContentProps) {
 								listing.sourceAhead === true && !repoActions?.publishHref,
 						})
 					: null}
+
+				{pendingChanges ? (
+					<PendingChangesSection
+						username={username}
+						kodyId={kodyId}
+						pendingChanges={pendingChanges}
+					/>
+				) : null}
 
 				{showPlainRepoOwnerHints
 					? renderPlainRepoOwnerHints({
@@ -231,6 +256,171 @@ export function CommunityDetailContent(props: CommunityDetailContentProps) {
 	)
 }
 
+function PendingChangesSection(props: {
+	username: string
+	kodyId: string
+	pendingChanges: NonNullable<CommunityDetailContentProps['pendingChanges']>
+}) {
+	const { pendingChanges } = props
+	return (
+		<section data-testid="package-pending-changes" css={pendingChangesCss}>
+			<h2 css={pendingChangesHeadingCss}>Pending changes</h2>
+			<p data-testid="package-pending-change-count" css={{ margin: 0 }}>
+				{pendingChanges.openCount} open merge request
+				{pendingChanges.openCount === 1 ? '' : 's'}
+			</p>
+			{pendingChanges.openRequests.map((request) => (
+				<p
+					key={request.id}
+					data-testid="package-pending-change-item"
+					css={{ margin: 0 }}
+				>
+					<SiteLink
+						href={routes.communityPackageMergeRequest.href({
+							username: props.username,
+							kodyId: props.kodyId,
+							requestId: request.id,
+						})}
+					>
+						{request.title}
+					</SiteLink>{' '}
+					<code>{request.branch}</code>
+				</p>
+			))}
+			<SiteLink
+				data-testid="package-pending-changes-list-link"
+				href={routes.communityPackageMergeRequests.href({
+					username: props.username,
+					kodyId: props.kodyId,
+				})}
+			>
+				View all merge requests
+			</SiteLink>
+			{pendingChanges.branchesWithoutRequests.length > 0 ? (
+				<div css={pendingBranchesCss}>
+					<h3 css={pendingChangesHeadingCss}>Branches without a request</h3>
+					{pendingChanges.branchesWithoutRequests.map((branch) => (
+						<PendingBranchRequestForm
+							key={branch.branch}
+							packageId={pendingChanges.packageId}
+							branch={branch.branch}
+							commit={branch.commit}
+							username={props.username}
+							kodyId={props.kodyId}
+						/>
+					))}
+				</div>
+			) : null}
+		</section>
+	)
+}
+
+function PendingBranchRequestForm(props: {
+	packageId: string
+	branch: string
+	commit: string
+	username: string
+	kodyId: string
+}) {
+	const router = useRouter()
+	const [title, setTitle] = useState(`Changes from ${props.branch}`)
+	const [description, setDescription] = useState('')
+	const [busy, setBusy] = useState(false)
+	const [error, setError] = useState<string | null>(null)
+	async function open(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault()
+		setBusy(true)
+		setError(null)
+		try {
+			const request = await openPackageMergeRequestFromWebsite({
+				data: {
+					packageId: props.packageId,
+					branch: props.branch,
+					title,
+					description,
+				},
+			})
+			await router.navigate({
+				href: routes.communityPackageMergeRequest.href({
+					username: props.username,
+					kodyId: props.kodyId,
+					requestId: request.id,
+				}),
+			})
+		} catch (reason) {
+			setError(
+				reason instanceof Error ? reason.message : 'Unable to open request.',
+			)
+		} finally {
+			setBusy(false)
+		}
+	}
+	return (
+		<details data-testid="package-branch-without-request">
+			<summary>
+				<code>{props.branch}</code> at <code>{props.commit.slice(0, 12)}</code>
+			</summary>
+			<form onSubmit={(event) => void open(event)} css={branchFormCss}>
+				<label htmlFor={`merge-request-title-${props.branch}`}>Title</label>
+				<Input
+					id={`merge-request-title-${props.branch}`}
+					value={title}
+					maxLength={200}
+					required
+					onChange={(event) => setTitle(event.currentTarget.value)}
+				/>
+				<label htmlFor={`merge-request-description-${props.branch}`}>
+					Description
+				</label>
+				<Textarea
+					id={`merge-request-description-${props.branch}`}
+					value={description}
+					maxLength={20_000}
+					rows={3}
+					onChange={(event) => setDescription(event.currentTarget.value)}
+				/>
+				{error ? <p role="alert">{error}</p> : null}
+				<Button
+					type="submit"
+					data-testid="package-open-merge-request"
+					variant="secondary"
+					disabled={busy}
+				>
+					{busy ? 'Opening…' : 'Open merge request'}
+				</Button>
+			</form>
+		</details>
+	)
+}
+
+const pendingChangesCss = {
+	display: 'grid',
+	gap: spacing.xs,
+	padding: spacing.sm,
+	border: `1px solid ${colors.border}`,
+	borderRadius: '0.55rem',
+	backgroundColor: colors.surface,
+}
+
+const pendingChangesHeadingCss = {
+	margin: 0,
+	fontSize: '0.95rem',
+	fontWeight: 650,
+	color: colors.text,
+}
+
+const pendingBranchesCss = {
+	display: 'grid',
+	gap: spacing.xs,
+	marginTop: spacing.xs,
+}
+
+const branchFormCss = {
+	display: 'grid',
+	gap: spacing.xs,
+	padding: spacing.sm,
+}
+
 /** Statuses only. Anything clickable belongs in the repository action group. */
 function renderListingHead(input: {
 	listing: PublicCommunityListing
@@ -268,14 +458,14 @@ function renderListingHead(input: {
 const listingHeadCss = {
 	display: 'flex',
 	alignItems: 'flex-start',
-	gap: '1.1rem',
+	gap: spacing.md,
 }
 
 const listingBadgeGroupCss = {
 	display: 'flex',
 	alignItems: 'center',
 	flexWrap: 'wrap' as const,
-	gap: '0.35rem',
+	gap: spacing.xs,
 }
 
 function buildPromoteToPackagePrompt(kodyId: string) {
@@ -336,13 +526,13 @@ function renderPlainRepoOwnerHints(input: {
 const plainRepoHintsCss = {
 	display: 'flex',
 	flexDirection: 'column' as const,
-	gap: '0.65rem',
+	gap: spacing.sm,
 }
 
 const plainRepoPromoteCss = {
 	border: `1px solid ${colors.border}`,
 	borderRadius: '0.55rem',
-	padding: '0.55rem 0.75rem',
+	padding: `${spacing.sm} ${spacing.md}`,
 	backgroundColor: colors.surface,
 }
 
@@ -356,10 +546,10 @@ const plainRepoPromoteSummaryCss = {
 }
 
 const plainRepoPromptPanelCss = {
-	marginTop: '0.65rem',
+	marginTop: spacing.sm,
 	display: 'flex',
 	flexDirection: 'column' as const,
-	gap: '0.55rem',
+	gap: spacing.sm,
 }
 
 const plainRepoHintTextCss = {
@@ -381,7 +571,7 @@ const plainRepoHintTextCss = {
 
 const plainRepoPromptCss = {
 	margin: 0,
-	padding: '0.65rem 0.75rem',
+	padding: `${spacing.sm} ${spacing.md}`,
 	borderRadius: '0.45rem',
 	backgroundColor: colors.background,
 	border: `1px solid ${colors.border}`,
@@ -398,7 +588,7 @@ const topicsCss = {
 	display: 'flex',
 	flexWrap: 'wrap' as const,
 	alignItems: 'baseline',
-	gap: '0.2rem 0.5rem',
+	gap: `${spacing.xs} ${spacing.sm}`,
 	fontSize: '0.92rem',
 	lineHeight: 1.5,
 	color: colors.textMuted,
@@ -419,16 +609,16 @@ const detailCategoryLinkCss = {
 }
 
 const metaCss = {
-	margin: '1.6rem 0 0',
-	padding: '1rem 0',
+	margin: `${spacing.lg} 0 0`,
+	padding: `${spacing.md} 0`,
 	borderBlock: `1px solid ${colors.border}`,
 	display: 'flex',
 	flexWrap: 'wrap' as const,
-	gap: '0.5rem 2rem',
+	gap: `${spacing.sm} ${spacing.xl}`,
 	fontSize: '0.92rem',
 	'& > div': {
 		display: 'flex',
-		gap: '0.45rem',
+		gap: spacing.sm,
 		alignItems: 'baseline',
 	},
 	'& dt': {

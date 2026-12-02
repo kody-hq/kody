@@ -4,6 +4,7 @@
  * value contains `/`, `?`, or `#`. Never returns secret values. Does not email
  * or notify owners.
  */
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	ownerIdFromStored,
 	type OwnerId,
@@ -239,7 +240,11 @@ export async function analyzeCredentialPathSegmentImpact(input: {
 							credentialName = credentialValueHasPathRoutingCharacters(value)
 								? entry.name
 								: null
-						} catch {
+						} catch (error) {
+							reportHandledError(
+								'analyze-credential-path-segment-impact-decrypt',
+								error,
+							)
 							undecryptableCredentialIds.add(credentialId)
 							credentialName = null
 						}

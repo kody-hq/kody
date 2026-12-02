@@ -5,7 +5,13 @@ import {
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { getEntitySourceByIdForUser } from '#worker/repo/entity-sources.ts'
+import type { RepoCheckResult } from '#worker/repo/checks.ts'
+import { isPlatformCheckFailure } from '#worker/repo/repo-checks-failed-error.ts'
 
+/**
+ * Statuses whose commit is live. `held_for_approval` is not one: its commit
+ * is built but serves nobody until the owner approves it.
+ */
 const publishedExternalPushStatuses = ['published', 'already_published']
 
 /**
@@ -47,6 +53,27 @@ export function durablePublishRefusalReason(value: unknown): string | null {
 		: ''
 	const detail = failedChecks || String(result['message'] ?? '').slice(0, 1200)
 	return `packagePublishExternalPush returned ${String(status)}${detail ? `: ${detail}` : ''}`
+}
+
+/**
+ * True when a durable publish refusal came from a check Kody's own
+ * infrastructure failed, so the refusal is a platform failure, not the
+ * owner's outcome.
+ */
+export function durablePublishFailedOnPlatform(value: unknown): boolean {
+	const failedChecks =
+		value && typeof value === 'object' && !Array.isArray(value)
+			? (value as Record<string, unknown>)['failed_checks']
+			: null
+	return (
+		Array.isArray(failedChecks) &&
+		failedChecks.some(
+			(check) =>
+				Boolean(check) &&
+				typeof check === 'object' &&
+				isPlatformCheckFailure(check as RepoCheckResult),
+		)
+	)
 }
 
 /**
@@ -128,12 +155,14 @@ export async function describeDurablePublishState(input: {
 			const row = source.value
 			applied =
 				row.serving_commit === commit
-					? 'yes, commit is serving'
+					? 'this commit is serving'
 					: row.published_commit === commit
 						? row.held_commit === commit
-							? 'recorded, held for approval'
-							: 'recorded, not serving'
-						: 'commit is not current'
+							? 'this commit is recorded and held for approval'
+							: 'this commit is recorded, not serving yet'
+						: row.serving_commit
+							? `this commit was not published; ${row.serving_commit.slice(0, 7)} still serves`
+							: 'this commit was not published; nothing serves yet'
 		}
 		if (jobs.status === 'fulfilled') {
 			const pins = jobs.value.filter((job) => job.source_id === sourceId)
@@ -143,5 +172,5 @@ export async function describeDurablePublishState(input: {
 				: 'no existing package jobs'
 		}
 	}
-	return `Publish applied: ${applied}. Job rebind: ${jobPins}.`
+	return `Package state: ${applied}. Job rebind: ${jobPins}.`
 }

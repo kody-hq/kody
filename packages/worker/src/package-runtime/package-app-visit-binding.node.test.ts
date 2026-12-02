@@ -45,6 +45,7 @@ vi.mock('./package-app-authority.ts', async (importOriginal) => {
 				org: { id: ownerIdFromStored('user-1'), slug: 'user' },
 				actor: { userId: personIdFromStored('user-1'), username: 'user' },
 				membership: { role: 'owner' },
+				credential: { profileId: null },
 			},
 		}),
 	}
@@ -247,6 +248,7 @@ test('an executor-only ticket answers identity only and acts as no visitor elsew
 		email: '',
 		display_name: 'outsider',
 		org: { slug: 'org' },
+		profile: null,
 		scopes: ['profile', 'need:github'],
 	})
 })

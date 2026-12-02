@@ -14,7 +14,7 @@ import {
 	publishComputeLimitMessage,
 	uploadedBuildPersistLimitMessage,
 } from '#worker/repo/isolated-runner-limit-message.ts'
-import { DeadlineExceededError } from '#worker/outbound/with-deadline.ts'
+import { DeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
 import { RemoteRefNotConfirmedError } from '#worker/repo/remote-ref-not-confirmed-error.ts'
 import {
 	ApiError,
@@ -374,7 +374,10 @@ test('toApiError maps a bare deploy reset to a retryable server-restart 503', ()
 })
 
 test('toApiError keeps the uploaded-build limit message when its cause is a raw reset', () => {
-	const message = uploadedBuildPersistLimitMessage()
+	const message = uploadedBuildPersistLimitMessage({
+		batchSize: 8,
+		batch: [{ path: 'src/index.ts (module)', bytes: 1_024 }],
+	})
 	const apiError = toApiError(
 		new McpCallerError(message, {
 			cause: new Error(

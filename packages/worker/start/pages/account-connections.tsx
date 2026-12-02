@@ -247,7 +247,7 @@ function renderAgentGrid(input: {
 	return (
 		<AccountManagementPanel
 			title="Connect an agent"
-			description="Pick the agent you want to connect — including ones already connected, when you need the steps again for a second login, new machine, or reinstall. Every agent Kody knows how to connect is listed here, on every device; the next step shows that host's install path."
+			description="Pick the agent you want to connect, including ones already connected, when you need the steps again for a second login, new machine, or reinstall. Every agent Kody knows how to connect is listed here, on every device; the next step shows that host's install path."
 			ariaLabel="Connect an agent"
 		>
 			{input.mcpServerUrl ? (

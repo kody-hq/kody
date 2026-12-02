@@ -12,6 +12,7 @@ import type {
 	PackageCodemodFinding,
 	PackageCodemodTransformResult,
 } from '../types.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export const packagesInvokeToStaticImportCodemodId =
 	'0008-packages-invoke-to-static-import'
@@ -166,7 +167,8 @@ function isTypeDeclarationFilePath(path: string) {
 async function parseProgram(source: string): Promise<AstNode | null> {
 	try {
 		return (await parseModuleSource(source)) as unknown as AstNode
-	} catch {
+	} catch (error) {
+		reportHandledError('codemod-0008-parse-program', error)
 		return null
 	}
 }

@@ -1,8 +1,16 @@
 import { isServerFunctionRequest } from './action-page-method.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { setAuthSessionSecret } from '../src/app/auth-session.ts'
+import { env as moduleEnv } from 'cloudflare:workers'
 import { getEnv } from '../src/app/env.ts'
 import { runWithRequestContext } from '../src/request-context.ts'
+import {
+	allowReplicaReads,
+	beginD1ReplicaReads,
+	d1FreshReadSetCookie,
+	installD1ReplicaReads,
+	renderWithReplicaReads,
+} from '../src/d1-replica-reads.ts'
 import { runWithDeferredWork } from '../src/deferred-work.ts'
 import { wasSentryReported } from '../src/app/sentry-reported-error.ts'
 import {
@@ -13,6 +21,15 @@ import {
 	deploySkewBuildHeader,
 	normalizeDeploySkewBuildId,
 } from '../universal/deploy-skew.ts'
+
+/**
+ * Dev server only and opt-in. Production builds replace the condition with
+ * `false`, so the binding probe never ships.
+ */
+const perfProbe =
+	import.meta.env.DEV && import.meta.env.VITE_KODY_PERF_PROBE === '1'
+		? import('./perf-probe.ts')
+		: undefined
 
 type RenderDocument = (
 	request: Request,
@@ -34,10 +51,32 @@ export function createHttpRequestHandler(renderDocument: RenderDocument) {
 			)
 		try {
 			const bindings = getEnv(env)
+			// Document code reads `env` from `cloudflare:workers`, a separate object.
+			installD1ReplicaReads(bindings)
+			installD1ReplicaReads(moduleEnv)
+			const probe = perfProbe ? await perfProbe : undefined
+			if (probe && new URL(request.url).pathname === probe.perfProbeDumpPath) {
+				return probe.dumpPerfProbe()
+			}
+			const probeHeadersReady = probe?.startPerfProbe(request, bindings)
 			setAuthSessionSecret(bindings.COOKIE_SECRET)
 			const response = inRequest(async () => {
-				if (isServerFunctionRequest(request)) {
-					const response = await renderDocument(request, bindings)
+				const serverFunction = isServerFunctionRequest(request)
+				beginD1ReplicaReads(
+					request,
+					bindings,
+					serverFunction ? 'server-function' : 'page',
+				)
+				const render = () =>
+					renderWithReplicaReads(request, (attempt) =>
+						renderDocument(attempt, bindings),
+					)
+				if (serverFunction) {
+					// Documents opt in per route and POST server functions opt in
+					// in their handler. A request that writes after reading a replica
+					// runs again on the primary, see `renderWithReplicaReads`.
+					if (request.method === 'GET') allowReplicaReads(request)
+					const response = await render()
 					// Start serializes thrown redirects after request middleware finishes.
 					// Enforce RPC privacy on the final response, even when shared document
 					// loaders set public caching for their canonical document redirects.
@@ -47,13 +86,25 @@ export function createHttpRequestHandler(renderDocument: RenderDocument) {
 					// instead of rendering a newer loader shape (KODY-DP).
 					const buildId = normalizeDeploySkewBuildId(bindings.APP_COMMIT_SHA)
 					if (buildId) headers.set(deploySkewBuildHeader, buildId)
+					const freshRead = await d1FreshReadSetCookie(request, bindings)
+					if (freshRead) headers.append('Set-Cookie', freshRead)
 					return new Response(response.body, {
 						status: response.status,
 						statusText: response.statusText,
 						headers,
 					})
 				}
-				return renderDocument(request, bindings)
+				const document = await render()
+				const freshRead = await d1FreshReadSetCookie(request, bindings)
+				// An upgraded socket has immutable headers.
+				if (!freshRead || document.status === 101) return document
+				const headers = new Headers(document.headers)
+				headers.append('Set-Cookie', freshRead)
+				return new Response(document.body, {
+					status: document.status,
+					statusText: document.statusText,
+					headers,
+				})
 			})
 			// Start initializes shared route modules on the first request. Keep that
 			// work alive if a health probe disconnects during cold initialization,
@@ -64,7 +115,9 @@ export function createHttpRequestHandler(renderDocument: RenderDocument) {
 					() => undefined,
 				),
 			)
-			return await response
+			const settled = await response
+			probeHeadersReady?.()
+			return settled
 		} catch (error) {
 			console.error('Native app request failed:', error)
 			if (!wasSentryReported(error)) {

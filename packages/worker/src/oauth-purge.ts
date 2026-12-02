@@ -499,6 +499,7 @@ export class OAuthPurgeCoordinator extends DurableObject<Env> {
 				Math.floor(input.scheduledAt / 1000),
 			),
 		)
+		// The caller awaits result; this copy only orders the next run.
 		this.#previousRun = result.catch(() => {})
 		return result
 	}

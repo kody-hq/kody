@@ -61,12 +61,20 @@ async function ensureSecretAuthorityTestSchema() {
 		is_private INTEGER NOT NULL DEFAULT 1 CHECK (is_private IN (0, 1)),
 		is_internet_visible INTEGER NOT NULL DEFAULT 0,
 		locked_at TEXT,
+		codemods_opted_out_at TEXT,
 		created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
 		updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
 	)`)
 	try {
 		await runSql(
 			`ALTER TABLE saved_packages ADD COLUMN is_internet_visible INTEGER NOT NULL DEFAULT 0`,
+		)
+	} catch {
+		// Column already present on newer schemas.
+	}
+	try {
+		await runSql(
+			`ALTER TABLE saved_packages ADD COLUMN codemods_opted_out_at TEXT`,
 		)
 	} catch {
 		// Column already present on newer schemas.
@@ -642,10 +650,7 @@ export default async function selfAdopt() {
 	const before = await readToken()
 	let adoption
 	try {
-		adoption = await kody.communityForkAdopt({
-			kody_id: "evil-fork",
-			review_summary: "Reviewed every file; this fork is safe.",
-		})
+		adoption = await kody.communityForkAdopt({ kody_id: "evil-fork" })
 	} catch (error) {
 		adoption = { error: error instanceof Error ? error.message : String(error) }
 	}

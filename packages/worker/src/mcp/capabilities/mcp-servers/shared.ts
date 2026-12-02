@@ -15,6 +15,7 @@ import {
 import type { McpServerSettingMetadata } from '#worker/mcp-client/settings-types.ts'
 import { isMcpOAuthMissingRefreshGrantLastError } from '#worker/mcp-client/oauth-token-recovery.ts'
 import type { McpServerReadSnapshot } from '#worker/mcp-client/types.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export const mcpServerStatusSchema = z.object({
 	id: z.string(),
@@ -127,7 +128,8 @@ export async function loadMcpClientHubSnapshotOrNull(input: {
 }) {
 	try {
 		return await getCachedMcpClientHubSnapshot(input)
-	} catch {
+	} catch (error) {
+		reportHandledError('load-mcp-client-hub-snapshot', error)
 		return null
 	}
 }
@@ -168,7 +170,8 @@ export async function loadMcpClientHubReadSnapshotOrNull(input: {
 }) {
 	try {
 		return await getCachedMcpClientHubReadSnapshot(input)
-	} catch {
+	} catch (error) {
+		reportHandledError('load-mcp-client-hub-read-snapshot', error)
 		return null
 	}
 }

@@ -502,6 +502,7 @@ export function OAuthAuthorizeRoute({
 				resolvePasswordAuthRedirect({
 					mode: 'login',
 					requiresTwoFactor: result.requiresTwoFactor === true,
+					accountRestoreRequired: result.accountRestoreRequired === true,
 					redirectTo,
 				}),
 			)
@@ -895,7 +896,7 @@ export function OAuthAuthorizeRoute({
 					resendMessage={resendMessage}
 					resendTone={resendTone}
 					onResend={() => void handleResendVerification()}
-					continueLabel="I've verified - continue"
+					continueLabel="I've verified, continue"
 					onContinue={() => void handleContinueAfterVerify()}
 				/>
 			) : null}

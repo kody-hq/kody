@@ -4,7 +4,8 @@ title: Ask the user to save a secret, API key, or token
 summary:
   Send the user a prefilled /connect/secret-set link when they must type a
   secret value such as an API key, PAT, or token into Kody themselves. Covers
-  the URL shape, query params, approval policy, and post-hoc package approval
+  the link URL shape and its parameters (name, description, allowed hosts,
+  expiry as expiresAt, scope), approval policy, and post-hoc package approval
   URLs including bulk approve.
 category: platform
 ---

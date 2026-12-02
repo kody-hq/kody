@@ -17,6 +17,7 @@ import {
 	isExecutionContextError,
 } from '#worker/execution-contexts/errors.ts'
 import { EncodedPlaceholderError } from '#mcp/secrets/encoded-placeholder.ts'
+import { AppConsentRequiredError } from '#worker/app-visit/consent-required.ts'
 import {
 	AuthorizationError,
 	LivePersonRequiredError,
@@ -39,7 +40,7 @@ import {
 	transientDatabaseUnavailableMessage,
 } from '#worker/d1-retry.ts'
 import { captureInfraHiccup } from '#worker/infra-hiccup-sentry.ts'
-import { isDeadlineExceededError } from '#worker/outbound/with-deadline.ts'
+import { isDeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
 import { isPublishComputeLimitMessage } from '#worker/repo/isolated-runner-limit-message.ts'
 import { readRemoteRefNotConfirmedError } from '#worker/repo/remote-ref-not-confirmed-error.ts'
 import {
@@ -109,6 +110,7 @@ const platformApiErrorCodes = [
 	'insufficient_scope',
 	'profile_grant',
 	'profile_inactive',
+	'app_consent_required',
 	'email_verification_required',
 	'account_suspended',
 	'guest_not_allowed',
@@ -129,6 +131,8 @@ const platformApiErrorCodes = [
 	'package_import_unpublished',
 	'unsupported_dynamic_package_import',
 	'package_graph_resource_limit',
+	'package_graph_too_large',
+	'package_wasm_blocked',
 	'publish_not_applied',
 	'upgrade_required',
 	'internal_error',
@@ -290,6 +294,19 @@ export function toApiError(
 			},
 			headers: {
 				'WWW-Authenticate': `Bearer error="insufficient_scope", scope="${error.permission}"`,
+			},
+			cause: error,
+		})
+	}
+	if (error instanceof AppConsentRequiredError) {
+		return new ApiError({
+			status: 403,
+			code: error.code,
+			message: error.message,
+			details: {
+				consent: error.consent,
+				consent_url: error.consentUrl,
+				...(error.need ? { need: error.need } : {}),
 			},
 			cause: error,
 		})

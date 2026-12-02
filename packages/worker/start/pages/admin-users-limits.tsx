@@ -147,7 +147,7 @@ export function AdminOrgLimitsPanel({
 				</td>
 				<td css={cellCss}>
 					{row.override ? (
-						<span css={{ display: 'grid', gap: '0.15rem' }}>
+						<span css={{ display: 'grid', gap: spacing.xs }}>
 							<span>
 								{formatOverrideValue(row.override.value)}
 								{row.override.active ? '' : ' (expired)'}

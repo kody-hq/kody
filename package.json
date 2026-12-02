@@ -15,7 +15,7 @@
   "description": "Your agents' cloud: the memory, keys, code, and automations your AI agent keeps, portable across every MCP host",
   "lint-staged": {
     "*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}": [
-      "oxlint --fix",
+      "oxlint --fix --no-error-on-unmatched-pattern",
       "oxfmt --no-error-on-unmatched-pattern"
     ],
     "*.{json,jsonc,md,css,yml,yaml}": [
@@ -90,6 +90,7 @@
     "preview:manual-test": "node tools/preview-manual-test.ts",
     "control-kody": "node tools/control-kody.ts",
     "latency-bench": "node tools/latency-bench/run.ts",
+    "app-perf": "node tools/app-perf/run.ts",
     "local-execute:upload-memory": "node --import tsx tools/local-execute-upload-memory.ts",
     "maintenance-mode": "node tools/maintenance-mode.ts",
     "site-perf": "node tools/site-perf/collect.ts",
@@ -123,7 +124,8 @@
     "desktop:dev": "npm run build --workspace @kodycodes/cli && npm start --workspace @kodycodes/desktop",
     "desktop:pack": "npm run build --workspace @kodycodes/cli && npm run pack --workspace @kodycodes/desktop",
     "desktop:validate": "npm run validate --workspace @kodycodes/desktop",
-    "viewers:measure": "node tools/measure-file-viewers.ts"
+    "viewers:measure": "node tools/measure-file-viewers.ts",
+    "ui-audit": "node tools/ui-audit/run.ts"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.13.0",

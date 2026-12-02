@@ -150,6 +150,7 @@ vi.mock('./package-app-authority.ts', async (importOriginal) => {
 				org: { id: ownerIdFromStored('user-1'), slug: 'user' },
 				actor: { userId: personIdFromStored('user-1'), username: 'user' },
 				membership: { role: 'owner' },
+				credential: { profileId: null },
 			},
 		}),
 	}
@@ -958,6 +959,36 @@ test('createPackageAppWorkerId changes when compatibility settings change', asyn
 	expect(dateChangedId).not.toBe(flagsChangedId)
 })
 
+test('createPackageAppWorkerId hashes typed byte modules instead of falling back to one-off loads', async () => {
+	const bytes = (values: Array<number>) => new Uint8Array(values).buffer
+	const idFor = (modules: Record<string, unknown>) =>
+		createPackageAppWorkerId({
+			cacheKey: 'typed-module-cache-key',
+			workerOptions: {
+				...createDynamicWorkerCompatibilityOptions(),
+				mainModule: 'package-app-entry.js',
+				modules: {
+					'package-app-entry.js': { js: 'export default {}' },
+					...modules,
+				} as never,
+			},
+		})
+
+	const wasmId = await idFor({
+		'add.wasm': { wasm: bytes([0, 97, 115, 109, 1, 0, 0, 0]) },
+	})
+	expect(wasmId).toMatch(/^package-app-/)
+	expect(
+		await idFor({ 'add.wasm': { wasm: bytes([0, 97, 115, 109, 1, 0, 0, 0]) } }),
+	).toBe(wasmId)
+	expect(
+		await idFor({ 'add.wasm': { wasm: bytes([0, 97, 115, 109, 1, 0, 0, 1]) } }),
+	).not.toBe(wasmId)
+	expect(
+		await idFor({ 'add.wasm': { data: bytes([0, 97, 115, 109, 1, 0, 0, 0]) } }),
+	).not.toBe(wasmId)
+})
+
 test('buildPackageAppWorker treats a prior-commit identity artifact as a miss while published_commit has advanced', async () => {
 	const { env } = createPackageAppTestEnv()
 	const freshSource = {
@@ -1308,8 +1339,10 @@ test('package app runtime bridge enforces packageStorage grants and raw storage 
 		bridge.packageStorageGet({ packageId: 'package-1', key: 'count' }),
 	).resolves.toEqual({ value: 'granted-value' })
 	const rc = (id: string, visitor?: string) => [id, visitor, undefined]
+	// packageStorage reads also pass the visiting agent profile (none here).
 	expect(getStorageRunner).toHaveBeenCalledWith(
 		...rc(buildPackageStorageId('package-1')),
+		undefined,
 	)
 	expect(getValue).toHaveBeenCalledWith({ key: 'count' })
 
@@ -1335,6 +1368,7 @@ test('package app runtime bridge enforces packageStorage grants and raw storage 
 	).resolves.toEqual({ ok: true })
 	expect(getStorageRunner).toHaveBeenCalledWith(
 		...rc(buildPackageStorageId('dep-package'), ''),
+		undefined,
 	)
 	expect(setValue).toHaveBeenCalledWith({ key: 'flag', value: true })
 	// The bound binding cannot be pointed at another granted bucket either.
@@ -1383,6 +1417,7 @@ test('package app runtime bridge enforces packageStorage grants and raw storage 
 	expect(getStorageRunner).toHaveBeenCalledWith(...rc('package-1:facet:main'))
 	expect(getStorageRunner).toHaveBeenCalledWith(
 		...rc('package-1:Counter:instance-a'),
+		undefined,
 	)
 
 	const outsideNamespaceError =
@@ -1769,4 +1804,35 @@ test('package app events.dispatch emits as the app, or as the bound package for 
 		).rejects.toThrow(message)
 	}
 	expect(packageAppRuntimeMock.packageEventDispatches).toHaveLength(2)
+})
+
+test('package app on its own host reads that host as hostedUrl with an empty appBasePath', async () => {
+	const { env, loader } = createPackageAppTestEnv()
+	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
+		makeArtifact(),
+	)
+
+	await buildPackageAppWorker(
+		makeBuildInput(env, 'own-host', {
+			baseUrl: 'https://app.kody.test',
+			savedPackage: { kodyId: 'doom', name: '@kody/doom' },
+			runtime: {
+				callerContext: {
+					user: { email: 'owner@example.com', displayName: 'Owner' },
+					request: appVisitorRequest('owner'),
+				} as never,
+				servingUsername: 'kody',
+				hostedOrigin: 'https://doom--kody.kody.run',
+				mount: 'custom-hostname',
+			},
+		}),
+	)
+
+	expect(
+		loaderWorkerOptions(loader)?.env['__kodyPackageContext'],
+	).toMatchObject({
+		hostedUrl: 'https://doom--kody.kody.run',
+		appBasePath: '',
+		assetBasePath: '/_assets',
+	})
 })

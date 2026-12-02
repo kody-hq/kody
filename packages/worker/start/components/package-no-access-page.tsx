@@ -1,5 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from './button.tsx'
+import { PublicPackageSecurityAuditSection } from './package-security-audit-report.tsx'
+import type { PackageSecurityAuditView } from '#universal/package-security-audit-rubric.ts'
 import { publicAsset } from '../public-assets.ts'
 import { CopyTextButton } from './copy-text-button.tsx'
 import { ErrorAgentPromptButton } from './error-agent-prompt-button.tsx'
@@ -21,6 +23,8 @@ export type PackageNoAccessPageProps = {
 	viewerUsername: string
 	/** Canonical hosted origin for an internet-visible app. */
 	packageAppHref?: string | null
+	/** Public graded audit of an internet-visible package. */
+	securityAudit?: PackageSecurityAuditView | null
 }
 
 /**
@@ -28,8 +32,14 @@ export type PackageNoAccessPageProps = {
  * illustrated 404 — a shared private-app handoff must not look unpublished.
  */
 export function PackageNoAccessPage(props: PackageNoAccessPageProps) {
-	const { username, kodyId, packageName, viewerUsername, packageAppHref } =
-		props
+	const {
+		username,
+		kodyId,
+		packageName,
+		viewerUsername,
+		packageAppHref,
+		securityAudit,
+	} = props
 	const packageHref = routes.communityPackage.href({ username, kodyId })
 	const sharingDocsHref = routes.docDetail.href({ slug: 'package-sharing' })
 	const requestMessage = [
@@ -88,6 +98,11 @@ export function PackageNoAccessPage(props: PackageNoAccessPageProps) {
 				</Button>
 			</nav>
 			<ErrorAgentPromptButton prompt={prompt} />
+			{securityAudit ? (
+				<div css={securityAuditCss}>
+					<PublicPackageSecurityAuditSection audit={securityAudit} />
+				</div>
+			) : null}
 		</section>
 	)
 }
@@ -96,4 +111,10 @@ const packageNameCss = {
 	fontFamily: typography.fontFamilyMono,
 	fontSize: '0.95em',
 	color: colors.text,
+}
+
+const securityAuditCss = {
+	width: '100%',
+	maxWidth: '48rem',
+	textAlign: 'left' as const,
 }

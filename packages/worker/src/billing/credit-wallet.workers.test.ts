@@ -319,7 +319,7 @@ test('wallet eligibility: only the purchasable Pro gets a wallet; retired plans 
 	).toEqual([1_500])
 })
 
-test('credits carry rates past the include up to 50×; stock stays Max; at $0 rates stay on the Pro include', async () => {
+test('credits carry rates beyond your included amount up to 50×; stock stays Max; at $0 rates stay on the Pro include', async () => {
 	const user = await seedPro('credits-unlock')
 	const resources: Array<LimitResource> = [
 		'execute_unique_workers_per_day',
@@ -590,7 +590,7 @@ test('include → credits → stop: an empty Pro wallet runs free within the inc
 	])
 })
 
-test('include → credits → stop: credits pay past the include, and the stop returns when they run out', async () => {
+test('include → credits → stop: credits pay beyond your included amount, and the stop returns when they run out', async () => {
 	// Funded and past the include: runs, and the debit lane charges credits.
 	const funded = await seedPro('credits-stop-funded')
 	await topUp(funded.stableUserId, 1_000)

@@ -27,9 +27,9 @@ function rejectedApprovalHostMessage(
 ): string {
 	switch (reason) {
 		case 'malformed':
-			return "This host isn't valid — the link may have been truncated. Copy it again from Kody."
+			return "This host isn't valid. The link may have been truncated. Copy it again."
 		case 'unknown_suffix':
-			return "This host doesn't look complete (unknown public suffix). The approval link may have been truncated — copy it again."
+			return "This host doesn't look complete (unknown public suffix). The approval link may have been truncated. Copy it again."
 		default: {
 			const _exhaustive: never = reason
 			return _exhaustive

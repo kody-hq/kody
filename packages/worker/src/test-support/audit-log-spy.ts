@@ -1,13 +1,10 @@
 import { vi } from 'vitest'
 import type * as AuditLog from '#worker/audit-log.ts'
 
-// Handlers fire `void logAuditEvent(...)` without awaiting it; with the real
-// sink those promises resolve after a test ends and leak `audit-event` lines
-// into the runner output once the console spies are restored. This setup file
-// (wired into the node-unit project in vitest.node.config.ts) routes the sink
-// through a shared spy so every test can assert the audit events it expects —
-// and that none fire where they shouldn't — instead of stubbing the module in
-// each test file.
+// This setup file (wired into the node-unit project in vitest.node.config.ts)
+// routes audit calls through a shared spy so tests can assert the events they
+// expect — and that none fire where they shouldn't — without writing to a
+// second database or leaking background work into the runner.
 //
 // - Calls are cleared between tests (`clearMocks: true`), so assertions are
 //   always per-test.
@@ -25,6 +22,9 @@ vi.mock('#worker/audit-log.ts', async (importOriginal) => {
 		...actual,
 		logAuditEvent: (...args: Parameters<typeof AuditLog.logAuditEvent>) =>
 			logAuditEventSpy(...args),
+		deferAuditEvent: (...args: Parameters<typeof AuditLog.deferAuditEvent>) => {
+			void logAuditEventSpy(...args)
+		},
 	}
 })
 

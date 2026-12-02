@@ -5,6 +5,7 @@ import { PackageCustomDomainsSection } from '../components/custom-domain-status.
 import {
 	setPackageVisibility,
 	setPackageInternetVisible,
+	setPackageCodemodsOptOut,
 } from '#start/server/package-mutations'
 import { buildPackageAppOpenPath } from '@kody-internal/shared/public-urls.ts'
 import type { CSSObject } from '@emotion/react'
@@ -13,6 +14,10 @@ import { usePackageMutation } from '../package-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { TextLink } from '../components/text-link.tsx'
 import { routes } from '#universal/routes.ts'
+import {
+	internetVisibleConfirmStep,
+	type InternetVisibleConfirmStep,
+} from '#universal/package-settings-page.ts'
 
 import {
 	colors,
@@ -26,10 +31,7 @@ import {
 	ForkOutdatedCopyButton,
 } from '../components/fork-outdated-copy-button.tsx'
 import { renderIcon } from '../components/icon.tsx'
-import {
-	getSquircleCss,
-	visuallyHiddenCss,
-} from '#universal/styles/style-primitives.ts'
+import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
 import {
 	AccountManagementPanel,
 	accountDisclosureCss,
@@ -48,10 +50,7 @@ import { PackageCapabilityAllowanceCallout } from './package-capability-allowanc
 import { PackageCookieWarningsCallout } from './package-cookie-warnings-callout.tsx'
 import { PackageHeldForApprovalCallout } from './package-held-for-approval-callout.tsx'
 import { PackageUnmappableCredentialsCallout } from './package-unmappable-credentials-callout.tsx'
-import type {
-	AccountPackageAnonymousVisitorExposure,
-	AccountPackageDetail,
-} from '#universal/loader-data.ts'
+import type { AccountPackageDetail } from '#universal/loader-data.ts'
 import { Input } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 
@@ -71,7 +70,7 @@ function PackageAppLinks(props: { openHref: string | null }) {
 const packageAppLinkCss = {
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '0.35rem',
+	gap: spacing.xs,
 	color: colors.primaryText,
 	fontWeight: typography.fontWeight.semibold,
 	textDecoration: 'none',
@@ -109,6 +108,11 @@ export function AccountPackageOwnerDetails(props: {
 		props.packageDetail.id,
 		setPackageInternetVisible,
 		'set-internet-visible',
+	)
+	const codemodsMutation = usePackageMutation(
+		props.packageDetail.id,
+		setPackageCodemodsOptOut,
+		'set-codemods-opt-out',
 	)
 	const capture = useSubmitterScope()
 	const [confirmName, setConfirmName] = useState('')
@@ -166,12 +170,32 @@ export function AccountPackageOwnerDetails(props: {
 		string | null
 	>(null)
 	const [ownerDataConfirmed, setOwnerDataConfirmed] = useState(false)
-	const ownerDataWarning = props.packageDetail.isInternetVisible
-		? null
-		: ownerDataWarningFor(props.packageDetail.anonymousVisitorExposure)
+	const ownerDataWarning = internetVisibleConfirmStep(props.packageDetail)
 	const internetVisibleState = internetMutation.isPending
 		? 'submitting'
 		: 'idle'
+	const codemodsOptedOut = props.packageDetail.codemodsOptedOutAt != null
+	const codemodsPending = codemodsMutation.isPending
+	const [codemodsMessage, setCodemodsMessage] = useState<string | null>(null)
+	async function submitCodemodsOptOut(optedOut: boolean) {
+		if (codemodsPending) return
+		const isCurrent = capture()
+		setCodemodsMessage(null)
+		try {
+			await codemodsMutation.submit({
+				packageId: props.packageDetail.id,
+				optedOut,
+			})
+			if (!isCurrent()) return
+		} catch (error) {
+			if (!isCurrent()) return
+			setCodemodsMessage(
+				error instanceof Error
+					? error.message
+					: 'Could not update Kody migration settings.',
+			)
+		}
+	}
 	async function submitInternetVisible(
 		packageDetail: AccountPackageDetail,
 		internetVisible: boolean,
@@ -188,7 +212,7 @@ export function AccountPackageOwnerDetails(props: {
 		}
 		if (internetVisible && ownerDataWarning && !ownerDataConfirmed) {
 			setInternetVisibleMessage(
-				'Confirm that anyone with the URL could use what this app runs as before continuing.',
+				'Confirm that anyone on the internet could use this app as the person it runs as before continuing.',
 			)
 			return
 		}
@@ -264,13 +288,15 @@ export function AccountPackageOwnerDetails(props: {
 								testId="account-package-listing-fork-ahead"
 							/>
 						) : null}
-						<button
+						<Button
 							type="button"
+							variant={locked ? 'primary' : 'secondary'}
+							size="xs"
+							iconOnly
 							disabled={lockInFlight}
 							title={locked ? 'Unlock publishes' : 'Lock publishes'}
 							data-testid="account-package-lock-toggle"
 							data-locked={locked ? 'true' : 'false'}
-							css={packageLockToggleCss}
 							onClick={() => onToggleLock()}
 						>
 							{packageLockGlyph(locked)}
@@ -279,7 +305,7 @@ export function AccountPackageOwnerDetails(props: {
 									? `Unlock publishes for ${packageDetail.name}`
 									: `Lock publishes for ${packageDetail.name}`}
 							</span>
-						</button>
+						</Button>
 					</>
 				}
 			>
@@ -388,7 +414,7 @@ export function AccountPackageOwnerDetails(props: {
 								testId="package-settings-visibility"
 								headingId="package-visibility-heading"
 								title="Visibility"
-								description="Choose who can use the hosted app."
+								description="Who can see the app?"
 							>
 								{renderSettingStatus(
 									packageDetail.isInternetVisible
@@ -440,7 +466,7 @@ export function AccountPackageOwnerDetails(props: {
 									</label>
 									{ownerDataWarning ? (
 										<PackageOwnerDataWarning
-											exposure={ownerDataWarning}
+											step={ownerDataWarning}
 											confirmed={ownerDataConfirmed}
 											onConfirmedChange={setOwnerDataConfirmed}
 										/>
@@ -504,7 +530,7 @@ export function AccountPackageOwnerDetails(props: {
 								testId="package-settings-source-sharing"
 								headingId="package-source-sharing-heading"
 								title="Source sharing"
-								description="Choose who can read and fork the source."
+								description="Who can read and fork the source?"
 							>
 								{renderSettingStatus(
 									visibilityAudienceCopy(packageDetail),
@@ -589,6 +615,44 @@ export function AccountPackageOwnerDetails(props: {
 									) : null}
 								</div>
 							</AccountManagementPanel>
+							{props.viewerCanPublish ? (
+								<AccountManagementPanel
+									testId="package-settings-codemods"
+									headingId="package-codemods-heading"
+									title="Kody migrations"
+									description="Control package migration proposals."
+								>
+									<div css={settingBodyCss}>
+										<p css={mutedTextCss}>
+											{codemodsOptedOut
+												? 'Kody migrations are off for this package.'
+												: 'Turn off to stop Kody migrations for this package.'}
+										</p>
+										<div css={settingActionsCss}>
+											<Button
+												type="button"
+												disabled={codemodsPending}
+												data-testid="package-codemods-opt-out"
+												variant="secondary"
+												onClick={() =>
+													void submitCodemodsOptOut(!codemodsOptedOut)
+												}
+											>
+												{codemodsPending
+													? 'Saving…'
+													: codemodsOptedOut
+														? 'Turn on Kody migrations'
+														: 'Turn off Kody migrations'}
+											</Button>
+										</div>
+										{codemodsMessage ? (
+											<p css={errorTextCss} role="alert">
+												{codemodsMessage}
+											</p>
+										) : null}
+									</div>
+								</AccountManagementPanel>
+							) : null}
 						</div>
 					</div>
 					<PackagePublishingPanel
@@ -629,31 +693,35 @@ function renderSettingStatus(status: string, testId: string) {
 	)
 }
 
-function ownerDataWarningFor(
-	exposure: AccountPackageAnonymousVisitorExposure | undefined,
-) {
-	if (!exposure) return null
-	if (!exposure.known) return exposure
-	return exposure.items.length > 0 ? exposure : null
-}
-
 function PackageOwnerDataWarning(props: {
-	exposure: AccountPackageAnonymousVisitorExposure
+	step: InternetVisibleConfirmStep
 	confirmed: boolean
 	onConfirmedChange: (confirmed: boolean) => void
 }) {
-	const { exposure } = props
+	const { exposure, listedOnCommunity } = props.step
 	return (
 		<div
 			css={ownerDataWarningCss}
+			role="group"
+			aria-label="Before you make this app internet-visible"
 			data-testid="package-internet-visible-owner-data-warning"
 		>
-			{exposure.known ? (
+			{listedOnCommunity ? (
+				<p
+					css={{ margin: 0, fontWeight: typography.fontWeight.semibold }}
+					data-testid="package-internet-visible-listed-warning"
+				>
+					This package is listed on Community, which only shares its source.
+					Internet-visible is different: anyone on the internet can use the app
+					as the person it runs as, usually the owner, without signing in.
+				</p>
+			) : null}
+			{exposure?.known ? (
 				<>
 					<p css={{ margin: 0, fontWeight: typography.fontWeight.semibold }}>
 						Anyone with the URL could use these as the person this app runs as:
 					</p>
-					<ul css={{ margin: 0, paddingInlineStart: '1.25rem' }}>
+					<ul css={{ margin: 0, paddingInlineStart: spacing.lg }}>
 						{exposure.items.map((item) => (
 							<li
 								key={`${item.kind}:${item.name}:${item.detail ?? ''}`}
@@ -666,13 +734,13 @@ function PackageOwnerDataWarning(props: {
 						))}
 					</ul>
 				</>
-			) : (
+			) : exposure ? (
 				<p css={{ margin: 0, fontWeight: typography.fontWeight.semibold }}>
 					Kody could not check which credentials and connectors this app uses.
 					Anyone with the URL could use whatever it runs as. Review credentials
 					first.
 				</p>
-			)}
+			) : null}
 			<label css={{ display: 'flex', gap: spacing.xs, alignItems: 'start' }}>
 				<Checkbox
 					checked={props.confirmed}
@@ -683,8 +751,8 @@ function PackageOwnerDataWarning(props: {
 					}}
 				/>
 				<span>
-					I understand anyone with the URL could use{' '}
-					{exposure.known ? 'these' : 'them'} without signing in.
+					I understand anyone on the internet can use this app as the person it
+					runs as, usually the owner, without signing in.
 				</span>
 			</label>
 		</div>
@@ -694,39 +762,6 @@ function PackageOwnerDataWarning(props: {
 function packageLockGlyph(locked: boolean) {
 	return renderIcon(locked ? 'lock' : 'lock-unlocked', { size: '1em' })
 }
-
-const packageLockToggleCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	width: '1.85rem',
-	height: '1.85rem',
-	padding: 0,
-	border: `1px solid ${colors.border}`,
-	...getSquircleCss('xs'),
-	backgroundColor: 'transparent',
-	color: colors.textMuted,
-	cursor: 'pointer',
-	flexShrink: 0,
-	'&:hover': {
-		color: colors.primaryText,
-		borderColor: colors.primaryText,
-	},
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: '2px',
-	},
-	'&[data-locked="true"]': {
-		color: colors.primary,
-		borderColor: colors.primary,
-		backgroundColor: `oklch(from ${colors.primary} l c h / 0.13)`,
-		'&:hover': {
-			color: colors.primaryText,
-			borderColor: colors.primaryText,
-			backgroundColor: `oklch(from ${colors.primary} l c h / 0.2)`,
-		},
-	},
-} satisfies CSSObject
 
 /** Same rhythm as the tab panel, so nested groups line up with top-level cards. */
 const settingsStackCss = {

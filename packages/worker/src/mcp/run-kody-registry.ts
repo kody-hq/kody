@@ -1,3 +1,8 @@
+import { assertWorkerModulesWasmAllowed } from '#worker/package-runtime/package-wasm-modules.ts'
+import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
+import { createMcpClientHubClient } from '#worker/mcp-client/hub-client.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { executeModuleEntryFile } from '@kody-internal/shared/execute-module.ts'
 import { resolvePackageAppRunLocations } from '#worker/package-app-public-url.ts'
 import {
@@ -55,8 +60,15 @@ import {
 	type ExecutionSecretRedactor,
 } from '#mcp/secrets/execution-secret-redactor.ts'
 import type { BuiltCapabilityRegistry } from '#mcp/capabilities/build-capability-registry.ts'
-import { assertCallerCanAccessCapability } from '#mcp/capabilities/access-control.ts'
-import { getCapabilityRegistryForContext } from '#mcp/capabilities/registry.ts'
+import {
+	assertCallerCanAccessCapability,
+	callerCanAccessCapability,
+	resolveCallerFeatureFlags,
+} from '#mcp/capabilities/access-control.ts'
+import {
+	getCapabilityRegistryForContext,
+	getStaticRegistry,
+} from '#mcp/capabilities/registry.ts'
 import type {
 	KodyMcpServerMetadata,
 	KodyResolvedProvider,
@@ -165,6 +177,10 @@ import {
 	firstCapabilityDispatchWarnTag,
 	shouldWarnFirstCapabilityDispatch,
 } from './first-capability-dispatch.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Wall-clock budget for ad-hoc execute `prepareKodyGraphFiles` + esbuild
@@ -277,7 +293,9 @@ export type PackageContextOptions = {
 } | null
 
 export async function createAdHocExecuteSourceFiles(code: string) {
-	const sourceFiles: Record<string, string> = { [executeModuleEntryFile]: code }
+	const sourceFiles: Record<string, string> = {
+		[executeModuleEntryFile]: code,
+	}
 	// Most execute modules have no imports. Avoid parsing those entirely so the
 	// existing one-file fast path stays unchanged.
 	if (!code.includes('import') && !code.includes(' from ')) return sourceFiles
@@ -453,6 +471,12 @@ export async function buildKodyToolContext(
 		workflowTools?: PackageWorkflowTools
 		packageEventTools?: RunPackageEventTools
 		skipCapabilityRegistry?: boolean
+		/**
+		 * Fast path for a single non-MCP CapabilityProxy hop: resolves only this
+		 * static capability without loading MCP server snapshots or wrapping the
+		 * full registry.
+		 */
+		singleCapabilityName?: string
 		capabilityRegistry?: BuiltCapabilityRegistry
 		reportProgress?: McpReportProgress
 		waitUntil?: (promise: Promise<unknown>) => void
@@ -465,9 +489,36 @@ export async function buildKodyToolContext(
 	tools: AdditionalKodyTools
 	mcpServers: Array<KodyMcpServerMetadata>
 }> {
-	const capabilityMap = options?.skipCapabilityRegistry
-		? {}
-		: options?.capabilityRegistry
+	let capabilityMap: Record<string, Capability>
+	let mcpServers: Array<KodyMcpServerMetadata>
+	if (options?.skipCapabilityRegistry) {
+		capabilityMap = {}
+		mcpServers = []
+	} else if (options?.singleCapabilityName) {
+		const staticRegistry = await getStaticRegistry()
+		const target = Object.hasOwn(
+			staticRegistry.capabilityMap,
+			options.singleCapabilityName,
+		)
+			? staticRegistry.capabilityMap[options.singleCapabilityName]
+			: undefined
+		if (target) {
+			const featureFlags = target.featureFlag
+				? await resolveCallerFeatureFlags(env, callerContext)
+				: undefined
+			capabilityMap = callerCanAccessCapability(
+				callerContext,
+				target,
+				featureFlags,
+			)
+				? { [options.singleCapabilityName]: target }
+				: {}
+		} else {
+			capabilityMap = {}
+		}
+		mcpServers = []
+	} else {
+		capabilityMap = options?.capabilityRegistry
 			? options.capabilityRegistry.capabilityMap
 			: (
 					await getCapabilityRegistryForContext({
@@ -475,16 +526,15 @@ export async function buildKodyToolContext(
 						callerContext,
 					})
 				).capabilityMap
-	// Closed-world / registry-skipped runs have no kody.mcp capabilities.
-	// Assembling server metadata still lists enabled servers and, on a hub
-	// cache miss, drains connection events into package subscriptions.
-	const mcpServers = options?.skipCapabilityRegistry
-		? []
-		: await buildKodyMcpServerMetadata({
-				env,
-				callerContext,
-				capabilityMap,
-			})
+		// Closed-world / registry-skipped runs have no kody.mcp capabilities.
+		// Assembling server metadata still lists enabled servers and, on a hub
+		// cache miss, drains connection events into package subscriptions.
+		mcpServers = await buildKodyMcpServerMetadata({
+			env,
+			callerContext,
+			capabilityMap,
+		})
+	}
 	const additionalTools = options?.additionalTools ?? {}
 	assertNoCapabilityCollisions(capabilityMap, additionalTools)
 	const capabilityKodyTools = Object.fromEntries(
@@ -558,13 +608,107 @@ export async function buildKodyToolContext(
 		{},
 		...runtimeHelperKodyToolSets.map(({ tools }) => tools),
 	) as AdditionalKodyTools
-	return {
-		tools: {
-			...capabilityKodyTools,
-			...runtimeHelperKodyTools,
-			...additionalTools,
-		},
-		mcpServers,
+	const tools: AdditionalKodyTools = {
+		...capabilityKodyTools,
+		...runtimeHelperKodyTools,
+		...additionalTools,
+	}
+	if (mcpServers.length > 0 && !(kodyMcpUnlistedToolDispatchName in tools)) {
+		type ToolContext = {
+			tools: AdditionalKodyTools
+			mcpServers: typeof mcpServers
+		}
+		// The tools map is keyed by capability name (`mcp:server:tool`), not
+		// by the sanitized name the sandbox dispatches listed tools with.
+		const findTool = (context: ToolContext, server: string, tool: string) =>
+			context.mcpServers
+				.find((entry) => entry.name === server)
+				?.capabilities.some((entry) => entry.name === tool)
+				? context.tools[`mcp:${server}:${tool}`]
+				: undefined
+		// The sandbox keeps the list the run started with, so later calls to
+		// a tool found by a refresh arrive here too. They reuse what it found.
+		let latest: ToolContext = { tools, mcpServers }
+		tools[kodyMcpUnlistedToolDispatchName] = async (args: unknown) => {
+			const call = readUnlistedMcpToolCall(args)
+			let tool = findTool(latest, call.server, call.tool)
+			const known = latest.mcpServers.find(
+				(server) => server.name === call.server,
+			)
+			// The saved tool list can be older than the server (it restarted
+			// with new tools). Ask the server once before calling it unknown.
+			if (
+				!tool &&
+				known &&
+				(await refreshMcpServerTools(env, callerContext, known))
+			) {
+				latest = await buildKodyToolContext(env, callerContext, {
+					...options,
+					capabilityRegistry: undefined,
+				})
+				tool = findTool(latest, call.server, call.tool)
+			}
+			if (!tool) {
+				throw new McpCallerError(
+					formatUnknownMcpToolMessage({
+						server: call.server,
+						tool: call.tool,
+						available:
+							latest.mcpServers
+								.find((server) => server.name === call.server)
+								?.capabilities.map((entry) => entry.name) ?? [],
+					}),
+				)
+			}
+			return await tool(call.args)
+		}
+	}
+	return { tools, mcpServers }
+}
+
+export function formatUnknownMcpToolMessage(input: {
+	server: string
+	tool: string
+	available: ReadonlyArray<string>
+}) {
+	const names =
+		input.available.length > 0
+			? input.available.map((name) => JSON.stringify(name)).join(', ')
+			: 'none'
+	return `Unknown MCP tool "${input.tool}" for MCP server "${input.server}". Available capabilities: ${names}.`
+}
+
+function readUnlistedMcpToolCall(args: unknown) {
+	const record =
+		args && typeof args === 'object' ? (args as Record<string, unknown>) : {}
+	if (typeof record.server !== 'string' || typeof record.tool !== 'string') {
+		throw new McpCallerError(
+			`${kodyMcpUnlistedToolDispatchName} needs { server, tool, args }. Call the tool as kody.mcp.SERVER.TOOL(args) instead.`,
+		)
+	}
+	return { server: record.server, tool: record.tool, args: record.args }
+}
+
+/**
+ * Re-reads one MCP server's tool list from the server. False when the
+ * server could not be asked, so the caller keeps the list it had.
+ */
+async function refreshMcpServerTools(
+	env: Env,
+	callerContext: McpCallerContext,
+	server: KodyMcpServerMetadata,
+) {
+	const userId = ownerIdFromCaller(callerContext)
+	if (!userId || !server.status.connected) return false
+	try {
+		const result = await createMcpClientHubClient({
+			env,
+			userId,
+		}).refreshServer({ serverId: server.serverId })
+		return result.state === 'ready'
+	} catch (error) {
+		reportHandledError('mcp.unknown_tool_refresh', error)
+		return false
 	}
 }
 
@@ -725,6 +869,8 @@ export async function runModuleWithRegistry(
 		conversationId?: string | null
 		runRecord?: RunRecordContext | null
 		runRecordHandle?: RunRecordHandle | null
+		/** Workflow step run whose external writes are counted. */
+		workflowStepRunId?: string | null
 		/**
 		 * Observed run surface when this call does not own a run record
 		 * (keyed package invocations, inline workflows). Used for UWD and
@@ -1032,6 +1178,7 @@ export function createComputedPackageImportTools(input: {
 	signal?: AbortSignal
 	/** Preserve outer execute timeout policy on nested library loads. */
 	executorTimeoutMs?: number | null
+	workflowStepRunId?: string | null
 	computedImportDepth?: number
 	/**
 	 * Agent conversation id from the outer MCP execute. Records the resolved
@@ -1116,6 +1263,7 @@ export function createComputedPackageImportTools(input: {
 					waitUntil: input.waitUntil,
 					executorTimeoutMs: input.executorTimeoutMs,
 					signal: input.signal,
+					workflowStepRunId: input.workflowStepRunId ?? null,
 					computedImportDepth: computedImportDepth + 1,
 					computedPackageImportTools: nestedTools,
 					credentialCallMap: input.credentialCallMap
@@ -1201,6 +1349,8 @@ export async function runBundledModuleWithRegistry(
 		 * set, begin is skipped so the running row already owns the key.
 		 */
 		runRecordHandle?: RunRecordHandle | null
+		/** Workflow step run whose external writes are counted. */
+		workflowStepRunId?: string | null
 		/**
 		 * Observed run surface when this call does not own a run record
 		 * (keyed package invocations, inline workflows). Used for UWD and
@@ -1402,6 +1552,11 @@ export async function runBundledModuleWithRegistry(
 			: null
 		let routed: Awaited<ReturnType<typeof runAutomationOnContext>>
 		try {
+			// The context's writes are counted on its run row, so it must exist
+			// before the context can make one.
+			if (options?.workflowStepRunId && contextRunRecord) {
+				await ensureRunRecordStarted({ env, handle: contextRunRecord })
+			}
 			routed = await runAutomationOnContext({
 				env,
 				callerContext,
@@ -1426,10 +1581,21 @@ export async function runBundledModuleWithRegistry(
 			}
 			throw error
 		}
-		if (routed.kind === 'cloud' && routed.metadata && parentContext) {
-			parentContext.metadata = {
-				...parentContext.metadata,
-				executionContext: routed.metadata,
+		if (
+			(routed.kind === 'cloud' || routed.kind === 'done') &&
+			routed.metadata
+		) {
+			if (parentContext) {
+				parentContext.metadata = {
+					...parentContext.metadata,
+					executionContext: routed.metadata,
+				}
+			}
+			if (runRecordHandle && runRecordHandle.context !== parentContext) {
+				runRecordHandle.context.metadata = {
+					...runRecordHandle.context.metadata,
+					executionContext: routed.metadata,
+				}
 			}
 		}
 		if (routed.kind !== 'done') {
@@ -1450,9 +1616,22 @@ export async function runBundledModuleWithRegistry(
 		if (routed.kind === 'done' && routed.deferred && routing.needsResult) {
 			// A retried step must not run alongside the attempt it replaces.
 			if (routed.deferred.contextId) {
-				await sessionStub(env, routed.deferred.contextId)
-					.cancel({ runId: routed.deferred.runId, reason: 'caller_cancelled' })
-					.catch(() => undefined)
+				await withDeadline(
+					{
+						label: 'session.cancel',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						sessionStub(env, routed.deferred!.contextId!).cancel({
+							runId: routed.deferred!.runId,
+							reason: 'caller_cancelled',
+						}),
+				).catch((cancelError: unknown) =>
+					reportHandledError(
+						'run-kody-registry-deferred-step-cancel',
+						cancelError,
+					),
+				)
 			}
 			const message = `${routed.deferred.context} did not finish this workflow step in time, so the step failed. The context run ${routed.deferred.runId} continues in run history (execution_context_result_pending).`
 			await finishObservedRun({
@@ -1463,6 +1642,58 @@ export async function runBundledModuleWithRegistry(
 				logs: [message],
 			})
 			return withRunId({ result: undefined, error: message, logs: [message] })
+		}
+		if (routed.kind === 'done' && routed.deferred) {
+			await Promise.all([
+				ensureRunRecordStarted({ env, handle: runRecordHandle }),
+				ensureRunRecordStarted({ env, handle: contextRunRecord }),
+			])
+			if (runRecordHandle) {
+				let attached = false
+				if (routed.deferred.contextId) {
+					try {
+						const attachResult = await withDeadline(
+							{
+								label: 'session.attach_parent_run_record',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() =>
+								sessionStub(
+									env,
+									routed.deferred!.contextId!,
+								).attachParentRunRecord({
+									runId: routed.deferred!.runId,
+									parentRunRecord: runRecordHandle,
+								}),
+						)
+						attached = attachResult.attached === true
+					} catch (attachError: unknown) {
+						reportHandledError(
+							'run-kody-registry-attach-parent-run-record',
+							attachError,
+						)
+					}
+				}
+				if (attached) {
+					runRecordFinished = true
+				} else {
+					await finishObservedRun({
+						status: 'error',
+						error: Object.assign(
+							new Error(
+								'Deferred execution-context run could not attach its parent run record for terminal settlement.',
+							),
+							{ name: 'ExecutionContextAttachFailed' },
+						),
+						logs: routed.result.logs ?? [],
+					})
+				}
+			}
+			const { result } = routed
+			return withRunId({
+				...result,
+				executionContext: routed.deferred,
+			})
 		}
 		if (routed.kind === 'done') {
 			await ensureRunRecordStarted({ env, handle: contextRunRecord })
@@ -1482,7 +1713,6 @@ export async function runBundledModuleWithRegistry(
 			)
 			return withRunId({
 				...result,
-				...(routed.deferred ? { executionContext: routed.deferred } : {}),
 			})
 		}
 	}
@@ -1506,6 +1736,9 @@ export async function runBundledModuleWithRegistry(
 				userId: ownerIdFromCaller(callerContext),
 				modules: bundle.modules,
 			})
+		// After every build cache and dynamic-import hydration, so a takedown
+		// reaches warm exports, jobs, and execute within the denylist TTL.
+		await assertWorkerModulesWasmAllowed(env, hydratedModules)
 		runServerTiming.push({
 			name: 'hydrate',
 			durationMs: Date.now() - hydrateStartedAtMs,
@@ -1620,6 +1853,7 @@ export async function runBundledModuleWithRegistry(
 			timeoutMs: options?.executorTimeoutMs,
 			signal: options?.signal,
 			gatewayProps: {
+				workflowStepRunId: options?.workflowStepRunId ?? null,
 				baseUrl: callerContext.baseUrl,
 				legacyCredentialPicks: credentialCallMapToJson(pinnedCallMap),
 				userId: ownerIdFromCaller(callerContext) || null,
@@ -1703,6 +1937,7 @@ export async function runBundledModuleWithRegistry(
 						waitUntil: options?.waitUntil,
 						signal: options?.signal,
 						executorTimeoutMs: options?.executorTimeoutMs,
+						workflowStepRunId: options?.workflowStepRunId ?? null,
 						computedImportDepth: options?.computedImportDepth ?? 0,
 						conversationId: options?.conversationId ?? null,
 						credentialCallMap: pinnedCallMap,
@@ -2044,7 +2279,8 @@ ${runtimeHelperRuntimePropertySource}
 					}),
 				])
 				clearTimeout(finalizeTimer)
-			} catch {
+			} catch (error) {
+				reportHandledError('run-kody-registry-finalize-metering', error)
 				// Metering never breaks the run it observes.
 			}
 		}
@@ -2099,13 +2335,17 @@ function sanitizeExecuteResult(
 	result: ExecuteResult,
 	secretRedactor: ExecutionSecretRedactor,
 ): ExecuteResult {
+	const redactedResult = secretRedactor.redactUnknown(result.result)
+	const logs = Array.isArray(result.logs)
+		? result.logs.map((entry) => secretRedactor.redactLogMessage(entry))
+		: result.logs
+	const error = redactExecuteError(result.error, secretRedactor)
+	const note = secretRedactor.weakRedactionNote()
 	return {
 		...result,
-		result: secretRedactor.redactUnknown(result.result),
-		logs: Array.isArray(result.logs)
-			? result.logs.map((entry) => secretRedactor.redactErrorMessage(entry))
-			: result.logs,
-		error: redactExecuteError(result.error, secretRedactor),
+		result: redactedResult,
+		logs: note ? [...(logs ?? []), note] : logs,
+		error,
 	}
 }
 
@@ -2114,6 +2354,8 @@ function redactExecuteError(
 	secretRedactor: ExecutionSecretRedactor,
 ): ExecuteResult['error'] {
 	if (error === undefined) return undefined
+	// A thrown message is not parsed, so every value goes wherever it appears.
+	if (typeof error === 'string') return secretRedactor.redactErrorMessage(error)
 	const redacted = secretRedactor.redactUnknown(error)
 	if (typeof redacted === 'string') return redacted
 	if (redacted instanceof Error) return redacted.message

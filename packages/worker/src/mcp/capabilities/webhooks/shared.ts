@@ -29,6 +29,13 @@ export const webhookVerificationPublicSchema = z
 			profile: z.literal('standard-webhooks').optional(),
 		}),
 		z.object({ type: z.literal('url-secret') }),
+		z.object({
+			type: z.literal('oidc-jwt'),
+			issuer: z.string(),
+			jwksUrl: z.string(),
+			audience: z.string(),
+			email: z.string().optional(),
+		}),
 	])
 	.nullable()
 
@@ -182,6 +189,46 @@ export function requirePackageRef(input: {
 }) {
 	if (!input.packageId && !input.kodyId) {
 		throw new Error('Provide packageId or kodyId.')
+	}
+}
+
+export const orphanedWebhookEndpointSchema = z.object({
+	package_id: z.string(),
+	package_kody_id: z.string(),
+	package_name: z.string(),
+	name: z
+		.string()
+		.describe('Webhook name the URL was minted for. No longer declared.'),
+	endpoint_id: z.string().describe('Pass to webhookEndpointDelete.'),
+	instance_label: z.string().nullable(),
+	handle: z.string(),
+	approved: z
+		.boolean()
+		.describe('True when an enablement is still live for this endpoint.'),
+	created_at: z.string(),
+})
+
+export function toOrphanedWebhookEndpointCapability(endpoint: {
+	packageId: string
+	packageKodyId: string
+	packageName: string
+	name: string
+	endpointId: string
+	instanceLabel: string | null
+	handle: string
+	approved: boolean
+	createdAt: string
+}) {
+	return {
+		package_id: endpoint.packageId,
+		package_kody_id: endpoint.packageKodyId,
+		package_name: endpoint.packageName,
+		name: endpoint.name,
+		endpoint_id: endpoint.endpointId,
+		instance_label: endpoint.instanceLabel,
+		handle: endpoint.handle,
+		approved: endpoint.approved,
+		created_at: endpoint.createdAt,
 	}
 }
 

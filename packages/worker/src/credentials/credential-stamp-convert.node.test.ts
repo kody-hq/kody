@@ -119,7 +119,7 @@ test('skips computed credential names without rewriting source', async () => {
 	expect(result.needsManual).toHaveLength(1)
 })
 
-test('leaves |scope=user alone (would change which secret resolves)', async () => {
+test('seals a |scope=user name and keeps the placeholder as written', async () => {
 	const files = {
 		'package.json': manifest(),
 		'src/index.ts':
@@ -129,7 +129,10 @@ test('leaves |scope=user alone (would change which secret resolves)', async () =
 		packageName: '@acme/demo',
 		files,
 	})
-	expect(result.sealReady).toBe(false)
-	expect(result.changed).toBe(false)
-	expect(result.files).toEqual(files)
+	expect(result.sealReady).toBe(true)
+	expect(result.changedPaths).toEqual(['package.json'])
+	expect(result.files['src/index.ts']).toBe(files['src/index.ts'])
+	expect(
+		JSON.parse(result.files['package.json']!).kody.credentials,
+	).toHaveProperty('TOKEN')
 })

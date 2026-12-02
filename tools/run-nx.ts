@@ -52,6 +52,53 @@ export function isNxRemoteCacheRejected(output: string) {
 }
 
 /**
+ * What a failed task printed, without ANSI color. Nx prints each task's
+ * output once, wherever the task finished among its parallel siblings, and
+ * ends the run with only the failed task names. Compilers colorize under Nx,
+ * so a search for `error TS` misses the colored line too.
+ */
+function nxFailedTaskOutput(output: string, task: string) {
+	const lines = stripNxAnsi(output).split('\n')
+	// GitHub Actions wraps each task in a log group, and a task run with
+	// arguments carries them after its name.
+	const header = /^(?:##\[group\])?\s*(?:[✔✖❌]\s*)?> nx run (\S+)(?:\s.*)?$/
+	const start = lines.findIndex((line) => header.exec(line)?.[1] === task)
+	if (start === -1) return null
+	const rest = lines.slice(start + 1)
+	const end = rest.findIndex(
+		(line) =>
+			header.test(line) ||
+			/^\s*(?:##\[endgroup\]|(?:✔|✖|❌)\s+nx run \S|NX\s{2,}\S|Failed tasks:)/.test(
+				line,
+			),
+	)
+	const body = (end === -1 ? rest : rest.slice(0, end)).join('\n').trim()
+	return body === '' ? null : body
+}
+
+const failedTaskReportLineLimit = 200
+
+/**
+ * The closing lines of a failed run: every failed task's own output, so the
+ * diagnostics sit next to `Failed tasks:` at the end of a hook or CI log.
+ */
+export function nxFailedTaskReport(output: string) {
+	return nxFailedTaskNames(output).flatMap((task) => {
+		const taskOutput = nxFailedTaskOutput(output, task)
+		if (taskOutput === null) {
+			return [`Output of failed task ${task}: none captured.`]
+		}
+		const lines = taskOutput.split('\n')
+		return lines.length <= failedTaskReportLineLimit
+			? [`Output of failed task ${task}:`, taskOutput]
+			: [
+					`Output of failed task ${task} (last ${failedTaskReportLineLimit} of ${lines.length} lines):`,
+					lines.slice(-failedTaskReportLineLimit).join('\n'),
+				]
+	})
+}
+
+/**
  * Nx prints `Failed tasks:` when a task itself failed, or when a
  * post-success remote-cache 404/401/500 is attributed to that task. The
  * cache-only case still has a `✔ nx run <task>` line, or Playwright's
@@ -330,6 +377,9 @@ export async function runNxWithRemoteCacheFallback(input: {
 		run,
 		log,
 	})
+	if (result.status !== 0) {
+		for (const line of nxFailedTaskReport(result.output)) log(line)
+	}
 	await reportNxRemoteCache({
 		output: result.output,
 		env: gated.env,

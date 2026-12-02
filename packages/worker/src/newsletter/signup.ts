@@ -1,8 +1,9 @@
+import { setNotificationPreferences } from '#worker/notifications/preferences.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { renderTransactionalEmail } from '#app/email/template.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
@@ -10,7 +11,7 @@ import { sendNewsletterConfirmationEmail } from '#worker/email/system-outbound.t
 import { sqlSourcesOf } from '@kody-internal/shared/state-machine.ts'
 import { checkPublicFormProtection } from '#app/public-form-protection.ts'
 import { normalizeAddrSpec } from '#worker/email/address.ts'
-import { recordWhatsNewConsentChange } from '#worker/newsletter/consent-outbox.ts'
+import { recordMarketingConsentChange } from '#worker/newsletter/consent-outbox.ts'
 import { newsletterSignupState } from '#worker/newsletter/signup-state.ts'
 import { normalizeEmail } from '#worker/identity/normalize-email.ts'
 import { checkRateLimit, type RateLimitConfig } from '#worker/rate-limit.ts'
@@ -73,6 +74,7 @@ export function buildNewsletterConfirmEmail(input: {
 		heading: "Confirm your What's New in Kody subscription",
 		body: [
 			"Someone asked to send What's New in Kody to this address: one short email every other week about what's new in Kody.",
+			"Confirming adds this address to the Kody marketing email list, which sends What's New in Kody.",
 			'If that was you, confirm below. You are not subscribed until you do.',
 		],
 		action: { label: 'Confirm subscription', url: input.confirmUrl },
@@ -103,7 +105,7 @@ export async function requestNewsletterSignup(input: {
 		reason: string,
 		email?: string,
 	) =>
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'newsletter_signup_request',
@@ -167,7 +169,7 @@ export async function requestNewsletterSignup(input: {
 			 UNION ALL
 			 SELECT 1 AS found FROM users
 			 WHERE email = ? AND deleted_at IS NULL AND deleting_at IS NULL
-				AND email_verified_at IS NOT NULL AND whats_new_email_opt_in = 1
+				AND email_verified_at IS NOT NULL AND EXISTS (SELECT 1 FROM notification_preferences np WHERE np.user_id = users.stable_user_id AND np.kind = 'newsletter' AND np.channel = 'email' AND np.enabled = 1)
 			 LIMIT 1`,
 		)
 		.bind(email, email)
@@ -260,7 +262,7 @@ export type NewsletterConfirmResult =
 export async function confirmNewsletterSignup(input: {
 	env: Pick<SignupEnv, 'APP_DB'> &
 		Parameters<typeof auditDatabaseFromEnv>[0] &
-		Parameters<typeof recordWhatsNewConsentChange>[0]['env']
+		Parameters<typeof recordMarketingConsentChange>[0]['env']
 	request: Request
 	token: string | null
 	now?: Date
@@ -282,7 +284,7 @@ export async function confirmNewsletterSignup(input: {
 				.first<{ email: string; stable_id: string }>()
 		: null
 	if (!row) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(input.env),
 			category: 'account',
 			action: 'newsletter_signup_confirm',
@@ -297,14 +299,21 @@ export async function confirmNewsletterSignup(input: {
 	// account, which is what account settings and exports read.
 	const account = await db
 		.prepare(
-			`UPDATE users SET whats_new_email_opt_in = 1, whats_new_email_opt_in_updated_at = ?, whats_new_email_opt_in_source = 'email_link'
-			 WHERE email = ? AND deleted_at IS NULL AND deleting_at IS NULL AND email_verified_at IS NOT NULL
-			 RETURNING stable_user_id`,
+			`SELECT stable_user_id FROM users
+			 WHERE email = ? AND deleted_at IS NULL AND deleting_at IS NULL AND email_verified_at IS NOT NULL`,
 		)
-		.bind(nowIso, row.email)
+		.bind(row.email)
 		.first<{ stable_user_id: string }>()
+	if (account) {
+		await setNotificationPreferences(db, {
+			userId: account.stable_user_id,
+			changes: [{ kind: 'newsletter', channel: 'email', enabled: true }],
+			source: 'email_link',
+			now,
+		})
+	}
 	// The page already confirmed; telling subscribers never fails the confirm.
-	await recordWhatsNewConsentChange({
+	await recordMarketingConsentChange({
 		env: input.env,
 		stableUserId: account?.stable_user_id ?? row.stable_id,
 		optedIn: true,
@@ -312,7 +321,7 @@ export async function confirmNewsletterSignup(input: {
 		occurredAt: nowIso,
 		now,
 	})
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'account',
 		action: 'newsletter_signup_confirm',

@@ -26,7 +26,7 @@ export function renderCreditsDebitRateCard(
 			css={{
 				...accountDisclosureCss,
 				borderTop: `1px solid ${colors.border}`,
-				paddingTop: 'clamp(2rem, 4vw, 2.75rem)',
+				paddingTop: `clamp(${spacing.xl}, 4vw, ${spacing['2xl']})`,
 				minWidth: 0,
 				maxWidth: '100%',
 			}}
@@ -44,7 +44,7 @@ export function renderCreditsDebitRateCard(
 				}}
 			>
 				Usage within the monthly include is free. Past it, credits pay these
-				rates until they run out; then usage past the include stops.
+				rates until they run out; then usage beyond your included amount stops.
 			</p>
 			{/* Narrow viewports: one stacked card per meter (no page blow-out). */}
 			<ul
@@ -246,7 +246,7 @@ const debitRateNumericCss: CSSObject = {
 
 const debitRateMeterCellCss: CSSObject = {
 	display: 'grid',
-	gap: '0.35rem',
+	gap: spacing.xs,
 	minWidth: 0,
 	fontWeight: typography.fontWeight.semibold,
 	color: colors.text,

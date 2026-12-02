@@ -1,16 +1,17 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { useCloseOnNavigation } from '../components/close-on-navigation.ts'
 import { dismissOpenPopoverPanel } from '#client/popover-open.ts'
 import type { CSSObject } from '@emotion/react'
 import { SiteLink } from '../components/site-link.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { docHref } from '#universal/docs-nav.ts'
-import { hoverMq, getSquircleCss } from '#universal/styles/style-primitives.ts'
 import {
 	colors,
 	radius,
 	shadows,
 	typography,
+	spacing,
 } from '#universal/styles/tokens.ts'
 
 type EntityExplainerLink = {
@@ -248,7 +249,7 @@ const entityExplainerDefinitions = [
 		id: 'secrets',
 		question: 'What is a secret?',
 		paragraphs: [
-			'A secret is a credential Kody stores for you — an API key or token. Your agent references it by name; Kody substitutes the value at the network boundary and never returns it to chat.',
+			'A secret is a credential Kody stores for you: an API key or token. Your agent references it by name; Kody substitutes the value at the network boundary and never returns it to chat.',
 		],
 		learnMore: [
 			{
@@ -261,7 +262,7 @@ const entityExplainerDefinitions = [
 		id: 'integrations',
 		question: 'What is an integration?',
 		paragraphs: [
-			'An integration is a connected service — usually OAuth — so Kody can act as you on that provider. The connection is yours: packages use it, they do not own it.',
+			'An integration is a connected service, usually over OAuth, so Kody can act as you on that provider. The connection is yours: packages use it, they do not own it.',
 		],
 		learnMore: [
 			packagesIntegrationsMcpGuide,
@@ -275,7 +276,7 @@ const entityExplainerDefinitions = [
 		id: 'connections',
 		question: 'What is a connected agent?',
 		paragraphs: [
-			'A connected agent is an AI host — Cursor, Claude, ChatGPT, Codex, a CLI — that has authorized against this Kody account over MCP. Every connected host reaches the same memories, secrets, packages, jobs, and email; Kody is the home they share, not a gateway.',
+			'A connected agent is an AI host (Cursor, Claude, ChatGPT, Codex, a CLI) that has authorized against this Kody account over MCP. Every connected host reaches the same memories, secrets, packages, jobs, and email; Kody is the home they share, not a gateway.',
 		],
 		learnMore: [
 			{
@@ -310,7 +311,7 @@ const entityExplainerDefinitions = [
 		id: 'waiting',
 		question: 'What is waiting?',
 		paragraphs: [
-			'Waiting is the queue of things only you can clear: verify email, reconnect an MCP server, promote a locked-package publish, confirm a pending email change, or finish setup.',
+			'Waiting is the queue of things only you can clear: verify email, reconnect an MCP server, review and merge protected package changes, confirm a pending email change, or finish setup.',
 		],
 		learnMore: [
 			{ href: docHref('organizations'), label: 'Invites and organizations' },
@@ -338,7 +339,7 @@ const entityExplainerDefinitions = [
 		id: 'usage',
 		question: 'What is usage?',
 		paragraphs: [
-			"Usage is how much of this organization's plan you have consumed — stored email, job slots, workflow concurrency, and other finite entitlements.",
+			"Usage is how much of this organization's plan you have consumed: stored email, job slots, workflow concurrency, and other finite entitlements.",
 			'On Pro, the Credits section holds the prepaid balance: usage past the monthly include runs on credits and stops when they run out.',
 		],
 		learnMore: [
@@ -416,7 +417,10 @@ export function EntityExplainer(props: EntityExplainerProps) {
 		const titleId = `${panelId}-title`
 		return (
 			<>
-				<button
+				<Button
+					size="md"
+					variant="ghost"
+					iconOnly
 					type="button"
 					popoverTarget={panelId}
 					aria-label={copy.question}
@@ -424,7 +428,7 @@ export function EntityExplainer(props: EntityExplainerProps) {
 					css={entityExplainerButtonCss}
 				>
 					{renderIcon('information', { size: '1.35rem' })}
-				</button>
+				</Button>
 				<div
 					ref={closeOnNavigation}
 					id={panelId}
@@ -458,30 +462,8 @@ export function EntityExplainer(props: EntityExplainerProps) {
 }
 
 const entityExplainerButtonCss: CSSObject = {
-	display: 'inline-flex',
-	flex: 'none',
-	alignItems: 'center',
-	justifyContent: 'center',
-	width: '2.75rem',
-	height: '2.75rem',
-	marginInline: '-0.2rem',
-	padding: 0,
-	border: 'none',
-	...getSquircleCss('md'),
-	background: 'transparent',
-	color: colors.textMuted,
-	cursor: 'pointer',
+	marginInline: `calc(-1 * ${spacing.xs})`,
 	anchorName: entityExplainerAnchor,
-	[hoverMq]: {
-		'&:hover': {
-			color: colors.text,
-			backgroundColor: colors.primarySoft,
-		},
-	},
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: '2px',
-	},
 }
 
 const entityExplainerPanelCss: CSSObject = {
@@ -493,9 +475,9 @@ const entityExplainerPanelCss: CSSObject = {
 	width: 'min(28rem, calc(100vw - 2.5rem))',
 	maxHeight: 'min(70dvh, 24rem)',
 	overflow: 'auto',
-	gap: '0.7rem',
-	margin: '0.45rem',
-	padding: '1rem 1.1rem',
+	gap: spacing.sm,
+	margin: spacing.sm,
+	padding: `${spacing.md} ${spacing.md}`,
 	border: `1px solid ${colors.border}`,
 	borderRadius: radius.lg,
 	background: colors.surface,

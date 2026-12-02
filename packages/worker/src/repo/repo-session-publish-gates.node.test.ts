@@ -26,6 +26,9 @@ import {
 	sessionRow,
 	setCommonSessionFixtures,
 } from '#worker/test-support/repo-session-do.ts'
+import { isRepoSessionRebaseStoppedMessage } from './repo-session-caller-error.ts'
+
+const mockIsDescendent = vi.hoisted(() => vi.fn(async () => true))
 
 vi.mock('cloudflare:workers', async (importOriginal) => {
 	const actual = await importOriginal<typeof CloudflareWorkers>()
@@ -126,8 +129,10 @@ vi.mock('./isomorphic-git-lazy.ts', () => ({
 			commit: (...args: Parameters<typeof git.commit>) =>
 				mockModule.rawCommit(...args),
 			readBlob: mockModule.readBlob,
-			pull: (...args: Parameters<typeof git.pull>) =>
-				mockModule.rawPull(...args),
+			fetch: mockModule.rawFetch,
+			isDescendent: mockIsDescendent as typeof git.isDescendent,
+			merge: mockModule.rawMerge,
+			checkout: mockModule.rawCheckout,
 			resolveRef: (...args: Parameters<typeof git.resolveRef>) =>
 				mockModule.rawResolveRef(...args),
 			writeRef: (...args: Parameters<typeof git.writeRef>) =>
@@ -153,6 +158,17 @@ vi.mock('./entity-sources.ts', () => ({
 	getEntitySourceById: (
 		...args: Parameters<typeof EntitySources.getEntitySourceById>
 	) => mockModule.getEntitySourceById(...args),
+	claimEntitySourcePublishAttempt: (
+		...args: Parameters<typeof EntitySources.claimEntitySourcePublishAttempt>
+	) => mockModule.claimEntitySourcePublishAttempt(...args),
+	moveEntitySourcePublishedCommit: (
+		...args: Parameters<typeof EntitySources.moveEntitySourcePublishedCommit>
+	) => mockModule.moveEntitySourcePublishedCommit(...args),
+	revertEntitySourcePublishedCommitTo: (
+		...args: Parameters<
+			typeof EntitySources.revertEntitySourcePublishedCommitTo
+		>
+	) => mockModule.revertEntitySourcePublishedCommitTo(...args),
 	updateEntitySource: (
 		...args: Parameters<typeof EntitySources.updateEntitySource>
 	) => mockModule.updateEntitySource(...args),
@@ -453,7 +469,7 @@ test('bootstrapSource first-publishes from dest HEAD without replacing the forke
 	)
 	expect(mockModule.git.init).not.toHaveBeenCalled()
 	expect(mockModule.runRepoChecks).toHaveBeenCalled()
-	expect(mockModule.updateEntitySource).toHaveBeenCalledWith(
+	expect(mockModule.moveEntitySourcePublishedCommit).toHaveBeenCalledWith(
 		expect.anything(),
 		expect.objectContaining({
 			id: 'source-1',
@@ -466,7 +482,7 @@ test('bootstrapSource first-publishes from dest HEAD without replacing the forke
 	await expect(
 		bootstrap('session-bootstrap-mismatch', 'commit-dest-head'),
 	).rejects.toThrow(/does not match expected "commit-dest-head"/)
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 
 	restoreRepoSessionMockBaseline()
 	mockModule.workspaceReadFile.mockResolvedValue(userPackageJson)
@@ -482,6 +498,7 @@ test('bootstrapSource runs publish repo checks before advancing a package publis
 	const unpublishedPackage = sourceRow({
 		published_commit: null,
 		manifest_path: 'package.json',
+		external_check_until: '2026-11-01T00:00:00.000Z',
 	})
 	const files = {
 		'package.json': userPackageJson,
@@ -527,7 +544,7 @@ test('bootstrapSource runs publish repo checks before advancing a package publis
 	)
 	expect(mockModule.runRepoChecks).toHaveBeenCalled()
 	expect(mockModule.git.push).not.toHaveBeenCalled()
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 	expect(mockModule.writePublishedSourceSnapshot).not.toHaveBeenCalled()
 
 	restoreRepoSessionMockBaseline()
@@ -556,12 +573,15 @@ test('bootstrapSource runs publish repo checks before advancing a package publis
 		'requirePackageDocs',
 	)
 	expect(mockModule.git.push).toHaveBeenCalled()
-	expect(mockModule.updateEntitySource).toHaveBeenCalledWith(
+	expect(mockModule.moveEntitySourcePublishedCommit).toHaveBeenCalledWith(
 		expect.anything(),
 		expect.objectContaining({
 			publishedCommit: 'commit-bootstrap-pkg-ok',
 		}),
 	)
+	expect(
+		mockModule.moveEntitySourcePublishedCommit.mock.calls.at(-1)?.[1],
+	).not.toHaveProperty('externalCheckUntil')
 
 	restoreRepoSessionMockBaseline()
 	mockModule.getEntitySourceById.mockResolvedValue(unpublishedPackage)
@@ -636,11 +656,83 @@ test('bootstrapSource runs publish repo checks before advancing a package publis
 		],
 	})
 	expect(mockModule.runRepoChecks).not.toHaveBeenCalled()
-	expect(mockModule.updateEntitySource).toHaveBeenCalledWith(
+	expect(mockModule.moveEntitySourcePublishedCommit).toHaveBeenCalledWith(
 		expect.anything(),
 		expect.objectContaining({
 			publishedCommit: 'commit-bootstrap-skip-checks',
 		}),
+	)
+})
+
+test('a first publish stores its snapshot before published_commit names the commit', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const unpublishedPackage = sourceRow({
+		published_commit: null,
+		manifest_path: 'package.json',
+	})
+	const files = {
+		'package.json': userPackageJson,
+		'src/index.ts': 'export const ready = true\n',
+		'README.md': '# Demo\n',
+		'AGENTS.md': '# Agents\n',
+	}
+	const bootstrap = (env: Env) =>
+		repoSession(env).bootstrapSource({
+			sessionId: 'session-bootstrap-snapshot',
+			sourceId: 'source-1',
+			userId: ownerIdFromStored('user-1'),
+			bootstrapAccess: {
+				defaultBranch: 'main',
+				remote: artifactsRemote('package-package-1'),
+				token: 'art_v1_bootstrap?expires=1760000000',
+				expiresAt: '2025-10-09T08:53:20.000Z',
+			},
+			edits: [
+				{ kind: 'write', path: 'package.json', content: userPackageJson },
+			],
+		})
+	const arrange = () => {
+		restoreRepoSessionMockBaseline()
+		mockModule.getEntitySourceById.mockResolvedValue(unpublishedPackage)
+		seedWorkspace(files, { fallback: null })
+		mockModule.gitState.headCommit = 'commit-first'
+		mockModule.gitState.statusEntries = [{ status: 'modified' }]
+	}
+
+	// The caller that would have written the snapshot afterwards can die at
+	// any point: the pointer must never name a commit with no snapshot.
+	arrange()
+	const kv = { delete: vi.fn(async () => {}) }
+	await bootstrap(kvEnv(kv))
+	expect(mockModule.writePublishedSourceSnapshot).toHaveBeenCalledWith(
+		expect.objectContaining({
+			source: expect.objectContaining({ published_commit: 'commit-first' }),
+			files: expect.objectContaining({ 'src/index.ts': files['src/index.ts'] }),
+		}),
+	)
+	expect(
+		mockModule.writePublishedSourceSnapshot.mock.invocationCallOrder[0],
+	).toBeLessThan(
+		mockModule.moveEntitySourcePublishedCommit.mock.invocationCallOrder[0]!,
+	)
+	expect(kv.delete).not.toHaveBeenCalled()
+
+	// A snapshot that cannot be stored leaves the source unpublished.
+	arrange()
+	mockModule.writePublishedSourceSnapshot.mockRejectedValueOnce(
+		new Error('kv write failed'),
+	)
+	await expect(bootstrap(kvEnv(kv))).rejects.toThrow('kv write failed')
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
+
+	// A pointer write that fails removes the snapshot it would have named.
+	arrange()
+	mockModule.moveEntitySourcePublishedCommit.mockRejectedValueOnce(
+		new Error('d1 busy'),
+	)
+	await expect(bootstrap(kvEnv(kv))).rejects.toThrow('d1 busy')
+	expect(kv.delete).toHaveBeenCalledWith(
+		expect.stringContaining('source-1:commit-first'),
 	)
 })
 
@@ -943,7 +1035,7 @@ test('a publish paused for credential needs keeps the source branch and records 
 		expect.objectContaining({ ref: 'sessions/session1', force: true }),
 	)
 	expect(mockModule.rawPush).not.toHaveBeenCalled()
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 	expect(mockModule.updateRepoSession).toHaveBeenCalledWith(
 		expect.anything(),
 		expect.objectContaining({
@@ -960,7 +1052,7 @@ test('a publish paused for credential needs keeps the source branch and records 
 	).rejects.toThrow(/no longer holds paused commit commit-other/)
 })
 
-test('a locked package keeps its locked-publish flow without pausing for credential needs', async () => {
+test('a protected package opens a merge-request branch without pausing for credential needs', async () => {
 	setCommonSessionFixtures()
 	const packageFile = { 'package.json': userPackageJson }
 	seedWorkspace(packageFile)
@@ -976,9 +1068,47 @@ test('a locked package keeps its locked-publish flow without pausing for credent
 
 	await expect(
 		repoSession(createEnv(), state).publishSession(session),
-	).resolves.toMatchObject({ status: 'locked', publishedCommit: null })
+	).resolves.toMatchObject({
+		status: 'merge_request_ready',
+		publishedCommit: null,
+		branch: 'changes/session-1',
+	})
 	expect(needsGate.requireCredentialNeedsApproval).not.toHaveBeenCalled()
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
+})
+
+test('a protected session parents its request tree on the session base when main is ahead', async () => {
+	setCommonSessionFixtures()
+	const packageFile = {
+		'package.json': userPackageJson,
+		'session-change.ts': 'export const sessionChange = true\n',
+	}
+	seedWorkspace(packageFile)
+	const state = await checkedPublishState(packageFile)
+	mockModule.getSavedPackageById.mockResolvedValue({
+		id: 'package-1',
+		name: '@user/demo',
+		lockedAt: '2026-10-13T00:00:00.000Z',
+	} as never)
+	mockModule.rawFetch.mockResolvedValueOnce({
+		defaultBranch: 'refs/heads/main',
+		fetchHead: 'commit-main-ahead',
+		fetchHeadDescription: "branch 'main' of origin",
+	})
+	mockIsDescendent.mockResolvedValueOnce(false)
+
+	await expect(
+		repoSession(createEnv(), state).publishSession(session),
+	).resolves.toMatchObject({
+		status: 'merge_request_ready',
+		publishedCommit: null,
+	})
+	expect(mockModule.rawCommit).toHaveBeenCalledWith(
+		expect.objectContaining({ parent: ['commit-base'] }),
+	)
+	expect(mockModule.rawCommit).not.toHaveBeenCalledWith(
+		expect.objectContaining({ parent: ['commit-main-ahead'] }),
+	)
 })
 
 test('publishSession releases storage inventory after a successful publish', async () => {
@@ -1003,6 +1133,7 @@ test('publishSession releases storage inventory after a successful publish', asy
 })
 
 test('a session publish with no known person clears the publisher; a platform rewrite leaves it alone', async () => {
+	vi.mocked(recordPackageAppPublisherUnknown).mockResolvedValue(true)
 	consoleWarn.mockImplementation(() => {})
 	const packageFile = { 'package.json': userPackageJson }
 	for (const [requestedByUserId, clears] of [
@@ -1023,6 +1154,45 @@ test('a session publish with no known person clears the publisher; a platform re
 			clears ? 1 : 0,
 		)
 	}
+})
+
+test('a package that has never published takes the live repo head as its base', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const packageFile = { 'package.json': userPackageJson }
+	const neverPublished = async () => {
+		setCommonSessionFixtures()
+		const source = await mockModule.getEntitySourceById(
+			{} as D1Database,
+			'source-1',
+		)
+		mockModule.getEntitySourceById.mockResolvedValue({
+			...source!,
+			published_commit: null,
+		})
+		seedWorkspace(packageFile)
+		return await checkedPublishState(packageFile)
+	}
+
+	// The session was opened on the live head ('commit-base'): the publish
+	// goes ahead with no pointer seeded first.
+	let state = await neverPublished()
+	await expect(
+		repoSession(createEnv(), state).publishSession(session),
+	).resolves.toMatchObject({ status: 'ok' })
+
+	// The repo moved after the session opened.
+	state = await neverPublished()
+	mockModule.resolveArtifactSourceHead.mockResolvedValue({
+		branch: 'main',
+		commit: 'commit-pushed-since',
+	})
+	await expect(
+		repoSession(createEnv(), state).publishSession(session),
+	).resolves.toMatchObject({
+		status: 'base_moved',
+		sessionBaseCommit: 'commit-base',
+	})
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 })
 
 test('publishSession stays ok when scratch inventory delete throws', async () => {
@@ -1093,7 +1263,7 @@ test('publishSession does not report success or move published pointers when the
 		// Nothing advanced: no published snapshot, no D1 pointer, no session
 		// base/checkpoint/published move, and session scratch is kept for retry.
 		expect(mockModule.writePublishedSourceSnapshot).not.toHaveBeenCalled()
-		expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+		expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 		expect(mockModule.updateRepoSession).not.toHaveBeenCalledWith(
 			expect.anything(),
 			expect.objectContaining({ status: 'published' }),
@@ -1173,4 +1343,47 @@ test('listPublishedPackageArtifactTargets skips clone for published sessions', a
 		]),
 	)
 	expect(mockModule.git.clone).not.toHaveBeenCalled()
+})
+
+test('rebaseSession commits uncommitted edits before merging so they carry onto the new base', async () => {
+	setCommonSessionFixtures()
+	const repo = repoSession()
+	mockModule.gitState.statusEntries = [{ status: 'modified' }]
+
+	await repo.rebaseSession(session)
+
+	expect(mockModule.git.commit).toHaveBeenCalledWith(
+		expect.objectContaining({
+			message: 'Save repo session session-1 changes before rebase',
+		}),
+	)
+	expect(mockModule.git.commit.mock.invocationCallOrder[0]!).toBeLessThan(
+		mockModule.rawMerge.mock.invocationCallOrder[0]!,
+	)
+	expect(mockModule.rawCheckout).toHaveBeenCalledWith(
+		expect.objectContaining({ ref: 'commit-merged', noUpdateHead: true }),
+	)
+})
+
+test('rebaseSession reports merge conflicts as a caller error and leaves the session unpushed', async () => {
+	setCommonSessionFixtures()
+	const repo = repoSession()
+	mockModule.rawMerge.mockRejectedValueOnce(
+		Object.assign(new Error('Automatic merge failed'), {
+			code: 'MergeConflictError',
+			data: { filepaths: ['src/client/index.ts'] },
+		}),
+	)
+
+	const error = await repo.rebaseSession(session).then(
+		() => null,
+		(caught: unknown) => caught,
+	)
+
+	expect(error).toBeInstanceOf(Error)
+	expect(isRepoSessionRebaseStoppedMessage((error as Error).message)).toBe(true)
+	expect((error as Error).message).toContain('src/client/index.ts')
+	expect(mockModule.rawCheckout).not.toHaveBeenCalled()
+	expect(mockModule.git.push).not.toHaveBeenCalled()
+	expect(mockModule.updateRepoSession).not.toHaveBeenCalled()
 })

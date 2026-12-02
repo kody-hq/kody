@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { RequestCredential } from '@kody-internal/shared/request-context.ts'
 /**
  * Owner cron enablement for scheduled package jobs.
@@ -335,6 +336,7 @@ export async function backfillOwnerCronEnablements(input: {
 				outcome,
 			})
 		} catch (error) {
+			reportHandledError('enable-owner-cron-job', error)
 			counts.failed += 1
 			outcomes.push({
 				jobId,

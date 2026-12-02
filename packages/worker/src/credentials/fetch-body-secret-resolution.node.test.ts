@@ -198,3 +198,162 @@ test('warns for shorthand bodies, templates, and new Request', () => {
 		`),
 	).toEqual([2])
 })
+
+test('follows a const headers or init object bound once in the module', () => {
+	expect(
+		lines(`
+			const ROUTER_HEADERS = {
+				Authorization: 'Bearer {{secret:router}}',
+				'Content-Type': 'application/json',
+				'x-kody-secret-resolution': 'headers-only',
+			} as const
+			export async function send(url: string, body: string) {
+				await fetch(url, { method: 'POST', headers: ROUTER_HEADERS, body })
+				await fetch(url, { method: 'PUT', headers: ROUTER_HEADERS, body })
+			}
+		`),
+	).toEqual([])
+	expect(
+		lines(`
+			const headers: Record<string, string> = {
+				'x-kody-secret-resolution': 'headers-only',
+			}
+			fetch(url, { headers, body: message })
+		`),
+	).toEqual([])
+	expect(
+		lines(`
+			const init = {
+				method: 'POST',
+				headers: { 'x-kody-secret-resolution': 'headers-only' },
+				body: message,
+			}
+			fetch(url, init)
+		`),
+	).toEqual([])
+})
+
+test('still warns when a const headers or init object leaves resolution on', () => {
+	expect(
+		lines(`
+			const headers = { Authorization: 'Bearer {{secret:router}}' }
+			fetch(url, { headers, body: message })
+		`),
+	).toEqual([3])
+	expect(
+		lines(`
+			const init = { method: 'POST', body: message }
+			fetch(url, init)
+		`),
+	).toEqual([3])
+	expect(
+		lines(`
+			function quiet() {
+				const headers = { 'x-kody-secret-resolution': 'headers-only' }
+				return headers
+			}
+			fetch(url, { headers, body: message })
+		`),
+	).toEqual([6])
+	expect(
+		lines(`
+			const headers = { 'x-kody-secret-resolution': 'headers-only' }
+			function send(headers: Record<string, string>) {
+				const headers2 = headers
+			}
+			let init = { body: message }
+			function post() {
+				const headers = { Authorization: 'Bearer {{secret:router}}' }
+				fetch(url, { headers, body: message })
+			}
+		`),
+	).toEqual([9])
+})
+
+test('skips a fetch inside a browser script string after a regex literal', () => {
+	expect(
+		lines(`
+			const escapeTicks = (text: string) => text.replace(/\`/g, '\\\\x60')
+			const escapeQuotes = (text: string) => text.replace(/'/g, '&#39;')
+			const SCRIPT = \`<script>
+				await fetch(record.url, { method: 'POST', body: new URLSearchParams(record.fields) })
+			</script>\`
+		`),
+	).toEqual([])
+	expect(
+		lines(`
+			fetch(url, { body: message.replace(/[)'"]/g, '') })
+			const ratio = total / count / 2
+			fetch(url, { body: draft })
+		`),
+	).toEqual([2, 4])
+})
+
+test('a parameter or destructured name shadows a module const', () => {
+	const quiet = `const headers = { 'x-kody-secret-resolution': 'headers-only' }`
+	expect(
+		lines(`${quiet}
+			export function send(headers: Record<string, string>) {
+				return fetch(url, { headers, body: message })
+			}
+		`),
+	).toEqual([3])
+	expect(
+		lines(`${quiet}
+			export const send = (headers) => fetch(url, { headers, body: message })
+		`),
+	).toEqual([2])
+	expect(
+		lines(`${quiet}
+			export function send(options) {
+				const { headers } = options
+				return fetch(url, { headers, body: message })
+			}
+		`),
+	).toEqual([4])
+})
+
+test('reads a const with a multiline type and fetches after JSX closing tags', () => {
+	expect(
+		lines(`
+			const headers: {
+				'x-kody-secret-resolution': string
+			} = { 'x-kody-secret-resolution': 'headers-only' }
+			fetch(url, { headers, body: message })
+		`),
+	).toEqual([])
+	expect(
+		lines(`
+			const view = <p>Sent</p>; fetch(url, { body: message }); const b = <b>/</b>
+			const ratio = total /* per item */ / count; fetch(url, { body: draft }) / 1
+		`),
+	).toEqual([2, 3])
+})
+
+test('a ternary fetch still resolves its const init', () => {
+	expect(
+		lines(`
+			const init = { method: 'POST', body: message }
+			export const send = ready ? fetch(url, init) : undefined
+		`),
+	).toEqual([3])
+})
+
+test('a glob in a comment before a regex does not hide later fetches', () => {
+	expect(
+		lines(`
+			const tick = /* serves public/* */ /\`/
+			fetch(url, { body: message })
+		`),
+	).toEqual([3])
+})
+
+test('deeply nested template calls scan in linear time', () => {
+	let nested = 'x'
+	for (let depth = 0; depth < 40; depth += 1) nested = `\`\${f(${nested})}\``
+	const started = performance.now()
+	expect(
+		lines(`const page = ${nested}\nfetch(url, { body: message })`),
+	).toEqual([2])
+	expect(performance.now() - started).toBeLessThan(1_000)
+})

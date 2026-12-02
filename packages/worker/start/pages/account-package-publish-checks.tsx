@@ -52,8 +52,23 @@ export function PublishChecksPanel(props: {
 	state: PublishCommitChecksState
 	locked: boolean
 }) {
+	if (
+		props.locked &&
+		props.state.status === 'unavailable' &&
+		props.state.error.startsWith('This package is protected.')
+	) {
+		return (
+			<p
+				data-testid="approve-publish-checks-protected"
+				role="status"
+				css={{ margin: 0, color: colors.textMuted }}
+			>
+				Checks run on the merge result when you merge.
+			</p>
+		)
+	}
 	const { state } = props
-	const action = props.locked ? 'Promote' : 'Publish'
+	const action = 'Publish'
 	switch (state.status) {
 		case 'idle':
 			return null

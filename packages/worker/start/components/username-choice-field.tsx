@@ -21,14 +21,11 @@ import {
 	radius,
 	shadows,
 	typography,
+	spacing,
 } from '#universal/styles/tokens.ts'
-import {
-	fieldCss,
-	fieldLabelCss,
-	hoverMq,
-	getSquircleCss,
-} from '#universal/styles/style-primitives.ts'
+import { fieldCss, fieldLabelCss } from '#universal/styles/style-primitives.ts'
 import type { CSSObject } from '@emotion/react'
+import { Button } from './button.tsx'
 import { renderIcon } from './icon.tsx'
 import { Input } from './input.tsx'
 import {
@@ -100,8 +97,9 @@ function availabilityFromResponse(
 
 /**
  * Live availability for a username draft: idle when empty, invalid on a
- * format problem, otherwise a debounced server check. Fields and forms that
- * pass the same value and seeds share one check.
+ * format problem, otherwise a debounced server check. The check is keyed on
+ * the username alone: seeds only shape suggestions for a taken name, so
+ * editing them (like the email beside the field) never starts a new check.
  */
 export function useUsernameAvailability(
 	value: string,
@@ -110,15 +108,15 @@ export function useUsernameAvailability(
 	const checkAvailability = useServerFn(checkWebsiteUsernameAvailability)
 	const trimmed = value.trim()
 	const formatError = trimmed ? getHandleFormatProblem(trimmed)?.message : null
-	const data = {
-		username: trimmed,
-		email: seeds?.email ?? null,
-		providerUsername: seeds?.providerUsername ?? null,
-		displayName: seeds?.displayName ?? null,
-	}
 	const query = useQuery({
-		queryKey: ['username-availability', data],
+		queryKey: ['username-availability', trimmed],
 		queryFn: async ({ signal }) => {
+			const data = {
+				username: trimmed,
+				email: seeds?.email ?? null,
+				providerUsername: seeds?.providerUsername ?? null,
+				displayName: seeds?.displayName ?? null,
+			}
 			await waitForDebounce(availabilityDebounceMs, signal)
 			try {
 				return availabilityFromResponse(
@@ -157,7 +155,7 @@ export function UsernameChoiceField(props: {
 	describedBy?: string
 	invalid?: boolean
 	statusId?: string
-	/** When true, show the confirm-step permanence restatement under the field. */
+	/** When true, announce the confirm-step permanence restatement under the field. */
 	confirming?: boolean
 }) {
 	const generatedId = useId()
@@ -201,15 +199,18 @@ export function UsernameChoiceField(props: {
 				<label htmlFor={inputId} css={fieldLabelCss}>
 					Username
 				</label>
-				<button
+				<Button
 					type="button"
+					variant="ghost"
+					size="xs"
+					iconOnly
 					popoverTarget={tipId}
 					aria-label="About this handle"
 					disabled={props.disabled}
-					css={{ ...tipButtonCss, anchorName: tipAnchor }}
+					css={{ anchorName: tipAnchor }}
 				>
 					{renderIcon('information', { size: '1.05rem' })}
-				</button>
+				</Button>
 				<div
 					id={tipId}
 					popover="auto"
@@ -267,25 +268,32 @@ export function UsernameChoiceField(props: {
 					<ul css={suggestionsCss} aria-label="Available username suggestions">
 						{suggestions.map((suggestion) => (
 							<li key={suggestion}>
-								<button
+								<Button
 									type="button"
+									variant="secondary"
+									size="xs"
 									disabled={props.disabled}
 									onClick={() => applySuggestion(suggestion)}
-									css={suggestionButtonCss}
 								>
 									{suggestion}
-								</button>
+								</Button>
 							</li>
 						))}
 					</ul>
 				) : null}
 			</div>
-			{props.confirming ? (
-				<p css={confirmCss} data-testid="username-permanence-confirm">
-					You're choosing <strong>{preview}</strong>.{' '}
-					{signupUsernamePermanentNote}
-				</p>
-			) : null}
+			<p
+				role="status"
+				css={confirmCss}
+				data-testid="username-permanence-confirm"
+			>
+				{props.confirming ? (
+					<>
+						You're choosing <strong>{preview}</strong>.{' '}
+						{signupUsernamePermanentNote}
+					</>
+				) : null}
+			</p>
 		</div>
 	)
 }
@@ -316,38 +324,9 @@ function availabilityMessage(view: UsernameAvailabilityView) {
 const labelRowCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
-	gap: '0.35rem',
+	gap: spacing.xs,
 	'& > label': {
 		margin: 0,
-	},
-}
-
-const tipButtonCss: CSSObject = {
-	display: 'inline-flex',
-	flex: 'none',
-	alignItems: 'center',
-	justifyContent: 'center',
-	width: '1.55rem',
-	height: '1.55rem',
-	padding: 0,
-	border: 'none',
-	...getSquircleCss('xs'),
-	background: 'transparent',
-	color: colors.textMuted,
-	cursor: 'pointer',
-	[hoverMq]: {
-		'&:hover': {
-			color: colors.text,
-			backgroundColor: colors.primarySoft,
-		},
-	},
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: '2px',
-	},
-	'&:disabled': {
-		opacity: 0.6,
-		cursor: 'not-allowed',
 	},
 }
 
@@ -356,15 +335,15 @@ const tipPanelCss: CSSObject = {
 	positionTryFallbacks: 'flip-block, flip-inline',
 	inset: 'auto',
 	width: 'min(22rem, calc(100vw - 2.5rem))',
-	margin: '0.35rem',
-	padding: '0.85rem 1rem',
+	margin: spacing.xs,
+	padding: `${spacing.md} ${spacing.md}`,
 	border: `1px solid ${colors.border}`,
 	borderRadius: radius.lg,
 	background: colors.surface,
 	color: colors.text,
 	boxShadow: shadows.md,
 	boxSizing: 'border-box' as const,
-	gap: '0.55rem',
+	gap: spacing.sm,
 	'&:popover-open': {
 		display: 'grid',
 	},
@@ -382,7 +361,7 @@ const statusRowCss: CSSObject = {
 	display: 'flex',
 	flexWrap: 'wrap',
 	alignItems: 'center',
-	gap: '0.4rem 0.65rem',
+	gap: `${spacing.sm} ${spacing.sm}`,
 	minHeight: '1.7rem',
 }
 
@@ -409,31 +388,15 @@ const suggestionsCss: CSSObject = {
 	padding: 0,
 	display: 'flex',
 	flexWrap: 'wrap',
-	gap: '0.35rem',
+	gap: spacing.xs,
 	flex: '0 1 auto',
 }
 
-const suggestionButtonCss: CSSObject = {
-	appearance: 'none',
-	border: `1px solid ${colors.border}`,
-	background: colors.background,
-	color: colors.text,
-	borderRadius: '0.45rem',
-	padding: '0.2rem 0.55rem',
-	fontSize: typography.fontSize.sm,
-	cursor: 'pointer',
-	'&:hover': {
-		borderColor: colors.primary,
-		color: colors.primaryText,
-	},
-	'&:disabled': {
-		opacity: 0.6,
-		cursor: 'not-allowed',
-	},
-}
-
+// The live region stays mounted so screen readers announce the confirm
+// line; while empty it leaves the grid so it adds no gap.
 const confirmCss: CSSObject = {
 	margin: 0,
+	'&:empty': { position: 'absolute' },
 	fontSize: typography.fontSize.sm,
 	lineHeight: 1.4,
 	color: colors.textMuted,

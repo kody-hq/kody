@@ -10,7 +10,6 @@ import type { JobRecord } from './types.ts'
 const mockModule = vi.hoisted(() => ({
 	embedTextForVectorize: vi.fn(),
 	embedTextsForVectorize: vi.fn(),
-	getCapabilityVectorIndex: vi.fn(),
 	isCapabilitySearchOffline: vi.fn(),
 	listJobRowsPage: vi.fn(),
 }))
@@ -20,8 +19,6 @@ vi.mock('#worker/vectorize/embedding.ts', () => ({
 		mockModule.embedTextForVectorize(...args),
 	embedTextsForVectorize: (...args: Array<unknown>) =>
 		mockModule.embedTextsForVectorize(...args),
-	getCapabilityVectorIndex: (...args: Array<unknown>) =>
-		mockModule.getCapabilityVectorIndex(...args),
 	isCapabilitySearchOffline: (...args: Array<unknown>) =>
 		mockModule.isCapabilitySearchOffline(...args),
 }))
@@ -33,6 +30,12 @@ vi.mock('@kody-internal/shared/jobs/repo.ts', () => ({
 
 const { reindexJobVectors } = await import('./job-reindex.ts')
 
+const vectorIndex: { current: unknown } = { current: undefined }
+
+function envWithIndex() {
+	return { APP_DB: {}, CAPABILITY_VECTOR_INDEX: vectorIndex.current } as Env
+}
+
 const textEncoder = new TextEncoder()
 
 function byteLength(value: string) {
@@ -41,7 +44,6 @@ function byteLength(value: string) {
 
 function resetMocks() {
 	mockModule.embedTextsForVectorize.mockReset()
-	mockModule.getCapabilityVectorIndex.mockReset()
 	mockModule.isCapabilitySearchOffline.mockReset()
 	mockModule.listJobRowsPage.mockReset()
 }
@@ -76,12 +78,12 @@ test('job reindex keeps package job vector ids under the Vectorize limit', async
 		'package-job:b2fda105-005a-4e2b-9f22-1513b6752da2:event-runner'
 	const vectorId = jobVectorId(rawJobId)
 	const upsert = vi.fn(async () => {})
-	mockModule.getCapabilityVectorIndex.mockReturnValue({ upsert })
+	vectorIndex.current = { upsert }
 	mockModule.isCapabilitySearchOffline.mockReturnValue(false)
 	mockModule.embedTextsForVectorize.mockResolvedValue([[0.4, 0.5, 0.6]])
 	mockModule.listJobRowsPage.mockResolvedValue([buildJobRow(rawJobId)])
 
-	await expect(reindexJobVectors({ APP_DB: {} } as Env)).resolves.toEqual({
+	await expect(reindexJobVectors(envWithIndex())).resolves.toEqual({
 		upserted: 1,
 		complete: true,
 		afterId: null,
@@ -102,7 +104,7 @@ test('job reindex keeps package job vector ids under the Vectorize limit', async
 test('job reindex walks keyset pages and merges the page results', async () => {
 	resetMocks()
 	const upsert = vi.fn(async (_vectors: Array<{ id: string }>) => {})
-	mockModule.getCapabilityVectorIndex.mockReturnValue({ upsert })
+	vectorIndex.current = { upsert }
 	mockModule.isCapabilitySearchOffline.mockReturnValue(false)
 	mockModule.embedTextsForVectorize.mockImplementation(
 		async (_env: unknown, texts: Array<string>) => texts.map(() => [0.1]),
@@ -118,7 +120,7 @@ test('job reindex walks keyset pages and merges the page results', async () => {
 		buildJobRow('job-last'),
 	])
 
-	await expect(reindexJobVectors({ APP_DB: {} } as Env)).resolves.toEqual({
+	await expect(reindexJobVectors(envWithIndex())).resolves.toEqual({
 		upserted: 201,
 		complete: true,
 		afterId: null,
@@ -145,7 +147,7 @@ test('job reindex walks keyset pages and merges the page results', async () => {
 test('job reindex retries transient D1 export page errors then surfaces exhaustion', async () => {
 	resetMocks()
 	const upsert = vi.fn()
-	mockModule.getCapabilityVectorIndex.mockReturnValue({ upsert })
+	vectorIndex.current = { upsert }
 	mockModule.isCapabilitySearchOffline.mockReturnValue(false)
 	mockModule.embedTextsForVectorize.mockResolvedValue([[0.1]])
 	mockModule.listJobRowsPage
@@ -156,7 +158,7 @@ test('job reindex retries transient D1 export page errors then surfaces exhausti
 
 	vi.useFakeTimers()
 	try {
-		const recoverPromise = reindexJobVectors({ APP_DB: {} } as Env)
+		const recoverPromise = reindexJobVectors(envWithIndex())
 		await vi.advanceTimersByTimeAsync(d1LockRetryBaseDelayMs)
 		await expect(recoverPromise).resolves.toEqual({
 			upserted: 1,
@@ -170,7 +172,7 @@ test('job reindex retries transient D1 export page errors then surfaces exhausti
 	expect(upsert).toHaveBeenCalledTimes(1)
 
 	resetMocks()
-	mockModule.getCapabilityVectorIndex.mockReturnValue({ upsert: vi.fn() })
+	vectorIndex.current = { upsert: vi.fn() }
 	mockModule.isCapabilitySearchOffline.mockReturnValue(false)
 	mockModule.listJobRowsPage.mockRejectedValue(
 		new Error('D1_ERROR: Currently processing a long-running export.'),
@@ -178,7 +180,7 @@ test('job reindex retries transient D1 export page errors then surfaces exhausti
 
 	vi.useFakeTimers()
 	try {
-		const exhaustedPromise = reindexJobVectors({ APP_DB: {} } as Env)
+		const exhaustedPromise = reindexJobVectors(envWithIndex())
 		// Attach before advancing timers so the rejection is not unhandled.
 		// oxlint-disable-next-line vitest/valid-expect
 		const expectation = expect(exhaustedPromise).rejects.toThrow(

@@ -1,9 +1,10 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { useMemo, useState } from 'react'
 import { SkillReadAcknowledgement } from '../components/skill-read-acknowledgement.tsx'
 import { SkillMetricsPanel } from './skill-metrics.tsx'
 import type { loadSkillsPage } from '#start/server/skills'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
 	AccountManagementShell,
 	AccountPageHeader,
@@ -154,7 +155,7 @@ export function SkillsPage({
 					css={{
 						display: 'flex',
 						flexDirection: 'column',
-						gap: '0.75rem',
+						gap: spacing.md,
 						minWidth: 0,
 						'@media (min-width: 901px)': {
 							height: 'calc(100dvh - 5rem)',
@@ -163,7 +164,7 @@ export function SkillsPage({
 					}}
 				>
 					<header
-						css={{ display: 'flex', alignItems: 'start', gap: '0.65rem' }}
+						css={{ display: 'flex', alignItems: 'start', gap: spacing.sm }}
 					>
 						<SiteLink
 							href={href({ skill: undefined, file: undefined })}
@@ -171,7 +172,7 @@ export function SkillsPage({
 							title="Back to skills"
 							css={{
 								display: 'inline-flex',
-								padding: '0.3rem',
+								padding: spacing.xs,
 								color: colors.text,
 							}}
 						>
@@ -182,7 +183,7 @@ export function SkillsPage({
 								css={{
 									display: 'flex',
 									flexWrap: 'wrap',
-									gap: '0.5rem 1rem',
+									gap: `${spacing.sm} ${spacing.md}`,
 									alignItems: 'baseline',
 								}}
 							>
@@ -206,40 +207,27 @@ export function SkillsPage({
 								css={{
 									fontSize: '0.85rem',
 									color: colors.textMuted,
-									margin: '0.25rem 0 0',
+									margin: `${spacing.xs} 0 0`,
 								}}
 							>
 								{selected.description}
 							</p>
 						</div>
 						{selected.files.length > 1 && historySkill !== selected.uri ? (
-							<button
+							<Button
 								type="button"
+								variant={filesOpen ? 'secondary' : 'ghost'}
+								size="xs"
 								aria-label="Toggle skill files"
 								aria-expanded={filesOpen}
 								title="Show or hide supporting files"
 								onClick={() => setFilesOpen((open) => !open)}
-								css={{
-									display: 'inline-flex',
-									alignItems: 'center',
-									gap: '0.35rem',
-									padding: '0.3rem 0.5rem',
-									fontSize: '0.75rem',
-									border: `1px solid ${colors.border}`,
-									borderRadius: '0.35rem',
-									background: filesOpen
-										? colors.primarySoftest
-										: colors.surface,
-									color: colors.text,
-									cursor: 'pointer',
-									whiteSpace: 'nowrap',
-								}}
 							>
 								{renderIcon('folder', { size: '14' })}Files (
 								{selected.files.length})
-							</button>
+							</Button>
 						) : null}
-						<button
+						<Button
 							type="button"
 							aria-expanded={historySkill === selected.uri}
 							onClick={() =>
@@ -247,17 +235,11 @@ export function SkillsPage({
 									historySkill === selected.uri ? null : selected.uri,
 								)
 							}
-							css={{
-								padding: '0.3rem 0.5rem',
-								border: `1px solid ${colors.border}`,
-								borderRadius: '0.35rem',
-								color: colors.text,
-								background: colors.surface,
-								cursor: 'pointer',
-							}}
+							variant="secondary"
+							size="xs"
 						>
 							History
-						</button>
+						</Button>
 					</header>
 					{historySkill !== selected.uri ? (
 						<SkillReadAcknowledgement
@@ -318,7 +300,7 @@ export function SkillsPage({
 	return (
 		<AccountManagementShell layout="list" currentHref={currentHref}>
 			<AccountPageHeader title="Skills" currentHref={currentHref} />
-			<div css={{ display: 'grid', gap: '0.75rem' }}>
+			<div css={{ display: 'grid', gap: spacing.md }}>
 				<SkillMetricsPanel
 					metrics={data.metrics}
 					href={href({ skill: undefined, file: undefined }).split('?')[0]!}
@@ -458,14 +440,16 @@ export function SkillsPage({
 								<option value="unread">Unread · 30d</option>
 							</RecordTableSelect>
 							{search.package || search.activity !== 'all' || query ? (
-								<button
+								<Button
+									variant="ghost"
+									size="sm"
 									type="button"
 									onClick={() =>
 										onFilter({ package: '', activity: 'all', q: '', page: 1 })
 									}
 								>
 									Clear filters
-								</button>
+								</Button>
 							) : null}
 						</>
 					}

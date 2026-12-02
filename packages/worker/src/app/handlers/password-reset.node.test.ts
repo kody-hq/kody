@@ -53,6 +53,9 @@ vi.mock('#worker/audit-log.ts', async (importOriginal) => {
 		getRequestIp: () => null,
 		logAuditEvent: (...args: Parameters<typeof actual.logAuditEvent>) =>
 			logAuditEventSpy(...args),
+		deferAuditEvent: (...args: Parameters<typeof actual.deferAuditEvent>) => {
+			void logAuditEventSpy(...args)
+		},
 	}
 })
 

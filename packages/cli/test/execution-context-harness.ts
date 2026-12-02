@@ -39,7 +39,6 @@ export async function daemonInput(overrides: Record<string, unknown> = {}) {
 			ecid: 'ec_test',
 			privateKey: await importContextKey(privateKeyJwk),
 			serverKeys: [],
-			maxConcurrent: 1,
 			client: { name: 'kody-cli', version: '0.0.0' },
 			capabilities: {},
 			execute: async () => ({ isError: false }),

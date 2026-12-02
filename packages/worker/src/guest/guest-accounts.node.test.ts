@@ -7,6 +7,7 @@ import {
 	createGuestAccount,
 	guestClaimCapabilityName,
 	guestClaimFinishCapabilityName,
+	guestClaimReservationStaleWindowMs,
 	guestCreateIpRateLimit,
 	guestFullAccessMs,
 	guestHoldMs,
@@ -17,6 +18,8 @@ import {
 	readGuestAccountByClaimCode,
 	readGuestAccountByPerson,
 	readGuestClaimCode,
+	releaseGuestClaim,
+	reserveGuestClaim,
 } from './guest-accounts.ts'
 import { guestErrorPayload } from './guest-errors.ts'
 import {
@@ -112,6 +115,56 @@ test('guest creation is rate limited per IP', async () => {
 	})
 	expect(blocked).toMatchObject({ ok: false, reason: 'rate_limited' })
 	await createGuest(db, '198.51.100.9')
+})
+
+test('stale guest claim reservations can be taken over and released', async () => {
+	const { sqlite, db } = createDb()
+	const guest = await createGuest(db)
+	const staleAt = new Date(
+		start.getTime() - guestClaimReservationStaleWindowMs - 1,
+	)
+	expect(
+		await reserveGuestClaim(db, {
+			personId: guest.personId,
+			attemptId: 'stale-attempt',
+			now: staleAt.toISOString(),
+			staleBefore: new Date(
+				staleAt.getTime() - guestClaimReservationStaleWindowMs,
+			).toISOString(),
+		}),
+	).toBe(true)
+	expect(
+		await reserveGuestClaim(db, {
+			personId: guest.personId,
+			attemptId: 'new-attempt',
+			now: start.toISOString(),
+			staleBefore: new Date(
+				start.getTime() - guestClaimReservationStaleWindowMs,
+			).toISOString(),
+		}),
+	).toBe(true)
+	expect(
+		sqlite
+			.prepare(
+				'SELECT claim_attempt_id, claim_attempt_at FROM guest_accounts WHERE person_id = ?',
+			)
+			.get(guest.personId),
+	).toEqual({
+		claim_attempt_id: 'new-attempt',
+		claim_attempt_at: start.toISOString(),
+	})
+	expect(
+		await releaseGuestClaim(db, {
+			personId: guest.personId,
+			attemptId: 'new-attempt',
+		}),
+	).toBe(true)
+	expect(
+		await releaseGuestClaim(db, {
+			personId: guest.personId,
+			attemptId: 'stale-attempt',
+		}),
+	).toBe(false)
 })
 
 test('full access ends after 24 hours, then the account is read-only', () => {

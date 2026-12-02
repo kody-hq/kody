@@ -13,11 +13,43 @@ import { isNotFound } from '@tanstack/react-router'
 import type { ResolvedDocumentHead } from '#universal/document-head.ts'
 
 export type PageQueryPolicy<TInput = unknown> = {
-	/** How long this resource can be reused without another read. */
+	/** How long Query considers the data fresh. */
 	staleTime?: number
 	gcTime?: number
-	/** Entry must verify permissions even when an earlier preload is available. */
+	/** Entry requires a recent server read for this query key. */
 	freshAuthorization?: boolean | ((input: TInput) => boolean)
+}
+
+/**
+ * How recently a permission-sensitive read must have been sent to the server
+ * for a navigation to accept it. Covers the gap between hovering a link and
+ * clicking it, so the hover's read is the click's read.
+ */
+export const freshAuthorizationWindowMs = 5_000
+
+type ReadTimes = {
+	/** When the read now in flight was sent. */
+	inFlight?: number
+	/** When the read that produced the cached data was sent. */
+	arrived?: number
+}
+
+const readTimesByClient = new WeakMap<QueryClient, Map<string, ReadTimes>>()
+
+function readTimesFor(client: QueryClient, queryKey: QueryKey) {
+	let all = readTimesByClient.get(client)
+	if (!all) readTimesByClient.set(client, (all = new Map()))
+	const now = Date.now()
+	if (all.size > 100) {
+		for (const [key, times] of all) {
+			const latest = Math.max(times.inFlight ?? 0, times.arrived ?? 0)
+			if (now - latest >= freshAuthorizationWindowMs) all.delete(key)
+		}
+	}
+	const key = hashKey(queryKey)
+	let times = all.get(key)
+	if (!times) all.set(key, (times = {}))
+	return times
 }
 
 /** Query owns transport cancellation, independently of an individual navigation. */
@@ -29,7 +61,10 @@ export function createPageQuery<TInput, TData>(
 	return (actorKey: string | null, input: TInput) =>
 		queryOptions({
 			queryKey: ['page', actorKey, resource, input] as const,
-			queryFn: ({ signal }) => read({ data: input, signal }),
+			queryFn: ({ signal, client, queryKey }) =>
+				trackPageRead(client, queryKey, signal, () =>
+					read({ data: input, signal }),
+				),
 			staleTime: policy.staleTime ?? 30_000,
 			gcTime: policy.gcTime ?? 5 * 60_000,
 			meta: {
@@ -42,7 +77,7 @@ export function createPageQuery<TInput, TData>(
 		})
 }
 
-/** Permission failures must replace a cached page, even on a background read. */
+/** Surface not-found errors from background reads even when data is cached. */
 export function usePageQuery<TData, TKey extends QueryKey>(
 	options: UseSuspenseQueryOptions<TData, Error, TData, TKey>,
 ) {
@@ -51,25 +86,106 @@ export function usePageQuery<TData, TKey extends QueryKey>(
 	return result
 }
 
-/** Recheck access before reusing pages whose permissions can change independently of actor identity. */
+/**
+ * Run a page read and remember when it was sent, so a navigation moments
+ * later can reuse it under {@link recentAuthorizedRead}.
+ */
+export async function trackPageRead<TData>(
+	client: QueryClient,
+	queryKey: QueryKey,
+	signal: AbortSignal,
+	read: () => Promise<TData>,
+) {
+	const times = readTimesFor(client, queryKey)
+	const sentAt = Date.now()
+	times.inFlight = sentAt
+	try {
+		const data = await read()
+		// An aborted read can leave older data in Query's cache. Do not let
+		// recentAuthorizedRead treat that data as freshly authorized.
+		if (!signal.aborted) times.arrived = sentAt
+		return data
+	} finally {
+		if (times.inFlight === sentAt) times.inFlight = undefined
+	}
+}
+
+/**
+ * Whether this query has a recent server read: `fetching` while it is in
+ * flight, `cached` when a successful result is available for reuse.
+ */
+export function recentAuthorizedRead(
+	client: QueryClient,
+	queryKey: QueryKey,
+): 'fetching' | 'cached' | null {
+	const state = client.getQueryState(queryKey)
+	if (state?.isInvalidated) return null
+	const times = readTimesByClient.get(client)?.get(hashKey(queryKey))
+	const now = Date.now()
+	const recent = (sentAt: number | undefined) =>
+		sentAt !== undefined && now - sentAt < freshAuthorizationWindowMs
+	if (state?.fetchStatus === 'fetching' && recent(times?.inFlight)) {
+		return 'fetching'
+	}
+	if (
+		state?.fetchStatus === 'idle' &&
+		state.status === 'success' &&
+		recent(times?.arrived) &&
+		// Data restored after a canceled refetch predates the timed read.
+		state.dataUpdatedAt >= (times?.arrived ?? Infinity)
+	) {
+		return 'cached'
+	}
+	return null
+}
+
+/**
+ * Apply the page's freshness and authorization policy to a navigation or
+ * preload. Access can change even when the actor stays the same.
+ */
 export async function ensurePageQuery<TData, TKey extends QueryKey>(
 	client: QueryClient,
 	options: FetchQueryOptions<TData, Error, TData, TKey>,
 	preload: boolean,
 ) {
-	if (!preload && options.meta?.freshAuthorization === true) {
-		// A preload may have read permissions before revocation. Its late result
-		// must not satisfy the foreground authorization check.
+	const state = client.getQueryState(options.queryKey)
+	if (options.meta?.freshAuthorization === true) {
+		const recent = recentAuthorizedRead(client, options.queryKey)
+		// The server is authorizing this read right now: wait for it. Cached
+		// data from an older read must not answer in its place.
+		if (recent === 'fetching') {
+			return client.fetchQuery({ ...options, staleTime: 0 })
+		}
+		// The cached data came from a read the server authorized moments ago.
+		if (recent === 'cached') {
+			return client.fetchQuery({ ...options, staleTime: Infinity })
+		}
+		if (preload) {
+			// Hovering a link back to the mounted page uses ordinary freshness
+			// rules instead of forcing another authorization read.
+			const mounted = client
+				.getQueryCache()
+				.find({ queryKey: options.queryKey, exact: true })
+				?.isActive()
+			if (mounted && !state?.isInvalidated) {
+				return client.ensureQueryData({ ...options, revalidateIfStale: true })
+			}
+			// Otherwise a preload repeats an older read so the click that
+			// follows finds one inside the window. It leaves a read in flight
+			// alone, since a navigation may be waiting on it.
+			if (state?.fetchStatus === 'fetching') return client.fetchQuery(options)
+		}
+		// An older read may predate a revocation. Its late result must not
+		// satisfy the foreground authorization check.
 		await client.cancelQueries({ queryKey: options.queryKey, exact: true })
 		return client.fetchQuery({ ...options, staleTime: 0 })
 	}
-	const state = client.getQueryState(options.queryKey)
 	// Explicit invalidation requires authoritative data; elapsed age alone is SWR.
 	if (state?.isInvalidated) return client.fetchQuery(options)
 	return client.ensureQueryData({ ...options, revalidateIfStale: true })
 }
 
-/** Router keeps the head fallback and exact cache reference, never a second page payload. */
+/** Return a head fallback and, when present, its Query key instead of the page payload. */
 export async function loadPageQuery<
 	TData extends object,
 	TKey extends QueryKey,

@@ -1,6 +1,14 @@
+import {
+	packageSecurityAuditCriteria,
+	packageSecurityAuditRubricVersion,
+} from './package-security-audit-rubric.ts'
+
 export const packageSecurityAuditAnchor = 'security-audit'
 export const packageSecurityAuditSummaryMaxLength = 4000
-export const packageSecurityAuditAuditorMaxLength = 120
+export const packageSecurityAuditEvidenceMaxLength = 500
+export const packageSecurityAuditFixMaxLength = 500
+export const packageSecurityAuditNoteMaxLength = 500
+export const packageSecurityAuditMetadataMaxLength = 120
 export const packageSecurityAuditRecordOperation = 'packageSecurityAuditRecord'
 
 export function packageSecurityAuditRecordHttpRoute(packageId: string) {
@@ -13,6 +21,8 @@ export type PackageSecurityAuditPromptInput = {
 	publishedCommit: string
 	fingerprint: string
 	approvalUrl: string
+	/** Commit of the most recent earlier audit, for the `prior-diff` check. */
+	previousAuditedCommit?: string | null
 }
 
 /**
@@ -22,6 +32,7 @@ export type PackageSecurityAuditPromptInput = {
 export function buildPackageSecurityAuditPrompt(
 	input: PackageSecurityAuditPromptInput,
 ): string {
+	const previous = input.previousAuditedCommit
 	return [
 		`Please run a security audit of my Kody package ${input.packageName} before I approve its capabilities.`,
 		'',
@@ -29,26 +40,30 @@ export function buildPackageSecurityAuditPrompt(
 		`- package_id: ${input.packageId}`,
 		`- published_commit: ${input.publishedCommit}`,
 		`- capability fingerprint: ${input.fingerprint}`,
+		previous
+			? `- previously audited commit: ${previous} (review the diff from it for prior-diff, then still review the whole published version)`
+			: '- previously audited commit: none (grade prior-diff not_applicable)',
 		`- approval page: ${input.approvalUrl}`,
 		'',
-		'Get the source at that commit (Kody `packageGetGitRemote` gives a clone URL), then review the code for:',
-		'1. Declared vs used credentials: every credential the package or its dependencies declare, whether the code actually uses it, and whether anything uses a credential it did not declare.',
-		'2. Leaked credentials: API keys, tokens, passwords, or private data committed in source, config, fixtures, or logs.',
-		'3. Unintended public exposure: app routes, exports, or responses that would reveal private data or credentials to anyone on the internet.',
-		'4. Risky network hosts: every host credentials can be sent to or the code fetches from, and whether each is expected for what the package does.',
-		'5. Storage use: what the package writes to package storage and whether any of it is sensitive.',
+		'Get the source at that commit (Kody `packageGetGitRemote` gives a clone URL). Grade every criterion below as `pass`, `fail`, `not_applicable`, or `not_checked`. A `fail` needs `evidence` (file:line) and one concrete `fix` step. Grade `not_checked` when you could not review it. Do not guess a pass.',
+		'',
+		'Kody computes the verdict from your grades: any critical fail is "do not approve"; any high fail, or a critical or high criterion left `not_checked`, is "fix first"; otherwise it is "pass". Medium fails stay visible without blocking a pass.',
+		'',
+		`Criteria (rubric ${packageSecurityAuditRubricVersion}):`,
+		...packageSecurityAuditCriteria.map(
+			(criterion) =>
+				`- ${criterion.id} (${criterion.severity}): ${criterion.check}`,
+		),
 		'',
 		`Then record the result with the Kody operation \`${packageSecurityAuditRecordOperation}\` (Kody MCP \`api\` or \`execute\`, \`kody execute\`, or Open API \`${packageSecurityAuditRecordHttpRoute(input.packageId)}\`) using:`,
-		`- package_id: "${input.packageId}"`,
-		`- published_commit: "${input.publishedCommit}"`,
-		`- fingerprint: "${input.fingerprint}"`,
-		'- verdict: "pass" if nothing concerning, otherwise "concerns"',
+		`- package_id: "${input.packageId}", published_commit: "${input.publishedCommit}", fingerprint: "${input.fingerprint}"`,
 		'- summary: a short plain-language summary for me of what you checked and found (never include credential values)',
-		'- auditor: your name as an agent (optional)',
+		'- criteria: one `{ id, grade, evidence?, fix?, note? }` for every criterion id above',
+		'- metadata (optional): `model`, `harness_name`, `harness_version`, `started_at` (ISO time you started), and `source_coverage` (`full_source`, `partial`, `minified`, or `unknown`). Use "unknown" for anything you cannot say. Do not guess.',
 		'',
 		'For example, in Kody execute:',
-		`kody.${packageSecurityAuditRecordOperation}({ package_id: "${input.packageId}", published_commit: "${input.publishedCommit}", fingerprint: "${input.fingerprint}", verdict: "pass", summary: "…" })`,
+		`kody.${packageSecurityAuditRecordOperation}({ package_id: "${input.packageId}", published_commit: "${input.publishedCommit}", fingerprint: "${input.fingerprint}", summary: "…", criteria: [{ id: "credentials", grade: "pass" }, …], metadata: { model: "unknown", source_coverage: "full_source" } })`,
 		'',
-		`When it is recorded, send me the approval page link (${input.approvalUrl}). Recording the audit is informational only. Do not approve capabilities or change package settings; I will approve on the website myself.`,
+		`When it is recorded, send me the approval page link (${input.approvalUrl}). Recording the audit does not approve anything. Do not approve capabilities or change package settings; I will approve on the website myself.`,
 	].join('\n')
 }

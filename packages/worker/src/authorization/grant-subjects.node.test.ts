@@ -77,6 +77,11 @@ const handWrittenSubjectMatches: Record<
 		reason:
 			"Profile subject identity (ADR 0092): checks the profile's own live creator grant.",
 	},
+	'package-runtime/package-app-profile.ts': {
+		count: 1,
+		reason:
+			"Profile subject identity (ADR 0104): replaces a package app profile's own grants at publish.",
+	},
 	'profiles/package-grants.ts': {
 		count: 4,
 		reason:
@@ -124,7 +129,9 @@ function workerSourceFiles(dir = workerSrc): Array<string> {
 	return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
 		const path = join(dir, entry.name)
 		if (entry.isDirectory()) {
-			return entry.name === 'test-support' ? [] : workerSourceFiles(path)
+			return entry.name === 'test-support' || entry.name.startsWith('.')
+				? []
+				: workerSourceFiles(path)
 		}
 		if (!/\.tsx?$/.test(entry.name) || /\.test\.tsx?$/.test(entry.name)) {
 			return []

@@ -244,8 +244,12 @@ function repoCheckStepShrinkAdvice(step: RepoCheckStep | null) {
 	switch (step) {
 		case 'clone':
 			return (
-				'Remove large files that should not be published (build output, ' +
-				'vendored dependencies, data files) from the repo and push again.'
+				'The clone holds every file git tracks at the commit in memory, ' +
+				'and `.kodyignore` applies only after the clone, so large tracked ' +
+				'files (media, build output, vendored dependencies, data files) ' +
+				'are the usual cause. List them with ' +
+				'`git ls-tree -r -l HEAD | sort -k4 -n | tail`, remove the ones ' +
+				'the package does not need from git, and push again.'
 			)
 		case 'staging':
 		case 'source-walk':
@@ -292,30 +296,27 @@ export function externalPublishResourceLimitMessage(
 }
 
 /**
- * Caller-facing copy when writing an uploaded local or context build hits
- * the Durable Object limit. Nothing is built in that step, so building
- * outside Kody cloud is not the way out.
+ * Caller-facing copy when one batch of an uploaded local or context build
+ * still hits the Durable Object limit while it is stored. Batches run in
+ * their own isolate, so the batch's targets are the cause, not the package
+ * size. Nothing is built in that step, so building outside Kody cloud is not
+ * the way out.
  */
 const uploadedBuildPersistLimitPhrase =
 	'Kody ran out of CPU time or memory while storing this uploaded build'
 
-export type LinkedPublishArtifactSizes = {
-	count: number
-	largest: Array<LargePathHint>
-}
-
-export function uploadedBuildPersistLimitMessage(
-	sizes?: LinkedPublishArtifactSizes | null,
-) {
-	const remaining = sizes ? sizes.count - sizes.largest.length : 0
+export function uploadedBuildPersistLimitMessage(input: {
+	/** The failed batch's targets and the bytes uploaded for each. */
+	batch: Array<LargePathHint>
+	batchSize: number
+}) {
+	const largest = [...input.batch].sort((a, b) => b.bytes - a.bytes).slice(0, 6)
+	const remaining = input.batch.length - largest.length
 	return [
 		`${uploadedBuildPersistLimitPhrase}, so the publish stopped.`,
 		'Your build was not rebuilt. Finalization still runs on Kody for local and execution context builds.',
-		'Kody verifies the upload, links the published exports it imports, and stores the results.',
-		sizes?.largest.length
-			? `Linked dependency artifacts measured before the failure (module data): ${formatHintList(sizes.largest)}${remaining > 0 ? `, and ${remaining} more` : ''}.`
-			: 'No linked dependency artifact sizes were recorded before the failure.',
-		'Use fewer or smaller `kody:@` exports. If this keeps happening, report it with `feedbackSubmit` and include this message.',
+		`Kody verifies the upload, links the published exports it imports, and stores up to ${input.batchSize} distinct builds per isolate, so these targets hit the limit on their own (uploaded size, before linked \`kody:@\` modules): ${formatHintList(largest)}${remaining > 0 ? `, and ${remaining} more` : ''}.`,
+		'Make these exports smaller or import fewer large `kody:@` exports from them. If this keeps happening, report it with `feedbackSubmit` and include this message.',
 	].join(' ')
 }
 
@@ -340,6 +341,7 @@ export function publishComputeLimitMessage(
 		repoCheckStepResourceLimitAdvice(step, offloadedBuild),
 		formatPublishSizeHints(sizeHints, step),
 		!offloadedBuild &&
+			step !== 'clone' &&
 			'`kody dev check` runs the same checks under the same limits, so use ' +
 				'it to confirm a fix before publishing again.',
 	]

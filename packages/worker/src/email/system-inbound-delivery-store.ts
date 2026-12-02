@@ -33,6 +33,11 @@ import {
 	systemInboundDedupeProvider,
 	systemInboundProvider,
 } from './system-inbound-dedupe.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export {
 	claimSystemInboundSubscriptionEffect,
@@ -210,7 +215,13 @@ export async function claimSystemInboundDeliveryWindow(input: {
 			db: input.db,
 			eventId: pointerId,
 			provider: systemInboundDedupeProvider,
-		}).catch(() => null)
+		}).catch((readError) => {
+			reportHandledError(
+				'claim-system-inbound-delivery-window-pointer-read',
+				readError,
+			)
+			return null
+		})
 		if (!committed) throw error
 		console.warn(
 			'system-inbound-dedupe-window-claim-recovered',
@@ -360,7 +371,10 @@ export async function chargeSystemInboundDeliveryOnce(input: {
 		const committed = await getSystemInboundDelivery({
 			db: input.db,
 			deliveryId: input.delivery.deliveryId,
-		}).catch(() => null)
+		}).catch((readError) => {
+			reportHandledError('charge-system-inbound-delivery-once-read', readError)
+			return null
+		})
 		if (!committed) throw error
 		return { delivery: committed, overLimit: false as const }
 	}
@@ -700,7 +714,10 @@ async function recoverSystemDelivery(input: {
 	) {
 		throw new Error('System inbound raw MIME key is outside its namespace.')
 	}
-	const object = await input.blobs.get(message.rawMimeKey)
+	const object = await withDeadline(
+		{ label: 'blobs.get', timeoutMs: outboundTimeoutMs.r2 },
+		() => input.blobs.get(message.rawMimeKey!),
+	)
 	if (!object) return false
 	const PostalMime = await loadPostalMime()
 	const parsed = await PostalMime.parse(await object.text(), {
@@ -759,7 +776,12 @@ async function recoverSystemDelivery(input: {
 		await releaseSystemInboundDeliveryStorage({
 			db: input.db,
 			delivery: claim.delivery,
-		}).catch(() => undefined)
+		}).catch((releaseError) =>
+			reportHandledError(
+				'recover-system-delivery-release-storage',
+				releaseError,
+			),
+		)
 		throw error
 	}
 }
@@ -851,7 +873,12 @@ export async function reconcileSystemStaleInboundDeliveries(input: {
 					db: input.db,
 					deliveryId: delivery.deliveryId,
 					now,
-				}).catch(() => undefined)
+				}).catch((deferError) =>
+					reportHandledError(
+						'reconcile-system-stale-inbound-defer',
+						deferError,
+					),
+				)
 			}
 			continue
 		}
@@ -898,7 +925,10 @@ export async function reconcileSystemStaleInboundDeliveries(input: {
 		if (Number(dedicatedResult?.meta.changes ?? 0) === 0) continue
 		let deleteFailed = false
 		try {
-			await input.blobs.delete(delivery.rawMimeKey)
+			await withDeadline(
+				{ label: 'blobs.delete', timeoutMs: outboundTimeoutMs.r2 },
+				() => input.blobs.delete(delivery.rawMimeKey),
+			)
 		} catch (error) {
 			deleteFailed = true
 			console.warn(

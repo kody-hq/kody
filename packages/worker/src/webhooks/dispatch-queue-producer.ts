@@ -1,5 +1,9 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { WebhookExportParams } from './types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 // Cloudflare Queues caps a message (body + metadata) at 128,000 bytes. Keep
 // enough headroom for transport metadata and structured-clone framing.
@@ -215,5 +219,8 @@ export async function enqueueWebhookDispatch(input: {
 	queue: Pick<Queue<WebhookDispatchQueueMessage>, 'send'>
 	message: WebhookDispatchQueueMessage
 }) {
-	await input.queue.send(input.message)
+	await withDeadline(
+		{ label: 'queue.send', timeoutMs: outboundTimeoutMs.queue },
+		() => input.queue.send(input.message),
+	)
 }

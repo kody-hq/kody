@@ -5,6 +5,8 @@ import {
 	ensureArtifactsNamespace,
 	ensureD1Database,
 	ensureR2Bucket,
+	ensureR2BucketLifecycle,
+	listWithRetry,
 	isWranglerNotFoundOutput,
 	type runWrangler,
 	wranglerFailureLogLines,
@@ -53,10 +55,14 @@ test('ensureD1Database retries transient creates and reconciles already-existing
 				delays.push(ms)
 			},
 		}),
-	).resolves.toEqual({ name: 'kody-audit', id: 'database-uuid' })
+	).resolves.toEqual({
+		name: 'kody-audit',
+		id: 'database-uuid',
+		created: false,
+	})
 	expect(run).toHaveBeenCalledTimes(2)
 	expect(list).toHaveBeenCalledTimes(4)
-	expect(delays).toEqual([250, 1_000, 1_000])
+	expect(delays).toEqual([2_000, 1_000, 1_000])
 })
 
 test('ensureD1Database never guesses an ID when an existing database is not listed', async () => {
@@ -113,9 +119,9 @@ test('ensureR2Bucket retries Cloudflare API flakes and accepts an already-create
 			},
 			maxAttempts: 3,
 		}),
-	).resolves.toEqual({ name: 'kody-email-blobs' })
+	).resolves.toEqual({ name: 'kody-email-blobs', created: false })
 	expect(run).toHaveBeenCalledTimes(2)
-	expect(delays).toEqual([250])
+	expect(delays).toEqual([2_000])
 })
 
 function namespaceNotFound() {
@@ -167,7 +173,7 @@ test('ensureArtifactsNamespace waits for an activating namespace to become visib
 				now += ms
 			},
 		}),
-	).resolves.toEqual({ namespace: 'kody-pr-42' })
+	).resolves.toEqual({ namespace: 'kody-pr-42', created: true })
 	expect(fetcher).toHaveBeenCalledTimes(4)
 	expect(delays).toEqual([5_000])
 })
@@ -293,4 +299,87 @@ test('quiet wrangler failures skip the log when the caller expects the output', 
 		'wrangler (failed): wrangler delete gone --force',
 		'Authentication error [code: 10000]',
 	])
+})
+
+test('ensureR2BucketLifecycle retries an R2 internal error (10500)', async () => {
+	consoleError.mockImplementation(() => {})
+	const run = vi
+		.fn<typeof runWrangler>()
+		.mockReturnValueOnce({
+			status: 1,
+			stdout: '',
+			stderr:
+				'A request to the Cloudflare API (/accounts/acct/r2/buckets/kody-pr-1-repo-session-blobs/lifecycle) failed. We encountered an internal error. Please try again. [code: 10500]',
+			errorMessage: '',
+		})
+		.mockReturnValueOnce({
+			status: 0,
+			stdout: '',
+			stderr: '',
+			errorMessage: '',
+		})
+	const policy = {
+		rules: [{ id: 'expire', enabled: true, conditions: { prefix: 'v1/' } }],
+	}
+	await expect(
+		ensureR2BucketLifecycle({
+			name: 'kody-pr-1-repo-session-blobs',
+			policy,
+			dryRun: false,
+			run,
+			sleep: async () => {},
+		}),
+	).resolves.toEqual({ name: 'kody-pr-1-repo-session-blobs', policy })
+	expect(run).toHaveBeenCalledTimes(2)
+	for (const [, options] of run.mock.calls) {
+		expect(options?.timeoutMs).toBeUndefined()
+	}
+})
+
+test('listWithRetry retries a failed read-only list, then gives up', async () => {
+	consoleError.mockImplementation(() => {})
+	const delays: Array<number> = []
+	const wait = async (ms: number) => {
+		delays.push(ms)
+	}
+	const flaky = vi
+		.fn<() => Array<string>>()
+		.mockImplementationOnce(() => {
+			throw new Error('Failed to list D1 databases (wrangler d1 list --json).')
+		})
+		.mockReturnValueOnce(['kody-audit'])
+	await expect(listWithRetry(flaky, wait)).resolves.toEqual(['kody-audit'])
+	expect(delays).toEqual([2_000])
+	const broken = vi.fn<() => Array<string>>(() => {
+		throw new Error('still down')
+	})
+	await expect(listWithRetry(broken, wait, 3)).rejects.toThrow('still down')
+	expect(broken).toHaveBeenCalledTimes(3)
+})
+
+test('ensureD1Database retries the verification list after a successful create', async () => {
+	consoleError.mockImplementation(() => {})
+	const list = vi
+		.fn<() => Array<{ name: string; uuid: string }>>()
+		.mockReturnValueOnce([])
+		.mockImplementationOnce(() => {
+			throw new Error('Failed to list D1 databases (wrangler d1 list --json).')
+		})
+		.mockReturnValueOnce([{ name: 'kody-pr-1-db', uuid: 'db-1' }])
+	const run = vi.fn<typeof runWrangler>(() => ({
+		status: 0,
+		stdout: '',
+		stderr: '',
+		errorMessage: '',
+	}))
+	await expect(
+		ensureD1Database({
+			name: 'kody-pr-1-db',
+			dryRun: false,
+			list,
+			run,
+			sleep: async () => {},
+		}),
+	).resolves.toEqual({ name: 'kody-pr-1-db', id: 'db-1', created: true })
+	expect(list).toHaveBeenCalledTimes(3)
 })

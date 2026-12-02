@@ -17,6 +17,10 @@ import {
 	listSystemEmailAttachments,
 } from './system-email-graph-store.ts'
 import type { EmailAttachmentRecord, EmailMessageRecord } from './types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Internal product-reader chokepoint.
@@ -46,10 +50,17 @@ export async function getInternalEmailMessageById(input: {
 			messageId: input.messageId,
 		})
 	}
-	const message = await mailboxRpc({
-		env: input.env,
-		userId: input.ownerId,
-	}).getMessage({ messageId: input.messageId })
+	const message = await withDeadline(
+		{
+			label: 'mailbox.get_message',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			mailboxRpc({
+				env: input.env,
+				userId: input.ownerId,
+			}).getMessage({ messageId: input.messageId }),
+	)
 	return message
 		? mailboxMessageToEmailMessageRecord(message, input.ownerId)
 		: null
@@ -66,10 +77,17 @@ export async function listInternalEmailAttachmentsForMessage(input: {
 			messageId: input.messageId,
 		})
 	}
-	const attachments = await mailboxRpc({
-		env: input.env,
-		userId: input.ownerId,
-	}).listAttachmentsForMessage({ messageId: input.messageId })
+	const attachments = await withDeadline(
+		{
+			label: 'mailbox.list_attachments_for_message',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			mailboxRpc({
+				env: input.env,
+				userId: input.ownerId,
+			}).listAttachmentsForMessage({ messageId: input.messageId }),
+	)
 	return attachments.map(mailboxAttachmentToEmailAttachmentRecord)
 }
 
@@ -90,10 +108,17 @@ export async function countInternalUserEmailMessages(input: {
 	filters?: MailboxCountMessagesInput
 }): Promise<number> {
 	assertUserOwner(input.ownerId)
-	const { total } = await mailboxRpc({
-		env: input.env,
-		userId: input.ownerId,
-	}).countMessages(input.filters ?? {})
+	const { total } = await withDeadline(
+		{
+			label: 'mailbox.count_messages',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			mailboxRpc({
+				env: input.env,
+				userId: input.ownerId,
+			}).countMessages(input.filters ?? {}),
+	)
 	return total
 }
 
@@ -112,13 +137,20 @@ export async function exportInternalUserMailbox(input: {
 	startAfter?: string | null
 }): Promise<MailboxExportResult> {
 	assertUserOwner(input.ownerId)
-	return await mailboxRpc({
-		env: input.env,
-		userId: input.ownerId,
-	}).exportMailbox({
-		pageSize: input.pageSize,
-		startAfter: input.startAfter,
-	})
+	return await withDeadline(
+		{
+			label: 'mailbox.export_mailbox',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			mailboxRpc({
+				env: input.env,
+				userId: input.ownerId,
+			}).exportMailbox({
+				pageSize: input.pageSize,
+				startAfter: input.startAfter,
+			}),
+	)
 }
 
 export async function countInternalUserMailboxRows(input: {
@@ -126,10 +158,17 @@ export async function countInternalUserMailboxRows(input: {
 	ownerId: OwnerId
 }): Promise<MailboxCountResult> {
 	assertUserOwner(input.ownerId)
-	return await mailboxRpc({
-		env: input.env,
-		userId: input.ownerId,
-	}).countMailbox()
+	return await withDeadline(
+		{
+			label: 'mailbox.count_mailbox',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			mailboxRpc({
+				env: input.env,
+				userId: input.ownerId,
+			}).countMailbox(),
+	)
 }
 
 export async function listInternalUserEmailBlobReferences(input: {
@@ -139,11 +178,18 @@ export async function listInternalUserEmailBlobReferences(input: {
 	startAfter?: string | null
 }): Promise<MailboxBlobReferencePage> {
 	assertUserOwner(input.ownerId)
-	return await mailboxRpc({
-		env: input.env,
-		userId: input.ownerId,
-	}).listBlobReferences({
-		pageSize: input.pageSize,
-		startAfter: input.startAfter,
-	})
+	return await withDeadline(
+		{
+			label: 'mailbox.list_blob_references',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			mailboxRpc({
+				env: input.env,
+				userId: input.ownerId,
+			}).listBlobReferences({
+				pageSize: input.pageSize,
+				startAfter: input.startAfter,
+			}),
+	)
 }

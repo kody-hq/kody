@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { auditDatabaseFromEnv } from '#worker/audit-log.ts'
 import {
@@ -228,7 +229,8 @@ export async function recordToggleAudit(input: {
 			details,
 		})
 		return true
-	} catch {
+	} catch (error) {
+		reportHandledError('record-job-toggle-audit', error)
 		// recordOrgAuditEvent already logged and reported the failure.
 		return false
 	}

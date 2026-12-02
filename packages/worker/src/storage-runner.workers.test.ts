@@ -362,14 +362,21 @@ test('in-write storage check bounds concurrent writes to one bucket', async () =
 })
 
 test('a StorageRunner without an RPC method is detected before it runs', async () => {
-	await ensureStorageRunnerTestSchema()
-	const stub = storageRunnerStub(
-		'user-123',
-		createExecuteStorageId(),
-	) as unknown as {
+	// Exercise workerd's real missing-RPC-method TypeError via a dynamic
+	// WorkerEntrypoint stub instead of the Vitest Durable Object wrapper, which
+	// logs every rejected DO RPC property lookup as an uncaught exception.
+	const worker = env.LOADER.get('missing-rpc-method-test', () => ({
+		compatibilityDate: '2026-01-28',
+		mainModule: 'index.js',
+		modules: {
+			'index.js':
+				'import { WorkerEntrypoint } from "cloudflare:workers"; export class Entry extends WorkerEntrypoint {}',
+		},
+	}))
+	const entrypoint = worker.getEntrypoint('Entry') as unknown as {
 		notARealStorageMethod: () => Promise<unknown>
 	}
-	const error = await stub.notARealStorageMethod().then(
+	const error = await entrypoint.notARealStorageMethod().then(
 		() => null,
 		(thrown: unknown) => thrown,
 	)
@@ -533,19 +540,24 @@ test('storage runner supports raw SQL with explicit writable access', async () =
 
 test('sqlQuery matches the shared mock parity steps', async () => {
 	await ensureStorageRunnerTestSchema()
-	const runner = runnerFor('user-123', createExecuteStorageId())
+	const storageId = createExecuteStorageId()
+	const runner = runnerFor('user-123', storageId)
+	// A rejection that crosses the test RPC stub is also logged by workerd as
+	// an `uncaught exception`, so the failing steps run inside the Durable
+	// Object, against the same database as the passing steps.
+	const failingStub = storageRunnerStub('user-123', storageId)
 	for (const step of storageSqlParitySteps) {
-		const run = runner.sqlQuery({
-			query: step.query,
-			params: step.params,
-			writable: true,
-		})
+		const input = { query: step.query, params: step.params, writable: true }
 		if ('error' in step) {
-			await expect(run, step.query).rejects.toThrow(step.error)
+			await runInDurableObject(failingStub, async (instance: StorageRunner) => {
+				await expect(instance.sqlQuery(input), step.query).rejects.toThrow(
+					step.error,
+				)
+			})
 			continue
 		}
 		const { rows, firstRow, ...expected } = step.result
-		const actual = await run
+		const actual = await runner.sqlQuery(input)
 		const { rows: actualRows, ...actualRest } = actual
 		expect(Object.keys(actual).sort(), step.query).toEqual(
 			[...Object.keys(expected), 'rows'].sort(),
@@ -630,7 +642,7 @@ test('sqlQuery caps large result sets and still finishes RETURNING writes', asyn
 	expect(count.rows[0]).toEqual({ n: returningOverCap })
 })
 
-test('storage runner enforces read-only SQL policy for mutations, multi-statement queries, and literal semicolons', async () => {
+test('storage runner enforces read-only SQL policy for mutations, CTE writes, multi-statement queries, and literal semicolons', async () => {
 	await ensureStorageRunnerTestSchema()
 	const storageId = createExecuteStorageId()
 	const runner = runnerFor('user-123', storageId)
@@ -652,6 +664,24 @@ test('storage runner enforces read-only SQL policy for mutations, multi-statemen
 		key: 'counter',
 		value: 1,
 	})
+
+	await expectReadOnlyDenied(
+		'with x as (select 2 as value) insert into counters (value) select value from x',
+	)
+	await expectReadOnlyDenied(
+		'WITH x AS (SELECT 1 AS n) SELECT n FROM x; DELETE FROM sqlite_schema',
+	)
+	await expectReadOnlyDenied(
+		'select $a(") as ok; delete from counters; select $b(")',
+	)
+	for (const query of [
+		'WITH t AS (SELECT 1 AS n) SELECT n FROM t',
+		'with t as (select 1 as n) select n from t',
+	]) {
+		await expect(
+			runner.sqlQuery({ query, writable: false }),
+		).resolves.toMatchObject({ rows: [{ n: 1 }], rowsWritten: 0 })
+	}
 
 	await expect(
 		runner.sqlQuery({ query: "select 'a;b' as val", writable: false }),

@@ -51,6 +51,9 @@ function guideLexicalScore(query: string, doc: string) {
 	return lexicalScore(fold(query), fold(doc))
 }
 
+/** How much a summary match counts against a title match. */
+const guideSummaryWeight = 0.8
+
 function guideSearchText(guide: GuideMetadata) {
 	return [guide.id, guide.slug, guide.title, guide.provider]
 		.filter((value): value is string => Boolean(value))
@@ -154,10 +157,14 @@ export const guideSearchEntityPlugin = {
 		return searchableGuides(input.includeAdminGuides === true)
 			.filter((guide) => guideHasStrongQueryMatch(input.query, guide))
 			.map((guide) => {
-				// A summary-phrase match has no identity overlap to score.
-				const lexical =
-					guideLexicalScore(input.query, guideSearchText(guide)) ||
-					guideLexicalScore(input.query, guide.summary)
+				// A query that names what the guide covers, such as its route and
+				// link parameters, scores on the summary even when the title says less.
+				// The summary counts for less, so it outranks a title match only when
+				// it matches clearly more of the query.
+				const lexical = Math.max(
+					guideLexicalScore(input.query, guideSearchText(guide)),
+					guideLexicalScore(input.query, guide.summary) * guideSummaryWeight,
+				)
 				return {
 					match: {
 						type: 'guide' as const,

@@ -100,7 +100,6 @@ export function toVectorReindexSweepResult(
 
 export async function reindexVectorCandidateList(input: {
 	env: Env
-	index: VectorizeIndex
 	kind: string
 	candidates: ReadonlyArray<VectorReindexCandidate>
 	afterId?: string | null
@@ -129,7 +128,6 @@ export async function reindexVectorCandidateList(input: {
 		pageResults.push(
 			await reindexVectorCandidates({
 				env: input.env,
-				index: input.index,
 				kind: input.kind,
 				candidates: batch,
 				force: input.force,
@@ -146,7 +144,6 @@ export async function reindexVectorCandidateList(input: {
 
 export async function reindexPagedVectorRows<Row>(input: {
 	env: Env
-	index: VectorizeIndex
 	kind: string
 	pageSize: number
 	afterId?: string | null
@@ -204,7 +201,6 @@ export async function reindexPagedVectorRows<Row>(input: {
 				pageResults.push(
 					await reindexVectorCandidates({
 						env: input.env,
-						index: input.index,
 						kind: input.kind,
 						candidates,
 						force: input.force,

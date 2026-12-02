@@ -11,11 +11,11 @@ import {
 import { cpus, platform, totalmem } from 'node:os'
 import {
 	ed25519JwkThumbprint,
-	ecpMaxConcurrentRunsCap,
 	ecpPublishBuildFeature,
 } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import {
 	apiJson,
+	listAllExecutionContexts,
 	fetchServerKeys,
 	generateContextKey,
 	importContextKey,
@@ -25,15 +25,18 @@ import {
 	syncContextCapabilities,
 	experimentOffError,
 	isExperimentOffError,
+	isPermanentContextRefusal,
 } from './client.js'
 import {
 	type CurrentVersion,
 	autoUpdateSetting,
+	isSourceBuild,
 	checkForUpdate,
 	newerInstalledVersion,
 	relaunchExitCode,
 	startupRefusedExitCode,
 	startDaemonUpdater,
+	sourceBuildLine,
 	superviseNewerVersion,
 	supervisedEnvVar,
 } from './auto-update.js'
@@ -93,12 +96,15 @@ import {
 	contextWorkersDir,
 	loadContext,
 	fileWrappingKey,
+	readStoredContext,
 	resolveWrappingKey,
 	saveContext,
 	wrappingKeyForStoredContext,
 } from './keystore.js'
 import {
 	type ServiceCommandEnv,
+	forgetGoneContextsNamed,
+	liveStoredContextIds,
 	localContextId,
 	offerInstall,
 	offerUninstallAfterRevoke,
@@ -115,6 +121,8 @@ import {
 	rotateLog,
 	serviceEnvVar,
 	serviceManagerFor,
+	isContextGoneForGood,
+	markContextGoneForGood,
 	servicePaths,
 	stayStoppedExitCode,
 	writeJson,
@@ -158,26 +166,7 @@ export type ExecutionContextCommandInput = {
 	service?: Partial<ServiceCommandEnv>
 }
 
-const defaultMaxConcurrentRuns = 2
 const loginCheckIntervalMs = 6 * 60 * 60_000
-
-/** `--max-concurrent` or KODY_CONTEXT_MAX_CONCURRENT, 1..ecpMaxConcurrentRunsCap. */
-export function maxConcurrentRuns(
-	value: string | undefined = process.env.KODY_CONTEXT_MAX_CONCURRENT,
-) {
-	if (value === undefined || value === '') return defaultMaxConcurrentRuns
-	const parsed = Number(value)
-	if (
-		!Number.isInteger(parsed) ||
-		parsed < 1 ||
-		parsed > ecpMaxConcurrentRunsCap
-	) {
-		throw new Error(
-			`--max-concurrent (or KODY_CONTEXT_MAX_CONCURRENT) must be a whole number from 1 to ${ecpMaxConcurrentRunsCap}; got ${value}.`,
-		)
-	}
-	return parsed
-}
 
 /** Publish builds clone with `git`, so only a machine that has it takes them. */
 async function hasGit() {
@@ -189,16 +178,13 @@ async function hasGit() {
 	}
 }
 
-async function localCapabilities(
-	maxConcurrent: number = defaultMaxConcurrentRuns,
-) {
+async function localCapabilities() {
 	return {
 		runtime: 'workerd',
 		node: process.versions.node,
 		os: platform(),
 		cpuCount: cpus().length,
 		memoryMb: Math.round(totalmem() / (1024 * 1024)),
-		maxConcurrent,
 		features: (await hasGit()) ? [ecpPublishBuildFeature] : [],
 	}
 }
@@ -254,13 +240,14 @@ async function runCommand(
 		confirm: input.values.json ? null : terminalConfirm(),
 		...input.service,
 	}
-	const maxConcurrentFlag = () => {
-		if (input.values.maxConcurrent === '') {
-			throw new Error('--max-concurrent needs a value.')
-		}
-		return input.values.maxConcurrent === undefined
-			? undefined
-			: maxConcurrentRuns(input.values.maxConcurrent)
+	// Remove when: nothing still passes --max-concurrent to `kody daemon`:
+	// service units from CLI 3.57.0 and older (`kody daemon install` rewrites
+	// them) and 3.57.0-or-older supervisors relaunching an updated CLI.
+	const ignoredMaxConcurrent = input.values.maxConcurrent !== undefined
+	if (ignoredMaxConcurrent && !(input.command === 'daemon' && !sub)) {
+		throw new Error(
+			'--max-concurrent was removed. Kody sets how many runs a daemon takes at once: kody daemon config set max-concurrent <n> [--context <name>]',
+		)
 	}
 	if (input.command === 'update') return await runUpdate(serviceEnv)
 	if (input.command === 'daemon' && sub === 'env') {
@@ -306,11 +293,9 @@ async function runCommand(
 		return await runUpdate(serviceEnv)
 	}
 	if (input.command === 'daemon' && sub !== undefined) {
-		const maxConcurrent = maxConcurrentFlag()
 		return await runDaemonServiceCommand(serviceEnv, {
 			sub,
 			...(input.values.context ? { context: input.values.context } : {}),
-			...(maxConcurrent === undefined ? {} : { maxConcurrent }),
 			...(input.values.keyStorage
 				? { keyStorage: input.values.keyStorage }
 				: {}),
@@ -338,14 +323,12 @@ async function runCommand(
 	) {
 		const ecid = localContextId(input.apiUrl, input.values.context)!
 		input.write(`This machine is already registered as ${ecid}.\n`)
-		const maxConcurrent = maxConcurrentFlag()
 		await offerInstall(serviceEnv, {
 			ecid,
 			install: input.values.install ?? true,
 			...(input.values.keyStorage
 				? { keyStorage: input.values.keyStorage }
 				: {}),
-			...(maxConcurrent === undefined ? {} : { maxConcurrent }),
 		})
 		return 0
 	}
@@ -356,7 +339,6 @@ async function runCommand(
 		const connect = input.command === 'connect'
 		const name = input.values.name ?? (connect ? sub : rest[0])
 		if (!name) throw new Error('Pass --name <name> for this machine.')
-		const maxConcurrent = maxConcurrentFlag()
 		if (
 			input.values.keyStorage !== undefined &&
 			input.values.keyStorage !== 'file' &&
@@ -425,6 +407,37 @@ async function runCommand(
 				.catch(() => {})
 			throw error
 		}
+		const live = await listAllExecutionContexts({
+			...base,
+			token: await input.token(),
+		})
+			.then(
+				(body) =>
+					new Map(
+						(
+							(body.contexts ?? []) as Array<{
+								id?: unknown
+								name?: unknown
+								status?: unknown
+							}>
+						)
+							.filter((c) => c.status !== 'revoked')
+							.map((c) => [String(c.id), String(c.name)] as const),
+					),
+			)
+			.catch(() => null)
+		for (const gone of forgetGoneContextsNamed(serviceEnv, {
+			name: registered.name,
+			orgSlug: registered.owner.orgSlug,
+			keep: registered.ecid,
+			live,
+		})) {
+			if (!input.values.json) {
+				input.write(
+					`Removed the local files of ${gone}, the revoked context this machine had under the name ${registered.name}.\n`,
+				)
+			}
+		}
 		const steps = (registered.nextSteps ?? [])
 			.map(
 				(step) => `  ${step.text ?? ''}${step.cli ? `\n    ${step.cli}` : ''}`,
@@ -449,7 +462,6 @@ async function runCommand(
 				: connect && !serviceEnv.confirm
 					? { install: true }
 					: {}),
-			...(maxConcurrent === undefined ? {} : { maxConcurrent }),
 		}
 		if (input.values.install === true) {
 			// --json keeps stdout a single JSON document; install progress goes to stderr.
@@ -477,11 +489,9 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 		return 0
 	}
 	if (input.command === 'context' && (sub === 'list' || sub === undefined)) {
-		const body = await apiJson({
+		const body = await listAllExecutionContexts({
 			...base,
 			token: await input.token(),
-			method: 'GET',
-			path: '/v1/execution-contexts',
 		})
 		const contexts = (body.contexts ?? []) as Array<
 			HostAccessContext & {
@@ -558,6 +568,7 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 					revokedId && localContextId(input.apiUrl, revokedId)
 						? revokedId
 						: null,
+				reason: sub === 'revoke' ? 'revoked' : 'deleted',
 			},
 		)
 		return 0
@@ -592,14 +603,7 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 		})
 		const current = chainOf(read)
 		const contexts = async () =>
-			contextsById(
-				await apiJson({
-					...base,
-					token,
-					method: 'GET',
-					path: '/v1/execution-contexts',
-				}),
-			)
+			contextsById(await listAllExecutionContexts({ ...base, token }))
 		// Names and status are display-only; never fail the chain command on them.
 		const contextMetadata = async () => {
 			if (input.values.json) return new Map<string, ContextSummary>()
@@ -660,14 +664,10 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 		return 0
 	}
 	if (input.command === 'daemon') {
-		if (input.values.maxConcurrent === '') {
-			throw new Error('--max-concurrent needs a value.')
-		}
-		const maxConcurrent = maxConcurrentRuns(input.values.maxConcurrent)
 		const ecid = input.values.context
 			? (localContextId(input.apiUrl, input.values.context) ??
 				input.values.context)
-			: storedContextIds(input.apiUrl)[0]
+			: localContextId(input.apiUrl)
 		if (!ecid) {
 			throw new Error(
 				'This machine has no registered execution context. Run `kody connect --name <name>` first.',
@@ -682,23 +682,33 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 		if (paths && !supervised) rotateLog(paths.logPath)
 		// Task Scheduler has no stdout redirect: the daemon appends its own log.
 		if (paths && manager === 'taskscheduler') appendOutputTo(paths.logPath)
+		const sourceBuild = isSourceBuild(input.clientVersion)
 		const readAutoUpdate = async () =>
-			autoUpdateSetting(await readLocalPolicy().catch(() => null))
+			autoUpdateSetting({
+				policy: await readLocalPolicy().catch(() => null),
+				sourceBuild,
+			})
 		const relaunchArgs = [
 			'daemon',
 			'--context',
 			ecid,
 			'--api-url',
 			input.apiUrl,
-			...(input.values.maxConcurrent === undefined
-				? []
-				: ['--max-concurrent', input.values.maxConcurrent]),
 		]
 		const recentLog: Array<string> = []
 		const log = (line: string) => {
-			recentLog.push(`${new Date().toISOString()} ${line}`)
+			const stamped = daemonLogLine(line)
+			recentLog.push(stamped)
 			if (recentLog.length > daemonLogBufferLines) recentLog.shift()
-			input.write(`${line}\n`)
+			input.write(`${stamped}\n`)
+		}
+		if (ignoredMaxConcurrent || process.env.KODY_CONTEXT_MAX_CONCURRENT) {
+			log(
+				`Ignoring ${ignoredMaxConcurrent ? '--max-concurrent' : 'KODY_CONTEXT_MAX_CONCURRENT'}: Kody sets how many runs this daemon takes at once (kody daemon config set max-concurrent <n>).${manager ? ' Run `kody daemon install` to rewrite the service without it.' : ''}`,
+			)
+		}
+		if (sourceBuild && !supervised) {
+			log(sourceBuildLine(input.clientVersion))
 		}
 		// A newer verified CLI is installed (by this or another daemon): run it.
 		if (!supervised && (await readAutoUpdate()).enabled) {
@@ -839,12 +849,12 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 		}
 		process.on('SIGINT', onSignal)
 		process.on('SIGTERM', onSignal)
-		input.write(
-			`Starting ${context.name} (${context.ecid}) against ${input.apiUrl}${manager ? ` as a ${manager} service` : ''}.\n`,
+		log(
+			`Starting ${context.name} (${context.ecid}) against ${input.apiUrl}${manager ? ` as a ${manager} service` : ''}.`,
 		)
 		if (!manager && serviceManagerFor()) {
-			input.write(
-				'Tip: keep it running after reboots and crashes with: kody daemon install\n',
+			log(
+				'Tip: keep it running after reboots and crashes with: kody daemon install',
 			)
 		}
 		const statePath = servicePaths({
@@ -888,8 +898,8 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 		const workersDir = contextWorkersDir(input.apiUrl, context.ecid)
 		const reaped = reapLeftoverWorkers(workersDir)
 		if (reaped.length > 0) {
-			input.write(
-				`Stopped ${reaped.length} local worker(s) left running by an earlier daemon for this context.\n`,
+			log(
+				`Stopped ${reaped.length} local worker(s) left running by an earlier daemon for this context.`,
 			)
 		}
 		const workerTracker = createLocalWorkerTracker(workersDir)
@@ -897,7 +907,7 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 		let stop: Awaited<ReturnType<typeof runDaemon>> = 'shutdown'
 		let autoUpdateEnabled = (await readAutoUpdate()).enabled
 		let reportedServerFsOff = false
-		const activity = { runs: 0 }
+		const activity: { runs: number; maxConcurrent?: number } = { runs: 0 }
 		const updater = startDaemonUpdater({
 			selfVersion: input.clientVersion,
 			setting: async () => {
@@ -996,10 +1006,9 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 				ecid: context.ecid,
 				privateKey,
 				serverKeys,
-				maxConcurrent,
 				client: { name: 'kody-cli', version: input.clientVersion },
 				capabilities: {
-					...(await localCapabilities(maxConcurrent)),
+					...(await localCapabilities()),
 					...(manager ? { service: manager } : {}),
 				},
 				extraCapabilities: () => ({
@@ -1033,7 +1042,10 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 				fs: {
 					effective: async (grantFs) => {
 						const policy = await readLocalPolicy()
-						autoUpdateEnabled = autoUpdateSetting(policy).enabled
+						autoUpdateEnabled = autoUpdateSetting({
+							policy,
+							sourceBuild,
+						}).enabled
 						const serverOff = grantFs.length === 0 && policy.fs.length > 0
 						if (serverOff && !reportedServerFsOff) {
 							log(
@@ -1085,7 +1097,7 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 								platform: platform(),
 								startedAt,
 								autoUpdate: autoUpdateEnabled ? 'on' : 'off',
-								maxConcurrent,
+								maxConcurrent: activity.maxConcurrent,
 								runs: activity.runs,
 								backgroundCommands: hostCommands.runningBackground(),
 								draining: drain.signal.aborted,
@@ -1110,6 +1122,12 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 							return { restarting: true, runs: activity.runs }
 						}
 						case 'update': {
+							if (sourceBuild) {
+								throw new DaemonControlError(
+									'daemon_control_failed',
+									sourceBuildLine(input.clientVersion),
+								)
+							}
 							busyDraining()
 							const result = await checkForUpdate({
 								selfVersion: input.clientVersion,
@@ -1230,23 +1248,20 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 				stop === 'revoked'
 					? 'Kody revoked this context'
 					: 'Kody no longer knows this context (deleted)'
-			writeJson(
-				servicePaths({
-					apiUrl: input.apiUrl,
-					ecid,
-					manager: serviceManagerFor() ?? 'systemd',
-				}).stoppedPath,
-				{ reason, at: new Date().toISOString() },
+			markContextGoneForGood(
+				input.apiUrl,
+				ecid,
+				stop === 'revoked' ? 'revoked' : 'deleted',
 			)
 			if (manager) disableOwnService({ manager, ecid })
-			input.write(
-				`${reason}. Stopping for good${manager ? ' and disabling the service' : ''}. Register again with: kody connect --name <name>\n`,
+			log(
+				`${reason}. Stopping for good${manager ? ' and disabling the service' : ''}. Register again with: kody connect --name <name>`,
 			)
 		}
 		return stayStoppedExitCode
 	}
 	throw new Error(
-		'Usage: kody context register --name <name> [--org <slug>] | kody context list | kody context revoke <name> | kody context delete <name> | kody context cancel-run <name> <run id> | kody context policy [show | allow <path> [--mode ro|rw] | remove <path>] | kody context capability [list | add command|lan <file.json> | remove command|lan <name>] | kody context grant [show | allow <path> [--mode ro|rw] | remove <path> | lan on|off] [--context <name>] | kody context commands [status | on | off] [--context <name>] | kody chain show | add <name> | remove <name> | kody connect --name <name> | kody daemon [--context <ec id>] [--max-concurrent <n>] | kody daemon install | status | health | logs | restart | start | stop | uninstall | auto-update [on | off | status] | kody update',
+		'Usage: kody context register --name <name> [--org <slug>] | kody context list | kody context revoke <name> | kody context delete <name> | kody context cancel-run <name> <run id> | kody context policy [show | allow <path> [--mode ro|rw] | remove <path>] | kody context capability [list | add command|lan <file.json> | remove command|lan <name>] | kody context grant [show | allow <path> [--mode ro|rw] | remove <path> | lan on|off] [--context <name>] | kody context commands [status | on | off] [--context <name>] | kody chain show | add <name> | remove <name> | kody connect --name <name> | kody daemon [--context <ec id>] | kody daemon install | status | health | logs | restart | start | stop | uninstall | auto-update [on | off | status] | kody update',
 	)
 }
 
@@ -1258,11 +1273,7 @@ async function resolveContextId(input: {
 	fetchFn?: typeof fetch
 }) {
 	if (input.ref.startsWith('ec_')) return input.ref
-	const body = await apiJson({
-		...input,
-		method: 'GET',
-		path: '/v1/execution-contexts',
-	})
+	const body = await listAllExecutionContexts(input)
 	const match = (
 		(body.contexts ?? []) as Array<{ id: string; name: string }>
 	).find((c) => c.name === input.ref)
@@ -1339,7 +1350,10 @@ async function runCommandsOptInCommand(
 				localContextId(input.apiUrl, input.values.context) ??
 					input.values.context,
 			]
-		: storedContextIds(input.apiUrl)
+		: liveStoredContextIds(input.apiUrl)
+	const gone = input.values.context
+		? []
+		: storedContextIds(input.apiUrl).filter((id) => !ecids.includes(id))
 	if (action === 'on' && input.values.context) {
 		// Fails for an unknown context before the shared local switch changes.
 		await loadContext({
@@ -1381,6 +1395,10 @@ async function runCommandsOptInCommand(
 				commands: result.commands,
 			})
 		} catch (error) {
+			if (markIfGoneForGood(input.apiUrl, ecid, error)) {
+				gone.push(ecid)
+				continue
+			}
 			contexts.push({
 				id: ecid,
 				name: ecid,
@@ -1396,6 +1414,7 @@ async function runCommandsOptInCommand(
 				? `  ${context.name}: ${context.commands.enabled ? 'on' : 'off'} in Kody`
 				: `  ${context.name}: could not reach Kody (${context.error})`,
 		),
+		...gone.map((id) => goneContextLine(input.apiUrl, id)),
 	]
 	if (contexts.length === 0) {
 		lines.push(
@@ -1413,10 +1432,15 @@ async function runCommandsOptInCommand(
 	}
 	out(
 		input,
-		{ local: { enabled: local, path: localPolicyPath() }, contexts },
+		{
+			local: { enabled: local, path: localPolicyPath() },
+			contexts,
+			...(gone.length > 0 ? { goneForGood: gone } : {}),
+		},
 		lines.join('\n'),
 	)
-	return contexts.some((context) => context.error) ? 1 : 0
+	const refusedTarget = Boolean(input.values.context) && gone.length > 0
+	return contexts.some((context) => context.error) || refusedTarget ? 1 : 0
 }
 
 /** What this machine reports to Kody: its named definitions and allowed folders. */
@@ -1438,7 +1462,10 @@ async function reportCapabilitiesToKody(
 	policy: LocalFsPolicy,
 ) {
 	const reported: Array<{ id: string; name: string; error?: string }> = []
-	for (const ecid of storedContextIds(input.apiUrl)) {
+	const gone = storedContextIds(input.apiUrl).filter((id) =>
+		isContextGoneForGood(input.apiUrl, id),
+	)
+	for (const ecid of liveStoredContextIds(input.apiUrl)) {
 		try {
 			const { context, privateJwk } = await loadContext({
 				apiUrl: input.apiUrl,
@@ -1454,6 +1481,10 @@ async function reportCapabilitiesToKody(
 			})
 			reported.push({ id: result.id, name: result.name })
 		} catch (error) {
+			if (markIfGoneForGood(input.apiUrl, ecid, error)) {
+				gone.push(ecid)
+				continue
+			}
 			reported.push({
 				id: ecid,
 				name: ecid,
@@ -1463,12 +1494,32 @@ async function reportCapabilitiesToKody(
 	}
 	return {
 		reported,
-		lines: reported.map((context) =>
-			context.error
-				? `  ${context.name}: could not tell Kody (${context.error}). The daemon reports it when it next starts.`
-				: `  ${context.name}: Kody knows about it.`,
-		),
+		lines: reported
+			.map((context) =>
+				context.error
+					? `  ${context.name}: could not tell Kody (${context.error}). The daemon reports it when it next starts.`
+					: `  ${context.name}: Kody knows about it.`,
+			)
+			.concat(gone.map((id) => goneContextLine(input.apiUrl, id))),
 	}
+}
+
+/** Records a permanent refusal (revoked or deleted) so later commands skip the context. */
+function markIfGoneForGood(apiUrl: string, ecid: string, error: unknown) {
+	if (!isPermanentContextRefusal(error)) return false
+	markContextGoneForGood(
+		apiUrl,
+		ecid,
+		(error as { reason?: unknown }).reason === 'revoked'
+			? 'revoked'
+			: 'deleted',
+	)
+	return true
+}
+
+function goneContextLine(apiUrl: string, ecid: string) {
+	const name = readStoredContext(apiUrl, ecid)?.name
+	return `  ${name ? `${name} (${ecid})` : ecid}: Kody revoked or deleted it, so it was skipped. Remove it from this machine with: kody daemon uninstall --context ${ecid}`
 }
 
 const capabilityUsage =
@@ -1656,6 +1707,11 @@ async function runPolicyCommand(
 }
 
 const daemonLogBufferLines = 500
+
+/** One daemon log line: ISO-8601 time first, so `kody daemon logs` reads as a timeline. */
+export function daemonLogLine(line: string, now = new Date()) {
+	return `${now.toISOString()} ${line}`
+}
 
 /** Last lines of the service log, or of this process's own log lines. */
 function recentDaemonLog(

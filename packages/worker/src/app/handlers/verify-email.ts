@@ -1,9 +1,9 @@
-import { recordWhatsNewVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
+import { recordMarketingVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
 import type { EmailVerificationResult } from '#universal/token-outcomes.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { verifyEmailToken } from '#app/email-verification.ts'
 import { scheduleKitSubscriberSync } from '#worker/kit/subscriber-sync.ts'
@@ -49,7 +49,7 @@ export async function executeVerifyEmail({
 	const requestIp = getRequestIp(request) ?? undefined
 
 	if (!result.ok) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'email_verify',
@@ -62,11 +62,12 @@ export async function executeVerifyEmail({
 			title: 'Verify email',
 			status: 400,
 			ok: false,
+			kind: 'email_verify',
 			error: getVerifyEmailError(result.reason),
 		}
 	}
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'email_verify',
@@ -84,7 +85,10 @@ export async function executeVerifyEmail({
 	if (result.newlyVerified) {
 		// The sign-up checkbox only makes a recipient once the address is verified.
 		waitUntil(
-			recordWhatsNewVerifiedAccount({ env, stableUserId: result.stableUserId }),
+			recordMarketingVerifiedAccount({
+				env,
+				stableUserId: result.stableUserId,
+			}),
 		)
 		// Kent's welcome goes out now; the connect-agent tip waits for the
 		// usage campaign sweep's first-send dwell (about a day) so the two

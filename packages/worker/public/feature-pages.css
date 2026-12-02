@@ -52,6 +52,14 @@
 :where(.feature-detail) button {
 	color: inherit;
 }
+/* Shared Button picks up each page's accent instead of the brand color. */
+.feature-detail,
+.feature-overview .demo-controls {
+	--color-primary: var(--accent);
+	--color-primary-hover: color-mix(in oklab, var(--accent) 86%, var(--text));
+	--color-primary-active: color-mix(in oklab, var(--accent) 78%, var(--text));
+	--color-on-primary: var(--on-accent, #fff);
+}
 .feature-detail * {
 	box-sizing: border-box;
 }
@@ -133,19 +141,6 @@
 .feature-detail .controls > a:not(.feature-cta) {
 	align-self: center;
 }
-.feature-detail .controls button,
-.feature-detail .run {
-	border: 1px solid currentColor;
-	background: transparent;
-	color: inherit;
-	border-radius: 8px;
-	padding: 9px 14px;
-}
-.feature-detail .controls button[aria-pressed='true'] {
-	background: var(--accent);
-	color: var(--on-accent);
-	border-color: var(--accent);
-}
 .feature-detail .orb {
 	width: 66px;
 	height: 66px;
@@ -176,9 +171,6 @@
 .feature-detail .memory .controls {
 	margin-top: 30px;
 }
-.feature-detail .memory .controls button[aria-pressed='true'] {
-	background: var(--accent);
-}
 .feature-detail .secrets {
 	background: var(--canvas);
 	color: var(--text);
@@ -196,11 +188,6 @@
 .feature-detail .result {
 	font-size: 17px;
 	min-height: 50px;
-}
-.feature-detail .secrets .run {
-	background: var(--accent);
-	color: var(--on-accent);
-	border: 0;
 }
 .feature-detail .packages {
 	background: var(--canvas);
@@ -253,9 +240,6 @@
 .feature-detail .stamp small {
 	color: var(--muted);
 }
-.feature-detail .stamp button {
-	font-size: 14px;
-}
 .feature-detail .triggers {
 	background: var(--canvas);
 }
@@ -265,10 +249,6 @@
 }
 .feature-detail .triggers .lead {
 	max-width: 720px;
-}
-.feature-detail .triggers .run {
-	background: var(--accent);
-	color: var(--on-accent);
 }
 .feature-detail .integrations {
 	background: var(--canvas);
@@ -298,18 +278,6 @@
 	margin-left: auto;
 	font-size: 12px;
 	color: var(--muted);
-}
-.feature-detail .taskrow button {
-	border: 1px solid var(--border);
-	border-radius: 5px;
-	background: transparent;
-	width: 28px;
-	height: 28px;
-	flex-shrink: 0;
-}
-.feature-detail .taskrow button[aria-pressed='true'] {
-	background: var(--accent);
-	color: var(--on-accent);
 }
 .feature-detail .agentview {
 	background: var(--surface);
@@ -449,13 +417,8 @@
 	height: auto;
 	overflow: visible;
 }
-.feature-detail .story-section button,
 .feature-detail .story-section select {
 	min-height: 44px;
-}
-.feature-detail .story-section button:disabled {
-	cursor: default;
-	opacity: 0.6;
 }
 .feature-detail .story-section [role='status'] {
 	min-height: 1.6em;
@@ -712,23 +675,6 @@
 	height: 18px;
 	accent-color: var(--accent);
 }
-.feature-detail .pt-options button,
-.feature-detail #pt-copy-edit {
-	padding: 12px 16px;
-	border: 1px solid var(--border);
-	background: var(--surface);
-	color: var(--text);
-	border-radius: 5px;
-	cursor: pointer;
-}
-.feature-detail .pt-options button:disabled {
-	opacity: 0.4;
-	cursor: default;
-}
-.feature-detail .pt-options button:not(:disabled):hover,
-.feature-detail #pt-copy-edit:hover {
-	background: var(--selected);
-}
 .feature-detail .pt-status {
 	min-height: 54px;
 	color: var(--muted);
@@ -848,9 +794,6 @@
 	}
 	.feature-detail .pt-signal-list strong {
 		font-size: 21px;
-	}
-	.feature-detail .pt-options button {
-		flex-grow: 1;
 	}
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1133,12 +1076,6 @@
 	gap: 5px;
 	background: var(--ui-stage);
 }
-.feature-detail .bench .controls button {
-	padding: 6px 12px;
-	font-size: 12px;
-	border: 0;
-	border-radius: 6px;
-}
 .feature-detail .bench .contents {
 	padding: 25px;
 	min-height: 190px;
@@ -1157,10 +1094,6 @@
 }
 .feature-detail .stamp small {
 	font-size: 11px;
-}
-.feature-detail .stamp button {
-	font-size: 12px;
-	padding: 7px 10px;
 }
 .feature-detail .story-section svg:not(.pw-wires) {
 	max-width: 430px;
@@ -1238,9 +1171,8 @@
 		16px/1.6 var(--font-family),
 		system-ui;
 }
-/* The CTA pair keeps its shared pill typography. */
-.feature-overview
-	:is(button:where(:not(.feature-cta-actions > *)), input, select) {
+/* Zero specificity so shared components keep their own typography. */
+:where(.feature-overview) :is(button, input, select) {
 	font: inherit;
 	color: inherit;
 }
@@ -1533,25 +1465,6 @@
 	font-size: 12px;
 }
 
-.feature-overview .demo-control {
-	min-height: 32px;
-	padding: 4px 12px;
-	border: 1px solid var(--line);
-	border-radius: 99px;
-	background: var(--surface);
-	color: var(--text);
-	font-size: 12px;
-}
-
-.feature-overview .demo-control:hover {
-	border-color: var(--accent);
-}
-
-.feature-overview .demo-control[aria-pressed='true'] {
-	border-color: var(--accent);
-	background: color-mix(in oklab, var(--pw-accent) 16%, var(--surface));
-}
-
 .feature-overview .demo .receipt {
 	margin: 0;
 	min-height: 2.6em;
@@ -1601,23 +1514,6 @@
 	padding: 10px 16px;
 	border-bottom: 1px solid var(--ui-line);
 	background: var(--ui-stage);
-}
-.feature-detail .fx-tabs button {
-	min-height: 44px;
-	padding: 6px 12px;
-	font-size: 13px;
-	border: 0;
-	border-radius: 6px;
-	background: transparent;
-	color: inherit;
-}
-.feature-detail .fx-tabs button[aria-pressed='true'] {
-	background: var(--accent);
-	color: var(--on-accent);
-}
-.feature-detail .fx-tabs button:focus-visible {
-	outline: 3px solid var(--accent);
-	outline-offset: -3px;
 }
 .feature-detail .fx-code {
 	margin: 0;

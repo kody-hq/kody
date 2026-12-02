@@ -31,7 +31,7 @@ test('scanCredentialStamp fails non-literal credential(), createAuthenticatedFet
 		true,
 	)
 	expect(credentialVar.failures[0]?.message).toMatch(
-		/call credential\("SLOT"\).*with its literal key/,
+		/Call credential\("SLOT"\).*with its literal key/,
 	)
 	expect(credentialVar.failures[0]?.message).toMatch(/credentials call map/)
 
@@ -936,6 +936,59 @@ test('large prebuilt client asset does not fail stamp and stays cheap to scan', 
 	).toBe(true)
 })
 
+test('a credential use in a skipped client module never reaches the stamp', async () => {
+	// Issue #5374: the stamp scan skips an oversized build output module only
+	// when no server entry imports it. A stamped package may then fill only the
+	// keys its declarations name, so a use the skip hid is refused at run time.
+	const clientModule = (bytes: number) => {
+		const lines = ["import { credential } from 'kody:runtime'"]
+		let size = 0
+		for (let index = 0; size < bytes; index++) {
+			const line = `export function read${index}() { return credential("CLIENT_ONLY_KEY") }`
+			lines.push(line)
+			size += line.length + 1
+		}
+		return lines.join('\n')
+	}
+	const serverEntry = (imports: Array<string>) =>
+		[
+			"import { credential } from 'kody:runtime'",
+			...imports,
+			'export default {',
+			'  async fetch() {',
+			'    await credential("API_KEY")',
+			'    return new Response("ok")',
+			'  },',
+			'}',
+		].join('\n')
+	const largeClient = clientModule(300 * 1024)
+
+	const skipped = await scanCredentialStamp(
+		assetsAppFiles({
+			'src/server.ts': serverEntry([]),
+			'dist/client.js': largeClient,
+		}),
+	)
+	expect(skipped.failures).toEqual([])
+	expect(skipped.keys).toEqual(['API_KEY'])
+
+	const small = await scanCredentialStamp(
+		assetsAppFiles({
+			'src/server.ts': serverEntry([]),
+			'dist/client.js': clientModule(4 * 1024),
+		}),
+	)
+	expect(small.keys).toContain('CLIENT_ONLY_KEY')
+
+	const imported = await scanCredentialStamp(
+		assetsAppFiles({
+			'src/server.ts': serverEntry(["import '../dist/client.js'"]),
+			'dist/client.js': largeClient,
+		}),
+	)
+	expect(imported.keys).toContain('CLIENT_ONLY_KEY')
+})
+
 test('computed |scope= fails the stamp gate and manifest-only secretMounts do not', async () => {
 	const scoped = await scanCredentialStamp({
 		'package.json': manifest(),
@@ -1233,4 +1286,151 @@ test('a secret-provider slot does not seal display-only vault placeholders', asy
 	expect(result.failures).toEqual([])
 	expect(result.keys).toEqual([])
 	expect(result.staleManifestKeys).toEqual(['vault'])
+})
+
+const runTimeNameSource = [
+	"import { createAuthenticatedFetch } from 'kody:runtime'",
+	"const API_KEY_SECRET = 'exampleApiKey'",
+	'function resolveSecretName(input = {}) {',
+	'	if (input.secretName) return input.secretName.trim()',
+	'	if (input.account) return `${API_KEY_SECRET}-${input.account.trim()}`',
+	'	return API_KEY_SECRET',
+	'}',
+	'export async function request(input = {}) {',
+	'	if (input.integration) {',
+	'		const authed = await createAuthenticatedFetch(input.integration)',
+	"		return authed('https://api.example.com/me')",
+	'	}',
+	"	return fetch('https://api.example.com/me', {",
+	'		headers: { Authorization: `Bearer {{secret:${resolveSecretName(input)}|scope=user}}` },',
+	'	})',
+	'}',
+].join('\n')
+
+test('hand-written prefix slots seal names a package builds at run time', async () => {
+	const result = await scanCredentialStamp({
+		'package.json': manifest({
+			credentials: {
+				exampleApiKey: {
+					description:
+						'Example API key; account "work" uses exampleApiKey-work.',
+					prefix: true,
+				},
+				example: { description: 'Example OAuth connection.', prefix: true },
+			},
+		}),
+		'src/index.ts': runTimeNameSource,
+	})
+	expect(result.failures).toEqual([])
+	expect(result.keys).toEqual(['example', 'exampleApiKey'])
+	expect(result.staleManifestKeys).toEqual([])
+})
+
+test('a run-time name with no matching hand-written slot fails with the slot to declare', async () => {
+	const undeclared = await scanCredentialStamp({
+		'package.json': manifest(),
+		'src/index.ts': runTimeNameSource,
+	})
+	expect(undeclared.failures.map((failure) => failure.message)).toEqual([
+		expect.stringMatching(
+			/^src\/index\.ts: builds a secret name at run time, and kody\.credentials declares no slot it can match\. Fix: .*"prefix": true/,
+		),
+		expect.stringMatching(
+			/^src\/index\.ts: builds an integration name at run time, and kody\.credentials declares no slot it can match\./,
+		),
+	])
+
+	// An exact slot does not cover the `<name>-<account>` convention.
+	const exactOnly = await scanCredentialStamp({
+		'package.json': manifest({
+			credentials: {
+				exampleApiKey: { description: 'Example API key.' },
+				example: { description: 'Example OAuth connection.' },
+			},
+		}),
+		'src/index.ts': runTimeNameSource,
+	})
+	expect(exactOnly.failures.map((failure) => failure.message)).toEqual([
+		expect.stringContaining(
+			'src/index.ts: builds a secret name at run time that can be "exampleApiKey-<account>", and no kody.credentials slot matches it.',
+		),
+	])
+})
+
+test('hand-written slots must be well formed and described', async () => {
+	const result = await scanCredentialStamp({
+		'package.json': manifest({
+			credentials: {
+				exampleApiKey: { description: '', prefix: true },
+				example: { description: 'Example OAuth.', prefix: 'yes' },
+				signer: { description: 'Signer.', kind: 'signing', prefix: true },
+			},
+		}),
+		'src/index.ts': runTimeNameSource,
+	})
+	const messages = result.failures.map((failure) => failure.message)
+	expect(messages).toContainEqual(
+		expect.stringContaining(
+			'"example" sets prefix to something other than true',
+		),
+	)
+	expect(messages).toContainEqual(
+		expect.stringContaining('"signer" sets prefix: true with kind "signing"'),
+	)
+	expect(messages).toContainEqual(
+		expect.stringMatching(
+			/^src\/index\.ts: builds a secret name at run time, and kody\.credentials declares no slot it can match/,
+		),
+	)
+	expect(
+		result.failures.every((failure) => failure.code !== 'missing_description'),
+	).toBe(true)
+})
+
+test('|scope=user names stamp like unscoped names; package and session scopes still fail', async () => {
+	const user = await scanCredentialStamp({
+		'package.json': manifest({
+			credentials: { exampleApiKey: { description: 'Example API key.' } },
+		}),
+		'src/index.ts':
+			"export const h = { Authorization: 'Bearer {{secret:exampleApiKey|scope=user}}' }",
+	})
+	expect(user.failures).toEqual([])
+	expect(user.keys).toEqual(['exampleApiKey'])
+	const packageScope = await scanCredentialStamp({
+		'package.json': manifest(),
+		'src/index.ts':
+			"export const h = { Authorization: 'Bearer {{secret:exampleApiKey|scope=package}}' }",
+	})
+	expect(packageScope.failures.map((failure) => failure.code)).toContain(
+		'unstampable_pattern',
+	)
+})
+
+test('a token refresh name built at run time must match a hand-written slot', async () => {
+	const source = [
+		"import { kody } from 'kody:runtime'",
+		'export async function refresh(input = {}) {',
+		"	const name = input.account ? 'slack-' + input.account : 'slack'",
+		'	return await kody.integrationTokenRefresh({ name })',
+		'}',
+	].join('\n')
+	const unrelated = await scanCredentialStamp({
+		'package.json': manifest({
+			credentials: { github: { description: 'GitHub OAuth.' } },
+		}),
+		'src/index.ts': source,
+	})
+	expect(unrelated.failures.map((failure) => failure.message)).toEqual([
+		expect.stringContaining('that can be "slack", "slack-<account>"'),
+	])
+	const covered = await scanCredentialStamp({
+		'package.json': manifest({
+			credentials: {
+				slack: { description: 'Slack OAuth; slack-<team>.', prefix: true },
+			},
+		}),
+		'src/index.ts': source,
+	})
+	expect(covered.failures).toEqual([])
 })

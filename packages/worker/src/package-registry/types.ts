@@ -164,6 +164,12 @@ export const packageAppAnonymousRealtimeModes = ['receive', 'two-way'] as const
 export type PackageAppAnonymousRealtimeMode =
 	(typeof packageAppAnonymousRealtimeModes)[number]
 
+const packageAppPathSchema = z
+	.string()
+	.trim()
+	.max(512)
+	.regex(/^\/(?!\/)[^\s\\]*$/, 'Use a path inside the app, like /menubar.')
+
 export const packageAppDefinitionSchema = z.object({
 	/**
 	 * Server entry bundled for the package-app isolate. The default export
@@ -230,6 +236,23 @@ export const packageAppDefinitionSchema = z.object({
 			anonymous: z.enum(packageAppAnonymousRealtimeModes).optional(),
 		})
 		.optional(),
+	/**
+	 * Kody desktop app install settings. `icon` is a path the app serves (like
+	 * `/icons/icon-512.png`) used for the launcher instead of `.kody/icon`.
+	 * `menuBar` is a page the desktop app offers as a menu-bar popover after
+	 * install, once the person grants the menu bar permission.
+	 */
+	desktop: z
+		.strictObject({
+			icon: packageAppPathSchema.optional(),
+			menuBar: z
+				.strictObject({
+					path: packageAppPathSchema,
+					tooltip: z.string().trim().min(1).max(120).optional(),
+				})
+				.optional(),
+		})
+		.optional(),
 })
 
 export type PackageAppDefinition = z.infer<typeof packageAppDefinitionSchema>
@@ -281,6 +304,31 @@ export function isSavedCredentialKind(
 	return kind !== secretProviderSlotKind
 }
 
+export const credentialSlotPrefixValueMessage =
+	'kody.credentials prefix takes only true: the slot then also covers names that are its key, a hyphen, then a purpose (such as "google-work" for the slot "google"). Leave it out for an exact key.'
+
+/** Slot kinds a `prefix` slot may declare: the ones a name-based use fills. */
+export const credentialSlotPrefixKindValues = [
+	'secret',
+	'oauth',
+] as const satisfies ReadonlyArray<PackageCredentialSlotKind>
+
+const credentialSlotPrefixSuffixPattern = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+
+/**
+ * Whether a `prefix: true` slot keyed `key` covers `name`: the key, one
+ * hyphen, then a non-empty purpose, and the whole name is a valid slot name.
+ * The key itself is an exact match, which callers check first.
+ */
+export function credentialSlotPrefixCoversName(key: string, name: string) {
+	const head = `${key}-`
+	return (
+		name.startsWith(head) &&
+		packageCredentialSlotNamePattern.test(name) &&
+		credentialSlotPrefixSuffixPattern.test(name.slice(head.length))
+	)
+}
+
 export const ownerCredentialForVisitorsValueMessage =
 	'kody.credentials ownerCredentialForVisitors is deprecated: it is a legacy alias for supplier "publisher", and apps already use the publisher’s credentials. If you still set it, it takes only true.'
 
@@ -324,6 +372,16 @@ export const packageCredentialSlotSchema = z.strictObject({
 	package: z.string().trim().min(1).max(165).optional(),
 	/** `credentials(key)` returns the caller's picks as an array. */
 	multiple: z.boolean().optional(),
+	/**
+	 * The slot also covers names that are its key, a hyphen, then a purpose
+	 * (`google` covers `google-work`), for uses that name a credential: fetch
+	 * gateway placeholders, `createAuthenticatedFetch`, and secret mounts.
+	 * `credential(key)` still takes the exact key. See
+	 * {@link credentialSlotPrefixCoversName}.
+	 */
+	prefix: z
+		.literal(true, { error: credentialSlotPrefixValueMessage })
+		.optional(),
 	/** Shown to callers choosing a credential for this need. */
 	description: z.string().trim().min(1).max(500),
 	/**
@@ -370,6 +428,19 @@ export const packageCredentialsSchema = z
 					message: `kody.credentials.${name}.package is only valid with kind: "secret-provider".`,
 				})
 			}
+			if (
+				slot.prefix === true &&
+				slot.kind !== undefined &&
+				!(credentialSlotPrefixKindValues as ReadonlyArray<string>).includes(
+					slot.kind,
+				)
+			) {
+				ctx.addIssue({
+					code: 'custom',
+					path: [name, 'prefix'],
+					message: `kody.credentials.${name}.prefix applies only to a slot with no kind, or kind "secret" or "oauth": it covers credentials a package uses by name.`,
+				})
+			}
 			if (slot.required !== undefined && slot.supplier !== 'executor') {
 				ctx.addIssue({
 					code: 'custom',
@@ -397,6 +468,7 @@ export const secretProviderSlotPackagePattern =
 const secretProviderSlotOnlyFields = [
 	'provider',
 	'multiple',
+	'prefix',
 	'ownerCredentialForVisitors',
 	'supplier',
 	'required',
@@ -479,9 +551,54 @@ export const packageWebhookUrlSecretVerificationSchema = z.object({
 	type: z.literal('url-secret'),
 })
 
+function absoluteHttpsUrlSchema(
+	field: string,
+	{ allowFragment }: { allowFragment: boolean },
+) {
+	const fragmentRule = allowFragment ? '' : ' or a fragment'
+	return z
+		.string()
+		.min(1)
+		.refine(
+			(value) => {
+				if (!URL.canParse(value)) return false
+				const url = new URL(value)
+				return (
+					url.protocol === 'https:' &&
+					!url.username &&
+					!url.password &&
+					(allowFragment || !value.includes('#'))
+				)
+			},
+			{
+				message: `verification.${field} must be an absolute https URL without credentials${fragmentRule}.`,
+			},
+		)
+}
+
+/**
+ * For senders that sign deliveries with an OIDC JWT in
+ * `Authorization: Bearer`. Ingress verifies the signature against `jwksUrl`
+ * and checks `iss`, `aud`, `exp`, `nbf`, and the optional `email` before the
+ * export runs. Ingress refuses a non-public `jwksUrl` host when it fetches
+ * keys. Strict so a misspelled or unsupported check fails publish
+ * instead of being silently ignored.
+ */
+export const packageWebhookOidcJwtVerificationSchema = z
+	.object({
+		type: z.literal('oidc-jwt'),
+		// OIDC issuers never carry a fragment, and the JWKS URL is fetched.
+		issuer: absoluteHttpsUrlSchema('issuer', { allowFragment: false }),
+		jwksUrl: absoluteHttpsUrlSchema('jwksUrl', { allowFragment: false }),
+		audience: absoluteHttpsUrlSchema('audience', { allowFragment: true }),
+		email: z.string().trim().email().max(320).optional(),
+	})
+	.strict()
+
 export const packageWebhookVerificationSchema = z.discriminatedUnion('type', [
 	packageWebhookHmacVerificationSchema,
 	packageWebhookUrlSecretVerificationSchema,
+	packageWebhookOidcJwtVerificationSchema,
 ])
 
 export type PackageWebhookHmacVerification = z.infer<
@@ -723,8 +840,9 @@ export const packageWebhookDefinitionSchema = z
 	.superRefine((webhook, ctx) => {
 		const verification = webhook.verification
 		if (
-			verification?.type !== 'url-secret' &&
-			verification?.profile === 'standard-webhooks'
+			(verification?.type === 'hmac-sha256' ||
+				verification?.type === 'hmac-sha1') &&
+			verification.profile === 'standard-webhooks'
 		) {
 			const replay = webhook.replay
 			const headers = [
@@ -752,8 +870,9 @@ export const packageWebhookDefinitionSchema = z
 			}
 		}
 		if (
-			webhook.verification?.type !== 'url-secret' &&
-			webhook.verification?.signedPayload === 'timestamp.body' &&
+			(webhook.verification?.type === 'hmac-sha256' ||
+				webhook.verification?.type === 'hmac-sha1') &&
+			webhook.verification.signedPayload === 'timestamp.body' &&
 			!webhook.replay?.timestampHeader
 		) {
 			ctx.addIssue({
@@ -1052,6 +1171,38 @@ export const packageMachineNeedsSchema = z
 		}
 	})
 
+/**
+ * A `.wasm` file fetched once at publish from a pinned https URL instead of
+ * living in the repo. The key is the workspace path code imports.
+ */
+export const packageWasmExternalSchema = z
+	.object({
+		url: z
+			.string()
+			.refine((value) => value.startsWith('https://'), {
+				message: 'kody.wasm url must use https.',
+			})
+			.optional(),
+		sha256: z
+			.string()
+			.regex(/^[0-9a-f]{64}$/, {
+				message: 'kody.wasm sha256 must be 64 lowercase hex characters.',
+			})
+			.optional(),
+		target: z.enum(['server', 'client', 'both']).default('server'),
+		/** Where the binary comes from: a repo and commit, or a URL. */
+		source: z.string().trim().min(1).max(500).optional(),
+		/** One-line recipe that rebuilds the binary from `source`. */
+		build: z.string().trim().min(1).max(500).optional(),
+	})
+	.refine(
+		(entry) => (entry.url === undefined) === (entry.sha256 === undefined),
+		{
+			message:
+				'kody.wasm url and sha256 go together; omit both to declare only source and build for a .wasm file in the package.',
+		},
+	)
+
 export const authoredPackageKodySchema = z.object({
 	id: z.string().regex(kodyPackageIdPattern).optional(),
 	// No max here: this schema is shared by load/parse. Enforce
@@ -1085,6 +1236,14 @@ export const authoredPackageKodySchema = z.object({
 	jobs: z.record(z.string().min(1), packageJobDefinitionSchema).optional(),
 	webhooks: packageWebhooksSchema.optional(),
 	publish: packagePublishDefinitionSchema.optional(),
+	wasm: z
+		.record(
+			z.string().regex(/\.wasm$/, {
+				message: 'kody.wasm keys are workspace paths ending in .wasm.',
+			}),
+			packageWasmExternalSchema,
+		)
+		.optional(),
 })
 
 export type AuthoredPackageKody = Omit<
@@ -1157,6 +1316,7 @@ export type SavedPackageRecord = {
 	 */
 	isInternetVisible: boolean
 	lockedAt: string | null
+	codemodsOptedOutAt?: string | null
 	createdAt: string
 	updatedAt: string
 }

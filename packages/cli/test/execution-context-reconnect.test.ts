@@ -30,7 +30,7 @@ type Frame = Pick<EcpFramePayload, 't' | 'body'>
  * for each run.result, and whatever frames a test pushes. Each connection
  * starts a fresh sequence, like a real session.
  */
-async function fakeKody() {
+async function fakeKody(maxConcurrent = 1) {
 	const { privateKeyJwk } = await generateContextKey()
 	const privateKey = await importContextKey(privateKeyJwk)
 	const sockets: Array<KodySocket> = []
@@ -46,7 +46,11 @@ async function fakeKody() {
 			setTimeout(() => {
 				void this.push({
 					t: 'welcome',
-					body: { sid: `sid_${sockets.length}`, grantVersion: 1 },
+					body: {
+						sid: `sid_${sockets.length}`,
+						grantVersion: 1,
+						grant: { limits: { maxConcurrent } },
+					},
 				}).then(() => onConnect(this))
 			}, 0)
 		}
@@ -206,12 +210,11 @@ async function startDaemon(
 	overrides: Record<string, unknown> = {},
 ) {
 	SilentSocket.instances = []
-	const kody = await fakeKody()
+	const kody = await fakeKody(maxConcurrent)
 	const runs = controlledRuns()
 	const abort = new AbortController()
 	const { input, lines } = await daemonInput({
 		serverKeys: kody.serverKeys,
-		maxConcurrent,
 		closeSettleMs: 20,
 		signal: abort.signal,
 		WebSocketImpl: kody.Socket,
@@ -253,6 +256,63 @@ test('a socket drop mid-run keeps the daemon up and reports the result over the 
 	])
 	assert.equal(await stop(), 'shutdown')
 	assert.match(lines.join('\n'), /Disconnected \(1006\)\. Reconnecting\./)
+})
+
+test('a run Kody asks to confirm starts only on run.start, and a drop before that discards it', async () => {
+	const { kody, runs, stop } = await startDaemon(2)
+	const confirmFrames = (runId: string) =>
+		runFrames(runId).map((frame) =>
+			frame.t === 'run.commit'
+				? { t: frame.t, body: { runId, startAck: true } }
+				: frame,
+		)
+	const readyFor = (runId: string) =>
+		kody.sockets[0]?.frames.some(
+			(frame) => frame.t === 'run.ready' && frame.body.runId === runId,
+		)
+	kody.onConnect((socket) => {
+		if (kody.sockets.length === 1) {
+			for (const frame of confirmFrames('run_confirmed'))
+				void socket.push(frame)
+			for (const frame of confirmFrames('run_unconfirmed'))
+				void socket.push(frame)
+		}
+	})
+	await until(
+		() => readyFor('run_confirmed') && readyFor('run_unconfirmed'),
+		'both runs ready',
+	)
+	const hello = kody.sockets[0]!.frames.find((frame) => frame.t === 'hello')
+	assert.ok(
+		(hello?.body.capabilities as { features: Array<string> }).features.includes(
+			'run-start-ack',
+		),
+	)
+	assert.deepEqual(runs.started, [], 'nothing starts on run.commit')
+	void kody.sockets[0]!.push({
+		t: 'run.start',
+		body: { runId: 'run_confirmed' },
+	})
+	await until(() => runs.started.includes('run_confirmed'), 'run started')
+	kody.sockets[0]!.drop()
+	await until(
+		() => kody.sockets[1]?.sentTypes().includes('hello') === true,
+		'reconnected',
+	)
+	const next = kody.sockets[1]!.frames.find((frame) => frame.t === 'hello')
+	assert.deepEqual(next?.body.heldRuns, ['run_confirmed'])
+	// A run.start that arrives for the discarded run starts nothing.
+	void kody.sockets[1]!.push({
+		t: 'run.start',
+		body: { runId: 'run_unconfirmed' },
+	})
+	runs.finish('run_confirmed', 'done')
+	await until(
+		() => resultOf(kody.sockets[1], 'run_confirmed') !== undefined,
+		'result',
+	)
+	assert.deepEqual(runs.started, ['run_confirmed'])
+	assert.equal(await stop(), 'shutdown')
 })
 
 test('a drop while the run.result is being sent queues it for the next connection', async () => {
@@ -427,4 +487,74 @@ test('a daemon that cannot reach Kody for too long stops as unreachable', async 
 		lines.some((line) => line.includes('No working connection to Kody')),
 		lines.join('\n'),
 	)
+})
+
+test('a grant.update resizes the run limit live and keeps runs in flight', async () => {
+	const { kody, runs, lines, stop } = await startDaemon(1)
+	const rejected = (runId: string) =>
+		kody.sockets[0]?.frames.some(
+			(frame) =>
+				frame.t === 'run.reject' &&
+				frame.body.runId === runId &&
+				frame.body.code === 'busy',
+		) === true
+	const push = (frames: Array<Frame>) => {
+		for (const frame of frames) void kody.sockets[0]!.push(frame)
+	}
+	const statuses = () =>
+		kody.sockets[0]!.frames.filter((frame) => frame.t === 'status')
+	await until(
+		() => kody.sockets[0]?.sentTypes().includes('hello') === true,
+		'hello',
+	)
+	push(runFrames('run_a'))
+	await until(() => runs.started.includes('run_a'), 'run_a started')
+	push(runFrames('run_b'))
+	await until(() => rejected('run_b'), 'run_b busy at 1')
+	push([
+		{
+			t: 'grant.update',
+			body: { grantVersion: 2, grant: { limits: { maxConcurrent: 3 } } },
+		},
+	])
+	await until(
+		() => statuses().some((frame) => frame.body.maxConcurrent === 3),
+		'status reports 3',
+	)
+	const update = kody.sockets[0]!.frames.find(
+		(frame) => frame.t === 'capabilities.update',
+	)
+	assert.equal(
+		(update?.body.capabilities as { maxConcurrent?: unknown }).maxConcurrent,
+		3,
+	)
+	push([...runFrames('run_c'), ...runFrames('run_d')])
+	await until(
+		() => runs.started.includes('run_c') && runs.started.includes('run_d'),
+		'run_c and run_d started at 3',
+	)
+	push([
+		{
+			t: 'grant.update',
+			body: { grantVersion: 3, grant: { limits: { maxConcurrent: 1 } } },
+		},
+	])
+	await until(
+		() => statuses().some((frame) => frame.body.maxConcurrent === 1),
+		'status reports 1',
+	)
+	push(runFrames('run_e'))
+	await until(() => rejected('run_e'), 'run_e busy after lowering to 1')
+	for (const runId of ['run_a', 'run_c', 'run_d']) runs.finish(runId)
+	await until(
+		() =>
+			['run_a', 'run_c', 'run_d'].every(
+				(runId) => resultOf(kody.sockets[0], runId) !== undefined,
+			),
+		'runs in flight finished',
+	)
+	assert.deepEqual(runs.aborted, [])
+	assert.equal(kody.sockets.length, 1, 'no reconnect or restart')
+	assert.match(lines.join('\n'), /Kody changed max-concurrent from 1 to 3/)
+	assert.equal(await stop(), 'shutdown')
 })

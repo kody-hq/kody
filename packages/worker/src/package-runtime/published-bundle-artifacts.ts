@@ -1,3 +1,5 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { mapWithConcurrency } from '#worker/concurrency.ts'
 import {
 	deleteLinkedArtifactGroups,
 	linkedArtifactSourceKvPrefix,
@@ -72,26 +74,6 @@ export type LoadedPublishedBundleArtifact = {
  * half without reopening the session-DO memory failure in kody-hq/kody#987.
  */
 const publishedPackageArtifactRebuildConcurrency = 2
-
-async function mapWithConcurrency<T>(
-	items: ReadonlyArray<T>,
-	concurrency: number,
-	mapper: (item: T) => Promise<void>,
-) {
-	if (items.length === 0) return
-	const limit = Math.max(1, Math.min(concurrency, items.length))
-	let nextIndex = 0
-	async function worker() {
-		while (nextIndex < items.length) {
-			const index = nextIndex
-			nextIndex += 1
-			const item = items[index]
-			if (item === undefined) return
-			await mapper(item)
-		}
-	}
-	await Promise.all(Array.from({ length: limit }, () => worker()))
-}
 
 export function publishedBundleLoadIdentityKey(input: {
 	sourceId: string
@@ -638,7 +620,8 @@ export async function reusePublishedPackageArtifactIfUnchanged(input: {
 			throw new Error('Published bundle artifact identity row was not updated.')
 		}
 		return true
-	} catch {
+	} catch (error) {
+		reportHandledError('reuse-published-package-artifact-if-unchanged', error)
 		await deletePublishedBundleArtifact({
 			env: input.env,
 			kvKey,
@@ -890,7 +873,7 @@ export async function rebuildPublishedPackageArtifacts(
 	// for accepted rows. Build failures are isolated so successful siblings
 	// still land (same as the prior per-target persist loop).
 	const pending: Array<PreparedPublishedBundleArtifactPersist> = []
-	let firstError: unknown = null
+	const failures: Array<unknown> = []
 	await mapWithConcurrency(
 		targetsNeedingPersist,
 		publishedPackageArtifactRebuildConcurrency,
@@ -916,7 +899,7 @@ export async function rebuildPublishedPackageArtifacts(
 				if (!prepared) return
 				pending.push(prepared)
 			} catch (error) {
-				firstError ??= error
+				failures.push(error)
 			}
 		},
 	)
@@ -933,10 +916,10 @@ export async function rebuildPublishedPackageArtifacts(
 				await writePreparedPublishedBundleArtifact(prepared)
 			}
 		} catch (error) {
-			firstError ??= error
+			failures.push(error)
 		}
 	}
-	if (firstError != null) throw firstError
+	if (failures.length > 0) throw failures[0]
 	await advanceServingCommitAfterCompleteRebuild(input)
 }
 

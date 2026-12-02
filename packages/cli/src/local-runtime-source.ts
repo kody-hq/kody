@@ -97,8 +97,8 @@ const __kodyGatewayErrorHeader = 'x-kody-gateway-error';
 // Thrown when Kody or the bridge fails the hop. HTTP statuses from the origin
 // come back as Responses instead. mayHaveReachedOrigin is false only when
 // no request byte can have reached the origin.
-function __kodyGatewayError(code, message, mayHaveReachedOrigin, status) {
-	const error = new Error(message);
+function __kodyGatewayError(code, message, mayHaveReachedOrigin, status, cause) {
+	const error = new Error(message, cause === undefined ? undefined : { cause });
 	error.name = 'KodyGatewayError';
 	error.code = code;
 	error.mayHaveReachedOrigin = mayHaveReachedOrigin;
@@ -228,8 +228,12 @@ async function gatewayFetchStream(input) {
 		}
 		throw __kodyGatewayError(
 			'gateway_failed',
-			'The local Kody bridge failed during gatewayFetchStream.',
+			'The local Kody bridge failed during gatewayFetchStream (' +
+				String(error?.name ?? 'Error') +
+				'). The cause holds the bridge error.',
 			true,
+			undefined,
+			error,
 		);
 	}
 	const contentTypeHeader = response.headers.get('content-type') ?? '';
@@ -311,6 +315,13 @@ export function packageStorage() {
 	);
 }
 
+export function readOnlyPackageStorage() {
+	throw new Error(
+		'readOnlyPackageStorage() requires package provenance. Local package state is only reachable from package exports. ' +
+			'Run kody execute --local --target mock --invoke <export> (or import the export).',
+	);
+}
+
 function __kodyPackageSecretsUnavailable() {
 	throw new Error(
 		'packageSecrets is not available in this execution context. It is bound for stamped saved-package modules and saved-package runtime contexts.',
@@ -323,7 +334,13 @@ export const packageSecrets = {
 };
 export const packageContext = Object.freeze({});
 export const email = null;
-export const events = null;
+export const events = {
+	dispatch: async () => {
+		throw new Error(
+			'events.dispatch requires package code: this code is not part of a saved package, so it has no package identity to emit as. Emit from a saved package that declares the topic in package.json#kody.emits (its jobs, exports, subscription handlers, or app), or call one of its exports that emits.',
+		);
+	},
+};
 
 const __kodyNullBodyStatuses = new Set([204, 205, 304]);
 
@@ -449,8 +466,10 @@ export async function oauthClientCredentials(input) {
 // handle; origin's gateway places the credential. Secret values never enter
 // local workerd — same security as hosted and the package-graph shim.
 ${credentialClientRuntimeSource}
-const __kodyCredentialRuntime = __kodyCreateCredentialRuntime((name, args) =>
-	__kodyCall(['kody', name], [args ?? {}]),
+const __kodyCredentialRuntime = __kodyCreateCredentialRuntime(
+	(name, args) => __kodyCall(['kody', name], [args ?? {}]),
+	undefined,
+	{ reuseClients: true },
 );
 export const credential = __kodyCredentialRuntime.credential;
 export const credentials = __kodyCredentialRuntime.credentials;
@@ -486,6 +505,7 @@ const __kodyRuntimeDefault = Object.freeze({
 	hasScope,
 	hasVisitorCredential,
 	packageStorage,
+	readOnlyPackageStorage,
 	createAuthenticatedFetch,
 	secretHeaders,
 	oauthClientCredentials,
@@ -501,9 +521,49 @@ const __kodyRuntimeDefault = Object.freeze({
 export default __kodyRuntimeDefault;
 export const KodyRuntime = Object.freeze({ defaultValue: __kodyRuntimeDefault });
 
+// Hosted runs put package-bound factories on the run store, and every
+// inlined copy of the virtual runtime (and any module reading the shared
+// store) resolves packageStorage, packageSecrets, and credential through
+// them. The origin package-graph shim holds the signed bindings, so the store
+// delegates to it: the wire still carries a binding, never a bare package id.
+function __kodyLocalRuntimeStore(packageRuntime) {
+	const storage = packageRuntime?.__kodyCreatePackageBoundStorage;
+	const secrets = packageRuntime?.__kodyCreatePackageBoundSecrets;
+	const credentialRuntime =
+		packageRuntime?.__kodyCreatePackageBoundCredentialRuntime;
+	if (
+		typeof storage !== 'function' &&
+		typeof secrets !== 'function' &&
+		typeof credentialRuntime !== 'function'
+	) {
+		return __kodyRuntimeDefault;
+	}
+	return Object.freeze({
+		...__kodyRuntimeDefault,
+		...(typeof storage === 'function'
+			? {
+					__kodyPackageStorage: (packageId, options) =>
+						storage(packageId, options)(),
+				}
+			: {}),
+		...(typeof secrets === 'function'
+			? { __kodyPackageSecrets: (packageId) => secrets(packageId) }
+			: {}),
+		...(typeof credentialRuntime === 'function'
+			? {
+					__kodyCredentialRuntimeFor: (packageId) =>
+						credentialRuntime(packageId),
+				}
+			: {}),
+	});
+}
+
 /** Enter the shared runtime ALS before evaluating user / package modules. */
-export function __kodyRunInLocalRuntime(callback) {
-	return __kodyRuntimeStorage.run(__kodyRuntimeDefault, callback);
+export function __kodyRunInLocalRuntime(callback, packageRuntime) {
+	return __kodyRuntimeStorage.run(
+		__kodyLocalRuntimeStore(packageRuntime),
+		callback,
+	);
 }
 `.trimStart()
 }
@@ -519,8 +579,13 @@ export function createLocalEntrySource(
 		sideEffectModules?: ReadonlyArray<string>
 		/** Module name of the host folder shim, when the run has host folders. */
 		hostFsModule?: string
+		/** Origin package-graph shim whose package-bound factories back the run store. */
+		packageRuntimeModule?: string
 	} = {},
 ): string {
+	const packageRuntimeImport = input.packageRuntimeModule
+		? `import * as __kodyPackageRuntime from ${JSON.stringify(input.packageRuntimeModule)};`
+		: 'const __kodyPackageRuntime = null;'
 	const hostFsImport = input.hostFsModule
 		? `import { __kodyInstallHostFsBridge } from ${JSON.stringify(input.hostFsModule)};`
 		: ''
@@ -537,6 +602,7 @@ ${sideEffectBlock}import {
 	__kodyInstallLocalBridge,
 	__kodyRunInLocalRuntime,
 } from ${JSON.stringify(localWorkerModuleNames.runtime)};
+${packageRuntimeImport}
 
 ${hostFsImport}
 const __kodyRunSecretHeader = ${JSON.stringify(runSecretHeader)};
@@ -604,7 +670,7 @@ export default {
 					throw new Error('Kody execute modules must default export a function.');
 				}
 				return await module.default(params);
-			});
+			}, __kodyPackageRuntime);
 			return new Response(JSON.stringify({ result, logs }), {
 				headers: { 'content-type': 'application/json' },
 			});
@@ -624,6 +690,8 @@ export type WorkerdPackageModuleFile = {
 	name: string
 	/** Path relative to the workerd config file. */
 	file: string
+	/** The file holds WebAssembly bytes, not ES module source. */
+	wasm?: true
 }
 
 /**
@@ -654,7 +722,7 @@ export function createWorkerdConfig(input: {
 	const packageEntries = (input.packageModules ?? [])
 		.map(
 			(module) =>
-				`    (name = ${JSON.stringify(module.name)}, esModule = embed ${JSON.stringify(module.file)}),`,
+				`    (name = ${JSON.stringify(module.name)}, ${module.wasm ? 'wasm' : 'esModule'} = embed ${JSON.stringify(module.file)}),`,
 		)
 		.join('\n')
 	const packageBlock = packageEntries ? `\n${packageEntries}` : ''

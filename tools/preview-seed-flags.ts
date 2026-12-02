@@ -1,4 +1,8 @@
 import { fail } from './ci/resource-utils.ts'
+import {
+	executionContextE2eEmail,
+	executionContextE2eRunners,
+} from './execution-context-e2e/accounts.ts'
 import { isExecutedDirectly } from './node-runtime.ts'
 import {
 	isPreviewSeedFlagKey,
@@ -25,6 +29,29 @@ export function previewSeedTeamOrgFromLabels(labels: ReadonlyArray<string>) {
 	return labels.includes(previewTeamOrgLabel) ? previewTeamOrgSlug : null
 }
 
+/**
+ * PR label that installs real first-party packages into the seed account
+ * (`tools/preview-seed-first-party-packages.ts`) for search ranking checks.
+ */
+export const previewFirstPartyPackagesLabel =
+	'preview-seed:first-party-packages'
+
+export function previewSeedFirstPartyPackagesFromLabels(
+	labels: ReadonlyArray<string>,
+) {
+	return labels.includes(previewFirstPartyPackagesLabel)
+}
+
+/**
+ * Extra seed accounts on every preview: one per execution context e2e runner,
+ * so the parallel e2e jobs each sign in to their own personal org. Seeded
+ * even without `preview-flag:execution-contexts`, so a reseed after the label
+ * is removed also clears the flag on these accounts.
+ */
+export function previewSeedExtraEmails() {
+	return executionContextE2eRunners.map(executionContextE2eEmail)
+}
+
 export class PreviewSeedFlagError extends Error {
 	constructor(message: string) {
 		super(message)
@@ -35,20 +62,23 @@ export class PreviewSeedFlagError extends Error {
 /**
  * Flags to pass to `seed-test-data.ts --enable-flag` from PR labels such as
  * `preview-flag:execution-contexts`. Unrelated labels are ignored. A
- * `preview-flag:` label whose key is missing from the committed allowlist
- * throws so the seed step fails closed.
+ * `preview-flag:` label whose key is missing from the committed allowlist is
+ * skipped with a warning (never enabled), so a label added before its
+ * allowlist edit is pushed does not fail the whole preview deploy.
  */
 export function previewSeedFlagKeysFromLabels(
 	labels: ReadonlyArray<string>,
+	warn: (message: string) => void = () => {},
 ): Array<PreviewSeedFlagKey> {
 	const keys: Array<PreviewSeedFlagKey> = []
 	for (const label of labels) {
 		if (!label.startsWith(previewFlagLabelPrefix)) continue
 		const key = label.slice(previewFlagLabelPrefix.length).trim()
 		if (!key || !isPreviewSeedFlagKey(key)) {
-			throw new PreviewSeedFlagError(
-				`PR label ${JSON.stringify(label)} is not an allowlisted preview seed flag. Allowed keys: ${previewSeedFlagAllowlist.join(', ')}.`,
+			warn(
+				`PR label ${JSON.stringify(label)} is not an allowlisted preview seed flag, so the preview seed leaves it off. Allowed keys: ${previewSeedFlagAllowlist.join(', ')}. Add the key to tools/preview-seed-flag-allowlist.ts and push to seed it.`,
 			)
+			continue
 		}
 		if (!keys.includes(key)) keys.push(key)
 	}
@@ -109,7 +139,7 @@ function readLabelsArg(argv: Array<string>) {
 	const value = index === -1 ? undefined : argv[index + 1]
 	if (!value) {
 		fail(
-			'Usage: node tools/preview-seed-flags.ts --labels <json-array-of-label-names> [--plan|--team-org]',
+			'Usage: node tools/preview-seed-flags.ts --labels <json-array-of-label-names> [--plan|--team-org|--extra-emails|--first-party-packages]',
 		)
 	}
 	return value
@@ -123,12 +153,24 @@ function main() {
 			process.stdout.write(`${previewSeedPlanFromLabels(labels)}\n`)
 			return
 		}
+		if (argv.includes('--first-party-packages')) {
+			process.stdout.write(
+				`${String(previewSeedFirstPartyPackagesFromLabels(labels))}\n`,
+			)
+			return
+		}
 		if (argv.includes('--team-org')) {
 			const slug = previewSeedTeamOrgFromLabels(labels)
 			if (slug) process.stdout.write(`${slug}\n`)
 			return
 		}
-		const keys = previewSeedFlagKeysFromLabels(labels)
+		if (argv.includes('--extra-emails')) {
+			process.stdout.write(`${previewSeedExtraEmails().join('\n')}\n`)
+			return
+		}
+		const keys = previewSeedFlagKeysFromLabels(labels, (message) => {
+			process.stderr.write(`::warning::${message}\n`)
+		})
 		if (keys.length > 0) {
 			process.stdout.write(`${keys.join('\n')}\n`)
 		}

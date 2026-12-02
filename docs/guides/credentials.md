@@ -20,12 +20,13 @@ OAuth connection, an MCP server, a webhook URL, a username and password, or a
 signing key. Credentials belong to an org (or to you, as personal credentials)
 and show up together on your org's **Credentials** page.
 
-One rule holds for every kind: **a credential's value never enters package code
-or your code.** Code names a credential. Kody puts the value into the outgoing
-request at the network boundary, only for the hosts that credential allows, and
-only over HTTPS. Agents, packages, logs, and tool output never see it. The one
-thing code can get back is a signature from a signing credential: a token
-derived from the key, never the key. Treat it like any other bearer token.
+Code names a credential and requests an operation rather than reading the stored
+value. For a fetch, the gateway fills the outgoing request; see
+[Requests with credentials](#requests-with-credentials) for host checks and the
+limits of echo redaction. A
+[signing credential](../../packages/worker/src/credentials/credential-client.ts)
+returns a signature, not the key. Treat a signed bearer token like any other
+bearer token.
 
 > [!WATCH] https://www.youtube.com/watch?v=YlbJd-amFoQ Watch: Kody packages and
 > credentials: declare, map, and lock
@@ -95,8 +96,23 @@ references.
   wildcards, ports, or paths. An OAuth connection always keeps its API base and
   token hosts; a connection to a built-in app keeps the hosts Kody sets for it.
   Each change is recorded in the org audit log. Agents cannot edit hosts.
-- If the remote service echoes the value back, the gateway replaces it with
-  `[REDACTED SECRET]` before your code reads the response.
+- The gateway
+  [redacts echoed credential values](../../packages/worker/src/mcp/secrets/echo-redaction.node.test.ts)
+  in the response. A value with at least 12 characters and 5 distinct characters
+  is eligible for substring redaction. For a shorter or repetitive value, the
+  gateway matches standalone occurrences and leaves embedded occurrences (such
+  as digits within an ID) intact. For a full JSON body it matches these weak
+  values inside strings, not JSON numbers. A response to a request filled with a
+  weak value carries an `x-kody-secret-redaction-warning` header, which
+  sandboxed runs copy to the log.
+- [Run output redaction](../../packages/worker/src/mcp/secrets/execution-secret-redactor.node.test.ts)
+  applies to values tracked by the run. It matches standalone weak values in
+  results and logs, including inside strings in JSON text. It warns when
+  standalone matching leaves an occurrence intact. In errors it masks tracked
+  values even inside longer text.
+- If filling a non-empty streamed request body would leave no bytes, the
+  [gateway fails the fetch](../../packages/worker/src/mcp/secrets/placeholder-stream-fill.node.test.ts)
+  with an error naming the body size instead of forwarding an empty body.
 - `{{integration-token:name}}` works the same way for an OAuth connection, on
   the integration's own hosts.
 
@@ -112,10 +128,13 @@ header before the request leaves. `kody dev check` and a successful publish
 print a warning for a clear case: a fetch (or `new Request`) whose init object
 is a literal, whose body is not a literal (or `JSON.stringify` /
 `new URLSearchParams` of literals), and whose headers do not set
-`x-kody-secret-resolution` to `headers-only` or `off`. That includes helpers
-that build headers in a variable and header spreads — the scanner cannot see
-`headers-only` on those bags. Variable whole-`init` values (`fetch(url, init)`)
-are still skipped. The warning does not fail the check or block publish.
+`x-kody-secret-resolution` to `headers-only` or `off`. An init or headers object
+held in a `const` the module binds once (`const headers = { ... }`, then
+`fetch(url, { headers, body })`) is read like an inline literal. Headers from a
+helper, header spreads, and names bound more than once still warn, because the
+scanner cannot see `headers-only` on those bags. Other variable `init` values
+are skipped, and so is a fetch written inside a string or template (a browser
+script sent to the page). The warning does not fail the check or block publish.
 
 Publish fails when a fetch puts a credential placeholder in the request body,
 URL path, or URL query and the publishing org's credential of that name does not
@@ -304,6 +323,22 @@ Declare `kind` only when the package needs a specific shape:
   example).
 - A second account from the same provider gets its own key with an explicit
   `provider`.
+- `"prefix": true` makes a need also cover names that are its key, a hyphen,
+  then a purpose: `"google": { "prefix": true, ... }` covers `google` and
+  `google-work`, not `googlework` or `github`. Use it when the package takes an
+  account name at run time and fills it by name (`{{secret:NAME}}`,
+  `{{integration-token:NAME}}`, `createAuthenticatedFetch(name)`, a secret
+  mount). `credential(key)` still takes the exact key. It is valid with no
+  `kind`, or `secret` or `oauth`. There is no wider wildcard.
+- Write these slots by hand for a package that builds names at run time from
+  `account` or `secretName` parameters, such as
+  `` `{{secret:${name}|scope=user}}` ``. Publish checks that each slot has a
+  description and a valid `prefix`, and that the static scanner's
+  [recognized names and conventions](../../packages/worker/src/credentials/credential-stamp.node.test.ts)
+  match an exact or prefix slot. At run time a package subject to credential
+  declaration enforcement
+  [cannot use a name outside its slots](../../packages/worker/src/credentials/credential-need-enforcement.node.test.ts).
+  Callers can keep passing `account` or `secretName`.
 - Needs have no hosts or inject fields (those belong to the credential). An
   optional `placement` on a need is the reviewable default for package-scope
   secrets that need inserts as that name (Connect / `secretSet` when no row
@@ -372,6 +407,55 @@ publish, or change it, and sharing Contribute or Manage warns by credential
 name. An Owner can allow a specific collaborator per grant. See
 [Unmappable credentials](./package-sharing.md#unmappable-credentials).
 
+## Renaming a credential
+
+Secrets, OAuth connections, and MCP servers rename in place. Rename a secret by
+editing **Name** on its page; rename an OAuth connection or MCP server with
+**Rename** on its credential page. Or call `credentialUpdate` with the
+credential id and a new `name`:
+
+```json
+{
+	"operationId": "credentialUpdate",
+	"params": {
+		"credential_id": "cred_…",
+		"name": "work-google"
+	}
+}
+```
+
+The credential keeps its id, so grants, package credential mappings, trigger
+overrides, `--credential key=id:<credential id>` picks, read history, and audit
+history stay attached. OAuth tokens and MCP OAuth state carry over; nothing
+needs reconnecting. The
+[`credentialUpdate` handler](../../packages/worker/src/mcp/capabilities/secrets/credential-update.ts)
+requires Write on the credential and records the rename as `credential.renamed`
+in the audit log.
+
+Rules for the new name:
+
+- Secrets: letters, numbers, dots, underscores, hyphens; unique in the scope.
+- OAuth connections: lowercase letters, numbers, dots, underscores, hyphens, up
+  to 100, not starting or ending with a hyphen. The `kody-sealed.` prefix is
+  reserved.
+- MCP servers: lowercase letters, numbers, and dashes, up to 64.
+- OAuth connections and MCP servers
+  [share one namespace in the org](../../packages/worker/src/credentials/credential-rename.node.test.ts),
+  so a name either already uses is refused.
+
+References by name do not follow, and there is no alias for the old name:
+`{{secret:<old name>}}` and `{{integration-token:<old name>}}` placeholders,
+`--credential key=<old name>` picks, and package or execute code that names the
+credential fail until you update them. Pick by id
+(`--credential key=id:<credential id>`) in scripts so a rename, or a new
+credential that later takes the old name, never changes what they resolve to.
+
+Vault bindings
+[cannot be renamed](../../packages/worker/src/credentials/credential-rename.node.test.ts):
+their name is the provider id that the provider package declares
+(`kody.secretProvider.id`), which is also the `{{secret/<provider>:ref}}`
+prefix.
+
 ## Each kind through `credential()`
 
 ### Key
@@ -383,8 +467,8 @@ tool (`credentialUpdate`). Changing inject or widening placement is refused from
 `execute` (hosted or `--local`), package, and app code, with a link to the
 credential's page; narrowing placement and setting the provider still work
 there. `credentialUpdate` also renames a Key in place with `name`; see
-[Renaming a secret](./secrets.md#renaming-a-secret). `credentialList` returns
-each credential's `id`:
+[Renaming a credential](#renaming-a-credential). `credentialList` returns each
+credential's `id`:
 
 ```json
 {

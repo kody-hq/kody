@@ -1,4 +1,5 @@
 import { waitUntil } from 'cloudflare:workers'
+import { deferWork } from '#worker/deferred-work.ts'
 import {
 	recordUsage,
 	type UsageEnv,
@@ -35,6 +36,8 @@ type PendingDurableObjectUsage = {
 	/** Package id when known; empty string coalesces with unset (Ad hoc). */
 	packageId: string
 	packageAppVisitorUserId?: string
+	/** The agent profile behind the visit, when one acted for the visitor. */
+	packageAppVisitorProfileId?: string
 	/** The app's owning org when `userId` is a visiting org (ADR 0095). */
 	packageAppOwnerOrgId?: string
 	/** First queued event in this bucket; the flush writes this timestamp. */
@@ -44,6 +47,9 @@ type PendingDurableObjectUsage = {
 const pendingByKey = new Map<string, PendingDurableObjectUsage>()
 let coalesceTimer: ReturnType<typeof setTimeout> | null = null
 let flushWaitUntil: (() => void) | null = null
+// Serializes flushes; a waiter tolerates a flush whose request ended (see
+// `flushQueuedDurableObjectUsage`).
+// oxlint-disable-next-line kody-custom/no-isolate-promise-memo
 let inFlightFlush: Promise<void> | null = null
 let burstStartedAt: number | null = null
 
@@ -154,6 +160,8 @@ export function queueDurableObjectRowsRead(input: {
 	outcome?: UsageOutcome
 	packageId?: string | null
 	packageAppVisitorUserId?: string
+	/** The agent profile behind the visit, when one acted for the visitor. */
+	packageAppVisitorProfileId?: string
 	packageAppOwnerOrgId?: string
 }): void {
 	try {
@@ -163,23 +171,28 @@ export function queueDurableObjectRowsRead(input: {
 		const outcome = input.outcome ?? 'success'
 		const packageId = input.packageId?.trim() || ''
 		const packageAppVisitorUserId = input.packageAppVisitorUserId
+		const packageAppVisitorProfileId =
+			input.packageAppVisitorProfileId?.trim() || undefined
 		if (!input.env.USAGE_EVENTS) {
-			recordUsage(input.env, {
-				userId: input.userId,
-				eventType: input.eventType,
-				entityId: input.doClass,
-				eventCount: rowsRead,
-				outcome,
-				...(packageId ? { packageId } : {}),
-				...(packageAppVisitorUserId !== undefined
-					? { packageAppVisitorUserId }
-					: {}),
-				...(input.packageAppOwnerOrgId
-					? { packageAppOwnerOrgId: input.packageAppOwnerOrgId }
-					: {}),
-			}).catch((error: unknown) => {
-				console.debug('durable-object-rows-read-failed', error)
-			})
+			deferWork('durable-object-rows-read-failed', () =>
+				recordUsage(input.env, {
+					userId: input.userId,
+					eventType: input.eventType,
+					entityId: input.doClass,
+					eventCount: rowsRead,
+					outcome,
+					...(packageId ? { packageId } : {}),
+					...(packageAppVisitorUserId !== undefined
+						? { packageAppVisitorUserId }
+						: {}),
+					...(packageAppVisitorProfileId ? { packageAppVisitorProfileId } : {}),
+					...(input.packageAppOwnerOrgId
+						? { packageAppOwnerOrgId: input.packageAppOwnerOrgId }
+						: {}),
+				}).catch((error: unknown) => {
+					console.info('durable-object-rows-read-failed', error)
+				}),
+			)
 			return
 		}
 		queueDurableObjectUsage({
@@ -192,6 +205,7 @@ export function queueDurableObjectRowsRead(input: {
 			units: rowsRead,
 			packageId,
 			packageAppVisitorUserId,
+			packageAppVisitorProfileId,
 			packageAppOwnerOrgId: input.packageAppOwnerOrgId,
 		})
 	} catch (error) {
@@ -209,6 +223,8 @@ function queueDurableObjectUsage(input: {
 	units: number
 	packageId?: string
 	packageAppVisitorUserId?: string
+	/** The agent profile behind the visit, when one acted for the visitor. */
+	packageAppVisitorProfileId?: string
 	packageAppOwnerOrgId?: string
 }) {
 	const timestamp = new Date().toISOString()
@@ -217,10 +233,12 @@ function queueDurableObjectUsage(input: {
 	const month = timestamp.slice(0, 'YYYY-MM'.length)
 	const packageId = input.packageId?.trim() || ''
 	const packageAppVisitorUserId = input.packageAppVisitorUserId
+	const packageAppVisitorProfileId =
+		input.packageAppVisitorProfileId?.trim() || undefined
 	const visitorKey =
 		packageAppVisitorUserId === undefined
 			? ''
-			: `visitor:${packageAppVisitorUserId}`
+			: `visitor:${packageAppVisitorUserId}\0${packageAppVisitorProfileId ?? ''}`
 	const ownerOrgId = input.packageAppOwnerOrgId?.trim() || ''
 	const key = `${input.eventType}\0${input.userId}\0${input.doClass}\0${input.outcome}\0${month}\0${packageId}\0${visitorKey}\0${ownerOrgId}`
 	const existing = pendingByKey.get(key)
@@ -240,6 +258,7 @@ function queueDurableObjectUsage(input: {
 			...(packageAppVisitorUserId !== undefined
 				? { packageAppVisitorUserId }
 				: {}),
+			...(packageAppVisitorProfileId ? { packageAppVisitorProfileId } : {}),
 			...(ownerOrgId ? { packageAppOwnerOrgId: ownerOrgId } : {}),
 			timestamp,
 		})
@@ -257,6 +276,7 @@ function scheduleDurableObjectUsageFlush() {
 		durableObjectUsageMaxBurstMs - (Date.now() - burstStartedAt),
 	)
 	if (remainingMs === 0) {
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- the flush is kept alive by flushWaitUntil; a timer callback must not register work with a finished request.
 		void flushDurableObjectUsageWrites()
 		return
 	}
@@ -275,6 +295,7 @@ function scheduleDurableObjectUsageFlush() {
 	coalesceTimer = setTimeout(
 		() => {
 			coalesceTimer = null
+			// oxlint-disable-next-line kody-custom/no-floating-promise -- the flush is kept alive by flushWaitUntil; a timer callback must not register work with a finished request.
 			void flushDurableObjectUsageWrites()
 		},
 		Math.min(durableObjectUsageCoalesceDelayMs, remainingMs),
@@ -287,7 +308,7 @@ async function flushQueuedDurableObjectUsage() {
 		// its failure is not this flush's: only wait for it to finish. Its
 		// buckets are already dequeued, so a failure loses only their metrics.
 		await inFlightFlush.catch((error: unknown) => {
-			console.debug('durable-object-usage-previous-flush-failed', error)
+			console.info('durable-object-usage-previous-flush-failed', error)
 		})
 		if (pendingByKey.size === 0) return
 	}
@@ -309,6 +330,9 @@ async function flushQueuedDurableObjectUsage() {
 				...(bucket.packageId ? { packageId: bucket.packageId } : {}),
 				...(bucket.packageAppVisitorUserId !== undefined
 					? { packageAppVisitorUserId: bucket.packageAppVisitorUserId }
+					: {}),
+				...(bucket.packageAppVisitorProfileId
+					? { packageAppVisitorProfileId: bucket.packageAppVisitorProfileId }
 					: {}),
 				...(bucket.packageAppOwnerOrgId
 					? { packageAppOwnerOrgId: bucket.packageAppOwnerOrgId }

@@ -48,6 +48,59 @@ const gatewayFetchShimModule = {
 
 const goodToken = 'kody_tok_good'
 
+// Mirrors the origin package-graph shim's package-bound factories: each one
+// sends the signed binding, never the bare package id.
+const packageBoundShimModule = {
+	name: localExecuteGatewayFetchShimModuleName,
+	esModule: `import { kody } from '../kody:runtime'
+const bindings = { 'pkg-later-hop': 'binding-later-hop' }
+export function __kodyCreatePackageBoundStorage(packageId, options) {
+	const binding = bindings[packageId] ?? ''
+	const readOnly = options?.readOnly === true ? { readOnly: true } : {}
+	return () => ({
+		list: async () => await kody.packageStorageList({ packageId: binding, ...readOnly }),
+	})
+}
+export function __kodyCreatePackageBoundSecrets(packageId) {
+	const binding = bindings[packageId] ?? ''
+	return {
+		has: async (alias) => await kody.packageSecretHas({ alias, packageId: binding }),
+	}
+}
+export function __kodyCreatePackageBoundCredentialRuntime(packageId) {
+	const binding = bindings[packageId] ?? ''
+	return {
+		credential: async (key) => await kody.credentialClientOpen({ key, packageId: binding }),
+		credentials: async () => [],
+	}
+}
+`,
+}
+
+// A stamped module that, like an inlined copy of the virtual runtime, reads
+// package services off the shared runtime store, and only after a
+// CapabilityProxy hop, a timer, and an outbound fetch.
+const laterHopPackageModule = `const runtimeStorage = globalThis[Symbol.for('kody.runtimeStorage')]
+export async function laterHop({ url }) {
+	const { kody } = runtimeStorage.getStore()
+	await kody.ping({})
+	await new Promise((resolve) => setTimeout(resolve, 5))
+	const fetched = await fetch(url)
+	await fetched.text()
+	const store = runtimeStorage.getStore()
+	return {
+		storage: await store.__kodyPackageStorage('pkg-later-hop').list(),
+		readOnly: await store
+			.__kodyPackageStorage('pkg-later-hop', { readOnly: true })
+			.list(),
+		secrets: await store.__kodyPackageSecrets('pkg-later-hop').has('token'),
+		credential: await store
+			.__kodyCredentialRuntimeFor('pkg-later-hop')
+			.credential('resend'),
+	}
+}
+`
+
 test('workerd network access is public-only by default and keeps the loopback bridge', () => {
 	const config = createWorkerdConfig({
 		bridgePort: 4321,
@@ -262,6 +315,20 @@ export default greet
 				})
 				return
 			}
+			if (imports.includes('kody:@test/pkg/later-hop')) {
+				send(200, {
+					imports: ['kody:@test/pkg/later-hop'],
+					warnings: [],
+					modules: [
+						{
+							name: 'kody:@test/pkg/later-hop',
+							esModule: laterHopPackageModule,
+						},
+						packageBoundShimModule,
+					],
+				})
+				return
+			}
 			// Origin always returns the gateway-fetch shim, including when the
 			// entry has no kody:@ imports (kody-hq/kody#3020).
 			if (imports.length === 0) {
@@ -425,6 +492,61 @@ export default async function main(params) {
 			}),
 			true,
 			'must not hop the whole module to CapabilityProxy kody.execute',
+		)
+	},
+)
+
+test(
+	'package services on the runtime store survive later hops on a local run',
+	{ timeout: 180_000 },
+	async () => {
+		reset()
+		const result = await runLocalExecute({
+			code: `import { laterHop } from 'kody:@test/pkg/later-hop'
+export default async function main(params) {
+	return await laterHop(params)
+}`,
+			params: { url: `${apiUrl}/later-hop-fetch` },
+			token: goodToken,
+			apiUrl,
+			allowPrivateNetwork: true,
+		})
+		assert.equal(result.isError, false, JSON.stringify(result))
+		const value = (result.structuredContent as { result: unknown }).result
+		const bound = { packageId: 'binding-later-hop' }
+		assert.deepEqual(value, {
+			storage: { echoed: 'kody.packageStorageList', args: [bound] },
+			readOnly: {
+				echoed: 'kody.packageStorageList',
+				args: [{ ...bound, readOnly: true }],
+			},
+			secrets: {
+				echoed: 'kody.packageSecretHas',
+				args: [{ alias: 'token', ...bound }],
+			},
+			credential: {
+				ok: true,
+				value: {
+					handle: 'kch1.test-handle',
+					key: 'resend',
+					name: 'resend',
+					scope: 'personal',
+					kind: 'secret',
+					hosts: ['api.resend.com'],
+				},
+			},
+		})
+		assert.deepEqual(
+			proxyRequests.flatMap((request) => {
+				const body = request.body as { path?: Array<string>; args?: unknown }
+				return body?.path?.join('.') === 'kody.credentialClientOpen'
+					? [body.args]
+					: []
+			}),
+			[[{ key: 'resend', ...bound }]],
+		)
+		assert.ok(
+			proxyRequests.some((request) => request.url === '/later-hop-fetch'),
 		)
 	},
 )
@@ -1148,6 +1270,50 @@ export default async function main(p: { a?: string }) {
 		)
 		assert.equal(code, 0, stderr)
 		assert.deepEqual(JSON.parse(stdout), { value: 'kept' })
+	},
+)
+
+test(
+	'kody execute --local --file inside a package directory applies --credential',
+	{ timeout: 180_000 },
+	async () => {
+		reset()
+		const dir = mkdtempSync(join(tmpdir(), 'kody-file-credential-'))
+		const file = join(dir, 'x.ts')
+		writeFileSync(
+			file,
+			`import { credential } from 'kody:runtime'
+export default async function main() {
+	const opened = await credential('resend')
+	return { name: opened.name }
+}
+`,
+		)
+		let stdout = ''
+		let stderr = ''
+		// The test cwd (packages/cli) has a package.json, like a package checkout.
+		const code = await runCli(
+			[
+				'execute',
+				'--local',
+				'--token',
+				goodToken,
+				'--mcp-url',
+				`${apiUrl}/mcp`,
+				'--api-url',
+				apiUrl,
+				'--credential',
+				'resend=prod',
+				'--file',
+				file,
+			],
+			{
+				stdout: (text) => (stdout += text),
+				stderr: (text) => (stderr += text),
+			},
+		)
+		assert.equal(code, 0, stderr)
+		assert.deepEqual(JSON.parse(stdout), { name: 'prod' })
 	},
 )
 
@@ -1990,7 +2156,7 @@ export default async function main(p) {
 	},
 )
 
-test('runLocalExecute only reuses cached package graphs for code without saved package imports', async () => {
+test('runLocalExecute offers the cached package graph for revalidation and caches only graphs origin returned', async () => {
 	const { runLocalExecute } = await import('../src/local-execute.js')
 	const failingFetch = (async () =>
 		new Response('nope', { status: 500 })) as unknown as typeof fetch
@@ -2017,7 +2183,7 @@ test('runLocalExecute only reuses cached package graphs for code without saved p
 		fetchFn: failingFetch,
 		packageGraphCache: withImport.slot,
 	}).catch(() => {})
-	assert.deepEqual(withImport.counts, { gets: 0, sets: 0 })
+	assert.deepEqual(withImport.counts, { gets: 1, sets: 0 })
 	const plain = slot()
 	await runLocalExecute({
 		code: 'export default () => 1',
@@ -2026,5 +2192,5 @@ test('runLocalExecute only reuses cached package graphs for code without saved p
 		fetchFn: failingFetch,
 		packageGraphCache: plain.slot,
 	}).catch(() => {})
-	assert.equal(plain.counts.gets, 1)
+	assert.deepEqual(plain.counts, { gets: 1, sets: 0 })
 })

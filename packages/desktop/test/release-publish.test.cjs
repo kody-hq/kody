@@ -9,7 +9,10 @@ const {
 	releaseAssetNames,
 	releaseNotes,
 } = require('../scripts/release-plan.cjs')
-const { publishRelease } = require('../scripts/release-publish.cjs')
+const {
+	assertAppleSiliconUpdates,
+	publishRelease,
+} = require('../scripts/release-publish.cjs')
 const { appInstallerXml } = require('../scripts/win-appinstaller.cjs')
 
 const repo = 'kody-hq/kody-desktop'
@@ -236,6 +239,35 @@ test('a feed whose hash does not match its installer blocks publication', () => 
 		/sha512 for Kody-0\.1\.41-mac-x64\.zip/,
 	)
 	assert.equal(github.state.published, false)
+})
+
+test('an Apple Silicon feed that offers the Intel build blocks publication', () => {
+	const contents = buildAssets()
+	contents.set('latest-arm64-mac.yml', contents.get('latest-x64-mac.yml'))
+	const github = fakeGitHub({ contents })
+	assert.throws(
+		() => run(writeAssets(contents), github.gh),
+		/latest-arm64-mac\.yml lists Kody-0\.1\.41-mac-x64\.zip, which is not a mac arm64 build/,
+	)
+	assert.equal(github.state.published, false)
+})
+
+test('a release is never published without its Apple Silicon update files', () => {
+	const names = releaseAssetNames(version)
+	assert.doesNotThrow(() => assertAppleSiliconUpdates(names, version))
+	assert.throws(
+		() =>
+			assertAppleSiliconUpdates(
+				names.filter(
+					(name) =>
+						!name.includes('mac-arm64') && name !== 'latest-arm64-mac.yml',
+				),
+				version,
+			),
+		{
+			message: `Release v${version} is missing its Apple Silicon update files: latest-arm64-mac.yml, Kody-${version}-mac-arm64.zip, Kody-${version}-mac-arm64.dmg`,
+		},
+	)
 })
 
 test('a release without its Windows packages stays a draft', () => {

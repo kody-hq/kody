@@ -232,7 +232,14 @@ When a normal filesystem and git client are available:
    signed-in Kody account). Do not invent a git identity.
 3. Edit and test through the normal local development loop (`kody dev` /
    `kody dev check` when the CLI is available).
-4. Commit and push the package repository.
+4. Commit and push the package repository. Kody can write to main too: platform
+   codemods commit on top of the published commit. When Kody, not you, wrote the
+   published commit, `packageGet` and `packageGetGitRemote` return
+   `kody_commit`. Fetch and merge it before pushing from an existing clone
+   (`git fetch kody` with the setup commands' auth header, then
+   `git merge --allow-unrelated-histories <kody_commit.commit>`, since older
+   codemod commits have no parent). Otherwise `packagePublishExternalPush`
+   returns `not_fast_forward` with the same instruction.
 5. Publish the pushed head with `packagePublishExternalPush`. That call runs the
    server-side publish checks (manifest, docs, bundle, typecheck, lint,
    credentials). The call always returns `dispatched` with a `workflow_id`; poll
@@ -283,10 +290,9 @@ Every authoring lane must validate before publish. The gate depends on the
 | **CLI extras** (Node ≥22.19 + `@kodycodes/cli`) | Optional unpublished surface tests below (`kody dev`, `.kody/mocks.ts`, `execute --local` / `--target mock`) on top of the lane gate above.                                                                  |
 
 Do **not** assume every agent can run the CLI. Mobile MCP-only agents stop at
-`repoRunChecks`, then publish, then use post-publish smoke surfaces
-(`packageAppFetch`, `packageSubscriptionDispatch`, webhook synthetic dispatch,
-or a static `kody:@…` import from `execute` when that tool is available on the
-session).
+`repoRunChecks`, then publish, then use post-publish smoke surfaces (`appFetch`,
+`packageSubscriptionDispatch`, webhook synthetic dispatch, or a static `kody:@…`
+import from `execute` when that tool is available on the session).
 
 ### Local CLI testing (when the host can run code)
 

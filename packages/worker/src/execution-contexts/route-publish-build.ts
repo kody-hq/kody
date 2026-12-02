@@ -10,9 +10,9 @@ import {
 	type DeadlineClock,
 	outboundTimeoutMs,
 	withDeadline,
-} from '#worker/outbound/with-deadline.ts'
+} from '@kody-internal/shared/with-deadline.ts'
 import { ExecutionContextError } from './errors.ts'
-import { routeExecute } from './routing.ts'
+import { type ExecutionContextRunMetadata, routeExecute } from './routing.ts'
 
 /** Why a publish build could not run on an execution context. */
 export type RoutePublishBuildFailure =
@@ -84,7 +84,7 @@ export async function routePublishBuild(input: {
 	clock?: DeadlineClock
 }): Promise<
 	| RoutePublishBuildFailure
-	| { kind: 'cloud' }
+	| { kind: 'cloud'; metadata: ExecutionContextRunMetadata | null }
 	| {
 			kind: 'context'
 			result: Extract<
@@ -97,7 +97,10 @@ export async function routePublishBuild(input: {
 	const request = input.request
 	const actor = request.actor
 	if (!actor) return { kind: 'needs_person' }
-	if (request.credential.kind === 'execution-context-run') {
+	if (
+		request.credential.kind === 'execution-context-run' &&
+		(input.context !== null || !input.fallbackToCloud)
+	) {
 		return { kind: 'context_run_caller' }
 	}
 	const outcome = await catchDeadline(async () => {
@@ -147,7 +150,7 @@ export async function routePublishBuild(input: {
 	})
 	if (outcome.kind === 'deadline_exceeded') return outcome
 	if (outcome.kind === 'cloud' && input.fallbackToCloud) {
-		return { kind: 'cloud' }
+		return { kind: 'cloud', metadata: outcome.metadata }
 	}
 	if (outcome.kind === 'cloud' || outcome.kind === 'queued') {
 		return { kind: 'no_context_available' }

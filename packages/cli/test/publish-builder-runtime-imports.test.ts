@@ -164,3 +164,76 @@ test('the shipped publish builder typechecks with embedded TypeScript lib files'
 		rmSync(builderDir, { recursive: true, force: true })
 	}
 })
+
+/**
+ * `--build local` validates the manifest with the builder this CLI ships, so
+ * a webhook verification type the worker accepts must also be in the bundle.
+ */
+test('the shipped publish builder accepts oidc-jwt webhook verification', async () => {
+	const builderDir = mkdtempSync(join(tmpdir(), 'kody-builder-under-test-'))
+	const previous = process.env.KODY_PUBLISH_BUILDER_DIR
+	process.env.KODY_PUBLISH_BUILDER_DIR = builderDir
+	const build = (
+		builder: Awaited<ReturnType<typeof loadPublishBuilder>>,
+		issuer: string,
+	) =>
+		builder.buildPublishTargets({
+			files: [
+				{
+					path: 'package.json',
+					base64: base64(
+						JSON.stringify({
+							name: '@acme/pubsub-push',
+							version: '1.0.0',
+							exports: { './push': './src/push.ts' },
+							kody: {
+								id: 'pubsub-push',
+								description: 'OIDC-signed push receiver',
+								webhooks: [
+									{
+										name: 'push',
+										export: './push',
+										verification: {
+											type: 'oidc-jwt',
+											issuer,
+											jwksUrl: 'https://issuer.example.com/jwks',
+											audience: 'https://receiver.example.com/push',
+										},
+									},
+								],
+							},
+						}),
+					),
+				},
+				{
+					path: 'src/push.ts',
+					base64: base64(
+						`export default async function push() {\n\treturn 'ok'\n}\n`,
+					),
+				},
+			],
+			sourceRoot: '/',
+			manifestPath: 'package.json',
+			rootPackageId: 'pkg-1',
+			userId: 'user-1',
+			baseUrl: 'https://kody.test',
+		})
+	try {
+		await buildPublishBuilder({ outDir: builderDir })
+		const builder = await loadPublishBuilder()
+		try {
+			const built = await build(builder, 'https://issuer.example.com')
+			assert.ok(built.targets.length > 0)
+			await assert.rejects(
+				build(builder, 'http://issuer.example.com'),
+				/issuer/,
+			)
+		} finally {
+			await builder.close()
+		}
+	} finally {
+		if (previous === undefined) delete process.env.KODY_PUBLISH_BUILDER_DIR
+		else process.env.KODY_PUBLISH_BUILDER_DIR = previous
+		rmSync(builderDir, { recursive: true, force: true })
+	}
+})

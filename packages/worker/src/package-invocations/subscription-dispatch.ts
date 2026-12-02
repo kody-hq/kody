@@ -50,6 +50,10 @@ import {
 import { invokeSavedPackageModule } from './idempotent-module-invocation.ts'
 import { buildJsonErrorResponse } from './responses.ts'
 import { loadMatchingPackageSubscriptions } from './admin-package-subscriptions.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Package event payloads ride inside a Queue message (128 KiB limit), so
@@ -493,7 +497,10 @@ export function createPackageEventTools(input: {
 			let enqueued = false
 			if (queue) {
 				try {
-					await queue.send(message)
+					await withDeadline(
+						{ label: 'queue.send', timeoutMs: outboundTimeoutMs.queue },
+						() => queue.send(message),
+					)
 					enqueued = true
 				} catch (error) {
 					console.error('package-events-dispatch-enqueue-failed', {
@@ -553,6 +560,8 @@ export type SubscriptionInvocationInput = {
 	request: RequestSource
 	/** What an org-wide event is about, for the enablement audience rule. */
 	audience?: EnablementAudience | null
+	/** Run only enablements turned on by these people (admin events). */
+	enablerIds?: ReadonlyArray<string>
 	/**
 	 * Inbound From, for per-sender enablement matching. Address, domain, and
 	 * `any_authenticated` also need `inboundFromAuthenticated`.
@@ -674,6 +683,7 @@ export async function invokePackageSubscription(
 			triggerName: topic,
 		},
 		onlyEnablerId: scope?.onlyEnablerId,
+		enablerIds: input.enablerIds,
 		...(input.request.kind === 'inbound-email'
 			? {
 					inboundSender: {

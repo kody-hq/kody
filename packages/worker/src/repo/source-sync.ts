@@ -12,7 +12,12 @@ import {
 import { createSnapshotFilesWorkspace, runRepoChecks } from './checks.ts'
 import { sourceSyncSessionIdPrefix } from './repo-session-due.ts'
 import { createRepoChecksError } from './repo-checks-failed-error.ts'
-import { getEntitySourceById, updateEntitySource } from './entity-sources.ts'
+import {
+	claimEntitySourcePublishAttempt,
+	getEntitySourceById,
+	moveEntitySourcePublishedCommit,
+} from './entity-sources.ts'
+import { PublishSupersededError } from './publish-superseded-error.ts'
 import {
 	buildRepoLargeFileMessage,
 	findOversizedRepoSourceFile,
@@ -21,10 +26,7 @@ import { PackageCredentialNeedsApprovalError } from '#worker/credentials/credent
 import { storePublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import { storePublishedCredentialStamp } from '#worker/credentials/credential-stamp-store.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
-import {
-	loadLockedSavedPackage,
-	PackagePublishLockedError,
-} from '#worker/package-registry/package-publish-lock.ts'
+import { loadLockedSavedPackage } from '#worker/package-registry/package-publish-lock.ts'
 import { recordPackageAppPublish } from '#worker/package-runtime/package-app-authority.ts'
 import { repoSessionRpc } from './repo-session-rpc.ts'
 import {
@@ -36,6 +38,10 @@ import {
 	pushServerTiming,
 	type ServerTimingEntry,
 } from '#worker/server-timing.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 type SyncArtifactSourceInput = {
 	env: Env
@@ -70,8 +76,6 @@ type SyncArtifactSourceInput = {
 	commitMessage?: string
 	/** Request-scoped phase timings; omitted when the caller does not collect. */
 	serverTiming?: Array<ServerTimingEntry>
-	/** Website or platform-owned rewrites may promote a locked package. */
-	allowLockedPublish?: boolean
 	/** Platform-owned rewrites skip the credential needs approval pause. */
 	credentialNeedsApproved?: boolean
 	requestedByUserId?: string | null
@@ -126,23 +130,34 @@ function validateEntitySourceManifest(input: {
 	}
 }
 
-async function assertPackageBootstrapUnlocked(input: {
-	env: Env
-	userId: OwnerId
-	source: EntitySourceRow
-	allowLockedPublish?: boolean
-}): Promise<void> {
-	if (input.source.entity_kind !== 'package') return
-	if (input.allowLockedPublish === true) return
-	const lockedPackage = await loadLockedSavedPackage({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		packageId: input.source.entity_id,
-	})
-	if (!lockedPackage) return
-	throw new Error(
-		`Package "${lockedPackage.name}" is locked. Unlock it on the website before the first published snapshot can be created.`,
-	)
+export class PackageMergeRequestReadyError extends Error {
+	readonly packageId: string
+	readonly packageName: string
+	readonly pendingCommit: string
+	readonly currentPublishedCommit: string | null
+	readonly branch: string
+	readonly title: string
+	readonly credentialNotice: string | null
+
+	constructor(input: {
+		packageId: string
+		packageName: string
+		pendingCommit: string
+		currentPublishedCommit: string | null
+		branch: string
+		title: string
+		credentialNotice: string | null
+	}) {
+		super('Protected package changes are ready for a merge request.')
+		this.name = 'PackageMergeRequestReadyError'
+		this.packageId = input.packageId
+		this.packageName = input.packageName
+		this.pendingCommit = input.pendingCommit
+		this.currentPublishedCommit = input.currentPublishedCommit
+		this.branch = input.branch
+		this.title = input.title
+		this.credentialNotice = input.credentialNotice
+	}
 }
 
 function canSyncArtifactSource(env: Env) {
@@ -163,37 +178,15 @@ function buildSyncSessionId(sourceId: string) {
 	return `${sourceSyncSessionIdPrefix}${sourceId}-${crypto.randomUUID()}`
 }
 
-async function writePublishedSnapshotWithRevert(input: {
-	env: Env
-	source: EntitySourceRow
-	files: Record<string, string>
-	publishedCommit: string
-}) {
-	try {
-		await writePublishedSourceSnapshot({
-			env: input.env,
-			source: {
-				...input.source,
-				published_commit: input.publishedCommit,
-			},
-			files: input.files,
-		})
-	} catch (error) {
-		await updateEntitySource(input.env.APP_DB, {
-			id: input.source.id,
-			userId: input.source.user_id,
-			publishedCommit: input.source.published_commit,
-			manifestPath: input.source.manifest_path,
-			sourceRoot: input.source.source_root,
-		})
-		throw error
-	}
-}
-
 async function hasSnapshotOnlySourceRemote(env: Env, repoId: string) {
 	if (!hasArtifactSourceSnapshotApi(env)) return false
 	const repo = await resolveExistingArtifactSourceRepo(env, repoId)
-	const remote = (await repo?.info())?.remote
+	const remote = (
+		await withDeadline(
+			{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+			() => repo?.info(),
+		)
+	)?.remote
 	return (
 		typeof remote === 'string' && isSnapshotOnlyArtifactsRemote(env, remote)
 	)
@@ -215,6 +208,14 @@ export async function syncArtifactSourceSnapshot(
 			'Entity source ownership mismatch: refusing to sync a repo snapshot for another user.',
 		)
 	}
+	const lockedUnpublishedPackage =
+		!source.published_commit && source.entity_kind === 'package'
+			? await loadLockedSavedPackage({
+					db: input.env.APP_DB,
+					userId: input.userId,
+					packageId: source.entity_id,
+				})
+			: null
 	if (source.published_commit && input.existingHeadCommit) {
 		throw new Error(
 			`Source "${source.id}" already has a published commit; existingHeadCommit is only valid for first publish from a forked dest HEAD.`,
@@ -234,6 +235,11 @@ export async function syncArtifactSourceSnapshot(
 	// session on, so every publish (first or update) writes a mock snapshot.
 	const publishThroughLoopbackSnapshot = () =>
 		pushServerTiming(input.serverTiming, 'mock-artifact-snapshot', async () => {
+			const attempt = await claimEntitySourcePublishAttempt(input.env.APP_DB, {
+				id: source.id,
+				userId: source.user_id,
+			})
+			if (attempt === null) throw new PublishSupersededError()
 			// The local-dev mock lane skips the RepoSession applyEdits gate, so
 			// enforce the per-file limit here for dev/prod parity.
 			const oversizedFile = findOversizedRepoSourceFile(
@@ -300,14 +306,19 @@ export async function syncArtifactSourceSnapshot(
 				files: input.files,
 			})
 			try {
-				await updateEntitySource(input.env.APP_DB, {
+				const moved = await moveEntitySourcePublishedCommit(input.env.APP_DB, {
 					id: source.id,
 					userId: source.user_id,
+					attempt,
+					expectedCommit: source.published_commit,
 					publishedCommit: snapshot.published_commit,
 					manifestPath: source.manifest_path,
 					sourceRoot: source.source_root,
+					externalCheckUntil: source.external_check_until,
 				})
+				if (!moved) throw new PublishSupersededError()
 			} catch (error) {
+				if (error instanceof PublishSupersededError) throw error
 				await input.env.BUNDLE_ARTIFACTS_KV.delete(
 					buildPublishedSourceSnapshotKvKey({
 						sourceId: source.id,
@@ -334,13 +345,7 @@ export async function syncArtifactSourceSnapshot(
 	// approval re-runs the publish from it.
 	let keepSession = false
 	try {
-		if (!source.published_commit) {
-			await assertPackageBootstrapUnlocked({
-				env: input.env,
-				userId: input.userId,
-				source,
-				allowLockedPublish: input.allowLockedPublish,
-			})
+		if (!source.published_commit && !lockedUnpublishedPackage) {
 			if (
 				source.entity_kind === 'package' &&
 				input.requestedByUserId !== undefined
@@ -365,28 +370,35 @@ export async function syncArtifactSourceSnapshot(
 				input.serverTiming,
 				'bootstrap-source',
 				async () => {
-					const result = await session.bootstrapSource({
-						sessionId,
-						sourceId: source.id,
-						userId: input.userId,
-						edits,
-						bootstrapAccess: input.bootstrapAccess ?? null,
-						...(input.existingHeadCommit
-							? { existingHeadCommit: input.existingHeadCommit }
-							: {}),
-						...(input.expectedPackageScope !== undefined
-							? { expectedPackageScope: input.expectedPackageScope }
-							: {}),
-						...(input.requirePackageDocs === false
-							? { requirePackageDocs: false }
-							: {}),
-						...(input.enforceCredentialStamp === false
-							? { enforceCredentialStamp: false }
-							: {}),
-						...(input.runPublishChecks === false
-							? { runPublishChecks: false }
-							: {}),
-					})
+					const result = await withDeadline(
+						{
+							label: 'session.bootstrap_source',
+							timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+						},
+						() =>
+							session.bootstrapSource({
+								sessionId,
+								sourceId: source.id,
+								userId: input.userId,
+								edits,
+								bootstrapAccess: input.bootstrapAccess ?? null,
+								...(input.existingHeadCommit
+									? { existingHeadCommit: input.existingHeadCommit }
+									: {}),
+								...(input.expectedPackageScope !== undefined
+									? { expectedPackageScope: input.expectedPackageScope }
+									: {}),
+								...(input.requirePackageDocs === false
+									? { requirePackageDocs: false }
+									: {}),
+								...(input.enforceCredentialStamp === false
+									? { enforceCredentialStamp: false }
+									: {}),
+								...(input.runPublishChecks === false
+									? { runPublishChecks: false }
+									: {}),
+							}),
+					)
 					if (input.serverTiming && result.serverTiming) {
 						input.serverTiming.push(...result.serverTiming)
 					}
@@ -403,14 +415,8 @@ export async function syncArtifactSourceSnapshot(
 					`Source "${source.id}" first-publish from dest HEAD produced no workspace snapshot.`,
 				)
 			}
-			await pushServerTiming(input.serverTiming, 'published-snapshot', () =>
-				writePublishedSnapshotWithRevert({
-					env: input.env,
-					source,
-					files: snapshotFiles,
-					publishedCommit: bootstrapResult.publishedCommit,
-				}),
-			)
+			// bootstrapSource stored the published snapshot before it set
+			// `published_commit`.
 			await storePublishedCredentialNeeds({
 				env: input.env,
 				source,
@@ -426,25 +432,40 @@ export async function syncArtifactSourceSnapshot(
 			return bootstrapResult.publishedCommit
 		}
 		if (
+			source.published_commit &&
 			input.existingHeadCommit == null &&
 			(await hasSnapshotOnlySourceRemote(input.env, source.repo_id))
 		) {
 			return await publishThroughLoopbackSnapshot()
 		}
-		await session.openSession({
-			sessionId,
-			sourceId: source.id,
-			userId: input.userId,
-			baseUrl: input.baseUrl,
-			sourceRoot: source.source_root,
-		})
-		await session.applyEdits({
-			sessionId,
-			userId: input.userId,
-			edits,
-			dryRun: false,
-			rollbackOnError: true,
-		})
+		await withDeadline(
+			{
+				label: 'session.open_session',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				session.openSession({
+					sessionId,
+					sourceId: source.id,
+					userId: input.userId,
+					baseUrl: input.baseUrl,
+					sourceRoot: source.source_root,
+				}),
+		)
+		await withDeadline(
+			{
+				label: 'session.apply_edits',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				session.applyEdits({
+					sessionId,
+					userId: input.userId,
+					edits,
+					dryRun: false,
+					rollbackOnError: true,
+				}),
+		)
 		// packageSave updates previously used publishSession({ force: true }),
 		// which skipped the check-status gate. For packages, run the same
 		// runRepoChecks path publishFromExternalRef uses, then publish without
@@ -458,19 +479,26 @@ export async function syncArtifactSourceSnapshot(
 			source.entity_kind !== 'package' ||
 			input.destructiveOverwriteConfirmed === true
 		if (source.entity_kind === 'package' && input.runPublishChecks !== false) {
-			const checkRun = await session.runChecks({
-				sessionId,
-				userId: input.userId,
-				...(input.expectedPackageScope !== undefined
-					? { expectedPackageScope: input.expectedPackageScope }
-					: {}),
-				...(input.requirePackageDocs === false
-					? { requirePackageDocs: false }
-					: {}),
-				...(input.enforceCredentialStamp === false
-					? { enforceCredentialStamp: false }
-					: {}),
-			})
+			const checkRun = await withDeadline(
+				{
+					label: 'session.run_checks',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() =>
+					session.runChecks({
+						sessionId,
+						userId: input.userId,
+						...(input.expectedPackageScope !== undefined
+							? { expectedPackageScope: input.expectedPackageScope }
+							: {}),
+						...(input.requirePackageDocs === false
+							? { requirePackageDocs: false }
+							: {}),
+						...(input.enforceCredentialStamp === false
+							? { enforceCredentialStamp: false }
+							: {}),
+					}),
+			)
 			if (!checkRun.ok) {
 				throw createRepoChecksError(checkRun.results)
 			}
@@ -478,47 +506,63 @@ export async function syncArtifactSourceSnapshot(
 			source.entity_kind === 'package' &&
 			input.runPublishChecks === false
 		) {
-			await session.acceptCurrentTreeForPublish({
-				sessionId,
-				userId: input.userId,
-			})
+			await withDeadline(
+				{
+					label: 'session.accept_current_tree_for_publish',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() =>
+					session.acceptCurrentTreeForPublish({
+						sessionId,
+						userId: input.userId,
+					}),
+			)
 		}
-		const publishResult = await session.publishSession({
-			sessionId,
-			userId: input.userId,
-			...(forcePublish ? { force: true } : {}),
-			...(input.destructiveOverwriteConfirmed === true
-				? { destructiveOverwriteConfirmed: true }
-				: {}),
-			...(input.privateVisibilityChangeConfirmed === true
-				? { privateVisibilityChangeConfirmed: true }
-				: {}),
-			...(input.expectedPackageScope !== undefined
-				? { expectedPackageScope: input.expectedPackageScope }
-				: {}),
-			...(input.commitMessage !== undefined
-				? { commitMessage: input.commitMessage }
-				: {}),
-			...(input.allowLockedPublish === true
-				? { allowLockedPublish: true }
-				: {}),
-			...(input.credentialNeedsApproved === true
-				? { credentialNeedsApproved: true }
-				: {}),
-			...(input.requestedByUserId !== undefined
-				? { requestedByUserId: input.requestedByUserId }
-				: {}),
-			...(input.promotePublished === false ? { promotePublished: false } : {}),
-		})
+		const publishResult = await withDeadline(
+			{
+				label: 'session.publish_session',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() =>
+				session.publishSession({
+					sessionId,
+					userId: input.userId,
+					...(forcePublish ? { force: true } : {}),
+					...(input.destructiveOverwriteConfirmed === true
+						? { destructiveOverwriteConfirmed: true }
+						: {}),
+					...(input.privateVisibilityChangeConfirmed === true
+						? { privateVisibilityChangeConfirmed: true }
+						: {}),
+					...(input.expectedPackageScope !== undefined
+						? { expectedPackageScope: input.expectedPackageScope }
+						: {}),
+					...(input.commitMessage !== undefined
+						? { commitMessage: input.commitMessage }
+						: {}),
+					...(input.credentialNeedsApproved === true
+						? { credentialNeedsApproved: true }
+						: {}),
+					...(input.requestedByUserId !== undefined
+						? { requestedByUserId: input.requestedByUserId }
+						: {}),
+					...(input.promotePublished === false
+						? { promotePublished: false }
+						: {}),
+				}),
+		)
 		switch (publishResult.status) {
 			case 'ok':
 				break
-			case 'locked':
-				throw new PackagePublishLockedError({
+			case 'merge_request_ready':
+				throw new PackageMergeRequestReadyError({
 					packageId: publishResult.packageId,
 					packageName: publishResult.packageName,
 					pendingCommit: publishResult.pendingCommit,
 					currentPublishedCommit: publishResult.currentPublishedCommit,
+					branch: publishResult.branch,
+					title: publishResult.title,
+					credentialNotice: publishResult.credentialNotice,
 				})
 			case 'approval_required':
 				keepSession = true
@@ -533,8 +577,8 @@ export async function syncArtifactSourceSnapshot(
 		}
 		// publishSession persists the workspace snapshot to
 		// BUNDLE_ARTIFACTS_KV and reverts entity_sources.published_commit
-		// itself if that KV write fails, so a second
-		// writePublishedSnapshotWithRevert here would be redundant on
+		// itself if that KV write fails, so a second snapshot write with
+		// its own revert here would be redundant on
 		// success and actively harmful on failure: its revert would undo
 		// the consistent D1+KV state that publishSession already
 		// established, while leaving the repo session row marked
@@ -545,19 +589,21 @@ export async function syncArtifactSourceSnapshot(
 	} finally {
 		if (!keepSession) {
 			await pushServerTiming(input.serverTiming, 'discard-session', () =>
-				session
-					.discardSession({ sessionId, userId: input.userId })
-					.catch(() => {
-						// Best effort only; publish/apply failures should preserve the root cause.
-					}),
+				withDeadline(
+					{
+						label: 'session.discard_session',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => session.discardSession({ sessionId, userId: input.userId }),
+				).catch(() => {
+					// Best effort only; publish/apply failures should preserve the root cause.
+				}),
 			)
 		}
 	}
 }
 
 export {
-	kodyPublishedBranchName,
-	kodyPublishedRef,
-	syncPublishedSourceSnapshotOnly,
-	type SyncPublishedSourceOnlyInput,
+	fastForwardPackageCodemodBranch,
+	writePackageCodemodBranch,
 } from './published-source-sync.ts'

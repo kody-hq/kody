@@ -79,7 +79,7 @@ test('credits status separates debiting, add credits, switch to Pro, and operato
 	).toEqual([])
 })
 
-test('past-include stop: only an empty purchasable-Pro wallet stops, and only past the include', () => {
+test('past-include stop: only an empty purchasable-Pro wallet stops, and only beyond your included amount', () => {
 	const emptyPro = (uniqueWorkerDays: number, durableObjectRowsRead: number) =>
 		resolvePastIncludeStop({
 			plan: 'pro',

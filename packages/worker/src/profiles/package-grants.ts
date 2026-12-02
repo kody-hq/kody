@@ -5,8 +5,6 @@ import {
 } from '@kody-internal/shared/grant-presets.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
-import { experimentOffMessage } from '#universal/feature-flags/experiments.ts'
-import { isProfilesEnabledFor } from './flag.ts'
 import {
 	maxGrantsPerProfile,
 	profileStatus,
@@ -63,6 +61,11 @@ export async function grantResourceToProfile(input: {
 		type: ProfileGrantResourceType
 		id: string
 		label: string
+		/**
+		 * The org that owns the resource when it is not the request's org: an
+		 * app another org shared with the person. The grant is stored there.
+		 */
+		orgId?: string
 	}
 	preset: GrantPreset | null
 	permissions: ReadonlyArray<OrgPermission>
@@ -72,18 +75,16 @@ export async function grantResourceToProfile(input: {
 	const permissions = [...new Set(input.permissions)]
 	const db = env.APP_DB
 	const orgId = request.org.id
-	if (
-		!request.actor ||
-		!(await isProfilesEnabledFor(db, request.actor.userId, orgId))
-	) {
-		throw new McpCallerError(experimentOffMessage('profiles'))
+	if (!request.actor) {
+		throw new McpCallerError('Sharing with a profile needs a signed-in person.')
 	}
 	const chain = await loadProfileChain(db, {
 		orgId,
 		profileId: input.profileId,
 	})
 	const self = chain.at(-1)
-	if (!self || self.id !== input.profileId) {
+	// A package app's hidden profile gets access only from publish.
+	if (!self || self.id !== input.profileId || self.package_app_id) {
 		throw new McpCallerError('No profile with that id in this organization.')
 	}
 	if (self.acting_user_id !== request.actor.userId) {
@@ -108,9 +109,10 @@ export async function grantResourceToProfile(input: {
 		)
 	}
 	const grants = await loadProfileGrants(db, {
-		orgId,
+		orgId: null,
 		profileIds: chain.map((row) => row.id),
 	})
+	const resourceOrgId = resource.orgId ?? orgId
 	for (const ancestor of ancestors.toReversed()) {
 		const held = new Set(
 			(grants.get(ancestor.id) ?? [])
@@ -141,7 +143,7 @@ export async function grantResourceToProfile(input: {
 				   AND resource_type = ? AND resource_id = ?
 				   AND deleted_at IS NULL`,
 			)
-			.bind(now, now, orgId, self.id, resource.type, resource.id),
+			.bind(now, now, resourceOrgId, self.id, resource.type, resource.id),
 		db
 			.prepare(
 				`INSERT INTO grants (
@@ -151,7 +153,7 @@ export async function grantResourceToProfile(input: {
 			)
 			.bind(
 				grantId,
-				orgId,
+				resourceOrgId,
 				resource.type,
 				resource.id,
 				self.id,
@@ -224,6 +226,7 @@ export async function listPackageProfileGrants(input: {
 			 JOIN profiles p ON p.id = g.subject_id AND p.org_id = g.org_id
 			 JOIN grant_permissions gp ON gp.grant_id = g.id
 			 WHERE g.org_id = ? AND g.subject_type = 'profile'
+			   AND p.package_app_id IS NULL
 			   AND g.resource_type = 'package' AND g.resource_id = ?
 			   AND g.deleted_at IS NULL
 			 ORDER BY p.name ASC, g.id ASC, gp.permission ASC`,
@@ -311,6 +314,7 @@ export async function listGrantableProfiles(input: {
 		.prepare(
 			`SELECT id, name, depth FROM profiles
 			 WHERE org_id = ? AND acting_user_id = ? AND revoked_at IS NULL
+			   AND package_app_id IS NULL
 			   AND (expires_at IS NULL OR expires_at > ?)
 			 ORDER BY depth ASC, name ASC`,
 		)

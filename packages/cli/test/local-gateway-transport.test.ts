@@ -190,14 +190,17 @@ test('aborts and bridge failures are typed and never echo the capability URL', a
 	assert.equal(midAbort.name, 'AbortError')
 	assert.equal(midAbort.mayHaveReachedOrigin, true)
 
+	const bridgeError = new TypeError(`fetch failed for ${capabilityUrl}`)
 	const broken = loadRuntime(async () => {
-		throw new TypeError(`fetch failed for ${capabilityUrl}`)
+		throw bridgeError
 	})
 	const failed = await rejection(broken.gatewayFetchStream(call()))
 	assert.equal(failed.name, 'KodyGatewayError')
 	assert.equal(failed.code, 'gateway_failed')
 	assert.equal(failed.mayHaveReachedOrigin, true)
+	assert.match(String(failed.message), /gatewayFetchStream \(TypeError\)/)
 	assert.doesNotMatch(String(failed.message), /synthetic-capability|upload_id/)
+	assert.equal(failed.cause, bridgeError)
 })
 
 async function withBridge(

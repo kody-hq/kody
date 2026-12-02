@@ -6,6 +6,7 @@ import type {
 } from '#mcp/runtime-helper-manifest.ts'
 import { authorize, packageResource } from '#worker/authorization/authorize.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
+import { createPackageEventTools } from '#worker/package-invocations/subscription-dispatch.ts'
 import {
 	entitlementEmailForOwner,
 	ownerIdFromCaller,
@@ -170,6 +171,7 @@ export async function authorizeLocalExecutePackageBinding(input: {
 export async function createCapabilityProxyPackageHostTools(input: {
 	env: Env
 	callerContext: McpCallerContext
+	waitUntil?: (promise: Promise<unknown>) => void
 }): Promise<AdditionalKodyTools> {
 	const orgUserId = ownerIdFromCaller(input.callerContext)
 	if (!orgUserId) return {}
@@ -319,6 +321,34 @@ export async function createCapabilityProxyPackageHostTools(input: {
 			return {
 				has: await packageSecretTools.has(alias, binding || null),
 			}
+		},
+		packageEventDispatch: async (args: unknown) => {
+			const { binding, rest } = readPackageBindingFromArgs(args)
+			const authorized = await authorizeLocalExecutePackageId({
+				env: input.env,
+				callerContext: input.callerContext,
+				packageBinding: binding,
+			})
+			const savedPackage = await getSavedPackageById(input.env.APP_DB, {
+				userId: authorized.userId,
+				packageId: authorized.packageId,
+			})
+			if (!savedPackage) {
+				throw new Error(
+					`events.dispatch cannot emit as package "${authorized.packageId}": the package was not found.`,
+				)
+			}
+			return await createPackageEventTools({
+				env: input.env,
+				baseUrl: input.callerContext.baseUrl,
+				callerContext: input.callerContext,
+				packageContext: {
+					packageId: savedPackage.id,
+					kodyId: savedPackage.kodyId,
+					sourceId: savedPackage.sourceId,
+				},
+				waitUntil: input.waitUntil,
+			}).dispatch(rest)
 		},
 	}
 }

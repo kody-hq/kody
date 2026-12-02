@@ -29,7 +29,7 @@ import {
 import {
 	reportStartupBundleOverages,
 	type StartupBundleOverage,
-} from './startup-bundle-overage-issue.ts'
+} from './startup-bundle-overage-report.ts'
 import {
 	attributeGeneratedBytes,
 	diffAttributedSources,
@@ -531,16 +531,9 @@ async function inspectStartupBundle(
 }
 
 /**
- * Builds the three production entry modules and enforces deterministic
- * startup proxies: reviewed main-module size budgets and import-graph
- * boundaries for code that must stay deferred. Cloudflare's measured startup
- * CPU varies by validation host, so this gate stays deterministic (bytes and
- * import graph); `check-worker-startup-time.ts` adds the sampled-CPU
- * tripwire on top of it.
- *
- * Byte overages warn and open/update a tracking GitHub issue on main CI; they
- * never fail this check or block Deploy. Deferred-source / additional-module
- * regressions still fail hard.
+ * Builds the three production entries, reports reviewed byte-budget overages,
+ * and enforces deferred-source and additional-module boundaries.
+ * `check-worker-startup-time.ts` separately checks sampled startup CPU.
  */
 export async function checkWorkerStartupBundles(
 	options: StartupBundleCheckArgs = {

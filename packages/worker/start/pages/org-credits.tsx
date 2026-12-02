@@ -82,7 +82,7 @@ function renderBudgets(data: OrgCreditsLoaderData) {
 	return (
 		<AccountManagementPanel
 			title="Budgets"
-			description={`Monthly caps on credits spent past the include. Spend resets each UTC month (now ${data.budgets.month}).`}
+			description={`Monthly caps on credits spent beyond your included amount. Spend resets each UTC month (now ${data.budgets.month}).`}
 		>
 			<MetadataGrid items={items} />
 		</AccountManagementPanel>

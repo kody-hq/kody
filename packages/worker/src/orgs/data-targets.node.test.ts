@@ -47,6 +47,14 @@ test('org hard purge is the org-owned slice of the account inventory plus the or
 	expect(userIdTables).toContain('published_bundle_artifacts')
 	expect(userIdTables).toContain('vector_embed_fingerprints')
 	expect(userIdTables).toContain('saved_package_search_index_debt')
+	expect(
+		orgTargets.some(
+			(target) =>
+				target.kind === 'user_columns' &&
+				target.table === 'package_merge_requests' &&
+				target.columns.includes('owner_user_id'),
+		),
+	).toBe(true)
 	expect(userIdTables).not.toContain('org_memberships')
 	expect(userIdTables).not.toContain('org_invite_link_redemptions')
 

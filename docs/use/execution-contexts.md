@@ -11,7 +11,7 @@ Execution contexts are an experiment. Turn them on at
 
 ## Fields
 
-- `execute` takes `context` (id or name), `fallback: "chain"`, `chain` (up to 3
+- `execute` takes `context` (id or name), `fallback: "chain"`, `chain` (up to 8
   contexts, `"cloud"` only last), and `requires: ["fs" | "lan"]`. See
   [Execute and workflows](./execute.md#execution-contexts).
 - Results carry `ranOn`:
@@ -21,10 +21,21 @@ Execution contexts are an experiment. Turn them on at
   only the first time that worker runs that UTC day. An in-progress cloud
   response omits it. `runGet` `metadata.ranOn` does not include it. See
   [Search and execute](../guides/search-and-execute.md).
-- Automations take `execution` with the same shape plus
-  `whenOffline: "fail" | "queue"` and `queueMinutes` (default 60, max 1440).
-  Read and set overrides with `automationExecutionGet` /
-  `automationExecutionSet`.
+- Automations (jobs, webhooks, subscriptions, and workflow steps) follow the
+  acting person's execution chain by default when `execution` is omitted, and
+  fall back to Kody cloud immediately if every machine in the chain is offline
+  or busy (even when the stored chain is strict). An explicit `execution`
+  setting (named `context`, explicit `chain`, `requires`, or
+  `{ context: "cloud" }`) overrides the default and keeps strict-chain behavior,
+  including `whenOffline: "fail" | "queue"` and `queueMinutes` (default 60, max
+  1440). A chain change applies to every run Kody routes on the stored chain
+  after `executionChainSet` returns, automation runs included: routing reads the
+  stored chain for each run and does not cache it. A run that passes its own
+  `chain` uses that chain instead. Read and set overrides with
+  `automationExecutionGet` / `automationExecutionSet`. Every declared automation
+  handler can run on a context without being a public package export. On your
+  own context, an automation run gets 5 minutes when grant `timeoutMs` is not
+  explicitly set; an explicit `timeoutMs` still wins.
 - Every run on a context uses the requester's own credentials exactly as in Kody
   cloud, and credentialed requests leave from Kody cloud, so credential values
   never reach the machine. `execute`'s `credentials` map is stored on the run
@@ -75,9 +86,9 @@ Execution contexts are an experiment. Turn them on at
   `kody context capability [list] | add command|lan <file.json> | remove command|lan <name>`
   (defines named commands and local network destinations on this machine and
   tells Kody their names; the operator's runs can use a named command and reach
-  a named local network destination), `kody daemon [--max-concurrent <n>]`
-  (`KODY_CONTEXT_MAX_CONCURRENT`, 1 to 8, default 2),
-  `kody chain show | add | remove`,
+  a named local network destination),
+  `kody daemon config set max-concurrent <n>` (1 to 8, default 2; applies live
+  to a running daemon, no restart), `kody chain show | add | remove`,
   `kody context commands [status | on | off] [--context <name>] [--json]`,
   `kody context cancel-run <name> <run id>`.
 - Cancel a run on a machine with `executionContextRunCancel({ id, run_id })`
@@ -86,6 +97,29 @@ Execution contexts are an experiment. Turn them on at
   is status `error`). Once execute returned an in-progress runId, closing the
   CLI or MCP client does not cancel the run; disconnecting before execute
   returns can.
+
+## Listing machines
+
+`executionContextList` returns one page, ordered by name (id breaks ties). Omit
+`cursor` for the first page and pass `nextCursor` as `cursor` until it is
+`null`. The default `limit` is 20; the maximum is 100.
+
+`unutilized` summarizes live contexts outside your chain that you can use or opt
+in to, across all pages. It does not check whether the machines are online. It
+returns a count and names the contexts when there are at most three. It is
+omitted when there are none.
+
+## Registration limits
+
+Registration counts unrevoked contexts owned by the org, excluding those it only
+attaches from elsewhere. One person may own 10 in an org on Free, 20 on Standard
+and Pro, or 50 on Max. Free uses one org-wide pool of 10; paid plans multiply
+the per-seat amount by live seats (at least one).
+
+A registration over either cap returns HTTP 429 `entitlement_limit`.
+`details.resource` is `execution_contexts_per_seat` or
+`execution_contexts_per_org`. Revoke an unused context with
+`kody context revoke <name>`, or upgrade if available.
 
 ## Auto-update
 
@@ -118,6 +152,13 @@ newer and a latest version that is skipped because it failed to start here.
 
 Existing installs need nothing: a daemon started from a CLI that has auto-update
 turns it on at its next restart (or run `kody update` once).
+
+A daemon started from a source or branch build (the CLI's unreleased `0.0.0-...`
+version run from a git checkout, such as `node packages/cli/dist/bin.js daemon`
+in a checkout) keeps running its own code: it never hands off to an installed
+release and never auto-updates, whatever the policy says. It says so in one line
+at start, and `kody daemon auto-update status` reports it. Benchmarks and branch
+tests measure the code you started.
 
 ## Liveness and health checks
 
@@ -275,17 +316,23 @@ that app without asking you again.
 The Kody desktop app (0.1.5 or later) includes a Contacts entitlement. Packages
 that use the macOS Contacts framework to resolve names, phone numbers, or email
 addresses get a separate Contacts prompt. That consent belongs to the desktop
-app's own runner, not an adopted CLI service or terminal daemon.
+app's own runner, not an adopted CLI service or terminal daemon. Reminders and
+Calendars (EventKit) get their own prompt the same way.
 
-macOS checks the app that runs the daemon:
+macOS asks for, and lists in System Settings › Privacy & Security, the process
+responsible for the daemon. Every program a run starts, a named command
+included, counts as that process:
 
 - **Kody desktop app runs the runner** (no CLI service or terminal daemon):
   macOS asks for **Kody**. Use desktop 0.1.4 or later for Messages Automation,
-  and 0.1.5 or later for Contacts.
-- **CLI service** (`kody daemon install`, a LaunchAgent) or **`kody daemon` in a
-  terminal**: macOS checks that `node` binary or the terminal app, not Kody,
-  even when the desktop app shows the runner as adopted. It may deny control
-  without asking.
+  and 0.1.5 or later for Contacts. The desktop app has no Reminders or Calendars
+  entitlement, so use a CLI service for EventKit.
+- **CLI service** (`kody daemon install`, a LaunchAgent): macOS asks for
+  **node**, the binary the LaunchAgent starts (the first path in its
+  `ProgramArguments`), even when the desktop app shows the runner as adopted. A
+  named command that runs `/usr/bin/swift` with an EventKit script shows a
+  Reminders prompt for `node` on first use, and the entry is listed as `node`.
+- **`kody daemon` in a terminal**: macOS asks for the terminal app.
 
 To send Messages through the Kody app on a machine with a CLI service, remove
 the service but keep the registration, then let the app run the runner:
@@ -344,7 +391,8 @@ Contacts if the run looks up names. The runner then stops when you quit the app.
   `machine_capability_off` (the machine defines no such command),
   `machine_capability_not_granted`, `machine_capability_package_not_allowed`
   (names the packages), `machine_command_args_refused` (lists the allowed
-  shapes).
+  shapes). The definition format, pattern rules and an example are in
+  [Define a named command](../guides/execution-contexts.md#define-a-named-command).
 - Sharing machine access: the operator shares one named command or local network
   destination with a person, a team, or everyone in the org using
   `executionContextMachineAccessGrant`

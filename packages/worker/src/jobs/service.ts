@@ -1,3 +1,5 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import type { ContextRunDeferral } from '#worker/execution-contexts/automation-execution.ts'
 import {
 	servingCommitForSource,
 	toServingSourceView,
@@ -189,6 +191,10 @@ import {
 	buildPackageJobId,
 	requirePackageIdFromJobId,
 } from './package-job-id.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export { getJob, getJobInspection, inspectJobsForUser, listJobs }
 
@@ -586,6 +592,11 @@ export async function syncPublishedPackageJobs(input: {
 	packageId: string
 	sourceId: string
 	commit?: string
+	/**
+	 * Only decide whether the sync may run (plan limits), writing nothing.
+	 * A commit is checked before it serves and synced once it does.
+	 */
+	checkOnly?: boolean
 	actorUserId?: PersonId
 	actorCredential?: EnablerCredential | null
 }) {
@@ -604,9 +615,11 @@ export async function syncPublishedPackageJobs(input: {
 		sourceId: input.sourceId,
 		manifest: loaded.manifest,
 		publishedCommit: loaded.source.published_commit,
+		checkOnly: input.checkOnly,
 		actorUserId: input.actorUserId,
 		actorCredential: input.actorCredential ?? null,
 	})
+	if (input.checkOnly) return false
 	// A prior attempt can write the rows and fail before syncing the alarm.
 	// Confirm the alarm even when those rows already match on retry.
 	if (changed || Object.keys(loaded.manifest.kody.jobs ?? {}).length > 0) {
@@ -624,6 +637,8 @@ export async function syncPackageJobsForPackage(input: {
 	manifest: Awaited<ReturnType<typeof parseAuthoredPackageJson>>
 	/** The commit `manifest` was read at; package jobs record it. */
 	publishedCommit: string | null
+	/** Throw where the sync would be refused, and write nothing. */
+	checkOnly?: boolean
 	/** Publishing person when known; preferred enabler over earliest Owner. */
 	actorUserId?: PersonId
 	/** The publishing person's credential; their job runs stay within it. */
@@ -704,8 +719,12 @@ export async function syncPackageJobsForPackage(input: {
 						schedule,
 						timezone,
 					})
+					// A schedule that cannot be placed is refused here, before
+					// any row is written and before its commit serves.
+					computeNextRunAt({ schedule, timezone })
 				}
 			}
+			if (input.checkOnly) return false
 			const now = new Date().toISOString()
 			let schedulerStateChanged = false
 			const jobAudits: Array<Parameters<typeof recordJobAudit>[1]> = []
@@ -898,7 +917,7 @@ export async function syncPackageJobsForPackage(input: {
 						name: row.name,
 						action: jobAuditActions.deleted,
 					})
-					await deleteJobVector(input.env, row.id)
+					await deleteJobVector(input.env, row.id, input.userId)
 					schedulerStateChanged = true
 				}
 			} finally {
@@ -1235,6 +1254,7 @@ export async function executeJobOnce(input: {
 								ok: true,
 								result: result.result,
 								logs: result.logs ?? [],
+								...(result.executionContext ? { deferred: true } : {}),
 							}
 					completedOccurrence = true
 				}
@@ -1330,7 +1350,7 @@ async function runRepoBackedJob(input: {
 	waitUntil?: (promise: Promise<unknown>) => void
 	runRecordHandle?: RunRecordHandle | null
 	idempotencyKey?: string | null
-}): Promise<ExecuteResult> {
+}): Promise<ExecuteResult & { executionContext?: ContextRunDeferral }> {
 	const resolved = await resolvePublishedJobSource({
 		env: input.env,
 		userId: input.job.userId,
@@ -1509,6 +1529,11 @@ export async function runJobNow(input: {
 			})
 			// Outcome only: the run can take minutes, and saving the row read
 			// before it would undo a turn-off, edit, or publish made meanwhile.
+			// Deferred execution-context runs advance nextRunAt immediately while
+			// preserving lastRunStatus/lastRunAt for terminal context settlement.
+			const deferred = Boolean(
+				outcome.execution.ok && outcome.execution.deferred,
+			)
 			await jobsData(input.env).recordJobRunNowOutcome({
 				userId: input.userId,
 				jobId: input.jobId,
@@ -1518,6 +1543,7 @@ export async function runJobNow(input: {
 				nextRunAt: updated.nextRunAt,
 				scheduleJson: JSON.stringify(row.record.schedule),
 				timezone: row.record.timezone,
+				...(deferred ? { preserveLastRun: true } : {}),
 			})
 			const current = await jobsData(input.env).getJobById({
 				userId: input.userId,
@@ -1878,12 +1904,24 @@ async function executeClaimedScheduledJobRun(input: {
 				}),
 		})
 		if (claim?.claimed) {
-			const retained = await getRunRecord({
-				env: input.env,
-				userId: claim.handle.userId,
-				runId: claim.handle.id,
-			}).catch(() => null)
-			if (!retained || retained.run.status === 'running') {
+			const retained = await withDeadline(
+				{
+					label: 'run_log.get_run',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					getRunRecord({
+						env: input.env,
+						userId: claim.handle.userId,
+						runId: claim.handle.id,
+					}),
+			).catch((error: unknown) => {
+				reportHandledError('read-retained-job-run-record', error)
+				return null
+			})
+			const deferred =
+				outcome.execution.ok && outcome.execution.deferred === true
+			if (!deferred && (!retained || retained.run.status === 'running')) {
 				await finishRunRecord({
 					env: input.env,
 					handle: claim.handle,
@@ -2066,11 +2104,16 @@ async function runDueJobsForUserUnderLease(
 							`Scheduled job "${row.id}" produced no final job state.`,
 						)
 					}
+					const deferred = Boolean(
+						scheduledOutcome.execution.ok &&
+						scheduledOutcome.execution.deferred,
+					)
 					const finalized = await jobsData(input.env).finalizeClaimedJob({
 						userId: input.userId,
 						job: updated,
 						claimToken,
 						scheduledFor: row.claimed_scheduled_for,
+						...(deferred ? { preserveLastRun: true } : {}),
 					})
 					if (!finalized) {
 						// Ordinary edits clear claim_token; lease reclaim can

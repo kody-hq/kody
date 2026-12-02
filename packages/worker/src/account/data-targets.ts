@@ -228,6 +228,7 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		columns: ['actor_user_id'],
 	},
 	{ kind: 'user_id', table: 'usage_attribution_daily' },
+	{ kind: 'user_id', table: 'recap_monthly_rollups' },
 	{
 		kind: 'user_columns',
 		table: 'package_app_run_consents',
@@ -259,6 +260,26 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		columns: ['actor_user_id'],
 	},
 	{ kind: 'user_id', table: 'usage_connection_daily' },
+	// Session analytics rows carry the person who ran the session in
+	// `user_id`, in whichever organization they ran it.
+	{
+		kind: 'user_id',
+		table: 'session_analytics_links',
+		includeInExport: false,
+		surface: 'session_analytics_open_state',
+		reason:
+			'Short-lived state for a session still in progress. It holds ids and counters only and is folded into session_analytics_counts when the session closes.',
+	},
+	{
+		kind: 'user_id',
+		table: 'session_analytics_open_sessions',
+		includeInExport: false,
+		surface: 'session_analytics_open_state',
+		reason:
+			'Short-lived state for a session still in progress. It holds ids and counters only and is folded into session_analytics_counts when the session closes.',
+	},
+	{ kind: 'user_id', table: 'session_analytics_counts' },
+	{ kind: 'user_id', table: 'session_analytics_package_counts' },
 	{
 		kind: 'user_columns',
 		table: 'usage_connection_daily',
@@ -273,7 +294,8 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{ kind: 'user_id', table: 'access_cache' },
 	{ kind: 'user_id', table: 'user_usage_campaigns' },
 	{ kind: 'user_id', table: 'user_usage_campaign_sends' },
-	{ kind: 'user_id', table: 'user_tips_email_opt_outs' },
+	{ kind: 'user_id', table: 'notification_preferences' },
+	{ kind: 'user_id', table: 'browser_push_subscriptions' },
 	{ kind: 'user_id', table: 'credit_debit_progress' },
 	// Grants the deleted admin made stay on recipients' ledgers for audit;
 	// only the granter id is anonymized.
@@ -600,6 +622,25 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{
 		kind: 'replace_user_column',
 		table: 'package_approval_requests',
+		matchColumn: 'resolved_by_user_id',
+		setColumn: 'resolved_by_user_id',
+		value: 'deleted-user',
+	},
+	{
+		kind: 'user_columns',
+		table: 'package_merge_requests',
+		columns: ['owner_user_id'],
+	},
+	{
+		kind: 'replace_user_column',
+		table: 'package_merge_requests',
+		matchColumn: 'requested_by_user_id',
+		setColumn: 'requested_by_user_id',
+		value: 'deleted-user',
+	},
+	{
+		kind: 'replace_user_column',
+		table: 'package_merge_requests',
 		matchColumn: 'resolved_by_user_id',
 		setColumn: 'resolved_by_user_id',
 		value: 'deleted-user',
@@ -1433,7 +1474,11 @@ export const accountExportForeignUserIdColumnsByTable: Readonly<
 	community_activity_events: ['actor_user_id'],
 	durable_object_duration_daily: ['actor_user_id'],
 	usage_attribution_daily: ['actor_user_id'],
-	package_app_visitor_attribution_daily: ['visitor_user_id', 'billed_org_id'],
+	package_app_visitor_attribution_daily: [
+		'visitor_user_id',
+		'visitor_profile_id',
+		'billed_org_id',
+	],
 	usage_connection_daily: ['holder_user_id'],
 	usage_rollups: ['actor_user_id'],
 	community_reports: ['listing_owner_user_id', 'resolved_by_user_id'],

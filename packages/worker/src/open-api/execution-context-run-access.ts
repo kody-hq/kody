@@ -3,13 +3,16 @@ import {
 	getExecutionContext,
 	loadContextAccess,
 } from '#worker/execution-contexts/store.ts'
+import { assertAccountWritableDb } from '#worker/account/deletion-state.ts'
 import { buildMcpUserContextFromGrantProps } from '#worker/mcp-auth-user-context.ts'
+import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { loadProfileChain } from '#worker/profiles/store.ts'
 
 /**
  * How long one run reuses the D1 half of its execution-context lease check
- * (requester account, org membership, context access, profile chain). A burst
+ * (requester account and its deletion state, org membership, context access,
+ * profile chain). A burst
  * of CapabilityProxy calls from one run then costs one set of reads instead of
  * one per call. Suspension, membership removal, context access changes, and
  * profile revocation can take up to this long to reach a run that already
@@ -18,7 +21,7 @@ import { loadProfileChain } from '#worker/profiles/store.ts'
  */
 export const executionContextRunAccessReuseMs = 5_000
 
-type RunAccessLease = {
+export type RunAccessLease = {
 	ecid: string
 	runId: string
 	orgId: string
@@ -55,32 +58,44 @@ function runAccessCacheKey(lease: RunAccessLease) {
 	])
 }
 
+/** Whether two leases share one run-access check (same run, requester, org, and profile). */
+export function sameRunAccess(a: RunAccessLease, b: RunAccessLease) {
+	return runAccessCacheKey(a) === runAccessCacheKey(b)
+}
+
 async function readRunAccess(
 	env: Env,
 	lease: RunAccessLease,
 ): Promise<ExecutionContextRunAccess> {
-	const authContext = await buildMcpUserContextFromGrantProps(env, {
-		userId: lease.requester.userId,
-	})
+	const [authContext, context] = await Promise.all([
+		buildMcpUserContextFromGrantProps(env, {
+			userId: lease.requester.userId,
+		}),
+		getExecutionContext(env.APP_DB, lease.ecid),
+	])
 	if (!authContext || authContext.suspended || !authContext.emailVerified) {
 		return { ok: false, reason: 'requester' }
 	}
-	const [orgBinding, context] = await Promise.all([
+	if (!context) return { ok: false, reason: 'org' }
+	const [orgBinding, access, profileChain] = await Promise.all([
 		loadOrgBindingForOrg(env.APP_DB, authContext.user.userId, lease.orgId),
-		getExecutionContext(env.APP_DB, lease.ecid),
+		loadContextAccess(env.APP_DB, context, {
+			userId: authContext.user.userId,
+			orgId: lease.orgId,
+		}),
+		lease.profileId
+			? loadProfileChain(env.APP_DB, {
+					orgId: lease.orgId,
+					profileId: lease.profileId,
+				})
+			: Promise.resolve(null),
+		assertAccountWritableDb(
+			env.APP_DB,
+			personalOrgIdForPerson(authContext.user),
+		),
 	])
-	if (!orgBinding || !context) return { ok: false, reason: 'org' }
-	const access = await loadContextAccess(env.APP_DB, context, {
-		userId: authContext.user.userId,
-		orgId: lease.orgId,
-	})
+	if (!orgBinding) return { ok: false, reason: 'org' }
 	if (!access.usable) return { ok: false, reason: 'context' }
-	const profileChain = lease.profileId
-		? await loadProfileChain(env.APP_DB, {
-				orgId: lease.orgId,
-				profileId: lease.profileId,
-			})
-		: null
 	return { ok: true, authContext, orgBinding, context, profileChain }
 }
 

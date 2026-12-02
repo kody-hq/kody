@@ -1,3 +1,4 @@
+import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
 import { createIntrinsicChangeDetectorSource } from '#worker/package-runtime/intrinsic-change-detector-source.ts'
 import type { PackageAppRunLocation } from '#worker/package-app-public-url.ts'
 import { createGatewayResponseUnwrapSource } from '#mcp/sandbox-rpc-outcome.ts'
@@ -19,6 +20,10 @@ import type { ContentBlock } from '@modelcontextprotocol/sdk/types.js'
 import { exports as workerExports } from 'cloudflare:workers'
 import { loadNormalizeCode } from '#worker/codemode-normalize-load.ts'
 import {
+	isSandboxCpuLimitError,
+	sandboxCpuLimitExecutionMessage,
+} from './sandbox-cpu-limit.ts'
+import {
 	dynamicWorkerUsageTailLoaderIdSuffix,
 	type DynamicWorkerUsageTailProps,
 } from '#worker/usage/dynamic-worker-cpu.ts'
@@ -33,7 +38,7 @@ import {
 	publishLocalBuildCommand,
 } from '#worker/repo/isolated-runner-limit-message.ts'
 import type { FetchGatewayProps } from '#mcp/fetch-gateway.ts'
-import { pathSegmentEncodingWarningHeaderName } from '#mcp/secrets/path-segment-encoding-warning.ts'
+import { gatewayRunLogWarningHeaderNames } from '#mcp/secrets/path-segment-encoding-warning.ts'
 import {
 	readBaseUrlHostname,
 	type RawFetchHostSink,
@@ -78,7 +83,7 @@ import {
 } from '#worker/entitlements/errors.ts'
 import { buildIntegrationReconnectHref } from '#universal/connection-trouble.ts'
 import { buildCredentialCreateHref } from '#universal/credential-contracts.ts'
-import { isIntegrationTokenRefreshCallerMessage } from '#worker/integrations/token-refresh.ts'
+import { isIntegrationTokenRefreshCallerMessage } from '#worker/integrations/token-refresh-caller-error.ts'
 import type {
 	KodyMcpServerMetadata,
 	KodyResolvedProvider,
@@ -131,6 +136,7 @@ import { isTransientDurableObjectResetError } from '#worker/durable-object-reset
 import {
 	createDynamicWorkerBillingId,
 	createStableDynamicWorkerId,
+	dynamicWorkerRuntimeVersion,
 } from '#mcp/dynamic-worker-id.ts'
 import {
 	createEvaluationSideEffectTracker,
@@ -142,12 +148,23 @@ import {
 	type EvaluationHostSideEffects,
 	type EvaluationSideEffectTracker,
 } from '#mcp/evaluation-side-effects.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 type WorkerLoopbackExports = Exclude<typeof workerExports, undefined>
 
-export { runWithDynamicWorkerEvaluationBudget } from '#worker/dynamic-worker-evaluation-budget.ts'
+import {
+	defaultExecutionResponseLimitBytes,
+	formatLimitedExecutionOutput,
+	limitExecutionResultValue,
+	stringifyExecutionValueForOutput,
+} from '@kody-internal/shared/execution-result-limit.ts'
 
-export const defaultExecutionResponseLimitBytes = 102_400
+export {
+	defaultExecutionResponseLimitBytes,
+	formatLimitedExecutionOutput,
+	limitExecutionResultValue,
+}
+export { runWithDynamicWorkerEvaluationBudget } from '#worker/dynamic-worker-evaluation-budget.ts'
 const maxSupportedExecutorTimeoutMs = 2_147_483_647
 const dynamicWorkerMainModule = 'executor.js'
 const hostEvaluationDrainGraceMs = 100
@@ -309,6 +326,9 @@ export type DynamicWorkerEvaluateInvocation = {
 	/** App location per package id the run may act as (see `packageContext`). */
 	packageApps?: Record<string, PackageAppRunLocation>
 	mcpServers?: Array<KodyRemoteProxyEvaluateMetadata>
+	timeoutMs?: number
+	timeoutMessage?: string
+	excludedHostname?: string
 }
 
 type DynamicWorkerEntrypoint = {
@@ -444,7 +464,10 @@ async function keepHostEvaluationRequestAlive(signal: AbortSignal) {
 				hostEvaluationKeepAliveIntervalMs,
 				signal,
 			)
-		} catch {
+		} catch (error) {
+			if (!signal.aborted) {
+				reportHandledError('keep-host-evaluation-request-alive-wait', error)
+			}
 			return
 		}
 	}
@@ -595,12 +618,8 @@ export function createKodyRemoteProxy(input: {
 	>
 	callTool: (dispatchName: string, args: unknown) => Promise<unknown>
 	entityLabel?: string
-	shortEntityLabel?: string
-	capabilityLabel?: string
 }) {
 	const entityLabel = input.entityLabel ?? 'MCP server'
-	const shortEntityLabel = input.shortEntityLabel ?? 'MCP server'
-	const capabilityLabel = input.capabilityLabel ?? 'MCP tool'
 	type ConnectorEntry = (typeof input.entries)[number] & {
 		capabilitiesByName: Map<
 			string,
@@ -666,12 +685,17 @@ export function createKodyRemoteProxy(input: {
 			(capabilityName) => {
 				const capability = connector.capabilitiesByName.get(capabilityName)
 				if (!capability) {
-					if (!connector.status.connected || connector.status.toolCount === 0) {
+					if (!connector.status.connected) {
 						throw new Error(connector.status.unavailableMessage)
 					}
-					throw new Error(
-						`Unknown ${capabilityLabel} "${capabilityName}" for ${shortEntityLabel} "${connectorName}". Available capabilities: ${formatNames(connector.capabilities.map((entry) => entry.name))}.`,
-					)
+					// The saved tool list can be older than the server. Kody asks
+					// the server once and calls the tool, or says it is unknown.
+					return async (args: unknown) =>
+						await input.callTool(kodyMcpUnlistedToolDispatchName, {
+							server: connectorName,
+							tool: capabilityName,
+							args,
+						})
 				}
 				return async (args: unknown) => {
 					if (!connector.status.connected || connector.status.toolCount === 0) {
@@ -809,15 +833,19 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 				)
 			}
 			const excludedHostname = readBaseUrlHostname(input.gatewayProps.baseUrl)
-			const evaluateInvocation = resolveEvaluateInvocation(
-				providers,
-				invocation,
-			)
+			const evaluateInvocation: DynamicWorkerEvaluateInvocation = {
+				...resolveEvaluateInvocation(providers, invocation),
+				timeoutMs: input.timeout,
+				timeoutMessage: createExecutorSandboxTimeoutMessage(input.timeout),
+				excludedHostname: excludedHostname ?? '',
+			}
 			const normalizeCode = await loadNormalizeCode()
+			const normalizedCode = normalizeCode(code)
+			const shadowGlobalThis = Object.keys(modules).length === 0
 			const executorModule = createExecutorModule({
-				normalizedCode: normalizeCode(code),
+				normalizedCode,
 				providers,
-				shadowGlobalThis: Object.keys(modules).length === 0,
+				shadowGlobalThis,
 				timeoutMs: input.timeout,
 				excludedHostname,
 			})
@@ -830,20 +858,34 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 				},
 				globalOutbound: input.globalOutbound,
 			}
+			const userModules = stripKodyRuntimeModules(modules)
 			const workerId = await createStableDynamicWorkerId({
 				userId: input.gatewayProps.userId,
 				storageContext: input.gatewayProps.storageContext,
-				workerOptions,
+				runtimeVersion: dynamicWorkerRuntimeVersion,
+				workerOptions: {
+					compatibilityDate: workerOptions.compatibilityDate,
+					compatibilityFlags: workerOptions.compatibilityFlags,
+					mainModule: workerOptions.mainModule,
+					modules: {
+						...userModules,
+						[dynamicWorkerMainModule]: JSON.stringify({
+							code: normalizedCode,
+							providers: providers.map((provider) => provider.name).sort(),
+							shadowGlobalThis,
+						}),
+					},
+				},
 			})
 			input.onWorkerId?.(workerId)
 			// Unique worker days bill on user-owned inputs only, so a Kody
-			// deploy that changes the harness reloads the isolate (new
-			// LOADER id) without billing unchanged user code again that day.
+			// deploy that bumps runtimeVersion reloads the isolate without
+			// billing unchanged user code again that day.
 			const billingWorkerId = await createDynamicWorkerBillingId({
 				userId: input.gatewayProps.userId,
 				storageContext: input.gatewayProps.storageContext,
 				code,
-				userModules: stripKodyRuntimeModules(modules),
+				userModules,
 			})
 			const attributedPackageId =
 				input.packageId?.trim() ||
@@ -983,6 +1025,17 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 							{
 								result: undefined,
 								error: workersHungExecutionMessage,
+								logs: [],
+							},
+							sideEffects,
+						)
+					}
+					if (isSandboxCpuLimitError(error)) {
+						outcome = 'error'
+						return attachHostSideEffects(
+							{
+								result: undefined,
+								error: sandboxCpuLimitExecutionMessage,
 								logs: [],
 							},
 							sideEffects,
@@ -1168,9 +1221,9 @@ function createSandboxRunFetchSource() {
 		'          ...init,',
 		'          headers: __kodyFetchHeaders,',
 		'        });',
-		`        const __kodyPathSegmentWarning = __kodyResponse.headers.get(${JSON.stringify(pathSegmentEncodingWarningHeaderName)});`,
-		'        if (__kodyPathSegmentWarning) {',
-		'          console.warn(__kodyPathSegmentWarning);',
+		`        for (const __kodyWarningHeader of ${JSON.stringify(gatewayRunLogWarningHeaderNames)}) {`,
+		'          const __kodyWarning = __kodyResponse.headers.get(__kodyWarningHeader);',
+		'          if (__kodyWarning) console.warn(__kodyWarning);',
 		'        }',
 		'        return __kodyResponse;',
 		'      })().then(__kodyUnwrapGatewayResponse);',
@@ -1385,7 +1438,7 @@ function createExecutorModule(input: {
 		'    const __logs = [];',
 		'    const __kodyRawFetchHosts = [];',
 		'    const __kodyFetchRecordFailures = { count: 0, message: null };',
-		`    const __kodyExcludedFetchHost = ${excludedHostname};`,
+		`    const __kodyExcludedFetchHost = typeof __invocation.excludedHostname === "string" ? __invocation.excludedHostname : ${excludedHostname};`,
 		...createSandboxRunFetchSource(),
 		'    const __kodyPackageMcpFactoryRef = { create: null };',
 		`    const __kodyPackageBindings = __kodyCreateSandboxPackageBindings(__kodyPackageBindingStubs, __dispatchers.${hostSideEffectProviderName} ?? null, __kodyPackageMcpFactoryRef, __kodyFetchRecordFailures);`,
@@ -1405,8 +1458,6 @@ function createExecutorModule(input: {
 					'    __kodyPackageMcpFactoryRef.create = (callTool) => __kodyCreateRemoteProxy({',
 					'      entries: Array.isArray(__invocation.mcpServers) ? __invocation.mcpServers : [],',
 					'      entityLabel: "MCP server",',
-					'      shortEntityLabel: "MCP server",',
-					'      capabilityLabel: "MCP tool",',
 					'      callTool,',
 					'    });',
 				]
@@ -1414,8 +1465,10 @@ function createExecutorModule(input: {
 		'',
 		'    let __timeoutId;',
 		'    try {',
+		`      const __timeoutMs = typeof __invocation.timeoutMs === "number" ? __invocation.timeoutMs : ${input.timeoutMs};`,
+		`      const __timeoutMessage = typeof __invocation.timeoutMessage === "string" ? __invocation.timeoutMessage : ${JSON.stringify(createExecutorSandboxTimeoutMessage(input.timeoutMs))};`,
 		'      const __timeoutPromise = new Promise((_, reject) => {',
-		`        __timeoutId = setTimeout(() => reject(new Error(${JSON.stringify(createExecutorSandboxTimeoutMessage(input.timeoutMs))})), ${input.timeoutMs});`,
+		'        __timeoutId = setTimeout(() => reject(new Error(__timeoutMessage)), __timeoutMs);',
 		'      });',
 		'      const result = await Promise.race([',
 		...userCodeInvocation,
@@ -2209,6 +2262,7 @@ export function getExecutionErrorDetails(
 const kodyRuntimeExportNames = new Set([
 	'kody',
 	'packageStorage',
+	'readOnlyPackageStorage',
 	'createAuthenticatedFetch',
 	'secretHeaders',
 	'oauthClientCredentials',
@@ -2334,94 +2388,4 @@ function extractFirstUrl(message: string) {
 		}
 	}
 	return null
-}
-
-export function limitExecutionResultValue(
-	value: unknown,
-	responseLimitBytes: number,
-) {
-	if (typeof value === 'string') {
-		const returnedBytes = getUtf8ByteLength(value)
-		if (returnedBytes <= responseLimitBytes) {
-			return {
-				value,
-				displayText: value,
-				returnedBytes,
-				truncated: false,
-			} as const
-		}
-		const note = `Returned value was ${returnedBytes.toLocaleString()} bytes, exceeding responseLimit ${responseLimitBytes.toLocaleString()} bytes; output was truncated. Project fields before returning.`
-		return {
-			value: truncateUtf8String(value, responseLimitBytes),
-			returnedBytes,
-			truncated: true,
-			note,
-		} as const
-	}
-
-	const compactSerialized = JSON.stringify(value) ?? 'undefined'
-	const returnedBytes = getUtf8ByteLength(compactSerialized)
-
-	if (returnedBytes <= responseLimitBytes) {
-		return {
-			value,
-			displayText: JSON.stringify(value, null, 2) ?? 'undefined',
-			returnedBytes,
-			truncated: false,
-		} as const
-	}
-
-	const note = `Returned value was ${returnedBytes.toLocaleString()} bytes, exceeding responseLimit ${responseLimitBytes.toLocaleString()} bytes; output was truncated. Project fields before returning.`
-	const truncatedValue = {
-		truncated: true,
-		type: describeExecutionValue(value),
-	}
-
-	return {
-		value: truncatedValue,
-		displayText: JSON.stringify(truncatedValue, null, 2) ?? 'undefined',
-		returnedBytes,
-		truncated: true,
-		note,
-	} as const
-}
-
-export function formatLimitedExecutionOutput(input: {
-	value: unknown
-	truncated: boolean
-	note?: string
-	displayText?: string
-}) {
-	const text =
-		input.displayText ?? stringifyExecutionValueForOutput(input.value)
-	if (!input.truncated) return text
-	return `${text}\n\n--- TRUNCATED ---\n${input.note}`
-}
-
-function stringifyExecutionValueForOutput(value: unknown) {
-	if (typeof value === 'string') return value
-	return JSON.stringify(value, null, 2) ?? 'undefined'
-}
-
-function truncateUtf8String(value: string, maxBytes: number) {
-	const encoder = new TextEncoder()
-	let usedBytes = 0
-	let result = ''
-	for (const character of value) {
-		const characterBytes = encoder.encode(character).byteLength
-		if (usedBytes + characterBytes > maxBytes) break
-		result += character
-		usedBytes += characterBytes
-	}
-	return result
-}
-
-function getUtf8ByteLength(value: string) {
-	return new TextEncoder().encode(value).byteLength
-}
-
-function describeExecutionValue(value: unknown) {
-	if (value === null) return 'null'
-	if (Array.isArray(value)) return 'array'
-	return typeof value
 }

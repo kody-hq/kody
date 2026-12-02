@@ -91,26 +91,46 @@ internet-visible never hold a commit. There is no members-only preview of a held
 commit; test it with local dev or a dev check.
 
 Everything else an app runs follows the same commit. Jobs sync only when a
-commit starts serving: `advanceServingCommit` syncs them to that commit
-(`syncPublishedPackageJobs` with `commit`) before it moves the pointer, as the
-publisher or, on release, the approver. A sync that fails throws before the
-pointer moves, so the hold stays and approving again retries it. Publish-time
-projection syncs jobs to the serving commit only, so a held build never adds,
-removes, re-enables, or rewrites a job. Subscriptions, skills, and package
-metadata are projected at publish and settled back on hold through the settle a
-failed rebuild uses (`refreshSavedPackageProjection` with
-`rebuildArtifacts: false`), then projected again on release. Readers that load a
-manifest by source (`loadPackageManifestBySourceId`,
-`loadManifestsForSavedPackages`) read `toUnheldSourceView`, the serving commit
-while the published one is held, so webhooks, events, subscription dispatch,
-secret access, and enablements follow it too. Capability checks pin the commit
-they inspect (`commit`).
+commit starts serving. `advanceServingCommit` runs on the source's serving
+update queue, the only writer of the source's job rows. It first checks the
+commit's jobs (plan limits and that each new schedule can be placed:
+`syncPublishedPackageJobs` with `checkOnly`, which writes nothing), then moves
+the pointer, then syncs the rows to the commit that now serves, as the publisher
+or, on release, the approver. A check that fails throws before the pointer
+moves, so the hold stays and approving again retries it. A commit that loses the
+pointer to a newer publish never has rows written for it, so a job it removed is
+not deleted and keeps its enabled state. A sync that fails after the pointer
+moved is finished by the retry, by the next advance on the source even when that
+one does not serve, or by approving again (`releaseHeldServingCommit` settles
+the serving commit when nothing is held). Publish-time projection syncs jobs to
+the serving commit only, so a held build never adds, removes, re-enables, or
+rewrites a job. Subscriptions, skills, and package metadata are projected at
+publish and settled back on hold through the settle a failed rebuild uses
+(`refreshSavedPackageProjection` with `rebuildArtifacts: false`), then projected
+again on release. Readers that load a manifest by source
+(`loadPackageManifestBySourceId`, `loadManifestsForSavedPackages`) read
+`toUnheldSourceView`, the serving commit while the published one is held, so
+webhooks, events, subscription dispatch, secret access, and enablements follow
+it too. Capability checks pin the commit they inspect (`commit`).
 
-`loadHeldForApproval` (`package-capabilities/held-for-approval.ts`) reports the
-held state from `held_commit`: an internet-visible app whose held commit is the
-published commit and not the serving one. The owner package page renders it as a
-notice with the approval link, and every publish result (`packageSave`,
-`publishExternalPush`, `repoPublishSession`) returns it as `held_for_approval`.
+[`loadHeldForApproval`](../../packages/worker/src/package-capabilities/held-for-approval.ts)
+reads the recorded hold for an internet-visible app; it does not compare
+capability sets. It returns both commits when the held commit matches the
+published tip and a
+[different commit still serves](../../packages/worker/src/package-capabilities/serving-commit-advance.node.test.ts).
+The `entity_sources.published_commit` column is the internal tip and does name
+the held commit; nothing reports it to callers as published. A held publish is
+its own status, `held_for_approval`, built by
+[`loadHeldForApprovalPublishStatus`](../../packages/worker/src/mcp/capabilities/packages/held-for-approval-publish-status.ts).
+See [Held publishes](../use/packages.md#held-publishes) for API and CLI results.
+
+The
+[serving update](../../packages/worker/src/package-capabilities/serving-commit-advance.ts)
+requests an email notice when it first records the hold, whether the publish was
+direct or automatic. The
+[email goes to the package-owning account's owners](../../packages/worker/src/package-capabilities/held-for-approval-notice.ts),
+not necessarily the publisher. Waiting lists holds as `publish-held` items until
+approval, and the owner package page shows the approval link.
 
 ## Self-publish
 
@@ -143,7 +163,7 @@ the settings toggle turns internet-visible on, and when
 `packageSecurityAuditRecord` records a `pass` while a `went_public` request is
 pending. Anything that fails a check stays pending for the owner, and the
 response's `self_publish_blocker` names the first failed check (`not_audited`
-and `audit_concerns` for the audit).
+and `audit_not_passed` for the audit).
 
 `selfPublishPackage` then records the capability pin (refusing if the package
 was published again since the audited commit), enqueues or reuses the one

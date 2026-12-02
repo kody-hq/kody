@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { stackCss } from '../components/layout.tsx'
 import {
 	closeDetails,
 	useCloseOnNavigation,
@@ -18,7 +19,7 @@ import {
 } from '#universal/docs-nav.ts'
 import { renderIcon } from '../components/icon.tsx'
 import { routes } from '#universal/routes.ts'
-import { colors, mq, transitions } from '#universal/styles/tokens.ts'
+import { colors, mq, transitions, spacing } from '#universal/styles/tokens.ts'
 import {
 	hoverMq,
 	layoutMaxWidths,
@@ -205,7 +206,7 @@ const docsNavScrollerInset = `calc(${docsNavLinkHang} + ${docsNavFocusGutter})`
 const docsLayoutCss = {
 	display: 'grid',
 	gridTemplateColumns: `${sidebarWidth} minmax(0, 1fr)`,
-	columnGap: 'clamp(2rem, 4vw, 3.5rem)',
+	columnGap: `clamp(${spacing.xl}, 4vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
 	alignItems: 'start',
 	maxWidth: layoutMaxWidths.extended,
 	marginInline: 'auto',
@@ -225,9 +226,9 @@ const docsSidebarCss = {
 	maxHeight: 'calc(100vh - 5.5rem)',
 	overflowY: 'auto' as const,
 	overflowAnchor: 'none' as const,
-	paddingBlock: 'clamp(2.5rem, 6vw, 4rem) 2rem',
+	paddingBlock: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.md})) ${spacing.xl}`,
 	paddingLeft: docsNavScrollerInset,
-	paddingRight: '0.5rem',
+	paddingRight: spacing.sm,
 	borderRight: `1px solid ${colors.border}`,
 	scrollbarWidth: 'thin' as const,
 	// Lift out of `<main>` / `page` if a view transition still starts.
@@ -239,13 +240,13 @@ const docsSidebarCss = {
 
 const docsSidebarNavCss = {
 	display: 'grid',
-	gap: '1.35rem',
+	gap: spacing.lg,
 	fontSize: '0.92rem',
 } satisfies CSSObject
 
 const docsNavSectionCss = {
 	'& h2': {
-		margin: '0 0 0.4rem',
+		margin: `0 0 ${spacing.sm}`,
 		fontSize: '0.74rem',
 		fontWeight: 700,
 		letterSpacing: '0.08em',
@@ -271,7 +272,7 @@ const docsNavSectionCss = {
 	},
 	'& li a': {
 		display: 'block',
-		padding: `0.32rem ${docsNavLinkHang}`,
+		padding: `${spacing.xs} ${docsNavLinkHang}`,
 		marginLeft: `-${docsNavLinkHang}`,
 		borderRadius: '0.45rem',
 		color: colors.textMuted,
@@ -297,16 +298,16 @@ const docsNavSectionCss = {
 
 const docsMobileMenuCss = {
 	display: 'none',
-	margin: 'clamp(1.5rem, 4vw, 2rem) 0 0',
+	margin: `clamp(${spacing.lg}, 4vw, ${spacing.xl}) 0 0`,
 	border: `1px solid ${colors.border}`,
 	borderRadius: '0.75rem',
 	background: colors.surface,
 	'& > summary': {
 		display: 'flex',
 		alignItems: 'center',
-		gap: '0.6rem',
+		gap: spacing.sm,
 		minHeight: '44px',
-		padding: '0.7rem 1rem',
+		padding: `${spacing.sm} ${spacing.md}`,
 		cursor: 'pointer',
 		fontWeight: 650,
 		color: colors.text,
@@ -320,8 +321,8 @@ const docsMobileMenuCss = {
 	},
 	overflow: 'visible' as const,
 	'& > nav': {
-		paddingBlock: '0.4rem 0.7rem',
-		paddingRight: '0.6rem',
+		paddingBlock: `${spacing.sm} ${spacing.sm}`,
+		paddingRight: spacing.sm,
 		paddingLeft: docsNavScrollerInset,
 		borderTop: `1px solid ${colors.border}`,
 	},
@@ -334,7 +335,7 @@ const docsMobileMenuCss = {
 		display: 'flex',
 		alignItems: 'center',
 		minHeight: '44px',
-		paddingBlock: '0.55rem',
+		paddingBlock: spacing.sm,
 	},
 	[mq.tablet]: {
 		display: 'block',
@@ -356,8 +357,8 @@ const docsPagerCss = {
 	display: 'flex',
 	flexWrap: 'wrap' as const,
 	justifyContent: 'space-between',
-	gap: '1rem',
-	marginTop: 'clamp(2.5rem, 6vw, 3.5rem)',
+	gap: spacing.md,
+	marginTop: `clamp(${spacing['2xl']}, 6vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
 	[mq.mobile]: {
 		flexDirection: 'column' as const,
 	},
@@ -365,8 +366,8 @@ const docsPagerCss = {
 
 const docsPagerLinkCss = {
 	display: 'grid',
-	gap: '0.25rem',
-	padding: '0.9rem 1.1rem',
+	gap: spacing.xs,
+	padding: `${spacing.md} ${spacing.md}`,
 	border: `1px solid ${colors.border}`,
 	borderRadius: '0.75rem',
 	textDecoration: 'none',
@@ -398,7 +399,7 @@ const docsPagerNextLinkCss = mergeCss(docsPagerLinkCss, {
 
 export const docListCss = {
 	listStyle: 'none',
-	margin: '0.6rem 0 0',
+	margin: 0,
 	padding: 0,
 	'& li + li': {
 		borderTop: `1px solid ${colors.border}`,
@@ -406,8 +407,9 @@ export const docListCss = {
 } satisfies CSSObject
 
 const docListLinkCss = {
-	display: 'block',
-	padding: '1.05rem 0',
+	display: 'grid',
+	gap: spacing.xs,
+	padding: `${spacing.md} 0`,
 	textDecoration: 'none',
 	color: 'inherit',
 	'& strong': {
@@ -424,22 +426,23 @@ const docListLinkCss = {
 } satisfies CSSObject
 
 const docListMetaCss = {
-	marginLeft: '0.6rem',
+	marginLeft: spacing.sm,
 	color: colors.textMuted,
 	fontSize: '0.82rem',
 } satisfies CSSObject
 
 const docListSummaryCss = {
 	display: 'block',
-	marginTop: '0.35rem',
 	color: colors.textMuted,
 	fontSize: '0.95rem',
 	lineHeight: 1.5,
 	maxWidth: '62ch',
 } satisfies CSSObject
 
+export const docsGroupCss = stackCss('sm')
+
 export const docsGroupHeadingCss = {
-	margin: 'clamp(2.4rem, 5vw, 3.2rem) 0 0',
+	margin: 0,
 	fontSize: '1.05rem',
 	fontWeight: 720,
 	letterSpacing: '0.04em',

@@ -19,7 +19,6 @@ import type { AdminCodemodRunInput } from '#universal/admin-codemod-input.ts'
 import {
 	formatSummaryCounts,
 	maxRunSteps,
-	mergeSummaryCounts,
 	parseCommaSeparatedIds,
 	runModes,
 	type RunPhase,
@@ -295,9 +294,7 @@ export function AdminCodemodsPage(props: {
 								error: item.error ?? null,
 							})),
 						],
-						summary: step.summary
-							? mergeSummaryCounts(current.summary, step.summary)
-							: current.summary,
+						summary: step.runSummary,
 					}).data,
 				} as Parameters<typeof runActor.send>[0])
 				if (step.nextCursor == null) break

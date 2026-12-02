@@ -2,8 +2,8 @@
  * Shareable desktop install entry point helpers.
  *
  * Canonical downloads live on `kody-hq/kody-desktop` releases. `/download` is an
- * unlisted redirect that prefers the visitor's platform installer asset and
- * falls back to the latest release page. The latest tag comes from the
+ * unlisted page that recommends the visitor's build; `/download?platform=&arch=`
+ * redirects to that installer asset on the latest release. The latest tag comes from the
  * releases page redirect rather than the GitHub REST API, whose unauthenticated
  * limit of 60 requests an hour per IP is exhausted on shared Worker egress.
  * The release publisher only publishes releases that carry every platform's
@@ -37,23 +37,95 @@ export function desktopAssetDownloadUrl(asset: DesktopInstallerAsset): string {
 	return `${desktopReleaseDownloadBase}/v${asset.version}/${asset.assetName}`
 }
 
-/**
- * Resolve a Mac/Win/Linux + arch target from query overrides and User-Agent.
- * Returns null when the visitor's platform or architecture cannot be inferred.
- */
-export function detectDesktopDownloadTarget(input: {
-	userAgent?: string | null
+/** Both query overrides name a build: `/download` redirects straight to it. */
+export function explicitDesktopDownloadTarget(input: {
 	platform?: string | null
 	arch?: string | null
 }): DesktopDownloadTarget | null {
-	const platform =
-		normalizePlatform(input.platform) ?? detectPlatform(input.userAgent)
-	if (!platform) return null
-	const arch =
-		normalizeArch(input.arch) ?? detectArch(input.userAgent, platform)
-	if (!arch) return null
-	return { platform, arch }
+	const platform = normalizePlatform(input.platform)
+	const arch = normalizeArch(input.arch)
+	return platform && arch ? { platform, arch } : null
 }
+
+export type DesktopDownloadChoice = {
+	platform: DesktopPlatform | null
+	/** Set by `?arch`; the browser's architecture hint cannot change it. */
+	arch: DesktopArch | null
+	/** Architecture token in the User-Agent, used when there is no better hint. */
+	agentArch: DesktopArch | null
+}
+
+/** What the server knows before the page runs: overrides, then the User-Agent. */
+export function desktopDownloadChoice(input: {
+	userAgent?: string | null
+	platform?: string | null
+	arch?: string | null
+}): DesktopDownloadChoice {
+	return {
+		platform:
+			normalizePlatform(input.platform) ?? detectPlatform(input.userAgent),
+		arch: normalizeArch(input.arch),
+		agentArch: detectArch(input.userAgent),
+	}
+}
+
+/** `navigator.userAgentData.getHighEntropyValues(['architecture', 'bitness'])`. */
+export function desktopArchFromClientHints(values: {
+	architecture?: string
+	bitness?: string
+}): DesktopArch | null {
+	if (values.bitness !== '64') return null
+	if (values.architecture === 'arm') return 'arm64'
+	if (values.architecture === 'x86') return 'x64'
+	return null
+}
+
+/**
+ * Every Mac User-Agent says "Intel", and Macs sold since 2020 are Apple
+ * Silicon, so an unhinted Mac gets arm64 with an Intel link beside it.
+ */
+export function defaultDesktopArch(platform: DesktopPlatform): DesktopArch {
+	return platform === 'mac' ? 'arm64' : 'x64'
+}
+
+export function resolveDesktopArch(
+	choice: DesktopDownloadChoice & { platform: DesktopPlatform },
+	hintedArch: DesktopArch | null,
+): DesktopArch {
+	return (
+		choice.arch ??
+		hintedArch ??
+		choice.agentArch ??
+		defaultDesktopArch(choice.platform)
+	)
+}
+
+export function desktopDownloadHref({
+	platform,
+	arch,
+}: DesktopDownloadTarget): string {
+	return `/download?platform=${platform}&arch=${arch}`
+}
+
+export const desktopPlatformNames: Record<DesktopPlatform, string> = {
+	mac: 'Mac',
+	win: 'Windows',
+	linux: 'Linux',
+}
+
+export function desktopArchName({
+	platform,
+	arch,
+}: DesktopDownloadTarget): string {
+	if (platform === 'mac') return arch === 'arm64' ? 'Apple Silicon' : 'Intel'
+	return arch === 'arm64' ? 'Arm64' : 'x64'
+}
+
+export const desktopDownloadTargets: Array<DesktopDownloadTarget> = (
+	['mac', 'win', 'linux'] as const
+).flatMap((platform) =>
+	(['arm64', 'x64'] as const).map((arch) => ({ platform, arch })),
+)
 
 export function versionFromDesktopReleaseTag(tagName: string): string | null {
 	if (!tagName.startsWith('v')) return null
@@ -146,10 +218,7 @@ function detectPlatform(
 	return null
 }
 
-function detectArch(
-	userAgent: string | null | undefined,
-	_platform: DesktopPlatform,
-): DesktopArch | null {
+function detectArch(userAgent: string | null | undefined): DesktopArch | null {
 	const ua = (userAgent ?? '').slice(0, 512).toLowerCase()
 	if (
 		ua.includes('arm64') ||
@@ -164,8 +233,6 @@ function detectArch(
 		/\bx64\b/.test(ua)
 	)
 		return 'x64'
-	// Safari/Chrome still say "Intel Mac OS X" on Apple silicon and omit a
-	// reliable arch token, so leave Mac (and other ambiguous agents) unknown
-	// and send them to the releases page instead of guessing.
+	// "Intel Mac OS X" is frozen in every Mac agent, so it is not a token.
 	return null
 }

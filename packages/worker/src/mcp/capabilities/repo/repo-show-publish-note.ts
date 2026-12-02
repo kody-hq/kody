@@ -106,6 +106,7 @@ export const repoShowPublishNoteCapability = defineDomainCapability(
 									package_id: args.package_id,
 									kody_id: args.kody_id,
 								},
+								caller: { env: ctx.env, request: ctx.callerContext.request },
 							})
 						).source
 			if (!source) {

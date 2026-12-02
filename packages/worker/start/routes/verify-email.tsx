@@ -1,6 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { rejectActionPageHead } from '../action-page-method.ts'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, useLocation } from '@tanstack/react-router'
 import { loadVerifyEmail } from '#start/server/action-page'
 import { VerifyEmailRoute } from '../pages/verify-email.tsx'
 
@@ -26,5 +26,7 @@ export const Route = createFileRoute('/verify-email')({
 })
 function Page() {
 	const data = Route.useLoaderData()
-	return <VerifyEmailRoute data={data} />
+	const searchStr = useLocation({ select: (location) => location.searchStr })
+	const redirectTo = new URLSearchParams(searchStr).get('redirectTo')
+	return <VerifyEmailRoute data={data} redirectTo={redirectTo} />
 }

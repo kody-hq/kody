@@ -22,7 +22,6 @@ import {
 import { operationResult } from '../operation-result.ts'
 import { getInviteById } from '#worker/orgs/access-writes.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
-import { isProfilesEnabledFor } from '#worker/profiles/flag.ts'
 import { listGrantableProfiles } from '#worker/profiles/package-grants.ts'
 import {
 	listPackageCollaborators,
@@ -136,7 +135,7 @@ async function buildCollaboratorsView(
 	const [listed, invites, profileOptions] = await Promise.all([
 		listPackageCollaborators(target),
 		scope.personal ? listPendingPackageInvites(target) : Promise.resolve([]),
-		viewerId && (await isProfilesEnabledFor(db, viewerId, scope.org.id))
+		viewerId
 			? listGrantableProfiles({
 					db,
 					orgId: scope.org.id,

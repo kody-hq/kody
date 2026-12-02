@@ -1,3 +1,4 @@
+import { Button } from '../../components/button.tsx'
 import { Input, Select, Textarea } from '../../components/input.tsx'
 /** @jsxImportSource @emotion/react */
 export type Brief = {
@@ -93,9 +94,9 @@ export function AppsIntake(props: {
 					/>
 				</label>
 			</p>
-			<button className="run" type="submit">
+			<Button size="sm" type="submit">
 				Save brief
-			</button>
+			</Button>
 		</form>
 	)
 }

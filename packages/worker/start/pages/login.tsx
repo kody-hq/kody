@@ -13,10 +13,7 @@ import { useActor } from '@xstate/react'
 import { loginState, type AuthFormState } from '#client/routes/login-state.ts'
 import type { LifecycleStateOf } from '@kody-internal/shared/state-machine.ts'
 import { useServerFn } from '@tanstack/react-start'
-import {
-	getHandleFormatError,
-	suggestHandle,
-} from '@kody-internal/shared/handle-rules.ts'
+import { getHandleFormatError } from '@kody-internal/shared/handle-rules.ts'
 import { validateAuthFormFields } from '#client/auth-form-validation.ts'
 import { buildAuthLink } from '#client/auth-links.ts'
 import { fathomEventNames, trackFathomEvent } from '#client/fathom-events.ts'
@@ -38,9 +35,9 @@ import { getOauthLoginErrorMessage } from '#universal/oauth-login-errors.ts'
 import { authFormErrorMessage } from '#universal/auth-form-errors.ts'
 import { packageAppDeviceSignInTarget } from '#universal/package-app-oauth-paths.ts'
 import { normalizeRedirectTo } from '#universal/safe-redirect.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import type { CSSObject } from '@emotion/react'
-import { handlePermanenceConfirmMessage } from '@kody-internal/shared/handle-permanence.ts'
+import { signupConfirmSubmitAgainMessage } from '@kody-internal/shared/handle-permanence.ts'
 import {
 	startAuthentication,
 	WebAuthnAbortService,
@@ -109,9 +106,7 @@ export function LoginPage({
 	const [signupEmail, setSignupEmail] = useState('')
 	const usernameAvailability = useUsernameAvailability(
 		mode === 'signup' ? signupUsername : '',
-		{ email: signupEmail },
 	)
-	const usernameTouched = useRef(false)
 	const [confirmedUsername, setConfirmedUsername] = useState<string | null>(
 		null,
 	)
@@ -176,7 +171,7 @@ export function LoginPage({
 		const username =
 			mode === 'signup' ? String(formData.get('username') ?? '').trim() : ''
 		const rememberMe = mode === 'login' && formData.get('rememberMe') === 'on'
-		const whatsNewEmailOptIn = formData.get('whatsNewEmailOptIn') === 'on'
+		const marketingEmailOptIn = formData.get('marketingEmailOptIn') === 'on'
 		const protection = readPublicFormProtection(formData, form)
 
 		const clientValidation = validateAuthFormFields({
@@ -186,7 +181,6 @@ export function LoginPage({
 			username,
 		})
 		if (clientValidation) {
-			if (clientValidation.field === 'username') usernameTouched.current = true
 			sendFormEvent({
 				type: 'VALIDATION_ERROR',
 				data: { message: clientValidation.message },
@@ -215,7 +209,7 @@ export function LoginPage({
 				sendFormEvent({
 					type: 'CONFIRM_USERNAME',
 					data: {
-						message: handlePermanenceConfirmMessage(username.toLowerCase()),
+						message: signupConfirmSubmitAgainMessage,
 					},
 				})
 				return
@@ -243,7 +237,7 @@ export function LoginPage({
 					...(mode === 'signup'
 						? {
 								username,
-								whatsNewEmailOptIn,
+								marketingEmailOptIn,
 								redirectTo: redirectTo,
 							}
 						: {}),
@@ -267,6 +261,7 @@ export function LoginPage({
 					const destination = resolvePasswordAuthRedirect({
 						mode,
 						requiresTwoFactor: payload?.requiresTwoFactor === true,
+						accountRestoreRequired: payload?.accountRestoreRequired === true,
 						emailVerificationRequired:
 							payload?.emailVerificationRequired === true,
 						redirectTo: redirectTo,
@@ -283,6 +278,7 @@ export function LoginPage({
 					resolvePasswordAuthRedirect({
 						mode,
 						requiresTwoFactor: payload?.requiresTwoFactor === true,
+						accountRestoreRequired: payload?.accountRestoreRequired === true,
 						emailVerificationRequired:
 							payload?.emailVerificationRequired === true,
 						redirectTo: redirectTo,
@@ -380,6 +376,8 @@ export function LoginPage({
 				resolvePasswordAuthRedirect({
 					mode: 'login',
 					requiresTwoFactor: verificationPayload.requiresTwoFactor === true,
+					accountRestoreRequired:
+						verificationPayload.accountRestoreRequired === true,
 					redirectTo: redirectTo,
 				}),
 			)
@@ -423,7 +421,12 @@ export function LoginPage({
 	const showSocial = authProviders.length > 0
 
 	return (
-		<AuthLayout ref={trackLifecycle} title={title} description={description}>
+		<AuthLayout
+			ref={trackLifecycle}
+			title={title}
+			description={description}
+			visitor={isSignup ? 'new' : 'returning'}
+		>
 			{oauthErrorMessage ? (
 				<>
 					<p aria-live="polite" data-tone="error" css={formMessageCss}>
@@ -452,17 +455,8 @@ export function LoginPage({
 					confirmedUsername !== null &&
 					confirmedUsername === signupUsername.trim().toLowerCase()
 				}
-				onSignupEmailInput={(value) => {
-					setSignupEmail(value)
-					if (!usernameTouched.current) {
-						const local = value.split('@')[0] ?? ''
-						const suggestion = suggestHandle(local) ?? ''
-						setSignupUsername(suggestion)
-						setConfirmedUsername(null)
-					}
-				}}
+				onSignupEmailInput={setSignupEmail}
 				onSignupUsernameInput={(value) => {
-					usernameTouched.current = true
 					setSignupUsername(value)
 					setConfirmedUsername(null)
 					// Format errors stay in UsernameChoiceField; keep the form
@@ -576,7 +570,7 @@ function isSignupMode(mode: 'login' | 'signup') {
 const authDividerCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
-	gap: '0.9rem',
+	gap: spacing.md,
 	color: colors.textMuted,
 	fontSize: '0.88rem',
 	'&::before': {
@@ -597,7 +591,7 @@ const authOauthCss: CSSObject = {
 	display: 'flex',
 	justifyContent: 'center',
 	flexWrap: 'wrap' as const,
-	gap: '0.7rem',
+	gap: spacing.sm,
 }
 
 const oauthButtonCss: CSSObject = {
@@ -614,9 +608,9 @@ const oauthButtonCss: CSSObject = {
 
 const authFootCss: CSSObject = {
 	borderTop: `1px solid ${colors.border}`,
-	paddingTop: '1.3rem',
+	paddingTop: spacing.lg,
 	display: 'grid',
-	gap: '0.6rem',
+	gap: spacing.sm,
 	'& p': {
 		margin: 0,
 		fontSize: '0.95rem',
@@ -635,7 +629,7 @@ const authFootCss: CSSObject = {
 const authLegalCss: CSSObject = {
 	display: 'flex',
 	justifyContent: 'center',
-	gap: '1.1rem',
+	gap: spacing.md,
 	fontSize: '0.85rem',
 	'& a': {
 		color: colors.textMuted,

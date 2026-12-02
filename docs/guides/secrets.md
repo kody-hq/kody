@@ -2,22 +2,29 @@
 id: secrets
 title: Secrets
 summary:
-  How Kody lets your agent use your API keys, tokens, and private keys without
-  ever reading them: the no-secret_get rule, `{{secret:name}}` placeholders
-  resolved at the network boundary, host approval, package approval (website
-  Allow links via `resourceLock`), and expiry. Keys are one credential kind; the
-  Credentials guide covers every kind. Load this when someone asks whether the
-  agent can see a key.
+  How agents use stored API keys, tokens, and private keys through
+  `{{secret:name}}` placeholders: what the API returns, what echo redaction
+  masks, and how host approval, package approval, and expiry work. The
+  Credentials guide covers all credential kinds.
 category: platform
 ---
 
 # Secrets
 
-A secret is a credential stored on your Kody account — an API key, a personal
-access token, a webhook signing secret, a private key. Your agent can write code
-that uses a secret. It can never read one — including via `packageSecrets.get`,
-which returns only an opaque `{{secret:…}}` placeholder for platform use sites
-(fetch, `secretHeaders`, `secretJwtSign`) to resolve.
+A secret is a credential stored on your Kody account, such as an API key, token,
+or private key. A successful
+[`packageSecrets.get` call](../../packages/worker/src/credentials/package-secret-get-never-returns-value.node.test.ts)
+returns an opaque `{{secret:…}}` placeholder, not the stored value. Secret-aware
+operations such as `fetch`, `secretHeaders`, and `secretJwtSign` resolve the
+placeholder.
+
+If a remote service echoes a value the gateway filled,
+[echo redaction](../../packages/worker/src/mcp/secrets/echo-redaction.node.test.ts)
+can redact strong values inside surrounding text. For short or repetitive values
+it redacts only standalone matches; a weak value embedded in longer text or
+returned as a JSON number in a full JSON response can remain visible. See
+[Requests with credentials](./credentials.md#requests-with-credentials) for the
+redaction rules.
 
 Watch:
 [Make your agent safe and autonomous](https://www.youtube.com/watch?v=_EJTrJFLa3g)
@@ -41,10 +48,7 @@ metadata and an `approval_url` for the owner to click; it does not apply the
 grant. External vaults use [custom secret providers](./secret-providers.md)
 (`secretProvider*` capabilities and `{{secret/<provider>:<ref>}}` placeholders).
 
-This is why you can hand an agent a job that needs your GitHub token without the
-token ever entering the prompt, the transcript, or the model provider's logs.
-The same is true for every agent connected to the account: the secret is shared;
-the value is shared with none of them.
+Give the agent the secret's name rather than pasting its value into a prompt.
 
 ## How code uses a secret
 
@@ -184,7 +188,9 @@ Providers do not always offer the scope you want. Gmail has a send scope and no
 drafts-only scope. When the token can do more than the job should, publish the
 narrow behavior as a package, lock the package, and lock the integration to it.
 After that, `execute` cannot borrow the token and a later publish cannot quietly
-add a send path. See [Gmail drafts without send](./locked-gmail-drafts.md) and
+add a send path. Push changes to a branch and open a merge request for the owner
+to merge on the website. See
+[Gmail drafts without send](./locked-gmail-drafts.md) and
 [Lock an MCP server to a package](./locked-mcp-server.md) for the same pattern
 on connected tool servers.
 
@@ -228,7 +234,9 @@ old name and fail until you update them. The `credentialUpdate` response returns
 `rename.known_references` for the settings Kody stores by name (webhook
 verification secrets, secret provider door keys). Kody does not index package or
 execute source, so search your packages for the old name too. Send `name` on its
-own call, not with `provider`, `inject`, or `placement`.
+own call, not with `provider`, `inject`, or `placement`. OAuth connections and
+MCP servers rename the same way; see
+[Renaming a credential](./credentials.md#renaming-a-credential).
 
 ## Where to go next
 

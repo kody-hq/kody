@@ -1,4 +1,5 @@
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { liveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
 
@@ -94,15 +95,6 @@ const alwaysAdditiveColumns: Record<string, UsersColumnDefinition> = {
 	first_job_at: { create: 'TEXT' },
 	mcp_client_name: { create: 'TEXT' },
 	last_active_at: { create: 'TEXT' },
-	whats_new_email_opt_in: {
-		create:
-			'INTEGER NOT NULL DEFAULT 0 CHECK (whats_new_email_opt_in IN (0, 1))',
-	},
-	whats_new_email_opt_in_updated_at: { create: 'TEXT' },
-	whats_new_email_opt_in_source: {
-		create:
-			"TEXT CHECK (whats_new_email_opt_in_source IN ('signup', 'settings', 'email_link', 'admin'))",
-	},
 	experiments_opt_in: {
 		create: `INTEGER NOT NULL DEFAULT 0 CHECK (experiments_opt_in IN (0, 1))`,
 		alter: `INTEGER NOT NULL DEFAULT 0`,
@@ -125,6 +117,12 @@ const optionalColumns: Record<UsersTestSchemaColumn, UsersColumnDefinition> = {
 		alter: `TEXT NOT NULL DEFAULT 'public'`,
 	},
 	onboarding_checklist_dismissed_at: { create: 'TEXT' },
+}
+
+export function isDuplicateColumnError(error: unknown) {
+	return /duplicate column name/i.test(
+		error instanceof Error ? error.message : String(error),
+	)
 }
 
 export async function ensureUsersTestSchema(input: {
@@ -156,8 +154,9 @@ export async function ensureUsersTestSchema(input: {
 					`ALTER TABLE users ADD COLUMN ${name} ${definition.alter ?? definition.create}`,
 				)
 				.run()
-		} catch {
+		} catch (error) {
 			// The column already exists (fresh CREATE above, or a prior suite).
+			if (!isDuplicateColumnError(error)) throw error
 		}
 	}
 
@@ -168,7 +167,8 @@ export async function ensureUsersTestSchema(input: {
 				 ON users(stable_user_id) WHERE ${liveDeletedAtSql()}`,
 			)
 			.run()
-	} catch {
+	} catch (error) {
+		reportHandledError('ensure-users-test-schema-stable-user-id-index', error)
 		// Index already exists, or a partial legacy index remains from an
 		// earlier suite sharing this database.
 		// Permanent: stored data or clients from before this change still exist.
@@ -184,7 +184,8 @@ export async function ensureUsersTestSchema(input: {
 				   AND length(trim(personal_org_id)) > 0`,
 			)
 			.run()
-	} catch {
+	} catch (error) {
+		reportHandledError('ensure-users-test-schema-personal-org-id-index', error)
 		// Index already exists on a suite that shares this database.
 	}
 	await ensureCreditWalletsTestTable(input.db)

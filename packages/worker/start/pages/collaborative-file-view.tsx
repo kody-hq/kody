@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { stackCss } from '../components/layout.tsx'
+import { appHotkeys } from '../commands/hotkeys.ts'
 import {
 	lazy,
 	Suspense,
@@ -21,6 +23,8 @@ import * as Y from 'yjs'
 import { ContextMenuSurface } from '../components/context-menu-surface.tsx'
 import { Popover } from '@base-ui/react/popover'
 import { renderIcon } from '../components/icon.tsx'
+import { Button } from '../components/button.tsx'
+import { getButtonCss } from '#universal/styles/style-primitives.ts'
 import {
 	overlayPopupCss,
 	overlayPositionerCss,
@@ -42,7 +46,7 @@ import {
 	type CommentCommand,
 } from '#universal/file-collaboration.ts'
 import type { FileMetadata } from '#universal/files.ts'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { fileAssetUrl } from '#universal/file-assets.ts'
 import { fileViewerKind } from '#universal/file-viewers.ts'
@@ -52,28 +56,20 @@ import { workspaceProse } from './workspace-prose.ts'
 const FileStorageSettings = lazy(() => import('./file-storage-settings.tsx'))
 const commentsSlideMs = 220
 
-const control = {
+const avatarButtonCss = {
+	position: 'relative',
+	display: 'inline-flex',
+	padding: 0,
 	border: 0,
-	borderRadius: 5,
+	borderRadius: '50%',
 	background: 'transparent',
-	color: colors.textMuted,
 	cursor: 'pointer',
-	font: 'inherit',
-	lineHeight: 1.5,
-	boxShadow: 'none',
-	'&:hover': { background: colors.surface, color: colors.text },
 	'&:focus-visible': {
 		outline: `2px solid ${colors.primary}`,
 		outlineOffset: 2,
 	},
-	'&:disabled': { opacity: 0.4, cursor: 'default' },
-	padding: '4px 7px',
-	minHeight: 28,
-	fontSize: typography.fontSize.xs,
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: 6,
-}
+} as const
+const ghostXsCss = getButtonCss({ variant: 'ghost', size: 'xs' })
 const time = (value: number) => {
 	const minutes = Math.max(0, Math.floor((Date.now() - value) / 60000))
 	return minutes < 1
@@ -186,7 +182,7 @@ function CollaborationView({
 		})
 	}
 	useHotkey(
-		'Escape',
+		appHotkeys['comments.close'],
 		(event) => {
 			if (
 				event.target instanceof Element &&
@@ -205,11 +201,10 @@ function CollaborationView({
 			ignoreInputs: false,
 			ignoreDefaultPrevented: true,
 			preventDefault: false,
-			meta: { name: 'Close comments and return to document' },
 		},
 	)
 	useHotkey(
-		'Escape',
+		appHotkeys['comments.close'],
 		(event) => {
 			if (
 				event.target instanceof Element &&
@@ -530,7 +525,7 @@ function CollaborationView({
 			css={{
 				display: 'flex',
 				alignItems: 'center',
-				gap: 7,
+				gap: spacing.sm,
 				position: 'relative',
 			}}
 		>
@@ -538,11 +533,12 @@ function CollaborationView({
 				const canJump = participantCanJump(p.id)
 				const label = `${p.actor.name}, ${isActive(p.id) ? (p.actor.kind === 'agent' ? 'working now' : 'here now') : time(p.lastSeen)}`
 				return (
+					// oxlint-disable-next-line kody-custom/prefer-shared-button -- presence avatar chip
 					<button
 						key={p.id}
 						aria-label={canJump ? `Jump to ${label}` : label}
 						title={canJump ? `Jump to ${p.actor.name}` : label}
-						css={{ ...control, padding: 0, position: 'relative' }}
+						css={avatarButtonCss}
 						onClick={() => {
 							if (canJump && jumpToParticipant(p.id)) setPeople(false)
 							else setPeople(!people)
@@ -581,15 +577,17 @@ function CollaborationView({
 				)
 			})}
 			{actors.length > 0 && (
-				<button
-					css={control}
+				<Button
+					variant="ghost"
+					size="xs"
+
 					aria-label="People and agents"
 					aria-expanded={people}
 					title="People and agents"
 					onClick={() => setPeople(!people)}
 				>
 					{actors.length > 4 ? `+${actors.length - 4}` : '⋯'}
-				</button>
+				</Button>
 			)}
 			<span
 				role="status"
@@ -597,7 +595,7 @@ function CollaborationView({
 			>
 				{state.message ? (
 					<Popover.Root>
-						<Popover.Trigger css={{ ...control, color: colors.danger }}>
+						<Popover.Trigger css={[ghostXsCss, { color: colors.danger }]}>
 							{renderIcon('warning-triangle', { size: '1rem' })}
 							{state.status === 'forbidden' ? 'Access changed' : 'Sync failed'}
 						</Popover.Trigger>
@@ -609,24 +607,37 @@ function CollaborationView({
 							>
 								<Popover.Popup
 									aria-label="File sync details"
-									css={{ ...overlayPopupCss, width: 320, padding: 12 }}
+									css={{
+										...overlayPopupCss,
+										...stackCss('sm'),
+										width: 320,
+										padding: spacing.md,
+									}}
 								>
-									<p css={{ margin: '0 0 8px' }}>{state.message}</p>
-									<div css={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-										<button css={control} onClick={() => client.retry()}>
+									<p css={{ margin: 0 }}>{state.message}</p>
+									<div
+										css={{ display: 'flex', flexWrap: 'wrap', gap: spacing.xs }}
+									>
+										<Button
+											variant="ghost"
+											size="xs"
+											onClick={() => client.retry()}
+										>
 											Retry sync
-										</button>
+										</Button>
 										{props.canManageStorage &&
 											/storage|allowance|checkpoint/i.test(state.message) && (
 												<Popover.Close
-													css={control}
+													css={ghostXsCss}
 													onClick={() => setStorageOpen(true)}
 												>
 													Storage settings
 												</Popover.Close>
 											)}
-										<button
-											css={control}
+										<Button
+											variant="ghost"
+											size="xs"
+
 											onClick={() => {
 												const url = URL.createObjectURL(
 													new Blob([content], { type: 'text/plain' }),
@@ -639,7 +650,7 @@ function CollaborationView({
 											}}
 										>
 											Download draft
-										</button>
+										</Button>
 									</div>
 								</Popover.Popup>
 							</Popover.Positioner>
@@ -649,8 +660,10 @@ function CollaborationView({
 					syncStatusLabel
 				)}
 			</span>
-			<button
-				css={control}
+			<Button
+				variant="ghost"
+				size="xs"
+
 				onClick={(event) => {
 					if (open) closeComments()
 					else {
@@ -665,7 +678,7 @@ function CollaborationView({
 			>
 				<CommentIcon />
 				{threads.filter((t) => !t.resolvedAt).length || null}
-			</button>
+			</Button>
 			{people && (
 				<div
 					css={{
@@ -673,8 +686,9 @@ function CollaborationView({
 						top: '100%',
 						right: 0,
 						zIndex: 40,
+						...stackCss('sm'),
 						width: 260,
-						padding: 12,
+						padding: spacing.md,
 						border: `1px solid ${colors.border}`,
 						borderRadius: 8,
 						background: colors.surface,
@@ -686,17 +700,19 @@ function CollaborationView({
 							display: 'flex',
 							justifyContent: 'space-between',
 							alignItems: 'center',
-							marginBottom: 8,
 						}}
 					>
 						<strong>People & agents</strong>
-						<button
-							css={control}
+						<Button
+							variant="ghost"
+							size="xs"
+							iconOnly
+
 							onClick={() => setPeople(false)}
 							aria-label="Close participants"
 						>
 							×
-						</button>
+						</Button>
 					</div>
 					{actors.map((p) => (
 						<div
@@ -704,8 +720,8 @@ function CollaborationView({
 							css={{
 								display: 'flex',
 								justifyContent: 'space-between',
-								gap: 8,
-								paddingBlock: 5,
+								gap: spacing.sm,
+								paddingBlock: spacing.xs,
 							}}
 						>
 							<span>
@@ -719,20 +735,25 @@ function CollaborationView({
 									</small>
 								)}
 							</span>
-							<div css={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+							<div
+								css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
+							>
 								<small css={{ color: colors.textMuted }}>
 									{isActive(p.id)
 										? (live.get(p.id)?.state ?? 'working')
 										: time(p.lastSeen)}
 								</small>
 								{participantCanJump(p.id) && (
-									<button
-										css={control}
+									<Button
+										variant="ghost"
+										size="xs"
+										iconOnly
+
 										aria-label={`Jump to ${p.actor.name}`}
 										onClick={() => jumpToParticipant(p.id)}
 									>
 										↗
-									</button>
+									</Button>
 								)}
 							</div>
 						</div>
@@ -745,9 +766,9 @@ function CollaborationView({
 		return (
 			<div role="alert">
 				{state.message}
-				<button css={control} onClick={() => client.retry()}>
+				<Button variant="ghost" size="xs" onClick={() => client.retry()}>
 					Reconnect
-				</button>
+				</Button>
 			</div>
 		)
 	const displayedContent = state.ready ? content : props.content
@@ -817,16 +838,13 @@ function CollaborationView({
 										: undefined,
 								marginInline: 'auto',
 								position: 'relative',
-								...(isImage && {
-									minHeight: 0,
-									display: 'flex',
-									flexDirection: 'column',
-								}),
+								display: 'flex',
+								flexDirection: 'column',
+								gap: spacing.md,
+								...(isImage && { minHeight: 0 }),
 							}}
 						>
-							{props.title && (
-								<div css={{ marginBottom: 24 }}>{props.title}</div>
-							)}
+							{props.title && <div>{props.title}</div>}
 							{isVideo || isAudio ? (
 								<VideoCommentPlayer
 									key={props.revisionId}
@@ -899,17 +917,14 @@ function CollaborationView({
 							)}
 							{props.mediaType === workspacePageMediaType && props.pageChildren}
 							{access?.comment && !isVideo && (
-								<button
-									css={{
-										...control,
-										marginTop: 12,
-										alignSelf: 'start',
-										flexShrink: 0,
-									}}
+								<Button
+									variant="ghost"
+									size="xs"
+									css={{ alignSelf: 'start', flexShrink: 0 }}
 									onClick={() => startComment({ kind: 'file' })}
 								>
 									<CommentIcon /> Comment
-								</button>
+								</Button>
 							)}
 						</div>
 					</ContextMenuSurface>

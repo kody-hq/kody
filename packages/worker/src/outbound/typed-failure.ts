@@ -1,4 +1,4 @@
-import { isDeadlineExceededError } from './with-deadline.ts'
+import { isDeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Typed failures for request paths. A step returns (or its edge catches) a
@@ -56,9 +56,15 @@ export function reportHandledError(label: string, error: unknown) {
 		JSON.stringify({
 			event: 'handled_error',
 			label,
-			error: error instanceof Error ? error.message : String(error),
+			error: handledErrorText(error),
 		}),
 	)
+}
+
+// JSON parse messages quote the input, which can be a credential-bearing body.
+function handledErrorText(error: unknown) {
+	if (error instanceof SyntaxError) return error.name
+	return error instanceof Error ? error.message : String(error)
 }
 
 /** `JSON.parse` as a typed result, for untrusted or optional JSON text. */

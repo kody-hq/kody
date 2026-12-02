@@ -1,3 +1,4 @@
+import { isDuplicateColumnError } from '#worker/soft-delete/test-schema.ts'
 /**
  * Minimal Teams expand tables for worker tests that start from an empty D1.
  */
@@ -40,6 +41,7 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				members_can_create_packages INTEGER NOT NULL DEFAULT 0,
 				members_can_create_credentials INTEGER NOT NULL DEFAULT 1,
 				usage_warnings_enabled INTEGER NOT NULL DEFAULT 1,
+				session_analytics TEXT NOT NULL DEFAULT 'unset',
 				created_by_user_id TEXT,
 				created_at TEXT NOT NULL,
 				updated_at TEXT NOT NULL
@@ -52,20 +54,23 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				`ALTER TABLE orgs ADD COLUMN access_epoch INTEGER NOT NULL DEFAULT 0`,
 			)
 			.run()
-	} catch {
+	} catch (error) {
 		// Column already present on fuller schemas / re-runs.
+		if (!isDuplicateColumnError(error)) throw error
 	}
 	for (const column of [
 		'members_can_create_packages INTEGER NOT NULL DEFAULT 0',
 		'members_can_create_credentials INTEGER NOT NULL DEFAULT 1',
 		'usage_warnings_enabled INTEGER NOT NULL DEFAULT 1',
+		"session_analytics TEXT NOT NULL DEFAULT 'unset'",
 		'second_agent_gift_invoice_credit_requested_at TEXT',
 		'second_agent_gift_invoice_credit_id TEXT',
 	]) {
 		try {
 			await db.prepare(`ALTER TABLE orgs ADD COLUMN ${column}`).run()
-		} catch {
+		} catch (error) {
 			// Column already present on fuller schemas / re-runs.
+			if (!isDuplicateColumnError(error)) throw error
 		}
 	}
 	try {
@@ -74,8 +79,9 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				`ALTER TABLE orgs ADD COLUMN email_outbound_delivery_paused_at TEXT`,
 			)
 			.run()
-	} catch {
+	} catch (error) {
 		// Column already present on fuller schemas / re-runs.
+		if (!isDuplicateColumnError(error)) throw error
 	}
 	try {
 		await db
@@ -83,8 +89,9 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				`ALTER TABLE orgs ADD COLUMN email_outbound_consecutive_failures INTEGER NOT NULL DEFAULT 0`,
 			)
 			.run()
-	} catch {
+	} catch (error) {
 		// Column already present on fuller schemas / re-runs.
+		if (!isDuplicateColumnError(error)) throw error
 	}
 	try {
 		await db
@@ -92,8 +99,9 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				`ALTER TABLE orgs ADD COLUMN email_outbound_failure_watermark_at TEXT`,
 			)
 			.run()
-	} catch {
+	} catch (error) {
 		// Column already present on fuller schemas / re-runs.
+		if (!isDuplicateColumnError(error)) throw error
 	}
 	await db
 		.prepare(
@@ -189,6 +197,9 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				created_by_profile_id TEXT,
 				created_at TEXT NOT NULL,
 				updated_at TEXT NOT NULL,
+				assigned_team_id TEXT,
+				package_app_id TEXT,
+				site_role TEXT,
 				CHECK (owner_kind <> 'person' OR acting_user_id IS NOT NULL),
 				CHECK ((parent_profile_id IS NULL) = (depth = 1))
 			)`,
@@ -262,8 +273,9 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 	]) {
 		try {
 			await db.prepare(statement).run()
-		} catch {
+		} catch (error) {
 			// Column already present on fuller schemas / re-runs.
+			if (!isDuplicateColumnError(error)) throw error
 		}
 	}
 	await db
@@ -401,13 +413,15 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 	await db
 		.prepare(
 			`CREATE TABLE IF NOT EXISTS billing_promo_claims (
-				user_id TEXT PRIMARY KEY NOT NULL,
+				user_id TEXT NOT NULL,
+				claim_key TEXT NOT NULL DEFAULT 'lifetime',
 				promotion_code_id TEXT NOT NULL,
 				org_id TEXT NOT NULL,
 				status TEXT NOT NULL CHECK (status IN ('reserved', 'claimed')),
 				checkout_session_id TEXT,
 				reserved_at TEXT NOT NULL,
-				claimed_at TEXT
+				claimed_at TEXT,
+				PRIMARY KEY (user_id, claim_key)
 			)`,
 		)
 		.run()

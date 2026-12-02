@@ -19,18 +19,7 @@ import { secretListCapability } from './secret-list.ts'
 const mockModule = vi.hoisted(() => ({
 	getSavedPackageById: vi.fn(),
 	getCommunityForkByForkedPackageId: vi.fn(),
-	safetyWindowActive: vi.fn(async () => false),
 }))
-
-vi.mock(
-	'#worker/credentials/allowed-packages-safety-window.ts',
-	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('#worker/credentials/allowed-packages-safety-window.ts')
-		>()),
-		isAllowedPackagesSafetyWindowActive: () => mockModule.safetyWindowActive(),
-	}),
-)
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageById: (...args: Array<unknown>) =>
@@ -401,19 +390,6 @@ test('secretList hides user secrets whose non-empty list excludes even an implic
 		'BraveSearch',
 		'GrantedSearch',
 		'packageToken',
-	])
-
-	// Safety window: nothing is refused while it is open, so every locked
-	// secret stays listed.
-	mockModule.safetyWindowActive.mockResolvedValueOnce(true)
-	mockModule.getSavedPackageById.mockResolvedValue(pkg)
-	mockModule.getCommunityForkByForkedPackageId.mockResolvedValueOnce(null)
-	expect(await names()).toEqual([
-		'BraveSearch',
-		'GrantedSearch',
-		'packageToken',
-		'LockedSearch',
-		'LockedNewSearch',
 	])
 	mockModule.getSavedPackageById.mockReset()
 	listSecretsSpy.mockRestore()

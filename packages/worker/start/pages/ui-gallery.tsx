@@ -9,8 +9,10 @@ import {
 	DialogActions,
 	type DialogProps,
 } from '../components/dialog.tsx'
+import { Combobox, type ComboboxOption } from '../components/combobox.tsx'
 import { Field } from '../components/field.tsx'
 import { HandleSuggestion } from '../components/handle-suggestion.tsx'
+import { Inline, Section, Stack, Toolbar } from '../components/layout.tsx'
 import {
 	Input,
 	InputAddon,
@@ -29,17 +31,63 @@ import {
 	MenuSeparator,
 	MenuTrigger,
 } from '../components/menu.tsx'
+import {
+	PackageSecurityAuditReport,
+	PublicPackageSecurityAuditSection,
+} from '../components/package-security-audit-report.tsx'
 import { Table } from '../components/table.tsx'
 import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
 import { TextLink } from '../components/text-link.tsx'
+import {
+	PackageAppHandoffDialog,
+	PackageAppInstallDialog,
+} from '../components/package-app-install.tsx'
 import { Tooltip } from '../components/tooltip.tsx'
 import { AccountSectionTabs } from './account-section-tabs.tsx'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import {
+	gradePackageSecurityAuditCriteria,
+	packageSecurityAuditCriterionIds,
+	packageSecurityAuditRubricVersion,
+	type PackageSecurityAuditDetailView,
+} from '#universal/package-security-audit-rubric.ts'
 import {
 	visuallyHiddenCss,
 	type ButtonSize,
 	type ButtonVariant,
 } from '#universal/styles/style-primitives.ts'
+
+const galleryAudit: PackageSecurityAuditDetailView = {
+	verdict: 'fix_first',
+	publishedCommit: '34f338c19f91c698c3a28edd2992e0ab87dcb4e0',
+	rubricVersion: packageSecurityAuditRubricVersion,
+	criteria: gradePackageSecurityAuditCriteria(
+		packageSecurityAuditCriterionIds.map((id) =>
+			id === 'hosts'
+				? {
+						id,
+						grade: 'fail',
+						evidence: 'src/sync.ts:42',
+						fix: 'Allowlist api.usefathom.com before fetching.',
+					}
+				: id === 'resource-abuse'
+					? { id, grade: 'not_checked', note: 'No job config in this version.' }
+					: { id, grade: id === 'prior-diff' ? 'not_applicable' : 'pass' },
+		),
+	),
+	metadata: {
+		publishedCommit: '34f338c19f91c698c3a28edd2992e0ab87dcb4e0',
+		packageVersion: '1.4.0',
+		model: 'claude-opus-4',
+		harnessName: 'Cursor',
+		harnessVersion: '2.1.0',
+		sourceCoverage: 'full_source',
+		reviewerActor: 'agent',
+		requestSource: 'mcp',
+		startedAt: '2026-11-29T20:00:00.000Z',
+		recordedAt: '2026-11-29T20:12:00.000Z',
+	},
+}
 
 const variants: ButtonVariant[] = ['primary', 'secondary', 'ghost', 'danger']
 const sizes: ButtonSize[] = ['xs', 'sm', 'md', 'lg']
@@ -88,6 +136,56 @@ const uiGallerySections: ReadonlyArray<{
 					</Button>
 				</GalleryRow>
 			</>
+		),
+	},
+	{
+		id: 'layout',
+		title: 'Stack, Inline, Section, Toolbar',
+		render: () => (
+			<Stack gap="lg">
+				<GalleryRow label="Stack gap md">
+					<Stack>
+						<p css={{ margin: 0 }}>First sibling</p>
+						<p css={{ margin: 0 }}>Second sibling</p>
+					</Stack>
+				</GalleryRow>
+				<GalleryRow label="Inline">
+					<Inline>
+						<Button type="button">Save</Button>
+						<Button type="button" variant="secondary">
+							Cancel
+						</Button>
+					</Inline>
+				</GalleryRow>
+				<Section
+					title="Visitors"
+					description="A titled block inside a panel."
+					actions={
+						<Button type="button" size="sm" variant="secondary">
+							Export
+						</Button>
+					}
+				>
+					<Toolbar
+						search={
+							<Field label="Search visitors">
+								<Input type="search" placeholder="Search usernames" />
+							</Field>
+						}
+						controls={
+							<>
+								<Button type="button" aria-pressed>
+									Sort by credits
+								</Button>
+								<Button type="button" variant="secondary" aria-pressed={false}>
+									Sort by username
+								</Button>
+							</>
+						}
+						count="Showing 2 of 2 visitors"
+					/>
+				</Section>
+			</Stack>
 		),
 	},
 	{
@@ -182,6 +280,11 @@ const uiGallerySections: ReadonlyArray<{
 		render: () => <ChoiceControlsDemo />,
 	},
 	{
+		id: 'combobox',
+		title: 'Combobox',
+		render: () => <ComboboxDemo />,
+	},
+	{
 		id: 'dialog',
 		title: 'Dialog',
 		render: () => (
@@ -219,6 +322,11 @@ const uiGallerySections: ReadonlyArray<{
 				</DialogDemo>
 			</GalleryRow>
 		),
+	},
+	{
+		id: 'install-app',
+		title: 'Install package app',
+		render: () => <InstallAppDemo />,
 	},
 	{
 		id: 'menu',
@@ -317,6 +425,31 @@ const uiGallerySections: ReadonlyArray<{
 					</Badge>
 				))}
 			</GalleryRow>
+		),
+	},
+	{
+		id: 'security-audit',
+		title: 'Security audit report',
+		render: () => (
+			<>
+				<GalleryRow label="approval page">
+					<div css={{ width: '100%' }}>
+						<PackageSecurityAuditReport audit={galleryAudit} detail />
+					</div>
+				</GalleryRow>
+				<GalleryRow label="public package page">
+					<div css={{ width: '100%' }}>
+						<PublicPackageSecurityAuditSection audit={galleryAudit} />
+					</div>
+				</GalleryRow>
+				<GalleryRow label="before the rubric">
+					<div css={{ width: '100%' }}>
+						<PackageSecurityAuditReport
+							audit={{ ...galleryAudit, rubricVersion: null, criteria: null }}
+						/>
+					</div>
+				</GalleryRow>
+			</>
 		),
 	},
 	{
@@ -430,6 +563,55 @@ function MenuDemo() {
 	)
 }
 
+const galleryInstallApps = {
+	install: () => new Promise<void>((resolve) => setTimeout(resolve, 600)),
+}
+
+const galleryInstallTarget = {
+	owner: 'kody',
+	packageName: 'weather',
+	name: 'Weather',
+	appOrigin: 'https://weather--kody.kody.run',
+	iconUrl: null,
+}
+
+function InstallAppDemo() {
+	const [open, setOpen] = useState(false)
+	const [handoff, setHandoff] = useState(false)
+	return (
+		<>
+			<GalleryRow label="browser handoff">
+				<Button
+					type="button"
+					variant="secondary"
+					onClick={() => setHandoff(true)}
+				>
+					Install Weather from a browser
+				</Button>
+				{handoff ? (
+					<PackageAppHandoffDialog
+						install={galleryInstallTarget}
+						onClose={() => setHandoff(false)}
+					/>
+				) : null}
+			</GalleryRow>
+			<GalleryRow label="dialog">
+				<Button type="button" variant="secondary" onClick={() => setOpen(true)}>
+					Install Weather
+				</Button>
+				{open ? (
+					<PackageAppInstallDialog
+						apps={galleryInstallApps}
+						install={galleryInstallTarget}
+						openHref="/@kody/packages/weather/open"
+						onClose={() => setOpen(false)}
+					/>
+				) : null}
+			</GalleryRow>
+		</>
+	)
+}
+
 type DialogDemoProps = Omit<DialogProps, 'open' | 'onClose' | 'children'> & {
 	trigger: string
 	confirm?: string
@@ -460,6 +642,37 @@ function DialogDemo({ trigger, confirm, children, ...props }: DialogDemoProps) {
 				</DialogActions>
 			</Dialog>
 		</>
+	)
+}
+
+const comboboxPeople: Array<ComboboxOption> = [
+	{ id: 'jane', label: 'Jane', keywords: ['jane@acme.example'] },
+	{ id: 'sam', label: 'Sam', keywords: ['sam@acme.example'] },
+	{ id: 'platform', label: 'Platform team' },
+]
+
+function ComboboxDemo() {
+	const [value, setValue] = useState('')
+	const [typed, setTyped] = useState('')
+	const invite = typed.includes('@')
+		? [{ id: `invite:${typed}`, label: `Invite ${typed}` }]
+		: []
+	return (
+		<GalleryRow label="searchable">
+			<div css={{ minWidth: '18rem' }}>
+				<Combobox
+					id="gallery-combobox"
+					label="Add people"
+					placeholder="Name, team, or email"
+					value={value}
+					options={[...comboboxPeople, ...invite]}
+					onChange={setValue}
+					onInputValueChange={(next, reason) => {
+						if (reason === 'input-change') setTyped(next)
+					}}
+				/>
+			</div>
+		</GalleryRow>
 	)
 }
 
@@ -533,6 +746,11 @@ function ChoiceControlsDemo() {
 					checked
 					onCheckedChange={() => {}}
 					disabled
+				/>
+				<Switch
+					aria-label="Some on"
+					checked="mixed"
+					onCheckedChange={() => {}}
 				/>
 			</GalleryRow>
 		</>

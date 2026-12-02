@@ -1,10 +1,14 @@
+import type { PackageSecurityAuditVerdict } from './package-security-audit-rubric.ts'
+
 /**
  * Approval bundles (`/@:orgSlug/-/approvals/:bundleId`): one page an agent
  * prefills with pending approvals across packages. The person reviews each
  * item and approves all of them at once, or approves or denies each one.
- * Agents only create bundles (`approvalBundleCreate`); nothing here approves.
- * Shapes are shared by the page, its JSON API, and the MCP capabilities.
- * Nothing here carries a credential value.
+ * A live credential proposal id at the same path redirects to its package's
+ * approve-credentials page. Agents only create bundles
+ * (`approvalBundleCreate`); nothing here approves. Shapes are shared by the
+ * page, its Start server functions, and the MCP capabilities. Nothing here
+ * carries a credential value.
  */
 
 export const approvalItemTypes = [
@@ -116,7 +120,7 @@ export type ApprovalItemSecurityAudit =
 	| { status: 'not_audited' }
 	| {
 			status: 'audited'
-			verdict: 'pass' | 'concerns'
+			verdict: PackageSecurityAuditVerdict
 			auditor: string
 			recordedAt: string
 	  }
@@ -175,9 +179,21 @@ export type ApprovalBundleView = {
 	groups: Array<ApprovalBundlePackageGroup>
 }
 
+/**
+ * `unavailable`: the id is no bundle or live proposal this viewer can act on
+ * in the org (someone else's, already decided, or never existed).
+ */
 export type ApprovalBundleLoaderData =
 	| { ok: true; view: ApprovalBundleView }
-	| { ok: false; reason: 'not-found' | 'expired' }
+	| { ok: false; reason: 'unavailable' | 'expired' }
+
+/**
+ * What an approval link id opens: a bundle, or a live credential proposal the
+ * viewer may decide, reviewed on its package's approve-credentials page.
+ */
+export type ApprovalLinkView =
+	| ApprovalBundleLoaderData
+	| { ok: false; reason: 'proposal'; href: string }
 
 export type ApprovalBundleDecisionRequest = {
 	action: 'approve' | 'deny'
@@ -189,7 +205,7 @@ export type ApprovalBundleDecisionResponse =
 	| { ok: true; item: ApprovalItemView }
 	| { ok: false; error: string; item: ApprovalItemView | null }
 
-/** Approve all runs at most this many packages at once. */
+/** Approve all runs at most this many independent package groups at once. */
 export const approvalBundleApproveConcurrency = 4
 
 /** What one Approve all request reports as each item starts and finishes. */
@@ -237,7 +253,7 @@ export function approvalItemsReadyToApprove(
 export function approvalItemStatusLabel(status: ApprovalItemStatus) {
 	switch (status) {
 		case 'pending':
-			return 'Waiting for you'
+			return 'Waiting'
 		case 'approved':
 			return 'Approved'
 		case 'denied':
@@ -259,7 +275,7 @@ export function approveAllLabel(ready: number, waiting: number = ready) {
 			? 'Nothing left to approve'
 			: 'Nothing here can be approved yet'
 	}
-	return ready === 1 ? 'Approve 1 change' : `Approve all ${ready} changes`
+	return ready === 1 ? 'Approve 1 change' : `Approve all ${ready}`
 }
 
 export function approvingAllLabel(total: number) {

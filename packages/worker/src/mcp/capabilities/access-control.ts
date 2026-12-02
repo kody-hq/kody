@@ -40,6 +40,7 @@ import {
 	transientDatabaseUnavailableMessage,
 } from '#worker/d1-retry.ts'
 import { reportInfraHiccup } from '#worker/infra-hiccup-sentry.ts'
+import { deferWork } from '#worker/deferred-work.ts'
 
 type CapabilityAccessRequirement = Pick<
 	Capability | CapabilitySpec,
@@ -263,12 +264,14 @@ export function callerFeatureFlagEvaluationError(cause: unknown): Error {
 	if (!isRetryableD1StorageUnavailabilityError(cause)) {
 		return new Error('Feature flag evaluation failed', { cause })
 	}
-	void reportInfraHiccup({
-		kind: 'd1_transient',
-		operation: 'mcp_execute_feature_flags',
-		attempts: readD1RetryAttempts(cause),
-		errorClass: classifyRetryableD1Error(cause) ?? 'unknown',
-	})
+	deferWork('mcp-execute-feature-flag-hiccup-report-failed', () =>
+		reportInfraHiccup({
+			kind: 'd1_transient',
+			operation: 'mcp_execute_feature_flags',
+			attempts: readD1RetryAttempts(cause),
+			errorClass: classifyRetryableD1Error(cause) ?? 'unknown',
+		}),
+	)
 	return new Error(transientDatabaseUnavailableMessage, { cause })
 }
 
@@ -311,8 +314,9 @@ export async function resolveCallerFeatureFlags(
  *
  * Enablement-backed runs (job, webhook, subscription, email) always defer:
  * the MCP user is the org's identity (`roles: ['user']`) and is not trusted
- * for site-admin. Package-app and unattended runs still fail closed on
- * caller roles.
+ * for site-admin. A package app acting as its profile defers too: the
+ * publisher's live role plus the profile's site-role grant gate it. Other
+ * package-app and unattended runs still fail closed on caller roles.
  *
  * Background `jobRunNow` inherits a live-person credential, so it is not a
  * non-interactive trigger, but the MCP user is still the org when the job
@@ -332,7 +336,10 @@ export function shouldDeferSiteAccessToActor(
 			case 'subscription':
 			case 'email':
 				return true
+			// An app acting as its profile defers to its publisher's live role,
+			// gated by the profile's site-role grant.
 			case 'package-app':
+				return Boolean(callerContext.profileId)
 			case 'unattended':
 				return false
 			default: {

@@ -121,11 +121,16 @@ export function applyExecutionOutcome(
 	outcome: JobExecutionOutcome,
 	overrides: Partial<JobRecord> = {},
 ): JobRecord {
-	const status: JobRunStatus = outcome.execution.ok ? 'success' : 'error'
+	const deferred = outcome.execution.ok && outcome.execution.deferred === true
+	const status: JobRunStatus | undefined = deferred
+		? job.lastRunStatus
+		: outcome.execution.ok
+			? 'success'
+			: 'error'
 	return {
 		...job,
 		updatedAt: overrides.updatedAt ?? outcome.finishedAt,
-		lastRunAt: outcome.finishedAt,
+		lastRunAt: deferred ? job.lastRunAt : outcome.finishedAt,
 		lastRunStatus: status,
 		nextRunAt: overrides.nextRunAt ?? job.nextRunAt,
 		enabled: overrides.enabled ?? job.enabled,

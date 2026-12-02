@@ -16,6 +16,10 @@ const mockModule = vi.hoisted(() => ({
 	loadCommunityDetailData: vi.fn(),
 	loadAccountPackageDetail: vi.fn(),
 	getUserSocialRowByUsername: vi.fn(),
+	reportHandledError: vi.fn(),
+	loadPublicPackageSecurityAudit: vi.fn(
+		async (..._args: Array<unknown>) => null as unknown,
+	),
 }))
 
 vi.mock('#worker/community/package-url.ts', () => ({
@@ -43,6 +47,16 @@ vi.mock('#app/account-packages-data.ts', () => ({
 vi.mock('#worker/community/profile-repo.ts', () => ({
 	getUserSocialRowByUsername: (...args: Array<unknown>) =>
 		mockModule.getUserSocialRowByUsername(...args),
+}))
+
+vi.mock('#worker/package-capabilities/security-audit-state.ts', () => ({
+	loadPublicPackageSecurityAudit: (...args: Array<unknown>) =>
+		mockModule.loadPublicPackageSecurityAudit(...args),
+}))
+
+vi.mock('#worker/outbound/typed-failure.ts', () => ({
+	reportHandledError: (...args: Array<unknown>) =>
+		mockModule.reportHandledError(...args),
 }))
 
 const { loadPackagePage } = await import('./package-page.ts')
@@ -203,6 +217,39 @@ test('loadPackagePage applies the owner / community / public visibility matrix',
 	})
 })
 
+test('owner profile lookup rejection remains observable after early handling', async () => {
+	mockModule.readAuthenticatedAppUser.mockResolvedValue(ownerUser)
+	mockModule.loadAccountPackageDetail.mockResolvedValue(ownerPackageDetail)
+	const profileError = new Error('profile lookup failed')
+	mockModule.getUserSocialRowByUsername.mockRejectedValueOnce(profileError)
+	resolvesTo('package')
+
+	await expect(load()).rejects.toThrow('profile lookup failed')
+	expect(mockModule.reportHandledError).toHaveBeenCalledWith(
+		'package-page-owner-profile',
+		profileError,
+	)
+})
+
+test('reports early owner profile failure when package detail loading rejects first', async () => {
+	mockModule.readAuthenticatedAppUser.mockResolvedValue(ownerUser)
+	mockModule.loadAccountPackageDetail.mockRejectedValueOnce(
+		new Error('package detail failed'),
+	)
+	const profileError = new Error('profile lookup failed')
+	mockModule.getUserSocialRowByUsername.mockRejectedValueOnce(profileError)
+	mockModule.reportHandledError.mockClear()
+	resolvesTo('package')
+
+	await expect(load()).rejects.toThrow('package detail failed')
+	await vi.waitFor(() => {
+		expect(mockModule.reportHandledError).toHaveBeenCalledWith(
+			'package-page-owner-profile',
+			profileError,
+		)
+	})
+})
+
 test('loadPackagePage does not send anonymous visitors to an unpublished listing rename', async () => {
 	const listingLag = {
 		listingId: 'listing-1',
@@ -260,6 +307,34 @@ test('loadPackagePage tells a signed-in non-owner they lack access to a private 
 		viewerUsername: 'guest',
 	})
 	expect(mockModule.loadAccountPackageDetail).not.toHaveBeenCalled()
+})
+
+test('loadPackagePage shows the public audit on no-access for an internet-visible package', async () => {
+	setProfileVisibility('private')
+	mockModule.loadCommunityDetailData.mockResolvedValue(null)
+	mockModule.readAuthenticatedAppUser.mockResolvedValue({
+		username: 'guest',
+		mcpUser: { userId: ownerIdFromStored('guest-1'), username: 'guest' },
+	})
+	const audit = { verdict: 'fix_first', criteria: [] }
+	mockModule.loadPublicPackageSecurityAudit.mockResolvedValueOnce(audit)
+	const savedPackage = {
+		id: 'pkg-1',
+		hidden: false,
+		isPrivate: true,
+		isInternetVisible: true,
+		name: '@owner/notes',
+	}
+	resolvesTo('package', { savedPackage })
+	expect(await load()).toMatchObject({
+		kind: 'no_access',
+		securityAudit: audit,
+	})
+	expect(mockModule.loadPublicPackageSecurityAudit).toHaveBeenCalledWith(
+		env.APP_DB,
+		savedPackage,
+	)
+	mockModule.readAuthenticatedAppUser.mockResolvedValue(null)
 })
 
 test('ownerPackageForClient strips plain-repo sourceId for guests', async () => {

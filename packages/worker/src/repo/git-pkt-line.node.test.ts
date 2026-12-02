@@ -1,10 +1,12 @@
 import { expect, test } from 'vitest'
 import {
 	buildUploadPackAdvertisement,
+	buildReceivePackRejection,
 	encodeGitFlushPkt,
 	encodeGitPktLine,
 	extractUploadPackWantOids,
 	normalizeUploadPackNegotiationResponse,
+	readReceivePackCommands,
 	rewriteUploadPackAdvertisement,
 	summarizeUploadPackRequest,
 	uploadPackWantsOnlySnapshot,
@@ -277,4 +279,135 @@ test('normalizeUploadPackNegotiationResponse leaves compliant and non-ack bodies
 			new TextEncoder().encode(encodeGitPktLine(`ACK ${commonOid}\n`)),
 		),
 	)
+})
+
+const receiveZeroOid = '0'.repeat(40)
+const receiveOldOid = '1'.repeat(40)
+const receiveNewOid = '2'.repeat(40)
+const receiveOtherOid = '3'.repeat(40)
+
+test('readReceivePackCommands accepts probe requests, shallow lines, and push commands', () => {
+	expect(readReceivePackCommands(new Uint8Array())).toEqual({
+		kind: 'ok',
+		commands: [],
+		capabilities: [],
+		commandBytes: 0,
+	})
+	expect(readReceivePackCommands(new TextEncoder().encode('0000'))).toEqual({
+		kind: 'ok',
+		commands: [],
+		capabilities: [],
+		commandBytes: 4,
+	})
+
+	const shallow =
+		encodeGitPktLine(`shallow ${receiveOldOid}\n`) +
+		encodeGitPktLine(
+			`${receiveOldOid} ${receiveNewOid} refs/heads/main\0 report-status side-band-64k\n`,
+		) +
+		encodeGitPktLine(
+			`${receiveZeroOid} ${receiveOtherOid} refs/heads/feature\n`,
+		) +
+		encodeGitPktLine(`${receiveOldOid} ${receiveZeroOid} refs/heads/gone`) +
+		encodeGitFlushPkt() +
+		'PACK...'
+	const bytes = new TextEncoder().encode(shallow)
+	const parsed = readReceivePackCommands(bytes)
+	expect(parsed).toEqual({
+		kind: 'ok',
+		commands: [
+			{
+				oldOid: receiveOldOid,
+				newOid: receiveNewOid,
+				ref: 'refs/heads/main',
+			},
+			{
+				oldOid: receiveZeroOid,
+				newOid: receiveOtherOid,
+				ref: 'refs/heads/feature',
+			},
+			{
+				oldOid: receiveOldOid,
+				newOid: receiveZeroOid,
+				ref: 'refs/heads/gone',
+			},
+		],
+		capabilities: ['report-status', 'side-band-64k'],
+		commandBytes: new TextEncoder().encode(
+			shallow.slice(0, shallow.indexOf('PACK...')),
+		).byteLength,
+	})
+	if (parsed.kind === 'ok') {
+		expect(bytes.subarray(parsed.commandBytes)).toEqual(
+			new TextEncoder().encode('PACK...'),
+		)
+	}
+})
+
+test('readReceivePackCommands rejects signed pushes and malformed framing and reports incomplete prefixes', () => {
+	expect(
+		readReceivePackCommands(
+			new TextEncoder().encode(encodeGitPktLine('push-cert\n')),
+		),
+	).toEqual({ kind: 'invalid', reason: 'push-cert is unsupported' })
+	expect(readReceivePackCommands(new TextEncoder().encode('00xz'))).toEqual({
+		kind: 'invalid',
+		reason: 'bad pkt-line length',
+	})
+	expect(readReceivePackCommands(new TextEncoder().encode('0003'))).toEqual({
+		kind: 'invalid',
+		reason: 'short pkt-line',
+	})
+	expect(
+		readReceivePackCommands(
+			new TextEncoder().encode(encodeGitPktLine('not a command\n')),
+		),
+	).toEqual({ kind: 'invalid', reason: 'malformed receive-pack command' })
+	expect(
+		readReceivePackCommands(new TextEncoder().encode('00ffpartial')),
+	).toEqual({ kind: 'incomplete' })
+	expect(
+		readReceivePackCommands(
+			new TextEncoder().encode(
+				encodeGitPktLine(`${receiveOldOid} ${receiveNewOid} refs/heads/main\n`),
+			),
+		),
+	).toEqual({ kind: 'incomplete' })
+})
+
+test('buildReceivePackRejection emits sideband guidance and plain report-status bytes', () => {
+	const command = {
+		oldOid: receiveOldOid,
+		newOid: receiveNewOid,
+		ref: 'refs/heads/main',
+	}
+	const report =
+		encodeGitPktLine('unpack ok\n') +
+		encodeGitPktLine('ng refs/heads/main main is protected\n') +
+		encodeGitFlushPkt()
+	const guidance = '`main` is protected. Push to a branch instead.'
+	const sideband =
+		encodeGitPktLine(`\x02remote: ${guidance}\n`) +
+		encodeGitPktLine(`\x01${report}`) +
+		encodeGitFlushPkt()
+	expect(
+		new TextDecoder().decode(
+			buildReceivePackRejection({
+				commands: [command],
+				capabilities: ['report-status', 'side-band-64k'],
+				reasonFor: () => 'main is protected',
+				guidance,
+			}),
+		),
+	).toBe(sideband)
+	expect(
+		new TextDecoder().decode(
+			buildReceivePackRejection({
+				commands: [command],
+				capabilities: ['report-status'],
+				reasonFor: () => 'main is protected',
+				guidance,
+			}),
+		),
+	).toBe(report)
 })

@@ -127,6 +127,22 @@ and shape details in the schemas rather than repeating them in the top-level
 capability description. Reserve the description for high-level purpose and
 behavior that the schemas do not express well.
 
+### Unknown input fields
+
+`defineCapability` checks top-level input fields against the schema. Its
+rejection names the field, suggests the closest known field (for example
+`packageId is not a parameter; did you mean package_id?`), and lists the valid
+fields. Write `inputSchema` as a plain `z.object(...)` or a
+`z.intersection(...)` of plain objects; any other schema (a union, a strict or
+loose object) decides for itself.
+
+- Read-only capabilities and every capability in the `admin` domain reject
+  unknown fields.
+- For other capabilities the rejection is date-gated: before 2026-12-14
+  (America/Denver), the handler receives the parsed input without those fields
+  and the success `mcp-event` line records their names, not values, as
+  `ignoredInputFields`. On or after that date the call is rejected.
+
 ### Role-gated capabilities
 
 Capabilities are public to the authenticated caller by default. When a
@@ -221,8 +237,8 @@ reserved transactional system sender (`kody@<apex>` by default) to arbitrary
 recipients, so the platform can answer a feedback report or a system-inbox
 message. It never touches a user mailbox, sender identity, or plan entitlement,
 and it carries its own per-sender daily cap. Mail from `kody@` sets Reply-To to
-`support@<apex>` unless `reply_to` is provided. What's New mail is
-`adminWhatsNewEmailSend` from `news@` (one recipient, its own daily counter);
+`support@<apex>` unless `reply_to` is provided. Marketing mail is
+`adminMarketingEmailSend` from `news@` (one recipient, its own daily counter);
 `adminSystemEmailSend` cannot select `news`. User mail keeps its own boundary:
 `emailSend` is notify-self (verified email destinations only) and `emailReply`
 is reply-only. `emailReply` refuses quarantined inbound mail

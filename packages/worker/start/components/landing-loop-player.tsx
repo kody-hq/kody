@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from './button.tsx'
 import { useQueryClient } from '@tanstack/react-query'
 import {
 	useCallback,
@@ -226,7 +227,9 @@ export function LandingLoopPlayer({ hosts }: { hosts?: WalkthroughHostPick }) {
 				<span className="landing-loop-toggle-slot">
 					{label ? (
 						<>
-							<button
+							<Button
+								size="sm"
+								variant="secondary"
 								type="button"
 								className="landing-loop-toggle"
 								aria-label={label}
@@ -244,8 +247,10 @@ export function LandingLoopPlayer({ hosts }: { hosts?: WalkthroughHostPick }) {
 							>
 								<span className="landing-loop-status-dot" />
 								{renderLoopToggleIcon(label)}
-							</button>
-							<button
+							</Button>
+							<Button
+								size="sm"
+								variant="secondary"
 								type="button"
 								className="landing-loop-toggle"
 								aria-label="Skip to the end"
@@ -260,7 +265,7 @@ export function LandingLoopPlayer({ hosts }: { hosts?: WalkthroughHostPick }) {
 								}}
 							>
 								{renderLoopSkipIcon()}
-							</button>
+							</Button>
 						</>
 					) : null}
 				</span>

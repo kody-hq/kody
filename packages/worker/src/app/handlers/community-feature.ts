@@ -2,7 +2,7 @@ import { z } from 'zod'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { requireUserWithRole } from '#app/permissions-server.ts'
 import { CommunityActionError } from '#worker/community/errors.ts'
@@ -42,7 +42,7 @@ export async function featureWebsiteCommunityPackage(input: {
 			listingId: listingId,
 			featured: parsed.data.featured,
 		})
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'admin',
 			action: 'community_listing_feature',

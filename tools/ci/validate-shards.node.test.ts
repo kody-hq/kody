@@ -114,9 +114,7 @@ test('macOS host commands fall back to the Intel pool only when never assigned',
 		workflow.indexOf('\n  host_commands_macos_fallback:'),
 		workflow.indexOf('\n  cli:'),
 	)
-	expect(hostCommands).toContain(
-		'os: [ubuntu-24.04, windows-latest, windows-11-arm]',
-	)
+	expect(hostCommands).toContain('os: [ubuntu-24.04, windows-latest]')
 	expect(macos).toContain('runs-on: macos-15\n')
 	expect(fallback).toContain('runs-on: macos-15-intel')
 	expect(fallback.replace(/\s+/g, ' ')).toContain(
@@ -131,6 +129,27 @@ test('macOS host commands fall back to the Intel pool only when never assigned',
 	for (const body of [hostCommands, macos, fallback]) {
 		expect(body).toContain('uses: ./.github/actions/host-commands')
 	}
+})
+
+test('Windows on Arm runs on main pushes only, outside Validate', () => {
+	const arm = readFileSync(
+		new URL('../../.github/workflows/windows-arm-main.yml', import.meta.url),
+		'utf8',
+	)
+	const triggers = arm.slice(
+		arm.indexOf('\non:'),
+		arm.indexOf('\npermissions:'),
+	)
+	expect(triggers).toContain('push:\n    branches:\n      - main')
+	expect(triggers).toContain('workflow_dispatch:')
+	expect(triggers).not.toContain('pull_request')
+	expect(arm).toContain('name: 🖥️ Host commands (windows-11-arm)')
+	expect(arm).toContain('uses: ./.github/actions/host-commands')
+	expect(arm).toContain('name: 🪟 CLI (windows-11-arm)')
+	expect(arm).toContain('uses: ./.github/actions/cli-windows')
+	expect(arm.match(/runs-on: windows-11-arm\n/g)).toHaveLength(2)
+	expect(workflow).not.toContain('windows-11-arm')
+	expect(workflow).toContain('uses: ./.github/actions/cli-windows')
 })
 
 test.each(['', 'bench / iteration-2 / '])(

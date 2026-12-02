@@ -27,6 +27,7 @@ import {
 	type PackageOwnerNoticeRecipient,
 	type PackageOwnerNoticeStatus,
 } from './owner-notice.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 /**
  * Owner email for the package app host migration: each app moves from
@@ -211,7 +212,10 @@ async function loadAppsByOwner(input: {
 		if (!scopes.has(ownerId)) {
 			scopes.set(
 				ownerId,
-				await getPackageScopeByUserId(input.db, ownerId).catch(() => null),
+				await getPackageScopeByUserId(input.db, ownerId).catch((error) => {
+					reportHandledError('load-apps-by-owner-package-scope-read', error)
+					return null
+				}),
 			)
 		}
 		const username = scopes.get(ownerId)

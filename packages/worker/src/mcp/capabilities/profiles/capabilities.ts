@@ -66,7 +66,6 @@ export const profileCreateCapability = defineDomainCapability(domain, {
 	name: 'profileCreate',
 	contextRuns: 'deny',
 	orgPermission: 'profile:manage',
-	featureFlag: 'profiles',
 	description:
 		'Create a profile: a scoped identity in this org for an agent or bot you run. It starts with a snapshot of grants (each one a subset of what you hold now), an optional expiry, and an optional parent profile to make a sub-profile (at most 5 levels). Profiles never gain access later when you or a parent do. A request running as a profile reaches only what you, the profile, and every parent allow. Share a package with a profile through packageCollaboratorSet (profile_id). Guide: guide:profiles.',
 	keywords: [...keywords, 'create profile', 'new profile'],
@@ -105,7 +104,6 @@ export const profileListCapability = defineDomainCapability(domain, {
 	name: 'profileList',
 	contextRuns: 'allow',
 	orgPermission: 'profile:manage',
-	featureFlag: 'profiles',
 	description:
 		'List your profiles in this org with their status (active, expired, revoked, or parent_inactive), parent chain, effective expiry, and grant snapshot. Owners can pass all_members to see every member’s profiles.',
 	keywords: [...keywords, 'list profiles'],
@@ -131,7 +129,6 @@ export const profileGetCapability = defineDomainCapability(domain, {
 	name: 'profileGet',
 	contextRuns: 'allow',
 	orgPermission: 'profile:manage',
-	featureFlag: 'profiles',
 	description:
 		'Read one profile: status, parent chain (root first), its own and effective expiry, and its grant snapshot.',
 	keywords: [...keywords, 'profile detail'],
@@ -148,7 +145,6 @@ export const profileUpdateCapability = defineDomainCapability(domain, {
 	name: 'profileUpdate',
 	contextRuns: 'deny',
 	orgPermission: 'profile:manage',
-	featureFlag: 'profiles',
 	description:
 		'Shorten a profile’s expiry, or set the team it is for (`team_slug`, grants nothing). Expiry only moves earlier: a later time or clearing it is refused, so create a new profile for more time. Only the person the profile acts for (or a profile above it) can change it; a profile cannot change itself, its parents, or its siblings, and Owners can only list and revoke.',
 	keywords: [...keywords, 'shorten expiry', 'update profile'],
@@ -190,7 +186,6 @@ export const profileRevokeCapability = defineDomainCapability(domain, {
 	name: 'profileRevoke',
 	contextRuns: 'deny',
 	orgPermission: 'profile:manage',
-	featureFlag: 'profiles',
 	description:
 		'Revoke a profile for good. Every sub-profile below it stops working too. Revoke cannot be undone. You can revoke your own profiles; an org Owner can revoke any profile in the org.',
 	keywords: [...keywords, 'revoke profile', 'disable profile'],

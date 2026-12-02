@@ -2,6 +2,11 @@ import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { ExecutionContextError } from '#worker/execution-contexts/errors.ts'
 import { isExecutionContextsEnabledFor } from '#worker/execution-contexts/flag.ts'
+import {
+	describeAttempts,
+	type ExecutionContextRunMetadata,
+	type RoutingAttempt,
+} from '#worker/execution-contexts/routing.ts'
 import { getChain } from '#worker/execution-contexts/store.ts'
 import {
 	assertNever,
@@ -11,7 +16,7 @@ import {
 import {
 	outboundTimeoutMs,
 	withDeadline,
-} from '#worker/outbound/with-deadline.ts'
+} from '@kody-internal/shared/with-deadline.ts'
 import { packagePublishDefinitionSchema } from '#worker/package-registry/types.ts'
 import { readArtifactFileAtCommit } from '#worker/repo/artifact-file.ts'
 import {
@@ -39,7 +44,13 @@ import { createPublishBuild, discardUnstartedPublishBuild } from './store.ts'
  * automations' `execution` setting (ADR 0086).
  */
 export type PublishRoute =
-	| { kind: 'cloud'; via: PublishRouteVia }
+	| {
+			kind: 'cloud'
+			via: PublishRouteVia
+			fellBackToCloud: boolean
+			reason: string | null
+			attempts: Array<RoutingAttempt>
+	  }
 	| {
 			kind: 'context'
 			via: Exclude<PublishRouteVia, 'flags_off'>
@@ -50,7 +61,7 @@ export type PublishRoute =
 export type PublishRouteVia = 'requested' | 'bound' | 'chain' | 'flags_off'
 
 export type PublishRouteBuildResult =
-	| { kind: 'cloud' }
+	| { kind: 'cloud'; metadata?: ExecutionContextRunMetadata | null }
 	| { kind: 'context'; buildId: string; contextName: string }
 
 export type PublishRouteDeps = {
@@ -133,22 +144,53 @@ async function routePublish(input: {
 	deps: PublishRouteDeps
 }): Promise<PublishRoute | PublishRouteFailure> {
 	const requested = input.requestedContext?.trim() || null
-	if (requested === 'cloud') return { kind: 'cloud', via: 'requested' }
+	if (requested === 'cloud') {
+		return {
+			kind: 'cloud',
+			via: 'requested',
+			fellBackToCloud: false,
+			reason: 'requested_cloud',
+			attempts: [],
+		}
+	}
 	if (!(await input.deps.flagsEnabled())) {
 		if (requested) return { kind: 'context_flags_off' }
-		return { kind: 'cloud', via: 'flags_off' }
+		return {
+			kind: 'cloud',
+			via: 'flags_off',
+			fellBackToCloud: false,
+			reason: 'flags_off',
+			attempts: [],
+		}
 	}
 	if (requested) {
 		const built = await input.deps.buildOnContext({
 			context: requested,
 			fallbackToCloud: false,
 		})
-		return built.kind === 'context'
-			? { ...built, via: 'requested' }
-			: { kind: 'cloud', via: 'requested' }
+		if (built.kind === 'context') {
+			return { ...built, via: 'requested' }
+		}
+		const attempts = built.metadata?.attempts ?? []
+		return {
+			kind: 'cloud',
+			via: 'requested',
+			fellBackToCloud: built.metadata?.fellBackToCloud ?? attempts.length > 0,
+			reason:
+				attempts.length > 0 ? describeAttempts(attempts) : 'requested_cloud',
+			attempts,
+		}
 	}
 	const bound = await input.deps.readBoundContext()
-	if (bound === 'cloud') return { kind: 'cloud', via: 'bound' }
+	if (bound === 'cloud') {
+		return {
+			kind: 'cloud',
+			via: 'bound',
+			fellBackToCloud: false,
+			reason: 'bound_cloud',
+			attempts: [],
+		}
+	}
 	if (bound) {
 		let built: PublishRouteBuildResult
 		try {
@@ -173,15 +215,30 @@ async function routePublish(input: {
 		return { ...built, via: 'bound' }
 	}
 	if (!(await input.deps.chainMayUseContexts())) {
-		return { kind: 'cloud', via: 'chain' }
+		return {
+			kind: 'cloud',
+			via: 'chain',
+			fellBackToCloud: false,
+			reason: 'no_contexts_in_chain',
+			attempts: [],
+		}
 	}
 	const built = await input.deps.buildOnContext({
 		context: null,
 		fallbackToCloud: true,
 	})
-	return built.kind === 'context'
-		? { ...built, via: 'chain' }
-		: { kind: 'cloud', via: 'chain' }
+	if (built.kind === 'context') {
+		return { ...built, via: 'chain' }
+	}
+	const attempts = built.metadata?.attempts ?? []
+	return {
+		kind: 'cloud',
+		via: 'chain',
+		fellBackToCloud: built.metadata?.fellBackToCloud ?? attempts.length > 0,
+		reason:
+			attempts.length > 0 ? describeAttempts(attempts) : 'no_contexts_in_chain',
+		attempts,
+	}
 }
 
 function errorText(error: unknown) {
@@ -304,7 +361,7 @@ export function publishRouteDeps(input: {
 					// The cloud build goes ahead; the expiry sweep drops the row.
 					reportHandledError('publish_builds.discard_unstarted', error)
 				}
-				return { kind: 'cloud' }
+				return { kind: 'cloud', metadata: dispatched.metadata }
 			}
 			if (dispatched.kind !== 'context') {
 				throw mapContextDispatchFailure(dispatched)

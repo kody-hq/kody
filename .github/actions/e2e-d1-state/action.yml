@@ -1,0 +1,64 @@
+name: 🗄️ E2E D1 state
+description: >
+  Restore the migrated e2e D1 databases, or migrate once and save them, so the
+  Playwright webServer's own migrate:e2e only confirms every migration is
+  applied instead of applying them all from scratch.
+
+inputs:
+  no_cache:
+    description: When true, skip the cache. The webServer migrates from scratch.
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    # hashFiles hashes contents only. Wrangler records migrations by filename,
+    # so a rename that keeps the SQL must still change the key.
+    - name: 🗄️ Hash e2e migration names
+      if: inputs.no_cache != 'true'
+      id: names
+      shell: bash
+      run: |
+        hash=$(ls packages/worker/migrations packages/worker/audit-migrations packages/jobs-worker/migrations | sha256sum | cut -c1-16)
+        echo "hash=$hash" >> "$GITHUB_OUTPUT"
+
+    # The key covers every input that decides the migrated schema, so a hit is
+    # the same database a fresh migrate:e2e would build. Tests never write it:
+    # the save below runs before Playwright starts.
+    - name: 🗄️ Restore migrated e2e D1
+      if: inputs.no_cache != 'true'
+      id: restore
+      uses: actions/cache/restore@v5.0.3
+      with:
+        path: .wrangler/state/e2e/v3/d1
+        key:
+          e2e-d1-${{ runner.os }}-${{ steps.names.outputs.hash }}-${{
+          hashFiles('packages/worker/migrations/**',
+          'packages/worker/audit-migrations/**',
+          'packages/jobs-worker/migrations/**',
+          'packages/worker/wrangler.jsonc',
+          'packages/jobs-worker/wrangler.jsonc', 'packages/worker/.env.example',
+          'wrangler-env.ts', 'tools/apply-local-app-migrations.ts',
+          'tools/check-stale-local-migrations.ts',
+          'tools/ci/reset-migration-bookkeeping.ts',
+          'tools/local-d1-persist.ts', 'tools/prepare-e2e-env.ts',
+          'package-lock.json') }}
+
+    # Same env the webServer pins before its migrate (tools/e2e-web-server.ts),
+    # so these are the env=test databases Vite opens.
+    - name: 🗄️ Migrate e2e D1
+      if: inputs.no_cache != 'true' && steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        CLOUDFLARE_ENV: test
+      run: |
+        node tools/prepare-e2e-env.ts
+        npm run migrate:e2e
+
+    - name: 🗄️ Save migrated e2e D1
+      if: inputs.no_cache != 'true' && steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5.0.3
+      with:
+        path: .wrangler/state/e2e/v3/d1
+        key: ${{ steps.restore.outputs.cache-primary-key }}

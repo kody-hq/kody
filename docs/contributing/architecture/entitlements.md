@@ -1,17 +1,14 @@
-### Admin organization billing and seat reporting
-
-The admin user detail page is metadata-only for billing and links administrators
-to the user's personal organization. User-targeted billing tools are deprecated
-forwarders to organization mutations. Seat synchronization records
-`billing_seat_quantity_synced` organization audit events, and
-`adminOrgSeatQuantityReport` provides an aggregate, read-only report without
-exposing organization or Stripe identifiers.
-
 # Entitlements (plans and quotas)
+
+Kody plans set resource limits for accounts and organizations. Start with the
+[plan model](#plan-model) for what a plan includes, [plan lookup](#plan-lookup)
+for how Kody chooses it, or [enforcement points](#enforcement-points) for where
+usage is checked. [Stripe billing](#billing) uses separate price configuration.
 
 ## Contents
 
 - [Plan model](#plan-model)
+- [Referral Pro credit](#referral-pro-credit)
 - [Prepaid credits](#prepaid-credits)
 - [Compute rate limits](#compute-rate-limits)
 - [UserMeter](#usermeter)
@@ -25,12 +22,6 @@ exposing organization or Stripe identifiers.
 - [Enforcement points](#enforcement-points)
 - [Billing](#billing)
 - [Related tables and coordination](#related-tables-and-coordination)
-
-Per-user plans with per-plan resource limits. This is Kody's denial-of-wallet
-protection for open signup: it bounds how many billable resources a single
-account can consume. Stripe subscription billing lives in a separate module
-(`packages/worker/src/billing/`); see [Billing](#billing) below. Limit numbers
-in `planLimits` stay independently configured from Stripe list prices.
 
 Module: `packages/worker/src/entitlements/` plus the client-safe plan registry
 at `packages/worker/universal/plans.ts`.
@@ -66,12 +57,8 @@ at `packages/worker/universal/plans.ts`.
   Standard; the overlay uses the retired Pro table without a credit wallet.
   `describeSecondAgentStandardGift` is the flag for lifecycle email /
   PackagedSingleClient. Enforcement goes through `getUserEntitlement`.
-- `referral-program.ts` (universal + worker) — uncapped referral Pro credit.
-  Share links write a last-wins one-week `kody_ref` cookie; signup persists a
-  pending `referrals` row from that cookie. `invoice.paid` grants both parties
-  one stacked month after the first qualifying paid invoice. Enforcement
-  composes the later overlay with the second-agent gift in `getUserEntitlement`;
-  Stripe is not mutated.
+- `referral-program.ts` (universal + worker) — attribution and
+  [invoice-gated referral Pro credit](#referral-pro-credit).
 
 ## Plan model
 
@@ -186,62 +173,64 @@ The onboarding loader exposes that object as `secondAgentStandardGift`.
 
 ### Referral Pro credit
 
-A referral code is a handle, and each `referrals` row records the org it credits
-in `referrer_org_id`. A personal link (`/?ref=<username>`) credits the person's
-personal org; a team org link (`/?ref=<org slug>`) credits that team org, never
-the personal account of whoever shared it. Usernames resolve first, then live
-team org slugs (they share one namespace). The referee's month always lands on
-the referee's personal org, and their personal org's first qualifying invoice is
-the one that triggers the reward.
+A qualifying paid invoice for the referee's personal org can earn that org and
+the referrer org 30 days each of retired Pro limits, without a credit wallet or
+a Stripe subscription change. See [attribution](#referral-attribution) for who
+gets credit and [reward checks](#referral-reward-checks-and-stacking) for when
+it starts.
 
-Share links add `?ref=` to any page and set a last-wins `kody_ref` cookie that
-expires after one week. A later share link overwrites the previous referrer for
-the rest of that window. Signup (password and OAuth) persists a pending
-`referrals` row from the cookie or a same-request share link. First-touch UTMs
-stay write-once and do not carry the referral code. Reward runs on
-`invoice.paid` after the referee's first qualifying paid Stripe invoice
-(`amount_paid > 0`, not a $0 trial, not a historical compute-overage invoice).
-The referrer org and the referee's personal org each receive one stacked month
-(30 days) of Pro via `orgs.referral_standard_credit_expires_at` (retired Pro
-ceilings, no credit wallet — same as the second-agent gift). There is no annual
-or lifetime cap on how many months a referrer can earn. Paid subscribers stack
-from the later of an existing credit and the current paid period end so the
-month starts after paid access rather than overlapping it. Referee invoices use
-the latest line `period.end`. A failed Stripe lookup of the referrer's
-subscription fails the webhook so Stripe can retry instead of stacking from now.
-Email-verify leaves a held row pending if that lookup fails; the referrer’s
-later `invoice.paid` retries it. Stripe subscriptions are not mutated.
+#### Referral attribution
 
-Existing accounts without an attribution can add one from **Referred by** on
-their personal `/@<slug>/-/billing` page (username, org slug, `@handle`, or
-share link; an org handle credits that org). It is write-once (the unique
-referee index; a signup attribution is never replaced), only within 72 hours of
-the account's signup (`users.created_at`), and only before the person's first
-paid Kody invoice: refused when any live org they own or bill has
-`orgs.referral_first_paid_at` or a qualifying paid Stripe invoice (a full page
-of paid invoices with none qualifying also counts). `invoice.paid` stamps that
-marker before it looks for a pending referral, and the insert re-checks the
-marker in the same statement, so an invoice paid mid-request either blocks the
-row or rewards it. The panel is hidden after the 72-hour window or once the
-person has paid so it never implies a retroactive reward. It is a referral, not
-a Stripe promo code, and earns the same month of Pro through the same reward
-path.
+Share links use `?ref=<handle>`. The
+[referral resolver](../../../packages/worker/src/entitlements/referral-program.ts)
+checks live usernames first (crediting the person's personal org), then live
+team org slugs (crediting the team org). A later link refreshes the last-wins
+one-week `kody_ref` cookie. Password and OAuth signup can use the cookie or a
+same-request share link to create a pending `referrals` row with
+`referrer_org_id`. First-touch UTMs use a separate cookie.
 
-Fraud basics before a reward: the referee's email and at least one referrer org
-owner's email verified, attribution persisted at signup or from Referred by
-within 72 hours of signup and before the first payment, no self-referral (the
-referee is not a member of the referrer org), no plus-tag / Gmail-dot email
-collapse with any referrer org member, and no shared Stripe customer. An
-unverified party holds the qualifying invoice id on the pending row; email
-verification (the referee, or any owner of the referrer org) retries the grant.
-Every `/@<slug>/-/billing` page shows that org's share link and referrer status
-to the same owners and billing admins who can open it; Referred by is personal
-billing only. A team org with no paid plan still earns the month: the Pro
-overlay lifts its Free base for every seat, and a paid team org's month starts
-after its current paid period.
+The
+[billing summary loader](../../../packages/worker/src/app/account-billing-data.ts)
+uses the billed org for the share link and referral status, and supplies
+**Referred by** state for personal billing. An existing account without
+attribution can enter a username, org slug, `@handle`, or share link within 72
+hours of signup. The
+[attribution checks](../../../packages/worker/src/entitlements/referral-program.node.test.ts)
+cover the write-once rule and rejection after a qualifying payment. The
+[implementation](../../../packages/worker/src/entitlements/referral-program.ts)
+checks the personal org and every live org where the person has an Owner or
+Billing membership. It treats Stripe's `hasMore` as paid even when the returned
+page has no qualifying invoice. The insert rechecks the paid marker, which the
+[webhook](../../../packages/worker/src/billing/stripe-webhooks.ts) stamps before
+looking for pending referrals on the paying org's personal account, if any.
 
-`getUserEntitlement` overlays Pro through the later of the second-agent gift and
-this referral credit (retired Pro table, no wallet).
+#### Referral reward checks and stacking
+
+The [invoice webhook](../../../packages/worker/src/billing/stripe-webhooks.ts)
+looks up a pending referee on the paying personal org after a qualifying
+`invoice.paid`. The
+[qualification and reward code](../../../packages/worker/src/entitlements/referral-program.ts)
+requires a paid invoice with a positive amount and excludes compute overage,
+upcoming invoices, and manual invoices without a subscription. It rejects
+referrals to the referee's own org or an org where they are a member, matching
+normalized email with a referrer org member (plus tags and Gmail dots), and
+matching non-empty Stripe customer IDs on the two orgs.
+
+A reward waits for the referee's email and at least one referrer org owner's
+email to be verified. The same reward code holds the invoice on the pending row
+and retries after verification by the referee or a referrer org owner. If the
+referrer subscription lookup fails, the webhook fails so Stripe can retry. Email
+verification leaves the row pending on lookup failure; a later `invoice.paid`
+for the referrer org also retries held rewards.
+
+For each org, credit stacks from the latest of now, that org's existing referral
+expiry, and its own paid period end. The referrer uses the latest end from its
+qualifying Kody subscriptions; the referee uses the latest line `period.end` on
+its qualifying invoice. The referrer has no annual or lifetime cap.
+`getUserEntitlement` uses the later of the second-agent gift and
+`orgs.referral_standard_credit_expires_at` to apply retired Pro limits while the
+credit is active and the org's effective base plan (manual and Stripe) is Free.
+A non-Free base plan keeps its own limits.
 
 ### `max` plan limits
 
@@ -413,18 +402,23 @@ later runs reach every candidate. CPU, Durable Object duration, RunLog rows, and
 email are not debited. Nobody is invoiced for overage. There is no
 overage-invoice ledger.
 
-**Top-ups.** `POST /account/credits/top-up.json` (Pro only) opens a one-off
-Checkout Session (`mode=payment`, `price_data`, card saved with
-`setup_future_usage=off_session`, metadata `kody_credit_top_up`). The account
-URL `/account/usage?topup=success` is an intermediate redirect. Authenticated
-requests 302 to `/@<slug>/-/usage?topup=success` with the query intact.
-Anonymous requests first redirect to `/login` and preserve the original path in
-`redirectTo`. The completion return URL is
-`/@<slug>/-/usage?topup=success&session_id=<CHECKOUT_SESSION_ID>#credits`. That
-completion redirect and the `checkout.session.completed` webhook both call
-`applyCreditTopUpFromCheckoutSession`, which credits Stripe's `amount_total`
-after verifying the signed `client_reference_id`. The unique `stripe_reference`
-makes replays no-ops. Packs are $10 / $25 / $50 or a custom $5–$500.
+**Top-ups.** The
+[`startCreditTopUp` server function](../../../packages/worker/start/server/billing-mutations.ts)
+opens a one-off Checkout Session for eligible paid Pro organizations
+(`mode=payment`, `price_data`, card saved with `setup_future_usage=off_session`,
+metadata `kody_credit_top_up`). Stripe returns directly to the organization's
+usage page at `/@<slug>/-/usage?topup=success&session_id=<CHECKOUT_SESSION_ID>`.
+On success, the completion handler redirects to
+`/@<slug>/-/usage?credits=added#credits`.
+
+The completion handler and the `checkout.session.completed` webhook both call
+[`applyCreditTopUpFromCheckoutSession`](../../../packages/worker/src/billing/credit-top-ups.ts),
+which credits Stripe's `amount_total` after verifying the signed
+`client_reference_id`. The
+[unique `stripe_reference`](../../../packages/worker/migrations/0069-prepaid-credits.sql)
+prevents a replay from crediting the wallet twice. Packs are $10 / $25 /
+$50
+or a custom $5–$500.
 
 **Auto-refill.** Off by default. Turning it on requires a threshold of at least
 $5, an amount, and a monthly cap at least that amount
@@ -443,8 +437,17 @@ auto-refilled, hit the monthly cap (once per month), and balance at or below $5
 the calling admin's, without a Stripe charge. Each grant requires a nonempty
 reason, stored as the ledger note, and writes a ledger row with
 `granted_by_user_id`, amount, recipient, time, and that note, plus an admin
-audit event. `adminOrgGet` reads the wallet and recent ledger. Leftover
-`adminCreditGrant` and `adminCreditWalletGet` still forward to the personal org.
+audit event. `adminOrgCreditGrant` takes an optional `idempotencyKey` (1 to 200
+characters after trimming). A valid retry with the same key, organization, and
+amount returns the original grant with `replayed: true` and does not repeat the
+ledger write, balance change, or organization audit event
+([idempotency test](../../../packages/worker/src/admin/org-billing-mutations.node.test.ts)).
+Keys are global: reusing one for a different organization or amount returns an
+MCP caller error
+([capability](../../../packages/worker/src/mcp/capabilities/admin/admin-org-credit-grant.ts)).
+Valid calls without a key each make a grant. `adminOrgGet` reads the wallet and
+recent ledger. The deprecated `adminCreditGrant` and `adminCreditWalletGet`
+target the personal org.
 
 **Signup welcome credits.** Every newly created person account (password signup,
 OAuth signup, admin-created) receives a one-shot house grant of
@@ -681,7 +684,11 @@ the same cold zero-init path). Account usage UI, `usageGet`, and Waiting
 every daily counter, weekly window, and storage-bytes read the snapshot needs,
 instead of one RPC per resource:
 
-- Account usage UI — `packages/worker/src/app/account-usage-data.ts`
+- [Account usage UI](../../../packages/worker/src/app/account-usage-data.ts) —
+  plan, entitlement consumption, and Credits for the selected org. The Overview
+  billing card reads a smaller subset without fetching the entitlement usage
+  snapshot. See
+  [workspace data loads](../app-performance.md#workspace-data-loads).
 - Account email usage panel — `packages/worker/src/app/account-email-data.ts`
 - `usageGet` MCP capability — plan, limits, and usage of the connection's bound
   org (`ownerIdFromCaller`), the same org execute and package-cap checks enforce
@@ -1085,7 +1092,8 @@ binds on the next counted check everywhere, with no TTL that can hide it.
   required reason; a downgrade to free is blocked when it exceeds an owner's
   two-free-organization cap.
 - `adminOrgCreditGrant` — add positive house-funded credit to one organization
-  wallet with a required reason; clawbacks are not supported.
+  wallet with a required reason and an optional `idempotencyKey` that makes
+  retries return the original grant; clawbacks are not supported.
 - `adminOrgCreditEligibilitySet` — change one organization's admin credit
   eligibility with a required reason.
 - `adminOrgCompedSeatsSet`: cap how many seats a manual plan grant covers
@@ -1189,9 +1197,9 @@ email usage) should keep calling `getUserPlan` / `getUserEntitlement` directly.
 
 ## The error shape
 
-Every enforcement point throws `EntitlementLimitError` from
-`entitlements/errors.ts` and lets it propagate unchanged. Its `details` field is
-the stable programmatic contract:
+The shared enforcement helper throws `EntitlementLimitError` from
+`entitlements/errors.ts`. Its `details` field is the stable programmatic
+contract:
 
 ```ts
 {
@@ -1203,6 +1211,9 @@ the stable programmatic contract:
 	upgradeHint: string,
 }
 ```
+
+Execution-context registration reports its cap as HTTP 429; see the
+[registration limits reference](../../use/execution-contexts.md#registration-limits).
 
 The `message` is built by `buildEntitlementLimitMessage` and is the single
 user-facing string across MCP and UI surfaces. For rate/compute limits credits
@@ -1492,59 +1503,105 @@ price id only disables purchase of that interval. `retiredStandardPriceIds` /
 and earlier) price ids to `standard` / `pro` so existing subscribers keep their
 plan; none of them is wallet-eligible.
 
-Checkout sessions are created server-side for authenticated users via
-`POST /@:orgSlug/-/billing/checkout.json` for the organization in the URL
-(Stripe Checkout Session, JSON body
-`{ plan: "pro", interval: "month" | "year", promoCode?: string }`,
-`mode=subscription`, quantity = live seats (owners, admins, and members, at
-least 1), with a signed `client_reference_id` and `metadata.kody_org_id`). Only
-`billing:write` (Owners, Admins, and Billing members) may call it;
-`/@<slug>/-/billing` redirects to the signup organization's billing page.
-Sessions enable Stripe automatic tax (`automatic_tax[enabled]`; Stripe Tax is
-active on the account and computes 0 until a registration exists) and tax-ID
-collection for business customers; when an existing `customer` is passed,
-`customer_update` address/name are `auto` so Checkout can store what tax needs.
+The billing page calls the
+[`startCheckout` server function](../../../packages/worker/start/server/billing-mutations.ts)
+with `{ orgSlug, plan: "pro", interval: "month" | "year", promoCode?: string }`.
+The function
+[requires a signed-in session](../../../packages/worker/start/server/mutation-context.ts)
+and the handler
+[checks `billing:write` for the requested organization](../../../packages/worker/src/app/handlers/org-billing.ts).
+It creates a Stripe Checkout Session with `mode=subscription`, quantity = live
+seats (owners, admins, and members, at least 1), a signed `client_reference_id`,
+and `metadata.kody_org_id`. `/account/billing` redirects to the signup
+organization's billing page. Sessions enable Stripe automatic tax
+(`automatic_tax[enabled]`; Stripe Tax is active on the account and computes 0
+until a registration exists) and tax-ID collection for business customers; when
+an existing `customer` is passed, `customer_update` address/name are `auto` so
+Checkout can store what tax needs.
 
-Sessions never set `allow_promotion_codes`. Stripe can restrict a coupon to a
-product but not a price, and monthly and annual Pro are one product, so a
-one-month code typed on Stripe's page would zero out a year. Customers type the
-code on the Kody billing page instead
-(`packages/worker/src/billing/checkout-promo.ts`): annual requests with a code
-get 400 before any Stripe call, monthly codes are looked up
-(`GET /v1/promotion_codes?code=…&active=true`), checked for expiry and
-redemptions, and attached as `discounts[0][promotion_code]`. Codes are for new
-subscriptions only; a customer with a plan-retaining subscription gets 409.
-There is no public Payment Link path — checkout requires a signed-in session so
-unauthenticated card-testing is not possible. `GET /@<slug>/-/billing/success`
-verifies `client_reference_id` before linking `orgs.stripe_customer_id`, then
-refreshes `orgs.stripe_plan` and renders a thank-you page (Discord invite;
-connect-your-agent when `needsOnboarding`). A successful `stripe_plan` write
-also best-effort re-syncs official Kody Discord Standard/Pro roles when the user
-has a Discord social-login connection (see
-[`social-login.md`](../social-login.md)). `GET /@<slug>/-/billing/portal` opens
-the Stripe customer portal for linked customers, pinned to
+The
+[Stripe session builder](../../../packages/worker/src/billing/stripe-client.ts)
+omits `allow_promotion_codes`. Stripe can restrict a coupon to a product but not
+a price, and monthly and annual Pro are one product, so a one-month code typed
+on Stripe's page would zero out a year. Customers type the code on the Kody
+billing page instead. The
+[`resolveCheckoutPromotionCode` resolver](../../../packages/worker/src/billing/checkout-promo.ts)
+looks up the code (`GET /v1/promotion_codes?code=…&active=true`), checks expiry,
+redemptions, and billing interval, and returns the Stripe promotion code ID and
+claim key. Checkout attaches the validated code as
+`discounts[0][promotion_code]`. The promotion code's `kody_interval` metadata
+names the interval: `year` codes work only on annual checkout, `month` codes
+only on monthly checkout, and a code without an interval tag is monthly. A
+mismatch produces an error naming the code's interval; an unrecognized tag is
+treated as an invalid code. The
+[checkout handler](../../../packages/worker/src/app/handlers/org-billing.ts)
+rejects a code when the linked customer has a plan-retaining Kody subscription.
+
+[Promo claims](../../../packages/worker/src/billing/checkout-promo.ts) are keyed
+by person across all their organizations:
+
+- With no claim-scope tag, the key is `lifetime`. Any earlier claim or live
+  reservation blocks the code, including a campaign claim.
+- With `kody_claim_scope: campaign` (for either billing interval), the key is
+  `campaign:<id>`. Only a claim or live reservation for the same campaign or
+  Stripe promotion code blocks checkout. Operators can group codes via
+  `kody_campaign` (trimmed, case-insensitive); if it is blank or absent, the
+  campaign ID defaults to the Stripe promotion code ID.
+
+An unrecognized `kody_claim_scope`, or a nonempty `kody_campaign` without
+`kody_claim_scope: campaign`, produces "That promo code isn't set up correctly.
+Please contact support." and a `billing_checkout_promo_claim_scope_unrecognized`
+error log. When a campaign code is blocked, checkout is refused and the billing
+page shows "You have already claimed this promotion. It can be claimed once per
+person, across all of your organizations." The conflict check and reservation
+use one SQL statement, so once one checkout reserves a claim, a competing
+checkout that conflicts with it is rejected before creating a Stripe Checkout
+Session
+([checkout tests](../../../packages/worker/src/app/handlers/org-billing.node.test.ts)).
+
+`GET /@<slug>/-/billing/success`
+[checks the session's `client_reference_id` against the signed reference for the requested organization](../../../packages/worker/src/billing/subscription-sync.ts)
+before linking `orgs.stripe_customer_id`, then refreshes `orgs.stripe_plan` and
+renders a thank-you page (Discord invite; connect-your-agent when
+`needsOnboarding`). A successful `stripe_plan` write for a personal organization
+also best-effort re-syncs official Kody Discord Standard/Pro roles when the
+person has a Discord social-login connection (see
+[`social-login.md`](../social-login.md)). The
+[`openBillingPortal` server function](../../../packages/worker/start/server/billing-mutations.ts)
+opens the Stripe customer portal for linked customers, pinned to
 `STRIPE_BILLING_PORTAL_CONFIGURATION_ID` when set.
 
-**Plan changes for existing subscribers never create a second subscription.**
-When the checkout handler finds a linked `stripe_customer_id`, it lists the
-customer's subscriptions and keeps the plan-retaining ones (`active` /
-`trialing` / `past_due`, the same set `resolveSubscriptionPlan` grants from).
-With exactly one, it creates a Billing Portal session with
+**Plan changes for a linked customer use the portal when a Kody subscription
+retains the plan.** The
+[checkout handler](../../../packages/worker/src/app/handlers/org-billing.ts)
+filters the customer's subscriptions to plan-retaining Kody subscriptions
+(`active` / `trialing` / `past_due`). With one subscription and a subscription
+item ID, it creates a Billing Portal session with
 `flow_data[type]=subscription_update_confirm` that moves that subscription's
 item to the requested Pro price (prorated with `always_invoice`) and returns
 `{ ok: true, url, mode: 'portal_update' }`; Stripe redirects back to
 `/@<slug>/-/billing?billing=updated` after the customer confirms the prorated
-change. Requesting the price the subscription already has returns
-`409 { error: 'You are already on that plan.' }`. More than one plan-retaining
-subscription (legacy double subscriptions) returns the plain portal with
-`mode: 'portal'` so the customer chooses which to keep. Only customers with no
-plan-retaining subscription (or no customer at all) get a Checkout Session
+change. Requesting the price the subscription already has produces
+`You are already on that plan.` When there are multiple plan-retaining
+subscriptions or the subscription item ID is missing, the handler returns the
+plain portal with `mode: 'portal'`. Only organizations without a linked customer
+or without a plan-retaining Kody subscription get a Checkout Session
 (`mode: 'checkout'`). The billing page labels these buttons "Switch to …
 (prorated)", and `loadAccountBillingData` reports `stripeInterval` (from the
 configured monthly/yearly price ids) so the current tier can offer the other
 interval. The `?billing=updated` page view runs the usual on-view refresh and
 arms the `StripePlanRefresh` backstop; `customer.subscription.updated` webhooks
 refresh the plan independently.
+
+### Admin organization billing and seat reporting
+
+The admin user detail page links to the user's personal organization for
+billing. Deprecated user-targeted billing tools forward to organization
+mutations. Seat synchronization records `billing_seat_quantity_synced` audit
+events. The
+[`adminOrgSeatQuantityReport` response schema](../../../packages/worker/src/mcp/capabilities/admin/admin-org-seat-quantity-report.ts)
+exposes aggregate counts and seat quantities rather than organization or Stripe
+identifiers.
 
 ### Account deletion refunds
 
@@ -1709,7 +1766,5 @@ existing subscribers only. Env vars and deploy wiring are documented in
   the granting subscription changes plan, price, product, or interval. Admin
   plan writes clear `legacy` when a remaining manual Pro grant is removed
   without a paid Stripe tier.
-- `orgs.referral_standard_credit_expires_at` and `referrals` — uncapped referral
-  program ledger. Attribution is persisted at signup from the last-wins
-  `kody_ref` cookie; reward is invoice-gated. See
-  [Referral Pro credit](#referral-pro-credit).
+- `orgs.referral_standard_credit_expires_at` and `referrals` —
+  [referral attribution and reward ledger](#referral-pro-credit).

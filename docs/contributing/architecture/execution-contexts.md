@@ -24,6 +24,13 @@ cloud.
 | Website capability hops, page data, machine-access grants                                 | `packages/worker/src/app/handlers/execution-contexts.ts`                                                    |
 | Host commands (ADR 0093): process manager, authorize hop, opt-in route                    | `packages/cli/src/execution-context/host-commands.ts`, `packages/worker/src/execution-contexts/commands.ts` |
 
+The
+[website page contract](../../../packages/worker/universal/execution-contexts.ts)
+keeps the current context page and its cursor separate from the chain.
+`chainContexts` supplies any resolved chain contexts missing from that page. See
+the [listing reference](../../use/execution-contexts.md#listing-machines) for
+paging and the chain-wide summary.
+
 ## Lifecycle
 
 ```mermaid
@@ -43,6 +50,8 @@ sequenceDiagram
   DO-->>CLI: run.request
   CLI-->>DO: run.accept
   DO-->>CLI: run.commit (lease starts)
+  CLI-->>DO: run.ready
+  DO-->>CLI: run.start
   CLI->>API: CapabilityProxy call, Kody-ECP-Signature + Kody-ECP-Run
   API->>DO: authorizeRunCall, then fresh access check for the requester
   CLI-->>DO: run.result
@@ -227,11 +236,13 @@ Tests: `packages/cli/test/host-commands.test.ts` (process manager, real
 commands), `packages/cli/test/execution-context.test.ts` (real daemon and
 workerd against a fake ECP server), and
 `packages/worker/src/execution-contexts/commands.node.test.ts` (authorization,
-denials, sharing, audit). CI runs the CLI ones on Linux, macOS, Windows x64, and
-Windows ARM (`host-commands` jobs in `validate.yml`). On main pushes, Validate
+denials, sharing, audit). PR Validate runs the CLI ones on Linux, macOS, and
+Windows x64 (`host-commands` jobs in `validate.yml`). On main pushes, Validate
 skips the macOS jobs and `macos-main.yml` runs them outside the deploy gate, so
 a macOS runner shortage cannot hold production. A failure there opens the "main:
-macOS host commands failing" issue.
+macOS host commands failing" issue. Windows on Arm runs only on main pushes, in
+`windows-arm-main.yml`, also outside the deploy gate; a failure there becomes a
+factory card.
 
 ### Machine access data model
 
@@ -482,7 +493,7 @@ preview (see the TEST ONLY rule below).
   the blocked host (and port), and that the machine owner can change it with
   `executionContextUpdate` `grant.egress`, instead of workerd's
   `internal error; reference = …`.
-- Chains are per user per org, hold up to 3 contexts, and Kody cloud is always
+- Chains are per user per org, hold up to 8 contexts, and Kody cloud is always
   the last entry when present. A chain PUT with anything after cloud is a 400.
   Leaving cloud out makes the chain strict.
 - Every routed execute response carries `ranOn` (MCP `structuredContent`, CLI
@@ -530,6 +541,17 @@ preview (see the TEST ONLY rule below).
   subscriptions and workflow steps) can set its own `context` or `chain`, which
   overrides the default chain. API/MCP/UI overrides beat the manifest.
   Automation context runs use the access of the person the automation runs as.
+  With no setting, the automation runs in Kody cloud if execution contexts are
+  disabled for that person. When enabled, routing walks their chain and appends
+  cloud fallback even for a strict chain. The
+  [automation router](../../../packages/worker/src/execution-contexts/automation-settings.ts)
+  builds an import from the declared export or, for an unexported job or
+  subscription, from its declared path through an internal specifier.
+- The
+  [chain display helper](../../../packages/worker/src/execution-contexts/service.ts)
+  omits missing or revoked contexts from the stored chain summary. If a context
+  name remains, an explicit cloud pin can show a notice suggesting the user's
+  chain.
 - Offline or unusable targets fail the run by default, listing each skipped
   entry. `whenOffline: "queue"` waits for reconnect for `queueMinutes` (default
   60, max 1440), re-checks access and the grant on reconnect, and fails with
@@ -543,10 +565,26 @@ preview (see the TEST ONLY rule below).
   away. Kody also applies finished results sent inline in `pendingResults`. A
   started run is never re-run. Daemons that omit `heldRuns` keep the deadline
   timer.
-- A daemon runs up to `--max-concurrent` runs at once (or
-  `KODY_CONTEXT_MAX_CONCURRENT`; default 2, max 8), capped by the grant's
-  `limits.maxConcurrent`. It advertises that number in `capabilities` and in
-  every `status` frame, and Kody only dispatches while a slot is free, so
+- A daemon that advertises the `run-start-ack` feature starts a run only after
+  Kody confirms it: Kody sends `run.commit` with `startAck: true`, the daemon
+  answers `run.ready`, and Kody sends `run.start`. Until `run.start` the daemon
+  treats the run as uncommitted and discards it on a drop. A committed run with
+  no `run.ready` is `lost` when its socket closes, or 5s after the commit, and a
+  late `run.ready` gets `run.abort`. Such a run never started, so a caller still
+  waiting on it sends it to the next target its routing left (a later context in
+  the chain, or Kody cloud), and metadata lists the dropped context as a `lost`
+  attempt. With no later target the run ends `execution_context_lost`. A run
+  that may have started (the daemon said `run.ready`, or it is an older daemon
+  that starts on `run.commit`) is never sent anywhere else. A queued run has no
+  waiting caller to send it anywhere, so Kody commits it without `startAck`: the
+  daemon starts it on `run.commit`, and a drop records the loss.
+- A daemon runs up to the grant's `limits.maxConcurrent` runs at once
+  (`executionContextDaemonConfig` `max_concurrent`; default 2, max 8). There is
+  no local setting: the daemon takes the value from `welcome` and again from
+  every `grant.update`, so a change applies live with no restart. Lowering it
+  never drops runs in flight; the daemon refuses new runs `busy` until it is
+  under the new limit. It advertises the effective number in `capabilities` and
+  in every `status` frame, and Kody only dispatches while a slot is free, so
   routing and chain skipping see `busy` only when every slot is taken. Each run
   still gets its own workerd process and temp dir; nothing is shared between
   runs except granted host folders (concurrent runs with the same `rw` folder

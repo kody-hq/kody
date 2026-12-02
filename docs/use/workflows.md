@@ -88,11 +88,11 @@ Both shapes accept:
   fresh run
 - `params`: optional JSON object passed to the workflow body
 
-`exportName` workflows also accept `execution`, which runs each step on one of
-your [execution contexts](./execution-contexts.md) instead of Kody cloud. It
-takes the same `context`, `fallback`, `chain`, and `requires` fields as an
-execute run (see [Execute](./execute.md#execution-contexts)), and needs the
-execution contexts experiment on for the caller:
+`exportName` workflows follow your [execution contexts](./execution-contexts.md)
+chain by default when the execution contexts experiment is on (falling back to
+Kody cloud immediately if every context is offline or busy). Pass `execution` to
+override placement with the same `context`, `fallback`, `chain`, and `requires`
+fields as an execute run (see [Execute](./execute.md#execution-contexts)):
 
 ```ts
 import { workflows } from 'kody:runtime'
@@ -174,9 +174,11 @@ the package was republished in between depends on `sourceRevision`:
   never been published.
 
 Workflow steps retry transient failures up to the engine limit. They do not
-retry when the attempt hits `source_revision_changed` on a pinned workflow, or
-when the owner account is `account_suspended`. Those runs fail once and show as
-errored in Activity.
+retry when the attempt hits `source_revision_changed` on a pinned workflow, when
+the owner account is `account_suspended`, or when the step already made an
+external write (`failed_after_side_effect`, see
+[External writes and step retries](#external-writes-and-step-retries)). Those
+runs fail once and show as errored in Activity.
 
 ```ts
 import { workflows } from 'kody:runtime'
@@ -198,6 +200,53 @@ attempt time.
 
 Workflows queued before Kody recorded enqueue revisions have no
 `enqueued_commit` and behave as `latest`.
+
+## External writes and step retries
+
+A workflow step that fails is normally retried from the start. Once a step has
+made an external write, Kody does not retry it, because a retry would send the
+write again (a second post, a second charge). Packages do not need their own
+"did I already post this?" guards for writes that go through Kody.
+
+**What is covered.** Every outbound request a workflow step sends through Kody:
+`fetch` from cloud package code, credentialed fetch (`{{secret:...}}`
+placeholders), and credential clients. On an execution context, the same
+credentialed fetch and credential client calls are covered, because they go
+through Kody. A plain `fetch` that a context runner sends straight from its own
+machine is not. Kody's own storage and database calls are not counted: a retry
+runs them again, so keep them idempotent (upsert by a stable key).
+
+**What is an external write.** A request with any method other than `GET`,
+`HEAD`, or `OPTIONS` that the service answered with a status other than 429 or
+5xx. Token requests count too. A request that never got an answer, or got 429 or
+5xx, is not counted, so the step keeps its normal retry; the service may still
+have committed that write, so a retry can send it again.
+
+**A step that fails after a write fails once.** The run record shows the error
+prefixed `failed_after_side_effect:`, and its metadata has
+`failed_after_side_effect: true`, `side_effect_count`, and `side_effect_writes`
+(method, origin, status, and time of each write; no path or query, since those
+can carry a token). The workflow shows as errored, the usual run error
+notifications go out, and Kody files an ops alert. The step is not run again. A
+step that fails before any external write keeps the normal retries.
+
+**Opt in for steps that are safe to repeat.** Pass `safeToRepeat: true` when the
+workflow's step can run again from the start, writes included (for example, it
+only upserts by a stable id). The step keeps the normal retries and Kody does
+not count its writes.
+
+```ts
+import { workflows } from 'kody:runtime'
+
+export default async function main() {
+	return await workflows.create({
+		exportName: './sync-contacts',
+		idempotencyKey: 'contact-sync:2026-12-02',
+		// Every write upserts by id, so a rerun of the step is harmless.
+		safeToRepeat: true,
+	})
+}
+```
 
 ## Cancelling workflow runs
 

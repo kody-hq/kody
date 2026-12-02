@@ -3,7 +3,10 @@ import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { persistableExecutionArtifacts } from '#mcp/downstream-mcp-result.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { runBundledModuleWithRegistry } from '#mcp/run-kody-registry.ts'
-import type { AutomationRouting } from '#worker/execution-contexts/automation-execution.ts'
+import type {
+	AutomationRouting,
+	ContextRunDeferral,
+} from '#worker/execution-contexts/automation-execution.ts'
 import { resolvePackageAutomationRouting } from './automation-routing.ts'
 import type { AutomationExecutionTarget } from '#worker/execution-contexts/automation-settings.ts'
 import type {
@@ -99,6 +102,7 @@ export type SavedPackageModuleRunOutcome =
 			response: PackageInvocationResponse
 			logs: Array<string>
 			result: unknown
+			deferredContextRun?: ContextRunDeferral
 	  }
 	| {
 			kind: 'failed'
@@ -165,6 +169,8 @@ export type SavedPackageModuleRunInput = {
 	parentRunHandle?: RunRecordHandle | null
 	/** Declared automation whose execution setting applies. */
 	executionTarget?: AutomationExecutionTarget | null
+	/** Workflow step run whose external writes are counted. */
+	workflowStepRunId?: string | null
 	/** Report, and optionally pin, the commit this run resolves. */
 	sourceRevision?: PackageSourceRevisionOptions | null
 }
@@ -457,6 +463,7 @@ export async function runSavedPackageModuleOnce(
 				// package_export for subscription / webhook keyed runs.
 				// Permanent: stored data or clients from before this change still exist.
 				runRecord: externalHandle ? null : runRecord,
+				workflowStepRunId: input.workflowStepRunId ?? null,
 				runSurface:
 					runRecord?.surface ??
 					resolveInvocationMeteringSurface({
@@ -599,6 +606,9 @@ export async function runSavedPackageModuleOnce(
 			}),
 			logs: executionResult.logs ?? [],
 			result: persistedArtifacts.result,
+			...(executionResult.executionContext
+				? { deferredContextRun: executionResult.executionContext }
+				: {}),
 		}
 	} catch (error) {
 		if (isAccountSuspendedError(error)) {

@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { ConsoleMessage, Page } from '@playwright/test'
 import { readE2eCloudflareMockState } from '../tools/e2e-cloudflare-mock-state.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
@@ -52,14 +52,41 @@ async function connectRehearsal(input: {
 }
 
 async function finishConnect(page: Page, name: string) {
-	await page.getByRole('button', { name: `Continue to ${name}` }).click()
 	const connected = page.getByText("You're connected.", { exact: true })
 	const missingSecret = page.getByText(
 		'No saved client secret matches this client ID and token URL',
 	)
-	await expect(connected.or(missingSecret)).toBeVisible({
-		timeout: 20_000,
-	})
+	const browserErrors: Array<string> = []
+	const recordConsole = (message: ConsoleMessage) => {
+		if (message.type() === 'error') browserErrors.push(message.text())
+	}
+	const recordPageError = (error: Error) => browserErrors.push(error.message)
+	page.on('console', recordConsole)
+	page.on('pageerror', recordPageError)
+	try {
+		await page.getByRole('button', { name: `Continue to ${name}` }).click()
+		await expect(connected.or(missingSecret)).toBeVisible({
+			timeout: 20_000,
+		})
+	} catch (error) {
+		// The callback can stop in several places. Name the one it stopped in.
+		const shown = await page
+			.getByRole('main')
+			.innerText({ timeout: 2_000 })
+			.catch(() => '(page text unavailable)')
+		throw new Error(
+			[
+				`The OAuth callback for ${name} never finished.`,
+				`URL: ${page.url()}`,
+				`Page shows: ${shown.replace(/\s+/g, ' ').slice(0, 600)}`,
+				`Browser errors: ${browserErrors.join(' | ').slice(0, 1200) || 'none'}`,
+			].join('\n'),
+			{ cause: error },
+		)
+	} finally {
+		page.off('console', recordConsole)
+		page.off('pageerror', recordPageError)
+	}
 	await expect(missingSecret).toHaveCount(0)
 	await expect(connected).toBeVisible()
 	await page.unrouteAll({ behavior: 'ignoreErrors' })

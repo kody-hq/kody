@@ -57,6 +57,7 @@ import { isPermissionDeniedError } from '#universal/permission-denied.ts'
 import { DesktopExecutionProvider } from '../components/desktop-execution.tsx'
 import { CommandProvider } from '../commands/provider.tsx'
 import { DesktopNavigation } from '../components/desktop-navigation.tsx'
+import { DesktopArchitectureBanner } from '../components/desktop-architecture-banner.tsx'
 import { Toaster } from '../components/toaster.tsx'
 import { YouTubeWatchOverlay } from '../components/youtube-watch-overlay.tsx'
 
@@ -67,6 +68,7 @@ import { verifySession } from '#start/server/shell'
 import { shellQuery, ensureShellQuery } from '../shell-query.ts'
 import { NOT_FOUND_DOCUMENT_TITLE } from '#universal/document-head.ts'
 import { SiteHeader } from '../components/site-header.tsx'
+import { BlackFridaySiteBar } from '../campaigns/black-friday-2026/banner.tsx'
 import { SiteFooter } from '../components/site-footer.tsx'
 import { visuallyHiddenUntilFocusedCss } from '#universal/styles/style-primitives.ts'
 import { PageHead } from '../components/page-head.tsx'
@@ -327,6 +329,9 @@ function LoadedAppLayout() {
 						Skip to content
 					</a>
 					{authShell || standalone || workspace ? null : (
+						<BlackFridaySiteBar signupHref={signupHref} />
+					)}
+					{authShell || standalone || workspace ? null : (
 						<SiteHeader
 							focused={focused}
 							loggedIn={session !== null}
@@ -515,6 +520,7 @@ function DocumentShell({ children }: { children: ReactNode }) {
 				<DesktopNavigation
 					homeHref={loaded?.desktopHomeHref ?? '/account/organizations'}
 				/>
+				<DesktopArchitectureBanner />
 				<AppBrowserEffects />
 				{children}
 				<Toaster />

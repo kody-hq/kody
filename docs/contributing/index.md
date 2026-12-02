@@ -24,6 +24,8 @@ style, tests, MCP capabilities, and runtime architecture.
   `@kentcdodds/verification-skill-maintain`)
 - [UI verify](./ui-verify.md) (`npm run ui:verify`: gallery and key pages, axe,
   keyboard focus, visual baselines; run before calling UI work done)
+- [UI audit](./ui-audit.md) (`npm run ui-audit`: scale seed, layout checks at
+  1440 and 390 in light and dark, baseline of known findings)
 - [UI mockups](../../packages/worker/start/mockups/README.md) (`/dev/mockups`:
   proposed UI from real components, light and dark, local dev only)
 - [UI components](./ui-components.md) (shared Button, Field, form controls; lint
@@ -41,9 +43,9 @@ style, tests, MCP capabilities, and runtime architecture.
 - [Release notes](./release-notes.md) (PR bodies / Discord; **May break
   packages** heading)
 - [Writing blog posts](./blog.md) (category, series, frontmatter schema)
-- [Friction log](./friction-log.md) (when/where/how-to-fix policy; filing at
-  [@kody/kody-factory](https://kody.codes/@kody/kody-factory), daily sweep at
-  [@kentcdodds/friction-log](https://kody.codes/@kentcdodds/friction-log))
+- [Friction log](./friction-log.md) (when/where/how-to-fix policy; friction
+  cards and the nightly card run at
+  [@kody/kody-factory](https://kody.codes/@kody/kody-factory))
 - [Repo health](./repo-health.md) (CI + in-repo budgets: AGENTS.md cap, Validate
   unit-job timing, ship-pr review-bot sort)
 - Local CLI execute (when, command, failure):
@@ -66,8 +68,8 @@ style, tests, MCP capabilities, and runtime architecture.
   failures)
 - [Import boundaries](./import-boundaries.md) (enforced app / MCP / worker /
   universal layering)
-- [Oxlint JS plugins](./oxlint-js-plugins.md) (custom lint rules, file-size
-  ratchet, knip)
+- [Oxlint JS plugins](./oxlint-js-plugins.md) (custom lint rules, scoped
+  overrides, file-size ratchet)
 - [Dependency overrides](./dependency-overrides.md) (why each root `overrides`
   entry exists)
 - [Explicit state machines](./state-machines.md) (lifecycle graphs and SQL
@@ -87,6 +89,8 @@ style, tests, MCP capabilities, and runtime architecture.
 - [Writing tests](./writing-tests.md) (whether and where to add a test)
 - [Test runners](./test-runners.md) (flavor matrix, running one file, harness)
 - [End-to-end testing](./end-to-end-testing.md)
+- [Web app performance](./app-performance.md) (measure a change: round trips,
+  navigation, bundles; links to production timing and replica reads)
 - [Weekly site performance](./weekly-site-perf.md),
   [MCP latency bench](./latency-bench.md), dated
   [performance snapshots](./performance/)
@@ -101,7 +105,8 @@ style, tests, MCP capabilities, and runtime architecture.
   [0067](./decisions/0067-cross-org-grants-replace-shares-and-platform-accounts.md))
 - [`packageStorage()` grants and stamp-aligned secrets](./package-storage-static-imports.md)
   (stamp/grant model when imports resolve only in the caller's org)
-- [Package codemods](./package-codemods.md)
+- [Package codemods](./package-codemods.md) (contract, engine, rollout;
+  [catalog](./package-codemod-catalog.md) of each registered codemod)
 - [Public packages](./community-packages.md)
 - [Internet-visible packages](./internet-visible-packages.md) (forkable vs
   internet-visible; capability approval; ADR 0069)

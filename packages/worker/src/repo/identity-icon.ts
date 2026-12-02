@@ -8,6 +8,7 @@ import {
 	createKvCachifiedCache,
 	derivedCacheKeyPrefix,
 } from '#worker/kv-cachified.ts'
+import { deleteKvKeys } from '#worker/kv-delete.ts'
 import {
 	processCommunityIcon,
 	renderCommunityIconFallbackPng,
@@ -27,6 +28,10 @@ import {
 } from './identity-icon-paths.ts'
 import { updateEntitySource } from './entity-sources.ts'
 import type { EntityKind, EntitySourceRow } from './types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const identityIconVersion = 1 as const
 const identityIconDescriptorTtlMs = 30 * 24 * 60 * 60 * 1000
@@ -141,11 +146,17 @@ export async function getIdentityIconObject(input: {
 		})
 
 	let descriptor = await loadDescriptor()
-	let object = await input.env.COMMUNITY_ASSETS.get(descriptor.r2Key)
+	let object = await withDeadline(
+		{ label: 'community_assets.get', timeoutMs: outboundTimeoutMs.r2 },
+		() => input.env.COMMUNITY_ASSETS.get(descriptor.r2Key),
+	)
 	if (!object) {
 		await cache.delete(key)
 		descriptor = await loadDescriptor(true)
-		object = await input.env.COMMUNITY_ASSETS.get(descriptor.r2Key)
+		object = await withDeadline(
+			{ label: 'community_assets.get', timeoutMs: outboundTimeoutMs.r2 },
+			() => input.env.COMMUNITY_ASSETS.get(descriptor.r2Key),
+		)
 	}
 	if (!object) {
 		throw new Error(
@@ -185,11 +196,11 @@ export async function deleteIdentityIconAssets(input: {
 				prefix,
 				cursor: kvCursor,
 			})
-			await Promise.all(
+			await deleteKvKeys(
+				input.env.BUNDLE_ARTIFACTS_KV,
 				page.keys
 					.map((key) => key.name)
-					.filter((name) => !keptKvKeys.has(name))
-					.map((name) => input.env.BUNDLE_ARTIFACTS_KV.delete(name)),
+					.filter((name) => !keptKvKeys.has(name)),
 			)
 			kvCursor = page.list_complete ? undefined : page.cursor
 		} while (kvCursor)
@@ -197,15 +208,27 @@ export async function deleteIdentityIconAssets(input: {
 	for (const prefix of identityIconR2RepoPrefixes(input.repoId)) {
 		let r2Cursor: string | undefined
 		do {
-			const page = await input.env.COMMUNITY_ASSETS.list({
-				prefix,
-				cursor: r2Cursor,
-			})
+			const page = await withDeadline(
+				{ label: 'community_assets.list', timeoutMs: outboundTimeoutMs.r2 },
+				() =>
+					input.env.COMMUNITY_ASSETS.list({
+						prefix,
+						cursor: r2Cursor,
+					}),
+			)
 			await Promise.all(
 				page.objects
 					.map((object) => object.key)
 					.filter((objectKey) => !keptR2Keys.has(objectKey))
-					.map((objectKey) => input.env.COMMUNITY_ASSETS.delete(objectKey)),
+					.map((objectKey) =>
+						withDeadline(
+							{
+								label: 'community_assets.delete',
+								timeoutMs: outboundTimeoutMs.r2,
+							},
+							() => input.env.COMMUNITY_ASSETS.delete(objectKey),
+						),
+					),
 			)
 			r2Cursor = page.truncated ? page.cursor : undefined
 		} while (r2Cursor)
@@ -267,19 +290,26 @@ async function createIdentityIconDescriptor(input: {
 			repoId: input.repoId,
 			commit: input.iconCommit,
 		})
-		await input.env.COMMUNITY_ASSETS.put(r2Key, processed.bytes, {
-			httpMetadata: {
-				contentType: processed.contentType,
-				cacheControl: identityIconCacheControl,
-			},
-			customMetadata: iconFitCustomMetadata({
-				repoId: input.repoId,
-				iconCommit: input.iconCommit,
-				sourcePath: iconSource?.path ?? '',
-			}),
-		})
+		await withDeadline(
+			{ label: 'community_assets.put', timeoutMs: outboundTimeoutMs.r2 },
+			() =>
+				input.env.COMMUNITY_ASSETS.put(r2Key, processed.bytes, {
+					httpMetadata: {
+						contentType: processed.contentType,
+						cacheControl: identityIconCacheControl,
+					},
+					customMetadata: iconFitCustomMetadata({
+						repoId: input.repoId,
+						iconCommit: input.iconCommit,
+						sourcePath: iconSource?.path ?? '',
+					}),
+				}),
+		)
 		if (!(await input.isServableCommit())) {
-			await input.env.COMMUNITY_ASSETS.delete(r2Key)
+			await withDeadline(
+				{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
+				() => input.env.COMMUNITY_ASSETS.delete(r2Key),
+			)
 			throw new Error(
 				`Identity icon for repo "${input.repoId}" was removed while it was generated.`,
 			)

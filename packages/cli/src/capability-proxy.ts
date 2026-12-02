@@ -167,7 +167,7 @@ export type CapabilityProxyFetchOptions = {
  * fetch-shaped sender for CapabilityProxy built on `node:http(s)`: keep-alive
  * across the session, package-graph and proxied calls, `timeoutMs` as the
  * only idle limit, and `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` when Node's
- * env-proxy opt-in is set. Bodies are strings; responses are buffered.
+ * env-proxy opt-in is set. Bodies are strings or bytes; responses are buffered.
  */
 export function createCapabilityProxyFetch(
 	options: CapabilityProxyFetchOptions = {},
@@ -196,8 +196,21 @@ export function createCapabilityProxyFetch(
 			)
 		}
 		const body = init.body
-		if (body !== undefined && body !== null && typeof body !== 'string') {
-			throw new TypeError('CapabilityProxy requests send string bodies.')
+		if (
+			body !== undefined &&
+			body !== null &&
+			typeof body !== 'string' &&
+			!(body instanceof Uint8Array)
+		) {
+			throw new TypeError(
+				'CapabilityProxy requests send string or byte bodies.',
+			)
+		}
+		const sentAt = performance.now()
+		const transportTiming: HopTransportTiming = {
+			newConnection: false,
+			connectMs: 0,
+			ttfbMs: 0,
 		}
 		return new Promise<Response>((resolve, reject) => {
 			const request = transport.request(
@@ -209,12 +222,15 @@ export function createCapabilityProxyFetch(
 				},
 				(response) => {
 					clearTimeout(connectTimer)
+					transportTiming.ttfbMs = performance.now() - sentAt
 					const chunks: Array<Buffer> = []
 					response.on('data', (chunk: Buffer) => chunks.push(chunk))
 					response.on('error', reject)
-					response.on('end', () =>
-						resolve(toResponse(response, Buffer.concat(chunks))),
-					)
+					response.on('end', () => {
+						const built = toResponse(response, Buffer.concat(chunks))
+						hopTransportTimings.set(built, transportTiming)
+						resolve(built)
+					})
 				},
 			)
 			// request.setTimeout only arms after the socket is connected; bound DNS/TCP/TLS separately.
@@ -226,6 +242,10 @@ export function createCapabilityProxyFetch(
 				)
 			}, connectTimeoutMs)
 			request.on('socket', (socket) => {
+				const connected = () => {
+					clearTimeout(connectTimer)
+					transportTiming.connectMs = performance.now() - sentAt
+				}
 				const clearConnectTimer = () => clearTimeout(connectTimer)
 				if (url.protocol === 'https:') {
 					// `encrypted` is always true on TLSSocket; secureConnecting is the
@@ -235,14 +255,16 @@ export function createCapabilityProxyFetch(
 						clearConnectTimer()
 						return
 					}
-					socket.once('secureConnect', clearConnectTimer)
+					transportTiming.newConnection = true
+					socket.once('secureConnect', connected)
 					return
 				}
 				if (!socket.connecting) {
 					clearConnectTimer()
 					return
 				}
-				socket.once('connect', clearConnectTimer)
+				transportTiming.newConnection = true
+				socket.once('connect', connected)
 			})
 			request.setTimeout(timeoutMs, () =>
 				request.destroy(
@@ -271,6 +293,26 @@ export function createCapabilityProxyFetch(
 			request.end(body ?? undefined)
 		})
 	}
+}
+
+/**
+ * How one CapabilityProxy request used the connection pool: whether it opened
+ * a new connection, how long DNS / TCP / TLS took (0 on a reused one), and the
+ * time from sending until response headers arrived.
+ */
+export type HopTransportTiming = {
+	newConnection: boolean
+	connectMs: number
+	ttfbMs: number
+}
+
+const hopTransportTimings = new WeakMap<Response, HopTransportTiming>()
+
+/** Transport timing for a response from {@link createCapabilityProxyFetch}. */
+export function readHopTransportTiming(
+	response: Response,
+): HopTransportTiming | undefined {
+	return hopTransportTimings.get(response)
 }
 
 type Transport = { agent: HttpAgent; request: typeof httpRequest }
@@ -339,7 +381,13 @@ function toResponse(response: IncomingMessage, body: Buffer): Response {
 
 let defaultCapabilityProxyFetch: typeof fetch | null = null
 
-function capabilityProxyFetch(): typeof fetch {
+/**
+ * The shared `node:http(s)` keep-alive sender. Every request gets its own
+ * socket when the pool has none free, so parallel POSTs never queue behind
+ * one another (Node 26.5 global fetch sent them one at a time on one HTTP/2
+ * session).
+ */
+export function capabilityProxyFetch(): typeof fetch {
 	defaultCapabilityProxyFetch ??= createCapabilityProxyFetch()
 	return defaultCapabilityProxyFetch
 }

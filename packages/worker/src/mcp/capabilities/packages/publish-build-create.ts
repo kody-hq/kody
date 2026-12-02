@@ -29,7 +29,7 @@ import {
 import {
 	outboundTimeoutMs,
 	withDeadline,
-} from '#worker/outbound/with-deadline.ts'
+} from '@kody-internal/shared/with-deadline.ts'
 import { isPublishOffloadEnabledFor } from '#worker/publish-offload/flag.ts'
 import { publishContextFlagsOffMessage } from '#worker/publish-offload/publish-routing.ts'
 import {
@@ -145,7 +145,7 @@ const outputSchema = z.toJSONSchema(
 		source_root: z
 			.string()
 			.describe(
-				'Package source root in the repo; the builder applies its `.kodyignore`.',
+				'Package source root in the repo; the builder applies its `.kodyignore` to the checked-out files after cloning.',
 			),
 		manifest_path: z
 			.string()
@@ -241,6 +241,7 @@ async function createBuild(
 					package_id: args.package_id,
 					kody_id: nameInput ?? args.kody_id?.trim() ?? undefined,
 				},
+				caller: { env: ctx.env, request: ctx.callerContext.request },
 			}),
 	)
 	await withDeadline(

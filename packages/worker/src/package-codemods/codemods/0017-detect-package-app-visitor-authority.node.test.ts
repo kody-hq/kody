@@ -55,7 +55,6 @@ test('0017 flags capabilities missing from kody.app.capabilities', async () => {
 	expect(await patterns({ app }, source)).toEqual([
 		{ path: 'index.ts', pattern: 'undeclared capability' },
 		{ path: 'index.ts', pattern: 'computed capability' },
-		{ path: 'index.ts', pattern: 'kody.mcp' },
 	])
 	expect(
 		await patterns(

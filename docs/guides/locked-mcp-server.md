@@ -40,9 +40,10 @@ published surface can call it.
 
 This is the MCP counterpart to
 [Gmail drafts without send](./locked-gmail-drafts.md). OAuth tokens stay as wide
-as the provider issued them; a publish lock holds a package tree. An MCP server
-lock holds **who may call the connector**. Integration connections use the same
-grant via `resourceLock({ kind: 'integration', name, package_id })`.
+as the provider issued them; a publish lock protects the package default branch
+and routes changes through website-merged requests. An MCP server lock holds
+**who may call the connector**. Integration connections use the same grant via
+`resourceLock({ kind: 'integration', name, package_id })`.
 
 ## What the lock does
 

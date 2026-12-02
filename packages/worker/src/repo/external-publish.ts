@@ -1,4 +1,5 @@
 import { assertProfileCanPublishImports } from '#worker/profiles/publish-imports.ts'
+import { PackageAppProfileGrantsMissingError } from '#worker/package-runtime/package-app-profile.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RepoCheckStep } from './isolated-runner-limit-message.ts'
@@ -19,16 +20,29 @@ import {
 	writePublishedPublishChecksVersion,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { repoRelativeSourceFiles } from './published-source-files.ts'
-import { getEntitySourceById, updateEntitySource } from './entity-sources.ts'
+import {
+	claimEntitySourcePublishAttempt,
+	getEntitySourceById,
+	moveEntitySourcePublishedCommit,
+	revertEntitySourcePublishedCommitTo,
+} from './entity-sources.ts'
+import { PublishSupersededError } from './publish-superseded-error.ts'
 import { runAuthoringPublishChecks } from './authoring-publish-checks.ts'
 import type { PublishPhaseTimings } from './publish-phase-timing.ts'
 import type { EntitySourceRow, RepoExternalPublishResult } from './types.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import {
-	recordPackageAppPublish,
+	recordPackageAppPublisher,
 	recordPackageAppPublisherUnknown,
+	resolvePackageAppPublishingPerson,
 } from '#worker/package-runtime/package-app-authority.ts'
 import { assertPackageSourceOverwriteAllowed } from './source-safety-policy.ts'
+import {
+	describeKodyAuthoredCommit,
+	describeMergeBeforePush,
+	getKodyAuthoredPublishedCommit,
+} from '#worker/package-codemods/kody-commit.ts'
 import {
 	createInlinePublishHeavyWork,
 	type PublishHeavyWork,
@@ -54,7 +68,8 @@ export type FinalizePublishedSourceInput = {
 	work?: PublishHeavyWork
 	baseUrl?: string
 	rebuildPackageArtifacts?: boolean
-	allowLockedPublish?: boolean
+	protectedMainMerge?: boolean
+	restoringLiveTree?: boolean
 	/** Actor who requested the publish; forwarded to listing auto-follow ban checks. */
 	actorUserId?: string
 	/** The profile the publisher ran as; it also gets a creator grant. */
@@ -70,7 +85,14 @@ export type FinalizePublishedSourceInput = {
 	 * the lock and publisher record are left as that earlier attempt set them.
 	 */
 	resumeInterruptedFinalize?: boolean
+	/**
+	 * Reconcile the app's profile and record its publisher even when resuming:
+	 * a same-commit republish whose app has no ready profile for its publisher.
+	 */
+	refreshAppProfile?: boolean
 }
+
+export { PublishSupersededError } from './publish-superseded-error.ts'
 
 export async function finalizePublishedEntitySource(
 	input: FinalizePublishedSourceInput,
@@ -79,7 +101,8 @@ export async function finalizePublishedEntitySource(
 	const resuming = input.resumeInterruptedFinalize === true
 	if (
 		input.source.entity_kind === 'package' &&
-		input.allowLockedPublish !== true &&
+		input.protectedMainMerge !== true &&
+		input.restoringLiveTree !== true &&
 		!resuming
 	) {
 		const lockedPackage = await loadLockedSavedPackage({
@@ -95,6 +118,11 @@ export async function finalizePublishedEntitySource(
 			})
 		}
 	}
+	const attempt = await claimEntitySourcePublishAttempt(input.env.APP_DB, {
+		id: input.source.id,
+		userId: input.source.user_id,
+	})
+	if (attempt === null) throw new PublishSupersededError()
 	const previousPublishedCommit = input.source.published_commit
 	let wrotePublishedSnapshot = false
 	// Persist the published source snapshot *before* flipping
@@ -115,37 +143,79 @@ export async function finalizePublishedEntitySource(
 	// A resumed finalize keeps the publisher the interrupted attempt recorded
 	// before its pointer moved.
 	if (
-		!resuming &&
+		(!resuming || input.refreshAppProfile === true) &&
 		input.source.entity_kind === 'package' &&
 		input.actorUserId
 	) {
-		await recordPublisherOfPackage({
+		// A durable publish acts as the owning org: the profile is derived from
+		// the person behind it, the same one recorded as publisher below.
+		const publisherId = await resolvePackageAppPublishingPerson({
 			db: input.env.APP_DB,
-			orgId: input.source.user_id,
-			packageId: input.source.entity_id,
+			scope: { orgId: input.source.user_id, packageId: input.source.entity_id },
 			personId: input.actorUserId,
 			commit: input.publishedCommit,
 		})
+		const profile = publisherId
+			? await work.reconcilePackageAppProfile({
+					source: input.source,
+					publishedCommit: input.publishedCommit,
+					publisherId,
+					baseUrl: input.baseUrl ?? input.source.source_root,
+				})
+			: null
+		if (profile?.status === 'missing') {
+			throw new PackageAppProfileGrantsMissingError({
+				missing: profile.missing,
+			})
+		}
+		// Record the person the profile was built for, even if someone else
+		// asked for this commit meanwhile.
+		const scope = {
+			orgId: input.source.user_id,
+			packageId: input.source.entity_id,
+		}
+		if (publisherId) {
+			const recorded = await recordPackageAppPublisher({
+				db: input.env.APP_DB,
+				scope,
+				personId: publisherId,
+				attempt: { sourceId: input.source.id, attempt },
+			})
+			if (!recorded) throw new PublishSupersededError()
+		} else {
+			const recorded = await recordPackageAppPublisherUnknown({
+				db: input.env.APP_DB,
+				scope,
+				attempt: { sourceId: input.source.id, attempt },
+			})
+			if (!recorded) throw new PublishSupersededError()
+		}
 	} else if (
 		!resuming &&
 		input.source.entity_kind === 'package' &&
 		input.publisherUnknown
 	) {
-		await recordPackageAppPublisherUnknown({
+		const recorded = await recordPackageAppPublisherUnknown({
 			db: input.env.APP_DB,
 			scope: { orgId: input.source.user_id, packageId: input.source.entity_id },
+			attempt: { sourceId: input.source.id, attempt },
 		})
+		if (!recorded) throw new PublishSupersededError()
 	}
 	try {
-		await updateEntitySource(input.env.APP_DB, {
+		const moved = await moveEntitySourcePublishedCommit(input.env.APP_DB, {
 			id: input.source.id,
 			userId: input.source.user_id,
+			attempt,
+			expectedCommit: input.source.published_commit,
 			publishedCommit: input.publishedCommit,
 			manifestPath: input.source.manifest_path,
 			sourceRoot: input.source.source_root,
 			externalCheckUntil: null,
 		})
+		if (!moved) throw new PublishSupersededError()
 	} catch (pointerError) {
+		if (pointerError instanceof PublishSupersededError) throw pointerError
 		// Orphan KV for a never-advertised tip is harmless but cheap to
 		// clean when the commit moved. Same-commit rewrites keep the live
 		// key. Re-read D1 first: a concurrent finalize of the same tip may
@@ -230,31 +300,16 @@ export async function finalizePublishedEntitySource(
 		})
 	} catch (projectionError) {
 		try {
-			await updateEntitySource(input.env.APP_DB, {
+			await revertEntitySourcePublishedCommitTo(input.env.APP_DB, {
 				id: input.source.id,
 				userId: input.source.user_id,
-				publishedCommit: previousPublishedCommit,
+				attempt,
+				previousCommit: previousPublishedCommit,
 				manifestPath: input.source.manifest_path,
 				sourceRoot: input.source.source_root,
 				externalCheckUntil: input.source.external_check_until,
 			})
-			// Same-commit finalize (no-op publish, promote, published-only
-			// sync with a clean tree) overwrites the live snapshot key. If
-			// projection then fails, deleting that key would leave
-			// published_commit pointing at a commit with no KV snapshot —
-			// permanent in production where the artifact-API fallback is
-			// off (#3497 / KODY-97). Keep the rewritten snapshot when the
-			// commit did not move; D1 still pins that commit.
-			if (
-				wrotePublishedSnapshot &&
-				previousPublishedCommit !== input.publishedCommit
-			) {
-				await deletePublishedSourceSnapshot({
-					env: input.env,
-					sourceId: input.source.id,
-					publishedCommit: input.publishedCommit,
-				})
-			}
+			// A commit-keyed orphan is harmless; another finalize may advertise it.
 		} catch (revertError) {
 			Sentry.captureException(revertError, {
 				tags: {
@@ -345,22 +400,7 @@ function resolveFinalizeWork(input: FinalizePublishedSourceInput) {
 	})
 }
 
-/** The publisher runs the app by default (ADR 0068 amendment 2026-10-24). */
-async function recordPublisherOfPackage(input: {
-	db: D1Database
-	orgId: OwnerId
-	packageId: string
-	personId: string
-	commit: string
-}) {
-	await recordPackageAppPublish({
-		db: input.db,
-		scope: { orgId: input.orgId, packageId: input.packageId },
-		personId: input.personId,
-		commit: input.commit,
-	})
-}
-
+/** Check and publish an externally pushed commit, or refresh the current tip. */
 export async function publishFromExternalRef(input: {
 	env: Env
 	sourceId: string
@@ -389,9 +429,14 @@ export async function publishFromExternalRef(input: {
 	runId?: string
 	rebuildPackageArtifacts?: boolean
 	expectedPackageScope?: string
-	allowLockedPublish?: boolean
+	protectedMainMerge?: boolean
+	restoringLiveTree?: boolean
 	/** The owner approved this commit's credential needs (or a platform rewrite). */
 	credentialNeedsApproved?: boolean
+	requirePackageDocs?: boolean
+	enforceCredentialStamp?: boolean
+	/** Run after checks and credential approval, before publishing the commit. */
+	beforeFinalize?: () => Promise<void>
 	requestedByUserId?: string | null
 	/** The publishing request; a profile-bound one must reach every import. */
 	publisherRequest?: RequestContext | null
@@ -417,13 +462,27 @@ export async function publishFromExternalRef(input: {
 		)
 	}
 	const sameCommitRepublish = source.published_commit === input.newCommit
+	// Publishing the live commit again reconciles an app's profile with what
+	// it needs now: a new publisher, or a credential saved since its publish.
+	// A saved app and a publishing person are enough to request reconciliation.
+	const appProfileStale =
+		sameCommitRepublish &&
+		source.entity_kind === 'package' &&
+		Boolean(input.requestedByUserId) &&
+		(
+			await getSavedPackageById(input.env.APP_DB, {
+				userId: source.user_id,
+				packageId: source.entity_id,
+			})
+		)?.hasApp === true
 	if (sameCommitRepublish && input.resumeFinalize !== true) {
 		const checksCurrent = await publishedPublishChecksAreCurrent({
 			env: input.env,
 			sourceId: source.id,
 			publishedCommit: input.newCommit,
 		})
-		if (checksCurrent) {
+		if (checksCurrent && !appProfileStale) {
+			await input.beforeFinalize?.()
 			await input.releaseCloneGitObjects?.()
 			return {
 				status: 'already_published',
@@ -440,12 +499,25 @@ export async function publishFromExternalRef(input: {
 		})
 		if (!isFastForward && !input.allowForce) {
 			await input.releaseCloneGitObjects?.()
+			const kodyCommit =
+				source.entity_kind === 'package'
+					? await getKodyAuthoredPublishedCommit(input.env.APP_DB, {
+							userId: source.user_id,
+							packageId: source.entity_id,
+							publishedCommit: source.published_commit,
+						})
+					: null
 			return {
 				status: 'not_fast_forward',
 				previous_commit: source.published_commit,
 				published_commit: input.newCommit,
-				message:
-					'The external Artifacts HEAD is not a descendant of the current published commit. Retry only after satisfying the package source safety gate and setting allow_force with explicit destructive overwrite confirmation.',
+				message: [
+					`The external Artifacts HEAD is not a descendant of the current published commit ${source.published_commit}.`,
+					kodyCommit
+						? describeKodyAuthoredCommit(kodyCommit)
+						: describeMergeBeforePush(source.published_commit),
+					'Replacing it instead needs the package source safety gate and allow_force with explicit destructive overwrite confirmation.',
+				].join(' '),
 			}
 		}
 		if (!isFastForward) {
@@ -460,7 +532,7 @@ export async function publishFromExternalRef(input: {
 	}
 	await input.releaseCloneGitObjects?.()
 	const lockedPackage =
-		source.entity_kind === 'package' && input.allowLockedPublish !== true
+		source.entity_kind === 'package' && input.protectedMainMerge !== true
 			? await loadLockedSavedPackage({
 					db: input.env.APP_DB,
 					userId: input.userId,
@@ -469,7 +541,7 @@ export async function publishFromExternalRef(input: {
 			: null
 	// Locked publishes return after checks and never rebuild, so they must
 	// still pay for full callable/importable esbuild. Defer only when rebuild
-	// will run (unlocked, or allowLockedPublish).
+	// will run (unlocked, or protectedMainMerge).
 	const deferBundleCheckToRebuild =
 		input.deferBundleCheckToRebuild === true && lockedPackage == null
 	// Checks run before the locked answer and before any approval request, so
@@ -483,6 +555,12 @@ export async function publishFromExternalRef(input: {
 				sourceId: source.id,
 				...(input.expectedPackageScope !== undefined
 					? { expectedPackageScope: input.expectedPackageScope }
+					: {}),
+				...(input.requirePackageDocs === false
+					? { requirePackageDocs: false }
+					: {}),
+				...(input.enforceCredentialStamp === false
+					? { enforceCredentialStamp: false }
 					: {}),
 				...(deferBundleCheckToRebuild
 					? { deferBundleCheckToRebuild: true }
@@ -563,13 +641,14 @@ export async function publishFromExternalRef(input: {
 	}
 	if (sameCommitRepublish) {
 		// Same tip: the pointer already serves this commit, so skip lock and
-		// approval, and finish whatever an interrupted finalize left undone
+		// approval. Refresh the app profile or finish an interrupted finalize
 		// (credential stamp, projection + job attribution, then the seal).
 		// Follower notify and the publish audit only fire when the tip moves.
 		if (
 			source.entity_kind === 'package' &&
 			hasPublishedRuntimeArtifacts(input.env)
 		) {
+			await input.beforeFinalize?.()
 			await finalizePublishedEntitySource({
 				env: input.env,
 				source,
@@ -580,13 +659,15 @@ export async function publishFromExternalRef(input: {
 				actorUserId: input.requestedByUserId ?? undefined,
 				actorProfileId: input.publisherRequest?.credential.profileId ?? null,
 				resumeInterruptedFinalize: true,
+				refreshAppProfile: appProfileStale,
 			})
 			return {
 				status: 'already_published',
 				published_commit: source.published_commit,
 				checks_rerun: true,
-				message:
-					'HEAD was already the published commit, but its publish never finished (an earlier attempt was interrupted, or it was checked by an older checker). Checks passed and the publish was finished for this commit: credential stamp, package projection, and jobs were refreshed.',
+				message: appProfileStale
+					? "HEAD was already the published commit. Checks passed, the publish was finished again for this commit, and the app's profile was reconciled with what it needs now (such as a credential saved since the last publish)."
+					: 'HEAD was already the published commit, but its publish never finished (an earlier attempt was interrupted, or it was checked by an older checker). Checks passed and the publish was finished for this commit: credential stamp, package projection, and jobs were refreshed.',
 				...publishNotices,
 			}
 		}
@@ -600,16 +681,12 @@ export async function publishFromExternalRef(input: {
 		}
 	}
 	if (lockedPackage) {
-		const error = createPackagePublishLockedError({
-			savedPackage: lockedPackage,
-			pendingCommit: input.newCommit,
-			currentPublishedCommit: source.published_commit,
-		})
 		return {
-			status: 'locked',
+			status: 'protected',
 			previous_commit: source.published_commit,
 			pending_commit: input.newCommit,
-			message: error.message,
+			message:
+				'This package is protected. Push a branch, then open a merge request in Kody.',
 			packageId: lockedPackage.id,
 			packageName: lockedPackage.name,
 			...publishNotices,
@@ -641,6 +718,7 @@ export async function publishFromExternalRef(input: {
 			...publishNotices,
 		}
 	}
+	await input.beforeFinalize?.()
 	await finalizePublishedEntitySource({
 		env: input.env,
 		source,
@@ -648,10 +726,11 @@ export async function publishFromExternalRef(input: {
 		work,
 		baseUrl: input.baseUrl,
 		rebuildPackageArtifacts: input.rebuildPackageArtifacts,
-		allowLockedPublish: input.allowLockedPublish,
+		protectedMainMerge: input.protectedMainMerge,
+		restoringLiveTree: input.restoringLiveTree,
 		actorUserId: input.requestedByUserId ?? undefined,
 		actorProfileId: input.publisherRequest?.credential.profileId ?? null,
-		publisherUnknown: !input.requestedByUserId,
+		publisherUnknown: input.requestedByUserId === null,
 	})
 	return {
 		status: 'published',

@@ -406,7 +406,7 @@ export const packageCollaboratorSetCapability = defineDomainCapability(
 				.min(1)
 				.optional()
 				.describe(
-					'A profile id from profileList (profiles experiment). Every parent profile must already hold the preset on this package; the profile never gets more than the person it acts for.',
+					'A profile id from profileList. Every parent profile must already hold the preset on this package; the profile never gets more than the person it acts for.',
 				),
 			everyone: z
 				.boolean()

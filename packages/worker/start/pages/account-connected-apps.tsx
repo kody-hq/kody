@@ -549,7 +549,7 @@ const allowsCss: CSSObject = {
 	color: colors.text,
 	fontSize: typography.fontSize.sm,
 	display: 'grid',
-	gap: '0.15rem',
+	gap: spacing.xs,
 }
 
 const scopeRowCss: CSSObject = {

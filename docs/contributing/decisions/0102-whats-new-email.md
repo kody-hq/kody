@@ -1,6 +1,7 @@
 # 0102: Newsletter consent is user-owned; newsletter delivery has its own sender
 
-- **Status:** accepted
+- **Status:** accepted; consent and capability names amended by
+  [0103](./0103-marketing-opt-in.md)
 - **Date:** 2026-11-14
 
 ## Decision
@@ -27,9 +28,10 @@ auth decision.
 Send newsletters through Kody's Cloudflare Email integration as `news@`, named
 Kent from Kody, with replies to `kent@`. Reserve the local for inbound system
 mail. One recipient per call, a distinct `whats_new` delivery kind, and a
-separate 2,000-send daily counter isolate newsletter volume and sender
-complaints from transactional correspondence. Shared recipient suppression still
-applies. `adminSystemEmailSend` cannot select `news`.
+separate daily send counter (`systemEmailLimits.maxNewsletterSendsPerDay`)
+isolate newsletter volume and sender complaints from transactional
+correspondence. Shared recipient suppression still applies.
+`adminSystemEmailSend` cannot select `news`.
 
 Cloudflare reports match `system_email_sends` by provider message ID and
 recipient. The delivery listing exposes the latest matched status per newsletter
@@ -38,6 +40,18 @@ Its cursor orders status timestamp and the composite send key. Status updates
 can move a send during pagination. No new delivery pipeline is introduced. The
 returned send ID encodes the existing composite key as JSON, or is null when the
 provider returned no message ID and matching is unavailable.
+
+Cloudflare Email has no idempotency key or send lookup, so a caller that loses
+the response cannot tell whether a newsletter went out. `adminWhatsNewEmailSend`
+takes an optional `idempotency_key`, stable per campaign and recipient, stored
+in `system_email_send_keys` per send kind. Kody reserves the key before the
+daily counter or Cloudflare is touched. A retry of a sent key returns the stored
+result with `replayed: true` and sends nothing. A key refused before Cloudflare
+accepted anything (suppression, daily limit, a 4xx rejection) may be retried. A
+key still pending, or whose provider call was lost in transport or answered 5xx,
+is refused as outcome unknown and never retried automatically, because the
+message may already have been delivered. Keys expire with the 90-day send
+retention.
 
 The package owns composition, audience selection, consent checks before sending,
 and signed opt-in/out links and public pages. No platform unsubscribe-token API

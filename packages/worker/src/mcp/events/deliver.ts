@@ -67,7 +67,7 @@ export function serializeMcpEventOccurrence(
 	return body
 }
 
-function categorizeFetchError(error: unknown): CallbackAttemptResult {
+function callbackFetchFailure(error: unknown): CallbackAttemptResult {
 	if (error instanceof McpEventCallbackUrlError) {
 		return { ok: false, error: 'connection_refused', retryable: false }
 	}
@@ -104,7 +104,7 @@ async function postSignedCallback(input: {
 			body: input.body,
 		})
 	} catch (error) {
-		return categorizeFetchError(error)
+		return callbackFetchFailure(error)
 	}
 	if (response.status >= 200 && response.status < 300) {
 		return { ok: true, response }

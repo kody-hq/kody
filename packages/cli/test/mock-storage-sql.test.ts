@@ -154,6 +154,10 @@ test('packageStorageSql rejects bindings hosted rejects', async () => {
 		assert.deepEqual(sql('select :x as x, ? as y, :x as z', [1, 2]).rows, [
 			{ x: 1, y: 2, z: 1 },
 		])
+		assert.deepEqual(
+			sql('select $a(x) as p, $a as q, :a as r, $a::b as s', [1, 2, 3, 4]).rows,
+			[{ p: 1, q: 2, r: 3, s: 4 }],
+		)
 	})
 })
 
@@ -178,8 +182,15 @@ test('sqlParameterSlots follows SQLite parameter numbering', () => {
 		{ index: 2, name: null },
 		{ index: 3, name: null },
 		{ index: 4, name: null },
-		{ index: 5, name: 'a' },
-		{ index: 6, name: 'b' },
+		{ index: 5, name: ':a' },
+		{ index: 6, name: '@b' },
 	])
 	assert.deepEqual(sqlParameterSlots('select 1'), [])
+})
+
+test('sqlParameterSlots reads TCL-style names without opening a literal', () => {
+	assert.deepEqual(sqlParameterSlots(`select $a("), :b, '?'`), [
+		{ index: 1, name: '$a(")' },
+		{ index: 2, name: ':b' },
+	])
 })

@@ -1,5 +1,6 @@
 /**
- * URL contract for `/account/activity`: view, status, surface, and triage.
+ * URL contract for `/account/activity`: view, status, surface, triage, and
+ * ranOn (where the run finished).
  * Client and server parse the same query so defaults cannot drift.
  */
 
@@ -45,6 +46,22 @@ const accountActivityTriageFilterValues = [
 
 export type AccountActivityTriageFilter =
 	(typeof accountActivityTriageFilterValues)[number]
+
+/**
+ * `all`, `cloud`, `local` (CLI --local), or one execution context id. Overview
+ * "Where runs happened" rows link here with the same values.
+ */
+export type AccountActivityRanOnFilter = string
+
+const accountActivityRanOnFilterPattern = /^[A-Za-z0-9_-]{1,128}$/
+
+function isAccountActivityRanOnFilter(
+	value: string | null | undefined,
+): value is AccountActivityRanOnFilter {
+	return (
+		typeof value === 'string' && accountActivityRanOnFilterPattern.test(value)
+	)
+}
 
 function isAccountActivityViewFilter(
 	value: string | null | undefined,
@@ -150,6 +167,13 @@ export function readAccountActivityTriageFilter(
 	return defaultAccountActivityTriageFilter(readAccountActivityViewFilter(href))
 }
 
+export function readAccountActivityRanOnFilter(
+	href: string,
+): AccountActivityRanOnFilter {
+	const value = searchParamsFromHref(href).get('ranOn')?.trim()
+	return isAccountActivityRanOnFilter(value) ? value : 'all'
+}
+
 export function readAccountActivityFilters(requestUrl: string) {
 	const url = new URL(requestUrl, 'http://localhost')
 	const href = `${url.pathname}${url.search}`
@@ -158,6 +182,7 @@ export function readAccountActivityFilters(requestUrl: string) {
 		statusFilter: readAccountActivityStatusFilter(href),
 		surfaceFilter: readAccountActivitySurfaceFilter(href),
 		triageFilter: readAccountActivityTriageFilter(href),
+		ranOnFilter: readAccountActivityRanOnFilter(href),
 		cursor: url.searchParams.get('cursor')?.trim() || null,
 	}
 }
@@ -167,6 +192,7 @@ export function buildActivitySearch(input: {
 	status: AccountActivityStatusFilter
 	surface: AccountActivitySurfaceFilter
 	triage: AccountActivityTriageFilter
+	ranOn?: AccountActivityRanOnFilter
 }) {
 	const params = new URLSearchParams()
 	if (input.view !== 'errors') params.set('view', input.view)
@@ -177,6 +203,7 @@ export function buildActivitySearch(input: {
 	if (input.triage !== defaultAccountActivityTriageFilter(input.view)) {
 		params.set('error_triage', input.triage)
 	}
+	if (input.ranOn && input.ranOn !== 'all') params.set('ranOn', input.ranOn)
 	const search = params.toString()
 	return search ? `?${search}` : ''
 }
@@ -212,9 +239,11 @@ export function activityEmptyLabel(input: {
 	status: AccountActivityStatusFilter
 	surface: AccountActivitySurfaceFilter
 	triage: AccountActivityTriageFilter
+	ranOn?: AccountActivityRanOnFilter
 	summaryTotal: number
 }) {
 	const defaultsForView =
+		(input.ranOn ?? 'all') === 'all' &&
 		input.status === defaultAccountActivityStatusFilter(input.view) &&
 		input.surface === 'all' &&
 		input.triage === defaultAccountActivityTriageFilter(input.view)
@@ -224,7 +253,7 @@ export function activityEmptyLabel(input: {
 			if (input.summaryTotal > 0) {
 				return 'No open failures in the last 7 days. Switch to Recent runs to see what ran.'
 			}
-			return 'No failures in the last 7 days. That is good news — when something breaks, it will show up here with its logs.'
+			return 'No failures in the last 7 days. When something breaks, it shows up here with its logs.'
 		case 'recent':
 			return 'Nothing ran in the last 7 days.'
 		default: {

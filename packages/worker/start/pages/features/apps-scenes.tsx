@@ -74,6 +74,7 @@ export function AppsHeroScene(props: {
 					{appChrome('Demo app')}
 					<div id="intake-demo">
 						<div className="pw-apx-tabs" aria-label="Demo views">
+							{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- segmented tab inside the illustrated app window */}
 							<button
 								type="button"
 								className="pw-apx-tab"
@@ -84,6 +85,7 @@ export function AppsHeroScene(props: {
 							>
 								Intake form
 							</button>
+							{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- segmented tab inside the illustrated app window */}
 							<button
 								type="button"
 								className="pw-apx-tab"

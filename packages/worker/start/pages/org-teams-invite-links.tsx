@@ -196,7 +196,6 @@ export function OrgTeamInviteLinks({
 const sectionCss = {
 	display: 'grid',
 	gap: spacing.sm,
-	marginTop: spacing.sm,
 	paddingTop: spacing.sm,
 	borderTop: `1px solid ${colors.border}`,
 }

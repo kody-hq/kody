@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { createCookie } from 'remix/cookie'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -10,7 +11,7 @@ import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { createDb, usersTable } from '#worker/db.ts'
 import { getSystemEmailDomain } from '#worker/email/platform-address.ts'
@@ -43,6 +44,7 @@ import {
 	normalizeRedirectTo,
 	resolvePostAuthLandingPath,
 } from '#universal/safe-redirect.ts'
+import { mediaType } from '@kody-internal/shared/media-type.ts'
 
 /**
  * "Sign in on another device" for Kody's own full-account sign-in (ADR 0094).
@@ -279,10 +281,14 @@ export async function startAccountDeviceSignIn(input: {
 			headers: { 'Cache-Control': 'no-store' },
 		})
 	}
-	const contentType = request.headers.get('Content-Type') ?? ''
-	const form = contentType.includes('application/x-www-form-urlencoded')
-		? await request.formData().catch(() => null)
-		: null
+	const contentType = mediaType(request.headers.get('Content-Type'))
+	const form =
+		contentType === 'application/x-www-form-urlencoded'
+			? await request.formData().catch((error: unknown) => {
+					reportHandledError('start-account-device-sign-in-form-read', error)
+					return null
+				})
+			: null
 	if (!form) return seeOther(devicePagePath('invalid_request'))
 	if (form.get('intent') === 'remember') {
 		await saveAccountDeviceRememberMe({
@@ -339,7 +345,7 @@ export async function startAccountDeviceSignIn(input: {
 			headers: { 'Cache-Control': 'no-store' },
 		})
 	}
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'account_device_authorization',
@@ -465,7 +471,7 @@ export async function handleAccountDeviceSignInDocument(input: {
 		return { refreshSeconds: null }
 	}
 	const fail = (reason: string) => {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'account_device_login',
@@ -488,7 +494,7 @@ export async function handleAccountDeviceSignInDocument(input: {
 		secure,
 	)
 	await touchLastActiveAt(env.APP_DB, { stableUserId })
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'account_device_login',
@@ -580,6 +586,7 @@ export async function notifyAccountDeviceSignInApproved(input: {
 	try {
 		const result = await sendGatedTransactionalEmail({
 			db: input.env.APP_DB,
+			notificationEnv: input.env,
 			config: {
 				accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
 				apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,

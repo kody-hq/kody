@@ -62,6 +62,9 @@ import {
 	asCallerFacingBodyFillError,
 	expandAsPackageAppAuthority,
 } from '#mcp/secrets/legacy-placeholder-gateway.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { externalWriteFor } from '#worker/run-records/external-writes.ts'
+import { recordRunExternalWrite } from '#worker/run-records/service.ts'
 export {
 	expandSecretPlaceholders,
 	GatewayCredentialUnavailableError,
@@ -71,6 +74,11 @@ export {
 export { resolveGatewayPackageStamp } from '#worker/credentials/package-stamp.ts'
 
 type FetchGatewayProps = {
+	/**
+	 * Run whose non-idempotent writes are counted (a workflow step attempt, or
+	 * an execution-context run under one), so a failed step is not retried.
+	 */
+	workflowStepRunId?: string | null
 	baseUrl: string
 	userId: OwnerId | null
 	/**
@@ -162,7 +170,9 @@ export type FetchGatewayEnv = Pick<
 	Env,
 	'APP_DB' | 'SECRET_STORE_KEY' | 'USER_METER'
 > &
-	Partial<Pick<Env, 'KODY_DEV_MOCK_SECRETS' | 'KODY_DEV_OUTBOUND_URL'>> &
+	Partial<
+		Pick<Env, 'KODY_DEV_MOCK_SECRETS' | 'KODY_DEV_OUTBOUND_URL' | 'RUN_LOG'>
+	> &
 	UsageEnv
 
 /**
@@ -342,9 +352,24 @@ export async function executeGatewayFetch(input: {
 	if (!hasRunContext(input.props)) {
 		throw new Error(gatewayWithoutRunContextMessage)
 	}
-	return await runInFeatureFlagExecution(input.props.executionId, () =>
-		fetchThroughGateway(input),
+	const response = await runInFeatureFlagExecution(
+		input.props.executionId,
+		() => fetchThroughGateway(input),
 	)
+	const runId = input.props.workflowStepRunId
+	const write =
+		runId && input.props.userId
+			? externalWriteFor(input.request, response)
+			: null
+	if (write && runId && input.props.userId) {
+		await recordRunExternalWrite({
+			env: input.env,
+			userId: input.props.userId,
+			runId,
+			write,
+		})
+	}
+	return response
 }
 
 async function fetchThroughGateway(
@@ -473,6 +498,7 @@ async function fetchThroughGateway(
 			}
 			if (isApprovedRequestPlacement && credentialClient) {
 				if (isRedirectStatus(upstream.status)) {
+					// A failed cancel only means the upstream is already gone.
 					void upstream.body?.cancel().catch(() => {})
 					throw new CredentialClientError({
 						code: 'invalid_request',
@@ -534,7 +560,11 @@ async function fetchThroughGateway(
 								sessionId: retriedSessionId,
 								rejected: upstream.status === 401,
 							})
-						} catch {
+						} catch (error) {
+							reportHandledError(
+								'fetch-through-gateway-retried-login-session-record',
+								error,
+							)
 							// Backoff bookkeeping only; never fail a completed retry.
 						}
 					}
@@ -740,6 +770,7 @@ async function followRedirectsWithoutCredentialReplay(input: {
 			// Match browser fail-closed on scheme downgrade for followed hops.
 			return response
 		}
+		// A failed cancel only means the upstream is already gone.
 		await response.body?.cancel().catch(() => {})
 		const headers = new Headers(request.headers)
 		if (rewritesToGet) {

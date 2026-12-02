@@ -25,6 +25,7 @@ const pageNavigationItems = [
 	'jobs',
 	'members',
 	'memories',
+	'notifications',
 	'organizations',
 	'overview',
 	'packages',

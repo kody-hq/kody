@@ -12,10 +12,10 @@ import { join, relative, resolve } from 'node:path'
 import type { TestSpecification, Vitest } from 'vitest/node'
 import { isExecutedDirectly } from './node-runtime.ts'
 import {
-	changedModulePaths,
-	gitBlobHash,
+	capPrePushTests,
 	mergeTestModuleMapShards,
 	pickTestModuleMap,
+	prePushTestCaps,
 	readFileOrNull,
 	selectObservedTests,
 	testModuleMapArtifactPrefix,
@@ -23,9 +23,9 @@ import {
 } from './test-module-map.ts'
 
 /**
- * Pre-push unit tests for one project, chosen from what each test loaded in a
- * recent CI run (see `test-module-map.ts`). Without a map it falls back to
- * `vitest related`.
+ * Pre-push unit tests for one project: the tests that loaded a pushed path in
+ * a recent CI run (see `test-module-map.ts`), or `vitest related` without a
+ * map, capped per project to the tests closest to the pushed paths.
  *
  *   node tools/vitest-related-observed.ts --project node-unit <paths...>
  */
@@ -151,17 +151,44 @@ function loadTestModuleMap(project: string) {
 	return pickTestModuleMap(maps(), project, localTrees())
 }
 
-async function runSpecs(
-	vitest: Vitest,
-	specs: Array<TestSpecification>,
-	project: string,
-) {
-	if (specs.length === 0) {
+function listTestFiles(files: ReadonlyArray<string>) {
+	return files.map((file) => `  ${file}`).join('\n')
+}
+
+async function runCappedSpecs(input: {
+	vitest: Vitest
+	specs: ReadonlyArray<TestSpecification>
+	root: string
+	project: string
+	pushed: ReadonlyArray<string>
+}) {
+	const { vitest, project } = input
+	const byPath = new Map(
+		input.specs.map((spec) => [
+			relative(input.root, spec.moduleId).replaceAll('\\', '/'),
+			spec,
+		]),
+	)
+	const cap = prePushTestCaps[project] ?? Number.POSITIVE_INFINITY
+	const { run, skipped } = capPrePushTests({
+		selected: [...byPath.keys()],
+		pushed: input.pushed,
+		cap,
+	})
+	if (run.length === 0) {
 		console.log(`pre-push: no ${project} tests to run`)
 		return 0
 	}
+	console.log(
+		`pre-push: running ${run.length} ${project} test file${run.length === 1 ? '' : 's'}:\n${listTestFiles(run)}`,
+	)
+	if (skipped.length > 0) {
+		console.log(
+			`pre-push: skipped ${skipped.length} more related ${project} test file${skipped.length === 1 ? '' : 's'} (cap ${cap}, closest to the pushed paths first); CI runs the full suite:\n${listTestFiles(skipped)}`,
+		)
+	}
 	await vitest.standalone()
-	await vitest.runTestSpecifications(specs)
+	await vitest.runTestSpecifications(run.map((path) => byPath.get(path)!))
 	return vitest.state.getCountOfFailedTests() > 0 ||
 		vitest.state.getUnhandledErrors().length > 0 ||
 		(process.exitCode !== undefined && process.exitCode !== 0)
@@ -182,8 +209,7 @@ async function main() {
 		.filter((_, index) => index !== projectIndex && index !== projectIndex + 1)
 		.map((path) => relative(root, resolve(path)).replaceAll('\\', '/'))
 	const forceRelated = process.env[selectionEnvName] === 'related'
-	const picked = forceRelated ? null : loadTestModuleMap(project)
-	const map = picked?.map
+	const map = forceRelated ? null : loadTestModuleMap(project)
 	const observed = map?.projects.get(project)
 	const { createVitest } = await import('vitest/node')
 	const options = {
@@ -205,28 +231,23 @@ async function main() {
 					spec,
 				]),
 			)
-			const changed = changedModulePaths(map, (path) =>
-				gitBlobHash(readFileOrNull(join(root, path))),
-			)
-			for (const path of pushed) changed.add(path)
 			const { selected, unmapped } = selectObservedTests({
 				observed,
 				testFiles: [...byPath.keys()],
-				changed,
+				changed: new Set(pushed),
 			})
 			console.log(
-				`pre-push: ${selected.length} of ${byPath.size} ${project} test files loaded one of ${changed.size} changed modules since CI run ${map.commit.slice(0, 12)}` +
+				`pre-push: ${selected.length} of ${byPath.size} ${project} test files loaded one of ${pushed.length} pushed path${pushed.length === 1 ? '' : 's'} in CI run ${map.commit.slice(0, 12)}` +
 					(unmapped.length > 0 ? ` (${unmapped.length} new or unmapped)` : '') +
-					(picked.inHistory
-						? ''
-						: '. That run is not in your history, so main changes since your branch point count as changed; rebase to narrow it') +
 					`. ${selectionEnvName}=related uses vitest related instead.`,
 			)
-			return await runSpecs(
+			return await runCappedSpecs({
 				vitest,
-				selected.map((path) => byPath.get(path)!),
+				specs: selected.map((path) => byPath.get(path)!),
+				root,
 				project,
-			)
+				pushed,
+			})
 		} finally {
 			await vitest.close()
 		}
@@ -235,7 +256,7 @@ async function main() {
 	const touchesSetup = pushed.some((path) => path.startsWith(setupPathPrefix))
 	console.log(
 		touchesSetup
-			? `pre-push: no CI test module map for ${project}; running every ${project} test because ${setupPathPrefix} changed`
+			? `pre-push: no CI test module map for ${project}; every ${project} test is related because ${setupPathPrefix} changed`
 			: forceRelated
 				? `pre-push: ${selectionEnvName}=related; using vitest related`
 				: `pre-push: no CI test module map for ${project} (needs an authenticated gh); using vitest related`,
@@ -252,7 +273,7 @@ async function main() {
 					(spec) => spec.project.name === project,
 				)
 			: await vitest.getRelevantTestSpecifications()
-		return await runSpecs(vitest, specs, project)
+		return await runCappedSpecs({ vitest, specs, root, project, pushed })
 	} finally {
 		await vitest.close()
 	}

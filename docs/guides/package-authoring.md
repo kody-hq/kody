@@ -38,13 +38,12 @@ local filesystem and git access:
   the name leaf as `name`) to register a stub saved package and mint a
   short-lived authenticated remote in one call (for existing packages, omit
   `create` and pass the scoped name, or `package_id` when the name is not
-  known). Run the returned `setup_commands` to clone into a temporary directory
-  — they set local `git config user.email` / `user.name` from `git_author` (the
-  signed-in Kody account). Do not invent or guess a git identity. Edit normally
-  — binary assets, multi-file refactors, and local build/test loops all work —
-  commit, push, then publish with `packagePublishExternalPush`. If that tool
-  returns `locked`, open the returned `approval_url` so the owner can promote
-  the named commit. Do not treat HEAD as live until `published_commit` moves.
+  known). Use `setup_commands` to clone; they set the signed-in account's
+  `git_author` identity. Binary assets and multi-file refactors work. Commit and
+  push. Publish unlocked packages with `packagePublishExternalPush`. For
+  protected packages, push a branch and open a merge request with
+  `kody package mr open <package-id> --branch <branch> --title "<title>"`; the
+  owner merges it on the website. `published_commit` confirms publication.
   Isolate-limit bundling: `guide:publish_large_packages`. When the OAuth token
   is coarser than the export (Gmail drafts without send), lock after the first
   publish — see [locked-gmail-drafts.md](./locked-gmail-drafts.md).
@@ -132,12 +131,12 @@ import main from 'kody:@scope/id'
 
 Before publish (`guide:package_lifecycle`): session lane — `repoRunChecks` then
 `repoPublishSession`; git lane — local checks, commit, push, then
-`packagePublishExternalPush` (sessions refuse unpublished HEAD). After publish,
-when Node ≥22.19 and the CLI are available, prefer local CLI execute
-(`guide:local_execute`). MCP-only hosts smoke with the matching post-publish
-surface (`packageAppFetch`, `packageSubscriptionDispatch`, webhook synthetic
-dispatch) or a static `kody:@…` import from `execute` when that tool is on the
-session.
+`packagePublishExternalPush` if unlocked, or a merge request if protected. After
+publish, when Node ≥22.19 and the CLI are available, prefer local CLI execute
+(`guide:local_execute`) for exported functions. Smoke each declared surface with
+its matching post-publish check (`guide:package_authoring#verify-your-publish`):
+`appFetch` with `synthetic: true` for package apps,
+`packageSubscriptionDispatch`, and `webhookSyntheticDispatch` for webhooks.
 
 ## Edge cases
 
@@ -222,7 +221,7 @@ The rest of hosted apps is the [Package apps](./package-apps.md) playbook
 (`guide:package_apps`); this is the mount-prefix recipe they share.
 
 Production-hosted package apps live at
-`https://{username}.kody.run/<package-name>/<path>` (mount `/<package-name>`).
+`https://<package-name>--{username}.kody.run/<path>` (empty mount).
 Non-production runtimes may serve inline on the app origin at
 `/@{username}/packages/<package-name>/<path>` instead.
 
@@ -248,7 +247,7 @@ const audioUrl = new URL(
 ```
 
 `hostedUrl` is the full public mount URL and `appBasePath` its origin-relative
-path (empty on a custom hostname). Kody derives both from the current username
+path (empty when the app owns `/`). Kody derives both from the current username
 and package name, including after a rename or fork; never hard-code either
 segment.
 
@@ -312,6 +311,52 @@ parameterize identifiers, use secrets or integrations instead of hardcoded
 credentials, rename examples, strip PII, and keep a private fork for personal
 wiring. Wait for explicit go-ahead before flipping public.
 
+## `kody.wasm` (external WebAssembly)
+
+Where server `.wasm` imports are enabled, a binary too big for the repo (or
+published by someone else) can come from a pinned https URL instead:
+
+```json
+{
+	"kody": {
+		"wasm": {
+			"./vendor/engine.wasm": {
+				"url": "https://cdn.example.com/engine-1.2.3.wasm",
+				"sha256": "<64 lowercase hex characters>"
+			}
+		}
+	}
+}
+```
+
+Code imports it like a repo file: `import engine from './vendor/engine.wasm'`.
+The
+[publish fetcher](../../packages/worker/src/package-runtime/package-wasm-externals.ts)
+fetches without credentials, validates the HTTPS URL and every redirect for
+disallowed hosts, and checks the bytes against `sha256` before storing them
+(15-second timeout, 16 MiB cap). Publishes with the same pin reuse the stored
+copy. The path must not also exist in the repo. `target` is `"server"` (the
+default), `"client"` (import it from the browser client with `?url`), or
+`"both"`.
+
+Declare provenance on any entry with `source` (a repo and commit, or a URL) and
+`build` (a one-line recipe). For a `.wasm` file committed to the repo, an entry
+with only `source` and `build` (no `url` or `sha256`) describes it. Publish
+checks and reviews show `no provenance declared` when both are missing.
+
+```json
+{
+	"kody": {
+		"wasm": {
+			"./src/engine.wasm": {
+				"source": "github.com/example/engine@3f2c1e0",
+				"build": "cargo build --release --target wasm32-unknown-unknown"
+			}
+		}
+	}
+}
+```
+
 ## Work that does not fit a Worker isolate
 
 Package checks and publish rebuilds bundle every declared npm dependency inside
@@ -340,16 +385,18 @@ The steps below apply to existing packages that still use legacy placeholders or
    / `search({ entity: "guide:secret_backed_integration" })`). New secrets
    default to headers-only fill placement
    ([Credentials](./credentials.md#keys-and-placeholders)).
-2. Self-authored packages and community forks the owner adopted on the website
-   after a real source review get automatic read/use access to user secrets
-   (host approval still applies; `secretSet` / `secretDisconnect` /
-   `secretDelete` still need an `allowed_packages` grant). After save/publish,
-   read `pending_secret_package_approvals` from the tool result — it is non-null
-   only for unadopted community forks.
-3. When pending approvals are present, either review the fork source and send
-   the user the `approval_url` from `communityForkAdopt` (only the owner can
-   adopt, on the website), or send the user `bulk_approval_url` / each
-   `approval_url`.
+2. Check `pending_secret_package_approvals` after save or publish for user
+   secrets that need a grant. Besides unadopted forks, it can flag a
+   self-authored or adopted package if a non-empty `allowed_packages` list
+   excludes it
+   ([tests](../../packages/worker/src/mcp/secrets/package-access.node.test.ts)).
+   Package calls to `secretSet`, `secretDisconnect`, and `secretDelete` need
+   explicit grants.
+3. Send `bulk_approval_url` or each `approval_url`. For an unadopted fork, you
+   can also review its source and send the `communityForkAdopt` approval URL
+   (the
+   [website requires an Owner or Admin of the package's org](../../packages/worker/src/app/package-viewer-access.ts)),
+   then check whether any explicit grants are still needed.
 4. Wait for approval or adoption (when required), then smoke-test from `execute`
    with a static `kody:@scope/package/export` import. Use a read-only export or
    a package-supported dry-run input that actually reads the approved secret
@@ -420,11 +467,10 @@ irreversible-side-effect guard when a smoke test should stay safe.
    `kody:@scope/package/export` from `execute` against a read-only export or
    package-supported dry-run input that exercises approved secrets (see
    [Secret-using packages](#secret-using-packages) above).
-3. **Package apps** — `packageAppFetch` with the scoped name or `package_id`
-   when the name is not known, plus the path, method, and body your handler
-   needs. Confirm `{ status, headers, body, truncated }` and any
-   `packageStorage()` side effects. See
-   [Package app fetch](../use/package-app-fetch.md) and the
+3. **Package apps** — `appFetch` with `app: "@org/app"` (or `package_id`),
+   `synthetic: true`, plus the path, method, and body your handler needs.
+   Confirm `{ status, headers, body, truncated }` and any `packageStorage()`
+   side effects. See [App fetch](../use/app-fetch.md) and the
    [Package apps](./package-apps.md) playbook (`guide:package_apps`).
 4. **Subscriptions** — from interactive MCP, `packageSubscriptionDispatch` with
    the scoped name (or `package_id` when the name is not known), `topic`, and

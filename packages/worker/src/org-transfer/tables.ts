@@ -25,6 +25,8 @@ const memoriesStay =
 	'Memories are personal: they stay with their owning user and are never moved to another org.'
 
 export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
+	browser_push_subscriptions: keep(personOwned),
+	notification_preferences: keep(personOwned),
 	saved_packages: move(
 		'user_id re-pointed; name rewritten to @<target slug>/<kody_id>.',
 	),
@@ -51,6 +53,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	),
 	package_approval_requests: keep(
 		'Approval requests are addressed to the source owner. Rows for moved packages are deleted; the destination owner gets a new request on the next publish.',
+	),
+	package_merge_requests: keep(
+		'Merge requests are addressed to the source owner. Rows for moved packages are deleted so the destination owner can review and open new requests.',
 	),
 	admin_account_deletion_approvals: keep(
 		'Admin hard-delete approvals name a person and the requesting admin. They are not organization resources, so an org transfer leaves them in place.',
@@ -261,17 +266,29 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	usage_attribution_daily: keep(usageHistory),
 	package_app_visitor_attribution_daily: keep(usageHistory),
 	usage_connection_daily: keep(usageHistory),
+	session_analytics_links: keep(
+		"Session analytics counts describe sessions run in the organization that held the resource at the time, under that organization's own opt-in. They stay there and are never copied to the destination.",
+	),
+	session_analytics_open_sessions: keep(
+		"Session analytics counts describe sessions run in the organization that held the resource at the time, under that organization's own opt-in. They stay there and are never copied to the destination.",
+	),
+	session_analytics_counts: keep(
+		"Session analytics counts describe sessions run in the organization that held the resource at the time, under that organization's own opt-in. They stay there and are never copied to the destination.",
+	),
+	session_analytics_package_counts: keep(
+		"Session analytics counts describe sessions run in the organization that held the resource at the time, under that organization's own opt-in. They stay there and are never copied to the destination.",
+	),
 	jwt_sign_any_host_callers: keep(
 		'Any-host secretJwtSign deprecation state is keyed to the caller org; a moved package starts over as a new caller and must pass send_to_host.',
 	),
 	jwt_sign_any_host_destinations: keep(
 		'Fill-host counts for any-host secretJwtSign JWTs stay with the org that sent them.',
 	),
+	recap_monthly_rollups: keep(usageHistory),
 	usage_rollups: keep(usageHistory),
 	user_email_claims: keep(personOwned),
 	user_mcp_oauth_clients: keep(personOwned),
 	user_roles: keep(personOwned),
-	user_tips_email_opt_outs: keep(personOwned),
 	user_usage_campaign_sends: keep(personOwned),
 	user_usage_campaigns: keep(personOwned),
 	verifications: keep(personOwned),

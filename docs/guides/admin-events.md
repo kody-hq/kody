@@ -2,28 +2,62 @@
 id: admin_events
 title: Admin events
 summary:
-  Event topics that dispatch only to packages saved by users who hold the
-  admin role: system inbox mail, platform feedback, community activity and
-  listing publishes, status incidents, fleet health, package-owner error spikes,
-  users-affected platform incidents, entitlement crossings, auth and email
-  delivery bursts, and account lifecycle notifications.
+  Subscription topics for system mail, platform incidents, fleet health, and
+  account lifecycle.
 category: platform
 adminOnly: true
 ---
 
 # Admin events
 
-These topics fan out only to packages saved by users who hold the admin role at
-dispatch time. A non-admin package may declare them; it never receives the
-event. Role revocation applies on the next dispatch.
+Use these subscriptions to notify operators about platform incidents, account
+changes, and messages that need attention. For public topics and subscription
+setup, see [Subscriptions and events](./package-subscriptions.md).
 
-Handlers run unattended as the package owner and carry that owner's admin role,
-so they can call admin capabilities (for example `adminUserList` or
-`adminSystemEmailGet`) without a signed-in session. Only save packages you trust
-on an admin account: their code has the same admin reach you do.
+## Find a topic
 
-Public package subscription topics live in
-[Subscriptions and events](./package-subscriptions.md).
+- **System mail and feedback:**
+  [received](./admin-events.md#email.system-message.received-admins),
+  [sent](./admin-events.md#email.system-message.sent-admins),
+  [feedback](./admin-events.md#platform.feedback.submitted-admins).
+- **Newsletter and community:**
+  [consent](./admin-events.md#marketing.consent.changed-admins),
+  [activity](./admin-events.md#community.activity.recorded-admins),
+  [listing publishes](./admin-events.md#community.listing.published-admins).
+- **Incidents and fleet health:**
+  [status](./admin-events.md#status.incident.opened-status.incident.resolved-admins),
+  [package-owner errors](./admin-events.md#fleet.package_owner_error_spike-admins),
+  [users affected](./admin-events.md#fleet.users_affected.elevated-fleet.users_affected.resolved-admins),
+  [entitlements](./admin-events.md#fleet.entitlement.crossed-admins),
+  [D1 replicas](./admin-events.md#d1.replica_reads.alert-admins),
+  [session analytics](./admin-events.md#session.stuck_pattern.crossed-session.category.merged-admins).
+- **Accounts and delivery:**
+  [lifecycle](./admin-events.md#user-created-deleted-and-guest-claimed-admins),
+  [verification failures](./admin-events.md#user.email_verification.failed-admins),
+  [stalled verification](./admin-events.md#user.email_verification.stalled-admins),
+  [outbound pause](./admin-events.md#user.email_outbound.paused-admins),
+  [auth denials](./admin-events.md#auth.denial.burst-admins),
+  [email delivery](./admin-events.md#email.delivery.burst-admins).
+
+## Delivery and permissions
+
+The
+[dispatcher](../../packages/worker/src/package-invocations/admin-package-subscriptions.ts)
+looks up current site admins on each dispatch and selects packages, in any org,
+where one of them turned on a subscription to the topic. Only those admins'
+enablements run; another member's enablement on the same package does not. The
+consent and D1 replica topics also include packages saved under the configured
+`FIRST_PARTY_ORG_IDS`.
+
+Removing someone's admin role excludes their enablements on the next dispatch,
+except where the topic includes the org through `FIRST_PARTY_ORG_IDS`. The
+[run gate](../../packages/worker/src/enablements/run-gate.ts) pauses an
+enablement if its enabler loses access to the owning org or Run on the package.
+
+Kody
+[runs the handler as the enabler](../../packages/worker/src/package-invocations/subscription-dispatch.ts)
+for each active subscription enablement in scope. Enable subscriptions on an
+admin account only for code you trust.
 
 ## `email.system-message.received` (admins)
 
@@ -36,15 +70,15 @@ dispatched. Non-admin subscribers never receive system mail.
 The payload matches `email.message.received` (with
 `event: 'email.system-message.received'`) plus an `admin_url` string linking to
 the stored message in the admin interface (`/admin/system-email?messageId=...`).
-Handlers run as the admin package owner, so the user-scoped email capabilities
-and the `email` runtime helper cannot read the system message — use the metadata
-and `admin_url` for notifications, and the admin `adminSystemEmailGet`
-capability for full contents.
+Handlers
+[run as the subscription enabler](../../packages/worker/src/package-invocations/subscription-dispatch.ts),
+not as the system inbox owner. Use the metadata and `admin_url` for
+notifications, and the `adminSystemEmailGet` capability for full contents.
 
 ## `email.system-message.sent` (admins)
 
 A successful `adminSystemEmailSend` / `sendSystemEmail` or
-`adminWhatsNewEmailSend` / `sendNewsletterEmail` fans
+`adminMarketingEmailSend` / `sendNewsletterEmail` fans
 `email.system-message.sent` to packages saved by users who hold the admin role
 at dispatch time. This includes sends from the `@kentcdodds/system-email`
 utility and raw capability calls. A non-admin package may declare the topic, but
@@ -153,13 +187,19 @@ automatically rerunning; the DLQ is the recovery surface. Terminal handler
 execution failures are isolated without preventing attempts for sibling
 subscribers.
 
-## `whats_new.consent.changed` (admins)
+## `marketing.consent.changed` (admins)
 
-Every What's New in Kody consent or recipient change made on the site writes a
-`whats_new_consent_outbox` row and enqueues a durable
-`whats_new.consent.changed` attempt, so a newsletter package can keep its own
-consent ledger current without polling. The Queue consumer dispatches only to
-packages saved by users who hold the admin role when the message is processed.
+Every marketing opt-in or recipient change made on the site writes a
+`marketing_consent_outbox` row and enqueues a durable
+`marketing.consent.changed` attempt, so a newsletter package can keep its own
+consent ledger current without polling.
+
+The payload carries subscriber addresses. The Queue consumer selects packages
+where a current site admin turned the subscription on, or owned by orgs in
+`FIRST_PARTY_ORG_IDS`, as enforced by the
+[outbox dispatch](../../packages/worker/src/newsletter/consent-outbox.ts) and
+covered by the
+[first-party delivery tests](../../packages/worker/src/newsletter/consent-outbox-first-party-orgs.node.test.ts).
 
 Sources that emit it:
 
@@ -167,22 +207,17 @@ Sources that emit it:
 - an account whose address was just verified, with its sign-up checkbox choice
   (`signup`) or no choice (`opted_in: null`): password sign-up, OAuth sign-up, a
   claimed guest, and an admin marking an address verified
-- `adminWhatsNewOptInSet` with source `admin`
+- `adminMarketingOptInSet` with source `admin`
 - a verified email change, with the account's current choice, so the
   subscriber's address stays current
 
-`adminWhatsNewOptInSet` with source `email_link` does not emit: that call is the
-newsletter package reporting a choice it already recorded. It passes
+`adminMarketingOptInSet` with source `email_link` does not emit: that call is
+the newsletter package reporting a choice it already recorded. It passes
 `occurred_at` so the site keeps the time the person made the choice.
 
-Besides site admins' own packages, this topic is delivered to packages owned by
-the orgs listed by id in `WHATS_NEW_CONSENT_FIRST_PARTY_ORG_IDS` (the kody org
-in production). The payload carries subscriber addresses, so a package in any
-other org never receives it, whether or not it declares the topic.
-
 ```ts
-type WhatsNewConsentChangedEvent = {
-	event: 'whats_new.consent.changed'
+type MarketingConsentChangedEvent = {
+	event: 'marketing.consent.changed'
 	event_id: string
 	subscriber: { stable_user_id: string; email: string; username: string }
 	consent: {
@@ -904,6 +939,72 @@ Use this topic for notifier packages that page an operator when permission
 probing or a compromised account is likely. Do not treat this topic as
 permission to suspend an account.
 
+## `d1.replica_reads.alert` (admins)
+
+Every request that reads a D1 replica session writes one point to the
+`D1_REPLICA_READ_EVENTS` Analytics Engine dataset
+(`kody_d1_replica_read_events`): whether it ran again on the primary (after a
+write or a failed replica read), whether the final response was a 5xx, whether a
+document route failed, and the Cloudflare colo. The `d1_replica_read_alert` lane
+runs every 5 minutes over the last 15 minutes and emits `d1.replica_reads.alert`
+when any threshold trips. The
+[lane](../../packages/worker/src/d1-replica-read-alert.ts) uses the admin
+dispatcher with `FIRST_PARTY_ORG_IDS` as additional recipients.
+
+| Trigger         | Threshold                                                 | Why                                                                             |
+| --------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `retry_rate`    | retries over 1% of replica reads, with at least 200 reads | a retry adds a second render; over 1% the replica is costing more than it saves |
+| `retry_burst`   | 50 retries                                                | a burst pages even when total traffic hides it in the rate                      |
+| `document_500s` | 3 document route 500s on requests that read a replica     | a page that failed after a replica read is user visible; 3 skips a single flake |
+
+A sustained spike keeps one `incident_key` (`d1-replica-alert-<UTC date>-<hour>`
+of the first breach) until 30 quiet minutes pass, and re-sends at most once per
+60-minute KV cooldown. A failed dispatch does not start the cooldown.
+
+```ts
+type D1ReplicaReadAlertEvent = {
+	event: 'd1.replica_reads.alert'
+	incident_key: string
+	window_minutes: number
+	window_start: string
+	window_end: string
+	replica_reads: number
+	retries: number
+	write_retries: number
+	read_failures: number
+	retry_rate_percent: number
+	failed_responses: number
+	document_500s: number
+	colos: Array<{ colo: string; retries: number; failed_responses: number }>
+	triggers: Array<'retry_rate' | 'retry_burst' | 'document_500s'>
+	thresholds: {
+		retry_rate_percent: number
+		min_replica_reads: number
+		retry_burst: number
+		document_500s: number
+	}
+	kill_switch: string
+	card: {
+		projectId: 'kody'
+		repoRef: 'kody-hq/kody'
+		title: string
+		body: string
+		labels: Array<string>
+		priority: 1
+		idempotencyKey: string
+	}
+	observed_at: string
+}
+```
+
+`card` is ready for `@kody/kody-factory/create`: its `body` starts with
+`D1 replica alert:` and ends with the kill switch (set feature flag
+`d1-replica-reads` to `enabled:false`). `idempotencyKey` is the incident key, so
+a re-send during one incident can use the same key. The
+[event builder](../../packages/worker/src/d1-replica-read-alert.ts) includes
+aggregate counts by colo, alert metadata, and a card stub, not request paths,
+SQL, or user, org, or package records.
+
 ## `email.delivery.burst` (admins)
 
 The hourly `email_delivery_alert` lane counts platform-wide Cloudflare Email
@@ -938,3 +1039,58 @@ id.
 Use this topic for notifier packages that page an operator when the shared
 sending domain is under platform-wide pressure. The per-user
 `user.email_outbound.paused` topic still fires when one account is paused.
+
+## `session.stuck_pattern.crossed`, `session.category.merged` (admins)
+
+Session analytics is opt-in per organization. Once a week (the first hourly
+`usage_aggregation` run of each UTC Monday) Kody merges near-duplicate category
+names and ranks where agent sessions got stuck over the seven days ending the
+day before yesterday (a day back, so late-closing sessions are counted). It
+dispatches both topics to packages saved by users who hold the admin role at
+dispatch time. Both are metadata only: they never carry an organization, person,
+package, or session, and a stuck pattern is sent only when it covers at least 10
+sessions from at least 5 organizations.
+
+```ts
+type SessionStuckPatternCrossedEvent = {
+	event: 'session.stuck_pattern.crossed'
+	category: { id: string; name: string }
+	stuck_kind:
+		| 'user_code'
+		| 'credential_missing'
+		| 'credential_denied'
+		| 'validation'
+		| 'not_found'
+		| 'entitlement'
+		| 'timeout'
+		| 'platform'
+		| 'other'
+	/** The Kody tool the sessions were stuck on, such as `execute`. */
+	stuck_tool: string
+	sessions: number
+	orgs: number
+	/** Share of the category's sessions that ended stuck this way, 0 to 1. */
+	share: number
+	window: { start: string; end: string; days: number }
+	observed_at: string
+}
+
+type SessionCategoryMergedEvent = {
+	event: 'session.category.merged'
+	from: { id: string; name: string }
+	into: { id: string; name: string }
+	observed_at: string
+}
+```
+
+A pattern that stays over the minimum is sent again each week, with an
+idempotency key of the week's end day, category, error kind, and tool, so a
+subscriber can track it over time.
+
+A merge is sent once. It goes through the package events Queue: if finding
+subscribers or starting a subscriber fails, Kody tries again 30 seconds later,
+up to 3 retries (4 attempts in total), and then dead-letters the message. Every
+attempt uses the same idempotency key (the merged category and the package), so
+a subscriber that already handled the merge is not run again. If the merge
+cannot be put on the Queue at all, Kody delivers it once directly, with no
+retry.

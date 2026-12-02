@@ -6,10 +6,31 @@ import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 export const dynamicWorkerIdPrefix = 'kody-'
 
 /**
- * Sandbox-contract / cache-key version. Bump only when the executor harness
- * or LOADER identity contract changes — not on every parent commit.
+ * Sandbox-contract / cache-key version. Bump only when the sandbox contract
+ * or LOADER identity changes. Use the runtime version to evict isolates for
+ * a security-relevant runtime change.
  */
 export const dynamicWorkerCacheKeyVersion = 7
+
+/**
+ * In-worker runtime security version for executor Dynamic Workers.
+ * Bump only when a security-relevant change must evict already-loaded
+ * isolates; ordinary runtime/harness changes keep warm isolates alive.
+ */
+export const dynamicWorkerRuntimeVersion = 1
+
+/**
+ * In-worker runtime security version for package app Dynamic Workers.
+ * Bump only when a security-relevant change must evict already-loaded
+ * package app isolates.
+ */
+export const packageAppRuntimeVersion = 1
+
+/**
+ * Billing / cap version for {@link createPackageAppBillingId}. Bump only
+ * when the package app billing identity contract itself changes.
+ */
+export const packageAppBillingKeyVersion = 1
 
 export type DynamicWorkerIdOptions = {
 	compatibilityDate: string
@@ -21,18 +42,17 @@ export type DynamicWorkerIdOptions = {
 /**
  * Stable LOADER id for a Dynamic Worker isolate.
  *
- * Identity is the module graph (agent code plus generated harness), compat
- * knobs, an explicit contract version, and the acting-user facets bound on
+ * Identity uses caller-supplied module inputs, compatibility settings,
+ * contract and optional runtime versions, and the acting-user facets bound on
  * `globalOutbound` (`userId`, `storageContext`). `LOADER.get` reuses the
  * first factory's WorkerCode for a given id, including that gateway stub, so
  * those facets stay in the key. Deploy SHA, email, execute `params`,
  * `packageContext`, live MCP connect/tool metadata, and other request-only
  * fields do not — those arrive on `evaluate` RPC.
  *
- * Unique worker days are the billed and capped unit, so the same inputs must
- * always mint the same id. A module value that cannot be hashed (a function,
- * symbol, or compiled `WebAssembly.Module`) throws instead of minting a
- * one-off id that would bill and count as a new worker on every call.
+ * The executor supplies user modules and a descriptor of the code and
+ * harness options, not the generated harness or Kody runtime bytes.
+ * Unsupported module values throw rather than minting a one-off isolate id.
  * Permanent: a platform compatibility setting, not a legacy path.
  */
 export async function createStableDynamicWorkerId(input: {
@@ -40,9 +60,13 @@ export async function createStableDynamicWorkerId(input: {
 	storageContext: StorageContext | null
 	workerOptions: DynamicWorkerIdOptions
 	cacheKeyVersion?: number
+	runtimeVersion?: number
 }) {
 	const hash = sha256CanonicalJsonBase64Url({
 		version: input.cacheKeyVersion ?? dynamicWorkerCacheKeyVersion,
+		...(input.runtimeVersion !== undefined
+			? { runtimeVersion: input.runtimeVersion }
+			: {}),
 		binding: 'LOADER',
 		userId: input.userId,
 		storageContext: input.storageContext,
@@ -68,9 +92,9 @@ export const dynamicWorkerBillingKeyVersion = 1
  * acting user plus storage context. Kody-owned inputs are left out on
  * purpose: the executor harness, the `kody:runtime` modules, compatibility
  * date/flags, and `dynamicWorkerCacheKeyVersion`. A Kody deploy that changes
- * those still loads a fresh isolate under a new LOADER id
- * ({@link createStableDynamicWorkerId}), but it does not start a new billable
- * worker for unchanged user code on the same UTC day.
+ * an input to {@link createStableDynamicWorkerId} loads a fresh isolate, but
+ * does not start a new billable worker for unchanged billing inputs on the
+ * same UTC day.
  * Permanent: a platform compatibility setting, not a legacy path.
  */
 export async function createDynamicWorkerBillingId(input: {
@@ -88,6 +112,35 @@ export async function createDynamicWorkerBillingId(input: {
 		modules: input.userModules,
 	})
 	return `${dynamicWorkerIdPrefix}${hash.slice(0, 43)}`
+}
+
+/**
+ * Key for unique-worker-day billing on package apps.
+ *
+ * Built only from what the package owner controls: owner, storage context,
+ * package id, published commit, and the user's own modules. Mount, origin,
+ * org slug, app_fetch vs browser surface, compat settings, and Kody runtime
+ * or harness modules are excluded so deploys and multi-mount traffic do not
+ * mint extra billed units for unchanged user code.
+ * Permanent: a platform billing identity contract, not a legacy path.
+ */
+export async function createPackageAppBillingId(input: {
+	userId: string
+	storageContext: StorageContext | null
+	packageId: string
+	publishedCommit: string
+	userModules: WorkerLoaderModules
+}) {
+	const hash = sha256CanonicalJsonBase64Url({
+		version: packageAppBillingKeyVersion,
+		binding: 'APP_LOADER:billing',
+		userId: input.userId,
+		storageContext: input.storageContext,
+		packageId: input.packageId,
+		publishedCommit: input.publishedCommit,
+		modules: input.userModules,
+	})
+	return `package-app-${hash.slice(0, 43)}`
 }
 
 /**

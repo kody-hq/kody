@@ -25,6 +25,7 @@ import {
 import {
 	batchHasPlaceholders,
 	createPlaceholderFillStream,
+	EmptiedBodyError,
 	type PlaceholderReferenceBatch,
 	type PlaceholderStreamBodyFormat,
 } from '#mcp/secrets/placeholder-stream-fill.ts'
@@ -959,7 +960,10 @@ export async function expandSecretPlaceholders(input: {
 }
 
 export function asCallerFacingBodyFillError(error: unknown) {
-	if (error instanceof EncodedPlaceholderError) {
+	if (
+		error instanceof EncodedPlaceholderError ||
+		error instanceof EmptiedBodyError
+	) {
 		return new McpCallerError(error.message, { cause: error })
 	}
 	return error
@@ -1033,21 +1037,18 @@ async function classifyStreamingBody(input: {
 	let emittedPrefix = false
 	const body = new ReadableStream<Uint8Array>({
 		async pull(controller) {
-			try {
-				if (!emittedPrefix) {
-					emittedPrefix = true
-					controller.enqueue(prefix)
-					return
-				}
-				const { done, value } = await reader.read()
-				if (done) {
-					controller.close()
-					return
-				}
-				controller.enqueue(value)
-			} catch (error) {
-				controller.error(error)
+			if (!emittedPrefix) {
+				emittedPrefix = true
+				controller.enqueue(prefix)
+				return
 			}
+			// A rejected read rejects this pull, which errors the stream.
+			const { done, value } = await reader.read()
+			if (done) {
+				controller.close()
+				return
+			}
+			controller.enqueue(value)
 		},
 		cancel(reason) {
 			return reader.cancel(reason)

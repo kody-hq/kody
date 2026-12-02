@@ -65,6 +65,11 @@ vi.mock('#worker/run-records/service.ts', () => ({
 			typeof RunRecordsServiceModule.closeStoppedWorkflowAttemptRuns
 		>
 	) => runRecordMocks.closeStoppedWorkflowAttemptRuns(...args),
+	ensureRunRecordStarted: () => runRecordMocks.ensureRunRecordStarted(),
+	readWorkflowStepExternalWrites: (input: {
+		workflowId: string
+		runId: string | null
+	}) => runRecordMocks.readWorkflowStepExternalWrites(input),
 	upsertWorkflowProjection: (...args: Array<unknown>) =>
 		runRecordMocks.upsertWorkflowProjection(
 			...(args as [
@@ -1332,7 +1337,7 @@ test('durable publish failures keep platform attribution and report current publ
 		logs: [],
 	})
 
-	const message = `Publish workflow: Publish applied: recorded, not serving. Job rebind: 1 of 2 existing jobs pinned to this commit. ${detail}`
+	const message = `Publish workflow: ${detail} Package state: this commit is recorded, not serving yet. Job rebind: 1 of 2 existing jobs pinned to this commit.`
 	await expect(
 		new DynamicCallableWorkflowBase({} as ExecutionContext, env).run(
 			queuedPayload(binding, created.id),

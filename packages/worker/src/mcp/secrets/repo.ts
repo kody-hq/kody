@@ -19,6 +19,7 @@ import {
 	isDisconnectedSecretEncryptedValue,
 } from '#mcp/secrets/disconnected.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { deferWork } from '#worker/deferred-work.ts'
 import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 import {
 	type SecretBucketRow,
@@ -192,7 +193,7 @@ export async function getSecretEntry(input: {
 			},
 		])
 		queueMicrotask(() => {
-			void flushSecretEntryBatch(db)
+			deferWork('secret-entry-batch-failed', () => flushSecretEntryBatch(db))
 		})
 	})
 }
@@ -250,44 +251,57 @@ async function flushSecretEntryBatch(db: D1Database) {
 	pendingSecretEntryBatches.delete(db)
 	if (!pending || pending.length === 0) return
 
-	const byBucket = new Map<string, Array<PendingSecretEntryRequest>>()
+	const requestsByBucketId = new Map<string, Array<PendingSecretEntryRequest>>()
 	for (const request of pending) {
-		const group = byBucket.get(request.bucketId)
+		const group = requestsByBucketId.get(request.bucketId)
 		if (group) group.push(request)
-		else byBucket.set(request.bucketId, [request])
+		else requestsByBucketId.set(request.bucketId, [request])
 	}
 
 	await Promise.all(
-		[...byBucket.entries()].map(async ([bucketId, requests]) => {
-			try {
-				const uniqueNames = [
-					...new Set(requests.map((request) => request.name)),
-				]
-				const [singleName] = uniqueNames
-				if (uniqueNames.length === 1 && singleName) {
-					const entry = await loadSecretEntry({
-						db,
-						bucketId,
-						name: singleName,
-					})
-					for (const request of requests) request.resolve(entry)
-					return
-				}
-				const byName = await loadSecretEntriesByNames({
-					db,
-					bucketId,
-					names: uniqueNames,
-				})
-				for (const request of requests) {
-					request.resolve(byName.get(request.name) ?? null)
-				}
-			} catch (error) {
-				// Isolate failures per bucket so one D1 error does not reject
-				// unrelated secrets that share the same microtask flush.
-				for (const request of requests) request.reject(error)
+		[...requestsByBucketId.entries()].map(async ([bucketId, requests]) => {
+			const loaded = await loadSecretEntryBucket({
+				db,
+				bucketId,
+				names: [...new Set(requests.map((request) => request.name))],
+			})
+			// Isolate failures per bucket so one D1 error does not reject
+			// unrelated secrets that share the same microtask flush.
+			for (const request of requests) {
+				if (loaded.ok) request.resolve(loaded.byName.get(request.name) ?? null)
+				else request.reject(loaded.error)
 			}
 		}),
 	)
+}
+
+async function loadSecretEntryBucket(input: {
+	db: D1Database
+	bucketId: string
+	names: Array<string>
+}): Promise<
+	| { ok: true; byName: Map<string, SecretEntryLookup | null> }
+	| { ok: false; error: unknown }
+> {
+	try {
+		const [singleName] = input.names
+		if (input.names.length === 1 && singleName) {
+			const entry = await loadSecretEntry({
+				db: input.db,
+				bucketId: input.bucketId,
+				name: singleName,
+			})
+			return { ok: true, byName: new Map([[singleName, entry]]) }
+		}
+		const byName = await loadSecretEntriesByNames({
+			db: input.db,
+			bucketId: input.bucketId,
+			names: input.names,
+		})
+		return { ok: true, byName }
+	} catch (error) {
+		return { ok: false, error }
+	}
 }
 
 /**

@@ -47,7 +47,7 @@ import {
 	credentialPatternFindingsNotice,
 	credentialPatternNoticeForFiles,
 	planCredentialTreeScan,
-	scanCredentialTreeChunk,
+	scanCredentialTreeChunkModules,
 } from './credential-pattern-check.ts'
 import {
 	createMalformedPackageSkillsFixtureFiles,
@@ -185,12 +185,20 @@ async function runChecks(
 function isolatedEnv(
 	runIsolatedCheckPhase: (request: Record<string, unknown>) => unknown,
 ) {
+	const stored = new Map<string, string>()
 	const kv = {
 		put: vi.fn(
-			async (_key: string, _value: string, _options: KVNamespacePutOptions) =>
-				undefined,
+			async (key: string, value: string, _options: KVNamespacePutOptions) => {
+				stored.set(key, value)
+			},
 		),
-		delete: vi.fn(async (_key: string) => undefined),
+		get: vi.fn(async (key: string, _type: 'json') => {
+			const value = stored.get(key)
+			return value == null ? null : (JSON.parse(value) as unknown)
+		}),
+		delete: vi.fn(async (key: string) => {
+			stored.delete(key)
+		}),
 	}
 	const namespace = {
 		idFromName: vi.fn((name: string) => ({ name })),
@@ -1243,10 +1251,14 @@ function credentialScanPhases(
 		).then((credentialPlan) => ({ ok: true, message: '', credentialPlan }))
 	}
 	if (request.phase === 'credentials-chunk') {
-		return scanCredentialTreeChunk(
+		return scanCredentialTreeChunkModules(
 			sourceFiles,
 			request.chunk as CredentialTreeChunkRequest,
-		).then((credentialChunk) => ({ ok: true, message: '', credentialChunk }))
+		).then((credentialChunkModules) => ({
+			ok: true,
+			message: '',
+			credentialChunkModules,
+		}))
 	}
 	return null
 }
@@ -1310,6 +1322,74 @@ test('large source trees run the credential stamp scan in chunks, each in its ow
 	expect(inProcess.stampKeys).toEqual(['BILLING'])
 })
 
+test('a second check of a large tree walks only the modules that changed', async () => {
+	const indexSource = [
+		"import { credential } from 'kody:runtime'",
+		'export default async function main() {',
+		'\treturn await credential("BILLING")',
+		'}',
+	].join('\n')
+	const tree: Record<string, string> = largeCredentialScanTree(indexSource)
+	const changedPath = Object.keys(tree).at(-1)!
+	const credentials = {
+		BILLING: { description: 'Billing API key.' },
+		ADDED_TOKEN: { description: 'Used once the module changes.' },
+	}
+	const phaseRequests: Array<Record<string, unknown>> = []
+	const { env, kv } = isolatedEnv(async (request) => {
+		phaseRequests.push(request)
+		return (
+			(await credentialScanPhases(kv, request)) ?? {
+				ok: true,
+				message: 'ok (isolated)',
+			}
+		)
+	})
+	const walked = () =>
+		phaseRequests
+			.filter((request) => request.phase === 'credentials-chunk')
+			.flatMap((request) =>
+				(request.chunk as CredentialTreeChunkRequest).visit.map(
+					(module) => module.path,
+				),
+			)
+	const check = async (files: Record<string, string>) => {
+		phaseRequests.length = 0
+		const { result } = await runChecks(
+			packageFiles(manifest('large-tree-package', { credentials }), files),
+			{ env, baseUrl: '/', userId: ownerIdFromStored('user-123') },
+		)
+		return findCheck(result, 'credentials')
+	}
+
+	const first = await check(tree)
+	expect(walked()).toEqual(Object.keys(tree).sort())
+
+	const again = await check(tree)
+	expect(walked()).toEqual([])
+	expect(again).toEqual(first)
+
+	const changed = await check({
+		...tree,
+		[changedPath]: `${tree[changedPath]}import { credential } from 'kody:runtime'\nexport const added = () => credential("ADDED_TOKEN")\n`,
+	})
+	expect(new Set(walked())).toEqual(new Set([changedPath]))
+	expect(first?.message).toContain(
+		'Stale kody.credentials keys with no stamped use',
+	)
+	expect(changed?.message).toContain(
+		'Credential stamp keys (sorted): ADDED_TOKEN, BILLING.',
+	)
+
+	// Another owner never reads these results.
+	phaseRequests.length = 0
+	await runChecks(
+		packageFiles(manifest('large-tree-package', { credentials }), tree),
+		{ env, baseUrl: '/', userId: ownerIdFromStored('user-456') },
+	)
+	expect(walked()).toEqual(Object.keys(tree).sort())
+})
+
 test('an isolate reset during one credential scan chunk names that step', async () => {
 	const { env, kv } = isolatedEnv(async (request) => {
 		if (request.phase === 'credentials-chunk') {
@@ -1354,7 +1434,7 @@ test('the request-placement scan comes from the isolated credential chunks, not 
 		return {
 			ok: true,
 			message: '',
-			credentialChunk: await scanCredentialTreeChunk(
+			credentialChunkModules: await scanCredentialTreeChunkModules(
 				{
 					...Object.fromEntries(
 						chunk.visit.map((module) => [module.path, 'export {}\n']),

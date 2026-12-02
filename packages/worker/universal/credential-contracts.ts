@@ -83,6 +83,13 @@ export type CredentialProposalSender = {
 	value: string | null
 }
 
+/** A sender an `any_authenticated` email rule can be narrowed to. */
+export const narrowedEmailSenderKinds = ['member', 'address', 'domain'] as const
+export type NarrowedEmailSender = {
+	kind: (typeof narrowedEmailSenderKinds)[number]
+	value: string
+}
+
 /** Subscription topics that run only through a per-sender approval. */
 const inboundEmailApprovalTopics = [
 	'email.message.received',
@@ -165,6 +172,11 @@ export type PackageCredentialsEnablementAction = {
 	enablementId?: string
 	/** Turn on another instance; ignored when `state` is `off`. */
 	createInstance?: boolean
+	/**
+	 * Limit the carried-over `any_authenticated` email rule named by
+	 * `enablementId` to this sender. Needs `state: 'on'`.
+	 */
+	narrowTo?: NarrowedEmailSender
 }
 
 /** A proposed change always sets picks; proposals cannot clear. */
@@ -266,6 +278,12 @@ export type PackageTriggerInstanceView = {
 		id: string
 		state: 'on' | 'paused' | 'off'
 		enabledByYou: boolean
+		/**
+		 * Inbound email only: the sender this rule runs for. `narrowable` marks
+		 * a catch-all carried over from the personal-org inbox (ADR 0074) that
+		 * the viewer can limit to one sender.
+		 */
+		emailSender?: (CredentialProposalSender & { narrowable: boolean }) | null
 	}
 	/** Only the enabler edits this instance's credential mappings. */
 	canEdit: boolean
@@ -316,6 +334,12 @@ export type PackageTriggerView = {
 	 * in Settings. Inbound email uses sender-scoped Approve instead.
 	 */
 	canAddInstance: boolean
+	/**
+	 * Webhook only: true when the viewer has an off enablement with an approval
+	 * snapshot on record, so the Triggers switch can offer turn-on without
+	 * forcing another Approve round-trip.
+	 */
+	hasApprovedOffEnablement?: boolean
 }
 
 export type PackageCredentialsIncomplete = {
@@ -366,6 +390,7 @@ export const credentialApprovalErrorCodes = [
 	'too_many',
 	'not_allowed',
 	'webhook_not_minted',
+	'webhook_ambiguous',
 	'webhook_other_enabler',
 	'email_approval_required',
 ] as const
@@ -873,6 +898,25 @@ export function normalizeProposalSenderValue(
 			throw new Error(`Unhandled sender kind: ${String(exhaustive)}`)
 		}
 	}
+}
+
+/**
+ * The sender value for narrowing a live rule. Stricter than a proposal: the
+ * text must be exactly one address, hostname, or person id, because a value
+ * that matches nobody would silently stop the rule.
+ */
+export function normalizeNarrowedEmailSenderValue(
+	kind: NarrowedEmailSender['kind'],
+	value: string,
+) {
+	const text = value.trim().toLowerCase()
+	const normalized = normalizeProposalSenderValue(kind, text)
+	if (!normalized) return null
+	if (kind === 'address') return normalized === text ? normalized : null
+	if (kind === 'domain') {
+		return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(normalized) ? normalized : null
+	}
+	return normalized
 }
 
 /**

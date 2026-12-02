@@ -1,4 +1,4 @@
-import { apiJson } from './client.js'
+import { apiJson, listAllExecutionContexts } from './client.js'
 import {
 	type FsMode,
 	canonicalHostPath,
@@ -8,7 +8,7 @@ import {
 	readLocalPolicy,
 	samePath,
 } from './fs-access.js'
-import { localContextId, storedContextIds } from './service-commands.js'
+import { liveStoredContextIds, localContextId } from './service-commands.js'
 
 /**
  * Host access has two layers: this machine's local policy (`kody context
@@ -134,11 +134,7 @@ async function getContext(api: Api, id: string) {
 
 async function resolveId(api: Api, ref: string) {
 	if (ref.startsWith('ec_')) return ref
-	const body = await apiJson({
-		...api,
-		method: 'GET',
-		path: '/v1/execution-contexts',
-	})
+	const body = await listAllExecutionContexts(api)
 	const match = (
 		(body.contexts ?? []) as Array<{ id: string; name: string }>
 	).find((c) => c.name === ref)
@@ -157,7 +153,7 @@ export async function machineGrantNotes(input: {
 	token: () => Promise<string>
 	policyFs: ReadonlyArray<FsRule>
 }) {
-	const ids = storedContextIds(input.apiUrl)
+	const ids = liveStoredContextIds(input.apiUrl)
 	if (ids.length === 0) return []
 	let token: string
 	try {

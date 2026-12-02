@@ -4,7 +4,7 @@ import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
-} from '#worker/outbound/with-deadline.ts'
+} from '@kody-internal/shared/with-deadline.ts'
 import { sessionStub } from '#worker/execution-contexts/store.ts'
 import { serveLocalExecutePackageGraph } from '#worker/package-runtime/isolated-local-execute-package-graph.ts'
 import {
@@ -12,6 +12,7 @@ import {
 	synthesizeLocalExecutePackageGraphEntry,
 } from '#worker/package-runtime/local-execute-package-graph.ts'
 import { ApiError, invalidRequest } from './errors.ts'
+import { wasmModulesClientCapability } from './client-capabilities.ts'
 import {
 	parseNativeInput,
 	requireLocalExecuteHttpPrincipal,
@@ -46,6 +47,13 @@ export const maxLocalExecutePackageGraphCodeBytes =
 const packageGraphImportsSchema = z.array(z.string().min(1).max(512)).max(64)
 
 const packageGraphConversationIdSchema = z.string().min(1).max(128).optional()
+
+const packageGraphRevisionSchema = z
+	.string()
+	.regex(/^[0-9a-f]{64}$/)
+	.describe(
+		'`revision` from an earlier response the client still holds. When the graph is unchanged, origin answers `unchanged: true` with only the per-caller runtime shim; access is checked on every request either way.',
+	)
 
 const packageGraphCodeTextEncoder = new TextEncoder()
 
@@ -109,6 +117,7 @@ export const localExecutePackageGraphInputSchema = z.union([
 			code: packageGraphCodeSchema,
 			imports: packageGraphImportsSchema.optional(),
 			conversationId: packageGraphConversationIdSchema,
+			knownRevision: packageGraphRevisionSchema.optional(),
 		})
 		.strict(),
 	z
@@ -116,27 +125,74 @@ export const localExecutePackageGraphInputSchema = z.union([
 			imports: packageGraphImportsSchema,
 			code: packageGraphCodeSchema.optional(),
 			conversationId: packageGraphConversationIdSchema,
+			knownRevision: packageGraphRevisionSchema.optional(),
 		})
 		.strict(),
 ])
 
 export const localExecutePackageGraphOutputSchema = z.object({
 	modules: z.array(
-		z.object({
-			name: z.string().min(1),
-			esModule: z.string(),
-		}),
+		z.union([
+			z.object({
+				name: z.string().min(1),
+				esModule: z.string(),
+			}),
+			z.object({
+				name: z.string().min(1),
+				wasm: z.object({
+					sha256: z.string().regex(/^[0-9a-f]{64}$/),
+					byteSize: z.number().int().nonnegative(),
+					base64: z.string().optional(),
+					grant: z
+						.string()
+						.optional()
+						.describe(
+							'Grant for `GET /v1/local-execute/package-wasm/{sha256}` (header `Kody-Package-Wasm-Grant`) when `base64` is absent.',
+						),
+				}),
+			}),
+		]),
 	),
 	imports: z.array(z.string()),
 	warnings: z.array(z.string()),
 	packageBindings: z.record(z.string(), z.string()),
 	packageIdsByImport: z.record(z.string(), z.string()),
+	revision: z
+		.string()
+		.optional()
+		.describe(
+			'Content address of the graph (package commits and artifacts). Send it back as `knownRevision` to skip module text that has not changed.',
+		),
+	unchanged: z
+		.literal(true)
+		.optional()
+		.describe(
+			'Set when `knownRevision` still matches: `modules` then holds only the per-caller runtime shim, which replaces the same-named module in the cached graph.',
+		),
 })
 
 export type LocalExecutePackageGraphOperationId = Extract<
 	NativeApiOperationId,
 	'localExecutePackageGraph'
 >
+
+/**
+ * Old CLIs cannot load Wasm from a package graph, so a graph with a Wasm
+ * module answers an update prompt unless the client listed `wasm-modules`.
+ * A Wasm module carries `wasm` in place of `esModule`.
+ */
+function assertClientCanLoadPackageGraph(input: {
+	modules: Array<{ name: string; wasm?: unknown }>
+	clientCapabilities: ReadonlySet<string> | undefined
+}) {
+	if (input.clientCapabilities?.has(wasmModulesClientCapability)) return
+	const wasmModule = input.modules.find((module) => module.wasm !== undefined)
+	if (!wasmModule) return
+	throw invalidRequest(
+		`Package graph module "${wasmModule.name}" is WebAssembly, which this CLI cannot load. Update @kodycodes/cli and try again.`,
+		{ code: 'client_capability_required' },
+	)
+}
 
 export const localExecutePackageGraphOperationDefinitions: Record<
 	LocalExecutePackageGraphOperationId,
@@ -145,7 +201,7 @@ export const localExecutePackageGraphOperationDefinitions: Record<
 	localExecutePackageGraph: {
 		summary: 'Download stamped package modules for local execute',
 		description:
-			'Resolve published, stamped `kody:@…` importable-module artifacts for an ad hoc execute module so `@kodycodes/cli execute --local` / `kody dev` can embed them in workerd. Uses the same static-import scanner and resolution policy as cloud execute (packages resolve only in the caller org). Pass inline `code` (up to just under the Open API JSON body limit of 5 MiB, leaving room for the JSON wrapper) and/or `imports`; when only `imports` is set, origin synthesizes a tiny entry so multi-megabyte worker bundles (TanStack / React apps) do not need to be posted. Does **not** execute the user module and does not meter `dynamic_worker_day`. Builds run in an isolated builder and are cached per imported package commit; a build over the builder limits answers `400 package_graph_resource_limit` naming the packages. CapabilityProxy remains for per-call `kody:runtime` hops during the later local run. Requires `org:execute` and a scoped API token or CLI MCP OAuth bearer.',
+			'Resolve published, stamped `kody:@…` importable-module artifacts for an ad hoc execute module so `@kodycodes/cli execute --local` / `kody dev` can embed them in workerd. Uses the same static-import scanner and resolution policy as cloud execute (packages resolve only in the caller org). Pass inline `code` (up to just under the Open API JSON body limit of 5 MiB, leaving room for the JSON wrapper) and/or `imports`; when only `imports` is set, origin synthesizes a tiny entry so multi-megabyte worker bundles (TanStack / React apps) do not need to be posted. Does **not** execute the user module and does not meter `dynamic_worker_day`. Builds run in an isolated builder and are cached per imported package commit; a build over the builder limits answers `400 package_graph_resource_limit` naming the packages, and a graph over 32 MiB of module text answers `400 package_graph_too_large` with its size, the limit, and its largest modules. CapabilityProxy remains for per-call `kody:runtime` hops during the later local run. Requires `org:execute` and a scoped API token or CLI MCP OAuth bearer.',
 		inputSchema: localExecutePackageGraphInputSchema,
 		outputSchema: localExecutePackageGraphOutputSchema,
 		readOnly: true,
@@ -170,8 +226,21 @@ export const localExecutePackageGraphOperationDefinitions: Record<
 							actorUserId: ctx.callerContext.request?.actor?.userId ?? null,
 							code,
 							request: ctx.callerContext.request,
+							...(input.knownRevision
+								? { knownRevision: input.knownRevision }
+								: {}),
+							...(ctx.principal.kind === 'execution-context-run' &&
+							ctx.principal.automationHandler
+								? {
+										internalAutomationHandler: ctx.principal.automationHandler,
+									}
+								: {}),
 						}),
 				)
+				assertClientCanLoadPackageGraph({
+					modules: graph.modules,
+					clientCapabilities: ctx.clientCapabilities,
+				})
 				const packageIds = Object.keys(graph.packageBindings)
 				if (
 					ctx.principal.kind === 'execution-context-run' &&
@@ -207,6 +276,7 @@ function toLocalExecutePackageGraphApiError(error: unknown): ApiError {
 			status: 400,
 			code: error.code,
 			message: error.message,
+			...(error.details ? { details: error.details } : {}),
 		})
 	}
 	throw error

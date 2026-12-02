@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { isFeatureEnabled } from '#worker/feature-flags/service.ts'
 
 export const executionContextsFlagKey = 'execution-contexts'
@@ -25,7 +26,8 @@ export async function isExecutionContextsEnabledFor(
 			row.id,
 			orgId ? { orgId } : null,
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('read-execution-contexts-flag', error)
 		return false
 	}
 }

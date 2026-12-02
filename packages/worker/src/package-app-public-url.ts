@@ -3,13 +3,14 @@ import {
 	resolveHostedPackageAppLocation,
 	resolveHostedPackageAppUrl,
 } from '@kody-internal/shared/public-urls.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getPackageAppBaseUrl } from '#worker/app-base-url.ts'
 import { lookupVerifiedAppCustomHostnameForPackage } from '#worker/package-app-custom-hostnames/lookup.ts'
 import {
 	getPackageNameLeaf,
 	getPackageNameScope,
 } from '#worker/package-registry/package-name.ts'
-import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
+import { listSavedPackagesByIdsInAnyOrg } from '#worker/package-registry/repo.ts'
 
 /**
  * Where a browser should open a hosted package app when it does not need a
@@ -76,9 +77,9 @@ async function verifiedAppCustomOrigin(input: {
 		})
 		if (!mapping) return null
 		return `https://${mapping.hostname}`
-	} catch {
-		// Unit tests often have no custom-hostname table. The subdomain URL
-		// is still the public origin.
+	} catch (error) {
+		reportHandledError('verified-app-custom-origin', error)
+		// The subdomain URL is still the public origin.
 		return null
 	}
 }
@@ -150,12 +151,15 @@ export async function resolvePackageAppRunLocations(input: {
 	baseUrl: string
 	packageIds: Iterable<string>
 }): Promise<Record<string, PackageAppRunLocation>> {
+	const packageIds = [...new Set(input.packageIds)]
+	const savedPackages = new Map(
+		(await listSavedPackagesByIdsInAnyOrg(input.env.APP_DB, packageIds)).map(
+			(savedPackage) => [savedPackage.id, savedPackage],
+		),
+	)
 	const entries = await Promise.all(
-		[...new Set(input.packageIds)].map(async (packageId) => {
-			const savedPackage = await getSavedPackageByIdInAnyOrg(
-				input.env.APP_DB,
-				packageId,
-			)
+		packageIds.map(async (packageId) => {
+			const savedPackage = savedPackages.get(packageId)
 			const location = savedPackage
 				? await resolvePackageAppRunLocation({
 						env: input.env,

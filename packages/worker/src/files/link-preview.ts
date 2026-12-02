@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { decodeHTML, decodeHTMLAttribute } from 'entities'
 import { assertMcpEventCallbackUrl } from '../mcp/events/ssrf.ts'
 
@@ -61,7 +62,8 @@ export async function fetchLinkPreviewTitle(input: string) {
 		const value =
 			decodeHTMLAttribute(openGraph).trim() || decodeHTML(title).trim()
 		return value.replace(/\s+/g, ' ').slice(0, 300) || null
-	} catch {
+	} catch (error) {
+		reportHandledError('fetch-link-preview-title-fetch', error)
 		return null
 	}
 }

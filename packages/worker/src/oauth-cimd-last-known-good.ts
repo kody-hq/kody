@@ -1,4 +1,5 @@
 import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	builtInFallbackCimdDocument,
 	isWorkerBlockedCimdHost,
@@ -193,7 +194,8 @@ async function readLastKnownGood(env: Env, key: string) {
 			return null
 		}
 		return stored
-	} catch {
+	} catch (error) {
+		reportHandledError('read-last-known-good', error)
 		return null
 	}
 }

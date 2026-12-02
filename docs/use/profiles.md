@@ -6,10 +6,6 @@ agents it starts. Usage and behavior live in the
 [Profiles guide](../guides/profiles.md)
 (`search({ entity: "guide:profiles" })`).
 
-Profiles are an experiment. Turn them on at
-[`/account/experiments`](https://kody.codes/account/experiments) or with
-`experimentSet({ experiment: "profiles", enabled: true })`.
-
 Manage them in the browser at
 [`/account/profiles`](https://kody.codes/account/profiles) (your personal
 workspace) or `/@{org}/-/profiles` for a team org: a tree of your profiles and
@@ -150,6 +146,13 @@ fails, revoke it yourself with `profileRevoke`.
   reason `profile_grant`. Host commands (`kody.command.*`) on a context also
   need `execution_context:command` in every layer of the chain, even when you
   operate the machine.
+- **Apps:** `appFetch` (or `kody app fetch`) reaches an app only when the
+  profile chain holds `app:execute` on it; the app sees the person plus
+  `profile: { id, name }`. A grant may name an app another org shared with the
+  person (`package_id` from `appList`). The person must be able to run the app,
+  and a sub-profile cannot get an app its parent lacks
+  ([test](../../packages/worker/src/app-visit/authorize.node.test.ts)). See
+  [App fetch](./app-fetch.md).
 - **Jobs, triggers, app visits:** what a profile turns on runs as that profile.
   When the profile or a parent is revoked or expires, the enablement pauses with
   `paused_reason: "profile_inactive"`. It stays paused until an active

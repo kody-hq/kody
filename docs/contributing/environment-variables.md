@@ -395,6 +395,15 @@ Required Worker configuration for MCP OAuth OpenID Connect ID tokens (RS256):
 
 Public JWKS is derived from the private key at `/.well-known/jwks.json`.
 
+## Browser web push (VAPID)
+
+- `VAPID_PRIVATE_KEY`: base64url 32-byte P-256 private scalar that signs web
+  push requests (RFC 8292). Production syncs it from the GitHub Actions secret
+  of the same name. Each preview deploy generates a fresh one. Unset means
+  browser push is off. Generate one with
+  `openssl rand 32 | basenc --base64url | tr -d '='`.
+- `VAPID_SUBJECT` (optional): `mailto:` or `https:` contact sent with each push.
+
 ## Saved-secret encryption (`SECRET_STORE_KEY`)
 
 Required Worker secret used to derive the AES-GCM key for encrypting saved
@@ -417,6 +426,13 @@ Worker bindings (see `packages/worker/wrangler.jsonc`):
   `packages/worker/src/vectorize/embedding.ts`). The **`test`** Wrangler
   environment omits this binding so `npm run test` and e2e use the deterministic
   offline fusion path (`offline: true` in search results).
+- **`CAPABILITY_VECTOR_INDEX_LAYOUT`** and **`CAPABILITY_VECTOR_INDEX_0`–`15`**
+  — Worker var (`single` default, `backfill`, or `split`) and 16 sharded
+  Vectorize bindings resolved exclusively through
+  `packages/worker/src/vectorize/vector-index-resolver.ts`. Deploy tooling omits
+  the split bindings while the layout is `single`; see
+  [ADR 0047](./decisions/0047-vectorize-per-user-namespaces-until-5k-users.md#addendum-2026-11-30-split-built-off-by-default)
+  for the switch-on runbook.
 - **`AI`** — Workers AI binding used by production and preview capability,
   memory, job, and saved-package embedding calls, and by ranked MCP search Jev
   Score (`typesafe/jev`) for paid plans. Local dev and tests do not require it

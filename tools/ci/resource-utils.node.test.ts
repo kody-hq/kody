@@ -104,7 +104,9 @@ const productionArgs = (outConfigPath: string) => ({
 	emailBlobsBucketName: 'kody-email-blobs',
 	repoSessionBlobsBucketName: 'kody-repo-session-blobs',
 	fileBlobsBucketName: 'kody-file-blobs',
+	packageWasmBucketName: 'kody-package-wasm',
 	operatorBackupsBucketName: 'kody-operator-backups',
+	recapArchiveBucketName: 'kody-recap-archive',
 })
 
 type GeneratedEnv = {
@@ -262,8 +264,10 @@ test('writeGeneratedWranglerConfig preserves migrations and copies environment a
 		{ binding: 'COMMUNITY_ASSETS', bucket_name: 'kody-community-assets' },
 		{ binding: 'EMAIL_BLOBS', bucket_name: 'kody-email-blobs' },
 		{ binding: 'REPO_SESSION_BLOBS', bucket_name: 'kody-repo-session-blobs' },
+		{ binding: 'PACKAGE_WASM', bucket_name: 'kody-package-wasm' },
 		{ binding: 'FILE_BLOBS', bucket_name: 'kody-file-blobs' },
 		{ binding: 'OPERATOR_BACKUPS', bucket_name: 'kody-operator-backups' },
+		{ binding: 'RECAP_ARCHIVE', bucket_name: 'kody-recap-archive' },
 	])
 	// Routes are generated from the base-URL vars rather than committed (a
 	// committed route would make `wrangler dev` resolve every local request as
@@ -292,7 +296,9 @@ test('writeGeneratedWranglerConfig preserves migrations and copies environment a
 		emailBlobsBucketName: 'kody-pr-123-email-blobs',
 		repoSessionBlobsBucketName: 'kody-pr-123-repo-session-blobs',
 		fileBlobsBucketName: 'kody-pr-123-file-blobs',
+		packageWasmBucketName: 'kody-pr-123-package-wasm',
 		operatorBackupsBucketName: 'kody-pr-123-operator-backups',
+		recapArchiveBucketName: 'kody-pr-123-recap-archive',
 		queueBindings: [
 			{
 				binding: 'WEBHOOK_DISPATCH_QUEUE',
@@ -331,11 +337,13 @@ test('writeGeneratedWranglerConfig preserves migrations and copies environment a
 			binding: 'REPO_SESSION_BLOBS',
 			bucket_name: 'kody-pr-123-repo-session-blobs',
 		},
+		{ binding: 'PACKAGE_WASM', bucket_name: 'kody-pr-123-package-wasm' },
 		{ binding: 'FILE_BLOBS', bucket_name: 'kody-pr-123-file-blobs' },
 		{
 			binding: 'OPERATOR_BACKUPS',
 			bucket_name: 'kody-pr-123-operator-backups',
 		},
+		{ binding: 'RECAP_ARCHIVE', bucket_name: 'kody-pr-123-recap-archive' },
 	])
 	expect(preview?.queues).toEqual(
 		expect.objectContaining({
@@ -536,16 +544,16 @@ test('writeGeneratedWranglerConfig expands DR_D1_PACED_SOURCES with live D1 UUID
 	])
 })
 
-test('ensureR2BucketLifecycle dry-run returns the policy without calling Wrangler', () => {
+test('ensureR2BucketLifecycle dry-run returns the policy without calling Wrangler', async () => {
 	consoleError.mockImplementation(() => {})
 	const policy = {
 		rules: [
 			{ id: 'expire-example', enabled: true, conditions: { prefix: 'v1/' } },
 		],
 	}
-	expect(
+	await expect(
 		ensureR2BucketLifecycle({ name: 'kody-nx-cache', policy, dryRun: true }),
-	).toEqual({ name: 'kody-nx-cache', policy })
+	).resolves.toEqual({ name: 'kody-nx-cache', policy })
 	expect(consoleError).toHaveBeenCalledWith(
 		'[dry-run] set R2 lifecycle for kody-nx-cache',
 	)
@@ -562,7 +570,11 @@ test('Queue and Email Sending subscription ensure creates and reconciles Cloudfl
 		name: 'kody-email-delivery',
 		fetcher: queueFetch,
 	})
-	expect(queue).toEqual({ id: 'queue-1', name: 'kody-email-delivery' })
+	expect(queue).toEqual({
+		id: 'queue-1',
+		name: 'kody-email-delivery',
+		created: true,
+	})
 	expect(queueFetch).toHaveBeenNthCalledWith(
 		2,
 		`${accountApi}/queues`,
@@ -582,7 +594,11 @@ test('Queue and Email Sending subscription ensure creates and reconciles Cloudfl
 			],
 			fetcher: reusedQueueFetch,
 		}),
-	).resolves.toEqual({ id: 'queue-existing', name: 'kody-email-delivery' })
+	).resolves.toEqual({
+		id: 'queue-existing',
+		name: 'kody-email-delivery',
+		created: false,
+	})
 	expect(reusedQueueFetch).not.toHaveBeenCalled()
 
 	const subscriptionArgs = {
@@ -764,7 +780,7 @@ test('ensureArtifactsNamespace creates when missing and deleteArtifactsNamespace
 			namespace: 'kody-pr-42',
 			fetcher: ensureFetcher,
 		}),
-	).resolves.toEqual({ namespace: 'kody-pr-42' })
+	).resolves.toEqual({ namespace: 'kody-pr-42', created: true })
 	expect(ensureFetcher).toHaveBeenNthCalledWith(
 		2,
 		`${accountApi}/artifacts/namespaces`,

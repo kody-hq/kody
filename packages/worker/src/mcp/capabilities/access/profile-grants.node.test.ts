@@ -34,9 +34,6 @@ async function setup() {
 		sqlite,
 		new URL('../../../../migrations/', import.meta.url),
 	)
-	sqlite.exec(
-		`INSERT INTO feature_flags (key, enabled, updated_by) VALUES ('profiles', 1, NULL)`,
-	)
 	const db = createD1FromSqlite(sqlite)
 	const ownerId = testStableUserIdFromEmail('owner@example.com')
 	const memberId = testStableUserIdFromEmail('member@example.com')

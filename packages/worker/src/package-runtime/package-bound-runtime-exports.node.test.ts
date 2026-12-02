@@ -39,6 +39,7 @@ test('every kody:runtime export is either package-bound or shared for a stated r
 	const publicExports = [
 		...kodyRuntimeSharedExportNames,
 		'packageStorage',
+		'readOnlyPackageStorage',
 		'packageSecrets',
 	]
 	expect(
@@ -72,7 +73,9 @@ test('hosted and local facades bind the same exports with the same creators', ()
 			expect(line![1]).toMatch(
 				entry.creator === '__kodyCreatePackageBoundCredentialRuntime'
 					? new RegExp(`^__kodyPackageCredentialRuntime\\.${entry.name}$`)
-					: new RegExp(`^${entry.creator}\\("pkg-a"\\)$`),
+					: new RegExp(
+							`^${entry.creator}\\("pkg-a"${'options' in entry ? `, ${entry.options.replace(/[{}]/g, '\\$&')}` : ''}\\)$`,
+						),
 			)
 		}
 	}

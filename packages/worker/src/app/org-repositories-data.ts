@@ -13,7 +13,7 @@ import { deriveRequestContext } from '#worker/request-context/request-context.ts
 import type { ProfileLoaderData } from '#universal/loader-data.ts'
 
 /**
- * Repositories owned by a team org (`saved_packages` and `user_repos` with
+ * Repositories owned by an org, personal or team (`saved_packages` and `user_repos` with
  * `user_id = org.id`), for `/@slug/-/repositories`. Packages pass `canSeeResource`
  * (owners see everything; members see grants). Plain repos have no grant
  * surface — every org member who can open this page sees them (same inventory
@@ -49,13 +49,15 @@ export async function loadOrgRepositoriesData(input: {
 				orgBinding: input.binding,
 			}),
 		}),
-		// Uncapped: the cap applies after the package visibility filter, or
-		// packages the viewer cannot see could fill it and hide ones they can.
+		// Owners see every package, so the merged list can take their cap.
+		// Anyone else reads uncapped: the cap applies after the visibility
+		// filter, or packages the viewer cannot see could hide ones they can.
 		listProfileRepositories({
 			env: input.env,
 			ownerStableUserId: orgId,
 			ownerUsername: slug,
 			...(limit != null && query ? { query } : {}),
+			...(limit != null && input.binding.role === 'owner' ? { limit } : {}),
 			includePrivate: true,
 		}),
 	])

@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { stackCss } from '../components/layout.tsx'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { Dialog } from '../components/dialog.tsx'
@@ -10,7 +11,7 @@ import {
 	readFileStorageCredentials,
 	setFileStorage,
 } from '#start/server/file-storage'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 const bucketSetupPrompts = {
 	'Cloudflare R2':
@@ -84,6 +85,7 @@ export default function FileStorageSettings({
 	return (
 		<Dialog open aria-label="File storage" onClose={onClose} size="md">
 			<form
+				css={stackCss('md')}
 				onSubmit={async (event) => {
 					event.preventDefault()
 					setBusy(true)
@@ -122,7 +124,7 @@ export default function FileStorageSettings({
 						justifyContent: 'space-between',
 					}}
 				>
-					<h2 css={{ margin: '0 0 16px' }}>File storage</h2>
+					<h2 css={{ margin: 0 }}>File storage</h2>
 					<Button
 						variant="secondary"
 						size="sm"
@@ -139,7 +141,7 @@ export default function FileStorageSettings({
 				{status && (
 					<>
 						{status.active && (
-							<p css={{ margin: '0 0 12px' }}>
+							<p css={{ margin: 0 }}>
 								{status.active.bucket} ·{' '}
 								{new URL(status.active.endpoint).hostname}
 							</p>
@@ -184,9 +186,8 @@ export default function FileStorageSettings({
 							<div
 								css={{
 									display: 'flex',
-									gap: 6,
+									gap: spacing.sm,
 									flexWrap: 'wrap',
-									marginTop: 14,
 								}}
 							>
 								{status.providers.map((provider) => (
@@ -228,7 +229,11 @@ export default function FileStorageSettings({
 							</div>
 						)}
 						<div
-							css={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 18 }}
+							css={{
+								display: 'flex',
+								flexWrap: 'wrap',
+								gap: spacing.sm,
+							}}
 						>
 							{(
 								Object.keys(bucketSetupPrompts) as Array<
@@ -248,7 +253,7 @@ export default function FileStorageSettings({
 							))}
 						</div>
 						{copyStatus && <p role="status">{copyStatus}</p>}
-						<div css={{ display: 'grid', gap: 12, marginTop: 18 }}>
+						<div css={stackCss('md')}>
 							<label>
 								R2 or S3 endpoint
 								<Input
@@ -318,7 +323,13 @@ export default function FileStorageSettings({
 									: 'Refresh credentials'}
 							</Button>
 						)}
-						<div css={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+						<div
+							css={{
+								display: 'flex',
+								justifyContent: 'flex-end',
+								gap: spacing.sm,
+							}}
+						>
 							<Button
 								variant="secondary"
 								size="sm"

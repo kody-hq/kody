@@ -529,13 +529,31 @@ Current retention policies:
   machine and send ledger keyed by `stable_user_id`. `ever_activated` and
   `cooling_terminal` are sticky. Deleted and exported with the account. Durable
   until deletion; no TTL.
-- `user_tips_email_opt_outs`: Kody tips opt-out stamp keyed by `stable_user_id`.
-  Deleted and exported with the account. Durable until deletion; no TTL.
+- `notification_preferences`: per person, per notification kind, per channel
+  choice keyed by `stable_user_id`. Missing rows mean the catalog default;
+  locked cells are never stored. Deleted and exported with the account. Durable
+  until deletion; no TTL.
+- `browser_push_subscriptions`: one web push subscription per browser profile
+  keyed by `stable_user_id`, with a per-device enabled flag. Push services
+  answering 404 or 410 delete the row. Deleted and exported with the account.
 - `durable_object_duration_daily`: per-user, per-DO-class, per-UTC-day
   Cloudflare-measured active milliseconds (absolute; the hourly attribution lane
   rewrites yesterday and today). Deleted and exported with the account.
   `durable_object_duration_coverage_daily` is the fleet-level attributed vs
-  total companion (no user data).
+  total companion (no user data). Both keep the current UTC month and the 24
+  calendar months before it, by `day` (`usageDailyRetentionMonths`, the
+  `usage_rollups` window).
+- `usage_attribution_daily` and `package_app_visitor_attribution_daily`: per
+  owner, UTC day, package, meter, actor, and automation source. Billing reads it
+  (budget gate, package app spend, credit attribution) only for the current UTC
+  month, so the general retention lane keeps the current UTC month and the 24
+  calendar months before it, by `day`, the same history window as
+  `usage_rollups`. Deleted and exported with the account.
+- `credential_attribution_log`: daily deduplicated credential attribution
+  refusals and changed-intrinsics observations. Its only reader is
+  `adminCredentialAttributionLogReport` (at most 31 days); billing and
+  entitlements never read it. The general retention lane keeps 31 UTC days
+  (`credentialAttributionLogRetentionDays`).
 - `credit_wallets`: one prepaid credit wallet per owner id (`user_id` is the org
   id; personal orgs reuse `stable_user_id`). Balance in micro-USD, auto-refill
   settings and saved card id, notice opt-outs.
@@ -560,6 +578,12 @@ Current retention policies:
   and auth-denial alerts use that binding; the hourly retention lane prunes rows
   after 180 days. Audit events are not user-owned and remain independent of
   account deletion/export.
+- `email_delivery_alert_events`: hashed provider bounce and complaint rows for
+  the delivery alert window; the email delivery alert lane prunes rows older
+  than 7 days (`emailDeliveryAlertEventRetentionDays`).
+- `community_activity_events`: listing published and updated rows that community
+  profile feeds read on the request path. No age retention; removed with the
+  listing or the actor account and exported with the actor.
 - `stripe_webhook_events`: platform Stripe webhook idempotency rows keep 30 days
   by `processed_at`. They are not user-owned and remain independent of account
   deletion/export.
@@ -591,7 +615,9 @@ Current retention policies:
   `adminUnverifiedAccountPurgeRun` capability runs one bounded pass on demand
   (or previews the claim page with `dryRun`) and returns per-account outcomes
   keyed by stable user id. Social-login accounts are verified at creation and
-  are not in this set.
+  are not in this set. An account that is the only Owner of a team org with
+  other members is skipped (`skipped_sole_owner`); see
+  [organizations a deleted person leaves behind](./account-lifecycle.md#organizations-a-deleted-person-leaves-behind).
 
 The squashed baseline defines the global time-column indexes these prunes order
 by (`created_at` / `day` / `month` / `started_at` across users); per-user

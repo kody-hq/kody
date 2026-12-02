@@ -47,7 +47,10 @@ live at `/@username/:name/settings` and split three independent controls:
 **Visibility** (who can use the hosted app — internet-visible vs signed-in),
 **Source sharing** (who can read and fork the source — public vs private), and
 **Public release** (which published commit is live). Changing one never changes
-the others. Public listings also expose a read-only
+the others. Turning on internet-visible for a package that is also listed on
+Community asks you to confirm first: listing only shares the source, while
+internet-visible lets anyone on the internet use the app as the person it runs
+as, usually the owner. Public listings also expose a read-only
 [`.git` clone URL](./community-packages.md#clone-a-public-package-read-only-git).
 Inbound HTTP uses [webhooks](./webhooks.md). To let someone use a package
 without getting a copy, [grant them access](../guides/package-sharing.md). To
@@ -185,7 +188,13 @@ credentials; opt-in types (`url`, `login`, `signing`) are in
   optional and defaults to the key; a second account from the same provider gets
   its own key with an explicit `provider`. `description` is required, never
   affects matching, and says why the package wants access. `multiple: true`
-  means the package uses several accounts at once. A typical need looks like
+  means the package uses several accounts at once. `prefix: true` makes the need
+  also cover names that are its key, a hyphen, then a purpose (`google` covers
+  `google-work`) for credentials the package fills by name, including names it
+  builds at run time from an `account` or `secretName` parameter (publish checks
+  that each name the source can build matches the key or the prefix); see
+  [credentials](../guides/credentials.md#declare-needs-in-kodycredentials). A
+  typical need looks like
   `"github": { "description": "Read PRs to summarize them" }`. When the
   `package-credential-suppliers` flag is on, a need can also declare
   `supplier: "publisher"` or `supplier: "executor"`, and executor needs may set
@@ -340,8 +349,7 @@ await resend.fetch('/emails', { method: 'POST', body: JSON.stringify(email) })
 
 #### Publisher-supplied credentials in apps
 
-Package apps run as their runs-as person (the publisher, unless an Owner picks
-someone else); see
+Package apps act as their publisher; see
 [who the app runs as](../guides/package-apps.md#who-the-app-runs-as). That
 person supplies publisher credentials through `credential(key)`. Executor needs
 are documented below and in
@@ -370,7 +378,7 @@ without credential names. `repoPublishSession` and `packageSave` repeat that
 list in their output, and `packagePublishExternalPush` includes the result in
 `checks`. It never fails a check or blocks a publish. The labels are described
 in
-[package codemods](../contributing/package-codemods.md#0010-detect-legacy-credential-patterns).
+[package codemods](../contributing/package-codemod-catalog.md#0010-detect-legacy-credential-patterns).
 When the list is shown, it may end with optional credential types that fit
 placeholders the list did not already cover with a declared slot: a Key with an
 inject for header or query placeholders; an OAuth connection's `credential(key)`
@@ -420,8 +428,10 @@ in `kody.machine`. Each key is the name the machine gives the entry.
   `ports` it expects, and `fs` gives the `mode` (`ro` or `rw`). These tell the
   person approving what to expect; a run gets what the machine defines.
 - A package that uses a named command or local network destination it did not
-  declare fails with `machine_need_undeclared`. For host folders it is only
-  recorded for now.
+  declare fails with `machine_need_undeclared`. For host folders the
+  [access check](../../packages/worker/src/execution-contexts/commands.ts)
+  records missing declarations in the `fs_used` audit event without denying
+  access on that basis.
 - A machine can give a command, a destination and a folder the same name. To
   declare more than one, use a list with one entry per kind:
   `"nas": [{ "kind": "lan", ... }, { "kind": "fs", ... }]`.
@@ -586,7 +596,9 @@ To run someone else's live package, they
 Every saved package owns one durable storage bucket in the org that owns it
 (`storageId = package:{encodeURIComponent(packageId)}`), reached via
 `packageStorage()` from `kody:runtime`. Every member, job, and app of that org
-reads the same bucket. One rule per context:
+reads the same bucket. Inspect it with `storageQuery` or `storageExport` using
+`storage_id: package:<packageId>`; a bare package id is rejected. One rule per
+context:
 
 - **Writing a saved package?** Use `packageStorage()` for the package's own data
   — from package apps, exports, subscriptions, jobs, and workflows.
@@ -621,6 +633,40 @@ export default async function listItems() {
 	return result.rows.map((row) => row.name)
 }
 ```
+
+### Read-only package storage
+
+A package app that only reads its data should use `readOnlyPackageStorage()`
+from `kody:runtime`. It reaches the same bucket as `packageStorage()` but has
+only `get`, `list`, `sql`, `id`, and `readOnly: true`. `sql(...)` runs one read
+statement (`SELECT`, `WITH ... SELECT`, `EXPLAIN`, or a schema `PRAGMA`). `set`,
+`delete`, and `clear` do not exist on the handle, and every write is rejected
+with: "This package storage handle is read-only, so writes are not allowed."
+
+```ts
+import { readOnlyPackageStorage } from 'kody:runtime'
+
+export async function listItems() {
+	const result = await readOnlyPackageStorage().sql(
+		'select name from items order by name asc',
+	)
+	return result.rows.map((row) => row.name)
+}
+```
+
+When every storage use in the app entry's import graph is
+`readOnlyPackageStorage()`, the app's approval lists package storage as read
+only and the app grant holds `package:read` without `package:write`. The app
+worker then rejects every write to that bucket, from any handle. Any other
+storage use in the app graph (`packageStorage()`, `storageQuery`,
+`storageExport`, computed `kody[...]` access, a bracket key other than
+`["readOnlyPackageStorage"]`, or any storage use in a file that does not parse)
+keeps the approval at read and write.
+
+The read-only limit applies only to the app. Jobs, webhooks, exports, and ad hoc
+execute calls on the same package keep full read and write on the same bucket
+through `packageStorage()`. A `readOnlyPackageStorage()` handle is read-only
+wherever it runs, so use `packageStorage()` in the code that writes.
 
 `sql(...)` returns at most 1000 rows and sets `truncated: true` when more
 matched. Page large reads with `LIMIT`/`OFFSET` (or a keyset). Mutating
@@ -682,27 +728,21 @@ see the kody.codes session cookie. Package author JavaScript cannot use the
 first-party `kody_session` cookie or call authenticated Kody pages as the
 signed-in user.
 
-Package app URLs follow the mount contract: on a subdomain the public path is
-`/<package-name>/<path>` (the username lives in the hostname; the segment is the
-package name leaf). Kody strips that mount before forwarding, so every entry
-sees `/<path>` and root-relative links such as `/audio/123` escape the app;
-build in-app links, redirects, shared links, email links, and OAuth callbacks
-against `packageContext.hostedUrl` and `packageContext.appBasePath` (derived
-from the serving username and package name leaf — `/<package-name>` on a
-subdomain, `/@username/packages/<package-name>` when served inline in
-non-production). A Remix recipe that prefixes its route contract remounts the
-Request in the entry. See
+Package app URLs follow the mount contract: when an app is served under a mount
+(`/<package-name>` on a shared user subdomain), Kody strips it before
+forwarding, so every entry sees `/<path>` and root-relative links such as
+`/audio/123` escape the app. A dedicated app host or verified custom domain
+serves the app at the root (`appBasePath` is empty). Build in-app links,
+redirects, shared links, email links, and OAuth callbacks against
+`packageContext.hostedUrl` and `packageContext.appBasePath`. Code outside a
+request (execute imports, jobs, webhooks, package invocations, workflows) reads
+the same two fields, so links it builds match the app; they are `null` only when
+the package has no app. An export imported from another package reads that
+package's own URL. See
 [Package app routing](../guides/package-authoring.md#package-app-routing) for
-the authoring example, and [Package apps](../guides/package-apps.md)
+the authoring example and [Package apps](../guides/package-apps.md)
 (`guide:package_apps`) for the fetch contract, Remix recipe, session handoff,
-`packageAppFetch`, asset URLs, and lean forks. Outside a request (execute
-imports, jobs, webhooks, package invocations, workflows) the package's code
-still reads `packageContext.hostedUrl` and `appBasePath`: the canonical URL its
-app is served at (verified custom hostname, else its `kody.run` host or
-subdomain mount), so links it builds there match the app. They are `null` only
-when the package has no app. Exports a package app imports from another package
-read that package's own URL the same way. Request-only fields such as
-`cookiePrefix` and `clientModuleUrl` stay app-only.
+`appFetch`, asset URLs, and lean forks.
 
 Use the package app model when the package needs:
 
@@ -792,11 +832,12 @@ or did not dispatch, or checking which packages subscribe to
 `mcp.server.reconnected`, or admin-only topics such as `status.incident.opened`,
 `fleet.package_owner_error_spike`, `fleet.users_affected.elevated`,
 `fleet.users_affected.resolved`, `fleet.entitlement.crossed`,
-`auth.denial.burst`, `email.delivery.burst`, `user.created`, `user.deleted`,
-`user.guest_claimed`, `user.email_verification.failed`,
-`user.email_verification.stalled`, `user.email_outbound.paused`, and
-`email.system-message.sent`. After publish, smoke-test one declared handler from
-interactive MCP with `packageSubscriptionDispatch`
+`session.stuck_pattern.crossed`, `session.category.merged`, `auth.denial.burst`,
+`email.delivery.burst`, `user.created`, `user.deleted`, `user.guest_claimed`,
+`user.email_verification.failed`, `user.email_verification.stalled`,
+`user.email_outbound.paused`, and `email.system-message.sent`. After publish,
+smoke-test one declared handler from interactive MCP with
+`packageSubscriptionDispatch`
 ([Synthetic event dispatch](./synthetic-event-dispatch.md)). Reuse another
 package with a static `kody:@` import ([Package reuse](#package-reuse)).
 
@@ -1029,11 +1070,29 @@ than the last publish, owners see **Publish changes** on the Repo tab and a
 full 40-character SHA-1 of the resolved default-branch HEAD, to publish with
 **Publish HEAD**. Visitors may still see a non-interactive status when HEAD is
 ahead. The five-minute reconcile job still auto-publishes unlocked packages;
-this page is the explicit website path. Reconcile gives each package 45 seconds
-per tick. A publish that takes longer (large packages whose checks and rebuild
-run for minutes) does not land from reconcile, and that HEAD is skipped for six
-hours, so publish those with `kody package publish` or
-`packagePublishExternalPush`.
+this page is the explicit website path. Reconcile starts a durable publish run
+for the pushed HEAD and moves on, so a publish that takes minutes still lands.
+The run builds on Kody cloud and counts toward the account's concurrent workflow
+limit like any publish; when no slot is free, reconcile tries again on a later
+tick. A HEAD whose run fails its checks or dies is skipped for six hours; push a
+fix, or publish it yourself with `kody package publish` or
+`packagePublishExternalPush`. Both start a durable run at once. Unless the call
+brings a build (the CLI's `--build local` and `--build context` prepare one
+first), the run picks where it builds (an execution context or Kody cloud) after
+that. `packagePublishExternalPush` returns the workflow id; the CLI follows the
+run to its result.
+
+Package source lookup for Git remotes and external publish uses the org bound to
+the connection. If a leaf or package id is missing there, the
+[lookup hint](../../packages/worker/src/package-registry/other-org-package-hint.ts)
+can name a readable match in another org when the caller's credential can select
+that org. Bind to that org before retrying. A fully scoped name does not trigger
+the other-org hint.
+
+Reconcile attributes the publish to the recorded Git pusher or uses the
+`packageGetGitRemote` write-token holders to resolve attribution. See
+[Who the app runs as](../guides/package-apps.md#who-the-app-runs-as) for how
+that affects app authority.
 
 Once a package is listed, publishing or promoting advances the public community
 listing with the runtime — see
@@ -1080,16 +1139,16 @@ HEAD. `repoPublishSession` and `packagePublishExternalPush` return
 **`approval_required`** with `pending_commit`, `credential_need_changes`, and an
 **`approval_url`**; `packageSave` fails with the same message and URL. The URL
 opens `/@{username}/{package-name}/approve-capabilities`, the package's one
-approval page. Its **Waiting for your approval** section shows each paused
-publish with its reason (**Credential needs changed**) and the needs that
-changed. **Approve and publish** needs `package:publish` and runs the real
-publish (checks, fast-forward) for that exact commit, with the paused publish's
-overwrite options; it also counts as the locked-publish approval. A later
-publish replaces the pending request, and a request whose published base moved,
-or whose pushed commit is no longer HEAD, can no longer be approved, so publish
-again. A locked package keeps its locked-publish flow first: approving that
-publish on approve-publish runs this check and pauses there if the needs
-changed. Platform codemods do not pause.
+approval page. The decision bar at the top shows each paused publish with its
+reason (**Credential needs changed**) and the needs that changed. **Approve and
+publish** needs `package:publish` and runs the real publish (checks,
+fast-forward) for that exact commit, with the paused publish's overwrite
+options; it also counts as the locked-publish approval. A later publish replaces
+the pending request, and a request whose published base moved, or whose pushed
+commit is no longer HEAD, can no longer be approved, so publish again. A locked
+package keeps its locked-publish flow first: approving that publish on
+approve-publish runs this check and pauses there if the needs changed. Platform
+codemods do not pause.
 
 ## Approval when a package goes internet-visible
 
@@ -1105,7 +1164,9 @@ the package and each of its dependencies declare or were given:
 - the package's own package-scoped credentials
 - credentials you granted that package
 - package storage, when the published source uses `packageStorage()` or a
-  storage capability (or when the source cannot be read)
+  storage capability (or when the source cannot be read). For an app whose entry
+  graph only uses `readOnlyPackageStorage()`, this is read only
+  (`package:read`); see [Read-only package storage](#read-only-package-storage)
 
 Account credentials a package could read only because you wrote it are not
 listed; they are not a declaration. A package that declares nothing shows **This
@@ -1117,55 +1178,96 @@ and recorded in the org activity log on its own. If the capability set was
 already approved, `packageUpdate` and the settings toggle turn internet-visible
 on immediately without another Approve click.
 
+### Security audit and self-publish
+
+When a request to make the package internet-visible is pending and the published
+version has no [security audit](#security-audit), `packageUpdate` with
+`internet_visible: true` returns `security_audit` next to `approval_url`. The
+**Internet-visible** settings toggle returns `securityAudit` next to
+`approvalUrl`. Each names the operation (`packageSecurityAuditRecord`), its Open
+API route, and the exact `package_id`, `published_commit`, and `fingerprint` to
+record. The agent runs the audit, records it, and then hands you the approval
+link.
+
+The
+[self-publish checks](../../packages/worker/src/package-capabilities/self-publish.node.test.ts)
+require `package:publish`, an empty capability set, and no capability
+declarations in the package or any dependency (no `kody.credentials` slots or
+`secretMounts`, `secretProvider`, `subscriptions`, `emits`, `jobs`, or
+`webhooks`), plus a recorded security audit whose computed verdict is `pass` for
+the current published version. `packageUpdate` (and the settings toggle) then
+turn serving on right away; `packageUpdate` returns `self_published: true`. If
+the audit is missing, the request waits (`self_publish_blocker: 'not_audited'`);
+a `fix_first` or `do_not_approve` audit waits with
+`self_publish_blocker: 'audit_not_passed'`. Recording a passing audit with
+`packageSecurityAuditRecord` re-evaluates it and self-publishes then, and so
+does calling `packageUpdate` again. The org activity log records it as
+`package.went_public.self_publish`. The
+[self-publish credential guard](../../packages/worker/src/credentials/self-published-package-guard.node.test.ts)
+blocks credential resolution while the package stays public this way. To give it
+credentials, declare them, publish, turn internet-visible off, and approve
+turning it on again. When something blocks self-publish, `packageUpdate` returns
+the `approval_url` and a `self_publish_blocker` that says why (`unpublished`,
+`stale_dependencies` (a dependency republished since this package was published;
+publish it again), `declares_credentials`, `declares_capabilities`,
+`not_audited`, `audit_not_passed`, or `not_permitted` when the caller cannot
+publish the package).
+
+### Held publishes
+
 Republishing an approved internet-visible app does not interrupt anyone.
 Everyone keeps the approved version until the new one finishes building. If the
 new version asks for the same capabilities or fewer, its approval carries
-forward and everyone switches to it right away. If it asks for more, everyone,
-including you and other members of the account, stays on the approved version
-until you approve the new capability set; members and public visitors never run
-different versions. While they wait, the package page shows **Everyone is still
-on the previous version** with an **Approve to update everyone** link, and the
-publish response includes `held_for_approval` with the commit everyone still
-runs (`serving_commit`), the new commit (`held_commit`), and `approval_url`.
-Approving moves everyone to the new version. Jobs, subscriptions, webhooks,
-events, and skills stay on the approved version too: a job the new version
-removes keeps running as it was, a job it adds starts only after you approve
-(enabled as you), and no job runs the new code until then. The **Public
-release** panel shows the commit everyone is on and the published commit that
-waits for approval. To try the new version before you approve it, use local dev
-or a dev check.
+forward and the serving commit advances. If it asks for more or the capability
+check fails, the publish stays on hold and the approved commit keeps serving.
+See
+[how Kody advances the serving commit](../contributing/internet-visible-packages.md#republishing-an-approved-app).
+
+A publish in that state is held, not published. Every publish surface reports it
+with the status `held_for_approval` instead of `published`, `already_published`,
+or `ok`:
+[`repoPublishSession`](../../packages/worker/src/mcp/capabilities/repo/repo-publish-session.node.test.ts)
+and
+[`packageSave`](../../packages/worker/src/mcp/capabilities/packages/save-package-entitlements.node.test.ts)
+in their own result, and
+[`packagePublishExternalPush`](../../packages/worker/src/mcp/capabilities/packages/publish-external-push.node.test.ts)
+in the result of its durable run. That call answers `dispatched` with a
+`workflow_id` first; poll `packageRunResult`, whose run ends errored with the
+reason in `last_error` and whose `result` is the `held_for_approval` result. The
+result carries the commit everyone still runs (`serving_commit`), the commit
+that waits (`held_commit`), `approval_url`, and a `message`.
+`kody package publish` follows the run, prints the message and the approval link
+on stderr, and exits 1. `held_for_approval` is not `locked` or
+`approval_required`. Those two pause a publish before it starts (`locked` for a
+locked package, `approval_required` for changed credential needs), while a held
+publish is already built and only waits to go live.
+
+[`packageGet`](../../packages/worker/src/mcp/capabilities/packages/get-package.ts)
+keeps the two commits apart. `serving_commit` is the live commit, `held_commit`
+is the commit that waits, and `approval_url` is the link to approve it.
+`held_commit` and `approval_url` are null when nothing is held or the caller
+lacks `package:write`. `published_commit` is the latest publish that was not
+held, so it never names the held commit, and the rest of the record (exports,
+credential needs) describes the serving commit. After approval `held_commit` is
+null again and `serving_commit` is the commit that was held.
+
+Kody tells the account owners when a publish is held, whoever caused it: a
+direct publish, an agent, a teammate, or an automatic republish. Kody sends each
+owner one email per held commit with the serving commit, the held commit, and
+the approval link, and the package appears on **Waiting** (and in
+`waitingSummary`) until it is approved. The email is sent once and is not
+retried, so Waiting is the list to trust if a message does not arrive. The
+package page shows **Held for approval: your latest publish is not live** with
+an **Approve to update everyone** link. Approving moves everyone to the new
+version. Jobs, subscriptions, webhooks, events, and skills stay on the approved
+version too: a job the new version removes keeps running as it was, a job it
+adds starts only after you approve (enabled as you), and no job runs the new
+code until then. The **Public release** panel shows the commit everyone is on
+and the held commit that waits for approval. To try the new version before you
+approve it, use local dev or a dev check.
 
 Apps that are not internet-visible switch to each new version as soon as it
 finishes building.
-
-When the published version has no [security audit](#security-audit) yet, both
-responses also return the next step for the agent. `packageUpdate` returns
-`security_audit` next to `approval_url`; the settings toggle returns
-`securityAudit` next to `approvalUrl`. Each names the operation
-(`packageSecurityAuditRecord`), its Open API route, and the exact `package_id`,
-`published_commit`, and `fingerprint` to record. The agent runs the audit,
-records it, and then hands you the approval link.
-
-An agent can make a package internet-visible on its own (self-publish) when the
-capability set the owner would approve is empty, the package and every package
-it depends on declare nothing (no `kody.credentials` slots and no
-`secretMounts`, `secretProvider`, `subscriptions`, `emits`, `jobs`, or
-`webhooks`), and a security audit with verdict `pass` is recorded for the
-current published version. `packageUpdate` (and the settings toggle) then turn
-serving on right away; `packageUpdate` returns `self_published: true`. If the
-audit is missing, the request waits (`self_publish_blocker: 'not_audited'`);
-recording a passing audit with `packageSecurityAuditRecord` re-evaluates it and
-self-publishes then, and so does calling `packageUpdate` again. The org activity
-log records it as `package.went_public.self_publish`. A self-published package
-cannot use any credential while it stays public this way, even one it declares
-later. To give it credentials, declare them, publish, turn internet-visible off,
-and approve turning it on again. Agents cannot self-approve a non-empty
-capability set. When anything is declared or listed, `packageUpdate` returns the
-`approval_url` and a `self_publish_blocker` that says why (`unpublished`,
-`stale_dependencies` (a dependency republished since this package was published;
-publish it again), `declares_credentials`, `declares_capabilities`,
-`not_audited`, `audit_concerns`, or `not_permitted` when the caller cannot
-publish the package).
 
 ## Approve many changes at once
 
@@ -1232,38 +1334,89 @@ and
 The approval page has a **Security audit** field. It reads **No security audit
 performed** until an audit is recorded for the package's current published
 commit and capability fingerprint. Click it to copy a prompt for your agent. The
-prompt names the package, commit, and fingerprint. It asks the agent to review
-that version's code for declared vs used credentials, leaked credentials,
-unintended public exposure, risky network hosts, and package storage use. An
-agent that moves a package toward internet-visible gets the same request as the
-`security_audit` next step (see
+prompt names the package, commit, fingerprint, and approval link, then teaches a
+graded rubric. An agent that moves a package toward internet-visible gets the
+same prompt as the `security_audit` next step (see
 [Approval when a package goes internet-visible](#approval-when-a-package-goes-internet-visible)).
+
+### Rubric
+
+The agent grades every criterion `pass`, `fail`, `not_applicable`, or
+`not_checked`. A `fail` needs `evidence` (`file:line` or similar) and one
+concrete `fix` step. The audit prompt lists the criteria and their severities
+from the
+[shared rubric](../../packages/worker/universal/package-security-audit-rubric.ts).
+
+The server computes the overall verdict; the agent never sends one:
+
+- Any critical `fail`: **Do not approve** (`do_not_approve`).
+- Any high `fail`, or a critical or high criterion left `not_checked`: **Fix
+  first** (`fix_first`).
+- Otherwise: **Pass** (`pass`). Medium fails stay visible and do not block it.
+
+### Recording an audit
 
 The agent records the result with **`packageSecurityAuditRecord`**
 (`POST /v1/packages/{package_id}/security-audits`, `package:write` plus
 `package:read`). It passes `package_id`, `published_commit`, `fingerprint`, a
-`verdict` (`pass` or `concerns`), a plain-language `summary`, and an optional
-`auditor` name:
+plain-language `summary`, a grade for every criterion, and optional `metadata`:
 
 ```ts
 await kody.packageSecurityAuditRecord({
 	package_id: '…',
 	published_commit: '…',
 	fingerprint: '…',
-	verdict: 'pass',
 	summary: 'What was checked and found.',
+	criteria: [
+		{ id: 'credentials', grade: 'pass', evidence: 'src/index.ts:12' },
+		// …one entry for every criterion id
+	],
+	metadata: {
+		model: 'unknown',
+		harness_name: 'unknown',
+		source_coverage: 'full_source',
+	},
 })
 ```
 
+Optional `metadata` is self-reported: `model`, `harness_name`,
+`harness_version`, `started_at`, and `source_coverage` (`full_source`,
+`partial`, `minified`, or `unknown`). Anything left out is stored as `unknown`.
+With `source_coverage: 'minified'`, `reviewability` must be `not_checked` or
+`fail`. The server fills the rest: rubric version, the verified commit and
+fingerprint, the package version when a community listing has one, the recorded
+time, who recorded it, and the reviewer (`agent` for an MCP or OAuth client,
+`user` for a signed-in web session, otherwise `unknown` with the request
+source).
+
 The capability rejects a commit or fingerprint that no longer matches the
-current version, and redacts token-shaped strings from the summary. Its response
-includes `approval_url` and a `next_step` to send the owner that link. Each
-record stores who recorded it and when, and is audit-logged. The field then
-reads **Audited {date} by {auditor}** and links to the summary. A new publish or
-a changed capability set reads as not audited again. The field covers only the
-published version, not a paused publish waiting on the same page. Capability
-items on an approval bundle page show the same state and link to the package's
-approval page for the prompt or summary.
+current version, rejects a record missing any criterion, and redacts
+token-shaped strings from every text field. Its response includes the grades,
+computed verdict, rubric version, metadata, `approval_url`, and a `next_step` to
+send the owner that link. Each record is audit-logged. The field shows the
+latest audit matching the current commit and capability fingerprint, or reads as
+not audited if there is no match. The field covers only the published version,
+not a paused publish waiting on the same page. Capability items on an approval
+bundle page show the same state and link to the package's approval page.
+
+### Reading an audit
+
+The field shows the verdict badge and **Audited {date} by {auditor}**. Click it
+for the summary, the metadata, and the grade table; open a row for its evidence
+and fix step. An audit recorded before the rubric keeps its verdict (an old
+`concerns` reads as **Fix first**) and says it has no per-criterion grades, with
+a prompt to re-audit for the full rubric. It still counts as the audit for that
+version.
+
+When a package is internet-visible, its package page shows the audit for the
+commit and capability fingerprint its app serves, which may differ from the
+latest published version. The public view includes the verdict, rubric version,
+grades, model, harness, source coverage, audited commit, and date. That holds
+for the community listing and for a signed-in visitor who cannot open an
+unlisted package (the "You don't have access" page next to **Open the app**). It
+never shows the owner prompt, summary, or recorder. Packages that are not
+internet-visible show no audit publicly
+([public audit test](../../packages/worker/src/package-capabilities/security-audit-state.node.test.ts)).
 
 The audit is informational. It never approves capabilities or makes a package
 internet-visible; Approve stays the owner's own click, except for self-publish
@@ -1329,11 +1482,22 @@ publish, and the clone only reads what was pushed, so commit and push to catch
 pack-size or history problems. The CLI sends the package root; a `git push`
 publish also counts the rest of the checked-out repo toward the 32 MiB cap.
 
+The publish clone downloads every file git tracks at the commit, before
+`.kodyignore` applies, so keep the tracked tree under the 20 MiB clone limit.
+Over it, the publish stops during the clone and names the largest tracked files.
+Remove media and other large files the package does not need from git
+(`git rm --cached <path>`, then add them to `.gitignore`) and host them outside
+the repo. `git ls-tree -r -l HEAD | sort -k4 -n | tail` lists the largest
+tracked files. Commit the files a tracked symlink points to in its place: the
+clone holds only tracked files, so a symlink to an untracked or outside path
+stops the publish and names the symlink.
+
 | Limit                                     | Value                       |
 | ----------------------------------------- | --------------------------- |
 | Files under the source root               | 2,000                       |
 | Total bytes under the source root         | 15 MiB                      |
 | Any single file                           | 10 MiB                      |
+| Tracked files a `git push` publish clones | 20 MiB download             |
 | Checked-out tree for `git push` publishes | 32 MiB                      |
 | JS/TS source scanned in the main isolate  | 256 KiB (more gets its own) |
 | Code the credential stamp scan reads      | 450,000 syntax nodes        |
@@ -1372,12 +1536,12 @@ Matching files are dropped before the tree is staged for the publish checks:
 they are never read by the checks (credential scan, lint, typecheck, bundle
 validation), do not count toward the source limits above or the checked-out tree
 cap, and are left out of the published snapshot. They are still part of the git
-pack, so the Artifacts push limit below still applies; move very large files out
-of the repo instead. `package.json` and `.kodyignore` itself are always kept.
-Ignoring a file that runtime code imports fails bundle validation, so
-`.kodyignore` cannot hide code that runs. Kody does not read `package.json`
-`files`, because that field usually describes an npm build output that Kody does
-not publish.
+pack and the publish clone, so the clone limit above and the Artifacts push
+limit below still apply; move very large files out of the repo instead.
+`package.json` and `.kodyignore` itself are always kept. Ignoring a file that
+runtime code imports fails bundle validation, so `.kodyignore` cannot hide code
+that runs. Kody does not read `package.json` `files`, because that field usually
+describes an npm build output that Kody does not publish.
 
 Broad patterns also match declaration files: `**/__tests__/` hides
 `types/__tests__/*.d.ts` too, and the typecheck then runs without those types.

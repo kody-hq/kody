@@ -1,6 +1,6 @@
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
-test('Agent profiles: opt in, create a profile and a sub-profile, see the tree', async ({
+test('Agent profiles: create a profile and a sub-profile, see the tree', async ({
 	page,
 	login,
 }) => {
@@ -15,11 +15,6 @@ test('Agent profiles: opt in, create a profile and a sub-profile, see the tree',
 	await expect(page).toHaveURL(new RegExp(`/@${user.username}/-/profiles$`))
 	await waitForClientHydration(page)
 
-	await expect(page.getByTestId('profiles-flag-off')).toBeVisible()
-	await expect(
-		page.getByRole('link', { name: 'Experiments' }).first(),
-	).toHaveAttribute('href', '/account/experiments')
-	await page.getByTestId('profiles-flag-opt-in').click()
 	await expect(page.getByTestId('profiles-empty')).toBeVisible()
 
 	await page.getByRole('button', { name: 'Create your first profile' }).click()

@@ -770,6 +770,73 @@ export function buildJobAutoDisabledEmail(input: {
 	})
 }
 
+const machineNoticeCopy = {
+	elevation: {
+		subject: (name: string) => `${name} has more access than you`,
+		heading: 'A machine has more access than you',
+		body: (name: string) =>
+			`${name} is logged in as an account that can do things you cannot. Your runs there use only your own access, but anyone with host access on that machine acts with the machine's access.`,
+	},
+	misconfigured: {
+		subject: (name: string) => `${name} cannot take runs`,
+		heading: 'A machine you operate needs a fix',
+		body: (name: string) =>
+			`${name} cannot take runs until its setup is fixed. Open the machine in Kody to see what is wrong.`,
+	},
+	open_shell: {
+		subject: (name: string) => `${name} gives your runs an unrestricted shell`,
+		heading: 'A machine has an unrestricted shell',
+		body: (name: string) =>
+			`${name} gives your runs a shell with no package list, so every package you wrote or adopted can run any program there. Limit the shell to listed packages, or keep it and dismiss the notice.`,
+	},
+} as const
+
+export function buildMachineNoticeEmail(input: {
+	appBaseUrl: string
+	kind: keyof typeof machineNoticeCopy
+	machineName: string
+	machineUrl: string
+	settingsUrl: string
+}) {
+	const copy = machineNoticeCopy[input.kind]
+	return renderTransactionalEmail({
+		appBaseUrl: input.appBaseUrl,
+		subject: copy.subject(input.machineName),
+		preheader: copy.heading,
+		heading: copy.heading,
+		body: [copy.body(input.machineName)],
+		action: { label: 'Open the machine', url: input.machineUrl },
+		afterAction: [`Choose which notices you get: ${input.settingsUrl}`],
+		footnote:
+			"You're receiving this because you can run on, or operate, this machine in Kody.",
+	})
+}
+
+export function buildPublishHeldForApprovalEmail(input: {
+	appBaseUrl: string
+	packageName: string
+	servingCommit: string
+	heldCommit: string
+	approvalUrl: string
+}) {
+	const serving = input.servingCommit.slice(0, 7)
+	const held = input.heldCommit.slice(0, 7)
+	return renderTransactionalEmail({
+		appBaseUrl: input.appBaseUrl,
+		subject: `${input.packageName} has a publish waiting for your approval`,
+		preheader: `Everyone is still on ${serving} until you approve ${held}.`,
+		heading: 'A publish is held for approval',
+		body: [
+			`A new version of ${input.packageName} was published, but it is not live. It asks for more capabilities than the version you approved, and the app is open to the internet, so Kody is holding it.`,
+			`Live now: commit ${serving}. Held: commit ${held}.`,
+			'Everyone, including you and the members of your account, keeps using the live commit until you approve the held one. The publish may not have been yours: an agent, a teammate, or an automatic republish can publish this package too.',
+		],
+		action: { label: 'Review and approve', url: input.approvalUrl },
+		footnote:
+			"You're receiving this because a publish of a package on an account you own is waiting for your approval.",
+	})
+}
+
 export function buildCustomDomainActiveEmail(input: {
 	appBaseUrl: string
 	hostname: string

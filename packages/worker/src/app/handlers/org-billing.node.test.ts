@@ -10,11 +10,15 @@ import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { loadRequestOrgResolution } from '#app/org-request-binding.ts'
 import { createBillingLinkReference } from '#worker/billing/billing-config.ts'
 import {
-	annualPromoRejection,
+	annualPromoOnMonthlyRejection,
+	campaignPromoAlreadyClaimedRejection,
 	existingSubscriptionPromoRejection,
+	misconfiguredPromoRejection,
+	monthlyPromoOnAnnualRejection,
 	promoAlreadyClaimedRejection,
 	promoClaimMetadataKeys,
 	promoRejectedByStripe,
+	releasePromoReservation,
 } from '#worker/billing/checkout-promo.ts'
 import type * as StripeClient from '#worker/billing/stripe-client.ts'
 import { StripeApiError } from '#worker/billing/stripe-client.ts'
@@ -424,50 +428,95 @@ test('only owners and billing admins can subscribe an organization', async () =>
 	expect(mocks.listSubscriptions).not.toHaveBeenCalled()
 })
 
-test('promo codes apply to monthly checkouts only, as a Kody-validated discount', async () => {
+test('promo codes apply only to the billing interval their kody_interval metadata names', async () => {
 	signInAs('ada')
 	const env = createEnv()
-
-	const annual = await postCheckout(env, 'acme', {
-		plan: 'pro',
-		interval: 'year',
-		promoCode: 'AGENCY-1',
-	})
-	expect(annual.status).toBe(400)
-	expect(annual.data).toEqual({
-		ok: false,
-		error: annualPromoRejection,
-	})
-	expect(mocks.findActivePromotionCode).not.toHaveBeenCalled()
-	expect(mocks.createCheckoutSession).not.toHaveBeenCalled()
-
-	mocks.findActivePromotionCode.mockResolvedValueOnce({
-		id: 'promo_agency_1',
-		code: 'AGENCY-1',
+	const promo = (id: string, metadata?: Record<string, string>) => ({
+		id,
+		code: id.toUpperCase(),
 		active: true,
 		expires_at: Math.floor(Date.now() / 1000) + 86_400,
 		max_redemptions: 1,
 		times_redeemed: 0,
+		...(metadata ? { metadata } : {}),
 	})
-	const monthly = await postCheckout(env, 'acme', {
-		plan: 'pro',
-		interval: 'month',
-		promoCode: ' AGENCY-1 ',
-	})
-	expect(monthly.status).toBe(200)
-	expect(mocks.findActivePromotionCode).toHaveBeenCalledWith(env, 'AGENCY-1')
-	expect(mocks.createCheckoutSession).toHaveBeenLastCalledWith(
-		env,
-		expect.objectContaining({
-			priceId: 'price_pro',
-			promotionCodeId: 'promo_agency_1',
-			quantity: 2,
-			metadata: expect.objectContaining({
-				[promoClaimMetadataKeys.userId]: people.ada.personId,
-				[promoClaimMetadataKeys.promotionCodeId]: 'promo_agency_1',
-			}),
-		}),
-	)
+	const cases: Array<
+		[
+			string,
+			Record<string, string> | undefined,
+			'month' | 'year',
+			string | null,
+		]
+	> = [
+		['promo_untagged', undefined, 'month', null],
+		['promo_untagged', undefined, 'year', monthlyPromoOnAnnualRejection],
+		['promo_month', { kody_interval: 'month' }, 'month', null],
+		[
+			'promo_month',
+			{ kody_interval: 'month' },
+			'year',
+			monthlyPromoOnAnnualRejection,
+		],
+		['promo_year', { kody_interval: 'year' }, 'year', null],
+		['promo_year', { kody_interval: ' Year ' }, 'year', null],
+		[
+			'promo_year',
+			{ kody_interval: 'year' },
+			'month',
+			annualPromoOnMonthlyRejection,
+		],
+		[
+			'promo_bad_tag',
+			{ kody_interval: 'annual' },
+			'year',
+			"That promo code isn't valid.",
+		],
+	]
+	consoleError.mockImplementation(() => {})
+	try {
+		for (const [id, metadata, interval, error] of cases) {
+			mocks.createCheckoutSession.mockClear()
+			mocks.findActivePromotionCode.mockResolvedValueOnce(promo(id, metadata))
+			const response = await postCheckout(env, 'acme', {
+				plan: 'pro',
+				interval,
+				promoCode: ' CODE-1 ',
+			})
+			const label = { id, metadata, interval }
+			if (error) {
+				expect([label, response.status, response.data]).toEqual([
+					label,
+					400,
+					{ ok: false, error },
+				])
+				expect(mocks.createCheckoutSession).not.toHaveBeenCalled()
+				continue
+			}
+			expect([label, response.status]).toEqual([label, 200])
+			expect(mocks.createCheckoutSession).toHaveBeenLastCalledWith(
+				env,
+				expect.objectContaining({
+					priceId: interval === 'year' ? 'price_pro_yearly' : 'price_pro',
+					promotionCodeId: id,
+					quantity: 2,
+					metadata: expect.objectContaining({
+						[promoClaimMetadataKeys.userId]: people.ada.personId,
+						[promoClaimMetadataKeys.promotionCodeId]: id,
+						[promoClaimMetadataKeys.claimKey]: 'lifetime',
+					}),
+				}),
+			)
+			// Abandoned checkout: release the claim so the next case can reserve.
+			await releasePromoReservation({
+				db: env.APP_DB,
+				userId: people.ada.personId,
+				claimKey: 'lifetime',
+			})
+		}
+	} finally {
+		consoleError.mockReset()
+	}
+	expect(mocks.findActivePromotionCode).toHaveBeenCalledWith(env, 'CODE-1')
 
 	// An empty field is no code at all.
 	await postCheckout(env, 'acme', {
@@ -851,6 +900,7 @@ test('a person who already claimed a promo code cannot claim one for another org
 			new Date().toISOString(),
 		)
 		.run()
+	mocks.findActivePromotionCode.mockResolvedValue(activePromo('promo_other'))
 
 	const response = await postCheckout(env, 'acme', {
 		plan: 'pro',
@@ -862,7 +912,6 @@ test('a person who already claimed a promo code cannot claim one for another org
 		ok: false,
 		error: promoAlreadyClaimedRejection,
 	})
-	expect(mocks.findActivePromotionCode).not.toHaveBeenCalled()
 	expect(mocks.createCheckoutSession).not.toHaveBeenCalled()
 
 	// Without a code, checkout for the org still works.
@@ -873,7 +922,7 @@ test('a person who already claimed a promo code cannot claim one for another org
 	expect(plain.status).toBe(200)
 })
 
-function activePromo(id: string) {
+function activePromo(id: string, metadata?: Record<string, string>) {
 	return {
 		id,
 		code: 'AGENCY-1',
@@ -881,8 +930,130 @@ function activePromo(id: string) {
 		expires_at: Math.floor(Date.now() / 1000) + 86_400,
 		max_redemptions: 1,
 		times_redeemed: 0,
+		...(metadata ? { metadata } : {}),
 	}
 }
+
+test('a campaign-scoped promo code is blocked only by a claim of the same campaign or code', async () => {
+	signInAs('ada')
+	const env = createEnv()
+	await db
+		.prepare(
+			`INSERT INTO billing_promo_claims
+			 (user_id, promotion_code_id, org_id, status, checkout_session_id, reserved_at, claimed_at)
+			 VALUES (?, 'promo_earlier', 'some-other-org', 'claimed', 'cs_earlier', ?, ?)`,
+		)
+		.bind(
+			people.ada.personId,
+			new Date().toISOString(),
+			new Date().toISOString(),
+		)
+		.run()
+	const campaign = (id: string, extra: Record<string, string> = {}) =>
+		activePromo(id, { kody_claim_scope: ' Campaign ', ...extra })
+	const cases: Array<
+		[ReturnType<typeof activePromo>, 'month' | 'year', number, unknown]
+	> = [
+		[
+			campaign('promo_fall_annual', {
+				kody_campaign: 'Fall',
+				kody_interval: 'year',
+			}),
+			'year',
+			200,
+			'campaign:fall',
+		],
+		[
+			campaign('promo_fall_monthly', { kody_campaign: 'fall' }),
+			'month',
+			409,
+			campaignPromoAlreadyClaimedRejection,
+		],
+		[campaign('promo_solo'), 'month', 200, 'campaign:promo_solo'],
+		[
+			campaign('promo_earlier'),
+			'month',
+			409,
+			campaignPromoAlreadyClaimedRejection,
+		],
+		[activePromo('promo_untagged'), 'month', 409, promoAlreadyClaimedRejection],
+		[
+			activePromo('promo_unknown_scope', { kody_claim_scope: 'forever' }),
+			'month',
+			400,
+			misconfiguredPromoRejection,
+		],
+		[
+			activePromo('promo_campaign_only', { kody_campaign: 'fall' }),
+			'month',
+			400,
+			misconfiguredPromoRejection,
+		],
+	]
+	consoleError.mockImplementation(() => {})
+	try {
+		for (const [promotion, interval, status, expected] of cases) {
+			mocks.createCheckoutSession.mockClear()
+			mocks.findActivePromotionCode.mockResolvedValueOnce(promotion)
+			const response = await postCheckout(env, 'acme', {
+				plan: 'pro',
+				interval,
+				promoCode: 'CODE-1',
+			})
+			const label = { id: promotion.id, interval }
+			expect([label, response.status]).toEqual([label, status])
+			if (status !== 200) {
+				expect([label, response.data]).toEqual([
+					label,
+					{ ok: false, error: expected },
+				])
+				expect(mocks.createCheckoutSession).not.toHaveBeenCalled()
+				continue
+			}
+			expect(mocks.createCheckoutSession).toHaveBeenLastCalledWith(
+				env,
+				expect.objectContaining({
+					promotionCodeId: promotion.id,
+					metadata: expect.objectContaining({
+						[promoClaimMetadataKeys.claimKey]: expected,
+					}),
+				}),
+			)
+		}
+	} finally {
+		consoleError.mockReset()
+	}
+})
+
+test('an untagged promo code is blocked by an earlier campaign claim', async () => {
+	signInAs('ada')
+	const env = createEnv()
+	await db
+		.prepare(
+			`INSERT INTO billing_promo_claims
+			 (user_id, claim_key, promotion_code_id, org_id, status, checkout_session_id, reserved_at, claimed_at)
+			 VALUES (?, 'campaign:fall', 'promo_fall', 'some-other-org', 'claimed', 'cs_fall', ?, ?)`,
+		)
+		.bind(
+			people.ada.personId,
+			new Date().toISOString(),
+			new Date().toISOString(),
+		)
+		.run()
+	mocks.findActivePromotionCode.mockResolvedValue(activePromo('promo_untagged'))
+
+	const response = await postCheckout(env, 'acme', {
+		plan: 'pro',
+		interval: 'month',
+		promoCode: 'AGENCY-1',
+	})
+	expect(response.status).toBe(409)
+	expect(response.data).toEqual({
+		ok: false,
+		error: promoAlreadyClaimedRejection,
+	})
+	expect(mocks.createCheckoutSession).not.toHaveBeenCalled()
+})
 
 async function readPromoClaim(userId: string) {
 	return db

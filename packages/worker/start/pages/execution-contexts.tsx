@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
+import { Stack } from '../components/layout.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { useDesktopMachine } from '../components/desktop-execution.tsx'
 import { DesktopMachinePanel } from '../components/desktop-machine-panel.tsx'
@@ -29,7 +31,7 @@ import {
 	AccountPageHeader,
 } from './account-management-components.tsx'
 import { ExecutionChainPanel } from './execution-context-chain.tsx'
-import { ExecutionContextDetail } from './execution-context-detail.tsx'
+import { ExecutionContextDetailPage } from './execution-context-detail.tsx'
 import {
 	RecordTable,
 	RecordTableSearch,
@@ -102,7 +104,8 @@ export function ExecutionContextsRoute(props: {
 				<DesktopMachinePanel />
 				{!desktop ? (
 					<AccountManagementPanel>
-						<div
+						<Stack
+							gap="sm"
 							data-testid="execution-contexts-flag-off"
 							data-flag="execution-contexts"
 						>
@@ -114,7 +117,7 @@ export function ExecutionContextsRoute(props: {
 								cloud and never reach the machine. When the machine is offline
 								or busy, runs fall back to Kody cloud.
 							</p>
-							<p css={{ margin: '0.5rem 0 0', color: colors.textMuted }}>
+							<p css={{ margin: 0, color: colors.textMuted }}>
 								Read the{' '}
 								<TextLink
 									href={routes.docDetail.href({ slug: 'execution-contexts' })}
@@ -130,7 +133,7 @@ export function ExecutionContextsRoute(props: {
 							<ExperimentOptIn experiment="execution-contexts">
 								Try execution contexts
 							</ExperimentOptIn>
-						</div>
+						</Stack>
 					</AccountManagementPanel>
 				) : null}
 			</AccountManagementShell>
@@ -157,6 +160,7 @@ function EnabledPage(props: {
 	const status =
 		typeof searchParams.status === 'string' ? searchParams.status : ''
 	const contexts = payload.contexts
+	const chainPanelContexts = [...payload.contexts, ...payload.chainContexts]
 	const filtered = contexts.filter((context) => {
 		if (
 			q &&
@@ -175,14 +179,35 @@ function EnabledPage(props: {
 		(payload.selected && payload.selected.id === selectedId
 			? payload.selected
 			: contexts.find((context) => context.id === selectedId)) ?? null
-	const shown =
-		selected && !filtered.some((context) => context.id === selected.id)
-			? [selected, ...filtered]
-			: filtered
 	const note = unutilizedNote(payload.unutilized)
+	const listPath = orgResourcePath(payload.orgSlug, 'execution-contexts')
+	const listQuery = new URLSearchParams(search).toString()
+	const listHref = listQuery ? `${listPath}?${listQuery}` : listPath
+	function pageHref(cursor: string | null) {
+		const params = new URLSearchParams(search)
+		if (cursor) params.set('cursor', cursor)
+		else params.delete('cursor')
+		const query = params.toString()
+		return query ? `${listPath}?${query}` : listPath
+	}
 	const register = registerCopy({
 		orgSlug: payload.personalOrg ? null : payload.orgSlug,
 	})
+
+	if (selected) {
+		return (
+			<ExecutionContextDetailPage
+				key={selected.id}
+				orgSlug={payload.orgSlug}
+				context={selected}
+				chain={payload.chain}
+				contexts={chainPanelContexts}
+				accessLabel={accessLabel(selected, payload.chain)}
+				backHref={listHref}
+				currentHref={currentHref}
+			/>
+		)
+	}
 
 	function setSearch(key: 'q' | 'status', value: string) {
 		return router.navigate({
@@ -218,7 +243,7 @@ function EnabledPage(props: {
 				<ExecutionChainPanel
 					orgSlug={payload.orgSlug}
 					chain={payload.chain}
-					contexts={payload.contexts}
+					contexts={chainPanelContexts}
 				/>
 			</AccountManagementPanel>
 			{props.selectedId && !selected ? (
@@ -227,21 +252,9 @@ function EnabledPage(props: {
 				</AccountManagementMessage>
 			) : null}
 			<RecordTable
-				mode="expand"
+				mode="none"
 				ariaLabel="Execution contexts"
-				selectedId={selected ? selected.id : null}
-				recordLoading={false}
-				record={
-					selected ? (
-						<ExecutionContextDetail
-							orgSlug={payload.orgSlug}
-							context={selected}
-							chain={payload.chain}
-							contexts={payload.contexts}
-						/>
-					) : undefined
-				}
-				countLabel={`${shown.length} of ${contexts.length} shown`}
+				countLabel={`${filtered.length} of ${contexts.length} shown`}
 				emptyLabel={
 					contexts.length === 0
 						? desktop
@@ -278,12 +291,9 @@ function EnabledPage(props: {
 					{ key: 'chains', label: 'Chains' },
 					{ key: 'exposes', label: 'Exposes' },
 				]}
-				rows={shown.map((context) => ({
+				rows={filtered.map((context) => ({
 					id: context.id,
-					href:
-						selected?.id === context.id
-							? links.buildListHref(search, currentHref)
-							: links.buildDetailHref(context.id, search, currentHref),
+					href: links.buildDetailHref(context.id, search, currentHref),
 					cells: {
 						name: context.name,
 						status: displayStatusLabel(contextDisplayStatus(context)),
@@ -296,6 +306,28 @@ function EnabledPage(props: {
 					},
 				}))}
 			/>
+			{payload.cursor || payload.nextCursor ? (
+				<nav
+					aria-label="Execution context pages"
+					data-testid="execution-contexts-pagination"
+					css={{ display: 'flex', gap: spacing.sm, justifyContent: 'flex-end' }}
+				>
+					{payload.cursor ? (
+						<Button href={pageHref(null)} variant="secondary" size="sm">
+							First page
+						</Button>
+					) : null}
+					{payload.nextCursor ? (
+						<Button
+							href={pageHref(payload.nextCursor)}
+							variant="secondary"
+							size="sm"
+						>
+							Next page
+						</Button>
+					) : null}
+				</nav>
+			) : null}
 			{!desktop ? (
 				<AccountManagementPanel
 					title="Register a machine"

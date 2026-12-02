@@ -2,6 +2,7 @@ import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import type { ExecutionContextError } from '#worker/execution-contexts/errors.ts'
+import type { ExecutionContextRunMetadata } from '#worker/execution-contexts/routing.ts'
 import {
 	mapRoutePublishBuildFailure,
 	routePublishBuild,
@@ -12,7 +13,7 @@ import {
 	type DeadlineClock,
 	outboundTimeoutMs,
 	withDeadline,
-} from '#worker/outbound/with-deadline.ts'
+} from '@kody-internal/shared/with-deadline.ts'
 import { resolveArtifactSourceRepo } from '#worker/repo/artifacts.ts'
 import {
 	publishBuildCloneTokenTtlSeconds,
@@ -80,7 +81,7 @@ export async function dispatchContextPublishBuild(input: {
 	fallbackToCloud?: boolean
 	clock?: DeadlineClock
 }): Promise<
-	| { kind: 'cloud' }
+	| { kind: 'cloud'; metadata: ExecutionContextRunMetadata | null }
 	| { kind: 'context'; contextName: string }
 	| ContextDispatchFailure
 > {

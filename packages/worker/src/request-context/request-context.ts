@@ -67,8 +67,16 @@ export type RequestSource =
 	| { kind: 'api-token'; tokenId: string }
 	| { kind: 'package-app' }
 	| { kind: 'file-storage'; connectionId: string }
-	/** A run on a registered execution context, acting as its requester. */
-	| { kind: 'execution-context-run'; ecid: string; runId: string }
+	/**
+	 * A run on a registered execution context, acting as its requester.
+	 * `enablementId` comes only from the run's lease: the trigger Kody routed.
+	 */
+	| {
+			kind: 'execution-context-run'
+			ecid: string
+			runId: string
+			enablementId?: string | null
+	  }
 	| { kind: 'schedule'; jobId: string; enablement?: EnablementRun }
 	| { kind: 'webhook'; sourceId: string; enablement?: EnablementRun }
 	| {
@@ -123,8 +131,10 @@ function credentialFor(input: {
 	org: RequestOrg
 	profileId?: string | null
 	profileChain?: ReadonlyArray<string> | null
+	profileOrgId?: RequestCredential['profileOrgId']
 	scopes?: RequestCredential['scopes']
 	contextRunByOperator?: boolean
+	contextRunEnablementId?: string | null
 }): RequestCredential {
 	return {
 		kind: input.kind,
@@ -135,7 +145,15 @@ function credentialFor(input: {
 		...(input.profileId && input.profileChain?.length
 			? { profileChain: [...input.profileChain] }
 			: {}),
+		...(input.profileId &&
+		input.profileOrgId &&
+		input.profileOrgId !== input.org.id
+			? { profileOrgId: input.profileOrgId }
+			: {}),
 		...(input.contextRunByOperator ? { contextRunByOperator: true } : {}),
+		...(input.contextRunEnablementId
+			? { contextRunEnablementId: input.contextRunEnablementId }
+			: {}),
 	}
 }
 
@@ -233,6 +251,8 @@ export function deriveRequestContext(input: {
 	/** Profile (ADR 0092) the credential is bound to; null is the live mirror. */
 	profileId?: string | null
 	profileChain?: ReadonlyArray<string> | null
+	/** The profile's home org when it is not the bound org (a shared-app visit). */
+	profileOrgId?: RequestCredential['profileOrgId']
 	/** OAuth client of an `mcp-oauth` / `cli` bearer grant; the credential id. */
 	oauthClientId?: string | null
 	/** When set (DB-backed session paths), overrides {@link resolveOrgBinding}. */
@@ -264,10 +284,15 @@ export function deriveRequestContext(input: {
 					org: binding.org,
 					profileId,
 					profileChain: input.profileChain ?? null,
+					profileOrgId: input.profileOrgId ?? null,
 					scopes: input.scopes ?? null,
 					contextRunByOperator:
 						source.kind === 'execution-context-run' &&
 						input.contextRunByOperator === true,
+					contextRunEnablementId:
+						source.kind === 'execution-context-run'
+							? source.enablementId?.trim() || null
+							: null,
 				}),
 				membership: binding.role ? { role: binding.role } : null,
 			}
@@ -407,15 +432,19 @@ const triggerCredentialKinds: ReadonlySet<RequestCredentialKind> = new Set([
 ])
 
 /**
- * The enablement id when `request` is an enablement run, or a run nested in
- * one (lineage keeps the trigger credential and the enabler). A trigger
- * source with no enablement has no person, and interactive requests carry a
- * person's own credential, so neither matches.
+ * The enablement id when `request` is an enablement run, a run nested in
+ * one (lineage keeps the trigger credential and the enabler), or an
+ * execution-context run Kody routed for one. A trigger source with no
+ * enablement has no person, and interactive requests carry a person's own
+ * credential, so neither matches.
  */
 export function enablementIdOf(
 	request: RequestContext | null | undefined,
 ): string | null {
 	if (!request?.actor || request.attribution.kind !== 'user') return null
+	if (request.credential.kind === 'execution-context-run') {
+		return request.credential.contextRunEnablementId ?? null
+	}
 	if (!triggerCredentialKinds.has(request.credential.kind)) return null
 	return request.credential.id
 }
@@ -581,9 +610,10 @@ export function parseRequestLineage(value: unknown): RequestLineage | null {
 /** Profile binding and its frozen chain survive a durable boundary. */
 function parseProfileFields(
 	credential: Record<string, unknown>,
-): Pick<RequestCredential, 'profileId' | 'profileChain'> {
+): Pick<RequestCredential, 'profileId' | 'profileChain' | 'profileOrgId'> {
 	const profileId = readNullableString(credential.profileId)
 	if (!profileId) return {}
+	const profileOrgId = readNullableString(credential.profileOrgId)
 	const chain = Array.isArray(credential.profileChain)
 		? credential.profileChain.filter(
 				(id): id is string => typeof id === 'string' && id.trim() !== '',
@@ -592,15 +622,25 @@ function parseProfileFields(
 	return {
 		profileId,
 		...(chain.at(-1) === profileId ? { profileChain: chain } : {}),
+		...(profileOrgId ? { profileOrgId: ownerIdFromStored(profileOrgId) } : {}),
 	}
 }
 
-/** The operator marker survives a durable boundary only as exactly `true`. */
+/**
+ * The operator marker survives a durable boundary only as exactly `true`;
+ * the routed enablement only as a non-empty string.
+ */
 function parseContextRunFields(
 	credential: Record<string, unknown>,
-): Pick<RequestCredential, 'contextRunByOperator'> {
-	return credential.kind === 'execution-context-run' &&
-		credential.contextRunByOperator === true
-		? { contextRunByOperator: true }
-		: {}
+): Pick<RequestCredential, 'contextRunByOperator' | 'contextRunEnablementId'> {
+	if (credential.kind !== 'execution-context-run') return {}
+	const enablementId = readNullableString(credential.contextRunEnablementId)
+	return {
+		...(credential.contextRunByOperator === true
+			? { contextRunByOperator: true }
+			: {}),
+		...(enablementId?.trim()
+			? { contextRunEnablementId: enablementId.trim() }
+			: {}),
+	}
 }

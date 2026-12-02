@@ -2,12 +2,31 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import type { ErrorEvent } from '@sentry/cloudflare'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { filterSentryEvent } from '#worker/sentry-options.ts'
 
 const mocks = vi.hoisted(() => ({
 	sendOutboundEmail: vi.fn(),
+	captureException: vi.fn(),
+}))
+
+vi.mock('@sentry/cloudflare', () => ({
+	isInitialized: () => true,
+	getClient: () => ({
+		getOptions: () => ({ dsn: 'https://email@example.com/1' }),
+	}),
+	withScope: (run: (scope: unknown) => void) =>
+		run({
+			setLevel: vi.fn(),
+			setUser: vi.fn(),
+			setTag: vi.fn(),
+			setContext: vi.fn(),
+		}),
+	captureException: mocks.captureException,
+	captureMessage: vi.fn(),
 }))
 
 vi.mock('#worker/email/outbound.ts', () => ({
@@ -17,15 +36,17 @@ vi.mock('#worker/email/outbound.ts', () => ({
 
 const { emailSendCapability } = await import('./email-send.ts')
 
-function createContext() {
+function createContext(options: { emailVerifiedAt?: string | null } = {}) {
+	const emailVerifiedAt =
+		options.emailVerifiedAt === undefined
+			? '2026-01-01T00:00:00.000Z'
+			: options.emailVerifiedAt
 	return {
 		env: {
 			APP_DB: {
 				prepare: () => ({
 					bind: () => ({
-						first: async () => ({
-							email_verified_at: '2026-01-01T00:00:00.000Z',
-						}),
+						first: async () => ({ email_verified_at: emailVerifiedAt }),
 					}),
 				}),
 			},
@@ -180,4 +201,135 @@ test('emailSend forwards an explicit from alias to the outbound sender', async (
 			replyTo: null,
 		}),
 	)
+})
+
+function sentryEventFor(error: Error) {
+	const event = {
+		exception: { values: [{ type: error.name, value: error.message }] },
+	} as ErrorEvent
+	return filterSentryEvent(event, { originalException: error })
+}
+
+test('emailSend by an unverified account is a caller error kept off Sentry', async () => {
+	mocks.sendOutboundEmail.mockClear()
+	mocks.captureException.mockClear()
+	const error = await emailSendCapability
+		.handler(
+			{ subject: 'Daily triage', text: 'Body' },
+			createContext({ emailVerifiedAt: null }),
+		)
+		.catch((caught: unknown) => caught)
+	expect(error).toBeInstanceOf(McpCallerError)
+	expect((error as Error).message).toBe(
+		'Account email is not verified. Open the verification link sent to your account email, or resend it from /pending-verification or /account.',
+	)
+	expect(sentryEventFor(error as Error)).toBeNull()
+	expect(mocks.captureException).not.toHaveBeenCalled()
+	expect(mocks.sendOutboundEmail).not.toHaveBeenCalled()
+})
+
+test('emailSend platform failures still reach Sentry', async () => {
+	mocks.captureException.mockClear()
+	const platformFailure = new Error('Mailbox RPC failed.')
+	mocks.sendOutboundEmail.mockRejectedValueOnce(platformFailure)
+	const error = await emailSendCapability
+		.handler({ subject: 'Daily triage', text: 'Body' }, createContext())
+		.catch((caught: unknown) => caught)
+	expect(error).toBe(platformFailure)
+	expect(sentryEventFor(platformFailure)).not.toBeNull()
+	expect(mocks.captureException).toHaveBeenCalledWith(platformFailure)
+})
+
+function teamOrgScheduledRunContext(options: {
+	enablerVerifiedAt: string | null
+}) {
+	const teamOrgId = ownerIdFromStored('org-team')
+	const enablerId = personIdFromStored('person-owner')
+	const enabler = {
+		id: 7,
+		email: 'owner@example.com',
+		username: 'owner',
+		display_name: 'Owner',
+		stable_user_id: enablerId,
+		personal_org_id: 'org-owner-personal',
+		suspended_at: null,
+		deleting_at: null,
+		deleted_at: null,
+		email_verified_at: options.enablerVerifiedAt,
+	}
+	const db = {
+		prepare: (sql: string) => ({
+			bind: (...values: Array<unknown>) => ({
+				first: async () =>
+					/FROM users/.test(sql) && values.includes(enablerId) ? enabler : null,
+				all: async () => ({ results: [] }),
+			}),
+		}),
+	}
+	// The shape `resolveJobRuntimeCallerContext` builds for a team-org tick:
+	// the MCP user is the org's identity, the enablement names the person.
+	return {
+		teamOrgId,
+		enablerId,
+		ctx: {
+			env: { APP_DB: db } as unknown as Env,
+			callerContext: createMcpCallerContext({
+				source: {
+					kind: 'schedule',
+					jobId: 'job-1',
+					enablement: {
+						id: 'enablement-1',
+						enabler: { userId: enablerId },
+						role: 'owner',
+					},
+				},
+				baseUrl: 'https://example.com',
+				executionOrigin: 'background',
+				user: {
+					userId: personIdFromStored('org-team'),
+					email: '',
+					username: 'team',
+					displayName: 'Team',
+				},
+				orgBinding: { org: { id: teamOrgId, slug: 'team' }, role: 'owner' },
+			}),
+		},
+	}
+}
+
+test('a team-org scheduled run sends as its verified enabler into the team mailbox', async () => {
+	mocks.sendOutboundEmail.mockReset()
+	mocks.sendOutboundEmail.mockResolvedValue({
+		status: 'sent',
+		error: null,
+		providerMessageId: 'provider-1',
+		message: sentMessage(),
+	})
+	const { ctx, teamOrgId, enablerId } = teamOrgScheduledRunContext({
+		enablerVerifiedAt: '2026-01-01T00:00:00.000Z',
+	})
+
+	await emailSendCapability.handler({ subject: 'Digest', text: 'Body' }, ctx)
+
+	expect(mocks.sendOutboundEmail).toHaveBeenCalledWith(
+		expect.objectContaining({
+			userId: teamOrgId,
+			actorPersonId: enablerId,
+			accountEmail: 'owner@example.com',
+			recipientPolicy: 'self',
+		}),
+	)
+})
+
+test('a team-org scheduled run refuses to send when its enabler is unverified', async () => {
+	mocks.sendOutboundEmail.mockReset()
+	const { ctx } = teamOrgScheduledRunContext({ enablerVerifiedAt: null })
+
+	const error = await emailSendCapability
+		.handler({ subject: 'Digest', text: 'Body' }, ctx)
+		.catch((caught: unknown) => caught)
+
+	expect(error).toBeInstanceOf(McpCallerError)
+	expect(String(error)).toContain('Account email is not verified')
+	expect(mocks.sendOutboundEmail).not.toHaveBeenCalled()
 })

@@ -81,7 +81,12 @@ const { isStorageSqlReturningMutation, isStorageSqlWrite } =
 function createEstimateEnv() {
 	return {
 		APP_DB: {
-			prepare() {
+			// The limit error reads the org for its billing path. Without email
+			// nothing else in APP_DB should be queried.
+			prepare(query: string) {
+				if (/\bFROM orgs WHERE id = \?/.test(query)) {
+					return { bind: () => ({ first: async () => null }) }
+				}
 				throw new Error('APP_DB should not be queried when email is absent')
 			},
 		},
@@ -190,6 +195,12 @@ test('writable storageSql skips read-only fan-out and enforces mutating entitlem
 		['/* newest first */ SELECT 1', true],
 		['-- newest first\nselect 1', true],
 		['/* select */ DELETE FROM skills', false],
+		['WITH c AS (SELECT 1 AS n) SELECT n FROM c', true],
+		["SELECT :a, @b, ?1, $c::d FROM t WHERE x = ';'", true],
+		['SELECT price$usd FROM t', true],
+		[`SELECT 1${'; '.repeat(100_000)}`, true],
+		['SELECT $a(") ; DELETE FROM t; SELECT $b(")', false],
+		['WITH c AS (SELECT $a(")) DELETE FROM t WHERE 1 OR $b(")', false],
 	]
 	expect(
 		readOnlyCases.filter(
@@ -500,6 +511,11 @@ test('entitlement run cache drops a rejected baseline so later writes retry', as
 test('only a single CREATE TABLE IF NOT EXISTS that stores no rows skips the write entitlement', async () => {
 	const { isIdempotentStorageSqlDdl, storageSqlNeedsWriteEntitlement } =
 		await import('./storage-runner.ts')
+	expect(
+		storageSqlNeedsWriteEntitlement(
+			'WITH c AS (SELECT 1 AS n) SELECT n FROM c',
+		),
+	).toBe(false)
 	for (const query of [
 		'CREATE TABLE IF NOT EXISTS skills (id TEXT)',
 		'  create table if not exists notes (name text)',

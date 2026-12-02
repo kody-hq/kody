@@ -38,7 +38,7 @@ export const enablementEnableCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: 'package:execute',
 		description:
-			'Turn a package cron job or subscription topic on for yourself. A webhook is different: turn it on only by Approve at the approval URL (webhookUrlMint or credentialMappingPropose returns it), including after it was turned off with enablementDisable. This capability refuses to turn a webhook on directly and only returns an existing live enablement. email.message.received and email.message.quarantined are refused here too: those run only for a sender, so a person Approves them from the inbox (the approval link includes sender_kind and sender_value). Every run then acts as you: your access, your credentials, billed and audited to you. Publishing never turns a trigger on, and nobody can enable one for someone else. Needs package:execute on the package. For a cron job that is itself off, this also turns the job on and schedules its next run from now when you hold job:write (what jobUpdate needs); without it the job stays off until someone with job:write turns it on, and the result job field says so (state left_off, missing_permission job:write, and how to get it). If you lose access later, the enablement pauses and resumes by itself once access is back.',
+			'Turn a package cron job or subscription topic on for yourself. A webhook is different: its first turn-on is Approve at the approval URL (webhookUrlMint or credentialMappingPropose returns it). email.message.received and email.message.quarantined likewise run only for a sender a person Approves from the inbox (the approval link includes sender_kind and sender_value). This capability returns an existing live webhook enablement, and turns your own webhook or email sender rule that was turned off with enablementDisable back on when nothing changed since its approval: same URL, sender, credential picks, apply destination, package capabilities and credential needs, and scopes at least as broad as the ones it was approved with. Otherwise it refuses with the approval URL and says what changed. When a webhook name has several live URLs, pass endpointId to choose which URL to turn on; omitting endpointId fails when the name is ambiguous. Every run then acts as you: your access, your credentials, billed and audited to you. Publishing never turns a trigger on, and nobody can enable one for someone else. Needs package:execute on the package. For a cron job that is itself off, this also turns the job on and schedules its next run from now when you hold job:write (what jobUpdate needs); without it the job stays off until someone with job:write turns it on, and the result job field says so (state left_off, missing_permission job:write, and how to get it). If you lose access later, the enablement pauses and resumes by itself once access is back.',
 		keywords: [
 			'enable',
 			'enablement',
@@ -66,6 +66,13 @@ export const enablementEnableCapability = defineDomainCapability(
 					.string()
 					.min(1)
 					.describe('Job name, subscription topic, or webhook name.'),
+				endpointId: z
+					.string()
+					.min(1)
+					.optional()
+					.describe(
+						'Webhook only: minted endpoint id from webhookUrlMint or webhookList. Required when the webhook name has more than one live URL.',
+					),
 			})
 			.refine((input) => Boolean(input.packageId ?? input.kodyId), {
 				message: 'Provide packageId or leftover kodyId. Prefer packageId.',
@@ -87,6 +94,7 @@ export const enablementEnableCapability = defineDomainCapability(
 				packageIdOrKodyId: args.packageId ?? args.kodyId ?? '',
 				kind: args.triggerKind,
 				name: args.triggerName,
+				endpointId: args.endpointId?.trim() || undefined,
 				cause: orgAuditCauseFromCaller(ctx.callerContext),
 			})
 			return {

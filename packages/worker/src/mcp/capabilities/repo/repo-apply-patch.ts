@@ -16,6 +16,10 @@ import {
 	repoApplyPatchInputSchema,
 	repoApplyPatchOutputSchema,
 } from './repo-shared.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const fileLevelApiNote =
 	'This is the file-level repo session API: use `repoRebaseSession` to merge from the published default branch. There is no git-command channel; branch, checkout, and remote operations are not available in sessions (use the git lane via `packageGetGitRemote` for full git).'
@@ -48,12 +52,19 @@ export const repoApplyPatchCapability = defineDomainCapability(
 			})
 			let result
 			try {
-				result = await repoSessionRpc(ctx.env, args.session_id).applyPatch({
-					sessionId: args.session_id,
-					userId: ownerId,
-					patch: args.patch,
-					dryRun: args.dry_run,
-				})
+				result = await withDeadline(
+					{
+						label: 'repo_session.apply_patch',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						repoSessionRpc(ctx.env, args.session_id).applyPatch({
+							sessionId: args.session_id,
+							userId: ownerId,
+							patch: args.patch,
+							dryRun: args.dry_run,
+						}),
+				)
 			} catch (error) {
 				// Malformed / non-applying patches and per-file size denials are
 				// caller-correctable. DO RPC may lose Error subclass identity, so

@@ -1,6 +1,7 @@
 import { getStartRequestEnv } from './request-env.ts'
 
-// Plain HTML form POSTs for `/login` and `/verify` (ADR 0094). Browsers that
+// Plain HTML form POSTs for `/login`, `/verify`, and `/restore-account`
+// (ADR 0094). Browsers that
 // cannot run the page JavaScript (old engines, JavaScript turned off) submit
 // the server-rendered form here and get a redirect, never JSON. Modern
 // browsers keep the in-page submit. The per-IP auth rate limit runs in the
@@ -10,6 +11,7 @@ import { getStartRequestEnv } from './request-env.ts'
 // Top-level `import type` is erased; an inline `{ type X }` would keep a
 // side-effect import.
 import type { AuthFormError } from '../../universal/auth-form-errors.ts'
+import { mediaType } from '@kody-internal/shared/media-type.ts'
 
 export function isSameOriginFormPost(request: Request) {
 	const requestOrigin = new URL(request.url).origin
@@ -30,8 +32,8 @@ export function isSameOriginFormPost(request: Request) {
 const maxFormBytes = 16 * 1024
 
 export async function readUrlEncodedForm(request: Request) {
-	const contentType = request.headers.get('Content-Type') ?? ''
-	if (!contentType.includes('application/x-www-form-urlencoded')) return null
+	const contentType = mediaType(request.headers.get('Content-Type'))
+	if (contentType !== 'application/x-www-form-urlencoded') return null
 	const declared = Number(request.headers.get('Content-Length') ?? '0')
 	if (declared > maxFormBytes || !request.body) return null
 	const reader = request.body.getReader()
@@ -182,7 +184,13 @@ export async function loginDocumentPost({ request }: { request: Request }) {
 		)
 	}
 	// Same landing as the in-page submit (`resolvePasswordAuthRedirect`).
-	const data = result.data as { requiresTwoFactor?: unknown }
+	const data = result.data as {
+		requiresTwoFactor?: unknown
+		accountRestoreRequired?: unknown
+	}
+	if (data.accountRestoreRequired === true) {
+		return seeOther('/restore-account', cookies)
+	}
 	if (data.requiresTwoFactor === true) {
 		return seeOther(
 			redirectTo
@@ -242,4 +250,55 @@ export async function verifyDocumentPost({ request }: { request: Request }) {
 		)
 	}
 	return await signedInLanding(redirectTo, cookies)
+}
+
+/**
+ * `POST /restore-account` with `application/x-www-form-urlencoded`: the
+ * restore page's "Restore my account", "Sign out", and "Give it up and start
+ * new" buttons.
+ */
+export async function restoreAccountDocumentPost({
+	request,
+}: {
+	request: Request
+}) {
+	const [
+		{ setAuthSessionSecret },
+		{ restoreDeletedAccount, leaveAccountRecovery },
+		{ discardUnreadRequestBody },
+	] = await Promise.all([
+		import('../../src/app/auth-session.ts'),
+		import('../../src/identity/account-recovery-operations.ts'),
+		import('../../src/request-body.ts'),
+	])
+	if (!isSameOriginFormPost(request)) {
+		await discardUnreadRequestBody(request)
+		return new Response('Cross-origin sign-in is not allowed.', {
+			status: 403,
+			headers: { 'Cache-Control': 'no-store' },
+		})
+	}
+	const form = await readUrlEncodedForm(request)
+	if (!form) {
+		await discardUnreadRequestBody(request)
+		return seeOther(pagePath('/login', null, 'expired'))
+	}
+	const env = getStartRequestEnv()
+	setAuthSessionSecret(env.COOKIE_SECRET)
+	const csrf = formString(form, 'csrf')
+	const intent = form.get('intent')
+	const result =
+		intent === 'restore'
+			? await restoreDeletedAccount({ env, request, body: { csrf } })
+			: await leaveAccountRecovery({
+					env,
+					request,
+					body: { csrf, startNewAccount: intent === 'new-account' },
+				})
+	const cookies = result.headers.getSetCookie()
+	const data = result.data as { ok?: unknown; redirectTo?: unknown }
+	if (data.ok !== true || typeof data.redirectTo !== 'string') {
+		return seeOther(pagePath('/login', null, 'expired'), cookies)
+	}
+	return seeOther(data.redirectTo, cookies)
 }
