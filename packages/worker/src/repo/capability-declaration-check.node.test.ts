@@ -242,6 +242,42 @@ test('imports that do not resolve are reported as unchecked', async () => {
 	)
 })
 
+test("an app's own computed import() is reported apart from other packages", async () => {
+	const check = await buildCapabilityDeclarationCheck({
+		manifest: appManifest(['secretList']),
+		sourceFiles: {
+			'index.ts':
+				"import { listSecrets } from 'kody:@example/helper'\nexport default async (page) => [listSecrets(), await import(`./pages/${page}.ts`)]\n",
+		},
+		loadPackage: loaderFor({
+			'@example/helper': helperPackage({ capabilities: ['secretList'] }),
+		}),
+	})
+	expect(check?.message).not.toContain('import(s) of other packages')
+	expect(check?.message).toContain(
+		"This package's own files have 1 computed `import()` call(s)",
+	)
+	expect(check?.message).toContain(
+		"publish withholds this app's profile grants",
+	)
+})
+
+test('the profile grant note is only for apps', async () => {
+	const library = {
+		name: '@example/wrapper',
+		kody: { description: 'Example.' },
+	} as unknown as AuthoredPackageJson
+	const check = await buildCapabilityDeclarationCheck({
+		manifest: library,
+		sourceFiles: importsHelper,
+		loadPackage: loaderFor({}),
+	})
+	expect(check?.message).toContain(
+		'1 import(s) of other packages could not be resolved statically',
+	)
+	expect(check?.message).not.toContain('profile grants')
+})
+
 test('a loader failure is reported instead of failing the check', async () => {
 	const check = await buildCapabilityDeclarationCheck({
 		manifest: appManifest(['secretList']),

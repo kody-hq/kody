@@ -56,7 +56,13 @@ export type DeclarePackageAppCapabilitiesOwnerDetail = {
 }
 
 const emptyFacts: PackageAppCapabilityHostFacts = {
-	closure: { names: [], computedCalls: 0, mcpCalls: 0, unresolvedImports: 0 },
+	closure: {
+		names: [],
+		computedCalls: 0,
+		mcpCalls: 0,
+		unresolvedImports: 0,
+		computedImports: 0,
+	},
 	observed: { names: [], credentialNamedCalls: 0 },
 	platformCapabilityNames: [],
 }
@@ -93,7 +99,8 @@ async function planDeclarations(
 	const direct = new Set<string>()
 	let computedCalls = facts.closure.computedCalls
 	let mcpCalls = facts.closure.mcpCalls
-	let unresolvedImports = facts.closure.unresolvedImports
+	let unresolvedImports =
+		facts.closure.unresolvedImports + facts.closure.computedImports
 	for (const path of await listScannableModulePaths(files)) {
 		const parsed = await parseModule(files[path]!)
 		if (!parsed) {

@@ -527,6 +527,7 @@ test('dynamic imports, conditional relative imports, re-exports, and type-only i
 		computedCalls: 0,
 		mcpCalls: 0,
 		unresolvedImports: 0,
+		computedImports: 0,
 	})
 
 	// 2. Conditional relative dynamic import reaches static kody:@ import inside the lazy module.
@@ -747,7 +748,7 @@ test('filterProfileGrantsForAppGraph filters package:execute and storage permiss
 	])
 })
 
-test('scanPackageAppImportClosure counts syntax parse failures as unresolved imports', async () => {
+test("an app's own parse failure is not an unresolved import of another package", async () => {
 	const manifest = makeManifest('@acme/broken-app', {
 		app: { entry: './src/app.ts', capabilities: [] },
 	})
@@ -760,7 +761,8 @@ test('scanPackageAppImportClosure counts syntax parse failures as unresolved imp
 		},
 		loadPackage: async () => null,
 	})
-	expect(result.unresolvedImports).toBeGreaterThanOrEqual(1)
+	expect(result.unresolvedImports).toBe(0)
+	expect(result.computedImports).toBe(0)
 })
 
 test('findCapabilityDeclarationGaps recovers package name from package.json for self-export traversal', async () => {

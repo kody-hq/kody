@@ -59,26 +59,31 @@ export async function scanPackageAppImportClosure(input: {
 	let computedCalls = 0
 	let mcpCalls = 0
 	let unresolvedImports = 0
+	let computedImports = 0
 	const loaded = new Map<string, ClosurePackage | null>()
 	const visitedModules = new Set<string>()
 	const pendingImports: Array<string> = []
 
-	const queueImportsFrom = async (source: string) => {
+	// The app's own files are scanned on their own by each caller, so a parse
+	// failure there is not an import of another package.
+	const queueImportsFrom = async (source: string, own: boolean) => {
 		let parsed: Awaited<ReturnType<typeof collectModuleImportNodes>>
 		try {
 			parsed = await collectModuleImportNodes(source)
 		} catch (error) {
 			reportHandledError('scan-package-app-import-closure-parse', error)
-			unresolvedImports += 1
+			if (!own) unresolvedImports += 1
 			return []
 		}
 		if (parsed.parseError) {
-			unresolvedImports += 1
+			if (!own) unresolvedImports += 1
 			return []
 		}
-		unresolvedImports += parsed.dynamicImportExpressions.filter(
+		const computed = parsed.dynamicImportExpressions.filter(
 			(node) => node.literalSpecifier == null,
 		).length
+		if (own) computedImports += computed
+		else unresolvedImports += computed
 		const relative: Array<string> = []
 		for (const node of parsed.literalImports) {
 			if (isPackageSpecifier(node.specifier)) {
@@ -100,7 +105,7 @@ export async function scanPackageAppImportClosure(input: {
 	})
 	const rootFiles = appReachable ? appReachable.reachableFiles : input.appFiles
 	for (const path of await listScannableModulePaths(rootFiles)) {
-		await queueImportsFrom(rootFiles[path]!)
+		await queueImportsFrom(rootFiles[path]!, true)
 	}
 
 	while (pendingImports.length > 0) {
@@ -157,7 +162,7 @@ export async function scanPackageAppImportClosure(input: {
 			for (const name of calls.names) names.add(name)
 			computedCalls += calls.computedCalls
 			mcpCalls += calls.mcpCalls
-			for (const relative of await queueImportsFrom(source)) {
+			for (const relative of await queueImportsFrom(source, false)) {
 				const target = resolveRelativeModulePath(path, relative, modulePaths)
 				if (target) queue.push(target)
 			}
@@ -169,6 +174,7 @@ export async function scanPackageAppImportClosure(input: {
 		computedCalls,
 		mcpCalls,
 		unresolvedImports,
+		computedImports,
 	}
 }
 

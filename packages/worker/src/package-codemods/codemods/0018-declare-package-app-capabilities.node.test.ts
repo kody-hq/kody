@@ -79,6 +79,7 @@ function context(
 				computedCalls: 0,
 				mcpCalls: 0,
 				unresolvedImports: 0,
+				computedImports: 0,
 			},
 			observed: { names: [], credentialNamedCalls: 0 },
 			platformCapabilityNames,
@@ -97,10 +98,12 @@ test('the closure scan follows an imported export, not the whole helper', async 
 		computedCalls: 0,
 		mcpCalls: 0,
 		unresolvedImports: 0,
+		computedImports: 0,
 	})
 	expect(await closureFor(appFiles(importsHelper), {})).toMatchObject({
 		names: [],
 		unresolvedImports: 1,
+		computedImports: 0,
 	})
 })
 
