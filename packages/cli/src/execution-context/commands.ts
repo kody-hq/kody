@@ -1123,10 +1123,10 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 						}
 						case 'update': {
 							if (sourceBuild) {
-								return {
-									version: input.clientVersion,
-									message: sourceBuildLine(input.clientVersion),
-								}
+								throw new DaemonControlError(
+									'daemon_control_failed',
+									sourceBuildLine(input.clientVersion),
+								)
 							}
 							busyDraining()
 							const result = await checkForUpdate({
