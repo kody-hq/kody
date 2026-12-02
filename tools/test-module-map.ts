@@ -15,13 +15,14 @@ export const testModuleMapArtifactPrefix = 'test-module-map-'
 type Shard = { index: number; count: number }
 
 /**
- * One CI shard's observations. `modules` dedupes paths and `projects` index
+ * One CI shard's observations (version 2 dropped per-module hashes; older
+ * hooks skip a version 2 map instead of reading its missing hashes). `modules` dedupes paths and `projects` index
  * into it. `tree` is
  * the tested git tree: a PR run tests a merge commit nobody has locally, but
  * its tree is the tree of the squash commit that lands on `main`.
  */
 export type TestModuleMapShard = {
-	version: 1
+	version: 2
 	commit: string
 	tree: string | null
 	shard: Shard | null
@@ -68,7 +69,7 @@ export function encodeTestModuleMapShard(input: {
 		projects[project] = encoded
 	}
 	return {
-		version: 1,
+		version: 2,
 		commit: input.commit,
 		tree: input.tree,
 		shard: input.shard,
@@ -89,7 +90,7 @@ export function mergeTestModuleMapShards(
 	const seen = new Map<string, { count: number; indexes: Set<number> }>()
 	const projects = new Map<string, Map<string, ReadonlySet<string>>>()
 	for (const shard of shards) {
-		if (shard.version !== 1) return null
+		if (shard.version !== 2) return null
 		for (const [project, tests] of Object.entries(shard.projects)) {
 			const count = shard.shard?.count ?? 1
 			const entry = seen.get(project) ?? { count, indexes: new Set() }
