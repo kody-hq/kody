@@ -1,4 +1,8 @@
-import { buildOpsAlertEvent, dispatchOpsAlert } from '#worker/ops-alert.ts'
+import {
+	buildOpsAlertEvent,
+	dispatchOpsAlert,
+	readOpsAlertCooldown,
+} from '#worker/ops-alert.ts'
 import type { RunExternalWrite } from '#worker/run-records/external-writes.ts'
 
 export const workflowFailedAfterSideEffectAlert =
@@ -21,6 +25,11 @@ export async function alertWorkflowFailedAfterSideEffect(input: {
 	now?: Date
 }) {
 	const now = input.now ?? new Date()
+	const cooldownKey = `${workflowFailedAfterSideEffectAlert}:${input.userId}`
+	// dispatchOpsAlert only starts the cooldown; skipping is up to the caller.
+	if ((await readOpsAlertCooldown(input.env, cooldownKey)) !== null) {
+		return 'cooldown' as const
+	}
 	return await dispatchOpsAlert({
 		env: input.env,
 		event: buildOpsAlertEvent({
@@ -50,7 +59,7 @@ export async function alertWorkflowFailedAfterSideEffect(input: {
 			now,
 		}),
 		cooldown: {
-			key: `${workflowFailedAfterSideEffectAlert}:${input.userId}`,
+			key: cooldownKey,
 			seconds: 60 * 60,
 		},
 		source: 'workflow-effect-alert',
