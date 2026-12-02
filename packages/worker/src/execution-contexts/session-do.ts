@@ -34,6 +34,7 @@ import {
 	ecpLivenessFreshMs,
 	ecpDeadlineCancelGraceMs,
 	ecpLostAfterDeadlineMs,
+	ecpGrantMaximums,
 	ecpRunReadyWindowMs,
 	ecpRunStartAckFeature,
 	ecpMaxConcurrentRunsCap,
@@ -73,12 +74,14 @@ import {
 } from './run-packages.ts'
 import {
 	type ExecuteRequirement,
+	contextRunTimeoutMs,
 	grantRefusal,
 	markQueuedAttemptExpired,
 	markQueuedAttemptRan,
 	queuedProfileRefusal,
 	withRunTiming,
 } from './routing.ts'
+import { contextRunCancelledSummary } from '#mcp/execution-timeout-next-step.ts'
 import {
 	getExecutionContext,
 	loadContextAccess,
@@ -134,6 +137,10 @@ export type ExecutionContextLease = {
 	profileId?: string | null
 	runtime: EcpGrant['runtime']
 	deadline: number
+	/** The time budget (ms) the deadline enforces; older leases omit it. */
+	timeoutMs?: number
+	/** A workflow step's run, so deadline copy says to split the step. */
+	workflowStep?: boolean
 	sharedRun: boolean
 	/**
 	 * The run's credential call map, held here so Kody applies it to the run's
@@ -393,8 +400,25 @@ const lostSummary =
 const lostBeforeStartSummary =
 	'The execution context disconnected before it started the run (execution_context_lost).'
 
-function cancelledSummary(reason: string) {
-	return `The run was cancelled (${reason}).`
+function cancelledSummary(
+	reason: string,
+	run?: Pick<RunRow, 'lease_json'> | null,
+	timing?: ExecutionContextRunTiming,
+) {
+	let lease: Partial<ExecutionContextLease> = {}
+	try {
+		lease = run?.lease_json
+			? (JSON.parse(run.lease_json) as Partial<ExecutionContextLease>)
+			: {}
+	} catch {
+		// Permanent: an unreadable lease only loses the budget from the copy.
+	}
+	return contextRunCancelledSummary({
+		reason,
+		timeoutMs: typeof lease.timeoutMs === 'number' ? lease.timeoutMs : null,
+		workflowStep: lease.workflowStep === true,
+		timing,
+	})
 }
 
 function terminalOutcome(state: string): RunHistoryOutcome | null {
@@ -1597,13 +1621,18 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		this.#assertQueuedTransition(queued.run_id, 'starting')
 		this.#dispatchingQueued.add(queued.run_id)
 		const now = Date.now()
-		const queuedTimeoutMs =
-			!grant.limits.timeoutMsExplicit &&
-			!lease.sharedRun &&
-			typeof request.limits?.timeoutMs === 'number' &&
-			request.limits.timeoutMs > grant.limits.timeoutMs
-				? Math.min(request.limits.timeoutMs, 15 * 60_000)
-				: grant.limits.timeoutMs
+		// The routed limit already is the surface's cloud budget; the grant,
+		// which may have changed while queued, caps it only when explicit.
+		const queuedTimeoutMs = Math.min(
+			contextRunTimeoutMs({
+				grant,
+				surfaceTimeoutMs:
+					typeof request.limits?.timeoutMs === 'number'
+						? request.limits.timeoutMs
+						: grant.limits.timeoutMs,
+			}),
+			ecpGrantMaximums.timeoutMs,
+		)
 		const deadline = now + queuedTimeoutMs
 		let dispatched: Awaited<
 			ReturnType<ExecutionContextSessionV1Base['dispatch']>
@@ -1624,6 +1653,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				lease: {
 					...lease,
 					deadline,
+					timeoutMs: queuedTimeoutMs,
 					runtime: grant.runtime,
 				},
 				runRecord: handle
@@ -2087,9 +2117,11 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				resultJson,
 				cancelReason: 'deadline',
 				failureReason: 'deadline',
-				errorSummary: cancelledSummary('deadline'),
+				errorSummary: cancelledSummary('deadline', run, timing),
 			})
-			if (ended) await this.#finishRunRecord(run, { cancelled: 'deadline' })
+			if (ended) {
+				await this.#finishRunRecord(run, { cancelled: 'deadline', timing })
+			}
 			return
 		}
 		const finished = this.#finishRun(
@@ -2105,9 +2137,12 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 
 	async #finishRunRecord(
 		run: RunRow,
-		result: ExecutionContextRunResult | { lost: true } | { cancelled: string },
+		result:
+			| ExecutionContextRunResult
+			| { lost: true }
+			| { cancelled: string; timing?: ExecutionContextRunTiming },
 	) {
-		const outcome = this.#runRecordInputForResult(result)
+		const outcome = this.#runRecordInputForResult(result, run)
 		if (run.run_record_json) {
 			const handle = JSON.parse(run.run_record_json) as RunRecordHandle
 			if (outcome.timing) {
@@ -2128,7 +2163,11 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	}
 
 	#runRecordInputForResult(
-		result: ExecutionContextRunResult | { lost: true } | { cancelled: string },
+		result:
+			| ExecutionContextRunResult
+			| { lost: true }
+			| { cancelled: string; timing?: ExecutionContextRunTiming },
+		run?: RunRow,
 	): {
 		input: Omit<Parameters<typeof finishRunRecord>[0], 'env' | 'handle'>
 		timing?: ExecutionContextRunTiming
@@ -2147,9 +2186,12 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			return {
 				input: {
 					status: 'error',
-					error: Object.assign(new Error(cancelledSummary(result.cancelled)), {
-						name: 'ExecutionContextRunCancelled',
-					}),
+					error: Object.assign(
+						new Error(cancelledSummary(result.cancelled, run, result.timing)),
+						{
+							name: 'ExecutionContextRunCancelled',
+						},
+					),
 				},
 			}
 		}
@@ -2338,13 +2380,14 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	}
 
 	/** Wait up to `waitMs` for a committed run's terminal state. */
-	async awaitResult(input: {
-		runId: string
-		waitMs: number
-	}): Promise<
+	async awaitResult(input: { runId: string; waitMs: number }): Promise<
 		| { state: 'pending' }
 		| { state: 'succeeded' | 'failed'; result: ExecutionContextRunResult }
-		| { state: 'cancelled'; reason: string | null }
+		| {
+				state: 'cancelled'
+				reason: string | null
+				timing?: ExecutionContextRunTiming
+		  }
 		| { state: 'lost'; mayHaveStarted: boolean }
 		| { state: 'unknown' }
 	> {
@@ -2360,8 +2403,16 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 							run.result_json ?? '{}',
 						) as ExecutionContextRunResult,
 					}
-				case 'cancelled':
-					return { state: 'cancelled' as const, reason: run.cancel_reason }
+				case 'cancelled': {
+					const { timing } = JSON.parse(
+						run.result_json ?? '{}',
+					) as Partial<ExecutionContextRunResult>
+					return {
+						state: 'cancelled' as const,
+						reason: run.cancel_reason,
+						...(timing ? { timing } : {}),
+					}
+				}
 				case 'lost':
 					return {
 						state: 'lost' as const,
@@ -2409,7 +2460,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		const ended = this.#finishRun(input.runId, 'cancelled', {
 			cancelReason: input.reason,
 			failureReason: input.reason,
-			errorSummary: cancelledSummary(input.reason),
+			errorSummary: cancelledSummary(input.reason, run),
 		})
 		const ws = this.#socket()
 		if (ws) await this.#send(ws, 'run.cancel', input)

@@ -131,6 +131,9 @@ import {
 } from '#worker/run-records/service.ts'
 import { isExecutionContextsEnabledFor } from '#worker/execution-contexts/flag.ts'
 import { sessionStub } from '#worker/execution-contexts/store.ts'
+import { ecpLostAfterDeadlineMs } from '@kody-internal/shared/execution-context-protocol/index.ts'
+import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
+import { workflowStepContextPendingMessage } from '#mcp/execution-timeout-next-step.ts'
 import {
 	type AutomationRouting,
 	automationContextWaitMs,
@@ -1563,10 +1566,16 @@ export async function runBundledModuleWithRegistry(
 				routing,
 				runRecord: contextRunRecord,
 				params: params ?? {},
-				waitMs: Math.min(
-					options?.executorTimeoutMs ?? automationContextWaitMs,
-					automationContextWaitMs,
-				),
+				// Wait out the run's cloud budget plus its deadline cancel, so a
+				// run that hits its deadline reports that here instead of being
+				// handed off at the deadline; routing stops just past it.
+				waitMs:
+					(routing.needsResult
+						? backgroundExecutorTimeoutMs
+						: Math.min(
+								options?.executorTimeoutMs ?? automationContextWaitMs,
+								automationContextWaitMs,
+							)) + ecpLostAfterDeadlineMs,
 				...(options?.signal ? { signal: options.signal } : {}),
 			})
 		} catch (error) {
@@ -1633,7 +1642,11 @@ export async function runBundledModuleWithRegistry(
 					),
 				)
 			}
-			const message = `${routed.deferred.context} did not finish this workflow step in time, so the step failed. The context run ${routed.deferred.runId} continues in run history (execution_context_result_pending).`
+			const message = workflowStepContextPendingMessage({
+				context: routed.deferred.context,
+				runId: routed.deferred.runId,
+				timeoutMs: backgroundExecutorTimeoutMs,
+			})
 			await finishObservedRun({
 				status: 'error',
 				error: Object.assign(new Error(message), {

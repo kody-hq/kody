@@ -66,6 +66,10 @@ import {
 	isMissingPackageModuleError,
 	isTransientModuleArtifactError,
 } from './module-artifacts.ts'
+import {
+	backgroundExecutorTimeoutMs,
+	defaultExecutorTimeoutMs,
+} from '#mcp/executor-budgets.ts'
 import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import { buildSubscriptionInvocationRunMetadata } from './subscription-envelope.ts'
 import {
@@ -447,6 +451,13 @@ export async function runSavedPackageModuleOnce(
 								return routing
 									? {
 											...routing,
+											// The same budget this surface gets on cloud: a sync
+											// webhook passes none, so it stays interactive.
+											surfaceTimeoutMs:
+												input.executorTimeoutMs ??
+												(executionTarget?.kind === 'webhook'
+													? defaultExecutorTimeoutMs
+													: backgroundExecutorTimeoutMs),
 											parentRunRecord: parentHandle?.context ?? null,
 											parentRunId: parentHandle?.id ?? null,
 										}

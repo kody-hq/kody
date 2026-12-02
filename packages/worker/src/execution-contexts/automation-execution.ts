@@ -45,6 +45,11 @@ export type AutomationRouting = {
 	parentRunId?: string | null
 	/** Workflow steps: a handed-off (still running) context run fails the step. */
 	needsResult?: boolean
+	/**
+	 * The budget (ms) this surface gets on Kody cloud. Unset means the
+	 * background budget; a synchronous webhook sets the interactive one.
+	 */
+	surfaceTimeoutMs?: number | null
 }
 
 /**
@@ -139,7 +144,10 @@ export async function routeAutomationRun(input: {
 						: null,
 				unknownChainRef: 'skip',
 				allowCloudFallbackOnStrictChain: setting === null,
-				automationDefaultTimeoutMs: backgroundExecutorTimeoutMs,
+				surfaceTimeoutMs: input.routing.needsResult
+					? backgroundExecutorTimeoutMs
+					: (input.routing.surfaceTimeoutMs ?? backgroundExecutorTimeoutMs),
+				...(input.routing.needsResult ? { workflowStep: true } : {}),
 				...(input.routing.internalHandler
 					? { automationHandler: input.routing.internalHandler }
 					: {}),
