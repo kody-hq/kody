@@ -130,7 +130,12 @@ ipcMain.on('kody:architecture-initial-state', (event) => {
 })
 ipcMain.handle('kody:architecture-download', (event) => {
 	const state = navigationFor(event) ? architectureState() : null
-	if (state) void shell.openExternal(state.downloadUrl).catch(() => {})
+	if (state)
+		void shell
+			.openExternal(state.downloadUrl)
+			.catch((error) =>
+				dialog.showErrorBox('Could not open link', error.message),
+			)
 })
 ipcMain.handle('kody:navigation', (event, command) => {
 	const navigation = navigationFor(event)

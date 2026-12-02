@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
 const { test } = require('node:test')
-const { mkdtempSync, rmSync } = require('node:fs')
+const { mkdtempSync, rmSync, writeFileSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { AppUpdater } = require('electron-updater/out/AppUpdater')
@@ -210,6 +210,10 @@ test('the swap record survives restarts and ignores unreadable files', () => {
 		record.clear()
 		assert.equal(record.read(), null)
 		record.clear()
+		writeFileSync(join(directory, 'file'), '')
+		const blocked = createSwapRecord(join(directory, 'file', 'swap.json'))
+		blocked.write({ version: '0.1.204', state: 'failed' })
+		assert.equal(blocked.read(), null)
 	} finally {
 		rmSync(directory, { recursive: true, force: true })
 	}

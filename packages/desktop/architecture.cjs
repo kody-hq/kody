@@ -51,11 +51,22 @@ function createSwapRecord(path) {
 			}
 		},
 		write(record) {
-			mkdirSync(dirname(path), { recursive: true })
-			writeFileSync(path, JSON.stringify(record))
+			try {
+				mkdirSync(dirname(path), { recursive: true })
+				writeFileSync(path, JSON.stringify(record))
+			} catch (error) {
+				console.warn('Kody could not save the architecture swap record.', error)
+			}
 		},
 		clear() {
-			rmSync(path, { force: true })
+			try {
+				rmSync(path, { force: true })
+			} catch (error) {
+				console.warn(
+					'Kody could not clear the architecture swap record.',
+					error,
+				)
+			}
 		},
 	}
 }
