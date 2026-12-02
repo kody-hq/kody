@@ -360,6 +360,7 @@ export async function installDaemonService(
 	const started = await waitForStart(
 		env,
 		paths.statePath,
+		manager,
 		result.launched ? before : null,
 	)
 	const status = serviceStatus({
@@ -388,12 +389,14 @@ export async function installDaemonService(
 }
 
 /**
- * Waits for the daemon to report in on this CLI's version. With `before`, it
- * must be a new process (pid or startedAt changed) since that state.
+ * Waits for the service's own daemon (not a terminal or desktop one) to report
+ * in on this CLI's version. With `before`, it must be a new process (pid or
+ * startedAt changed) since that state.
  */
 async function waitForStart(
 	env: ServiceCommandEnv,
 	statePath: string,
+	manager: ServiceManager,
 	before: ServiceRuntimeState | null,
 ) {
 	const deadline = Date.now() + (env.startupWaitMs ?? 10_000)
@@ -401,6 +404,7 @@ async function waitForStart(
 		const state = runtimeState(statePath)
 		if (
 			state &&
+			state.service === manager &&
 			compareVersions(state.version, env.clientVersion) >= 0 &&
 			(!before ||
 				state.pid !== before.pid ||
@@ -882,6 +886,7 @@ export async function runDaemonServiceCommand(
 			await waitForStart(
 				{ ...env, clientVersion: before?.version ?? env.clientVersion },
 				paths.statePath,
+				manager,
 				before,
 			)
 		) {

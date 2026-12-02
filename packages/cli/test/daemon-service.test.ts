@@ -639,6 +639,43 @@ test('install leaves a running, current service alone and reports it up without 
 	}
 })
 
+test('install does not count a terminal daemon holding the context as the service coming up', async () => {
+	const ecid = 'ec_foreground'
+	await storeContext(
+		ecid,
+		keystore.fileWrappingKey({ apiUrl, ecid, create: true }),
+	)
+	const systemd = fakeSystemd({ active: true, enabled: true, linger: 'yes' })
+	const lines: Array<string> = []
+	const env = {
+		apiUrl,
+		clientVersion: '1.2.3',
+		write: (text: string) => lines.push(text),
+		platform: 'linux' as const,
+		isRoot: false,
+		entryPath: entry,
+		tmpDir: null,
+		run: systemd.run,
+		startupWaitMs: 0,
+	}
+	await serviceCommands.installDaemonService(env, { ecid })
+	const paths = service.servicePaths({ apiUrl, ecid, manager: 'systemd' })
+	service.writeJson(paths.statePath, {
+		pid: 7777,
+		version: '1.2.3',
+		service: null,
+		startedAt: 'x',
+	})
+	lines.length = 0
+	const status = await serviceCommands.installDaemonService(
+		{ ...env, startupWaitMs: 300 },
+		{ ecid },
+	)
+	assert.equal(status.started, false)
+	assert.equal(status.ok, false)
+	assert.match(lines.join(''), /has not reported in yet/)
+})
+
 test('install starts a loaded LaunchAgent that is not running', async () => {
 	const ecid = 'ec_launchd_stopped'
 	await storeContext(
