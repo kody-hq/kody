@@ -33,7 +33,7 @@ function kv() {
 }
 
 // Production D1 reports `meta.size_after`; the sqlite facade does not.
-function appDbOfSize(sizeBytes: number | null) {
+function appDbOfSize(sizeBytes: number | null, queries: Array<string> = []) {
 	const sqlite = new DatabaseSync(':memory:')
 	sqlite.exec(`
 		CREATE TABLE credential_attribution_log (day TEXT NOT NULL, note TEXT);
@@ -43,6 +43,7 @@ function appDbOfSize(sizeBytes: number | null) {
 	return {
 		...base,
 		prepare(query: string) {
+			queries.push(query.replace(/\s+/g, ' ').trim())
 			const statement = base.prepare(query)
 			return {
 				...statement,
@@ -57,9 +58,13 @@ function appDbOfSize(sizeBytes: number | null) {
 	} as unknown as D1Database
 }
 
-function env(sizeBytes: number | null, store = kv()) {
+function env(
+	sizeBytes: number | null,
+	store = kv(),
+	queries: Array<string> = [],
+) {
 	return {
-		APP_DB: appDbOfSize(sizeBytes),
+		APP_DB: appDbOfSize(sizeBytes, queries),
 		BUNDLE_ARTIFACTS_KV: store,
 		APP_BASE_URL: 'https://example.com',
 	} as unknown as Parameters<typeof checkAppDbStorageAndAlert>[0]['env']
@@ -141,4 +146,20 @@ test('the lane skips when D1 reports no size and never writes APP_DB', async () 
 	).resolves.toEqual({ status: 'skipped', reason: 'size_unavailable' })
 	expect(store.put).not.toHaveBeenCalled()
 	expect(dispatch).not.toHaveBeenCalled()
+})
+
+test('below the threshold or in the cooldown the lane reads only the size, never the tables', async () => {
+	const store = kv()
+	const queries: Array<string> = []
+	await expect(
+		checkAppDbStorageAndAlert({ env: env(1_500_000_000, store, queries), now }),
+	).resolves.toMatchObject({ status: 'below_threshold' })
+	expect(queries).toEqual(['SELECT 1 AS ok'])
+
+	await checkAppDbStorageAndAlert({ env: env(2_100_000_000, store), now })
+	queries.length = 0
+	await expect(
+		checkAppDbStorageAndAlert({ env: env(2_100_000_000, store, queries), now }),
+	).resolves.toMatchObject({ status: 'cooldown' })
+	expect(queries).toEqual(['SELECT 1 AS ok'])
 })
