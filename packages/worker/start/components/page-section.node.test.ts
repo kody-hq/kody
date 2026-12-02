@@ -38,7 +38,7 @@ test('renders the sized busy placeholder while pending', async () => {
 	expect(html).not.toContain('Pending')
 })
 
-test('renders a retry action when the section query fails', async () => {
+test('renders the placeholder for a server-side section error', async () => {
 	const html = await renderStartPage(page(), '/metrics', null, (client) => {
 		client.setQueryData(query.queryKey, { title: 'Ready' })
 		const cached = client.getQueryCache().find({ queryKey: query.queryKey })
@@ -50,7 +50,7 @@ test('renders a retry action when the section query fails', async () => {
 			errorUpdatedAt: Date.now(),
 		})
 	})
-	expect(html.replace(/<!--.*?-->/g, '')).toContain('Metrics could not load.')
-	expect(html).toContain('Try again')
-	expect(html).toContain('data-button=""')
+	expect(html).toContain('aria-busy="true"')
+	expect(html).toContain('Loading metrics')
+	expect(html).not.toContain('Try again')
 })

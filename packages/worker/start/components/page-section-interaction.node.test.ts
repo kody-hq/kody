@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@tanstack/react-query', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('@tanstack/react-query')>()
-	return { ...actual, useQuery: mocks.useQuery }
+	return { ...actual, isServer: false, useQuery: mocks.useQuery }
 })
 
 import { PageSection } from './page-section.tsx'

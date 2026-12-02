@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import type { ReactNode, CSSProperties } from 'react'
 import {
+	isServer,
 	useQuery,
 	type QueryKey,
 	type UseQueryOptions,
@@ -26,6 +27,9 @@ export function PageSection<TData, TKey extends QueryKey>({
 		retry: false,
 		retryOnMount: false,
 	})
+	const serverError = isServer && error !== null
+	const showError = !isServer && error !== null
+	const showPlaceholder = isPending || serverError
 	return (
 		<div
 			css={{
@@ -34,11 +38,11 @@ export function PageSection<TData, TKey extends QueryKey>({
 				minWidth: 0,
 				'& > *': { flex: 1, minWidth: 0 },
 			}}
-			aria-busy={isPending || undefined}
+			aria-busy={showPlaceholder || undefined}
 			data-page-section={label}
 		>
-			{isPending ? placeholder : null}
-			{error ? (
+			{showPlaceholder ? placeholder : null}
+			{showError ? (
 				<section css={errorCss} aria-label={`${label} error`} role="alert">
 					<p>{label} could not load.</p>
 					<Button
@@ -52,7 +56,7 @@ export function PageSection<TData, TKey extends QueryKey>({
 					</Button>
 				</section>
 			) : null}
-			{data !== undefined ? children(data) : null}
+			{data !== undefined && !serverError ? children(data) : null}
 		</div>
 	)
 }
