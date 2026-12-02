@@ -281,9 +281,12 @@ export async function loadPageQuery<
 						timeout = setTimeout(
 							() => {
 								for (const section of sections) {
+									const state = client.getQueryState(section.queryKey)
 									if (
-										client.getQueryState(section.queryKey)?.fetchStatus ===
-										'fetching'
+										state?.fetchStatus === 'fetching' ||
+										(forceStream &&
+											state?.status !== 'error' &&
+											state?.data === undefined)
 									) {
 										recordStreamedQuery(section.queryKey)
 									}

@@ -12,6 +12,10 @@ import {
 	startPageSectionRead,
 } from './page-query.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
+import {
+	getRequestContext,
+	runWithRequestContext,
+} from '#worker/request-context.ts'
 
 const clients: QueryClient[] = []
 function client() {
@@ -22,6 +26,7 @@ function client() {
 afterEach(() => {
 	for (const value of clients.splice(0)) value.clear()
 	vi.useRealTimers()
+	vi.unstubAllEnvs()
 })
 function deferred<T>() {
 	let resolve!: (value: T) => void
@@ -549,6 +554,41 @@ it('delays forced section reads until the stream placeholder can render', async 
 	await vi.advanceTimersByTimeAsync(1)
 	await expect(loading).resolves.toEqual({ ready: true })
 	expect(read).toHaveBeenCalledOnce()
+	await expect(startPageSectionRead(read, false)).resolves.toEqual({
+		ready: true,
+	})
+	expect(read).toHaveBeenCalledTimes(2)
+})
+
+it('records a delayed forced section read as streamed', async () => {
+	vi.useFakeTimers()
+	vi.stubEnv('VITE_KODY_PERF_PROBE', '1')
+	const cache = client()
+	const page = createPageQuery('loadPage', async () => ({ ready: true }))(
+		'actor',
+		{},
+	)
+	const section = createPageQuery('loadSection', async () => ({ ready: true }))(
+		'actor',
+		{},
+	)
+	const request = new Request('https://example.test', {
+		headers: { 'x-kody-perf-stream': '1' },
+	})
+
+	await runWithRequestContext(request, async () => {
+		const loading = loadPageQuery(cache, page, false, {
+			sections: [section],
+		})
+		await vi.advanceTimersByTimeAsync(0)
+		expect(getRequestContext()?.serverTiming).toContainEqual({
+			name: 'streamed',
+			durationMs: 0,
+			desc: String(section.queryKey[2] ?? ''),
+		})
+		await vi.advanceTimersByTimeAsync(forcedPageSectionDelayMs)
+		await expect(loading).resolves.toEqual({ head: undefined })
+	})
 })
 
 it('anchors the client fallback deadline to the loader start time', async () => {
