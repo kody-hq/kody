@@ -139,7 +139,8 @@ export async function routeAutomationRun(input: {
 						: null,
 				unknownChainRef: 'skip',
 				allowCloudFallbackOnStrictChain: setting === null,
-				automationDefaultTimeoutMs: backgroundExecutorTimeoutMs,
+				surfaceTimeoutMs: backgroundExecutorTimeoutMs,
+				...(input.routing.needsResult ? { workflowStep: true } : {}),
 				...(input.routing.internalHandler
 					? { automationHandler: input.routing.internalHandler }
 					: {}),

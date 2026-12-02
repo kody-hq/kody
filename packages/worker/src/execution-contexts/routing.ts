@@ -1,4 +1,6 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { defaultExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
+import { contextRunCancelledSummary } from '#mcp/execution-timeout-next-step.ts'
 import {
 	type EcpCancelReason,
 	type EcpCapabilities,
@@ -8,6 +10,7 @@ import {
 	sha256Base64Url,
 	ecpDefaultGrant,
 	ecpHostOperatorOnlyFeature,
+	ecpLostAfterDeadlineMs,
 	ecpTypeScriptSourceFeature,
 	ecpPublishBuildFeature,
 	ecpPackageRuntimeStoreFeature,
@@ -339,6 +342,30 @@ export function requirementRefusal(
 }
 
 /**
+ * A grant timeout the operator set. Rows stored before `timeoutMsExplicit`
+ * existed count as explicit only when they differ from the default.
+ */
+export function grantTimeoutIsExplicit(grant: EcpGrant) {
+	return (
+		grant.limits.timeoutMsExplicit === true ||
+		grant.limits.timeoutMs !== ecpDefaultGrant.limits.timeoutMs
+	)
+}
+
+/**
+ * A context run's time limit: the surface's Kody cloud budget, unless the
+ * operator set the grant timeout. The default grant timeout never applies.
+ */
+export function contextRunTimeoutMs(input: {
+	grant: EcpGrant
+	surfaceTimeoutMs: number
+}) {
+	return grantTimeoutIsExplicit(input.grant)
+		? input.grant.limits.timeoutMs
+		: input.surfaceTimeoutMs
+}
+
+/**
  * Host folders are for the operator's own runs only. A shared run cannot
  * require them, and skips a context with host folders whose daemon predates
  * that rule (it would still mount them for every run).
@@ -496,10 +523,13 @@ export async function routeExecute(input: {
 	 */
 	allowCloudFallbackOnStrictChain?: boolean
 	/**
-	 * Default timeout (ms) for an automation run on the operator's own context
-	 * when the grant's `timeoutMs` was not explicitly set.
+	 * The surface's Kody cloud sandbox budget (ms): the run gets the same on
+	 * any context, the operator's own or one shared from another org.
+	 * Unset means interactive (`defaultExecutorTimeoutMs`).
 	 */
-	automationDefaultTimeoutMs?: number | null
+	surfaceTimeoutMs?: number | null
+	/** A workflow step: its deadline copy says to split the step. */
+	workflowStep?: boolean
 	/**
 	 * Declared non-exported automation handler authorized for this run only.
 	 */
@@ -695,14 +725,12 @@ export async function routeExecute(input: {
 			continue
 		}
 		const now = Date.now()
-		const hasExplicitTimeout =
-			grant.limits.timeoutMsExplicit === true ||
-			grant.limits.timeoutMs !== ecpDefaultGrant.limits.timeoutMs
 		const effectiveTimeoutMs =
 			input.publishBuild?.limits.timeoutMs ??
-			(!sharedRun && input.automationDefaultTimeoutMs && !hasExplicitTimeout
-				? input.automationDefaultTimeoutMs
-				: grant.limits.timeoutMs)
+			contextRunTimeoutMs({
+				grant,
+				surfaceTimeoutMs: input.surfaceTimeoutMs ?? defaultExecutorTimeoutMs,
+			})
 		const deadline = now + effectiveTimeoutMs
 		const lease: ExecutionContextLease = {
 			runId: input.runId,
@@ -718,6 +746,8 @@ export async function routeExecute(input: {
 				: {}),
 			runtime: grant.runtime,
 			deadline,
+			timeoutMs: effectiveTimeoutMs,
+			...(input.workflowStep ? { workflowStep: true } : {}),
 			sharedRun,
 			credentials: credentialCallMapToJson(input.credentials),
 			...(input.automationHandler
@@ -852,7 +882,13 @@ export async function routeExecute(input: {
 					stub.awaitResult({
 						runId: input.runId,
 						// One wait allowance for the whole call, however many targets ran.
-						waitMs: Math.max(0, Math.min(waitUntil, deadline) - Date.now()),
+						// Past the deadline by the lost window, so a deadline cancel
+						// reports as one instead of as a still-pending run.
+						waitMs: Math.max(
+							0,
+							Math.min(waitUntil, deadline + ecpLostAfterDeadlineMs) -
+								Date.now(),
+						),
 					}),
 			)
 			if ('result' in settled) {
@@ -869,7 +905,12 @@ export async function routeExecute(input: {
 					return {
 						kind: 'ran',
 						result: failure(
-							`The run on ${row.name} was cancelled (${settled.reason ?? 'cancelled'}).`,
+							contextRunCancelledSummary({
+								reason: settled.reason ?? 'cancelled',
+								timeoutMs: effectiveTimeoutMs,
+								workflowStep: input.workflowStep === true,
+								timing: settled.timing ?? null,
+							}).replace(/^The run /, `The run on ${row.name} `),
 							'execution_context_cancelled',
 						),
 						metadata: ran,

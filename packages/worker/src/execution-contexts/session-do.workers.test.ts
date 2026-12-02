@@ -1,3 +1,4 @@
+import { contextRunCancelledSummary } from '#mcp/execution-timeout-next-step.ts'
 import {
 	applyD1Migrations,
 	env,
@@ -614,8 +615,13 @@ test('a run queued behind an unanswered offer is rechecked soon and redispatched
 	).toEqual({ outcome: 'timeout', code: 'timeout' })
 	await next('run.request')
 	const before = Date.now()
+	// A shared-org background run: the surface's 5-minute cloud budget, not
+	// the default grant's 90s.
 	await stub.enqueue({
-		request: runRequest('run_waiting'),
+		request: {
+			...runRequest('run_waiting'),
+			limits: { timeoutMs: 300_000, maxResultBytes: 102_400, memoryMb: 512 },
+		},
 		lease: lease(ecid, 'run_waiting'),
 		runRecord: null,
 		requires: [],
@@ -646,6 +652,19 @@ test('a run queued behind an unanswered offer is rechecked soon and redispatched
 	// no startAck: the daemon starts on run.commit and a drop records the loss.
 	expect((await next('run.commit')).body).toEqual({ runId: 'run_waiting' })
 	expect(await stub.listQueued()).toEqual([])
+	await runInDurableObject(stub, (_instance, state) => {
+		const row = state.storage.sql
+			.exec<{
+				deadline: number
+				lease_json: string
+			}>(`SELECT deadline, lease_json FROM runs WHERE run_id = 'run_waiting'`)
+			.one()
+		expect(JSON.parse(row.lease_json)).toMatchObject({
+			sharedRun: true,
+			timeoutMs: 300_000,
+		})
+		expect(row.deadline - before).toBeGreaterThan(290_000)
+	})
 	ws.close()
 	await runInDurableObject(stub, async (instance, state) => {
 		state.storage.sql.exec(
@@ -943,6 +962,11 @@ test('a run that never started here is not returned as a started run', async () 
 })
 
 test('a deadline stop is a cancel with cancelReason deadline and completes the main run record', async () => {
+	const deadlineSummary = contextRunCancelledSummary({
+		reason: 'deadline',
+		timeoutMs: 300_000,
+	})
+	expect(deadlineSummary).toContain('used its full 300s')
 	const ecid = 'ec_deadline'
 	const { stub, next, send } = await connect(ecid)
 	const userId = 'user_requester'
@@ -969,7 +993,7 @@ test('a deadline stop is a cancel with cancelReason deadline and completes the m
 	const commit = async (runId: string, handle: RunRecordHandle | null) => {
 		const dispatching = stub.dispatch({
 			request: runRequest(runId),
-			lease: lease(ecid, runId),
+			lease: { ...lease(ecid, runId), timeoutMs: 300_000 },
 			runRecord: handle,
 			position: 1,
 		})
@@ -1017,7 +1041,7 @@ test('a deadline stop is a cancel with cancelReason deadline and completes the m
 			outcome: 'cancelled',
 			cancelReason: 'deadline',
 			failureReason: 'deadline',
-			errorSummary: 'The run was cancelled (deadline).',
+			errorSummary: deadlineSummary,
 		})
 	}
 	expect(
@@ -1036,7 +1060,7 @@ test('a deadline stop is a cancel with cancelReason deadline and completes the m
 			status: 'error',
 			idempotencyKey: handle.context.idempotencyKey,
 			startedBy: { userId, username: 'requester', client: 'cli' },
-			errorMessage: 'The run was cancelled (deadline).',
+			errorMessage: deadlineSummary,
 		})
 		expect(record?.run.finishedAt).toEqual(expect.any(String))
 	}
