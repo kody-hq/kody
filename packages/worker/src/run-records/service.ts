@@ -837,6 +837,7 @@ export async function listRunRecords(input: {
 				executionContextId: normalizeOptionalString(
 					input.filter?.executionContextId,
 				),
+				ranOn: normalizeOptionalString(input.filter?.ranOn),
 				limit,
 				cursor: input.cursor ?? null,
 			}),
@@ -2116,6 +2117,27 @@ export {
 	workflowProjectionCreatingTtlMs,
 	workflowProjectionReservationStatuses,
 } from './workflow-projection.ts'
+
+/** "Where runs happened" aggregate rows for the Overview seven-day window. */
+export async function loadRunLocationCounts(input: {
+	env: Env
+	userId: OwnerId
+	now?: Date
+}) {
+	if (!runLogBinding(input.env)) return []
+	const window = workspaceChartWindow(input.now)
+	return await withDeadline(
+		{
+			label: 'run_log.location_day_counts',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).locationDayCounts(window),
+	)
+}
 
 export async function loadWorkspaceRunCharts(input: {
 	env: Env

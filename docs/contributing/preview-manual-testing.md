@@ -243,10 +243,16 @@ the flagged page:
 npm run control-kody -- browse --origin <preview> --path /@user-me/-/execution-contexts
 ```
 
-Without the label, the next preview seed deletes that allowlisted override, and
-the flagged page does not appear. An unknown `preview-flag:` label fails the
-seed step. Adding or removing the label on a closed pull request does not
-deploy.
+The label also writes an org row for the seed user's personal org (`user-me`)
+and, with `preview-seed:team-org`, for `preview-team`. Org-scoped checks such as
+Files sharing links (`filePublicLinkSet`) read the org row, then the global
+flag, and ignore user overrides. While the global `files-workspace` flag is off,
+a preview needs `preview-flag:files-workspace` to turn Links on.
+
+Without the label, the next preview seed deletes those allowlisted overrides and
+the org rows it wrote, and the flagged page does not appear. An unknown
+`preview-flag:` label fails the seed step. Adding or removing the label on a
+closed pull request does not deploy.
 
 ## Paid plan on the preview seed
 
@@ -300,6 +306,20 @@ also get a read-only production data check after deploy.
 Do not point Playwright at the preview for the repo E2E suite. Local E2E
 (`npm run test:e2e:run`) boots its own worker against `.wrangler/state/e2e`.
 `control-kody browse` is the intentional headed exception for preview UI demos.
+
+## Query preview Worker logs
+
+Use `adminPreviewWorkerLogsQuery` to inspect recent Cloudflare Workers
+Observability events for a PR preview. Start with
+`{ scriptName: "kody-pr-42" }`.
+
+The default is the last 15 minutes and up to 100 events. Set `windowMinutes`
+(1–180), `limit` (1–200), `messageContains`, or `level` to narrow the results.
+The
+[query tests](../../packages/worker/src/mcp/capabilities/admin/admin-preview-worker-logs-query.node.test.ts)
+verify that the capability requires the admin role and accepts only script names
+matching `^kody-pr-\d+$`. The query requires `CLOUDFLARE_ACCOUNT_ID` and
+`CLOUDFLARE_OBSERVABILITY_READ_TOKEN` (Account > Workers Observability: Read).
 
 ## If the script cannot find a preview
 

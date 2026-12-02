@@ -54,7 +54,11 @@ import { sessionStub } from '#worker/execution-contexts/store.ts'
 import { isOperatorContextRun } from '#worker/execution-contexts/credential-grant.ts'
 import { readClaimedGuestOrgForSlug } from '#worker/guest/guest-accounts.ts'
 import { credentialCallMapFromJson } from '#worker/credentials/credential-call-map.ts'
-import { loadExecutionContextRunAccess } from './execution-context-run-access.ts'
+import {
+	loadExecutionContextRunAccess,
+	sameRunAccess,
+	type RunAccessLease,
+} from './execution-context-run-access.ts'
 import {
 	pushServerTiming,
 	type ServerTimingEntry,
@@ -401,6 +405,25 @@ function leaseDenied(message: string) {
 	})
 }
 
+const knownRunLeases = new Map<string, RunAccessLease>()
+const knownRunLeaseLimit = 512
+
+function rememberRunLease(lease: RunAccessLease) {
+	const key = `${lease.ecid}:${lease.runId}`
+	knownRunLeases.delete(key)
+	knownRunLeases.set(key, {
+		ecid: lease.ecid,
+		runId: lease.runId,
+		orgId: lease.orgId,
+		profileId: lease.profileId ?? null,
+		requester: { userId: lease.requester.userId },
+	})
+	if (knownRunLeases.size > knownRunLeaseLimit) {
+		const oldest = knownRunLeases.keys().next().value
+		if (oldest !== undefined) knownRunLeases.delete(oldest)
+	}
+}
+
 /**
  * A run on an execution context calling back into Kody (CapabilityProxy and
  * package graph only). The context signs the request; its session checks
@@ -426,6 +449,15 @@ async function authenticateWithExecutionContextLease(input: {
 	const body = new Uint8Array(await input.request.clone().arrayBuffer())
 	const session = sessionStub(input.env, signature.ec)
 	const bodySha256 = await sha256Base64Url(body)
+	// A run's requester, org, and profile never change, so once this isolate
+	// has seen the run, its D1 access read starts alongside the session check.
+	// Its result is used only after the session accepts this call.
+	const known = knownRunLeases.get(`${signature.ec}:${input.runId}`)
+	const earlyAccess = known
+		? loadExecutionContextRunAccess(input.env, known)
+		: undefined
+	// Awaited below once the session accepts, which surfaces any failure.
+	earlyAccess?.catch(() => {})
 	const verdict = await pushServerTiming(input.serverTiming, 'lease', () =>
 		withDeadline(
 			{
@@ -450,6 +482,11 @@ async function authenticateWithExecutionContextLease(input: {
 		)
 	}
 	const { lease } = verdict
+	input.serverTiming?.push({
+		name: 'lease_session',
+		durationMs: verdict.sessionMs,
+	})
+	rememberRunLease(lease)
 	const accessLost = async (message: string) => {
 		input.waitUntil(
 			withDeadline(
@@ -473,7 +510,9 @@ async function authenticateWithExecutionContextLease(input: {
 		})
 	}
 	const access = await pushServerTiming(input.serverTiming, 'run_access', () =>
-		loadExecutionContextRunAccess(input.env, lease),
+		earlyAccess && known && sameRunAccess(known, lease)
+			? earlyAccess
+			: loadExecutionContextRunAccess(input.env, lease),
 	)
 	if (!access.ok) {
 		throw await accessLost(
@@ -512,6 +551,7 @@ async function authenticateWithExecutionContextLease(input: {
 					kind: 'execution-context-run',
 					ecid: lease.ecid,
 					runId: lease.runId,
+					enablementId: lease.enablementId ?? null,
 				},
 				executionOrigin: 'interactive',
 				user: authContext.user,

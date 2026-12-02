@@ -112,6 +112,7 @@ import {
 } from './types.ts'
 import { normalizeRunStartedBy, type RunStartedBy } from './run-started-by.ts'
 import { runState } from './run-state.ts'
+import { runLocationFromMetadata, runLocationKey } from './run-location.ts'
 import { recordDurableObjectPlatformRowsRead } from '#worker/usage/durable-object-rows.ts'
 import {
 	RunLogSqlStats,
@@ -134,7 +135,7 @@ const metaSchemaVersionKey = 'schema_version'
 /** YYYYMMDD coverage floor for warm v12→v13 (no backfill). Fresh DOs omit this. */
 const metaRunDayCountsSinceKey = 'run_day_counts_since'
 /** Bump when initializeSchema's DDL set changes; warm objects skip DDL. */
-export const runLogSchemaVersion = 24
+export const runLogSchemaVersion = 25
 
 function utcDayToMetaInt(day: string): number {
 	return Number(day.replaceAll('-', ''))
@@ -204,6 +205,7 @@ const sqlBillingCountableTables = {
 	package_invocation_ledger: 'package_invocation_ledger',
 	workflow_projections: 'workflow_projections',
 	run_day_counts: 'run_day_counts',
+	run_location_day_counts: 'run_location_day_counts',
 } as const
 
 /**
@@ -336,6 +338,8 @@ type ListRunsInput = {
 	errorTriage?: RunErrorTriageFilter | null
 	startedByUserId?: string | null
 	executionContextId?: string | null
+	/** `cloud`, `local`, or an execution context id (where the run finished). */
+	ranOn?: string | null
 	limit: number
 	cursor?: string | null
 }
@@ -461,6 +465,60 @@ function serializeJson(value: unknown, maxBytes = runRecordMaxJsonBytes) {
 		})
 	}
 	return wrapped
+}
+
+/** One summed row of `run_location_day_counts` over a day window. */
+export type RunLocationDayCount = {
+	ranOn: string
+	status: 'success' | 'error'
+	fallbackFrom: string
+	fallbackReason: string
+	name: string
+	count: number
+}
+
+type RunLocationCountKey = {
+	day: string
+	ranOn: string
+	status: string
+	fallbackFrom: string
+	fallbackReason: string
+	name: string
+}
+
+/** `runs.counted_location`: the aggregate row one run currently counts on. */
+function encodeRunLocationCountKey(key: RunLocationCountKey): string {
+	return JSON.stringify([
+		key.day,
+		key.ranOn,
+		key.status,
+		key.fallbackFrom,
+		key.fallbackReason,
+		key.name,
+	])
+}
+
+function decodeRunLocationCountKey(value: string): RunLocationCountKey | null {
+	try {
+		const parsed: unknown = JSON.parse(value)
+		if (
+			!Array.isArray(parsed) ||
+			parsed.length !== 6 ||
+			!parsed.every((part) => typeof part === 'string')
+		)
+			return null
+		const [day, ranOn, status, fallbackFrom, fallbackReason, name] = parsed as [
+			string,
+			string,
+			string,
+			string,
+			string,
+			string,
+		]
+		return { day, ranOn, status, fallbackFrom, fallbackReason, name }
+	} catch {
+		return null
+	}
 }
 
 function parseJsonRecord(value: unknown): Record<string, unknown> {
@@ -919,7 +977,8 @@ class RunLogBase extends DurableObject<Env> {
 				started_by_profile_id TEXT,
 				started_by_profile_chain TEXT,
 				log_count INTEGER NOT NULL DEFAULT 0,
-				stale_after TEXT
+				stale_after TEXT,
+				counted_location TEXT
 			)
 		`)
 		if (installedVersion != null && installedVersion < 10) {
@@ -933,6 +992,9 @@ class RunLogBase extends DurableObject<Env> {
 		}
 		if (installedVersion != null && installedVersion < 21) {
 			this.migrateRunsStaleAfterForV21()
+		}
+		if (installedVersion != null && installedVersion < 25) {
+			this.migrateRunsCountedLocationForV25()
 		}
 		this.sql.exec(
 			`CREATE INDEX IF NOT EXISTS idx_runs_started ON runs(started_at DESC, id DESC)`,
@@ -1122,6 +1184,27 @@ class RunLogBase extends DurableObject<Env> {
 			`CREATE INDEX IF NOT EXISTS idx_run_day_counts_day
 			ON run_day_counts(day)`,
 		)
+		// Durable per-UTC-day "Where runs happened" aggregate: finished top-level
+		// non-export runs by the place they finished (`cloud`, `local`, or
+		// `context:<id>`). `fallback_from` names the context a cloud run passed
+		// over (empty otherwise). Each run's contribution lives in
+		// `runs.counted_location` so later transitions move it exactly once.
+		this.sql.exec(`
+			CREATE TABLE IF NOT EXISTS run_location_day_counts (
+				day TEXT NOT NULL,
+				ran_on TEXT NOT NULL,
+				status TEXT NOT NULL CHECK (status IN ('success', 'error')),
+				fallback_from TEXT NOT NULL DEFAULT '',
+				fallback_reason TEXT NOT NULL DEFAULT '',
+				name TEXT NOT NULL DEFAULT '',
+				count INTEGER NOT NULL DEFAULT 0 CHECK (count >= 0),
+				PRIMARY KEY (day, ran_on, status, fallback_from, fallback_reason)
+			)
+		`)
+		this.sql.exec(
+			`CREATE INDEX IF NOT EXISTS idx_run_location_day_counts_day
+			ON run_location_day_counts(day)`,
+		)
 		// One row per package event delivery in progress for this owner.
 		this.sql.exec(`
 			CREATE TABLE IF NOT EXISTS package_event_slots (
@@ -1147,6 +1230,9 @@ class RunLogBase extends DurableObject<Env> {
 			this.sql.exec(
 				`DELETE FROM run_log_meta WHERE key LIKE 'sql\\_%' ESCAPE '\\'`,
 			)
+		}
+		if (installedVersion != null && installedVersion < 25) {
+			this.backfillRunLocationCounts()
 		}
 		initializeSkillReads(this.sql)
 		initializePackageAppCpuSamples(this.sql)
@@ -1233,6 +1319,120 @@ class RunLogBase extends DurableObject<Env> {
 	 * row, past the surface TTL (an execution context holds its runs until
 	 * their deadline). Existing rows keep NULL.
 	 */
+	private migrateRunsCountedLocationForV25() {
+		try {
+			this.sql.exec(`ALTER TABLE runs ADD COLUMN counted_location TEXT`)
+		} catch {
+			// Column already present on a partially migrated object.
+		}
+	}
+
+	/**
+	 * One-time v25 backfill: every retained run row (cap and retention
+	 * bounded) seeds the location aggregate. Runs already evicted before this
+	 * shipped cannot be recovered.
+	 */
+	private backfillRunLocationCounts() {
+		const ids = this.sql
+			.exec<{ id: string }>(
+				`SELECT id FROM runs
+				WHERE counted_location IS NULL AND status IN ('success', 'error')`,
+			)
+			.toArray()
+		for (const { id } of ids) this.syncRunLocationCount(String(id))
+	}
+
+	/**
+	 * Moves one run's contribution in `run_location_day_counts` to match its
+	 * stored row: finished top-level non-export runs count once, at the place
+	 * they finished, on their started UTC day.
+	 */
+	private syncRunLocationCount(runId: string) {
+		const row = this.sql
+			.exec<Record<string, SqlStorageValue>>(
+				`SELECT surface, parent_run_id, status, started_at, metadata_json,
+					counted_location
+				FROM runs WHERE id = ? LIMIT 1`,
+				runId,
+			)
+			.toArray()[0]
+		if (!row) return
+		const previous =
+			row.counted_location == null ? null : String(row.counted_location)
+		const status = String(row.status)
+		const eligible =
+			(status === 'success' || status === 'error') &&
+			this.countsTowardDashboard({
+				surface: String(row.surface),
+				parentRunId:
+					row.parent_run_id == null ? null : String(row.parent_run_id),
+			})
+		let next: RunLocationCountKey | null = null
+		if (eligible) {
+			const { location, fallback } = runLocationFromMetadata(
+				parseJsonRecord(row.metadata_json),
+			)
+			next = {
+				day: this.utcDayFromIso(String(row.started_at)),
+				ranOn: runLocationKey(location),
+				status,
+				fallbackFrom: fallback?.from ?? '',
+				fallbackReason: fallback?.reason ?? '',
+				name: location.kind === 'context' ? location.name : '',
+			}
+		}
+		const nextEncoded = next ? encodeRunLocationCountKey(next) : null
+		if (previous === nextEncoded) return
+		const previousKey = previous ? decodeRunLocationCountKey(previous) : null
+		if (previousKey) this.adjustRunLocationCount(previousKey, -1)
+		if (next) this.adjustRunLocationCount(next, 1)
+		this.sql.exec(
+			`UPDATE runs SET counted_location = ? WHERE id = ?`,
+			nextEncoded,
+			runId,
+		)
+	}
+
+	private adjustRunLocationCount(key: RunLocationCountKey, delta: 1 | -1) {
+		if (delta > 0) {
+			this.sql.exec(
+				`INSERT INTO run_location_day_counts
+					(day, ran_on, status, fallback_from, fallback_reason, name, count)
+				VALUES (?, ?, ?, ?, ?, ?, 1)
+				ON CONFLICT(day, ran_on, status, fallback_from, fallback_reason)
+				DO UPDATE SET count = count + 1,
+					name = CASE WHEN excluded.name = '' THEN name ELSE excluded.name END`,
+				key.day,
+				key.ranOn,
+				key.status,
+				key.fallbackFrom,
+				key.fallbackReason,
+				key.name,
+			)
+			return
+		}
+		this.sql.exec(
+			`UPDATE run_location_day_counts SET count = MAX(0, count - 1)
+			WHERE day = ? AND ran_on = ? AND status = ? AND fallback_from = ?
+				AND fallback_reason = ?`,
+			key.day,
+			key.ranOn,
+			key.status,
+			key.fallbackFrom,
+			key.fallbackReason,
+		)
+		this.sql.exec(
+			`DELETE FROM run_location_day_counts
+			WHERE day = ? AND ran_on = ? AND status = ? AND fallback_from = ?
+				AND fallback_reason = ? AND count = 0`,
+			key.day,
+			key.ranOn,
+			key.status,
+			key.fallbackFrom,
+			key.fallbackReason,
+		)
+	}
+
 	private migrateRunsStaleAfterForV21() {
 		try {
 			this.sql.exec(`ALTER TABLE runs ADD COLUMN stale_after TEXT`)
@@ -1607,6 +1807,18 @@ class RunLogBase extends DurableObject<Env> {
 	private applyRunDayCountTransition(input: {
 		previousStatus: RunStatus | null
 		/** Stored startedAt when a finish rewrites it (ack webhook consumers). */
+		previousStartedAt?: string | null
+		run: Pick<
+			RunLogRowInput,
+			'id' | 'surface' | 'parentRunId' | 'startedAt' | 'status'
+		>
+	}) {
+		this.syncRunLocationCount(input.run.id)
+		this.applyRunDayCountChange(input)
+	}
+
+	private applyRunDayCountChange(input: {
+		previousStatus: RunStatus | null
 		previousStartedAt?: string | null
 		run: Pick<
 			RunLogRowInput,
@@ -1990,6 +2202,7 @@ class RunLogBase extends DurableObject<Env> {
 		this.applyRunDayCountTransition({
 			previousStatus: 'running',
 			run: {
+				id: input.id,
 				surface: isRunSurface(existing.surface)
 					? existing.surface
 					: input.surface,
@@ -2224,17 +2437,21 @@ class RunLogBase extends DurableObject<Env> {
 			consider(Date.parse(oldestFinished.started_at) + retentionMs)
 		}
 
-		const oldestDayCount = this.sql
-			.exec<{ day: string }>(`SELECT MIN(day) AS day FROM run_day_counts`)
-			.toArray()[0]
-		if (oldestDayCount?.day) {
-			// Prune deletes day < (now - retention).day, so day D first becomes
-			// eligible at the start of D+1 plus retention (not D midnight).
-			consider(
-				Date.parse(`${oldestDayCount.day}T00:00:00.000Z`) +
-					24 * 60 * 60 * 1000 +
-					retentionMs,
-			)
+		// Imported runs write location counts without day counts, so both
+		// tables set a deadline.
+		for (const table of ['run_day_counts', 'run_location_day_counts']) {
+			const oldestDayCount = this.sql
+				.exec<{ day: string }>(`SELECT MIN(day) AS day FROM ${table}`)
+				.toArray()[0]
+			if (oldestDayCount?.day) {
+				// Prune deletes day < (now - retention).day, so day D first becomes
+				// eligible at the start of D+1 plus retention (not D midnight).
+				consider(
+					Date.parse(`${oldestDayCount.day}T00:00:00.000Z`) +
+						24 * 60 * 60 * 1000 +
+						retentionMs,
+				)
+			}
 		}
 
 		// One index seek per terminal status. `status != ?` or `status IN (...)`
@@ -2419,6 +2636,10 @@ class RunLogBase extends DurableObject<Env> {
 			.toISOString()
 			.slice(0, 10)
 		this.sql.exec(`DELETE FROM run_day_counts WHERE day < ?`, cutoffDay)
+		this.sql.exec(
+			`DELETE FROM run_location_day_counts WHERE day < ?`,
+			cutoffDay,
+		)
 	}
 
 	/**
@@ -4294,8 +4515,22 @@ class RunLogBase extends DurableObject<Env> {
 					`INSERT OR IGNORE INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
 					...columns.map((key) => row[key] ?? null),
 				)
-				if (table === 'runs') imported += cursor.rowsWritten > 0 ? 1 : 0
+				if (table !== 'runs' || cursor.rowsWritten === 0) continue
+				imported += 1
+				// The exported marker belongs to the source owner's aggregate.
+				const runId = String(row['id'])
+				this.sql.exec(
+					`UPDATE runs SET counted_location = NULL WHERE id = ?`,
+					runId,
+				)
+				this.syncRunLocationCount(runId)
 			}
+		}
+		if (imported > 0) {
+			// Imported rows can be older than the armed deadline.
+			this.retentionAlarmArmed = false
+			this.retentionIdleConfirmed = false
+			await this.ensureRetentionAlarm()
 		}
 		return { imported }
 	}
@@ -4335,6 +4570,23 @@ class RunLogBase extends DurableObject<Env> {
 		if (input.executionContextId) {
 			clauses.push("json_extract(r.metadata_json, '$.executionContext.id') = ?")
 			params.push(input.executionContextId)
+		}
+		if (input.ranOn) {
+			// Mirrors runLocationFromMetadata: local stamp, then a context that
+			// ran it, else Kody cloud (including fallbacks).
+			const notLocal =
+				"COALESCE(json_extract(r.metadata_json, '$.ranOn.kind'), '') != 'local'"
+			const contextId = "json_extract(r.metadata_json, '$.executionContext.id')"
+			const ranOnContext = `(${contextId} IS NOT NULL AND ${contextId} != 'cloud'
+				AND COALESCE(json_extract(r.metadata_json, '$.executionContext.fellBackToCloud'), 0) != 1)`
+			if (input.ranOn === 'local') {
+				clauses.push(`NOT (${notLocal})`)
+			} else if (input.ranOn === 'cloud') {
+				clauses.push(`${notLocal} AND NOT ${ranOnContext}`)
+			} else {
+				clauses.push(`${notLocal} AND ${ranOnContext} AND ${contextId} = ?`)
+				params.push(input.ranOn)
+			}
 		}
 		if (input.since) {
 			clauses.push('r.started_at >= ?')
@@ -4486,6 +4738,33 @@ class RunLogBase extends DurableObject<Env> {
 			)
 			.toArray()
 			.map((row) => mapRunRow(row, Number(row['log_count'] ?? 0) || 0))
+	}
+
+	/** Rows of the "Where runs happened" aggregate for a UTC day window. */
+	async locationDayCounts(input: {
+		since: string
+		until: string
+	}): Promise<Array<RunLocationDayCount>> {
+		return this.sql
+			.exec<Record<string, SqlStorageValue>>(
+				`SELECT ran_on, status, fallback_from, fallback_reason,
+					MAX(name) AS name, SUM(count) AS count
+				FROM run_location_day_counts
+				WHERE day >= ? AND day <= ?
+				GROUP BY ran_on, status, fallback_from, fallback_reason
+				ORDER BY ran_on, status, fallback_from, fallback_reason`,
+				input.since.slice(0, 10),
+				input.until.slice(0, 10),
+			)
+			.toArray()
+			.map((row) => ({
+				ranOn: String(row.ran_on),
+				status: row.status === 'success' ? 'success' : 'error',
+				fallbackFrom: String(row.fallback_from ?? ''),
+				fallbackReason: String(row.fallback_reason ?? ''),
+				name: String(row.name ?? ''),
+				count: Number(row.count ?? 0) || 0,
+			}))
 	}
 
 	async dashboardBuckets(input: { since: string; until: string }): Promise<{
@@ -5487,6 +5766,10 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 	inspectSqlBilling: () => Promise<RunLogSqlBillingInspection>
 	listPackageRunSuccesses: () => Promise<Array<PackageRunSuccessRecord>>
 	listActivationMilestones: () => Promise<Array<ActivationMilestoneRecord>>
+	locationDayCounts: (input: {
+		since: string
+		until: string
+	}) => Promise<Array<RunLocationDayCount>>
 	dashboardBuckets: (input: { since: string; until: string }) => Promise<{
 		buckets: Array<WorkspaceRunBucket>
 		countsSince: string | null

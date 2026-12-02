@@ -517,12 +517,15 @@ test('the CLI credential client copy matches this source', () => {
 		cliSource.lastIndexOf('"') + 1,
 	)
 	const cli = JSON.parse(literal) as string
-	const fetchBlock = (source: string) =>
+	// Errors and fetch: a refusal on a context run keeps its code, message,
+	// and links exactly as on cloud.
+	const sharedBlock = (source: string) =>
 		source.slice(
-			source.indexOf('  const isReplayableBody'),
+			source.indexOf('  const codePattern'),
 			source.indexOf('  const toClient'),
 		)
 	const worker = createCredentialClientRuntimeSource()
-	expect(fetchBlock(worker).length).toBeGreaterThan(1000)
-	expect(fetchBlock(cli)).toBe(fetchBlock(worker))
+	expect(sharedBlock(worker)).toContain('error.createUrl = body.createUrl')
+	expect(sharedBlock(worker).length).toBeGreaterThan(1000)
+	expect(sharedBlock(cli)).toBe(sharedBlock(worker))
 })

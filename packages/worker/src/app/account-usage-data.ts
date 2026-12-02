@@ -101,10 +101,9 @@ async function readTeamUsageOrg(
 }
 
 /**
- * Plan, entitlement consumption, and Credits for one organization. Personal
- * orgs keep the users⋈orgs join; team orgs read plan columns from `orgs` and
- * meter against that org's id (the same `user_id` column usage rollups and
- * credit wallets already use).
+ * Load one org's Usage page: plan, entitlement consumption, and Credits.
+ *
+ * For the smaller Overview card, see {@link loadAccountBillingSummary}.
  */
 export async function loadAccountUsageData(input: {
 	env: Env
@@ -254,9 +253,10 @@ function toAccountUsageRow(row: {
 }
 
 /**
- * The Overview billing card: where credits went, included compute, and the
- * credits alarm. Same reads as {@link loadAccountUsageData} up to those
- * fields, without the entitlement snapshot or the Credits section.
+ * Load the Overview billing card: credit attribution, included compute, and
+ * the credits alarm.
+ *
+ * For usage meters and Credits details, see {@link loadAccountUsageData}.
  */
 export async function loadAccountBillingSummary(input: {
 	env: Env

@@ -15,6 +15,7 @@ import {
 	notImplementedInMock,
 	StructuredCliError,
 } from '../structured-error.js'
+import { isReadOnlyStorageSqlQuery } from '@kody-internal/shared/storage-sql-statement.ts'
 import { unmockedRequestError } from './mock-fetch-gateway.js'
 import {
 	isMockCapabilityPath,
@@ -35,6 +36,18 @@ import {
 	readMockSession,
 	type MockSessionState,
 } from './mock-storage.js'
+
+/** Same wording as hosted: writes through readOnlyPackageStorage() fail. */
+const mockPackageStorageReadOnlyWriteMessage =
+	'This package storage handle is read-only, so writes are not allowed. ' +
+	'It can only get, list, and run a single read-only SQL statement (SELECT, WITH ... SELECT, EXPLAIN, or schema PRAGMA). ' +
+	'Use packageStorage() from kody:runtime in a job, webhook, or export to write, or in the app when the app needs to write (its approval then asks for read and write).'
+
+function assertMockPackageStorageWritable(args: unknown) {
+	if ((args as { readOnly?: unknown } | undefined)?.readOnly === true) {
+		throw new Error(mockPackageStorageReadOnlyWriteMessage)
+	}
+}
 
 export type MockServerOptions = {
 	allowPackageStorage?: boolean
@@ -395,6 +408,7 @@ async function dispatchCapabilityCall(
 		}
 		case 'kody.__mockPackageStorageSet':
 		case 'kody.packageStorageSet': {
+			assertMockPackageStorageWritable(args[0])
 			const input = args[0] as { key?: string; value?: unknown }
 			await ctx.mutateState((latest) =>
 				packageStorageSet(
@@ -408,6 +422,7 @@ async function dispatchCapabilityCall(
 		}
 		case 'kody.__mockPackageStorageDelete':
 		case 'kody.packageStorageDelete': {
+			assertMockPackageStorageWritable(args[0])
 			const key = String((args[0] as { key?: string })?.key ?? '')
 			const deleted = await ctx.mutateState((latest) =>
 				packageStorageDelete(latest, ctx.packageId, key),
@@ -457,6 +472,12 @@ async function dispatchCapabilityCall(
 				throw new Error(
 					'packageStorage().sql requires a non-empty query string.',
 				)
+			}
+			if (
+				(args[0] as { readOnly?: unknown } | undefined)?.readOnly === true &&
+				!isReadOnlyStorageSqlQuery(query)
+			) {
+				throw new Error(mockPackageStorageReadOnlyWriteMessage)
 			}
 			return packageStorageSql(
 				state,

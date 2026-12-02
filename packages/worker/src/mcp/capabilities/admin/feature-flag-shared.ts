@@ -33,6 +33,7 @@ export const featureFlagSuccessMetricSchema = z.object({
 	measure: z.enum(['event_count', 'error_rate', 'avg_duration_ms']),
 	goal: z.enum(['increase', 'decrease']),
 	hypothesis: z.string(),
+	target: z.number().finite().min(0).optional(),
 })
 
 const featureFlagMetricCohortSchema = z.object({

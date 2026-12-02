@@ -1,4 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { recordRecapEvent } from '#worker/usage/record-recap-event.ts'
 import type {
 	OwnerId,
 	PersonId,
@@ -713,6 +714,14 @@ export async function refreshSavedPackageProjection(input: {
 				action: packageAuditActions.published,
 				details: { firstPublish: published.first, fields: published.fields },
 			})
+			if (input.creatorUserId) {
+				recordRecapEvent(input.env, {
+					orgId: input.userId,
+					actorUserId: input.creatorUserId,
+					eventType: 'package_publish',
+					entityId: input.packageId,
+				})
+			}
 			if (published.first) {
 				// The publish is stored; a missed grant is repaired by
 				// adminCreatorAccessBackfill, so it must not fail the publish.

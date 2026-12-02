@@ -228,6 +228,7 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		columns: ['actor_user_id'],
 	},
 	{ kind: 'user_id', table: 'usage_attribution_daily' },
+	{ kind: 'user_id', table: 'recap_monthly_rollups' },
 	{
 		kind: 'user_columns',
 		table: 'package_app_run_consents',
@@ -293,7 +294,8 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{ kind: 'user_id', table: 'access_cache' },
 	{ kind: 'user_id', table: 'user_usage_campaigns' },
 	{ kind: 'user_id', table: 'user_usage_campaign_sends' },
-	{ kind: 'user_id', table: 'user_tips_email_opt_outs' },
+	{ kind: 'user_id', table: 'notification_preferences' },
+	{ kind: 'user_id', table: 'browser_push_subscriptions' },
 	{ kind: 'user_id', table: 'credit_debit_progress' },
 	// Grants the deleted admin made stay on recipients' ledgers for audit;
 	// only the granter id is anonymized.

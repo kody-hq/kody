@@ -1,9 +1,15 @@
 /** @jsxImportSource @emotion/react */
 import { Dialog } from '../components/dialog.tsx'
 import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { colors, spacing } from '#universal/styles/tokens.ts'
+import type { CSSObject } from '@emotion/react'
+import {
+	colors,
+	radius,
+	spacing,
+	typography,
+} from '#universal/styles/tokens.ts'
 import {
 	assetCacheControls,
 	defaultFileAssetSettings,
@@ -30,130 +36,86 @@ import { setFilePublicLink } from '#start/server/public-files'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { Combobox } from '../components/combobox.tsx'
 import { UserAvatar } from '../components/user-avatar.tsx'
-import {
-	ContextMenuSurface,
-	ContextMenuButton,
-} from '../components/context-menu-surface.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import { renderIcon } from '../components/icon.tsx'
+import { Field } from '../components/field.tsx'
 import { Input, Select } from '../components/input.tsx'
-import { Checkbox } from '../components/choice-controls.tsx'
+import { Checkbox, Switch } from '../components/choice-controls.tsx'
 import { Button } from '../components/button.tsx'
 import { inlineCss, stackCss } from '../components/layout.tsx'
-import { getButtonCss } from '#universal/styles/style-primitives.ts'
 
-const panelSectionCss = {
-	...stackCss('sm'),
-	'&[hidden]': { display: 'none' },
+const headingCss: CSSObject = {
+	margin: 0,
+	fontSize: typography.fontSize.sm,
+	fontWeight: typography.fontWeight.semibold,
 }
-const linkField = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
+const mutedCss: CSSObject = {
+	margin: 0,
+	color: colors.textMuted,
+	fontSize: typography.fontSize.sm,
+	lineHeight: 1.5,
+	overflowWrap: 'anywhere',
+}
+const groupCss: CSSObject = {
+	...stackCss('sm'),
+	borderTop: `1px solid ${colors.borderSubtle}`,
+	paddingTop: spacing.md,
+}
+const disclosureCss: CSSObject = {
+	fontSize: typography.fontSize.sm,
+	'& > summary': { cursor: 'pointer' },
+	'&[open] > summary': { marginBottom: spacing.sm },
+}
+/** Combobox input changes that mean the person edited or cleared the text. */
+const recipientEditReasons = new Set([
+	'input-change',
+	'input-clear',
+	'clear-press',
+])
+const rowCss: CSSObject = {
+	display: 'grid',
+	gridTemplateColumns: 'minmax(0, 1fr) auto',
 	alignItems: 'center',
 	gap: spacing.sm,
 }
-const linkInput = {
+const linkInputCss: CSSObject = {
 	width: 'auto',
 	flex: '1 1 180px',
 	minWidth: 0,
 	textOverflow: 'ellipsis',
 }
+const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const presets = [
 	{ value: 'read', label: 'Can view' },
 	{ value: 'contribute', label: 'Can edit' },
 	{ value: 'manage', label: 'Can manage' },
 ] as const
 type Preset = (typeof presets)[number]['value']
-function CustomAccess({
-	label,
-	permissions,
-	disabled,
-	onSave,
-}: {
-	label: string
-	permissions: string[]
-	disabled: boolean
-	onSave: (permissions: FilePermission[]) => void
-}) {
-	const [selected, setSelected] = useState<FilePermission[]>(
-		filePermissionOptions
-			.filter((option) => permissions.includes(option.permission))
-			.map((option) => option.permission),
-	)
-	return (
-		<details css={{ gridColumn: '1 / -1', fontSize: 12 }}>
-			<summary css={{ cursor: 'pointer', color: colors.textMuted }}>
-				Custom permissions for {label}
-			</summary>
-			<fieldset
-				disabled={disabled}
-				aria-label={`Custom permissions for ${label}`}
-				css={{
-					border: 0,
-					margin: `${spacing.sm} 0`,
-					padding: 0,
-					display: 'grid',
-					gap: spacing.sm,
-				}}
-			>
-				{filePermissionOptions.map((option) => (
-					<label
-						key={option.permission}
-						css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
-					>
-						<Checkbox
-							checked={selected.includes(option.permission)}
-							onChange={(event) =>
-								setSelected((current) =>
-									event.target.checked
-										? [...current, option.permission]
-										: current.filter(
-												(permission) => permission !== option.permission,
-											),
-								)
-							}
-						/>
-						{option.label}
-					</label>
-				))}
-				<Button
-					type="button"
-					variant="ghost"
-					size="sm"
-					disabled={!selected.includes('file:read')}
-					onClick={() => onSave(selected)}
-				>
-					Save custom permissions
-				</Button>
-			</fieldset>
-		</details>
-	)
-}
-const inheritedGrantPreviewCount = 3
+type SubjectType = 'org' | 'team' | 'user'
 const collaboratorPreviewCount = 8
 
-function InheritedGrantSummary({
-	grants,
-}: {
-	grants: ReadonlyArray<{ label: string; preset?: string | null }>
-}) {
-	const [showAll, setShowAll] = useState(false)
-	const labels = grants.map(
-		(person) => `${person.label} (${person.preset ?? 'custom'})`,
-	)
-	const hidden = labels.length - inheritedGrantPreviewCount
+function presetLabel(preset: string | null | undefined) {
+	const value = preset === 'use' ? 'read' : preset
 	return (
-		<p css={{ overflowWrap: 'anywhere' }}>
-			{showAll || hidden <= 0
-				? labels.join(', ')
-				: `${labels.slice(0, inheritedGrantPreviewCount).join(', ')}, and ${hidden} more`}{' '}
-			{hidden > 0 && !showAll ? (
-				<Button variant="ghost" size="xs" onClick={() => setShowAll(true)}>
-					Show all ({labels.length})
-				</Button>
-			) : null}
-		</p>
+		presets.find((option) => option.value === value)?.label ?? 'Custom access'
 	)
+}
+
+function kindLabel(kind: string) {
+	return kind === 'team'
+		? 'Team'
+		: kind === 'org'
+			? 'Organization'
+			: kind === 'outside'
+				? 'Outside collaborator'
+				: 'Member'
+}
+
+function grantCountLabel(grants: ReadonlyArray<{ kind: string }>) {
+	const count = grants.length
+	if (grants.every((grant) => grant.kind !== 'team' && grant.kind !== 'org'))
+		return count === 1 ? '1 person' : `${count} people`
+	return count === 1 ? '1 grant' : `${count} people and teams`
 }
 
 function AccessSelect({
@@ -161,11 +123,13 @@ function AccessSelect({
 	disabled,
 	label,
 	onChange,
+	children,
 }: {
 	value: string
 	disabled?: boolean
 	label: string
-	onChange: (value: Preset) => void
+	onChange: (value: string) => void
+	children?: ReactNode
 }) {
 	return (
 		<Select
@@ -177,9 +141,9 @@ function AccessSelect({
 				minWidth: 130,
 				maxWidth: '100%',
 				padding: `${spacing.sm} ${spacing.xl} ${spacing.sm} ${spacing.sm}`,
-				fontSize: 13,
+				fontSize: typography.fontSize.sm,
 			}}
-			onChange={(event) => onChange(event.target.value as Preset)}
+			onChange={(event) => onChange(event.target.value)}
 		>
 			{!presets.some((option) => option.value === value) && (
 				<option value={value}>Custom access</option>
@@ -189,9 +153,106 @@ function AccessSelect({
 					{option.label}
 				</option>
 			))}
+			{children}
 		</Select>
 	)
 }
+
+function CustomPermissions({
+	label,
+	selected,
+	disabled,
+	onSelectedChange,
+	onSave,
+	onCancel,
+}: {
+	label: string
+	selected: FilePermission[]
+	disabled: boolean
+	onSelectedChange: (permissions: FilePermission[]) => void
+	onSave: (permissions: FilePermission[]) => void
+	onCancel: () => void
+}) {
+	return (
+		<fieldset
+			disabled={disabled}
+			aria-label={`Custom permissions for ${label}`}
+			css={{ ...stackCss('sm'), border: 0, margin: 0, padding: 0 }}
+		>
+			<div css={inlineCss('md')}>
+				{filePermissionOptions.map((option) => (
+					<label key={option.permission} css={inlineCss('xs')}>
+						<Checkbox
+							checked={selected.includes(option.permission)}
+							onChange={(event) =>
+								onSelectedChange(
+									event.target.checked
+										? [...selected, option.permission]
+										: selected.filter(
+												(permission) => permission !== option.permission,
+											),
+								)
+							}
+						/>
+						{option.label}
+					</label>
+				))}
+			</div>
+			<div css={inlineCss('sm')}>
+				<Button
+					type="button"
+					variant="secondary"
+					size="sm"
+					disabled={!selected.includes('file:read')}
+					onClick={() => onSave(selected)}
+				>
+					Save custom permissions
+				</Button>
+				<Button type="button" variant="ghost" size="sm" onClick={onCancel}>
+					Cancel
+				</Button>
+			</div>
+		</fieldset>
+	)
+}
+
+function CopyField({
+	label,
+	value,
+	copyLabel,
+	copied,
+	onCopy,
+	children,
+}: {
+	label: string
+	value: string
+	copyLabel: string
+	copied: boolean
+	onCopy: () => void
+	children?: ReactNode
+}) {
+	return (
+		<div css={inlineCss('sm')}>
+			<Input
+				aria-label={label}
+				readOnly
+				value={new URL(value, location.origin).href}
+				css={linkInputCss}
+			/>
+			<Button
+				type="button"
+				variant="secondary"
+				size="sm"
+				aria-label={copied ? undefined : copyLabel}
+				onClick={onCopy}
+			>
+				{copied ? 'Copied' : 'Copy'}
+			</Button>
+			{children}
+		</div>
+	)
+}
+
 export default function FilePermissionsPanel({
 	item,
 	orgSlug,
@@ -213,8 +274,11 @@ export default function FilePermissionsPanel({
 	const lock = useRef(false)
 	const [error, setError] = useState('')
 	const [recipient, setRecipient] = useState('')
-	const [inviteEmail, setInviteEmail] = useState('')
+	const [recipientText, setRecipientText] = useState('')
+	const [recipientKey, setRecipientKey] = useState(0)
 	const [preset, setPreset] = useState<Preset>('read')
+	const [customFor, setCustomFor] = useState('')
+	const [customDraft, setCustomDraft] = useState<FilePermission[]>([])
 	const [inviteLink, setInviteLink] = useState('')
 	const [publicLink, setPublicLink] = useState('')
 	const [signedAssetLink, setSignedAssetLink] = useState('')
@@ -223,7 +287,7 @@ export default function FilePermissionsPanel({
 	const [tab, setTab] = useState<'sharing' | 'details'>('sharing')
 	const [confirmRotate, setConfirmRotate] = useState(false)
 	async function mutate(work: () => Promise<unknown>) {
-		if (lock.current) return
+		if (lock.current) return false
 		lock.current = true
 		setBusy(true)
 		setError('')
@@ -231,12 +295,14 @@ export default function FilePermissionsPanel({
 			await work()
 			await query.refetch({ throwOnError: true })
 			onAccessChange()
+			return true
 		} catch (cause) {
 			setError(
 				cause instanceof Error
 					? cause.message
 					: 'Could not update access. Try again.',
 			)
+			return false
 		} finally {
 			lock.current = false
 			setBusy(false)
@@ -250,15 +316,45 @@ export default function FilePermissionsPanel({
 			setError('Could not copy. Select the link below.')
 		}
 	}
+	function changeCollaborator(
+		data: Omit<
+			Parameters<typeof changeFileCollaborator>[0]['data'],
+			'orgSlug' | 'fileId'
+		>,
+	) {
+		return mutate(() =>
+			changeFileCollaborator({ data: { orgSlug, fileId: item.id, ...data } }),
+		)
+	}
+	function setPublic(enabled: boolean) {
+		void mutate(async () => {
+			const result = await setFilePublicLink({
+				data: { orgSlug, fileId: item.id, enabled },
+			})
+			setPublicLink(enabled ? (result.href ?? '') : '')
+			setConfirmRotate(false)
+		})
+	}
 	const data = query.data
 	const restrictedParent = data?.ancestors.find((parent) => parent.restricted)
 	const options = data?.direct?.options
+	const collaborators = data?.direct?.collaborators ?? []
+	const typedEmail = recipientText.trim()
+	const inviteEmail = recipient.startsWith('email:')
+		? recipient.slice('email:'.length)
+		: emailPattern.test(typedEmail)
+			? typedEmail
+			: ''
 	const recipientOptions = [
-		{
-			id: 'email',
-			label: 'Invite by email',
-			keywords: ['outside', 'external'],
-		},
+		...(inviteEmail
+			? [
+					{
+						id: `email:${inviteEmail}`,
+						label: `Invite ${inviteEmail}`,
+						keywords: [inviteEmail],
+					},
+				]
+			: []),
 		...(!data?.personal && options?.everyone
 			? [
 					{
@@ -286,14 +382,15 @@ export default function FilePermissionsPanel({
 				: []
 		}) ?? []),
 	]
-	const link =
-		data?.publicLinkEnabled && !restrictedParent
-			? (data.publicLink ?? publicLink)
-			: ''
+	const shareTarget = recipient || (inviteEmail ? `email:${inviteEmail}` : '')
+	const publicOn = Boolean(data?.publicLinkEnabled)
+	const link = publicOn ? (data?.publicLink ?? publicLink) : ''
+	const servingLink = restrictedParent ? '' : link
 	const assetSettings = data?.assetSettings ?? defaultFileAssetSettings
-	const publicAssetLink = link
-		? `${link.replace('/shared-files/', '/shared-file-assets/')}/${item.id}?asset=1`
+	const publicAssetLink = servingLink
+		? `${servingLink.replace('/shared-files/', '/shared-file-assets/')}/${item.id}?asset=1`
 		: ''
+	const parentName = data?.ancestors[0]?.name ?? 'Files'
 	return (
 		<Dialog
 			open
@@ -313,7 +410,13 @@ export default function FilePermissionsPanel({
 				}}
 			>
 				<div css={{ flex: 1, minWidth: 0 }}>
-					<h2 css={{ margin: 0, fontSize: 17, overflowWrap: 'anywhere' }}>
+					<h2
+						css={{
+							margin: 0,
+							fontSize: typography.fontSize.lg,
+							overflowWrap: 'anywhere',
+						}}
+					>
 						{item.name}
 					</h2>
 				</div>
@@ -352,22 +455,11 @@ export default function FilePermissionsPanel({
 						overflowY: 'auto',
 						minHeight: 0,
 						flex: 1,
-						padding: spacing.lg,
+						padding: spacing.md,
 						display: 'grid',
 						alignContent: 'start',
 						gap: spacing.md,
-						fontSize: 13,
-						'& h3': {
-							margin: 0,
-							fontSize: 13,
-							fontWeight: 650,
-						},
-						'& p': {
-							margin: 0,
-							color: colors.textMuted,
-							fontSize: 12,
-							lineHeight: 1.5,
-						},
+						fontSize: typography.fontSize.sm,
 					}}
 				>
 					{query.isPending ? (
@@ -383,340 +475,396 @@ export default function FilePermissionsPanel({
 								Retry
 							</Button>
 						</div>
+					) : !data ? null : tab === 'details' ? (
+						<dl
+							aria-label="File details"
+							css={{
+								margin: 0,
+								display: 'grid',
+								gridTemplateColumns: 'max-content minmax(0, 1fr)',
+								gap: `${spacing.sm} ${spacing.lg}`,
+								'& dt': { color: colors.textMuted },
+								'& dd': { margin: 0, overflowWrap: 'anywhere' },
+							}}
+						>
+							<dt>Type</dt>
+							<dd>
+								{item.mediaType === workspacePageMediaType
+									? 'Page'
+									: item.mediaType === workspaceDirectoryMediaType
+										? 'Folder'
+										: item.name.includes('.')
+											? `${item.name.split('.').at(-1)!.toUpperCase()} file`
+											: 'File'}
+							</dd>
+							<dt>Modified</dt>
+							<dd>{new Date(data.file.updatedAt).toLocaleString()}</dd>
+							<dt>Location</dt>
+							<dd>
+								{data.ancestors.length ? (
+									<SiteLink
+										href={`/@${orgSlug}/-/files?file=${data.ancestors[0]!.id}`}
+										onClick={onClose}
+									>
+										{data.ancestors[0]!.name}
+									</SiteLink>
+								) : (
+									'Files'
+								)}
+							</dd>
+						</dl>
 					) : (
-						data && (
-							<>
-								<section
-									aria-label="File details"
-									hidden={tab !== 'details'}
-									css={panelSectionCss}
+						<>
+							<section aria-label="Who has access" css={stackCss('sm')}>
+								<h3 css={headingCss}>Who has access</h3>
+								<Select
+									aria-label="General access"
+									disabled={busy || !data.access.manage}
+									value={data.file.accessMode ?? 'inherit'}
+									css={{ width: '100%' }}
+									onChange={(event) =>
+										void mutate(async () => {
+											const result = await manageWorkspaceFile({
+												data: {
+													orgSlug,
+													input: {
+														file_id: item.id,
+														action: 'access',
+														access_mode: event.target.value as
+															| 'inherit'
+															| 'restricted',
+														expected_version: data.file.metadataVersion ?? 0,
+														operation_id: crypto.randomUUID(),
+													},
+												},
+											})
+											if (!result.ok) throw new Error(result.message)
+										})
+									}
 								>
-									<dl
-										css={{
-											margin: 0,
-											display: 'grid',
-											gridTemplateColumns: '90px 1fr',
-											gap: `${spacing.sm} ${spacing.md}`,
-											'& dt': { color: colors.textMuted },
-											'& dd': { margin: 0, overflowWrap: 'anywhere' },
-										}}
-									>
-										<dt>Type</dt>
-										<dd>
-											{item.mediaType === workspacePageMediaType
-												? 'Page'
-												: item.mediaType === workspaceDirectoryMediaType
-													? 'Folder'
-													: item.name.includes('.')
-														? `${item.name.split('.').at(-1)!.toUpperCase()} file`
-														: 'File'}
-										</dd>
-										<dt>Modified</dt>
-										<dd>{new Date(data.file.updatedAt).toLocaleString()}</dd>
-										<dt>Location</dt>
-										<dd>
-											{data.ancestors.length ? (
-												<SiteLink
-													href={`/@${orgSlug}/-/files?file=${data.ancestors[0]!.id}`}
-													onClick={onClose}
-												>
-													{data.ancestors[0]!.name}
-												</SiteLink>
-											) : (
-												'Files'
-											)}
-										</dd>
-									</dl>
-								</section>
-
-								{data.access.manage && (
-									<section
+									<option value="inherit">
+										Inherit access from {parentName}
+									</option>
+									<option value="restricted">
+										Only people and teams added here
+									</option>
+								</Select>
+								<p css={mutedCss}>
+									{data.file.accessMode === 'restricted'
+										? data.personal
+											? 'Only people and teams added here can access this item and its contents.'
+											: 'Only people and teams added here can access this item and its contents. Owners retain access.'
+										: data.personal
+											? data.file.parentId
+												? 'Parent access and direct grants apply.'
+												: 'Only you and people you add have access.'
+											: 'Organization members can view by default. Parent grants also apply.'}
+								</p>
+								{restrictedParent && (
+									<p role="note" css={mutedCss}>
+										Access is also limited by{' '}
+										<SiteLink
+											href={`/@${orgSlug}/-/files?file=${restrictedParent.id}`}
+											onClick={onClose}
+										>
+											{restrictedParent.name}
+										</SiteLink>
+										. A grant here cannot bypass that folder’s restrictions.
+									</p>
+								)}
+								{data.access.manage && collaborators.length > 0 && (
+									<ul
 										aria-label="People and teams"
-										hidden={tab !== 'sharing'}
 										css={{
-											...panelSectionCss,
-											borderBottom: `1px solid ${colors.border}`,
-											paddingBottom: spacing.lg,
+											...stackCss('sm'),
+											listStyle: 'none',
+											margin: 0,
+											padding: spacing.sm,
+											border: `1px solid ${colors.borderSubtle}`,
+											borderRadius: radius.md,
 										}}
 									>
-										<h3>People &amp; teams</h3>
 										{(showAllPeople
-											? (data.direct?.collaborators ?? [])
-											: (data.direct?.collaborators ?? []).slice(
-													0,
-													collaboratorPreviewCount,
-												)
-										).map((person) => (
-											<div
-												key={person.grantId}
-												css={{
-													display: 'grid',
-													gridTemplateColumns: 'minmax(0, 1fr) auto auto',
-													alignItems: 'center',
-													gap: spacing.sm,
-												}}
-											>
-												<div
-													css={{
-														display: 'flex',
-														alignItems: 'center',
-														gap: spacing.sm,
-														minWidth: 0,
-													}}
-												>
-													<UserAvatar
-														displayName={person.displayName || person.label}
-														avatarUrl={null}
-														size={30}
-													/>
-													<div css={{ minWidth: 0 }}>
+											? collaborators
+											: collaborators.slice(0, collaboratorPreviewCount)
+										).map((person) => {
+											const name = person.displayName || person.label
+											const subjectType = person.subjectType as SubjectType
+											return (
+												<li key={person.grantId} css={stackCss('sm')}>
+													<div css={rowCss}>
 														<div
-															title={person.displayName || person.label}
 															css={{
-																overflow: 'hidden',
-																textOverflow: 'ellipsis',
-																whiteSpace: 'nowrap',
+																display: 'flex',
+																alignItems: 'center',
+																gap: spacing.sm,
+																minWidth: 0,
 															}}
 														>
-															{person.displayName || person.label}
+															<UserAvatar
+																displayName={name}
+																avatarUrl={person.avatarUrl}
+																size={32}
+															/>
+															<div css={{ minWidth: 0 }}>
+																<div
+																	title={name}
+																	css={{
+																		overflow: 'hidden',
+																		textOverflow: 'ellipsis',
+																		whiteSpace: 'nowrap',
+																	}}
+																>
+																	{name}
+																</div>
+																<div css={mutedCss}>
+																	{kindLabel(person.kind)}
+																	{person.expiresAt &&
+																		`, ${new Date(person.expiresAt).getTime() <= Date.now() ? 'expired' : `expires ${new Date(person.expiresAt).toLocaleDateString()}`}`}
+																</div>
+															</div>
 														</div>
-														<span
-															css={{ color: colors.textMuted, fontSize: 11 }}
+														<div
+															css={{
+																display: 'flex',
+																alignItems: 'center',
+																gap: spacing.xs,
+															}}
 														>
-															{person.kind === 'team'
-																? 'Team'
-																: person.kind === 'org'
-																	? 'Organization'
-																	: person.kind === 'outside'
-																		? 'Outside collaborator'
-																		: 'Member'}
-															{person.expiresAt &&
-																` · ${new Date(person.expiresAt).getTime() <= Date.now() ? 'Expired' : `Expires ${new Date(person.expiresAt).toLocaleDateString()}`}`}
-														</span>
+															<AccessSelect
+																label={`Access for ${person.label}`}
+																value={
+																	person.preset === 'use'
+																		? 'read'
+																		: (person.preset ?? 'custom')
+																}
+																disabled={busy}
+																onChange={(next) => {
+																	if (next === 'customize') {
+																		setCustomFor(person.grantId)
+																		setCustomDraft(
+																			filePermissionOptions
+																				.filter((option) =>
+																					person.permissions.includes(
+																						option.permission,
+																					),
+																				)
+																				.map((option) => option.permission),
+																		)
+																		return
+																	}
+																	void changeCollaborator({
+																		subjectType,
+																		subjectId: person.subjectId,
+																		preset: next as Preset,
+																	})
+																}}
+															>
+																<option value="customize">
+																	Custom permissions
+																</option>
+															</AccessSelect>
+															<Button
+																type="button"
+																variant="ghost"
+																size="sm"
+																iconOnly
+																aria-label={`Remove access for ${person.label}`}
+																disabled={busy}
+																onClick={() =>
+																	void changeCollaborator({
+																		subjectType,
+																		subjectId: person.subjectId,
+																		preset: 'read',
+																		remove: true,
+																		grantId: person.grantId,
+																	})
+																}
+															>
+																{renderIcon('close', { size: '14px' })}
+															</Button>
+														</div>
 													</div>
-												</div>
-												<AccessSelect
-													label={`Access for ${person.label}`}
-													value={
-														person.preset === 'use'
-															? 'read'
-															: (person.preset ?? 'custom')
-													}
-													disabled={busy}
-													onChange={(next) =>
-														void mutate(() =>
-															changeFileCollaborator({
-																data: {
-																	orgSlug,
-																	fileId: item.id,
-																	subjectType: person.subjectType as
-																		| 'org'
-																		| 'team'
-																		| 'user',
-																	subjectId: person.subjectId,
-																	preset: next,
-																},
-															}),
-														)
-													}
-												/>
-												<Button
-													variant="ghost"
-													size="sm"
-													disabled={busy}
-													aria-label={`Remove access for ${person.label}`}
-													onClick={() =>
-														void mutate(() =>
-															changeFileCollaborator({
-																data: {
-																	orgSlug,
-																	fileId: item.id,
-																	subjectType: person.subjectType as
-																		| 'org'
-																		| 'team'
-																		| 'user',
-																	subjectId: person.subjectId,
-																	preset: 'read',
-																	remove: true,
-																	grantId: person.grantId,
-																},
-															}),
-														)
-													}
-												>
-													×
-												</Button>
-												<CustomAccess
-													key={person.grantId + person.permissions.join(',')}
-													label={person.label}
-													permissions={person.permissions}
-													disabled={busy}
-													onSave={(permissions) =>
-														void mutate(() =>
-															changeFileCollaborator({
-																data: {
-																	orgSlug,
-																	fileId: item.id,
-																	subjectType: person.subjectType as
-																		| 'user'
-																		| 'team'
-																		| 'org',
+													{customFor === person.grantId && (
+														<CustomPermissions
+															label={person.label}
+															selected={customDraft}
+															disabled={busy}
+															onSelectedChange={setCustomDraft}
+															onCancel={() => setCustomFor('')}
+															onSave={(permissions) =>
+																void changeCollaborator({
+																	subjectType,
 																	subjectId: person.subjectId,
 																	permissions,
-																},
-															}),
-														)
-													}
-												/>
-											</div>
-										))}
+																}).then((saved) => {
+																	if (saved) setCustomFor('')
+																})
+															}
+														/>
+													)}
+												</li>
+											)
+										})}
 										{!showAllPeople &&
-										(data.direct?.collaborators.length ?? 0) >
-											collaboratorPreviewCount ? (
-											<Button
-												variant="ghost"
-												size="xs"
-												css={{ justifySelf: 'start' }}
-												onClick={() => setShowAllPeople(true)}
-											>
-												Show all ({data.direct?.collaborators.length})
-											</Button>
-										) : null}
-										<form
-											onSubmit={(event) => {
-												event.preventDefault()
-												void mutate(async () => {
-													if (recipient.includes(':')) {
-														const [subjectType, subjectId] =
-															recipient.split(':')
-														await changeFileCollaborator({
-															data: {
-																orgSlug,
-																fileId: item.id,
-																subjectType: subjectType as
-																	| 'user'
-																	| 'team'
-																	| 'org',
-																subjectId: subjectId!,
-																preset,
-															},
-														})
-													} else {
-														const result = await shareFile({
-															data: {
-																orgSlug,
-																fileId: item.id,
-																email: inviteEmail,
-																preset,
-															},
-														})
-														if (!result.ok) throw new Error(result.message)
-														setInviteLink(result.href)
-													}
-													setRecipient('')
-													setInviteEmail('')
-												})
-											}}
-											css={{
-												...stackCss('sm'),
-												paddingTop: spacing.sm,
-											}}
-										>
-											{recipientOptions.length > 1 && (
-												<Combobox
-													id="file-permission-recipient"
-													label="Person or team"
-													hideLabel
-													placeholder="Find people or teams"
-													value={recipient}
-													options={recipientOptions}
-													disabled={busy}
-													onChange={(value) =>
-														setRecipient(value === 'email' ? '' : value)
-													}
-												/>
-											)}
-											{!recipient && (
-												<Input
-													aria-label="Collaborator email"
-													type="email"
-													placeholder="Email address"
-													value={inviteEmail}
-													disabled={busy}
-													onChange={(event) =>
-														setInviteEmail(event.target.value)
-													}
-													required
-												/>
-											)}
-											<div
-												css={{
-													display: 'flex',
-													flexWrap: 'wrap',
-													gap: spacing.sm,
-												}}
-											>
-												<AccessSelect
-													label="New collaborator access"
-													value={preset}
-													disabled={busy}
-													onChange={setPreset}
-												/>
-												<Button
-													size="sm"
-													css={{ marginLeft: 'auto' }}
-													disabled={busy || (!recipient && !inviteEmail.trim())}
-													type="submit"
-												>
-													{recipient ? 'Add' : 'Create invite'}
-												</Button>
-											</div>
-										</form>
-										{inviteLink && (
-											<div css={[stackCss('sm'), { paddingTop: spacing.sm }]}>
-												<div css={linkField}>
-													<Input
-														aria-label="Invitation link"
-														readOnly
-														value={new URL(inviteLink, location.origin).href}
-														css={linkInput}
-													/>
-													<Button
-														variant="ghost"
-														size="sm"
-														onClick={() => void copy(inviteLink)}
-													>
-														{copied === inviteLink
-															? 'Copied'
-															: 'Copy invitation link'}
-													</Button>
-												</div>
-												<p>
-													Send this link to the invited person. They must accept
-													before receiving access.
-												</p>
-											</div>
-										)}
-										{data.invites.map((invite) => (
-											<div
-												key={invite.id}
-												css={{
-													display: 'flex',
-													alignItems: 'center',
-													gap: spacing.sm,
-													paddingTop: spacing.md,
-												}}
-											>
-												<div css={{ flex: 1 }}>
-													{invite.invitee_email || invite.invitee_username}
-													<div css={{ fontSize: 11, color: colors.textMuted }}>
-														Pending invitation
-													</div>
-												</div>
+										collaborators.length > collaboratorPreviewCount ? (
+											<li>
 												<Button
 													variant="ghost"
-													size="sm"
+													size="xs"
+													onClick={() => setShowAllPeople(true)}
+												>
+													Show all ({collaborators.length})
+												</Button>
+											</li>
+										) : null}
+									</ul>
+								)}
+								{data.access.manage &&
+									data.ancestors
+										.filter((parent) => parent.grants.length)
+										.map((parent) => (
+											<details key={parent.id} css={disclosureCss}>
+												<summary css={{ color: colors.textMuted }}>
+													Inherited from {parent.name} (
+													{grantCountLabel(parent.grants)})
+												</summary>
+												<div css={stackCss('sm')}>
+													<ul
+														css={{
+															...stackCss('xs'),
+															listStyle: 'none',
+															margin: 0,
+															padding: 0,
+														}}
+													>
+														{parent.grants.map((grant) => (
+															<li key={grant.grantId} css={rowCss}>
+																<span
+																	css={{
+																		overflow: 'hidden',
+																		textOverflow: 'ellipsis',
+																		whiteSpace: 'nowrap',
+																	}}
+																>
+																	{grant.displayName || grant.label}
+																</span>
+																<span css={mutedCss}>
+																	{presetLabel(grant.preset)}
+																</span>
+															</li>
+														))}
+													</ul>
+													<p css={mutedCss}>
+														Change inherited access on{' '}
+														<SiteLink
+															href={`/@${orgSlug}/-/files?file=${parent.id}`}
+															onClick={onClose}
+														>
+															{parent.name}
+														</SiteLink>
+														. Restrictions above and below still apply.
+													</p>
+												</div>
+											</details>
+										))}
+								{data.access.manage && (
+									<form
+										aria-label="Add people"
+										css={inlineCss('sm', 'end')}
+										onSubmit={(event) => {
+											event.preventDefault()
+											const target = shareTarget
+											if (!target) return
+											void mutate(async () => {
+												if (target.startsWith('email:')) {
+													const result = await shareFile({
+														data: {
+															orgSlug,
+															fileId: item.id,
+															email: target.slice('email:'.length),
+															preset,
+														},
+													})
+													if (!result.ok) throw new Error(result.message)
+													setInviteLink(result.href)
+												} else {
+													const [subjectType, ...rest] = target.split(':')
+													await changeFileCollaborator({
+														data: {
+															orgSlug,
+															fileId: item.id,
+															subjectType: subjectType as SubjectType,
+															subjectId: rest.join(':'),
+															preset,
+														},
+													})
+												}
+												setRecipient('')
+												setRecipientText('')
+												setRecipientKey((key) => key + 1)
+											})
+										}}
+									>
+										<div css={{ flex: '1 1 180px', minWidth: 0 }}>
+											<Combobox
+												key={recipientKey}
+												id="file-permission-recipient"
+												label="Add people"
+												placeholder="Name, team, or email"
+												value={recipient}
+												options={recipientOptions}
+												disabled={busy}
+												onChange={setRecipient}
+												onInputValueChange={(value, reason) => {
+													setRecipientText(value)
+													if (recipientEditReasons.has(reason)) setRecipient('')
+												}}
+											/>
+										</div>
+										<AccessSelect
+											label="Access for new person"
+											value={preset}
+											disabled={busy}
+											onChange={(next) => setPreset(next as Preset)}
+										/>
+										<Button
+											type="submit"
+											variant="primary"
+											size="sm"
+											disabled={busy || !shareTarget}
+										>
+											Share
+										</Button>
+									</form>
+								)}
+								{inviteLink && (
+									<div css={stackCss('xs')}>
+										<CopyField
+											label="Invitation link"
+											value={inviteLink}
+											copyLabel="Copy invitation link"
+											copied={copied === inviteLink}
+											onCopy={() => void copy(inviteLink)}
+										/>
+										<p css={mutedCss}>
+											Send this link to the invited person. They must accept
+											before receiving access.
+										</p>
+									</div>
+								)}
+								{data.access.manage &&
+									data.invites.map((invite) => {
+										const invitee =
+											invite.invitee_email || invite.invitee_username
+										return (
+											<div key={invite.id} css={rowCss}>
+												<span css={mutedCss}>Pending: {invitee}</span>
+												<Button
+													variant="ghost"
+													size="xs"
 													disabled={busy}
+													aria-label={`Revoke invitation for ${invitee}`}
 													onClick={() =>
 														void mutate(() =>
 															revokeFileInvitation({
@@ -732,331 +880,151 @@ export default function FilePermissionsPanel({
 													Revoke
 												</Button>
 											</div>
-										))}
-									</section>
-								)}
-								<section
-									aria-label="General access"
-									hidden={tab !== 'sharing'}
-									css={panelSectionCss}
-								>
-									<h3>General access</h3>
-									<Select
-										aria-label="General access"
-										disabled={busy || !data.access.manage}
-										value={data.file.accessMode ?? 'inherit'}
-										css={{ width: '100%' }}
-										onChange={(event) =>
-											void mutate(async () => {
-												const result = await manageWorkspaceFile({
-													data: {
-														orgSlug,
-														input: {
-															file_id: item.id,
-															action: 'access',
-															access_mode: event.target.value as
-																| 'inherit'
-																| 'restricted',
-															expected_version: data.file.metadataVersion ?? 0,
-															operation_id: crypto.randomUUID(),
-														},
-													},
-												})
-												if (!result.ok) throw new Error(result.message)
-											})
-										}
-									>
-										<option value="inherit">Inherit access</option>
-										<option value="restricted">
-											Only added people and teams
-										</option>
-									</Select>
-									<p>
-										{data.file.accessMode === 'restricted'
-											? 'Only added people and teams can access this item and its contents.'
-											: data.personal
-												? data.file.parentId
-													? 'Parent access and direct grants apply.'
-													: 'Only you and people you add have access.'
-												: 'Organization members can view by default. Parent grants also apply.'}{' '}
-										{!data.personal &&
-											data.file.accessMode === 'restricted' &&
-											' Owners retain access.'}
-									</p>
-									{restrictedParent && (
-										<p role="note">
-											Access is also limited by{' '}
+										)
+									})}
+							</section>
+							{data.access.manage && (
+								<section aria-label="Links" css={groupCss}>
+									<h3 css={headingCss}>Links</h3>
+									<div css={rowCss}>
+										<div css={stackCss('xs')}>
+											<span
+												css={{ fontWeight: typography.fontWeight.semibold }}
+											>
+												Public link
+											</span>
+											<span css={mutedCss}>
+												{!restrictedParent
+													? 'Anyone with the link can view'
+													: publicOn
+														? `This link cannot serve requests while ${restrictedParent.name} only allows people and teams added there. Turn it off to revoke it.`
+														: `Blocked because ${restrictedParent.name} only allows people and teams added there`}
+											</span>
+										</div>
+										<Switch
+											aria-label="Public link"
+											checked={publicOn}
+											disabled={busy || (!publicOn && !!restrictedParent)}
+											onCheckedChange={setPublic}
+										/>
+									</div>
+									{data.publicVia && (
+										<p css={mutedCss}>
+											Also public through{' '}
 											<SiteLink
-												href={`/@${orgSlug}/-/files?file=${restrictedParent.id}`}
+												href={`/@${orgSlug}/-/files?file=${data.publicVia.id}`}
 												onClick={onClose}
 											>
-												{restrictedParent.name}
+												{data.publicVia.name}
 											</SiteLink>
-											. A grant here cannot bypass that folder’s restrictions.
+											’s public link.
 										</p>
 									)}
-								</section>
-								{data.access.manage &&
-									data.ancestors.some((parent) => parent.grants.length > 0) && (
-										<section
-											aria-label="Inherited access"
-											hidden={tab !== 'sharing'}
-											css={panelSectionCss}
-										>
-											<h3>Inherited access</h3>
-											{data.ancestors
-												.filter((parent) => parent.grants.length)
-												.map((parent) => (
-													<div key={parent.id} css={stackCss('xs')}>
-														<SiteLink
-															href={`/@${orgSlug}/-/files?file=${parent.id}`}
-															onClick={onClose}
-														>
-															{parent.name}
-														</SiteLink>
-														<InheritedGrantSummary grants={parent.grants} />
-													</div>
-												))}
-											<p>
-												Change inherited access on its source. Restrictions
-												above and below still apply.
-											</p>
-										</section>
-									)}
-								{data.access.manage && (
-									<section
-										aria-label="Public link"
-										hidden={tab !== 'sharing'}
-										css={{
-											...panelSectionCss,
-											borderTop: `1px solid ${colors.border}`,
-											paddingTop: spacing.lg,
-										}}
-									>
-										<h3>Public link</h3>
-										<div
-											css={{
-												display: 'flex',
-												alignItems: 'center',
-												gap: spacing.sm,
-											}}
-										>
-											<span css={{ flex: 1 }}>
-												{restrictedParent
-													? 'Blocked by parent'
-													: data.publicLinkEnabled
-														? 'Anyone with the link'
-														: data.publicVia
-															? 'Shared by parent'
-															: 'Not public'}
-											</span>
-											{!link && (
+									{publicOn &&
+										!restrictedParent &&
+										(link ? (
+											<CopyField
+												label="Public link URL"
+												value={link}
+												copyLabel="Copy public link"
+												copied={copied === link}
+												onCopy={() => void copy(link)}
+											>
 												<Button
+													type="button"
 													variant="ghost"
 													size="sm"
-													disabled={busy || !!restrictedParent}
-													onClick={() =>
-														data.publicLinkEnabled
-															? setConfirmRotate(true)
-															: void mutate(async () => {
-																	const result = await setFilePublicLink({
-																		data: {
-																			orgSlug,
-																			fileId: item.id,
-																			enabled: true,
-																		},
-																	})
-																	setPublicLink(result.href ?? '')
-																})
-													}
-												>
-													{data.publicLinkEnabled
-														? 'Replace link'
-														: 'Create public link'}
-												</Button>
-											)}
-											{data.publicLinkEnabled && (
-												<Button
-													variant="ghost"
-													size="sm"
+													aria-label="Replace public link"
 													disabled={busy}
-													onClick={() =>
-														void mutate(async () => {
-															await setFilePublicLink({
-																data: {
-																	orgSlug,
-																	fileId: item.id,
-																	enabled: false,
-																},
-															})
-															setPublicLink('')
-														})
-													}
+													onClick={() => setConfirmRotate(true)}
 												>
-													Revoke
+													Replace
 												</Button>
-											)}
-										</div>
-										<p>
-											{restrictedParent
-												? 'Public access is limited by the parent folder.'
-												: 'Visitors can view and download without signing in.'}
-											{data.publicLinkEnabled && !link
-												? ' Creating a replacement disables the old link.'
-												: ''}
-										</p>
-										{data.publicVia && (
-											<p>
-												Also accessible through{' '}
-												<SiteLink
-													href={`/@${orgSlug}/-/files?file=${data.publicVia.id}`}
-													onClick={onClose}
-												>
-													{data.publicVia.name}
-												</SiteLink>
-												’s public link.
-											</p>
-										)}
-										{link && (
-											<div css={linkField}>
-												<Input
-													aria-label="Public link URL"
-													readOnly
-													value={new URL(link, location.origin).href}
-													css={linkInput}
-												/>
+											</CopyField>
+										) : (
+											<div css={rowCss}>
+												<p css={mutedCss}>
+													Replace the link to see a new URL. The old link stops
+													working.
+												</p>
 												<Button
+													type="button"
 													variant="ghost"
 													size="sm"
-													onClick={() => void copy(link)}
+													aria-label="Replace public link"
+													disabled={busy}
+													onClick={() => setConfirmRotate(true)}
 												>
-													{copied === link ? 'Copied' : 'Copy public link'}
+													Replace
 												</Button>
 											</div>
-										)}
-										{link && (
+										))}
+									{confirmRotate && !restrictedParent && (
+										<div
+											role="group"
+											aria-label="Replace public link"
+											css={{
+												...stackCss('sm'),
+												padding: spacing.md,
+												background: colors.background,
+												borderRadius: radius.md,
+											}}
+										>
+											<p css={mutedCss}>The current link will stop working.</p>
 											<div css={inlineCss('sm')}>
 												<Button
-													href={link}
-													target="_blank"
-													rel="noreferrer"
-													variant="ghost"
+													variant="danger"
 													size="sm"
+													disabled={busy}
+													onClick={() => setPublic(true)}
 												>
-													Preview public view ↗
+													Replace link
 												</Button>
-												<ContextMenuSurface
-													resolve={() => [
-														{
-															id: 'replace',
-															label: 'Replace public link',
-															disabled: busy,
-															run: () => setConfirmRotate(true),
-														},
-													]}
+												<Button
+													variant="secondary"
+													size="sm"
+													onClick={() => setConfirmRotate(false)}
 												>
-													<ContextMenuButton
-														label="Public link settings"
-														css={getButtonCss({
-															variant: 'ghost',
-															size: 'sm',
-															iconOnly: true,
-														})}
-													>
-														•••
-													</ContextMenuButton>
-												</ContextMenuSurface>
+													Cancel
+												</Button>
 											</div>
-										)}
-										{confirmRotate && (
-											<div
-												role="group"
-												aria-label="Replace public link"
-												css={{
-													padding: spacing.md,
-													background: colors.background,
-													borderRadius: 6,
-													...stackCss('sm'),
-												}}
-											>
-												<p>The existing link will stop working.</p>
-												<div css={inlineCss('sm')}>
-													<Button
-														variant="danger"
-														size="sm"
-														disabled={busy}
-														onClick={() =>
-															void mutate(async () => {
-																const result = await setFilePublicLink({
-																	data: {
-																		orgSlug,
-																		fileId: item.id,
-																		enabled: true,
-																	},
-																})
-																setPublicLink(result.href ?? '')
-																setConfirmRotate(false)
-															})
-														}
-													>
-														Replace link
-													</Button>
-													<Button
-														variant="secondary"
-														size="sm"
-														onClick={() => setConfirmRotate(false)}
-													>
-														Cancel
-													</Button>
-												</div>
-											</div>
-										)}
-									</section>
-								)}
-								{data.access.manage &&
-									item.mediaType !== workspaceDirectoryMediaType &&
-									item.mediaType !== workspacePageMediaType && (
-										<section
-											aria-label="Asset URLs"
-											hidden={tab !== 'sharing'}
-											css={{
-												...panelSectionCss,
-												borderTop: `1px solid ${colors.border}`,
-												paddingTop: spacing.lg,
-											}}
-										>
-											<h3>Asset URLs</h3>
-											{assetSettings.cacheControl !== 'no-store' && (
-												<p css={{ color: colors.textMuted }}>
-													Cached copies can remain available until their cache
-													expires.
+										</div>
+									)}
+								</section>
+							)}
+							{data.access.manage &&
+								item.mediaType !== workspaceDirectoryMediaType &&
+								item.mediaType !== workspacePageMediaType && (
+									<details
+										css={{
+											...disclosureCss,
+											borderTop: `1px solid ${colors.borderSubtle}`,
+											paddingTop: spacing.md,
+										}}
+									>
+										<summary>Advanced: asset URLs</summary>
+										<div css={stackCss('md')}>
+											<p css={mutedCss}>
+												Create a signed or public asset URL when you need to
+												embed this file.
+												{assetSettings.cacheControl !== 'no-store' &&
+													' Cached copies can remain available until their cache expires.'}
+											</p>
+											{publicAssetLink ? (
+												<CopyField
+													label="Public asset URL"
+													value={publicAssetLink}
+													copyLabel="Copy asset URL"
+													copied={copied === publicAssetLink}
+													onCopy={() => void copy(publicAssetLink)}
+												/>
+											) : (
+												<p css={mutedCss}>
+													Turn on the public link to get a public asset URL.
 												</p>
 											)}
-											{publicAssetLink ? (
-												<div css={linkField}>
-													<Input
-														css={linkInput}
-														aria-label="Public asset URL"
-														readOnly
-														value={
-															new URL(publicAssetLink, location.origin).href
-														}
-													/>
-													<Button
-														variant="ghost"
-														size="sm"
-														onClick={() => void copy(publicAssetLink)}
-													>
-														{copied === publicAssetLink
-															? 'Copied'
-															: 'Copy asset URL'}
-													</Button>
-												</div>
-											) : (
-												<p>Create a public link to get a public asset URL.</p>
-											)}
 											<form
-												css={linkField}
+												css={inlineCss('sm', 'end')}
 												onSubmit={(event) => {
 													event.preventDefault()
 													void mutate(() =>
@@ -1071,8 +1039,7 @@ export default function FilePermissionsPanel({
 													)
 												}}
 											>
-												<label>
-													Public cache lifetime
+												<Field label="Public cache lifetime">
 													<Select
 														name="cacheControl"
 														disabled={busy}
@@ -1099,9 +1066,8 @@ export default function FilePermissionsPanel({
 														</option>
 														<option value="public, max-age=3600">1 hour</option>
 													</Select>
-												</label>
-												<label>
-													Content disposition
+												</Field>
+												<Field label="Content disposition">
 													<Select
 														name="disposition"
 														disabled={busy}
@@ -1126,13 +1092,13 @@ export default function FilePermissionsPanel({
 														</option>
 														<option value="attachment">Download</option>
 													</Select>
-												</label>
-												<Button variant="ghost" size="sm" disabled={busy}>
+												</Field>
+												<Button variant="secondary" size="sm" disabled={busy}>
 													Save asset settings
 												</Button>
 											</form>
 											<form
-												css={linkField}
+												css={inlineCss('sm', 'end')}
 												onSubmit={(event) => {
 													event.preventDefault()
 													const minutes = Number(
@@ -1146,8 +1112,7 @@ export default function FilePermissionsPanel({
 													})
 												}}
 											>
-												<label>
-													Signed URL expires in
+												<Field label="Signed URL expires in">
 													<Select
 														name="minutes"
 														disabled={busy}
@@ -1157,36 +1122,24 @@ export default function FilePermissionsPanel({
 														<option value="60">1 hour</option>
 														<option value="1440">24 hours</option>
 													</Select>
-												</label>
-												<Button variant="ghost" size="sm" disabled={busy}>
+												</Field>
+												<Button variant="secondary" size="sm" disabled={busy}>
 													Create signed URL
 												</Button>
 											</form>
 											{signedAssetLink && (
-												<div css={linkField}>
-													<Input
-														css={linkInput}
-														aria-label="Signed asset URL"
-														readOnly
-														value={
-															new URL(signedAssetLink, location.origin).href
-														}
-													/>
-													<Button
-														variant="ghost"
-														size="sm"
-														onClick={() => void copy(signedAssetLink)}
-													>
-														{copied === signedAssetLink
-															? 'Copied'
-															: 'Copy signed URL'}
-													</Button>
-												</div>
+												<CopyField
+													label="Signed asset URL"
+													value={signedAssetLink}
+													copyLabel="Copy signed URL"
+													copied={copied === signedAssetLink}
+													onCopy={() => void copy(signedAssetLink)}
+												/>
 											)}
-										</section>
-									)}
-							</>
-						)
+										</div>
+									</details>
+								)}
+						</>
 					)}
 					{error && (
 						<p

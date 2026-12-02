@@ -1,3 +1,4 @@
+import { setNotificationPreferences } from '#worker/notifications/preferences.ts'
 import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { findSoftDeletedAccountsHoldingEmail } from '#worker/identity/deleted-account-identity-release.ts'
@@ -443,21 +444,29 @@ export async function authenticateWebsite({
 					password_hash: passwordHash,
 					...firstTouchAttributionCreateFields(signupAttribution),
 					last_active_at: createdAt,
-					...(typeof body === 'object' &&
-					body !== null &&
-					(body as Record<string, unknown>).marketingEmailOptIn === true
-						? {
-								marketing_email_opt_in: 1,
-								marketing_email_opt_in_updated_at: createdAt,
-								marketing_email_opt_in_source: 'signup',
-							}
-						: {}),
 				},
 				{
 					returnRow: true,
 				},
 			)
 			record = { id: createdUser.id, stableUserId, personalOrgId }
+			if (
+				typeof body === 'object' &&
+				body !== null &&
+				(body as Record<string, unknown>).marketingEmailOptIn === true
+			) {
+				try {
+					await setNotificationPreferences(env.APP_DB, {
+						userId: stableUserId,
+						changes: [{ kind: 'newsletter', channel: 'email', enabled: true }],
+						source: 'signup',
+						now: new Date(createdAt),
+					})
+				} catch (error) {
+					// The account is usable without the newsletter choice; it stays off.
+					console.warn('signup-newsletter-preference-failed', error)
+				}
+			}
 		} catch (error) {
 			const uniqueField = getUniqueConstraintField(error)
 			if (

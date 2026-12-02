@@ -39,7 +39,9 @@ See the [setup index](./index.md) for the other setup pages.
     seeded account (deterministic ids; no `entity_sources` or published
     artifacts). Enough for package pickers such as package collaborators.
   - `--enable-flag <key>` upserts a per-user override that forces the registry
-    flag on for each seeded account (repeatable). Locally, keys must exist in
+    flag on for each seeded account (repeatable), plus an org row for each
+    seeded account's personal org and the `--team-org` org, so org-scoped checks
+    (Files sharing links) agree. Locally, keys must exist in
     `packages/worker/universal/feature-flags/registry.ts`.
   - Example for the flagged profiles UI as jane (and kody when using defaults):
     - `node tools/seed-test-data.ts --local --saved-packages 40 --enable-flag profiles`

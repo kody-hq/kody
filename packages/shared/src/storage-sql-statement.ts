@@ -251,3 +251,49 @@ export function isStorageSqlWrite(query: string) {
 	if (!normalized.startsWith('with')) return false
 	return storageSqlReturningMutationVerbInWithPattern.test(normalized)
 }
+
+const readOnlyStorageSqlPrefixes = [
+	/^select(?![a-z0-9_])/,
+	/^pragma\s+(?:table_info|index_list|index_info)\s*\(/,
+	/^pragma\s+(?:database_list|table_list)(?![a-z0-9_])/,
+] as const
+
+/** True when `query` holds more than one statement (quoted `;` ignored). */
+export function hasMultipleSqlStatements(query: string) {
+	return /;\s*[^\s;]/.test(maskSqlLiteralsAndComments(query))
+}
+
+/**
+ * True when `query` is a single SELECT (including `WITH ... SELECT`) /
+ * EXPLAIN / schema PRAGMA that the read-only storage.sql contract accepts.
+ * SQLite only lets WITH lead SELECT, INSERT, UPDATE, DELETE, or REPLACE, so a
+ * WITH statement is a read when no unquoted DML verb follows it. DO SQL has
+ * no `sqlite3_stmt_readonly` and refuses `PRAGMA query_only`, so the check
+ * classifies the statement text. Mutating SQL (and multi-statement
+ * batches) return false even when the caller passed `writable: true`.
+ * Comments before the statement do not change the answer.
+ *
+ * Used to skip the all-bucket storage-byte entitlement fan-out on pure reads:
+ * `packageStorage().sql(...)` always marks calls writable so CREATE/INSERT
+ * work, but SELECT-heavy package exports were paying that fan-out on every
+ * query and timing out under large bucket inventories.
+ */
+export function isReadOnlyStorageSqlQuery(query: string) {
+	const trimmed = query.trim()
+	if (!trimmed || hasMultipleSqlStatements(trimmed)) {
+		return false
+	}
+	const normalized = maskSqlLiteralsAndComments(trimmed).trim().toLowerCase()
+	const explained =
+		/^explain(?:\s+query\s+plan)?\s+(select|with)(?![a-z0-9_])/.exec(normalized)
+	if (explained) {
+		return (
+			explained[1] === 'select' ||
+			!isStorageSqlWrite(
+				trimmed.replace(/^\s*explain(?:\s+query\s+plan)?\s+/i, ''),
+			)
+		)
+	}
+	if (/^with[^a-z0-9_]/.test(normalized)) return !isStorageSqlWrite(trimmed)
+	return readOnlyStorageSqlPrefixes.some((prefix) => prefix.test(normalized))
+}

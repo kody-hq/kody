@@ -9,6 +9,7 @@ import {
 	DialogActions,
 	type DialogProps,
 } from '../components/dialog.tsx'
+import { Combobox, type ComboboxOption } from '../components/combobox.tsx'
 import { Field } from '../components/field.tsx'
 import { HandleSuggestion } from '../components/handle-suggestion.tsx'
 import { Inline, Section, Stack, Toolbar } from '../components/layout.tsx'
@@ -277,6 +278,11 @@ const uiGallerySections: ReadonlyArray<{
 		id: 'choice',
 		title: 'Checkbox, Radio, Switch',
 		render: () => <ChoiceControlsDemo />,
+	},
+	{
+		id: 'combobox',
+		title: 'Combobox',
+		render: () => <ComboboxDemo />,
 	},
 	{
 		id: 'dialog',
@@ -639,6 +645,37 @@ function DialogDemo({ trigger, confirm, children, ...props }: DialogDemoProps) {
 	)
 }
 
+const comboboxPeople: Array<ComboboxOption> = [
+	{ id: 'jane', label: 'Jane', keywords: ['jane@acme.example'] },
+	{ id: 'sam', label: 'Sam', keywords: ['sam@acme.example'] },
+	{ id: 'platform', label: 'Platform team' },
+]
+
+function ComboboxDemo() {
+	const [value, setValue] = useState('')
+	const [typed, setTyped] = useState('')
+	const invite = typed.includes('@')
+		? [{ id: `invite:${typed}`, label: `Invite ${typed}` }]
+		: []
+	return (
+		<GalleryRow label="searchable">
+			<div css={{ minWidth: '18rem' }}>
+				<Combobox
+					id="gallery-combobox"
+					label="Add people"
+					placeholder="Name, team, or email"
+					value={value}
+					options={[...comboboxPeople, ...invite]}
+					onChange={setValue}
+					onInputValueChange={(next, reason) => {
+						if (reason === 'input-change') setTyped(next)
+					}}
+				/>
+			</div>
+		</GalleryRow>
+	)
+}
+
 function ChoiceControlsDemo() {
 	const [items, setItems] = useState([true, false])
 	const [enabled, setEnabled] = useState(true)
@@ -709,6 +746,11 @@ function ChoiceControlsDemo() {
 					checked
 					onCheckedChange={() => {}}
 					disabled
+				/>
+				<Switch
+					aria-label="Some on"
+					checked="mixed"
+					onCheckedChange={() => {}}
 				/>
 			</GalleryRow>
 		</>

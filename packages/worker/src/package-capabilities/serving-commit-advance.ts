@@ -24,6 +24,7 @@ import {
 } from './capability-approvals-repo.ts'
 import {
 	capabilityEntriesWithin,
+	extractAllowedProfileGrants,
 	type CapabilitySet,
 	type CapabilitySetEntry,
 } from './capability-set.ts'
@@ -131,7 +132,11 @@ async function decideAndAdvance(
  */
 async function applyCarriedForwardProfileGrants(
 	input: ServingAdvanceInput,
-	carried: { packageId: string; approvedByUserId: string },
+	carried: {
+		packageId: string
+		approvedByUserId: string
+		allowedGrants?: ReturnType<typeof extractAllowedProfileGrants>
+	},
 ) {
 	try {
 		const { applyApprovedPackageAppProfileGrants } =
@@ -142,6 +147,7 @@ async function applyCarriedForwardProfileGrants(
 			packageId: carried.packageId,
 			commit: input.commit,
 			approvedByUserId: carried.approvedByUserId,
+			allowedGrants: carried.allowedGrants,
 		})
 		if (applied.status === 'missing' || applied.status === 'unavailable') {
 			console.warn('carried-forward-profile-grants-not-applied', {
@@ -187,6 +193,7 @@ async function advanceToServing(
 		await applyCarriedForwardProfileGrants(input, {
 			packageId: decision.packageId,
 			approvedByUserId: decision.carriedApprovedBy,
+			allowedGrants: decision.carriedAllowedGrants,
 		})
 	}
 	// Jobs switch with the code. A sync that fails here throws with the commit
@@ -358,6 +365,8 @@ type ServingAdvanceDecision =
 			carryForward: D1PreparedStatement | null
 			/** Who approved the carried-forward set, to re-apply its grants. */
 			carriedApprovedBy?: string
+			/** Reviewed profile grants from the carried-forward capability set. */
+			carriedAllowedGrants?: ReturnType<typeof extractAllowedProfileGrants>
 	  }
 
 async function decideServingAdvance(input: {
@@ -427,6 +436,7 @@ async function decideServingAdvance(input: {
 		return {
 			...advance,
 			carriedApprovedBy: served.approvedByUserId,
+			carriedAllowedGrants: extractAllowedProfileGrants(computed.capabilitySet),
 			carryForward: prepareCarriedForwardPackageCapabilityApproval(db, {
 				id: crypto.randomUUID(),
 				package_id: savedPackage.id,

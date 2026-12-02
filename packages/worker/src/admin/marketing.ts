@@ -3,6 +3,7 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import { sqlSourcesOf } from '@kody-internal/shared/state-machine.ts'
 import { newsletterSignupState } from '#worker/newsletter/signup-state.ts'
 import type { EmailDeliveryStatus } from '#worker/email/types.ts'
+import { setNotificationPreferences } from '#worker/notifications/preferences.ts'
 
 type RecipientRow = {
 	stable_user_id: string
@@ -106,18 +107,22 @@ export async function listMarketingRecipients(input: {
 		input.db
 			.prepare(
 				`SELECT u.stable_user_id, u.email, u.username,
-				u.marketing_email_opt_in, u.marketing_email_opt_in_updated_at, u.marketing_email_opt_in_source,
+				COALESCE(np.enabled, 0) AS marketing_email_opt_in,
+				np.updated_at AS marketing_email_opt_in_updated_at,
+				np.source AS marketing_email_opt_in_source,
 				s.confirmed_at AS signup_confirmed_at
 			 FROM users u
+			 LEFT JOIN notification_preferences np
+				ON np.user_id = u.stable_user_id AND np.kind = 'newsletter' AND np.channel = 'email'
 			 LEFT JOIN newsletter_signups s
 				ON s.email = u.email AND s.status = 'confirmed'
 				AND s.source = 'newsletter_page'
-				AND (u.marketing_email_opt_in_updated_at IS NULL
-					OR u.marketing_email_opt_in_updated_at = s.confirmed_at)
+				AND (np.updated_at IS NULL
+					OR np.updated_at = s.confirmed_at)
 			 WHERE u.deleted_at IS NULL AND u.deleting_at IS NULL
 				AND u.email_verified_at IS NOT NULL
 				AND u.stable_user_id > ?
-				${optedInOnly ? 'AND (u.marketing_email_opt_in = 1 OR s.id IS NOT NULL)' : ''}
+				${optedInOnly ? 'AND (np.enabled = 1 OR s.id IS NOT NULL)' : ''}
 			 ORDER BY u.stable_user_id LIMIT ?`,
 			)
 			.bind(cursor, input.limit + 1),
@@ -196,15 +201,23 @@ export async function setMarketingOptIn(input: {
 		)
 		if (newer) return newer
 	}
-	const flag = input.opted_in ? 1 : 0
 	const userRow = await input.db
 		.prepare(
-			`UPDATE users SET marketing_email_opt_in = ?, marketing_email_opt_in_updated_at = ?, marketing_email_opt_in_source = ?
-		 WHERE stable_user_id = ? AND deleted_at IS NULL AND deleting_at IS NULL
-		 RETURNING stable_user_id, email`,
+			`SELECT stable_user_id, email FROM users
+		 WHERE stable_user_id = ? AND deleted_at IS NULL AND deleting_at IS NULL`,
 		)
-		.bind(flag, updatedAt, input.source, input.stable_user_id)
+		.bind(input.stable_user_id)
 		.first<{ stable_user_id: string; email: string }>()
+	if (userRow) {
+		await setNotificationPreferences(input.db, {
+			userId: userRow.stable_user_id,
+			changes: [
+				{ kind: 'newsletter', channel: 'email', enabled: input.opted_in },
+			],
+			source: input.source,
+			now: new Date(updatedAt),
+		})
+	}
 	// Account-less recipients: only a sign-up that confirmed at least once
 	// can be switched, so this never bypasses double opt-in.
 	const signupRow = userRow
@@ -258,10 +271,13 @@ export async function setMarketingOptIn(input: {
 		} else {
 			await input.db
 				.prepare(
-					`UPDATE users SET marketing_email_opt_in = 0, marketing_email_opt_in_updated_at = ?, marketing_email_opt_in_source = ?
-			 WHERE email = ? AND email_verified_at IS NOT NULL AND deleted_at IS NULL AND deleting_at IS NULL`,
+					`INSERT INTO notification_preferences (user_id, kind, channel, enabled, source, updated_at)
+			 SELECT stable_user_id, 'newsletter', 'email', 0, ?, ? FROM users
+			 WHERE email = ? AND email_verified_at IS NOT NULL AND deleted_at IS NULL AND deleting_at IS NULL
+			 ON CONFLICT (user_id, kind, channel) DO UPDATE SET
+				enabled = 0, source = excluded.source, updated_at = excluded.updated_at`,
 				)
-				.bind(updatedAt, input.source, row.email)
+				.bind(input.source, updatedAt, row.email)
 				.run()
 		}
 	}
@@ -286,9 +302,11 @@ async function newerStoredChoice(
 	const stored =
 		(await db
 			.prepare(
-				`SELECT stable_user_id, marketing_email_opt_in AS opted_in, marketing_email_opt_in_updated_at AS updated_at, marketing_email_opt_in_source AS source
-		 FROM users
-		 WHERE stable_user_id = ? AND deleted_at IS NULL AND deleting_at IS NULL`,
+				`SELECT u.stable_user_id, COALESCE(np.enabled, 0) AS opted_in, np.updated_at, np.source
+		 FROM users u
+		 LEFT JOIN notification_preferences np
+			ON np.user_id = u.stable_user_id AND np.kind = 'newsletter' AND np.channel = 'email'
+		 WHERE u.stable_user_id = ? AND u.deleted_at IS NULL AND u.deleting_at IS NULL`,
 			)
 			.bind(stableUserId)
 			.first<{

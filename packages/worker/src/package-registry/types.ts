@@ -551,9 +551,54 @@ export const packageWebhookUrlSecretVerificationSchema = z.object({
 	type: z.literal('url-secret'),
 })
 
+function absoluteHttpsUrlSchema(
+	field: string,
+	{ allowFragment }: { allowFragment: boolean },
+) {
+	const fragmentRule = allowFragment ? '' : ' or a fragment'
+	return z
+		.string()
+		.min(1)
+		.refine(
+			(value) => {
+				if (!URL.canParse(value)) return false
+				const url = new URL(value)
+				return (
+					url.protocol === 'https:' &&
+					!url.username &&
+					!url.password &&
+					(allowFragment || !value.includes('#'))
+				)
+			},
+			{
+				message: `verification.${field} must be an absolute https URL without credentials${fragmentRule}.`,
+			},
+		)
+}
+
+/**
+ * For senders that sign deliveries with an OIDC JWT in
+ * `Authorization: Bearer`. Ingress verifies the signature against `jwksUrl`
+ * and checks `iss`, `aud`, `exp`, `nbf`, and the optional `email` before the
+ * export runs. Ingress refuses a non-public `jwksUrl` host when it fetches
+ * keys. Strict so a misspelled or unsupported check fails publish
+ * instead of being silently ignored.
+ */
+export const packageWebhookOidcJwtVerificationSchema = z
+	.object({
+		type: z.literal('oidc-jwt'),
+		// OIDC issuers never carry a fragment, and the JWKS URL is fetched.
+		issuer: absoluteHttpsUrlSchema('issuer', { allowFragment: false }),
+		jwksUrl: absoluteHttpsUrlSchema('jwksUrl', { allowFragment: false }),
+		audience: absoluteHttpsUrlSchema('audience', { allowFragment: true }),
+		email: z.string().trim().email().max(320).optional(),
+	})
+	.strict()
+
 export const packageWebhookVerificationSchema = z.discriminatedUnion('type', [
 	packageWebhookHmacVerificationSchema,
 	packageWebhookUrlSecretVerificationSchema,
+	packageWebhookOidcJwtVerificationSchema,
 ])
 
 export type PackageWebhookHmacVerification = z.infer<
@@ -795,8 +840,9 @@ export const packageWebhookDefinitionSchema = z
 	.superRefine((webhook, ctx) => {
 		const verification = webhook.verification
 		if (
-			verification?.type !== 'url-secret' &&
-			verification?.profile === 'standard-webhooks'
+			(verification?.type === 'hmac-sha256' ||
+				verification?.type === 'hmac-sha1') &&
+			verification.profile === 'standard-webhooks'
 		) {
 			const replay = webhook.replay
 			const headers = [
@@ -824,8 +870,9 @@ export const packageWebhookDefinitionSchema = z
 			}
 		}
 		if (
-			webhook.verification?.type !== 'url-secret' &&
-			webhook.verification?.signedPayload === 'timestamp.body' &&
+			(webhook.verification?.type === 'hmac-sha256' ||
+				webhook.verification?.type === 'hmac-sha1') &&
+			webhook.verification.signedPayload === 'timestamp.body' &&
 			!webhook.replay?.timestampHeader
 		) {
 			ctx.addIssue({

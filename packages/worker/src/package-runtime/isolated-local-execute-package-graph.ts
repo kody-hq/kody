@@ -16,7 +16,10 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
  * 3. On a miss the build runs in a throwaway `REPO_SESSION` Durable Object.
  *    A build that exceeds the isolate's memory or CPU limits fails only its
  *    own request, with an error that names the packages.
- * 4. The API isolate stores the unsigned graph under the key. KV caches a
+ * 4. The isolate answers with the graph gzipped, the bytes the cache
+ *    stores. Durable Object RPC caps one value at 32 MiB, so the isolate
+ *    refuses a graph whose gzipped bytes would not fit.
+ * 5. The API isolate stores the gzipped graph under the key. KV caches a
  *    missing key where it was read, so a write from the Durable Object's
  *    location stayed invisible to the next reads here for up to a minute.
  */
@@ -63,6 +66,15 @@ const cacheKeyPrefix = `local-execute-package-graph:${cacheKeyVersion}:`
 const cacheTtlSeconds = 7 * 24 * 60 * 60
 /** KV values cap at 25 MiB; leave headroom for the JSON envelope. */
 const maxCachedGraphBytes = 20 * 1024 * 1024
+/**
+ * Most module text one graph serves. The API isolate decodes, signs, and
+ * serializes the whole graph, so it briefly holds about three copies in the
+ * 128 MB isolate every other API request shares.
+ */
+export const maxServedGraphBytes = 32 * 1024 * 1024
+/** Headroom below the 32 MiB Durable Object RPC value cap. */
+const maxGzippedGraphBytes = 30 * 1024 * 1024
+const largestModulesListed = 5
 
 const unsignedGraphSchema = z.object({
 	modules: z.array(
@@ -98,12 +110,13 @@ export type IsolatedLocalExecutePackageGraphRequest = {
 }
 
 export type IsolatedLocalExecutePackageGraphOutcome =
-	| { ok: true; graph: UnsignedLocalExecutePackageGraph }
+	| { ok: true; gzippedGraph: ArrayBuffer }
 	| {
 			ok: false
 			kind: 'graph'
 			code: LocalExecutePackageGraphError['code']
 			message: string
+			details?: Record<string, unknown>
 	  }
 	| {
 			ok: false
@@ -177,7 +190,7 @@ export async function serveLocalExecutePackageGraph(input: {
 		imports: imports.length,
 		cacheable: cache != null,
 	})
-	const graph = await buildInThrowawayIsolate(env, {
+	const { graph, gzippedGraph } = await buildInThrowawayIsolate(env, {
 		userId: input.userId,
 		baseUrl: input.baseUrl,
 		code: input.code,
@@ -186,7 +199,7 @@ export async function serveLocalExecutePackageGraph(input: {
 			? { internalAutomationHandler: input.internalAutomationHandler }
 			: {}),
 	})
-	if (cache) await cachePackageGraph(env, cache, graph)
+	if (cache) await cachePackageGraph(env, cache, graph, gzippedGraph)
 	return await signAllowedPackageGraph(env, input.baseUrl, graph, subject)
 }
 
@@ -300,22 +313,36 @@ async function resolvePackageGraphCacheKey(input: {
 async function readCachedPackageGraph(env: Env, key: string) {
 	const bytes = await env.BUNDLE_ARTIFACTS_KV.get(key, 'arrayBuffer')
 	if (bytes == null) return null
-	const stored: unknown = await new Response(
-		new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),
-	)
-		.json()
-		.catch((error: unknown) => {
-			reportHandledError('read-cached-package-graph-decode', error)
-			return null
-		})
+	const stored = await gunzipJson(bytes).catch((error: unknown) => {
+		reportHandledError('read-cached-package-graph-decode', error)
+		return null
+	})
 	const parsed = unsignedGraphSchema.safeParse(stored)
 	return parsed.success ? parsed.data : null
+}
+
+async function gunzipJson(bytes: ArrayBuffer): Promise<unknown> {
+	return await new Response(
+		new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),
+	).json()
+}
+
+/** Graphs repeat module text across targets, so gzip shrinks them a lot. */
+async function gzipPackageGraph(graph: UnsignedLocalExecutePackageGraph) {
+	return await new Response(
+		new Blob([JSON.stringify(graph)])
+			.stream()
+			.pipeThrough(new CompressionStream('gzip')),
+	).arrayBuffer()
 }
 
 async function buildInThrowawayIsolate(
 	env: Env,
 	request: IsolatedLocalExecutePackageGraphRequest,
-): Promise<UnsignedLocalExecutePackageGraph> {
+): Promise<{
+	graph: UnsignedLocalExecutePackageGraph
+	gzippedGraph: ArrayBuffer
+}> {
 	// A fresh, org-namespaced id per build puts it in its own isolate, never
 	// the API isolate. The instance never touches its storage.
 	const stub = env.REPO_SESSION.get(
@@ -349,18 +376,24 @@ async function buildInThrowawayIsolate(
 		}
 		throw error
 	}
-	if (outcome.ok) return outcome.graph
+	if (outcome.ok) {
+		return {
+			graph: unsignedGraphSchema.parse(await gunzipJson(outcome.gzippedGraph)),
+			gzippedGraph: outcome.gzippedGraph,
+		}
+	}
 	if (outcome.kind === 'authorization') {
 		throw new AuthorizationError(outcome.error)
 	}
-	throw new LocalExecutePackageGraphError(outcome.code, outcome.message)
+	throw new LocalExecutePackageGraphError(
+		outcome.code,
+		outcome.message,
+		outcome.details ? { details: outcome.details } : undefined,
+	)
 }
 
-/** Caller-facing copy when one isolated graph build hits its limits. */
-export function packageGraphResourceLimitMessage(
-	imports: ReadonlyArray<string>,
-) {
-	const packageNames = [
+function packageNamesForImports(imports: ReadonlyArray<string>) {
+	return [
 		...new Set(
 			imports.map((specifier) => {
 				try {
@@ -371,6 +404,80 @@ export function packageGraphResourceLimitMessage(
 			}),
 		),
 	]
+}
+
+function formatMiB(bytes: number) {
+	return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`
+}
+
+type PackageGraphModuleSize = { name: string; byteSize: number }
+
+export function measurePackageGraphModules(
+	graph: UnsignedLocalExecutePackageGraph,
+): Array<PackageGraphModuleSize> {
+	const encoder = new TextEncoder()
+	return graph.modules.map((module) => ({
+		name: module.name,
+		byteSize:
+			module.esModule !== undefined
+				? encoder.encode(module.esModule).byteLength
+				: (module.wasm.base64?.length ?? 0),
+	}))
+}
+
+/**
+ * Refuses a graph over {@link maxServedGraphBytes} of module text, or over
+ * {@link maxGzippedGraphBytes} once gzipped, with its size, the limits, and
+ * its largest modules, so the caller knows what to shrink.
+ */
+export function assertPackageGraphWithinServedLimit(
+	graph: UnsignedLocalExecutePackageGraph,
+	sizes: Array<PackageGraphModuleSize>,
+	gzippedByteSize?: number,
+) {
+	const byteSize = sizes.reduce((total, module) => total + module.byteSize, 0)
+	if (
+		byteSize <= maxServedGraphBytes &&
+		(gzippedByteSize ?? 0) <= maxGzippedGraphBytes
+	) {
+		return
+	}
+	const largestModules = [...sizes]
+		.sort((left, right) => right.byteSize - left.byteSize)
+		.slice(0, largestModulesListed)
+	throw new LocalExecutePackageGraphError(
+		'package_graph_too_large',
+		`The local execute package graph for ${packageNamesForImports(graph.imports).join(', ')} ` +
+			`is ${formatMiB(byteSize)} of module text` +
+			(gzippedByteSize === undefined
+				? ''
+				: ` (${formatMiB(gzippedByteSize)} gzipped)`) +
+			', over the limit for one graph ' +
+			`(${formatMiB(maxServedGraphBytes)} of module text, ${formatMiB(maxGzippedGraphBytes)} gzipped). ` +
+			`Largest modules: ${largestModules
+				.map((module) => `${module.name} (${formatMiB(module.byteSize)})`)
+				.join(', ')}. ` +
+			'Each imported export carries its own published bundle with its ' +
+			'dependencies, so importing several large exports adds up. Import ' +
+			'only the exports this run needs, or make them smaller (drop heavy ' +
+			'dependencies, split very large entrypoints), then publish again.',
+		{
+			details: {
+				byteSize,
+				limitBytes: maxServedGraphBytes,
+				...(gzippedByteSize === undefined ? {} : { gzippedByteSize }),
+				gzippedLimitBytes: maxGzippedGraphBytes,
+				largestModules,
+			},
+		},
+	)
+}
+
+/** Caller-facing copy when one isolated graph build hits its limits. */
+export function packageGraphResourceLimitMessage(
+	imports: ReadonlyArray<string>,
+) {
+	const packageNames = packageNamesForImports(imports)
 	return (
 		`Building the local execute package graph for ${packageNames.join(', ')} ` +
 		"exceeded the isolated package graph builder's memory or CPU limits, " +
@@ -392,9 +499,9 @@ export async function runIsolatedLocalExecutePackageGraphBuild(
 	env: Env,
 	request: IsolatedLocalExecutePackageGraphRequest,
 ): Promise<IsolatedLocalExecutePackageGraphOutcome> {
-	let graph: UnsignedLocalExecutePackageGraph
+	let gzippedGraph: ArrayBuffer
 	try {
-		graph = await runWithRequestPermissions(
+		const graph = await runWithRequestPermissions(
 			{ env, request: request.request },
 			() =>
 				buildUnsignedLocalExecutePackageGraph({
@@ -407,6 +514,16 @@ export async function runIsolatedLocalExecutePackageGraphBuild(
 						: {}),
 				}),
 		)
+		// Check module text before gzip so an oversized graph is named, not
+		// lost to an isolate reset while it serializes.
+		const moduleSizes = measurePackageGraphModules(graph)
+		assertPackageGraphWithinServedLimit(graph, moduleSizes)
+		gzippedGraph = await gzipPackageGraph(graph)
+		assertPackageGraphWithinServedLimit(
+			graph,
+			moduleSizes,
+			gzippedGraph.byteLength,
+		)
 	} catch (error) {
 		if (error instanceof LocalExecutePackageGraphError) {
 			return {
@@ -414,6 +531,7 @@ export async function runIsolatedLocalExecutePackageGraphBuild(
 				kind: 'graph',
 				code: error.code,
 				message: error.message,
+				...(error.details ? { details: error.details } : {}),
 			}
 		}
 		if (error instanceof AuthorizationError) {
@@ -432,13 +550,14 @@ export async function runIsolatedLocalExecutePackageGraphBuild(
 		}
 		throw error
 	}
-	return { ok: true, graph }
+	return { ok: true, gzippedGraph }
 }
 
 async function cachePackageGraph(
 	env: Env,
 	cache: { key: string; packageIds: Array<string> },
 	graph: UnsignedLocalExecutePackageGraph,
+	value: ArrayBuffer,
 ) {
 	// A package resolved live beyond the keyed ones (a nested import with no
 	// pinned artifact) can change without changing the key.
@@ -446,12 +565,6 @@ async function cachePackageGraph(
 	if (!graph.resolvedPackageIds.every((packageId) => keyed.has(packageId))) {
 		return
 	}
-	// Graphs repeat module text across targets; gzip keeps large ones in KV.
-	const value = await new Response(
-		new Blob([JSON.stringify(graph)])
-			.stream()
-			.pipeThrough(new CompressionStream('gzip')),
-	).arrayBuffer()
 	if (value.byteLength > maxCachedGraphBytes) return
 	try {
 		await env.BUNDLE_ARTIFACTS_KV.put(cache.key, value, {

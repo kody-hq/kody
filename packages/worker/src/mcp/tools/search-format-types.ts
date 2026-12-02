@@ -105,6 +105,27 @@ export type SearchResultStructuredContent = {
 			 * for package name / kody id / leaf hits.
 			 */
 			keepPath?: 'kept-high' | 'kept-lowered' | 'kept-identity' | 'empty'
+			/** Hybrid top-1/top-2 gap on the necessity view (null under two items). */
+			hybridTopGap?: number | null
+			/** Why necessity sent the pool to Jev, when it did. */
+			necessityReason?:
+				| 'large-pool'
+				| 'tight-gap'
+				| 'mixed-kinds'
+				| 'parent-export-clash'
+			/**
+			 * Per-item Jev answers for the kept page (up to the requested limit) in
+			 * Jev order, before provider collapse and response trimming (so not
+			 * index-aligned with matches). `exactMatch` is Jev's threshold judgment;
+			 * a returned mark also needs the flag and query-word coverage. Kind and
+			 * numbers only, so no package names or query text are recorded.
+			 */
+			items?: Array<{
+				type: SlimSearchMatch['type']
+				score: number
+				confidence: number
+				exactMatch: boolean
+			}>
 			/** Present only when `outcome` is `fallback-error`. */
 			errorReason?: string
 			/** Present when the Jev stage ran or attempted. */

@@ -25,6 +25,12 @@ during CPU-only code, while hosted runs only advance them across I/O (see
 [Server-Timing phases](../use/execute.md#server-timing-phases)), so local
 timings of synchronous work do not match hosted ones.
 
+Each `execute --local` run (except `--target mock`) is reported as a run that
+ran on your machine: the CLI begins a run record before the module runs and
+finishes it with the outcome, so it shows on Activity (**Ran on**: CLI --local)
+and in the Overview **Where runs happened** section. Reporting is best effort:
+if it fails, the CLI prints one warning and the run itself is unaffected.
+
 Watch:
 [Where Kody code runs: the cloud, your laptop, or your own machine](https://www.youtube.com/watch?v=i5qCOaIiYc8).
 
@@ -244,8 +250,12 @@ directly.
   changes, deletion, or disconnecting a package secret, use the package's hosted
   runtime or the account UI.
 - Package-graph prep that exceeds the throwaway isolate's memory or CPU returns
-  `400 package_graph_resource_limit` (the error names the packages). A served
-  graph missing a reachable static relative import is `500 internal_error`. See
+  `400 package_graph_resource_limit` (the error names the packages). A graph
+  over 32 MiB of module text (or 30 MiB gzipped) returns
+  `400 package_graph_too_large` with its size, the limit, and its largest
+  modules; each imported export carries its own published bundle, so import only
+  the exports the run needs. A served graph missing a reachable static relative
+  import is `500 internal_error`. See
   [Open API architecture](../contributing/architecture/open-api.md).
 - The module imports `kody:@…`. Keep `--local`.
 - Auth priority for `--local` (and every other command): `--token` /

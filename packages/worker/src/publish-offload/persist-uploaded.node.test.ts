@@ -48,14 +48,17 @@ vi.mock('./verify.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('./verify.ts')>()),
 	assertSupportedBuilderVersion: () => {},
 	verifySourceManifest: async () => {},
-	matchUploadedTargets: (input: { expected: Array<unknown> }) =>
+	selectUploadedTargets: (input: { expected: Array<unknown> }) =>
 		input.expected.map((target) => ({
 			target,
 			uploaded: (state.document.targets as Array<unknown>)[0],
 		})),
 }))
+const persistTargets = vi.hoisted(() =>
+	vi.fn(async (_input: { targets: Array<unknown> }) => []),
+)
 vi.mock('#worker/package-runtime/published-bundle-artifact-persist.ts', () => ({
-	persistPublishedPackageArtifactTargets: vi.fn(async () => []),
+	persistPublishedPackageArtifactTargets: persistTargets,
 }))
 vi.mock('#worker/package-runtime/module-graph-workspace.ts', () => ({
 	resolveKodyDependenciesForEntryPoint: vi.fn(async () => []),
@@ -69,10 +72,11 @@ vi.mock('#worker/package-runtime/package-wasm-flag.ts', () => ({
 	isPackageWasmModulesEnabledForOwner: vi.fn(async () => false),
 }))
 
-const { persistUploadedPublishBuild } = await import('./persist-uploaded.ts')
+const { persistUploadedPublishBuildTargets } =
+	await import('./persist-uploaded.ts')
 
 function persist(bucket: unknown) {
-	return persistUploadedPublishBuild({
+	return persistUploadedPublishBuildTargets({
 		env: { APP_DB: {}, REPO_SESSION_BLOBS: bucket } as never,
 		buildId: 'pb_1',
 		baseUrl: 'https://kody.test',
@@ -208,4 +212,62 @@ test('an uploaded Wasm module from an org without WebAssembly support rejects th
 		ok: false,
 		message: expect.stringContaining('early access'),
 	})
+})
+
+test('one batch reads and stores only its own targets and leaves the build sealed', async () => {
+	const { createHash } = await import('node:crypto')
+	const { linkUploadedPackageImports } = await import('./link-dependencies.ts')
+	vi.mocked(linkUploadedPackageImports).mockImplementation(async (input) => ({
+		modules: input.modules,
+		publishedArtifactDependencies: [],
+	}))
+	const tagged = new TextEncoder().encode('json\0{}')
+	const sha = createHash('sha256').update(tagged).digest('hex')
+	const uploaded = {
+		...jsonModuleTarget,
+		kind: 'module',
+		bundleKind: 'module',
+		modules: {
+			'data.json': { sha256: sha, size: tagged.byteLength, chunks: [sha] },
+		},
+	}
+	// The whole build has 120 targets; this invocation is one batch of 8.
+	state.document = {
+		builderVersion: 2,
+		commit,
+		files: [],
+		targets: Array.from({ length: 120 }, () => uploaded),
+	}
+	const batch = Array.from({ length: 8 }, (_, index) => ({
+		kind: 'module',
+		bundleKind: 'module',
+		artifactName: `./export-${index}`,
+		entryPoint: `src/export-${index}.ts`,
+	}))
+	let reads = 0
+	persistTargets.mockClear()
+	const result = await persistUploadedPublishBuildTargets({
+		env: {
+			APP_DB: {},
+			REPO_SESSION_BLOBS: {
+				get: async () => {
+					reads += 1
+					return { arrayBuffer: async () => tagged.slice().buffer }
+				},
+			},
+		} as never,
+		buildId: 'pb_1',
+		baseUrl: 'https://kody.test',
+		userId: 'user_1',
+		source: { id: 'src_1' } as never,
+		savedPackage: { id: 'pkg_1' } as never,
+		publishedCommit: commit,
+		sourceFiles: {},
+		targets: batch as never,
+	})
+	expect(result).toEqual({ ok: true, results: [] })
+	expect(reads).toBe(batch.length)
+	expect(persistTargets).toHaveBeenCalledTimes(1)
+	expect(persistTargets.mock.calls[0]?.[0].targets).toEqual(batch)
+	expect(finished).not.toHaveBeenCalled()
 })

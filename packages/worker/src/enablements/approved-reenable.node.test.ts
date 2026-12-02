@@ -1,0 +1,358 @@
+/**
+ * Turning an approved webhook (or email sender rule) back on after
+ * enablementDisable: real Approve, real disable, real enablementEnable on a
+ * migrated D1. Only the package manifest and its needs closure are stubbed.
+ */
+import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
+import { expect, test, vi } from 'vitest'
+import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
+import {
+	buildCredentialApprovalHref,
+	parseCredentialApprovalQuery,
+} from '#universal/credential-contracts.ts'
+import {
+	approveCredentialProposal,
+	resolveCredentialApproval,
+} from '#worker/credentials/credential-approval.ts'
+import { buildWriteCredentialMappingStatement } from '#worker/credentials/credential-mappings.ts'
+import * as needsClosure from '#worker/credentials/credential-needs-closure.ts'
+import { deriveRequestContext } from '#worker/request-context/request-context.ts'
+import {
+	mappingFixtureBaseUrl as baseUrl,
+	mappingFixtureNeeds,
+	mappingFixtureNow as now,
+	setupPackageCredentialMappingFixture,
+} from '#worker/test-support/package-credential-mapping-fixture.ts'
+import { deleteWebhookEndpoint } from '#worker/webhooks/repo.ts'
+import { recordEnablementApproval } from './approval-snapshot.ts'
+import { insertEnablement } from './repo.ts'
+import {
+	disableEnablementForCaller,
+	enableTriggerForCaller,
+	TriggerEnablementError,
+} from './service.ts'
+
+vi.mock(
+	'#worker/test-support/apply-all-migrations.ts',
+	async (importOriginal) =>
+		(
+			await import('#worker/credentials/cached-migrations.test-support.ts')
+		).withCachedMigrations(await importOriginal()),
+)
+
+const mocks = vi.hoisted(() => ({ loadPackageManifestBySourceId: vi.fn() }))
+
+vi.mock('#worker/package-registry/source.ts', () =>
+	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
+)
+
+const emailTopic = 'email.message.received'
+
+async function setup() {
+	const t = await setupPackageCredentialMappingFixture({
+		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
+	})
+	await t.db
+		.prepare(
+			`INSERT INTO webhook_endpoints
+				(id, user_id, package_id, webhook_name, url_secret_hash, hmac_secret_encrypted, created_at, rotated_at)
+			VALUES ('ep-incoming', ?, ?, 'incoming', 'hash', 'sealed', ?, ?)`,
+		)
+		.bind(t.acmeId, t.savedPackage.id, now, now)
+		.run()
+	await t.grantUse(await t.storeKey('resend-prod', 'resend'), 'ann')
+	await t.grantPackageUse('ann')
+	const annAs = (scopes: ReadonlyArray<OrgPermission> | null = null) =>
+		deriveRequestContext({
+			user: { userId: t.people.ann.personId, username: 'ann' },
+			source: { kind: 'session' },
+			orgBinding: {
+				org: { id: t.acmeId, slug: 'acme-clients' },
+				role: 'member',
+			},
+			scopes,
+		})
+	const enableIncoming = (scopes: ReadonlyArray<OrgPermission> | null = null) =>
+		enableTriggerForCaller({
+			env: t.env,
+			baseUrl,
+			request: annAs(scopes),
+			packageIdOrKodyId: t.savedPackage.id,
+			kind: 'webhook',
+			name: 'incoming',
+		})
+	const disable = (enablementId: string) =>
+		disableEnablementForCaller({
+			env: t.env,
+			request: annAs(),
+			enablementId,
+			baseUrl,
+		})
+	const state = async (id: string) =>
+		(await t.db
+			.prepare(`SELECT state, approval_json FROM enablements WHERE id = ?`)
+			.bind(id)
+			.first<{ state: string; approval_json: string | null }>())!
+	return { ...t, annAs, enableIncoming, disable, state }
+}
+
+/** Ann approves the minted `incoming` webhook, then turns it off. */
+async function setupApprovedThenOff() {
+	const t = await setup()
+	const proposal = parseCredentialApprovalQuery(
+		new URL(
+			buildCredentialApprovalHref({
+				username: 'acme-clients',
+				kodyId: 'digest',
+				changes: [],
+				enable: [{ kind: 'webhook', name: 'incoming' }],
+			}),
+			baseUrl,
+		).searchParams,
+	)
+	const scope = await t.scopeFor('ann', 'member')
+	const { view } = await resolveCredentialApproval(scope, proposal)
+	const outcome = await approveCredentialProposal({
+		scope,
+		proposal,
+		fingerprint: view.fingerprint,
+	})
+	expect(outcome.status).toBe('approved')
+	const id = (await t.db
+		.prepare(`SELECT id FROM enablements WHERE trigger_kind = 'webhook'`)
+		.first<{ id: string }>())!.id
+	expect(JSON.parse((await t.state(id)).approval_json!)).toMatchObject({
+		v: 1,
+		live: { url: 'hash' },
+	})
+	await t.disable(id)
+	return { t, id }
+}
+
+test('an unchanged approved webhook comes back on as the same enablement, audited', async () => {
+	const { t, id } = await setupApprovedThenOff()
+	expect(await t.enableIncoming()).toMatchObject({
+		id,
+		state: 'on',
+		disabledAt: null,
+	})
+	const { results } = await t.env.AUDIT_DB.prepare(
+		`SELECT details_json FROM org_audit_events
+		 WHERE action = 'enablement.toggled' AND resource_id = ? ORDER BY rowid`,
+	)
+		.bind(id)
+		.all<{ details_json: string }>()
+	expect(JSON.parse(results.at(-1)!.details_json)).toMatchObject({
+		from: 'off',
+		to: 'on',
+		reason: 'Turned back on unchanged since its approval.',
+	})
+})
+
+test('a republish that drops a credential need still comes back on, even with a pick left for it', async () => {
+	const { t, id } = await setupApprovedThenOff()
+	await buildWriteCredentialMappingStatement({
+		db: t.db,
+		orgId: t.acmeId,
+		packageId: t.savedPackage.id,
+		needKey: 'chat',
+		target: {
+			target: 'enablement',
+			enablementId: id,
+			personId: String(t.people.ann.personId),
+		},
+		credentialIds: [await t.storeKey('team-slack', 'slack')],
+		updatedByUserId: String(t.people.ann.personId),
+		now,
+	}).run()
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue(
+		mappingFixtureNeeds.filter((need) => need.key !== 'chat'),
+	)
+	expect(await t.enableIncoming()).toMatchObject({ id, state: 'on' })
+})
+
+test.each([
+	{
+		change: 'a rotated URL',
+		expected: 'Its URL was rotated or re-minted',
+		apply: async (t: Awaited<ReturnType<typeof setup>>) => {
+			await t.db
+				.prepare(
+					`UPDATE webhook_endpoints SET url_secret_hash = 'hash-2' WHERE id = 'ep-incoming'`,
+				)
+				.run()
+		},
+	},
+	{
+		change: 'different credentials',
+		expected: 'The credentials picked for "mail" changed',
+		apply: async (t: Awaited<ReturnType<typeof setup>>) => {
+			await t.grantUse(await t.storeKey('resend-other', 'resend'), 'ann')
+		},
+	},
+	{
+		change: 'a different destination',
+		expected: 'The destination its URL is applied to changed',
+		apply: async (t: Awaited<ReturnType<typeof setup>>) => {
+			await t.db
+				.prepare(
+					`INSERT INTO webhook_apply_destination_grants (
+						user_id, webhook_endpoint_id, destination_fingerprint, destination_json,
+						package_id, webhook_name, approved_at
+					) VALUES (?, 'ep-incoming', 'fp-new', '{}', ?, 'incoming', ?)`,
+				)
+				.bind(t.acmeId, t.savedPackage.id, now)
+				.run()
+		},
+	},
+	{
+		change: 'a version that calls more capabilities',
+		expected: 'The package now calls "secretList"',
+		apply: async () => {
+			const { manifest } = await mocks.loadPackageManifestBySourceId()
+			mocks.loadPackageManifestBySourceId.mockResolvedValue({
+				manifest: {
+					...manifest,
+					kody: { ...manifest.kody, capabilities: ['secretList'] },
+				},
+			})
+		},
+	},
+	{
+		change: 'a version that needs another credential',
+		expected: 'The package now needs credential "github"',
+		apply: async () => {
+			vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue([
+				...mappingFixtureNeeds,
+				{
+					key: 'github',
+					kind: 'secret',
+					provider: 'github',
+					description: 'Read pull requests',
+					multiple: false,
+				},
+			])
+		},
+	},
+])(
+	'$change still needs Approve, and the refusal says so',
+	async ({ apply, expected }) => {
+		const { t, id } = await setupApprovedThenOff()
+		await apply(t)
+		const refused = await t.enableIncoming().then(
+			() => null,
+			(error: unknown) => error,
+		)
+		expect(refused).toBeInstanceOf(TriggerEnablementError)
+		expect(refused).toMatchObject({ code: 'webhook_approval_required' })
+		expect((refused as Error).message).toContain(expected)
+		expect((refused as Error).message).toContain(
+			'approve-credentials?enable=webhook%3Aincoming',
+		)
+		expect((await t.state(id)).state).toBe('off')
+	},
+)
+
+test('a credential narrower than the approval still needs Approve', async () => {
+	const { t, id } = await setupApprovedThenOff()
+	await expect(t.enableIncoming(['package:execute'])).rejects.toThrow(
+		'approved with an unscoped credential',
+	)
+	expect((await t.state(id)).state).toBe('off')
+})
+
+test('turning an off webhook off again keeps its record, so changes made while off still need Approve', async () => {
+	const { t, id } = await setupApprovedThenOff()
+	await t.db
+		.prepare(
+			`UPDATE webhook_endpoints SET url_secret_hash = 'hash-2' WHERE id = 'ep-incoming'`,
+		)
+		.run()
+	await t.disable(id)
+	await expect(t.enableIncoming()).rejects.toThrow(
+		'Its URL was rotated or re-minted',
+	)
+})
+
+test('deleting the URL revokes the approval', async () => {
+	const { t, id } = await setupApprovedThenOff()
+	await deleteWebhookEndpoint({
+		db: t.db,
+		userId: t.acmeId,
+		endpointId: 'ep-incoming',
+	})
+	expect((await t.state(id)).approval_json).toBeNull()
+	await expect(t.enableIncoming()).rejects.toMatchObject({
+		code: 'webhook_not_minted',
+	})
+})
+
+test('a webhook with no approval on record needs Approve, and turning it off records none', async () => {
+	const t = await setup()
+	const legacy = await insertEnablement({
+		db: t.db,
+		enablement: {
+			orgId: t.acmeId,
+			packageId: t.savedPackage.id,
+			triggerKind: 'webhook',
+			triggerName: 'incoming',
+			instanceId: 'ep-incoming',
+			enablerUserId: String(t.people.ann.personId),
+			origin: 'enabled',
+		},
+	})
+	await t.disable(legacy.id)
+	expect((await t.state(legacy.id)).approval_json).toBeNull()
+	await expect(t.enableIncoming()).rejects.toThrow(
+		'No approval is on record for it',
+	)
+})
+
+test('an unchanged email sender rule comes back on', async () => {
+	const t = await setup()
+	const { manifest } = await mocks.loadPackageManifestBySourceId()
+	mocks.loadPackageManifestBySourceId.mockResolvedValue({
+		manifest: {
+			...manifest,
+			kody: {
+				...manifest.kody,
+				subscriptions: {
+					...manifest.kody.subscriptions,
+					[emailTopic]: { handler: './src/h.ts' },
+				},
+			},
+		},
+	})
+	const rule = await insertEnablement({
+		db: t.db,
+		enablement: {
+			orgId: t.acmeId,
+			packageId: t.savedPackage.id,
+			triggerKind: 'subscription',
+			triggerName: emailTopic,
+			instanceId: t.savedPackage.id,
+			enablerUserId: String(t.people.ann.personId),
+			origin: 'enabled',
+			senderKind: 'member',
+			senderValue: String(t.people.ann.personId),
+		},
+	})
+	await recordEnablementApproval({
+		env: t.env,
+		baseUrl,
+		request: t.annAs(),
+		savedPackage: t.savedPackage,
+		enablement: rule,
+	})
+	await t.disable(rule.id)
+	expect(
+		await enableTriggerForCaller({
+			env: t.env,
+			baseUrl,
+			request: t.annAs(),
+			packageIdOrKodyId: t.savedPackage.id,
+			kind: 'subscription',
+			name: emailTopic,
+		}),
+	).toMatchObject({ id: rule.id, state: 'on', senderKind: 'member' })
+})

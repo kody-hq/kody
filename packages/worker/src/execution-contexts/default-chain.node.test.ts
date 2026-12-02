@@ -152,6 +152,15 @@ test('mergeGrant tracks explicit timeoutMs separately from default grant timeout
 	})
 	expect(updated.limits.timeoutMs).toBe(120_000)
 	expect(updated.limits.timeoutMsExplicit).toBe(true)
+
+	const concurrencyOnly = mergeGrant(ecpDefaultGrant, {
+		limits: { maxConcurrent: 4 },
+	} as Partial<typeof ecpDefaultGrant>)
+	expect(concurrencyOnly.limits.maxConcurrent).toBe(4)
+	expect(concurrencyOnly.limits.timeoutMs).toBe(
+		ecpDefaultGrant.limits.timeoutMs,
+	)
+	expect(concurrencyOnly.limits.timeoutMsExplicit).toBeUndefined()
 })
 
 test('automation execution UI helpers treat null as Follows your chain', () => {

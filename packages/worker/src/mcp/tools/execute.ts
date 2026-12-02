@@ -7,7 +7,7 @@ import { walletGuardActorUserId } from '#worker/wallet-guard/enforce.ts'
 import { attachGuestResultBlock } from '#worker/guest/guest-result-block.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { ExecutionContextError } from '#worker/execution-contexts/errors.ts'
-import { loadOrgUsageWarningsEnabled } from '#worker/orgs/usage-warnings.ts'
+import { planLimitAgentHeadsUpEnabled } from '#worker/notifications/plan-limit-heads-up.ts'
 import {
 	computeIncludeHeadsUpClaimTtlSeconds,
 	computeIncludeHeadsUpKvKey,
@@ -291,7 +291,7 @@ export const executeToolOutputSchema = {
 		.unknown()
 		.optional()
 		.describe(
-			'Where the run happened, on every routed response (input errors before routing may omit it): { kind: "cloud" | "context", id: "cloud" | context id, name: "Kody cloud" | context name, yours?, timing?, attempts, fellBackToCloud, workerUnits? }. workerUnits is the Worker compute units charged by the worker of this call: 0 on an execution context or when that worker already ran today, 1 when Kody cloud started it today; omitted while a cloud run is still in progress. attempts lists contexts that passed on it (offline, busy, skipped, or lost: it dropped before it started the run, so the run moved to the next target) with reasons. timing (ms, context runs that reported it): queueMs, setupMs (packageGraphMs, packageGraphCached), executeMs, hopCount, hopMs, and daemonMs on the machine, serverMs on Kody, transitMs = serverMs - daemonMs for dispatch plus return.',
+			'Where the run happened, on every routed response (input errors before routing may omit it): { kind: "cloud" | "context", id: "cloud" | context id, name: "Kody cloud" | context name, yours?, timing?, attempts, fellBackToCloud, workerUnits? }. workerUnits is the Worker compute units charged by the worker of this call: 0 on an execution context or when that worker already ran today, 1 when Kody cloud started it today; omitted while a cloud run is still in progress. attempts lists contexts that passed on it (offline, busy, skipped, or lost: it dropped before it started the run, so the run moved to the next target) with reasons. timing (ms, context runs that reported it): queueMs, setupMs (packageGraphMs, packageGraphCached), executeMs, hopCount, hopMs (hopP50Ms, hopMaxMs, hopNewConnections, hopConnectMs, and Kody per-hop medians hopServerP50Ms, hopWireP50Ms, hopLeaseP50Ms, hopLeaseSessionP50Ms, hopAccessP50Ms, hopAccountP50Ms, hopDispatchP50Ms), and daemonMs on the machine, serverMs on Kody, transitMs = serverMs - daemonMs for dispatch plus return.',
 		),
 	executionContext: z
 		.unknown()
@@ -1866,7 +1866,12 @@ async function resolveComputeIncludeHeadsUp(input: {
 		const now = input.claimed?.claimedAt ?? new Date()
 		const key = computeIncludeHeadsUpKvKey(ownerId, now)
 		if (await kv.get(key)) return []
-		if (!(await loadOrgUsageWarningsEnabled(input.env.APP_DB, ownerId))) {
+		if (
+			!(await planLimitAgentHeadsUpEnabled(input.env.APP_DB, {
+				orgId: ownerId,
+				userId: input.callerContext.user?.userId,
+			}))
+		) {
 			return []
 		}
 		const [entitlement, usage] = await Promise.all([

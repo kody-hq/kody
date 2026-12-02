@@ -51,6 +51,8 @@ import {
 	type StorageSqlReadResult,
 } from '@kody-internal/shared/storage-sql-read-policy.ts'
 import {
+	hasMultipleSqlStatements,
+	isReadOnlyStorageSqlQuery,
 	isStorageSqlReturningMutation,
 	isStorageSqlWrite,
 	maskSqlLiteralsAndComments,
@@ -103,16 +105,6 @@ export const storageEstimateReadTimeoutMs = 2_000
  * non-empty.
  */
 export const emptyStorageRunnerEstimatedBytes = 4096
-
-const readOnlyStorageSqlPrefixes = [
-	'select',
-	'explain',
-	'pragma table_info(',
-	'pragma index_list(',
-	'pragma index_info(',
-	'pragma database_list',
-	'pragma table_list',
-] as const
 
 /**
  * Per-run memo for storage-byte entitlement totals. The first mutating write
@@ -435,36 +427,7 @@ function normalizePageSize(pageSize: number | undefined) {
 	return Math.min(Math.max(requested, 1), maxStorageExportPageSize)
 }
 
-function hasMultipleSqlStatements(query: string) {
-	return /;\s*[^\s;]/.test(maskSqlLiteralsAndComments(query))
-}
-
-/**
- * True when `query` is a single SELECT (including `WITH ... SELECT`) /
- * EXPLAIN / schema PRAGMA that the read-only storage.sql contract accepts.
- * SQLite only lets WITH lead SELECT, INSERT, UPDATE, DELETE, or REPLACE, so a
- * WITH statement is a read when no unquoted DML verb follows it. DO SQL has
- * no `sqlite3_stmt_readonly` and refuses `PRAGMA query_only`, so the check
- * classifies the statement text. Mutating SQL (and multi-statement
- * batches) return false even when the caller passed `writable: true`.
- * Comments before the statement do not change the answer.
- *
- * Used to skip the all-bucket storage-byte entitlement fan-out on pure reads:
- * `packageStorage().sql(...)` always marks calls writable so CREATE/INSERT
- * work, but SELECT-heavy package exports were paying that fan-out on every
- * query and timing out under large bucket inventories.
- */
-export function isReadOnlyStorageSqlQuery(query: string) {
-	const trimmed = query.trim()
-	if (!trimmed || hasMultipleSqlStatements(trimmed)) {
-		return false
-	}
-	const normalized = maskSqlLiteralsAndComments(trimmed).trim().toLowerCase()
-	if (/^with[^a-z0-9_]/.test(normalized)) return !isStorageSqlWrite(trimmed)
-	return readOnlyStorageSqlPrefixes.some((prefix) =>
-		normalized.startsWith(prefix),
-	)
-}
+export { isReadOnlyStorageSqlQuery }
 
 const idempotentStorageSqlDdlPattern = /^create\s+table\s+if\s+not\s+exists\b/
 
@@ -2068,6 +2031,32 @@ export function createPackageStorageOwnerOnlyMessage(packageId: string) {
 	)
 }
 
+/**
+ * Thrown for any write through a read-only package storage handle
+ * (`readOnlyPackageStorage()`), or through any handle in a package app whose
+ * app grant is read-only.
+ */
+export const packageStorageReadOnlyWriteMessage =
+	'This package storage handle is read-only, so writes are not allowed. ' +
+	'It can only get, list, and run a single read-only SQL statement (SELECT, WITH ... SELECT, EXPLAIN, or schema PRAGMA). ' +
+	'Use packageStorage() from kody:runtime in a job, webhook, or export to write, or in the app when the app needs to write (its approval then asks for read and write).'
+
+/** True when a `packageStorage*` call came from a read-only handle. */
+export function isReadOnlyPackageStorageCall(args: unknown) {
+	return (
+		typeof args === 'object' &&
+		args !== null &&
+		(args as { readOnly?: unknown }).readOnly === true
+	)
+}
+
+/** Reject SQL that is not a single read statement on a read-only handle. */
+export function assertPackageStorageReadOnlySql(query: unknown) {
+	if (typeof query !== 'string' || !isReadOnlyStorageSqlQuery(query)) {
+		throw new Error(packageStorageReadOnlyWriteMessage)
+	}
+}
+
 export function createPackageStorageAccessDeniedMessage(packageId: string) {
 	return (
 		`packageStorage() cannot access the storage of package "${packageId}" from this execution context. ` +
@@ -2170,19 +2159,32 @@ export function createPackageStorageKodyTools(input: {
 		}
 		return tools
 	}
+	const resolveWriteTools = (args: unknown) => {
+		const tools = resolveTools(args)
+		if (isReadOnlyPackageStorageCall(args)) {
+			throw new Error(packageStorageReadOnlyWriteMessage)
+		}
+		return tools
+	}
 	return {
 		packageStorageGet: async (args: unknown) =>
 			await resolveTools(args).storageGet(args),
 		packageStorageList: async (args: unknown) =>
 			await resolveTools(args).storageList(args),
-		packageStorageSql: async (args: unknown) =>
-			await resolveTools(args).storageSql(args),
+		packageStorageSql: async (args: unknown) => {
+			const tools = resolveTools(args)
+			if (isReadOnlyPackageStorageCall(args)) {
+				assertPackageStorageReadOnlySql((args as { query?: unknown }).query)
+				return await tools.storageSql({ ...(args as object), writable: false })
+			}
+			return await tools.storageSql(args)
+		},
 		packageStorageSet: async (args: unknown) =>
-			await resolveTools(args).storageSet!(args),
+			await resolveWriteTools(args).storageSet!(args),
 		packageStorageDelete: async (args: unknown) =>
-			await resolveTools(args).storageDelete!(args),
+			await resolveWriteTools(args).storageDelete!(args),
 		packageStorageClear: async (args: unknown) =>
-			await resolveTools(args).storageClear!(),
+			await resolveWriteTools(args).storageClear!(),
 	}
 }
 
@@ -2196,20 +2198,36 @@ export function createPackageStorageKodyTools(input: {
 export function createPackageStorageHelperPrelude() {
 	// `id` mirrors buildPackageStorageId above (covered by a unit test).
 	return `
-const __kodyPackageStorage = (packageId) => ({
-  id: 'package:' + encodeURIComponent(packageId),
-  get: async (key) => (await ${kodyCallDispatcherName}('packageStorageGet', { packageId, key })).value,
-  list: async (options = {}) => await ${kodyCallDispatcherName}('packageStorageList', { ...options, packageId }),
-  sql: async (query, params = []) =>
-    await ${kodyCallDispatcherName}('packageStorageSql', {
-      packageId,
-      query,
-      params,
-      writable: true,
-    }),
-  set: async (key, value) => await ${kodyCallDispatcherName}('packageStorageSet', { packageId, key, value }),
-  delete: async (key) => await ${kodyCallDispatcherName}('packageStorageDelete', { packageId, key }),
-  clear: async () => await ${kodyCallDispatcherName}('packageStorageClear', { packageId }),
-});
+const __kodyPackageStorage = (packageId, options = {}) =>
+  options.readOnly === true
+    ? {
+        id: 'package:' + encodeURIComponent(packageId),
+        readOnly: true,
+        get: async (key) => (await ${kodyCallDispatcherName}('packageStorageGet', { packageId, key, readOnly: true })).value,
+        list: async (listOptions = {}) => await ${kodyCallDispatcherName}('packageStorageList', { ...listOptions, packageId, readOnly: true }),
+        sql: async (query, params = []) =>
+          await ${kodyCallDispatcherName}('packageStorageSql', {
+            packageId,
+            query,
+            params,
+            writable: false,
+            readOnly: true,
+          }),
+      }
+    : {
+        id: 'package:' + encodeURIComponent(packageId),
+        get: async (key) => (await ${kodyCallDispatcherName}('packageStorageGet', { packageId, key })).value,
+        list: async (listOptions = {}) => await ${kodyCallDispatcherName}('packageStorageList', { ...listOptions, packageId }),
+        sql: async (query, params = []) =>
+          await ${kodyCallDispatcherName}('packageStorageSql', {
+            packageId,
+            query,
+            params,
+            writable: true,
+          }),
+        set: async (key, value) => await ${kodyCallDispatcherName}('packageStorageSet', { packageId, key, value }),
+        delete: async (key) => await ${kodyCallDispatcherName}('packageStorageDelete', { packageId, key }),
+        clear: async () => await ${kodyCallDispatcherName}('packageStorageClear', { packageId }),
+      };
 	`.trim()
 }

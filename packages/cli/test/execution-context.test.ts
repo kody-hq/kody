@@ -726,6 +726,83 @@ test('a run the local deadline stops reports cancelReason deadline, not a code e
 	assert.equal(result?.body.cancelReason, 'deadline')
 })
 
+test('a run past its deadline frees its slot while its executor is still draining', async () => {
+	SilentSocket.instances = []
+	const runId = 'run_draining'
+	const { signed, serverKeys } = await serverFrames([
+		welcome,
+		{
+			t: 'run.request',
+			body: {
+				runId,
+				deadline: Date.now() + 50,
+				acceptBy: Date.now() + 5_000,
+				requestedBy: { userId: 'user_requester', handle: 'requester' },
+				source: { kind: 'code', code: 'export default () => 1', sha256: 'x' },
+				params: {},
+				credentialPicks: {},
+				limits: { timeoutMs: 50, maxResultBytes: 102_400, memoryMb: 512 },
+				grantVersion: 1,
+				apiUrl: 'https://api.kody.test',
+			},
+		},
+		{ t: 'run.commit', body: { runId } },
+	])
+	ServerSocket.frames = signed
+	const abort = new AbortController()
+	const activity = { runs: 0 }
+	let started = false
+	let finishExecutor = () => {}
+	let hopSignal: AbortSignal | null = null
+	const { input } = await daemonInput({
+		serverKeys,
+		signal: abort.signal,
+		activity,
+		WebSocketImpl: ServerSocket as unknown as typeof WebSocket,
+		execute: ({ fetchFn }: { fetchFn: typeof fetch }) => {
+			started = true
+			// A leftover hop that never settles on its own.
+			void fetchFn('https://api.kody.test/v1/capability-proxy/call', {
+				method: 'POST',
+				body: '{}',
+			}).catch(() => {})
+			return new Promise((resolve) => {
+				finishExecutor = () => resolve({ isError: true, content: [] })
+			})
+		},
+		fetchFn: (async (resource: unknown, init?: RequestInit) => {
+			if (!String(resource).includes('/v1/capability-proxy/')) {
+				return Response.json({
+					ticket: 'ticket_1',
+					expiresAt: '2099-01-01T00:00:00.000Z',
+				})
+			}
+			hopSignal = init?.signal ?? null
+			return await new Promise<Response>(() => {})
+		}) as unknown as typeof fetch,
+	})
+	let sawRunning = false
+	let freedWhileDraining = false
+	const poll = setInterval(() => {
+		if (activity.runs > 0) sawRunning = true
+		if (sawRunning && started && activity.runs === 0) {
+			freedWhileDraining = true
+			finishExecutor()
+			abort.abort()
+		}
+	}, 5)
+	const giveUp = setTimeout(() => {
+		finishExecutor()
+		abort.abort()
+	}, 5_000)
+	await runDaemonConnection(input)
+	clearInterval(poll)
+	clearTimeout(giveUp)
+	assert.ok(sawRunning)
+	assert.ok(freedWhileDraining, 'the slot stayed held until hops drained')
+	assert.equal((hopSignal as AbortSignal | null)?.aborted, true)
+})
+
 test('hello tells Kody which runs this daemon still holds after a reconnect', async () => {
 	SilentSocket.instances = []
 	const { signed, serverKeys } = await serverFrames([welcome])
@@ -868,7 +945,6 @@ test('runs get the grant egress from welcome, re-applied on grant.update', async
 		serverKeys,
 		signal: abort.signal,
 		WebSocketImpl: ServerSocket as unknown as typeof WebSocket,
-		maxConcurrent: 2,
 		execute: async (run: Parameters<ContextRunExecutor>[0]) => {
 			seen.push(run.egress)
 			if (seen.length === 2) setTimeout(() => abort.abort(), 20)
@@ -996,7 +1072,7 @@ export default async function main(p) {
 	assert.equal(existsSync(join(outside, 'nope.txt')), false)
 })
 
-test('runs up to the grant-capped concurrency at once and report a timing breakdown', async () => {
+test('runs up to the grant concurrency at once and report a timing breakdown', async () => {
 	SilentSocket.instances = []
 	const now = Date.now()
 	const runRequest = (runId: string) => ({
@@ -1041,7 +1117,6 @@ test('runs up to the grant-capped concurrency at once and report a timing breakd
 		serverKeys,
 		signal: abort.signal,
 		WebSocketImpl: ServerSocket as unknown as typeof WebSocket,
-		maxConcurrent: 4,
 		execute: async (_run: Parameters<ContextRunExecutor>[0]) => {
 			inFlight += 1
 			peak = Math.max(peak, inFlight)
@@ -1464,6 +1539,68 @@ test('a daemon another daemon replaced stands down instead of flapping', async (
 	})
 	assert.equal(await runDaemon(input), 'replaced')
 	assert.equal(tickets, 1, 'no reconnect loop')
+})
+
+test('a drain waits for a run whose slot was released to report before closing', async () => {
+	SilentSocket.instances = []
+	const runId = 'run_released_drain'
+	const { signed, serverKeys } = await serverFrames([
+		welcome,
+		{
+			t: 'run.request',
+			body: {
+				runId,
+				deadline: Date.now() + 50,
+				acceptBy: Date.now() + 5_000,
+				requestedBy: { userId: 'user_requester', handle: 'requester' },
+				source: { kind: 'code', code: 'export default () => 1', sha256: 'x' },
+				params: {},
+				credentialPicks: {},
+				limits: { timeoutMs: 50, maxResultBytes: 102_400, memoryMb: 512 },
+				grantVersion: 1,
+				apiUrl: 'https://api.kody.test',
+			},
+		},
+		{ t: 'run.commit', body: { runId } },
+	])
+	ServerSocket.frames = signed
+	const drain = new AbortController()
+	const activity = { runs: 0 }
+	let finishedAt = 0
+	let finishExecutor = () => {}
+	const { input } = await daemonInput({
+		serverKeys,
+		closeSettleMs: 20,
+		drainSignal: drain.signal,
+		activity,
+		WebSocketImpl: ServerSocket as unknown as typeof WebSocket,
+		execute: () =>
+			new Promise((resolve) => {
+				finishExecutor = () => {
+					finishedAt = Date.now()
+					resolve({ isError: true, content: [] })
+				}
+			}),
+	})
+	let sawRunning = false
+	const poll = setInterval(() => {
+		if (activity.runs > 0) sawRunning = true
+		if (sawRunning && activity.runs === 0 && !drain.signal.aborted) {
+			drain.abort()
+			setTimeout(() => finishExecutor(), 100)
+		}
+	}, 5)
+	const giveUp = setTimeout(() => finishExecutor(), 5_000)
+	const closed = await runDaemonConnection(input)
+	const closedAt = Date.now()
+	clearInterval(poll)
+	clearTimeout(giveUp)
+	assert.deepEqual(closed, { code: 1000, reason: 'shutdown' })
+	assert.ok(drain.signal.aborted, 'the slot was released before the drain')
+	assert.ok(
+		finishedAt > 0 && closedAt >= finishedAt,
+		'the connection stayed open until the executor settled',
+	)
 })
 
 test('an update drain holds the connection while background commands run', async () => {

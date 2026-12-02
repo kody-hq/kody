@@ -1,3 +1,4 @@
+import { setNotificationPreferences } from '#worker/notifications/preferences.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import {
 	auditDatabaseFromEnv,
@@ -168,7 +169,7 @@ export async function requestNewsletterSignup(input: {
 			 UNION ALL
 			 SELECT 1 AS found FROM users
 			 WHERE email = ? AND deleted_at IS NULL AND deleting_at IS NULL
-				AND email_verified_at IS NOT NULL AND marketing_email_opt_in = 1
+				AND email_verified_at IS NOT NULL AND EXISTS (SELECT 1 FROM notification_preferences np WHERE np.user_id = users.stable_user_id AND np.kind = 'newsletter' AND np.channel = 'email' AND np.enabled = 1)
 			 LIMIT 1`,
 		)
 		.bind(email, email)
@@ -298,12 +299,19 @@ export async function confirmNewsletterSignup(input: {
 	// account, which is what account settings and exports read.
 	const account = await db
 		.prepare(
-			`UPDATE users SET marketing_email_opt_in = 1, marketing_email_opt_in_updated_at = ?, marketing_email_opt_in_source = 'email_link'
-			 WHERE email = ? AND deleted_at IS NULL AND deleting_at IS NULL AND email_verified_at IS NOT NULL
-			 RETURNING stable_user_id`,
+			`SELECT stable_user_id FROM users
+			 WHERE email = ? AND deleted_at IS NULL AND deleting_at IS NULL AND email_verified_at IS NOT NULL`,
 		)
-		.bind(nowIso, row.email)
+		.bind(row.email)
 		.first<{ stable_user_id: string }>()
+	if (account) {
+		await setNotificationPreferences(db, {
+			userId: account.stable_user_id,
+			changes: [{ kind: 'newsletter', channel: 'email', enabled: true }],
+			source: 'email_link',
+			now,
+		})
+	}
 	// The page already confirmed; telling subscribers never fails the confirm.
 	await recordMarketingConsentChange({
 		env: input.env,

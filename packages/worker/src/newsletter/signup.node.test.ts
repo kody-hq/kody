@@ -71,9 +71,16 @@ function setup() {
 		const id = 'a'.repeat(64)
 		sqlite
 			.prepare(
-				`INSERT INTO users (stable_user_id, personal_org_id, username, email, password_hash, email_verified_at, marketing_email_opt_in, marketing_email_opt_in_updated_at) VALUES (?, 'org-1', 'reader', ?, 'hash', '2026-11-14', ?, ?)`,
+				`INSERT INTO users (stable_user_id, personal_org_id, username, email, password_hash, email_verified_at) VALUES (?, 'org-1', 'reader', ?, 'hash', '2026-11-14')`,
 			)
-			.run(id, email, optIn, updatedAt)
+			.run(id, email)
+		if (updatedAt) {
+			sqlite
+				.prepare(
+					`INSERT INTO notification_preferences (user_id, kind, channel, enabled, source, updated_at) VALUES (?, 'newsletter', 'email', ?, 'settings', ?)`,
+				)
+				.run(id, optIn, updatedAt)
+		}
 		return id
 	}
 	const recipients = (audience: 'opted-in' | 'all-users' = 'opted-in') =>
@@ -293,7 +300,7 @@ test('confirming an address with a verified account sets consent on the account 
 	// A later explicit choice on the account wins over the old sign-up.
 	sqlite
 		.prepare(
-			`UPDATE users SET marketing_email_opt_in = 0, marketing_email_opt_in_updated_at = '2026-11-16'`,
+			`UPDATE notification_preferences SET enabled = 0, source = 'settings', updated_at = '2026-11-16' WHERE kind = 'newsletter' AND channel = 'email'`,
 		)
 		.run()
 	expect((await recipients()).users).toEqual([])

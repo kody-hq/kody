@@ -54,21 +54,19 @@ the `/mcp` endpoint (where Kody is the server) and complements MCP servers
   (`packages/worker/src/mcp-client/transport-headers.ts`); explicit
   `requestInit.headers` still win. Outbound connections prefer MCP `2026-07-28`
   (`server/discover`) and fall back to the 2025 `initialize` handshake when the
-  remote server is actually 2025-era **or** when modern negotiation reaches
-  `connected` / `discovering` but catalog never becomes `ready` (same-server
-  retry with `versionNegotiation: { mode: 'legacy' }`, no hostname allowlist).
-  Restore and reconnect drop persisted 2025 `sessionId` / `protocolVersion` /
-  `discoverResult` values and rewrite stored `client.versionNegotiation` to
-  `{ mode: 'auto' }` so a stored 2025 session or an accidental persisted
-  `legacy` mode cannot skip the modern probe or DELETE a session against a
-  modern-only server (`packages/worker/src/mcp-client/restore.ts`,
-  `packages/worker/src/mcp-client/reconnect.ts`). A successful catalog-timeout
-  fallback is remembered per server in hub DO storage when that retry reaches
-  `ready` or parks on OAuth `authenticating`, so the next restore keeps
-  `legacy`; user reconnect or replacing the server via `addServer` forgets that
-  mark and probes `auto` again. Header-mismatch, unauthenticated, and `-32022`
-  UnsupportedProtocolVersion probe outcomes are not a 2025 verdict; after OAuth
-  the hub retries `server/discover` with the token, then the same
+  remote server is actually 2025-era, when the auto-mode probe gets no answer
+  within 10 seconds, or when modern negotiation reaches `connected` /
+  `discovering` but the catalog never becomes `ready`. The hub uses a
+  same-server retry with `versionNegotiation: { mode: 'legacy' }` for the
+  timeout paths, without a hostname allowlist.
+  [Restore](../../../packages/worker/src/mcp-client/restore.ts) and
+  [reconnect](../../../packages/worker/src/mcp-client/reconnect.ts) discard
+  stale 2025 session state and default to auto negotiation. The hub remembers a
+  successful timeout fallback per server in DO storage, so the next restore can
+  keep `legacy`. User reconnect or replacing the server via `addServer` forgets
+  that mark and probes `auto` again. Header-mismatch, unauthenticated, and
+  `-32022` UnsupportedProtocolVersion probe outcomes are not a 2025 verdict;
+  after OAuth the hub retries `server/discover` with the token, then the same
   catalog-timeout legacy retry if discovery still does not finish.
 
 ## OAuth flow

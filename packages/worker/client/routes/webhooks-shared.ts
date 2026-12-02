@@ -96,6 +96,9 @@ export function webhookVerificationLabel(
 	if (!webhook.verification || webhook.verification.type === 'url-secret') {
 		return 'URL secret only'
 	}
+	if (webhook.verification.type === 'oidc-jwt') {
+		return `oidc-jwt · ${webhook.verification.issuer}`
+	}
 	return `${webhook.verification.type} · ${webhook.verification.header}`
 }
 

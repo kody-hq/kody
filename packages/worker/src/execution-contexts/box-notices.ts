@@ -12,6 +12,7 @@ import {
 	recordMisconfigurations,
 	recordOpenShell,
 } from './notices.ts'
+import { deliverRaisedMachineNotice } from './notice-delivery.ts'
 import { parseGrant, type ExecutionContextRow } from './store.ts'
 
 /** Grantees whose excess Kody tracks; larger orgs are computed on read. */
@@ -147,7 +148,9 @@ export async function refreshOpenShellNotice(
 	row: Pick<
 		ExecutionContextRow,
 		'id' | 'org_id' | 'operator_user_id' | 'grant_json' | 'revoked_at'
-	>,
+	> &
+		Partial<Pick<ExecutionContextRow, 'name'>>,
+	notify?: Env,
 ) {
 	try {
 		const on = !row.revoked_at && parseGrant(row).commands?.enabled
@@ -161,12 +164,23 @@ export async function refreshOpenShellNotice(
 					.bind(row.id)
 					.first()
 			: null
-		await recordOpenShell(db, {
+		const raised = await recordOpenShell(db, {
 			contextId: row.id,
 			orgId: row.org_id,
 			operatorId: row.operator_user_id,
 			open: Boolean(on) && !limited,
 		})
+		if (raised && notify) {
+			await settleDeliveries([
+				deliverRaisedMachineNotice(notify, {
+					kind: 'open_shell',
+					userId: row.operator_user_id,
+					contextId: row.id,
+					orgId: row.org_id,
+					machineName: row.name ?? 'A machine',
+				}),
+			])
+		}
 	} catch (error) {
 		console.error('execution-context-open-shell-notice-failed', error)
 	}
@@ -181,35 +195,83 @@ export async function refreshContextNotices(
 	db: D1Database,
 	row: ExecutionContextRow,
 	orgId: string,
-	options: { userIds?: ReadonlyArray<string> } = {},
+	options: {
+		userIds?: ReadonlyArray<string>
+		/** Bindings for Email and Browser delivery of newly raised notices. */
+		notify?: Env
+	} = {},
 ) {
+	const notify = options.notify
+	const deliveries: Array<Promise<void>> = []
 	try {
 		const box = await loadBoxAccess(db, row, orgId)
 		const userIds = options.userIds ?? (await contextGranteeIds(db, row, orgId))
 		for (const userId of userIds.slice(0, maxTrackedGrantees)) {
 			if (userId === row.operator_user_id) continue
-			await recordElevation(db, {
+			const raised = await recordElevation(db, {
 				contextId: row.id,
 				orgId,
 				userId,
 				principal: box.principal,
 				entries: await excessForUser(db, box, orgId, userId),
 			})
+			if (raised && notify) {
+				deliveries.push(
+					deliverRaisedMachineNotice(notify, {
+						kind: 'elevation',
+						userId,
+						contextId: row.id,
+						orgId,
+						machineName: row.name,
+					}),
+				)
+			}
 		}
 		if (!options.userIds && userIds.length < maxTrackedGrantees) {
 			await pruneElevations(db, { contextId: row.id, orgId, keep: userIds })
 		}
 		const owning =
 			orgId === row.org_id ? box : await loadBoxAccess(db, row, row.org_id)
-		await recordMisconfigurations(db, {
+		const misconfigured = await recordMisconfigurations(db, {
 			contextId: row.id,
 			orgId: row.org_id,
 			codes: await contextMisconfigurations(db, row, owning),
 		})
-		await refreshOpenShellNotice(db, row)
+		if (misconfigured && notify) {
+			deliveries.push(
+				deliverRaisedMachineNotice(notify, {
+					kind: 'misconfigured',
+					userId: row.operator_user_id,
+					contextId: row.id,
+					orgId: row.org_id,
+					machineName: row.name,
+				}),
+			)
+		}
+		await refreshOpenShellNotice(db, row, notify)
 		return box
 	} catch (error) {
 		console.error('execution-context-notices-refresh-failed', error)
 		return null
+	} finally {
+		await settleDeliveries(deliveries)
 	}
+}
+
+const noticeDeliveryDeadlineMs = 5_000
+
+/**
+ * Sends raised notices together and stops waiting at the deadline, so a slow
+ * mail or push provider cannot hold up the share or login that raised them.
+ */
+async function settleDeliveries(deliveries: Array<Promise<void>>) {
+	if (deliveries.length === 0) return
+	let timer: ReturnType<typeof setTimeout> | undefined
+	await Promise.race([
+		Promise.allSettled(deliveries),
+		new Promise<void>((resolve) => {
+			timer = setTimeout(resolve, noticeDeliveryDeadlineMs)
+		}),
+	])
+	clearTimeout(timer)
 }

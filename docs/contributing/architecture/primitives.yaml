@@ -616,6 +616,22 @@ primitives:
       - docs/contributing/decisions/0103-marketing-opt-in.md
       - docs/contributing/decisions/0074-org-email-address-and-per-sender-enablement.md
 
+  - id: notifications
+    group: assistant
+    name: Notification preferences and web push
+    summary:
+      Per-user, per-kind, per-channel notification preferences, the central send
+      check, and VAPID browser web push subscriptions.
+    code:
+      - packages/worker/universal/notification-catalog.ts
+      - packages/worker/src/notifications/
+      - packages/worker/src/push/
+      - packages/worker/client/browser-push.ts
+      - packages/worker/public/push-sw.js
+    docs:
+      - docs/contributing/architecture/notifications.md
+    adrs: []
+
   - id: webhooks
     group: assistant
     name: Inbound webhooks

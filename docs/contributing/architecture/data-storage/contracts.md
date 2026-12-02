@@ -529,8 +529,13 @@ Current retention policies:
   machine and send ledger keyed by `stable_user_id`. `ever_activated` and
   `cooling_terminal` are sticky. Deleted and exported with the account. Durable
   until deletion; no TTL.
-- `user_tips_email_opt_outs`: Kody tips opt-out stamp keyed by `stable_user_id`.
-  Deleted and exported with the account. Durable until deletion; no TTL.
+- `notification_preferences`: per person, per notification kind, per channel
+  choice keyed by `stable_user_id`. Missing rows mean the catalog default;
+  locked cells are never stored. Deleted and exported with the account. Durable
+  until deletion; no TTL.
+- `browser_push_subscriptions`: one web push subscription per browser profile
+  keyed by `stable_user_id`, with a per-device enabled flag. Push services
+  answering 404 or 410 delete the row. Deleted and exported with the account.
 - `durable_object_duration_daily`: per-user, per-DO-class, per-UTC-day
   Cloudflare-measured active milliseconds (absolute; the hourly attribution lane
   rewrites yesterday and today). Deleted and exported with the account.

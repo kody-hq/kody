@@ -5733,7 +5733,7 @@ export const capabilityManifest = {
 							},
 							"includeSignature": {
 								"default": false,
-								"description": "Also list webhooks that declare an HMAC signature scheme. Totals always count them.",
+								"description": "Also list webhooks that declare an HMAC or oidc-jwt signature scheme. Totals always count them.",
 								"type": "boolean"
 							}
 						},
@@ -5780,6 +5780,11 @@ export const capabilityManifest = {
 										"minimum": 0,
 										"maximum": 9007199254740991
 									},
+									"oidc_jwt": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
 									"undeclared": {
 										"type": "integer",
 										"minimum": 0,
@@ -5805,6 +5810,7 @@ export const capabilityManifest = {
 									"implicit_url_secret",
 									"url_secret",
 									"signature",
+									"oidc_jwt",
 									"undeclared",
 									"manifest_unavailable",
 									"implicitUrlSecretOwners",
@@ -5850,6 +5856,7 @@ export const capabilityManifest = {
 												"implicit_url_secret",
 												"url_secret",
 												"signature",
+												"oidc_jwt",
 												"undeclared",
 												"manifest_unavailable"
 											]
@@ -5927,8 +5934,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminWebhookVerificationScanInput = {\n\t/** ISO 8601 lower bound for counting successful deliveries. Defaults to 30 days ago (RunLog retention). */\n\tsince?: string\n\t/** Also scan disabled (but undeleted) webhook URLs. Ingress 404s them until re-enabled. */\n\tincludeDisabled?: boolean\n\t/** Also list webhooks that declare an HMAC signature scheme. Totals always count them. */\n\tincludeSignature?: boolean\n}",
-					"outputTypeDefinition": "type AdminWebhookVerificationScanOutput = {\n\tsince: string\n\tendpointsScanned: number\n\t/** Owners whose RunLog could not be read. */\n\townersFailed: Array<string>\n\t/** True when a RunLog page cap cut an owner delivery count short. */\n\ttruncated: boolean\n\ttotals: {\n\timplicit_url_secret: number\n\turl_secret: number\n\tsignature: number\n\tundeclared: number\n\tmanifest_unavailable: number\n\timplicitUrlSecretOwners: number\n\timplicitUrlSecretDelivered: number\n}\n\tendpoints: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\tpackageKodyId: string | null\n\twebhookName: string\n\tenabled: boolean\n\tstatus: \"implicit_url_secret\" | \"url_secret\" | \"signature\" | \"undeclared\" | \"manifest_unavailable\"\n\tverification: {\n\ttype: string\n\theader: string | null\n\tsecretName: string | null\n} | null\n\t/** Successful deliveries since `since`. */\n\tdelivered: number\n\tlastDeliveredAt: string | null\n}>\n}"
+					"inputTypeDefinition": "type AdminWebhookVerificationScanInput = {\n\t/** ISO 8601 lower bound for counting successful deliveries. Defaults to 30 days ago (RunLog retention). */\n\tsince?: string\n\t/** Also scan disabled (but undeleted) webhook URLs. Ingress 404s them until re-enabled. */\n\tincludeDisabled?: boolean\n\t/** Also list webhooks that declare an HMAC or oidc-jwt signature scheme. Totals always count them. */\n\tincludeSignature?: boolean\n}",
+					"outputTypeDefinition": "type AdminWebhookVerificationScanOutput = {\n\tsince: string\n\tendpointsScanned: number\n\t/** Owners whose RunLog could not be read. */\n\townersFailed: Array<string>\n\t/** True when a RunLog page cap cut an owner delivery count short. */\n\ttruncated: boolean\n\ttotals: {\n\timplicit_url_secret: number\n\turl_secret: number\n\tsignature: number\n\toidc_jwt: number\n\tundeclared: number\n\tmanifest_unavailable: number\n\timplicitUrlSecretOwners: number\n\timplicitUrlSecretDelivered: number\n}\n\tendpoints: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\tpackageKodyId: string | null\n\twebhookName: string\n\tenabled: boolean\n\tstatus: \"implicit_url_secret\" | \"url_secret\" | \"signature\" | \"oidc_jwt\" | \"undeclared\" | \"manifest_unavailable\"\n\tverification: {\n\ttype: string\n\theader: string | null\n\tsecretName: string | null\n} | null\n\t/** Successful deliveries since `since`. */\n\tdelivered: number\n\tlastDeliveredAt: string | null\n}>\n}"
 				},
 				{
 					"name": "adminUserCreate",
@@ -24306,6 +24313,138 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminOrgSeatQuantityReportOutput = {\n\tsyncs: {\n\tsince: string\n\tevents: number\n\torgs: number\n\tchanges: Array<{\n\tpreviousQuantity: number\n\tnextQuantity: number\n\torgs: number\n}>\n}\n\tstripe?: {\n\tchecked: number\n\tmatching: number\n\tmismatched: number\n\tskipped: number\n\tmismatches: Array<{\n\tstripeQuantity: number\n\tliveSeats: number\n\torgs: number\n}>\n\tnextOffset: number | null\n}\n}"
 				},
 				{
+					"name": "adminRecapRollupReport",
+					"domain": "admin",
+					"description": "Read aggregate recap rollup coverage (row, person, org, and month counts by source, plus NULL counts per field) to verify the recap backfill. Counts only, no ids or names. Read-only.",
+					"keywords": [
+						"admin",
+						"recap",
+						"rollup",
+						"wrapped",
+						"backfill",
+						"report"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"rows": {
+								"type": "integer",
+								"minimum": -9007199254740991,
+								"maximum": 9007199254740991
+							},
+							"users": {
+								"type": "integer",
+								"minimum": -9007199254740991,
+								"maximum": 9007199254740991
+							},
+							"orgs": {
+								"type": "integer",
+								"minimum": -9007199254740991,
+								"maximum": 9007199254740991
+							},
+							"months": {
+								"type": "integer",
+								"minimum": -9007199254740991,
+								"maximum": 9007199254740991
+							},
+							"firstMonth": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"lastMonth": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"bySource": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"source": {
+											"type": "string"
+										},
+										"rows": {
+											"type": "integer",
+											"minimum": -9007199254740991,
+											"maximum": 9007199254740991
+										},
+										"users": {
+											"type": "integer",
+											"minimum": -9007199254740991,
+											"maximum": 9007199254740991
+										},
+										"orgs": {
+											"type": "integer",
+											"minimum": -9007199254740991,
+											"maximum": 9007199254740991
+										}
+									},
+									"required": [
+										"source",
+										"rows",
+										"users",
+										"orgs"
+									],
+									"additionalProperties": false
+								}
+							},
+							"emptyFields": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"field": {
+											"type": "string"
+										},
+										"nullRows": {
+											"type": "integer",
+											"minimum": -9007199254740991,
+											"maximum": 9007199254740991
+										}
+									},
+									"required": [
+										"field",
+										"nullRows"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"rows",
+							"users",
+							"orgs",
+							"months",
+							"firstMonth",
+							"lastMonth",
+							"bySource",
+							"emptyFields"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminRecapRollupReportInput = Record<string, never>",
+					"outputTypeDefinition": "type AdminRecapRollupReportOutput = {\n\trows: number\n\tusers: number\n\torgs: number\n\tmonths: number\n\tfirstMonth: string | null\n\tlastMonth: string | null\n\tbySource: Array<{\n\tsource: string\n\trows: number\n\tusers: number\n\torgs: number\n}>\n\temptyFields: Array<{\n\tfield: string\n\tnullRows: number\n}>\n}"
+				},
+				{
 					"name": "adminOrgLimitOverridesSet",
 					"domain": "admin",
 					"description": "Set, change, or remove admin limit overrides on any org (daily, weekly, and monthly caps). An override only raises: the enforced limit is the larger of the plan limit and the override. Takes effect on the next counted check. Credits and billing are unchanged. Every change writes an org audit event with the admin, old and new values, and the reason.",
@@ -25127,6 +25266,10 @@ export const capabilityManifest = {
 														},
 														"hypothesis": {
 															"type": "string"
+														},
+														"target": {
+															"type": "number",
+															"minimum": 0
 														}
 													},
 													"required": [
@@ -25642,7 +25785,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminFeatureFlagListInput = Record<string, never>",
-					"outputTypeDefinition": "type AdminFeatureFlagListOutput = {\n\tflags: Array<{\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\" | \"search_followup_entity_lookup\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n\tsuccessMetricNotice?: string\n}>\n}"
+					"outputTypeDefinition": "type AdminFeatureFlagListOutput = {\n\tflags: Array<{\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\" | \"search_followup_entity_lookup\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n\ttarget?: number\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n\tsuccessMetricNotice?: string\n}>\n}"
 				},
 				{
 					"name": "adminFeatureFlagSet",
@@ -25794,6 +25937,10 @@ export const capabilityManifest = {
 													},
 													"hypothesis": {
 														"type": "string"
+													},
+													"target": {
+														"type": "number",
+														"minimum": 0
 													}
 												},
 												"required": [
@@ -26305,7 +26452,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminFeatureFlagSetInput = {\n\t/** Feature flag key from the code registry. */\n\tkey: string\n\t/** Whether the flag is globally enabled. */\n\tenabled: boolean\n\t/** Optional 0–100 percentage rollout when enabled. Null or omitted means 100% of users once enabled. */\n\trolloutPercent?: number | null\n\t/** Who the flag may turn on for after global/rollout evaluation. `everyone` (default) is unrestricted. `experiments_opt_in` limits to users who opted in at /account/experiments. Per-user overrides still win. Omit to leave the stored audience unchanged. */\n\taudience?: \"everyone\" | \"experiments_opt_in\"\n\t/** Optional operator note stored with the global flag state. */\n\tnote?: string\n}",
-					"outputTypeDefinition": "type AdminFeatureFlagSetOutput = {\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\" | \"search_followup_entity_lookup\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}\n}"
+					"outputTypeDefinition": "type AdminFeatureFlagSetOutput = {\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\" | \"search_followup_entity_lookup\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n\ttarget?: number\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}\n}"
 				},
 				{
 					"name": "adminFeatureFlagOverride",
@@ -26443,6 +26590,10 @@ export const capabilityManifest = {
 													},
 													"hypothesis": {
 														"type": "string"
+													},
+													"target": {
+														"type": "number",
+														"minimum": 0
 													}
 												},
 												"required": [
@@ -26958,7 +27109,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminFeatureFlagOverrideInput = {\n\t/** Feature flag key from the code registry. */\n\tkey: string\n\t/** Stable users.stable_user_id. */\n\tstableUserId?: string\n\t/** Username for the override target when stableUserId is omitted. */\n\tusername?: string\n\t/** Override enabled state. Required unless clear is true. */\n\tenabled?: boolean\n\t/** When true, remove the per-user override instead of setting it. */\n\tclear?: boolean\n}",
-					"outputTypeDefinition": "type AdminFeatureFlagOverrideOutput = {\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\" | \"search_followup_entity_lookup\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}\n\tcleared: boolean\n}"
+					"outputTypeDefinition": "type AdminFeatureFlagOverrideOutput = {\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\" | \"search_followup_entity_lookup\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n\ttarget?: number\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}\n\tcleared: boolean\n}"
 				},
 				{
 					"name": "adminFeatureFlagOrgOverride",
@@ -27102,6 +27253,10 @@ export const capabilityManifest = {
 													},
 													"hypothesis": {
 														"type": "string"
+													},
+													"target": {
+														"type": "number",
+														"minimum": 0
 													}
 												},
 												"required": [
@@ -27617,7 +27772,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminFeatureFlagOrgOverrideInput = {\n\t/** Feature flag key from the code registry. */\n\tkey: string\n\t/** Stable organization id (orgs.id) for the org row. */\n\torgId?: string\n\t/** Org slug / handle, with or without \"@\" (for example \"@kody\"), when orgId is omitted. */\n\torg?: string\n\t/** Org row enabled state. Required unless clear is true. */\n\tenabled?: boolean\n\t/** Operator note for why the org row exists. */\n\tnote?: string\n\t/** When true, remove the org row instead of setting it. */\n\tclear?: boolean\n}",
-					"outputTypeDefinition": "type AdminFeatureFlagOrgOverrideOutput = {\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\" | \"search_followup_entity_lookup\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}\n\tcleared: boolean\n}"
+					"outputTypeDefinition": "type AdminFeatureFlagOrgOverrideOutput = {\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\" | \"search_followup_entity_lookup\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n\ttarget?: number\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}\n\tcleared: boolean\n}"
 				},
 				{
 					"name": "adminFeatureFlagRepoOverride",
@@ -28055,6 +28210,10 @@ export const capabilityManifest = {
 															},
 															"hypothesis": {
 																"type": "string"
+															},
+															"target": {
+																"type": "number",
+																"minimum": 0
 															}
 														},
 														"required": [
@@ -28575,7 +28734,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminFeatureFlagDeleteStaleInput = {\n\t/** Stale feature flag key (listed with stale: true by adminFeatureFlagList). Registry keys are refused. */\n\tkey: string\n\t/** When true, report the rows that would be deleted and keep them. */\n\tdryRun?: boolean\n}",
-					"outputTypeDefinition": "type AdminFeatureFlagDeleteStaleOutput = {\n\tkey: string\n\tdryRun: boolean\n\t/** Rows removed per table, or the rows that would be removed on a dry run. */\n\tdeleted: {\n\tglobal: number\n\tuserOverrides: number\n\torgOverrides: number\n\trepoOverrides: number\n}\n\t/** The flag as adminFeatureFlagList showed it before the delete (global row, user and org overrides). */\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\" | \"search_followup_entity_lookup\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n} | null\n}"
+					"outputTypeDefinition": "type AdminFeatureFlagDeleteStaleOutput = {\n\tkey: string\n\tdryRun: boolean\n\t/** Rows removed per table, or the rows that would be removed on a dry run. */\n\tdeleted: {\n\tglobal: number\n\tuserOverrides: number\n\torgOverrides: number\n\trepoOverrides: number\n}\n\t/** The flag as adminFeatureFlagList showed it before the delete (global row, user and org overrides). */\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\" | \"search_followup_entity_lookup\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n\ttarget?: number\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n} | null\n}"
 				},
 				{
 					"name": "adminRepoPushQueueCost",
@@ -39433,7 +39592,7 @@ export const capabilityManifest = {
 				{
 					"name": "executionContextUpdate",
 					"domain": "executionContexts",
-					"description": "Rename an execution context or change its grant (files, egress, Kody API runtime allowlist, limits), or turn host commands off (`grant.commands.enabled: false`; turning them on happens only on the machine). Every run on a context uses its requester's credentials exactly as in Kody cloud (requests leave from Kody cloud, so values never reach the machine). Needs Contribute or Manage on it.",
+					"description": "Rename an execution context or change its grant (files, egress, Kody API runtime allowlist, limits), or turn host commands off (`grant.commands.enabled: false`; turning them on happens only on the machine). Every run on a context uses its requester's credentials exactly as in Kody cloud (requests leave from Kody cloud, so values never reach the machine). Needs Contribute or Manage on it; changing `limits.maxConcurrent` needs Manage.",
 					"keywords": [
 						"execution context",
 						"grant",
@@ -40631,7 +40790,7 @@ export const capabilityManifest = {
 				{
 					"name": "executionContextDaemonConfig",
 					"domain": "executionContexts",
-					"description": "Change daemon config remotely: max_concurrent caps runs at once (a server limit, works while offline; the daemon uses the lower of it and its local setting) and auto_update turns automatic CLI updates on or off (needs the daemon online). Host folders and turning host commands on stay machine-side. Omit both to read the current values. Needs the operator or Manage on it.",
+					"description": "Change daemon config remotely: max_concurrent sets how many runs the daemon takes at once (stored by Kody, works while offline; a running daemon applies it live with no restart and runs in flight keep running) and auto_update turns automatic CLI updates on or off (needs the daemon online). Host folders and turning host commands on stay machine-side. Omit both to read the current values. Needs the operator or Manage on it.",
 					"keywords": [
 						"execution context",
 						"daemon",
@@ -52491,6 +52650,51 @@ export const capabilityManifest = {
 													"empty"
 												]
 											},
+											"hybridTopGap": {
+												"description": "Hybrid top-1/top-2 `final` gap on the necessity view. Omitted under two candidates.",
+												"type": [
+													"number",
+													"null"
+												]
+											},
+											"necessityReason": {
+												"description": "Why necessity sent the pool to Jev. Present when Jev ran.",
+												"type": "string",
+												"enum": [
+													"large-pool",
+													"tight-gap",
+													"mixed-kinds",
+													"parent-export-clash"
+												]
+											},
+											"items": {
+												"description": "Per-item Jev answers for the kept page (up to the requested limit) in Jev order, before provider collapse and trimming. `exactMatch` is the Jev threshold judgment; a returned mark also needs the flag and query-word coverage. Entity kind and numbers only.",
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"type": {
+															"type": "string"
+														},
+														"score": {
+															"type": "number"
+														},
+														"confidence": {
+															"type": "number"
+														},
+														"exactMatch": {
+															"type": "boolean"
+														}
+													},
+													"required": [
+														"type",
+														"score",
+														"confidence",
+														"exactMatch"
+													],
+													"additionalProperties": false
+												}
+											},
 											"errorReason": {
 												"description": "Short reason when outcome is fallback-error (gateway auth/credits, incomplete Score answers). Omitted otherwise.",
 												"type": "string",
@@ -52601,7 +52805,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type SearchInput = {\n\t/** Natural language description, or a scoped `@owner/leaf` name, current-origin account package URL, owner-matching hosted package URL, or an exact saved-package UUID (`package_id`) when the name is not known. Optional when \"domain\" is provided. */\n\tquery?: string\n\t/** Optional capability domain id (for example \"email\" or \"mcp:linear\"). With \"query\", ranks only that domain's capabilities; without \"query\", lists the domain's capabilities. */\n\tdomain?: string\n\t/** Max number of ranked results to return. Defaults to 15. */\n\tlimit?: number\n\t/** Optional short conversation identifier. Ties related calls together. If you already have a `conversationId` from an earlier response in the same conversation, pass it back unchanged. Otherwise omit this field to receive a server-generated ID, then reuse the returned `conversationId` on subsequent calls - this enables optimizations like reduced response size. Do not invent your own `conversationId`. */\n\tconversationId?: string\n\t/** Optional short, structured task context for memory retrieval. Keep it brief and factual rather than hidden reasoning. If durable memory may need to be written or deleted, agents should later run `metaMemoryVerify` before mutating memory. */\n\tmemoryContext?: {\n\t/** Optional task or goal summary for future memory retrieval. */\n\ttask?: string\n\t/** Optional task or goal summary for future memory retrieval. */\n\tquery?: string\n\t/** Optional short phrases that identify important entities, constraints, or references for future memory retrieval. */\n\tentities?: Array<string>\n\t/** Optional short phrases that identify important entities, constraints, or references for future memory retrieval. */\n\tconstraints?: Array<string>\n}\n\t/** Include hidden packages in search results (hidden packages are excluded by default). */\n\tincludeHiddenPackages?: boolean\n}",
-					"outputTypeDefinition": "type SearchOutput = {\n\tconversationId: string\n\tmatches: Array<unknown>\n\toffline: boolean\n\twarnings: Array<string>\n\t/** Execution-context notices that are new or changed since you last saw them (same shape as execute `notices`). */\n\tnotices?: Array<unknown>\n\tguidance?: string\n\t/** With search-confident-match-detail on: entity refs Jev judged very likely exactly what was searched for. Open one with the entity argument of the MCP search tool, search({ entity: ref }), for its full detail. */\n\texactMatchEntities?: Array<string>\n\tmemories?: {\n\tsurfaced: Array<unknown>\n\tsuppressedCount: number\n\tretrievalQuery: string\n}\n\t/** List-mode ranked search telemetry. Omitted when Jev never ran (entity-style short circuits, domain overview, domain browse, exact package identity). */\n\ttelemetry?: {\n\t/** Jev Score rerank stage for list-mode ranked search. Present when the ranked path ran or skipped the stage. Omitted for domain overview, domain browse, empty discovery, and exact-package identity. */\n\tjevRerank: {\n\tenabled: boolean\n\toutcome: \"applied\" | \"fallback-error\" | \"fallback-timeout\" | \"fallback-low-confidence\" | \"fallback-empty-after-drop\" | \"skipped-offline\" | \"skipped-no-ai\" | \"skipped-plan\" | \"skipped-small-pool\" | \"skipped-clear-winner\" | \"skipped-empty\"\n\tcandidatesBefore: number\n\tcandidatesAfter: number\n\tdroppedCount: number\n\tmeanConfidence: number | null\n\ttop1Type: string | null\n\t/** Adaptive keep path after Jev Score (`kept-high` | `kept-lowered` | `kept-identity` | `empty`). Present when Score ran and mean confidence cleared the floor. `kept-identity` keeps package name, kody id, or leaf hits when every Score misses the floors. */\n\tkeepPath?: \"kept-high\" | \"kept-lowered\" | \"kept-identity\" | \"empty\"\n\t/** Short reason when outcome is fallback-error (gateway auth/credits, incomplete Score answers). Omitted otherwise. */\n\terrorReason?: string\n\t/** Workers AI model when the Jev stage ran or attempted. Omitted when the flag is off. */\n\tmodel?: \"typesafe/jev\"\n\t/** Number of Score AI.run calls (one per question batch). Present with model. */\n\taiCallCount?: number\n\t/** Summed Workers AI / Gateway token usage across Score batches. Nulls when the binding omitted usage. */\n\tusage?: {\n\tinputTokens: number | null\n\toutputTokens: number | null\n}\n}\n}\n\t/** Exclusive Jev rerank wall time in milliseconds when the ranked path computed the stage. */\n\tphaseTimings?: {\n\tjevRerankMs?: number\n}\n\t/** Request-scoped phase timings. Same shape as execute serverTiming. Not stored. Includes jevRerank when the Jev stage ran on the ranked path. */\n\tserverTiming?: Array<{\n\tname: string\n\tdurationMs: number\n}>\n}"
+					"outputTypeDefinition": "type SearchOutput = {\n\tconversationId: string\n\tmatches: Array<unknown>\n\toffline: boolean\n\twarnings: Array<string>\n\t/** Execution-context notices that are new or changed since you last saw them (same shape as execute `notices`). */\n\tnotices?: Array<unknown>\n\tguidance?: string\n\t/** With search-confident-match-detail on: entity refs Jev judged very likely exactly what was searched for. Open one with the entity argument of the MCP search tool, search({ entity: ref }), for its full detail. */\n\texactMatchEntities?: Array<string>\n\tmemories?: {\n\tsurfaced: Array<unknown>\n\tsuppressedCount: number\n\tretrievalQuery: string\n}\n\t/** List-mode ranked search telemetry. Omitted when Jev never ran (entity-style short circuits, domain overview, domain browse, exact package identity). */\n\ttelemetry?: {\n\t/** Jev Score rerank stage for list-mode ranked search. Present when the ranked path ran or skipped the stage. Omitted for domain overview, domain browse, empty discovery, and exact-package identity. */\n\tjevRerank: {\n\tenabled: boolean\n\toutcome: \"applied\" | \"fallback-error\" | \"fallback-timeout\" | \"fallback-low-confidence\" | \"fallback-empty-after-drop\" | \"skipped-offline\" | \"skipped-no-ai\" | \"skipped-plan\" | \"skipped-small-pool\" | \"skipped-clear-winner\" | \"skipped-empty\"\n\tcandidatesBefore: number\n\tcandidatesAfter: number\n\tdroppedCount: number\n\tmeanConfidence: number | null\n\ttop1Type: string | null\n\t/** Adaptive keep path after Jev Score (`kept-high` | `kept-lowered` | `kept-identity` | `empty`). Present when Score ran and mean confidence cleared the floor. `kept-identity` keeps package name, kody id, or leaf hits when every Score misses the floors. */\n\tkeepPath?: \"kept-high\" | \"kept-lowered\" | \"kept-identity\" | \"empty\"\n\t/** Hybrid top-1/top-2 `final` gap on the necessity view. Omitted under two candidates. */\n\thybridTopGap?: number | null\n\t/** Why necessity sent the pool to Jev. Present when Jev ran. */\n\tnecessityReason?: \"large-pool\" | \"tight-gap\" | \"mixed-kinds\" | \"parent-export-clash\"\n\t/** Per-item Jev answers for the kept page (up to the requested limit) in Jev order, before provider collapse and trimming. `exactMatch` is the Jev threshold judgment; a returned mark also needs the flag and query-word coverage. Entity kind and numbers only. */\n\titems?: Array<{\n\ttype: string\n\tscore: number\n\tconfidence: number\n\texactMatch: boolean\n}>\n\t/** Short reason when outcome is fallback-error (gateway auth/credits, incomplete Score answers). Omitted otherwise. */\n\terrorReason?: string\n\t/** Workers AI model when the Jev stage ran or attempted. Omitted when the flag is off. */\n\tmodel?: \"typesafe/jev\"\n\t/** Number of Score AI.run calls (one per question batch). Present with model. */\n\taiCallCount?: number\n\t/** Summed Workers AI / Gateway token usage across Score batches. Nulls when the binding omitted usage. */\n\tusage?: {\n\tinputTokens: number | null\n\toutputTokens: number | null\n}\n}\n}\n\t/** Exclusive Jev rerank wall time in milliseconds when the ranked path computed the stage. */\n\tphaseTimings?: {\n\tjevRerankMs?: number\n}\n\t/** Request-scoped phase timings. Same shape as execute serverTiming. Not stored. Includes jevRerank when the Jev stage ran on the ranked path. */\n\tserverTiming?: Array<{\n\tname: string\n\tdurationMs: number\n}>\n}"
 				},
 				{
 					"name": "execute",
@@ -60665,10 +60869,18 @@ export const capabilityManifest = {
 																"type": "string",
 																"enum": [
 																	"packageStorage",
+																	"readOnlyPackageStorage",
 																	"storageQuery",
 																	"storageExport",
 																	"kodyBracket",
 																	"bracketKey"
+																]
+															},
+															"access": {
+																"type": "string",
+																"enum": [
+																	"read",
+																	"write"
 																]
 															},
 															"snippet": {
@@ -60680,6 +60892,7 @@ export const capabilityManifest = {
 															"line",
 															"column",
 															"pattern",
+															"access",
 															"snippet"
 														],
 														"additionalProperties": false
@@ -60892,7 +61105,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type PackageUpdateInput = {\n\t/** Saved package id. */\n\tpackage_id: string\n\tchanges: {\n\t/** When true, hide the package from ranked search discovery by default. */\n\thidden?: boolean\n\t/** When true, protect the default branch and route changes through merge requests. Agents need package:publish to lock. Only the owner can unlock on the website. */\n\tlocked?: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Before setting public, review the package for overly personal content (package_authoring visibility). If anything looks personal, stop, tell the user, suggest generalizing, and wait for explicit go-ahead. Private is owner-only. Changing to private unlists the catalog entry; existing forks keep their copies. Independent of internet_visible. */\n\tvisibility?: \"public\" | \"private\"\n\t/** Internet-visible app serving. Independent of visibility/forkable. Setting true makes the package internet-visible right away when either (1) self-publish applies (the resolved capability set is empty, nothing in the dependency tree declares a credential or another capability, a security audit with verdict pass is recorded for the current published commit + fingerprint, and the caller may package:publish), or (2) the owner already approved the current capability set (matching pin) — then went_public is approved without another Approve click. An unpublished package is refused with an error: publish it first. Otherwise agents cannot approve the capability set: it returns an approval_url for the owner website and self_publish_blocker (or self_publish_error when applying a matching pin failed) says why. When the published version has no security audit, it also returns security_audit: run that audit and record it with packageSecurityAuditRecord using security_audit.args. Recording an audit whose computed verdict is pass re-evaluates the pending request and self-publishes when everything else allows it; otherwise hand the owner approval_url. Calling this again with internet_visible true also re-evaluates. Setting false turns off public app serving (requires confirm_name). */\n\tinternet_visible?: boolean\n}\n\t/** Required when changes.visibility is private or changes.internet_visible is false. Must equal the package slug (URL name). Confirm with the user first. */\n\tconfirm_name?: string\n}",
-					"outputTypeDefinition": "type PackageUpdateOutput = {\n\tok: true\n\tpackage: {\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). Kept as a compatibility alias; prefer `slug` or `name`. */\n\tkody_id: string\n\t/** Package name leaf (the path segment after the scope). Same value as `kody_id`. */\n\tslug: string\n\tname: string\n\tdescription: string\n\ttags: Array<string>\n\thas_app: boolean\n\thidden: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Private is owner-only. Independent of internet_visible. */\n\tvisibility: \"public\" | \"private\"\n\t/** When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false. */\n\tinternet_visible: boolean\n\t/** When set, the default branch is protected. Push a topic branch and open a merge request for the owner to merge on the website. Agents need package:publish to lock via packageUpdate (`changes.locked: true`). Unlocking is website-only. Do not abbreviate commit values. */\n\tlocked_at: string | null\n\tsource_id: string\n\tcreated_at: string\n\tupdated_at: string\n}\n\t/** Present when internet_visible was requested and is waiting on owner Approve (went_public). One Approve on that page records the capability set and turns internet-visible on. */\n\tapproval_url?: string\n\t/** True when other package changes applied but internet-visible is waiting on owner Approve. */\n\tinternet_visible_pending?: boolean\n\t/** Present when internet-visible is pending and the published version has no security audit. Do this before handing the owner approval_url: audit, then record with packageSecurityAuditRecord. */\n\tsecurity_audit?: {\n\tnext_step: string\n\toperation: \"packageSecurityAuditRecord\"\n\thttp_route: string\n\t/** Exact values for packageSecurityAuditRecord. Add summary, criteria (a grade for every rubric criterion in audit_prompt), and optional metadata; the server computes the verdict. */\n\targs: {\n\tpackage_id: string\n\tpublished_commit: string\n\tfingerprint: string\n}\n\t/** What to review and how to record it, as the owner would ask. */\n\taudit_prompt: string\n}\n\t/** Present when internet_visible was turned on without owner Approve because the package declares no credential or capability. The package cannot use any credential while public this way. */\n\tself_published?: true\n\t/** Why internet_visible waits on owner Approve instead of self-publishing: the capability set has credentials or storage to approve, a package in the tree is unpublished, a dependency republished since this package's publish (stale_dependencies: publish this package again), the tree declares credentials, the tree declares other capabilities, the current published commit + fingerprint has no security audit (not_audited) or one whose computed verdict is fix_first or do_not_approve (audit_not_passed), or the caller may not publish this package. For not_audited: audit, record graded criteria that compute verdict pass with packageSecurityAuditRecord; that re-evaluates the pending request. */\n\tself_publish_blocker?: \"unpublished\" | \"stale_dependencies\" | \"declares_credentials\" | \"declares_capabilities\" | \"not_audited\" | \"audit_not_passed\" | \"not_permitted\"\n\t/** Structured reasons for self_publish_blocker: which capability (storage, mounts, jobs, webhooks, credentials, etc.), and for text-detected storage which file and line matched. */\n\tself_publish_blocker_reasons?: Array<{\n\tkind: \"unpublished\"\n\tsourceId: string\n} | {\n\tkind: \"stale_dependencies\"\n\tsourceId: string\n\tpinnedCommit: string\n\tlivePublishedCommit: string | null\n} | {\n\tkind: \"credential_entry\"\n\tcredentialId?: string\n\tname?: string\n\tvia: Array<string>\n} | {\n\tkind: \"storage_entry\"\n\tstorageId: string\n\tvia: Array<string>\n\tassumed?: true\n\tmatches?: Array<{\n\tpath: string\n\tline: number\n\tcolumn: number\n\tpattern: \"packageStorage\" | \"storageQuery\" | \"storageExport\" | \"kodyBracket\" | \"bracketKey\"\n\tsnippet: string\n}>\n} | {\n\tkind: \"realtime_entry\"\n\tanonymousRealtime: \"receive\" | \"two-way\"\n} | {\n\tkind: \"manifest_field\"\n\tfield: \"secretMounts\" | \"secretProvider\" | \"subscriptions\" | \"emits\" | \"jobs\" | \"webhooks\"\n\tsourceId: string\n} | {\n\tkind: \"credential_needs\"\n\tsourceId: string\n\tneedCount: number\n\texecutorNeedCount?: number\n} | {\n\tkind: \"not_audited\"\n} | {\n\tkind: \"audit_not_passed\"\n\tverdict: \"fix_first\" | \"do_not_approve\"\n} | {\n\tkind: \"not_permitted\"\n}>\n\t/** Readable one-or-two sentence explanation of self_publish_blocker, including the approval URL when present. */\n\tself_publish_blocker_message?: string\n\t/** Present when self-publish applied but its approval failed; internet_visible waits on owner Approve at approval_url instead. */\n\tself_publish_error?: string\n\t/** Present when this call locks the package. Reports the protected-main migration result and merge request when pending commits were found. */\n\tprotected_main_migration?: {\n\toutcome: string\n\tdefault_branch?: string\n\tdefault_branch_head?: string | null\n\tpending_branch?: string\n\tpending_commit?: string\n\trequest_id?: string\n\trequest_url?: string\n\tbackup_key?: string\n\ttokens_checked?: number\n\ttokens_revoked?: number\n\ttokens_would_revoke?: number\n\terror?: string\n}\n}"
+					"outputTypeDefinition": "type PackageUpdateOutput = {\n\tok: true\n\tpackage: {\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). Kept as a compatibility alias; prefer `slug` or `name`. */\n\tkody_id: string\n\t/** Package name leaf (the path segment after the scope). Same value as `kody_id`. */\n\tslug: string\n\tname: string\n\tdescription: string\n\ttags: Array<string>\n\thas_app: boolean\n\thidden: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Private is owner-only. Independent of internet_visible. */\n\tvisibility: \"public\" | \"private\"\n\t/** When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false. */\n\tinternet_visible: boolean\n\t/** When set, the default branch is protected. Push a topic branch and open a merge request for the owner to merge on the website. Agents need package:publish to lock via packageUpdate (`changes.locked: true`). Unlocking is website-only. Do not abbreviate commit values. */\n\tlocked_at: string | null\n\tsource_id: string\n\tcreated_at: string\n\tupdated_at: string\n}\n\t/** Present when internet_visible was requested and is waiting on owner Approve (went_public). One Approve on that page records the capability set and turns internet-visible on. */\n\tapproval_url?: string\n\t/** True when other package changes applied but internet-visible is waiting on owner Approve. */\n\tinternet_visible_pending?: boolean\n\t/** Present when internet-visible is pending and the published version has no security audit. Do this before handing the owner approval_url: audit, then record with packageSecurityAuditRecord. */\n\tsecurity_audit?: {\n\tnext_step: string\n\toperation: \"packageSecurityAuditRecord\"\n\thttp_route: string\n\t/** Exact values for packageSecurityAuditRecord. Add summary, criteria (a grade for every rubric criterion in audit_prompt), and optional metadata; the server computes the verdict. */\n\targs: {\n\tpackage_id: string\n\tpublished_commit: string\n\tfingerprint: string\n}\n\t/** What to review and how to record it, as the owner would ask. */\n\taudit_prompt: string\n}\n\t/** Present when internet_visible was turned on without owner Approve because the package declares no credential or capability. The package cannot use any credential while public this way. */\n\tself_published?: true\n\t/** Why internet_visible waits on owner Approve instead of self-publishing: the capability set has credentials or storage to approve, a package in the tree is unpublished, a dependency republished since this package's publish (stale_dependencies: publish this package again), the tree declares credentials, the tree declares other capabilities, the current published commit + fingerprint has no security audit (not_audited) or one whose computed verdict is fix_first or do_not_approve (audit_not_passed), or the caller may not publish this package. For not_audited: audit, record graded criteria that compute verdict pass with packageSecurityAuditRecord; that re-evaluates the pending request. */\n\tself_publish_blocker?: \"unpublished\" | \"stale_dependencies\" | \"declares_credentials\" | \"declares_capabilities\" | \"not_audited\" | \"audit_not_passed\" | \"not_permitted\"\n\t/** Structured reasons for self_publish_blocker: which capability (storage, mounts, jobs, webhooks, credentials, etc.), and for text-detected storage which file and line matched. */\n\tself_publish_blocker_reasons?: Array<{\n\tkind: \"unpublished\"\n\tsourceId: string\n} | {\n\tkind: \"stale_dependencies\"\n\tsourceId: string\n\tpinnedCommit: string\n\tlivePublishedCommit: string | null\n} | {\n\tkind: \"credential_entry\"\n\tcredentialId?: string\n\tname?: string\n\tvia: Array<string>\n} | {\n\tkind: \"storage_entry\"\n\tstorageId: string\n\tvia: Array<string>\n\tassumed?: true\n\tmatches?: Array<{\n\tpath: string\n\tline: number\n\tcolumn: number\n\tpattern: \"packageStorage\" | \"readOnlyPackageStorage\" | \"storageQuery\" | \"storageExport\" | \"kodyBracket\" | \"bracketKey\"\n\taccess: \"read\" | \"write\"\n\tsnippet: string\n}>\n} | {\n\tkind: \"realtime_entry\"\n\tanonymousRealtime: \"receive\" | \"two-way\"\n} | {\n\tkind: \"manifest_field\"\n\tfield: \"secretMounts\" | \"secretProvider\" | \"subscriptions\" | \"emits\" | \"jobs\" | \"webhooks\"\n\tsourceId: string\n} | {\n\tkind: \"credential_needs\"\n\tsourceId: string\n\tneedCount: number\n\texecutorNeedCount?: number\n} | {\n\tkind: \"not_audited\"\n} | {\n\tkind: \"audit_not_passed\"\n\tverdict: \"fix_first\" | \"do_not_approve\"\n} | {\n\tkind: \"not_permitted\"\n}>\n\t/** Readable one-or-two sentence explanation of self_publish_blocker, including the approval URL when present. */\n\tself_publish_blocker_message?: string\n\t/** Present when self-publish applied but its approval failed; internet_visible waits on owner Approve at approval_url instead. */\n\tself_publish_error?: string\n\t/** Present when this call locks the package. Reports the protected-main migration result and merge request when pending commits were found. */\n\tprotected_main_migration?: {\n\toutcome: string\n\tdefault_branch?: string\n\tdefault_branch_head?: string | null\n\tpending_branch?: string\n\tpending_commit?: string\n\trequest_id?: string\n\trequest_url?: string\n\tbackup_key?: string\n\ttokens_checked?: number\n\ttokens_revoked?: number\n\ttokens_would_revoke?: number\n\terror?: string\n}\n}"
 				},
 				{
 					"name": "packagePublishExternalPush",
@@ -63826,10 +64039,18 @@ export const capabilityManifest = {
 																"type": "string",
 																"enum": [
 																	"packageStorage",
+																	"readOnlyPackageStorage",
 																	"storageQuery",
 																	"storageExport",
 																	"kodyBracket",
 																	"bracketKey"
+																]
+															},
+															"access": {
+																"type": "string",
+																"enum": [
+																	"read",
+																	"write"
 																]
 															},
 															"snippet": {
@@ -63841,6 +64062,7 @@ export const capabilityManifest = {
 															"line",
 															"column",
 															"pattern",
+															"access",
 															"snippet"
 														],
 														"additionalProperties": false
@@ -64005,7 +64227,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type PackageSecurityAuditRecordInput = {\n\t/** Saved package id that was audited. */\n\tpackage_id: string\n\t/** Published commit SHA that was reviewed. Must match the package current published commit. */\n\tpublished_commit: string\n\t/** Capability-set fingerprint that was reviewed. Must match the package current capability fingerprint. */\n\tfingerprint: string\n\t/** Plain-language summary for the package owner: what was checked, what was found, and anything they should look at before approving. No secret values. */\n\tsummary: string\n\t/** One grade for every rubric criterion id (kody-package-audit-2026-11): credentials, secrets, exposure, capability-expansion, hosts, untrusted-input, inbound-auth, destructive, supply-chain, data-handling, resource-abuse, reviewability, prior-diff. */\n\tcriteria: Array<{\n\t/** Rubric criterion id. */\n\tid: \"credentials\" | \"secrets\" | \"exposure\" | \"capability-expansion\" | \"hosts\" | \"untrusted-input\" | \"inbound-auth\" | \"destructive\" | \"supply-chain\" | \"data-handling\" | \"resource-abuse\" | \"reviewability\" | \"prior-diff\"\n\t/** `pass`, `fail`, `not_applicable`, or `not_checked` (could not review it; never guess a pass). */\n\tgrade: \"pass\" | \"fail\" | \"not_applicable\" | \"not_checked\"\n\t/** Where: `file:line` or a short equivalent. Required for `fail`. */\n\tevidence?: string\n\t/** One concrete fix step. Required for `fail`. */\n\tfix?: string\n\t/** Optional short note. */\n\tnote?: string\n}>\n\t/** Optional self-reported audit metadata. Never guess. */\n\tmetadata?: {\n\t/** Model that performed the review. Omit or send \"unknown\" when you cannot say. */\n\tmodel?: string\n\t/** Agent harness (for example a CLI or IDE). Omit or send \"unknown\" when you cannot say. */\n\tharness_name?: string\n\t/** Harness version. Omit or send \"unknown\" when you cannot say. */\n\tharness_version?: string\n\t/** ISO time the review started (the server records the end time). Omit or send \"unknown\" when you cannot say. */\n\tstarted_at?: string\n\t/** How much source was reviewed: `full_source`, `partial`, `minified`, or `unknown` (default). */\n\tsource_coverage?: \"full_source\" | \"partial\" | \"minified\" | \"unknown\"\n}\n}",
-					"outputTypeDefinition": "type PackageSecurityAuditRecordOutput = {\n\tok: true\n\taudit_id: string\n\tpackage_id: string\n\tpublished_commit: string\n\tfingerprint: string\n\t/** Computed by the server from the grades. */\n\tverdict: \"pass\" | \"fix_first\" | \"do_not_approve\"\n\trubric_version: string\n\t/** Every rubric criterion in order, with its fixed severity. */\n\tcriteria: Array<{\n\tid: string\n\ttitle: string\n\tseverity: \"critical\" | \"high\" | \"medium\"\n\tgrade: \"pass\" | \"fail\" | \"not_applicable\" | \"not_checked\"\n\tevidence: string | null\n\tfix: string | null\n\tnote: string | null\n}>\n\tmetadata: {\n\trubric_version: string\n\tpublished_commit: string\n\tfingerprint: string\n\tpackage_version: string\n\tmodel: string\n\tharness_name: string\n\tharness_version: string\n\tsource_coverage: \"full_source\" | \"partial\" | \"minified\" | \"unknown\"\n\treviewer_actor: \"user\" | \"agent\" | \"unknown\"\n\trequest_source: \"mcp\" | \"api\" | \"web\" | \"unknown\"\n\tstarted_at: string\n\trecorded_at: string\n}\n\trecorded_at: string\n\taudit_url: string\n\t/** The package approval page to hand the owner next. */\n\tapproval_url: string\n\tnext_step: string\n\t/** Present when this pass made the package internet-visible through self-publish for a pending internet-visible request. */\n\tself_published?: true\n\t/** Present when an internet-visible request is pending and self-publish still does not apply; the owner approves at approval_url. Same values as packageUpdate self_publish_blocker. */\n\tself_publish_blocker?: \"unpublished\" | \"stale_dependencies\" | \"declares_credentials\" | \"declares_capabilities\" | \"not_audited\" | \"audit_not_passed\" | \"not_permitted\"\n\t/** Structured reasons for self_publish_blocker (same shape as packageUpdate). */\n\tself_publish_blocker_reasons?: Array<{\n\tkind: \"unpublished\"\n\tsourceId: string\n} | {\n\tkind: \"stale_dependencies\"\n\tsourceId: string\n\tpinnedCommit: string\n\tlivePublishedCommit: string | null\n} | {\n\tkind: \"credential_entry\"\n\tcredentialId?: string\n\tname?: string\n\tvia: Array<string>\n} | {\n\tkind: \"storage_entry\"\n\tstorageId: string\n\tvia: Array<string>\n\tassumed?: true\n\tmatches?: Array<{\n\tpath: string\n\tline: number\n\tcolumn: number\n\tpattern: \"packageStorage\" | \"storageQuery\" | \"storageExport\" | \"kodyBracket\" | \"bracketKey\"\n\tsnippet: string\n}>\n} | {\n\tkind: \"realtime_entry\"\n\tanonymousRealtime: \"receive\" | \"two-way\"\n} | {\n\tkind: \"manifest_field\"\n\tfield: \"secretMounts\" | \"secretProvider\" | \"subscriptions\" | \"emits\" | \"jobs\" | \"webhooks\"\n\tsourceId: string\n} | {\n\tkind: \"credential_needs\"\n\tsourceId: string\n\tneedCount: number\n\texecutorNeedCount?: number\n} | {\n\tkind: \"not_audited\"\n} | {\n\tkind: \"audit_not_passed\"\n\tverdict: \"fix_first\" | \"do_not_approve\"\n} | {\n\tkind: \"not_permitted\"\n}>\n\t/** Readable explanation of self_publish_blocker, including approval_url. */\n\tself_publish_blocker_message?: string\n}"
+					"outputTypeDefinition": "type PackageSecurityAuditRecordOutput = {\n\tok: true\n\taudit_id: string\n\tpackage_id: string\n\tpublished_commit: string\n\tfingerprint: string\n\t/** Computed by the server from the grades. */\n\tverdict: \"pass\" | \"fix_first\" | \"do_not_approve\"\n\trubric_version: string\n\t/** Every rubric criterion in order, with its fixed severity. */\n\tcriteria: Array<{\n\tid: string\n\ttitle: string\n\tseverity: \"critical\" | \"high\" | \"medium\"\n\tgrade: \"pass\" | \"fail\" | \"not_applicable\" | \"not_checked\"\n\tevidence: string | null\n\tfix: string | null\n\tnote: string | null\n}>\n\tmetadata: {\n\trubric_version: string\n\tpublished_commit: string\n\tfingerprint: string\n\tpackage_version: string\n\tmodel: string\n\tharness_name: string\n\tharness_version: string\n\tsource_coverage: \"full_source\" | \"partial\" | \"minified\" | \"unknown\"\n\treviewer_actor: \"user\" | \"agent\" | \"unknown\"\n\trequest_source: \"mcp\" | \"api\" | \"web\" | \"unknown\"\n\tstarted_at: string\n\trecorded_at: string\n}\n\trecorded_at: string\n\taudit_url: string\n\t/** The package approval page to hand the owner next. */\n\tapproval_url: string\n\tnext_step: string\n\t/** Present when this pass made the package internet-visible through self-publish for a pending internet-visible request. */\n\tself_published?: true\n\t/** Present when an internet-visible request is pending and self-publish still does not apply; the owner approves at approval_url. Same values as packageUpdate self_publish_blocker. */\n\tself_publish_blocker?: \"unpublished\" | \"stale_dependencies\" | \"declares_credentials\" | \"declares_capabilities\" | \"not_audited\" | \"audit_not_passed\" | \"not_permitted\"\n\t/** Structured reasons for self_publish_blocker (same shape as packageUpdate). */\n\tself_publish_blocker_reasons?: Array<{\n\tkind: \"unpublished\"\n\tsourceId: string\n} | {\n\tkind: \"stale_dependencies\"\n\tsourceId: string\n\tpinnedCommit: string\n\tlivePublishedCommit: string | null\n} | {\n\tkind: \"credential_entry\"\n\tcredentialId?: string\n\tname?: string\n\tvia: Array<string>\n} | {\n\tkind: \"storage_entry\"\n\tstorageId: string\n\tvia: Array<string>\n\tassumed?: true\n\tmatches?: Array<{\n\tpath: string\n\tline: number\n\tcolumn: number\n\tpattern: \"packageStorage\" | \"readOnlyPackageStorage\" | \"storageQuery\" | \"storageExport\" | \"kodyBracket\" | \"bracketKey\"\n\taccess: \"read\" | \"write\"\n\tsnippet: string\n}>\n} | {\n\tkind: \"realtime_entry\"\n\tanonymousRealtime: \"receive\" | \"two-way\"\n} | {\n\tkind: \"manifest_field\"\n\tfield: \"secretMounts\" | \"secretProvider\" | \"subscriptions\" | \"emits\" | \"jobs\" | \"webhooks\"\n\tsourceId: string\n} | {\n\tkind: \"credential_needs\"\n\tsourceId: string\n\tneedCount: number\n\texecutorNeedCount?: number\n} | {\n\tkind: \"not_audited\"\n} | {\n\tkind: \"audit_not_passed\"\n\tverdict: \"fix_first\" | \"do_not_approve\"\n} | {\n\tkind: \"not_permitted\"\n}>\n\t/** Readable explanation of self_publish_blocker, including approval_url. */\n\tself_publish_blocker_message?: string\n}"
 				},
 				{
 					"name": "packageBranchList",
@@ -64526,7 +64748,7 @@ export const capabilityManifest = {
 				{
 					"name": "enablementEnable",
 					"domain": "packages",
-					"description": "Turn a package cron job or subscription topic on for yourself. A webhook is different: turn it on only by Approve at the approval URL (webhookUrlMint or credentialMappingPropose returns it), including after it was turned off with enablementDisable. This capability refuses to turn a webhook on directly and only returns an existing live enablement. email.message.received and email.message.quarantined are refused here too: those run only for a sender, so a person Approves them from the inbox (the approval link includes sender_kind and sender_value). Every run then acts as you: your access, your credentials, billed and audited to you. Publishing never turns a trigger on, and nobody can enable one for someone else. Needs package:execute on the package. For a cron job that is itself off, this also turns the job on and schedules its next run from now when you hold job:write (what jobUpdate needs); without it the job stays off until someone with job:write turns it on, and the result job field says so (state left_off, missing_permission job:write, and how to get it). If you lose access later, the enablement pauses and resumes by itself once access is back.",
+					"description": "Turn a package cron job or subscription topic on for yourself. A webhook is different: its first turn-on is Approve at the approval URL (webhookUrlMint or credentialMappingPropose returns it). email.message.received and email.message.quarantined likewise run only for a sender a person Approves from the inbox (the approval link includes sender_kind and sender_value). This capability returns an existing live webhook enablement, and turns your own webhook or email sender rule that was turned off with enablementDisable back on when nothing changed since its approval: same URL, sender, credential picks, apply destination, package capabilities and credential needs, and scopes at least as broad as the ones it was approved with. Otherwise it refuses with the approval URL and says what changed. Every run then acts as you: your access, your credentials, billed and audited to you. Publishing never turns a trigger on, and nobody can enable one for someone else. Needs package:execute on the package. For a cron job that is itself off, this also turns the job on and schedules its next run from now when you hold job:write (what jobUpdate needs); without it the job stays off until someone with job:write turns it on, and the result job field says so (state left_off, missing_permission job:write, and how to get it). If you lose access later, the enablement pauses and resumes by itself once access is back.",
 					"keywords": [
 						"enable",
 						"enablement",
@@ -64767,7 +64989,7 @@ export const capabilityManifest = {
 				{
 					"name": "enablementDisable",
 					"domain": "packages",
-					"description": "Turn one enablement off for good; it stops on the next event. Its enabler or an org Owner may turn it off. A webhook turned off this way answers 404; turning it back on requires a person to Approve its URL again.",
+					"description": "Turn one enablement off for good; it stops on the next event. Its enabler or an org Owner may turn it off. A webhook turned off this way answers 404. Its enabler can turn it (or an email sender rule) back on with enablementEnable while nothing changed since its approval; otherwise a person Approves its URL again.",
 					"keywords": [
 						"disable",
 						"enablement",
@@ -79531,6 +79753,34 @@ export const capabilityManifest = {
 																"type"
 															],
 															"additionalProperties": false
+														},
+														{
+															"type": "object",
+															"properties": {
+																"type": {
+																	"type": "string",
+																	"const": "oidc-jwt"
+																},
+																"issuer": {
+																	"type": "string"
+																},
+																"jwksUrl": {
+																	"type": "string"
+																},
+																"audience": {
+																	"type": "string"
+																},
+																"email": {
+																	"type": "string"
+																}
+															},
+															"required": [
+																"type",
+																"issuer",
+																"jwksUrl",
+																"audience"
+															],
+															"additionalProperties": false
 														}
 													]
 												},
@@ -80012,7 +80262,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type WebhookListInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackageId?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkodyId?: string\n}",
-					"outputTypeDefinition": "type WebhookListOutput = {\n\twebhooks: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\tname: string\n\texport_name: string\n\tdescription: string | null\n\tresponse_mode: \"ack\" | \"sync\"\n\tinput_mode: \"request\" | \"params\"\n\trate_limit_per_minute: number\n\tverification: {\n\ttype: \"hmac-sha256\" | \"hmac-sha1\"\n\theader: string\n\tsecretName?: string\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\tsignedPayload?: \"body\" | \"timestamp.body\"\n\tprofile?: \"standard-webhooks\"\n} | {\n\ttype: \"url-secret\"\n} | null\n\treplay: {\n\ttimestampHeader?: string\n\ttimestampFormat?: \"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\"\n\ttoleranceSeconds?: number\n\tdeliveryIdHeader?: string\n} | null\n\t/** Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a secret-store name, never a value). Null when not declared. */\n\tchallenge: {\n\ttype: \"subscription-challenge\"\n\tmethod: \"GET\" | \"POST\"\n\tchallenge: {\n\tin: \"query\" | \"json\"\n\tkey: string\n}\n\twhen?: {\n\tquery?: Record<string, string | Array<string>>\n\tjson?: Record<string, string>\n}\n\tprove?: {\n\tkind: \"none\"\n} | {\n\tkind: \"verify-token\"\n\tin: \"query\"\n\tkey: string\n\tsecretName: string\n\trequired?: boolean\n} | {\n\tkind: \"hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n} | {\n\tkind: \"request-hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\ttimestampHeader: string\n\tsignatureHeader: string\n\tsignedPayload: \"v0.timestamp.body\"\n}\n\trespond: {\n\tas: \"text\"\n} | {\n\tas: \"json\"\n\tkey: string\n} | {\n\tas: \"json-hmac\"\n\tkey: string\n}\n} | null\n\t/** True when a URL secret has been minted for this webhook. */\n\tminted: boolean\n\t/** True when this webhook has a live enablement. */\n\tapproved: boolean\n\t/** Open this and click Approve to turn the webhook on. Null when approved or not minted. */\n\tapproval_url: string | null\n\t/** Webhook endpoint id when minted. Pass to rotate when several URLs share the name. Turn it off with enablementDisable. Null when not minted. */\n\tendpoint_id: string | null\n\t/** Short label when several URLs share the declared webhook name. Null when unlabeled or not minted. */\n\tinstance_label: string | null\n\t/** Opaque handle for webhookUrlApply. Null when not minted. Never a credential. */\n\thandle: string | null\n\t/** Public hostname of the ingress origin. Null when not minted. */\n\turl_host: string | null\n\tcreated_at: string | null\n\trotated_at: string | null\n\t/** ISO timestamp while the previous URL still accepts deliveries after rotate. Null when there is no live overlap. */\n\tprevious_url_active_until: string | null\n}>\n\t/** Minted URLs whose webhook name the package no longer declares. They cannot run. Remove one with webhookEndpointDelete. */\n\torphaned_endpoints: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\t/** Webhook name the URL was minted for. No longer declared. */\n\tname: string\n\t/** Pass to webhookEndpointDelete. */\n\tendpoint_id: string\n\tinstance_label: string | null\n\thandle: string\n\t/** True when an enablement is still live for this endpoint. */\n\tapproved: boolean\n\tcreated_at: string\n}>\n}"
+					"outputTypeDefinition": "type WebhookListOutput = {\n\twebhooks: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\tname: string\n\texport_name: string\n\tdescription: string | null\n\tresponse_mode: \"ack\" | \"sync\"\n\tinput_mode: \"request\" | \"params\"\n\trate_limit_per_minute: number\n\tverification: {\n\ttype: \"hmac-sha256\" | \"hmac-sha1\"\n\theader: string\n\tsecretName?: string\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\tsignedPayload?: \"body\" | \"timestamp.body\"\n\tprofile?: \"standard-webhooks\"\n} | {\n\ttype: \"url-secret\"\n} | {\n\ttype: \"oidc-jwt\"\n\tissuer: string\n\tjwksUrl: string\n\taudience: string\n\temail?: string\n} | null\n\treplay: {\n\ttimestampHeader?: string\n\ttimestampFormat?: \"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\"\n\ttoleranceSeconds?: number\n\tdeliveryIdHeader?: string\n} | null\n\t/** Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a secret-store name, never a value). Null when not declared. */\n\tchallenge: {\n\ttype: \"subscription-challenge\"\n\tmethod: \"GET\" | \"POST\"\n\tchallenge: {\n\tin: \"query\" | \"json\"\n\tkey: string\n}\n\twhen?: {\n\tquery?: Record<string, string | Array<string>>\n\tjson?: Record<string, string>\n}\n\tprove?: {\n\tkind: \"none\"\n} | {\n\tkind: \"verify-token\"\n\tin: \"query\"\n\tkey: string\n\tsecretName: string\n\trequired?: boolean\n} | {\n\tkind: \"hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n} | {\n\tkind: \"request-hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\ttimestampHeader: string\n\tsignatureHeader: string\n\tsignedPayload: \"v0.timestamp.body\"\n}\n\trespond: {\n\tas: \"text\"\n} | {\n\tas: \"json\"\n\tkey: string\n} | {\n\tas: \"json-hmac\"\n\tkey: string\n}\n} | null\n\t/** True when a URL secret has been minted for this webhook. */\n\tminted: boolean\n\t/** True when this webhook has a live enablement. */\n\tapproved: boolean\n\t/** Open this and click Approve to turn the webhook on. Null when approved or not minted. */\n\tapproval_url: string | null\n\t/** Webhook endpoint id when minted. Pass to rotate when several URLs share the name. Turn it off with enablementDisable. Null when not minted. */\n\tendpoint_id: string | null\n\t/** Short label when several URLs share the declared webhook name. Null when unlabeled or not minted. */\n\tinstance_label: string | null\n\t/** Opaque handle for webhookUrlApply. Null when not minted. Never a credential. */\n\thandle: string | null\n\t/** Public hostname of the ingress origin. Null when not minted. */\n\turl_host: string | null\n\tcreated_at: string | null\n\trotated_at: string | null\n\t/** ISO timestamp while the previous URL still accepts deliveries after rotate. Null when there is no live overlap. */\n\tprevious_url_active_until: string | null\n}>\n\t/** Minted URLs whose webhook name the package no longer declares. They cannot run. Remove one with webhookEndpointDelete. */\n\torphaned_endpoints: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\t/** Webhook name the URL was minted for. No longer declared. */\n\tname: string\n\t/** Pass to webhookEndpointDelete. */\n\tendpoint_id: string\n\tinstance_label: string | null\n\thandle: string\n\t/** True when an enablement is still live for this endpoint. */\n\tapproved: boolean\n\tcreated_at: string\n}>\n}"
 				},
 				{
 					"name": "webhookUrlMint",

@@ -274,6 +274,13 @@ export const EnvSchema = object({
 	// signs; every key verifies (rotation: docs/contributing/secret-rotation.md).
 	// Unset derives one key from COOKIE_SECRET.
 	PACKAGE_APP_TICKET_KEYS: optionalPackageAppTicketKeysSchema,
+	// Web push VAPID signing key: base64url of a 32-byte P-256 private scalar.
+	// The public key is derived from it. Unset turns browser push off.
+	// Rotating it drops existing browser subscriptions:
+	// docs/contributing/secret-rotation.md.
+	VAPID_PRIVATE_KEY: optionalNonEmptyStringSchema,
+	// VAPID `sub` contact (mailto: or https: URL). Defaults to support mail.
+	VAPID_SUBJECT: optionalNonEmptyStringSchema,
 	// Execution context frame-signing keys (platform Worker only). JSON list
 	// `[{ kid, privateKeyJwk, notAfter }]`: `notAfter` is Unix epoch ms and
 	// each JWK carries only `kty`, `crv`, `x`, `d` (Ed25519, no `alg`). The
@@ -310,6 +317,7 @@ export const EnvSchema = object({
 	MCP_PROTOCOL_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	EXECUTE_INTERPRETABLE_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	MCP_SEARCH_EVENTS: optionalAnalyticsEngineDatasetSchema,
+	RECAP_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	D1_REPLICA_READ_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	ONBOARDING_FUNNEL_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	PACKAGE_APP_LEGACY_EVENTS: optionalAnalyticsEngineDatasetSchema,

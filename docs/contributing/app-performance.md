@@ -36,6 +36,22 @@ Page data on the client goes through `createPageQuery`
 ([TanStack Start](./tanstack-start.md)). A loader that calls a server function
 directly is read on hover and again on click; a page query is read once.
 
+## Workspace data loads
+
+Overview reads bounded lists for its cards. The
+[Overview data helpers](../../packages/worker/src/app/workspace-overview-data.ts)
+read the next four runnable jobs and six recent runs. The execution card's Total
+and Running counts match the seven-day charts; Open errors uses the Activity
+page's untriaged count. The
+[billing summary](../../packages/worker/src/app/account-usage-data.ts) reads
+credit attribution, included compute, and the credits alarm.
+
+The [Jobs loader](../../packages/worker/src/app/account-jobs-data.ts) reads 100
+jobs per page, enabled first and then by next run time within each group. It
+looks up package labels for the page and the selected job.
+[Job inspection](../../packages/worker/src/jobs/inspect.ts) looks up the
+selected job independently so its detail is available off-page.
+
 ## Measure
 
 Start the dev server with the binding probe and sign in:

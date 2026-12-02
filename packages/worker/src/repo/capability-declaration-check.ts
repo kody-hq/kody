@@ -18,6 +18,7 @@ import {
 	scanPackageAppImportClosure,
 } from '#worker/package-codemods/package-app-capability-closure.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
+import { collectAppEntryReachableFiles } from '#worker/package-runtime/app-entry-import-graph.ts'
 import { declaredCapabilitiesOf } from '#worker/package-runtime/package-app-effective-capabilities.ts'
 
 type CapabilityDeclarationFinding =
@@ -44,16 +45,57 @@ export function declaredPackageCapabilities(
 	return new Set(declaredCapabilitiesOf(manifest))
 }
 
+function readManifestMetaFromFiles(sourceFiles: Record<string, string>): {
+	name: string
+	exports?: AuthoredPackageJson['exports']
+} {
+	const raw = sourceFiles['package.json']
+	if (typeof raw !== 'string') return { name: '' }
+	try {
+		const parsed = JSON.parse(raw) as {
+			name?: unknown
+			exports?: AuthoredPackageJson['exports']
+		}
+		return {
+			name: typeof parsed?.name === 'string' ? parsed.name : '',
+			exports:
+				parsed?.exports && typeof parsed.exports === 'object'
+					? parsed.exports
+					: undefined,
+		}
+	} catch {
+		return { name: '' }
+	}
+}
+
 export async function findCapabilityDeclarationGaps(input: {
-	manifest: Pick<AuthoredPackageJson, 'kody'>
+	manifest: Pick<AuthoredPackageJson, 'kody'> & {
+		name?: string
+		exports?: AuthoredPackageJson['exports']
+	}
 	sourceFiles: Record<string, string>
 }): Promise<Array<CapabilityDeclarationFinding>> {
 	const declared = declaredPackageCapabilities(input.manifest)
 	const findings: Array<CapabilityDeclarationFinding> = []
-	for (const path of (
-		await listScannableModulePaths(input.sourceFiles)
-	).sort()) {
-		const source = input.sourceFiles[path]
+	const fromPackageJson = readManifestMetaFromFiles(input.sourceFiles)
+	const appReachable = await collectAppEntryReachableFiles({
+		files: input.sourceFiles,
+		manifest: {
+			name: input.manifest.name || fromPackageJson.name,
+			kody: input.manifest.kody,
+			exports: input.manifest.exports ?? fromPackageJson.exports,
+		},
+	})
+	const filesToScan = appReachable
+		? appReachable.reachableFiles
+		: input.sourceFiles
+	const pathsToScan = appReachable
+		? Object.keys(appReachable.reachableFiles)
+				.filter((path) => /\.(?:[cm]?[jt]sx?)$/i.test(path))
+				.sort()
+		: (await listScannableModulePaths(filesToScan)).sort()
+	for (const path of pathsToScan) {
+		const source = filesToScan[path]
 		if (typeof source !== 'string') continue
 		const parsed = await parseModule(source)
 		if (!parsed) continue
@@ -93,6 +135,7 @@ export async function computeCapabilityClosure(input: {
 	const closure = await scanPackageAppImportClosure({
 		appPackageId: selfId,
 		appFiles: input.sourceFiles,
+		manifest: input.manifest,
 		loadPackage: async (packageName) => {
 			if (packageName === input.manifest.name) {
 				return {

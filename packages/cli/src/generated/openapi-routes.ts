@@ -883,6 +883,18 @@ export const bakedOpenApiRoutes = [
 		pathParamNames: [],
 	},
 	{
+		operationId: 'localExecuteRunBegin',
+		method: 'POST',
+		pathTemplate: '/v1/local-execute/runs',
+		pathParamNames: [],
+	},
+	{
+		operationId: 'localExecuteRunFinish',
+		method: 'POST',
+		pathTemplate: '/v1/local-execute/runs/finish',
+		pathParamNames: [],
+	},
+	{
 		operationId: 'mcpServerAdd',
 		method: 'POST',
 		pathTemplate: '/v1/mcp-servers',

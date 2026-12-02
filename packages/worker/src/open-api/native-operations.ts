@@ -15,6 +15,7 @@ import {
 } from './capability-proxy.ts'
 import { invalidRequest } from './errors.ts'
 import { localExecutePackageGraphOperationDefinitions } from './local-execute-package-graph.ts'
+import { localExecuteRunRecordOperationDefinitions } from './local-execute-run-record.ts'
 import {
 	parseNativeInput,
 	requireLocalExecuteHttpPrincipal,
@@ -202,6 +203,7 @@ export const nativeApiOperationDefinitions: Record<
 	cliLoginDeviceToken: cliLoginDeviceTokenDefinition,
 	...capabilityProxyOperationDefinitions,
 	...localExecutePackageGraphOperationDefinitions,
+	...localExecuteRunRecordOperationDefinitions,
 	execute: executeOperationDefinition,
 	searchTool: searchToolOperationDefinition,
 	secretLocalRead: secretLocalReadDefinition,

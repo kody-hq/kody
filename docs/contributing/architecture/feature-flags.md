@@ -143,8 +143,10 @@ Audience values: `everyone` (default) | `experiments_opt_in`.
 
 - **Admin UI**: `/admin/feature-flags` (Start server functions in
   `admin-mutations.ts`), admin-role gated, audited via `logAuditEvent`
-  (`feature_flag_*` actions). Each flag card has an Organization overrides panel
-  (by org handle) next to User overrides.
+  (`feature_flag_*` actions). Flags render in a searchable, filterable
+  `RecordTable` with per-row rollout and metric status indicators; expanding a
+  row opens the global rollout form, metric panel, Organization overrides (by
+  org handle), User overrides, and guarded stale deletion.
 - **MCP capabilities**: `adminFeatureFlagList`, `adminFeatureFlagSet`,
   `adminFeatureFlagOverride`, `adminFeatureFlagOrgOverride` (`{ key, orgId }` or
   `{ key, org }` with `enabled` and an optional `note`, or `clear: true`),
@@ -249,8 +251,18 @@ successMetric: {
 	measure: 'error_rate', // 'event_count' | 'error_rate' | 'avg_duration_ms'
 	goal: 'decrease',
 	hypothesis: 'One human sentence stating why this flag should move it.',
+	// Optional. Same units as the admin comparison measure:
+	// event_count is per-user events in the readout window, error_rate is a
+	// 0-1 rate, avg_duration_ms is milliseconds.
+	target: 0.01,
 }
 ```
+
+When `target` is set, the admin table and expanded editor compare the fair on
+cohort against that target (requiring at least 10 fair on-cohort users) and show
+progress toward it, with the fair off cohort as secondary context. When `target`
+is omitted, the admin UI falls back to comparing the fair on and off cohorts
+(requiring at least 10 users in each).
 
 The field is compile-checked against the closed `UsageEventType` union
 (`packages/worker/universal/usage-event-types.ts`), so a flag can only be judged

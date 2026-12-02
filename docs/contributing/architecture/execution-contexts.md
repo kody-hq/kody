@@ -541,6 +541,17 @@ preview (see the TEST ONLY rule below).
   subscriptions and workflow steps) can set its own `context` or `chain`, which
   overrides the default chain. API/MCP/UI overrides beat the manifest.
   Automation context runs use the access of the person the automation runs as.
+  With no setting, the automation runs in Kody cloud if execution contexts are
+  disabled for that person. When enabled, routing walks their chain and appends
+  cloud fallback even for a strict chain. The
+  [automation router](../../../packages/worker/src/execution-contexts/automation-settings.ts)
+  builds an import from the declared export or, for an unexported job or
+  subscription, from its declared path through an internal specifier.
+- The
+  [chain display helper](../../../packages/worker/src/execution-contexts/service.ts)
+  omits missing or revoked contexts from the stored chain summary. If a context
+  name remains, an explicit cloud pin can show a notice suggesting the user's
+  chain.
 - Offline or unusable targets fail the run by default, listing each skipped
   entry. `whenOffline: "queue"` waits for reconnect for `queueMinutes` (default
   60, max 1440), re-checks access and the grant on reconnect, and fails with
@@ -567,10 +578,13 @@ preview (see the TEST ONLY rule below).
   that starts on `run.commit`) is never sent anywhere else. A queued run has no
   waiting caller to send it anywhere, so Kody commits it without `startAck`: the
   daemon starts it on `run.commit`, and a drop records the loss.
-- A daemon runs up to `--max-concurrent` runs at once (or
-  `KODY_CONTEXT_MAX_CONCURRENT`; default 2, max 8), capped by the grant's
-  `limits.maxConcurrent`. It advertises that number in `capabilities` and in
-  every `status` frame, and Kody only dispatches while a slot is free, so
+- A daemon runs up to the grant's `limits.maxConcurrent` runs at once
+  (`executionContextDaemonConfig` `max_concurrent`; default 2, max 8). There is
+  no local setting: the daemon takes the value from `welcome` and again from
+  every `grant.update`, so a change applies live with no restart. Lowering it
+  never drops runs in flight; the daemon refuses new runs `busy` until it is
+  under the new limit. It advertises the effective number in `capabilities` and
+  in every `status` frame, and Kody only dispatches while a slot is free, so
   routing and chain skipping see `busy` only when every slot is taken. Each run
   still gets its own workerd process and temp dir; nothing is shared between
   runs except granted host folders (concurrent runs with the same `rw` folder

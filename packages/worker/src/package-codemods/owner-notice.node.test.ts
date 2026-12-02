@@ -5,6 +5,7 @@ import { isMcpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import { ensureNotificationTestSchema } from '#worker/test-support/notification-test-schema.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import type * as AuditLog from '#worker/audit-log.ts'
@@ -92,6 +93,7 @@ function item(
 async function createEnv() {
 	const db = createD1FromSqlite(new DatabaseSync(':memory:'))
 	await ensureOrgsTestSchema(db)
+	await ensureNotificationTestSchema(db)
 	await db
 		.prepare(
 			`CREATE TABLE users (

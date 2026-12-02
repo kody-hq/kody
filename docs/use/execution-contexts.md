@@ -83,9 +83,9 @@ Execution contexts are an experiment. Turn them on at
   `kody context capability [list] | add command|lan <file.json> | remove command|lan <name>`
   (defines named commands and local network destinations on this machine and
   tells Kody their names; the operator's runs can use a named command and reach
-  a named local network destination), `kody daemon [--max-concurrent <n>]`
-  (`KODY_CONTEXT_MAX_CONCURRENT`, 1 to 8, default 2),
-  `kody chain show | add | remove`,
+  a named local network destination),
+  `kody daemon config set max-concurrent <n>` (1 to 8, default 2; applies live
+  to a running daemon, no restart), `kody chain show | add | remove`,
   `kody context commands [status | on | off] [--context <name>] [--json]`,
   `kody context cancel-run <name> <run id>`.
 - Cancel a run on a machine with `executionContextRunCancel({ id, run_id })`

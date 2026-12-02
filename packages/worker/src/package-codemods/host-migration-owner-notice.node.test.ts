@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
+import { ensureNotificationTestSchema } from '#worker/test-support/notification-test-schema.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { packageAppHostMigrationPatternMessages } from './codemods/0019-detect-package-app-host-migration.ts'
@@ -66,6 +67,7 @@ function item(
 async function createEnv() {
 	const db = createD1FromSqlite(new DatabaseSync(':memory:'))
 	await ensureOrgsTestSchema(db)
+	await ensureNotificationTestSchema(db)
 	await db
 		.prepare(
 			`CREATE TABLE users (

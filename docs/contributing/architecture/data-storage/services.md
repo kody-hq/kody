@@ -40,16 +40,17 @@ The schema is defined by migrations in `packages/worker/migrations/`:
   `first_execute_at`, `first_search_at`, `first_saved_package_at`,
   `first_secret_at`, `first_integration_at`, `first_job_at`, `mcp_client_name`,
   `last_active_at`) support product metrics; email verification delivery columns
-  track the latest transactional verify-mail outcome. `user_tips_email_opt_outs`
-  is the durable Kody tips opt-out (usage-state campaign mail only). Billing,
-  Stripe, gift, and referral-overlay columns live on the person's personal
-  `orgs` row (see `orgs` below and [Entitlements](../entitlements.md)).
-  Pre-signup attribution lives in two one-week first-party cookies: the
-  first-touch-wins `kody_first_touch` (UTMs, landing path, referrer; the browser
-  writes it, signup reads it server-side and clears it) and the last-wins
-  `kody_ref` referral cookie. `referrals` stores the attribution row from signup
-  or early personal billing (`referrer_org_id` — the personal or team org the
-  link credits — `referee_stable_user_id`) and the invoice-gated reward ledger
+  track the latest transactional verify-mail outcome. `notification_preferences`
+  holds each person's per-kind, per-channel notification choices, and
+  `browser_push_subscriptions` their web push browsers. Billing, Stripe, gift,
+  and referral-overlay columns live on the person's personal `orgs` row (see
+  `orgs` below and [Entitlements](../entitlements.md)). Pre-signup attribution
+  lives in two one-week first-party cookies: the first-touch-wins
+  `kody_first_touch` (UTMs, landing path, referrer; the browser writes it,
+  signup reads it server-side and clears it) and the last-wins `kody_ref`
+  referral cookie. `referrals` stores the attribution row from signup or early
+  personal billing (`referrer_org_id`: the personal or team org the link
+  credits; `referee_stable_user_id`) and the invoice-gated reward ledger
   (`status`, `reward_invoice_id`, held invoice fields while email is
   unverified). See [Entitlements](../entitlements.md#referral-pro-credit). The
   `d1_storage_reconciliation` lane sweeps live owners (personal orgs by

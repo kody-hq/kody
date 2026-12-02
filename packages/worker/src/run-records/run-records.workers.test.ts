@@ -1317,6 +1317,10 @@ test('alarm lifecycle: fresh arm, self-termination when idle, re-arm after idle,
 				Date.now() - (runRecordRetentionDays + 3) * dayMs,
 			).slice(0, 10)
 			state.storage.sql.exec(`UPDATE run_day_counts SET day = ?`, oldDay)
+			state.storage.sql.exec(
+				`UPDATE run_location_day_counts SET day = ?`,
+				oldDay,
+			)
 			seedRunLogMeta(instance, { finishesSinceRetention: 0 })
 			await state.storage.deleteAlarm()
 			await instance.alarm()

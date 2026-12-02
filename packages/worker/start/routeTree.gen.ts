@@ -145,6 +145,7 @@ import { Route as AppAccountJobsRouteImport } from './routes/_app.account_.jobs'
 import { Route as AppAccountMcpOauthClientsRouteImport } from './routes/_app.account_.mcp-oauth-clients'
 import { Route as AppAccountMcpServersRouteImport } from './routes/_app.account_.mcp-servers'
 import { Route as AppAccountMemoriesRouteImport } from './routes/_app.account_.memories'
+import { Route as AppAccountNotificationsRouteImport } from './routes/_app.account_.notifications'
 import { Route as AppAccountOrganizationsRouteImport } from './routes/_app.account_.organizations'
 import { Route as AppAccountPasskeysRouteImport } from './routes/_app.account_.passkeys'
 import { Route as AppAccountProfilesRouteImport } from './routes/_app.account_.profiles'
@@ -1024,6 +1025,11 @@ const AppAccountMcpServersRoute = AppAccountMcpServersRouteImport.update({
 const AppAccountMemoriesRoute = AppAccountMemoriesRouteImport.update({
   id: '/account_/memories',
   path: '/account/memories',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAccountNotificationsRoute = AppAccountNotificationsRouteImport.update({
+  id: '/account_/notifications',
+  path: '/account/notifications',
   getParentRoute: () => AppRoute,
 } as any)
 const AppAccountOrganizationsRoute = AppAccountOrganizationsRouteImport.update({
@@ -2218,6 +2224,7 @@ export interface FileRoutesByFullPath {
   '/account/mcp-oauth-clients': typeof AppAccountMcpOauthClientsRoute
   '/account/mcp-servers': typeof AppAccountMcpServersRoute
   '/account/memories': typeof AppAccountMemoriesRoute
+  '/account/notifications': typeof AppAccountNotificationsRoute
   '/account/organizations': typeof AppAccountOrganizationsRoute
   '/account/passkeys': typeof AppAccountPasskeysRoute
   '/account/profiles': typeof AppAccountProfilesRoute
@@ -2536,6 +2543,7 @@ export interface FileRoutesByTo {
   '/account/mcp-oauth-clients': typeof AppAccountMcpOauthClientsRoute
   '/account/mcp-servers': typeof AppAccountMcpServersRoute
   '/account/memories': typeof AppAccountMemoriesRoute
+  '/account/notifications': typeof AppAccountNotificationsRoute
   '/account/organizations': typeof AppAccountOrganizationsRoute
   '/account/passkeys': typeof AppAccountPasskeysRoute
   '/account/profiles': typeof AppAccountProfilesRoute
@@ -2857,6 +2865,7 @@ export interface FileRoutesById {
   '/_app/account_/mcp-oauth-clients': typeof AppAccountMcpOauthClientsRoute
   '/_app/account_/mcp-servers': typeof AppAccountMcpServersRoute
   '/_app/account_/memories': typeof AppAccountMemoriesRoute
+  '/_app/account_/notifications': typeof AppAccountNotificationsRoute
   '/_app/account_/organizations': typeof AppAccountOrganizationsRoute
   '/_app/account_/passkeys': typeof AppAccountPasskeysRoute
   '/_app/account_/profiles': typeof AppAccountProfilesRoute
@@ -3178,6 +3187,7 @@ export interface FileRouteTypes {
     | '/account/mcp-oauth-clients'
     | '/account/mcp-servers'
     | '/account/memories'
+    | '/account/notifications'
     | '/account/organizations'
     | '/account/passkeys'
     | '/account/profiles'
@@ -3496,6 +3506,7 @@ export interface FileRouteTypes {
     | '/account/mcp-oauth-clients'
     | '/account/mcp-servers'
     | '/account/memories'
+    | '/account/notifications'
     | '/account/organizations'
     | '/account/passkeys'
     | '/account/profiles'
@@ -3816,6 +3827,7 @@ export interface FileRouteTypes {
     | '/_app/account_/mcp-oauth-clients'
     | '/_app/account_/mcp-servers'
     | '/_app/account_/memories'
+    | '/_app/account_/notifications'
     | '/_app/account_/organizations'
     | '/_app/account_/passkeys'
     | '/_app/account_/profiles'
@@ -5105,6 +5117,13 @@ declare module '@tanstack/react-router' {
       path: '/account/memories'
       fullPath: '/account/memories'
       preLoaderRoute: typeof AppAccountMemoriesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/account_/notifications': {
+      id: '/_app/account_/notifications'
+      path: '/account/notifications'
+      fullPath: '/account/notifications'
+      preLoaderRoute: typeof AppAccountNotificationsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/account_/organizations': {
@@ -6419,6 +6438,7 @@ interface AppRouteChildren {
   AppAccountMcpOauthClientsRoute: typeof AppAccountMcpOauthClientsRoute
   AppAccountMcpServersRoute: typeof AppAccountMcpServersRoute
   AppAccountMemoriesRoute: typeof AppAccountMemoriesRoute
+  AppAccountNotificationsRoute: typeof AppAccountNotificationsRoute
   AppAccountOrganizationsRoute: typeof AppAccountOrganizationsRoute
   AppAccountPasskeysRoute: typeof AppAccountPasskeysRoute
   AppAccountProfilesRoute: typeof AppAccountProfilesRoute
@@ -6582,6 +6602,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppAccountMcpOauthClientsRoute: AppAccountMcpOauthClientsRoute,
   AppAccountMcpServersRoute: AppAccountMcpServersRoute,
   AppAccountMemoriesRoute: AppAccountMemoriesRoute,
+  AppAccountNotificationsRoute: AppAccountNotificationsRoute,
   AppAccountOrganizationsRoute: AppAccountOrganizationsRoute,
   AppAccountPasskeysRoute: AppAccountPasskeysRoute,
   AppAccountProfilesRoute: AppAccountProfilesRoute,

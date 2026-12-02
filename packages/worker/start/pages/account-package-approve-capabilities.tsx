@@ -1,5 +1,7 @@
 /** @jsxImportSource @emotion/react */
+import { Badge, type BadgeTone } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
+import { Inline, Stack, stackCss } from '../components/layout.tsx'
 import {
 	approvePackageCapabilities,
 	approvePackageCapabilitiesAndGoPublic,
@@ -8,19 +10,20 @@ import {
 } from '#start/server/package-mutations'
 import {
 	approveCapabilitiesPageCopy,
-	credentialsSectionIntro,
+	capabilityListLede,
 	credentialSummary,
 	credentialVisitorsNote,
 	credentialEntryKey,
+	decisionHeading,
 	declaredFieldSummary,
 	manifestFieldLabel,
 	noCapabilitiesMessage,
 	reachingDependency,
 	selfPublishReasonText,
 	storageSummary,
+	storageTitle,
 	unboundNeedState,
 	unboundNeedSummary,
-	unboundNeedsIntro,
 } from '#client/routes/account-package-approve-capabilities-copy.ts'
 import {
 	approvalStillRunningMessage,
@@ -30,8 +33,7 @@ import {
 	withApprovalTimeout,
 } from '../approval-request.ts'
 import { PackageSecurityAuditField } from './package-security-audit-field.tsx'
-import { useMatchedPageScope } from '../use-matched-page-scope.ts'
-import { useState, type ReactNode } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import type { CSSObject } from '@emotion/react'
 import { useRouter } from '@tanstack/react-router'
 import { usePackageMutation } from '../package-mutation.ts'
@@ -48,10 +50,8 @@ import type {
 	AccountPackagePendingApproval,
 	AccountPackageApproveCapabilitiesLoaderData,
 } from '#universal/loader-data.ts'
-import { getAccentCalloutCss } from '#universal/styles/style-primitives.ts'
 import {
 	colors,
-	mq,
 	radius,
 	spacing,
 	typography,
@@ -79,6 +79,20 @@ function approveCapabilitiesDetailItems(
 			value: <IdValue value={payload.fingerprint} label="fingerprint" />,
 		},
 	]
+	for (const approval of payload.pendingApprovals) {
+		if (approval.pendingCommit === payload.publishedCommit) continue
+		const label =
+			approval.reason === 'went_public'
+				? 'Commit waiting to go internet-visible'
+				: 'Paused commit'
+		items.push({
+			key: `pending:${approval.id}`,
+			label,
+			value: (
+				<IdValue value={approval.pendingCommit} label={label.toLowerCase()} />
+			),
+		})
+	}
 	const listedCredentialIds = new Set<string>()
 	for (const entry of payload.entries) {
 		if (entry.kind === 'credential' && entry.credentialId) {
@@ -147,7 +161,6 @@ export function AccountPackageApproveCapabilitiesRoute({
 	)
 	const capture = useSubmitterScope()
 	const router = useRouter()
-	const currentHref = useMatchedPageScope().pageLocation.href
 	const [approvingRequestId, setApprovingRequestId] = useState<string | null>(
 		null,
 	)
@@ -283,23 +296,71 @@ export function AccountPackageApproveCapabilitiesRoute({
 		? 'Approving…'
 		: restingApproveLabel
 
-	return (
-		<AccountManagementShell
-			layout="detail"
-			currentHref={currentHref}
-			busy={busy}
-			maxWidth="46rem"
+	const showCapabilityApprove = pageCopy.mentionInternet
+	const capabilityWaiting =
+		showCapabilityApprove &&
+		(goPublicRequestId !== null || !payload.fingerprintMatchesApproval)
+	const waitingCount = pendingApprovals.length + (capabilityWaiting ? 1 : 0)
+	const decisionCount =
+		pendingApprovals.length + (showCapabilityApprove ? 1 : 0)
+	const status = decisionStatus({
+		mentionInternet: pageCopy.mentionInternet,
+		isInternetVisible: payload.package.isInternetVisible,
+	})
+	const blocker = payload.selfPublishBlocker
+	const waitingLine =
+		hasWentPublicPending || goPublicRequestId
+			? 'Internet-visible serving stays off until you approve.'
+			: hasCredentialNeedsPending
+				? 'The previously published version keeps running until you approve.'
+				: null
+	const capabilityButton = showCapabilityApprove ? (
+		<Button
+			type="button"
+			disabled={busy || !payload.publishedCommit}
+			data-testid="package-approve-capabilities"
+			variant="primary"
+			mobileFullWidth
+			onClick={() => void approveCapabilities()}
 		>
+			{approveActionLabel}
+		</Button>
+	) : null
+	function pendingButton(approval: AccountPackagePendingApproval) {
+		return (
+			<Button
+				type="button"
+				disabled={busy}
+				data-testid="package-pending-approval-approve"
+				variant="primary"
+				mobileFullWidth
+				onClick={() => void approvePending(approval)}
+			>
+				{approvingRequestId === approval.id
+					? 'Approving…'
+					: approval.reason === 'went_public'
+						? 'Approve and make internet-visible'
+						: 'Approve and publish'}
+			</Button>
+		)
+	}
+	const onlyPending =
+		decisionCount === 1 && pendingApprovals[0] ? pendingApprovals[0] : null
+	const hasCapabilities =
+		payload.entries.length > 0 ||
+		unboundNeeds.length > 0 ||
+		declaredFields.length > 0
+
+	return (
+		<AccountManagementShell layout="detail" busy={busy} maxWidth="46rem">
 			<AccountManagementHeader
 				eyebrow={
-					payload ? (
-						<p
-							data-testid="package-approve-capabilities-package"
-							css={packageContextCss}
-						>
-							{payload.package.name}
-						</p>
-					) : null
+					<p
+						data-testid="package-approve-capabilities-package"
+						css={packageContextCss}
+					>
+						{payload.package.name}
+					</p>
 				}
 				title={pageCopy.title}
 				description={pageCopy.description}
@@ -310,426 +371,290 @@ export function AccountPackageApproveCapabilitiesRoute({
 				</AccountManagementMessage>
 			) : null}
 
-			{payload.selfPublishBlocker ? (
-				<section
-					data-testid="package-self-publish-blocker"
-					aria-labelledby="package-self-publish-blocker-heading"
-					css={{
-						display: 'grid',
-						gap: spacing.sm,
-						padding: spacing.md,
-						borderRadius: radius.md,
-						background: colors.primarySoftest,
-						border: `1px solid ${colors.border}`,
-					}}
-				>
-					<h2
-						id="package-self-publish-blocker-heading"
-						css={{ ...heroHeadingCss, fontSize: typography.fontSize.lg }}
-					>
-						Why approval is required
+			<section
+				data-testid="package-approve-decision"
+				aria-labelledby="package-approve-decision-heading"
+				css={decisionBarCss}
+			>
+				<Inline gap="sm" align="center" justify="between">
+					<h2 id="package-approve-decision-heading" css={decisionHeadingCss}>
+						{decisionHeading(waitingCount)}
 					</h2>
-					<p
-						css={{ margin: 0, color: colors.textMuted }}
-						data-testid="package-self-publish-blocker-message"
-					>
-						{payload.selfPublishBlocker.reasons.length > 0
-							? 'Agents cannot make this package internet-visible without you because:'
-							: payload.selfPublishBlocker.message}
+					<Badge tone={status.tone} data-testid="package-approve-status">
+						{status.label}
+					</Badge>
+				</Inline>
+				{blocker ? (
+					<p data-testid="package-self-publish-blocker" css={smallMutedCss}>
+						{blocker.reasons.length > 0 ? (
+							<>
+								Agents cannot make this internet-visible without you.{' '}
+								<span data-testid="package-self-publish-blocker-reasons">
+									{blocker.reasons.map((reason, index) => (
+										<Fragment key={`${reason.kind}-${String(index)}`}>
+											{index > 0 ? ' ' : null}
+											<span data-reason-kind={reason.kind}>
+												{selfPublishReasonText(
+													reason,
+													payload.package.sourceId,
+												)}
+											</span>
+										</Fragment>
+									))}
+								</span>
+							</>
+						) : (
+							blocker.message
+						)}
 					</p>
-					{payload.selfPublishBlocker.reasons.length > 0 ? (
-						<ul
-							css={{
-								margin: 0,
-								paddingLeft: spacing.lg,
-								color: colors.textMuted,
-								display: 'grid',
-								gap: spacing.xs,
-							}}
-							data-testid="package-self-publish-blocker-reasons"
-						>
-							{payload.selfPublishBlocker.reasons.map((reason, index) => (
-								<li
-									key={`${reason.kind}-${String(index)}`}
-									data-reason-kind={reason.kind}
-								>
-									{selfPublishReasonText(reason, payload.package.sourceId)}
-								</li>
-							))}
-						</ul>
-					) : null}
-				</section>
-			) : null}
-
-			{pendingApprovals.length > 0 ? (
-				<section
-					data-testid="package-pending-approvals"
-					aria-labelledby="package-pending-approvals-heading"
-					css={{ display: 'grid', gap: spacing.md }}
-				>
-					<h2 id="package-pending-approvals-heading" css={heroHeadingCss}>
-						Waiting for your approval
-					</h2>
-					<p css={{ margin: 0, color: colors.textMuted }}>
-						{hasWentPublicPending
-							? 'Internet-visible serving stays off until you approve.'
-							: hasCredentialNeedsPending
-								? 'The previously published version keeps running until you approve.'
-								: 'Nothing changes until you approve.'}
+				) : waitingLine ? (
+					<p css={smallMutedCss}>{waitingLine}</p>
+				) : null}
+				{!payload.publishedCommit && pageCopy.mentionInternet ? (
+					<p css={smallMutedCss}>
+						Publish this package before approving internet-visible capabilities.
 					</p>
-					<ul css={cardListCss}>
+				) : null}
+				{payload.fingerprintMatchesApproval && !hasCredentialNeedsPending ? (
+					<p css={smallMutedCss}>
+						This capability set is already approved
+						{payload.latestApprovedAt ? ` (${payload.latestApprovedAt})` : ''}
+						{payload.package.isInternetVisible
+							? '. Approving again keeps internet-visible on for the same set.'
+							: '.'}
+					</p>
+				) : null}
+				{decisionCount > 1 ? (
+					<Stack as="ul" gap="sm">
 						{pendingApprovals.map((approval) => (
 							<li
 								key={approval.id}
 								data-testid="package-pending-approval"
-								css={capabilityRowCss}
+								css={cardCss}
 							>
 								<strong css={cardTitleCss}>{approval.reasonLabel}</strong>
-								{approval.changes.length > 0 ? (
-									<ul css={{ margin: 0, color: colors.textMuted }}>
-										{approval.changes.map((change) => (
-											<li key={change}>{change}</li>
-										))}
-									</ul>
-								) : null}
-								<details css={accountDisclosureCss}>
-									<summary>Details</summary>
-									<MetadataGrid
-										items={[
-											{
-												label:
-													approval.reason === 'went_public'
-														? 'Published commit'
-														: 'Paused commit',
-												value: (
-													<IdValue
-														value={approval.pendingCommit}
-														label={
-															approval.reason === 'went_public'
-																? 'published commit'
-																: 'paused commit'
-														}
-													/>
-												),
-											},
-										]}
-									/>
-								</details>
-								{approval.approveAction ? (
-									<div>
-										<Button
-											type="button"
-											disabled={busy}
-											data-testid="package-pending-approval-approve"
-											variant="primary"
-											size="md"
-											onClick={() => void approvePending(approval)}
-										>
-											{approvingRequestId === approval.id
-												? 'Approving…'
-												: approval.reason === 'went_public'
-													? 'Approve and make internet-visible'
-													: 'Approve and publish'}
-										</Button>
-									</div>
-								) : null}
+								{approval.changes.map((change) => (
+									<p key={change} css={smallMutedCss}>
+										{change}
+									</p>
+								))}
+								<Inline gap="sm">{pendingButton(approval)}</Inline>
 							</li>
 						))}
-					</ul>
-				</section>
-			) : null}
-			{payload ? (
-				<section
-					data-testid="package-approve-capabilities-card"
-					aria-label="Capability set"
-					css={{ display: 'grid', gap: spacing.xl }}
-				>
-					{!payload.publishedCommit && pageCopy.mentionInternet ? (
-						<div css={getAccentCalloutCss()}>
-							<p css={{ margin: 0, color: colors.textMuted }}>
-								Publish this package before approving internet-visible
-								capabilities.
-							</p>
-						</div>
-					) : null}
-					{payload.fingerprintMatchesApproval && !hasCredentialNeedsPending ? (
-						<div css={getAccentCalloutCss()}>
-							<p css={{ margin: 0, color: colors.textMuted }}>
-								This capability set is already approved
-								{payload.latestApprovedAt
-									? ` (${payload.latestApprovedAt})`
-									: ''}
-								{payload.package.isInternetVisible
-									? '. Approving again keeps internet-visible on for the same set.'
-									: '.'}
-							</p>
-						</div>
-					) : null}
-					{!payload.publishedCommit ? null : credentialEntries.length === 0 &&
-					  unboundNeeds.length === 0 &&
-					  storageEntries.length === 0 &&
-					  realtimeEntries.length === 0 &&
-					  profileGrantEntries.length === 0 &&
-					  declaredFields.length === 0 ? (
-						<section
-							data-testid="package-approve-capabilities-empty"
-							aria-labelledby="package-approve-capabilities-empty-heading"
-							css={{ display: 'grid', gap: spacing.md }}
-						>
-							<h2
-								id="package-approve-capabilities-empty-heading"
-								css={heroHeadingCss}
+						{showCapabilityApprove ? (
+							<li
+								data-testid="package-approve-capabilities-decision"
+								css={cardCss}
 							>
-								Credentials and capabilities
-							</h2>
-							<p css={{ margin: 0, color: colors.textMuted }}>
-								{noCapabilitiesMessage}
-							</p>
-						</section>
-					) : (
-						<>
-							<section
-								data-testid="package-approve-capabilities-credentials"
-								aria-labelledby="package-approve-capabilities-credentials-heading"
-								css={{ display: 'grid', gap: spacing.md }}
-							>
-								<h2
-									id="package-approve-capabilities-credentials-heading"
-									css={heroHeadingCss}
-								>
-									Credentials
-								</h2>
-								{credentialEntries.length === 0 && unboundNeeds.length === 0 ? (
-									<p css={{ margin: 0, color: colors.textMuted }}>
-										This package does not use any of your credentials.
-									</p>
-								) : null}
-								{credentialEntries.length > 0 ? (
-									<>
-										<p css={{ margin: 0, color: colors.textMuted }}>
-											{credentialsSectionIntro({
-												isInternetVisible: payload.package.isInternetVisible,
-												mentionInternet: pageCopy.mentionInternet,
-											})}
-										</p>
-										<ul css={cardListCss}>
-											{credentialEntries.map((entry) => {
-												const visitorsNote = credentialVisitorsNote(entry)
-												return (
-													<li
-														key={credentialEntryKey(entry)}
-														data-testid="package-approve-capabilities-credential"
-														css={capabilityRowCss}
-													>
-														<strong css={cardTitleCss}>
-															{entry.name ?? 'Unnamed credential'}
-														</strong>
-														<span css={{ color: colors.textMuted }}>
-															{credentialSummary(entry)}
-														</span>
-														{visitorsNote ? (
-															<span
-																data-testid="package-approve-capabilities-credential-visitors"
-																css={{
-																	color: colors.text,
-																	fontWeight: typography.fontWeight.semibold,
-																}}
-															>
-																{visitorsNote}
-															</span>
-														) : null}
-														<span css={{ color: colors.textMuted }}>
-															{entry.hosts.length > 0
-																? `Can only be sent to ${entry.hosts.join(', ')}`
-																: 'No hosts approved yet'}
-														</span>
-													</li>
-												)
-											})}
-										</ul>
-									</>
-								) : null}
-								{unboundNeeds.length > 0 ? (
-									<>
-										<p css={{ margin: 0, color: colors.textMuted }}>
-											{unboundNeedsIntro(credentialEntries.length > 0)}
-										</p>
-										<ul css={cardListCss}>
-											{unboundNeeds.map((need) => (
-												<li
-													key={need.needKey}
-													data-testid="package-approve-capabilities-unbound-need"
-													css={capabilityRowCss}
-												>
-													<strong css={cardTitleCss}>{need.needKey}</strong>
-													<span css={{ color: colors.textMuted }}>
-														{unboundNeedSummary(need)}
-													</span>
-													{need.description.trim() ? (
-														<span css={{ color: colors.text }}>
-															{need.description}
-														</span>
-													) : null}
-													<span
-														data-testid="package-approve-capabilities-unbound-need-state"
-														css={{
-															color: colors.text,
-															fontWeight: typography.fontWeight.semibold,
-														}}
-													>
-														{unboundNeedState(need)}
-													</span>
-												</li>
-											))}
-										</ul>
-									</>
-								) : null}
-							</section>
-							<section
-								data-testid="package-approve-capabilities-other"
-								aria-labelledby="package-approve-capabilities-other-heading"
-								css={{ display: 'grid', gap: spacing.md }}
-							>
-								<h2
-									id="package-approve-capabilities-other-heading"
-									css={heroHeadingCss}
-								>
-									Other capabilities
-								</h2>
-								{storageEntries.length === 0 &&
-								realtimeEntries.length === 0 &&
-								profileGrantEntries.length === 0 &&
-								declaredFields.length === 0 ? (
-									<p css={{ margin: 0, color: colors.textMuted }}>
-										No other capabilities.
-									</p>
-								) : (
-									<ul css={cardListCss}>
-										{storageEntries.map((entry) => (
-											<li
-												key={entry.storageId}
-												data-testid="package-approve-capabilities-storage"
-												css={capabilityRowCss}
-											>
-												<strong css={cardTitleCss}>Package storage</strong>
-												<span css={{ color: colors.textMuted }}>
-													{storageSummary(entry)}
-												</span>
-											</li>
-										))}
-										{realtimeEntries.map((entry) => (
-											<li
-												key={`realtime:${entry.anonymousRealtime ?? ''}`}
-												data-testid="package-approve-capabilities-realtime"
-												css={capabilityRowCss}
-											>
-												<strong css={cardTitleCss}>Anonymous realtime</strong>
-												<span css={{ color: colors.textMuted }}>
-													{entry.anonymousRealtime === 'two-way'
-														? 'Visitors who are not signed in can open live connections and send messages to the app realtime code (kody.app.realtime.anonymous: "two-way").'
-														: 'Visitors who are not signed in can open live connections that receive broadcasts. App code never runs for their messages (kody.app.realtime.anonymous: "receive").'}
-												</span>
-											</li>
-										))}
-										{profileGrantEntries.map((entry) => (
-											<li
-												key={`profile-grant:${entry.profileGrant?.resourceType ?? ''}:${entry.profileGrant?.resourceId ?? ''}`}
-												data-testid="package-approve-capabilities-profile-grant"
-												css={capabilityRowCss}
-											>
-												<strong css={cardTitleCss}>App access</strong>
-												<span css={{ color: colors.textMuted }}>
-													{`The app may use ${(entry.profileGrant?.permissions ?? []).join(', ')} on ${entry.profileGrant?.resourceType ?? 'resource'} ${entry.profileGrant?.resourceId ?? ''}, while its publisher still has that access.`}
-												</span>
-											</li>
-										))}
-										{declaredFields.map((item) => (
-											<li
-												key={`${item.field}:${item.via.join('/')}`}
-												data-testid="package-approve-capabilities-declared-field"
-												css={capabilityRowCss}
-											>
-												<strong css={cardTitleCss}>
-													{manifestFieldLabel(item.field)}
-												</strong>
-												<span css={{ color: colors.textMuted }}>
-													{declaredFieldSummary(item)}
-												</span>
-											</li>
-										))}
-									</ul>
-								)}
-							</section>
-						</>
-					)}
-					<PackageSecurityAuditField
-						audit={payload.securityAudit}
-						packageName={payload.package.name}
-						hasPausedPublish={allPendingApprovals.some(
-							(approval) => approval.pendingCommit !== payload.publishedCommit,
-						)}
-					/>
-					{goPublicRequestId ? (
-						<p
-							data-testid="package-approve-capabilities-go-public-note"
-							css={{ margin: 0, color: colors.textMuted }}
-						>
-							{payload.fingerprintMatchesApproval
-								? 'You asked to make this package internet-visible. Approving turns on internet-visible serving.'
-								: 'You asked to make this package internet-visible. One approval records this capability set and turns on internet-visible serving.'}
-						</p>
-					) : null}
-					<div css={approveActionRowCss}>
-						{pageCopy.mentionInternet ? (
-							<Button
-								type="button"
-								disabled={busy || !payload.publishedCommit}
-								data-testid="package-approve-capabilities"
-								variant="primary"
-								size="md"
-								css={approveActionControlCss}
-								onClick={() => void approveCapabilities()}
-							>
-								{equalActionLabel(
-									approveActionLabel,
-									restingApproveLabel,
-									backToSettingsLabel,
-								)}
-							</Button>
+								<strong css={cardTitleCss}>Capability set</strong>
+								<p css={smallMutedCss}>
+									{goPublicRequestId
+										? 'Records the capability set below and turns on internet-visible serving.'
+										: 'Records the capability set below.'}
+								</p>
+								<Inline gap="sm">{capabilityButton}</Inline>
+							</li>
 						) : null}
-						<Button
-							href={payload.settingsHref}
-							variant="secondary"
-							size="lg"
-							css={pageCopy.mentionInternet && approveActionControlCss}
-							data-testid="package-approve-capabilities-back"
-						>
-							{pageCopy.mentionInternet
-								? equalActionLabel(
-										backToSettingsLabel,
-										restingApproveLabel,
-										backToSettingsLabel,
-									)
-								: backToSettingsLabel}
-						</Button>
-					</div>
-					<details
-						data-testid="package-approve-capabilities-details"
-						css={accountDisclosureCss}
+					</Stack>
+				) : null}
+				<Inline gap="sm">
+					{decisionCount === 1
+						? onlyPending
+							? pendingButton(onlyPending)
+							: capabilityButton
+						: null}
+					<Button
+						href={payload.settingsHref}
+						variant="secondary"
+						mobileFullWidth
+						data-testid="package-approve-capabilities-back"
 					>
-						<summary>Details</summary>
-						<MetadataGrid items={approveCapabilitiesDetailItems(payload)} />
-					</details>
-				</section>
+						Back to settings
+					</Button>
+				</Inline>
+			</section>
+
+			{payload.publishedCommit ? (
+				<Stack
+					as="section"
+					gap="sm"
+					data-testid="package-approve-capabilities-list"
+					aria-labelledby="package-approve-capabilities-list-heading"
+				>
+					<h2
+						id="package-approve-capabilities-list-heading"
+						css={listHeadingCss}
+					>
+						What this package may do
+					</h2>
+					{hasCapabilities ? (
+						<>
+							<p css={smallMutedCss}>
+								{capabilityListLede({
+									isInternetVisible: payload.package.isInternetVisible,
+									mentionInternet: pageCopy.mentionInternet,
+									hasUnboundNeeds: unboundNeeds.length > 0,
+								})}
+							</p>
+							<Stack as="ul" gap="sm">
+								{credentialEntries.map((entry) => {
+									const visitorsNote = credentialVisitorsNote(entry)
+									return (
+										<CapabilityCard
+											key={credentialEntryKey(entry)}
+											testId="package-approve-capabilities-credential"
+											title={entry.name ?? 'Unnamed credential'}
+											kind="Credential"
+										>
+											<p css={smallMutedCss}>
+												{`${credentialSummary(entry)}. ${
+													entry.hosts.length > 0
+														? `Can only be sent to ${entry.hosts.join(', ')}.`
+														: 'No hosts approved yet.'
+												}`}
+											</p>
+											{visitorsNote ? (
+												<p
+													data-testid="package-approve-capabilities-credential-visitors"
+													css={noteCss}
+												>
+													{visitorsNote}
+												</p>
+											) : null}
+										</CapabilityCard>
+									)
+								})}
+								{unboundNeeds.map((need) => (
+									<CapabilityCard
+										key={need.needKey}
+										testId="package-approve-capabilities-unbound-need"
+										title={need.needKey}
+										kind={need.invalid ? 'Invalid' : 'Needs a credential'}
+										tone={need.invalid ? 'danger' : 'neutral'}
+									>
+										<p css={smallMutedCss}>
+											{unboundNeedSummary(need)}.{' '}
+											<span data-testid="package-approve-capabilities-unbound-need-state">
+												{unboundNeedState(need)}.
+											</span>
+										</p>
+										{need.description.trim() ? (
+											<p css={smallMutedCss}>{need.description}</p>
+										) : null}
+									</CapabilityCard>
+								))}
+								{storageEntries.map((entry) => (
+									<CapabilityCard
+										key={entry.storageId}
+										testId="package-approve-capabilities-storage"
+										title={storageTitle(entry)}
+										kind={
+											entry.storageAccess === 'read' ? 'Read only' : 'Storage'
+										}
+									>
+										<p css={smallMutedCss}>{storageSummary(entry)}</p>
+									</CapabilityCard>
+								))}
+								{realtimeEntries.map((entry) => (
+									<CapabilityCard
+										key={`realtime:${entry.anonymousRealtime ?? ''}`}
+										testId="package-approve-capabilities-realtime"
+										title="Anonymous realtime"
+										kind="Realtime"
+									>
+										<p css={smallMutedCss}>
+											{entry.anonymousRealtime === 'two-way'
+												? 'Visitors who are not signed in can open live connections and send messages to the app realtime code (kody.app.realtime.anonymous: "two-way").'
+												: 'Visitors who are not signed in can open live connections that receive broadcasts. App code never runs for their messages (kody.app.realtime.anonymous: "receive").'}
+										</p>
+									</CapabilityCard>
+								))}
+								{profileGrantEntries.map((entry) => (
+									<CapabilityCard
+										key={`profile-grant:${entry.profileGrant?.resourceType ?? ''}:${entry.profileGrant?.resourceId ?? ''}`}
+										testId="package-approve-capabilities-profile-grant"
+										title="App access"
+										kind="Access"
+									>
+										<p css={smallMutedCss}>
+											{`The app may use ${(entry.profileGrant?.permissions ?? []).join(', ')} on ${entry.profileGrant?.resourceType ?? 'resource'} ${entry.profileGrant?.resourceId ?? ''}, while its publisher still has that access.`}
+										</p>
+									</CapabilityCard>
+								))}
+								{declaredFields.map((item) => (
+									<CapabilityCard
+										key={`${item.field}:${item.via.join('/')}`}
+										testId="package-approve-capabilities-declared-field"
+										title={manifestFieldLabel(item.field)}
+										kind="Declared"
+									>
+										<p css={smallMutedCss}>{declaredFieldSummary(item)}</p>
+									</CapabilityCard>
+								))}
+							</Stack>
+						</>
+					) : (
+						<p
+							data-testid="package-approve-capabilities-empty"
+							css={smallMutedCss}
+						>
+							{noCapabilitiesMessage}
+						</p>
+					)}
+				</Stack>
 			) : null}
+			<PackageSecurityAuditField
+				audit={payload.securityAudit}
+				packageName={payload.package.name}
+				hasPausedPublish={allPendingApprovals.some(
+					(approval) => approval.pendingCommit !== payload.publishedCommit,
+				)}
+			/>
+			<details
+				data-testid="package-approve-capabilities-details"
+				css={accountDisclosureCss}
+			>
+				<summary>Details for support and agents</summary>
+				<MetadataGrid items={approveCapabilitiesDetailItems(payload)} />
+			</details>
 		</AccountManagementShell>
 	)
 }
+
+function decisionStatus(input: {
+	mentionInternet: boolean
+	isInternetVisible: boolean
+}): { label: string; tone: BadgeTone } {
+	if (!input.mentionInternet)
+		return { label: 'Publish paused', tone: 'warning' }
+	return input.isInternetVisible
+		? { label: 'Internet-visible', tone: 'accent' }
+		: { label: 'Not yet internet-visible', tone: 'warning' }
+}
+
+function CapabilityCard(props: {
+	testId: string
+	title: string
+	kind: string
+	tone?: BadgeTone
+	children: ReactNode
+}) {
+	return (
+		<li data-testid={props.testId} css={cardCss}>
+			<Inline gap="sm" align="baseline" justify="between">
+				<strong css={cardTitleCss}>{props.title}</strong>
+				<Badge tone={props.tone}>{props.kind}</Badge>
+			</Inline>
+			{props.children}
+		</li>
+	)
+}
+
 const packageContextCss: CSSObject = {
 	margin: 0,
 	width: 'fit-content',
 	maxWidth: '100%',
-	overflowWrap: 'anywhere' as const,
+	overflowWrap: 'anywhere',
 	fontSize: typography.fontSize.sm,
 	fontWeight: typography.fontWeight.semibold,
 	color: colors.primaryText,
@@ -738,32 +663,20 @@ const packageContextCss: CSSObject = {
 	padding: `${spacing.xs} ${spacing.sm}`,
 }
 
-const heroHeadingCss: CSSObject = {
+const smallMutedCss: CSSObject = {
 	margin: 0,
-	fontSize: '1.35rem',
-	fontWeight: 720,
-	letterSpacing: '-0.014em',
-	lineHeight: 1.2,
+	color: colors.textMuted,
+	fontSize: typography.fontSize.sm,
+}
+
+const noteCss: CSSObject = {
+	...smallMutedCss,
 	color: colors.text,
+	fontWeight: typography.fontWeight.semibold,
 }
 
-const cardListCss: CSSObject = {
-	margin: 0,
-	padding: 0,
-	listStyle: 'none',
-	display: 'grid',
-	gap: spacing.sm,
-}
-
-const cardTitleCss: CSSObject = {
-	color: colors.text,
-	fontSize: typography.fontSize.base,
-	overflowWrap: 'anywhere' as const,
-}
-
-const capabilityRowCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
+const cardCss: CSSObject = {
+	...stackCss('xs'),
 	padding: spacing.md,
 	borderRadius: radius.md,
 	border: `1px solid ${colors.border}`,
@@ -771,51 +684,30 @@ const capabilityRowCss: CSSObject = {
 	minWidth: 0,
 }
 
-const backToSettingsLabel = 'Back to package settings'
-
-function equalActionLabel(visible: string, ...sizers: Array<string>) {
-	return (
-		<>
-			<span css={approveActionFaceCss}>{visible}</span>
-			{sizers.map((sizer) => (
-				<span key={sizer} aria-hidden="true" css={approveActionSizerCss}>
-					{sizer}
-				</span>
-			))}
-		</>
-	)
+const decisionBarCss: CSSObject = {
+	...stackCss('sm'),
+	padding: spacing.md,
+	borderRadius: radius.md,
+	border: `1px solid ${colors.border}`,
+	backgroundColor: colors.surface,
 }
 
-const approveActionRowCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.sm,
-	[mq.mobile]: {
-		flexDirection: 'column' as const,
-	},
-}
-
-const approveActionControlCss = {
-	display: 'inline-grid',
-	alignItems: 'center',
-	justifyItems: 'center',
-	maxWidth: '100%',
-	padding: `${spacing.sm} ${spacing.md}`,
-	appearance: 'none' as const,
+const decisionHeadingCss: CSSObject = {
+	margin: 0,
 	fontSize: typography.fontSize.base,
 	fontWeight: typography.fontWeight.semibold,
-	lineHeight: 1.25,
-	whiteSpace: 'normal' as const,
-	[mq.mobile]: {
-		width: '100%',
-	},
+	color: colors.text,
 }
 
-const approveActionFaceCss = {
-	gridArea: '1 / 1',
+const listHeadingCss: CSSObject = {
+	margin: 0,
+	fontSize: typography.fontSize.lg,
+	fontWeight: typography.fontWeight.semibold,
+	color: colors.text,
 }
 
-const approveActionSizerCss = {
-	gridArea: '1 / 1',
-	visibility: 'hidden' as const,
+const cardTitleCss: CSSObject = {
+	color: colors.text,
+	fontWeight: typography.fontWeight.semibold,
+	overflowWrap: 'anywhere',
 }

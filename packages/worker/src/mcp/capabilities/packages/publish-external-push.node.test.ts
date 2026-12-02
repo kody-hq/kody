@@ -38,9 +38,9 @@ const mockModule = vi.hoisted(() => ({
 	resolveArtifactSourceHead: vi.fn(),
 	publishFromExternalRef: vi.fn(),
 	takeLastCheckStep: vi.fn(async (): Promise<unknown> => null),
-	getLinkedPublishArtifactSizes: vi.fn(),
 	listPublishedPackageArtifactTargets: vi.fn(),
-	persistUploadedPublishBuild: vi.fn(),
+	stageUploadedPublishBuild: vi.fn(),
+	runIsolatedUploadedBuildPersist: vi.fn(),
 	rebuildPublishedPackageArtifact: vi.fn(),
 	isPublishedPackageArtifactBuiltForCommit: vi.fn(),
 	getStaticPackageDependentsSummary: vi.fn(),
@@ -113,13 +113,11 @@ vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
 		},
 		listPublishedPackageArtifactTargets: (...args: Array<unknown>) =>
 			mockModule.listPublishedPackageArtifactTargets(...args),
-		persistUploadedPublishBuild: (...args: Array<unknown>) =>
-			mockModule.persistUploadedPublishBuild(...args),
+		stageUploadedPublishBuild: (...args: Array<unknown>) =>
+			mockModule.stageUploadedPublishBuild(...args),
 		rebuildPublishedPackageArtifact: (...args: Array<unknown>) =>
 			mockModule.rebuildPublishedPackageArtifact(...args),
 		takeLastCheckStep: () => mockModule.takeLastCheckStep(),
-		getLinkedPublishArtifactSizes: (...args: Array<unknown>) =>
-			mockModule.getLinkedPublishArtifactSizes(...args),
 	}),
 }))
 
@@ -298,7 +296,10 @@ function createContext(
 		env: {
 			APP_DB: {
 				prepare: () => ({
-					bind: () => ({ first: async () => ({ username: 'user' }) }),
+					bind: () => ({
+						first: async () => ({ username: 'user' }),
+						run: async () => ({ meta: {} }),
+					}),
 				}),
 			},
 			DYNAMIC_CALLABLE_WORKFLOWS: {},
@@ -1005,12 +1006,47 @@ test('durable re-entry finalizes an uploaded build without the upload bucket bin
 	mockModule.getEntitySourceByIdForUser.mockResolvedValue(
 		sourceRow('commit-new'),
 	)
-	mockModule.persistUploadedPublishBuild.mockResolvedValue({
+	const uploadedTargets = ['src/a.ts', 'src/b.ts'].map((entryPoint) => ({
+		kind: 'module',
+		bundleKind: 'module',
+		artifactName: `./${entryPoint}`,
+		entryPoint,
+	}))
+	mockModule.stageUploadedPublishBuild.mockResolvedValue({
 		ok: true,
-		targetCount: 2,
+		stagingKey: 'repo-artifact-rebuild-staging:v1:user-1:stage',
+		targets: uploadedTargets.map((target, index) => ({
+			target,
+			uploadedBytes: (index + 1) * 400_000,
+		})),
 	})
+	mockModule.runIsolatedUploadedBuildPersist.mockImplementation(
+		async (input: { targets: Array<unknown> }) => ({
+			ok: true,
+			message: 'stored',
+			results: input.targets.map((target) => ({
+				ok: true,
+				message: 'stored',
+				target,
+			})),
+		}),
+	)
 
 	const ctx = createContext('background')
+	Object.assign(ctx.env, {
+		REPO_SESSION: {
+			idFromName: (name: string) => ({ name }),
+			get: () => ({
+				runIsolatedUploadedBuildPersist: (...args: Array<unknown>) =>
+					mockModule.runIsolatedUploadedBuildPersist(...args),
+			}),
+		},
+		BUNDLE_ARTIFACTS_KV: {
+			get: async () => null,
+			put: async () => {},
+			delete: async () => {},
+		},
+	})
 	const prepare = ctx.env.APP_DB.prepare
 	vi.spyOn(ctx.env.APP_DB, 'prepare').mockImplementation((sql) => {
 		let row: unknown
@@ -1070,17 +1106,23 @@ test('durable re-entry finalizes an uploaded build without the upload bucket bin
 		published_commit: 'commit-new',
 		build_origin: { origin: 'cli' },
 	})
-	expect(mockModule.persistUploadedPublishBuild).toHaveBeenCalledWith({
+	expect(mockModule.stageUploadedPublishBuild).toHaveBeenCalledWith({
 		sourceId: 'source-1',
 		userId: 'user-1',
 		publishedCommit: 'commit-new',
 		buildId: 'pb_demo',
-		diagnosticsId: expect.any(String),
-		baseUrl: 'https://kody.test',
 	})
+	expect(mockModule.runIsolatedUploadedBuildPersist).toHaveBeenCalledWith(
+		expect.objectContaining({
+			buildId: 'pb_demo',
+			publishedCommit: 'commit-new',
+			baseUrl: 'https://kody.test',
+			targets: uploadedTargets,
+		}),
+	)
 	expect(mockModule.rebuildPublishedPackageArtifact).not.toHaveBeenCalled()
 
-	mockModule.persistUploadedPublishBuild.mockRejectedValueOnce(
+	mockModule.runIsolatedUploadedBuildPersist.mockRejectedValueOnce(
 		new TypeError("Cannot read properties of undefined (reading 'get')"),
 	)
 	await expect(
@@ -1096,16 +1138,9 @@ test('durable re-entry finalizes an uploaded build without the upload bucket bin
 		"Failed while finalizing the uploaded build: Cannot read properties of undefined (reading 'get')",
 	)
 
-	mockModule.persistUploadedPublishBuild.mockRejectedValueOnce(
+	mockModule.runIsolatedUploadedBuildPersist.mockRejectedValueOnce(
 		new Error('Durable Object exceeded its CPU time limit and was reset'),
 	)
-	mockModule.getLinkedPublishArtifactSizes.mockResolvedValueOnce({
-		count: 2,
-		largest: [
-			{ path: 'kody:@example/books/list', bytes: 400_000 },
-			{ path: 'kody:@example/books/position', bytes: 350_000 },
-		],
-	})
 	await expect(
 		publishExternalPushCapability.handler(
 			{
@@ -1117,14 +1152,12 @@ test('durable re-entry finalizes an uploaded build without the upload bucket bin
 		),
 	).rejects.toSatisfy((error: Error) => {
 		expect(error.message).toContain('Finalization still runs on Kody')
-		expect(error.message).toContain('`kody:@example/books/list` (391 KiB)')
-		expect(error.message).toContain('`kody:@example/books/position` (342 KiB)')
+		expect(error.message).toContain(
+			'`src/b.ts (module)` (781 KiB), `src/a.ts (module)` (391 KiB)',
+		)
 		expect(error.message).not.toContain('--build local')
 		return true
 	})
-	expect(mockModule.getLinkedPublishArtifactSizes).toHaveBeenCalledWith(
-		mockModule.persistUploadedPublishBuild.mock.lastCall?.[0].diagnosticsId,
-	)
 })
 
 test('durable escalation keys team-org publishes to the owning org, not the actor personal org', async () => {

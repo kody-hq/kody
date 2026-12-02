@@ -132,6 +132,15 @@ function isReadOnlyCapabilityProxyCall(
 	})
 }
 
+/**
+ * An execution-context run checks its requester's account state with its run
+ * access, alongside the session
+ * check, so read calls on that run skip the separate check here.
+ */
+function checksAccountStateHere(ctx: ApiInvocationContext) {
+	return ctx.principal.kind !== 'execution-context-run'
+}
+
 function operationNeedsAccountWriteLease(resolved: {
 	readOnly: boolean
 	permission: SurfacePermission
@@ -474,9 +483,11 @@ async function handleOperation(input: {
 			staticRegistry,
 		)
 	if (!writes) {
-		await pushServerTiming(serverTiming, 'accountState', () =>
-			assertAccountWritableDb(input.env.APP_DB, userId),
-		)
+		if (checksAccountStateHere(ctx)) {
+			await pushServerTiming(serverTiming, 'accountState', () =>
+				assertAccountWritableDb(input.env.APP_DB, userId),
+			)
+		}
 		return respond(await run())
 	}
 	return respond(
@@ -513,7 +524,9 @@ async function handleCapabilityProxyGatewayFetchStream(input: {
 		const writes = operationNeedsAccountWriteLease(input.resolved)
 		let response: Response
 		if (!writes) {
-			await assertAccountWritableDb(input.env.APP_DB, userId)
+			if (checksAccountStateHere(input.ctx)) {
+				await assertAccountWritableDb(input.env.APP_DB, userId)
+			}
 			response = await run()
 		} else {
 			response = await withAccountWriteLease({

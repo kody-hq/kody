@@ -216,6 +216,7 @@ async function applyEnablementActions(input: {
 				env: input.env,
 				request: input.scope.request,
 				enablementId: action.enablementId!,
+				baseUrl: input.scope.baseUrl,
 			})
 			continue
 		}

@@ -1,0 +1,213 @@
+import assert from 'node:assert/strict'
+import { createServer, type IncomingMessage } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { test } from 'node:test'
+import {
+	generateContextKey,
+	importContextKey,
+} from '../src/execution-context/client.js'
+import { daemonLogLine } from '../src/execution-context/commands.js'
+import {
+	hopSummaryLogLine,
+	parseServerTimingDurations,
+	type RunHopStats,
+	runScopedFetch,
+	summarizeHops,
+} from '../src/execution-context/daemon.js'
+
+async function hopServer(holdMs: number) {
+	let inflight = 0
+	let maxInflight = 0
+	const closed: Array<string> = []
+	const server = createServer((request: IncomingMessage, response) => {
+		inflight += 1
+		maxInflight = Math.max(maxInflight, inflight)
+		request.resume()
+		const timer = setTimeout(() => {
+			inflight -= 1
+			response.end('{"ok":true}')
+		}, holdMs)
+		response.on('close', () => {
+			if (!response.writableFinished) {
+				clearTimeout(timer)
+				inflight -= 1
+				closed.push(request.url ?? '')
+			}
+		})
+	})
+	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+	const { port } = server.address() as AddressInfo
+	return {
+		apiUrl: `http://127.0.0.1:${port}`,
+		stats: () => ({ maxInflight, closed }),
+		close: () =>
+			new Promise<void>((resolve) => {
+				server.closeAllConnections()
+				server.close(() => resolve())
+			}),
+	}
+}
+
+async function scopedFor(apiUrl: string, signal?: AbortSignal) {
+	const { privateKeyJwk } = await generateContextKey()
+	return runScopedFetch({
+		apiUrl,
+		ecid: 'ec_test',
+		runId: 'run_hops',
+		privateKey: await importContextKey(privateKeyJwk),
+		...(signal ? { signal } : {}),
+	})
+}
+
+const hop = (fetchFn: typeof fetch, apiUrl: string, i: number) =>
+	fetchFn(`${apiUrl}/v1/capability-proxy/call?i=${i}`, {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({ path: ['kody', 'usageGet'], args: [{}] }),
+	}).then((response) => response.text())
+
+test('six parallel hops from one run overlap instead of queueing on one connection', async (t) => {
+	const server = await hopServer(300)
+	t.after(server.close)
+	// Node 26.5 global fetch sent POSTs one at a time over one HTTP/2 session.
+	// Hops must not depend on it, so a global fetch that serializes changes nothing.
+	const realFetch = globalThis.fetch
+	let tail: Promise<unknown> = Promise.resolve()
+	globalThis.fetch = ((...args: Parameters<typeof fetch>) => {
+		const next = tail.then(() => realFetch(...args))
+		tail = next.catch(() => {})
+		return next
+	}) as typeof fetch
+	t.after(() => {
+		globalThis.fetch = realFetch
+	})
+	const scoped = await scopedFor(server.apiUrl)
+	const startedAt = Date.now()
+	await Promise.all(
+		[0, 1, 2, 3, 4, 5].map((i) => hop(scoped, server.apiUrl, i)),
+	)
+	const wallMs = Date.now() - startedAt
+	assert.equal(server.stats().maxInflight, 6)
+	assert.ok(wallMs < 300 * 3, `6 parallel hops took ${wallMs}ms`)
+})
+
+test('two runs hopping at once do not share one queue', async (t) => {
+	const server = await hopServer(300)
+	t.after(server.close)
+	const [a, b] = await Promise.all([
+		scopedFor(server.apiUrl),
+		scopedFor(server.apiUrl),
+	])
+	const startedAt = Date.now()
+	await Promise.all(
+		[0, 1, 2, 3, 4, 5].map((i) => hop(i % 2 ? a : b, server.apiUrl, i)),
+	)
+	assert.equal(server.stats().maxInflight, 6)
+	assert.ok(Date.now() - startedAt < 300 * 3)
+})
+
+test('cancelling a run aborts its hops still in flight', async (t) => {
+	const server = await hopServer(30_000)
+	t.after(server.close)
+	const run = new AbortController()
+	const scoped = await scopedFor(server.apiUrl, run.signal)
+	const hops = [0, 1, 2].map((i) =>
+		hop(scoped, server.apiUrl, i).then(
+			() => 'finished',
+			(error: unknown) => (error as Error).name,
+		),
+	)
+	await new Promise((resolve) => setTimeout(resolve, 100))
+	const abortedAt = Date.now()
+	run.abort()
+	const outcomes = await Promise.all(hops)
+	assert.ok(Date.now() - abortedAt < 1_000)
+	assert.ok(outcomes.every((outcome) => outcome !== 'finished'))
+	for (let i = 0; i < 50 && server.stats().closed.length < 3; i++) {
+		await new Promise((resolve) => setTimeout(resolve, 20))
+	}
+	assert.equal(server.stats().closed.length, 3)
+})
+
+test('daemon log lines start with an ISO-8601 timestamp', () => {
+	const line = daemonLogLine(
+		'Running run_1 for someone.',
+		new Date('2026-12-01T18:00:00.000Z'),
+	)
+	assert.equal(line, '2026-12-01T18:00:00.000Z Running run_1 for someone.')
+	assert.match(
+		daemonLogLine('Connected.'),
+		/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z /,
+	)
+})
+
+test('serial hops reuse one connection and the run summary splits Kody time from the wire', async (t) => {
+	const server = createServer((request, response) => {
+		request.resume()
+		request.on('end', () => {
+			response.setHeader(
+				'Server-Timing',
+				'auth;dur=30, lease;dur=20, lease_session;dur=4, run_access;dur=5, authorize;dur=0, accountState;dur=10, operation;dur=8, dispatch;dur=7',
+			)
+			response.end('{"ok":true}')
+		})
+	})
+	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+	t.after(
+		() =>
+			new Promise<void>((resolve) => {
+				server.closeAllConnections()
+				server.close(() => resolve())
+			}),
+	)
+	const { port } = server.address() as AddressInfo
+	const apiUrl = `http://127.0.0.1:${port}`
+	const { privateKeyJwk } = await generateContextKey()
+	const hopStats: RunHopStats = { count: 0, totalMs: 0 }
+	const scoped = runScopedFetch({
+		apiUrl,
+		ecid: 'ec_test',
+		runId: 'run_summary',
+		privateKey: await importContextKey(privateKeyJwk),
+		hopStats,
+	})
+	for (let i = 0; i < 4; i++) await hop(scoped, apiUrl, i)
+
+	assert.equal(hopStats.count, 4)
+	assert.deepEqual(
+		hopStats.samples?.map((sample) => sample.newConnection),
+		[true, false, false, false],
+	)
+	const summary = summarizeHops(hopStats)
+	assert.equal(summary.hopNewConnections, 1)
+	assert.equal(summary.hopServerP50Ms, 48)
+	assert.equal(summary.hopLeaseP50Ms, 20)
+	assert.equal(summary.hopAccessP50Ms, 5)
+	assert.equal(summary.hopAccountP50Ms, 10)
+	assert.equal(summary.hopDispatchP50Ms, 7)
+	assert.ok((summary.hopMaxMs ?? -1) >= (summary.hopP50Ms ?? 0))
+	assert.equal(summary.hopWireP50Ms !== undefined, true)
+	const line = hopSummaryLogLine('run_summary', hopStats, 99)
+	assert.match(line, /^Run run_summary finished in 99 ms: 4 hop\(s\)/)
+	assert.match(line, /1 new connection\(s\)/)
+	assert.match(
+		line,
+		/Kody p50 48 ms \(lease 20 with 4 in session, access 5, account 10, dispatch 7\)/,
+	)
+	assert.match(
+		line,
+		/slowest \d+ ms \(Kody 48, lease 20, (new|reused) connection\)/,
+	)
+})
+
+test('parseServerTimingDurations reads dur per name and keeps the first of a name', () => {
+	assert.deepEqual(
+		Object.fromEntries(
+			parseServerTimingDurations(
+				'auth;dur=12.5, lease;desc="x";dur=3, auth;dur=99, bad;dur=-1, none',
+			),
+		),
+		{ auth: 12.5, lease: 3 },
+	)
+	assert.equal(parseServerTimingDurations(null).size, 0)
+})

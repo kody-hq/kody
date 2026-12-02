@@ -1,6 +1,9 @@
 /**
- * Per-session search metrics for `search-confident-match-detail`, split by
- * the flag cohort of the session's ranked search:
+ * Isolate-local per-conversation search counters for the
+ * `search-confident-match-detail` cohort (`kody_mcp_search_events` schema in
+ * `docs/contributing/architecture/usage-metering.md#mcp-search-duration`).
+ *
+ * Metrics split by the flag cohort of the session's ranked search:
  *
  * - `search_calls_per_session`: search calls (ranked and entity detail) in
  *   one conversation, counted from its first ranked search (which sets the

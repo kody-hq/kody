@@ -1,4 +1,8 @@
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import { listLiveOrgExecutionContexts } from '#worker/execution-contexts/store.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { runLocationFromMetadata } from '#worker/run-records/run-location.ts'
+import type { RunLocation } from '#universal/run-locations.ts'
 import {
 	executeWorkerIdMetadataKey,
 	readExecuteEntry,
@@ -77,6 +81,7 @@ export type AccountActivityRunListItem = {
 	idempotencyKey: string | null
 	entry: ExecuteEntry | null
 	workerId: string | null
+	ranOn: RunLocation
 	startedBy: RunStartedBy | null
 }
 
@@ -119,6 +124,9 @@ export type AccountActivityLoaderData = {
 	statusFilter: AccountActivityStatusFilter
 	surfaceFilter: AccountActivitySurfaceFilter
 	triageFilter: AccountActivityTriageFilter
+	ranOnFilter: string
+	/** Registered execution contexts for the Ran on filter. */
+	ranOnContexts: Array<{ id: string; name: string }>
 	summary: AccountActivitySummary
 	runs: Array<AccountActivityRunListItem>
 	nextCursor: string | null
@@ -249,6 +257,7 @@ export function toActivityRunListItem(
 		idempotencyKey: run.idempotencyKey,
 		entry: readExecuteEntry(run.metadata),
 		workerId: readMetadataString(run.metadata, executeWorkerIdMetadataKey),
+		ranOn: runLocationFromMetadata(run.metadata).location,
 		startedBy: run.startedBy,
 	}
 }
@@ -300,6 +309,8 @@ export async function loadAccountActivityData(input: {
 	statusFilter: AccountActivityStatusFilter
 	surfaceFilter: AccountActivitySurfaceFilter
 	triageFilter: AccountActivityTriageFilter
+	/** `all`, `cloud`, `local`, or an execution context id. */
+	ranOnFilter?: string
 	cursor: string | null
 	now?: Date
 	serverTiming?: Array<ServerTimingEntry>
@@ -317,50 +328,65 @@ export async function loadAccountActivityData(input: {
 		triageFilter,
 		cursor,
 	} = input
+	const ranOnFilter = input.ranOnFilter ?? 'all'
 	const since = activitySummarySince(now)
 
-	const [summary, page, selectedRecord, toggleChanges, packageAppPerformance] =
-		await Promise.all([
-			summarizeRunRecords({
-				env: input.env,
-				userId,
+	const [
+		summary,
+		page,
+		selectedRecord,
+		toggleChanges,
+		packageAppPerformance,
+		ranOnContexts,
+	] = await Promise.all([
+		summarizeRunRecords({
+			env: input.env,
+			userId,
+			since,
+		}),
+		listRunRecords({
+			env: input.env,
+			userId,
+			filter: {
+				status: statusFilterToRunStatus(statusFilter),
+				surface: surfaceFilterToRunSurface(surfaceFilter),
 				since,
-			}),
-			listRunRecords({
-				env: input.env,
-				userId,
-				filter: {
-					status: statusFilterToRunStatus(statusFilter),
-					surface: surfaceFilterToRunSurface(surfaceFilter),
-					since,
-					errorTriage: triageFilter,
-				},
-				limit: defaultPageSize,
-				cursor,
-			}),
-			selectedRunId
-				? withDeadline(
-						{
-							label: 'run_log.get_run',
-							timeoutMs: outboundTimeoutMs.durableObject,
-						},
-						() =>
-							getRunRecord({
-								env: input.env,
-								userId,
-								runId: selectedRunId,
-							}),
-					)
-				: Promise.resolve(null),
-			loadToggleChanges({
-				env: input.env,
-				user: input.user,
-				orgId: userId,
-				since,
-				cursor,
-			}),
-			loadPackageAppPerformance({ env: input.env, userId, cursor }),
-		])
+				errorTriage: triageFilter,
+				...(ranOnFilter === 'all' ? {} : { ranOn: ranOnFilter }),
+			},
+			limit: defaultPageSize,
+			cursor,
+		}),
+		selectedRunId
+			? withDeadline(
+					{
+						label: 'run_log.get_run',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						getRunRecord({
+							env: input.env,
+							userId,
+							runId: selectedRunId,
+						}),
+				)
+			: Promise.resolve(null),
+		loadToggleChanges({
+			env: input.env,
+			user: input.user,
+			orgId: userId,
+			since,
+			cursor,
+		}),
+		loadPackageAppPerformance({ env: input.env, userId, cursor }),
+		listLiveOrgExecutionContexts(input.env.APP_DB, userId).then(
+			(rows) => rows.map((row) => ({ id: row.id, name: row.name })),
+			(error: unknown) => {
+				reportHandledError('activity-ran-on-contexts', error)
+				return []
+			},
+		),
+	])
 
 	return {
 		ok: true,
@@ -368,6 +394,8 @@ export async function loadAccountActivityData(input: {
 		statusFilter,
 		surfaceFilter,
 		triageFilter,
+		ranOnFilter,
+		ranOnContexts,
 		summary: {
 			since: summary.since,
 			total: summary.total,

@@ -32,6 +32,7 @@ import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import { declaredCapabilitiesOf } from './package-app-effective-capabilities.ts'
+import { collectAppEntryReachableFiles } from './app-entry-import-graph.ts'
 import type { RequestedProfileGrant } from '#worker/profiles/rules.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import {
@@ -80,10 +81,20 @@ export async function scanPackageAppForProfile(input: {
 	const declared = new Set(declaredCapabilitiesOf(input.manifest))
 	const reasons: Array<string> = []
 	const called = new Set<string>()
-	for (const path of (
-		await listScannableModulePaths(input.sourceFiles)
-	).sort()) {
-		const source = input.sourceFiles[path]
+	const appReachable = await collectAppEntryReachableFiles({
+		files: input.sourceFiles,
+		manifest: input.manifest,
+	})
+	const rootFiles = appReachable
+		? appReachable.reachableFiles
+		: input.sourceFiles
+	const rootPaths = appReachable
+		? Object.keys(appReachable.reachableFiles)
+				.filter((path) => /\.(?:[cm]?[jt]sx?)$/i.test(path))
+				.sort()
+		: (await listScannableModulePaths(rootFiles)).sort()
+	for (const path of rootPaths) {
+		const source = rootFiles[path]
 		if (typeof source !== 'string') continue
 		const parsed = await parseModule(source)
 		if (!parsed) {
@@ -105,6 +116,7 @@ export async function scanPackageAppForProfile(input: {
 			scanPackageAppImportClosure({
 				appPackageId: input.appPackageId,
 				appFiles: input.sourceFiles,
+				manifest: input.manifest,
 				loadPackage: input.loadPackage,
 			}),
 			timedOut,
@@ -181,9 +193,10 @@ export async function reconcilePackageAppProfile(input: {
 		userId: orgId,
 		packageId,
 	})
+	const own = packageSourceFiles({ source, files: input.files })
 	const scan = await scanPackageAppForProfile({
 		manifest,
-		sourceFiles: input.files,
+		sourceFiles: own.files,
 		appPackageId: packageId,
 		loadPackage: createSavedPackageClosureLoader({
 			env,
@@ -203,8 +216,11 @@ export async function reconcilePackageAppProfile(input: {
 					]
 				: null
 	// Stored credential needs still describe the serving version until this
-	// one serves, so read this version's needs from its files.
-	const own = packageSourceFiles({ source, files: input.files })
+	// one serves, so read this version's needs from the app entry's reachable files.
+	const appReachable = await collectAppEntryReachableFiles({
+		files: own.files,
+		manifest,
+	})
 	const rootCredentialNeeds =
 		typeof own.manifestContent === 'string'
 			? (
@@ -215,7 +231,7 @@ export async function reconcilePackageAppProfile(input: {
 							content: own.manifestContent,
 							mode: 'published',
 						}),
-						files: own.files,
+						files: appReachable ? appReachable.reachableFiles : own.files,
 						visiting: new Set([source.id]),
 					})
 				).needs
@@ -229,6 +245,8 @@ export async function reconcilePackageAppProfile(input: {
 		requestUrl: input.baseUrl,
 		publishedCommit: input.publishedCommit,
 		rootCredentialNeeds,
+		sourceFiles: own.files,
+		rootManifest: manifest,
 	})
 	const registry = await getStaticRegistry()
 	const needs = packageAppProfileNeeds({
@@ -417,6 +435,42 @@ async function auditAddedProfileGrants(input: {
  * hold every one live; a missing one fails the approval, naming it. Visitors
  * never reach this: only people who may approve the package do.
  */
+function filterGrantsToAllowed(
+	recorded: ReadonlyArray<RequestedProfileGrant>,
+	allowed: ReadonlyArray<RequestedProfileGrant>,
+): Array<RequestedProfileGrant> {
+	const allowedPermissionsByResource = new Map<string, Set<string>>()
+	for (const grant of allowed) {
+		const key = `${grant.resourceType}\u0000${grant.resourceId}`
+		let perms = allowedPermissionsByResource.get(key)
+		if (!perms) {
+			perms = new Set<string>()
+			allowedPermissionsByResource.set(key, perms)
+		}
+		for (const permission of grant.permissions) {
+			perms.add(permission)
+		}
+	}
+	const filtered: Array<RequestedProfileGrant> = []
+	for (const grant of recorded) {
+		const allowedPerms = allowedPermissionsByResource.get(
+			`${grant.resourceType}\u0000${grant.resourceId}`,
+		)
+		if (!allowedPerms) continue
+		const kept = grant.permissions.filter((permission) =>
+			allowedPerms.has(permission),
+		)
+		if (kept.length > 0) {
+			filtered.push({
+				resourceType: grant.resourceType,
+				resourceId: grant.resourceId,
+				permissions: kept,
+			})
+		}
+	}
+	return filtered
+}
+
 export async function applyApprovedPackageAppProfileGrants(input: {
 	env: Env
 	orgId: string
@@ -425,6 +479,11 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 	approvedByUserId: string
 	/** The publisher of this publish, before it is recorded. */
 	publisherId?: string
+	/**
+	 * When provided, restricts recorded grant needs to those permitted by the
+	 * current app-entry import graph (so stale pre-fix records cannot over-grant).
+	 */
+	allowedGrants?: ReadonlyArray<RequestedProfileGrant>
 }): Promise<
 	| { status: 'skipped' }
 	| { status: 'unavailable' }
@@ -432,13 +491,16 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 	| { status: 'missing'; missing: Array<PackageAppProfileMissing> }
 > {
 	const db = input.env.APP_DB
-	const grants = await loadPackageAppProfileGrantNeeds({
+	const recordedGrants = await loadPackageAppProfileGrantNeeds({
 		db,
 		orgId: input.orgId,
 		packageId: input.packageId,
 		commit: input.commit,
 	})
-	if (!grants) return { status: 'skipped' }
+	if (!recordedGrants) return { status: 'skipped' }
+	const grants = input.allowedGrants
+		? filterGrantsToAllowed(recordedGrants, input.allowedGrants)
+		: recordedGrants
 	const publisherId =
 		input.publisherId ??
 		(

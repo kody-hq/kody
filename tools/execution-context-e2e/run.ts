@@ -223,6 +223,55 @@ export default async function main(params) {
 	}).catch((error: Error) => log(`package delete failed: ${error.message}`))
 }
 
+/**
+ * The online daemon config sets the running daemon's concurrency: Kody pushes
+ * `grant.update`, the daemon reports the new limit, and the process that was
+ * already running keeps running (no restart, no reconnect).
+ */
+async function changeMaxConcurrentLive(
+	session: RehearsalSession,
+	ecid: string,
+	pid: number | undefined,
+) {
+	const reported = async () => {
+		const got = (await session.api('executionContextGet', { id: ecid })) as {
+			context?: {
+				status?: string
+				capabilities?: { maxConcurrent?: number }
+			}
+		}
+		return got?.context?.capabilities?.maxConcurrent
+	}
+	const before = await reported()
+	const after = before === 3 ? 4 : 3
+	await session.api('executionContextDaemonConfig', {
+		id: ecid,
+		max_concurrent: after,
+	})
+	const deadline = Date.now() + 60_000
+	while ((await reported()) !== after) {
+		if (Date.now() > deadline)
+			throw new Error(
+				`The running daemon never reported max_concurrent ${after} (still ${String(await reported())}).`,
+			)
+		await delay(1000)
+	}
+	if (pid === undefined || !isRunning(pid))
+		throw new Error('The daemon process exited during the config change.')
+	log(
+		`max_concurrent ${String(before)} -> ${after} applied live via executionContextDaemonConfig; daemon pid ${pid} kept running (no restart)`,
+	)
+}
+
+function isRunning(pid: number) {
+	try {
+		process.kill(pid, 0)
+		return true
+	} catch {
+		return false
+	}
+}
+
 async function main() {
 	// With `preview-seed:team-org` the seed user is in two orgs and OAuth makes
 	// it pick one; the context lives in the personal org.
@@ -374,6 +423,7 @@ server.listen(0, '127.0.0.1', () => console.log(server.address().port))`,
 			await delay(2000)
 		}
 		log('daemon online')
+		await changeMaxConcurrentLive(session, ecid, daemon.pid)
 
 		writeFileSync(join(folder, 'seed.txt'), 'from the host')
 		const module = join(home, 'module.ts')

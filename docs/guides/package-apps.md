@@ -104,7 +104,11 @@ The host contract is the same for every app:
   `package.json#exports`
 - **durable data** — `packageStorage()` for the shared package bucket
   (`storage_id: package:<packageId>`, id URI-encoded, in `storageQuery` and
-  `storageExport`)
+  `storageExport`). When every storage use in the app entry graph is
+  `readOnlyPackageStorage()`, the approval asks for read only (`package:read`)
+  and the app cannot write. Jobs, webhooks, and exports on the same package keep
+  read and write through `packageStorage()`. See
+  [Read-only package storage](../use/packages.md#read-only-package-storage)
 - **internal backend modules / Durable Objects / facets** — app-internal
   realtime and coordination details (integration lookups, provider calls,
   validation, mutations), not the persistence mechanism

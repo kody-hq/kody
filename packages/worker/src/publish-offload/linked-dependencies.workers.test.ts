@@ -321,7 +321,7 @@ async function uploadedEntry(input: {
 	}
 }
 
-/** The verify + link half of `persistUploadedPublishBuild` for one target. */
+/** The verify + link half of `persistUploadedPublishBuildTargets` for one target. */
 async function commitUploadedTarget(input: {
 	userId: string
 	ownPackageId: string

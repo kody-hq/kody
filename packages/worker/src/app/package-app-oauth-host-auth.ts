@@ -1,4 +1,5 @@
 import { hasProfilePackageApp } from '#worker/package-app-profile-host.ts'
+import { recordRecapEvent } from '#worker/usage/record-recap-event.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import { isSecureRequest } from '#app/auth-session.ts'
 import {
@@ -465,6 +466,12 @@ async function handleCallback(input: { request: Request; env: Env; url: URL }) {
 		return redirectResponse(login.toString(), [clearPkce])
 	}
 
+	recordRecapEvent(input.env, {
+		orgId: app.org.userId,
+		actorUserId: record.personId,
+		eventType: 'app_open',
+		entityId: app.savedPackage.id,
+	})
 	const sessionCookies = await createPackageAppSessionCookie({
 		env: input.env,
 		session: {

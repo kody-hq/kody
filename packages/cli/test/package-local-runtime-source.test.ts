@@ -84,6 +84,57 @@ async function importRuntime(packageBinding?: string) {
 	return { kody: runtime.kody, calls }
 }
 
+test('a credential refusal on local or context runs keeps its code, message and creation link', async () => {
+	const source = createPackageLocalRuntimeModuleSource({
+		packageContext: samplePackageContext,
+		mockStorage: true,
+	})
+	// A distinct module URL, so this run installs its own bridge.
+	const isolated = `${source}\n// credential refusals\n`
+	const runtime = (await import(
+		`data:text/javascript;base64,${Buffer.from(isolated).toString('base64')}`
+	)) as {
+		credential: (key: string) => Promise<unknown>
+		__kodyInstallLocalBridge: (bridge: unknown) => void
+	}
+	const createUrl = 'https://kody.example/@acme/-/credentials/new?need=mail'
+	const refusals: Array<() => unknown> = [
+		() => ({
+			ok: false,
+			error: {
+				code: 'credential_unbound',
+				message: `Need "mail" has no credential. Create one at ${createUrl}`,
+				createUrl,
+			},
+		}),
+		() => {
+			throw new Error(
+				`[credential_ambiguous] Several credentials fit "mail". Create one at ${createUrl}`,
+			)
+		},
+	]
+	let refuse = refusals[0]!
+	runtime.__kodyInstallLocalBridge({
+		call: async () => refuse(),
+		gatewayFetch: null,
+	})
+	for (const [index, next] of refusals.entries()) {
+		refuse = next
+		const error = await runtime.credential('mail').then(
+			() => assert.fail('credential() should refuse'),
+			(thrown: unknown) => thrown as Record<string, unknown>,
+		)
+		assert.equal(error.name, 'CredentialError')
+		assert.equal(
+			error.code,
+			index === 0 ? 'credential_unbound' : 'credential_ambiguous',
+		)
+		assert.match(String(error.message), /Create one at https:/)
+		assert.doesNotMatch(String(error.message), /^\[/)
+		assert.equal(error.createUrl, createUrl)
+	}
+})
+
 test('package-local kody.mcp calls send the signed package binding', async () => {
 	const { kody, calls } = await importRuntime('kpb1.test-binding.sig')
 	await kody.mcp.home.lights_on({ room: 'office' })

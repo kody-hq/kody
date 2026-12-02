@@ -77,6 +77,9 @@ function createEnv(input: {
 					bind() {
 						return this
 					},
+					async first() {
+						return null
+					},
 					async all<T>() {
 						if (normalized.includes('from usage_rollups')) {
 							// Require the JOIN predicate, not only SELECT personal_org_id AS org_id.

@@ -583,6 +583,17 @@ type KodyStorageRuntime = {
   delete(key: string): Promise<unknown>;
   clear(): Promise<unknown>;
 };
+/**
+ * Read-only handle on the same bucket: no set, delete, or clear, and sql
+ * runs only one read statement. Writes are rejected.
+ */
+type KodyReadOnlyStorageRuntime = {
+  id: string;
+  readonly readOnly: true;
+  get(key: string): Promise<unknown>;
+  list(options?: KodyCapabilityArgs): Promise<unknown>;
+  sql(query: string, params?: Array<KodyJsonValue>): Promise<unknown>;
+};
 type KodySecretScope = 'user' | 'package' | 'session';
 type KodySecretHeadersRuntime = {
   basic(input: {
@@ -673,6 +684,13 @@ declare module "kody:runtime" {
   /** Always null leftover so old if (packages) guards keep bundling. */
   export const packages: null;
   export function packageStorage(): KodyStorageRuntime;
+  /**
+   * Read-only handle on this package's storage. When a package app's entry
+   * graph only uses this form, the app's approval asks for package:read
+   * only, and every write from the app is rejected. Jobs, webhooks, exports,
+   * and ad hoc execute keep read and write through packageStorage().
+   */
+  export function readOnlyPackageStorage(): KodyReadOnlyStorageRuntime;
   export const email: KodyEmailRuntime;
   export const workflows: KodyWorkflowsRuntime;
   export const events: KodyEventsRuntime;
@@ -745,6 +763,7 @@ declare module "kody:runtime" {
       packageContext: typeof packageContext;
       packages: typeof packages;
       packageStorage: typeof packageStorage;
+      readOnlyPackageStorage: typeof readOnlyPackageStorage;
       email: typeof email;
       workflows: typeof workflows;
       events: typeof events;

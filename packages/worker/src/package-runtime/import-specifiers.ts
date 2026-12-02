@@ -26,6 +26,7 @@ export type DynamicImportExpressionNode = {
 export type CollectedModuleImportNodes = {
 	literalImports: Array<LiteralImportNode>
 	dynamicImportExpressions: Array<DynamicImportExpressionNode>
+	parseError?: boolean
 }
 
 /**
@@ -217,7 +218,11 @@ export async function collectModuleImportNodes(
 		visit(await parseModuleSource(source, { filePath: options?.filePath }))
 	} catch (error) {
 		reportHandledError('collect-module-import-nodes-parse', error)
-		return { literalImports: [], dynamicImportExpressions: [] }
+		return {
+			literalImports: [],
+			dynamicImportExpressions: [],
+			parseError: true,
+		}
 	}
 
 	return {

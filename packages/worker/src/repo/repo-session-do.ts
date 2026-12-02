@@ -27,7 +27,7 @@ import {
 	type IsolatedCredentialStampFleetPackageRequest,
 	type IsolatedCredentialStampFleetPackageResult,
 } from '#worker/credentials/credential-stamp-fleet.ts'
-import type { PersistUploadedPublishBuildResult } from '#worker/publish-offload/types.ts'
+import type { StageUploadedPublishBuildResult } from '#worker/publish-offload/types.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -135,6 +135,7 @@ import {
 	type IsolatedArtifactRebuildOutcome,
 	type IsolatedArtifactRebuildRequest,
 	type IsolatedArtifactRebuildTargetResult,
+	type IsolatedUploadedBuildPersistRequest,
 } from './isolated-artifact-rebuild.ts'
 import {
 	isolatedCheckStagingKeyBelongsToUser,
@@ -144,7 +145,6 @@ import {
 import {
 	artifactBuildFailureMessage,
 	isRepoCheckStep,
-	type LinkedPublishArtifactSizes,
 	type RepoCheckStep,
 } from './isolated-runner-limit-message.ts'
 import type {
@@ -276,7 +276,6 @@ import {
 const repoSessionWorkspacePrefix = '/session'
 const lastCheckStatusStorageKey = 'repo-session:last-check-status'
 const lastCheckStepStorageKey = 'repo-session:last-check-step'
-const linkedPublishSizesStorageKey = 'repo-session:linked-publish-sizes'
 const lastPublishStorageKey = 'repo-session:last-publish'
 
 type RepoSessionPublishInput = {
@@ -3536,40 +3535,16 @@ class RepoSessionBase extends DurableObject<Env> {
 	}
 
 	/**
-	 * Pure-compute entrypoint for a chunk of published-package artifact
-	 * rebuilds, invoked on a throwaway Durable Object id so the rebuild's
-	 * peak memory lives in its own isolate (see isolated-artifact-rebuild.ts).
-	 * It has no session and never touches this instance's storage; the staged
-	 * source files come from a short-TTL KV entry written by
-	 * `stagePublishedPackageArtifactRebuild`.
+	 * Splits `targets` into the ones whose artifact is already stored for
+	 * `publishedCommit` (returned as skipped results) and the rest.
 	 */
-	async runIsolatedArtifactRebuild(
-		input: IsolatedArtifactRebuildRequest,
-	): Promise<IsolatedArtifactRebuildOutcome> {
-		const failTargets = (
-			targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>,
-			message: string,
-		): Array<IsolatedArtifactRebuildTargetResult> =>
-			targets.map((target) => ({
-				ok: false,
-				message,
-				target,
-			}))
-
-		if (
-			!isolatedArtifactRebuildStagingKeyBelongsToUser({
-				stagingKey: input.stagingKey,
-				userId: input.userId,
-			})
-		) {
-			const message =
-				'Isolated artifact rebuild staging key does not belong to the requesting user.'
-			return {
-				ok: false,
-				message,
-				results: failTargets(input.targets, message),
-			}
-		}
+	private async skipTargetsBuiltForCommit(input: {
+		sourceId: string
+		userId: OwnerId
+		publishedCommit: string
+		targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>
+		force?: boolean
+	}) {
 		const results: Array<IsolatedArtifactRebuildTargetResult> = []
 		const remaining: Array<PublishedPackageArtifactBuildTarget> = []
 		const snapshotCache = new Map()
@@ -3611,6 +3586,45 @@ class RepoSessionBase extends DurableObject<Env> {
 			}
 			remaining.push(target)
 		}
+		return { results, remaining }
+	}
+
+	/**
+	 * Pure-compute entrypoint for a chunk of published-package artifact
+	 * rebuilds, invoked on a throwaway Durable Object id so the rebuild's
+	 * peak memory lives in its own isolate (see isolated-artifact-rebuild.ts).
+	 * It has no session and never touches this instance's storage; the staged
+	 * source files come from a short-TTL KV entry written by
+	 * `stagePublishedPackageArtifactRebuild`.
+	 */
+	async runIsolatedArtifactRebuild(
+		input: IsolatedArtifactRebuildRequest,
+	): Promise<IsolatedArtifactRebuildOutcome> {
+		const failTargets = (
+			targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>,
+			message: string,
+		): Array<IsolatedArtifactRebuildTargetResult> =>
+			targets.map((target) => ({
+				ok: false,
+				message,
+				target,
+			}))
+
+		if (
+			!isolatedArtifactRebuildStagingKeyBelongsToUser({
+				stagingKey: input.stagingKey,
+				userId: input.userId,
+			})
+		) {
+			const message =
+				'Isolated artifact rebuild staging key does not belong to the requesting user.'
+			return {
+				ok: false,
+				message,
+				results: failTargets(input.targets, message),
+			}
+		}
+		const { results, remaining } = await this.skipTargetsBuiltForCommit(input)
 		if (remaining.length === 0) {
 			return {
 				ok: true,
@@ -3725,19 +3739,19 @@ class RepoSessionBase extends DurableObject<Env> {
 	}
 
 	/**
-	 * Publish offload commit step: verify a sealed upload against this
-	 * published commit and write its targets like a rebuild would. See
+	 * Publish offload commit, first step: check a sealed upload against this
+	 * published commit, then stage the commit's files for the throwaway
+	 * isolates that store its targets in bounded batches
+	 * (`runIsolatedUploadedBuildPersist`). See
 	 * `#worker/publish-offload/persist-uploaded.ts`.
 	 */
-	async persistUploadedPublishBuild(input: {
+	async stageUploadedPublishBuild(input: {
 		sessionId?: string
 		sourceId: string
 		userId: OwnerId
 		publishedCommit: string
 		buildId: string
-		diagnosticsId?: string
-		baseUrl?: string
-	}): Promise<PersistUploadedPublishBuildResult> {
+	}): Promise<StageUploadedPublishBuildResult> {
 		const source = await this.resolvePublishSource(input)
 		if (source.entity_kind !== 'package') {
 			throw new Error('Only packages can publish a build.')
@@ -3746,13 +3760,6 @@ class RepoSessionBase extends DurableObject<Env> {
 			source,
 			publishedCommit: input.publishedCommit,
 		})
-		const savedPackage = await getSavedPackageById(this.env.APP_DB, {
-			userId: input.userId,
-			packageId: source.entity_id,
-		})
-		if (!savedPackage) {
-			throw new Error(`Saved package "${source.entity_id}" was not found.`)
-		}
 		const sourceAtCommit = {
 			...source,
 			published_commit: input.publishedCommit,
@@ -3768,54 +3775,147 @@ class RepoSessionBase extends DurableObject<Env> {
 		)
 		const targets =
 			await this.listPackageArtifactTargetsForSource(sourceAtCommit)
-		const baseUrl = input.baseUrl ?? source.source_root
-		const { persistUploadedPublishBuild } =
+		const { verifyUploadedPublishBuild } =
 			await import('#worker/publish-offload/persist-uploaded.ts')
-		const { diagnosticsId } = input
-		const largest: LinkedPublishArtifactSizes['largest'] = []
-		let count = 0
-		return await persistUploadedPublishBuild({
+		const verified = await verifyUploadedPublishBuild({
 			env: this.env,
 			buildId: input.buildId,
-			baseUrl,
 			userId: input.userId,
 			source: sourceAtCommit,
-			savedPackage,
 			publishedCommit: input.publishedCommit,
 			sourceFiles,
 			targets,
-			onLinkedArtifact: diagnosticsId
-				? async (artifact) => {
-						count++
-						largest.push(artifact)
-						largest.sort((a, b) => b.bytes - a.bytes)
-						largest.splice(6)
-						// Keep one bounded checkpoint. The caller reads it after an
-						// isolate reset, and only for its own attempt.
-						await this.ctx.storage
-							.put(linkedPublishSizesStorageKey, {
-								diagnosticsId,
-								sizes: { count, largest },
-							})
-							.catch((error: unknown) =>
-								reportHandledError(
-									'persist-uploaded-publish-build-size-diagnostics',
-									error,
-								),
-							)
-					}
-				: undefined,
 		})
+		if (!verified.ok) return verified
+		const stagingKey = isolatedArtifactRebuildStagingKeyForUser(input.userId)
+		await this.env.BUNDLE_ARTIFACTS_KV.put(
+			stagingKey,
+			JSON.stringify({
+				sourceFiles,
+				publishedCommit: input.publishedCommit,
+			}),
+			{ expirationTtl: isolatedArtifactRebuildStagingTtlSeconds },
+		)
+		return { ok: true, stagingKey, targets: verified.targets }
 	}
 
-	async getLinkedPublishArtifactSizes(
-		diagnosticsId: string,
-	): Promise<LinkedPublishArtifactSizes | null> {
-		const checkpoint = await this.ctx.storage.get<{
-			diagnosticsId: string
-			sizes: LinkedPublishArtifactSizes
-		}>(linkedPublishSizesStorageKey)
-		return checkpoint?.diagnosticsId === diagnosticsId ? checkpoint.sizes : null
+	/**
+	 * Pure-compute entrypoint for one batch of an uploaded build's commit,
+	 * invoked on a throwaway Durable Object id like
+	 * `runIsolatedArtifactRebuild`. Targets already stored for this commit
+	 * (an earlier attempt of the same publish) are skipped, so a retry
+	 * resumes instead of starting over.
+	 */
+	async runIsolatedUploadedBuildPersist(
+		input: IsolatedUploadedBuildPersistRequest,
+	): Promise<IsolatedArtifactRebuildOutcome> {
+		const failTargets = (
+			targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>,
+			message: string,
+			callerFailure = false,
+		): Array<IsolatedArtifactRebuildTargetResult> =>
+			targets.map((target) => ({
+				ok: false,
+				message,
+				...(callerFailure ? { callerFailure } : {}),
+				target,
+			}))
+		if (
+			!isolatedArtifactRebuildStagingKeyBelongsToUser({
+				stagingKey: input.stagingKey,
+				userId: input.userId,
+			})
+		) {
+			const message =
+				'Uploaded build staging key does not belong to the requesting user.'
+			return {
+				ok: false,
+				message,
+				results: failTargets(input.targets, message),
+			}
+		}
+		const { results, remaining } = await this.skipTargetsBuiltForCommit(input)
+		if (remaining.length === 0) {
+			return {
+				ok: true,
+				message: 'Uploaded build targets already stored for this commit.',
+				results,
+			}
+		}
+		const staged = await this.env.BUNDLE_ARTIFACTS_KV.get<{
+			sourceFiles?: Record<string, string>
+			publishedCommit?: string
+		}>(input.stagingKey, 'json')
+		if (
+			!staged?.sourceFiles ||
+			staged.publishedCommit !== input.publishedCommit
+		) {
+			const message =
+				'Uploaded build staging data expired or is missing; publish again to store the build.'
+			results.push(...failTargets(remaining, message))
+			return { ok: false, message, results }
+		}
+		const source = await this.resolvePublishSource({
+			sourceId: input.sourceId,
+			userId: input.userId,
+		})
+		if (source.entity_kind !== 'package') {
+			throw new Error('Only packages can publish a build.')
+		}
+		// A publish that landed after staging must not get this upload's
+		// artifacts labeled as its commit.
+		this.assertPublishedCommitUnchanged({
+			source,
+			publishedCommit: input.publishedCommit,
+		})
+		const savedPackage = await getSavedPackageById(this.env.APP_DB, {
+			userId: input.userId,
+			packageId: source.entity_id,
+		})
+		if (!savedPackage) {
+			throw new Error(`Saved package "${source.entity_id}" was not found.`)
+		}
+		const { persistUploadedPublishBuildTargets } =
+			await import('#worker/publish-offload/persist-uploaded.ts')
+		const persisted = await persistUploadedPublishBuildTargets({
+			env: this.env,
+			buildId: input.buildId,
+			baseUrl: input.baseUrl,
+			userId: input.userId,
+			source: { ...source, published_commit: input.publishedCommit },
+			savedPackage,
+			publishedCommit: input.publishedCommit,
+			sourceFiles: staged.sourceFiles,
+			targets: remaining,
+		})
+		if (!persisted.ok) {
+			results.push(...failTargets(remaining, persisted.message, true))
+			return { ok: false, message: persisted.message, results }
+		}
+		for (const outcome of persisted.results) {
+			results.push(
+				outcome.ok
+					? {
+							ok: true,
+							message: 'Uploaded build target stored.',
+							kvKey: outcome.kvKey,
+							target: outcome.target,
+						}
+					: {
+							ok: false,
+							message: `Writing uploaded artifacts failed: ${getErrorMessage(outcome.error)}`,
+							target: outcome.target,
+						},
+			)
+		}
+		const failed = results.filter((result) => !result.ok)
+		return failed.length === 0
+			? { ok: true, message: 'Uploaded build targets stored.', results }
+			: {
+					ok: false,
+					message: failed.map((result) => result.message).join('; '),
+					results,
+				}
 	}
 
 	async rebuildPublishedPackageArtifact(input: {

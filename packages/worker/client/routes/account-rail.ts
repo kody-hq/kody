@@ -99,6 +99,12 @@ const accountRailItems: Array<AccountRailItem> = [
 		icon: 'shield',
 	},
 	{
+		href: routes.accountNotifications.href(),
+		id: 'notifications',
+		label: 'Notifications',
+		icon: 'announcement',
+	},
+	{
 		href: routes.accountOrganizations.href(),
 		id: 'organizations',
 		label: 'Organizations',

@@ -684,7 +684,11 @@ the same cold zero-init path). Account usage UI, `usageGet`, and Waiting
 every daily counter, weekly window, and storage-bytes read the snapshot needs,
 instead of one RPC per resource:
 
-- Account usage UI — `packages/worker/src/app/account-usage-data.ts`
+- [Account usage UI](../../../packages/worker/src/app/account-usage-data.ts) —
+  plan, entitlement consumption, and Credits for the selected org. The Overview
+  billing card reads a smaller subset without fetching the entitlement usage
+  snapshot. See
+  [workspace data loads](../app-performance.md#workspace-data-loads).
 - Account email usage panel — `packages/worker/src/app/account-email-data.ts`
 - `usageGet` MCP capability — plan, limits, and usage of the connection's bound
   org (`ownerIdFromCaller`), the same org execute and package-cap checks enforce

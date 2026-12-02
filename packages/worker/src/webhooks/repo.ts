@@ -492,7 +492,8 @@ export async function clearWebhookEndpointPreviousUrlSecret(input: {
 
 /**
  * Soft-delete one endpoint and turn off its enablements in one batch, so its
- * URL stops resolving and nothing stays approved for it. Returns false when
+ * URL stops resolving and nothing stays approved for it (off rows lose their
+ * approval, so enablementEnable cannot turn them back on). Returns false when
  * the endpoint was already gone.
  */
 export async function deleteWebhookEndpoint(input: {
@@ -513,9 +514,10 @@ export async function deleteWebhookEndpoint(input: {
 		input.db
 			.prepare(
 				`UPDATE enablements
-				SET state = 'off', disabled_at = ?, updated_at = ?
+				SET state = 'off', disabled_at = COALESCE(disabled_at, ?),
+					updated_at = ?, approval_json = NULL
 				WHERE org_id = ? AND trigger_kind = 'webhook' AND instance_id = ?
-					AND state <> 'off'`,
+					AND (state <> 'off' OR approval_json IS NOT NULL)`,
 			)
 			.bind(now, now, input.userId, input.endpointId),
 	])

@@ -6,11 +6,13 @@ const storageMatchSchema = z.object({
 	column: z.number().int().positive(),
 	pattern: z.enum([
 		'packageStorage',
+		'readOnlyPackageStorage',
 		'storageQuery',
 		'storageExport',
 		'kodyBracket',
 		'bracketKey',
 	]),
+	access: z.enum(['read', 'write']),
 	snippet: z.string(),
 })
 
