@@ -1182,6 +1182,7 @@ export function createComputedPackageImportTools(input: {
 	signal?: AbortSignal
 	/** Preserve outer execute timeout policy on nested library loads. */
 	executorTimeoutMs?: number | null
+	workflowEffectScope?: WorkflowEffectScope | null
 	computedImportDepth?: number
 	/**
 	 * Agent conversation id from the outer MCP execute. Records the resolved
@@ -1266,6 +1267,7 @@ export function createComputedPackageImportTools(input: {
 					waitUntil: input.waitUntil,
 					executorTimeoutMs: input.executorTimeoutMs,
 					signal: input.signal,
+					workflowEffectScope: input.workflowEffectScope ?? null,
 					computedImportDepth: computedImportDepth + 1,
 					computedPackageImportTools: nestedTools,
 					credentialCallMap: input.credentialCallMap
@@ -1941,6 +1943,7 @@ export async function runBundledModuleWithRegistry(
 						waitUntil: options?.waitUntil,
 						signal: options?.signal,
 						executorTimeoutMs: options?.executorTimeoutMs,
+						workflowEffectScope: options?.workflowEffectScope ?? null,
 						computedImportDepth: options?.computedImportDepth ?? 0,
 						conversationId: options?.conversationId ?? null,
 						credentialCallMap: pinnedCallMap,
