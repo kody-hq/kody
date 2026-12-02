@@ -784,7 +784,7 @@ export async function ensureD1Database(input: {
 	}
 
 	const list = input.list ?? listD1Databases
-	const databases = list()
+	const databases = await listWithRetry(list, input.sleep)
 	if (input.configuredId) {
 		const byId = databases.find(
 			(entry) => entry.uuid === input.configuredId && entry.uuid,
@@ -856,6 +856,28 @@ export async function ensureD1Database(input: {
 
 	console.error(`Created D1 database: ${found.name} (${found.uuid})`)
 	return { name: found.name, id: found.uuid, created: !alreadyExists }
+}
+
+/**
+ * Wrangler list calls are read-only, so any failure (usually a transient
+ * Cloudflare API error) is safe to retry.
+ */
+export async function listWithRetry<T>(
+	list: () => T,
+	wait: (ms: number) => Promise<void> = sleep,
+	maxAttempts = cloudflareApiRetryMaxAttempts,
+) {
+	for (let attempt = 1; ; attempt += 1) {
+		try {
+			return list()
+		} catch (error) {
+			if (attempt >= maxAttempts) throw error
+			console.error(
+				`Retrying list after: ${error instanceof Error ? error.message : String(error)} (attempt ${attempt + 1}/${maxAttempts})`,
+			)
+			await wait(cloudflareApiRetryBaseDelayMs * 2 ** (attempt - 1))
+		}
+	}
 }
 
 export function listKvNamespaces(): Array<KvNamespaceListEntry> {

@@ -6,6 +6,7 @@ import {
 	ensureD1Database,
 	ensureR2Bucket,
 	ensureR2BucketLifecycle,
+	listWithRetry,
 	isWranglerNotFoundOutput,
 	type runWrangler,
 	wranglerFailureLogLines,
@@ -330,4 +331,25 @@ test('ensureR2BucketLifecycle retries an R2 internal error (10500)', async () =>
 		}),
 	).resolves.toEqual({ name: 'kody-pr-1-repo-session-blobs', policy })
 	expect(run).toHaveBeenCalledTimes(2)
+})
+
+test('listWithRetry retries a failed read-only list, then gives up', async () => {
+	consoleError.mockImplementation(() => {})
+	const delays: Array<number> = []
+	const wait = async (ms: number) => {
+		delays.push(ms)
+	}
+	const flaky = vi
+		.fn<() => Array<string>>()
+		.mockImplementationOnce(() => {
+			throw new Error('Failed to list D1 databases (wrangler d1 list --json).')
+		})
+		.mockReturnValueOnce(['kody-audit'])
+	await expect(listWithRetry(flaky, wait)).resolves.toEqual(['kody-audit'])
+	expect(delays).toEqual([2_000])
+	const broken = vi.fn<() => Array<string>>(() => {
+		throw new Error('still down')
+	})
+	await expect(listWithRetry(broken, wait, 3)).rejects.toThrow('still down')
+	expect(broken).toHaveBeenCalledTimes(3)
 })

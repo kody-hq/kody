@@ -38,9 +38,9 @@ import {
 	listD1Databases,
 	listCloudflareQueues,
 	listKvNamespaces,
+	listWithRetry,
 	parseJsonc,
 	removeCloudflareQueueConsumers,
-	runWrangler,
 	runWranglerWithRetry,
 	truncateWithSuffix,
 	writeGeneratedWranglerConfig,
@@ -373,7 +373,7 @@ export async function deletePreviewD1Database({
 	console.error(`Deleted D1 database: ${name}`)
 }
 
-function ensureKvNamespace({
+async function ensureKvNamespace({
 	title,
 	dryRun,
 }: {
@@ -385,27 +385,33 @@ function ensureKvNamespace({
 		return { title, id: `dry-run-${title}`, created: false }
 	}
 
-	const existing = listKvNamespaces().find((ns) => ns.title === title)
+	const existing = (await listWithRetry(listKvNamespaces)).find(
+		(ns) => ns.title === title,
+	)
 	if (existing) {
 		console.error(`KV namespace exists: ${title} (${existing.id})`)
 		return { title, id: existing.id, created: false }
 	}
 
 	// If Wrangler prompts to update config, always answer "no".
-	const createResult = runWrangler(['kv', 'namespace', 'create', title], {
-		input: 'n\n',
-		quiet: true,
-	})
-	if (createResult.status !== 0) {
-		fail(`Failed to create KV namespace: ${title}`)
-	}
-
-	const created = listKvNamespaces().find((ns) => ns.title === title)
+	const createResult = await runWranglerWithRetry(
+		['kv', 'namespace', 'create', title],
+		{ input: 'n\n', quiet: true },
+	)
+	const created = (await listWithRetry(listKvNamespaces)).find(
+		(ns) => ns.title === title,
+	)
 	if (!created) {
-		fail(`Created KV namespace "${title}" but could not find it via list.`)
+		fail(
+			createResult.status === 0
+				? `Created KV namespace "${title}" but could not find it via list.`
+				: `Failed to create KV namespace: ${title}`,
+		)
 	}
+	// A failed create that still left the namespace (an earlier attempt landed)
+	// is not recorded as created, so a failed-deploy cleanup keeps it.
 	console.error(`Created KV namespace: ${title} (${created.id})`)
-	return { title, id: created.id, created: true }
+	return { title, id: created.id, created: createResult.status === 0 }
 }
 
 export async function deletePreviewKvNamespace({
@@ -740,12 +746,12 @@ async function ensurePreviewResources(options: CliOptions) {
 		dryRun: options.dryRun,
 	})
 	recorder.add('d1', auditD1.name, auditD1.created)
-	const oauthKv = ensureKvNamespace({
+	const oauthKv = await ensureKvNamespace({
 		title: oauthKvTitle,
 		dryRun: options.dryRun,
 	})
 	recorder.add('kv', oauthKv.title, oauthKv.created)
-	const bundleArtifactsKv = ensureKvNamespace({
+	const bundleArtifactsKv = await ensureKvNamespace({
 		title: bundleArtifactsKvTitle,
 		dryRun: options.dryRun,
 	})
