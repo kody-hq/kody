@@ -340,6 +340,10 @@ test('queries where the user must supply a secret rank guide:connect_secret firs
 		'save a secret',
 		'connect secret',
 		'secret setup url',
+		'ask the user to enter an API key secret',
+		'/connect/secret-set link parameters name hosts description for user to enter an API key',
+		'/connect/secret-set expiresAt',
+		'/connect/secret-set expiry',
 	]) {
 		const { matches } = await searchUnified({
 			env: {} as Env,
@@ -353,4 +357,18 @@ test('queries where the user must supply a secret rank guide:connect_secret firs
 			top: expect.objectContaining({ type: 'guide', id: 'connect_secret' }),
 		})
 	}
+})
+
+test('a title match outranks another guide whose summary matches', async () => {
+	const fullRegistry = await getStaticRegistry()
+	const { matches } = await searchUnified({
+		env: {} as Env,
+		query: 'connect your agent to Kody',
+		limit: 5,
+		registry: fullRegistry,
+		optionalRows: emptyOptionalRows,
+	})
+	expect(matches[0]).toEqual(
+		expect.objectContaining({ type: 'guide', id: 'connect_your_agent' }),
+	)
 })
