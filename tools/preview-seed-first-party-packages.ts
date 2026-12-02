@@ -113,26 +113,24 @@ async function main() {
 		const scopedName = `@${previewSeedScope}/${name}`
 		const { commit, files } = readCheckout(name)
 		const existing = packages.find((entry) => entry.name === scopedName)
-		const saved = await callCapability<{ package_id?: unknown }>(
-			session,
-			'packageSave',
-			{
-				files: scopePreviewFirstPartyFiles({
-					name,
-					scope: previewSeedScope,
-					files,
-				}),
-				// The upstream manifests are public (`private: false`), as in production.
-				confirm_private_visibility_change: true,
-				...(existing
-					? {
-							package_id: existing.package_id,
-							confirm_destructive_overwrite: true,
-						}
-					: {}),
-			},
-		)
-		if (typeof saved.package_id !== 'string') {
+		// The `api` tool, not `execute`: saving a large package can outlast
+		// the execute sandbox time limit.
+		const saved = (await session.api('packageSave', {
+			files: scopePreviewFirstPartyFiles({
+				name,
+				scope: previewSeedScope,
+				files,
+			}),
+			// The upstream manifests are public (`private: false`), as in production.
+			confirm_private_visibility_change: true,
+			...(existing
+				? {
+						package_id: existing.package_id,
+						confirm_destructive_overwrite: true,
+					}
+				: {}),
+		})) as { package_id?: unknown } | null
+		if (typeof saved?.package_id !== 'string') {
 			throw new Error(
 				`packageSave for ${scopedName} did not finish: ${JSON.stringify(saved)}`,
 			)
