@@ -30,6 +30,19 @@ export function previewSeedTeamOrgFromLabels(labels: ReadonlyArray<string>) {
 }
 
 /**
+ * PR label that installs real first-party packages into the seed account
+ * (`tools/preview-seed-first-party-packages.ts`) for search ranking checks.
+ */
+export const previewFirstPartyPackagesLabel =
+	'preview-seed:first-party-packages'
+
+export function previewSeedFirstPartyPackagesFromLabels(
+	labels: ReadonlyArray<string>,
+) {
+	return labels.includes(previewFirstPartyPackagesLabel)
+}
+
+/**
  * Extra seed accounts on every preview: one per execution context e2e runner,
  * so the parallel e2e jobs each sign in to their own personal org. Seeded
  * even without `preview-flag:execution-contexts`, so a reseed after the label
@@ -126,7 +139,7 @@ function readLabelsArg(argv: Array<string>) {
 	const value = index === -1 ? undefined : argv[index + 1]
 	if (!value) {
 		fail(
-			'Usage: node tools/preview-seed-flags.ts --labels <json-array-of-label-names> [--plan|--team-org|--extra-emails]',
+			'Usage: node tools/preview-seed-flags.ts --labels <json-array-of-label-names> [--plan|--team-org|--extra-emails|--first-party-packages]',
 		)
 	}
 	return value
@@ -138,6 +151,12 @@ function main() {
 		const labels = readPreviewSeedFlagLabels(readLabelsArg(argv))
 		if (argv.includes('--plan')) {
 			process.stdout.write(`${previewSeedPlanFromLabels(labels)}\n`)
+			return
+		}
+		if (argv.includes('--first-party-packages')) {
+			process.stdout.write(
+				`${String(previewSeedFirstPartyPackagesFromLabels(labels))}\n`,
+			)
 			return
 		}
 		if (argv.includes('--team-org')) {

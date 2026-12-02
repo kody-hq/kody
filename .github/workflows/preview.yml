@@ -756,6 +756,7 @@ jobs:
           npm run sentry:upload-sourcemaps
 
       - name: 🌱 Seed preview test data
+        id: seed
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -796,6 +797,7 @@ jobs:
           if [ -n "$team_org" ]; then
             team_args+=(--team-org "$team_org")
           fi
+          echo "first_party_packages=$(node tools/preview-seed-flags.ts --labels "$labels_json" --first-party-packages)" >> "$GITHUB_OUTPUT"
           extra_emails_text="$(node tools/preview-seed-flags.ts --labels "$labels_json" --extra-emails)"
           extra_args=()
           if [ -n "$extra_emails_text" ]; then
@@ -1213,6 +1215,14 @@ jobs:
                 });
               });
             }
+
+      # Last, so a failed install (preview-seed:first-party-packages) leaves
+      # the healthy preview, its summary and its PR comment in place.
+      - name: 📦 Install first-party packages
+        if: steps.seed.outputs.first_party_packages == 'true'
+        env:
+          PREVIEW_ORIGIN: ${{ steps.deploy_preview.outputs.url }}
+        run: node tools/preview-seed-first-party-packages.ts
 
       # A failed PR preview still holds Workers (and their Durable Object
       # namespaces), D1, KV, and R2 until the PR closes, which can keep the
