@@ -903,18 +903,18 @@ async function proxyArtifactsReceivePack(input: {
 			`The artifact repository rejected git-receive-pack (HTTP ${upstream.status}).`,
 		)
 	}
-	if (pusher) {
-		await reopenPushReconcile({ db: input.env.APP_DB, pusher })
-	}
 	if (pusher && observed) {
 		const noting = notePushedCommits({
 			db: input.env.APP_DB,
 			pusher,
 			pushedOids: observed.pushedOids,
 		})
-		// Noted before the push reports success, so the reconcile that picks
-		// up the new HEAD finds its pusher.
+		// Noted before the reconcile window opens and before the push reports
+		// success, so the reconcile that picks up the new HEAD finds its pusher.
 		await noting
+	}
+	if (pusher) {
+		await reopenPushReconcile({ db: input.env.APP_DB, pusher })
 	}
 
 	return new Response(upstream.body, {
@@ -1190,7 +1190,7 @@ async function resolveAuthenticatedGitTarget(input: {
 			kind: 'forbidden',
 			message:
 				access.resourceKind === 'package'
-					? 'You can clone this package but not push. Need package:write on the package (token scope and org permission). Pushing a package moves live HEAD only; it does not publish.'
+					? 'You can clone this package but not push. Need package:write on the package (token scope and org permission). A push moves live HEAD, and reconcile publishes it within minutes unless the package is locked.'
 					: 'You can clone this repository but not push. Need package:write on the repo (token scope and org permission).',
 		}
 	}
