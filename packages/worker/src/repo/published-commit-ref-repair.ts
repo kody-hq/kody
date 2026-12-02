@@ -12,7 +12,10 @@ import {
 	listArtifactServerRefs,
 	resolveExistingArtifactSourceRepo,
 } from './artifacts.ts'
-import { runArtifactsGitWithRetry } from './artifacts-git-retry.ts'
+import {
+	runArtifactsGitWithRetry,
+	wrapArtifactsGitHttpError,
+} from './artifacts-git-retry.ts'
 import {
 	confirmRemoteRefAtCommit,
 	toFullBranchRef,
@@ -135,6 +138,7 @@ export async function inspectRemote(input: {
 	publishedCommit: string
 	scope: 'read' | 'write'
 	keepWorkspace: boolean
+	requirePublishedCommit?: boolean
 }): Promise<RemoteInspection> {
 	const repo = await resolveExistingArtifactSourceRepo(
 		input.env,
@@ -192,30 +196,82 @@ export async function inspectRemote(input: {
 	const gitApi = await loadIsomorphicGit()
 	const { git, http } = gitApi
 	const auth = buildArtifactsGitAuth({ token })
-	const workspace = await runArtifactsGitWithRetry(async () => {
-		const next = createEphemeralGitWorkspace()
-		await git.init({ fs: next.fs, dir: next.dir })
-		await git.addRemote({
-			fs: next.fs,
-			dir: next.dir,
-			remote: 'origin',
-			url: buildAuthenticatedArtifactsRemote({ remote: info.remote, token }),
-		})
-		await withDeadline(
-			{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
-			() =>
-				git.fetch({
-					fs: next.fs,
-					http,
-					dir: next.dir,
-					remote: 'origin',
-					singleBranch: false,
-					tags: false,
-					onAuth: () => auth,
+	const { workspace, fetchedPublishedCommitByOid } =
+		await runArtifactsGitWithRetry(async () => {
+			const next = createEphemeralGitWorkspace()
+			await git.init({ fs: next.fs, dir: next.dir })
+			await git.addRemote({
+				fs: next.fs,
+				dir: next.dir,
+				remote: 'origin',
+				url: buildAuthenticatedArtifactsRemote({
+					remote: info.remote,
+					token,
 				}),
-		)
-		return next
-	})
+			})
+			await withDeadline(
+				{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+				() =>
+					git.fetch({
+						fs: next.fs,
+						http,
+						dir: next.dir,
+						remote: 'origin',
+						singleBranch: false,
+						tags: false,
+						onAuth: () => auth,
+					}),
+			)
+			let fetchedPublishedCommitByOid = false
+			if (input.requirePublishedCommit) {
+				try {
+					await git.readCommit({
+						fs: next.fs,
+						dir: next.dir,
+						oid: input.publishedCommit,
+					})
+				} catch (error) {
+					if (!isGitObjectNotFoundError(error)) throw error
+					try {
+						await withDeadline(
+							{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+							() =>
+								git.fetch({
+									fs: next.fs,
+									http,
+									dir: next.dir,
+									remote: 'origin',
+									ref: input.publishedCommit,
+									depth: 1,
+									singleBranch: true,
+									tags: false,
+									onAuth: () => auth,
+								}),
+						)
+					} catch (fetchError) {
+						throw wrapArtifactsGitHttpError({
+							operation: 'git fetch',
+							remote: info.remote,
+							error: fetchError,
+						})
+					}
+					try {
+						await git.readCommit({
+							fs: next.fs,
+							dir: next.dir,
+							oid: input.publishedCommit,
+						})
+					} catch (readError) {
+						throw new Error(
+							`Published commit "${input.publishedCommit}" could not be fetched into the workspace: ${getErrorMessage(readError)}`,
+							{ cause: readError },
+						)
+					}
+					fetchedPublishedCommitByOid = true
+				}
+			}
+			return { workspace: next, fetchedPublishedCommitByOid }
+		})
 	let reachable = false
 	try {
 		await git.readCommit({
@@ -223,8 +279,14 @@ export async function inspectRemote(input: {
 			dir: workspace.dir,
 			oid: input.publishedCommit,
 		})
-		reachable = true
+		reachable = !fetchedPublishedCommitByOid
 	} catch (error) {
+		if (input.requirePublishedCommit) {
+			throw new Error(
+				`Published commit "${input.publishedCommit}" is not readable in the Artifacts workspace: ${getErrorMessage(error)}`,
+				{ cause: error },
+			)
+		}
 		if (!isGitObjectNotFoundError(error)) {
 			reportHandledError('published-commit-ref-repair-read-commit', error)
 		}
