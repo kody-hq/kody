@@ -34,7 +34,10 @@ import {
 	parseArtifactTokenSecret,
 	resolveExistingArtifactSourceRepo,
 } from '#worker/repo/artifacts.ts'
-import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import {
+	getEntitySourceById,
+	markEntitySourcePendingExternalReconcile,
+} from '#worker/repo/entity-sources.ts'
 import {
 	buildUploadPackAdvertisement,
 	encodeGitFlushPkt,
@@ -647,7 +650,12 @@ type ProxiedGitTarget = {
 	/** Plain repos only: pushes go through the push queue and record `git_push`. */
 	plainRepo: { sourceId: string; ownerId: string } | null
 	/** Packages only: who pushes, so the reconcile publish runs as them. */
-	packagePusher: { orgId: OwnerId; packageId: string; personId: string } | null
+	packagePusher: {
+		orgId: OwnerId
+		packageId: string
+		personId: string
+		sourceId: string
+	} | null
 }
 
 function toProxiedPublicTarget(
@@ -901,9 +909,12 @@ async function proxyArtifactsReceivePack(input: {
 			pusher,
 			pushedOids: observed.pushedOids,
 		})
-		// Noted before the push reports success, so the reconcile that picks
-		// up the new HEAD finds its pusher.
+		// Noted before the reconcile window opens and before the push reports
+		// success, so the reconcile that picks up the new HEAD finds its pusher.
 		await noting
+	}
+	if (pusher) {
+		await reopenPushReconcile({ db: input.env.APP_DB, pusher })
 	}
 
 	return new Response(upstream.body, {
@@ -911,6 +922,26 @@ async function proxyArtifactsReceivePack(input: {
 		statusText: upstream.statusText,
 		headers: filterProxiedResponseHeaders(upstream.headers),
 	})
+}
+
+/**
+ * A push through this proxy mints its own Artifacts token, so nothing else
+ * opens the reconcile window for the new HEAD. Without it the five-minute
+ * reconcile never selects the package and the push is not published.
+ */
+async function reopenPushReconcile(input: {
+	db: D1Database
+	pusher: NonNullable<ProxiedGitTarget['packagePusher']>
+}) {
+	try {
+		await markEntitySourcePendingExternalReconcile(input.db, {
+			id: input.pusher.sourceId,
+			userId: input.pusher.orgId,
+			tokenExpiresAt: new Date().toISOString(),
+		})
+	} catch (error) {
+		reportHandledError('package-push-reopen-reconcile', error)
+	}
 }
 
 async function notePushedCommits(input: {
@@ -1159,7 +1190,7 @@ async function resolveAuthenticatedGitTarget(input: {
 			kind: 'forbidden',
 			message:
 				access.resourceKind === 'package'
-					? 'You can clone this package but not push. Need package:write on the package (token scope and org permission). Pushing a package moves live HEAD only; it does not publish.'
+					? 'You can clone this package but not push. Need package:write on the package (token scope and org permission). A push moves live HEAD, and reconcile publishes it within minutes unless the package is locked, waits on an owner approval, or fails its checks.'
 					: 'You can clone this repository but not push. Need package:write on the repo (token scope and org permission).',
 		}
 	}
@@ -1247,6 +1278,7 @@ async function resolveAuthenticatedGitTarget(input: {
 							orgId: ownerIdFromStored(access.resourceOrgId),
 							packageId: access.resourceId,
 							personId: authContext.user.userId,
+							sourceId: access.sourceId,
 						}
 					: null,
 		},
