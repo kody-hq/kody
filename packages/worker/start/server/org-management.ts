@@ -297,6 +297,9 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 							env: input.env,
 							user: input.user,
 							orgSlug: input.slug,
+						}).catch((error) => {
+							console.error('overview billing access check failed', error)
+							return true
 						}),
 					]),
 				input.request,

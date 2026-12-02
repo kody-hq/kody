@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
+import { consoleError } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 
@@ -227,6 +228,21 @@ test('the personal org overview reads repositories like any org', async () => {
 			}),
 			limit: 5,
 		}),
+	)
+})
+
+test('a rejected billing access check does not fail Overview', async () => {
+	const env = await createEnv()
+	const error = new Error('Billing access unavailable')
+	mocks.canReadOrgBilling.mockRejectedValue(error)
+	consoleError.mockImplementation(() => {})
+
+	const result = await getOverview(env, 'ada')
+
+	expect(result.canReadBilling).toBe(true)
+	expect(consoleError).toHaveBeenCalledWith(
+		'overview billing access check failed',
+		error,
 	)
 })
 
