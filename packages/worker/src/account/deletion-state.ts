@@ -829,6 +829,20 @@ export async function withRunAccountWriteLease<T>(input: {
 	}
 }
 
+/** Frees a run's shared write lease when the run ends, so deletion need not wait for it to lapse. */
+export async function releaseRunAccountWriteLease(input: {
+	env: UserMeterEnv
+	stableUserId: OwnerId
+	runKey: string
+}) {
+	const token = await runWriteLeaseToken(input.runKey)
+	await runUserMeterRpc({
+		env: requireUserMeterEnv(input.env),
+		stableUserId: input.stableUserId,
+		operation: async (meter) => await meter.releaseWriteLease({ token }),
+	})
+}
+
 async function runWriteLeaseToken(runKey: string) {
 	const digest = await crypto.subtle.digest(
 		'SHA-256',

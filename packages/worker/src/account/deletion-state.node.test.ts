@@ -27,6 +27,7 @@ import {
 	clearUserMeterDeletionTombstone,
 	listActiveAccountWriteLeases,
 	markAccountDeleting,
+	releaseRunAccountWriteLease,
 	repairAccountWriteLease,
 	withAccountWriteLease,
 	withRunAccountWriteLease,
@@ -1206,6 +1207,18 @@ test('a run lease lapses after its last write hop and then stops blocking deleti
 	} finally {
 		vi.useRealTimers()
 	}
+})
+
+test('releasing a finished run lease lets deletion proceed right away', async () => {
+	const h = createLeaseHarness()
+	await h.runLease(async () => 'write', 'ec_1:run_9')
+	expect(await h.countA()).toBe(1)
+	await releaseRunAccountWriteLease({
+		env: h.env,
+		stableUserId: ownerIdFromStored('user-a'),
+		runKey: 'ec_1:run_9',
+	})
+	expect((await h.markDeleting()).leaseCount).toBe(0)
 })
 
 test('a deletion refused by active writes names the holders and is a caller conflict', () => {
