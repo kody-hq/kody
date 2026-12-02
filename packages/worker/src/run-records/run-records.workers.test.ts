@@ -2146,6 +2146,13 @@ test('external writes count on a running workflow run and its running parent, an
 		side_effect_count: 1,
 		side_effect_writes: [write],
 	})
+	// A late finish (a context that returns after its run was closed) keeps
+	// the writes too.
+	await finishRunRecord({ env, handle: contextRun, status: 'success' })
+	await finishRunRecord({ env, handle: contextRun, status: 'success' })
+	expect(
+		(await getRunRecord({ env, userId, runId: contextRun.id }))?.run.metadata,
+	).toMatchObject({ side_effect_count: 1 })
 	// A finished run takes no more writes.
 	await recordRunExternalWrite({ env, userId, runId: step.id, write })
 	expect(

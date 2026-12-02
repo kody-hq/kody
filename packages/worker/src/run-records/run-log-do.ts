@@ -3451,10 +3451,9 @@ class RunLogBase extends DurableObject<Env> {
 		logs: Array<RunLogEntryInput>
 	}): Promise<{ ok: true; wrote: boolean }> {
 		const previous = this.getRunStatusAndStartedAt(input.run.id)
-		const run =
-			previous?.status === 'running'
-				? this.withRecordedExternalWrites(input.run)
-				: input.run
+		const run = previous
+			? this.withRecordedExternalWrites(input.run)
+			: input.run
 		const previousStatus = previous?.status ?? null
 		const existed = previousStatus != null
 		// Scheduled ticks release their idempotency key on platform interrupt so
