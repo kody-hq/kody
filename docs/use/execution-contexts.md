@@ -28,9 +28,10 @@ Execution contexts are an experiment. Turn them on at
   setting (named `context`, explicit `chain`, `requires`, or
   `{ context: "cloud" }`) overrides the default and keeps strict-chain behavior,
   including `whenOffline: "fail" | "queue"` and `queueMinutes` (default 60, max
-  1440). A chain change applies to every run Kody routes after
-  `executionChainSet` returns, automation runs included: routing reads the
-  stored chain for each run and does not cache it. Read and set overrides with
+  1440). A chain change applies to every run Kody routes on the stored chain
+  after `executionChainSet` returns, automation runs included: routing reads the
+  stored chain for each run and does not cache it. A run that passes its own
+  `chain` uses that chain instead. Read and set overrides with
   `automationExecutionGet` / `automationExecutionSet`. Every declared automation
   handler can run on a context without being a public package export. On your
   own context, an automation run gets 5 minutes when grant `timeoutMs` is not
