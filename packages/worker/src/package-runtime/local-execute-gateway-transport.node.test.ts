@@ -19,6 +19,9 @@ type Shim = {
 	__kodyBase64ToBytes: (value: string) => Uint8Array
 	__kodyGatewayFetchJsonHopMaxBodyBytes: number
 	credential: (key: string) => Promise<{ fetch: GatewayFetch }>
+	__kodyCreatePackageBoundCredentialRuntime: (packageId: string) => {
+		credential: (key: string) => Promise<{ fetch: GatewayFetch }>
+	}
 }
 
 type JsonHop = {
@@ -56,14 +59,23 @@ function loadShim(
 		respond?: (hop: StreamHop) => Response | Promise<Response>
 		kind?: string
 		jsonError?: Error
+		packageBindings?: Record<string, string>
 	} = {},
 ) {
-	const shim = createLocalExecuteRuntimeShimSource(runtimeModulePath)
+	const shim = createLocalExecuteRuntimeShimSource(runtimeModulePath, {
+		packageBindings: options.packageBindings ?? {},
+	})
+	const bindingsStart = shim.indexOf('const __kodyPackageBindings =')
+	const bindingsEnd = shim.indexOf('// Pure placeholder builders')
 	const start = shim.indexOf('function __kodyCreateCredentialRuntime(')
-	const end = shim.indexOf('export function __kodyCreatePackageBoundStorage')
-	expect(start).toBeGreaterThan(-1)
+	const end = shim.indexOf('const __kodyReflectApply = Reflect.apply;')
+	expect(bindingsStart).toBeGreaterThan(-1)
+	expect(bindingsEnd).toBeGreaterThan(bindingsStart)
+	expect(start).toBeGreaterThan(bindingsEnd)
 	expect(end).toBeGreaterThan(start)
-	const source = shim.slice(start, end).replaceAll(/^export /gm, '')
+	const source = (
+		shim.slice(bindingsStart, bindingsEnd) + shim.slice(start, end)
+	).replaceAll(/^export /gm, '')
 	const jsonHops: Array<JsonHop> = []
 	const streamHops: Array<StreamHop> = []
 	const nativeCalls: Array<unknown> = []
@@ -105,7 +117,7 @@ function loadShim(
 	try {
 		loaded = new Function(
 			'kody',
-			`${source}; return { __kodyGatewayFetch, __kodyBytesToBase64, __kodyBase64ToBytes, __kodyGatewayFetchJsonHopMaxBodyBytes, credential };`,
+			`${source}; return { __kodyGatewayFetch, __kodyBytesToBase64, __kodyBase64ToBytes, __kodyGatewayFetchJsonHopMaxBodyBytes, credential, __kodyCreatePackageBoundCredentialRuntime };`,
 		)(kody) as Shim
 	} finally {
 		globalThis.fetch = originalFetch
@@ -453,9 +465,8 @@ test('an AbortSignal reaches the stream hop', async () => {
 })
 
 test('a failed JSON hop throws KodyGatewayError that may have reached the origin', async () => {
-	const shim = loadShim({
-		jsonError: new Error('[gateway_fetch_failed] upstream reset'),
-	})
+	const hopError = new Error('[gateway_fetch_failed] upstream reset')
+	const shim = loadShim({ jsonError: hopError })
 	const client = await shim.credential('sink')
 	const error = await client
 		.fetch('https://upload.example.test/u?upload_id=cap', {
@@ -471,6 +482,45 @@ test('a failed JSON hop throws KodyGatewayError that may have reached the origin
 		mayHaveReachedOrigin: true,
 	})
 	expect(String((error as Error).message)).not.toContain('upload_id')
+	expect((error as Error).message).toBe('[gateway_fetch_failed] upstream reset')
+	expect((error as Error).cause).toBe(hopError)
+})
+
+test("a package's credential client fetch hops with that package's binding", async () => {
+	const shim = loadShim({
+		packageBindings: { 'pkg-relay': 'binding-relay' },
+	})
+	const { credential } =
+		shim.__kodyCreatePackageBoundCredentialRuntime('pkg-relay')
+	const client = await credential('sink')
+	await client.fetch('https://upload.example.test/hook', {
+		method: 'POST',
+		headers: {
+			authorization: 'Bearer {{secret:senderKey}}',
+			'content-type': 'application/json',
+			'x-kody-secret-resolution': 'headers-only',
+		},
+		body: JSON.stringify({ prompt: 'synthetic' }),
+	})
+	expect(shim.jsonHops).toHaveLength(1)
+	expect(shim.jsonHops[0]!.packageId).toBe('binding-relay')
+	expect(shim.jsonHops[0]!.request.headers[credentialClientHeaderName]).toBe(
+		handle,
+	)
+})
+
+test('the unbound credential client fetch hops without a package binding', async () => {
+	const shim = loadShim({
+		packageBindings: { 'pkg-relay': 'binding-relay' },
+	})
+	const client = await shim.credential('sink')
+	await client.fetch('https://upload.example.test/hook', {
+		method: 'POST',
+		headers: { 'x-kody-secret-resolution': 'headers-only' },
+		body: JSON.stringify({ prompt: 'synthetic' }),
+	})
+	expect(shim.jsonHops).toHaveLength(1)
+	expect(shim.jsonHops[0]!.packageId).toBeUndefined()
 })
 
 test('a Request string body around 512 KiB is read once and forwarded whole', async () => {

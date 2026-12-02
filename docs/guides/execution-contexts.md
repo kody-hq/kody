@@ -197,7 +197,8 @@ Daemons auto-update by default: on start and about every 4 hours each daemon
 background host commands to finish, and relaunches onto it. It never downgrades,
 keeps the old version when an update fails, and logs each step.
 `kody daemon auto-update off` (or **This machine** in the desktop app) turns it
-off on that machine; see
+off on that machine. A daemon started from a source or branch build never
+updates or hands off, so it keeps running the code you built; see
 [execution contexts](../use/execution-contexts.md#auto-update).
 
 The context page shows the daemon's CLI version, whether auto-update is on,

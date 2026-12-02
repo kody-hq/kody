@@ -14,6 +14,7 @@ import {
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, normalize, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import semver from 'semver'
 import { killProcessTree } from '../process-tree.js'
@@ -235,15 +236,52 @@ export function newerInstalledVersion(input: {
 
 export type AutoUpdateSetting = {
 	enabled: boolean
-	source: 'default' | 'policy' | 'env'
+	source: 'default' | 'policy' | 'env' | 'source-build'
 	changedAt?: string
 }
 
-/** On by default; the local policy file or KODY_DAEMON_AUTO_UPDATE turns it off. */
-export function autoUpdateSetting(
-	policy: { autoUpdate?: { enabled: boolean; changedAt?: string } } | null,
-	env: NodeJS.ProcessEnv = process.env,
-): AutoUpdateSetting {
+const cliDir = dirname(fileURLToPath(import.meta.url))
+
+function inGitCheckout(dir: string) {
+	for (let current = dir; ; current = dirname(current)) {
+		if (existsSync(join(current, '.git'))) return true
+		if (dirname(current) === current) return false
+	}
+}
+
+/**
+ * A CLI run from a source or branch checkout: the unreleased `0.0.0-...`
+ * placeholder version inside a git work tree. (The desktop app bundles the
+ * same placeholder version, but outside a checkout.) Such a daemon runs its
+ * own code: it never hands off to an installed release and never
+ * auto-updates.
+ */
+export function isSourceBuild(version: string, dir: string = cliDir) {
+	const parsed = semver.parse(version)
+	const placeholder =
+		parsed === null ||
+		(parsed.major === 0 && parsed.minor === 0 && parsed.patch === 0)
+	return placeholder && inGitCheckout(dir)
+}
+
+/** One line a source-built daemon prints at start. */
+export function sourceBuildLine(version: string) {
+	return `Source build of kody (${version}): this daemon keeps running its own code, with no handoff to an installed release and no auto-update.`
+}
+
+/**
+ * On by default for released CLIs; the local policy file or
+ * KODY_DAEMON_AUTO_UPDATE turns it off. Always off for a source build.
+ */
+export function autoUpdateSetting(input: {
+	policy: { autoUpdate?: { enabled: boolean; changedAt?: string } } | null
+	sourceBuild: boolean
+	env?: NodeJS.ProcessEnv
+}): AutoUpdateSetting {
+	const { policy, env = process.env } = input
+	if (input.sourceBuild) {
+		return { enabled: false, source: 'source-build' }
+	}
 	const forced = env[autoUpdateEnvVar]?.trim().toLowerCase()
 	if (forced && ['0', 'off', 'false', 'no'].includes(forced)) {
 		return { enabled: false, source: 'env' }
@@ -1021,11 +1059,13 @@ export function startDaemonUpdater(input: {
 			.catch((): AutoUpdateSetting => ({ enabled: true, source: 'default' }))
 		if (setting.enabled !== lastEnabled) {
 			lastEnabled = setting.enabled
-			input.log(
-				setting.enabled
-					? `Auto-update is on (kody ${input.selfVersion}; checks every ~4h). Turn it off with: kody daemon auto-update off`
-					: `Auto-update is off${setting.source === 'env' ? ` (${autoUpdateEnvVar})` : ''}. Turn it on with: kody daemon auto-update on`,
-			)
+			// The daemon already said so at start (sourceBuildLine).
+			if (setting.source !== 'source-build')
+				input.log(
+					setting.enabled
+						? `Auto-update is on (kody ${input.selfVersion}; checks every ~4h). Turn it off with: kody daemon auto-update off`
+						: `Auto-update is off${setting.source === 'env' ? ` (${autoUpdateEnvVar})` : ''}. Turn it on with: kody daemon auto-update on`,
+				)
 		}
 		const result = await checkForUpdate({
 			selfVersion: input.selfVersion,

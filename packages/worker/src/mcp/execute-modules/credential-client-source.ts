@@ -1,9 +1,10 @@
 /**
  * Sandbox source for the `credential()` / `credentials()` scoped clients
  * (ADR 0068), shared by hosted runs (prelude) and CLI `--local` (runtime
- * shim). It defines `__kodyCreateCredentialRuntime(call, options)`, where
- * `call(name, args)` reaches the host's `credentialClient*` tools and
- * `options.reuseClients` lets a run-scoped host reuse opened clients.
+ * shim). It defines `__kodyCreateCredentialRuntime(call, fetch, options)`,
+ * where `call(name, args)` reaches the host's `credentialClient*` tools,
+ * `fetch` (optional) sends client fetches, and `options.reuseClients` lets a
+ * run-scoped host reuse opened clients.
  *
  * A client holds an opaque, run-scoped handle and never a value. `fetch`
  * sends the handle in an out-of-band header that only the fetch gateway
@@ -24,7 +25,7 @@ export const credentialClientToolNames = {
 
 export function createCredentialClientRuntimeSource() {
 	return `
-function __kodyCreateCredentialRuntime(__kodyCredentialCall, __kodyCredentialOptions) {
+function __kodyCreateCredentialRuntime(__kodyCredentialCall, __kodyCredentialFetch, __kodyCredentialOptions) {
   const handleHeader = ${JSON.stringify(credentialClientHeaderName)};
   const codePattern = /^\\[([a-z_]+)\\] /;
   const createUrlPattern = /Create one at (https?:\\/\\/\\S+)/;
@@ -117,7 +118,11 @@ function __kodyCreateCredentialRuntime(__kodyCredentialCall, __kodyCredentialOpt
     const next = { ...init, headers, redirect: 'manual' };
     if (next.body != null && typeof next.body.getReader === 'function') next.duplex = 'half';
     try {
-      return await globalThis.fetch(target, next);
+      // A package-bound runtime passes its package's fetch, so the gateway
+      // hop carries the package (its declared needs and mappings).
+      return await (__kodyCredentialFetch
+        ? __kodyCredentialFetch(target, next)
+        : globalThis.fetch(target, next));
     } catch (error) {
       // Transport errors (KodyGatewayError, AbortError) keep their shape.
       if (typeof error?.mayHaveReachedOrigin === 'boolean') throw error;

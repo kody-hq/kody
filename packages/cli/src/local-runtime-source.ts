@@ -97,8 +97,8 @@ const __kodyGatewayErrorHeader = 'x-kody-gateway-error';
 // Thrown when Kody or the bridge fails the hop. HTTP statuses from the origin
 // come back as Responses instead. mayHaveReachedOrigin is false only when
 // no request byte can have reached the origin.
-function __kodyGatewayError(code, message, mayHaveReachedOrigin, status) {
-	const error = new Error(message);
+function __kodyGatewayError(code, message, mayHaveReachedOrigin, status, cause) {
+	const error = new Error(message, cause === undefined ? undefined : { cause });
 	error.name = 'KodyGatewayError';
 	error.code = code;
 	error.mayHaveReachedOrigin = mayHaveReachedOrigin;
@@ -228,8 +228,12 @@ async function gatewayFetchStream(input) {
 		}
 		throw __kodyGatewayError(
 			'gateway_failed',
-			'The local Kody bridge failed during gatewayFetchStream.',
+			'The local Kody bridge failed during gatewayFetchStream (' +
+				String(error?.name ?? 'Error') +
+				'). The cause holds the bridge error.',
 			true,
+			undefined,
+			error,
 		);
 	}
 	const contentTypeHeader = response.headers.get('content-type') ?? '';
@@ -464,6 +468,7 @@ export async function oauthClientCredentials(input) {
 ${credentialClientRuntimeSource}
 const __kodyCredentialRuntime = __kodyCreateCredentialRuntime(
 	(name, args) => __kodyCall(['kody', name], [args ?? {}]),
+	undefined,
 	{ reuseClients: true },
 );
 export const credential = __kodyCredentialRuntime.credential;

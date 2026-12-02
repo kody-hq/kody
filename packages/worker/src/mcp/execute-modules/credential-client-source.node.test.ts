@@ -37,6 +37,7 @@ function createRuntime(
 		`${createCredentialClientRuntimeSource()}\nreturn __kodyCreateCredentialRuntime;`,
 	)() as (
 		call: (name: string, args: unknown) => unknown,
+		fetch: undefined,
 		options?: { reuseClients?: boolean },
 	) => {
 		credential: ((key: string) => Promise<Client>) & {
@@ -44,7 +45,7 @@ function createRuntime(
 		}
 		credentials: (key: string) => Promise<Array<Client>>
 	}
-	return factory(call, options)
+	return factory(call, undefined, options)
 }
 
 function openedAs(kind: string, hosts = ['api.example.com']): Opened {

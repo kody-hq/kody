@@ -278,6 +278,7 @@ function createCredentialClientPrelude() {
 ${createCredentialClientRuntimeSource()}
 const { credential, credentials } = __kodyCreateCredentialRuntime(
   (name, args) => ${kodyCallDispatcherName}(name, args),
+  undefined,
   { reuseClients: true },
 );
 // \`call\` is the package's trusted binding call (GHSA-5fv3). Without one
@@ -294,6 +295,7 @@ const __kodyCredentialRuntimeFor = (packageId, call) => {
       typeof call === 'function'
         ? call(name, args ?? {})
         : ${kodyCallDispatcherName}(name, args ?? {}),
+    undefined,
     { reuseClients: true },
   );
   __kodyPackageCredentialRuntimes.set(key, runtime);

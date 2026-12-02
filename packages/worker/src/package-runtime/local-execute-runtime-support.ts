@@ -285,6 +285,7 @@ export function __kodyCreatePackageBoundOauthClientCredentials(packageId) {
 ${createCredentialClientRuntimeSource()}
 const __kodyCredentialRuntime = __kodyCreateCredentialRuntime(
 	(name, args) => kody[name](args ?? {}),
+	undefined,
 	{ reuseClients: true },
 );
 export const credential = __kodyCredentialRuntime.credential;
@@ -295,7 +296,7 @@ export function __kodyCreatePackageBoundCredentialRuntime(packageId) {
 	return __kodyCreateCredentialRuntime((name, args) => {
 		const { packageId: _ignored, ...rest } = args ?? {};
 		return kody[name]({ ...rest, ...(binding ? { packageId: binding } : {}) });
-	}, { reuseClients: true });
+	}, __kodyCreatePackageBoundFetch(packageId), { reuseClients: true });
 }
 
 const __kodyNullBodyStatuses = new Set([204, 205, 304]);
@@ -748,8 +749,8 @@ function __kodyBytesToAscii(bytes) {
 	return new TextDecoder("latin1").decode(bytes);
 }
 
-function __kodyGatewayError(code, message, mayHaveReachedOrigin) {
-	const error = new Error(message);
+function __kodyGatewayError(code, message, mayHaveReachedOrigin, cause) {
+	const error = new Error(message, cause === undefined ? undefined : { cause });
 	error.name = "KodyGatewayError";
 	error.code = code;
 	error.mayHaveReachedOrigin = mayHaveReachedOrigin;
@@ -762,13 +763,12 @@ function __kodyJsonHopError(error) {
 	if (error && typeof error.mayHaveReachedOrigin === "boolean") return error;
 	const message = String(error?.message ?? error ?? "gatewayFetch failed.");
 	const coded = /^\\[([a-z_]+)\\] /.exec(message);
-	const wrapped = __kodyGatewayError(
+	return __kodyGatewayError(
 		coded ? coded[1] : "gateway_failed",
 		message,
 		true,
+		error,
 	);
-	wrapped.cause = error;
-	return wrapped;
 }
 
 function __kodyStreamingHostMissingError() {

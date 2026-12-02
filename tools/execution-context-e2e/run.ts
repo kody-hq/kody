@@ -17,6 +17,13 @@ import {
 	mintCliToken,
 	readStringAt,
 } from '../preview-rehearsal/cli-token.ts'
+import { usernameFromEmail } from '../../packages/worker/src/identity/username.ts'
+import {
+	executionContextE2eEmail,
+	executionContextE2eName,
+	executionContextE2ePackageName,
+	isStaleExecutionContextE2ePackage,
+} from './accounts.ts'
 import { shouldRetryExecutionContextCli } from './retry.ts'
 
 const appOrigin = (process.env.PREVIEW_ORIGIN ?? '').replace(/\/+$/, '')
@@ -31,11 +38,26 @@ if (
 const apiOrigin = appOrigin.replace(/^(https:\/\/[^.]+)\./, '$1-api.')
 const root = join(import.meta.dirname, '..', '..')
 const cliEntry = join(root, 'packages', 'cli', 'dist', 'bin.js')
-const label = `${process.platform}-${process.arch}-${process.env.GITHUB_RUN_ID ?? Date.now()}`
-const name = `e2e-${label}`
-	.toLowerCase()
-	.replace(/[^a-z0-9-]/g, '-')
-	.slice(0, 63)
+// One seed account per runner, so parallel jobs never share a plan limit.
+function requiredRunner() {
+	const value = process.env.EC_E2E_RUNNER
+	if (!value)
+		throw new Error(
+			'Set EC_E2E_RUNNER to the matrix runner whose seed account this run uses (for example EC_E2E_RUNNER=ubuntu-latest).',
+		)
+	return value
+}
+const runner = requiredRunner()
+const email = executionContextE2eEmail(runner)
+const username = usernameFromEmail(email)
+const runId = process.env.GITHUB_RUN_ID ?? String(Date.now())
+const name = executionContextE2eName({
+	runner,
+	runId,
+	runAttempt: process.env.GITHUB_RUN_ATTEMPT ?? '1',
+	startedAt: Date.now(),
+})
+const workflowPackageName = executionContextE2ePackageName({ username, name })
 
 const home = mkdtempSync(join(tmpdir(), 'kody-ec-e2e-home-'))
 const folder = mkdtempSync(join(tmpdir(), 'kody-ec-e2e-folder-'))
@@ -129,7 +151,7 @@ type RehearsalSession = Awaited<ReturnType<typeof openRehearsalSession>>
 async function runWorkflowStepOnContext(session: RehearsalSession) {
 	writeFileSync(join(folder, 'workflow.txt'), 'read by the workflow step')
 	const packageJson = {
-		name: `@user-me/${name.slice(0, 50)}-wf`,
+		name: workflowPackageName,
 		version: '1.0.0',
 		description: 'Execution context e2e workflow step',
 		exports: { './on-context': './src/on-context.ts' },
@@ -217,10 +239,44 @@ export default async function main(params) {
 		await delay(3000)
 	}
 	log(`workflow step ran on ${name}`)
-	await callCapability(session, 'packageDelete', {
-		package_id: packageId,
-		confirm_name: packageJson.name,
-	}).catch((error: Error) => log(`package delete failed: ${error.message}`))
+}
+
+/**
+ * Deletes this account's throwaway e2e packages, including ones a failed or
+ * cancelled earlier attempt left behind, so reruns start clean.
+ */
+async function deleteE2ePackages(session: RehearsalSession) {
+	const listed = (await callCapability(session, 'packageList', {}).catch(
+		(error: Error) => {
+			log(
+				`package list failed: ${error.message}. Earlier attempts' packages may stay on the preview.`,
+			)
+			return null
+		},
+	)) as { packages?: Array<{ package_id?: string; name?: string }> } | null
+	for (const entry of listed?.packages ?? []) {
+		if (!entry.package_id || !entry.name) continue
+		if (
+			!isStaleExecutionContextE2ePackage({
+				packageName: entry.name,
+				username,
+				runner,
+				runId,
+				now: Date.now(),
+			})
+		)
+			continue
+		await callCapability(session, 'packageDelete', {
+			package_id: entry.package_id,
+			confirm_name: entry.name,
+		})
+			.then(() => log(`deleted package ${entry.name}`))
+			.catch((error: Error) =>
+				log(
+					`package delete failed for ${entry.name}: ${error.message}. It stays on the preview until a later run finds it stale.`,
+				),
+			)
+	}
 }
 
 /**
@@ -273,13 +329,13 @@ function isRunning(pid: number) {
 }
 
 async function main() {
-	// With `preview-seed:team-org` the seed user is in two orgs and OAuth makes
-	// it pick one; the context lives in the personal org.
+	// The context lives in the account's personal org.
 	const session = await openRehearsalSession(
 		appOrigin,
-		{ email: 'me@kentcdodds.com', username: 'user-me', password: 'ilikecode' },
-		{ orgSlug: 'user-me' },
+		{ email, username, password: 'ilikecode' },
+		{ orgSlug: username },
 	)
+	await deleteE2ePackages(session)
 	let ecid: string | null = null
 	// Its own process: `cli` blocks this one while a run is in flight.
 	const lanServer = spawn(
@@ -295,7 +351,7 @@ server.listen(0, '127.0.0.1', () => console.log(server.address().port))`,
 		const token = await mintCliToken(
 			session,
 			{ app: appOrigin, api: apiOrigin, mockCloudflare: '' },
-			`ec-e2e-${label}`,
+			`ec-${name}`,
 			{ lifetime: 'short' },
 		)
 		const env = cliEnv(token)
@@ -516,6 +572,7 @@ export default async function main() {
 				.catch((error) => log(`delete failed: ${error.message}`))
 			log('revoked and deleted the context')
 		}
+		await deleteE2ePackages(session)
 		await session.close()
 		lanServer.kill()
 		rmSync(home, { recursive: true, force: true })

@@ -150,6 +150,13 @@ newer and a latest version that is skipped because it failed to start here.
 Existing installs need nothing: a daemon started from a CLI that has auto-update
 turns it on at its next restart (or run `kody update` once).
 
+A daemon started from a source or branch build (the CLI's unreleased `0.0.0-...`
+version run from a git checkout, such as `node packages/cli/dist/bin.js daemon`
+in a checkout) keeps running its own code: it never hands off to an installed
+release and never auto-updates, whatever the policy says. It says so in one line
+at start, and `kody daemon auto-update status` reports it. Benchmarks and branch
+tests measure the code you started.
+
 ## Liveness and health checks
 
 The daemon pings Kody every 30 seconds on every connection, including each one
