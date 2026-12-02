@@ -329,6 +329,7 @@ export async function runCls(
 				let finalPath = routeInfo.path
 				let failure: string | undefined
 				let streamedCount = 0
+				let streamedNames: Array<string> = []
 				let settled = true
 				try {
 					const response = await page.goto(options.origin + routeInfo.path, {
@@ -346,18 +347,13 @@ export async function runCls(
 						const serverTiming = response.headers()['server-timing'] ?? ''
 						streamedCount = [...serverTiming.matchAll(/\bstreamed(?=;|,|$)/gu)]
 							.length
-						const streamedNames = [
+						streamedNames = [
 							...serverTiming.matchAll(
 								/\bstreamed\b[^,]*\bdesc=(?:"([^"]+)"|([^;,\s]+))/gu,
 							),
 						].map((match) => match[1] ?? match[2] ?? '')
 						const body = await response.text()
-						const browserFetched = streamedNames.find((name) =>
-							postLoadReads.some((read) => read.includes(name)),
-						)
-						if (browserFetched) {
-							failure = `streamed section fetched by the browser: ${browserFetched}`
-						} else if (
+						if (
 							streamedCount > 0 &&
 							!/<[^>]*(?:data-page-section[^>]*aria-busy="true"|aria-busy="true"[^>]*data-page-section)[^>]*>/u.test(
 								body,
@@ -373,6 +369,19 @@ export async function runCls(
 							console.log('  network-idle: timed out')
 						})
 					await page.waitForTimeout(observationMs)
+					if (values.stream) {
+						const browserFetched = streamedNames.find((name) =>
+							postLoadReads.some((read) => read.includes(name)),
+						)
+						if (browserFetched) {
+							failure = [
+								failure,
+								`streamed section fetched by the browser: ${browserFetched}`,
+							]
+								.filter(Boolean)
+								.join('; ')
+						}
+					}
 				} catch (error) {
 					failure = String(error)
 				}
