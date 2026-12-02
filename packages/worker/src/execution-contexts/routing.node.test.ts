@@ -16,6 +16,7 @@ import {
 	withRunTiming,
 	sharedRunHostRefusal,
 	typeScriptSourceRefusal,
+	packageRuntimeRefusal,
 } from './routing.ts'
 import type { ExecutionContextRow } from './store.ts'
 
@@ -539,6 +540,39 @@ test('TypeScript skips a daemon too old to run it, with a please update reason',
 			name: 'old-box',
 			outcome: 'skipped',
 			reason: 'typescript_daemon_outdated',
+		},
+	])
+	expect(text).toContain('old-box')
+	expect(text).toContain('kody daemon update')
+})
+
+test('saved package code skips a daemon without package runtime services, with a please update reason', () => {
+	const passthrough = `import action from "kody:@acme/digest/run"
+export default async function main(params) {
+	return await action(params)
+}`
+	const computed =
+		'export default async () => (await import(`kody:@acme/digest/run`)).default()'
+	const plain =
+		"import { kody } from 'kody:runtime'\nexport default () => kody.ping({})"
+	expect(packageRuntimeRefusal(passthrough, {})).toBe(
+		'package_runtime_daemon_outdated',
+	)
+	expect(packageRuntimeRefusal(computed, {})).toBe(
+		'package_runtime_daemon_outdated',
+	)
+	expect(packageRuntimeRefusal(plain, {})).toBeNull()
+	expect(
+		packageRuntimeRefusal(passthrough, {
+			features: ['package-runtime-store'],
+		}),
+	).toBeNull()
+	const text = describeAttempts([
+		{
+			target: 'ec_old',
+			name: 'old-box',
+			outcome: 'skipped',
+			reason: 'package_runtime_daemon_outdated',
 		},
 	])
 	expect(text).toContain('old-box')

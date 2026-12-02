@@ -53,6 +53,13 @@ daemon older than this support is skipped for TypeScript code (reason
 `typescript_daemon_outdated`, which says to run `kody daemon update`), so the
 run falls through the chain instead of failing with a syntax error.
 
+Saved package code gets the same runtime services on a context as in Kody cloud:
+`packageStorage()`, `readOnlyPackageStorage()`, `packageSecrets`, and
+`credential` resolve on every call of the run, including after awaits and
+fetches. A daemon older than this support is skipped for code that loads saved
+packages (reason `package_runtime_daemon_outdated`, which says to run
+`kody daemon update`).
+
 Credentials stay in Kody cloud and never reach the machine. When code on your
 machine calls a service with a credential, that request leaves from Kody cloud,
 which adds the credential on the way out. The machine sees the response, not the

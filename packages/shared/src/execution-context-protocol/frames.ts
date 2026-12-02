@@ -231,6 +231,13 @@ export const ecpTypeScriptSourceFeature = 'typescript-source'
  * clones with. Kody routes publish builds only to contexts that advertise it.
  */
 export const ecpPublishBuildFeature = 'publish-build'
+/**
+ * The daemon's run store carries the package-bound runtime services a hosted
+ * run store carries (`packageStorage`, `readOnlyPackageStorage`,
+ * `packageSecrets`, `credential`). Older daemons lack them, so Kody skips them
+ * for code that loads saved packages.
+ */
+export const ecpPackageRuntimeStoreFeature = 'package-runtime-store'
 
 export type EcpRunRequestBody = {
 	runId: string

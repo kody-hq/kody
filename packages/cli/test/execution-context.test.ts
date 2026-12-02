@@ -1049,12 +1049,23 @@ export default async function main(p) {
 	const hello = frames.find((frame) => frame.t === 'hello')
 	assert.deepEqual(
 		(hello?.body.capabilities as { features?: unknown }).features,
-		['host-operator-only', 'typescript-source', 'run-start-ack'],
+		[
+			'host-operator-only',
+			'typescript-source',
+			'package-runtime-store',
+			'run-start-ack',
+		],
 	)
 	const update = frames.find((frame) => frame.t === 'capabilities.update')
 	assert.deepEqual(
 		(update?.body.capabilities as { features?: unknown }).features,
-		['host-operator-only', 'typescript-source', 'run-start-ack', 'fs'],
+		[
+			'host-operator-only',
+			'typescript-source',
+			'package-runtime-store',
+			'run-start-ack',
+			'fs',
+		],
 	)
 	const result = frames.find((frame) => frame.t === 'run.result')
 	assert.ok(result, 'the daemon never sent run.result')
