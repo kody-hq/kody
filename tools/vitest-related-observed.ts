@@ -151,14 +151,8 @@ function loadTestModuleMap(project: string) {
 	return pickTestModuleMap(maps(), project, localTrees())
 }
 
-const listedTestFiles = 12
-
 function listTestFiles(files: ReadonlyArray<string>) {
-	const shown = files.slice(0, listedTestFiles).map((file) => `  ${file}`)
-	if (files.length > listedTestFiles) {
-		shown.push(`  +${files.length - listedTestFiles} more`)
-	}
-	return shown.join('\n')
+	return files.map((file) => `  ${file}`).join('\n')
 }
 
 async function runCappedSpecs(input: {
