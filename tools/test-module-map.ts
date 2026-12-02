@@ -15,10 +15,9 @@ export const testModuleMapArtifactPrefix = 'test-module-map-'
 type Shard = { index: number; count: number }
 
 /**
- * One CI shard's observations (version 2 dropped per-module hashes; older
- * hooks skip a version 2 map instead of reading its missing hashes). `modules` dedupes paths and `projects` index
- * into it. `tree` is
- * the tested git tree: a PR run tests a merge commit nobody has locally, but
+ * One CI shard's observations. Readers check `version` before decoding, so a
+ * format change bumps it. `modules` dedupes paths and `projects` index into
+ * it. `tree` is the tested git tree: a PR run tests a merge commit nobody has locally, but
  * its tree is the tree of the squash commit that lands on `main`.
  */
 export type TestModuleMapShard = {
