@@ -48,6 +48,13 @@ const packageGraphImportsSchema = z.array(z.string().min(1).max(512)).max(64)
 
 const packageGraphConversationIdSchema = z.string().min(1).max(128).optional()
 
+const packageGraphRevisionSchema = z
+	.string()
+	.regex(/^[0-9a-f]{64}$/)
+	.describe(
+		'`revision` from an earlier response the client still holds. When the graph is unchanged, origin answers `unchanged: true` with only the per-caller runtime shim; access is checked on every request either way.',
+	)
+
 const packageGraphCodeTextEncoder = new TextEncoder()
 
 /**
@@ -110,6 +117,7 @@ export const localExecutePackageGraphInputSchema = z.union([
 			code: packageGraphCodeSchema,
 			imports: packageGraphImportsSchema.optional(),
 			conversationId: packageGraphConversationIdSchema,
+			knownRevision: packageGraphRevisionSchema.optional(),
 		})
 		.strict(),
 	z
@@ -117,6 +125,7 @@ export const localExecutePackageGraphInputSchema = z.union([
 			imports: packageGraphImportsSchema,
 			code: packageGraphCodeSchema.optional(),
 			conversationId: packageGraphConversationIdSchema,
+			knownRevision: packageGraphRevisionSchema.optional(),
 		})
 		.strict(),
 ])
@@ -148,6 +157,18 @@ export const localExecutePackageGraphOutputSchema = z.object({
 	warnings: z.array(z.string()),
 	packageBindings: z.record(z.string(), z.string()),
 	packageIdsByImport: z.record(z.string(), z.string()),
+	revision: z
+		.string()
+		.optional()
+		.describe(
+			'Content address of the graph (package commits and artifacts). Send it back as `knownRevision` to skip module text that has not changed.',
+		),
+	unchanged: z
+		.literal(true)
+		.optional()
+		.describe(
+			'Set when `knownRevision` still matches: `modules` then holds only the per-caller runtime shim, which replaces the same-named module in the cached graph.',
+		),
 })
 
 export type LocalExecutePackageGraphOperationId = Extract<
@@ -205,6 +226,9 @@ export const localExecutePackageGraphOperationDefinitions: Record<
 							actorUserId: ctx.callerContext.request?.actor?.userId ?? null,
 							code,
 							request: ctx.callerContext.request,
+							...(input.knownRevision
+								? { knownRevision: input.knownRevision }
+								: {}),
 							...(ctx.principal.kind === 'execution-context-run' &&
 							ctx.principal.automationHandler
 								? {

@@ -126,6 +126,10 @@ export type LocalPackageGraph = {
 	 * `kody:@…` specifier → package id. Absent/empty on older origins.
 	 */
 	packageIdsByImport?: Record<string, string>
+	/** Content address origin reported; sent back as `knownRevision`. */
+	revision?: string
+	/** True when origin confirmed `revision` and only the runtime shim was sent. */
+	reused?: true
 }
 
 /** Prefix for per-package runtime facade modules in a package-graph response. */
@@ -618,6 +622,8 @@ export async function resolveLocalPackageGraph(input: {
 	 * (and optional `.kody/deps.json`).
 	 */
 	packageRoot?: string
+	/** Graph from an earlier run of the same code; origin revalidates it. */
+	cached?: LocalPackageGraph
 	onStatus?: (message: string) => void
 }): Promise<LocalPackageGraph> {
 	const imports = await listSavedPackageImports(input.code)
@@ -727,7 +733,11 @@ export async function resolveLocalPackageGraph(input: {
 			...client,
 			code: input.code,
 			conversationId: input.conversationId,
-			...(localModules.length > 0 ? { requiredImports: unresolved } : {}),
+			...(localModules.length > 0
+				? { requiredImports: unresolved }
+				: input.cached
+					? { cached: input.cached }
+					: {}),
 		})
 	} catch (error) {
 		// Mock + depResolve with a fully local graph: bindings are optional.
@@ -953,6 +963,8 @@ export async function fetchLocalPackageGraph(
 		 * remaining specifiers in the published graph response.
 		 */
 		requiredImports?: Array<string>
+		/** Graph this client holds; reused when origin confirms its revision. */
+		cached?: LocalPackageGraph
 	},
 ): Promise<LocalPackageGraph> {
 	assertTokenSafeApiUrl(input.apiUrl)
@@ -995,6 +1007,9 @@ export async function fetchLocalPackageGraph(
 				...(input.conversationId !== undefined
 					? { conversationId: input.conversationId }
 					: {}),
+				...(input.cached?.revision
+					? { knownRevision: input.cached.revision }
+					: {}),
 			}),
 		})
 	} catch (error) {
@@ -1005,6 +1020,15 @@ export async function fetchLocalPackageGraph(
 	}
 
 	const body = await readJson(response)
+	if (
+		response.status === 400 &&
+		input.cached?.revision &&
+		JSON.stringify(body).includes('knownRevision')
+	) {
+		// An origin that rejects `knownRevision` as an unknown field (a rollback
+		// to an origin older than this CLI) still serves the full graph without it.
+		return await fetchLocalPackageGraph({ ...input, cached: undefined })
+	}
 	if (!response.ok) {
 		throw describePackageGraphFailure(
 			response.status,
@@ -1015,7 +1039,13 @@ export async function fetchLocalPackageGraph(
 		)
 	}
 
-	const { graph, wasmRefs } = parsePackageGraphBody(body, required)
+	const parsed = parsePackageGraphBody(body, required)
+	const { wasmRefs } = parsed
+	const cached = input.cached
+	const graph =
+		parsed.unchanged && cached && parsed.graph.revision === cached.revision
+			? reuseCachedPackageGraph(cached, parsed.graph)
+			: parsed.graph
 	if (wasmRefs.length > 0) {
 		try {
 			graph.modules.push(
@@ -1049,10 +1079,34 @@ export async function fetchLocalPackageGraph(
 	return graph
 }
 
+/**
+ * Origin confirmed the cached revision: keep the cached module text and take
+ * the fresh per-caller modules (the runtime shim with this run's signed
+ * bindings) and binding maps from the response.
+ */
+function reuseCachedPackageGraph(
+	cached: LocalPackageGraph,
+	fresh: LocalPackageGraph,
+): LocalPackageGraph {
+	const freshNames = new Set(fresh.modules.map((module) => module.name))
+	return {
+		...fresh,
+		modules: [
+			...cached.modules.filter((module) => !freshNames.has(module.name)),
+			...fresh.modules,
+		],
+		reused: true,
+	}
+}
+
 function parsePackageGraphBody(
 	body: unknown,
 	imports: Array<string>,
-): { graph: LocalPackageGraph; wasmRefs: Array<PackageGraphWasmRef> } {
+): {
+	graph: LocalPackageGraph
+	wasmRefs: Array<PackageGraphWasmRef>
+	unchanged: boolean
+} {
 	if (!isRecord(body) || !Array.isArray(body.modules)) {
 		throw new LocalPackageGraphError(
 			`Kody package-graph response was missing a modules array. ${localPackageGraphPlatformIssueUrl}`,
@@ -1123,8 +1177,10 @@ function parsePackageGraphBody(
 			imports: reportedImports,
 			packageBindings,
 			packageIdsByImport,
+			...(typeof body.revision === 'string' ? { revision: body.revision } : {}),
 		},
 		wasmRefs,
+		unchanged: body.unchanged === true,
 	}
 }
 

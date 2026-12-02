@@ -181,7 +181,12 @@ function createEnv(
 	return { env, store, isolateStore: isolateKv.store, isolateNames }
 }
 
-function serve(env: Env, code: string, actorUserId: string | null = 'actor-1') {
+function serve(
+	env: Env,
+	code: string,
+	actorUserId: string | null = 'actor-1',
+	knownRevision?: string,
+) {
 	return serveLocalExecutePackageGraph({
 		env,
 		baseUrl,
@@ -189,6 +194,7 @@ function serve(env: Env, code: string, actorUserId: string | null = 'actor-1') {
 		actorUserId,
 		code,
 		request: null,
+		...(knownRevision ? { knownRevision } : {}),
 	})
 }
 
@@ -273,6 +279,41 @@ test('a cache hit serves the stored graph without rebuilding it', async () => {
 	).text()
 	expect(JSON.parse(storedText).imports).toEqual(['kody:@acme/hub/run'])
 	expect(storedText).not.toContain('kpb1.')
+})
+
+test('a client holding the current revision gets only the freshly signed runtime shim', async () => {
+	addPackage('@acme/hub')
+	const { env } = createEnv()
+
+	const first = await serve(env, hubCode, 'actor-1')
+	expect(first.revision).toMatch(/^[0-9a-f]{64}$/)
+	expect(first.unchanged).toBeUndefined()
+	const again = await serve(env, hubCode, 'actor-2', first.revision)
+
+	expect(again.unchanged).toBe(true)
+	expect(again.revision).toBe(first.revision)
+	expect(again.modules.map((module) => module.name)).toEqual([
+		runtimeModulePath,
+	])
+	expect(again.packageIdsByImport).toEqual(first.packageIdsByImport)
+	expect(again.packageBindings['pkg-hub']).toMatch(/^kpb1\./)
+	expect(again.packageBindings['pkg-hub']).not.toBe(
+		first.packageBindings['pkg-hub'],
+	)
+})
+
+test('a client holding an old revision gets the full graph after a new commit', async () => {
+	const hub = addPackage('@acme/hub', 'commit-1')
+	const { env } = createEnv()
+
+	const before = await serve(env, hubCode)
+	await serve(env, hubCode, 'actor-1', before.revision)
+	hub.commit = 'commit-2'
+	const after = await serve(env, hubCode, 'actor-1', before.revision)
+
+	expect(after.unchanged).toBeUndefined()
+	expect(after.revision).not.toBe(before.revision)
+	expect(JSON.stringify(after.modules)).toContain('pkg-hub@commit-2')
 })
 
 test('a new commit on an imported package misses the cache and rebuilds', async () => {

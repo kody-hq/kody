@@ -782,6 +782,10 @@ async function dispatch(
 			const apiToken = clearApiToken
 				? deleteStoredApiToken(apiUrl)
 				: { deleted: false }
+			// Cached package graphs came from this login; drop them with it.
+			;(
+				await import('./execution-context/package-graph-cache.js')
+			).clearPackageGraphCache()
 			if (!oauth.deleted && !apiToken.deleted) {
 				write(
 					orgFlagOnly
@@ -1529,6 +1533,19 @@ async function dispatch(
 						apiUrl,
 						target,
 						...(org ? { org } : {}),
+						...(target === 'mock'
+							? {}
+							: {
+									packageGraphCache: (
+										await import('./execution-context/package-graph-cache.js')
+									)
+										.createPackageGraphCache()
+										.slot({
+											apiUrl,
+											requester: org ?? '',
+											code: args.code as string,
+										}),
+								}),
 						...(mockDepResolve ? { depResolve: mockDepResolve } : {}),
 						...(packageRootForMocks
 							? { packageRoot: packageRootForMocks }

@@ -62,3 +62,49 @@ test('computed package import helper prelude forwards callDefault to the host br
 	})
 	expect(callDefault).toHaveBeenCalledTimes(1)
 })
+
+test('an imported package reuses its opened credential clients for the run', async () => {
+	const preludes = createRuntimeHelperPreludes({
+		env: {} as Env,
+		callerContext: { user: { userId: ownerIdFromStored('user-1') } } as never,
+		capabilityMap: {},
+		credentialClientTools: {
+			binding: 'run-1',
+			resolvePackageId: async () => null,
+		},
+	})
+	const prelude = preludes.find((entry) =>
+		entry.includes('__kodyCredentialRuntimeFor'),
+	)
+	expect(prelude).toBeDefined()
+	const opens: Array<unknown> = []
+	const dispatch = async (name: string, args: unknown) => {
+		opens.push([name, args])
+		return {
+			ok: true,
+			value: {
+				handle: 'kch1.handle.sig',
+				name: 'cred',
+				scope: 'org',
+				kind: 'key',
+				hosts: ['api.example.com'],
+			},
+		}
+	}
+	const runtimeFor = new Function(
+		'__kodyCallDispatcher',
+		`${prelude}; return __kodyCredentialRuntimeFor;`,
+	)(dispatch) as (
+		packageId: string,
+		call?: (name: string, args: unknown) => unknown,
+	) => { credential: (key: string) => Promise<unknown> }
+	const bound = (name: string, args: unknown) => dispatch(name, args)
+	// The package facade asks for the runtime on every credential() call.
+	await runtimeFor('pkg-a', bound).credential('github')
+	await runtimeFor('pkg-a', bound).credential('github')
+	await runtimeFor('pkg-b', bound).credential('github')
+	expect(opens).toEqual([
+		['credentialClientOpen', { key: 'github' }],
+		['credentialClientOpen', { key: 'github' }],
+	])
+})

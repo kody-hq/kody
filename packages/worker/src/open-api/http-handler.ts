@@ -19,6 +19,7 @@ import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import {
 	assertAccountWritableDb,
 	withAccountWriteLease,
+	withRunAccountWriteLease,
 } from '#worker/account/deletion-state.ts'
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
 import { isReadOnlyStorageSqlQuery } from '#worker/storage-runner.ts'
@@ -492,15 +493,42 @@ async function handleOperation(input: {
 	}
 	return respond(
 		await pushServerTiming(serverTiming, 'write_lease', () =>
-			withAccountWriteLease({
-				db: input.env.APP_DB,
-				stableUserId: userId,
-				holder: `api:${matchedOperation.operationId}`,
+			withOperationWriteLease({
+				ctx,
 				env: input.env,
+				stableUserId: userId,
+				operationId: matchedOperation.operationId,
 				write: run,
 			}),
 		),
 	)
+}
+
+/** Context run hops share their run's lease; every other caller leases per call. */
+function withOperationWriteLease<T>(input: {
+	ctx: ApiInvocationContext
+	env: Env
+	stableUserId: OwnerId
+	operationId: string
+	write: () => Promise<T>
+}) {
+	const { principal } = input.ctx
+	if (principal.kind === 'execution-context-run') {
+		return withRunAccountWriteLease({
+			db: input.env.APP_DB,
+			stableUserId: input.stableUserId,
+			runKey: `${principal.ecid}:${principal.runId}`,
+			env: input.env,
+			write: input.write,
+		})
+	}
+	return withAccountWriteLease({
+		db: input.env.APP_DB,
+		stableUserId: input.stableUserId,
+		holder: `api:${input.operationId}`,
+		env: input.env,
+		write: input.write,
+	})
 }
 
 async function handleCapabilityProxyGatewayFetchStream(input: {
@@ -529,11 +557,11 @@ async function handleCapabilityProxyGatewayFetchStream(input: {
 			}
 			response = await run()
 		} else {
-			response = await withAccountWriteLease({
-				db: input.env.APP_DB,
-				stableUserId: userId,
-				holder: `api:${input.operationId}`,
+			response = await withOperationWriteLease({
+				ctx: input.ctx,
 				env: input.env,
+				stableUserId: userId,
+				operationId: input.operationId,
 				write: run,
 			})
 		}

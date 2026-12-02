@@ -278,15 +278,29 @@ function createCredentialClientPrelude() {
 ${createCredentialClientRuntimeSource()}
 const { credential, credentials } = __kodyCreateCredentialRuntime(
   (name, args) => ${kodyCallDispatcherName}(name, args),
+  undefined,
+  { reuseClients: true },
 );
 // \`call\` is the package's trusted binding call (GHSA-5fv3). Without one
 // the run dispatcher answers as the run package, so no package id is sent.
-const __kodyCredentialRuntimeFor = (_packageId, call) =>
-  __kodyCreateCredentialRuntime((name, args) =>
-    typeof call === 'function'
-      ? call(name, args ?? {})
-      : ${kodyCallDispatcherName}(name, args ?? {}),
+// One runtime per package (and per bound or unbound call) for the run, so a
+// package's opened clients are reused across its credential() calls.
+const __kodyPackageCredentialRuntimes = new Map();
+const __kodyCredentialRuntimeFor = (packageId, call) => {
+  const key = (typeof call === 'function' ? 'bound:' : 'run:') + String(packageId);
+  const existing = __kodyPackageCredentialRuntimes.get(key);
+  if (existing) return existing;
+  const runtime = __kodyCreateCredentialRuntime(
+    (name, args) =>
+      typeof call === 'function'
+        ? call(name, args ?? {})
+        : ${kodyCallDispatcherName}(name, args ?? {}),
+    undefined,
+    { reuseClients: true },
   );
+  __kodyPackageCredentialRuntimes.set(key, runtime);
+  return runtime;
+};
 	`.trim()
 }
 

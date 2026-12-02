@@ -1,4 +1,10 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { endRunAccountWriteLease } from '#worker/account/deletion-state.ts'
+import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
+import type {
+	OwnerId,
+	PersonId,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import {
 	IllegalStateTransitionError,
@@ -1906,7 +1912,38 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			waiter.resolve(true)
 		}
 		this.#resultWaiters.delete(runId)
+		this.ctx.waitUntil(this.#endRunWriteLease(runId))
 		return true
+	}
+
+	/** Ends the write lease the run's hops shared (it lapses on its own otherwise). */
+	async #endRunWriteLease(runId: string) {
+		try {
+			const row = this.ctx.storage.sql
+				.exec<{ lease_json: string }>(
+					`SELECT lease_json FROM runs WHERE run_id = ?`,
+					runId,
+				)
+				.toArray()[0]
+			if (!row) return
+			const lease = JSON.parse(row.lease_json) as ExecutionContextLease
+			const person = await this.env.APP_DB.prepare(
+				`SELECT personal_org_id FROM users
+				 WHERE stable_user_id = ? AND deleted_at IS NULL`,
+			)
+				.bind(lease.requester.userId)
+				.first<{ personal_org_id: string | null }>()
+			await endRunAccountWriteLease({
+				env: this.env,
+				stableUserId: personalOrgIdForPerson({
+					userId: lease.requester.userId as PersonId,
+					personalOrgId: (person?.personal_org_id ?? null) as OwnerId | null,
+				}),
+				runKey: `${lease.ecid}:${lease.runId}`,
+			})
+		} catch (error) {
+			reportHandledError('end-run-account-write-lease', error)
+		}
 	}
 
 	/**

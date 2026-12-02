@@ -15,6 +15,7 @@ import { durableObjectInstanceInactiveCloseMessage } from '#worker/sentry-option
 import { isMcpCallerError } from '#mcp/caller-error.ts'
 import {
 	accountWriteLeaseHeartbeatMs,
+	endedRunWriteLeaseGraceMs,
 	writeLeaseTtlMs,
 } from './write-lease-timing.ts'
 import {
@@ -27,8 +28,10 @@ import {
 	clearUserMeterDeletionTombstone,
 	listActiveAccountWriteLeases,
 	markAccountDeleting,
+	endRunAccountWriteLease,
 	repairAccountWriteLease,
 	withAccountWriteLease,
+	withRunAccountWriteLease,
 } from './deletion-state.ts'
 
 const fence = '2099-01-01 00:00:00'
@@ -178,6 +181,15 @@ function createLeaseHarness(
 				env,
 				write,
 				...input,
+			})
+		},
+		runLease<T>(write: () => Promise<T>, runKey = 'ec_1:run_1') {
+			return withRunAccountWriteLease({
+				db,
+				stableUserId: ownerIdFromStored('user-a'),
+				runKey,
+				env,
+				write,
 			})
 		},
 		markDeleting(minute = 0, markEnv = env) {
@@ -1097,6 +1109,155 @@ test('the heartbeat stops once the write finishes', async () => {
 		await held.operation
 		await vi.advanceTimersByTimeAsync(accountWriteLeaseHeartbeatMs * 3)
 		expect(renewals).toBe(2)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('write hops of one run share one lease, held in one UserMeter call per hop', async () => {
+	const calls: Array<string> = []
+	const env = createWrappedMeterEnv((stub) => ({
+		holdRunWriteLease: async (input) => {
+			calls.push('hold')
+			return await stub.holdRunWriteLease(input)
+		},
+		acquireWriteLease: async (input) => {
+			calls.push('acquire')
+			return await stub.acquireWriteLease(input)
+		},
+		releaseWriteLease: async (input) => {
+			calls.push('release')
+			return await stub.releaseWriteLease(input)
+		},
+	}))
+	const h = createLeaseHarness(env)
+
+	await expect(h.runLease(async () => 'first')).resolves.toBe('first')
+	await expect(
+		h.runLease(async () => {
+			// A nested write rides the hop's lease.
+			return await h.lease(async () => 'nested')
+		}),
+	).resolves.toBe('nested')
+	await h.runLease(async () => 'other run', 'ec_1:run_2')
+
+	expect(calls).toEqual(['hold', 'hold', 'hold'])
+	expect(await h.activeHolders()).toEqual([
+		'execution-context run',
+		'execution-context run',
+	])
+})
+
+test('once a deletion starts, the next write hop of a running run is refused', async () => {
+	const h = createLeaseHarness()
+	await h.runLease(async () => 'before')
+
+	const marked = await h.markDeleting()
+	expect(marked.blockingLeases.map((lease) => lease.holder)).toEqual([
+		'execution-context run',
+	])
+
+	const write = vi.fn(async () => 'after')
+	await expect(h.runLease(write)).rejects.toBeInstanceOf(
+		AccountDeletionInProgressError,
+	)
+	expect(write).not.toHaveBeenCalled()
+})
+
+test('a hop already writing when a deletion starts keeps its lease until it finishes', async () => {
+	vi.useFakeTimers()
+	try {
+		const h = createLeaseHarness()
+		let finish: () => void = () => undefined
+		const finished = new Promise<void>((resolve) => {
+			finish = resolve
+		})
+		let started: () => void = () => undefined
+		const writing = new Promise<void>((resolve) => {
+			started = resolve
+		})
+		const hop = h.runLease(async () => {
+			started()
+			await finished
+			return 'done'
+		})
+		await writing
+		await h.markDeleting()
+		await vi.advanceTimersByTimeAsync(
+			writeLeaseTtlMs + accountWriteLeaseHeartbeatMs,
+		)
+		expect((await h.markDeleting(1)).leaseCount).toBe(1)
+		finish()
+		await expect(hop).resolves.toBe('done')
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('a run lease lapses after its last write hop and then stops blocking deletion', async () => {
+	vi.useFakeTimers()
+	try {
+		const h = createLeaseHarness()
+		await h.runLease(async () => 'write')
+		expect(await h.countA()).toBe(1)
+
+		await vi.advanceTimersByTimeAsync(writeLeaseTtlMs + 1_000)
+		const marked = await h.markDeleting()
+		expect(marked.leaseCount).toBe(0)
+		expect(marked.blockingLeases).toEqual([])
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('ending a run shortens its lease, so deletion proceeds after a short grace', async () => {
+	vi.useFakeTimers()
+	try {
+		const h = createLeaseHarness()
+		await h.runLease(async () => 'write', 'ec_1:run_9')
+		await endRunAccountWriteLease({
+			env: h.env,
+			stableUserId: ownerIdFromStored('user-a'),
+			runKey: 'ec_1:run_9',
+		})
+		await vi.advanceTimersByTimeAsync(endedRunWriteLeaseGraceMs + 1_000)
+		expect((await h.markDeleting()).leaseCount).toBe(0)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('a hop still writing when its run is cancelled keeps blocking deletion until it finishes', async () => {
+	vi.useFakeTimers()
+	try {
+		const h = createLeaseHarness()
+		let finish: () => void = () => undefined
+		const finished = new Promise<void>((resolve) => {
+			finish = resolve
+		})
+		let started: () => void = () => undefined
+		const writing = new Promise<void>((resolve) => {
+			started = resolve
+		})
+		const hop = h.runLease(async () => {
+			started()
+			await finished
+			return 'done'
+		}, 'ec_1:run_9')
+		await writing
+		await endRunAccountWriteLease({
+			env: h.env,
+			stableUserId: ownerIdFromStored('user-a'),
+			runKey: 'ec_1:run_9',
+		})
+		await vi.advanceTimersByTimeAsync(
+			endedRunWriteLeaseGraceMs + accountWriteLeaseHeartbeatMs,
+		)
+		expect((await h.markDeleting()).leaseCount).toBe(1)
+		finish()
+		await expect(hop).resolves.toBe('done')
+		await vi.advanceTimersByTimeAsync(endedRunWriteLeaseGraceMs + 1_000)
+		expect((await h.markDeleting()).leaseCount).toBe(0)
 	} finally {
 		vi.useRealTimers()
 	}

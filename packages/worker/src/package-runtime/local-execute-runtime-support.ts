@@ -283,8 +283,10 @@ export function __kodyCreatePackageBoundOauthClientCredentials(packageId) {
 // \`kody.credentialClient*\`; their fetches carry only an opaque handle, which
 // the fetch gateway on origin turns into the credential.
 ${createCredentialClientRuntimeSource()}
-const __kodyCredentialRuntime = __kodyCreateCredentialRuntime((name, args) =>
-	kody[name](args ?? {}),
+const __kodyCredentialRuntime = __kodyCreateCredentialRuntime(
+	(name, args) => kody[name](args ?? {}),
+	undefined,
+	{ reuseClients: true },
 );
 export const credential = __kodyCredentialRuntime.credential;
 export const credentials = __kodyCredentialRuntime.credentials;
@@ -294,7 +296,7 @@ export function __kodyCreatePackageBoundCredentialRuntime(packageId) {
 	return __kodyCreateCredentialRuntime((name, args) => {
 		const { packageId: _ignored, ...rest } = args ?? {};
 		return kody[name]({ ...rest, ...(binding ? { packageId: binding } : {}) });
-	}, __kodyCreatePackageBoundFetch(packageId));
+	}, __kodyCreatePackageBoundFetch(packageId), { reuseClients: true });
 }
 
 const __kodyNullBodyStatuses = new Set([204, 205, 304]);

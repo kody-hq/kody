@@ -316,24 +316,27 @@ export async function runLocalExecute(
 	)
 	if (input.signal?.aborted) return cancelledDuringSetup()
 	const graphStartedMs = performance.now()
-	// Saved package code is re-fetched every run so package access is re-checked.
-	const graphCache = importsSavedPackages ? undefined : input.packageGraphCache
+	// The cached graph is a revalidation hint: origin re-checks access and
+	// package commits on every run and resends modules that changed.
+	const graphCache = input.packageGraphCache
 	const cachedGraph = graphCache?.get()
-	const packageGraph =
-		cachedGraph ??
-		(await untilAborted(
-			resolveLocalPackageGraph({
-				...client,
-				code,
-				conversationId: input.conversationId,
-				...(input.depResolve ? { depResolve: input.depResolve } : {}),
-				...(input.packageRoot ? { packageRoot: input.packageRoot } : {}),
-				onStatus: input.onStatus,
-			}),
-			input.signal,
-		))
+	const packageGraph = await untilAborted(
+		resolveLocalPackageGraph({
+			...client,
+			code,
+			conversationId: input.conversationId,
+			...(cachedGraph ? { cached: cachedGraph } : {}),
+			...(input.depResolve ? { depResolve: input.depResolve } : {}),
+			...(input.packageRoot ? { packageRoot: input.packageRoot } : {}),
+			onStatus: input.onStatus,
+		}),
+		input.signal,
+	)
 	if (packageGraph === setupCancelled) return cancelledDuringSetup()
-	if (!cachedGraph) graphCache?.set(packageGraph)
+	// A reused graph is already stored; only a new revision is written.
+	if (packageGraph.revision && !packageGraph.reused) {
+		graphCache?.set(packageGraph)
+	}
 	const packageGraphMs = performance.now() - graphStartedMs
 
 	const workerdPath =
@@ -649,7 +652,7 @@ export async function runLocalExecute(
 		}
 		input.onTiming?.({
 			packageGraphMs: Math.round(packageGraphMs),
-			packageGraphCached: cachedGraph !== undefined,
+			packageGraphCached: packageGraph.reused === true,
 			setupMs: Math.round(executeStartedMs - setupStartedMs),
 			executeMs: Math.round(performance.now() - executeStartedMs),
 		})
