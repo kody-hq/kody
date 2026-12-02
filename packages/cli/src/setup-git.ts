@@ -196,29 +196,83 @@ function defaultGitConfigRunner(args: ReadonlyArray<string>): {
 	}
 }
 
+/** Values of a multi-valued git config key, in file order (empty entries kept). */
+function readGitConfigValues(
+	runGet: GitConfigGetRunner,
+	scope: '--global' | '--local',
+	key: string,
+): Array<string> {
+	const got = runGet(['config', scope, '--get-all', '-z', key])
+	if (got.status !== 0) return []
+	const values = got.stdout.split('\0')
+	if (values[values.length - 1] === '') values.pop()
+	return values
+}
+
+/** POSIX ERE that matches exactly one of `values` (git config value-pattern). */
+function exactValuesPattern(values: ReadonlyArray<string>): string {
+	const escaped = [...new Set(values)].map((value) =>
+		value.replace(/[.[\]{}()*+?^$|\\]/g, '\\$&'),
+	)
+	return `^(${escaped.join('|')})$`
+}
+
+/** Short reason from git stderr: the first `error:`/`fatal:` line, else line one. */
+function gitFailureDetail(stderr: string): string {
+	const lines = stderr
+		.split(/\r?\n/)
+		.map((line) => line.trim())
+		.filter(Boolean)
+	return lines.find((line) => /^(error|fatal):/.test(line)) ?? lines[0] ?? ''
+}
+
 /**
  * Install URL-scoped credential helper config from the server contract:
  * `credential.https://<host>.helper` and `.useHttpPath true`.
+ *
+ * The helper key is multi-valued: only Kody entries are replaced, all of them
+ * by one `helperCommand` at the last Kody entry's position. Other values keep
+ * their place, including git's empty `helper =` reset that stops inherited
+ * helpers. With no Kody entry yet, the helper is appended.
  */
 export function installGitCredentialConfig(input: {
 	host: string
 	helperCommand: string
 	global?: boolean
 	runGit?: GitConfigRunner
+	runGitGet?: GitConfigGetRunner
 }): { host: string; helperCommand: string; scope: '--global' | '--local' } {
 	const runGit = input.runGit ?? defaultGitConfigRunner
+	const runGet = input.runGitGet ?? defaultGitConfigGetRunner
 	const scope = input.global === false ? '--local' : '--global'
 	const helperKey = `credential.https://${input.host}.helper`
 	const pathKey = `credential.https://${input.host}.useHttpPath`
 
-	for (const [key, value] of [
-		[helperKey, input.helperCommand],
-		[pathKey, 'true'],
+	const kodyHelpers = readGitConfigValues(runGet, scope, helperKey).filter(
+		(value) =>
+			value === input.helperCommand || isKodyGitCredentialHelperValue(value),
+	)
+	const helperArgs =
+		kodyHelpers.length === 0
+			? ['config', scope, '--add', helperKey, input.helperCommand]
+			: [
+					'config',
+					scope,
+					'--replace-all',
+					helperKey,
+					input.helperCommand,
+					exactValuesPattern(kodyHelpers),
+				]
+
+	for (const [key, args] of [
+		[helperKey, helperArgs],
+		[pathKey, ['config', scope, '--replace-all', pathKey, 'true']],
 	] as const) {
-		const result = runGit(['config', scope, key, value])
+		const result = runGit(args)
 		if (result.status !== 0) {
+			const detail = gitFailureDetail(result.stderr)
 			throw new Error(
-				`git config ${scope} ${key} failed${result.stderr ? `: ${result.stderr}` : ''}. Is git installed?`,
+				`git config ${scope} ${key} failed${detail ? `: ${detail}` : ''}`,
 			)
 		}
 	}
@@ -505,10 +559,10 @@ function defaultGitConfigGetRunner(args: ReadonlyArray<string>): {
 }
 
 /**
- * Best-effort: if a Kody HTTPS credential helper is installed but stale,
- * rewrite it to {@link gitCredentialHelperCommand}. Silent — safe to call
- * from every CLI entry including `git-credential` (must not touch stdout).
- * Returns whether a rewrite ran.
+ * If a Kody HTTPS credential helper entry is installed but stale, rewrite it
+ * to {@link gitCredentialHelperCommand}, leaving other entries on the key
+ * alone. Never writes stdout. Throws when git refuses the write so the caller
+ * can warn. Returns whether a rewrite ran.
  */
 export function refreshGitCredentialHelperPinIfNeeded(input?: {
 	mcpUrl?: string
@@ -530,20 +584,21 @@ export function refreshGitCredentialHelperPinIfNeeded(input?: {
 	const scope = input?.global === false ? '--local' : '--global'
 	const runGet = input?.runGitGet ?? defaultGitConfigGetRunner
 	const helperKey = `credential.https://${host}.helper`
-	const got = runGet(['config', scope, '--get', helperKey])
-	if (got.status !== 0 || !got.stdout) return false
+	const kodyHelpers = readGitConfigValues(runGet, scope, helperKey).filter(
+		isKodyGitCredentialHelperValue,
+	)
+	if (kodyHelpers.length === 0) return false
 
 	const packageVersion = input?.packageVersion ?? readCliPackageVersion()
-	if (
-		!gitCredentialHelperNeedsRepair({
-			helper: got.stdout,
+	const needsRepair = kodyHelpers.some((helper) =>
+		gitCredentialHelperNeedsRepair({
+			helper,
 			packageVersion,
 			readKodyVersion: input?.readKodyVersion,
 			probeBinaryVersion: input?.probeBinaryVersion === true,
-		})
-	) {
-		return false
-	}
+		}),
+	)
+	if (!needsRepair) return false
 
 	const helperCommand =
 		input?.helperCommand ??
@@ -555,13 +610,14 @@ export function refreshGitCredentialHelperPinIfNeeded(input?: {
 			env: input?.env,
 			readKodyVersion: input?.readKodyVersion,
 		})
-	if (helperCommand === got.stdout) return false
+	if (kodyHelpers.every((helper) => helper === helperCommand)) return false
 
 	installGitCredentialConfig({
 		host,
 		helperCommand,
 		global: input?.global,
 		runGit: input?.runGit,
+		runGitGet: runGet,
 	})
 	return true
 }
@@ -627,6 +683,7 @@ export async function authSetupGit(input: {
 	backend?: SecretBackend
 	resolution?: StoreResolution
 	runGit?: GitConfigRunner
+	runGitGet?: GitConfigGetRunner
 	helperCommand?: string
 	/** Test seam: resolve the saved credential's bearer. */
 	resolveToken?: () => Promise<string | null>
@@ -691,6 +748,7 @@ export async function authSetupGit(input: {
 		helperCommand,
 		global: input.global,
 		runGit: input.runGit,
+		runGitGet: input.runGitGet,
 	})
 
 	return {

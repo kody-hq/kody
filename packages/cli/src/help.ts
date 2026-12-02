@@ -212,7 +212,8 @@ ${orgBlock}
              its version supports \`git-credential\`, else
              \`npx -y @kodycodes/cli@<exact>\` — never a major-only range or
              ephemeral npx cache path) + \`useHttpPath\`. Re-run (or any
-             newer CLI command) rewrites stale helper pins. Undo with
+             newer CLI command) rewrites stale helper pins, replacing only
+             Kody's entry (an empty \`helper =\` reset stays). Undo with
              \`kody auth remove-git\`. Does not change \`kody login\` /
              existing auth flows.
 

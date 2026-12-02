@@ -407,8 +407,11 @@ export async function runCli(
 			refreshGitCredentialHelperPinIfNeeded({
 				mcpUrl: process.env.KODY_MCP_URL || undefined,
 			})
-		} catch {
-			// Ignore refresh failures; the user's command still runs.
+		} catch (error) {
+			const reason = error instanceof Error ? error.message : String(error)
+			process.stderr.write(
+				`kody: could not update the git credential helper pin (${reason}). Run \`kody auth setup-git\` to retry, or set KODY_SKIP_GIT_HELPER_REFRESH=1 to skip this check.\n`,
+			)
 		}
 	}
 	const skipSkillRefresh =

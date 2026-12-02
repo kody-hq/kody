@@ -161,6 +161,7 @@ test('installGitCredentialConfig writes helper + useHttpPath', () => {
 	const installed = installGitCredentialConfig({
 		host: 'kody.codes',
 		helperCommand: '!kody git-credential',
+		runGitGet: () => ({ status: 1, stdout: '', stderr: '' }),
 		runGit: (args) => {
 			calls.push([...args])
 			return { status: 0, stderr: '' }
@@ -171,10 +172,17 @@ test('installGitCredentialConfig writes helper + useHttpPath', () => {
 		[
 			'config',
 			'--global',
+			'--add',
 			'credential.https://kody.codes.helper',
 			'!kody git-credential',
 		],
-		['config', '--global', 'credential.https://kody.codes.useHttpPath', 'true'],
+		[
+			'config',
+			'--global',
+			'--replace-all',
+			'credential.https://kody.codes.useHttpPath',
+			'true',
+		],
 	])
 })
 
@@ -317,8 +325,10 @@ test('refreshGitCredentialHelperPinIfNeeded rewrites major-only pins', () => {
 	assert.deepEqual(writes[0], [
 		'config',
 		'--global',
+		'--replace-all',
 		'credential.https://kody.codes.helper',
 		'!npx -y @kodycodes/cli@1.16.5 git-credential',
+		'^(!npx -y @kodycodes/cli@1 git-credential)$',
 	])
 })
 
@@ -477,6 +487,7 @@ test('authSetupGit installs the helper for the saved credential without minting'
 		mcpUrl: 'https://kody.codes/mcp',
 		helperCommand: '!kody git-credential',
 		resolveToken: async () => savedToken,
+		runGitGet: () => ({ status: 1, stdout: '', stderr: '' }),
 		runGit: (args) => {
 			gitCalls.push([...args])
 			return { status: 0, stderr: '' }
