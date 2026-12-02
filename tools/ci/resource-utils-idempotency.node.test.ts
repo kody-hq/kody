@@ -356,3 +356,30 @@ test('listWithRetry retries a failed read-only list, then gives up', async () =>
 	await expect(listWithRetry(broken, wait, 3)).rejects.toThrow('still down')
 	expect(broken).toHaveBeenCalledTimes(3)
 })
+
+test('ensureD1Database retries the verification list after a successful create', async () => {
+	consoleError.mockImplementation(() => {})
+	const list = vi
+		.fn<() => Array<{ name: string; uuid: string }>>()
+		.mockReturnValueOnce([])
+		.mockImplementationOnce(() => {
+			throw new Error('Failed to list D1 databases (wrangler d1 list --json).')
+		})
+		.mockReturnValueOnce([{ name: 'kody-pr-1-db', uuid: 'db-1' }])
+	const run = vi.fn<typeof runWrangler>(() => ({
+		status: 0,
+		stdout: '',
+		stderr: '',
+		errorMessage: '',
+	}))
+	await expect(
+		ensureD1Database({
+			name: 'kody-pr-1-db',
+			dryRun: false,
+			list,
+			run,
+			sleep: async () => {},
+		}),
+	).resolves.toEqual({ name: 'kody-pr-1-db', id: 'db-1', created: true })
+	expect(list).toHaveBeenCalledTimes(3)
+})

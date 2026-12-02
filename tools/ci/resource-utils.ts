@@ -826,7 +826,7 @@ export async function ensureD1Database(input: {
 		)
 	}
 
-	const listAttempts = alreadyExists ? 3 : 1
+	const listAttempts = 3
 	const wait = input.sleep ?? sleep
 	const listRetryDelayMs = input.listRetryDelayMs ?? 1_000
 	let found: D1DatabaseListEntry | undefined
@@ -847,7 +847,7 @@ export async function ensureD1Database(input: {
 	if (!found) {
 		const reason = alreadyExists
 			? `D1 database "${input.name}" already exists but could not be found via list after ${String(listAttempts)} attempts`
-			: `Created D1 database "${input.name}" but could not find it via list`
+			: `Created D1 database "${input.name}" but could not find it via list after ${String(listAttempts)} attempts`
 		throw new CloudflareResourceError(
 			'd1',
 			input.name,
