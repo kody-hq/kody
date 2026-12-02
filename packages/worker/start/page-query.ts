@@ -3,9 +3,10 @@ import {
 	useQuery,
 	hashKey,
 	useSuspenseQuery,
-	type QueryKey,
 	type QueryClient,
 	type FetchQueryOptions,
+	type QueryFunctionContext,
+	type QueryKey,
 	type UseSuspenseQueryOptions,
 	type UseQueryOptions,
 } from '@tanstack/react-query'
@@ -25,7 +26,11 @@ export type PageQueryPolicy<TInput = unknown> = {
 type PageSectionQueryOptions = Pick<
 	FetchQueryOptions<unknown, Error, unknown, QueryKey>,
 	'queryKey' | 'meta'
->
+> & {
+	queryFn?: {
+		bivarianceHack(context: QueryFunctionContext<QueryKey>): unknown
+	}['bivarianceHack']
+}
 
 /**
  * How recently a permission-sensitive read must have been sent to the server
@@ -35,18 +40,6 @@ type PageSectionQueryOptions = Pick<
 export const freshAuthorizationWindowMs = 5_000
 export const pageRenderBudgetMs = { app: 1_000, marketing: 300 }
 export const forcedPageSectionDelayMs = 750
-
-export async function startPageSectionRead<T>(
-	read: () => Promise<T>,
-	forceStream: boolean,
-) {
-	if (forceStream) {
-		await new Promise<void>((resolve) =>
-			setTimeout(resolve, forcedPageSectionDelayMs),
-		)
-	}
-	return read()
-}
 
 const pageReadStartedAt = createIsomorphicFn()
 	.client(() => Date.now())
@@ -67,7 +60,7 @@ const recordStreamedQuery = createIsomorphicFn()
 		getRequestContext()?.serverTiming.push({
 			name: 'streamed',
 			durationMs: 0,
-			desc: String(queryKey[2] ?? ''),
+			desc: String(queryKey[2] ?? queryKey[0] ?? ''),
 		})
 	})
 
@@ -245,17 +238,27 @@ export async function loadPageQuery<
 	const startedAt = pageReadStartedAt()
 	const sections = pageOptions.sections ?? []
 	const forceStream = forcePageSectionsToStream()
-	const sectionReads = sections.map((section) =>
-		startPageSectionRead(
-			() => ensurePageQuery(client, section, preload),
-			forceStream,
-		).then(
+	const sectionReads = sections.map((section) => {
+		const queryFn = section.queryFn
+		const sectionOptions =
+			forceStream && typeof queryFn === 'function'
+				? {
+						...section,
+						queryFn: async (context: Parameters<typeof queryFn>[0]) => {
+							await new Promise<void>((resolve) =>
+								setTimeout(resolve, forcedPageSectionDelayMs),
+							)
+							return queryFn(context)
+						},
+					}
+				: section
+		return ensurePageQuery(client, sectionOptions, preload).then(
 			() => undefined,
 			(error: unknown) => {
 				console.error('page section read failed', section.queryKey[2], error)
 			},
-		),
-	)
+		)
+	})
 	const sectionSettled = Promise.all(sectionReads).then(() => true)
 	const marketing =
 		(
@@ -283,10 +286,8 @@ export async function loadPageQuery<
 								for (const section of sections) {
 									const state = client.getQueryState(section.queryKey)
 									if (
-										state?.fetchStatus === 'fetching' ||
-										(forceStream &&
-											state?.status !== 'error' &&
-											state?.data === undefined)
+										state?.fetchStatus === 'fetching' &&
+										state.data === undefined
 									) {
 										recordStreamedQuery(section.queryKey)
 									}

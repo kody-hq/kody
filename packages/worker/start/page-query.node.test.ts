@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { QueryClient, QueryObserver } from '@tanstack/react-query'
+import { QueryClient, QueryObserver, queryOptions } from '@tanstack/react-query'
 import type { AnyRoute } from '@tanstack/react-router'
 import {
 	createPageQuery,
@@ -9,7 +9,6 @@ import {
 	freshAuthorizationWindowMs,
 	loadPageQuery,
 	pageRenderBudgetMs,
-	startPageSectionRead,
 } from './page-query.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import {
@@ -544,22 +543,6 @@ it('swallows a section rejection while allowing the page read to finish', async 
 	)
 })
 
-it('delays forced section reads until the stream placeholder can render', async () => {
-	vi.useFakeTimers()
-	const read = vi.fn(async () => ({ ready: true }))
-	const loading = startPageSectionRead(read, true)
-	expect(read).not.toHaveBeenCalled()
-	await vi.advanceTimersByTimeAsync(forcedPageSectionDelayMs - 1)
-	expect(read).not.toHaveBeenCalled()
-	await vi.advanceTimersByTimeAsync(1)
-	await expect(loading).resolves.toEqual({ ready: true })
-	expect(read).toHaveBeenCalledOnce()
-	await expect(startPageSectionRead(read, false)).resolves.toEqual({
-		ready: true,
-	})
-	expect(read).toHaveBeenCalledTimes(2)
-})
-
 it('records a delayed forced section read as streamed', async () => {
 	vi.useFakeTimers()
 	vi.stubEnv('VITE_KODY_PERF_PROBE', '1')
@@ -568,10 +551,44 @@ it('records a delayed forced section read as streamed', async () => {
 		'actor',
 		{},
 	)
-	const section = createPageQuery('loadSection', async () => ({ ready: true }))(
+	const read = vi.fn(async () => ({ ready: true }))
+	const section = createPageQuery('loadSection', read)('actor', {})
+	const request = new Request('https://example.test', {
+		headers: { 'x-kody-perf-stream': '1' },
+	})
+
+	await runWithRequestContext(request, async () => {
+		const loading = loadPageQuery(cache, page, false, {
+			sections: [section],
+		})
+		await vi.advanceTimersByTimeAsync(0)
+		expect(cache.getQueryState(section.queryKey)?.fetchStatus).toBe('fetching')
+		expect(read).not.toHaveBeenCalled()
+		expect(getRequestContext()?.serverTiming).toContainEqual({
+			name: 'streamed',
+			durationMs: 0,
+			desc: String(section.queryKey[2] ?? ''),
+		})
+		await vi.advanceTimersByTimeAsync(forcedPageSectionDelayMs - 1)
+		expect(read).not.toHaveBeenCalled()
+		await vi.advanceTimersByTimeAsync(1)
+		await expect(loading).resolves.toEqual({ head: undefined })
+		expect(read).toHaveBeenCalledOnce()
+	})
+})
+
+it('uses the key as the streamed name for single-key sections', async () => {
+	vi.useFakeTimers()
+	vi.stubEnv('VITE_KODY_PERF_PROBE', '1')
+	const cache = client()
+	const page = createPageQuery('loadPage', async () => ({ ready: true }))(
 		'actor',
 		{},
 	)
+	const section = queryOptions({
+		queryKey: ['landing-loop-highlights'] as const,
+		queryFn: async () => ({ ready: true }),
+	})
 	const request = new Request('https://example.test', {
 		headers: { 'x-kody-perf-stream': '1' },
 	})
@@ -584,8 +601,44 @@ it('records a delayed forced section read as streamed', async () => {
 		expect(getRequestContext()?.serverTiming).toContainEqual({
 			name: 'streamed',
 			durationMs: 0,
-			desc: String(section.queryKey[2] ?? ''),
+			desc: 'landing-loop-highlights',
 		})
+		await vi.advanceTimersByTimeAsync(forcedPageSectionDelayMs)
+		await expect(loading).resolves.toEqual({ head: undefined })
+	})
+})
+
+it('does not report a background refetch with cached data as streamed', async () => {
+	vi.useFakeTimers()
+	vi.stubEnv('VITE_KODY_PERF_PROBE', '1')
+	const cache = client()
+	const page = createPageQuery('loadPage', async () => ({ ready: true }))(
+		'actor',
+		{},
+	)
+	const section = createPageQuery('loadSection', async () => ({ ready: true }))(
+		'actor',
+		{},
+	)
+	cache.setQueryData(section.queryKey, { ready: true })
+	await cache.invalidateQueries({
+		queryKey: section.queryKey,
+		refetchType: 'none',
+	})
+	const request = new Request('https://example.test', {
+		headers: { 'x-kody-perf-stream': '1' },
+	})
+
+	await runWithRequestContext(request, async () => {
+		const loading = loadPageQuery(cache, page, false, {
+			sections: [section],
+		})
+		await vi.advanceTimersByTimeAsync(0)
+		expect(cache.getQueryState(section.queryKey)?.fetchStatus).toBe('fetching')
+		expect(cache.getQueryData(section.queryKey)).toEqual({ ready: true })
+		expect(getRequestContext()?.serverTiming).not.toContainEqual(
+			expect.objectContaining({ name: 'streamed' }),
+		)
 		await vi.advanceTimersByTimeAsync(forcedPageSectionDelayMs)
 		await expect(loading).resolves.toEqual({ head: undefined })
 	})

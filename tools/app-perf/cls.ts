@@ -238,6 +238,7 @@ export async function runCls(
 			'block-fonts': { type: 'boolean', default: false },
 			'diagnostic-style': { type: 'string' },
 			viewport: { type: 'string', default: 'all' },
+			'observation-ms': { type: 'string', default: '2500' },
 		},
 	})
 	if (!values.org) throw new Error('cls needs --org <slug>.')
@@ -247,6 +248,10 @@ export async function runCls(
 	}
 	if (!['all', 'desktop', 'mobile'].includes(values.viewport)) {
 		throw new Error('--viewport must be all, desktop, or mobile.')
+	}
+	const observationMs = Number(values['observation-ms'])
+	if (!Number.isFinite(observationMs) || observationMs < 0) {
+		throw new Error('--observation-ms must be a non-negative number.')
 	}
 	const routes = await readRoutes(values.routes, {
 		org: values.org,
@@ -341,8 +346,18 @@ export async function runCls(
 						const serverTiming = response.headers()['server-timing'] ?? ''
 						streamedCount = [...serverTiming.matchAll(/\bstreamed(?=;|,|$)/gu)]
 							.length
+						const streamedNames = [
+							...serverTiming.matchAll(
+								/\bstreamed\b[^,]*\bdesc=(?:"([^"]+)"|([^;,\s]+))/gu,
+							),
+						].map((match) => match[1] ?? match[2] ?? '')
 						const body = await response.text()
-						if (
+						const browserFetched = streamedNames.find((name) =>
+							postLoadReads.some((read) => read.includes(name)),
+						)
+						if (browserFetched) {
+							failure = `streamed section fetched by the browser: ${browserFetched}`
+						} else if (
 							streamedCount > 0 &&
 							!/<[^>]*(?:data-page-section[^>]*aria-busy="true"|aria-busy="true"[^>]*data-page-section)[^>]*>/u.test(
 								body,
@@ -357,7 +372,7 @@ export async function runCls(
 							settled = false
 							console.log('  network-idle: timed out')
 						})
-					await page.waitForTimeout(2_500)
+					await page.waitForTimeout(observationMs)
 				} catch (error) {
 					failure = String(error)
 				}
