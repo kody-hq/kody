@@ -13,9 +13,6 @@ Kody is your agents' cloud. Open only the pointers for your task.
   [ui:verify](./docs/contributing/ui-verify.md),
   [control-kody](./docs/contributing/control-kody.md)
 - Security: [security](./docs/contributing/security.md)
-- Workflow side effects: a workflow step that fails after a credentialed write
-  is not retried, so packages need no duplicate-write guards; see
-  [external writes and step retries](./docs/use/workflows.md#external-writes-and-step-retries)
 - Docs: [documentation](./docs/contributing/documentation.md),
   [blog](./docs/contributing/blog.md)
 - Ship: [skills](./.agents/skills/),
