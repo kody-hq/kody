@@ -341,6 +341,9 @@ function recordedItemToPublicItem(
 		findings: record.findings,
 		beforeCommit: record.beforeCommit,
 		afterCommit: record.afterCommit,
+		...(record.proposedCommit != null
+			? { proposedCommit: record.proposedCommit }
+			: {}),
 		checkSummary: parseRecordedCheckSummary(record.checkSummaryJson),
 		error: record.error,
 	}

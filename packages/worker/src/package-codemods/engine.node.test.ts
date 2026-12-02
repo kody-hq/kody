@@ -838,6 +838,11 @@ test('fleet apply on a locked package opens a Kody migration request', async () 
 		}),
 	)
 	expect(mocks.syncArtifactSourceSnapshot).not.toHaveBeenCalled()
+	const replay = await step(env, { mode: 'apply', runId: apply.runId })
+	expect(replay.items[0]).toMatchObject({
+		status: 'proposed',
+		proposedCommit: 'commit-proposed',
+	})
 })
 
 test('an unchanged proposal rerun is a no-op and a moved published base refreshes it', async () => {
