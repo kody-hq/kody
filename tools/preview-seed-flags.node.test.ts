@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest'
 import {
+	previewSeedExtraEmails,
 	previewSeedFirstPartyPackagesFromLabels,
 	previewSeedFlagKeysFromLabels,
 } from './preview-seed-flags.ts'
@@ -34,4 +35,13 @@ test('preview seed installs first-party packages only with its label', () => {
 	expect(
 		previewSeedFirstPartyPackagesFromLabels(['preview-seed:team-org']),
 	).toBe(false)
+})
+
+test('every preview seeds one account per e2e runner', () => {
+	expect(previewSeedExtraEmails()).toEqual([
+		'ec-e2e-ubuntu-latest@example.com',
+		'ec-e2e-macos-latest@example.com',
+		'ec-e2e-windows-latest@example.com',
+		'ec-e2e-windows-11-arm@example.com',
+	])
 })

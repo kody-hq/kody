@@ -16,7 +16,8 @@ import { mcpEventRequestTimeoutMs } from './constants.ts'
  * - Reject IP-literal hosts outside globally routable unicast space (IANA
  *   IPv4/IPv6 special-purpose registries: loopback, RFC 1918, CGNAT,
  *   link-local / metadata 169.254.0.0/16, ULA, mapped, NAT64, docs, ...).
- * - `redirect: 'error'` and a hard timeout.
+ * - `redirect: 'manual'` (rejecting any 3xx or opaque redirect) and a hard
+ *   timeout.
  *
  * Residual risk (accepted, see ADR 0059): a public hostname whose DNS answers
  * a private address. Worker egress runs on Cloudflare's network with
@@ -124,13 +125,24 @@ export async function fetchMcpEventCallback(
 	init: { headers: Record<string, string>; body: string },
 ): Promise<Response> {
 	const validated = assertMcpEventCallbackUrl(url)
-	return await fetch(validated, {
+	const response = await fetch(validated, {
 		method: 'POST',
 		headers: init.headers,
 		body: init.body,
-		redirect: 'error',
+		// Workers reject `redirect: 'error'`; reject redirects explicitly below.
+		redirect: 'manual',
 		signal: AbortSignal.timeout(mcpEventRequestTimeoutMs),
 	})
+	if (
+		response.type === 'opaqueredirect' ||
+		(response.status >= 300 && response.status < 400)
+	) {
+		await response.body?.cancel()
+		throw new McpEventCallbackUrlError(
+			`delivery.url must not redirect (received ${response.status || 'opaque redirect'}).`,
+		)
+	}
+	return response
 }
 
 /**
