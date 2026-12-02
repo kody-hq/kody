@@ -1,4 +1,5 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import type { EntitySourceRow } from './types.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -393,7 +394,7 @@ test('inspectRemote fetches an unavailable published commit by OID for migration
 
 	const inspection = await inspectRemote({
 		env,
-		source: sourceRow(),
+		source: sourceRow() as EntitySourceRow,
 		publishedCommit: lostCommit,
 		scope: 'write',
 		keepWorkspace: true,
