@@ -951,13 +951,6 @@ jobs:
         id: preview_healthy
         run: echo "ok=true" >> "$GITHUB_OUTPUT"
 
-      - name:
-          📦 Install first-party packages (preview-seed:first-party-packages)
-        if: steps.seed.outputs.first_party_packages == 'true'
-        env:
-          PREVIEW_ORIGIN: ${{ steps.deploy_preview.outputs.url }}
-        run: node tools/preview-seed-first-party-packages.ts
-
       - name: 🩺 Healthcheck API worker (preview)
         shell: bash
         env:
@@ -1212,6 +1205,14 @@ jobs:
                 });
               });
             }
+
+      # Last, so a failed install (preview-seed:first-party-packages) leaves
+      # the healthy preview, its summary and its PR comment in place.
+      - name: 📦 Install first-party packages
+        if: steps.seed.outputs.first_party_packages == 'true'
+        env:
+          PREVIEW_ORIGIN: ${{ steps.deploy_preview.outputs.url }}
+        run: node tools/preview-seed-first-party-packages.ts
 
       # A failed PR preview still holds Workers (and their Durable Object
       # namespaces), D1, KV, and R2 until the PR closes, which can keep the
