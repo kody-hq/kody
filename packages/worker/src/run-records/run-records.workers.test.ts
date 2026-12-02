@@ -31,6 +31,8 @@ import {
 	runLogRpc,
 	summarizeRunRecords,
 	loadWorkspaceRunCharts,
+	readWorkflowStepExternalWrites,
+	recordRunExternalWrite,
 	updateRunErrorTriage,
 	updateRunningRunRecordMetadata,
 } from './service.ts'
@@ -2083,4 +2085,84 @@ test("closeStoppedWorkflowAttemptRuns closes only that workflow instance's runni
 		errorName: 'workflow_attempt_stopped',
 		errorTriage: null,
 	})
+})
+
+test('external writes count on a running workflow run and its running parent, and survive the finish', async () => {
+	const userId = uniqueUserId('external-writes')
+	const workflowId = `wf-writes-${crypto.randomUUID()}`
+	const step = beginRunRecord({
+		env,
+		userId,
+		context: baseContext({ surface: 'workflow', workflowId }),
+	})
+	if (!step) throw new Error('expected a workflow run')
+	await ensureRunRecordStarted({ env, handle: step })
+	const contextRun = beginRunRecord({
+		env,
+		userId,
+		context: baseContext({
+			surface: 'workflow',
+			workflowId,
+			parentRunId: step.id,
+		}),
+	})
+	if (!contextRun) throw new Error('expected a context run')
+	await ensureRunRecordStarted({ env, handle: contextRun })
+	const write = {
+		method: 'POST',
+		target: 'https://chat.example.test',
+		status: 200,
+		at: '2026-12-01T00:00:00.000Z',
+	}
+
+	await recordRunExternalWrite({ env, userId, runId: contextRun.id, write })
+	expect(
+		await readWorkflowStepExternalWrites({
+			env,
+			userId,
+			workflowId,
+			runId: step.id,
+		}),
+	).toEqual({ count: 1, writes: [write] })
+	// A retry has no handle for the earlier attempt; the workflow's rows show the write.
+	expect(
+		await readWorkflowStepExternalWrites({
+			env,
+			userId,
+			workflowId,
+			runId: null,
+		}),
+	).toEqual({ count: 1, writes: [write] })
+
+	await finishRunRecord({
+		env,
+		handle: step,
+		status: 'error',
+		error: new Error('a later call failed'),
+	})
+	expect(
+		(await getRunRecord({ env, userId, runId: step.id }))?.run.metadata,
+	).toMatchObject({
+		side_effect_count: 1,
+		side_effect_writes: [write],
+	})
+	// A late finish (a context that returns after its run was closed) keeps
+	// the writes too.
+	await finishRunRecord({ env, handle: contextRun, status: 'success' })
+	await finishRunRecord({ env, handle: contextRun, status: 'success' })
+	expect(
+		(await getRunRecord({ env, userId, runId: contextRun.id }))?.run.metadata,
+	).toMatchObject({ side_effect_count: 1 })
+	// A finished run takes no more writes.
+	await recordRunExternalWrite({ env, userId, runId: step.id, write })
+	expect(
+		(
+			await readWorkflowStepExternalWrites({
+				env,
+				userId,
+				workflowId,
+				runId: step.id,
+			})
+		).count,
+	).toBe(1)
 })

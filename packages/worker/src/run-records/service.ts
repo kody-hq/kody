@@ -11,6 +11,11 @@ import type {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { packageInvocationStartedLog } from '#worker/caller-disconnect.ts'
 import { runLogDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
+import {
+	externalWriteCount,
+	listedExternalWrites,
+	type RunExternalWrite,
+} from './external-writes.ts'
 import type { RunLogAdminInsightsSnapshot } from './admin-insights-snapshot.ts'
 import type {
 	RunLogPackageFailureSummary,
@@ -301,11 +306,16 @@ function buildRunRow(input: {
 	}
 }
 
-function runLogBinding(env: Env) {
-	return (env as Partial<Env>).RUN_LOG ?? null
+type RunLogEnv = Partial<Pick<Env, 'RUN_LOG'>>
+
+function runLogBinding(env: RunLogEnv) {
+	return env.RUN_LOG ?? null
 }
 
-export function runLogRpc(input: { env: Env; userId: OwnerId }): RunLogRpc {
+export function runLogRpc(input: {
+	env: RunLogEnv
+	userId: OwnerId
+}): RunLogRpc {
 	const namespace = runLogBinding(input.env)
 	if (!namespace) {
 		throw new Error('RUN_LOG Durable Object binding is not configured.')
@@ -563,6 +573,110 @@ export async function updateRunningRunRecordMetadata(input: {
 	} catch (error) {
 		console.warn('run-record-update-metadata-failed', error)
 		return false
+	}
+}
+
+/**
+ * Count a non-idempotent external write on a running run and the running
+ * runs above it. Never throws: a lost count means a failed workflow step may
+ * retry and send the write again.
+ */
+export async function recordRunExternalWrite(input: {
+	env: RunLogEnv
+	userId: OwnerId
+	runId: string
+	write: RunExternalWrite
+}) {
+	if (!runLogBinding(input.env)) return
+	try {
+		await withDeadline(
+			{
+				label: 'run_log.record_external_write',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				runLogRpc({ env: input.env, userId: input.userId }).recordExternalWrite(
+					{
+						runId: input.runId,
+						write: input.write,
+					},
+				),
+		)
+	} catch (error) {
+		console.warn(
+			'run-record-external-write-failed: a failed workflow step may retry and send this write again',
+			error,
+		)
+	}
+}
+
+/** Every run of a workflow, across pages (attempts and their context runs). */
+async function listWorkflowRuns(input: {
+	env: Env
+	userId: OwnerId
+	workflowId: string
+}) {
+	const runs: Array<RunRecord> = []
+	let cursor: string | null = null
+	for (let page = 0; page < maxWorkflowRunPages; page += 1) {
+		const result = await listRunRecords({
+			env: input.env,
+			userId: input.userId,
+			filter: { workflowId: input.workflowId },
+			limit: runRecordMaxPageSize,
+			cursor,
+		})
+		runs.push(...result.runs)
+		cursor = result.nextCursor
+		if (!cursor) break
+	}
+	return runs
+}
+
+const maxWorkflowRunPages = 20
+
+/**
+ * External writes a workflow step attempt made: on its own run when the id is
+ * known, else on any earlier attempt of the workflow (one that was killed,
+ * even after its row finished).
+ */
+export async function readWorkflowStepExternalWrites(input: {
+	env: Env
+	userId: OwnerId
+	workflowId: string
+	runId: string | null
+}): Promise<{ count: number; writes: Array<RunExternalWrite> }> {
+	const none: { count: number; writes: Array<RunExternalWrite> } = {
+		count: 0,
+		writes: [],
+	}
+	if (!runLogBinding(input.env)) return none
+	try {
+		const runs = input.runId
+			? [
+					(
+						await getRunRecord({
+							env: input.env,
+							userId: input.userId,
+							runId: input.runId,
+						})
+					)?.run,
+				]
+			: await listWorkflowRuns(input)
+		let most = none
+		for (const run of runs) {
+			const count = externalWriteCount(run?.metadata)
+			if (count > most.count) {
+				most = { count, writes: listedExternalWrites(run?.metadata) }
+			}
+		}
+		return most
+	} catch (error) {
+		console.warn(
+			'run-record-external-writes-read-failed: the workflow step will retry as if it made no external write',
+			error,
+		)
+		return none
 	}
 }
 

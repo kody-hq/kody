@@ -65,6 +65,11 @@ vi.mock('#worker/run-records/service.ts', () => ({
 			typeof RunRecordsServiceModule.closeStoppedWorkflowAttemptRuns
 		>
 	) => runRecordMocks.closeStoppedWorkflowAttemptRuns(...args),
+	ensureRunRecordStarted: () => runRecordMocks.ensureRunRecordStarted(),
+	readWorkflowStepExternalWrites: (input: {
+		workflowId: string
+		runId: string | null
+	}) => runRecordMocks.readWorkflowStepExternalWrites(input),
 	upsertWorkflowProjection: (...args: Array<unknown>) =>
 		runRecordMocks.upsertWorkflowProjection(
 			...(args as [

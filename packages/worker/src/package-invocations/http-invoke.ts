@@ -63,6 +63,8 @@ export async function invokePackageExport(input: {
 	parentRunHandle?: RunRecordHandle | null
 	/** Declared automation whose execution setting applies. */
 	executionTarget?: AutomationExecutionTarget | null
+	/** Workflow step run whose external writes are counted. */
+	workflowStepRunId?: string | null
 }): Promise<PackageInvocationResponse> {
 	const packageIdOrKodyId = input.request.packageIdOrKodyId.trim()
 	if (!packageIdOrKodyId) {
@@ -146,6 +148,7 @@ export async function invokePackageExport(input: {
 		executionRouting: input.executionRouting ?? null,
 		parentRunHandle: input.parentRunHandle ?? null,
 		executionTarget: input.executionTarget ?? null,
+		workflowStepRunId: input.workflowStepRunId ?? null,
 	}
 
 	if (!idempotencyKey) {

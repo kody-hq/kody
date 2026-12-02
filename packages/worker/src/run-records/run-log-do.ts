@@ -112,6 +112,12 @@ import {
 } from './types.ts'
 import { normalizeRunStartedBy, type RunStartedBy } from './run-started-by.ts'
 import { runState } from './run-state.ts'
+import {
+	externalWriteCount,
+	type RunExternalWrite,
+	withExternalWrite,
+	withPreservedExternalWrites,
+} from './external-writes.ts'
 import { runLocationFromMetadata, runLocationKey } from './run-location.ts'
 import { recordDurableObjectPlatformRowsRead } from '#worker/usage/durable-object-rows.ts'
 import {
@@ -824,6 +830,31 @@ function mapActivationMilestoneRow(
 		reachedAt: String(row['reached_at']),
 		packageId: row['package_id'] == null ? null : String(row['package_id']),
 	}
+}
+
+/** Bounds the walk from an execution-context run up to its workflow step run. */
+const maxExternalWriteRunDepth = 8
+
+/**
+ * Metadata over the size cap is truncated whole, which would drop the write
+ * count, so give up the listed writes (and then the rest) before the count.
+ */
+function externalWriteMetadataJson(metadata: Record<string, unknown>) {
+	const fits = (value: Record<string, unknown>) => {
+		const json = JSON.stringify(toJsonSafeValue(value))
+		return textEncoder.encode(json).length <= runRecordMaxJsonBytes
+			? json
+			: null
+	}
+	return (
+		fits(metadata) ??
+		fits({ ...metadata, side_effect_writes: [] }) ??
+		serializeJson({
+			__truncated__: true,
+			side_effect_count: metadata.side_effect_count,
+			side_effect_writes: [],
+		})
+	)
 }
 
 function clampMetadataJson(metadataJson: string) {
@@ -3025,6 +3056,73 @@ class RunLogBase extends DurableObject<Env> {
 		return { updated }
 	}
 
+	/**
+	 * Count an external write on a running run and its running parents, so the
+	 * workflow step run above an execution-context run sees the write too.
+	 */
+	async recordExternalWrite(input: {
+		runId: string
+		write: RunExternalWrite
+	}): Promise<{ recorded: number }> {
+		const updatedAt = new Date().toISOString()
+		let runId: string | null = input.runId
+		let recorded = 0
+		for (let depth = 0; runId && depth < maxExternalWriteRunDepth; depth += 1) {
+			const row:
+				| {
+						status: string
+						metadata_json: string | null
+						parent_run_id: string | null
+				  }
+				| undefined = this.sql
+				.exec<{
+					status: string
+					metadata_json: string | null
+					parent_run_id: string | null
+				}>(
+					`SELECT status, metadata_json, parent_run_id FROM runs WHERE id = ?`,
+					runId,
+				)
+				.toArray()[0]
+			if (!row) break
+			if (row.status === 'running') {
+				this.sql.exec(
+					`UPDATE runs SET metadata_json = ?, updated_at = ? WHERE id = ?`,
+					externalWriteMetadataJson(
+						withExternalWrite(parseJsonRecord(row.metadata_json), input.write),
+					),
+					updatedAt,
+					runId,
+				)
+				recorded += 1
+			}
+			runId = row.parent_run_id
+		}
+		if (recorded > 0) this.invalidateReadMemos()
+		return { recorded }
+	}
+
+	/** A finish replaces metadata, so carry over writes recorded mid-run. */
+	private withRecordedExternalWrites(run: RunLogRowInput): RunLogRowInput {
+		const row = this.sql
+			.exec<{ metadata_json: string | null }>(
+				`SELECT metadata_json FROM runs WHERE id = ?`,
+				run.id,
+			)
+			.toArray()[0]
+		const previous = parseJsonRecord(row?.metadata_json)
+		if (externalWriteCount(previous) === 0) return run
+		return {
+			...run,
+			metadataJson: serializeJson(
+				withPreservedExternalWrites(
+					parseJsonRecord(run.metadataJson),
+					previous,
+				),
+			),
+		}
+	}
+
 	async getRunByIdempotencyKey(input: {
 		idempotencyKey: string
 		surface?: RunSurface | null
@@ -3353,6 +3451,9 @@ class RunLogBase extends DurableObject<Env> {
 		logs: Array<RunLogEntryInput>
 	}): Promise<{ ok: true; wrote: boolean }> {
 		const previous = this.getRunStatusAndStartedAt(input.run.id)
+		const run = previous
+			? this.withRecordedExternalWrites(input.run)
+			: input.run
 		const previousStatus = previous?.status ?? null
 		const existed = previousStatus != null
 		// Scheduled ticks release their idempotency key on platform interrupt so
@@ -3360,7 +3461,7 @@ class RunLogBase extends DurableObject<Env> {
 		// attempt must not restore that key or flip the visible interrupt to
 		// success (non-scheduled surfaces still allow late finishes).
 		if (
-			isScheduledJobIdempotencyKey(input.run.idempotencyKey) &&
+			isScheduledJobIdempotencyKey(run.idempotencyKey) &&
 			previousStatus != null &&
 			previousStatus !== 'running'
 		) {
@@ -3370,20 +3471,20 @@ class RunLogBase extends DurableObject<Env> {
 		// so a mid-unit SQL failure cannot leave a terminal run that suppresses
 		// missing derived side effects. Alarm / async retention stay outside.
 		this.transactionSyncWithMetaCache(() => {
-			this.clearSystemPlatformInterruptTriageBeforeErrorFinish(input.run)
-			this.upsertRun(input.run, 'replace')
-			this.replaceLogs(input.run.id, input.logs)
+			this.clearSystemPlatformInterruptTriageBeforeErrorFinish(run)
+			this.upsertRun(run, 'replace')
+			this.replaceLogs(run.id, input.logs)
 			if (!existed) {
 				this.adjustRunCount(1)
 			}
 			this.applyRunDayCountTransition({
 				previousStatus,
 				previousStartedAt: previous?.startedAt,
-				run: input.run,
+				run: run,
 			})
 			this.recordTerminalRunSideEffects({
 				previousStatus,
-				run: input.run,
+				run: run,
 			})
 		})
 		// Any write invalidates idle. Keep `retentionAlarmArmed` so repeated
@@ -5669,6 +5770,10 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 		runId: string
 		metadataJson: string
 	}) => Promise<{ updated: boolean }>
+	recordExternalWrite: (input: {
+		runId: string
+		write: RunExternalWrite
+	}) => Promise<{ recorded: number }>
 	claimPackageInvocation: (input: {
 		invocation: PackageInvocationClaimInput
 		staleBefore: string

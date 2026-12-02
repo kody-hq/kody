@@ -169,6 +169,8 @@ export type SavedPackageModuleRunInput = {
 	parentRunHandle?: RunRecordHandle | null
 	/** Declared automation whose execution setting applies. */
 	executionTarget?: AutomationExecutionTarget | null
+	/** Workflow step run whose external writes are counted. */
+	workflowStepRunId?: string | null
 	/** Report, and optionally pin, the commit this run resolves. */
 	sourceRevision?: PackageSourceRevisionOptions | null
 }
@@ -461,6 +463,7 @@ export async function runSavedPackageModuleOnce(
 				// package_export for subscription / webhook keyed runs.
 				// Permanent: stored data or clients from before this change still exist.
 				runRecord: externalHandle ? null : runRecord,
+				workflowStepRunId: input.workflowStepRunId ?? null,
 				runSurface:
 					runRecord?.surface ??
 					resolveInvocationMeteringSurface({

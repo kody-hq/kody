@@ -293,7 +293,9 @@ export type PackageContextOptions = {
 } | null
 
 export async function createAdHocExecuteSourceFiles(code: string) {
-	const sourceFiles: Record<string, string> = { [executeModuleEntryFile]: code }
+	const sourceFiles: Record<string, string> = {
+		[executeModuleEntryFile]: code,
+	}
 	// Most execute modules have no imports. Avoid parsing those entirely so the
 	// existing one-file fast path stays unchanged.
 	if (!code.includes('import') && !code.includes(' from ')) return sourceFiles
@@ -867,6 +869,8 @@ export async function runModuleWithRegistry(
 		conversationId?: string | null
 		runRecord?: RunRecordContext | null
 		runRecordHandle?: RunRecordHandle | null
+		/** Workflow step run whose external writes are counted. */
+		workflowStepRunId?: string | null
 		/**
 		 * Observed run surface when this call does not own a run record
 		 * (keyed package invocations, inline workflows). Used for UWD and
@@ -1174,6 +1178,7 @@ export function createComputedPackageImportTools(input: {
 	signal?: AbortSignal
 	/** Preserve outer execute timeout policy on nested library loads. */
 	executorTimeoutMs?: number | null
+	workflowStepRunId?: string | null
 	computedImportDepth?: number
 	/**
 	 * Agent conversation id from the outer MCP execute. Records the resolved
@@ -1258,6 +1263,7 @@ export function createComputedPackageImportTools(input: {
 					waitUntil: input.waitUntil,
 					executorTimeoutMs: input.executorTimeoutMs,
 					signal: input.signal,
+					workflowStepRunId: input.workflowStepRunId ?? null,
 					computedImportDepth: computedImportDepth + 1,
 					computedPackageImportTools: nestedTools,
 					credentialCallMap: input.credentialCallMap
@@ -1343,6 +1349,8 @@ export async function runBundledModuleWithRegistry(
 		 * set, begin is skipped so the running row already owns the key.
 		 */
 		runRecordHandle?: RunRecordHandle | null
+		/** Workflow step run whose external writes are counted. */
+		workflowStepRunId?: string | null
 		/**
 		 * Observed run surface when this call does not own a run record
 		 * (keyed package invocations, inline workflows). Used for UWD and
@@ -1544,6 +1552,11 @@ export async function runBundledModuleWithRegistry(
 			: null
 		let routed: Awaited<ReturnType<typeof runAutomationOnContext>>
 		try {
+			// The context's writes are counted on its run row, so it must exist
+			// before the context can make one.
+			if (options?.workflowStepRunId && contextRunRecord) {
+				await ensureRunRecordStarted({ env, handle: contextRunRecord })
+			}
 			routed = await runAutomationOnContext({
 				env,
 				callerContext,
@@ -1840,6 +1853,7 @@ export async function runBundledModuleWithRegistry(
 			timeoutMs: options?.executorTimeoutMs,
 			signal: options?.signal,
 			gatewayProps: {
+				workflowStepRunId: options?.workflowStepRunId ?? null,
 				baseUrl: callerContext.baseUrl,
 				legacyCredentialPicks: credentialCallMapToJson(pinnedCallMap),
 				userId: ownerIdFromCaller(callerContext) || null,
@@ -1923,6 +1937,7 @@ export async function runBundledModuleWithRegistry(
 						waitUntil: options?.waitUntil,
 						signal: options?.signal,
 						executorTimeoutMs: options?.executorTimeoutMs,
+						workflowStepRunId: options?.workflowStepRunId ?? null,
 						computedImportDepth: options?.computedImportDepth ?? 0,
 						conversationId: options?.conversationId ?? null,
 						credentialCallMap: pinnedCallMap,

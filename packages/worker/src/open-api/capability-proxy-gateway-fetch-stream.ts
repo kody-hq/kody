@@ -15,6 +15,7 @@ import {
 	ownerIdFromCaller,
 } from '#worker/request-context/owner-id.ts'
 import { authorizeLocalExecutePackageBinding } from './capability-proxy-package-grants.ts'
+import { capabilityProxyWorkflowStepRunId } from './capability-proxy-workflow-step-run.ts'
 import type { ApiInvocationContext } from './context.ts'
 import { ApiError, invalidRequest } from './errors.ts'
 import {
@@ -196,6 +197,7 @@ export async function runCapabilityProxyGatewayFetchStream(input: {
 	return executeGatewayFetch({
 		env: input.ctx.env,
 		props: {
+			workflowStepRunId: capabilityProxyWorkflowStepRunId(input.ctx),
 			baseUrl: input.ctx.callerContext.baseUrl,
 			userId: orgUserId,
 			email: entitlementEmailForOwner(input.ctx.callerContext, orgUserId),
