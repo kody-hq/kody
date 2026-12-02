@@ -1075,9 +1075,12 @@ GROUP BY username, package, disposition
 the total from D1's `meta.size_after`. Table sizes come from `dbstat`; if D1
 refuses it, the report estimates sizes from sampled row lengths.
 
-The `app_db_storage_alert` scan runs hourly at minute 30 and files an
+The `app_db_storage_alert` lane runs hourly at minute 30 and files an
 `ops.alert` factory card at 2 GB and 4 GB, with a cooldown per threshold. Only
-the total drives alerts. The 4 GB threshold leaves 500 MB before the
+the total drives alerts, so the lane reads the size alone (`SELECT 1`) and reads
+the largest tables only when it files a card. Without `dbstat` the estimate
+scans every table, about a million rows, which overloaded D1 for live requests
+when it ran every hour. The 4 GB threshold leaves 500 MB before the
 [disaster recovery size limit](../disaster-recovery/architecture.md).
 
 ## Usage campaign
