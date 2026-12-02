@@ -41,6 +41,10 @@ import {
 } from '#worker/repo/external-publish-clone.ts'
 import { durablePublishWorkflowCode } from './durable-publish-result.ts'
 import {
+	journaledWorkflowEffectFetch,
+	type WorkflowEffectScope,
+} from './workflow-effect-journal.ts'
+import {
 	DynamicCallableWorkflowBase,
 	createDynamicCallableWorkflow,
 	dynamicCallableWorkflowsBindingName,
@@ -85,6 +89,15 @@ vi.mock('#mcp/run-kody-registry.ts', () => ({
 	runModuleWithRegistry: (
 		...args: Parameters<typeof RunKodyRegistry.runModuleWithRegistry>
 	) => invocationMocks.runModuleWithRegistry(...args),
+}))
+
+const opsAlertMocks = vi.hoisted(() => ({
+	dispatchOpsAlert: vi.fn(async (_input: unknown) => 'notified' as const),
+}))
+
+vi.mock('#worker/ops-alert.ts', async (original) => ({
+	...(await original<typeof import('#worker/ops-alert.ts')>()),
+	dispatchOpsAlert: (input: unknown) => opsAlertMocks.dispatchOpsAlert(input),
 }))
 
 const backgroundUserMocks = vi.hoisted(() => ({
@@ -391,6 +404,12 @@ test('DynamicCallableWorkflowBase executes queued inline code and records comple
 				packageContext: null,
 				executorTimeoutMs: backgroundExecutorTimeoutMs,
 				runSurface: 'workflow',
+				workflowEffectScope: {
+					userId: 'user-1',
+					workflowId: expect.any(String),
+					step: 'execute inline workflow code',
+					attempt: 1,
+				},
 			},
 		)
 		// The step outlasts the 5-minute sandbox so the sandbox timeout and run
@@ -506,6 +525,12 @@ test('package-created inline workflows retain package secret authorization conte
 			packageContext,
 			executorTimeoutMs: backgroundExecutorTimeoutMs,
 			runSurface: 'workflow',
+			workflowEffectScope: {
+				userId: 'user-1',
+				workflowId: expect.any(String),
+				step: 'execute inline workflow code',
+				attempt: 1,
+			},
 		},
 	)
 })
@@ -1783,4 +1808,170 @@ test('a run a person starts with the reconciled push name and code is ordinary i
 	await run()
 	expect(publishRunMocks.publishReconciledPush).not.toHaveBeenCalled()
 	expect(invocationMocks.runModuleWithRegistry).toHaveBeenCalledTimes(1)
+})
+
+/**
+ * The incident shape: a step makes an external write through Kody's
+ * credentialed fetch boundary (the effect journal), then a later call in the
+ * same step throws.
+ */
+function writeThenThrow(env: Env, upstreamCalls: Array<Request>) {
+	const replies: Array<{
+		attempt: number
+		replayed: string | null
+		body: string
+	}> = []
+	invocationMocks.runModuleWithRegistry.mockReset()
+	invocationMocks.runModuleWithRegistry.mockImplementation(
+		async (...args: Array<unknown>) => {
+			const options = args[4] as { workflowEffectScope: WorkflowEffectScope }
+			const response = await journaledWorkflowEffectFetch({
+				db: env.APP_DB,
+				scope: options.workflowEffectScope,
+				request: new Request('https://chat.example.test/messages', {
+					method: 'POST',
+					body: '{"text":"daily summary"}',
+				}),
+				perform: async (request) => {
+					upstreamCalls.push(request)
+					return new Response('{"id":"message-1"}', { status: 200 })
+				},
+			})
+			replies.push({
+				attempt: options.workflowEffectScope.attempt,
+				replayed: response.headers.get('kody-effect-replayed'),
+				body: await response.text(),
+			})
+			if (options.workflowEffectScope.attempt === 1) {
+				return {
+					result: undefined,
+					error: 'Error: a later call in this step is unavailable.',
+					logs: [],
+				}
+			}
+			return { result: { posted: true }, logs: [] }
+		},
+	)
+	return replies
+}
+
+test('a step that fails after a credentialed write fails the run once and never resends the write', async () => {
+	runRecordMocks.resetProjections()
+	runRecordMocks.finishRunRecord.mockClear()
+	opsAlertMocks.dispatchOpsAlert.mockClear()
+	const { step, attempts } = createRetryingStep()
+	const { env, created, run } = await queueWorkflow(
+		{
+			code: 'export default async function main() { return null }',
+			runAt,
+			idempotencyKey: 'write-then-throw',
+		},
+		null,
+		{ step },
+	)
+	const upstreamCalls: Array<Request> = []
+	writeThenThrow(env, upstreamCalls)
+
+	await expect(run()).rejects.toThrow(/^failed_after_side_effect: /)
+	expect(attempts.get('execute inline workflow code')).toBe(1)
+	expect(upstreamCalls).toHaveLength(1)
+	const [finish] = runRecordMocks.finishRunRecord.mock.calls.map(
+		([input]) => input,
+	)
+	expect(finish?.status).toBe('error')
+	expect(finish?.skipErrorSubscriptions).toBe(false)
+	expect(finish?.handle?.context.metadata).toMatchObject({
+		failed_after_side_effect: true,
+		side_effect_count: 1,
+	})
+	expect(String(finish?.error)).toContain(
+		'a later call in this step is unavailable',
+	)
+	expect(opsAlertMocks.dispatchOpsAlert).toHaveBeenCalledTimes(1)
+	expect(opsAlertMocks.dispatchOpsAlert.mock.calls[0]?.[0]).toMatchObject({
+		event: {
+			event: 'ops.alert',
+			alert: 'workflow_failed_after_side_effect',
+			details: { workflow_id: created.id, effect_count: 1 },
+		},
+	})
+	invocationMocks.runModuleWithRegistry.mockReset()
+})
+
+test('a safeToRepeat step retries and gets the journaled write back instead of resending it', async () => {
+	runRecordMocks.resetProjections()
+	opsAlertMocks.dispatchOpsAlert.mockClear()
+	const { step, attempts } = createRetryingStep()
+	const { env, run } = await queueWorkflow(
+		{
+			code: 'export default async function main() { return null }',
+			runAt,
+			idempotencyKey: 'write-then-throw-safe',
+			safeToRepeat: true,
+		},
+		null,
+		{ step },
+	)
+	const upstreamCalls: Array<Request> = []
+	const replies = writeThenThrow(env, upstreamCalls)
+
+	await run()
+	expect(attempts.get('execute inline workflow code')).toBe(2)
+	expect(upstreamCalls).toHaveLength(1)
+	expect(replies).toEqual([
+		{ attempt: 1, replayed: null, body: '{"id":"message-1"}' },
+		{ attempt: 2, replayed: 'recorded', body: '{"id":"message-1"}' },
+	])
+	expect(opsAlertMocks.dispatchOpsAlert).not.toHaveBeenCalled()
+	invocationMocks.runModuleWithRegistry.mockReset()
+})
+
+test('a retry after an attempt that stopped after a write does not run the step again', async () => {
+	runRecordMocks.resetProjections()
+	opsAlertMocks.dispatchOpsAlert.mockClear()
+	const { env, created, queued } = await queueWorkflow({
+		code: 'export default async function main() { return null }',
+		runAt,
+		idempotencyKey: 'killed-after-write',
+	})
+	await journaledWorkflowEffectFetch({
+		db: env.APP_DB,
+		scope: {
+			userId: ownerIdFromStored('user-1'),
+			workflowId: created.id,
+			step: 'execute inline workflow code',
+			attempt: 1,
+		},
+		request: new Request('https://chat.example.test/messages', {
+			method: 'POST',
+		}),
+		perform: async () => new Response('ok'),
+	})
+	invocationMocks.runModuleWithRegistry.mockReset()
+	await expect(
+		new DynamicCallableWorkflowBase(
+			{ waitUntil: vi.fn() } as unknown as ExecutionContext,
+			env,
+		).run(
+			{
+				payload: queued.params as DynamicCallableWorkflowPayload,
+				timestamp: new Date(),
+				instanceId: created.id,
+				workflowName: 'dynamic-callable-workflow',
+			},
+			createInlineStep(2),
+		),
+	).rejects.toThrow(/^failed_after_side_effect: /)
+	expect(invocationMocks.runModuleWithRegistry).not.toHaveBeenCalled()
+	expect(opsAlertMocks.dispatchOpsAlert).toHaveBeenCalledTimes(1)
+})
+
+test('workflows.create validates safeToRepeat', async () => {
+	await expect(
+		queueWorkflow({
+			code: 'export default async function main() { return null }',
+			runAt,
+			safeToRepeat: 'yes',
+		}),
+	).rejects.toThrow('workflows.create safeToRepeat must be a boolean.')
 })

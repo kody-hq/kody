@@ -106,7 +106,15 @@ import {
 	type WorkflowProjectionProgress,
 	type WorkflowSourceRevisionPolicy,
 } from '#worker/run-records/workflow-projection.ts'
-import { runRecordMaxPageSize } from '#worker/run-records/types.ts'
+import {
+	runRecordMaxPageSize,
+	type RunRecordHandle,
+} from '#worker/run-records/types.ts'
+import { alertWorkflowFailedAfterSideEffect } from './workflow-effect-alert.ts'
+import {
+	countWorkflowStepEffects,
+	type WorkflowEffectScope,
+} from './workflow-effect-journal.ts'
 import {
 	getDurableObjectIsolateResourceLimitResetMessage,
 	isTransientDurableObjectResetError,
@@ -151,6 +159,12 @@ type WorkflowCreateBaseInput = {
 	runAt?: string | Date
 	idempotencyKey?: string
 	params?: PackageWorkflowParams
+	/**
+	 * The step is safe to run again from the start after it made an external
+	 * write. Default false: a step that fails after a write fails the run
+	 * (`failed_after_side_effect`) instead of retrying.
+	 */
+	safeToRepeat?: boolean
 }
 
 export type PackageWorkflowCreateInput = WorkflowCreateBaseInput &
@@ -217,6 +231,8 @@ export type DynamicCallableWorkflowPayload =
 			sourceRevision?: 'pinned'
 			/** Where each step runs (execution contexts); absent is Kody cloud. */
 			execution?: AutomationExecution
+			/** Absent means a step that fails after an external write does not retry. */
+			safeToRepeat?: true
 	  }
 	| {
 			version: 3
@@ -236,6 +252,8 @@ export type DynamicCallableWorkflowPayload =
 			lineage: RequestLineage
 			/** Package commit the launching operation targets (for example a publish). */
 			enqueuedCommit?: string
+			/** Absent means a step that fails after an external write does not retry. */
+			safeToRepeat?: true
 	  }
 
 /** The payload fields a run projection or instance id reads; no lineage. */
@@ -346,6 +364,28 @@ function attemptWillRetry(
 ) {
 	if (isAccountSuspendedError(error) || isNonRetryableError(error)) return false
 	return workflowStepWillRetry(stepCtx?.attempt)
+}
+
+/** Name of the one retryable step that runs package or inline workflow code. */
+function workflowInvokeStepName(payload: DynamicCallableWorkflowPayload) {
+	return payload.sourceType === 'package'
+		? 'invoke saved package workflow export'
+		: 'execute inline workflow code'
+}
+
+export const failedAfterSideEffectErrorCode = 'failed_after_side_effect'
+
+function workflowEffectScope(
+	payload: DynamicCallableWorkflowPayload,
+	workflowId: string,
+	stepCtx: WorkflowStepAttemptContext | undefined,
+): WorkflowEffectScope {
+	return {
+		userId: payload.userId,
+		workflowId,
+		step: workflowInvokeStepName(payload),
+		attempt: stepCtx?.attempt ?? 1,
+	}
 }
 
 function isPublishWorkflow(payload: DynamicCallableWorkflowPayload) {
@@ -695,6 +735,7 @@ function createInlineWorkflowPayload(input: {
 	planDate?: string | null
 	lineage: RequestLineage
 	enqueuedCommit?: string | null
+	safeToRepeat?: boolean
 }): DynamicCallableWorkflowPayload {
 	const runAt = normalizeRunAt(input.runAt)
 	const idempotencyKey = normalizeWorkflowIdempotencyKey(input.idempotencyKey)
@@ -719,6 +760,7 @@ function createInlineWorkflowPayload(input: {
 		planDate: input.planDate?.trim() || createPackageWorkflowPlanDate(runAt),
 		...(params === undefined ? {} : { params }),
 		lineage: input.lineage,
+		...(input.safeToRepeat ? { safeToRepeat: true as const } : {}),
 	}
 }
 
@@ -737,6 +779,7 @@ function createDynamicPackageWorkflowPayload(input: {
 	enqueuedCommit?: string | null
 	sourceRevision?: WorkflowSourceRevisionPolicy | null
 	execution?: AutomationExecution | null
+	safeToRepeat?: boolean
 }): DynamicCallableWorkflowPayload {
 	const runAt = normalizeRunAt(input.runAt)
 	const idempotencyKey = normalizeWorkflowIdempotencyKey(input.idempotencyKey)
@@ -769,6 +812,7 @@ function createDynamicPackageWorkflowPayload(input: {
 		...(enqueuedCommit ? { enqueuedCommit } : {}),
 		...(pinned ? { sourceRevision: 'pinned' as const } : {}),
 		...(input.execution ? { execution: input.execution } : {}),
+		...(input.safeToRepeat ? { safeToRepeat: true as const } : {}),
 	}
 }
 
@@ -841,6 +885,7 @@ function validateDynamicCallableWorkflowPayload(
 			idempotencyKey: String(record['idempotencyKey'] ?? ''),
 			runAt: String(record['runAt'] ?? ''),
 			params,
+			safeToRepeat: record['safeToRepeat'] === true,
 			planDate:
 				typeof record['planDate'] === 'string' ? record['planDate'] : null,
 			lineage,
@@ -860,6 +905,7 @@ function validateDynamicCallableWorkflowPayload(
 			idempotencyKey: String(record['idempotencyKey'] ?? ''),
 			runAt: String(record['runAt'] ?? ''),
 			params,
+			safeToRepeat: record['safeToRepeat'] === true,
 			planDate:
 				typeof record['planDate'] === 'string' ? record['planDate'] : null,
 			lineage,
@@ -1304,6 +1350,12 @@ function assertWorkflowCreateBodyShape(body: PackageWorkflowCreateInput): {
 			'workflows.create requires exactly one of exportName or code.',
 		)
 	}
+	if (
+		record.safeToRepeat !== undefined &&
+		typeof record.safeToRepeat !== 'boolean'
+	) {
+		throw new Error('workflows.create safeToRepeat must be a boolean.')
+	}
 	const sourceRevision = record.sourceRevision
 	if (sourceRevision !== undefined) {
 		if (sourceRevision !== 'latest' && sourceRevision !== 'pinned') {
@@ -1353,6 +1405,7 @@ async function resolveWorkflowPayload(input: {
 			runAt: input.body.runAt,
 			params: input.body.params,
 			lineage: input.lineage,
+			safeToRepeat: input.body.safeToRepeat === true,
 		})
 	}
 	const packageIdOrKodyId =
@@ -1398,6 +1451,7 @@ async function resolveWorkflowPayload(input: {
 		enqueuedCommit,
 		sourceRevision,
 		execution,
+		safeToRepeat: input.body.safeToRepeat === true,
 	})
 }
 
@@ -2115,9 +2169,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			} else {
 				const runPayload = await this.withRoutedPublishBuild(payload, typedStep)
 				result = await typedStep.do(
-					runPayload.sourceType === 'package'
-						? 'invoke saved package workflow export'
-						: 'execute inline workflow code',
+					workflowInvokeStepName(runPayload),
 					workflowStepDoConfig,
 					async (stepCtx) => {
 						// An earlier attempt killed before its finish write (CPU or
@@ -2129,6 +2181,18 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 								workflowId: event.instanceId,
 								outcome: 'retried',
 							})
+							// An attempt that never reached its own failure handling
+							// (killed or timed out) may still have written out.
+							const stopped = await this.stopRetryAfterSideEffect({
+								payload: runPayload,
+								instanceId: event.instanceId,
+								stepCtx,
+								runHandle: null,
+								error: new Error(
+									'An earlier attempt of this step stopped after an external write.',
+								),
+							})
+							if (isNonRetryableError(stopped)) throw stopped
 						}
 						try {
 							if (runPayload.sourceType === 'package') {
@@ -2487,6 +2551,62 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 		}
 	}
 
+	/**
+	 * A step that made an external write must not run again from the start:
+	 * the error becomes terminal (`failed_after_side_effect`), the run record
+	 * says so, and an `ops.alert` card is filed. `safeToRepeat` keeps the
+	 * normal retry, and the journal replays the writes the step already made.
+	 */
+	private async stopRetryAfterSideEffect(input: {
+		payload: DynamicCallableWorkflowPayload
+		instanceId: string
+		stepCtx: WorkflowStepAttemptContext | undefined
+		runHandle: RunRecordHandle | null
+		error: unknown
+	}): Promise<unknown> {
+		if (input.payload.safeToRepeat || isAccountSuspendedError(input.error)) {
+			return input.error
+		}
+		const scope = workflowEffectScope(
+			input.payload,
+			input.instanceId,
+			input.stepCtx,
+		)
+		const effectCount = await countWorkflowStepEffects({
+			db: this.env.APP_DB,
+			userId: scope.userId,
+			workflowId: scope.workflowId,
+			step: scope.step,
+		})
+		if (effectCount === 0) return input.error
+		const message = `${failedAfterSideEffectErrorCode}: this workflow step failed after ${effectCount} external write(s), so Kody did not retry it from the start. ${getErrorMessage(input.error)}`
+		if (input.runHandle) {
+			input.runHandle.context = {
+				...input.runHandle.context,
+				metadata: {
+					...input.runHandle.context.metadata,
+					failed_after_side_effect: true,
+					side_effect_count: effectCount,
+				},
+			}
+		}
+		this.ctx.waitUntil(
+			alertWorkflowFailedAfterSideEffect({
+				env: this.env,
+				userId: scope.userId,
+				workflowId: scope.workflowId,
+				workflowName: input.payload.workflowName,
+				step: scope.step,
+				attempt: scope.attempt,
+				effectCount,
+				errorMessage: getErrorMessage(input.error),
+			}).catch((error: unknown) => {
+				console.warn('workflow-effect-alert-failed', error)
+			}),
+		)
+		return terminalWorkflowStepError(message, input.error)
+	}
+
 	private async invokePackageWorkflowExport(
 		payload: Extract<DynamicCallableWorkflowPayload, { sourceType: 'package' }>,
 		instanceId: string,
@@ -2556,6 +2676,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					execution: payload.execution ?? null,
 				},
 				parentRunHandle: runHandle,
+				workflowEffectScope: workflowEffectScope(payload, instanceId, stepCtx),
 				sourceRevision: {
 					pinnedCommit,
 					// Per-attempt provenance, captured before any sandbox work.
@@ -2608,10 +2729,17 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				result: response.body['result'],
 			})
 			return result
-		} catch (error) {
+		} catch (caught) {
 			// Suspension becomes NonRetryableError in the step wrapper — leave
 			// that run open, like a moved pinned revision. Other failures still
-			// retry up to the step limit.
+			// retry up to the step limit, unless the step already wrote out.
+			const error = await this.stopRetryAfterSideEffect({
+				payload,
+				instanceId,
+				stepCtx,
+				runHandle,
+				error: caught,
+			})
 			const willRetry = attemptWillRetry(error, stepCtx)
 			await finishRunRecord({
 				env: this.env,
@@ -2710,6 +2838,11 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					packageContext: payload.packageContext,
 					executorTimeoutMs: backgroundExecutorTimeoutMs,
 					runSurface: 'workflow',
+					workflowEffectScope: workflowEffectScope(
+						payload,
+						instanceId,
+						stepCtx,
+					),
 					// A durable publish reports its phases on the run, where
 					// packageRunResult shows them to whoever is polling.
 					...(durablePublish
@@ -2824,7 +2957,14 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 							: new Error(message, { cause: error })
 				}
 			}
-			const willRetry = attemptWillRetry(error, stepCtx)
+			const failure = await this.stopRetryAfterSideEffect({
+				payload,
+				instanceId,
+				stepCtx,
+				runHandle,
+				error,
+			})
+			const willRetry = attemptWillRetry(failure, stepCtx)
 			await finishRunRecord({
 				env: this.env,
 				handle: runHandle,
@@ -2833,11 +2973,11 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				// The owner's alert for a publish that ran out of time or compute
 				// names the build-outside-cloud path.
 				error:
-					!willRetry && isPublishComputeFailure(payload, error)
+					!willRetry && isPublishComputeFailure(payload, failure)
 						? new Error(
-								`${getErrorMessage(error)} ${publishOutsideCloudAdvice()}`,
+								`${getErrorMessage(failure)} ${publishOutsideCloudAdvice()}`,
 							)
-						: error,
+						: failure,
 				skipErrorSubscriptions: willRetry,
 			})
 			await this.markRetryableWorkflowRunIgnored({
@@ -2845,7 +2985,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				runId: runHandle?.id,
 				willRetry,
 			})
-			throw error
+			throw failure
 		}
 	}
 }
