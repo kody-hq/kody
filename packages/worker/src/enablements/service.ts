@@ -933,6 +933,29 @@ function missingApprovalScopes(
 }
 
 /**
+ * Whether `enablerUserId` has a most-recent off webhook enablement for this
+ * endpoint with a valid approval snapshot on record (so the Triggers tab can
+ * offer a turn-on switch instead of forcing another Approve round-trip).
+ */
+export async function hasApprovedOffWebhookEnablement(input: {
+	db: D1Database
+	orgId: string
+	instanceId: string
+	triggerName: string
+	enablerUserId: string
+}): Promise<boolean> {
+	const offRows = await listOffEnablementsForEnabler({
+		db: input.db,
+		orgId: input.orgId,
+		triggerKind: 'webhook',
+		instanceId: input.instanceId,
+		triggerName: input.triggerName,
+		enablerUserId: input.enablerUserId,
+	})
+	return parseEnablementApproval(offRows[0]?.approvalJson ?? null) !== null
+}
+
+/**
  * Turns the caller's own off, approval-gated enablement back on when nothing
  * changed since its approval: same URL, sender, destinations, credential
  * picks, package capabilities and needs, and scopes the caller still holds.
