@@ -925,7 +925,9 @@ function pushBaseSummary(git: GitRunner, stdin: string | null) {
 		bases.add(
 			base === null
 				? 'an unknown base'
-				: `the merge base ${/^[0-9a-f]{40}$/i.test(base) ? base.slice(0, 12) : base}`,
+				: /^[0-9a-f]{40}$/i.test(base)
+					? `the merge base ${base.slice(0, 12)}`
+					: `the tip of ${base} (no merge base in this shallow clone)`,
 		)
 	}
 	return [...bases].join(', ') || 'the remote'
