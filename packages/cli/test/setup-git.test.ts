@@ -648,6 +648,18 @@ test('authRemoveGit clears helpers, revokes token, deletes store; idempotent whe
 	})
 
 	assert.equal(result.removedHelpers.length, 2)
+	assert.deepEqual(
+		unsets.find(
+			(args) => args[1] === '--global' && args[3]?.endsWith('.helper'),
+		),
+		[
+			'config',
+			'--global',
+			'--unset-all',
+			'credential.https://kody.codes.helper',
+			'^(!npx -y @kodycodes/cli@1 git-credential)$',
+		],
+	)
 	assert.ok(
 		result.removedHelpers.some((entry) =>
 			entry.value.includes('@kodycodes/cli@1'),
