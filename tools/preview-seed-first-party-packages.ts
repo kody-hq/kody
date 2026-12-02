@@ -119,6 +119,8 @@ async function main() {
 				scope: previewSeedScope,
 				files,
 			}),
+			// The upstream manifests are public (`private: false`), as in production.
+			confirm_private_visibility_change: true,
 			...(existing
 				? {
 						package_id: existing.package_id,
