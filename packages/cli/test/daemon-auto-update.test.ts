@@ -285,15 +285,26 @@ test('the off switch is stored in the local policy and wins everywhere', async (
 		JSON.stringify({ version: 1, fs: [{ path: configHome, mode: 'ro' }] }),
 	)
 	assert.deepEqual(
-		update.autoUpdateSetting(await fsAccess.readLocalPolicy(policyPath), {}),
+		update.autoUpdateSetting({
+			policy: await fsAccess.readLocalPolicy(policyPath),
+			sourceBuild: false,
+			env: {},
+		}),
 		{ enabled: true, source: 'default' },
 	)
 	await fsAccess.setLocalAutoUpdateEnabled({ enabled: false, policyPath })
 	const policy = await fsAccess.readLocalPolicy(policyPath)
 	assert.equal(policy.fs.length, 1, 'other policy entries are kept')
-	assert.equal(update.autoUpdateSetting(policy, {}).enabled, false)
 	assert.equal(
-		update.autoUpdateSetting(null, { KODY_DAEMON_AUTO_UPDATE: '0' }).source,
+		update.autoUpdateSetting({ policy, sourceBuild: false, env: {} }).enabled,
+		false,
+	)
+	assert.equal(
+		update.autoUpdateSetting({
+			policy: null,
+			sourceBuild: false,
+			env: { KODY_DAEMON_AUTO_UPDATE: '0' },
+		}).source,
 		'env',
 	)
 	const counts = { meta: 0, tarball: 0 }
@@ -716,5 +727,31 @@ test('the updater logs a check that found nothing newer, once, and a skipped bad
 	assert.match(
 		skipped.join('\n'),
 		/kody 3\.12\.0 failed to start on this machine before, so it is skipped/,
+	)
+})
+
+test('a source build keeps its own code: auto-update and handoff are off', () => {
+	const checkout = mkdtempSync(join(tmpdir(), 'kody-source-build-'))
+	mkdirSync(join(checkout, '.git'))
+	const cliDir = join(checkout, 'packages', 'cli', 'dist')
+	mkdirSync(cliDir, { recursive: true })
+	const bundled = mkdtempSync(join(tmpdir(), 'kody-bundled-cli-'))
+	for (const version of ['0.0.0-semantically-released', '0.0.0', 'dev']) {
+		assert.equal(update.isSourceBuild(version, cliDir), true, version)
+		assert.equal(update.isSourceBuild(version, bundled), false, version)
+	}
+	assert.equal(update.isSourceBuild('1.4.0', cliDir), false)
+	assert.equal(update.isSourceBuild('0.1.0', cliDir), false)
+	assert.deepEqual(
+		update.autoUpdateSetting({
+			policy: { autoUpdate: { enabled: true } },
+			sourceBuild: true,
+			env: {},
+		}),
+		{ enabled: false, source: 'source-build' },
+	)
+	assert.match(
+		update.sourceBuildLine('0.0.0-semantically-released'),
+		/keeps running its own code, with no handoff to an installed release and no auto-update/,
 	)
 })
