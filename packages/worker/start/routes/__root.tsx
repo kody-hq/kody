@@ -57,6 +57,7 @@ import { isPermissionDeniedError } from '#universal/permission-denied.ts'
 import { DesktopExecutionProvider } from '../components/desktop-execution.tsx'
 import { CommandProvider } from '../commands/provider.tsx'
 import { DesktopNavigation } from '../components/desktop-navigation.tsx'
+import { DesktopArchitectureBanner } from '../components/desktop-architecture-banner.tsx'
 import { Toaster } from '../components/toaster.tsx'
 import { YouTubeWatchOverlay } from '../components/youtube-watch-overlay.tsx'
 
@@ -519,6 +520,7 @@ function DocumentShell({ children }: { children: ReactNode }) {
 				<DesktopNavigation
 					homeHref={loaded?.desktopHomeHref ?? '/account/organizations'}
 				/>
+				<DesktopArchitectureBanner />
 				<AppBrowserEffects />
 				{children}
 				<Toaster />

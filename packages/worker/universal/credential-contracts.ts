@@ -334,6 +334,12 @@ export type PackageTriggerView = {
 	 * in Settings. Inbound email uses sender-scoped Approve instead.
 	 */
 	canAddInstance: boolean
+	/**
+	 * Webhook only: true when the viewer has an off enablement with an approval
+	 * snapshot on record, so the Triggers switch can offer turn-on without
+	 * forcing another Approve round-trip.
+	 */
+	hasApprovedOffEnablement?: boolean
 }
 
 export type PackageCredentialsIncomplete = {

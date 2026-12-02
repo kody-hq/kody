@@ -15,6 +15,7 @@ import {
 	ecpMaxConcurrentRunsCap,
 	ecpHostOperatorOnlyFeature,
 	ecpTypeScriptSourceFeature,
+	ecpPackageRuntimeStoreFeature,
 	ecpRunStartAckFeature,
 	ecpLostAfterDeadlineMs,
 	publishedKeyJwk,
@@ -563,10 +564,12 @@ export async function runDaemonConnection(
 					(feature) =>
 						feature !== 'fs' &&
 						feature !== ecpHostOperatorOnlyFeature &&
-						feature !== ecpTypeScriptSourceFeature,
+						feature !== ecpTypeScriptSourceFeature &&
+						feature !== ecpPackageRuntimeStoreFeature,
 				),
 				ecpHostOperatorOnlyFeature,
 				ecpTypeScriptSourceFeature,
+				ecpPackageRuntimeStoreFeature,
 				ecpRunStartAckFeature,
 				...(input.control ? [daemonControlFeature] : []),
 				...fsFeatures(state.hostFs),

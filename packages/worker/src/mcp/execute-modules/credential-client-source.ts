@@ -23,7 +23,7 @@ export const credentialClientToolNames = {
 
 export function createCredentialClientRuntimeSource() {
 	return `
-function __kodyCreateCredentialRuntime(__kodyCredentialCall) {
+function __kodyCreateCredentialRuntime(__kodyCredentialCall, __kodyCredentialFetch) {
   const handleHeader = ${JSON.stringify(credentialClientHeaderName)};
   const codePattern = /^\\[([a-z_]+)\\] /;
   const createUrlPattern = /Create one at (https?:\\/\\/\\S+)/;
@@ -116,7 +116,11 @@ function __kodyCreateCredentialRuntime(__kodyCredentialCall) {
     const next = { ...init, headers, redirect: 'manual' };
     if (next.body != null && typeof next.body.getReader === 'function') next.duplex = 'half';
     try {
-      return await globalThis.fetch(target, next);
+      // A package-bound runtime passes its package's fetch, so the gateway
+      // hop carries the package (its declared needs and mappings).
+      return await (__kodyCredentialFetch
+        ? __kodyCredentialFetch(target, next)
+        : globalThis.fetch(target, next));
     } catch (error) {
       // Transport errors (KodyGatewayError, AbortError) keep their shape.
       if (typeof error?.mayHaveReachedOrigin === 'boolean') throw error;

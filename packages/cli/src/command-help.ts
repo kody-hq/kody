@@ -640,7 +640,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 				name: 'fetch',
 				summary: 'Call a hosted package app you can run, as you',
 				usage: [
-					'kody app fetch <@org/app | hosted-url> [path] [--method <verb>] [--header "Name: value"] [--body <text | @file>] [--out <file>] [--synthetic] [--json]',
+					'kody app fetch <@org/app | hosted-url> [path] [--method <verb>] [--header "Name: value"] [--body <text | @file>] [--out <file>] [--redirect <follow | manual>] [--synthetic] [--json]',
 				],
 				notes: [
 					'A real visit with real side effects, authorized like opening the app in a browser: you need Use on the app. Works for apps in your orgs and apps shared with you (kody app list).',
@@ -648,12 +648,17 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 					'With a profile token (KODY_API_TOKEN) the app sees you plus the profile, and the profile needs Use on the app.',
 					'If the app needs your one-time confirmation, the error gives the link to open in a browser. Open it once, then run the command again.',
 					'The body prints to stdout, up to 102400 bytes. --out <file> writes it to a file instead, up to 10 MB.',
+					'Redirects within the app are followed, and the status line names each one (HTTP 200 after redirect 303 to <url>). --redirect manual prints the 3xx itself; its Location is in --json headers.',
 				],
 				flags: [
 					['--method <verb>', 'HTTP method (default GET)'],
 					['--header "Name: value"', 'Extra request header; repeatable'],
 					['--body <text | @file>', 'Request body text, or @file to read it'],
 					['--out <file>', 'Write the response body here (up to 10 MB)'],
+					[
+						'--redirect <follow | manual>',
+						'follow (default) follows redirects within the app; manual returns the first response',
+					],
 					[
 						'--synthetic',
 						'Mark the request as a smoke test (Kody-Synthetic: true)',

@@ -50,6 +50,7 @@ const outputSchema = z.object({
 					computedCalls: count,
 					mcpCalls: count,
 					unresolvedImports: count,
+					computedImports: count,
 					unknownCapabilityNames: count,
 					credentialNamedCalls: count,
 				}),

@@ -32,6 +32,8 @@ export const declarePackageAppCapabilitiesMessages = {
 	mcp: packageAppVisitorAuthorityPatternMessages['kody.mcp'],
 	unresolvedImport:
 		'unresolved import: a kody package the app imports could not be followed, so the capabilities it calls are unknown.',
+	computedImport:
+		'computed import: an app file has an import that cannot be followed statically (a computed import() or a file that does not parse), so what it loads is unknown.',
 	unknownCapability:
 		'unknown capability: the app calls a kody member that is not a platform capability. Nothing was added for it.',
 	credentialNamed:
@@ -43,6 +45,7 @@ export type DeclarePackageAppCapabilitiesUnresolved = {
 	computedCalls: number
 	mcpCalls: number
 	unresolvedImports: number
+	computedImports: number
 	unknownCapabilityNames: number
 	credentialNamedCalls: number
 }
@@ -56,7 +59,13 @@ export type DeclarePackageAppCapabilitiesOwnerDetail = {
 }
 
 const emptyFacts: PackageAppCapabilityHostFacts = {
-	closure: { names: [], computedCalls: 0, mcpCalls: 0, unresolvedImports: 0 },
+	closure: {
+		names: [],
+		computedCalls: 0,
+		mcpCalls: 0,
+		unresolvedImports: 0,
+		computedImports: 0,
+	},
 	observed: { names: [], credentialNamedCalls: 0 },
 	platformCapabilityNames: [],
 }
@@ -93,11 +102,12 @@ async function planDeclarations(
 	const direct = new Set<string>()
 	let computedCalls = facts.closure.computedCalls
 	let mcpCalls = facts.closure.mcpCalls
-	let unresolvedImports = facts.closure.unresolvedImports
+	const unresolvedImports = facts.closure.unresolvedImports
+	let computedImports = facts.closure.computedImports
 	for (const path of await listScannableModulePaths(files)) {
 		const parsed = await parseModule(files[path]!)
 		if (!parsed) {
-			unresolvedImports += 1
+			computedImports += 1
 			continue
 		}
 		const calls = collectModuleKodyCalls(parsed)
@@ -138,6 +148,7 @@ async function planDeclarations(
 			computedCalls,
 			mcpCalls,
 			unresolvedImports,
+			computedImports,
 			unknownCapabilityNames,
 			credentialNamedCalls: facts.observed.credentialNamedCalls,
 		},
@@ -150,6 +161,7 @@ async function planDeclarations(
 	note(computedCalls, messages.computed)
 	note(mcpCalls, messages.mcp)
 	note(unresolvedImports, messages.unresolvedImport)
+	note(computedImports, messages.computedImport)
 	note(unknownCapabilityNames, messages.unknownCapability)
 	note(facts.observed.credentialNamedCalls, messages.credentialNamed)
 	return { source, manifest, detail, manual }

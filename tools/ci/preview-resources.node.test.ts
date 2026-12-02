@@ -1,11 +1,18 @@
 import * as childProcess from 'node:child_process'
+import { mkdtempSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	assertPreviewResourceName,
 	buildPreviewResourceNames,
 	cleanupPreviewResources,
+	createPreviewCreatedRecorder,
+	recordCreatedPreviewWorkers,
+	formatPreviewCleanupFailure,
+	readPreviewPathArg,
 	deletePreviewArtifactsNamespace,
 	deletePreviewD1Database,
 	deletePreviewKvNamespace,
@@ -14,6 +21,7 @@ import {
 	deletePreviewVectorizeIndex,
 	deletePreviewWorkerScript,
 	previewResourceNamePattern,
+	readPreviewCreatedRecord,
 	removePreviewQueueConsumers,
 	resetPreviewD1Databases,
 	type PreviewResourceKind,
@@ -679,4 +687,117 @@ test('non-empty preview R2 buckets are emptied then deleted', async () => {
 			'Deleted R2 bucket: kody-pr-42-email-blobs',
 		]),
 	)
+})
+
+test('failed-deploy cleanup deletes only what this ensure created', async () => {
+	consoleError.mockImplementation(() => {})
+	using cloudflare = stubCloudflare()
+	vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', undefined)
+	vi.stubEnv('CLOUDFLARE_API_TOKEN', undefined)
+	const path = join(mkdtempSync(join(tmpdir(), 'preview-created-')), 'r.json')
+	const recorder = createPreviewCreatedRecorder({
+		workerName: 'kody-pr-42',
+		path,
+	})
+	recorder.add('d1', 'kody-pr-42-db', false)
+	recorder.add('kv', 'kody-pr-42-oauth-kv', false)
+	recorder.add('vectorize', 'kody-pr-42-vectors', false)
+	recorder.add('r2', 'kody-pr-42-email-blobs', true)
+	recorder.add('queue', 'kody-pr-42-webhook-dispatch', true)
+	await cleanupPreviewResources({
+		workerName: 'kody-pr-42',
+		dryRun: true,
+		only: readPreviewCreatedRecord(path, 'kody-pr-42'),
+	})
+	const deleted = loggedMessages().filter((line) =>
+		/^\[dry-run\] (delete|remove)/.test(line),
+	)
+	expect(deleted).toEqual([
+		'[dry-run] remove Queue consumers: kody-pr-42-webhook-dispatch',
+		'[dry-run] delete Queue: kody-pr-42-webhook-dispatch',
+		'[dry-run] delete R2 bucket: kody-pr-42-email-blobs',
+	])
+	expect(cloudflare.fetchMock).not.toHaveBeenCalled()
+})
+
+test('a missing created record keeps every preview resource', async () => {
+	consoleError.mockImplementation(() => {})
+	using cloudflare = stubCloudflare()
+	vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', undefined)
+	vi.stubEnv('CLOUDFLARE_API_TOKEN', undefined)
+	const path = join(mkdtempSync(join(tmpdir(), 'preview-created-')), 'none')
+	await cleanupPreviewResources({
+		workerName: 'kody-pr-42',
+		dryRun: true,
+		only: readPreviewCreatedRecord(path, 'kody-pr-42'),
+	})
+	expect(
+		loggedMessages().some((line) => /^\[dry-run\] (delete|remove)/.test(line)),
+	).toBe(false)
+	expect(cloudflare.fetchMock).not.toHaveBeenCalled()
+})
+
+test('a created record for another preview is refused', () => {
+	const path = join(mkdtempSync(join(tmpdir(), 'preview-created-')), 'r.json')
+	createPreviewCreatedRecorder({ workerName: 'kody-pr-7', path })
+	expect(() => readPreviewCreatedRecord(path, 'kody-pr-42')).toThrow(
+		/records resources for kody-pr-7, not kody-pr-42/,
+	)
+})
+
+test('a path flag without a value fails instead of falling back to full cleanup', () => {
+	consoleError.mockImplementation(() => {})
+	using exit = vi.spyOn(process, 'exit').mockImplementation(() => {
+		throw new Error('exit')
+	})
+	for (const argv of [
+		['--only-created'],
+		['--only-created', ''],
+		['--only-created', '--dry-run'],
+	]) {
+		expect(() => readPreviewPathArg(argv, 0, '--only-created')).toThrow('exit')
+	}
+	expect(exit).toHaveBeenCalledWith(1)
+	expect(
+		readPreviewPathArg(['--only-created', 'r.json'], 0, '--only-created'),
+	).toBe('r.json')
+})
+
+test('a scoped cleanup failure tells the re-run to keep the same scope', () => {
+	const failure = { resource: 'd1 kody-pr-42-db', message: 'boom' }
+	expect(
+		formatPreviewCleanupFailure('kody-pr-42', [failure], '/tmp/created.json'),
+	).toContain(
+		'node tools/ci/preview-resources.ts cleanup --worker-name kody-pr-42 --only-created /tmp/created.json',
+	)
+	expect(formatPreviewCleanupFailure('kody-pr-42', [failure])).toContain(
+		'cleanup --worker-name kody-pr-42\n',
+	)
+})
+
+test('only Workers missing before the deploy are recorded as created', async () => {
+	const recorder = createPreviewCreatedRecorder({ workerName: 'kody-pr-42' })
+	const fetcher = vi.fn<typeof fetch>(async (input) => {
+		const url = String(input)
+		const missing =
+			url.endsWith('/workers/scripts/kody-pr-42') ||
+			url.endsWith('/workers/scripts/kody-pr-42-platform')
+		return missing
+			? Response.json(
+					{ success: false, errors: [{ code: 10007, message: 'not found' }] },
+					{ status: 404 },
+				)
+			: Response.json({ success: true, result: {} })
+	})
+	await recordCreatedPreviewWorkers({
+		workerName: 'kody-pr-42',
+		recorder,
+		accountId: 'acct',
+		apiToken: 'token',
+		fetcher,
+	})
+	expect(recorder.record.created).toEqual([
+		'worker kody-pr-42-platform',
+		'worker kody-pr-42',
+	])
 })

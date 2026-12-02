@@ -18495,6 +18495,11 @@ export const capabilityManifest = {
 													"minimum": 0,
 													"maximum": 9007199254740991
 												},
+												"computedImports": {
+													"type": "integer",
+													"minimum": 0,
+													"maximum": 9007199254740991
+												},
 												"unknownCapabilityNames": {
 													"type": "integer",
 													"minimum": 0,
@@ -18511,6 +18516,7 @@ export const capabilityManifest = {
 												"computedCalls",
 												"mcpCalls",
 												"unresolvedImports",
+												"computedImports",
 												"unknownCapabilityNames",
 												"credentialNamedCalls"
 											],
@@ -18568,7 +18574,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminPackageAppCapabilityMigrationReportInput = {\n\t/** Run id of a 0018-declare-package-app-capabilities dry run or apply. Scan runs only detect and record nothing to add, so they are refused. */\n\trunId: string\n\t/** One app's private list of capabilities the run would add, for that app's owner only. */\n\tpackageId?: string\n}",
-					"outputTypeDefinition": "type AdminPackageAppCapabilityMigrationReportOutput = {\n\trunId: string\n\tcodemodId: string\n\tmode: string\n\tstatus: string\n\titems: {\n\ttotal: number\n\tbyStatus: Record<string, number>\n}\n\t/** Apps the run adds at least one capability to. */\n\tappsAffected: number\n\townersAffected: number\n\tcapabilitiesAdded: {\n\ttotal: number\n\t/** Apps per added platform capability name. */\n\tbyCapability: Record<string, number>\n}\n\t/** Apps with calls the static scan cannot resolve even after gap filling from the runtime logs. Counts and package ids only. */\n\tunresolvedApps: {\n\tcount: number\n\tapps: Array<{\n\tpackageId: string\n\tcomputedCalls: number\n\tmcpCalls: number\n\tunresolvedImports: number\n\tunknownCapabilityNames: number\n\tcredentialNamedCalls: number\n}>\n}\n\t/** Only with packageId: that app’s private list. Show it to its owner only; never paste it into public text. */\n\tapp: {\n\tpackageId: string\n\taddedCapabilities: Array<string>\n} | null\n}"
+					"outputTypeDefinition": "type AdminPackageAppCapabilityMigrationReportOutput = {\n\trunId: string\n\tcodemodId: string\n\tmode: string\n\tstatus: string\n\titems: {\n\ttotal: number\n\tbyStatus: Record<string, number>\n}\n\t/** Apps the run adds at least one capability to. */\n\tappsAffected: number\n\townersAffected: number\n\tcapabilitiesAdded: {\n\ttotal: number\n\t/** Apps per added platform capability name. */\n\tbyCapability: Record<string, number>\n}\n\t/** Apps with calls the static scan cannot resolve even after gap filling from the runtime logs. Counts and package ids only. */\n\tunresolvedApps: {\n\tcount: number\n\tapps: Array<{\n\tpackageId: string\n\tcomputedCalls: number\n\tmcpCalls: number\n\tunresolvedImports: number\n\tcomputedImports: number\n\tunknownCapabilityNames: number\n\tcredentialNamedCalls: number\n}>\n}\n\t/** Only with packageId: that app’s private list. Show it to its owner only; never paste it into public text. */\n\tapp: {\n\tpackageId: string\n\taddedCapabilities: Array<string>\n} | null\n}"
 				},
 				{
 					"name": "adminPackageCredentialSupplierReport",
@@ -60053,7 +60059,7 @@ export const capabilityManifest = {
 				{
 					"name": "appFetch",
 					"domain": "packages",
-					"description": "Send one HTTP request to a hosted package app as the signed-in person, e.g. appFetch({ app: \"@acme/board\", path: \"/api/cards\" }). Use appList to find an address, including apps shared from another org. Calls can have real side effects, even with synthetic: true. See /docs/agent-apps for access and consent.",
+					"description": "Send an HTTP request to a hosted package app as the signed-in person, e.g. appFetch({ app: \"@acme/board\", path: \"/api/cards\" }). Redirects within the app are followed by default and listed in redirects, with redirected: true and the final url; pass redirect: \"manual\" to get the 3xx response itself with its Location header. Use appList to find an address, including apps shared from another org. Calls can have real side effects, even with synthetic: true. See /docs/agent-apps for access and consent.",
 					"keywords": [
 						"app",
 						"package app",
@@ -60064,6 +60070,7 @@ export const capabilityManifest = {
 						"shared app",
 						"synthetic",
 						"smoke test",
+						"redirect",
 						"hosted app",
 						"kody.run"
 					],
@@ -60115,6 +60122,14 @@ export const capabilityManifest = {
 								"description": "True marks the request as a smoke test with the Kody-Synthetic: true header. Omit it for a real visit. The handler still runs with real side effects either way.",
 								"type": "boolean"
 							},
+							"redirect": {
+								"description": "follow (default) sends each redirect within the app as a new request, up to 10, and returns the last response; a redirect to another site or app comes back as is. manual returns the first response, so a 3xx keeps its status and Location header.",
+								"type": "string",
+								"enum": [
+									"follow",
+									"manual"
+								]
+							},
 							"max_bytes": {
 								"description": "Most response body bytes to return before truncating. Defaults to 102,400. The Open API and the CLI (kody app fetch --out) may raise it to 10,485,760; MCP OAuth calls stay at 102,400.",
 								"type": "integer",
@@ -60155,6 +60170,42 @@ export const capabilityManifest = {
 							},
 							"truncated": {
 								"type": "boolean"
+							},
+							"redirected": {
+								"type": "boolean",
+								"description": "True when appFetch followed at least one redirect."
+							},
+							"url": {
+								"type": "string",
+								"description": "Hosted URL of the request that returned this response."
+							},
+							"redirects": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"status": {
+											"type": "integer",
+											"minimum": -9007199254740991,
+											"maximum": 9007199254740991
+										},
+										"url": {
+											"type": "string",
+											"description": "The request that redirected."
+										},
+										"location": {
+											"type": "string",
+											"description": "Where it redirected to."
+										}
+									},
+									"required": [
+										"status",
+										"url",
+										"location"
+									],
+									"additionalProperties": false
+								},
+								"description": "Each redirect appFetch followed, in order."
 							}
 						},
 						"required": [
@@ -60162,12 +60213,15 @@ export const capabilityManifest = {
 							"headers",
 							"body",
 							"body_encoding",
-							"truncated"
+							"truncated",
+							"redirected",
+							"url",
+							"redirects"
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AppFetchInput = {\n\t/** The app: @org/app (the owning org handle and the app name) or its hosted URL. A path in the address is used when path is omitted. */\n\tapp?: string\n\t/** Saved package id of the app, as appList and packageList return it. Use instead of app. */\n\tpackage_id?: string\n\t/** Path after the app mount that the handler sees, with any query string. Defaults to /. */\n\tpath?: string\n\t/** HTTP method, case-insensitive: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Defaults to GET. */\n\tmethod?: string\n\t/** Extra request headers. Credential, internal, upgrade, and Kody-Synthetic headers are stripped. */\n\theaders?: Record<string, string>\n\t/** Raw request body string for POST, PUT, or PATCH. At most 102,400 UTF-8 bytes; the schema bounds characters and the bytes are checked when the request is sent. */\n\tbody?: string\n\t/** True marks the request as a smoke test with the Kody-Synthetic: true header. Omit it for a real visit. The handler still runs with real side effects either way. */\n\tsynthetic?: boolean\n\t/** Most response body bytes to return before truncating. Defaults to 102,400. The Open API and the CLI (kody app fetch --out) may raise it to 10,485,760; MCP OAuth calls stay at 102,400. */\n\tmax_bytes?: number\n}",
-					"outputTypeDefinition": "type AppFetchOutput = {\n\tstatus: number\n\theaders: Record<string, string>\n\tbody: string\n\t/** base64 when the response body is not text. */\n\tbody_encoding: \"text\" | \"base64\"\n\ttruncated: boolean\n}"
+					"inputTypeDefinition": "type AppFetchInput = {\n\t/** The app: @org/app (the owning org handle and the app name) or its hosted URL. A path in the address is used when path is omitted. */\n\tapp?: string\n\t/** Saved package id of the app, as appList and packageList return it. Use instead of app. */\n\tpackage_id?: string\n\t/** Path after the app mount that the handler sees, with any query string. Defaults to /. */\n\tpath?: string\n\t/** HTTP method, case-insensitive: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Defaults to GET. */\n\tmethod?: string\n\t/** Extra request headers. Credential, internal, upgrade, and Kody-Synthetic headers are stripped. */\n\theaders?: Record<string, string>\n\t/** Raw request body string for POST, PUT, or PATCH. At most 102,400 UTF-8 bytes; the schema bounds characters and the bytes are checked when the request is sent. */\n\tbody?: string\n\t/** True marks the request as a smoke test with the Kody-Synthetic: true header. Omit it for a real visit. The handler still runs with real side effects either way. */\n\tsynthetic?: boolean\n\t/** follow (default) sends each redirect within the app as a new request, up to 10, and returns the last response; a redirect to another site or app comes back as is. manual returns the first response, so a 3xx keeps its status and Location header. */\n\tredirect?: \"follow\" | \"manual\"\n\t/** Most response body bytes to return before truncating. Defaults to 102,400. The Open API and the CLI (kody app fetch --out) may raise it to 10,485,760; MCP OAuth calls stay at 102,400. */\n\tmax_bytes?: number\n}",
+					"outputTypeDefinition": "type AppFetchOutput = {\n\tstatus: number\n\theaders: Record<string, string>\n\tbody: string\n\t/** base64 when the response body is not text. */\n\tbody_encoding: \"text\" | \"base64\"\n\ttruncated: boolean\n\t/** True when appFetch followed at least one redirect. */\n\tredirected: boolean\n\t/** Hosted URL of the request that returned this response. */\n\turl: string\n\t/** Each redirect appFetch followed, in order. */\n\tredirects: Array<{\n\tstatus: number\n\t/** The request that redirected. */\n\turl: string\n\t/** Where it redirected to. */\n\tlocation: string\n}>\n}"
 				},
 				{
 					"name": "appList",

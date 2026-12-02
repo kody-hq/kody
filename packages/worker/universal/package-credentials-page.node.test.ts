@@ -87,6 +87,24 @@ test('the Triggers tab toggle is for the viewer’s own cron or live enablement'
 			trigger({
 				trigger: { kind: 'webhook', name: 'hook' },
 				canEdit: true,
+				hasApprovedOffEnablement: true,
+			}),
+		),
+	).toBe(true)
+	expect(
+		canToggleTriggerEnablement(
+			trigger({
+				trigger: { kind: 'webhook', name: 'hook' },
+				canEdit: false,
+				hasApprovedOffEnablement: true,
+			}),
+		),
+	).toBe(false)
+	expect(
+		canToggleTriggerEnablement(
+			trigger({
+				trigger: { kind: 'webhook', name: 'hook' },
+				canEdit: true,
 				enablement: { id: 'en', state: 'on', enabledByYou: true },
 			}),
 		),

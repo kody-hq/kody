@@ -1,5 +1,8 @@
 import { expect, test, vi } from 'vitest'
-import { previewSeedFlagKeysFromLabels } from './preview-seed-flags.ts'
+import {
+	previewSeedExtraEmails,
+	previewSeedFlagKeysFromLabels,
+} from './preview-seed-flags.ts'
 
 test('preview seed flags skip a label whose key is not allowlisted yet', () => {
 	const warn = vi.fn()
@@ -19,4 +22,13 @@ test('preview seed flags skip a label whose key is not allowlisted yet', () => {
 	expect(warn.mock.calls[0]?.[0]).toContain(
 		'tools/preview-seed-flag-allowlist.ts',
 	)
+})
+
+test('every preview seeds one account per e2e runner', () => {
+	expect(previewSeedExtraEmails()).toEqual([
+		'ec-e2e-ubuntu-latest@example.com',
+		'ec-e2e-macos-latest@example.com',
+		'ec-e2e-windows-latest@example.com',
+		'ec-e2e-windows-11-arm@example.com',
+	])
 })

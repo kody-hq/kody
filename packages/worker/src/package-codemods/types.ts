@@ -27,8 +27,10 @@ export type PackageAppCapabilityHostFacts = {
 		names: Array<string>
 		computedCalls: number
 		mcpCalls: number
-		/** Imports that could not be followed (missing, computed, unparsable). */
+		/** Imports of other packages that could not be followed (missing, computed, unparsable). */
 		unresolvedImports: number
+		/** Imports in the app's own files that cannot be followed (computed `import()`, unparsable file). */
+		computedImports: number
 	}
 	observed: {
 		/** `capability_not_declared` call names from fallbacks and rejections. */

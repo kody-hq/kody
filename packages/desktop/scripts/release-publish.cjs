@@ -97,6 +97,34 @@ function assertFeed(name, text, version, assets, sha512Of) {
 	}
 }
 
+// A Mac feed must only offer its own architecture: electron-updater installs
+// whatever the feed lists, so a mixed feed would move installs across builds.
+function assertFeedArchitecture(name, text) {
+	const arch = name.match(/^latest-(\w+)-mac\.yml$/)?.[1]
+	if (!arch) return
+	const feed = parseFeed(text)
+	const own = ['zip', 'dmg'].map(
+		(extension) => `Kody-${feed.version}-mac-${arch}.${extension}`,
+	)
+	for (const url of [feed.path, ...feed.files.map((file) => file.url)])
+		if (!own.includes(url))
+			throw new Error(`${name} lists ${url}, which is not a mac ${arch} build`)
+}
+
+// Intel installs running under Rosetta switch to these files, and /download
+// sends Macs to the arm64 DMG, so a release never ships without them.
+function assertAppleSiliconUpdates(names, version) {
+	const missing = [
+		'latest-arm64-mac.yml',
+		`Kody-${version}-mac-arm64.zip`,
+		`Kody-${version}-mac-arm64.dmg`,
+	].filter((name) => !names.includes(name))
+	if (missing.length)
+		throw new Error(
+			`Release v${version} is missing its Apple Silicon update files: ${missing.join(', ')}`,
+		)
+}
+
 function findSupersededDrafts(json, repo, version) {
 	const published = version.split('.').map(Number)
 	return json(['api', '--paginate', '--slurp', `repos/${repo}/releases`])
@@ -222,6 +250,7 @@ function publishRelease({
 				)
 				.join('; ')}; it stays a draft until a re-run uploads them.`,
 		)
+	assertAppleSiliconUpdates(uploaded, version)
 	const assets = release.assets
 	const sha512Of = (asset) => {
 		const file = local.get(asset.name)
@@ -259,8 +288,13 @@ function publishRelease({
 		return readFileSync(copy, 'utf8')
 	}
 	try {
-		for (const name of expected.filter((name) => /^latest.*\.yml$/.test(name)))
-			assertFeed(name, text(name), version, assets, sha512Of)
+		for (const name of expected.filter((name) =>
+			/^latest.*\.yml$/.test(name),
+		)) {
+			const feed = text(name)
+			assertFeedArchitecture(name, feed)
+			assertFeed(name, feed, version, assets, sha512Of)
+		}
 		for (const name of expected.filter((name) =>
 			name.endsWith('.appinstaller'),
 		))
@@ -310,4 +344,9 @@ if (require.main === module) {
 	}
 }
 
-module.exports = { assertFeed, parseFeed, publishRelease }
+module.exports = {
+	assertAppleSiliconUpdates,
+	assertFeed,
+	parseFeed,
+	publishRelease,
+}

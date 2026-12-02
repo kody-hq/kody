@@ -28,11 +28,14 @@ Execution contexts are an experiment. Turn them on at
   setting (named `context`, explicit `chain`, `requires`, or
   `{ context: "cloud" }`) overrides the default and keeps strict-chain behavior,
   including `whenOffline: "fail" | "queue"` and `queueMinutes` (default 60, max
-  1440). Read and set overrides with `automationExecutionGet` /
-  `automationExecutionSet`. Every declared automation handler can run on a
-  context without being a public package export. On your own context, an
-  automation run gets 5 minutes when grant `timeoutMs` is not explicitly set; an
-  explicit `timeoutMs` still wins.
+  1440). A chain change applies to every run Kody routes on the stored chain
+  after `executionChainSet` returns, automation runs included: routing reads the
+  stored chain for each run and does not cache it. A run that passes its own
+  `chain` uses that chain instead. Read and set overrides with
+  `automationExecutionGet` / `automationExecutionSet`. Every declared automation
+  handler can run on a context without being a public package export. On your
+  own context, an automation run gets 5 minutes when grant `timeoutMs` is not
+  explicitly set; an explicit `timeoutMs` still wins.
 - Every run on a context uses the requester's own credentials exactly as in Kody
   cloud, and credentialed requests leave from Kody cloud, so credential values
   never reach the machine. `execute`'s `credentials` map is stored on the run
@@ -149,6 +152,13 @@ newer and a latest version that is skipped because it failed to start here.
 
 Existing installs need nothing: a daemon started from a CLI that has auto-update
 turns it on at its next restart (or run `kody update` once).
+
+A daemon started from a source or branch build (the CLI's unreleased `0.0.0-...`
+version run from a git checkout, such as `node packages/cli/dist/bin.js daemon`
+in a checkout) keeps running its own code: it never hands off to an installed
+release and never auto-updates, whatever the policy says. It says so in one line
+at start, and `kody daemon auto-update status` reports it. Benchmarks and branch
+tests measure the code you started.
 
 ## Liveness and health checks
 

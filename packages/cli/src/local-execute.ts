@@ -566,6 +566,11 @@ export async function runLocalExecute(
 			createLocalEntrySource({
 				sideEffectModules: gatewayFetchShimModules,
 				...(hostFs ? { hostFsModule: hostFsShimModules[1].name } : {}),
+				...(packageGraph.modules.some(
+					(module) => module.name === localExecuteGatewayFetchShimModuleName,
+				)
+					? { packageRuntimeModule: localExecuteGatewayFetchShimModuleName }
+					: {}),
 			}),
 		)
 		await writeFile(join(workDir, files.user), code)

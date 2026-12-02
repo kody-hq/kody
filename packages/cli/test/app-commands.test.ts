@@ -153,6 +153,55 @@ test('app fetch prints the body at the default cap and only raises it with --out
 	})
 })
 
+test('app fetch passes --redirect and names the redirects it followed', async () => {
+	assert.equal(
+		parseAppFetchCommand({
+			positionals: ['@acme/board', '/save'],
+			values: { redirect: 'manual' },
+		}).redirect,
+		'manual',
+	)
+	assert.throws(
+		() =>
+			parseAppFetchCommand({
+				positionals: ['@acme/board'],
+				values: { redirect: 'error' },
+			}),
+		/--redirect takes follow or manual/,
+	)
+	const api = recorder({
+		...ok,
+		redirected: true,
+		url: 'https://board--acme.kody.run/done',
+		redirects: [
+			{
+				status: 303,
+				url: 'https://board--acme.kody.run/save',
+				location: 'https://board--acme.kody.run/done',
+			},
+		],
+	})
+	const err: Array<string> = []
+	await runAppFetchPlan({
+		plan: {
+			app: '@acme/board',
+			path: '/save',
+			method: 'POST',
+			redirect: 'follow',
+			synthetic: false,
+		},
+		call: api.call,
+		json: false,
+		stdout: () => {},
+		stderr: (text) => err.push(text),
+	})
+	assert.equal(api.calls[0]?.params.redirect, 'follow')
+	assert.equal(
+		err.join(''),
+		'HTTP 200 after redirect 303 to https://board--acme.kody.run/done.\n',
+	)
+})
+
 test('app list follows pages and filters by org', async () => {
 	const app = (name: string, shared: boolean) => ({
 		app: name,

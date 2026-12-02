@@ -599,6 +599,7 @@ const routeDocumentHeads = {
 	packageAppOauthAuthorize: titleOnly('Allow package app'),
 	packageAppDeviceSignIn: titleOnly('Sign in with another device'),
 	accountDeviceSignIn: titleOnly('Sign in with another device'),
+	desktopDownload: titleOnly('Download Kody'),
 	oauthCallback: titleOnly('OAuth callback'),
 } as const satisfies Record<string, DocumentHeadResolver>
 

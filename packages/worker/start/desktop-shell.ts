@@ -75,8 +75,26 @@ export type DesktopNavigationState = {
 	url: string
 	fullscreen: boolean
 }
+export type DesktopArchitectureState = {
+	/** Node's `process.platform` for the desktop build. */
+	platform: string
+	arch: string
+	native: string
+	/** `switching` installs the native build through updates; the others need a manual download. */
+	status: 'switching' | 'failed' | 'manual'
+	downloadUrl: string
+}
 export type DesktopShell = {
 	version: 1
+	/** Present when this build runs translated on a host with another architecture. */
+	architecture?: {
+		initialState?: DesktopArchitectureState | null
+		/** Opens the native build's download in the default browser. */
+		download: () => Promise<void>
+		onChange: (
+			callback: (state: DesktopArchitectureState | null) => void,
+		) => () => void
+	}
 	execution?: DesktopExecutionBridge
 	/** Older desktop shells omit this bridge. */
 	apps?: DesktopAppsBridge
