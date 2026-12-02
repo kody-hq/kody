@@ -4,6 +4,7 @@ import {
 	compareVersions,
 	readCurrent,
 	readUpdateState,
+	sourceBuildLine,
 } from './auto-update.js'
 import { readLocalPolicy, setLocalAutoUpdateEnabled } from './fs-access.js'
 import { killProcessTree } from '../process-tree.js'
@@ -408,7 +409,10 @@ function tail(path: string, lines: number) {
 }
 
 export async function autoUpdateStatus(clientVersion: string) {
-	const setting = autoUpdateSetting(await readLocalPolicy().catch(() => null))
+	const setting = autoUpdateSetting({
+		policy: await readLocalPolicy().catch(() => null),
+		selfVersion: clientVersion,
+	})
 	const store = cliStoreDir()
 	const state = readUpdateState(store)
 	const current = readCurrent(store)
@@ -428,6 +432,9 @@ export async function autoUpdateStatus(clientVersion: string) {
 function formatAutoUpdateLine(
 	status: Awaited<ReturnType<typeof autoUpdateStatus>>,
 ) {
+	if (status.source === 'source-build') {
+		return `  Auto-update: off. ${sourceBuildLine(status.cliVersion)}`
+	}
 	const lines = [
 		status.enabled
 			? `  Auto-update: on. The daemon checks npm every ~4h and moves onto new versions after runs finish (off: kody daemon auto-update off).`
@@ -667,6 +674,9 @@ export async function runAutoUpdateCommand(
 				? 'Auto-update is on for every kody daemon on this machine. Running daemons pick it up at their next check.\n'
 				: 'Auto-update is off for every kody daemon on this machine. Update by hand with: kody update\n',
 		)
+		if (status.source === 'source-build') {
+			env.write(`${sourceBuildLine(status.cliVersion)}\n`)
+		}
 		if (status.source === 'env' && action === 'on') {
 			env.write(
 				'KODY_DAEMON_AUTO_UPDATE still turns it off for daemons started with it.\n',

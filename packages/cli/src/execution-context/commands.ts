@@ -30,11 +30,13 @@ import {
 import {
 	type CurrentVersion,
 	autoUpdateSetting,
+	isSourceBuild,
 	checkForUpdate,
 	newerInstalledVersion,
 	relaunchExitCode,
 	startupRefusedExitCode,
 	startDaemonUpdater,
+	sourceBuildLine,
 	superviseNewerVersion,
 	supervisedEnvVar,
 } from './auto-update.js'
@@ -681,7 +683,10 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 		// Task Scheduler has no stdout redirect: the daemon appends its own log.
 		if (paths && manager === 'taskscheduler') appendOutputTo(paths.logPath)
 		const readAutoUpdate = async () =>
-			autoUpdateSetting(await readLocalPolicy().catch(() => null))
+			autoUpdateSetting({
+				policy: await readLocalPolicy().catch(() => null),
+				selfVersion: input.clientVersion,
+			})
 		const relaunchArgs = [
 			'daemon',
 			'--context',
@@ -700,6 +705,9 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 			log(
 				`Ignoring ${ignoredMaxConcurrent ? '--max-concurrent' : 'KODY_CONTEXT_MAX_CONCURRENT'}: Kody sets how many runs this daemon takes at once (kody daemon config set max-concurrent <n>).${manager ? ' Run `kody daemon install` to rewrite the service without it.' : ''}`,
 			)
+		}
+		if (isSourceBuild(input.clientVersion) && !supervised) {
+			log(sourceBuildLine(input.clientVersion))
 		}
 		// A newer verified CLI is installed (by this or another daemon): run it.
 		if (!supervised && (await readAutoUpdate()).enabled) {
@@ -1033,7 +1041,10 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 				fs: {
 					effective: async (grantFs) => {
 						const policy = await readLocalPolicy()
-						autoUpdateEnabled = autoUpdateSetting(policy).enabled
+						autoUpdateEnabled = autoUpdateSetting({
+							policy,
+							selfVersion: input.clientVersion,
+						}).enabled
 						const serverOff = grantFs.length === 0 && policy.fs.length > 0
 						if (serverOff && !reportedServerFsOff) {
 							log(
