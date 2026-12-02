@@ -13,6 +13,7 @@ const {
 	nativeTheme,
 	globalShortcut,
 	screen,
+	autoUpdater,
 } = require('electron')
 // Electron's bundled undici reads `performance.markResourceTiming` when its
 // fetch first loads; on linux x64 the global is sometimes not set yet.
@@ -1054,6 +1055,7 @@ else {
 			updates = startUpdates({
 				app,
 				updater: require('electron-updater').autoUpdater,
+				nativeUpdater: autoUpdater,
 				dialog,
 				changed: updateMenu,
 				architecture: architecture && {

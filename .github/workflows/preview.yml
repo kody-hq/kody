@@ -709,11 +709,25 @@ jobs:
           echo "::add-mask::$PREVIEW_COOKIE_SECRET"
           extra_args+=(--set "COOKIE_SECRET=$PREVIEW_COOKIE_SECRET")
 
-          # Fresh VAPID key per deploy for browser web push. Browsers
-          # resubscribe from the Notifications page when the key changes.
-          PREVIEW_VAPID_PRIVATE_KEY="$(openssl rand 32 | basenc --base64url | tr -d '=')"
-          echo "::add-mask::$PREVIEW_VAPID_PRIVATE_KEY"
-          extra_args+=(--set "VAPID_PRIVATE_KEY=$PREVIEW_VAPID_PRIVATE_KEY")
+          # One VAPID key per preview for browser web push: browser
+          # subscriptions outlive a redeploy and accept only pushes signed
+          # with the key they were made with. The first deploy generates it;
+          # later deploys keep the key the three workers already hold
+          # (secret names only are listed, never values).
+          has_vapid_key() {
+            node ./wrangler-env.ts secret list --env "" --name "$1" --config "$2" --format json 2>/dev/null |
+              node -e 'let s="";process.stdin.on("data",(c)=>(s+=c)).on("end",()=>{try{process.exit(JSON.parse(s).some((x)=>x.name==="VAPID_PRIVATE_KEY")?0:1)}catch{process.exit(1)}})'
+          }
+          if has_vapid_key "$APP_WORKER_NAME" "$WRANGLER_CONFIG" &&
+            has_vapid_key "$RUNTIME_WORKER_NAME" "$RUNTIME_WRANGLER_CONFIG" &&
+            has_vapid_key "$PLATFORM_WORKER_NAME" "$PLATFORM_WRANGLER_CONFIG"; then
+            echo "Keeping this preview's VAPID key."
+          else
+            echo "Generating this preview's VAPID key."
+            PREVIEW_VAPID_PRIVATE_KEY="$(openssl rand 32 | basenc --base64url | tr -d '=')"
+            echo "::add-mask::$PREVIEW_VAPID_PRIVATE_KEY"
+            extra_args+=(--set "VAPID_PRIVATE_KEY=$PREVIEW_VAPID_PRIVATE_KEY")
+          fi
 
           # Origin-only maintenance secret for this deploy's builtin
           # capability reindex into the preview's own Vectorize index, fresh
