@@ -11,6 +11,7 @@ import path from 'node:path'
 import { defaultProductionEntryPath } from '../check-origin-production-exports.ts'
 import { isExecutedDirectly } from '../node-runtime.ts'
 import {
+	getCloudflareWorkerScriptExists,
 	inspectOriginProductionScriptState,
 	planOriginPreviewDeploy,
 	previewFleetScriptNames,
@@ -648,6 +649,34 @@ export function createPreviewCreatedRecorder(input: {
 	}
 }
 
+/**
+ * A Worker missing now is one this run's deploy creates. Each script is
+ * probed on its own: the fleet classifier only looks at origin, platform and
+ * runtime, and a jobs or mock Worker can outlive a half-deployed fleet.
+ */
+export async function recordCreatedPreviewWorkers(input: {
+	workerName: string
+	recorder: Pick<ReturnType<typeof createPreviewCreatedRecorder>, 'add'>
+	accountId: string
+	apiToken: string
+	fetcher?: typeof fetch
+}) {
+	const workerNames = listPreviewWorkerNames(input.workerName)
+	const exists = await Promise.all(
+		workerNames.map((scriptName) =>
+			getCloudflareWorkerScriptExists({
+				accountId: input.accountId,
+				apiToken: input.apiToken,
+				scriptName,
+				...(input.fetcher ? { fetcher: input.fetcher } : {}),
+			}),
+		),
+	)
+	workerNames.forEach((name, index) => {
+		input.recorder.add('worker', name, !exists[index])
+	})
+}
+
 export function readPreviewCreatedRecord(path: string, workerName: string) {
 	if (!existsSync(path)) return new Set<string>()
 	const record = JSON.parse(readFileSync(path, 'utf8')) as PreviewCreatedRecord
@@ -832,13 +861,13 @@ async function ensurePreviewResources(options: CliOptions) {
 					scriptNames: previewFleetScriptNames(options.workerName),
 				})
 	const deployPlan = planOriginPreviewDeploy(deployState)
-	// A fresh fleet has no Workers yet, so this run's deploy creates them.
-	for (const name of listPreviewWorkerNames(options.workerName)) {
-		recorder.add(
-			'worker',
-			name,
-			deployState.mode === 'fresh' && !options.dryRun,
-		)
+	if (!options.dryRun && accountId && apiToken) {
+		await recordCreatedPreviewWorkers({
+			workerName: options.workerName,
+			recorder,
+			accountId,
+			apiToken,
+		})
 	}
 	console.error(
 		`Origin preview deploy state: ${deployPlan.mode} (${deployPlan.originEntry} entry). ${deployPlan.reason}`,

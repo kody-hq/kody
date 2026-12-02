@@ -10,6 +10,7 @@ import {
 	buildPreviewResourceNames,
 	cleanupPreviewResources,
 	createPreviewCreatedRecorder,
+	recordCreatedPreviewWorkers,
 	formatPreviewCleanupFailure,
 	readPreviewPathArg,
 	deletePreviewArtifactsNamespace,
@@ -772,4 +773,31 @@ test('a scoped cleanup failure tells the re-run to keep the same scope', () => {
 	expect(formatPreviewCleanupFailure('kody-pr-42', [failure])).toContain(
 		'cleanup --worker-name kody-pr-42\n',
 	)
+})
+
+test('only Workers missing before the deploy are recorded as created', async () => {
+	const recorder = createPreviewCreatedRecorder({ workerName: 'kody-pr-42' })
+	const fetcher = vi.fn<typeof fetch>(async (input) => {
+		const url = String(input)
+		const missing =
+			url.endsWith('/workers/scripts/kody-pr-42') ||
+			url.endsWith('/workers/scripts/kody-pr-42-platform')
+		return missing
+			? Response.json(
+					{ success: false, errors: [{ code: 10007, message: 'not found' }] },
+					{ status: 404 },
+				)
+			: Response.json({ success: true, result: {} })
+	})
+	await recordCreatedPreviewWorkers({
+		workerName: 'kody-pr-42',
+		recorder,
+		accountId: 'acct',
+		apiToken: 'token',
+		fetcher,
+	})
+	expect(recorder.record.created).toEqual([
+		'worker kody-pr-42-platform',
+		'worker kody-pr-42',
+	])
 })
