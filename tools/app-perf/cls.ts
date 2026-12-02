@@ -324,6 +324,7 @@ export async function runCls(
 				let finalPath = routeInfo.path
 				let failure: string | undefined
 				let streamedCount = 0
+				let settled = true
 				try {
 					const response = await page.goto(options.origin + routeInfo.path, {
 						waitUntil: 'load',
@@ -352,7 +353,10 @@ export async function runCls(
 					}
 					await page
 						.waitForLoadState('networkidle', { timeout: 20_000 })
-						.catch(() => {})
+						.catch(() => {
+							settled = false
+							console.log('  network-idle: timed out')
+						})
 					await page.waitForTimeout(2_500)
 				} catch (error) {
 					failure = String(error)
@@ -420,6 +424,7 @@ export async function runCls(
 					moved,
 					failure,
 					streamedCount: values.stream ? streamedCount : undefined,
+					settled,
 				}
 				console.log(
 					`${viewport.name} ${key} ${status} cls=${result.cls.toFixed(4)} shifts=${result.shifts} ttfb=${result.ttfbMs}ms lcp=${result.lcpMs}ms motion=${result.reducedMotion ? 'reduce' : 'no-preference'}`,
