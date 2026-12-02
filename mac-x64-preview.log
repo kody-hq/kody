@@ -1,0 +1,47 @@
+
+DevTools listening on ws://127.0.0.1:9333/devtools/browser/d21cb785-b8c9-480b-9d03-cfde885f62c3
+[43613:1201/154637.917753:ERROR:electron/shell/common/platform_util_mac.mm:221] Unable to set login item: The operation couldn’t be completed. Operation not permitted
+Checking for update
+Error: Error: Cannot parse update info from latest-arm64-mac.yml in the latest release artifacts (http://127.0.0.1:8765/latest-arm64-mac.yml?noCache=1k8q01lct): YAMLException: unexpected end of the stream within a flow collection (3:1)
+
+ 1 | version: 0.1.900
+ 2 | files: [this is: not valid yaml
+ 3 | 
+-----^
+    at generateError (/Applications/Kody.app/Contents/Resources/app/node_modules/js-yaml/lib/loader.js:197:10)
+    at throwError (/Applications/Kody.app/Contents/Resources/app/node_modules/js-yaml/lib/loader.js:201:9)
+    at readFlowCollection (/Applications/Kody.app/Contents/Resources/app/node_modules/js-yaml/lib/loader.js:879:3)
+    at composeNode (/Applications/Kody.app/Contents/Resources/app/node_modules/js-yaml/lib/loader.js:1521:11)
+    at readBlockMapping (/Applications/Kody.app/Contents/Resources/app/node_modules/js-yaml/lib/loader.js:1214:11)
+    at composeNode (/Applications/Kody.app/Contents/Resources/app/node_modules/js-yaml/lib/loader.js:1520:53)
+    at readDocument (/Applications/Kody.app/Contents/Resources/app/node_modules/js-yaml/lib/loader.js:1710:3)
+    at loadDocuments (/Applications/Kody.app/Contents/Resources/app/node_modules/js-yaml/lib/loader.js:1768:5)
+    at load (/Applications/Kody.app/Contents/Resources/app/node_modules/js-yaml/lib/loader.js:1792:21)
+    at parseUpdateInfo (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/providers/Provider.js:97:37), rawData: version: 0.1.900
+files: [this is: not valid yaml
+
+    at newError (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/error.js:5:19)
+    at parseUpdateInfo (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/providers/Provider.js:100:51)
+    at GenericProvider.getLatestVersion (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/providers/GenericProvider.js:23:55)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async MacUpdater.getUpdateInfoAndProvider (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/AppUpdater.js:389:19)
+    at async MacUpdater.doCheckForUpdates (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/AppUpdater.js:402:24)
+    at async /Applications/Kody.app/Contents/Resources/app/updates.cjs:134:20
+Kody could not switch to the arm64 build: Cannot parse update info from latest-arm64-mac.yml in the latest release artifacts (http://127.0.0.1:8765/latest-arm64-mac.yml?noCache=1k8q01lct): YAMLException: unexpected end of the stream within a flow collection (3:1)
+
+ 1 | version: 0.1.900
+ 2 | files: [this is: not valid yaml
+ 3 | 
+-----^
+    at generateError (/Applications/Kody.app/Contents/Resources/app/node_modules/js-yaml/lib/loader.js:197:10)
+    at throwError (/Applications/Kody.app/Contents/Resources/app/node_modules/js-yaml/lib/loader.js:201:9)
+    at readFlowCollection (/Applications/Kody.app/Contents/Resources/app/node_modules/js-yaml/lib/loader.js:879:3)
+    at composeNode (/Applications/Kody.app/Contents/Resources/app/node_modules/js-yaml/lib/loader.js:1521:11)
+    at readBlockMapping (/Applications/Kody.app/Contents/Resources/app/node_modules/js-yaml/lib/loader.js:1214:11)
+    at composeNode (/Applications/Kody.app/Contents/Resources/app/node_modules/js-yaml/lib/loader.js:1520:53)
+    at readDocument (/Applications/Kody.app/Contents/Resources/app/node_modules/js-yaml/lib/loader.js:1710:3)
+    at loadDocuments (/Applications/Kody.app/Contents/Resources/app/node_modules/js-yaml/lib/loader.js:1768:5)
+    at load (/Applications/Kody.app/Contents/Resources/app/node_modules/js-yaml/lib/loader.js:1792:21)
+    at parseUpdateInfo (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/providers/Provider.js:97:37), rawData: version: 0.1.900
+files: [this is: not valid yaml
+

@@ -1,0 +1,28 @@
+Serving HTTP on 127.0.0.1 port 8765 (http://127.0.0.1:8765/) ...
+127.0.0.1 - - [01/Dec/2026 15:28:35] "GET /latest-arm64-mac.yml?noCache=1k8pv0i89 HTTP/1.1" 200 -
+127.0.0.1 - - [01/Dec/2026 15:28:36] "GET /Kody-0.1.900-mac-arm64.zip HTTP/1.1" 200 -
+127.0.0.1 - - [01/Dec/2026 15:30:08] "GET /latest-arm64-mac.yml?noCache=1k8pv3dls HTTP/1.1" 200 -
+=== step5 start 15:31:49
+127.0.0.1 - - [01/Dec/2026 15:32:25] "GET /latest-arm64-mac.yml?noCache=1k8pv7jc0 HTTP/1.1" 200 -
+=== relaunch 15:33:24
+127.0.0.1 - - [01/Dec/2026 15:33:46] code 404, message File not found
+127.0.0.1 - - [01/Dec/2026 15:33:46] "GET /latest-x64-mac.yml?noCache=1k8pva1ib HTTP/1.1" 404 -
+127.0.0.1 - - [01/Dec/2026 15:38:42] code 404, message File not found
+127.0.0.1 - - [01/Dec/2026 15:38:42] "GET /latest-x64-mac.yml?noCache=1k8pvj33c HTTP/1.1" 404 -
+127.0.0.1 - - [01/Dec/2026 15:43:42] code 404, message File not found
+127.0.0.1 - - [01/Dec/2026 15:43:42] "GET /latest-x64-mac.yml?noCache=1k8pvs832 HTTP/1.1" 404 -
+=== preview build launch 15:46:02
+127.0.0.1 - - [01/Dec/2026 15:46:39] "GET /latest-arm64-mac.yml?noCache=1k8q01lct HTTP/1.1" 200 -
+=== preview relaunch 15:48:23
+127.0.0.1 - - [01/Dec/2026 15:48:34] code 404, message File not found
+127.0.0.1 - - [01/Dec/2026 15:48:34] "GET /latest-x64-mac.yml?noCache=1k8q055am HTTP/1.1" 404 -
+127.0.0.1 - - [01/Dec/2026 15:53:31] code 404, message File not found
+127.0.0.1 - - [01/Dec/2026 15:53:31] "GET /latest-x64-mac.yml?noCache=1k8q0e77u HTTP/1.1" 404 -
+127.0.0.1 - - [01/Dec/2026 15:58:30] code 404, message File not found
+127.0.0.1 - - [01/Dec/2026 15:58:30] "GET /latest-x64-mac.yml?noCache=1k8q0nc15 HTTP/1.1" 404 -
+127.0.0.1 - - [01/Dec/2026 16:03:31] code 404, message File not found
+127.0.0.1 - - [01/Dec/2026 16:03:31] "GET /latest-x64-mac.yml?noCache=1k8q10h7c HTTP/1.1" 404 -
+127.0.0.1 - - [01/Dec/2026 16:08:30] code 404, message File not found
+127.0.0.1 - - [01/Dec/2026 16:08:30] "GET /latest-x64-mac.yml?noCache=1k8q19lt0 HTTP/1.1" 404 -
+127.0.0.1 - - [01/Dec/2026 16:13:31] code 404, message File not found
+127.0.0.1 - - [01/Dec/2026 16:13:31] "GET /latest-x64-mac.yml?noCache=1k8q1ir1i HTTP/1.1" 404 -

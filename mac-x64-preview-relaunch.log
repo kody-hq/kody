@@ -1,0 +1,135 @@
+
+DevTools listening on ws://127.0.0.1:9333/devtools/browser/88289729-adaa-435d-b0e0-1d7a0e76c293
+[43789:1201/154832.083495:ERROR:electron/shell/common/platform_util_mac.mm:221] Unable to set login item: The operation couldn’t be completed. Operation not permitted
+Checking for update
+Error: Error: Cannot find channel "latest-x64-mac.yml" update info: HttpError: 404 File not found
+"method: GET url: http://127.0.0.1:8765/latest-x64-mac.yml?noCache=1k8q055am\n\nPlease double check that your authentication token is correct. Due to security reasons, actual status maybe not reported, but 404.\n"
+Headers: {
+  "connection": "close",
+  "content-length": "469",
+  "content-type": "text/html;charset=utf-8",
+  "date": "Tue, 01 Dec 2026 23:48:34 GMT",
+  "server": "SimpleHTTP/0.6 Python/3.9.6"
+}
+    at createHttpError (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/httpExecutor.js:53:12)
+    at ElectronHttpExecutor.handleResponse (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/httpExecutor.js:157:20)
+    at ClientRequest.<anonymous> (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/httpExecutor.js:122:26)
+    at ClientRequest.emit (node:events:514:28)
+    at SimpleURLLoaderWrapper.<anonymous> (node:internal/electron/js2c/browser_init:4:32350)
+    at SimpleURLLoaderWrapper.emit (node:events:514:28)
+    at newError (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/error.js:5:19)
+    at GenericProvider.getLatestVersion (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/providers/GenericProvider.js:27:63)
+    at async MacUpdater.getUpdateInfoAndProvider (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/AppUpdater.js:389:19)
+    at async MacUpdater.doCheckForUpdates (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/AppUpdater.js:402:24)
+    at async /Applications/Kody.app/Contents/Resources/app/updates.cjs:134:20
+Kody update failed, it will retry.
+Checking for update
+Error: Error: Cannot find channel "latest-x64-mac.yml" update info: HttpError: 404 File not found
+"method: GET url: http://127.0.0.1:8765/latest-x64-mac.yml?noCache=1k8q0e77u\n\nPlease double check that your authentication token is correct. Due to security reasons, actual status maybe not reported, but 404.\n"
+Headers: {
+  "connection": "close",
+  "content-length": "469",
+  "content-type": "text/html;charset=utf-8",
+  "date": "Tue, 01 Dec 2026 23:53:31 GMT",
+  "server": "SimpleHTTP/0.6 Python/3.9.6"
+}
+    at createHttpError (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/httpExecutor.js:53:12)
+    at ElectronHttpExecutor.handleResponse (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/httpExecutor.js:157:20)
+    at ClientRequest.<anonymous> (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/httpExecutor.js:122:26)
+    at ClientRequest.emit (node:events:514:28)
+    at SimpleURLLoaderWrapper.<anonymous> (node:internal/electron/js2c/browser_init:4:32350)
+    at SimpleURLLoaderWrapper.emit (node:events:514:28)
+    at newError (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/error.js:5:19)
+    at GenericProvider.getLatestVersion (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/providers/GenericProvider.js:27:63)
+    at async MacUpdater.getUpdateInfoAndProvider (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/AppUpdater.js:389:19)
+    at async MacUpdater.doCheckForUpdates (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/AppUpdater.js:402:24)
+    at async /Applications/Kody.app/Contents/Resources/app/updates.cjs:134:20
+Kody update failed, it will retry.
+Checking for update
+Error: Error: Cannot find channel "latest-x64-mac.yml" update info: HttpError: 404 File not found
+"method: GET url: http://127.0.0.1:8765/latest-x64-mac.yml?noCache=1k8q0nc15\n\nPlease double check that your authentication token is correct. Due to security reasons, actual status maybe not reported, but 404.\n"
+Headers: {
+  "connection": "close",
+  "content-length": "469",
+  "content-type": "text/html;charset=utf-8",
+  "date": "Tue, 01 Dec 2026 23:58:30 GMT",
+  "server": "SimpleHTTP/0.6 Python/3.9.6"
+}
+    at createHttpError (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/httpExecutor.js:53:12)
+    at ElectronHttpExecutor.handleResponse (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/httpExecutor.js:157:20)
+    at ClientRequest.<anonymous> (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/httpExecutor.js:122:26)
+    at ClientRequest.emit (node:events:514:28)
+    at SimpleURLLoaderWrapper.<anonymous> (node:internal/electron/js2c/browser_init:4:32350)
+    at SimpleURLLoaderWrapper.emit (node:events:514:28)
+    at newError (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/error.js:5:19)
+    at GenericProvider.getLatestVersion (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/providers/GenericProvider.js:27:63)
+    at async MacUpdater.getUpdateInfoAndProvider (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/AppUpdater.js:389:19)
+    at async MacUpdater.doCheckForUpdates (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/AppUpdater.js:402:24)
+    at async /Applications/Kody.app/Contents/Resources/app/updates.cjs:134:20
+Kody update failed, it will retry.
+Checking for update
+Error: Error: Cannot find channel "latest-x64-mac.yml" update info: HttpError: 404 File not found
+"method: GET url: http://127.0.0.1:8765/latest-x64-mac.yml?noCache=1k8q10h7c\n\nPlease double check that your authentication token is correct. Due to security reasons, actual status maybe not reported, but 404.\n"
+Headers: {
+  "connection": "close",
+  "content-length": "469",
+  "content-type": "text/html;charset=utf-8",
+  "date": "Wed, 02 Dec 2026 00:03:31 GMT",
+  "server": "SimpleHTTP/0.6 Python/3.9.6"
+}
+    at createHttpError (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/httpExecutor.js:53:12)
+    at ElectronHttpExecutor.handleResponse (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/httpExecutor.js:157:20)
+    at ClientRequest.<anonymous> (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/httpExecutor.js:122:26)
+    at ClientRequest.emit (node:events:514:28)
+    at SimpleURLLoaderWrapper.<anonymous> (node:internal/electron/js2c/browser_init:4:32350)
+    at SimpleURLLoaderWrapper.emit (node:events:514:28)
+    at newError (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/error.js:5:19)
+    at GenericProvider.getLatestVersion (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/providers/GenericProvider.js:27:63)
+    at async MacUpdater.getUpdateInfoAndProvider (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/AppUpdater.js:389:19)
+    at async MacUpdater.doCheckForUpdates (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/AppUpdater.js:402:24)
+    at async /Applications/Kody.app/Contents/Resources/app/updates.cjs:134:20
+Kody update failed, it will retry.
+Checking for update
+Error: Error: Cannot find channel "latest-x64-mac.yml" update info: HttpError: 404 File not found
+"method: GET url: http://127.0.0.1:8765/latest-x64-mac.yml?noCache=1k8q19lt0\n\nPlease double check that your authentication token is correct. Due to security reasons, actual status maybe not reported, but 404.\n"
+Headers: {
+  "connection": "close",
+  "content-length": "469",
+  "content-type": "text/html;charset=utf-8",
+  "date": "Wed, 02 Dec 2026 00:08:30 GMT",
+  "server": "SimpleHTTP/0.6 Python/3.9.6"
+}
+    at createHttpError (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/httpExecutor.js:53:12)
+    at ElectronHttpExecutor.handleResponse (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/httpExecutor.js:157:20)
+    at ClientRequest.<anonymous> (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/httpExecutor.js:122:26)
+    at ClientRequest.emit (node:events:514:28)
+    at SimpleURLLoaderWrapper.<anonymous> (node:internal/electron/js2c/browser_init:4:32350)
+    at SimpleURLLoaderWrapper.emit (node:events:514:28)
+    at newError (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/error.js:5:19)
+    at GenericProvider.getLatestVersion (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/providers/GenericProvider.js:27:63)
+    at async MacUpdater.getUpdateInfoAndProvider (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/AppUpdater.js:389:19)
+    at async MacUpdater.doCheckForUpdates (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/AppUpdater.js:402:24)
+    at async /Applications/Kody.app/Contents/Resources/app/updates.cjs:134:20
+Kody update failed, it will retry.
+Checking for update
+Error: Error: Cannot find channel "latest-x64-mac.yml" update info: HttpError: 404 File not found
+"method: GET url: http://127.0.0.1:8765/latest-x64-mac.yml?noCache=1k8q1ir1i\n\nPlease double check that your authentication token is correct. Due to security reasons, actual status maybe not reported, but 404.\n"
+Headers: {
+  "connection": "close",
+  "content-length": "469",
+  "content-type": "text/html;charset=utf-8",
+  "date": "Wed, 02 Dec 2026 00:13:31 GMT",
+  "server": "SimpleHTTP/0.6 Python/3.9.6"
+}
+    at createHttpError (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/httpExecutor.js:53:12)
+    at ElectronHttpExecutor.handleResponse (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/httpExecutor.js:157:20)
+    at ClientRequest.<anonymous> (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/httpExecutor.js:122:26)
+    at ClientRequest.emit (node:events:514:28)
+    at SimpleURLLoaderWrapper.<anonymous> (node:internal/electron/js2c/browser_init:4:32350)
+    at SimpleURLLoaderWrapper.emit (node:events:514:28)
+    at newError (/Applications/Kody.app/Contents/Resources/app/node_modules/builder-util-runtime/out/error.js:5:19)
+    at GenericProvider.getLatestVersion (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/providers/GenericProvider.js:27:63)
+    at async MacUpdater.getUpdateInfoAndProvider (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/AppUpdater.js:389:19)
+    at async MacUpdater.doCheckForUpdates (/Applications/Kody.app/Contents/Resources/app/node_modules/electron-updater/out/AppUpdater.js:402:24)
+    at async /Applications/Kody.app/Contents/Resources/app/updates.cjs:134:20
+Kody update failed, it will retry.

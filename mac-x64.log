@@ -1,0 +1,26 @@
+[30518:1201/152833.332234:ERROR:electron/shell/common/platform_util_mac.mm:221] Unable to set login item: The operation couldn’t be completed. Operation not permitted
+Checking for update
+Found version 0.1.900 (url: Kody-0.1.900-mac-arm64.zip, Kody-0.1.900-mac-arm64.dmg)
+Downloading update from Kody-0.1.900-mac-arm64.zip, Kody-0.1.900-mac-arm64.dmg
+Checking for macOS Rosetta environment
+Checked for macOS Rosetta environment (isRosetta=true)
+Checking for arm64 in uname
+Checked 'uname -a': arm64=true
+updater cache dir: /Users/devin/Library/Caches/@kodycodesdesktop-updater
+Unable to locate previous update.zip for differential download (is this first install?), falling back to full download
+New version 0.1.900 has been downloaded to /Users/devin/Library/Caches/@kodycodesdesktop-updater/pending/Kody-0.1.900-mac-arm64.zip
+Creating proxy server for native Squirrel.Mac (fileToProxy=http://127.0.0.1:8765/Kody-0.1.900-mac-arm64.zip)
+Proxy server for native Squirrel.Mac is created (fileToProxy=http://127.0.0.1:8765/Kody-0.1.900-mac-arm64.zip)
+Proxy server for native Squirrel.Mac is starting to listen (fileToProxy=http://127.0.0.1:8765/Kody-0.1.900-mac-arm64.zip)
+Proxy server for native Squirrel.Mac is listening (address=http://127.0.0.1:53779, fileToProxy=http://127.0.0.1:8765/Kody-0.1.900-mac-arm64.zip)
+/ requested
+ERROR: Unrecognized attribute string flag '?' in attribute string "T@"NSString",?,R,C" for property debugDescription
+ERROR: Unrecognized attribute string flag '?' in attribute string "T@"NSString",?,R,C" for property debugDescription
+/00329cacb039278e79274213d8e876c6f8113a57d57b0ee39b278ca1b17db2bda347163017f602419b9ac69c9c8dd517a8701db159a4ef759c2a2005145d6e7b.zip requested
+/00329cacb039278e79274213d8e876c6f8113a57d57b0ee39b278ca1b17db2bda347163017f602419b9ac69c9c8dd517a8701db159a4ef759c2a2005145d6e7b.zip requested by Squirrel.Mac, pipe /Users/devin/Library/Caches/@kodycodesdesktop-updater/pending/Kody-0.1.900-mac-arm64.zip
+2026-12-01 15:28:50.665 Kody[30518:88512] Download completed to: file:///Users/devin/Library/Caches/codes.kody.desktop.ShipIt/update.7bi4rxL/update.zip
+ERROR: Unrecognized attribute string flag '?' in attribute string "T@"NSString",?,R,C" for property debugDescription
+ERROR: Unrecognized attribute string flag '?' in attribute string "T@"NSString",?,R,C" for property debugDescription
+nativeUpdater.update-downloaded
+Closing proxy server
+Proxy server for native Squirrel.Mac is closed (fileToProxy=http://127.0.0.1:8765/Kody-0.1.900-mac-arm64.zip)
