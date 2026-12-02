@@ -205,3 +205,13 @@ metadata. See [OAuth integrations](./integrations.md).
   Runtime injection is wired through
   `packages/worker/src/mcp/run-kody-registry.ts` for bundled code and
   `packages/worker/src/package-runtime/package-app.ts` for package apps.
+- Workflow effect journal:
+  `packages/worker/src/package-runtime/workflow-effect-journal.ts` records each
+  non-idempotent outbound write a workflow step sends through the fetch gateway
+  (`workflowEffectScope` on gateway props for cloud runs, and the
+  execution-context run binding read by the capability proxy for context runs).
+  A step retry replays recorded writes; a step that fails after a write fails
+  once (`failed_after_side_effect`) unless the workflow set `safeToRepeat`. New
+  outbound write paths from workflow code must go through the gateway so they
+  are journaled. See
+  [External writes and step retries](../../use/workflows.md#external-writes-and-step-retries).

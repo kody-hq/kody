@@ -174,9 +174,11 @@ the package was republished in between depends on `sourceRevision`:
   never been published.
 
 Workflow steps retry transient failures up to the engine limit. They do not
-retry when the attempt hits `source_revision_changed` on a pinned workflow, or
-when the owner account is `account_suspended`. Those runs fail once and show as
-errored in Activity.
+retry when the attempt hits `source_revision_changed` on a pinned workflow, when
+the owner account is `account_suspended`, or when the step already made an
+external write (`failed_after_side_effect`, see
+[External writes and step retries](#external-writes-and-step-retries)). Those
+runs fail once and show as errored in Activity.
 
 ```ts
 import { workflows } from 'kody:runtime'
@@ -198,6 +200,65 @@ attempt time.
 
 Workflows queued before Kody recorded enqueue revisions have no
 `enqueued_commit` and behave as `latest`.
+
+## External writes and step retries
+
+A workflow step that fails is retried from the start. Kody makes sure a retry
+never repeats an external write the step already made, so packages do not need
+their own "did I already post this?" guards for writes that go through Kody.
+
+**What is covered.** Every outbound request a workflow step sends through Kody:
+`fetch` from cloud package code, credentialed fetch (`{{secret:...}}`
+placeholders), and credential clients. On an execution context, the same
+credentialed fetch and credential client calls are covered, because they go
+through Kody. A plain `fetch` that a context runner sends straight from its own
+machine is not.
+
+**What is an external write.** By HTTP method: `GET`, `HEAD`, and `OPTIONS` are
+reads; every other method is a write. A request can override that with the
+`kody-effect` header: `kody-effect: none` for a read sent as `POST` (a search or
+GraphQL query), `kody-effect: write` for a `GET` that changes something. Kody
+removes the header before the request leaves.
+
+**The journal.** Kody records each write under the workflow id, the step, and
+the write's position in the step (first write, second write, and so on). That is
+the write's idempotency key. A retry that reaches the same write gets the
+recorded response back (status, headers, and body) with
+`kody-effect-replayed: recorded`, and the service is not called again. Bodies up
+to 512 KiB are recorded. A larger body or a `text/event-stream` response passes
+through to the first attempt untouched, and a replay returns the status and
+headers with an empty body and `kody-effect-replayed: body-omitted`. Responses
+with status 429 or 5xx are not recorded, so a retry sends those writes again.
+Journal entries are kept for 7 days.
+
+If a retry sends a different write at the same position (another method or URL),
+or the earlier attempt stopped before its response was recorded, Kody refuses to
+send it and the call fails, because the first write may have gone through.
+
+**A step that fails after a write does not retry.** By default, once a step has
+made an external write that the service accepted, a later failure in that step
+ends the run: the run record shows the error prefixed
+`failed_after_side_effect:` and `metadata.failed_after_side_effect: true` with
+`metadata.side_effect_count`, the workflow shows as errored, the usual run error
+notifications go out, and Kody files an ops alert. The step is not run again.
+
+**Opt in for steps that are safe to repeat.** Pass `safeToRepeat: true` when the
+workflow's step can run again from the start. The step keeps the normal retries,
+and the writes the earlier attempt already made return their recorded responses
+instead of being sent again.
+
+```ts
+import { workflows } from 'kody:runtime'
+
+export default async function main() {
+	return await workflows.create({
+		exportName: './post-daily-summary',
+		idempotencyKey: 'daily-summary:2026-12-02',
+		// Rerunning the step only replays the post it already made.
+		safeToRepeat: true,
+	})
+}
+```
 
 ## Cancelling workflow runs
 
