@@ -81,6 +81,8 @@ function writeAssets(contents, names = [...contents.keys()]) {
 	return dir
 }
 
+// Mirrors GitHub: the REST release list leaves out drafts, GraphQL lists
+// them, and uploads go to a release's upload_url.
 function fakeGitHub({
 	contents,
 	draftAssets = [],
@@ -102,24 +104,47 @@ function fakeGitHub({
 		state: 'uploaded',
 		digest: `sha256:${createHash('sha256').update(contents.get(name)).digest('hex')}`,
 	})
-	if (draftAssets.length)
-		state.release = {
-			id: 7,
-			tag_name: `v${version}`,
-			draft: true,
-			body: notes,
-			assets: draftAssets.map(asset),
-		}
+	const draft = (id, assets = []) => ({
+		id,
+		tag_name: `v${version}`,
+		draft: true,
+		body: notes,
+		upload_url: `https://uploads.github.com/repos/${repo}/releases/${id}/assets{?name,label}`,
+		assets,
+	})
+	if (draftAssets.length) state.release = draft(7, draftAssets.map(asset))
+	const all = () => [...(state.release ? [state.release] : []), ...state.others]
+	const byId = (id) => all().find((release) => release.id === Number(id))
 	const gh = (args, { toFile } = {}) => {
 		state.calls.push(args.join(' '))
-		const path = args.find((arg) => arg.startsWith('repos/'))
-		if (args[0] === 'release' && args[1] === 'upload') {
-			const name = basename(args[3])
+		const upload = args
+			.find((arg) => arg.startsWith('https://uploads.github.com/'))
+			?.match(/releases\/(\d+)\/assets\?name=(.+)$/)
+		if (upload) {
+			const target = byId(upload[1])
+			const name = decodeURIComponent(upload[2])
+			assert.equal(basename(args[args.indexOf('--input') + 1]), name)
+			assert.ok(!target.assets.some((a) => a.name === name))
 			state.uploads.push(name)
-			state.release.assets = state.release.assets.filter((a) => a.name !== name)
-			state.release.assets.push(asset(name))
+			target.assets.push(asset(name))
 			return ''
 		}
+		if (args[1] === 'graphql')
+			return JSON.stringify([
+				{
+					data: {
+						repository: {
+							releases: {
+								nodes: all().map((release) => ({
+									databaseId: release.id,
+									isDraft: release.draft,
+								})),
+							},
+						},
+					},
+				},
+			])
+		const path = args.find((arg) => arg.startsWith('repos/'))
 		if (path === `repos/${repo}/releases/latest`) {
 			if (state.published) return JSON.stringify(state.release)
 			if (!latest) {
@@ -130,42 +155,41 @@ function fakeGitHub({
 			return JSON.stringify(latest)
 		}
 		if (path === `repos/${repo}/releases` && args.includes('POST')) {
-			state.release = {
-				id: 7,
-				tag_name: `v${version}`,
-				draft: true,
-				body: notes,
-				assets: [],
-			}
+			state.release = draft(7)
 			return JSON.stringify(state.release)
 		}
 		if (path === `repos/${repo}/releases`)
-			return JSON.stringify([
-				[...(state.release ? [state.release] : []), ...state.others],
-			])
+			return JSON.stringify([all().filter((release) => !release.draft)])
+		const assetPath = path?.match(/releases\/assets\/(\d+)$/)
+		if (assetPath && args.includes('DELETE')) {
+			for (const release of all())
+				release.assets = release.assets.filter(
+					(a) => a.id !== Number(assetPath[1]),
+				)
+			return ''
+		}
+		if (assetPath) {
+			const found = all()
+				.flatMap((release) => release.assets)
+				.find((a) => a.id === Number(assetPath[1]))
+			writeFileSync(toFile, contents.get(found.name))
+			return ''
+		}
 		const other = path?.match(/releases\/(\d+)$/)
 		if (other && args.includes('DELETE')) {
 			state.others = state.others.filter((r) => r.id !== Number(other[1]))
 			return ''
 		}
-		if (path === `repos/${repo}/releases/7` && args.includes('PATCH')) {
+		if (other && args.includes('PATCH')) {
+			assert.equal(Number(other[1]), state.release.id)
 			state.published = true
 			state.release.draft = false
 			return JSON.stringify(state.release)
 		}
-		if (path === `repos/${repo}/releases/7`)
-			return JSON.stringify(state.release)
-		const download = path?.match(/releases\/assets\/(\d+)$/)
-		if (download) {
-			const found = state.release.assets.find(
-				(a) => a.id === Number(download[1]),
-			)
-			writeFileSync(toFile, contents.get(found.name))
-			return ''
-		}
+		if (other) return JSON.stringify(byId(other[1]))
 		throw new Error(`unexpected gh ${args.join(' ')}`)
 	}
-	return { gh, state }
+	return { gh, state, draft }
 }
 
 const run = (assetsDir, gh) =>
@@ -356,4 +380,58 @@ test('a release that does not publish deletes no drafts', () => {
 	const armOnly = [...contents.keys()].filter((name) => /arm64/.test(name))
 	assert.throws(() => run(writeAssets(contents, armOnly), github.gh))
 	assert.ok(!github.state.calls.some((call) => call.includes('DELETE')))
+})
+
+test('a leftover draft from a failed run is resumed on its own id, never duplicated', () => {
+	const contents = buildAssets()
+	const names = [...contents.keys()]
+	const github = fakeGitHub({ contents, draftAssets: names.slice(0, 3) })
+	const stale = github.state.release.assets[0]
+	stale.digest = 'sha256:stale'
+	run(writeAssets(contents), github.gh)
+	assert.equal(github.state.published, true)
+	assert.ok(
+		!github.state.calls.some((call) =>
+			call.startsWith(`api -X POST repos/${repo}/releases `),
+		),
+	)
+	assert.deepEqual(
+		github.state.uploads.sort(),
+		[stale.name, ...names.slice(3)].sort(),
+	)
+	assert.ok(
+		github.state.calls.includes(
+			`api -X DELETE repos/${repo}/releases/assets/${stale.id}`,
+		),
+	)
+	assert.equal(github.state.release.assets.length, contents.size)
+})
+
+test('a leftover draft from another source stops before any upload', () => {
+	const contents = buildAssets()
+	const github = fakeGitHub({
+		contents,
+		draftAssets: ['SHA256SUMS-mac-x64.txt'],
+	})
+	github.state.release.body = releaseNotes('d'.repeat(40))
+	assert.throws(
+		() => run(writeAssets(contents), github.gh),
+		/Draft source or platforms differ/,
+	)
+	assert.deepEqual(github.state.uploads, [])
+	assert.ok(!github.state.calls.some((call) => call.includes('POST')))
+})
+
+test('two drafts for one version stop before any upload', () => {
+	const contents = buildAssets()
+	const github = fakeGitHub({
+		contents,
+		draftAssets: ['SHA256SUMS-mac-x64.txt'],
+	})
+	github.state.others = [github.draft(8)]
+	assert.throws(
+		() => run(writeAssets(contents), github.gh),
+		/Found 2 releases for v0\.1\.41 \(7, 8\)/,
+	)
+	assert.deepEqual(github.state.uploads, [])
 })

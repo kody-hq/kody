@@ -10,6 +10,7 @@ const {
 } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
+const { listReleases } = require('./release-list.cjs')
 const {
 	assertDraft,
 	releaseAssetNames,
@@ -127,16 +128,14 @@ function assertAppleSiliconUpdates(names, version) {
 
 function findSupersededDrafts(json, repo, version) {
 	const published = version.split('.').map(Number)
-	return json(['api', '--paginate', '--slurp', `repos/${repo}/releases`])
-		.flat()
-		.filter((release) => {
-			const parts = release.tag_name.match(/^v(\d+)\.(\d+)\.(\d+)$/)
-			if (!release.draft || !parts) return false
-			const order = published
-				.map((part, index) => Number(parts[index + 1]) - part)
-				.find((part) => part !== 0)
-			return order < 0
-		})
+	return listReleases(json, repo).filter((release) => {
+		const parts = release.tag_name.match(/^v(\d+)\.(\d+)\.(\d+)$/)
+		if (!release.draft || !parts) return false
+		const order = published
+			.map((part, index) => Number(parts[index + 1]) - part)
+			.find((part) => part !== 0)
+		return order < 0
+	})
 }
 
 function publishRelease({
@@ -171,10 +170,16 @@ function publishRelease({
 	}
 	const notes = releaseNotes(sourceSha)
 	const expected = releaseAssetNames(version)
-	const findDraft = () =>
-		json(['api', '--paginate', '--slurp', `repos/${repo}/releases`])
-			.flat()
-			.find((release) => release.tag_name === tag)
+	const findDraft = () => {
+		const found = listReleases(json, repo).filter(
+			(release) => release.tag_name === tag,
+		)
+		if (found.length > 1)
+			throw new Error(
+				`Found ${found.length} releases for ${tag} (${found.map((release) => release.id).join(', ')}). Delete the extra drafts before retrying.`,
+			)
+		return found[0]
+	}
 
 	// Never replace a published version. Drafts may be resumed.
 	let release = findDraft()
@@ -216,6 +221,8 @@ function publishRelease({
 			`sha256:${sha('sha256', file).toString('hex')}`,
 		]),
 	)
+	// Upload to this draft's id: resolving the tag could pick another draft.
+	const uploadUrl = release.upload_url.replace(/\{.*\}$/, '')
 	for (const [name, file] of local) {
 		const existing = release.assets.find((asset) => asset.name === name)
 		if (
@@ -226,8 +233,24 @@ function publishRelease({
 			log(`${name} is already on the draft.`)
 			continue
 		}
+		if (existing)
+			gh([
+				'api',
+				'-X',
+				'DELETE',
+				`repos/${repo}/releases/assets/${existing.id}`,
+			])
 		log(`Uploading ${name}.`)
-		gh(['release', 'upload', tag, file, '--clobber', '--repo', repo])
+		gh([
+			'api',
+			'-X',
+			'POST',
+			'-H',
+			'Content-Type: application/octet-stream',
+			`${uploadUrl}?name=${encodeURIComponent(name)}`,
+			'--input',
+			file,
+		])
 	}
 
 	release = json(['api', `repos/${repo}/releases/${release.id}`])
