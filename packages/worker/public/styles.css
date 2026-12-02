@@ -2709,13 +2709,11 @@ html.is-settled {
 		);
 	}
 
-	/* Author `display: flex` above beats the UA `[hidden]` rule. Unused
-	   virtual cards would stay painted at the grid origin — a stuck
-	   leading card while the rest of the lane translates past it. */
+	/* Keep parked cards in grid sizing without painting them. */
 	html.js
 		.landing-testimonials-track.is-virtual
 		.landing-testimonial-card[hidden] {
-		display: none;
+		visibility: hidden;
 	}
 
 	html.js .landing-testimonial-person {
