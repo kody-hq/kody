@@ -157,6 +157,11 @@ the context, so the daemon starts at login or boot and restarts after a crash:
   hidden and restarts the daemon after a crash. Windows on Arm runs the x64
   runtime under emulation.
 
+Running `kody daemon install` again (as `kody update` does) repairs the service:
+it starts a stopped one, restarts one on an older version or with a changed
+service file, and leaves a running, current one alone. It exits 0 once the
+service runs this CLI's version.
+
 | Command                                        | What it does                                           |
 | ---------------------------------------------- | ------------------------------------------------------ |
 | `kody daemon status` (`--json`)                | Names each problem with the command that fixes it      |

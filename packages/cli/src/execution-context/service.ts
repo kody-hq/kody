@@ -943,6 +943,8 @@ export function formatServiceStatus(
 export type InstallResult = {
 	changed: boolean
 	restarted: boolean
+	/** A start or restart was issued, so a new daemon process should report in. */
+	launched: boolean
 	warnings: Array<string>
 }
 
@@ -989,6 +991,7 @@ export function installService(input: {
 		return {
 			changed,
 			restarted: active && (changed || input.restart),
+			launched: !active || changed || input.restart,
 			warnings,
 		}
 	}
@@ -1017,16 +1020,26 @@ export function installService(input: {
 		return {
 			changed,
 			restarted: running && (changed || input.restart),
+			launched: !running || changed || input.restart,
 			warnings,
 		}
 	}
 	const target = launchdTarget(input.ecid)
-	const loaded = run('launchctl', ['print', target]).ok
+	const printed = run('launchctl', ['print', target])
+	const loaded = printed.ok
 	run('launchctl', ['enable', target])
 	if (loaded && !changed) {
+		const running = /\bstate = running\b/.test(printed.stdout)
 		if (input.restart)
 			must('launchctl', ['kickstart', '-k', target], 'restart the service')
-		return { changed, restarted: input.restart, warnings }
+		else if (!running)
+			must('launchctl', ['kickstart', target], 'start the service')
+		return {
+			changed,
+			restarted: running && input.restart,
+			launched: !running || input.restart,
+			warnings,
+		}
 	}
 	if (loaded) run('launchctl', ['bootout', target])
 	const booted = run('launchctl', [
@@ -1039,7 +1052,7 @@ export function installService(input: {
 			`launchctl bootstrap failed (${booted.stderr.trim()}). Over SSH with nobody logged in at the Mac, the service starts at the next login.`,
 		)
 	}
-	return { changed, restarted: loaded, warnings }
+	return { changed, restarted: loaded, launched: true, warnings }
 }
 
 export function restartService(input: {
