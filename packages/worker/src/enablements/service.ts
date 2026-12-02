@@ -199,7 +199,7 @@ async function resolveDeclaredTrigger(input: {
 				) {
 					throw new TriggerEnablementError(
 						'webhook_not_minted',
-						`Webhook "${name}" has no live URL with endpointId "${requestedEndpointId}". List live URLs with webhookUrlList or mint one with webhookUrlMint.`,
+						`Webhook "${name}" has no live URL with endpointId "${requestedEndpointId}". List live URLs with webhookList or enablementList.`,
 					)
 				}
 			} else {
@@ -216,14 +216,9 @@ async function resolveDeclaredTrigger(input: {
 					)
 				}
 				if (endpoints.length > 1) {
-					const choices = endpoints
-						.map((ep) =>
-							ep.instanceLabel ? `${ep.id} (${ep.instanceLabel})` : ep.id,
-						)
-						.join(', ')
 					throw new TriggerEnablementError(
 						'webhook_ambiguous',
-						`Webhook "${name}" has ${endpoints.length} live URLs (${choices}). Pass endpointId to choose which URL to turn on.`,
+						`Webhook "${name}" has ${endpoints.length} live URLs. Pass endpointId (from webhookList or enablementList) to choose which URL to turn on.`,
 					)
 				}
 				endpoint = endpoints[0]!

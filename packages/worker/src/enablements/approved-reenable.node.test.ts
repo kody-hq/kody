@@ -406,17 +406,15 @@ test('multiple live URLs for one webhook name require endpointId and turn back o
 	expect((await t.state(firstId)).state).toBe('on')
 	expect((await t.state(secondId)).state).toBe('off')
 
-	// Calling without endpointId must fail clearly instead of returning the first URL.
 	await expect(t.enableIncoming()).rejects.toThrow(TriggerEnablementError)
 	await expect(t.enableIncoming()).rejects.toMatchObject({
 		code: 'webhook_ambiguous',
 	})
 	await expect(t.enableIncoming()).rejects.toThrow(
-		/ep-incoming.*ep-incoming-2 \(staging\)/,
+		/Webhook "incoming" has 2 live URLs\. Pass endpointId/,
 	)
 	expect((await t.state(secondId)).state).toBe('off')
 
-	// Passing an unknown endpointId fails clearly.
 	await expect(
 		enableTriggerForCaller({
 			env: t.env,
@@ -429,7 +427,6 @@ test('multiple live URLs for one webhook name require endpointId and turn back o
 		}),
 	).rejects.toMatchObject({ code: 'webhook_not_minted' })
 
-	// Passing endpointId for the second URL turns it back on.
 	const reenabled = await enableTriggerForCaller({
 		env: t.env,
 		baseUrl,
