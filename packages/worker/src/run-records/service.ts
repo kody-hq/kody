@@ -612,7 +612,8 @@ export async function recordRunExternalWrite(input: {
 
 /**
  * External writes a workflow step attempt made: on its own run when the id is
- * known, else on the workflow's still-running attempt (one that was killed).
+ * known, else on any earlier attempt of the workflow (one that was killed,
+ * even after its row finished).
  */
 export async function readWorkflowStepExternalWrites(input: {
 	env: Env
@@ -640,7 +641,7 @@ export async function readWorkflowStepExternalWrites(input: {
 					await listRunRecords({
 						env: input.env,
 						userId: input.userId,
-						filter: { workflowId: input.workflowId, status: 'running' },
+						filter: { workflowId: input.workflowId },
 					})
 				).runs
 		let most = none

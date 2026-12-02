@@ -2177,6 +2177,11 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 								userId: payload.userId,
 								workflowId: event.instanceId,
 								outcome: stop ? 'failed' : 'retried',
+								...(stop
+									? {
+											failureHint: `It had already made an external write, so Kody did not run the step again (${failedAfterSideEffectErrorCode}).`,
+										}
+									: {}),
 							})
 							if (stop) throw stopped
 						}
@@ -2538,12 +2543,6 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 	}
 
 	/**
-	 * A step that made an external write must not run again from the start:
-	 * the error becomes terminal (`failed_after_side_effect`), the run record
-	 * says so, and an `ops.alert` card is filed. `safeToRepeat` keeps the
-	 * normal retry for steps whose writes are safe to send again.
-	 */
-	/**
 	 * The step attempt's run, where its external writes are counted. The row
 	 * must exist before a write can land on it. `safeToRepeat` skips counting.
 	 */
@@ -2556,6 +2555,12 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 		return runHandle.id
 	}
 
+	/**
+	 * A step that made an external write must not run again from the start:
+	 * the error becomes terminal (`failed_after_side_effect`), the run record
+	 * says so, and an `ops.alert` card is filed. `safeToRepeat` keeps the
+	 * normal retry for steps whose writes are safe to send again.
+	 */
 	private async stopRetryAfterSideEffect(input: {
 		payload: DynamicCallableWorkflowPayload
 		instanceId: string

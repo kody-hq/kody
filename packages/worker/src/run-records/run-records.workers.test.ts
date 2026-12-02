@@ -2110,7 +2110,7 @@ test('external writes count on a running workflow run and its running parent, an
 	await ensureRunRecordStarted({ env, handle: contextRun })
 	const write = {
 		method: 'POST',
-		target: 'https://chat.example.test/messages',
+		target: 'https://chat.example.test',
 		status: 200,
 		at: '2026-12-01T00:00:00.000Z',
 	}
@@ -2124,7 +2124,7 @@ test('external writes count on a running workflow run and its running parent, an
 			runId: step.id,
 		}),
 	).toEqual({ count: 1, writes: [write] })
-	// A killed attempt has no handle; its running row still shows the write.
+	// A retry has no handle for the earlier attempt; the workflow's rows show the write.
 	expect(
 		await readWorkflowStepExternalWrites({
 			env,

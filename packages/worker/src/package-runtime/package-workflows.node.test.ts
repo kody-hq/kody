@@ -1803,7 +1803,7 @@ test('a run a person starts with the reconciled push name and code is ordinary i
 
 const sentWrite = {
 	method: 'POST',
-	target: 'https://chat.example.test/messages',
+	target: 'https://chat.example.test',
 	status: 200,
 	at: '2026-12-01T00:00:00.000Z',
 }
@@ -1929,8 +1929,8 @@ test('a retry after an attempt that stopped after a write does not run the step 
 		runAt,
 		idempotencyKey: 'killed-after-write',
 	})
-	// The killed attempt's run row is still running with the write on it.
-	runRecordMocks.recordExternalWrite(`running:${created.id}`, sentWrite)
+	// The killed attempt's run row has the write on it.
+	runRecordMocks.recordExternalWrite(`workflow:${created.id}`, sentWrite)
 	invocationMocks.runModuleWithRegistry.mockReset()
 	await expect(
 		new DynamicCallableWorkflowBase(

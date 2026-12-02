@@ -141,7 +141,7 @@ export const packageWorkflowsRunRecordMocks = (() => {
 		},
 	)
 
-	/** External writes by run id, or `running:<workflowId>` for a killed attempt. */
+	/** External writes by run id, or `workflow:<workflowId>` for earlier attempts. */
 	const externalWrites = new Map<string, Array<RunExternalWrite>>()
 
 	return {
@@ -161,7 +161,8 @@ export const packageWorkflowsRunRecordMocks = (() => {
 				runId: string | null
 			}): Promise<{ count: number; writes: Array<RunExternalWrite> }> => {
 				const writes =
-					externalWrites.get(input.runId ?? `running:${input.workflowId}`) ?? []
+					externalWrites.get(input.runId ?? `workflow:${input.workflowId}`) ??
+					[]
 				return { count: writes.length, writes }
 			},
 		),

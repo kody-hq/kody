@@ -19,7 +19,7 @@ function request(method: string) {
 test('a non-idempotent request the service accepted is an external write', () => {
 	expect(externalWriteFor(request('POST'), new Response('ok'), now)).toEqual({
 		method: 'POST',
-		target: 'https://chat.example.test/messages',
+		target: 'https://chat.example.test',
 		status: 200,
 		at: '2026-12-01T00:00:00.000Z',
 	})

@@ -601,7 +601,14 @@ export async function sealTokenResponse(input: {
 		},
 		filledValues: input.filledValues,
 	})
-	if (sealed) input.onSealed?.()
+	if (
+		sealed &&
+		sealedTokenFields.some(
+			(field) => sealed[field] !== (parsed as Record<string, unknown>)[field],
+		)
+	) {
+		input.onSealed?.()
+	}
 	return rebuilt(sealed ? JSON.stringify(sealed) : text)
 }
 

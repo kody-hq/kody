@@ -125,7 +125,7 @@ test('a credentialed write from a workflow step run is counted on that run', asy
 		runId: 'run-step',
 		write: {
 			method: 'POST',
-			target: 'https://chat.example.com/messages',
+			target: 'https://chat.example.com',
 			status: 200,
 		},
 	})

@@ -835,6 +835,28 @@ function mapActivationMilestoneRow(
 /** Bounds the walk from an execution-context run up to its workflow step run. */
 const maxExternalWriteRunDepth = 8
 
+/**
+ * Metadata over the size cap is truncated whole, which would drop the write
+ * count, so give up the listed writes (and then the rest) before the count.
+ */
+function externalWriteMetadataJson(metadata: Record<string, unknown>) {
+	const fits = (value: Record<string, unknown>) => {
+		const json = JSON.stringify(toJsonSafeValue(value))
+		return textEncoder.encode(json).length <= runRecordMaxJsonBytes
+			? json
+			: null
+	}
+	return (
+		fits(metadata) ??
+		fits({ ...metadata, side_effect_writes: [] }) ??
+		serializeJson({
+			__truncated__: true,
+			side_effect_count: metadata.side_effect_count,
+			side_effect_writes: [],
+		})
+	)
+}
+
 function clampMetadataJson(metadataJson: string) {
 	if (textEncoder.encode(metadataJson).length <= runRecordMaxJsonBytes) {
 		return metadataJson
@@ -3066,13 +3088,8 @@ class RunLogBase extends DurableObject<Env> {
 			if (row.status === 'running') {
 				this.sql.exec(
 					`UPDATE runs SET metadata_json = ?, updated_at = ? WHERE id = ?`,
-					clampMetadataJson(
-						serializeJson(
-							withExternalWrite(
-								parseJsonRecord(row.metadata_json),
-								input.write,
-							),
-						),
+					externalWriteMetadataJson(
+						withExternalWrite(parseJsonRecord(row.metadata_json), input.write),
 					),
 					updatedAt,
 					runId,
@@ -3433,8 +3450,11 @@ class RunLogBase extends DurableObject<Env> {
 		run: RunLogRowInput
 		logs: Array<RunLogEntryInput>
 	}): Promise<{ ok: true; wrote: boolean }> {
-		const run = this.withRecordedExternalWrites(input.run)
-		const previous = this.getRunStatusAndStartedAt(run.id)
+		const previous = this.getRunStatusAndStartedAt(input.run.id)
+		const run =
+			previous?.status === 'running'
+				? this.withRecordedExternalWrites(input.run)
+				: input.run
 		const previousStatus = previous?.status ?? null
 		const existed = previousStatus != null
 		// Scheduled ticks release their idempotency key on platform interrupt so

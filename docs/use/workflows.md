@@ -225,10 +225,10 @@ counted either.
 **A step that fails after a write fails once.** The run record shows the error
 prefixed `failed_after_side_effect:`, and its metadata has
 `failed_after_side_effect: true`, `side_effect_count`, and `side_effect_writes`
-(method, origin and path, status, and time of each write). The workflow shows as
-errored, the usual run error notifications go out, and Kody files an ops alert.
-The step is not run again. A step that fails before any external write keeps the
-normal retries.
+(method, origin, status, and time of each write; no path or query, since those
+can carry a token). The workflow shows as errored, the usual run error
+notifications go out, and Kody files an ops alert. The step is not run again. A
+step that fails before any external write keeps the normal retries.
 
 **Opt in for steps that are safe to repeat.** Pass `safeToRepeat: true` when the
 workflow's step can run again from the start, writes included (for example, it

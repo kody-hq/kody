@@ -5,7 +5,7 @@
  */
 export type RunExternalWrite = {
 	method: string
-	/** Origin and path of the request as the code wrote it (no query). */
+	/** Origin only: a path or query can carry a token (webhook URLs do). */
 	target: string
 	status: number
 	at: string
@@ -43,7 +43,7 @@ export function externalWriteFor(
 	const url = new URL(request.url)
 	return {
 		method: request.method.toUpperCase(),
-		target: `${url.origin}${url.pathname}`,
+		target: url.origin,
 		status: response.status,
 		at: now.toISOString(),
 	}
