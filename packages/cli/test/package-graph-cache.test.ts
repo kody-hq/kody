@@ -182,13 +182,16 @@ test('a cache directory that cannot be written leaves the graph unstored without
 	if (process.platform === 'win32' || process.getuid?.() === 0) return
 	const dir = tempDir()
 	mkdirSync(dir, { recursive: true })
-	chmodSync(dir, 0o500)
-	try {
-		const cache = createPackageGraphCache({ dir })
-		assert.doesNotThrow(() => cache.slot(scope).set(graph('a')))
-		assert.equal(cache.slot(scope).get(), undefined)
-	} finally {
-		chmodSync(dir, 0o700)
+	for (const mode of [0o500, 0o600]) {
+		// 0o500 refuses writes; 0o600 also refuses traversal, so cleanup fails too.
+		chmodSync(dir, mode)
+		try {
+			const cache = createPackageGraphCache({ dir })
+			assert.doesNotThrow(() => cache.slot(scope).set(graph('a')))
+			assert.equal(cache.slot(scope).get(), undefined)
+		} finally {
+			chmodSync(dir, 0o700)
+		}
 	}
 })
 
@@ -250,4 +253,17 @@ test('an origin that refuses knownRevision gets a plain request and serves the f
 	assert.deepEqual(graph.modules, [
 		{ name: hubImport, esModule: 'export default () => "hub"' },
 	])
+})
+
+test('a 400 that is not about knownRevision is reported without a second request', async () => {
+	let requests = 0
+	const fetchFn = (async () => {
+		requests += 1
+		return Response.json(
+			{ error: { code: 'invalid_parameters', message: 'graph too large' } },
+			{ status: 400 },
+		)
+	}) as typeof fetch
+	await assert.rejects(fetchLocalPackageGraph(graphRequest(fetchFn)))
+	assert.equal(requests, 1)
 })

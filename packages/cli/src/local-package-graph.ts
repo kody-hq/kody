@@ -1020,9 +1020,13 @@ export async function fetchLocalPackageGraph(
 	}
 
 	const body = await readJson(response)
-	if (!response.ok && response.status === 400 && input.cached?.revision) {
-		// An origin that does not take `knownRevision` (for example after a
-		// rollback) still serves the full graph without it.
+	if (
+		response.status === 400 &&
+		input.cached?.revision &&
+		JSON.stringify(body).includes('knownRevision')
+	) {
+		// An origin that rejects `knownRevision` as an unknown field (a rollback
+		// to an origin older than this CLI) still serves the full graph without it.
 		return await fetchLocalPackageGraph({ ...input, cached: undefined })
 	}
 	if (!response.ok) {

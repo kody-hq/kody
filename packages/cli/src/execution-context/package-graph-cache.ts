@@ -106,7 +106,7 @@ export function createPackageGraphCache(
 					}
 					const graph = parseStoredGraph(text)
 					if (!graph) {
-						rmSync(path, { force: true })
+						removeQuietly(path)
 						return undefined
 					}
 					const now = new Date()
@@ -130,11 +130,20 @@ export function createPackageGraphCache(
 					} catch {
 						// A cache that cannot be written (read-only or full disk) only
 						// costs the next run a full graph download; the run goes on.
-						rmSync(temp, { force: true })
+						removeQuietly(temp)
 					}
 				},
 			}
 		},
+	}
+}
+
+/** Cache cleanup is best effort: a file that cannot be removed only wastes space. */
+function removeQuietly(path: string) {
+	try {
+		rmSync(path, { force: true })
+	} catch {
+		// Left for the next eviction or logout.
 	}
 }
 
