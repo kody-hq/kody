@@ -1,7 +1,11 @@
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { sessionWindowMaxCls, type LayoutShiftEntry } from './analysis.ts'
+import {
+	normalizePathname,
+	sessionWindowMaxCls,
+	type LayoutShiftEntry,
+} from './analysis.ts'
 import type { Options } from './run.ts'
 import { readRoutes } from './round-trip-budget.ts'
 
@@ -326,6 +330,11 @@ export async function runCls(
 					})
 					status = response?.status() ?? 0
 					finalPath = new URL(page.url()).pathname
+					if (
+						normalizePathname(finalPath) !== normalizePathname(routeInfo.path)
+					) {
+						failure = `redirected to ${finalPath}`
+					}
 					await page
 						.waitForLoadState('networkidle', { timeout: 20_000 })
 						.catch(() => {})
@@ -414,7 +423,9 @@ export async function runCls(
 					)
 				}
 				if (failure) console.error(`  failure: ${failure}`)
-				if (status < 200 || status >= 400 || cls > max) failed = true
+				if (status < 200 || status >= 400 || cls > max || failure) {
+					failed = true
+				}
 				await context.close()
 			}
 		}

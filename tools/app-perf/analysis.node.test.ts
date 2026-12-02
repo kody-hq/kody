@@ -5,6 +5,7 @@ import {
 	formatComparison,
 	gzipBytes,
 	measureRoute,
+	normalizePathname,
 	sessionWindowMaxCls,
 	sequentialDepth,
 	staticClosure,
@@ -19,6 +20,12 @@ function event(
 ) {
 	return { binding, op: 'all', at, ms, detail } satisfies ProbeEvent
 }
+
+test('path comparison ignores trailing slashes but keeps redirects distinct', () => {
+	expect(normalizePathname('/')).toBe('/')
+	expect(normalizePathname('/workspace///')).toBe('/workspace')
+	expect(normalizePathname('/workspace')).toBe('/workspace')
+})
 
 test('overlapping round trips are one sequential stage', () => {
 	expect(sequentialDepth([])).toBe(0)

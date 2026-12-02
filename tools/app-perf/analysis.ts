@@ -29,6 +29,11 @@ export type LayoutShiftEntry = {
 	hadRecentInput: boolean
 }
 
+export function normalizePathname(path: string) {
+	const normalized = path.replace(/\/+$/u, '')
+	return normalized || '/'
+}
+
 export function sessionWindowMaxCls(entries: ReadonlyArray<LayoutShiftEntry>) {
 	let max = 0
 	let current = 0
