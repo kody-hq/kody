@@ -649,7 +649,8 @@ export function runWrangler(args: Array<string>, options?: WranglerRunOptions) {
 type WranglerRetryInput = {
 	input?: string
 	quiet?: boolean
-	timeoutMs?: number
+	/** Per-attempt cap. `null` runs each attempt without one. */
+	timeoutMs?: number | null
 	expectedFailure?: (output: string) => boolean
 	sleep?: (ms: number) => Promise<void>
 	maxAttempts?: number
@@ -666,7 +667,8 @@ export async function runWranglerWithRetry(
 	const wait = options?.sleep ?? sleep
 	const now = options?.now ?? Date.now
 	const run = options?.run ?? runWrangler
-	const timeoutMs = options?.timeoutMs ?? 30_000
+	const timeoutMs =
+		options?.timeoutMs === null ? undefined : (options?.timeoutMs ?? 30_000)
 	let lastResult = run(args, {
 		input: options?.input,
 		quiet: options?.quiet,
@@ -1103,7 +1105,7 @@ export async function ensureR2BucketLifecycle({
 				policyPath,
 				'--force',
 			],
-			{ quiet: true, sleep: wait, run },
+			{ quiet: true, timeoutMs: null, sleep: wait, run },
 		)
 		if (result.status === 0) {
 			console.error(`Set R2 lifecycle for ${name}`)

@@ -331,6 +331,9 @@ test('ensureR2BucketLifecycle retries an R2 internal error (10500)', async () =>
 		}),
 	).resolves.toEqual({ name: 'kody-pr-1-repo-session-blobs', policy })
 	expect(run).toHaveBeenCalledTimes(2)
+	for (const [, options] of run.mock.calls) {
+		expect(options?.timeoutMs).toBeUndefined()
+	}
 })
 
 test('listWithRetry retries a failed read-only list, then gives up', async () => {
