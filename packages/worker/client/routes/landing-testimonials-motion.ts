@@ -258,12 +258,10 @@ export function listLanePlacements(input: {
 		const primary = wrapUnitInterval(itemIndex * stride - offset, totalWidth)
 		const firstLap = Math.floor((viewLeft - cardWidth - primary) / totalWidth)
 		const lastLap = Math.ceil((viewRight - primary) / totalWidth)
-		let copies = 0
 		for (let lap = firstLap; lap <= lastLap; lap += 1) {
 			const x = primary + lap * totalWidth
 			if (x >= viewRight || x + cardWidth <= viewLeft) continue
-			placements.push({ itemIndex, x, seam: copies > 0 })
-			copies += 1
+			placements.push({ itemIndex, x, seam: lap !== 0 })
 		}
 	}
 

@@ -2529,9 +2529,10 @@ html.is-settled {
 }
 
 .landing-testimonials-track {
+	--lane-gap: 1.25rem;
 	display: flex;
 	flex-direction: column;
-	gap: 1.25rem;
+	gap: var(--lane-gap);
 }
 
 .landing-testimonials-nav {
@@ -2680,7 +2681,7 @@ html.is-settled {
 		flex-direction: row;
 		align-items: stretch;
 		width: max-content;
-		gap: 1.25rem;
+		gap: var(--lane-gap);
 	}
 
 	html.js .landing-testimonials-track.is-virtual {
@@ -2703,6 +2704,9 @@ html.is-settled {
 		grid-area: 1 / 1;
 		justify-self: start;
 		flex: none;
+		transform: translateX(
+			calc(var(--lane-index) * (min(32rem, 82vw) + var(--lane-gap)))
+		);
 	}
 
 	/* Author `display: flex` above beats the UA `[hidden]` rule. Unused
