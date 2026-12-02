@@ -113,21 +113,30 @@ async function main() {
 		const scopedName = `@${previewSeedScope}/${name}`
 		const { commit, files } = readCheckout(name)
 		const existing = packages.find((entry) => entry.name === scopedName)
-		await callCapability(session, 'packageSave', {
-			files: scopePreviewFirstPartyFiles({
-				name,
-				scope: previewSeedScope,
-				files,
-			}),
-			// The upstream manifests are public (`private: false`), as in production.
-			confirm_private_visibility_change: true,
-			...(existing
-				? {
-						package_id: existing.package_id,
-						confirm_destructive_overwrite: true,
-					}
-				: {}),
-		})
+		const saved = await callCapability<{ package_id?: unknown }>(
+			session,
+			'packageSave',
+			{
+				files: scopePreviewFirstPartyFiles({
+					name,
+					scope: previewSeedScope,
+					files,
+				}),
+				// The upstream manifests are public (`private: false`), as in production.
+				confirm_private_visibility_change: true,
+				...(existing
+					? {
+							package_id: existing.package_id,
+							confirm_destructive_overwrite: true,
+						}
+					: {}),
+			},
+		)
+		if (typeof saved.package_id !== 'string') {
+			throw new Error(
+				`packageSave for ${scopedName} did not finish: ${JSON.stringify(saved)}`,
+			)
+		}
 		console.error(
 			`${existing ? 'Updated' : 'Installed'} ${scopedName} from @kody/${name} at ${commit.slice(0, 12)}`,
 		)
