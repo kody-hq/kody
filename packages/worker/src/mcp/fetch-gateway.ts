@@ -63,6 +63,12 @@ import {
 	expandAsPackageAppAuthority,
 } from '#mcp/secrets/legacy-placeholder-gateway.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	isWorkflowEffectRequest,
+	journaledWorkflowEffectFetch,
+	withoutWorkflowEffectMarker,
+	type WorkflowEffectScope,
+} from '#worker/package-runtime/workflow-effect-journal.ts'
 export {
 	expandSecretPlaceholders,
 	GatewayCredentialUnavailableError,
@@ -72,6 +78,11 @@ export {
 export { resolveGatewayPackageStamp } from '#worker/credentials/package-stamp.ts'
 
 type FetchGatewayProps = {
+	/**
+	 * Workflow step attempt this run belongs to. Non-idempotent writes are
+	 * journaled under it, so a step retry replays them instead of resending.
+	 */
+	workflowEffectScope?: WorkflowEffectScope | null
 	baseUrl: string
 	userId: OwnerId | null
 	/**
@@ -343,8 +354,19 @@ export async function executeGatewayFetch(input: {
 	if (!hasRunContext(input.props)) {
 		throw new Error(gatewayWithoutRunContextMessage)
 	}
+	const scope = input.props.workflowEffectScope ?? null
 	return await runInFeatureFlagExecution(input.props.executionId, () =>
-		fetchThroughGateway(input),
+		scope && isWorkflowEffectRequest(input.request)
+			? journaledWorkflowEffectFetch({
+					db: input.env.APP_DB,
+					scope,
+					request: input.request,
+					perform: (request) => fetchThroughGateway({ ...input, request }),
+				})
+			: fetchThroughGateway({
+					...input,
+					request: withoutWorkflowEffectMarker(input.request),
+				}),
 	)
 }
 

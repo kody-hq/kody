@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -26,6 +28,7 @@ import {
 	mockPersonalOrgBindingRow,
 } from '#worker/test-support/org-binding-query.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import * as packageRepo from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import * as integrationCredentials from '#worker/integrations/credentials.ts'
@@ -1986,4 +1989,72 @@ test('gateway fetch meters a cross-org package-app visit to the visiting org', a
 	} finally {
 		recordUsageSpy.mockRestore()
 	}
+})
+
+test('a credentialed write from a workflow step is journaled so a step retry replays it', async () => {
+	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
+	vi.spyOn(secretService, 'resolveSecret').mockResolvedValue(
+		userSecret('secret-value', ['chat.example.com']),
+	)
+	const journal = new DatabaseSync(':memory:')
+	journal.exec(
+		readFileSync(
+			new URL(
+				'../../migrations/0325-workflow-effect-journal.sql',
+				import.meta.url,
+			),
+			'utf8',
+		),
+	)
+	const journalDb = createD1FromSqlite(journal)
+	const journalEnv = {
+		...env,
+		APP_DB: {
+			prepare: (query: string) =>
+				query.includes('workflow_effect_')
+					? journalDb.prepare(query)
+					: env.APP_DB.prepare(query),
+		},
+	} as unknown as Env
+	const sent: Array<Request> = []
+	const globalFetch = vi.fn(async (outbound: Request) => {
+		sent.push(outbound)
+		return new Response('{"id":"msg-1"}', {
+			status: 200,
+			headers: { 'content-type': 'application/json' },
+		})
+	})
+	const call = (attempt: number, method = 'POST') =>
+		executeGatewayFetch({
+			env: journalEnv,
+			props: {
+				...props,
+				workflowEffectScope: {
+					userId: props.userId,
+					workflowId: 'wf-gateway',
+					step: 'run step',
+					attempt,
+				},
+			},
+			request: new Request('https://chat.example.com/messages', {
+				method,
+				headers: { Authorization: 'Bearer {{secret:token}}' },
+				...(method === 'POST' ? { body: '{"text":"hi"}' } : {}),
+			}),
+			globalFetch: globalFetch as unknown as typeof fetch,
+		})
+
+	const first = await call(1)
+	expect(await first.json()).toEqual({ id: 'msg-1' })
+	expect(sent[0]?.headers.get('authorization')).toBe('Bearer secret-value')
+
+	const replayed = await call(2)
+	expect(sent).toHaveLength(1)
+	expect(replayed.headers.get('kody-effect-replayed')).toBe('recorded')
+	expect(await replayed.json()).toEqual({ id: 'msg-1' })
+
+	// Reads are not effects: every attempt sends them.
+	await call(1, 'GET')
+	await call(2, 'GET')
+	expect(sent).toHaveLength(3)
 })

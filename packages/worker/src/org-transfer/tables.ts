@@ -24,9 +24,14 @@ const emailStays =
 const memoriesStay =
 	'Memories are personal: they stay with their owning user and are never moved to another org.'
 
+const workflowEffectsStay =
+	'Seven-day retry journal for workflow runs that already ran under the source owner; moved workflows start new runs.'
+
 export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	browser_push_subscriptions: keep(personOwned),
 	notification_preferences: keep(personOwned),
+	workflow_effect_journal: keep(workflowEffectsStay),
+	workflow_effect_attempts: keep(workflowEffectsStay),
 	saved_packages: move(
 		'user_id re-pointed; name rewritten to @<target slug>/<kody_id>.',
 	),

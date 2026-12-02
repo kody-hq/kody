@@ -124,6 +124,8 @@ function createRetentionDb() {
 			created_at TEXT NOT NULL
 		);
 		CREATE TABLE credential_attribution_log (day TEXT NOT NULL);
+		CREATE TABLE workflow_effect_journal (expires_at TEXT NOT NULL);
+		CREATE TABLE workflow_effect_attempts (expires_at TEXT NOT NULL);
 		CREATE TABLE usage_attribution_daily (day TEXT NOT NULL);
 		CREATE TABLE durable_object_duration_daily (day TEXT NOT NULL);
 		CREATE TABLE durable_object_duration_coverage_daily (day TEXT NOT NULL);

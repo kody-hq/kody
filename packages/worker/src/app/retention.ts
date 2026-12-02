@@ -5,6 +5,10 @@
  * present so restore-window artifacts are not pruned before hard purge.
  */
 import { purgeProfiles } from '#worker/profiles/store.ts'
+import {
+	pruneExpiredWorkflowEffects,
+	workflowEffectRetentionDays,
+} from '#worker/package-runtime/workflow-effect-journal.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { accountRetentionDispositions } from '#app/account-retention-dispositions.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
@@ -138,6 +142,22 @@ export const retentionPolicies: ReadonlyArray<RetentionPolicy> = [
 			'Local-dev/test flag exposure rollups keep 90 days, matching Analytics Engine retention for the production exposure stream; the metric readout window is the current month.',
 	},
 	{
+		table: 'workflow_effect_journal',
+		scope: 'global',
+		retentionDays: workflowEffectRetentionDays,
+		batchSize: retentionDefaultBatchSize,
+		description:
+			'Journaled workflow step writes (status, headers, and a body up to 512 KiB) keep 7 days, longer than any step retry window, so a retry replays them instead of resending.',
+	},
+	{
+		table: 'workflow_effect_attempts',
+		scope: 'global',
+		retentionDays: workflowEffectRetentionDays,
+		batchSize: retentionDefaultBatchSize,
+		description:
+			'Per step attempt write counters and execution-context run bindings keep 7 days, matching the journal they number.',
+	},
+	{
 		table: 'credential_local_read_events',
 		scope: 'global',
 		retentionDays: localReadEventRetentionDays,
@@ -215,6 +235,7 @@ export type RetentionPruneResult = {
 	usageRollups: number
 	featureFlagExposureRollups: number
 	credentialLocalReadEvents: number
+	workflowEffects: number
 	credentialRawSigningEvents: number
 	auditEvents: number
 	stripeWebhookEvents: number
@@ -765,6 +786,7 @@ export async function pruneRetention(input: {
 		usageRollups: 0,
 		featureFlagExposureRollups: 0,
 		credentialLocalReadEvents: 0,
+		workflowEffects: 0,
 		credentialRawSigningEvents: 0,
 		auditEvents: 0,
 		stripeWebhookEvents: 0,
@@ -848,6 +870,24 @@ export async function pruneRetention(input: {
 			(count) => {
 				result.featureFlagExposureRollups += count
 			},
+		),
+		...(['workflow_effect_journal', 'workflow_effect_attempts'] as const).map(
+			(table) =>
+				countTask(
+					table,
+					async () => {
+						const deleted = await pruneExpiredWorkflowEffects({
+							db,
+							table,
+							now,
+							batchSize: retentionDefaultBatchSize,
+						})
+						return { selected: deleted, deleted }
+					},
+					(count) => {
+						result.workflowEffects += count
+					},
+				),
 		),
 		countTask(
 			'credential_local_read_events',

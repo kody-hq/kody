@@ -1,4 +1,8 @@
 import { assertWorkerModulesWasmAllowed } from '#worker/package-runtime/package-wasm-modules.ts'
+import {
+	bindWorkflowEffectRun,
+	type WorkflowEffectScope,
+} from '#worker/package-runtime/workflow-effect-journal.ts'
 import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpClientHubClient } from '#worker/mcp-client/hub-client.ts'
@@ -293,7 +297,9 @@ export type PackageContextOptions = {
 } | null
 
 export async function createAdHocExecuteSourceFiles(code: string) {
-	const sourceFiles: Record<string, string> = { [executeModuleEntryFile]: code }
+	const sourceFiles: Record<string, string> = {
+		[executeModuleEntryFile]: code,
+	}
 	// Most execute modules have no imports. Avoid parsing those entirely so the
 	// existing one-file fast path stays unchanged.
 	if (!code.includes('import') && !code.includes(' from ')) return sourceFiles
@@ -867,6 +873,8 @@ export async function runModuleWithRegistry(
 		conversationId?: string | null
 		runRecord?: RunRecordContext | null
 		runRecordHandle?: RunRecordHandle | null
+		/** Workflow step attempt whose outbound writes are journaled. */
+		workflowEffectScope?: WorkflowEffectScope | null
 		/**
 		 * Observed run surface when this call does not own a run record
 		 * (keyed package invocations, inline workflows). Used for UWD and
@@ -1343,6 +1351,8 @@ export async function runBundledModuleWithRegistry(
 		 * set, begin is skipped so the running row already owns the key.
 		 */
 		runRecordHandle?: RunRecordHandle | null
+		/** Workflow step attempt whose outbound writes are journaled. */
+		workflowEffectScope?: WorkflowEffectScope | null
 		/**
 		 * Observed run surface when this call does not own a run record
 		 * (keyed package invocations, inline workflows). Used for UWD and
@@ -1544,6 +1554,13 @@ export async function runBundledModuleWithRegistry(
 			: null
 		let routed: Awaited<ReturnType<typeof runAutomationOnContext>>
 		try {
+			if (options?.workflowEffectScope && contextRunRecord) {
+				await bindWorkflowEffectRun({
+					db: env.APP_DB,
+					scope: options.workflowEffectScope,
+					runId: contextRunRecord.id,
+				})
+			}
 			routed = await runAutomationOnContext({
 				env,
 				callerContext,
@@ -1840,6 +1857,7 @@ export async function runBundledModuleWithRegistry(
 			timeoutMs: options?.executorTimeoutMs,
 			signal: options?.signal,
 			gatewayProps: {
+				workflowEffectScope: options?.workflowEffectScope ?? null,
 				baseUrl: callerContext.baseUrl,
 				legacyCredentialPicks: credentialCallMapToJson(pinnedCallMap),
 				userId: ownerIdFromCaller(callerContext) || null,

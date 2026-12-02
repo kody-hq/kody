@@ -15,6 +15,7 @@ import {
 	ownerIdFromCaller,
 } from '#worker/request-context/owner-id.ts'
 import { authorizeLocalExecutePackageBinding } from './capability-proxy-package-grants.ts'
+import { capabilityProxyWorkflowEffectScope } from './capability-proxy-workflow-effect-scope.ts'
 import type { ApiInvocationContext } from './context.ts'
 import { ApiError, invalidRequest } from './errors.ts'
 import {
@@ -193,9 +194,14 @@ export async function runCapabilityProxyGatewayFetchStream(input: {
 		outboundInit.body = input.request.body
 		outboundInit.duplex = 'half'
 	}
+	const outbound = new Request(call.url, outboundInit)
 	return executeGatewayFetch({
 		env: input.ctx.env,
 		props: {
+			workflowEffectScope: await capabilityProxyWorkflowEffectScope(
+				input.ctx,
+				outbound,
+			),
 			baseUrl: input.ctx.callerContext.baseUrl,
 			userId: orgUserId,
 			email: entitlementEmailForOwner(input.ctx.callerContext, orgUserId),
@@ -209,7 +215,7 @@ export async function runCapabilityProxyGatewayFetchStream(input: {
 					)
 				: null,
 		},
-		request: new Request(call.url, outboundInit),
+		request: outbound,
 		...(input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : {}),
 	})
 }
