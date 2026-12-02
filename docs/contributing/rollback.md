@@ -252,7 +252,10 @@ queue that no longer exists.
 
 Origin binds platform and runtime Durable Objects cross-script (`script_name`)
 and binds `RUNTIME_WORKER`, `JOBS`, and `HIGHLIGHT`. A new caller talking to an
-old callee is the failure mode (new RPC the old script does not export). Rolling
+old callee is the failure mode (new RPC the old script does not export). The
+reverse also fails while a deploy is in flight: callees upload first, so an old
+caller can read a new callee's changed RPC arguments or return shape. A
+cross-script RPC change keeps the previous shape working for one deploy. Rolling
 the caller first leaves new callees accepting the rolled-back caller's
 expectations. Rolling a callee first leaves new origin talking to old
 platform/runtime.

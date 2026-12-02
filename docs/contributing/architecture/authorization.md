@@ -928,6 +928,14 @@ whose entity source and saved package are both gone. It can name those fork,
 package, and source ids because operators need them to confirm the row. Healthy
 inert forks (source present, no `saved_packages` row) are not orphans.
 
+**Admins can read identifier-free aggregate counts across orgs.** Read-only
+admin reports may count rows across every org when the output carries only
+totals and per-bucket counts, never ids, names, emails, or a value tied to one
+person or org. `adminRecapRollupReport` is one: it counts
+`recap_monthly_rollups` rows, people, orgs, and months per source, plus NULL
+counts per field, to verify the recap backfill. A report that needs any
+identifier belongs under one of the other boundaries above.
+
 New fork and rating writes enqueue an opaque activity id for durable
 `community.activity.recorded` package-subscription delivery. The Queue consumer
 reloads only the same metadata projection and fans out only to packages whose

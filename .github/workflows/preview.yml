@@ -682,6 +682,7 @@ jobs:
           PLATFORM_WRANGLER_CONFIG:
             ${{ steps.platform_config.outputs.platform_wrangler_config }}
           PREVIEW_URL: ${{ steps.deploy_preview.outputs.url }}
+          PREVIEW_STATE_KV_ID: ${{ steps.resources.outputs.oauth_kv_id }}
           AI_GATEWAY_ID: ${{ secrets.AI_GATEWAY_ID_PREVIEW }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
@@ -709,10 +710,26 @@ jobs:
           echo "::add-mask::$PREVIEW_COOKIE_SECRET"
           extra_args+=(--set "COOKIE_SECRET=$PREVIEW_COOKIE_SECRET")
 
-          # Fresh VAPID key per deploy for browser web push. Browsers
-          # resubscribe from the Notifications page when the key changes.
-          PREVIEW_VAPID_PRIVATE_KEY="$(openssl rand 32 | basenc --base64url | tr -d '=')"
-          echo "::add-mask::$PREVIEW_VAPID_PRIVATE_KEY"
+          # One VAPID key per preview for browser web push: browser
+          # subscriptions outlive a redeploy and accept only pushes signed
+          # with the key they were made with. The key lives in this preview's
+          # own OAuth KV namespace (deleted at teardown) and every deploy
+          # syncs it to all three workers, so an interrupted sync heals on
+          # the next deploy.
+          vapid_key_pattern='^[A-Za-z0-9_-]{43}$'
+          PREVIEW_VAPID_PRIVATE_KEY="$(node ./wrangler-env.ts kv key get preview-vapid-private-key --namespace-id "$PREVIEW_STATE_KV_ID" --remote --text 2>/dev/null | grep -E "$vapid_key_pattern" | tail -n 1 || true)"
+          if [ -n "$PREVIEW_VAPID_PRIVATE_KEY" ]; then
+            echo "::add-mask::$PREVIEW_VAPID_PRIVATE_KEY"
+            echo "Keeping this preview's VAPID key."
+          else
+            echo "Generating this preview's VAPID key."
+            PREVIEW_VAPID_PRIVATE_KEY="$(openssl rand 32 | basenc --base64url | tr -d '=')"
+            echo "::add-mask::$PREVIEW_VAPID_PRIVATE_KEY"
+            vapid_key_file="$RUNNER_TEMP/preview-vapid-private-key"
+            printf '%s' "$PREVIEW_VAPID_PRIVATE_KEY" > "$vapid_key_file"
+            node ./wrangler-env.ts kv key put preview-vapid-private-key --namespace-id "$PREVIEW_STATE_KV_ID" --remote --path "$vapid_key_file" >/dev/null
+            rm -f "$vapid_key_file"
+          fi
           extra_args+=(--set "VAPID_PRIVATE_KEY=$PREVIEW_VAPID_PRIVATE_KEY")
 
           # Origin-only maintenance secret for this deploy's builtin

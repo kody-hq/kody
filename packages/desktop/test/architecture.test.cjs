@@ -127,6 +127,7 @@ function start({ version = '0.1.204', record = memoryRecord() } = {}) {
 	updater.checkForUpdates = () =>
 		Promise.resolve({ isUpdateAvailable: false, updateInfo: { version } })
 	updater.quitAndInstall = () => {}
+	const nativeUpdater = new EventEmitter()
 	let changes = 0
 	const updates = startUpdates({
 		app: { isPackaged: true, getVersion: () => version, quit() {} },
@@ -141,10 +142,12 @@ function start({ version = '0.1.204', record = memoryRecord() } = {}) {
 		architectureChanged: () => {
 			changes++
 		},
+		nativeUpdater,
 	})
 	return {
 		updates,
 		updater,
+		nativeUpdater,
 		record,
 		get changes() {
 			return changes
@@ -160,10 +163,22 @@ test('a translated Mac switches to the native channel and downloads it as a norm
 	assert.equal(launch.updates.architecture, 'switching')
 	launch.updater.emit('update-downloaded')
 	assert.equal(launch.updates.downloaded, true)
+	// electron-updater reports the download before Squirrel.Mac staged it.
+	assert.equal(launch.record.saved, null)
+	launch.nativeUpdater.emit('update-downloaded')
 	assert.deepEqual(launch.record.saved, {
 		version: '0.1.204',
 		state: 'installing',
 	})
+})
+
+test('a quit before macOS staged the native bundle retries the swap on the next launch', () => {
+	const first = start()
+	first.updater.emit('update-downloaded')
+	assert.equal(first.record.saved, null)
+	const relaunch = start({ record: first.record })
+	assert.equal(relaunch.updates.architecture, 'switching')
+	assert.equal(relaunch.updater.channel, 'latest-arm64')
 })
 
 test('a failed swap shows the banner once and never retries at the same version', () => {
