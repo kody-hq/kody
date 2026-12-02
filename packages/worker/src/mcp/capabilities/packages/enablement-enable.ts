@@ -71,7 +71,7 @@ export const enablementEnableCapability = defineDomainCapability(
 					.min(1)
 					.optional()
 					.describe(
-						'Webhook only: minted endpoint id from webhookUrlMint, webhookList, or enablementList. Required when the webhook name has more than one live URL.',
+						'Webhook only: minted endpoint id from webhookUrlMint or webhookList. Required when the webhook name has more than one live URL.',
 					),
 			})
 			.refine((input) => Boolean(input.packageId ?? input.kodyId), {
