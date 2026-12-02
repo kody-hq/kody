@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import {
 	chmodSync,
 	existsSync,
+	utimesSync,
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
@@ -266,4 +267,22 @@ test('a 400 that is not about knownRevision is reported without a second request
 	}) as typeof fetch
 	await assert.rejects(fetchLocalPackageGraph(graphRequest(fetchFn)))
 	assert.equal(requests, 1)
+})
+
+test('a write reclaims temp files left by a write that died before its rename', () => {
+	const dir = tempDir()
+	mkdirSync(dir, { recursive: true })
+	const stale = join(dir, 'dead.tmp')
+	const fresh = join(dir, 'live.tmp')
+	writeFileSync(stale, '{')
+	writeFileSync(fresh, '{')
+	const old = new Date(Date.now() - 10 * 60_000)
+	utimesSync(stale, old, old)
+	createPackageGraphCache({ dir }).slot(scope).set(graph('a'))
+	assert.equal(existsSync(stale), false)
+	assert.equal(
+		existsSync(fresh),
+		true,
+		'an in-flight write keeps its temp file',
+	)
 })

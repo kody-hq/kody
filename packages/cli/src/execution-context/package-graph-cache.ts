@@ -59,19 +59,33 @@ type StoredGraph = Omit<LocalPackageGraph, 'modules'> & {
  * or a new graph. Only graphs with a revision are kept, at most
  * `maxEntries`, least recently used evicted first.
  */
+const staleTempFileMs = 60_000
+
 export function createPackageGraphCache(
 	options: { dir?: string; maxEntries?: number } = {},
 ): PackageGraphCache {
 	const dir = options.dir ?? packageGraphCacheDir()
 	const maxEntries = options.maxEntries ?? 32
-	const entryNames = () => {
+	const fileNames = () => {
 		try {
-			return readdirSync(dir).filter((name) => name.endsWith('.json'))
+			return readdirSync(dir)
 		} catch {
 			return []
 		}
 	}
+	const entryNames = () => fileNames().filter((name) => name.endsWith('.json'))
 	const evict = () => {
+		// A write that died before its rename leaves a temp file behind.
+		for (const name of fileNames().filter((n) => n.endsWith('.tmp'))) {
+			try {
+				const path = join(dir, name)
+				if (Date.now() - statSync(path).mtimeMs > staleTempFileMs) {
+					rmSync(path, { force: true })
+				}
+			} catch {
+				// Gone already, or retried on the next write.
+			}
+		}
 		const names = entryNames()
 		if (names.length <= maxEntries) return
 		const byAge = names
