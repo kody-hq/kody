@@ -185,6 +185,10 @@ export async function resolveAppVisitTarget(
 		notFound: () => appNotFound(requested.label),
 		/** The app's address in a browser, with the requested path. */
 		url: customMount ? `${customMount.baseUrl}${restPath}` : hosted.hostedUrl,
+		/** Where the app is mounted: every URL under it is this app. */
+		appBaseUrl: customMount
+			? customMount.baseUrl
+			: `${new URL(hosted.hostedUrl).origin}${hosted.appBasePath}`,
 		/** False when this deployment serves apps on the Kody origin itself. */
 		hasAppHost: customMount != null || packageAppOrigin != null,
 		owner: {

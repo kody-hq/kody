@@ -98,7 +98,7 @@ Usage:
   kody dev emit <event> --body <event.json> [--target prod|mock] [--dry-run] [--json]
   kody dev check [--target prod|mock] [--build local] [--offline] [--debug] [--json]
   kody app check [<package-dir>] [--out <dir>] [--target prod|mock] [--org <slug>] [--json]
-  kody app fetch <@org/app | hosted-url> [path] [--method <verb>] [--header "Name: value"] [--body <text | @file>] [--out <file>] [--synthetic] [--json]
+  kody app fetch <@org/app | hosted-url> [path] [--method <verb>] [--header "Name: value"] [--body <text | @file>] [--out <file>] [--redirect <follow | manual>] [--synthetic] [--json]
   kody app list [--org <slug>] [--json]
   kody app open-link <@org/app | hosted-url> [path] [--json]
   kody billing checkout-link [--org <slug>] [--interval month|year] [--promo-code <code>] [--json]

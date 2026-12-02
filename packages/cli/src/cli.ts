@@ -279,6 +279,7 @@ const cliFlagOptions = {
 	method: { type: 'string' },
 	header: { type: 'string', multiple: true },
 	synthetic: { type: 'boolean' },
+	redirect: { type: 'string' },
 	interval: { type: 'string' },
 	'promo-code': { type: 'string' },
 	body: { type: 'string' },

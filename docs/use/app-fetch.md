@@ -1,9 +1,9 @@
 # App fetch
 
-`appFetch` sends one HTTP request to a hosted package app as the signed-in
-person. Use [`appList`](#list-apps) to find the address, then
-[call it](#call-shape). For a walkthrough, see
-[Using apps as an agent](../guides/agent-apps.md).
+`appFetch` sends an HTTP request to a hosted package app as the signed-in
+person, and follows the app's own redirects unless you ask it not to. Use
+[`appList`](#list-apps) to find the address, then [call it](#call-shape). For a
+walkthrough, see [Using apps as an agent](../guides/agent-apps.md).
 
 **An app request can have real side effects**, including a synthetic smoke test.
 
@@ -45,6 +45,7 @@ page; `null` marks the last page.
 | `headers`    | `{}`               | Extra request headers (safe subset)                                   |
 | `body`       | omitted            | Raw request body string for `POST` / `PUT` / `PATCH`, up to 100 KB    |
 | `synthetic`  | `false`            | `true` marks a smoke test with the `Kody-Synthetic: true` header      |
+| `redirect`   | `follow`           | `manual` returns the first response, so a 3xx keeps its `Location`    |
 | `max_bytes`  | 102400             | Most response bytes to return. Up to 10485760 on the Open API and CLI |
 
 Pass `app` or `package_id`. The lookup uses the org the address names, not the
@@ -90,6 +91,40 @@ equivalent) are rejected.
 | `body`          | Response body text, or base64 for binary content          |
 | `body_encoding` | `text` or `base64`                                        |
 | `truncated`     | `true` when the body was cut to fit the response size cap |
+| `redirected`    | `true` when `appFetch` followed at least one redirect     |
+| `url`           | Hosted URL of the request that returned this response     |
+| `redirects`     | Each redirect followed: `status`, `url`, and `location`   |
+
+## Redirects
+
+By default `appFetch` follows a 301, 302, 303, 307, or 308 whose `Location` is
+inside the same app, as a new request, up to 10 times. Like a browser, a 303
+(and a 301 or 302 after a `POST`) becomes a `GET` with no body; 307 and 308 keep
+the method and body. Each hop is a real request to the app. A redirect to
+another site or another app is not followed: that 3xx comes back with its
+`Location` header.
+
+To check that a form save redirected, and where, read `redirects`:
+
+```json
+{
+	"status": 200,
+	"redirected": true,
+	"url": "https://board--acme.kody.run/done",
+	"redirects": [
+		{
+			"status": 303,
+			"url": "https://board--acme.kody.run/save",
+			"location": "https://board--acme.kody.run/done"
+		}
+	]
+}
+```
+
+Pass `"redirect": "manual"` (CLI: `--redirect manual`) to get the 3xx itself,
+with `location` in `headers`. The CLI status line names each redirect it
+followed, such as
+`HTTP 200 after redirect 303 to https://board--acme.kody.run/done`.
 
 For MCP OAuth calls the body stops at 102,400 bytes, whatever `max_bytes` asks
 for. The Open API honors `max_bytes` up to 10,485,760;

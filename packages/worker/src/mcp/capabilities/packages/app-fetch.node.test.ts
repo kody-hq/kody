@@ -369,3 +369,119 @@ test('appFetch counts a raised cap in file bytes and keeps a UTF-8 marker', asyn
 	const csv = await fetchApp({ app: '@acme/demo-app' })
 	expect(csv.body).toBe('\uFEFFa,b')
 })
+
+function redirectTo(location: string, status = 303) {
+	return new Response(null, { status, headers: { Location: location } })
+}
+
+test('appFetch follows a redirect within the app and reports where it went', async () => {
+	allowVisit()
+	mockModule.servePackageAppRequest
+		.mockResolvedValueOnce(redirectTo('/done?id=7'))
+		.mockResolvedValueOnce(
+			new Response('<h1>Saved</h1>', {
+				headers: { 'Content-Type': 'text/html' },
+			}),
+		)
+	const result = await fetchApp({
+		app: '@acme/demo-app',
+		path: '/save',
+		method: 'POST',
+		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+		body: 'a=1',
+	})
+
+	expect(result).toMatchObject({
+		status: 200,
+		body: '<h1>Saved</h1>',
+		redirected: true,
+		url: 'https://demo-app--acme.apps.example.com/done?id=7',
+		redirects: [
+			{
+				status: 303,
+				url: 'https://demo-app--acme.apps.example.com/save',
+				location: 'https://demo-app--acme.apps.example.com/done?id=7',
+			},
+		],
+	})
+	const [first, second] = mockModule.servePackageAppRequest.mock.calls.map(
+		([input]) => input as { request: Request; packagePath: unknown },
+	)
+	expect(first?.request.redirect).toBe('manual')
+	// A 303 after a POST is a GET for the target, with no body.
+	expect(second?.request.method).toBe('GET')
+	expect(second?.request.headers.get('Content-Type')).toBeNull()
+	expect(await second?.request.text()).toBe('')
+	expect(second?.packagePath).toMatchObject({
+		username: 'acme',
+		kodyId: 'demo-app',
+		restPath: '/done',
+	})
+})
+
+test('appFetch keeps the method and body on a 307 redirect', async () => {
+	allowVisit()
+	mockModule.servePackageAppRequest
+		.mockResolvedValueOnce(redirectTo('/v2/items', 307))
+		.mockResolvedValueOnce(new Response('{"ok":true}'))
+	const result = await fetchApp({
+		app: '@acme/demo-app',
+		path: '/items',
+		method: 'POST',
+		body: '{"name":"a"}',
+	})
+	expect(result.redirects).toEqual([
+		{
+			status: 307,
+			url: 'https://demo-app--acme.apps.example.com/items',
+			location: 'https://demo-app--acme.apps.example.com/v2/items',
+		},
+	])
+	expect(lastServedRequest().method).toBe('POST')
+	expect(await lastServedRequest().text()).toBe('{"name":"a"}')
+})
+
+test('appFetch with redirect manual returns the 3xx and its Location', async () => {
+	allowVisit()
+	mockModule.servePackageAppRequest.mockResolvedValueOnce(redirectTo('/done'))
+	const result = await fetchApp({
+		app: '@acme/demo-app',
+		path: '/save',
+		method: 'POST',
+		redirect: 'manual',
+	})
+	expect(result).toMatchObject({
+		status: 303,
+		headers: { location: '/done' },
+		redirected: false,
+		url: 'https://demo-app--acme.apps.example.com/save',
+		redirects: [],
+	})
+	expect(mockModule.servePackageAppRequest).toHaveBeenCalledTimes(1)
+})
+
+test('appFetch returns a redirect to another site without following it', async () => {
+	allowVisit()
+	mockModule.servePackageAppRequest.mockResolvedValueOnce(
+		redirectTo('https://elsewhere.example/landing', 302),
+	)
+	const result = await fetchApp({ app: '@acme/demo-app', path: '/out' })
+	expect(result).toMatchObject({
+		status: 302,
+		headers: { location: 'https://elsewhere.example/landing' },
+		redirected: false,
+		redirects: [],
+	})
+	expect(mockModule.servePackageAppRequest).toHaveBeenCalledTimes(1)
+})
+
+test('appFetch stops following after the redirect limit', async () => {
+	allowVisit()
+	mockModule.servePackageAppRequest.mockImplementation(async () =>
+		redirectTo('/loop', 302),
+	)
+	const result = await fetchApp({ app: '@acme/demo-app', path: '/loop' })
+	expect(result.status).toBe(302)
+	expect(result.redirects).toHaveLength(10)
+	expect(mockModule.servePackageAppRequest).toHaveBeenCalledTimes(11)
+})
