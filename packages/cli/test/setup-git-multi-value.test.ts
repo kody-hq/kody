@@ -120,3 +120,24 @@ test('installGitCredentialConfig adds the helper after unrelated entries', () =>
 		assert.deepEqual(globalHelperValues(), ['', 'osxkeychain', currentPin])
 	})
 })
+
+test('installGitCredentialConfig moves the helper after a trailing empty reset', () => {
+	withScratchGlobalConfig([`helper = ${stalePin}`, 'helper ='], () => {
+		installGitCredentialConfig({
+			host: 'kody.codes',
+			helperCommand: currentPin,
+		})
+		assert.deepEqual(globalHelperValues(), ['', currentPin])
+	})
+})
+
+test('pin refresh leaves a custom git-credential-kody-* helper alone', () => {
+	const custom = '!/usr/local/bin/git-credential-kody-sso'
+	withScratchGlobalConfig(
+		['helper =', `helper = ${stalePin}`, `helper = ${custom}`],
+		() => {
+			assert.equal(refreshToCurrentPin(), true)
+			assert.deepEqual(globalHelperValues(), ['', currentPin, custom])
+		},
+	)
+})

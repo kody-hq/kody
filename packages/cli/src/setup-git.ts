@@ -233,7 +233,9 @@ function gitFailureDetail(stderr: string): string {
  * The helper key is multi-valued: only Kody entries are replaced, all of them
  * by one `helperCommand` at the last Kody entry's position. Other values keep
  * their place, including git's empty `helper =` reset that stops inherited
- * helpers. With no Kody entry yet, the helper is appended.
+ * helpers. Git ignores helpers listed before the last empty reset, so when no
+ * Kody entry follows it (or none exists yet) the Kody entries are removed and
+ * the helper is appended.
  */
 export function installGitCredentialConfig(input: {
 	host: string
@@ -248,26 +250,35 @@ export function installGitCredentialConfig(input: {
 	const helperKey = `credential.https://${input.host}.helper`
 	const pathKey = `credential.https://${input.host}.useHttpPath`
 
-	const kodyHelpers = readGitConfigValues(runGet, scope, helperKey).filter(
-		(value) =>
-			value === input.helperCommand || isKodyGitCredentialHelperValue(value),
-	)
-	const helperArgs =
-		kodyHelpers.length === 0
-			? ['config', scope, '--add', helperKey, input.helperCommand]
+	const values = readGitConfigValues(runGet, scope, helperKey)
+	const isKody = (value: string) =>
+		value === input.helperCommand || isKodyGitCredentialHelperValue(value)
+	const kodyHelpers = values.filter(isKody)
+	const kodyPattern = exactValuesPattern(kodyHelpers)
+	const lastKodyIndex = values.map(isKody).lastIndexOf(true)
+	const helperSteps: Array<Array<string>> =
+		lastKodyIndex > values.lastIndexOf('')
+			? [
+					[
+						'config',
+						scope,
+						'--replace-all',
+						helperKey,
+						input.helperCommand,
+						kodyPattern,
+					],
+				]
 			: [
-					'config',
-					scope,
-					'--replace-all',
-					helperKey,
-					input.helperCommand,
-					exactValuesPattern(kodyHelpers),
+					...(kodyHelpers.length > 0
+						? [['config', scope, '--unset-all', helperKey, kodyPattern]]
+						: []),
+					['config', scope, '--add', helperKey, input.helperCommand],
 				]
 
 	for (const [key, args] of [
-		[helperKey, helperArgs],
-		[pathKey, ['config', scope, '--replace-all', pathKey, 'true']],
-	] as const) {
+		...helperSteps.map((args) => [helperKey, args] as const),
+		[pathKey, ['config', scope, '--replace-all', pathKey, 'true']] as const,
+	]) {
 		const result = runGit(args)
 		if (result.status !== 0) {
 			const detail = gitFailureDetail(result.stderr)
@@ -797,10 +808,10 @@ export function isKodyGitCredentialHelperValue(value: string): boolean {
 	if (!v) return false
 	if (v.includes('@kodycodes/cli')) return true
 	if (isEphemeralNpxEntryPath(v)) return true
-	if (/\bgit-credential\b/.test(v) && /(^|[/\s!])kody(\s|$)/.test(v))
-		return true
-	if (/\bgit-credential\b/.test(v) && /kody/i.test(v)) return true
-	return false
+	// `git-credential` as its own argument (Kody's subcommand), so a custom
+	// helper binary such as `git-credential-kody-sso` is not mistaken for ours.
+	if (!/(^|\s)git-credential(\s|$)/.test(v)) return false
+	return /kody/i.test(v)
 }
 
 /**
@@ -831,17 +842,21 @@ export async function authRemoveGit(input: {
 	const removedPathKeys: AuthRemoveGitResult['removedPathKeys'] = []
 
 	for (const scope of setupGitConfigScopes) {
-		// URL-scoped keys for this host are owned by setup-git (exact pin,
-		// major-only @1, ephemeral _npx, global kody, …). Clear them all.
-		const helpers = runGet(['config', scope, '--get-all', helperKey])
-		if (helpers.status === 0 && helpers.stdout.trim()) {
-			const values = helpers.stdout
-				.split(/\r?\n/)
-				.map((line) => line.trim())
-				.filter(Boolean)
-			const unset = runGit(['config', scope, '--unset-all', helperKey])
+		// Remove only Kody entries (exact pin, major-only @1, ephemeral _npx,
+		// global kody, ...). Other helpers and an empty `helper =` reset stay.
+		const kodyHelpers = readGitConfigValues(runGet, scope, helperKey).filter(
+			isKodyGitCredentialHelperValue,
+		)
+		if (kodyHelpers.length > 0) {
+			const unset = runGit([
+				'config',
+				scope,
+				'--unset-all',
+				helperKey,
+				exactValuesPattern(kodyHelpers),
+			])
 			if (unset.status === 0) {
-				for (const value of values) {
+				for (const value of kodyHelpers) {
 					removedHelpers.push({ scope, key: helperKey, value })
 				}
 			}

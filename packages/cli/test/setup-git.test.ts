@@ -586,6 +586,10 @@ test('isKodyGitCredentialHelperValue recognizes npx pins and kody helpers', () =
 		true,
 	)
 	assert.equal(isKodyGitCredentialHelperValue('osxkeychain'), false)
+	assert.equal(
+		isKodyGitCredentialHelperValue('!/usr/local/bin/git-credential-kody-sso'),
+		false,
+	)
 })
 
 test('authRemoveGit clears helpers, revokes token, deletes store; idempotent when empty', async () => {
@@ -615,11 +619,12 @@ test('authRemoveGit clears helpers, revokes token, deletes store; idempotent whe
 		runGitGet: (args) => {
 			const scope = args[1] as string
 			const mode = args[2]
-			const key = args[3] as string
+			const key = args.at(-1) as string
 			if (mode === '--get-all') {
 				const value = config[`${scope}\t${key}`]
 				if (!value) return { status: 1, stdout: '', stderr: '' }
-				return { status: 0, stdout: value, stderr: '' }
+				const nul = args.includes('-z')
+				return { status: 0, stdout: nul ? `${value}\0` : value, stderr: '' }
 			}
 			return { status: 1, stdout: '', stderr: '' }
 		},

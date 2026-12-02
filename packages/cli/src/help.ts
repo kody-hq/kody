@@ -218,10 +218,11 @@ ${orgBlock}
              existing auth flows.
 
   auth remove-git
-             Inverse of \`auth setup-git\`: removes every
-             \`credential.https://<host>.*\` helper entry setup-git may have
+             Inverse of \`auth setup-git\`: removes the Kody
+             \`credential.https://<host>.helper\` entries setup-git may have
              written (global and local; including stale \`~/.npm/_npx\` and
-             major-only \`@1\` pins) and revokes any token an older CLI left
+             major-only \`@1\` pins; other helpers and an empty
+             \`helper =\` reset stay), \`useHttpPath\`, and revokes any token an older CLI left
              in the old API-token slot. Idempotent when nothing is set up;
              prints what it removed. Leaves the saved credential alone.
 
