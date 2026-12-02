@@ -610,6 +610,31 @@ export async function recordRunExternalWrite(input: {
 	}
 }
 
+/** Every run of a workflow, across pages (attempts and their context runs). */
+async function listWorkflowRuns(input: {
+	env: Env
+	userId: OwnerId
+	workflowId: string
+}) {
+	const runs: Array<RunRecord> = []
+	let cursor: string | null = null
+	for (let page = 0; page < maxWorkflowRunPages; page += 1) {
+		const result = await listRunRecords({
+			env: input.env,
+			userId: input.userId,
+			filter: { workflowId: input.workflowId },
+			limit: runRecordMaxPageSize,
+			cursor,
+		})
+		runs.push(...result.runs)
+		cursor = result.nextCursor
+		if (!cursor) break
+	}
+	return runs
+}
+
+const maxWorkflowRunPages = 20
+
 /**
  * External writes a workflow step attempt made: on its own run when the id is
  * known, else on any earlier attempt of the workflow (one that was killed,
@@ -637,13 +662,7 @@ export async function readWorkflowStepExternalWrites(input: {
 						})
 					)?.run,
 				]
-			: (
-					await listRunRecords({
-						env: input.env,
-						userId: input.userId,
-						filter: { workflowId: input.workflowId },
-					})
-				).runs
+			: await listWorkflowRuns(input)
 		let most = none
 		for (const run of runs) {
 			const count = externalWriteCount(run?.metadata)
