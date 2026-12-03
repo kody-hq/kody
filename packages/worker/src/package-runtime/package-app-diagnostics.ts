@@ -18,6 +18,8 @@ export const packageAppRuntimeRunIdHeader = 'x-kody-runtime-run-id'
  */
 export const packageAppRuntimeErrorHeader = 'x-kody-runtime-error'
 
+export const packageAppDispatchTimingHeader = 'x-kody-app-dispatch-timing'
+
 /**
  * How long a package app fetch handler may keep running after its caller
  * disconnects. The runtime stops disconnected invocations about 30 seconds

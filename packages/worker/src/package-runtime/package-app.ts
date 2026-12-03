@@ -62,6 +62,7 @@ import {
 	packageAppCallerDisconnectGraceExpiredLog,
 	packageAppCallerDisconnectGraceExpiredMessage,
 	packageAppCallerDisconnectGraceMs,
+	packageAppDispatchTimingHeader,
 	packageAppRequestIdHeader,
 	packageAppRuntimeErrorHeader,
 	packageAppRuntimeRunIdHeader,
@@ -373,6 +374,7 @@ import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
 import * as __kodyWorkers from 'cloudflare:workers';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { channel as __kodyDiagnosticsChannel } from 'node:diagnostics_channel';
+const __kodyTimingNow = Date.now.bind(Date);
 ${kodyDevClockShimSource(input.clockOffsetMs ?? 0)}
 // CPU sampling for Activity: the first fetch on this isolate (cold) and about
 // ${packageAppWarmCpuSampleRate * 100}% of later ones publish a marker; the host tail stores only
@@ -381,6 +383,16 @@ const __kodyCpuSampleChannel = __kodyDiagnosticsChannel(${JSON.stringify(package
 const __kodyEnterAppSpan = __kodyWorkers.tracing?.enterSpan?.bind(__kodyWorkers.tracing);
 function __kodyTraceAppPhase(name, run) {
 	return __kodyEnterAppSpan ? __kodyEnterAppSpan(name, run) : run();
+}
+function __kodyTimeAppPhase(name, timing, key, run) {
+	return __kodyTraceAppPhase(name, async () => {
+		const startedAt = __kodyTimingNow();
+		try {
+			return await run();
+		} finally {
+			timing[key] = __kodyTimingNow() - startedAt;
+		}
+	});
 }
 
 let __kodyIsolateServedFetch = false;
@@ -1547,20 +1559,34 @@ function tagPackageAppRuntimeRun(response, runtimeRunId) {
 
 export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 	async fetch(request) {
+		const startedAt = __kodyTimingNow();
 		const cold = !__kodyIsolateServedFetch;
 		__kodyIsolateServedFetch = true;
 		__kodyMarkCpuSample(request, cold);
-		return await __kodyTraceAppPhase('kody.app.request', (span) => {
+		const timing = { userModule: null, handler: null };
+		const response = await __kodyTraceAppPhase('kody.app.request', (span) => {
 			if (span?.isTraced) {
 				span.setAttribute('kody.app.cold', cold);
 				const requestId = request.headers.get(${JSON.stringify(packageAppRequestIdHeader)});
 				if (requestId) span.setAttribute('kody.request_id', requestId);
 			}
-			return this.#serveAppRequest(request);
+			return this.#serveAppRequest(request, timing);
 		});
+		if (!response || response.webSocket || response.status === 101) return response;
+		try {
+			const tagged = new Response(response.body, response);
+			tagged.headers.set(
+				${JSON.stringify(packageAppDispatchTimingHeader)},
+				(cold ? '1,' : '0,') + startedAt + ',' +
+					(timing.userModule ?? '') + ',' + (timing.handler ?? ''),
+			);
+			return tagged;
+		} catch {
+			return response;
+		}
 	}
 
-	async #serveAppRequest(request) {
+	async #serveAppRequest(request, timing) {
 		const runtimeBridge = __kodySettledBridge(this.env.${packageAppRuntimeBindingName});
 		const requestUrl = new URL(request.url);
 		// Read before any package code runs. Ticket and visitor stay in ALS
@@ -1622,7 +1648,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 		try {
 			consoleCapture.install();
 			const response = await __kodyVisitStorage.run({ ticket: visitTicket }, async () => await __kodyRuntimeStorage.run(runtime, async () => await __kodyRunUserCode(this.env, async () => {
-				const userModule = await __kodyTraceAppPhase('kody.app.user_module', () => import(${JSON.stringify(`./${input.mainModule}`)}));
+				const userModule = await __kodyTimeAppPhase('kody.app.user_module', timing, 'userModule', () => import(${JSON.stringify(`./${input.mainModule}`)}));
 				const runtimeEnv = createPackageAppEnv(this.env, userModule);
 				const candidate = userModule.default ?? userModule;
 				const fetchHandler =
@@ -1634,7 +1660,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				if (!fetchHandler) {
 					throw new Error('Package apps must default export a fetch handler or an object with fetch().');
 				}
-				return await __kodyTraceAppPhase('kody.app.handler', () => fetchHandler(request, runtimeEnv, this.ctx));
+				return await __kodyTimeAppPhase('kody.app.handler', timing, 'handler', () => fetchHandler(request, runtimeEnv, this.ctx));
 			}, identityOnlyVisitor)));
 			// Authors (or proxied upstreams) must not set the internal throw
 			// marker; only the catch path below may attach it.
@@ -5190,8 +5216,7 @@ export async function buildPackageAppWorker(input: {
 		// would then skip without a `dynamic_worker_day` event. The loopback
 		// bindings are minted in this request: the loader may (re)load the
 		// isolate from any request that reuses the cached build.
-		// Cold-start markers: whether this request built the worker options, and
-		// whether the loader ran the factory (a new isolate for this worker id).
+		// The wrapper reports isolate warmth once fetch runs.
 		input.serverTiming?.push({
 			name: 'appBuild',
 			durationMs: 0,
@@ -5214,10 +5239,8 @@ export async function buildPackageAppWorker(input: {
 			warmLoaderId && kodyDevColdIsolates(input.env)
 				? `${warmLoaderId}-cold-${crypto.randomUUID()}`
 				: warmLoaderId
-		let loadedNewIsolate = false
 		const stub = loaderId
 			? input.env.APP_LOADER.get(loaderId, () => {
-					loadedNewIsolate = true
 					return materializePackageAppWorkerOptions(
 						build.template,
 						requestVisit,
@@ -5232,13 +5255,6 @@ export async function buildPackageAppWorker(input: {
 						requestVisit,
 					),
 				})
-		if (loaderId) {
-			input.serverTiming?.push({
-				name: 'appIsolate',
-				durationMs: 0,
-				desc: loadedNewIsolate ? 'new' : 'reuse',
-			})
-		}
 		const billedWorkerId = build.billingWorkerId ?? build.workerId
 		if (billedWorkerId) {
 			schedulePackageAppUniqueWorkerDay({

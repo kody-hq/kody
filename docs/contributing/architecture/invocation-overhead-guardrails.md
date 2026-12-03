@@ -68,12 +68,24 @@ Phases, in request order (a phase appears only when its work ran):
 | `appLoader`           | worker build (cached) + loader stub; nested `appTemplate` on a cold build, `visitorGrant`          |
 | `assets`              | `/_assets/*` client module or declared asset file                                                  |
 | `appBuild`            | marker (`dur=0`): `desc` is `built` when this request built the worker options, `cached` otherwise |
-| `appIsolate`          | marker (`dur=0`, `desc=new`): the loader ran the worker factory, a new isolate                     |
-| `entrypoint`          | the app's own `fetch`                                                                              |
+| `appIsolate`          | dispatch to the start of the Dynamic Worker wrapper                                                |
+| `appUserModule`       | authored module import (the `kody.app.user_module` span)                                           |
+| `appHandler`          | authored fetch handler through response creation (the `kody.app.handler` span)                     |
+| `entrypoint`          | entire Dynamic Worker fetch, including wrapper setup and response work                             |
 | `total`               | origin boundary entry to response headers                                                          |
 
-`total` minus the sum of phases is platform CPU and any unlisted awaits; keep it
-near zero. Because parallel phases overlap, phases can sum to more than `total`.
+The `appIsolate` gap includes lazy loader work, scheduling, and wrapper startup,
+not just isolate creation. Its `desc` is `cold` on that isolate's first fetch
+and `warm` on later fetches. These three measurements are nested within
+`entrypoint`. They are estimates from the Workers clock, which advances only
+across I/O. CPU-only work can report `dur=0`; these values are not complete
+phase durations or CPU measurements. A phase is omitted if the worker didn't
+report it (for example, an import failure omits `appHandler`). WebSocket
+upgrades still skip Server-Timing.
+
+Parallel and nested phases overlap, so subtracting their sum from `total` does
+not measure unaccounted time. Work before the runtime receives the request is
+outside `total`.
 
 ### Package-app response rewrite
 

@@ -66,6 +66,7 @@ import {
 import {
 	isPackageAppRuntimeThrownResponse,
 	logPackageAppHttpError,
+	packageAppDispatchTimingHeader,
 	packageAppRuntimeRunIdHeader,
 	runtimeRunIdFromError,
 	packageAppRequestIdFromRequest,
@@ -846,6 +847,42 @@ function attachPackageAppServerTiming(
 		serverTiming,
 		...(visitNonce ? { visitNonce } : {}),
 	})
+}
+
+function recordPackageAppDispatchTiming(
+	timings: Array<ServerTimingEntry>,
+	response: Response,
+	startedAt: number,
+	endedAt: number,
+) {
+	if (response.webSocket || response.status === 101) return
+	const value = response.headers.get(packageAppDispatchTimingHeader)
+	const match = value?.match(
+		/^([01]),([0-9]{1,15}),([0-9]{0,15}),([0-9]{0,15})$/,
+	)
+	if (!match) return
+	const [, cold, childStartedAt, userModuleMs, handlerMs] = match
+	const dispatchMs = Math.max(0, endedAt - startedAt)
+	timings.push({
+		name: 'appIsolate',
+		durationMs: Math.max(
+			0,
+			Math.min(dispatchMs, Number(childStartedAt) - startedAt),
+		),
+		desc: cold === '1' ? 'cold' : 'warm',
+	})
+	if (userModuleMs) {
+		timings.push({
+			name: 'appUserModule',
+			durationMs: Math.min(dispatchMs, Number(userModuleMs)),
+		})
+	}
+	if (handlerMs) {
+		timings.push({
+			name: 'appHandler',
+			durationMs: Math.min(dispatchMs, Number(handlerMs)),
+		})
+	}
 }
 
 /**
@@ -1826,10 +1863,17 @@ async function servePackageAppRequestWithId(input: {
 	try {
 		let fetched: Response
 		try {
+			const startedAt = Date.now()
 			fetched = await pushServerTiming(serverTiming, 'entrypoint', () =>
 				tracePackageAppPhase('kody.app.dispatch', () =>
 					entrypoint.fetch(forwardedRequest),
 				),
+			)
+			recordPackageAppDispatchTiming(
+				serverTiming,
+				fetched,
+				startedAt,
+				Date.now(),
 			)
 		} catch (error) {
 			if (request.method === 'OPTIONS') {

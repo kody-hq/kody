@@ -245,7 +245,7 @@ export async function setupServedPackageApp(input: {
 		email: 'owner@example.com',
 	}
 
-	async function serve(input: {
+	async function fetchApp(input: {
 		visitor: RuntimePackageAppVisitor | null
 		identity?: { userId: string; username: string } | null
 		inboundHeaders?: Record<string, string>
@@ -294,9 +294,13 @@ export async function setupServedPackageApp(input: {
 			}),
 			appWorker.visit.ticket,
 		)
-		const response = await appWorker.stub
+		return await appWorker.stub
 			.getEntrypoint(appWorker.entrypointName)
 			.fetch(request)
+	}
+
+	async function serve(input: Parameters<typeof fetchApp>[0]) {
+		const response = await fetchApp(input)
 		const text = await response.text()
 		expect(response.status).toBe(200)
 		return JSON.parse(text) as Record<string, unknown>
@@ -309,6 +313,7 @@ export async function setupServedPackageApp(input: {
 		appSlug,
 		packageId: savedPackage.id,
 		savedPackage,
+		fetchApp,
 		serve,
 	}
 }
