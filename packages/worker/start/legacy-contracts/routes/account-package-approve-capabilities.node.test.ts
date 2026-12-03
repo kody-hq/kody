@@ -2,6 +2,7 @@ import { jsx } from 'react/jsx-runtime'
 import { renderStartPage as renderToString } from '../../test-support/render-start-page.ts'
 import { expect, test } from 'vitest'
 import { AccountPackageApproveCapabilitiesRoute } from '../../pages/account-package-approve-capabilities.tsx'
+import { Route as capabilityApprovalRoute } from '../../routes/_app.@{$username}_.$kodyId_.approve-capabilities.tsx'
 import type { AccountPackageApproveCapabilitiesLoaderData } from '#universal/loader-data.ts'
 import { buildPackageSecurityAuditPrompt } from '#universal/package-security-audit-prompt.ts'
 import {
@@ -96,7 +97,7 @@ async function render(data: AccountPackageApproveCapabilitiesLoaderData) {
 		approveHref,
 		null,
 		undefined,
-		{ mode: 'focused' },
+		capabilityApprovalRoute.options.staticData?.shell,
 	)
 }
 
@@ -120,6 +121,9 @@ function securityAuditField(html: string) {
 }
 
 test('capability approval hides raw ids in a collapsed Details disclosure and drops the slug', async () => {
+	expect(capabilityApprovalRoute.options.staticData?.shell?.mode).toBe(
+		'standalone',
+	)
 	const html = await render(loaderData())
 	const main = beforeDetails(html)
 	expect(main).toContain('First approval')
