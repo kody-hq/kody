@@ -46,19 +46,32 @@ function fromBase64(base64: string) {
 	return bytes
 }
 
-/**
- * Builds the commit's raw blobs (repo-root paths) the way the server
- * rebuilds its snapshot of them, and returns the file manifest the server
- * checks that snapshot against.
- */
-export async function buildPublishTargets(input: {
+type BuildPublishTargetsInput = {
 	files: Array<{ path: string; base64: string }>
 	sourceRoot?: string
 	manifestPath?: string
 	rootPackageId: string
 	userId: string
 	baseUrl: string
-}) {
+}
+
+async function runPublishBuildTargets(
+	input: BuildPublishTargetsInput,
+	hooks?: {
+		onFiles?: (
+			files: Awaited<
+				ReturnType<typeof preparePublishBuildSourceTree>
+			>['manifest'],
+		) => void
+		onTarget?: (entry: {
+			target: ReturnType<typeof collectPublishedPackageArtifactTargets>[number]
+			mainModule: string
+			modules: Awaited<
+				ReturnType<typeof buildPublishedPackageArtifactTargetBundle>
+			>['modules']
+		}) => void
+	},
+) {
 	const tree = await preparePublishBuildSourceTree({
 		files: input.files.map((file) => ({
 			path: file.path,
@@ -82,6 +95,7 @@ export async function buildPublishTargets(input: {
 	if (!typecheck.ok) {
 		throw new Error(`Typecheck failed:\n${typecheck.message}`)
 	}
+	hooks?.onFiles?.(tree.manifest)
 	const targets = collectPublishedPackageArtifactTargets(
 		manifest as Parameters<typeof collectPublishedPackageArtifactTargets>[0],
 	)
@@ -123,14 +137,31 @@ export async function buildPublishTargets(input: {
 			...builders,
 			target,
 		})
-		built.push({
-			target,
-			mainModule: bundle.mainModule,
-			modules: bundle.modules,
-			moduleHashes: await hashWorkerLoaderModules(bundle.modules),
-		})
+		if (hooks?.onTarget) {
+			hooks.onTarget({
+				target,
+				mainModule: bundle.mainModule,
+				modules: bundle.modules,
+			})
+		} else {
+			built.push({
+				target,
+				mainModule: bundle.mainModule,
+				modules: bundle.modules,
+				moduleHashes: await hashWorkerLoaderModules(bundle.modules),
+			})
+		}
 	}
 	return { files: tree.manifest, targets: built }
+}
+
+/**
+ * Builds the commit's raw blobs (repo-root paths) the way the server
+ * rebuilds its snapshot of them, and returns the file manifest the server
+ * checks that snapshot against.
+ */
+export async function buildPublishTargets(input: BuildPublishTargetsInput) {
+	return await runPublishBuildTargets(input)
 }
 
 function toBase64(bytes: Uint8Array) {
@@ -143,40 +174,71 @@ function toBase64(bytes: Uint8Array) {
 
 /**
  * The bundler only runs inside workerd, so the CLI serves this module from a
- * local workerd and POSTs the tree here. Each module comes back as the same
- * tagged bytes the server hashes (`workerLoaderModuleBytes`).
+ * local workerd and POSTs the tree here. Streams NDJSON lines as targets finish
+ * so HTTP headers arrive immediately (avoiding client header timeouts on large
+ * packages) and workerd does not buffer every built target in memory at once.
+ * Each module comes back as the same tagged bytes the server hashes
+ * (`workerLoaderModuleBytes`).
  */
 export default {
 	async fetch(request: Request) {
+		let input: BuildPublishTargetsInput
 		try {
-			const input = (await request.json()) as Parameters<
-				typeof buildPublishTargets
-			>[0]
-			const built = await buildPublishTargets(input)
-			return Response.json({
-				ok: true,
-				builderVersion: publishBuilderVersion,
-				files: built.files,
-				targets: built.targets.map((entry) => ({
-					target: entry.target,
-					mainModule: entry.mainModule,
-					modules: Object.fromEntries(
-						Object.entries(entry.modules).map(([path, module]) => [
-							path,
-							toBase64(workerLoaderModuleBytes(module)),
-						]),
-					),
-				})),
-			})
+			input = (await request.json()) as BuildPublishTargetsInput
 		} catch (error) {
 			return builderErrorResponse(error)
 		}
+		const encoder = new TextEncoder()
+		const stream = new ReadableStream<Uint8Array>({
+			async start(controller) {
+				const emit = (payload: Record<string, unknown>) => {
+					controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`))
+				}
+				try {
+					await runPublishBuildTargets(input, {
+						onFiles: (files) => {
+							emit({
+								type: 'files',
+								builderVersion: publishBuilderVersion,
+								files,
+							})
+						},
+						onTarget: (entry) => {
+							emit({
+								type: 'target',
+								target: entry.target,
+								mainModule: entry.mainModule,
+								modules: Object.fromEntries(
+									Object.entries(entry.modules).map(([path, module]) => [
+										path,
+										toBase64(workerLoaderModuleBytes(module)),
+									]),
+								),
+							})
+						},
+					})
+					emit({ type: 'done' })
+				} catch (error) {
+					emit(builderErrorFailure(error))
+				} finally {
+					controller.close()
+				}
+			},
+		})
+		return new Response(stream, {
+			headers: { 'content-type': 'application/x-ndjson' },
+		})
 	},
 }
 
-function builderErrorResponse(error: unknown) {
-	return Response.json({
-		ok: false,
+function builderErrorFailure(error: unknown) {
+	return {
+		type: 'error' as const,
+		ok: false as const,
 		message: error instanceof Error ? error.message : String(error),
-	})
+	}
+}
+
+function builderErrorResponse(error: unknown) {
+	return Response.json(builderErrorFailure(error))
 }
