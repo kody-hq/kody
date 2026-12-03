@@ -7,6 +7,7 @@ import { packageWasmDenylistKvPrefix } from '#worker/package-runtime/package-was
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 
 const mockModule = vi.hoisted(() => ({
+	probeStart: vi.fn<() => void>(),
 	createFileSystemSnapshot: vi.fn(),
 	createTypescriptLanguageService: vi.fn(),
 	buildKodyAppBundle: vi.fn(),
@@ -25,12 +26,20 @@ vi.mock('#worker/package-runtime/package-wasm-flag.ts', () => ({
 vi.mock('#worker/worker-bundler-modules.ts', () => ({
 	importWorkerBundler: async () => ({
 		createWorker: async (options: CreateWorkerOptions) => {
+			mockModule.probeStart()
 			const path = options.entryPoint!
+			const extension = /\.[^.]+$/.exec(path)?.[0] ?? ''
 			await build({
 				stdin: {
 					contents: (options.files as Record<string, string>)[path]!,
 					sourcefile: path,
-					loader: path.endsWith('.tsx') ? 'tsx' : 'ts',
+					loader:
+						options.loader?.[extension] ??
+						(extension === '.tsx'
+							? 'tsx'
+							: extension === '.ts' || extension === '.mts'
+								? 'ts'
+								: 'js'),
 				},
 				bundle: true,
 				format: 'esm',
@@ -248,31 +257,62 @@ test('full and deferred bundle checks refuse the same unresolved relative import
 	)
 })
 
-test('full and deferred bundle checks accept declaration-backed type imports', async () => {
+test.each(['ts', 'cts', 'mts', 'tsx'])(
+	'full and deferred bundle checks accept declaration-backed type imports in .%s',
+	async (extension) => {
+		const entry = `src/index.${extension}`
+		const files = new Map<string, string>([
+			[
+				'package.json',
+				packageJson('declaration-imports', {}, { '.': `./${entry}` }),
+			],
+			...docs,
+			[
+				entry,
+				[
+					"import { Shape } from './types.js'",
+					"import type { Input } from './type-import.js'",
+					"export type { Output } from './type-export.js'",
+					'export const sample: Shape = { ok: true }',
+					...(extension === 'tsx' ? ['export const view = <div />'] : []),
+				].join('\n'),
+			],
+			['src/types.d.ts', 'export interface Shape { ok: boolean }\n'],
+			['src/job.ts', 'export default async () => ({ ok: true })\n'],
+		])
+
+		for (const defer of [true, false]) {
+			const result = await runDeferred(files, {} as Env, defer)
+			expect(
+				result.result.results.find((check) => check.kind === 'bundle'),
+			).toMatchObject({ ok: true })
+		}
+	},
+)
+
+test('full and deferred bundle checks report an unresolved import when the probe throws', async () => {
 	const files = new Map<string, string>([
-		[
-			'package.json',
-			packageJson('declaration-imports', {}, { '.': './src/index.ts' }),
-		],
+		['package.json', packageJson('probe-error', {}, { '.': './src/index.ts' })],
 		...docs,
 		[
 			'src/index.ts',
-			[
-				"import { Shape } from './types.js'",
-				"import type { Input } from './type-import.js'",
-				"export type { Output } from './type-export.js'",
-				'export const sample: Shape = { ok: true }',
-			].join('\n'),
+			"import { Shape } from './types.js'\nexport const sample: Shape = { ok: true }\n",
 		],
 		['src/types.d.ts', 'export interface Shape { ok: boolean }\n'],
 		['src/job.ts', 'export default async () => ({ ok: true })\n'],
 	])
 
 	for (const defer of [true, false]) {
+		mockModule.probeStart.mockImplementationOnce(() => {
+			throw new Error('esbuild probe unavailable')
+		})
 		const result = await runDeferred(files, {} as Env, defer)
 		expect(
 			result.result.results.find((check) => check.kind === 'bundle'),
-		).toMatchObject({ ok: true })
+		).toMatchObject({
+			ok: false,
+			message: expect.stringContaining('"./types.js" in "src/index.ts"'),
+		})
 	}
 })
 

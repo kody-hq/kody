@@ -9,7 +9,10 @@ import {
 } from '#worker/package-runtime/module-graph-paths.ts'
 import { isWasmImportSpecifier } from '@kody-internal/shared/wasm-bundle-plugin.ts'
 import { executeModuleTarget } from '@kody-internal/shared/execute-module.ts'
-import { createPackageAppJsxBundleOptions } from '#worker/package-runtime/package-app-tsconfig.ts'
+import {
+	createPackageAppJsxBundleOptions,
+	packageTypeScriptLoaderOverrides,
+} from '#worker/package-runtime/package-app-tsconfig.ts'
 import { unsupportedWasmImportMessage } from '#worker/package-runtime/package-bundle-unsupported-imports.ts'
 import { isTypeDeclarationFilePath } from '#worker/package-runtime/static-kody-imports.ts'
 import { importWorkerBundler } from '#worker/worker-bundler-modules.ts'
@@ -54,6 +57,7 @@ async function collectRetainedStaticImports(
 		files: { [filePath]: source },
 		entryPoint: filePath,
 		target: executeModuleTarget,
+		loader: packageTypeScriptLoaderOverrides,
 		...createPackageAppJsxBundleOptions(files),
 		__dangerouslyUseEsBuildPluginsDoNotUseOrYouWillBeFired: [
 			{
@@ -120,7 +124,7 @@ export async function collectUnbundleableImports(input: {
 			reportHandledError('collect-unbundleable-imports-parse', error)
 			continue
 		}
-		let retainedStaticImports: Set<string> | undefined
+		let retainedStaticImports: Set<string> | null | undefined
 		for (const node of imports) {
 			const { specifier } = node
 			if (isWasmImportSpecifier(specifier)) {
@@ -140,12 +144,22 @@ export async function collectUnbundleableImports(input: {
 				stack.push(resolved)
 			} else if (node.kind === 'static') {
 				if (hasTypeScriptDeclaration(input.files, filePath, path)) {
-					retainedStaticImports ??= await collectRetainedStaticImports(
-						input.files,
-						filePath,
-						source,
-					)
-					if (!retainedStaticImports.has(specifier)) continue
+					if (retainedStaticImports === undefined) {
+						retainedStaticImports = await collectRetainedStaticImports(
+							input.files,
+							filePath,
+							source,
+						).catch((error: unknown) => {
+							reportHandledError(
+								'collect-unbundleable-imports-probe',
+								error instanceof Error ? error.name : typeof error,
+							)
+							return null
+						})
+					}
+					if (retainedStaticImports && !retainedStaticImports.has(specifier)) {
+						continue
+					}
 				}
 				unresolved.push({ importer: filePath, specifier })
 			}

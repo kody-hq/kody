@@ -36,7 +36,10 @@ import {
 	assertNoPlatformSuppliedNodeModules,
 	createNodeModulesResolutionPlugin,
 } from './package-bundle-node-modules.ts'
-import { createPackageAppJsxBundleOptions } from './package-app-tsconfig.ts'
+import {
+	createPackageAppJsxBundleOptions,
+	packageTypeScriptLoaderOverrides,
+} from './package-app-tsconfig.ts'
 import { createUnsupportedImportsPlugin } from './package-bundle-unsupported-imports.ts'
 import {
 	type BundledWasmModule,
@@ -216,6 +219,7 @@ async function createWorkerBundle(input: {
 		files: input.files,
 		entryPoint: input.entryPoint,
 		target: executeModuleTarget,
+		loader: packageTypeScriptLoaderOverrides,
 		...createPackageAppJsxBundleOptions(snapshotFiles),
 		__dangerouslyUseEsBuildPluginsDoNotUseOrYouWillBeFired: [
 			...(input.rejectWasmImports
