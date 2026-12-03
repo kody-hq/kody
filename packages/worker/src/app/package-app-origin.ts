@@ -1102,6 +1102,7 @@ async function handleApexRequest(input: {
  */
 async function serveInternetVisiblePackageApp(input: {
 	request: Request
+	anonymousAssetRequest: boolean
 	env: Env
 	handle: string
 	packagePath: PackageAppPath
@@ -1173,6 +1174,7 @@ async function serveInternetVisiblePackageApp(input: {
 		identity,
 		consentPrincipal: identity ? null : (input.consentPrincipal ?? null),
 		approvedPublishedCommit,
+		anonymousAssetRequest: input.anonymousAssetRequest,
 		packagePath: input.packagePath,
 		serverTiming: input.serverTiming,
 	})
@@ -1539,6 +1541,8 @@ async function servePackageAppForSession(input: {
 
 	const anonymous = await serveInternetVisiblePackageApp({
 		request: servedRequest,
+		anonymousAssetRequest:
+			!parsedSession && !url.searchParams.has(packageAppHandoffQueryParam),
 		env,
 		handle,
 		packagePath,

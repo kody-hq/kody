@@ -1,0 +1,198 @@
+import { afterEach, expect, test, vi } from 'vitest'
+import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
+import type { LoadedPackageSource } from '#worker/package-registry/source.ts'
+import { MissingPublishedSourceSnapshotError } from '#worker/repo/published-source.ts'
+import { servePackageAppAssetRequest } from './package-app-assets.ts'
+import { applyPackageAppCacheHeaders } from './package-app-cache-headers.ts'
+import { applyPackageAppResponseRewrite } from './package-app-response-rewrite.ts'
+
+const privateImmutable = 'private, max-age=31536000, immutable'
+const publicImmutable = 'public, max-age=31536000, immutable'
+const manifest = (immutable = true) =>
+	parseAuthoredPackageJson({
+		content: JSON.stringify({
+			name: '@demo/assets',
+			kody: {
+				description: 'Immutable asset test fixture',
+				app: {
+					entry: './app.ts',
+					assets: immutable
+						? { directory: 'public', immutable: ['chunks'] }
+						: 'public',
+				},
+			},
+		}),
+	})
+
+function fixture(
+	input: {
+		files?: Record<string, string>
+		commits?: string[]
+		previous?: Record<
+			string,
+			{ files: Record<string, string>; immutable?: boolean }
+		>
+	} = {},
+) {
+	const all = vi.fn(async () => ({
+		results: (input.commits ?? []).map((published_commit) => ({
+			published_commit,
+		})),
+	}))
+	const bind = vi.fn(() => ({ all }))
+	const loadSourceFiles = vi.fn(async () => input.files ?? {})
+	const loadSourceAtCommit = vi.fn(async (commit: string) => {
+		const old = input.previous?.[commit]
+		if (!old) throw new MissingPublishedSourceSnapshotError('missing')
+		return {
+			files: old.files,
+			manifest: manifest(old.immutable),
+		} as LoadedPackageSource
+	})
+	return {
+		all,
+		bind,
+		loadSourceFiles,
+		loadSourceAtCommit,
+		serve: (
+			relativePath: string,
+			publicImmutableAssets = false,
+			method = 'GET',
+			query = '',
+		) =>
+			servePackageAppAssetRequest({
+				request: new Request(
+					`https://demo.kody.run/assets/_assets/${relativePath}${query}`,
+					{ method },
+				),
+				env: { APP_DB: { prepare: () => ({ bind }) } } as unknown as Env,
+				userId: 'owner',
+				manifest: manifest(),
+				savedPackage: {
+					id: 'package',
+					kodyId: 'assets',
+					sourceId: 'source',
+					publishedCommit: 'current',
+					manifestPath: 'package.json',
+					sourceRoot: '/',
+				},
+				loadSourceFiles,
+				loadSourceAtCommit,
+				publicImmutableAssets,
+				relativePath,
+				appBasePath: '/assets',
+				hostedUrl: 'https://demo.kody.run/assets',
+			}),
+	}
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+test('only opted-in public assets skip Cookie variation, and signed-in stays private', async () => {
+	const { serve } = fixture({
+		files: {
+			'public/chunks/chunk.abc.js': 'chunk',
+			'public/chunks-extra/logo.svg': 'logo',
+		},
+	})
+	for (const visible of [true, false]) {
+		const optedIn = applyPackageAppCacheHeaders(
+			await serve('chunks/chunk.abc.js', visible),
+			'anonymous',
+		)
+		expect(optedIn.headers.get('Cache-Control')).toBe(
+			visible ? publicImmutable : privateImmutable,
+		)
+		expect(optedIn.headers.get('Vary')).toBe(visible ? null : 'Cookie')
+		const ordinary = await serve('chunks-extra/logo.svg', visible)
+		expect(ordinary.headers.get('Cache-Control')).toBe('private, max-age=300')
+	}
+	const publicAsset = await serve('chunks/chunk.abc.js', true)
+	const signedIn = applyPackageAppResponseRewrite(publicAsset, {
+		cacheAudience: 'signed-in',
+	}).response
+	expect(signedIn.headers.get('Cache-Control')).toBe(privateImmutable)
+	expect(signedIn.headers.get('Vary')).toBe('Cookie')
+	const author = new Response(null, {
+		headers: { 'Cache-Control': publicImmutable },
+	})
+	expect(
+		applyPackageAppResponseRewrite(author, {
+			cacheAudience: 'anonymous',
+		}).response.headers.get('Vary'),
+	).toBe('Cookie')
+})
+
+test('prefers the selected commit and only looks back for paths opted in at both commits', async () => {
+	const { serve, bind, loadSourceAtCommit } = fixture({
+		files: { 'public/chunks/current.js': 'current' },
+		commits: ['purged', 'not-opted-in', 'previous'],
+		previous: {
+			'not-opted-in': {
+				files: { 'public/chunks/wrong.js': 'wrong' },
+				immutable: false,
+			},
+			previous: {
+				files: {
+					'public/chunks/old.js': 'old',
+					'public/chunks/current.js': 'older',
+				},
+			},
+		},
+	})
+	await expect((await serve('chunks/current.js')).text()).resolves.toBe(
+		'current',
+	)
+	expect(bind).not.toHaveBeenCalled()
+	const old = await serve('chunks/old.js', true)
+	expect(old.headers.get('Cache-Control')).toBe(publicImmutable)
+	await expect(old.text()).resolves.toBe('old')
+	expect(bind).toHaveBeenCalledExactlyOnceWith('package', 'owner', 'current')
+	expect(loadSourceAtCommit.mock.calls).toEqual([
+		['purged'],
+		['not-opted-in'],
+		['previous'],
+	])
+	for (const path of [
+		'chunks/wrong.js',
+		'chunks/never-published.js',
+		'ordinary.js',
+	]) {
+		const missing = await serve(path, true)
+		expect(missing.status).toBe(404)
+		expect(missing.headers.get('Cache-Control')).toBe('no-store')
+	}
+	expect(bind).toHaveBeenCalledTimes(3)
+})
+
+test('edge stores and reuses only public immutable GETs and keys by the full URL', async () => {
+	const entries = new Map<string, Response>()
+	const match = vi.fn(async (key: Request) => entries.get(key.url)?.clone())
+	const put = vi.fn(async (key: Request, response: Response) => {
+		entries.set(key.url, response)
+	})
+	vi.stubGlobal('caches', { default: { match, put } })
+	const { serve, loadSourceFiles } = fixture({
+		files: {
+			'public/chunks/chunk.js': 'chunk',
+			'public/ordinary.js': 'ordinary',
+		},
+	})
+	await serve('chunks/chunk.js', false)
+	await serve('ordinary.js', true)
+	await serve('chunks/chunk.js', true, 'HEAD')
+	expect(match).not.toHaveBeenCalled()
+	expect(put).not.toHaveBeenCalled()
+	await serve('chunks/missing.js', true)
+	expect(put).not.toHaveBeenCalled()
+	await serve('chunks/chunk.js', true, 'GET', '?key=1')
+	expect(put).toHaveBeenCalledTimes(1)
+	loadSourceFiles.mockClear()
+	const hit = await serve('chunks/chunk.js', true, 'GET', '?key=1')
+	await expect(hit.text()).resolves.toBe('chunk')
+	expect(hit.headers.get('x-kody-immutable-asset-serving-version')).toBeNull()
+	expect(loadSourceFiles).not.toHaveBeenCalled()
+	await serve('chunks/chunk.js', true, 'GET', '?key=2')
+	expect(loadSourceFiles).toHaveBeenCalledTimes(1)
+	expect(put).toHaveBeenCalledTimes(2)
+})

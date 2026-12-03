@@ -1,7 +1,7 @@
 /**
  * Cache headers on package-app responses.
  *
- * Kody does not cache app content; the app's own `Cache-Control` decides.
+ * For author responses, the app's own `Cache-Control` decides.
  * What Kody must guarantee is that a response rendered for one signed-in
  * visitor never reaches another visitor through a shared cache, so:
  *
@@ -9,12 +9,23 @@
  *   (dropping `public`, `s-maxage`, and `proxy-revalidate`) unless the app
  *   already said `private` or `no-store`. Browser caching (`max-age`,
  *   `immutable`, validators) stays as the app wrote it.
- * - every package-app response varies on `Cookie`, so a cache never hands an
- *   anonymous variant to a signed-in visitor or the reverse.
+ * - app responses vary on `Cookie` except platform-owned assets explicitly
+ *   safe for anonymous shared caching.
  *
  * WebSocket upgrades are returned untouched (their headers are immutable).
  */
 export type PackageAppAudience = 'signed-in' | 'anonymous'
+
+const publicImmutableAssets = new WeakSet<Response>()
+
+export function markPublicImmutablePackageAppAsset(response: Response) {
+	publicImmutableAssets.add(response)
+	return response
+}
+
+export function isPublicImmutablePackageAppAsset(response: Response) {
+	return publicImmutableAssets.has(response)
+}
 
 const sharedCacheDirectives = new Set([
 	'public',
@@ -63,6 +74,9 @@ export function applyPackageAppCacheHeaders(
 	audience: PackageAppAudience,
 ): Response {
 	if (response.webSocket || response.status === 101) return response
+	if (audience === 'anonymous' && isPublicImmutablePackageAppAsset(response)) {
+		return response
+	}
 	const headers = new Headers(response.headers)
 	if (audience === 'signed-in') {
 		headers.set(

@@ -4,6 +4,7 @@ import {
 } from '@kody-internal/shared/jobs/package-job-schedule.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { mcpServerNamePattern } from '@kody-internal/shared/mcp-servers.ts'
+import { normalizePackageAppAssetsPath } from '@kody-internal/shared/package-app-assets-declaration.ts'
 import { z } from 'zod'
 import { automationExecutionSchema } from '#worker/execution-contexts/automation-execution-schema.ts'
 import { communityPackageCategories } from '#universal/community-categories.ts'
@@ -170,6 +171,16 @@ const packageAppPathSchema = z
 	.max(512)
 	.regex(/^\/(?!\/)[^\s\\]*$/, 'Use a path inside the app, like /menubar.')
 
+const packageAppAssetsPathSchema = z.string().transform((path, ctx) => {
+	const normalized = normalizePackageAppAssetsPath(path)
+	if (normalized !== null && !/[?*[\]{}]/.test(normalized)) return normalized
+	ctx.addIssue({
+		code: 'custom',
+		message: 'Expected a relative directory path, not a glob.',
+	})
+	return z.NEVER
+})
+
 export const packageAppDefinitionSchema = z.object({
 	/**
 	 * Server entry bundled for the package-app isolate. The default export
@@ -190,7 +201,15 @@ export const packageAppDefinitionSchema = z.object({
 	 * Directory of static files served as-is under `<appBasePath>/_assets/`
 	 * (no bundling; content types inferred from the extension).
 	 */
-	assets: z.string().trim().min(1).optional(),
+	assets: z
+		.union([
+			z.string().trim().min(1),
+			z.object({
+				directory: packageAppAssetsPathSchema,
+				immutable: z.array(packageAppAssetsPathSchema).min(1),
+			}),
+		])
+		.optional(),
 	/**
 	 * Cookie names the app's page scripts must read. Kody normally adds
 	 * HttpOnly to cookies that look like sign-in or session cookies; names

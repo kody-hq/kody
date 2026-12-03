@@ -41,6 +41,8 @@ function assertPublishedCommit(
 	return source.published_commit
 }
 
+export class MissingPublishedSourceSnapshotError extends McpCallerError {}
+
 async function describeMissingPublishedSnapshot(input: {
 	env: Env
 	source: NonNullable<PublishedEntitySource['source']>
@@ -62,7 +64,7 @@ async function describeMissingPublishedSnapshot(input: {
 	}
 	// Keep Artifacts remotes/hosts out of the caller-facing message; attach
 	// the recovery cause for logs/Sentry without leaking it into Open API.
-	return new McpCallerError(
+	return new MissingPublishedSourceSnapshotError(
 		`Published snapshot for ${packageLabel} at commit "${input.publishedCommit}" is missing and could not be recovered from the artifact repo. Republish the package to restore it.`,
 		input.cause !== undefined ? { cause: input.cause } : undefined,
 	)

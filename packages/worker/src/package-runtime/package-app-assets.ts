@@ -1,7 +1,7 @@
 import { toServingSourceView } from '#worker/repo/serving-commit.ts'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
 import {
-	getPackageAppAssetsDirectory,
+	getPackageAppAssetsDeclaration,
 	getPackageAppClientEntryPath,
 	parseAuthoredPackageJson,
 } from '#worker/package-registry/manifest.ts'
@@ -11,8 +11,16 @@ import {
 } from '#worker/package-registry/published-package-cache.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import { MissingPublishedSourceSnapshotError } from '#worker/repo/published-source.ts'
+import type { LoadedPackageSource } from '#worker/package-registry/source.ts'
+import { listPreviouslyServedPackageCommits } from '#worker/package-capabilities/capability-approvals-repo.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import { buildKodyAppClientBundle } from './module-graph-client-bundle.ts'
+import { markPublicImmutablePackageAppAsset } from './package-app-cache-headers.ts'
+import {
+	publicImmutableAssetCacheControl,
+	serveCachedImmutablePackageAppAsset,
+} from './package-app-immutable-asset-cache.ts'
 import {
 	packageAppClientModuleNamePattern,
 	packageAppVersionAssetName,
@@ -326,6 +334,51 @@ function readModuleSource(module: WorkerLoaderModules[string] | undefined) {
 	return null
 }
 
+function matchesImmutableAssetPrefix(
+	path: string,
+	prefixes: ReadonlyArray<string>,
+) {
+	return prefixes.some((prefix) => path.startsWith(`${prefix}/`))
+}
+
+async function findPreviouslyServedAsset(input: {
+	env: Env
+	userId: string
+	packageId: string
+	publishedCommit: string
+	relativePath: string
+	loadSourceAtCommit: (commit: string) => Promise<LoadedPackageSource>
+}) {
+	const commits = await listPreviouslyServedPackageCommits(input.env.APP_DB, {
+		packageId: input.packageId,
+		ownerUserId: input.userId,
+		currentCommit: input.publishedCommit,
+	})
+	for (const commit of commits) {
+		let source: LoadedPackageSource
+		try {
+			source = await input.loadSourceAtCommit(commit)
+		} catch (error) {
+			if (error instanceof MissingPublishedSourceSnapshotError) continue
+			throw error
+		}
+		const assets = getPackageAppAssetsDeclaration(source.manifest)
+		if (
+			!assets ||
+			!matchesImmutableAssetPrefix(input.relativePath, assets.immutablePrefixes)
+		)
+			continue
+		const path = resolvePackageAppAssetSourcePath({
+			assetsDirectory: assets.directory,
+			relativePath: input.relativePath,
+		})
+		if (!path) continue
+		const content = source.files[path]
+		if (content != null) return { path, content, commit }
+	}
+	return null
+}
+
 /**
  * Answer one `/_assets/<relativePath>` request for the owner's hosted app.
  * The caller has already authenticated the owner and resolved the saved
@@ -338,7 +391,9 @@ export async function servePackageAppAssetRequest(input: {
 	userId: string
 	manifest: AuthoredPackageJson
 	savedPackage: PackageAppAssetSavedPackage
-	loadSourceFiles: () => Promise<Record<string, string>>
+	loadSourceFiles: (commit?: string | null) => Promise<Record<string, string>>
+	loadSourceAtCommit: (commit: string) => Promise<LoadedPackageSource>
+	publicImmutableAssets: boolean
 	relativePath: string
 	/**
 	 * Origin-relative app mount (`/<kodyId>` on a subdomain). A
@@ -418,35 +473,63 @@ export async function servePackageAppAssetRequest(input: {
 		// through to the assets directory, which normally 404s, so the page
 		// re-reads packageContext.clientModuleUrl.
 	}
-	const assetsDirectory = getPackageAppAssetsDirectory(input.manifest)
-	if (!assetsDirectory) return assetNotFound()
+	const assets = getPackageAppAssetsDeclaration(input.manifest)
+	if (!assets) return assetNotFound()
 	const sourcePath = resolvePackageAppAssetSourcePath({
-		assetsDirectory,
+		assetsDirectory: assets.directory,
 		relativePath: input.relativePath,
 	})
 	if (!sourcePath) return assetNotFound()
-	const sourceFiles = await input.loadSourceFiles()
-	const content = sourceFiles[sourcePath]
-	if (content == null) return assetNotFound()
 	const publishedCommit = input.savedPackage.publishedCommit
-	const contentType = inferPackageAppAssetContentType(sourcePath)
-	return createAssetResponse({
+	const immutable = matchesImmutableAssetPrefix(
+		input.relativePath,
+		assets.immutablePrefixes,
+	)
+	const publicAsset =
+		immutable && input.publicImmutableAssets && publishedCommit !== null
+	const serve = async () => {
+		const sourceFiles = await input.loadSourceFiles(publishedCommit)
+		const currentContent = sourceFiles[sourcePath]
+		let asset =
+			currentContent == null
+				? null
+				: { path: sourcePath, content: currentContent, commit: publishedCommit }
+		if (!asset && immutable && publishedCommit) {
+			asset = await findPreviouslyServedAsset({
+				...input,
+				packageId: input.savedPackage.id,
+				publishedCommit,
+			})
+		}
+		if (!asset) return assetNotFound()
+		const contentType = inferPackageAppAssetContentType(asset.path)
+		const response = createAssetResponse({
+			request: input.request,
+			body: snapshotStringToBytes(asset.content, asset.path),
+			contentType,
+			extraHeaders: contentType.startsWith('text/javascript')
+				? {
+						// Keep script scope inside this app, not a sibling mount.
+						'Service-Worker-Allowed': `${input.appBasePath.replace(/\/+$/, '')}/`,
+					}
+				: undefined,
+			cacheControl: !publishedCommit
+				? 'no-store'
+				: publicAsset
+					? publicImmutableAssetCacheControl
+					: immutable
+						? clientModuleCacheControl
+						: staticAssetCacheControl,
+			etag: asset.commit
+				? `"${asset.commit}:${asset.path.replaceAll('"', '_')}"`
+				: null,
+		})
+		return publicAsset ? markPublicImmutablePackageAppAsset(response) : response
+	}
+	if (!publicAsset) return serve()
+	return serveCachedImmutablePackageAppAsset({
 		request: input.request,
-		body: snapshotStringToBytes(content, sourcePath),
-		contentType,
-		extraHeaders: contentType.startsWith('text/javascript')
-			? {
-					// Slash-terminated: scope matching is a string-prefix check, so a
-					// bare `/packages/app` would also let this worker claim the
-					// sibling mount `/packages/app-secret` on the same origin.
-					'Service-Worker-Allowed': `${input.appBasePath.replace(/\/+$/, '')}/`,
-				}
-			: undefined,
-		// The published snapshot is immutable per commit, so the commit plus
-		// path is a strong validator without hashing the bytes per request.
-		cacheControl: publishedCommit ? staticAssetCacheControl : 'no-store',
-		etag: publishedCommit
-			? `"${publishedCommit}:${sourcePath.replaceAll('"', '_')}"`
-			: null,
+		servingVersion: `${input.savedPackage.sourceId}:${publishedCommit}`,
+		serve,
 	})
 }

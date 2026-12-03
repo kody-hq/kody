@@ -3,6 +3,7 @@
  * placeholder shapes, an AST walk, and the string constants a name can be
  * built from.
  */
+import { readPackageAppAssetsDirectoryValue } from '@kody-internal/shared/package-app-assets-declaration.ts'
 import { isInertExamplePlaceholder } from '#mcp/secrets/placeholders.ts'
 import {
 	parseModuleSourceAllowingTypeAssertions,
@@ -576,8 +577,8 @@ export function readPackageAppAssetsDirectory(
 	}
 	if (!isPlainObject(parsed) || !isPlainObject(parsed.kody)) return null
 	if (!isPlainObject(parsed.kody.app)) return null
-	const assets = parsed.kody.app.assets
-	if (typeof assets !== 'string' || assets.trim().length === 0) return null
+	const assets = readPackageAppAssetsDirectoryValue(parsed.kody.app.assets)
+	if (!assets?.trim()) return null
 	const normalized = normalizePackageEntryPath(assets.trim()).replace(
 		/\/+$/,
 		'',

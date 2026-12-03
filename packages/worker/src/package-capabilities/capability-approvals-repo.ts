@@ -1,5 +1,23 @@
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
+export async function listPreviouslyServedPackageCommits(
+	db: D1Database,
+	input: { packageId: string; ownerUserId: string; currentCommit: string },
+) {
+	const { results } = await db
+		.prepare(
+			`SELECT published_commit FROM package_capability_approvals
+			WHERE package_id = ? AND owner_user_id = ?
+				AND published_commit != ? AND served_at IS NOT NULL
+			GROUP BY published_commit
+			ORDER BY MAX(served_at) DESC, published_commit
+			LIMIT 5`,
+		)
+		.bind(input.packageId, input.ownerUserId, input.currentCommit)
+		.all<{ published_commit: string }>()
+	return results.map((row) => row.published_commit)
+}
+
 export type PackageCapabilityApprovalRow = {
 	id: string
 	package_id: string

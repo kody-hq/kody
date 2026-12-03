@@ -312,10 +312,15 @@ A package app is a hosted Worker entry running in the package-app isolate:
   code runs
 - `kody.app.assets` (optional) is a static directory served as-is from the
   published source snapshot under `<appBasePath>/_assets/`; publish checks
-  require it to be a populated subdirectory. JavaScript assets carry
-  `Service-Worker-Allowed: <appBasePath>/` so a service worker shipped there can
-  claim the slash-terminated app mount but never a sibling mount that shares the
-  prefix
+  require it to be a populated subdirectory. Use a directory string for the
+  default private five-minute cache or
+  `{ "directory": "./public", "immutable": ["assets"] }` to opt content-hashed
+  subdirectories into
+  [immutable caching](../guides/package-apps.md#static-asset-caching-and-rollbacks).
+  The non-empty `immutable` array contains relative directory prefixes, not
+  globs. JavaScript assets carry `Service-Worker-Allowed: <appBasePath>/` so a
+  service worker shipped there can claim the slash-terminated app mount but
+  never a sibling mount that shares the prefix
 - `packageContext.assetBasePath` and `packageContext.clientModuleUrl` expose
   those URLs to the fetch handler
 - durable package data uses `packageStorage()` (same
