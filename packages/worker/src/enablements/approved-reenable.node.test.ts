@@ -25,7 +25,7 @@ import {
 } from '#worker/test-support/package-credential-mapping-fixture.ts'
 import { deleteWebhookEndpoint } from '#worker/webhooks/repo.ts'
 import { recordEnablementApproval } from './approval-snapshot.ts'
-import { insertEnablement } from './repo.ts'
+import { getEnablementById, insertEnablement } from './repo.ts'
 import {
 	disableEnablementForCaller,
 	enableTriggerForCaller,
@@ -97,8 +97,15 @@ async function setup() {
 }
 
 /** Ann approves the minted `incoming` webhook, then turns it off. */
-async function setupApprovedThenOff() {
+async function setupApprovedThenOff(
+	beforeApprove?: (t: Awaited<ReturnType<typeof setup>>) => Promise<void>,
+	afterApprove?: (
+		t: Awaited<ReturnType<typeof setup>>,
+		id: string,
+	) => Promise<void>,
+) {
 	const t = await setup()
+	await beforeApprove?.(t)
 	const proposal = parseCredentialApprovalQuery(
 		new URL(
 			buildCredentialApprovalHref({
@@ -125,8 +132,96 @@ async function setupApprovedThenOff() {
 		v: 1,
 		live: { url: 'hash' },
 	})
+	await afterApprove?.(t, id)
 	await t.disable(id)
 	return { t, id }
+}
+
+test.each([
+	{ layer: 'org', override: null },
+	{ layer: 'trigger', override: 'key' },
+	{ layer: 'explicit none', override: 'none' },
+] as const)(
+	'a changed org signing Key uses webhook precedence on re-enable ($layer)',
+	async ({ override }) => {
+		const { t, id } = await setupApprovedThenOff(
+			async (t) => {
+				const { manifest } = await mocks.loadPackageManifestBySourceId()
+				manifest.kody.webhooks[0].verification = {
+					type: 'hmac-sha256',
+					header: 'x-signature',
+					encoding: 'hex',
+					secretName: 'mail',
+				}
+				const orgKey = await t.storeKey('org-signing', 'resend')
+				const mine = await t.storeKey('my-default', 'resend')
+				await t.grantUse(orgKey, 'ann')
+				await t.grantUse(mine, 'ann')
+				await writeSigningMapping(t, { target: 'org' }, [orgKey])
+				await writeSigningMapping(
+					t,
+					{ target: 'mine', personId: String(t.people.ann.personId) },
+					[mine],
+				)
+			},
+			async (t, id) => {
+				if (!override) return
+				const target = {
+					target: 'enablement',
+					enablementId: id,
+					personId: String(t.people.ann.personId),
+				} as const
+				await writeSigningMapping(
+					t,
+					target,
+					override === 'key' ? [await t.storeKey('override', 'resend')] : [],
+				)
+				const enablement = await getEnablementById({
+					db: t.db,
+					orgId: t.acmeId,
+					id,
+				})
+				await recordEnablementApproval({
+					env: t.env,
+					baseUrl,
+					request: t.annAs(),
+					savedPackage: t.savedPackage,
+					enablement: enablement!,
+				})
+			},
+		)
+		const replacement = await t.storeKey('org-signing-new', 'resend')
+		await t.grantUse(replacement, 'ann')
+		await writeSigningMapping(t, { target: 'org' }, [replacement])
+		if (override) {
+			expect(await t.enableIncoming()).toMatchObject({ id, state: 'on' })
+			return
+		}
+		await expect(t.enableIncoming()).rejects.toMatchObject({
+			code: 'webhook_approval_required',
+			message: expect.stringContaining(
+				'The credentials picked for "mail" changed',
+			),
+		})
+		expect((await t.state(id)).state).toBe('off')
+	},
+)
+
+function writeSigningMapping(
+	t: Awaited<ReturnType<typeof setup>>,
+	target: Parameters<typeof buildWriteCredentialMappingStatement>[0]['target'],
+	credentialIds: Array<string>,
+) {
+	return buildWriteCredentialMappingStatement({
+		db: t.db,
+		orgId: t.acmeId,
+		packageId: t.savedPackage.id,
+		needKey: 'mail',
+		target,
+		credentialIds,
+		updatedByUserId: String(t.people.ann.personId),
+		now,
+	}).run()
 }
 
 test('an unchanged approved webhook comes back on as the same enablement, audited', async () => {

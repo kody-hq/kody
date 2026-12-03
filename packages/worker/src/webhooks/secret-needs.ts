@@ -5,6 +5,7 @@ import { PackageSecretAccessDeniedError } from '#mcp/secrets/package-access.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	loadCredentialMappings,
+	type CredentialMappingRow,
 	type CredentialMappingRowTarget,
 } from '#worker/credentials/credential-mappings.ts'
 import { recordLegacyFill } from '#worker/credentials/legacy-fill-audit.ts'
@@ -35,6 +36,31 @@ export class WebhookSecretNeedUnmappedError extends McpCallerError {
 	constructor(key: string) {
 		super(`verification_secret_unmapped:${key}`)
 	}
+}
+
+export function selectWebhookSecretNeedMapping(
+	rows: ReadonlyArray<CredentialMappingRow>,
+	key: string,
+	enablementId: string | null,
+) {
+	return (
+		rows.find(
+			(row) =>
+				row.needKey === key &&
+				row.target.target === 'enablement' &&
+				row.target.enablementId === enablementId,
+		) ??
+		rows.find((row) => row.needKey === key && row.target.target === 'org') ??
+		null
+	)
+}
+
+export function webhookSecretMappingCredentialId(
+	row: CredentialMappingRow | null,
+) {
+	return row && !row.invalidIds && row.credentialIds.length === 1
+		? row.credentialIds[0] || null
+		: null
 }
 
 export async function loadWebhookSecretNeedMapping(input: {
@@ -68,10 +94,7 @@ export async function loadWebhookSecretNeedMapping(input: {
 	return {
 		target,
 		enablement,
-		row:
-			rows.find((row) => row.target.target === 'enablement') ??
-			rows.find((row) => row.target.target === 'org') ??
-			null,
+		row: selectWebhookSecretNeedMapping(rows, key, enablement?.id ?? null),
 	}
 }
 
@@ -158,8 +181,8 @@ export async function resolveWebhookSecretNeed(
 			secret: await resolveWebhookSecretNameFallback(input),
 		}
 	}
-	const [credentialId] = row.credentialIds
-	if (!credentialId || row.invalidIds || row.credentialIds.length !== 1) {
+	const credentialId = webhookSecretMappingCredentialId(row)
+	if (!credentialId) {
 		throw new WebhookSecretNeedUnmappedError(input.ref.key)
 	}
 	const secret = await resolveMappedWebhookSecret({
@@ -183,9 +206,8 @@ export async function isWebhookSecretNeedMapped(input: SecretLookup) {
 		...input,
 		key: input.ref.key,
 	})
-	const [credentialId] = row?.credentialIds ?? []
-	if (!credentialId || row?.invalidIds || row?.credentialIds.length !== 1)
-		return false
+	const credentialId = webhookSecretMappingCredentialId(row)
+	if (!credentialId) return false
 	return canResolveMappedWebhookSecret({
 		env: input.env,
 		orgId: input.endpoint.userId,
