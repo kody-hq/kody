@@ -176,6 +176,14 @@ export async function approvePackageCapabilitySet(input: {
 			'Publish the package before approving internet-visible capabilities.',
 		)
 	}
+	if (
+		input.reviewedCredentialNeedsCommit &&
+		input.reviewedCredentialNeedsCommit !== summary.publishedCommit
+	) {
+		throw new CapabilityApprovalError(
+			'The published version changed. Review the current version before approving.',
+		)
+	}
 	const expected = input.expectedFingerprint.trim()
 	if (!expected) {
 		throw new CapabilityApprovalError(
@@ -228,15 +236,16 @@ export async function approvePackageCapabilitySet(input: {
 		},
 	)
 	const now = new Date().toISOString()
-	const dependencySnapshotJson = serializeDependencySnapshot(
-		summary.dependencySnapshot ??
+	const dependencySnapshotJson = serializeDependencySnapshot({
+		...(summary.dependencySnapshot ??
 			emptyDependencySnapshot({
 				packageId: input.savedPackage.id,
 				kodyId: input.savedPackage.kodyId,
 				sourceId: input.savedPackage.sourceId,
 				publishedCommit: summary.publishedCommit,
-			}),
-	)
+			})),
+		reviewDeclarations: summary.declarations,
+	})
 	const capabilitySetJson = JSON.stringify(summary.capabilitySet.entries)
 	let approval = existing
 	const existingSnapshotEmpty =

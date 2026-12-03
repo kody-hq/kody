@@ -308,14 +308,19 @@ export function capabilityReviewSummary(
 export function capabilityReviewReason(
 	payload: AccountPackageApproveCapabilitiesLoaderData,
 ) {
+	const credentialApprovals = payload.pendingApprovals.filter(
+		(approval) =>
+			!payload.review.separatePausedChanges ||
+			approval.pendingCommit === payload.publishedCommit,
+	)
 	if (
-		payload.pendingApprovals.some((approval) =>
+		credentialApprovals.some((approval) =>
 			approval.credentialChanges?.some((change) => change.change === 'added'),
 		)
 	)
 		return 'A newer version declared a credential since you last approved.'
 	if (
-		payload.pendingApprovals.some(
+		credentialApprovals.some(
 			(approval) => approval.reason === 'credential_needs_changed',
 		)
 	)

@@ -445,9 +445,10 @@ async function decideServingAdvance(input: {
 				published_commit: input.commit,
 				fingerprint: computed.capabilitySet.fingerprint,
 				capability_set_json: JSON.stringify(computed.capabilitySet.entries),
-				dependency_snapshot_json: serializeDependencySnapshot(
-					computed.dependencySnapshot,
-				),
+				dependency_snapshot_json: serializeDependencySnapshot({
+					...computed.dependencySnapshot,
+					reviewDeclarations: computed.declarations,
+				}),
 				approved_by_user_id: served.approvedByUserId,
 				approved_at: new Date().toISOString(),
 			}),
@@ -466,7 +467,7 @@ async function decideServingAdvance(input: {
 	}
 }
 
-function capabilitySetWithinApproval(
+export function capabilitySetWithinApproval(
 	capabilitySet: CapabilitySet,
 	approval: PackageCapabilityApprovalRecord,
 ) {

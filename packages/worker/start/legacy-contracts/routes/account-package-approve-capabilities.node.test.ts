@@ -426,6 +426,65 @@ test('review shows partial comparisons and keeps provider package targets in Det
 	expect(details).toContain('@example/other-provider')
 })
 
+test('a later paused publish has its own review and removed grant targets remain in Details', async () => {
+	const data = loaderData()
+	const html = await render(
+		loaderData({
+			package: { ...data.package, isInternetVisible: true },
+			review: {
+				previousCommit: 'prior',
+				isHeld: true,
+				declarationsUnavailable: false,
+				separatePausedChanges: true,
+				changes: [
+					{
+						group: 'app access grant',
+						label: 'App access',
+						change: 'removed',
+						before: 'Can execute a dependency',
+						grantTarget: {
+							resourceType: 'package',
+							resourceId: 'removed-grant-target',
+							name: 'Old chart',
+						},
+					},
+				],
+			},
+			pendingApprovals: [
+				{
+					id: 'later',
+					reason: 'credential_needs_changed',
+					reasonLabel: 'Credential needs changed',
+					pendingCommit: 'later-version',
+					createdAt: '2026-10-14T00:00:00.000Z',
+					changes: [],
+					credentialChanges: [
+						{
+							key: 'reporting',
+							change: 'added',
+							from: '@example/reports',
+							after: 'Needs a credential',
+						},
+					],
+					approveAction: 'approve-credential-needs',
+				},
+			],
+		}),
+	)
+	const shown = beforeDetails(html)
+	const decision = shown.indexOf('data-testid="package-approve-decision"')
+	expect(shown.slice(0, decision)).toContain('App access: Old chart')
+	expect(shown.slice(0, decision)).not.toContain('reporting')
+	expect(shown.slice(decision)).toContain(
+		'These changes are separate from the capability set above.',
+	)
+	expect(shown.slice(decision)).toContain('Declared by a dependency.')
+	expect(shown).not.toContain('@example/reports')
+	expect(shown).not.toContain('removed-grant-target')
+	expect(html).toContain('@example/reports')
+	expect(html).toContain('removed-grant-target')
+})
+
 test('a went_public pending approval still mentions internet visibility', async () => {
 	const html = await render(
 		loaderData({

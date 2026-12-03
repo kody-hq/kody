@@ -19,14 +19,21 @@ import {
 	resolvePackageApprovalRequest,
 	type PackageApprovalReason,
 } from '#worker/package-capabilities/approval-requests-repo.ts'
-import { findPackageCapabilityApprovalByFingerprint } from '#worker/package-capabilities/capability-approvals-repo.ts'
+import {
+	findPackageCapabilityApprovalByFingerprint,
+	getServedPackageCapabilityApproval,
+} from '#worker/package-capabilities/capability-approvals-repo.ts'
 import {
 	approvePackageCapabilitySet,
 	CapabilityApprovalError,
 	loadCapabilityApprovalSummary,
 } from '#worker/package-capabilities/capability-approval-service.ts'
-import { serializeDependencySnapshot } from '#worker/package-capabilities/dependency-snapshot.ts'
-import { readWentPublicSummary } from '#worker/package-capabilities/went-public-approval.ts'
+import { sameDependencySnapshotPin } from '#worker/package-capabilities/dependency-snapshot.ts'
+import { capabilitySetWithinApproval } from '#worker/package-capabilities/serving-commit-advance.ts'
+import {
+	getUnconfirmedSelfPublish,
+	readWentPublicSummary,
+} from '#worker/package-capabilities/went-public-approval.ts'
 import {
 	getSavedPackageById,
 	updateSavedPackage,
@@ -134,6 +141,7 @@ export async function loadPendingPackageApprovals(input: {
 							(change) => ({
 								key: change.key,
 								change: change.change,
+								from: change.from,
 								afterProviderPackage: change.after.package,
 								after: describeCredentialNeedForReview(
 									change.after,
@@ -189,6 +197,38 @@ async function pinInternetVisibleCapabilitiesAfterNeedsPublish(input: {
 			requestUrl: input.request.url,
 		})
 		if (!summary.publishedCommit) return null
+		if (
+			await getUnconfirmedSelfPublish({ env: input.env, savedPackage: live })
+		) {
+			if (summary.publishedCommit !== input.pendingCommit) {
+				return {
+					ok: false,
+					status: 409,
+					error:
+						'The published version changed. Review the current version before approving.',
+				}
+			}
+			const served = await getServedPackageCapabilityApproval(
+				input.env.APP_DB,
+				{
+					packageId: live.id,
+					ownerUserId: live.userId,
+					sourceId: live.sourceId,
+				},
+			)
+			if (
+				!served ||
+				!capabilitySetWithinApproval(summary.capabilitySet, served)
+			) {
+				if (summary.heldForApproval) return null
+				return {
+					ok: false,
+					status: 409,
+					error:
+						'Review the current capability set before approving its access.',
+				}
+			}
+		}
 		await approvePackageCapabilitySet({
 			env: input.env,
 			ownerUserId: input.ownerUserId as OwnerId,
@@ -580,10 +620,12 @@ export async function approveWentPublicRequest(input: {
 		}
 	}
 	if (summary.dependencySnapshot) {
-		const liveSnapshotJson = serializeDependencySnapshot(
-			summary.dependencySnapshot,
-		)
-		if (currentPin.dependencySnapshotJson !== liveSnapshotJson) {
+		if (
+			!sameDependencySnapshotPin(
+				currentPin.dependencySnapshotJson,
+				summary.dependencySnapshot,
+			)
+		) {
 			return {
 				ok: false,
 				status: 409,

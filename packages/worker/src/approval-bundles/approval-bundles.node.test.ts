@@ -53,6 +53,10 @@ import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { insertPackageCapabilityApproval } from '#worker/package-capabilities/capability-approvals-repo.ts'
 import { buildCapabilitySet } from '#worker/package-capabilities/capability-set.ts'
 import { advancePackageServingCommit } from '#worker/package-capabilities/serving-commit-advance.ts'
+import {
+	emptyDependencySnapshot,
+	serializeDependencySnapshot,
+} from '#worker/package-capabilities/dependency-snapshot.ts'
 import { assertSelfPublishedPackageResolvesNothing } from '#worker/credentials/self-published-package-guard.ts'
 import { approveCredentialNeedsRequest } from '#app/account-package-approval-requests.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
@@ -500,7 +504,15 @@ test('a published credential change still links its pending review without dupli
 		published_commit: 'commit-1',
 		fingerprint: first.fingerprint,
 		capability_set_json: JSON.stringify(first.entries),
-		dependency_snapshot_json: '{}',
+		dependency_snapshot_json: serializeDependencySnapshot({
+			...emptyDependencySnapshot({
+				packageId: t.savedPackage.id,
+				kodyId: t.savedPackage.kodyId,
+				sourceId: t.savedPackage.sourceId,
+				publishedCommit: 'commit-1',
+			}),
+			reviewDeclarations: { unboundNeeds: [], manifestFields: [] },
+		}),
 		approved_by_user_id: t.people.bea.stableUserId,
 		approved_at: '2026-10-13T00:00:00.000Z',
 	})
@@ -579,7 +591,24 @@ test('a wider publish holds the serving commit, is listed for approval, and is c
 		published_commit: 'commit-1',
 		fingerprint: previouslyApproved.fingerprint,
 		capability_set_json: JSON.stringify(previouslyApproved.entries),
-		dependency_snapshot_json: '{}',
+		dependency_snapshot_json: serializeDependencySnapshot({
+			...emptyDependencySnapshot({
+				packageId: t.savedPackage.id,
+				kodyId: t.savedPackage.kodyId,
+				sourceId: t.savedPackage.sourceId,
+				publishedCommit: 'commit-1',
+			}),
+			reviewDeclarations: {
+				unboundNeeds: [
+					{
+						needKey: 'archived',
+						description: 'An approved need',
+						via: ['digest'],
+					},
+				],
+				manifestFields: [],
+			},
+		}),
 		approved_by_user_id: t.people.bea.stableUserId,
 		approved_at: '2026-10-13T00:00:00.000Z',
 	})
@@ -631,32 +660,91 @@ test('a wider publish holds the serving commit, is listed for approval, and is c
 		review: {
 			previousCommit: 'commit-1',
 			isHeld: true,
+			declarationsUnavailable: false,
 			changes: expect.arrayContaining([
 				expect.objectContaining({ group: 'credential', change: 'added' }),
 				expect.objectContaining({ group: 'host', change: 'added' }),
 				expect.objectContaining({ group: 'capability', change: 'removed' }),
+				expect.objectContaining({
+					label: 'archived',
+					group: 'credential need',
+					change: 'removed',
+				}),
 			]),
 		},
 	})
 	if (!review.ok) throw new Error(review.error)
-	const loadManifest =
-		mocks.loadPackageManifestBySourceId.getMockImplementation()
-	mocks.loadPackageManifestBySourceId.mockImplementation(async (input) => {
-		if (input.commit === 'commit-1')
-			throw new Error('Prior revision unavailable')
-		return loadManifest?.(input)
+	expect(mocks.loadPackageManifestBySourceId).not.toHaveBeenCalledWith(
+		expect.objectContaining({ commit: 'commit-1' }),
+	)
+	await t.db
+		.prepare(
+			"UPDATE package_capability_approvals SET dependency_snapshot_json = '{}' WHERE id = 'approval-first'",
+		)
+		.run()
+	const partialReview = await t.loadReview()
+	if (!partialReview.ok) throw new Error(partialReview.error)
+	expect(partialReview.review).toMatchObject({
+		declarationsUnavailable: true,
+		changes: review.review.changes.filter(
+			(change) => change.group !== 'credential need',
+		),
 	})
-	try {
-		const partialReview = await t.loadReview()
-		if (!partialReview.ok) throw new Error(partialReview.error)
-		expect(partialReview.review).toMatchObject({
-			declarationsUnavailable: true,
-			changes: review.review.changes,
-		})
-	} finally {
-		if (loadManifest)
-			mocks.loadPackageManifestBySourceId.mockImplementation(loadManifest)
-	}
+	const later = await enqueuePackageApprovalRequest(t.db, {
+		packageId: t.savedPackage.id,
+		ownerUserId: t.acmeId,
+		reason: 'credential_needs_changed',
+		baseCommit: 'commit-held',
+		pendingCommit: 'commit-later',
+		requestedByUserId: t.people.bea.stableUserId,
+		details: {
+			changes: [
+				{
+					key: 'reporting',
+					change: 'added',
+					from: '@acme/reports',
+					after: { provider: 'reporting', multiple: false },
+				},
+			],
+		},
+	})
+	const combinedReview = await t.loadReview()
+	expect(combinedReview).toMatchObject({
+		pendingApprovals: [
+			expect.objectContaining({
+				id: later.id,
+				credentialChanges: [
+					expect.objectContaining({ key: 'reporting', from: '@acme/reports' }),
+				],
+			}),
+		],
+		review: partialReview.review,
+	})
+	const landed = await enqueuePackageApprovalRequest(t.db, {
+		packageId: t.savedPackage.id,
+		ownerUserId: t.acmeId,
+		reason: 'credential_needs_changed',
+		baseCommit: 'commit-1',
+		pendingCommit: 'commit-held',
+		requestedByUserId: t.people.bea.stableUserId,
+		details: later.details,
+	})
+	await expect(
+		approveCredentialNeedsRequest({
+			env: t.env,
+			request: new Request(mappingFixtureBaseUrl),
+			savedPackage: await t.saved(),
+			ownerUserId: t.acmeId,
+			actorUserId: t.people.bea.stableUserId,
+			requestId: landed.id,
+		}),
+	).resolves.toEqual({ ok: true })
+	await expect(
+		getEntitySourceById(t.db, t.savedPackage.sourceId),
+	).resolves.toMatchObject({
+		serving_commit: 'commit-1',
+		held_commit: 'commit-held',
+	})
 	await expect(t.resolveThroughSelfPublishGuard()).rejects.toMatchObject({
 		code: 'credential_need_undeclared',
 		approvalUrl: expect.stringContaining('/approve-capabilities'),

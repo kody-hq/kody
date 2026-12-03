@@ -2715,6 +2715,7 @@ export type AccountPackagePendingApproval = {
 		after: string
 		beforeProviderPackage?: string
 		afterProviderPackage?: string
+		from?: string
 	}>
 	/** The POST action that approves it. */
 	approveAction: 'approve-credential-needs' | 'approve-went-public'
@@ -2733,6 +2734,8 @@ export type AccountPackageCapabilityChange = {
 	after?: string
 	beforeProviderPackage?: string
 	afterProviderPackage?: string
+	from?: string
+	grantTarget?: { resourceType: string; resourceId: string; name?: string }
 	row?: string
 }
 
@@ -2787,6 +2790,7 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 		previousCommit: string | null
 		isHeld: boolean
 		declarationsUnavailable: boolean
+		separatePausedChanges?: boolean
 		changes: Array<AccountPackageCapabilityChange>
 	}
 	/**

@@ -138,7 +138,20 @@ function approveCapabilitiesDetailItems(
 			value: <IdValue value={payload.package.sourceId} label="source ID" />,
 		},
 	)
-	for (const [index, change] of payload.review.changes.entries()) {
+	const credentialChangesInOtherDecisions = payload.review.separatePausedChanges
+		? payload.pendingApprovals.flatMap((approval) =>
+				approval.pendingCommit === payload.publishedCommit
+					? []
+					: (approval.credentialChanges ?? []).map((change) => ({
+							...change,
+							label: change.key,
+						})),
+			)
+		: []
+	for (const [index, change] of [
+		...payload.review.changes,
+		...credentialChangesInOtherDecisions,
+	].entries()) {
 		for (const [when, providerPackage] of [
 			['before', change.beforeProviderPackage],
 			['after', change.afterProviderPackage],
@@ -149,6 +162,23 @@ function approveCapabilitiesDetailItems(
 				key: `provider:${index}:${when}`,
 				label,
 				value: <IdValue value={providerPackage} label={label} />,
+			})
+		}
+		if (change.from) {
+			const label = `${change.label} declaring dependency`
+			items.push({
+				key: `declared-by:${index}`,
+				label,
+				value: <IdValue value={change.from} label={label} />,
+			})
+		}
+		if ('grantTarget' in change && change.grantTarget) {
+			const { resourceType, resourceId, name } = change.grantTarget
+			const label = `${change.change === 'removed' ? 'Removed' : change.change === 'added' ? 'Added' : 'Changed'} app access: ${name ?? resourceType}`
+			items.push({
+				key: `grant-change:${index}`,
+				label,
+				value: <IdValue value={resourceId} label={label} />,
 			})
 		}
 	}
@@ -383,6 +413,13 @@ export function AccountPackageApproveCapabilitiesRoute({
 	const firstApproval = !previousCommit && !hasCredentialNeedsPending
 	const reviewSummary = capabilityReviewSummary(changes)
 	const reviewReason = firstApproval ? null : capabilityReviewReason(payload)
+	const separateCredentialApprovals = payload.review.separatePausedChanges
+		? pendingApprovals.filter(
+				(approval) =>
+					approval.credentialChanges?.length &&
+					approval.pendingCommit !== payload.publishedCommit,
+			)
+		: []
 	const addedRows = new Set(
 		changes.flatMap((change) =>
 			change.change === 'added' && change.row ? [change.row] : [],
@@ -391,6 +428,9 @@ export function AccountPackageApproveCapabilitiesRoute({
 	const waitingSummary =
 		[
 			reviewSummary,
+			separateCredentialApprovals.length
+				? 'Another publish has changed credential needs'
+				: null,
 			hasWentPublicPending || goPublicRequestId
 				? 'Make this package internet-visible'
 				: null,
@@ -505,7 +545,11 @@ export function AccountPackageApproveCapabilitiesRoute({
 										<CapabilityCard
 											key={index}
 											testId={`package-capability-review-${change.change}`}
-											title={change.label}
+											title={
+												change.grantTarget?.name
+													? `${change.label}: ${change.grantTarget.name}`
+													: change.label
+											}
 											kind={
 												change.change === 'added'
 													? 'New'
@@ -533,6 +577,11 @@ export function AccountPackageApproveCapabilitiesRoute({
 											change.afterProviderPackage ? (
 												<p css={smallMutedCss}>
 													See Details for the credential provider package.
+												</p>
+											) : null}
+											{change.from ? (
+												<p css={smallMutedCss}>
+													Declared by a dependency. See Details for its name.
 												</p>
 											) : null}
 										</CapabilityCard>
@@ -619,15 +668,52 @@ export function AccountPackageApproveCapabilitiesRoute({
 								css={cardCss}
 							>
 								<strong css={cardTitleCss}>{approval.reasonLabel}</strong>
-								{(
-									approval.credentialChanges?.map(
-										(change) => `${change.key}: ${change.after}`,
-									) ?? approval.changes
-								).map((change) => (
-									<p key={change} css={smallMutedCss}>
-										{change}
-									</p>
-								))}
+								{separateCredentialApprovals.includes(approval) ? (
+									<>
+										<p css={smallMutedCss}>
+											A later version is waiting to publish. These changes are
+											separate from the capability set above.
+										</p>
+										{approval.credentialChanges?.map((change) => (
+											<div key={change.key} css={smallMutedCss}>
+												<strong>{change.key}</strong>{' '}
+												<Badge
+													tone={
+														change.change === 'added' ? 'accent' : 'neutral'
+													}
+												>
+													{change.change === 'added' ? 'New' : 'Changed'}
+												</Badge>
+												{change.before ? <p>Before: {change.before}</p> : null}
+												<p>
+													{change.before ? 'Now: ' : ''}
+													{change.after}
+												</p>
+												{change.from ? (
+													<p>
+														Declared by a dependency. See Details for its name.
+													</p>
+												) : null}
+												{change.beforeProviderPackage !==
+												change.afterProviderPackage ? (
+													<p>
+														See Details for the credential provider package.
+													</p>
+												) : null}
+											</div>
+										))}
+									</>
+								) : (
+									(
+										approval.credentialChanges?.map(
+											(change) => `${change.key}: ${change.after}`,
+										) ?? approval.changes
+									).map((change) => (
+										<p key={change} css={smallMutedCss}>
+											{change}
+										</p>
+									))
+								)}
 								<Inline gap="sm">{pendingButton(approval)}</Inline>
 							</li>
 						))}

@@ -8,6 +8,7 @@ import {
 	type CapabilitySetEntry,
 } from './capability-set.ts'
 import type { PackageCapabilityDeclarations } from './compute-package-capability-set.ts'
+import type { PackageDependencySnapshot } from './dependency-snapshot.ts'
 
 type ReviewRow = {
 	key: string
@@ -16,10 +17,16 @@ type ReviewRow = {
 	label: string
 	description: string
 	providerPackage?: string
+	from?: string
+	grantTarget?: AccountPackageCapabilityChange['grantTarget']
 	hosts?: Array<string>
 }
 
-function entryRow(entry: CapabilitySetEntry): ReviewRow {
+function entryRow(
+	entry: CapabilitySetEntry,
+	entries: ReadonlyArray<CapabilitySetEntry>,
+	dependencies: PackageDependencySnapshot['dependencies'] | undefined,
+): ReviewRow {
 	const common = {
 		key: capabilityReviewRowKey(entry),
 		signature: capabilityEntrySignature(entry),
@@ -54,13 +61,29 @@ function entryRow(entry: CapabilitySetEntry): ReviewRow {
 				description:
 					entry.storageAccess === 'read' ? 'Read only' : 'Read and write',
 			}
-		case 'profile-grant':
+		case 'profile-grant': {
+			const grant = entry.profileGrant
+			const name =
+				grant?.resourceType === 'credential'
+					? entries.find((item) => item.credentialId === grant.resourceId)?.name
+					: grant?.resourceType === 'package'
+						? dependencies
+								?.find((item) => item.packageId === grant.resourceId)
+								?.kodyId.replace(/[-_]+/g, ' ')
+								.replace(/^./, (letter) => letter.toUpperCase())
+						: undefined
 			return {
 				...common,
 				group: 'app access grant',
 				label: 'App access',
 				description: describeCapabilityReviewAppAccess(entry.profileGrant),
+				grantTarget: grant && {
+					resourceType: grant.resourceType,
+					resourceId: grant.resourceId,
+					name,
+				},
 			}
+		}
 		case 'realtime':
 			return {
 				...common,
@@ -88,6 +111,7 @@ function declarationRows(
 			group: 'credential need',
 			label: need.needKey,
 			providerPackage: need.secretProviderPackage,
+			from: need.from,
 			description: [
 				need.provider ? `${need.provider} credential` : 'Needs a credential',
 				need.invalid ?? need.description,
@@ -119,9 +143,15 @@ export function diffCapabilityReview(input: {
 	after: Array<CapabilitySetEntry>
 	beforeDeclarations?: PackageCapabilityDeclarations
 	afterDeclarations?: PackageCapabilityDeclarations
+	beforeDependencies?: PackageDependencySnapshot['dependencies']
+	afterDependencies?: PackageDependencySnapshot['dependencies']
 }): Array<AccountPackageCapabilityChange> {
-	const before = input.before.map(entryRow)
-	const after = input.after.map(entryRow)
+	const before = input.before.map((entry) =>
+		entryRow(entry, input.before, input.beforeDependencies),
+	)
+	const after = input.after.map((entry) =>
+		entryRow(entry, input.after, input.afterDependencies),
+	)
 	if (input.beforeDeclarations && input.afterDeclarations) {
 		before.push(...declarationRows(input.beforeDeclarations))
 		after.push(...declarationRows(input.afterDeclarations))
@@ -147,6 +177,8 @@ export function diffCapabilityReview(input: {
 			after: next?.description,
 			beforeProviderPackage: prior?.providerPackage,
 			afterProviderPackage: next?.providerPackage,
+			from: row.from,
+			grantTarget: row.grantTarget,
 			row: next?.key,
 		})
 		const oldHosts = new Set(prior?.hosts)

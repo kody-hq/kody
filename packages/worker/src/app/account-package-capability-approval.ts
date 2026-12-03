@@ -41,7 +41,7 @@ import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
 import { viewerCanManageSavedPackage } from '#app/package-viewer-access.ts'
 import { getServedPackageCapabilityApproval } from '#worker/package-capabilities/capability-approvals-repo.ts'
-import { computePackageCapabilitySet } from '#worker/package-capabilities/compute-package-capability-set.ts'
+import { parseDependencySnapshotJson } from '#worker/package-capabilities/dependency-snapshot.ts'
 import {
 	diffCapabilityReview,
 	readCapabilityReviewEntries,
@@ -133,25 +133,22 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 		: summary.latestApproval
 	const changes: AccountPackageApproveCapabilitiesLoaderData['review']['changes'] =
 		[]
+	const separatePausedChanges =
+		summary.heldForApproval != null ||
+		pendingApprovals.some((approval) => approval.reason === 'went_public')
+	const pausedOnly =
+		!separatePausedChanges &&
+		pendingApprovals.some(
+			(approval) =>
+				approval.reason === 'credential_needs_changed' &&
+				approval.pendingCommit !== summary.publishedCommit,
+		)
 	let declarationsUnavailable = false
-	if (previous && summary.publishedCommit) {
-		const beforeDeclarations =
-			previous.publishedCommit === summary.publishedCommit
-				? summary.declarations
-				: await computePackageCapabilitySet({
-						env: input.env,
-						ownerUserId: savedPackage.userId,
-						packageId: savedPackage.id,
-						packageKodyId: savedPackage.kodyId,
-						sourceId: savedPackage.sourceId,
-						requestUrl: input.request.url,
-						publishedCommit: previous.publishedCommit,
-					})
-						.then(({ declarations }) => declarations)
-						.catch((error: unknown) => {
-							reportHandledError('load-prior-capability-declarations', error)
-							return undefined
-						})
+	if (previous && summary.publishedCommit && !pausedOnly) {
+		const beforeSnapshot = parseDependencySnapshotJson(
+			previous.dependencySnapshotJson,
+		)
+		const beforeDeclarations = beforeSnapshot?.reviewDeclarations
 		declarationsUnavailable = !beforeDeclarations || !summary.declarations
 		try {
 			changes.push(
@@ -160,6 +157,8 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 					after: summary.capabilitySet.entries,
 					beforeDeclarations,
 					afterDeclarations: summary.declarations,
+					beforeDependencies: beforeSnapshot?.dependencies,
+					afterDependencies: summary.dependencySnapshot?.dependencies,
 				}),
 			)
 		} catch (error) {
@@ -167,11 +166,17 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 		}
 	}
 	for (const approval of pendingApprovals) {
+		if (
+			separatePausedChanges &&
+			approval.pendingCommit !== summary.publishedCommit
+		)
+			continue
 		for (const change of approval.credentialChanges ?? []) {
 			const storedChange = {
 				group: 'credential need' as const,
 				label: change.key,
 				change: change.change,
+				from: change.from,
 				before: change.before,
 				after: change.after,
 				beforeProviderPackage: change.beforeProviderPackage,
@@ -249,6 +254,7 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 			previousCommit: previous?.publishedCommit ?? null,
 			isHeld: summary.heldForApproval != null,
 			declarationsUnavailable,
+			separatePausedChanges,
 			changes,
 		},
 		unboundNeeds: summary.declarations?.unboundNeeds ?? [],

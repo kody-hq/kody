@@ -1,4 +1,5 @@
 import type { BundleArtifactDependency } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import type { PackageCapabilityDeclarations } from './compute-package-capability-set.ts'
 
 /**
  * Lockfile-like pin recorded with an internet-visible capability approval.
@@ -15,6 +16,7 @@ export type PackageDependencySnapshot = {
 		publishedCommit: string
 	}
 	dependencies: Array<BundleArtifactDependency>
+	reviewDeclarations?: PackageCapabilityDeclarations
 }
 
 export function emptyDependencySnapshot(root: {
@@ -54,6 +56,9 @@ export function canonicalizeDependencySnapshot(
 		version: 1,
 		root: { ...snapshot.root },
 		dependencies,
+		...(snapshot.reviewDeclarations
+			? { reviewDeclarations: snapshot.reviewDeclarations }
+			: {}),
 	}
 }
 
@@ -61,6 +66,21 @@ export function serializeDependencySnapshot(
 	snapshot: PackageDependencySnapshot,
 ): string {
 	return JSON.stringify(canonicalizeDependencySnapshot(snapshot))
+}
+
+export function sameDependencySnapshotPin(
+	archived: string,
+	current: PackageDependencySnapshot,
+) {
+	const snapshot = parseDependencySnapshotJson(archived)
+	return (
+		snapshot != null &&
+		serializeDependencySnapshot({
+			...snapshot,
+			reviewDeclarations: undefined,
+		}) ===
+			serializeDependencySnapshot({ ...current, reviewDeclarations: undefined })
+	)
 }
 
 export function parseDependencySnapshotJson(
@@ -107,10 +127,17 @@ export function parseDependencySnapshotJson(
 			}
 			dependencies.push(dependency)
 		}
+		const review = record.reviewDeclarations as
+			| PackageCapabilityDeclarations
+			| undefined
 		return canonicalizeDependencySnapshot({
 			version: 1,
 			root: { packageId, kodyId, sourceId, publishedCommit },
 			dependencies,
+			...(Array.isArray(review?.unboundNeeds) &&
+			Array.isArray(review?.manifestFields)
+				? { reviewDeclarations: review }
+				: {}),
 		})
 	} catch {
 		return null
