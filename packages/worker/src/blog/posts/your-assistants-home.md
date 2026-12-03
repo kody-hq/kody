@@ -9,6 +9,11 @@ order: 1
 category: essays
 ---
 
+**Kody is Your agents' cloud: the memory, keys, code, and automations it keeps,
+no matter which agent you talk to.** See
+[what lives there](#what-actually-accumulates) or
+[how to get started](#your-move).
+
 I've switched AI agents more times in the last two years than I switched text
 editors in the previous ten. Claude Desktop, then Cursor, then Claude Code, with
 Codex open in another window half the time. Every one of those switches was
@@ -25,9 +30,6 @@ isn't the conversation. It's everything the conversation produces: what it
 learned about you, the code you built together, the credentials it uses on your
 behalf, the tasks it runs on a schedule. That stuff deserves a home, and the
 home shouldn't be inside any one agent.
-
-**Kody is Your agents' cloud: the memory, keys, code, and automations it keeps,
-no matter which agent you talk to.**
 
 ## What actually accumulates
 
@@ -94,12 +96,9 @@ can't be an afterthought. Here's how it actually works:
   Cloudflare Worker isolate without the parent environment. Capabilities are
   RPC'd back in, scoped to your userId.
   ([Execute docs](https://github.com/kody-hq/kody/blob/main/docs/use/execute.md))
-- **Secrets never enter prompts.** They're encrypted server-side with AES-GCM
-  and used in code through `credential(key)`. The real value is resolved only at
-  platform use sites (the fetch gateway for requests, signing for JWTs), and
-  requests go only to hosts you explicitly approved. Deny-by-default, per
-  secret. Your assistant uses your GitHub token without ever reading it, and the
-  token never appears in chat or context.
+- **Scoped clients for credentials.** The [Credentials guide](/docs/credentials)
+  explains how package code uses `credential(key)`, including host approval and
+  the limits of echo redaction.
 - **Per-user isolation everywhere.** Every read and write path is scoped by
   userId, and your scheduler and storage run in your own Durable Objects.
 

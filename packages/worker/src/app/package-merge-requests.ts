@@ -1,3 +1,8 @@
+/**
+ * Package merge request operations for the website and MCP. Start with the
+ * public open, list, review, and merge functions; the migration and history
+ * helpers serve platform-managed changes.
+ */
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {

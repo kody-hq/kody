@@ -2,12 +2,11 @@
  * Shareable desktop install entry point helpers.
  *
  * Canonical downloads live on `kody-hq/kody-desktop` releases. `/download` is an
- * unlisted page that recommends the visitor's build; `/download?platform=&arch=`
- * redirects to that installer asset on the latest release. The latest tag comes from the
- * releases page redirect rather than the GitHub REST API, whose unauthenticated
- * limit of 60 requests an hour per IP is exhausted on shared Worker egress.
- * The release publisher only publishes releases that carry every platform's
- * installer, so the tag alone names a real asset.
+ * unlisted page that recommends a build. With valid platform and architecture
+ * overrides, it redirects to a tag-specific installer; if the tag lookup fails
+ * or `page=1` is set, it redirects to the latest release page instead.
+ * The GitHub release redirect provides the version. Installer names follow
+ * the platform naming convention, without an asset-list lookup.
  */
 
 export const desktopReleasesLatestUrl =
@@ -30,14 +29,14 @@ export type DesktopInstallerAsset = {
 }
 
 /**
- * Tag-specific asset URLs stay valid after a newer release becomes latest, so
- * a cached `/download` Location cannot 404 when the feed moves forward.
+ * Pin the redirect to the release that supplied the installer version rather
+ * than resolving it against whichever release is latest when followed.
  */
 export function desktopAssetDownloadUrl(asset: DesktopInstallerAsset): string {
 	return `${desktopReleaseDownloadBase}/v${asset.version}/${asset.assetName}`
 }
 
-/** Both query overrides name a build: `/download` redirects straight to it. */
+/** A direct-download target requires both overrides to be valid. */
 export function explicitDesktopDownloadTarget(input: {
 	platform?: string | null
 	arch?: string | null
@@ -81,8 +80,8 @@ export function desktopArchFromClientHints(values: {
 }
 
 /**
- * Every Mac User-Agent says "Intel", and Macs sold since 2020 are Apple
- * Silicon, so an unhinted Mac gets arm64 with an Intel link beside it.
+ * The generic "Intel Mac OS X" User-Agent text is not an architecture hint.
+ * Default to Apple Silicon on Mac and x64 elsewhere.
  */
 export function defaultDesktopArch(platform: DesktopPlatform): DesktopArch {
 	return platform === 'mac' ? 'arm64' : 'x64'
@@ -233,6 +232,6 @@ function detectArch(userAgent: string | null | undefined): DesktopArch | null {
 		/\bx64\b/.test(ua)
 	)
 		return 'x64'
-	// "Intel Mac OS X" is frozen in every Mac agent, so it is not a token.
+	// The generic "Intel Mac OS X" text is not a reliable architecture token.
 	return null
 }

@@ -941,19 +941,27 @@ permission to suspend an account.
 
 ## `d1.replica_reads.alert` (admins)
 
+Use this topic to page operators when D1 replica reads trigger too many primary
+retries or document failures. The
+[alert lane](../../packages/worker/src/d1-replica-read-alert.ts) checks the last
+15 minutes every 5 minutes and dispatches to admin packages, with
+`FIRST_PARTY_ORG_IDS` as additional recipients.
+
+### Telemetry
+
 Every request that reads a D1 replica session writes one point to the
 `D1_REPLICA_READ_EVENTS` Analytics Engine dataset
-(`kody_d1_replica_read_events`): whether it ran again on the primary (after a
-write or a failed replica read), whether the final response was a 5xx, whether a
-document route failed, and the Cloudflare colo. A point that retried also names
-its call site (method and route with owner and package names replaced, such as
-`GET /@:owner/-/billing` or `GET /_serverFn/b45a311a9b99`) and its cause (the
-write's verb and table, such as `UPDATE orgs`, or the replica error's first
-sentence, such as `Network connection lost`). The `d1_replica_read_alert` lane
-runs every 5 minutes over the last 15 minutes and emits `d1.replica_reads.alert`
-when any threshold trips. The
-[lane](../../packages/worker/src/d1-replica-read-alert.ts) uses the admin
-dispatcher with `FIRST_PARTY_ORG_IDS` as additional recipients.
+(`kody_d1_replica_read_events`). The
+[point builder](../../packages/worker/src/d1-replica-read-events.ts) records
+whether it ran again on the primary (after a write or a failed replica read),
+whether the final response was a 5xx, whether a document route failed, and the
+Cloudflare colo. A point that retried also names its call site (method and route
+with owner and package names replaced, such as `GET /@:owner/-/billing` or
+`GET /_serverFn/b45a311a9b99`) and its cause (the write's verb and table, such
+as `UPDATE orgs`, or the replica error's first sentence, such as
+`Network connection lost`).
+
+### Thresholds and cooldown
 
 | Trigger         | Threshold                                                  | Why                                                                             |
 | --------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------- |
@@ -972,6 +980,8 @@ burst).
 A sustained spike keeps one `incident_key` (`d1-replica-alert-<UTC date>-<hour>`
 of the first breach) until 30 quiet minutes pass, and re-sends at most once per
 60-minute KV cooldown. A failed dispatch does not start the cooldown.
+
+### Event payload
 
 ```ts
 type D1ReplicaReadAlertEvent = {

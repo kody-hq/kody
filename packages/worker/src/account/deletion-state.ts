@@ -753,16 +753,9 @@ export async function withAccountWriteLease<T>(input: {
 }
 
 /**
- * Write lease shared by every write hop of one execution-context run, the
- * way a cloud execute holds one lease for its whole request. A hop extends
- * the run's lease in one UserMeter call instead of checking D1, acquiring,
- * and releasing its own; run access checks the D1 deletion gate on every
- * hop. Once a deletion starts the UserMeter refuses the run lease, and the
- * hop falls back to {@link withAccountWriteLease}, which refuses the write.
- * A hop that is already writing keeps renewing until it finishes. When the
- * run ends, {@link endRunAccountWriteLease} shortens the lease to
- * `endedRunWriteLeaseGraceMs`; otherwise it lapses `writeLeaseTtlMs` after
- * the run's last write hop.
+ * Reuse one account write lease across an execution-context run's write hops.
+ * If the meter refuses it, use the normal {@link withAccountWriteLease} gate.
+ * See {@link endRunAccountWriteLease} for how the shared lease drains.
  */
 export async function withRunAccountWriteLease<T>(input: {
 	db: D1Database

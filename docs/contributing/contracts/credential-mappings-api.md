@@ -351,8 +351,11 @@ export type PackageTriggerInstanceView = {
 		id: string
 		state: 'on' | 'paused' | 'off'
 		enabledByYou: boolean
+		emailSender?: (CredentialProposalSender & { narrowable: boolean }) | null
 	}
 	canEdit: boolean
+	endpointId?: string | null
+	instanceLabel?: string | null
 	mappings: Array<{
 		needKey: string
 		override: StoredCredentialMapping | null
@@ -362,9 +365,9 @@ export type PackageTriggerInstanceView = {
 
 export type PackageTriggerView = {
 	trigger: CredentialTriggerRef
-	/** Webhook endpoint id, job id, or package id; null for an unminted webhook. */
+	/** First minted webhook endpoint id, job id, or package id; null for an unminted webhook. */
 	instanceId: string | null
-	/** The viewer's primary enablement, or the webhook's single enabler. */
+	/** Selected enablement for the trigger card; use instances for per-copy data. */
 	enablement: {
 		id: string
 		state: 'on' | 'paused' | 'off'
@@ -377,14 +380,14 @@ export type PackageTriggerView = {
 		override: StoredCredentialMapping | null
 		effective: EffectiveCredentialMapping
 	}>
-	/** Every live enablement the viewer holds (or one read-only webhook entry). */
+	/** The viewer's rows, including any off rows returned by the query, or one read-only webhook row. */
 	instances: Array<PackageTriggerInstanceView>
 	/**
-	 * The viewer may turn on another copy with its own credential mapping
-	 * (cron and non-email subscriptions). Webhooks stay one URL / one live
-	 * enablement.
+	 * The UI can offer another copy of a cron or non-email subscription,
+	 * or mint another webhook URL when the card is editable and already has one.
 	 */
 	canAddInstance: boolean
+	hasApprovedOffEnablement?: boolean
 }
 
 export type PackageCredentialsView = {
@@ -398,13 +401,27 @@ export type PackageCredentialsView = {
 	incomplete: Array<{
 		needKey: string
 		where:
-			{ type: 'default' } | { type: 'trigger'; trigger: CredentialTriggerRef }
+			| { type: 'default' }
+			| {
+					type: 'trigger'
+					trigger: CredentialTriggerRef
+					enablementId?: string
+			  }
 		status: 'unbound' | 'ambiguous' | 'unusable'
 		/** Unbound only: credentials of the right kind with no provider that a pick could link. */
 		possibleMatches?: Array<CredentialRef>
 	}>
 }
 ```
+
+The
+[view builder](../../../packages/worker/src/credentials/package-credential-mappings.ts)
+groups minted webhook URLs under their declared trigger name. Read the
+`endpointId`, `instanceLabel`, and credential mappings from the instance row
+when displaying a particular URL. Inbound email rows use `emailSender` instead
+and add new sender rules through Approve, not `canAddInstance`. A webhook's
+`hasApprovedOffEnablement` indicates that an off row has an approval on record;
+it does not report whether the current settings still match.
 
 `POST { changes?: Array<CredentialMappingChange>, enablements?: Array<{ trigger, state: 'on'|'off', enablementId?, createInstance? }> }`
 applies edits made directly on the website (a person editing a tab) and/or turns

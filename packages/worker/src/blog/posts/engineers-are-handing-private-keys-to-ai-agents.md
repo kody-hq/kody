@@ -16,6 +16,10 @@ If an AI agent can read a key, assume the key can leak. Not because agents are
 malicious, but because a model will repeat what's in its context when the right
 text asks it to.
 
+The fix is to keep the key out of the agent's workspace. Start with the
+[credential flow](#how-the-key-stays-out-of-the-model) or skip to
+[what to change first](#a-practical-first-step).
+
 Ask an engineer on your team to show you how their AI agent talks to GitHub,
 Stripe, or your cloud provider. Odds are good you'll find a key sitting in one
 of these places:
@@ -115,9 +119,7 @@ The agent does the thinking. Kody holds the keys and does the network calls.
 
 ## How the key stays out of the model
 
-In Kody, a credential's value never enters package code, the agent's context,
-logs, or tool output. Code asks for a scoped client, and Kody fills in the value
-at the network boundary:
+In Kody, code asks for a scoped client instead of asking for the key itself:
 
 ```ts
 import { credential } from 'kody:runtime'
@@ -126,23 +128,12 @@ const github = await credential('github')
 const response = await github.fetch('https://api.github.com/user/repos')
 ```
 
-The agent writes `credential('github')`. That is what shows up in the code, the
-logs, and the results. The real value is added by Kody's fetch gateway only when
-the request leaves, and only if:
-
-- the request is HTTPS, and
-- the host is one you approved for that specific credential.
-
-Host approval is deny by default. A credential with no approved hosts sends
-nowhere. So if an injected instruction convinces the agent to send the `github`
-credential to some other server, the request is refused with an error naming the
-credential and host. The value never goes out. And if an approved service echoes
-the value back in a response, the gateway replaces it with `[REDACTED SECRET]`
-before your code reads it.
-
-There's also no capability that returns a secret's value. Listing credentials
-gives the agent names, descriptions, and approved hosts. Never values. There's
-nothing to ask for.
+The
+[scoped-client contract test](https://github.com/kody-hq/kody/blob/main/packages/worker/src/credentials/credential-client.node.test.ts)
+checks that opening the client returns a handle rather than the value, and that
+the gateway refuses to apply the key to HTTP or to an unapproved host. See the
+[Credentials guide](/docs/credentials) for host approval and the limits of
+redacting values echoed by an approved service.
 
 ## Where the value comes from instead
 

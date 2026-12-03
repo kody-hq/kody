@@ -1,17 +1,7 @@
 /**
- * What a person approved when an approval-gated enablement turned on: a
- * webhook URL or an inbound-email sender rule. enablementEnable turns an off
- * row back on without a new approval only while the current state still
- * matches, and otherwise says what changed.
- *
- * `package` is pinned at approval: the package version's capabilities,
- * credential needs, machine needs, and trigger declaration. `live` is what the
- * enablement ran with: the minted URL, apply destinations, sender, and
- * credential picks (recorded at Approve and on each mapping write). When the
- * enabler turns a live enablement off, the URL, destinations, and sender are
- * refreshed, since changes made while it ran were already allowed then.
- * Credential picks are not: they depend on what the caller's credential can
- * Use, so they stay as approved.
+ * Approval snapshots for webhook URLs and inbound-email sender rules.
+ * `enablementEnable` compares the saved snapshot with current state; see
+ * {@link describeApprovalChanges} for what requires a fresh approval.
  */
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { isInboundEmailApprovalTopic } from '#universal/credential-contracts.ts'
@@ -49,7 +39,9 @@ type ApprovalLive = {
 
 export type EnablementApprovalSnapshot = {
 	v: 1
+	/** Package requirements pinned at approval. */
 	package: ApprovalPackage
+	/** URL, destinations, and sender refresh on disable; picks update on approval or mapping writes. */
 	live: ApprovalLive
 }
 
