@@ -1,5 +1,6 @@
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import {
+	personalOrgId,
 	personIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
@@ -10,8 +11,9 @@ import {
 	packageResource,
 	type EffectivePermissions,
 } from '#worker/authorization/authorize.ts'
-import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { isFeatureEnabled } from '#worker/feature-flags/service.ts'
+import { personalOrgIdSql } from '#worker/orgs/personal-org-sql.ts'
+import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import type { PackageEventsDispatchQueueMessage } from '#worker/package-events/dispatch-queue-producer.ts'
 import { listPackageEmittedEvents } from '#worker/package-registry/manifest.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
@@ -43,18 +45,19 @@ export type McpEventFanOutResult = {
 	denied: number
 }
 
-async function isMcpEventsExtensionEnabledForUser(input: {
+async function getMcpEventPersonalOrgSubscriber(input: {
 	db: D1Database
-	userId: OwnerId
-}): Promise<boolean> {
-	const row = await input.db
+	orgId: OwnerId
+}) {
+	return await input.db
 		.prepare(
-			`SELECT id FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
+			`SELECT u.id, u.stable_user_id FROM users u
+			   WHERE ${personalOrgIdSql} = ?
+			     AND u.deleting_at IS NULL
+			     AND u.suspended_at IS NULL${andLiveDeletedAtSql('u')}`,
 		)
-		.bind(input.userId)
-		.first<{ id: number }>()
-	if (!row) return false
-	return await isFeatureEnabled(input.db, mcpEventsExtensionFlagKey, row.id)
+		.bind(input.orgId)
+		.first<{ id: number; stable_user_id: string }>()
 }
 
 /**
@@ -148,11 +151,26 @@ export async function fanOutPackageEventToMcpSubscriptions(input: {
 
 	const db = input.env.APP_DB
 	const now = input.now ?? new Date()
+	// The event is queued under the package's org ID. MCP subscriptions are
+	// keyed by a person ID; those IDs are different for newer personal orgs.
+	// Team orgs have no personal subscriber, so never fan out to a member just
+	// because their old person ID matches a converted org.
+	const subscriber = await getMcpEventPersonalOrgSubscriber({
+		db,
+		orgId: message.userId,
+	})
+	if (!subscriber) {
+		result.status = 'no_subscriptions'
+		return result
+	}
+	const subscriberPersonId = personIdFromStored(subscriber.stable_user_id)
+	const subscriptionUserId = personalOrgId(subscriberPersonId)
+
 	// Read-only on the hot path: expired rows are filtered here and pruned by
 	// events/subscribe, which keeps each principal's row count bounded.
 	const subscriptions = await listDeliverableMcpEventSubscriptions({
 		db,
-		userId: message.userId,
+		userId: subscriptionUserId,
 		eventName: message.topic,
 		now,
 	})
@@ -161,9 +179,7 @@ export async function fanOutPackageEventToMcpSubscriptions(input: {
 		return result
 	}
 
-	if (
-		!(await isMcpEventsExtensionEnabledForUser({ db, userId: message.userId }))
-	) {
+	if (!(await isFeatureEnabled(db, mcpEventsExtensionFlagKey, subscriber.id))) {
 		result.status = 'skipped_flag_off'
 		return result
 	}
@@ -176,7 +192,10 @@ export async function fanOutPackageEventToMcpSubscriptions(input: {
 			pending = computeEffectivePermissions({
 				env: input.env,
 				request: deriveRequestContext({
-					user: { userId: personIdFromStored(message.userId as string) },
+					user: {
+						userId: subscriberPersonId,
+						personalOrgId: message.userId,
+					},
 					source: { kind: 'mcp-oauth' },
 					profileId,
 				}),
@@ -236,7 +255,7 @@ export async function fanOutPackageEventToMcpSubscriptions(input: {
 				const secrets = await readMcpEventSubscriptionSigningSecrets({
 					db,
 					env: input.env,
-					userId: message.userId,
+					userId: subscriptionUserId,
 					id: subscription.id,
 					now,
 				})
@@ -249,7 +268,7 @@ export async function fanOutPackageEventToMcpSubscriptions(input: {
 				})
 				await recordMcpEventDeliveryOutcome({
 					db,
-					userId: message.userId,
+					userId: subscriptionUserId,
 					id: subscription.id,
 					now: new Date(),
 					outcome: delivery.ok
