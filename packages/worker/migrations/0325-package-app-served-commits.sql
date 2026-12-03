@@ -10,6 +10,13 @@ CREATE TABLE package_app_served_commits (
 CREATE INDEX package_app_served_commits_recency
 	ON package_app_served_commits (package_id, served_at);
 
+CREATE TRIGGER package_app_clear_served_commits_on_owner_change
+AFTER UPDATE OF user_id ON saved_packages
+WHEN OLD.user_id != NEW.user_id
+BEGIN
+	DELETE FROM package_app_served_commits WHERE package_id = NEW.id;
+END;
+
 CREATE TRIGGER package_app_served_commits_prune
 AFTER INSERT ON package_app_served_commits
 BEGIN

@@ -108,3 +108,14 @@ test('keeps only twenty history rows and returns the five newest distinct previo
 	).toMatchObject({ count: 20 })
 	await expect(app.list('25')).resolves.toEqual(['24', '23', '22', '21', '20'])
 })
+
+test('changing the owner clears the package history', async () => {
+	const app = fixture('old')
+	await expect(app.list('current')).resolves.toEqual(['old'])
+	app.sqlite.exec("UPDATE saved_packages SET user_id = 'destination'")
+	expect(
+		app.sqlite
+			.prepare('SELECT COUNT(*) AS count FROM package_app_served_commits')
+			.get(),
+	).toMatchObject({ count: 0 })
+})
