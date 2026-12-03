@@ -1295,6 +1295,21 @@ test('approved internet-visible immutable assets stay public only for signed-out
 			'public/ordinary.css': 'body {}',
 		},
 	})
+	const heldCommit = 'commit-cost-public-held'
+	await writePublishedSourceSnapshot({
+		env,
+		source: { ...source, published_commit: heldCommit },
+		files: {
+			'package.json': content,
+			'public/chunks/fixture.123.js': 'export default "held"',
+			'public/chunks/fixture.124.js': 'export default "held only"',
+		},
+	})
+	await env.APP_DB.prepare(
+		'UPDATE entity_sources SET published_commit = ?, held_commit = ? WHERE id = ?',
+	)
+		.bind(heldCommit, heldCommit, source.id)
+		.run()
 	const previousCommit = 'commit-cost-public-previous'
 	await writePublishedSourceSnapshot({
 		env,
@@ -1332,6 +1347,21 @@ test('approved internet-visible immutable assets stay public only for signed-out
 		'private, max-age=31536000, immutable',
 	)
 	expect(signedIn.headers.get('Vary')).toContain('Cookie')
+	const ownerHeaders = {
+		Cookie: await packageAppSessionCookieFor('owner', publicApp.slug),
+	}
+	const owner = await workerFetch(url, { headers: ownerHeaders })
+	expect(owner.status).toBe(200)
+	expect(owner.headers.get('Cache-Control')).toBe(
+		'private, max-age=31536000, immutable',
+	)
+	expect(owner.headers.get('Vary')).toContain('Cookie')
+	await expect(owner.text()).resolves.toBe('export default "immutable"')
+	const heldOnly = await workerFetch(`${base}/chunks/fixture.124.js`, {
+		headers: ownerHeaders,
+	})
+	expect(heldOnly.status).toBe(404)
+	expect(heldOnly.headers.get('Cache-Control')).toBe('no-store')
 	const ordinary = await workerFetch(`${base}/ordinary.css`)
 	expect(ordinary.status).toBe(200)
 	expect(ordinary.headers.get('Cache-Control')).toBe('private, max-age=300')

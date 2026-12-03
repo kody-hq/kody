@@ -1283,13 +1283,13 @@ async function servePackageAppRequestWithId(input: {
 	const anonymousCommit = visitor
 		? null
 		: (input.approvedPublishedCommit ?? null)
-	const loadSourceFiles = async (commit = anonymousCommit) => {
+	const loadSourceFiles = async () => {
 		const packageSource = await loadServingPackageSourceBySourceId({
 			env,
 			baseUrl,
 			userId: owner.userId,
 			sourceId: savedPackage.sourceId,
-			commit,
+			commit: anonymousCommit,
 		})
 		return packageSource.files
 	}

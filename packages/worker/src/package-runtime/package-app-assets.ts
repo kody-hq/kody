@@ -391,7 +391,7 @@ export async function servePackageAppAssetRequest(input: {
 	userId: string
 	manifest: AuthoredPackageJson
 	savedPackage: PackageAppAssetSavedPackage
-	loadSourceFiles: (commit?: string | null) => Promise<Record<string, string>>
+	loadSourceFiles: () => Promise<Record<string, string>>
 	loadSourceAtCommit: (commit: string) => Promise<LoadedPackageSource>
 	publicImmutableAssets: boolean
 	relativePath: string
@@ -488,7 +488,7 @@ export async function servePackageAppAssetRequest(input: {
 	const publicAsset =
 		immutable && input.publicImmutableAssets && publishedCommit !== null
 	const serve = async () => {
-		const sourceFiles = await input.loadSourceFiles(publishedCommit)
+		const sourceFiles = await input.loadSourceFiles()
 		const currentContent = sourceFiles[sourcePath]
 		let asset =
 			currentContent == null
