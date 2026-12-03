@@ -51,6 +51,12 @@ and appends each decoded name and value without separators after a stable
 value order. Other content types return 401 with the logged reason
 `unsupported_content_type`. JSON/`bodySHA256` verification is deferred.
 
+Without separators, the signature does not authenticate field boundaries:
+someone with a captured delivery can shift characters between a field's name and
+value without changing the signed string. Handlers must validate expected field
+names and values. Ingress still requires the secret URL and a valid HMAC; the
+signing key is needed to create a new signature, not to reuse a captured one.
+
 Replay protection is **opt-in**: `body` and `url.form-sorted` do not bind a
 timestamp or delivery id, so a captured signed payload can be replayed until the
 URL secret is rotated.

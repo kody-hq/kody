@@ -719,6 +719,13 @@ delivery log). JSON verification using a `bodySHA256` query parameter is
 deferred. Form-signed webhooks receive the request; `inputMode: "params"` is not
 allowed because it requires a JSON body.
 
+The signature does not prove field boundaries. With no separators, someone who
+captures a signed delivery can shift characters between a field's name and value
+without changing the signed string. Validate expected field names and values in
+your handler. Keep the ingress URL and HMAC signing key secret: delivery still
+requires the secret URL and a valid HMAC, but a captured signature can be reused
+without knowing the signing key.
+
 For example, for Twilio form deliveries, save the auth token as a Key and use:
 
 ```json
