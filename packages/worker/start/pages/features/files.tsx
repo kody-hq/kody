@@ -6,6 +6,7 @@ import { FeatureCtaActions, FeatureCtaLink } from './feature-cta.tsx'
 import { FeatureAvailability } from './feature-example.tsx'
 import { FilesHero, type FilesHeroAgent } from './files-hero.tsx'
 
+/** Render the Files marketing page with the selected agents in its scripted demo. */
 export function FilesFeature(props: { agents: ReadonlyArray<FilesHeroAgent> }) {
 	return (
 		<div className="study files">

@@ -1928,6 +1928,7 @@ export async function writeStorageWithinEntitlement<T>(input: {
 	)
 }
 
+/** Run one SQL batch; apply the storage-byte entitlement if it contains metered SQL. */
 export async function writeStorageSqlBatchWithinEntitlement(
 	input: Pick<
 		Parameters<

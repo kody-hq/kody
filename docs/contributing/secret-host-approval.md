@@ -59,13 +59,21 @@ can be set up in one step:
 credential, the requested parts, the hosts, and the "host may store this"
 warning; one click approves both, and nothing changes on decline.
 
-Every generated approval link starts from `buildConnectSecretsUrl` in
-`packages/worker/src/mcp/secrets/host-approval.ts`, which puts the org that owns
-the credential in the path: `/@<org-slug>/-/connect/secrets`. The page reads and
-writes only that org and 404s for orgs the viewer is not a member of. When the
-named secrets are missing there but saved in another org the viewer can approve
-in, the page links to that org's path instead of only saying they were not
-found.
+The org in `/@<org-slug>/-/connect/secrets` selects the approval workspace. See
+[legacy approval links](#legacy-approval-links) for links without an org.
+
+[`buildConnectSecretsUrl`](../../packages/worker/src/mcp/secrets/host-approval.ts)
+puts the credential's org in the path when an org slug is supplied. The
+[connection scope checks](../../packages/worker/start/server/connect-org-scope.node.test.ts)
+reject unknown orgs and orgs the viewer can access only through a grant.
+[`ConnectSecretsOrg`](../../packages/worker/start/pages/connect-secrets-org.tsx)
+shows the selected org and offers links to other matching orgs when names are
+missing. The
+[approval tests](../../packages/worker/src/app/account-secrets-approval-write.node.test.ts)
+cover both the Write check for suggestions and refusal of an entire bulk
+approval if any credential lacks Write.
+
+### Legacy approval links
 
 Old `/connect/secrets` links (no org in the path) redirect: `org=<slug>` goes to
 that org's path; otherwise Kody looks for the named user secrets across the

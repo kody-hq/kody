@@ -1,6 +1,7 @@
 /**
- * Git pkt-line helpers for smart HTTP advertisements.
- * isomorphic-git keeps pkt-line internals private; keep a small local encoder.
+ * Git smart HTTP pkt-line framing for advertisements, fetch negotiation, and
+ * push command reports. The receive-pack parser reads the command prefix, not
+ * the following packfile.
  */
 
 const flushPkt = '0000'

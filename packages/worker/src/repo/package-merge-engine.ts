@@ -147,6 +147,7 @@ async function refOid(input: { remote: string; token: string; ref: string }) {
 	return refs.find((entry) => entry.ref === input.ref)?.oid ?? null
 }
 
+/** Stage, validate, and publish a package merge candidate against the reviewed refs. */
 export async function runPackageMergeEngine(input: {
 	env: Env
 	request: PackageMergeEngineInput

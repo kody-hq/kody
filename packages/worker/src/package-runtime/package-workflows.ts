@@ -159,7 +159,7 @@ type WorkflowCreateBaseInput = {
 	params?: PackageWorkflowParams
 	/**
 	 * The step is safe to run again from the start after it made an external
-	 * write. Default false: a step that fails after a write fails the run
+	 * write. Default false: a step that fails after a recorded write fails the run
 	 * (`failed_after_side_effect`) instead of retrying.
 	 */
 	safeToRepeat?: boolean
@@ -2556,10 +2556,9 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 	}
 
 	/**
-	 * A step that made an external write must not run again from the start:
-	 * the error becomes terminal (`failed_after_side_effect`), the run record
-	 * says so, and an `ops.alert` card is filed. `safeToRepeat` keeps the
-	 * normal retry for steps whose writes are safe to send again.
+	 * Recorded external writes turn the step error terminal
+	 * (`failed_after_side_effect`) and trigger an `ops.alert` attempt.
+	 * `safeToRepeat` keeps normal retries for steps safe to run again.
 	 */
 	private async stopRetryAfterSideEffect(input: {
 		payload: DynamicCallableWorkflowPayload

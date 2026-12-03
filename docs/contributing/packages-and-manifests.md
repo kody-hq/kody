@@ -663,12 +663,12 @@ Package source is edited and published through repo-backed flows.
 ## External Artifacts pushes
 
 Saved package source repos are real Cloudflare Artifacts git repositories.
-`packageGetGitRemote` mints a short-lived Artifacts token for the canonical
-source repo (defaults to **write** when you have write access, otherwise
-**read**; explicit `scope` is honored) and returns a plain remote URL,
-`git_author` (the signed-in Kody account), and setup commands that use
-`http.extraHeader` for secret-bearing credentials and set local git `user.email`
-/ `user.name` from that account identity. Pushing with a read remote fails with:
+`packageGetGitRemote` mints a short-lived Kody credential for the package Git
+proxy (defaults to **write** when you have write access, otherwise **read**;
+explicit `scope` is honored) and returns a plain remote URL, `git_author` (the
+signed-in Kody account), and setup commands that use `http.extraHeader` for
+secret-bearing credentials and set local git `user.email` / `user.name` from
+that account identity. Pushing with a read remote fails with:
 `this remote is read-only; request scope: 'write'`.
 
 After a direct `git push`, `packagePublishExternalPush` resolves the package's
@@ -698,6 +698,13 @@ unless the caller passes `allow_force: true`. When `saved_packages.locked_at` is
 set, checks still run and the result is `locked` with an approval URL;
 `published_commit` does not move until the owner promotes that commit on the
 website.
+
+Cloud rebuilds and offloaded uploads use different paths through the
+[isolated artifact runner](../../packages/worker/src/repo/isolated-artifact-rebuild.ts).
+A cloud rebuild bundles up to four targets per disposable RepoSession isolate
+from staged source. An offloaded publish reads, verifies, links, and persists up
+to eight distinct builds per isolate without bundling them again. See
+[Publish packages too big for Kody cloud](../guides/publish-large-packages.md#what-runs-where).
 
 When publish succeeds, `packagePublishExternalPush` decorates the response with
 `static_dependents`, a bounded summary of direct saved packages whose published

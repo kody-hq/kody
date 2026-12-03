@@ -222,7 +222,10 @@ export async function ensurePageQuery<TData, TKey extends QueryKey>(
 	return client.ensureQueryData({ ...options, revalidateIfStale: true })
 }
 
-/** Return a head fallback and, when present, its Query key instead of the page payload. */
+/**
+ * Load the main page and return its document-head fallback and key, if present.
+ * Optional section reads run in parallel and wait only up to the render budget.
+ */
 export async function loadPageQuery<
 	TData extends object,
 	TKey extends QueryKey,

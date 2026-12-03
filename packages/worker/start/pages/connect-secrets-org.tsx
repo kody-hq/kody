@@ -49,10 +49,8 @@ export function connectSecretsCredentialsHref(data: AccountSecretsLoaderData) {
 }
 
 /**
- * Which org a `/@{slug}/-/connect/secrets` approval reads and writes. The path
- * names the org, so the chooser stays disabled and says why. When the named
- * secrets live in another org the viewer can approve in, the page says so and
- * links there.
+ * Show the org selected by the approval path and link to any suggested orgs.
+ * Suggestions come from the loader; this component does not change scope.
  */
 export function ConnectSecretsOrg(props: {
 	data: AccountSecretsLoaderData

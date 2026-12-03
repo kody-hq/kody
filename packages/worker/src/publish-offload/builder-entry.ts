@@ -1,12 +1,10 @@
 /**
- * Publish offload builder: the worker's own artifact builders (the same
- * `@cloudflare/worker-bundler` and its esbuild.wasm, the same the cloud rebuild uses),
- * bundled into the Kody CLI as `dist/publish-builder.js` so a CLI or
- * execution-context build produces the bytes a server rebuild would.
+ * Build publish targets in CLI or execution-context workerd using the cloud
+ * artifact bundler. The upload keeps linked package imports as placeholders;
+ * Kody resolves them when it commits the upload.
  *
- * There is no D1 or KV off the worker, and none is needed: other Kody
- * packages stay `.__kody_linked__/…` imports (6C) that Kody fills in from
- * the registry when it commits the upload.
+ * The CLI bundles this as `dist/publish-builder.js`. It needs no registry
+ * bindings and can emit server Wasm modules for Kody to validate on upload.
  */
 import { buildPublishedPackageArtifactTargetBundle } from '#worker/package-runtime/published-bundle-artifact-persist.ts'
 import { collectPublishedPackageArtifactTargets } from '#worker/package-runtime/package-artifact-targets.ts'

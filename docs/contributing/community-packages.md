@@ -84,11 +84,13 @@ Worker handles it before the anonymous HTML edge cache and Start. Flow:
    `Location` / `WWW-Authenticate` / `Set-Cookie` so the Artifacts host and
    credentials never reach the client.
 5. Anonymous `git-receive-pack` / `?service=git-receive-pack` → `401`
-   (credential challenge). Authenticated callers with `package:write` may push
-   (live HEAD only; no auto-publish). See
-   [auth-setup-git](../guides/auth-setup-git.md).
+   (credential challenge). For authenticated package writes, the proxy reads the
+   [pkt-line command prefix](../../packages/worker/src/repo/git-pkt-line.ts)
+   before forwarding the pack and returns a Git report-status rejection for
+   refused refs. See
+   [Git push semantics](../guides/auth-setup-git.md#push-semantics).
 
-Owner Artifacts remotes remain `packageGetGitRemote` (signed-in). See
+Signed-in owners can use `packageGetGitRemote` to set up Git access. See
 [Public packages (usage)](../use/community-packages.md#clone-a-public-package-read-only-git).
 
 Profile activity reads stored `community_activity_events` plus public forks from

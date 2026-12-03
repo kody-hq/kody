@@ -18,6 +18,12 @@ reusable server-state caches.
 
 ## Reads and navigation
 
+Use `createPageQuery` for shared query options and `loadPageQuery` in route
+loaders. See [navigation freshness](#navigation-freshness) for cache policy and
+[page sections](#page-sections) for rendering slow reads.
+
+### Navigation freshness
+
 [`createPageQuery`](../../packages/worker/start/page-query.ts) builds shared
 query options for loaders and mounted components. Keys contain the actor,
 resource, and normalized resource inputs, including organization and filters
@@ -58,7 +64,16 @@ checks identity before refreshing private data. Query options declare
 without a registry of page or domain names. This avoids returning a new
 account's data into a previous account's mounted document.
 
-### Workspace Overview
+### Page sections
+
+[`loadPageQuery`](../../packages/worker/start/page-query.ts) waits for the main
+page read. It starts optional section reads alongside it and waits up to the
+render budget for them (1 second for app pages, 300 ms for marketing pages).
+Pending section reads can finish during Query hydration. The loader returns
+document-head metadata and its Query key when the payload supplies a head, not
+the page payload itself.
+
+#### Workspace Overview
 
 The
 [Overview route](../../packages/worker/start/routes/_app.@{$orgSlug}_.-.overview.tsx)
@@ -79,6 +94,14 @@ access notice instead of the run history. The
 checks `billing:read` after the workspace role check. The awaited overview read
 also supplies the permission flag; the billing section is omitted when access is
 denied and shows its empty state if no billing summary is available.
+
+### Files feature page
+
+The
+[Files marketing route](../../packages/worker/start/routes/features_.files.tsx)
+uses a page query to select and retain the demo's agent identities for the
+visit. [`FilesFeature`](../../packages/worker/start/pages/features/files.tsx)
+passes them to a scripted collaboration demo, not a live Files workspace.
 
 ## Writes
 

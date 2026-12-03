@@ -2241,6 +2241,13 @@ compiled.
 
 ## Static asset caching and rollbacks
 
+Use `assets.immutable` for content-hashed assets whose filenames change with
+their bytes. See
+[cache headers and edge caching](#cache-headers-and-edge-caching) or
+[serving history and rollbacks](#serving-history-and-rollbacks) for details.
+
+### Cache headers and edge caching
+
 Immutable caching requires explicit opt-in via `assets.immutable`. Each entry is
 a directory prefix relative to the assets directory, not a glob. List only
 directories whose filenames change whenever their bytes change, such as Vite's
@@ -2248,11 +2255,16 @@ default hashed build output under `assets/`. Kody does not inspect filenames for
 hashes or special-case build tools. Other files keep the five-minute private
 cache.
 
-Opted-in files get a one-year immutable cache header. It is public (with no
-`Vary: Cookie`) only for anonymous requests to an internet-visible app serving a
-commit approved for public visitors. Those anonymous GETs are also eligible for
-Cloudflare Cache API caching for files from the selected commit. Signed-in
-visitors and non-internet-visible apps receive private immutable responses.
+Opted-in files from a published commit get a one-year immutable cache header.
+The [app server](../../packages/worker/src/package-runtime/package-app-serve.ts)
+marks it public only for anonymous asset requests to an internet-visible app
+serving a commit approved for public visitors. Signed-in visitors and
+non-internet-visible apps receive private immutable responses. The
+[edge cache](../../packages/worker/src/package-runtime/package-app-immutable-asset-cache.ts)
+stores full anonymous GET responses from the selected commit, bypasses range and
+ETag-conditional requests, and matches entries to the current serving version.
+
+### Serving history and rollbacks
 
 If the selected commit lacks a file under an immutable prefix, Kody checks up to
 five previously served commits, newest first. Public visitors can only look back
