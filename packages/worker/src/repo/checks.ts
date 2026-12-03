@@ -2628,47 +2628,18 @@ export async function runRepoChecks(input: {
 			return null
 		}
 
-		const cheapBundleCheckResult = async (): Promise<{
-			ok: boolean
-			message: string
-		}> => {
-			if (missingBundleTargets.length > 0) {
-				return {
-					ok: false,
-					message: formatBundleCheckMessage({
-						missingEntryPoints: missingBundleTargets,
-						targetCount: bundleTargets.length,
-					}),
-				}
-			}
-			if (
+		const cheapBundleCheckResult = () => ({
+			ok: missingBundleTargets.length === 0,
+			message:
 				input.deferBundleCheckToRebuild === true &&
+				missingBundleTargets.length === 0 &&
 				bundleTargets.length > 0
-			) {
-				// Rebuild runs after the tip moves, so refuse imports esbuild
-				// could never resolve before promotion.
-				// `.wasm` imports pass the gate in runBundlePhase; the rebuild's
-				// Wasm plugin validates their bytes.
-				const { unresolved } = await getUnbundleableImports()
-				if (unresolved.length > 0) {
-					return {
-						ok: false,
-						message: formatUnresolvedRelativeImportsMessage(unresolved),
-					}
-				}
-				return {
-					ok: true,
-					message: deferredBundleCheckMessage,
-				}
-			}
-			return {
-				ok: true,
-				message: formatBundleCheckMessage({
-					missingEntryPoints: missingBundleTargets,
-					targetCount: bundleTargets.length,
-				}),
-			}
-		}
+					? deferredBundleCheckMessage
+					: formatBundleCheckMessage({
+							missingEntryPoints: missingBundleTargets,
+							targetCount: bundleTargets.length,
+						}),
+		})
 
 		const runBundlePhase = async (): Promise<{
 			ok: boolean
@@ -2677,17 +2648,23 @@ export async function runRepoChecks(input: {
 		}> => {
 			const wasmGate = await wasmImportsGateResult()
 			if (wasmGate) return wasmGate
+			if (missingBundleTargets.length === 0 && bundleTargets.length > 0) {
+				const { unresolved } = await getUnbundleableImports()
+				if (unresolved.length > 0) {
+					return {
+						ok: false,
+						message: formatUnresolvedRelativeImportsMessage(unresolved),
+					}
+				}
+			}
 			if (input.deferBundleCheckToRebuild === true) {
-				return await cheapBundleCheckResult()
+				return cheapBundleCheckResult()
 			}
 			const { value } = await timePublishExternalPushPhase(
 				{ phase: 'checks/bundle', timings: input.phaseTimings },
 				async () => {
-					if (missingBundleTargets.length > 0) {
-						return await cheapBundleCheckResult()
-					}
-					if (!bundleContext) {
-						return await cheapBundleCheckResult()
+					if (missingBundleTargets.length > 0 || !bundleContext) {
+						return cheapBundleCheckResult()
 					}
 					if (isolatedRunner && stagingKey) {
 						return await runChunkedBundleValidation({

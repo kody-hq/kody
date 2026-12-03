@@ -87,7 +87,11 @@ function packageJson(
 	})
 }
 
-async function runDeferred(files: Map<string, string>, env = {} as Env) {
+async function runDeferred(
+	files: Map<string, string>,
+	env = {} as Env,
+	deferBundleCheckToRebuild = true,
+) {
 	setupDefaultBundleMocks()
 	const snapshot = { read: vi.fn((path: string) => files.get(path) ?? null) }
 	const getSemanticDiagnostics = vi.fn(() => [])
@@ -112,7 +116,7 @@ async function runDeferred(files: Map<string, string>, env = {} as Env) {
 		baseUrl: 'https://kody.dev',
 		userId: ownerIdFromStored('user-123'),
 		phaseTimings,
-		deferBundleCheckToRebuild: true,
+		deferBundleCheckToRebuild,
 	})
 	return { result, phaseTimings, getSemanticDiagnostics }
 }
@@ -184,7 +188,7 @@ test('runRepoChecks defers full esbuild when rebuild will validate the same targ
 	expectNoBundleBuilds()
 })
 
-test('deferred bundle check refuses relative imports the rebuild could not resolve', async () => {
+test('full and deferred bundle checks refuse the same unresolved relative imports', async () => {
 	const files = new Map<string, string>([
 		[
 			'package.json',
@@ -209,6 +213,11 @@ test('deferred bundle check refuses relative imports the rebuild could not resol
 	expect(bundle).toMatchObject({ ok: false })
 	expect(bundle?.message).toContain('"../missing.ts" in "src/lib/helper.ts"')
 	expect(bundle?.message).not.toContain('types.ts')
+	const full = await runDeferred(files, {} as Env, false)
+	expect(full.result.ok).toBe(false)
+	expect(
+		full.result.results.find((result) => result.kind === 'bundle'),
+	).toEqual(bundle)
 	expectNoBundleBuilds()
 
 	const fixed = new Map(files)
