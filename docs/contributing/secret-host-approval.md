@@ -19,8 +19,8 @@ Allowed outbound hosts may only be changed through the authenticated account
 admin UI.
 
 In this repo, that means the user must approve host access through the
-authenticated **`/connect/secrets`** page (query params `name` / `names` and
-`hosts`). Package grants live on `/@<slug>/-/secrets/approve`.
+authenticated **`/@<org-slug>/-/connect/secrets`** page (query params `name` /
+`names` and `hosts`). Package grants live on `/@<slug>/-/secrets/approve`.
 `/@<slug>/-/secrets` also renders an approval card when the request includes
 host or package approval query params.
 
@@ -42,7 +42,7 @@ target host is not already approved for that secret, the correct behavior is:
 
 The same stop-and-surface rule applies to package secret access denies. When
 several secrets or hosts need approval together, prefer the bulk host approval
-URL (`/connect/secrets?org=...&names=...&hosts=...`) or the bulk package
+URL (`/@<org-slug>/-/connect/secrets?names=...&hosts=...`) or the bulk package
 approval URL (`/@<slug>/-/secrets/approve?package_id=...&names=...`) over one
 link per secret. Agents must never auto-approve host or package access.
 
@@ -50,19 +50,28 @@ link per secret. Agents must never auto-approve host or package access.
 
 Filling a credential into the query, URL path, or body needs a per-credential
 owner opt-in (ADR 0068), because the host may store what it receives there.
-`/connect/secrets` takes an optional `placement` parameter (`query`, `path`,
-`body`, comma-separated) so a new secret for a body-auth API can be set up in
-one step:
-`/connect/secrets?org=<org-slug>&name=plaidSecret&hosts=production.plaid.com&placement=body`.
+`/@<org-slug>/-/connect/secrets` takes an optional `placement` parameter
+(`query`, `path`, `body`, comma-separated) so a new secret for a body-auth API
+can be set up in one step:
+`/@<org-slug>/-/connect/secrets?name=plaidSecret&hosts=production.plaid.com&placement=body`.
 `hosts` is optional when only placement is requested. The page shows the
 credential, the requested parts, the hosts, and the "host may store this"
 warning; one click approves both, and nothing changes on decline.
 
-Every generated `/connect/secrets` link starts from `buildConnectSecretsUrl` in
-`packages/worker/src/mcp/secrets/host-approval.ts`, which sets `org` to the org
-that owns the credential. The page only reads that org (absent means the
-personal org) and never searches other orgs, so a link without `org` for an org
-Key reports that none of the listed secrets were found.
+Every generated approval link starts from `buildConnectSecretsUrl` in
+`packages/worker/src/mcp/secrets/host-approval.ts`, which puts the org that owns
+the credential in the path: `/@<org-slug>/-/connect/secrets`. The page reads and
+writes only that org and 404s for orgs the viewer is not a member of. When the
+named secrets are missing there but saved in another org the viewer can approve
+in, the page links to that org's path instead of only saying they were not
+found.
+
+Old `/connect/secrets` links (no org in the path) redirect: `org=<slug>` goes to
+that org's path; otherwise Kody looks for the named user secrets across the
+viewer's orgs and redirects to the one org that holds them (or the current org
+when none do), and asks the viewer to choose when several do. Each hit logs
+`legacy_connect_secrets_hit` with its disposition; the route is removed once
+those hits stay at zero.
 
 Agents build the link (`credentialPlacementApprovalLink`, or the link a
 `credential_placement_refused` error already carries) and hand it to the owner.
@@ -70,10 +79,10 @@ They never approve it: approval is a website mutation only.
 
 ## Host shape
 
-`/connect/secrets` (and the Allow write) treat each `hosts` value as a hostname
-token, not free-form text. The same helper classifies hosts on the approval read
-path and again before `allowedHosts` is written, so the UI and persistence
-cannot diverge.
+`/@<org-slug>/-/connect/secrets` (and the Allow write) treat each `hosts` value
+as a hostname token, not free-form text. The same helper classifies hosts on the
+approval read path and again before `allowedHosts` is written, so the UI and
+persistence cannot diverge.
 
 A host is **valid** when, after the existing `normalizeHost` cleanup (trim,
 lowercase, strip `http(s)://` and take `URL.hostname` for full URLs), it is:
@@ -169,5 +178,5 @@ sequence:
 1. Save the credential as a secret (`/connect/secret-set` or `secretSet`).
 2. Attempt the outbound request with secret placeholders.
 3. If the request is blocked on host approval, send the user to
-   `/connect/secrets`.
+   `/@<org-slug>/-/connect/secrets`.
 4. Retry after approval.

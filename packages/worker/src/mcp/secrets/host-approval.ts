@@ -1,4 +1,5 @@
 import type { StorageContext } from '#mcp/storage.ts'
+import { routes } from '#universal/routes.ts'
 import {
 	classifyApprovalHosts,
 	type ClassifiedApprovalHosts,
@@ -6,7 +7,7 @@ import {
 import { normalizeBulkPackageSecretApprovalNames } from './package-approval-url.ts'
 import type { SecretScope } from './types.ts'
 
-const connectSecretsPath = '/connect/secrets'
+const legacyConnectSecretsPath = '/connect/secrets'
 const maxBulkHostApprovalHosts = 20
 
 export function classifyBulkApprovalHosts(
@@ -20,18 +21,21 @@ export function normalizeBulkHostApprovalHosts(hosts: Array<string>) {
 }
 
 /**
- * Every `/connect/secrets` link starts here so it names the org that owns the
- * credential. The page reads `org` (absent means the personal org), so a link
- * without it looks in the wrong account.
+ * Every host or placement approval link starts here so its path names the org
+ * that owns the credential: `/@{slug}/-/connect/secrets`. Without an org it
+ * falls back to `/connect/secrets`, which finds the owning org or asks.
  */
 export function buildConnectSecretsUrl(input: {
 	baseUrl: string
 	orgSlug: string | null
 }) {
-	const url = new URL(connectSecretsPath, input.baseUrl)
 	const orgSlug = input.orgSlug?.trim()
-	if (orgSlug) url.searchParams.set('org', orgSlug)
-	return url
+	return new URL(
+		orgSlug
+			? routes.orgConnectSecrets.href({ orgSlug })
+			: legacyConnectSecretsPath,
+		input.baseUrl,
+	)
 }
 
 export function buildSecretHostApprovalUrl(input: {

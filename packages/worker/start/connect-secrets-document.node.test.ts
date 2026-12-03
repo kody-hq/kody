@@ -2,6 +2,11 @@ import { expect, test } from 'vitest'
 import { createElement } from 'react'
 import { renderStartPage } from './test-support/render-start-page.ts'
 import { ConnectSecretsRoute } from './pages/connect-secrets.tsx'
+import { ConnectSecretsOrgChooserPage } from './pages/connect-secrets-org-chooser.tsx'
+import {
+	connectSecretsHrefInput,
+	connectSecretsPathOrgSlug,
+} from './connect-input.ts'
 const email = 'user@example.com'
 function userSecret(name: string, allowedHosts: Array<string>) {
 	return {
@@ -272,17 +277,37 @@ test('a link that names its org disables the org chooser and says why', async ()
 	expect(html).not.toContain('connect-secrets-org-picker')
 })
 
-test('a link without an org preselects the resolved org and lets the viewer switch', async () => {
-	const html = await renderOrgScoped(
-		'name=NX_TOKEN&hosts=nx-cache.example.com',
-		{
-			approvalOrg: { slug: 'kent', fromLink: false },
-		},
+test('a link without an org held by several orgs asks which one, preselecting the current org', async () => {
+	const html = await renderStartPage(
+		createElement(ConnectSecretsOrgChooserPage, {
+			orgs: [
+				{ slug: 'kent', displayName: null },
+				{ slug: 'kody', displayName: 'Kody' },
+			],
+			preselected: 'kody',
+			href: '/connect/secrets?org=stale&name=NX_TOKEN&hosts=nx-cache.example.com',
+		}),
+		'/connect/secrets?name=NX_TOKEN&hosts=nx-cache.example.com',
+		sessionWithOrgs(),
 	)
-	expect(html).toContain('data-testid="connect-secrets-org-picker"')
-	expect(html).toMatch(/<option[^>]*value="kent"[^>]*selected/)
+	expect(html).toContain('data-testid="connect-secrets-org-chooser"')
+	expect(html).toContain('action="/connect/secrets"')
+	expect(html).toMatch(/<option[^>]*value="kody"[^>]*selected/)
 	expect(html).toContain('name="hosts" value="nx-cache.example.com"')
-	expect(html).not.toMatch(/<select[^>]*disabled/)
+	expect(html).not.toContain('value="stale"')
+})
+
+test('approval page input reads the org from the path over a stale org param', () => {
+	expect(connectSecretsPathOrgSlug('/@kody/-/connect/secrets')).toBe('kody')
+	expect(connectSecretsPathOrgSlug('/connect/secrets')).toBeNull()
+	const input = connectSecretsHrefInput(
+		'/@kody/-/connect/secrets?org=kent&name=NX_TOKEN&hosts=nx-cache.example.com',
+	)
+	expect(input.orgSlug).toBe('kody')
+	expect(input.approval.names).toEqual(['NX_TOKEN'])
+	expect(
+		connectSecretsHrefInput('/connect/secrets?name=NX_TOKEN').orgSlug,
+	).toBe(undefined)
 })
 
 test('a secret saved in another org links there instead of saying not found', async () => {
@@ -302,7 +327,7 @@ test('a secret saved in another org links there instead of saying not found', as
 	expect(html).toContain('not saved in')
 	expect(html).toContain('<strong>Kody</strong>')
 	expect(html).toContain(
-		'href="/connect/secrets?hosts=nx-cache.example.com&amp;org=kody&amp;name=NX_TOKEN"',
+		'href="/@kody/-/connect/secrets?hosts=nx-cache.example.com&amp;name=NX_TOKEN"',
 	)
 	expect(html).not.toContain('None of the listed secrets were found.')
 })
@@ -321,7 +346,7 @@ test('the other-org link carries only the names the viewer can approve there', a
 		},
 	)
 	expect(html).toContain(
-		'href="/connect/secrets?hosts=nx-cache.example.com&amp;org=kody&amp;name=NX_TOKEN"',
+		'href="/@kody/-/connect/secrets?hosts=nx-cache.example.com&amp;name=NX_TOKEN"',
 	)
 	expect(html).not.toContain('OTHER_TOKEN&amp;')
 })
@@ -392,7 +417,7 @@ test('the other-org link joins several approvable names the way approval links d
 		},
 	)
 	expect(html).toContain(
-		'href="/connect/secrets?hosts=nx-cache.example.com&amp;org=kody&amp;names=NX_TOKEN%2COTHER_TOKEN"',
+		'href="/@kody/-/connect/secrets?hosts=nx-cache.example.com&amp;names=NX_TOKEN%2COTHER_TOKEN"',
 	)
 })
 

@@ -30,9 +30,14 @@ export async function findApprovalSecretsInOtherOrgs(input: {
 	user: WebsiteUser
 	names: ReadonlyArray<string>
 }): Promise<Array<SecretApprovalOrgMatch>> {
-	if (input.names.length === 0 || !input.user.request) return []
+	const request = input.user.request
+	if (input.names.length === 0 || !request) return []
 	try {
-		return await approvableOrgMatches({ ...input, request: input.user.request })
+		return await approvableOrgMatches({
+			...input,
+			excludeOrgId: request.org.id,
+			limit: maxOrgsNamed,
+		})
 	} catch (error) {
 		// Permanent: a failed hint read keeps the not-found error without the hint.
 		reportHandledError('connect_secrets.other_org_hint', error)
@@ -40,21 +45,47 @@ export async function findApprovalSecretsInOtherOrgs(input: {
 	}
 }
 
+const maxOwnerOrgs = 10
+
+/**
+ * Every org the viewer is a member of, the current one included, that holds
+ * one of the named user-scope secrets and grants Write on it. A link without
+ * an org in its path uses this to find where it belongs.
+ */
+export async function findApprovalSecretOwnerOrgs(input: {
+	env: Env
+	user: WebsiteUser
+	names: ReadonlyArray<string>
+}): Promise<Array<SecretApprovalOrgMatch>> {
+	if (input.names.length === 0) return []
+	try {
+		return await approvableOrgMatches({
+			...input,
+			excludeOrgId: null,
+			limit: maxOwnerOrgs,
+		})
+	} catch (error) {
+		// Permanent: a failed lookup falls back to the viewer's current org.
+		reportHandledError('connect_secrets.owner_org_lookup', error)
+		return []
+	}
+}
+
 async function approvableOrgMatches(input: {
 	env: Env
 	user: WebsiteUser
-	request: NonNullable<WebsiteUser['request']>
 	names: ReadonlyArray<string>
+	excludeOrgId: string | null
+	limit: number
 }) {
 	const personId = input.user.mcpUser.userId
-	const currentOrgId = input.request.org.id
 	const orgs = (await listOrgsForPerson(input.env.APP_DB, personId))
 		// Website reads require membership; a grant-only org would 404.
-		.filter((org) => org.id !== currentOrgId && org.role != null)
+		.filter((org) => org.id !== input.excludeOrgId && org.role != null)
 		.sort((left, right) => left.slug.localeCompare(right.slug))
 	const matches: Array<SecretApprovalOrgMatch> = []
 	for (const org of orgs) {
-		if (matches.length >= maxOrgsNamed) break
+		if (matches.length >= input.limit) break
 		const names = await approvableNamesInOrg({
 			...input,
 			orgId: org.id,

@@ -89,7 +89,8 @@ references.
   secret. Otherwise it is refused with an error naming the secret and host; a
   placeholder is never sent unfilled.
 - You approve a Key's hosts on the approval link your agent sends
-  (`/connect/secrets`). A Key with no approved hosts sends nowhere.
+  (`/@<org-slug>/-/connect/secrets`). A Key with no approved hosts sends
+  nowhere.
 - To change a Key's or an OAuth connection's hosts later, open it on the
   Credentials page and choose **Edit hosts**. Enter host names only (such as
   `content.dropboxapi.com`); Kody sends credentials only over HTTPS, with no
@@ -143,7 +144,7 @@ gateway enforces, described below). A whole-URL placeholder always fails. The
 error lists each file, line, and credential name (never a value), says to send
 the credential in a request header instead, and links the owner approval page
 for each credential
-(`/connect/secrets?org=<org-slug>&name=<key>&placement=<part>` for a secret, the
+(`/@<org-slug>/-/connect/secrets?name=<key>&placement=<part>` for a secret, the
 credential page for an integration token). When the owner approves the part,
 publish again. When the credential already allows the part, including an older
 Key with no stored placement that Kody already fills there, publish passes with
@@ -168,7 +169,7 @@ plus those parts.
 
 Agents cannot widen placement, but they can ask the owner to. A refused query,
 path, or body fill of a user Key carries a ready approval link,
-`/connect/secrets?org=<org-slug>&name=<key>&placement=body` (add `&hosts=<host>`
+`/@<org-slug>/-/connect/secrets?name=<key>&placement=body` (add `&hosts=<host>`
 to approve the host in the same click). The owner sees the credential, the
 requested part, and the "host may store this" warning, then approves or
 declines. Agents can build the same link with `credentialPlacementApprovalLink`

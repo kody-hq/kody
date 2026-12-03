@@ -139,6 +139,6 @@ test('host approval for a granted personal Key in a team run links the owner per
 		),
 	)
 	expect(approvals?.entries[0]?.approvalUrl).toBe(
-		'https://example.com/connect/secrets?org=ada&name=personalToken&hosts=api.example.com',
+		'https://example.com/@ada/-/connect/secrets?name=personalToken&hosts=api.example.com',
 	)
 })

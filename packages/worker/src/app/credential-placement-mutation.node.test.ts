@@ -237,7 +237,7 @@ test('an owner approval link widens a headers-only Key to the body in one click'
 		placement: { headers: true },
 	})
 	expect(link.approval_url).toBe(
-		`https://heykody.dev/connect/secrets?org=owneruser&name=plaidSecret&hosts=production.plaid.com&placement=body&credential=${(await t.entry('plaidSecret'))!.id}`,
+		`https://heykody.dev/@owneruser/-/connect/secrets?name=plaidSecret&hosts=production.plaid.com&placement=body&credential=${(await t.entry('plaidSecret'))!.id}`,
 	)
 	// Building the link changes nothing.
 	expect(JSON.parse((await t.entry('plaidSecret'))!.placement_json!)).toEqual({
@@ -543,9 +543,9 @@ test('a regular Key refusal pins the approval link to exactly that credential', 
 		},
 	})
 	const url = new URL(message.match(/https:\/\/\S+/)![0])
-	expect(url.pathname).toBe('/connect/secrets')
+	expect(url.pathname).toBe('/@owneruser/-/connect/secrets')
 	expect(url.searchParams.get('name')).toBe('loginPassword')
-	expect(url.searchParams.get('org')).toBe('owneruser')
+	expect(url.searchParams.has('org')).toBe(false)
 	expect(url.searchParams.get('credential')).toBe(credentialId)
 })
 

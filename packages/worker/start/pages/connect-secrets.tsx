@@ -1,6 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
-import { connectSecretsInput } from '../connect-input.ts'
+import { connectSecretsHrefInput } from '../connect-input.ts'
 import {
 	approveSecretAccess,
 	rejectSecretAccess,
@@ -68,10 +68,8 @@ export function ConnectSecretsRoute({
 	const [completed, setCompleted] = useState<ApprovalAction | null>(null)
 	const capture = useSubmitterScope()
 	const captureScope = () => ({
-		queryKey: connectSecretsQuery(
-			actorKey,
-			connectSecretsInput(new URL(href, 'https://kody.local').search),
-		).queryKey,
+		queryKey: connectSecretsQuery(actorKey, connectSecretsHrefInput(href))
+			.queryKey,
 		invalidate: invalidatePages,
 	})
 	const reconcile = async (
@@ -111,13 +109,8 @@ export function ConnectSecretsRoute({
 		const isCurrent = capture()
 		setMessage(null)
 		try {
-			const url = new URL(href, 'https://kody.local')
-			const input = {
-				data: {
-					orgSlug: url.searchParams.get('org') ?? undefined,
-					refresh: connectSecretsInput(url.search),
-				},
-			}
+			const refresh = connectSecretsHrefInput(href)
+			const input = { data: { orgSlug: refresh.orgSlug, refresh } }
 			if (action === 'approve') await approve.mutateAsync(input)
 			else await reject.mutateAsync(input)
 			if (isCurrent()) setCompleted(action)

@@ -61,10 +61,31 @@ function connectionLocation(search: string) {
 		search: Array.from(params.entries()),
 	}
 }
+const orgConnectSecretsPathPattern = /^\/@([^/]+)\/-\/connect\/secrets\/?$/
+
+/** The org in a `/@{slug}/-/connect/secrets` path, or null for any other path. */
+export function connectSecretsPathOrgSlug(pathname: string) {
+	const segment = orgConnectSecretsPathPattern.exec(pathname)?.[1]
+	if (!segment) return null
+	try {
+		return decodeURIComponent(segment)
+	} catch {
+		return null
+	}
+}
+
+/**
+ * `pathOrgSlug` is the org in a `/@{slug}/-/connect/secrets` path; it wins
+ * over any `org` query param a migrated link still carries.
+ */
 export function connectSecretsInput(
 	search: string,
+	pathOrgSlug?: string | null,
 ): z.infer<typeof connectSecretsSchema> {
-	const { params, ...location } = connectionLocation(search)
+	const { params, ...connection } = connectionLocation(search)
+	const location = pathOrgSlug
+		? { ...connection, orgSlug: pathOrgSlug }
+		: connection
 	const { selectedSecretId, approval } = secretsInput(
 		location.orgSlug ?? '',
 		search,
@@ -81,6 +102,14 @@ export function connectSecretsInput(
 		placement,
 		placementCredentialId,
 	}
+}
+/** {@link connectSecretsInput} for a page href, reading the org from its path. */
+export function connectSecretsHrefInput(href: string) {
+	const url = new URL(href, 'https://kody.local')
+	return connectSecretsInput(
+		url.search,
+		connectSecretsPathOrgSlug(url.pathname),
+	)
 }
 export function connectOauthInput(
 	search: string,
