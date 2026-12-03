@@ -51,22 +51,18 @@ JSON body (`name` or `repo_id`) so clients do not need a path id. The alias
 `POST /v1/repos/{repo_id}/git-remote` accepts a UUID or the repo name in that
 segment. Concurrent push lock contention from Artifacts
 (`artifacts_git_receive_pack_busy`, sent either as an HTTP error or in-band as
-an HTTP 200 sideband fatal) is held and retried on the proxy (45s bounded wait,
-same-isolate FIFO) before returning HTTP **503** with `Retry-After` and the body
-`repository busy, retry`, so git clients usually wait out the lock instead of
-hanging up or stampeding retries. Pushes to the canonical
-`kody.codes/@owner/name.git` remote (`kody auth setup-git`) take the same path.
-Repos with the `repo-push-queue` flag go through a per-repo Durable Object queue
-instead: pushes from every client are served one at a time in arrival order,
-each with a **90s** budget, and anything past the budget (or a full or
-unavailable queue) gets **503** with `Retry-After: 2`. Queued push responses
-carry `Kody-Push-Queue: v1`, `Kody-Push-Queue-Position` (pushes ahead on
-arrival), `Kody-Push-Queue-Wait-Ms`, `Kody-Push-Queue-Attempts` (Artifacts
-sends, so `>1` means busy was retried), `Kody-Push-Queue-Depth` (pushes already
-in the queue on arrival), `Kody-Push-Queue-Wall-Ms` (time the push spent in the
-queue, including its send), and on 503 `Kody-Push-Queue-Outcome` (`timeout`,
-`full`, or `unavailable`). Unflagged pushes report `Kody-Push-Queue: off`. When
-every command's old-oid is the tip this queue just moved past, the queue answers
+an HTTP 200 sideband fatal) is handled by a per-repo Durable Object queue that
+every push goes through (pushes to the canonical `kody.codes/@owner/name.git`
+remote from `kody auth setup-git` included): pushes from every client are served
+one at a time in arrival order, each with a **90s** budget, and anything past
+the budget (or a full or unavailable queue) gets **503** with `Retry-After: 2`.
+Queued push responses carry `Kody-Push-Queue: v1`, `Kody-Push-Queue-Position`
+(pushes ahead on arrival), `Kody-Push-Queue-Wait-Ms`, `Kody-Push-Queue-Attempts`
+(Artifacts sends, so `>1` means busy was retried), `Kody-Push-Queue-Depth`
+(pushes already in the queue on arrival), `Kody-Push-Queue-Wall-Ms` (time the
+push spent in the queue, including its send), and on 503
+`Kody-Push-Queue-Outcome` (`timeout`, `full`, or `unavailable`). When every
+command's old-oid is the tip this queue just moved past, the queue answers
 report-status `ng <ref> fetch first` and skips Artifacts (N agents racing one
 ref stay O(N)). Older or unknown old-oids, mixed multi-ref pushes, and clients
 that did not request report-status still send. Other ref contention

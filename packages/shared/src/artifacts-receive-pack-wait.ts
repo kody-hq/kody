@@ -4,14 +4,10 @@
  * Artifacts serializes receive-pack per repository and reports
  * `artifacts_git_receive_pack_busy` when another pack is in flight, either as
  * an HTTP error body or in-band as HTTP 200 with a sideband fatal (band 3)
- * pkt-line. Kody's smart-HTTP proxy holds the client connection and retries
- * upstream instead of rejecting immediately. The isolate-local FIFO gate keeps
- * same-isolate waiters ordered; `RepoPushQueueV1` (kody-push-queue) provides
- * global per-repo FIFO for flagged repos.
+ * pkt-line. `RepoPushQueueV1` (kody-push-queue) sends one push per repo at a
+ * time and uses these helpers to retry upstream instead of rejecting
+ * immediately.
  */
-
-/** Total wall time spent waiting/retrying busy before returning 503. */
-export const artifactsReceivePackWaitBudgetMs = 45_000
 
 /**
  * Backoff steps between busy retries (full jitter applied per step).
@@ -27,116 +23,6 @@ export const artifactsReceivePackBodyLimitBytes = 40 * 1024 * 1024
 export const artifactsGitReceivePackBusyCode = 'artifacts_git_receive_pack_busy'
 export const artifactsReceivePackBusyRetryAfterSeconds = 5
 export const repositoryBusyRetryMessage = 'repository busy, retry'
-
-export class ReceivePackWaitTimeoutError extends Error {
-	constructor(message = 'receive-pack wait timed out') {
-		super(message)
-		this.name = 'ReceivePackWaitTimeoutError'
-	}
-}
-
-export class ReceivePackBodyTooLargeError extends Error {
-	constructor(limitBytes: number) {
-		super(`receive-pack body exceeds ${limitBytes} byte buffer limit`)
-		this.name = 'ReceivePackBodyTooLargeError'
-	}
-}
-
-export class ReceivePackBodyTimeoutError extends Error {
-	constructor(message = 'receive-pack body read timed out') {
-		super(message)
-		this.name = 'ReceivePackBodyTimeoutError'
-	}
-}
-
-type GateEntry = {
-	running: boolean
-	queue: Array<{
-		resolve: () => void
-		reject: (error: Error) => void
-		timer: ReturnType<typeof setTimeout>
-	}>
-}
-
-/** Isolate-local FIFO gates keyed by artifact source id (or equivalent). */
-const receivePackGates = new Map<string, GateEntry>()
-
-function getGate(key: string): GateEntry {
-	const existing = receivePackGates.get(key)
-	if (existing) return existing
-	const created: GateEntry = { running: false, queue: [] }
-	receivePackGates.set(key, created)
-	return created
-}
-
-/**
- * Acquire exclusive access for `key` in FIFO order. Rejects with
- * `ReceivePackWaitTimeoutError` when `timeoutMs` elapses before the turn.
- */
-export function acquireReceivePackGate(
-	key: string,
-	timeoutMs: number,
-): Promise<void> {
-	const gate = getGate(key)
-	if (!gate.running && gate.queue.length === 0) {
-		gate.running = true
-		return Promise.resolve()
-	}
-	return new Promise<void>((resolve, reject) => {
-		const waiter = {
-			resolve: () => {
-				clearTimeout(waiter.timer)
-				resolve()
-			},
-			reject: (error: Error) => {
-				clearTimeout(waiter.timer)
-				reject(error)
-			},
-			timer: setTimeout(
-				() => {
-					const index = gate.queue.indexOf(waiter)
-					if (index >= 0) gate.queue.splice(index, 1)
-					if (gate.queue.length === 0 && !gate.running) {
-						receivePackGates.delete(key)
-					}
-					reject(new ReceivePackWaitTimeoutError())
-				},
-				Math.max(0, timeoutMs),
-			),
-		}
-		gate.queue.push(waiter)
-	})
-}
-
-export function releaseReceivePackGate(key: string) {
-	const gate = receivePackGates.get(key)
-	if (!gate) return
-	const next = gate.queue.shift()
-	if (next) {
-		gate.running = true
-		next.resolve()
-		return
-	}
-	gate.running = false
-	receivePackGates.delete(key)
-}
-
-/**
- * Run `fn` while holding the per-key FIFO gate. Always releases, including on
- * timeout while waiting for the turn.
- */
-export async function withReceivePackGate<T>(
-	key: string,
-	timeoutMs: number,
-	fn: () => Promise<T>,
-): Promise<T> {
-	await acquireReceivePackGate(key, timeoutMs)
-	try {
-		return await fn()
-	} finally {
-		releaseReceivePackGate(key)
-	}
-}
 
 export function computeReceivePackBusyBackoffMs(
 	attemptIndex: number,
@@ -154,83 +40,6 @@ export function computeReceivePackBusyBackoffMs(
 
 export function defaultReceivePackSleep(ms: number) {
 	return new Promise<void>((resolve) => setTimeout(resolve, ms))
-}
-
-/**
- * Buffer a request body up to `limitBytes` so receive-pack can be retried on
- * Artifacts busy. Throws `ReceivePackBodyTooLargeError` when the stream
- * exceeds the limit.
- */
-export async function readReceivePackBodyWithLimit(
-	body: ReadableStream<Uint8Array> | null,
-	limitBytes = artifactsReceivePackBodyLimitBytes,
-	timeoutMs?: number,
-): Promise<Uint8Array> {
-	if (!body) return new Uint8Array()
-	const reader = body.getReader()
-	const chunks: Array<Uint8Array> = []
-	let total = 0
-	// Bound the whole read so a stalled upload cannot hold the gate forever.
-	let timer: ReturnType<typeof setTimeout> | undefined
-	const timedOut =
-		timeoutMs === undefined
-			? null
-			: new Promise<never>((_, reject) => {
-					timer = setTimeout(
-						() => reject(new ReceivePackBodyTimeoutError()),
-						Math.max(0, timeoutMs),
-					)
-				})
-	try {
-		for (;;) {
-			let result: ReadableStreamReadResult<Uint8Array>
-			try {
-				result = timedOut
-					? await Promise.race([reader.read(), timedOut])
-					: await reader.read()
-			} catch (error) {
-				if (error instanceof ReceivePackBodyTimeoutError) {
-					try {
-						await reader.cancel()
-					} catch (cancelError) {
-						console.info(
-							'read-receive-pack-body-with-limit-timeout-cancel',
-							cancelError,
-						)
-					}
-				}
-				throw error
-			}
-			const { done, value } = result
-			if (done) break
-			total += value.byteLength
-			if (total > limitBytes) {
-				try {
-					await reader.cancel()
-				} catch (error) {
-					console.info('read-receive-pack-body-with-limit-size-cancel', error)
-				}
-				throw new ReceivePackBodyTooLargeError(limitBytes)
-			}
-			chunks.push(value)
-		}
-	} finally {
-		if (timer !== undefined) clearTimeout(timer)
-		try {
-			reader.releaseLock()
-		} catch {
-			// already cancelled or released
-		}
-	}
-	if (chunks.length === 0) return new Uint8Array()
-	if (chunks.length === 1) return chunks[0]!
-	const merged = new Uint8Array(total)
-	let offset = 0
-	for (const chunk of chunks) {
-		merged.set(chunk, offset)
-		offset += chunk.byteLength
-	}
-	return merged
 }
 
 /** Floor for how long a 2xx result may take to show its first pkt-line. */
@@ -259,7 +68,7 @@ export async function waitOutReceivePackBusy(input: {
 
 	for (let attempt = 0; ; attempt += 1) {
 		// Never start a new upstream attempt once the wait budget is spent (e.g.
-		// the gate turn arrived right at the deadline). An attempt already in
+		// the queue turn arrived right at the deadline). An attempt already in
 		// flight is not aborted: cancelling a partially-applied pack is worse.
 		if (now() >= input.deadlineMs) {
 			return { kind: 'timeout' }

@@ -14,7 +14,7 @@ import {
 const pathSchema = z
 	.enum(['queued', 'direct'])
 	.describe(
-		'queued = repo-push-queue Durable Object (flag on); direct = isolate-local wait-and-retry proxy (flag off).',
+		'queued = per-repo push queue Durable Object (every push); direct = retired isolate-local proxy (historical events only).',
 	)
 
 const count = z.number().int().nonnegative()
@@ -25,7 +25,7 @@ const pathRowSchema = z.object({
 	pushes: count,
 	ok: count.describe('2xx responses (git ref rejections included).'),
 	busy: count.describe(
-		'503 + Retry-After because the repo was busy (queue full, or the direct wait ran out).',
+		'503 + Retry-After because the repo was busy (queue full; historical direct pushes whose wait ran out).',
 	),
 	timeout: count.describe('Queue 90s budget expired (queued only).'),
 	error: count.describe('Every other failure; see errors[] for names.'),
@@ -109,7 +109,7 @@ export const adminRepoPushQueueCostCapability = defineDomainCapability(
 		name: 'adminRepoPushQueueCost',
 		contextRuns: 'deny',
 		description:
-			'Read-only cost and outcome aggregates for plain-repo git pushes (git_push usage events), split by path: queued (repo-push-queue Durable Object) vs direct (isolate-local wait-and-retry proxy). Per path: push count, ok/busy/timeout/error counts and rates, average and max wall time (Durable Object time for queued), total wall seconds, wait before the first Artifacts send, attempts and busy retries, and queue depth on arrival; plus failed pushes by error name. Default 7 days, max 31. The repo-push-queue flag readout in adminFeatureFlagList shows the matching on/off owner cohorts. Admin-only; aggregates only, never owners, usernames, or repo ids.',
+			'Read-only cost and outcome aggregates for plain-repo git pushes (git_push usage events), split by path: queued (the per-repo push queue Durable Object every push uses) vs direct (the retired isolate-local proxy, historical events only). Per path: push count, ok/busy/timeout/error counts and rates, average and max wall time (Durable Object time for queued), total wall seconds, wait before the first Artifacts send, attempts and busy retries, and queue depth on arrival; plus failed pushes by error name. Default 7 days, max 31. Admin-only; aggregates only, never owners, usernames, or repo ids.',
 		keywords: [
 			'admin',
 			'git push',

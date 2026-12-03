@@ -322,7 +322,7 @@
 					"binding": "HIGHLIGHT",
 					"service": "kody-highlight",
 				},
-				// Per-repo receive-pack write queue (repo-push-queue flag).
+				// Per-repo receive-pack write queue; every plain-repo push goes through it.
 				{
 					"binding": "REPO_PUSH_QUEUE",
 					"service": "kody-push-queue",
@@ -1025,7 +1025,7 @@
 					"binding": "HIGHLIGHT",
 					"service": "kody-highlight",
 				},
-				// Per-repo receive-pack write queue (repo-push-queue flag).
+				// Per-repo receive-pack write queue; every plain-repo push goes through it.
 				{
 					"binding": "REPO_PUSH_QUEUE",
 					"service": "kody-push-queue",

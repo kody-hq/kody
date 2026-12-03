@@ -1,63 +1,10 @@
 import { expect, test } from 'vitest'
 import {
-	acquireReceivePackGate,
 	computeReceivePackBusyBackoffMs,
-	readReceivePackBodyWithLimit,
-	ReceivePackBodyTimeoutError,
-	ReceivePackBodyTooLargeError,
-	ReceivePackWaitTimeoutError,
-	releaseReceivePackGate,
 	scanReceivePackResultForBusy,
 	sniffInBandReceivePackBusy,
 	waitOutReceivePackBusy,
-	withReceivePackGate,
 } from './artifacts-receive-pack-wait.ts'
-
-test('FIFO gate runs waiters in arrival order', async () => {
-	const key = `fifo-${crypto.randomUUID()}`
-	const order: Array<string> = []
-	let releaseFirst!: () => void
-	const firstHold = new Promise<void>((resolve) => {
-		releaseFirst = resolve
-	})
-
-	const first = withReceivePackGate(key, 5_000, async () => {
-		order.push('a-start')
-		await firstHold
-		order.push('a-end')
-		return 'a'
-	})
-	// Ensure A holds before B/C enqueue.
-	await Promise.resolve()
-	const second = withReceivePackGate(key, 5_000, async () => {
-		order.push('b')
-		return 'b'
-	})
-	const third = withReceivePackGate(key, 5_000, async () => {
-		order.push('c')
-		return 'c'
-	})
-
-	releaseFirst()
-	await expect(Promise.all([first, second, third])).resolves.toEqual([
-		'a',
-		'b',
-		'c',
-	])
-	expect(order).toEqual(['a-start', 'a-end', 'b', 'c'])
-})
-
-test('FIFO gate times out waiters that never get a turn', async () => {
-	const key = `timeout-${crypto.randomUUID()}`
-	await acquireReceivePackGate(key, 1_000)
-	try {
-		await expect(acquireReceivePackGate(key, 20)).rejects.toBeInstanceOf(
-			ReceivePackWaitTimeoutError,
-		)
-	} finally {
-		releaseReceivePackGate(key)
-	}
-})
 
 test('busy wait retries until a non-busy response', async () => {
 	const sleeps: Array<number> = []
@@ -297,42 +244,6 @@ test('busy attempts are aborted before the retry is sent', async () => {
 test('full jitter backoff stays within the configured step', () => {
 	expect(computeReceivePackBusyBackoffMs(0, [100], () => 0)).toBe(0)
 	expect(computeReceivePackBusyBackoffMs(0, [100], () => 1)).toBe(100)
-})
-
-test('body reader enforces the buffer limit', async () => {
-	const stream = new ReadableStream<Uint8Array>({
-		start(controller) {
-			controller.enqueue(new Uint8Array(100))
-			controller.enqueue(new Uint8Array(100))
-			controller.close()
-		},
-	})
-	await expect(
-		readReceivePackBodyWithLimit(stream, 150),
-	).rejects.toBeInstanceOf(ReceivePackBodyTooLargeError)
-})
-
-test('withReceivePackGate releases after a thrown fn', async () => {
-	const key = `release-${crypto.randomUUID()}`
-	await expect(
-		withReceivePackGate(key, 1_000, async () => {
-			throw new Error('boom')
-		}),
-	).rejects.toThrow('boom')
-	await expect(withReceivePackGate(key, 1_000, async () => 'ok')).resolves.toBe(
-		'ok',
-	)
-})
-
-test('readReceivePackBodyWithLimit times out a stalled upload', async () => {
-	const stalled = new ReadableStream<Uint8Array>({
-		start(controller) {
-			controller.enqueue(new Uint8Array([1, 2, 3]))
-		},
-	})
-	await expect(
-		readReceivePackBodyWithLimit(stalled, 1024, 20),
-	).rejects.toBeInstanceOf(ReceivePackBodyTimeoutError)
 })
 
 test('waitOutReceivePackBusy does not send after the deadline', async () => {

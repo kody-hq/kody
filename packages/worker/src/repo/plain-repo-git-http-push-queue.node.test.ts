@@ -17,16 +17,10 @@ import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
 
 const getEntitySourceById = vi.fn()
 const resolveExistingArtifactSourceRepo = vi.fn()
-const evaluateRepoFeatureFlag = vi.fn()
 
 vi.mock('#worker/repo/entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
 		getEntitySourceById(...args),
-}))
-
-vi.mock('#worker/feature-flags/repo-flags.ts', () => ({
-	evaluateRepoFeatureFlag: (...args: Array<unknown>) =>
-		evaluateRepoFeatureFlag(...args),
 }))
 
 vi.mock('#worker/repo/artifacts.ts', () => ({
@@ -50,7 +44,6 @@ function fakeAnalyticsDataset() {
 }
 
 let usageEvents = fakeAnalyticsDataset()
-let flagExposures = fakeAnalyticsDataset()
 
 const { handlePlainRepoGitHttpRequest } =
 	await import('./plain-repo-git-http.ts')
@@ -63,10 +56,8 @@ const packResult = '000eunpack ok\n0000'
 
 function seed() {
 	usageEvents = fakeAnalyticsDataset()
-	flagExposures = fakeAnalyticsDataset()
 	getEntitySourceById.mockReset()
 	resolveExistingArtifactSourceRepo.mockReset()
-	evaluateRepoFeatureFlag.mockReset()
 	getEntitySourceById.mockResolvedValue({
 		id: sourceId,
 		user_id: ownerIdFromStored('owner-1'),
@@ -129,13 +120,8 @@ function fakeQueue(handler: (request: Request) => Promise<Response>): {
 	}
 }
 
-test('flagged repos hand receive-pack to the push queue, not Artifacts', async () => {
+test('receive-pack goes to the push queue, not Artifacts', async () => {
 	seed()
-	evaluateRepoFeatureFlag.mockResolvedValue({
-		enabled: true,
-		source: 'override',
-		repoOverride: true,
-	})
 	const direct = directArtifactsServer()
 	using _server = direct.server
 	let handedBody = ''
@@ -155,7 +141,6 @@ test('flagged repos hand receive-pack to the push queue, not Artifacts', async (
 	const response = await handlePlainRepoGitHttpRequest(pushRequest('PACK-Q'), {
 		APP_DB: {},
 		USAGE_EVENTS: usageEvents.binding,
-		FLAG_EXPOSURES: flagExposures.binding,
 		REPO_PUSH_QUEUE: queue.binding,
 	} as unknown as Env)
 
@@ -174,69 +159,11 @@ test('flagged repos hand receive-pack to the push queue, not Artifacts', async (
 		`${artifactsRemote}/git-receive-pack`,
 	)
 	expect(handed.headers.get('Authorization')).toBe(`Bearer ${artifactToken}`)
-	expect(evaluateRepoFeatureFlag).toHaveBeenCalledWith({}, 'repo-push-queue', {
-		sourceId,
-		ownerId: 'owner-1',
-	})
-})
-
-test('unflagged repos keep the isolate-local wait-and-retry path', async () => {
-	seed()
-	evaluateRepoFeatureFlag.mockResolvedValue({
-		enabled: false,
-		source: 'global',
-		repoOverride: false,
-	})
-	const direct = directArtifactsServer()
-	using _server = direct.server
-	const queue = fakeQueue(async () => new Response('unexpected'))
-
-	const response = await handlePlainRepoGitHttpRequest(pushRequest('PACK-D'), {
-		APP_DB: {},
-		USAGE_EVENTS: usageEvents.binding,
-		FLAG_EXPOSURES: flagExposures.binding,
-		REPO_PUSH_QUEUE: queue.binding,
-	} as unknown as Env)
-
-	expect(response!.status).toBe(200)
-	expect(await response!.text()).toBe(packResult)
-	expect(response!.headers.get(repoPushQueuePathHeader)).toBe('off')
-	expect(direct.calls).toEqual(['PACK-D'])
-	expect(queue.requests).toEqual([])
-})
-
-test('flag evaluation failures fail closed to the direct path', async () => {
-	seed()
-	consoleWarn.mockImplementation(() => {})
-	evaluateRepoFeatureFlag.mockRejectedValue(new Error('D1 unavailable'))
-	const direct = directArtifactsServer()
-	using _server = direct.server
-	const queue = fakeQueue(async () => new Response('unexpected'))
-
-	const response = await handlePlainRepoGitHttpRequest(pushRequest(), {
-		APP_DB: {},
-		USAGE_EVENTS: usageEvents.binding,
-		FLAG_EXPOSURES: flagExposures.binding,
-		REPO_PUSH_QUEUE: queue.binding,
-	} as unknown as Env)
-
-	expect(response!.status).toBe(200)
-	expect(response!.headers.get(repoPushQueuePathHeader)).toBe('off')
-	expect(queue.requests).toEqual([])
-	expect(consoleWarn).toHaveBeenCalledWith(
-		'repo-push-queue-flag-evaluation-failed',
-		expect.objectContaining({ sourceId }),
-	)
 })
 
 test('an unhealthy queue returns a retryable 503 with no fallback to Artifacts', async () => {
 	seed()
 	consoleWarn.mockImplementation(() => {})
-	evaluateRepoFeatureFlag.mockResolvedValue({
-		enabled: true,
-		source: 'global',
-		repoOverride: false,
-	})
 	const direct = directArtifactsServer()
 	using _server = direct.server
 	const queue = fakeQueue(async () => {
@@ -246,7 +173,6 @@ test('an unhealthy queue returns a retryable 503 with no fallback to Artifacts',
 	const response = await handlePlainRepoGitHttpRequest(pushRequest(), {
 		APP_DB: {},
 		USAGE_EVENTS: usageEvents.binding,
-		FLAG_EXPOSURES: flagExposures.binding,
 		REPO_PUSH_QUEUE: queue.binding,
 	} as unknown as Env)
 
@@ -257,21 +183,25 @@ test('an unhealthy queue returns a retryable 503 with no fallback to Artifacts',
 	expect(direct.calls).toEqual([])
 })
 
-test('without the queue binding (local dev, tests) the flag is not consulted', async () => {
+test('without the queue binding the push gets a retryable 503, not Artifacts', async () => {
 	seed()
+	consoleWarn.mockImplementation(() => {})
 	const direct = directArtifactsServer()
 	using _server = direct.server
 
 	const response = await handlePlainRepoGitHttpRequest(pushRequest(), {
 		APP_DB: {},
 		USAGE_EVENTS: usageEvents.binding,
-		FLAG_EXPOSURES: flagExposures.binding,
 	} as unknown as Env)
 
-	expect(response!.status).toBe(200)
-	expect(response!.headers.get(repoPushQueuePathHeader)).toBe('off')
-	expect(evaluateRepoFeatureFlag).not.toHaveBeenCalled()
-	expect(direct.calls).toEqual(['PACK'])
+	expect(response!.status).toBe(503)
+	expect(response!.headers.get('Retry-After')).toBe('2')
+	expect(response!.headers.get(repoPushQueueOutcomeHeader)).toBe('unavailable')
+	expect(response!.headers.get(repoPushQueuePathHeader)).toBe('v1')
+	expect(direct.calls).toEqual([])
+	expect(consoleWarn).toHaveBeenCalledWith('repo-push-queue-binding-missing', {
+		sourceId,
+	})
 })
 
 function gitPushPoints() {
@@ -289,17 +219,8 @@ function gitPushPoints() {
 		}))
 }
 
-function exposurePoints() {
-	return flagExposures.points.map((point) => point.blobs?.slice(0, 4))
-}
-
-test('queued pushes record git_push cost from queue headers and an owner exposure', async () => {
+test('queued pushes record git_push cost from queue headers', async () => {
 	seed()
-	evaluateRepoFeatureFlag.mockResolvedValue({
-		enabled: true,
-		source: 'rollout',
-		repoOverride: false,
-	})
 	const queue = fakeQueue(
 		async () =>
 			new Response(packResult, {
@@ -317,7 +238,6 @@ test('queued pushes record git_push cost from queue headers and an owner exposur
 	const response = await handlePlainRepoGitHttpRequest(pushRequest(), {
 		APP_DB: {},
 		USAGE_EVENTS: usageEvents.binding,
-		FLAG_EXPOSURES: flagExposures.binding,
 		REPO_PUSH_QUEUE: queue.binding,
 	} as unknown as Env)
 
@@ -334,9 +254,6 @@ test('queued pushes record git_push cost from queue headers and an owner exposur
 			attempts: 2,
 		},
 	])
-	expect(exposurePoints()).toEqual([
-		['owner-1', 'repo-push-queue', 'on', 'rollout'],
-	])
 })
 
 test('queue timeouts and busy rejections are recorded as git_push errors', async () => {
@@ -345,11 +262,6 @@ test('queue timeouts and busy rejections are recorded as git_push errors', async
 		['full', 'busy'],
 	] as const) {
 		seed()
-		evaluateRepoFeatureFlag.mockResolvedValue({
-			enabled: true,
-			source: 'global',
-			repoOverride: false,
-		})
 		const queue = fakeQueue(
 			async () =>
 				new Response('repository busy, retry', {
@@ -366,7 +278,6 @@ test('queue timeouts and busy rejections are recorded as git_push errors', async
 		const response = await handlePlainRepoGitHttpRequest(pushRequest(), {
 			APP_DB: {},
 			USAGE_EVENTS: usageEvents.binding,
-			FLAG_EXPOSURES: flagExposures.binding,
 			REPO_PUSH_QUEUE: queue.binding,
 		} as unknown as Env)
 		expect(response!.status).toBe(503)
@@ -380,59 +291,4 @@ test('queue timeouts and busy rejections are recorded as git_push errors', async
 			}),
 		])
 	}
-})
-
-test('direct pushes record the wait-and-retry outcome and an off exposure', async () => {
-	seed()
-	evaluateRepoFeatureFlag.mockResolvedValue({
-		enabled: false,
-		source: 'default',
-		repoOverride: false,
-	})
-	const direct = directArtifactsServer()
-	using _server = direct.server
-	const queue = fakeQueue(async () => new Response('unexpected'))
-
-	await handlePlainRepoGitHttpRequest(pushRequest(), {
-		APP_DB: {},
-		USAGE_EVENTS: usageEvents.binding,
-		FLAG_EXPOSURES: flagExposures.binding,
-		REPO_PUSH_QUEUE: queue.binding,
-	} as unknown as Env)
-
-	const [point] = gitPushPoints()
-	expect(point).toEqual(
-		expect.objectContaining({
-			userId: 'owner-1',
-			path: 'direct',
-			outcome: 'success',
-			queueDepth: 0,
-			attempts: 1,
-		}),
-	)
-	expect(point!.durationMs).toBeGreaterThanOrEqual(point!.waitMs!)
-	expect(exposurePoints()).toEqual([
-		['owner-1', 'repo-push-queue', 'off', 'default'],
-	])
-})
-
-test('pushes record git_push without an exposure when the flag was not evaluated', async () => {
-	seed()
-	consoleWarn.mockImplementation(() => {})
-	evaluateRepoFeatureFlag.mockRejectedValue(new Error('D1 unavailable'))
-	const direct = directArtifactsServer()
-	using _server = direct.server
-	const queue = fakeQueue(async () => new Response('unexpected'))
-
-	await handlePlainRepoGitHttpRequest(pushRequest(), {
-		APP_DB: {},
-		USAGE_EVENTS: usageEvents.binding,
-		FLAG_EXPOSURES: flagExposures.binding,
-		REPO_PUSH_QUEUE: queue.binding,
-	} as unknown as Env)
-
-	expect(gitPushPoints()).toEqual([
-		expect.objectContaining({ path: 'direct', outcome: 'success' }),
-	])
-	expect(exposurePoints()).toEqual([])
 })

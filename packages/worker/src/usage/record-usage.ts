@@ -180,7 +180,7 @@ export type UsageEvent = {
 	errorName?: string | null
 	/**
 	 * `git_push` only: milliseconds before the push's first Artifacts send
-	 * (time waiting in the queue or the isolate-local gate). double6.
+	 * (time waiting in the push queue). double6.
 	 */
 	waitMs?: number | null
 	/**

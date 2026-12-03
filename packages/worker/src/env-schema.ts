@@ -221,8 +221,8 @@ export const EnvSchema = object({
 	// Highlight worker service binding. Optional: tests and single-worker
 	// local fallback to plaintext tokens when the binding is absent.
 	HIGHLIGHT: optionalFetcherSchema,
-	// Repo push queue worker (`kody-push-queue`). Optional: tests and local
-	// single-worker dev keep the isolate-local receive-pack wait path.
+	// Repo push queue worker (`kody-push-queue`). Every plain-repo push goes
+	// through it; without the binding (local dev) pushes get a retryable 503.
 	REPO_PUSH_QUEUE: optionalFetcherSchema,
 	STORAGE_RUNNER: requiredDurableObjectNamespaceSchema(
 		'Missing STORAGE_RUNNER binding for durable execute and job storage.',

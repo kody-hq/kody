@@ -27783,7 +27783,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminFeatureFlagRepoOverride",
 					"domain": "admin",
-					"description": "Set or clear a per-repo feature flag allowlist row (repo-scoped flags such as repo-push-queue) by repo source id or repo_id (output echoes both). The repo row wins over owner overrides, rollout, and audience. Returns the repo evaluation and the flag repo allowlist. Admin-only; never returns user content.",
+					"description": "Set or clear a per-repo feature flag allowlist row (repo-scoped flags) by repo source id or repo_id (output echoes both). The repo row wins over owner overrides, rollout, and audience. Returns the repo evaluation and the flag repo allowlist. Admin-only; never returns user content.",
 					"keywords": [
 						"admin",
 						"feature flags",
@@ -27924,7 +27924,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminFeatureFlagRepoCheck",
 					"domain": "admin",
-					"description": "Evaluate a repo-scoped feature flag (such as repo-push-queue) for one repo (source id or repo_id; output echoes both) and list the flag repo allowlist. Shows whether the repo is on and which rule decided it (override, global, rollout, default). Admin-only; never returns user content.",
+					"description": "Evaluate a repo-scoped feature flag for one repo (source id or repo_id; output echoes both) and list the flag repo allowlist. Shows whether the repo is on and which rule decided it (override, global, rollout, default). Admin-only; never returns user content.",
 					"keywords": [
 						"admin",
 						"feature flags",
@@ -28745,7 +28745,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminRepoPushQueueCost",
 					"domain": "admin",
-					"description": "Read-only cost and outcome aggregates for plain-repo git pushes (git_push usage events), split by path: queued (repo-push-queue Durable Object) vs direct (isolate-local wait-and-retry proxy). Per path: push count, ok/busy/timeout/error counts and rates, average and max wall time (Durable Object time for queued), total wall seconds, wait before the first Artifacts send, attempts and busy retries, and queue depth on arrival; plus failed pushes by error name. Default 7 days, max 31. The repo-push-queue flag readout in adminFeatureFlagList shows the matching on/off owner cohorts. Admin-only; aggregates only, never owners, usernames, or repo ids.",
+					"description": "Read-only cost and outcome aggregates for plain-repo git pushes (git_push usage events), split by path: queued (the per-repo push queue Durable Object every push uses) vs direct (the retired isolate-local proxy, historical events only). Per path: push count, ok/busy/timeout/error counts and rates, average and max wall time (Durable Object time for queued), total wall seconds, wait before the first Artifacts send, attempts and busy retries, and queue depth on arrival; plus failed pushes by error name. Default 7 days, max 31. Admin-only; aggregates only, never owners, usernames, or repo ids.",
 					"keywords": [
 						"admin",
 						"git push",
@@ -28814,7 +28814,7 @@ export const capabilityManifest = {
 												"queued",
 												"direct"
 											],
-											"description": "queued = repo-push-queue Durable Object (flag on); direct = isolate-local wait-and-retry proxy (flag off)."
+											"description": "queued = per-repo push queue Durable Object (every push); direct = retired isolate-local proxy (historical events only)."
 										},
 										"pushes": {
 											"type": "integer",
@@ -28831,7 +28831,7 @@ export const capabilityManifest = {
 											"type": "integer",
 											"minimum": 0,
 											"maximum": 9007199254740991,
-											"description": "503 + Retry-After because the repo was busy (queue full, or the direct wait ran out)."
+											"description": "503 + Retry-After because the repo was busy (queue full; historical direct pushes whose wait ran out)."
 										},
 										"timeout": {
 											"type": "integer",
@@ -28944,7 +28944,7 @@ export const capabilityManifest = {
 												"queued",
 												"direct"
 											],
-											"description": "queued = repo-push-queue Durable Object (flag on); direct = isolate-local wait-and-retry proxy (flag off)."
+											"description": "queued = per-repo push queue Durable Object (every push); direct = retired isolate-local proxy (historical events only)."
 										},
 										"errorName": {
 											"type": "string",
@@ -29032,7 +29032,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminRepoPushQueueCostInput = {\n\t/** UTC calendar days to include, ending today (default 7, max 31). */\n\tdays?: number\n}",
-					"outputTypeDefinition": "type AdminRepoPushQueueCostOutput = {\n\tdays: number\n\tstartDay: string\n\tendDay: string\n\t/** False when Analytics Engine is unreadable (local dev, missing credentials, query failure); paths are then all zero. */\n\tavailable: boolean\n\treason: string | null\n\tpaths: Array<{\n\t/** queued = repo-push-queue Durable Object (flag on); direct = isolate-local wait-and-retry proxy (flag off). */\n\tpath: \"queued\" | \"direct\"\n\tpushes: number\n\t/** 2xx responses (git ref rejections included). */\n\tok: number\n\t/** 503 + Retry-After because the repo was busy (queue full, or the direct wait ran out). */\n\tbusy: number\n\t/** Queue 90s budget expired (queued only). */\n\ttimeout: number\n\t/** Every other failure; see errors[] for names. */\n\terror: number\n\t/** (busy + timeout + error) / pushes. */\n\tfailureRate: number | null\n\t/** (busy + timeout) / pushes. */\n\tbusyOrTimeoutRate: number | null\n\t/** Average per-push wall time: Durable Object time (land + wait + send) for queued, proxy time for direct. */\n\tavgWallMs: number | null\n\tmaxWallMs: number\n\t/** Sum of per-push wall time. For queued, an upper bound on Durable Object active time (concurrent pushes to one repo overlap). */\n\ttotalWallSeconds: number\n\t/** Average time before the first Artifacts send. */\n\tavgWaitMs: number | null\n\tmaxWaitMs: number\n\t/** Average Artifacts sends per push. */\n\tavgAttempts: number | null\n\t/** Pushes with more than one Artifacts send. */\n\tretriedPushes: number\n\t/** Average queue depth on arrival (0 for direct). */\n\tavgQueueDepth: number | null\n\tmaxQueueDepth: number\n}>\n\t/** Failed pushes grouped by path and error name, largest first. */\n\terrors: Array<{\n\t/** queued = repo-push-queue Durable Object (flag on); direct = isolate-local wait-and-retry proxy (flag off). */\n\tpath: \"queued\" | \"direct\"\n\t/** busy, timeout, queue_unavailable, too_large, body_timeout, upstream_4xx, upstream_5xx, or proxy_error. */\n\terrorName: string\n\toutcome: \"busy\" | \"timeout\" | \"error\"\n\tpushes: number\n}>\n\t/** Current UTC month from D1 usage_rollups (hourly from Analytics Engine in production; direct in local dev). Both paths combined. */\n\tmonthRollup: {\n\tmonth: string\n\tpushes: number\n\terrors: number\n\tfailureRate: number | null\n\tavgWallMs: number | null\n} | null\n}"
+					"outputTypeDefinition": "type AdminRepoPushQueueCostOutput = {\n\tdays: number\n\tstartDay: string\n\tendDay: string\n\t/** False when Analytics Engine is unreadable (local dev, missing credentials, query failure); paths are then all zero. */\n\tavailable: boolean\n\treason: string | null\n\tpaths: Array<{\n\t/** queued = per-repo push queue Durable Object (every push); direct = retired isolate-local proxy (historical events only). */\n\tpath: \"queued\" | \"direct\"\n\tpushes: number\n\t/** 2xx responses (git ref rejections included). */\n\tok: number\n\t/** 503 + Retry-After because the repo was busy (queue full; historical direct pushes whose wait ran out). */\n\tbusy: number\n\t/** Queue 90s budget expired (queued only). */\n\ttimeout: number\n\t/** Every other failure; see errors[] for names. */\n\terror: number\n\t/** (busy + timeout + error) / pushes. */\n\tfailureRate: number | null\n\t/** (busy + timeout) / pushes. */\n\tbusyOrTimeoutRate: number | null\n\t/** Average per-push wall time: Durable Object time (land + wait + send) for queued, proxy time for direct. */\n\tavgWallMs: number | null\n\tmaxWallMs: number\n\t/** Sum of per-push wall time. For queued, an upper bound on Durable Object active time (concurrent pushes to one repo overlap). */\n\ttotalWallSeconds: number\n\t/** Average time before the first Artifacts send. */\n\tavgWaitMs: number | null\n\tmaxWaitMs: number\n\t/** Average Artifacts sends per push. */\n\tavgAttempts: number | null\n\t/** Pushes with more than one Artifacts send. */\n\tretriedPushes: number\n\t/** Average queue depth on arrival (0 for direct). */\n\tavgQueueDepth: number | null\n\tmaxQueueDepth: number\n}>\n\t/** Failed pushes grouped by path and error name, largest first. */\n\terrors: Array<{\n\t/** queued = per-repo push queue Durable Object (every push); direct = retired isolate-local proxy (historical events only). */\n\tpath: \"queued\" | \"direct\"\n\t/** busy, timeout, queue_unavailable, too_large, body_timeout, upstream_4xx, upstream_5xx, or proxy_error. */\n\terrorName: string\n\toutcome: \"busy\" | \"timeout\" | \"error\"\n\tpushes: number\n}>\n\t/** Current UTC month from D1 usage_rollups (hourly from Analytics Engine in production; direct in local dev). Both paths combined. */\n\tmonthRollup: {\n\tmonth: string\n\tpushes: number\n\terrors: number\n\tfailureRate: number | null\n\tavgWallMs: number | null\n} | null\n}"
 				},
 				{
 					"name": "adminAppStarterList",

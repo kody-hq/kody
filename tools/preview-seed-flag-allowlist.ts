@@ -14,7 +14,6 @@ export const previewSeedFlagAllowlist = [
 	'mcp-events-extension',
 	'package-credential-suppliers',
 	'publish-offload',
-	'repo-push-queue',
 	'search-confident-match-detail',
 ] as const satisfies ReadonlyArray<FeatureFlagKey>
 
