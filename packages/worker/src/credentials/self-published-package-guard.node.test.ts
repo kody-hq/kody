@@ -207,12 +207,12 @@ test('a self-published package resolves no credential, even with enforcement off
 	expect(error).toMatchObject({
 		code: 'credential_need_undeclared',
 		key: 'RESEND',
+		message: expect.stringContaining(
+			'Declare it in kody.credentials and republish',
+		),
 	})
 	expect((error as Error).message).not.toContain(t.packageId)
 	expect((error as Error).message).not.toContain(keyValue)
-	expect(error.message).toContain(
-		'Declare it in kody.credentials and republish',
-	)
 	expect(error).toHaveProperty('approvalUrl', undefined)
 })
 
