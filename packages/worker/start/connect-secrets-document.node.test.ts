@@ -395,3 +395,29 @@ test('the other-org link joins several approvable names the way approval links d
 		'href="/connect/secrets?hosts=nx-cache.example.com&amp;org=kody&amp;names=NX_TOKEN%2COTHER_TOKEN"',
 	)
 })
+
+test('placement approval still lists names saved in no org the viewer can approve', async () => {
+	const html = await renderOrgScoped(
+		'names=NX_TOKEN,UNSAVED_TOKEN&hosts=nx-cache.example.com&placement=body',
+		{
+			approval: null,
+			secrets: [],
+			approvalError: 'None of the listed secrets were found.',
+			placementApproval: {
+				parts: ['body'],
+				credentials: [],
+				missingNames: ['NX_TOKEN', 'UNSAVED_TOKEN'],
+			},
+			placementApprovalError: null,
+			approvalOrg: { slug: 'kent', fromLink: false },
+			approvalOtherOrgs: [
+				{ slug: 'kody', displayName: 'Kody', names: ['NX_TOKEN'] },
+			],
+		},
+	)
+	const missing = html.slice(
+		html.indexOf('data-testid="connect-secrets-placement-missing"'),
+	)
+	expect(missing).toContain('<code>UNSAVED_TOKEN</code>')
+	expect(missing).not.toContain('<code>NX_TOKEN</code>')
+})

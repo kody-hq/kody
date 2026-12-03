@@ -175,6 +175,10 @@ export function ConnectSecretsPlacementApproval({
 		: []
 	const credentials = view?.credentials ?? []
 	const missingNames = view?.missingNames ?? []
+	const elsewhereNames = new Set(
+		data.approvalOtherOrgs?.flatMap((org) => org.names) ?? [],
+	)
+	const unsavedNames = missingNames.filter((name) => !elsewhereNames.has(name))
 	const nothingPending =
 		credentials.length > 0 &&
 		pendingParts.length === 0 &&
@@ -400,18 +404,18 @@ export function ConnectSecretsPlacementApproval({
 							</div>
 						) : null}
 
-						{missingNames.length > 0 && !data.approvalOtherOrgs?.length ? (
+						{unsavedNames.length > 0 ? (
 							<div
 								css={getAccentCalloutCss({ accentColor: colors.danger })}
 								data-testid="connect-secrets-placement-missing"
 							>
 								<span css={{ color: colors.danger, fontWeight: 600 }}>
-									{missingNames.length === 1
+									{unsavedNames.length === 1
 										? 'No saved credential with this name'
 										: 'No saved credentials with these names'}
 								</span>
 								<ul css={listCss}>
-									{missingNames.map((name) => (
+									{unsavedNames.map((name) => (
 										<li key={name}>
 											<code>{name}</code>
 										</li>
