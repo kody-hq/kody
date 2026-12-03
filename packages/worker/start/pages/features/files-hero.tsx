@@ -153,7 +153,7 @@ function buildFrames(): Array<Frame> {
 	return frames
 }
 
-export const filesHeroFrames = buildFrames()
+const filesHeroFrames = buildFrames()
 const lastFrame = filesHeroFrames.length - 1
 const fadeMs = 320
 
