@@ -54,7 +54,6 @@ import {
 	createPackageSkillsFixtureFiles,
 } from '#worker/test-support/package-skills-fixture.ts'
 import {
-	createIsolatedCheckPhaseRunner,
 	isolatedBundleChunkConcurrency,
 	isolatedBundleChunkSize,
 } from './isolated-check-phases.ts'
@@ -1422,35 +1421,6 @@ test('an isolate reset during one credential scan chunk names that step', async 
 	expect(credentials?.message).toContain('The credential stamp scan of')
 	expect(credentials?.message).toContain("exceeded the isolated check runner's")
 	expect(credentials?.message).not.toContain('Split the server bundle')
-})
-
-test('a credential scan reset on one module recommends splitting the server bundle, not ignoring assets', async () => {
-	const { env } = isolatedEnv(() => {
-		throw new Error('Durable Object exceeded its CPU time limit and was reset.')
-	})
-	const result = await createIsolatedCheckPhaseRunner(env)!.run({
-		phase: 'credentials-chunk',
-		stagingKey: 'staged',
-		userId: 'user-123',
-		chunk: {
-			view: 'stamp',
-			modulePaths: ['app.js'],
-			serverPaths: ['app.js'],
-			visit: [{ path: 'app.js', astNodes: 70_000, constants: [] }],
-			fetchBodies: false,
-		},
-	})
-
-	expect(result.ok).toBe(false)
-	expect(result.message).toContain(
-		'The credential stamp scan of the executable module "app.js" exceeded the isolated check runner\'s memory or CPU limits even on its own.',
-	)
-	expect(result.message).toContain(
-		'Split the server bundle into smaller modules (for example, enable code splitting for SSR chunks).',
-	)
-	expect(result.message).toContain('Keep the declared app assets')
-	expect(result.message).not.toContain('.kodyignore')
-	expect(result.message).not.toContain('--build local')
 })
 
 test('the request-placement scan comes from the isolated credential chunks, not this isolate', async () => {

@@ -6,7 +6,10 @@ import {
 	repoCheckStepResourceLimitAdvice,
 	uploadedBuildPersistLimitMessage,
 } from './isolated-runner-limit-message.ts'
-import { authoringChecksResourceLimitMessage } from './isolated-check-phases.ts'
+import {
+	authoringChecksResourceLimitMessage,
+	createIsolatedCheckPhaseRunner,
+} from './isolated-check-phases.ts'
 
 test('every compute-limit message names the local and execution-context publish path', () => {
 	for (const message of [
@@ -34,6 +37,45 @@ test('credential limit advice keeps app assets and does not suggest offloading t
 	expect(message).toContain('remove unused bundled code and dependencies')
 	expect(message).not.toContain('.kodyignore')
 	expect(message).not.toContain('--build local')
+})
+
+test('a credential scan reset on one module recommends splitting the server bundle, not ignoring assets', async () => {
+	const env = {
+		REPO_SESSION: {
+			idFromName: (name: string) => name,
+			get: () => ({
+				runIsolatedCheckPhase: async () => {
+					throw new Error(
+						'Durable Object exceeded its CPU time limit and was reset.',
+					)
+				},
+			}),
+		},
+		BUNDLE_ARTIFACTS_KV: {},
+	} as unknown as Env
+	const result = await createIsolatedCheckPhaseRunner(env)!.run({
+		phase: 'credentials-chunk',
+		stagingKey: 'staged',
+		userId: 'user-123',
+		chunk: {
+			view: 'stamp',
+			modulePaths: ['app.js'],
+			serverPaths: ['app.js'],
+			visit: [{ path: 'app.js', astNodes: 70_000, constants: [] }],
+			fetchBodies: false,
+		},
+	})
+
+	expect(result.ok).toBe(false)
+	expect(result.message).toContain(
+		'The credential stamp scan of the executable module "app.js" exceeded the isolated check runner\'s memory or CPU limits even on its own.',
+	)
+	expect(result.message).toContain(
+		'Split the server bundle into smaller modules (for example, enable code splitting for SSR chunks).',
+	)
+	expect(result.message).toContain('Keep the declared app assets')
+	expect(result.message).not.toContain('.kodyignore')
+	expect(result.message).not.toContain('--build local')
 })
 
 test('only bundling steps name npm dependencies in compute-limit hints', () => {
