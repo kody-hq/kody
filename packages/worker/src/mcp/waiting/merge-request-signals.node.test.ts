@@ -1,3 +1,7 @@
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import {
 	collaboratorPeople,
@@ -39,8 +43,8 @@ function signalsFor(
 	return collectMergeRequestSignals({
 		env: { APP_DB: seed.db } as Env,
 		user: {
-			stableUserId: seed.orgId,
-			personId: collaboratorPeople[person].personId,
+			stableUserId: ownerIdFromStored(seed.orgId),
+			personId: personIdFromStored(collaboratorPeople[person].personId),
 			username: person,
 		},
 		packages: seed.savedPackages,
