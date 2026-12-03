@@ -1833,10 +1833,10 @@ async function seedAdmissionRefreshFixture() {
 test('an admission snapshot read before approval invalidation cannot restore the revoked approval', async () => {
 	const { db, publicApp, invalidate, asset, wildcard } =
 		await seedAdmissionRefreshFixture()
-	const readOldApproval = Promise.withResolvers<void>()
-	const resumeAdmission = Promise.withResolvers<void>()
 	const mutableEnv = env as unknown as { APP_DB: D1Database }
 	const wrapped = createCountingD1(db)
+	const prepare = db.prepare.bind(db)
+	let invalidated = false
 	mutableEnv.APP_DB = {
 		batch: wrapped.db.batch,
 		exec: wrapped.db.exec,
@@ -1853,8 +1853,15 @@ test('an admission snapshot read before approval invalidation cannot restore the
 						...bound,
 						async first() {
 							const row = await bound.first()
-							readOldApproval.resolve()
-							await resumeAdmission.promise
+							if (!invalidated) {
+								invalidated = true
+								await prepare(
+									'DELETE FROM package_capability_approvals WHERE package_id = ?',
+								)
+									.bind(publicApp.id)
+									.run()
+								invalidateApprovedCommit(publicApp.id)
+							}
 							return row
 						},
 					}
@@ -1862,20 +1869,11 @@ test('an admission snapshot read before approval invalidation cannot restore the
 			} as D1PreparedStatement
 		},
 	}
-	const initialRequest = workerFetch(wildcard + asset)
 	try {
-		await Promise.race([readOldApproval.promise, initialRequest])
-		await db
-			.prepare('DELETE FROM package_capability_approvals WHERE package_id = ?')
-			.bind(publicApp.id)
-			.run()
-		invalidateApprovedCommit(publicApp.id)
-		resumeAdmission.resolve()
-
-		expect((await initialRequest).status).toBe(403)
+		expect((await workerFetch(wildcard + asset)).status).toBe(403)
+		expect(invalidated).toBe(true)
 		expect((await workerFetch(wildcard + asset)).status).toBe(403)
 	} finally {
-		resumeAdmission.resolve()
 		mutableEnv.APP_DB = db
 		invalidate()
 	}
