@@ -202,6 +202,7 @@ vi.mock('./artifacts.ts', async () => {
 })
 
 vi.mock('./checks.ts', () => ({
+	scanPublishedCredentialStampInIsolation: async () => null,
 	runRepoChecks: (...args: Parameters<typeof Checks.runRepoChecks>) =>
 		mockModule.runRepoChecks(...args),
 	validatePackageBundles: (

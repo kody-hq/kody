@@ -28,6 +28,7 @@ import type {
 import { runAuthoringPublishChecks } from './authoring-publish-checks.ts'
 import {
 	runRepoChecks,
+	scanPublishedCredentialStampInIsolation,
 	type RepoCheckKind,
 	type RepoCheckResult,
 } from './checks.ts'
@@ -51,7 +52,10 @@ import {
 } from './publish-size-hints.ts'
 import type { PublishPhaseTimings } from './publish-phase-timing.ts'
 import type { EntitySourceRow } from './types.ts'
-import type { PackageAppProfileReconcileResult } from '#worker/package-runtime/package-app-profile-publish.ts'
+import type {
+	PackageAppProfileReconcileResult,
+	PackageAppProfileScan,
+} from '#worker/package-runtime/package-app-profile-publish.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -339,8 +343,12 @@ type PublishWorkOps = {
 		input: { source: EntitySourceRow; publishedCommit: string }
 		result: { forceArtifactRebuild: boolean }
 	}
-	'package-app-profile': {
+	'package-app-profile-scan': {
 		input: PublishWorkPackageAppProfileInput
+		result: PackageAppProfileScan | null
+	}
+	'package-app-profile-grants': {
+		input: PublishWorkPackageAppProfileInput & { scan: PackageAppProfileScan }
 		result: PackageAppProfileReconcileResult
 	}
 }
@@ -584,6 +592,8 @@ export function createInlinePublishHeavyWork(input: {
 				source: stampInput.source,
 				publishedCommit: stampInput.publishedCommit,
 				files: publishedFiles,
+				scanInIsolation: (input) =>
+					scanPublishedCredentialStampInIsolation(input),
 			})
 			// The checker version is sealed by finalize once the whole publish is
 			// durable, so an interrupted finalize stays resumable.
@@ -674,7 +684,8 @@ const publishWorkOpSteps: Record<PublishWorkOp, RepoCheckStep | null> = {
 	'store-credential-stamp': 'credentials',
 	'refresh-projection': 'finalize',
 	'refresh-already-published-snapshot': 'finalize',
-	'package-app-profile': 'finalize',
+	'package-app-profile-scan': 'app-profile-scan',
+	'package-app-profile-grants': 'app-profile-grants',
 }
 
 /** Run one publish work step over a staged tree already in this isolate. */
@@ -718,8 +729,25 @@ export async function runPublishWorkStep<Op extends PublishWorkOp>(input: {
 				return null
 			case 'refresh-already-published-snapshot':
 				return await work.refreshAlreadyPublishedSnapshot(typed.input)
-			case 'package-app-profile':
-				return await work.reconcilePackageAppProfile(typed.input)
+			case 'package-app-profile-scan': {
+				const { scanPublishedPackageAppProfile } =
+					await import('#worker/package-runtime/package-app-profile-publish.ts')
+				return await scanPublishedPackageAppProfile({
+					env: input.env,
+					source: typed.input.source,
+					files: tree.files,
+					baseUrl: typed.input.baseUrl,
+				})
+			}
+			case 'package-app-profile-grants': {
+				const { reconcilePackageAppProfile } =
+					await import('#worker/package-runtime/package-app-profile-publish.ts')
+				return await reconcilePackageAppProfile({
+					env: input.env,
+					files: tree.files,
+					...typed.input,
+				})
+			}
 			default: {
 				const exhaustive: never = typed
 				throw new Error(
@@ -1067,12 +1095,20 @@ export function bindPublishHeavyWork(input: {
 				userId,
 				input: refreshInput,
 			}),
-		reconcilePackageAppProfile: async (profileInput) =>
-			await runner.run({
-				op: 'package-app-profile',
+		async reconcilePackageAppProfile(profileInput) {
+			const scan = await runner.run({
+				op: 'package-app-profile-scan',
 				stagingKey,
 				userId,
 				input: profileInput,
-			}),
+			})
+			if (!scan) return { status: 'skipped' }
+			return await runner.run({
+				op: 'package-app-profile-grants',
+				stagingKey,
+				userId,
+				input: { ...profileInput, scan },
+			})
+		},
 	}
 }

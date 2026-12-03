@@ -579,10 +579,10 @@ export function readPackageAppAssetsDirectory(
 	if (!isPlainObject(parsed.kody.app)) return null
 	const assets = readPackageAppAssetsDirectoryValue(parsed.kody.app.assets)
 	if (!assets?.trim()) return null
-	const normalized = normalizePackageEntryPath(assets.trim()).replace(
-		/\/+$/,
-		'',
-	)
+	const normalized = assets
+		.trim()
+		.replace(/^\.?\//, '')
+		.replace(/\/+$/, '')
 	return normalized.length > 0 ? normalized : null
 }
 

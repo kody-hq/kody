@@ -139,69 +139,16 @@ export async function finalizePublishedEntitySource(
 		})
 		wrotePublishedSnapshot = written
 	}
-	// Before the new code serves.
-	// A resumed finalize keeps the publisher the interrupted attempt recorded
-	// before its pointer moved.
-	if (
-		(!resuming || input.refreshAppProfile === true) &&
-		input.source.entity_kind === 'package' &&
-		input.actorUserId
-	) {
-		// A durable publish acts as the owning org: the profile is derived from
-		// the person behind it, the same one recorded as publisher below.
-		const publisherId = await resolvePackageAppPublishingPerson({
-			db: input.env.APP_DB,
-			scope: { orgId: input.source.user_id, packageId: input.source.entity_id },
-			personId: input.actorUserId,
-			commit: input.publishedCommit,
-		})
-		const profile = publisherId
-			? await work.reconcilePackageAppProfile({
-					source: input.source,
-					publishedCommit: input.publishedCommit,
-					publisherId,
-					baseUrl: input.baseUrl ?? input.source.source_root,
-				})
-			: null
-		if (profile?.status === 'missing') {
-			throw new PackageAppProfileGrantsMissingError({
-				missing: profile.missing,
-			})
-		}
-		// Record the person the profile was built for, even if someone else
-		// asked for this commit meanwhile.
-		const scope = {
-			orgId: input.source.user_id,
-			packageId: input.source.entity_id,
-		}
-		if (publisherId) {
-			const recorded = await recordPackageAppPublisher({
-				db: input.env.APP_DB,
-				scope,
-				personId: publisherId,
-				attempt: { sourceId: input.source.id, attempt },
-			})
-			if (!recorded) throw new PublishSupersededError()
-		} else {
-			const recorded = await recordPackageAppPublisherUnknown({
-				db: input.env.APP_DB,
-				scope,
-				attempt: { sourceId: input.source.id, attempt },
-			})
-			if (!recorded) throw new PublishSupersededError()
-		}
-	} else if (
-		!resuming &&
-		input.source.entity_kind === 'package' &&
-		input.publisherUnknown
-	) {
-		const recorded = await recordPackageAppPublisherUnknown({
-			db: input.env.APP_DB,
-			scope: { orgId: input.source.user_id, packageId: input.source.entity_id },
-			attempt: { sourceId: input.source.id, attempt },
-		})
-		if (!recorded) throw new PublishSupersededError()
-	}
+	const stamped =
+		wrotePublishedSnapshot && input.source.entity_kind === 'package'
+			? (
+					await work.storeCredentialStamp({
+						source: input.source,
+						publishedCommit: input.publishedCommit,
+					})
+				).stamped
+			: false
+	await preparePublishedAppPublisher(input, work, attempt)
 	try {
 		const moved = await moveEntitySourcePublishedCommit(input.env.APP_DB, {
 			id: input.source.id,
@@ -270,19 +217,14 @@ export async function finalizePublishedEntitySource(
 	}
 	if (input.source.entity_kind !== 'package') return
 	// `published_commit` is already live here. Every later step (credential
-	// stamp, projection + job attribution) must be redone by a same-commit
+	// needs, projection + job attribution) must be redone by a same-commit
 	// retry when this isolate dies mid-way (Durable Object reset or CPU limit),
 	// so the checker version that marks the commit "done" is sealed last.
-	let stamped = false
 	if (wrotePublishedSnapshot) {
 		await work.storeCredentialNeeds({
 			source: input.source,
 			publishedCommit: input.publishedCommit,
 		})
-		;({ stamped } = await work.storeCredentialStamp({
-			source: input.source,
-			publishedCommit: input.publishedCommit,
-		}))
 	}
 	try {
 		await work.refreshProjection({
@@ -384,6 +326,77 @@ export async function finalizePublishedEntitySource(
 			sourceId: input.source.id,
 			publishedCommit: input.publishedCommit,
 		})
+	}
+}
+
+async function preparePublishedAppPublisher(
+	input: FinalizePublishedSourceInput,
+	work: PublishHeavyWork,
+	attempt: number,
+) {
+	const resuming = input.resumeInterruptedFinalize === true
+	// Before the new code serves.
+	// A resumed finalize keeps the publisher the interrupted attempt recorded
+	// before its pointer moved.
+	if (
+		(!resuming || input.refreshAppProfile === true) &&
+		input.source.entity_kind === 'package' &&
+		input.actorUserId
+	) {
+		// A durable publish acts as the owning org: the profile is derived from
+		// the person behind it, the same one recorded as publisher below.
+		const publisherId = await resolvePackageAppPublishingPerson({
+			db: input.env.APP_DB,
+			scope: { orgId: input.source.user_id, packageId: input.source.entity_id },
+			personId: input.actorUserId,
+			commit: input.publishedCommit,
+		})
+		const profile = publisherId
+			? await work.reconcilePackageAppProfile({
+					source: input.source,
+					publishedCommit: input.publishedCommit,
+					publisherId,
+					baseUrl: input.baseUrl ?? input.source.source_root,
+				})
+			: null
+		if (profile?.status === 'missing') {
+			throw new PackageAppProfileGrantsMissingError({
+				missing: profile.missing,
+			})
+		}
+		// Record the person the profile was built for, even if someone else
+		// asked for this commit meanwhile.
+		const scope = {
+			orgId: input.source.user_id,
+			packageId: input.source.entity_id,
+		}
+		if (publisherId) {
+			const recorded = await recordPackageAppPublisher({
+				db: input.env.APP_DB,
+				scope,
+				personId: publisherId,
+				attempt: { sourceId: input.source.id, attempt },
+			})
+			if (!recorded) throw new PublishSupersededError()
+		} else {
+			const recorded = await recordPackageAppPublisherUnknown({
+				db: input.env.APP_DB,
+				scope,
+				attempt: { sourceId: input.source.id, attempt },
+			})
+			if (!recorded) throw new PublishSupersededError()
+		}
+	} else if (
+		!resuming &&
+		input.source.entity_kind === 'package' &&
+		input.publisherUnknown
+	) {
+		const recorded = await recordPackageAppPublisherUnknown({
+			db: input.env.APP_DB,
+			scope: { orgId: input.source.user_id, packageId: input.source.entity_id },
+			attempt: { sourceId: input.source.id, attempt },
+		})
+		if (!recorded) throw new PublishSupersededError()
 	}
 }
 

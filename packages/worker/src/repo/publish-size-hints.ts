@@ -1,4 +1,8 @@
 import { shouldStoreArtifactBlobAsLatin1 } from '#universal/package-file-media.ts'
+import {
+	isPackageAppAssetPath,
+	readPackageAppAssetsDirectory,
+} from '#worker/credentials/module-placeholder-scan.ts'
 import { requiredPackageDocNames } from './required-package-docs.ts'
 import type { RepoCheckStep } from './isolated-runner-limit-message.ts'
 import { kodyIgnoreFileName, omitKodyIgnoredFiles } from './kodyignore.ts'
@@ -182,7 +186,14 @@ function scanPackageFiles(input: {
 		manifest.dependencies && typeof manifest.dependencies === 'object'
 			? Object.keys(manifest.dependencies as Record<string, unknown>)
 			: []
-	return { reachable, sized, dependencies }
+	return {
+		reachable,
+		sized,
+		dependencies,
+		assetsDirectory: readPackageAppAssetsDirectory(
+			packageFiles['package.json'],
+		),
+	}
 }
 
 function bySizeDescending(left: LargePathHint, right: LargePathHint) {
@@ -196,11 +207,12 @@ export function largestNonRuntimePaths(input: {
 	/** Leave out files smaller than this; tiny configs never move the limit. */
 	minBytes?: number
 }): Array<LargePathHint> {
-	const { reachable, sized } = scanPackageFiles(input)
+	const { reachable, sized, assetsDirectory } = scanPackageFiles(input)
 	return sized
 		.filter(
 			(hint) =>
 				!reachable.has(hint.path) &&
+				!isPackageAppAssetPath(hint.path, assetsDirectory) &&
 				hint.path !== 'package.json' &&
 				hint.path !== kodyIgnoreFileName &&
 				// Publish requires these, so never suggest ignoring them.
@@ -312,7 +324,7 @@ export function formatLargestNonRuntimePaths(hints: Array<LargePathHint>) {
 	const list = formatHintList(hints)
 	return (
 		`The largest files under the source root that runtime code does not ` +
-		`import: ${list}. Add them (or their folders) to \`.kodyignore\` next ` +
-		'to package.json if publish does not need them.'
+		`import: ${list}. Add individual files to \`.kodyignore\` next to ` +
+		'package.json only if publish does not need them. Keep the declared app assets in the published tree.'
 	)
 }

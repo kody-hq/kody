@@ -52,6 +52,30 @@ test('formatLargestNonRuntimePaths names the files and .kodyignore', () => {
 	expect(message).toContain('`.kodyignore`')
 })
 
+test('limit hints never recommend ignoring the declared app assets', () => {
+	const hints = publishSizeHints({
+		sourceRoot: 'pkg',
+		files: {
+			'pkg/package.json': JSON.stringify({
+				kody: {
+					app: {
+						entry: './app.ts',
+						assets: { directory: './assets/', immutable: ['./assets'] },
+					},
+				},
+			}),
+			'pkg/app.ts': 'export default {}',
+			'pkg/assets/assets/entry.client-hash.js': 'x'.repeat(100_000),
+			'pkg/assets-old/generate.ts': 'x'.repeat(60_000),
+		},
+	})
+	const message = formatPublishSizeHints(hints, 'credentials')
+	expect(message).toContain('`assets-old/generate.ts`')
+	expect(message).toContain('`.kodyignore`')
+	expect(message).not.toContain('`assets`')
+	expect(message).not.toContain('entry.client-hash.js')
+})
+
 test('largestNonRuntimePaths never suggests ignoring the docs publish requires', () => {
 	const files = {
 		'package.json': JSON.stringify({

@@ -6,6 +6,7 @@
  * the sync before anything is saved.
  */
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import {
 	mkdir,
@@ -125,12 +126,13 @@ test(
 				name: '@danj/app',
 				source: "export default async function main() {\n\treturn 'ok'\n}\n",
 				extra: {
-					app: { entry: 'src/app.ts' },
+					app: { entry: 'src/app.ts', assets: './public' },
 					dependencies: { '@danj/audible-auth': '*' },
 					localDeps: { '@danj/token': '../token' },
 				},
 				files: {
 					'src/app.ts': `import { auth } from 'kody:@danj/audible-auth'\n\nexport default {\n\tasync fetch() {\n\t\treturn new Response(auth())\n\t}\n}\n`,
+					'public/client.983fd0.js': 'export default "fixture asset"\n',
 				},
 			}),
 			'.kody/deps.json': `${JSON.stringify({ '@danj/audible-auth': '../auth' })}\n`,
@@ -154,7 +156,14 @@ test(
 		try {
 			const server = await startPackageAppDev({
 				manifest,
-				localKody: createLocalKodyUpstream({ kody, manifest }),
+				localKody: createLocalKodyUpstream({
+					kody,
+					manifest,
+					fetchFn(url, init) {
+						assert.notEqual(new URL(String(url)).pathname, '/v1/packages')
+						return fetch(url, init)
+					},
+				}),
 				token: auth.token,
 				apiUrl: auth.apiUrl,
 				target: 'mock',
@@ -166,6 +175,13 @@ test(
 				const first = await get(server.localUrl, host)
 				assert.equal(first.status, 200, first.body)
 				assert.equal(first.body, 'auth with token v1')
+				assert.deepEqual(
+					await get(
+						new URL('/_assets/client.983fd0.js', server.localUrl).href,
+						host,
+					),
+					{ status: 200, body: 'export default "fixture asset"\n' },
+				)
 
 				const tokenPath = join(scratch, 'token/src/index.ts')
 				await writeFile(`${tokenPath}.next`, tokenSource('v2'))
@@ -248,9 +264,11 @@ test('kody dev --target mock stops before saving when a mapped dep is from anoth
 })
 
 test('local Kody sync omits kody.app.assets from the saved manifest when the directory has only binary files', async () => {
-	const root = await realpath(
+	const scratch = await realpath(
 		await mkdtemp(join(tmpdir(), 'kody-local-binary-assets-')),
 	)
+	const root = join(scratch, 'package')
+	const previousGitConfig = process.env.GIT_CONFIG_GLOBAL
 	try {
 		await writeTree(
 			root,
@@ -270,7 +288,28 @@ test('local Kody sync omits kody.app.assets from the saved manifest when the dir
 			join(root, 'public/clip.mp4'),
 			Buffer.from([0x00, 0x00, 0x00, 0x18, 0xff, 0xfe]),
 		)
-		let savedFiles: Array<{ path: string; content: string }> = []
+		const remote = join(scratch, 'remote.git')
+		execFileSync('git', ['init', '--quiet', '--bare', remote])
+		const gitConfig = join(scratch, 'gitconfig')
+		const hooks = join(scratch, 'hooks')
+		await mkdir(hooks)
+		await writeFile(join(hooks, 'pre-commit'), '#!/bin/sh\nexit 1\n', {
+			mode: 0o755,
+		})
+		await writeFile(join(hooks, 'pre-push'), '#!/bin/sh\nexit 1\n', {
+			mode: 0o755,
+		})
+		for (const [key, value] of [
+			['commit.gpgsign', 'true'],
+			['gpg.program', join(scratch, 'missing-gpg')],
+			['core.hooksPath', hooks],
+		]) {
+			execFileSync('git', ['config', '--file', gitConfig, key!, value!])
+		}
+		process.env.GIT_CONFIG_GLOBAL = gitConfig
+		const calls: Array<unknown> = []
+		let polls = 0
+		let losePollResponses = false
 		const upstream = createLocalKodyUpstream({
 			kody: {
 				origin: 'http://127.0.0.1:9',
@@ -279,41 +318,81 @@ test('local Kody sync omits kody.app.assets from the saved manifest when the dir
 			manifest: await loadPackageManifest(root),
 			runJobs: true,
 			fetchFn: (async (url: string | URL | Request, init?: RequestInit) => {
-				if (String(url).endsWith('/v1/packages')) {
-					const body = JSON.parse(String(init?.body)) as {
-						files: Array<{ path: string; content: string }>
-					}
-					savedFiles = body.files
-					return new Response(JSON.stringify({ package_id: 'pkg-1' }), {
-						status: 200,
-						headers: { 'content-type': 'application/json' },
-					})
+				assert.equal(new URL(String(url)).pathname, '/v1/capability-proxy/call')
+				const call = JSON.parse(String(init?.body))
+				calls.push(call)
+				switch (call.path[1]) {
+					case 'packageGetGitRemote':
+						return Response.json({
+							result: {
+								package_id: 'pkg-1',
+								remote,
+								git_extra_header: 'X-Test: local',
+							},
+						})
+					case 'packagePublishExternalPush':
+						return Response.json({
+							result: { status: 'dispatched', workflow_id: 'workflow-1' },
+						})
+					case 'packageRunResult':
+						polls++
+						if (polls === 1 || losePollResponses) {
+							return new Response(null, { status: 500 })
+						}
+						return Response.json({
+							result: { status: 'complete', result: { status: 'published' } },
+						})
+					default:
+						throw new Error(`Unexpected capability: ${call.path[1]}`)
 				}
-				return new Response(JSON.stringify({ result: {} }), {
-					status: 200,
-					headers: { 'content-type': 'application/json' },
-				})
 			}) as typeof fetch,
 		})
 		await upstream.sync()
-		const savedPackageJson = savedFiles.find(
-			(file) => file.path === 'package.json',
-		)
-		assert.ok(savedPackageJson, 'package.json must be included')
-		const parsed = JSON.parse(savedPackageJson.content) as {
+		assert.equal(upstream.packageId(), 'pkg-1')
+		assert.deepEqual(calls, [
+			{
+				path: ['kody', 'packageGetGitRemote'],
+				args: [{ name: '@danj/media-app', create: true, scope: 'write' }],
+			},
+			{
+				path: ['kody', 'packagePublishExternalPush'],
+				args: [
+					{
+						package_id: 'pkg-1',
+						allow_force: true,
+						confirm_destructive_overwrite: true,
+					},
+				],
+			},
+			...Array.from({ length: 2 }, () => ({
+				path: ['kody', 'packageRunResult'],
+				args: [{ workflow_id: 'workflow-1' }],
+			})),
+		])
+		const readGit = (args: Array<string>) =>
+			execFileSync('git', ['--git-dir', remote, ...args], { encoding: 'utf8' })
+		const parsed = JSON.parse(readGit(['show', 'main:package.json'])) as {
 			kody?: { app?: { entry?: string; assets?: string } }
 		}
 		assert.equal(parsed.kody?.app?.entry, './src/app.ts')
 		assert.equal(
 			parsed.kody?.app?.assets,
 			undefined,
-			'kody.app.assets should be omitted for local text-only save when public/ has only binary files',
+			'kody.app.assets should be omitted when no asset is synced',
 		)
 		assert.ok(
-			!savedFiles.some((file) => file.path.startsWith('public/')),
-			'no placeholder or binary bytes should be sent under public/',
+			!readGit(['ls-tree', '-r', '--name-only', 'main']).includes('public/'),
+			'no placeholder or media bytes should be synced under public/',
 		)
+		losePollResponses = true
+		await assert.rejects(
+			upstream.sync(),
+			/Local Kody packageRunResult failed \(HTTP 500\): no response body/,
+		)
+		assert.equal(polls, 6)
 	} finally {
-		await rm(root, { recursive: true, force: true })
+		if (previousGitConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL
+		else process.env.GIT_CONFIG_GLOBAL = previousGitConfig
+		await rm(scratch, { recursive: true, force: true })
 	}
 })

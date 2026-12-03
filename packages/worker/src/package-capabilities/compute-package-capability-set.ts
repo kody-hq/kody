@@ -34,6 +34,7 @@ import {
 	resolveAppEntryKodyDependenciesWithFiles,
 	resolveNonAppPackageStaticKodyDependencies,
 } from '#worker/package-runtime/app-entry-import-graph.ts'
+import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
 import { servingArtifactCommitForSource } from '#worker/repo/serving-commit.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { listPublishedBundleArtifactsBySourceId } from '#worker/repo/published-bundle-artifacts-repo.ts'
@@ -163,6 +164,7 @@ export async function computePackageCapabilitySet(input: {
 	sourceFiles?: Record<string, string>
 	/** Parsed root manifest when already loaded (for example during publish). */
 	rootManifest?: AuthoredPackageJson
+	importNodesCache?: ModuleImportNodesCache
 }): Promise<PackageCapabilityComputeResult> {
 	const baseUrl = getAppBaseUrl({
 		env: input.env,
@@ -199,6 +201,8 @@ export async function computePackageCapabilitySet(input: {
 			})
 		).manifest
 	const hasApp = Boolean(rootManifest.kody.app?.entry?.trim())
+	const importNodesCache =
+		input.importNodesCache ?? (hasApp ? new Map() : undefined)
 	const rootSourceFiles =
 		input.sourceFiles ??
 		(await loadRootPublishedSourceFiles({
@@ -211,6 +215,7 @@ export async function computePackageCapabilitySet(input: {
 			? await collectAppEntryReachableFiles({
 					files: rootSourceFiles,
 					manifest: rootManifest,
+					importNodesCache,
 				})
 			: null
 
@@ -224,6 +229,7 @@ export async function computePackageCapabilitySet(input: {
 							userId: input.ownerUserId,
 							manifest: rootManifest,
 							files: appReachable.reachableFiles,
+							importNodesCache,
 							visiting: new Set([input.sourceId]),
 						})
 					).needs
@@ -272,6 +278,7 @@ export async function computePackageCapabilitySet(input: {
 			baseUrl,
 			rootManifest,
 			rootSourceFiles,
+			importNodesCache,
 		})
 
 	for (const dependency of dependencySnapshot.dependencies) {
@@ -475,6 +482,7 @@ async function resolveDependencySnapshot(input: {
 	baseUrl: string
 	rootManifest: AuthoredPackageJson
 	rootSourceFiles: Record<string, string> | null
+	importNodesCache?: ModuleImportNodesCache
 }): Promise<{
 	dependencySnapshot: PackageDependencySnapshot
 	dependencyReachableFilesBySourceId: Map<string, Record<string, string>>
@@ -496,6 +504,7 @@ async function resolveDependencySnapshot(input: {
 					rootPackageId: input.packageId,
 					manifest: input.rootManifest,
 					files: input.rootSourceFiles,
+					importNodesCache: input.importNodesCache,
 				})
 			: null
 	const dependencyReachableFilesBySourceId =

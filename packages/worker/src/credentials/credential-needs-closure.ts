@@ -14,6 +14,7 @@ import {
 	writePublishedCredentialNeeds,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { collectStaticKodyPackageImportsFromFiles } from '#worker/package-runtime/static-kody-imports.ts'
+import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
 import {
 	getEntitySourceById,
 	listEntitySourcesByIds,
@@ -190,10 +191,15 @@ async function loadDependencyCredentialNeeds(input: {
 	visiting: ReadonlySet<string>
 	supplierSemanticsEnabled: boolean
 	request?: object | null
+	importNodesCache?: ModuleImportNodesCache
 }): Promise<Array<DependencyCredentialNeeds>> {
 	const names = [
 		...new Set(
-			(await collectStaticKodyPackageImportsFromFiles(input.files))
+			(
+				await collectStaticKodyPackageImportsFromFiles(input.files, {
+					importNodesCache: input.importNodesCache,
+				})
+			)
 				.map((imported) => imported.packageName)
 				.filter((name) => name !== input.manifest.name),
 		),
@@ -248,6 +254,7 @@ export async function computeCredentialNeedsClosure(input: {
 	visiting?: ReadonlySet<string>
 	supplierSemanticsEnabled?: boolean
 	request?: object | null
+	importNodesCache?: ModuleImportNodesCache
 }) {
 	const supplierSemanticsEnabled =
 		input.supplierSemanticsEnabled ??

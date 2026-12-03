@@ -931,6 +931,13 @@ const computeLimitCheckPhrases = [
 	"exceeded the isolated rebuild runner's memory or CPU limits",
 ]
 
+function isComputeLimitedCheck(check: PackageCheckResult['checks'][number]) {
+	return (
+		!check.ok &&
+		computeLimitCheckPhrases.some((phrase) => check.message.includes(phrase))
+	)
+}
+
 /** Why an attempt is worth repeating, or null when its answer is final. */
 function publishChecksRetryReason(
 	attempt:
@@ -938,13 +945,7 @@ function publishChecksRetryReason(
 		| { ok: false; error: unknown },
 ): string | null {
 	if (attempt.ok) {
-		const limited = attempt.value.checks.some(
-			(check) =>
-				!check.ok &&
-				computeLimitCheckPhrases.some((phrase) =>
-					check.message.includes(phrase),
-				),
-		)
+		const limited = attempt.value.checks.some(isComputeLimitedCheck)
 		return limited ? 'hit a Kody server memory or CPU limit' : null
 	}
 	const error = attempt.error
@@ -964,8 +965,8 @@ async function runPublishChecksWithRetry(input: {
 	run: () => Promise<PackageCheckResult>
 	stderr: (text: string) => void
 	delayMs?: number
-	/** Called when the last attempt still hit a limit or timed out. */
-	onComputeLimit?: () => void
+	/** Called when the last attempt still needs advice about offloading the build. */
+	onBuildOffloadAdvice?: () => void
 }): Promise<PackageCheckResult> {
 	for (let attempt = 1; ; attempt += 1) {
 		const settled = await input.run().then(
@@ -974,7 +975,16 @@ async function runPublishChecksWithRetry(input: {
 		)
 		const reason = publishChecksRetryReason(settled)
 		if (reason === null || attempt >= publishChecksMaxAttempts) {
-			if (reason !== null) input.onComputeLimit?.()
+			if (
+				reason !== null &&
+				(!settled.ok ||
+					settled.value.checks.some(
+						(check) =>
+							check.kind !== 'credentials' && isComputeLimitedCheck(check),
+					))
+			) {
+				input.onBuildOffloadAdvice?.()
+			}
 			if (settled.ok) return settled.value
 			throw settled.error
 		}
@@ -1215,7 +1225,7 @@ export async function runDevCheck(input: {
 			const outcome = await runPublishChecksWithRetry({
 				run: () => input.runPublishChecks!(tree),
 				stderr: input.io.stderr,
-				onComputeLimit: () => {
+				onBuildOffloadAdvice: () => {
 					hitComputeLimit = true
 				},
 				...(input.publishChecksRetryDelayMs !== undefined
