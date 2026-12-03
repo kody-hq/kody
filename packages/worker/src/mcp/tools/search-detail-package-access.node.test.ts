@@ -133,7 +133,9 @@ function search(
 	},
 ) {
 	const callerContext = createMcpCallerContext({
-		source: input.profileId ? { kind: 'api-token' } : { kind: 'mcp-oauth' },
+		source: input.profileId
+			? { kind: 'api-token', tokenId: 'tok_profile' }
+			: { kind: 'mcp-oauth' },
 		baseUrl: 'https://heykody.dev',
 		executionOrigin: 'interactive',
 		user: {
