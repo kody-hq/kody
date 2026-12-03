@@ -1,4 +1,5 @@
 import { isExecutedDirectly } from '../node-runtime.ts'
+import apiWorkerBundleInputs from './api-worker-bundle-inputs.json' with { type: 'json' }
 
 /**
  * Production deploy path classification:
@@ -334,10 +335,21 @@ async function readStdinPaths() {
 		.filter((line) => line.length > 0)
 }
 
+const apiWorkerBundlePaths = new Set(apiWorkerBundleInputs)
+
+export function shouldDeployApiWorker(paths: ReadonlyArray<string>): boolean {
+	return paths.some(
+		(file) =>
+			file === '.github/workflows/deploy.yml' ||
+			file.startsWith('packages/api-worker/') ||
+			apiWorkerBundlePaths.has(file),
+	)
+}
+
 export async function main() {
 	const paths = await readStdinPaths()
 	process.stdout.write(
-		`${formatGitHubDeployOutputs(classifyProductionDeployPaths(paths))}\n`,
+		`${formatGitHubDeployOutputs(classifyProductionDeployPaths(paths))}\ndeploy_api_worker=${shouldDeployApiWorker(paths)}\n`,
 	)
 }
 

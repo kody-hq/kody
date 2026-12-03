@@ -61,7 +61,14 @@ export function createRepoChecksError(
 		)
 	}
 	return new RepoChecksFailedError(
-		formatFailedRepoCheckMessages(results, fallback),
+		formatFailedRepoCheckMessages(
+			results.map((result) =>
+				!result.ok && result.kind === 'bundle' && result.message.trim()
+					? { ...result, message: `publish:bundle: ${result.message}` }
+					: result,
+			),
+			fallback,
+		),
 	)
 }
 

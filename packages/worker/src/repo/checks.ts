@@ -135,7 +135,10 @@ import {
 	type RepoCheckStep,
 } from './isolated-runner-limit-message.ts'
 import { publishSizeHints } from './publish-size-hints.ts'
-import { credentialNeedKeyNotes } from '#worker/credentials/credential-needs.ts'
+import {
+	credentialNeedKeyNotes,
+	implicitWebhookCredentialNeeds,
+} from '#worker/credentials/credential-needs.ts'
 import { computeCredentialNeedsClosure } from '#worker/credentials/credential-needs-closure.ts'
 import { republishedNeedsNote } from '#worker/enablements/republish-needs-note.ts'
 import { createSavedPackageClosureLoader } from '#worker/package-codemods/package-app-capability-closure.ts'
@@ -725,6 +728,13 @@ declare module "kody:runtime" {
     /** Set when an explicit pick has no provider and could resolve on its own. */
     readonly hint?: string;
     fetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+    /**
+     * HMAC accepts \`hmac-sha256\` or \`hmac-sha1\` and exactly one of \`message\` or
+     * \`payload\`. Use \`{ type: "timestamp.body", timestamp, body }\` or
+     * \`{ type: "url.form-sorted", url, body, formFields? }\` to sign a webhook
+     * payload. The body is a string or ArrayBuffer; formFields is "received"
+     * (default) or "dedupe".
+     */
     sign?: (operation: Record<string, unknown>) => Promise<string>;
     callTool?: (tool: string, args?: Record<string, unknown>) => Promise<unknown>;
   };
@@ -1670,6 +1680,11 @@ async function buildCredentialNeedsCheck(input: {
 	sourceFiles: Record<string, string>
 }): Promise<RepoCheckResult | null> {
 	const notes = credentialNeedKeyNotes(input.manifest.kody.credentials)
+	for (const need of implicitWebhookCredentialNeeds(input.manifest)) {
+		notes.push(
+			`Webhook credential need "${need.key}" is implicit. Declare it in kody.credentials with a description.`,
+		)
+	}
 	let conflicts: Array<string> = []
 	if (input.env && input.userId) {
 		try {
@@ -2684,47 +2699,18 @@ export async function runRepoChecks(input: {
 			return null
 		}
 
-		const cheapBundleCheckResult = async (): Promise<{
-			ok: boolean
-			message: string
-		}> => {
-			if (missingBundleTargets.length > 0) {
-				return {
-					ok: false,
-					message: formatBundleCheckMessage({
-						missingEntryPoints: missingBundleTargets,
-						targetCount: bundleTargets.length,
-					}),
-				}
-			}
-			if (
+		const cheapBundleCheckResult = () => ({
+			ok: missingBundleTargets.length === 0,
+			message:
 				input.deferBundleCheckToRebuild === true &&
+				missingBundleTargets.length === 0 &&
 				bundleTargets.length > 0
-			) {
-				// Rebuild runs after the tip moves, so refuse imports esbuild
-				// could never resolve before promotion.
-				// `.wasm` imports pass the gate in runBundlePhase; the rebuild's
-				// Wasm plugin validates their bytes.
-				const { unresolved } = await getUnbundleableImports()
-				if (unresolved.length > 0) {
-					return {
-						ok: false,
-						message: formatUnresolvedRelativeImportsMessage(unresolved),
-					}
-				}
-				return {
-					ok: true,
-					message: deferredBundleCheckMessage,
-				}
-			}
-			return {
-				ok: true,
-				message: formatBundleCheckMessage({
-					missingEntryPoints: missingBundleTargets,
-					targetCount: bundleTargets.length,
-				}),
-			}
-		}
+					? deferredBundleCheckMessage
+					: formatBundleCheckMessage({
+							missingEntryPoints: missingBundleTargets,
+							targetCount: bundleTargets.length,
+						}),
+		})
 
 		const runBundlePhase = async (): Promise<{
 			ok: boolean
@@ -2733,17 +2719,23 @@ export async function runRepoChecks(input: {
 		}> => {
 			const wasmGate = await wasmImportsGateResult()
 			if (wasmGate) return wasmGate
+			if (missingBundleTargets.length === 0 && bundleTargets.length > 0) {
+				const { unresolved } = await getUnbundleableImports()
+				if (unresolved.length > 0) {
+					return {
+						ok: false,
+						message: formatUnresolvedRelativeImportsMessage(unresolved),
+					}
+				}
+			}
 			if (input.deferBundleCheckToRebuild === true) {
-				return await cheapBundleCheckResult()
+				return cheapBundleCheckResult()
 			}
 			const { value } = await timePublishExternalPushPhase(
 				{ phase: 'checks/bundle', timings: input.phaseTimings },
 				async () => {
-					if (missingBundleTargets.length > 0) {
-						return await cheapBundleCheckResult()
-					}
-					if (!bundleContext) {
-						return await cheapBundleCheckResult()
+					if (missingBundleTargets.length > 0 || !bundleContext) {
+						return cheapBundleCheckResult()
 					}
 					if (isolatedRunner && stagingKey) {
 						return await runChunkedBundleValidation({

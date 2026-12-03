@@ -112,6 +112,35 @@ test('a Key client keeps fetch and exposes HMAC sign()', async () => {
 	])
 })
 
+test('a structured HMAC payload preserves binary body bytes across the JSON bridge', async () => {
+	const runtime = createRuntime(async (name, args) => {
+		if (name === 'credentialClientOpen') {
+			return { ok: true, value: openedAs('secret', ['api.example.com']) }
+		}
+		expect(name).toBe('credentialClientSign')
+		expect(JSON.parse(JSON.stringify(args))).toMatchObject({
+			operation: {
+				payload: {
+					type: 'timestamp.body',
+					timestamp: '1700000000',
+					body: { base64: '/wo=' },
+				},
+			},
+		})
+		return { ok: true, value: { signature: 'signed' } }
+	})
+	const client = await runtime.credential('webhook')
+	const body = Uint8Array.of(0xff, 0x0a).buffer
+	await expect(
+		client.sign!({
+			type: 'hmac',
+			algorithm: 'hmac-sha256',
+			encoding: 'hex',
+			payload: { type: 'timestamp.body', timestamp: '1700000000', body },
+		}),
+	).resolves.toBe('signed')
+})
+
 test('a client carries the handle on its hosts, follows redirects itself, and drops it off-host', async () => {
 	const runtime = createRuntime(async (name, args) => {
 		expect(name).toBe('credentialClientOpen')

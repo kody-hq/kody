@@ -3,7 +3,8 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
+import { silenceExpectedConsoleWarns } from '#worker/test-support/console-spies.ts'
 import {
 	decryptWebhookUrlSecret,
 	userWebhookUrlSecretContext,
@@ -12,7 +13,12 @@ import {
 	disableEnablement,
 	insertEnablement,
 } from '#worker/enablements/repo.ts'
+import { checkEnablementMappedCredentials } from '#worker/enablements/credential-mapping-pause.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import {
+	buildWriteCredentialMappingStatement,
+	runCredentialMappingWrite,
+} from '#worker/credentials/credential-mappings.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { provisionPersonalOrgForSqliteUser } from '#worker/test-support/personal-org-seed.ts'
 import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
@@ -20,6 +26,7 @@ import { hashWebhookUrlSecret } from './crypto.ts'
 import { WebhookEndpointIdRaceError } from './errors.ts'
 import { parseWebhookUrlHandle } from './handle.ts'
 import * as webhookRepo from './repo.ts'
+import { backfillWebhookSecretNeeds } from './secret-need-backfill.ts'
 import {
 	deleteOrphanedWebhookEndpointForUser,
 	listWebhooksForUser,
@@ -33,6 +40,23 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 vi.mock('#worker/credentials/self-published-package-guard.ts', () => ({
 	assertSelfPublishedPackageResolvesNothing: async () => {},
 }))
+
+vi.mock(
+	'#worker/credentials/credential-need-fit.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<
+			typeof import('#worker/credentials/credential-need-fit.ts')
+		>()),
+		loadPackageNeeds: async () => [
+			{
+				key: 'sentryWebhookSecret',
+				provider: 'sentryWebhookSecret',
+				kind: 'secret',
+				multiple: false,
+			},
+		],
+	}),
+)
 
 vi.mock('#mcp/secrets/service.ts', () => {
 	const resolveSecret = vi.fn(async (_input: unknown) => ({
@@ -183,6 +207,129 @@ async function setupOwner(email: string, username: string) {
 }
 
 const urlSecretOf = (url: string) => url.slice(url.lastIndexOf('/') + 1)
+beforeEach(() => silenceExpectedConsoleWarns(['webhook-secret-name-fallback']))
+
+test('webhook secret backfill dry-runs, fills the endpoint enablement, and preserves explicit none', async () => {
+	const { env, db, userId, mint } = await setupOwner(
+		'webhook-backfill@example.com',
+		'webhook-backfill',
+	)
+	const minted = await mint()
+	await db
+		.prepare(
+			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id, created_at, updated_at)
+		VALUES ('pkg-1', ?, '@webhook-backfill/sentry-bridge', 'sentry-bridge', 'Test', 'src-1', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		)
+		.bind(userId)
+		.run()
+	const [endpoint] = await webhookRepo.listWebhookEndpointsForUser({
+		db,
+		userId,
+	})
+	expect(endpoint?.id).toBeTruthy()
+	expect(minted).toBeTruthy()
+	const now = new Date().toISOString()
+	const enablement = await insertEnablement({
+		db,
+		enablement: {
+			id: 'webhook-backfill-enablement',
+			orgId: ownerIdFromStored(userId),
+			enablerUserId: personIdFromStored(userId),
+			packageId: 'pkg-1',
+			triggerKind: 'webhook',
+			instanceId: endpoint!.id,
+			triggerName: 'sentry',
+			origin: 'migrated',
+		},
+	})
+	const run = (dryRun: boolean) =>
+		backfillWebhookSecretNeeds({ env, dryRun, adminUserId: userId })
+	await db.batch([
+		db
+			.prepare(
+				`INSERT INTO secret_buckets (id, user_id, scope, binding_key, created_at, updated_at)
+			VALUES ('legacy-key-bucket', ?, 'user', '', ?, ?)`,
+			)
+			.bind(userId, now, now),
+		db
+			.prepare(
+				`INSERT INTO secret_entries (id, bucket_id, name, description, encrypted_value, allowed_hosts, allowed_packages, provider, created_at, updated_at)
+			VALUES ('cred-legacy-webhook-secret', 'legacy-key-bucket', 'sentryWebhookSecret', '', 'ciphertext', '[]', '["pkg-1"]', 'another-provider', ?, ?)`,
+			)
+			.bind(now, now),
+	])
+	const writeMapping = (credentialIds: Array<string> | null) =>
+		runCredentialMappingWrite(
+			db,
+			buildWriteCredentialMappingStatement({
+				db,
+				orgId: userId,
+				packageId: 'pkg-1',
+				needKey: 'sentryWebhookSecret',
+				target: {
+					target: 'enablement',
+					enablementId: 'webhook-backfill-enablement',
+					personId: userId,
+				},
+				credentialIds,
+				updatedByUserId: userId,
+				now,
+			}),
+		)
+	await writeMapping(['cred-legacy-webhook-secret'])
+	expect(
+		await checkEnablementMappedCredentials({
+			env,
+			enablement: enablement!,
+			request: sessionRequestContext(userId),
+		}),
+	).toMatchObject({
+		reason: 'credential_access',
+		credentialId: 'cred-legacy-webhook-secret',
+	})
+	await writeMapping(null)
+	for (const dryRun of [true, false]) {
+		expect(await run(dryRun)).toMatchObject({
+			mappingsWritten: 0,
+			needs: [{ status: 'conflict', mappedCredentialIds: null }],
+		})
+	}
+	await db
+		.prepare(
+			`UPDATE secret_entries SET provider = NULL WHERE id = 'cred-legacy-webhook-secret'`,
+		)
+		.run()
+	expect(await run(true)).toMatchObject({
+		mappingsWritten: 0,
+		ownersWithNeeds: 1,
+		needs: [
+			{
+				source: 'verification',
+				status: 'would_write',
+				layer: 'enablement',
+				legacyCredentialId: 'cred-legacy-webhook-secret',
+			},
+		],
+	})
+	expect(await run(false)).toMatchObject({
+		mappingsWritten: 1,
+		needs: [
+			{
+				status: 'written',
+				mappedCredentialIds: ['cred-legacy-webhook-secret'],
+			},
+		],
+	})
+	expect(await run(false)).toMatchObject({
+		mappingsWritten: 0,
+		needs: [{ status: 'already_mapped' }],
+	})
+	await writeMapping([])
+	expect(await run(false)).toMatchObject({
+		mappingsWritten: 0,
+		needs: [{ status: 'conflict', mappedCredentialIds: [] }],
+	})
+})
 
 test('minting never turns a webhook on: it links to Approve until someone has, and an existing enablement survives remint and rotate', async () => {
 	const owner = await setupOwner('approver@example.com', 'approver')

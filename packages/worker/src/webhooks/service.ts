@@ -51,8 +51,6 @@ import {
 } from './handle.ts'
 import { buildWebhookApprovalUrl } from './approval.ts'
 import { buildWebhookEndpointUrl } from './public-url.ts'
-import { attestedPackageStamp } from '#worker/credentials/package-stamp.ts'
-import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
 import {
 	deleteWebhookEndpoint,
 	getWebhookEndpointByIdForUser,
@@ -596,22 +594,29 @@ export async function mintWebhookUrlForUser(input: {
 				})
 	let endpointId = existing?.id ?? crypto.randomUUID()
 	let stored: WebhookEndpointRecord | null = null
+	let declaredSecret: Awaited<
+		ReturnType<typeof resolveHmacCiphertextForMint>
+	>['declared']
 	for (let attempt = 0; attempt < 2; attempt++) {
 		const encrypted = await encryptWebhookUrlSecret(
 			input.env,
 			urlSecret,
 			userWebhookUrlSecretContext(input.userId, endpointId),
 		)
-		const hmacSecretEncrypted = await resolveHmacCiphertextForMint({
+		const hmac = await resolveHmacCiphertextForMint({
 			env: input.env,
 			request: input.request,
-			baseUrl,
-			userId: input.userId,
-			endpointId,
-			packageId: savedPackage.id,
+			endpoint: {
+				...(existing?.id === endpointId ? existing : {}),
+				id: endpointId,
+				userId: input.userId,
+				packageId: savedPackage.id,
+			},
 			verification,
 			existingHmacEncrypted: existing?.hmacSecretEncrypted,
 		})
+		const hmacSecretEncrypted = hmac.encrypted
+		declaredSecret = hmac.declared
 		try {
 			stored = await upsertWebhookEndpointSecret({
 				db: input.env.APP_DB,
@@ -647,41 +652,26 @@ export async function mintWebhookUrlForUser(input: {
 	if (!stored) {
 		throw new Error('Unable to persist webhook URL secret.')
 	}
-	const declaredSecretName =
-		('secretName' in verification
-			? verification.secretName
-			: undefined
-		)?.trim() ?? ''
-	if (declaredSecretName && !stored.hmacSecretName) {
+	if (declaredSecret && !stored.hmacSecretName) {
 		try {
-			const resolved = await resolveCredential({
+			const snapshot = await encryptWebhookVerificationSnapshot({
 				env: input.env,
-				orgId: input.userId,
-				actor: input.request,
-				packageStamp: attestedPackageStamp(savedPackage.id),
-				baseUrl,
-				credential: { use: 'webhook-secret', name: declaredSecretName },
+				userId: input.userId,
+				endpointId: stored.id,
+				plaintext: declaredSecret.value,
 			})
-			if (resolved.found && resolved.value) {
-				const snapshot = await encryptWebhookVerificationSnapshot({
-					env: input.env,
-					userId: input.userId,
-					endpointId: stored.id,
-					plaintext: resolved.value,
-				})
-				await setWebhookEndpointHmacVerificationState({
-					db: input.env.APP_DB,
-					userId: input.userId,
-					endpointId: stored.id,
-					hmacSecretName: declaredSecretName,
-					hmacCredentialId: resolved.credentialId,
-					hmacVerificationSecretEncrypted: snapshot,
-				})
-			}
+			await setWebhookEndpointHmacVerificationState({
+				db: input.env.APP_DB,
+				userId: input.userId,
+				endpointId: stored.id,
+				hmacSecretName: declaredSecret.key,
+				hmacCredentialId: declaredSecret.credentialId,
+				snapshotSource: declaredSecret.source,
+				hmacVerificationSecretEncrypted: snapshot,
+			})
 		} catch (error) {
 			console.warn('webhook-mint-verification-seed-failed', {
 				endpointId: stored.id,
-				secretName: declaredSecretName,
 				error,
 			})
 		}

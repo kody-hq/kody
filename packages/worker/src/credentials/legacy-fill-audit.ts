@@ -13,6 +13,7 @@ export const legacyFillPlacements = [
 	'path',
 	'body',
 	'url-authority',
+	'webhook-signing',
 ] as const
 export const legacyFillModes = [
 	'need',
@@ -41,9 +42,11 @@ export function recordLegacyFill(input: {
 	packageStamp: PackageStamp | null
 	packageApp: boolean
 	sites: ReadonlyArray<
-		Pick<CredentialFillSite, 'part'> | { part: 'url-authority' }
+		| Pick<CredentialFillSite, 'part'>
+		| { part: 'url-authority' | 'webhook-signing' }
 	>
 	mode: LegacyFillMode
+	surface?: (typeof legacyFillSurfaces)[number]
 	result: 'success' | 'failure' | 'denied'
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
@@ -53,16 +56,18 @@ export function recordLegacyFill(input: {
 	if (db === undefined) return
 	const counts: Partial<Record<LegacyFillPlacement, number>> = {}
 	for (const { part } of input.sites) counts[part] = (counts[part] ?? 0) + 1
-	const surface = input.packageApp
-		? 'package-app'
-		: input.request?.attribution.kind === 'automation'
-			? input.request.attribution.source
-			: input.packageStamp?.kind === 'claimed' ||
-				  input.request?.credential.kind === 'cli'
-				? 'local'
-				: input.packageStamp
-					? 'package'
-					: 'execute'
+	const surface =
+		input.surface ??
+		(input.packageApp
+			? 'package-app'
+			: input.request?.attribution.kind === 'automation'
+				? input.request.attribution.source
+				: input.packageStamp?.kind === 'claimed' ||
+					  input.request?.credential.kind === 'cli'
+					? 'local'
+					: input.packageStamp
+						? 'package'
+						: 'execute')
 	const event = { orgId, action: legacyFillAuditAction, result: input.result }
 	const work = logOrgAuditEvent({
 		...event,

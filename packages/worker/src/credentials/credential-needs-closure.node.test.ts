@@ -127,6 +127,65 @@ beforeEach(() => {
 	mocks.supplierFlag.mockResolvedValue(false)
 })
 
+test('a stored pre-migration closure includes verification and challenge needs without republishing', async () => {
+	addPackage({
+		name: '@org/app',
+		sourceId: 'app',
+		commit: 'c1',
+		storedNeeds: [],
+	})
+	const app = manifest('@org/app', {
+		verify: { kind: 'secret', description: 'Explicit verification Key' },
+	})
+	app.kody.webhooks = [
+		{
+			name: 'incoming',
+			export: './hook',
+			verification: {
+				type: 'hmac-sha1',
+				header: 'x-signature',
+				encoding: 'base64',
+				secretName: 'verify',
+			},
+			challenge: {
+				type: 'subscription-challenge',
+				method: 'GET',
+				challenge: { in: 'query', key: 'token' },
+				prove: {
+					kind: 'verify-token',
+					in: 'query',
+					key: 'proof',
+					secretName: 'challenge-key',
+				},
+				respond: { as: 'text' },
+			},
+		},
+	]
+	const computed = await computeCredentialNeedsClosure({
+		env,
+		userId: 'org-1',
+		manifest: app,
+		files: {},
+	})
+	expect(computed.needs).toMatchObject([
+		{
+			key: 'challenge-key',
+			kind: 'secret',
+			description: 'Key for webhook verification or subscription challenges.',
+		},
+		{ key: 'verify', kind: 'secret', description: 'Explicit verification Key' },
+	])
+	mocks.manifests.set('app', app)
+	mocks.kv.set('app:c1', [computed.needs[1]])
+	expect(
+		await loadPublishedCredentialNeeds({
+			env,
+			userId: 'org-1',
+			sourceId: 'app',
+		}),
+	).toEqual(computed.needs)
+})
+
 test('publish stores own needs plus each imported package closure, and reads it back', async () => {
 	addPackage({
 		name: '@acme/triage',

@@ -561,23 +561,30 @@ export function resolveStoredMapping(input: {
 	org: ReadonlyArray<string> | null
 	usable: ReadonlyArray<UsableCredential>
 	/** Whether a usable credential still fits the need (kind and provider). */
-	accepts: (credential: UsableCredential) => boolean
+	accepts: (
+		credential: UsableCredential,
+		source: 'trigger' | 'mine' | 'org',
+	) => boolean
 }): StoredMappingResolution | null {
 	const usableById = new Map(
-		input.usable
-			.filter(input.accepts)
-			.map((credential) => [credential.id, credential]),
+		input.usable.map((credential) => [credential.id, credential]),
 	)
+	const usableAt = (id: string, source: 'trigger' | 'mine' | 'org') => {
+		const credential = usableById.get(id)
+		return credential && input.accepts(credential, source)
+			? credential
+			: undefined
+	}
 	if (input.trigger) {
 		if (input.trigger.length === 0) return { source: 'trigger', status: 'none' }
-		const unusableIds = input.trigger.filter((id) => !usableById.has(id))
+		const unusableIds = input.trigger.filter((id) => !usableAt(id, 'trigger'))
 		if (unusableIds.length > 0) {
 			return { source: 'trigger', status: 'unusable', unusableIds }
 		}
 		return {
 			source: 'trigger',
 			status: 'ready',
-			credentials: input.trigger.map((id) => usableById.get(id)!),
+			credentials: input.trigger.map((id) => usableAt(id, 'trigger')!),
 		}
 	}
 	for (const source of ['mine', 'org'] as const) {
@@ -585,7 +592,7 @@ export function resolveStoredMapping(input: {
 		if (!ids) continue
 		if (ids.length === 0) return { source, status: 'none' }
 		const credentials = ids.flatMap((id) => {
-			const credential = usableById.get(id)
+			const credential = usableAt(id, source)
 			return credential ? [credential] : []
 		})
 		if (credentials.length > 0) return { source, status: 'ready', credentials }

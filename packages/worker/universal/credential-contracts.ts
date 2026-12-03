@@ -269,6 +269,10 @@ export type PackageCredentialNeedView = {
 	}
 	effective: EffectiveCredentialMapping
 	options: Array<CredentialRef>
+	webhookSecretOptions?: {
+		credentials: Array<CredentialRef>
+		triggerNames: Array<string>
+	}
 	createUrl: string
 }
 

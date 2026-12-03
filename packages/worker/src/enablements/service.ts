@@ -28,6 +28,7 @@ import {
 	toggleActorFromRequest,
 } from '#worker/jobs/toggle-audit.ts'
 import { resolveSavedPackage } from '#worker/package-invocations/module-artifacts.ts'
+import { webhookCredentialNeedRefs } from '#worker/credentials/credential-needs.ts'
 import {
 	listPackageSubscriptions,
 	listPackageWebhooks,
@@ -252,6 +253,7 @@ export type DeclaredTrigger = {
 	instanceId: string | null
 	/** Webhook only: short label for this minted URL; null when unlabeled. */
 	instanceLabel?: string | null
+	webhookSecretNeedKeys?: Array<string>
 	/** Enablements of this instance that are not off, oldest first. */
 	enablements: Array<EnablementRecord>
 }
@@ -285,6 +287,9 @@ export async function listDeclaredTriggers(input: {
 		...(
 			await Promise.all(
 				listPackageWebhooks(manifest).map(async (webhook) => {
+					const webhookSecretNeedKeys = webhookCredentialNeedRefs(webhook).map(
+						({ key }) => key,
+					)
 					// One DeclaredTrigger per minted URL so Approve and credential
 					// mapping can target a specific endpoint. Unminted → one row.
 					const endpoints = await listWebhookEndpointsByName({
@@ -300,6 +305,7 @@ export async function listDeclaredTriggers(input: {
 								name: webhook.name,
 								instanceId: null as string | null,
 								instanceLabel: null as string | null,
+								webhookSecretNeedKeys,
 							},
 						]
 					}
@@ -308,6 +314,7 @@ export async function listDeclaredTriggers(input: {
 						name: webhook.name,
 						instanceId: endpoint.id as string | null,
 						instanceLabel: endpoint.instanceLabel,
+						webhookSecretNeedKeys,
 					}))
 				}),
 			)

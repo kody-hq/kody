@@ -6,6 +6,7 @@ import {
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
+import type { WebhookFormFields } from '#worker/package-registry/types.ts'
 import type {
 	WebhookHmacAlgorithm,
 	WebhookSignatureEncoding,
@@ -210,6 +211,7 @@ export function buildWebhookTimestampBodyPayload(input: {
 export function buildWebhookUrlFormSortedPayload(input: {
 	url: string
 	body: Uint8Array
+	formFields?: WebhookFormFields
 }): ArrayBuffer {
 	// Escape non-ASCII bytes so percent decoding and UTF-8 decoding happen together.
 	const hex = '0123456789abcdef'
@@ -231,7 +233,19 @@ export function buildWebhookUrlFormSortedPayload(input: {
 	)
 	params.sort()
 	const parts = [input.url]
-	for (const [name, value] of params) parts.push(name, value)
+	if (input.formFields === 'dedupe') {
+		const fields = new Map<string, Set<string>>()
+		for (const [name, value] of params) {
+			const values = fields.get(name) ?? new Set<string>()
+			values.add(value)
+			fields.set(name, values)
+		}
+		for (const [name, values] of fields) {
+			for (const value of [...values].sort()) parts.push(name, value)
+		}
+	} else {
+		for (const [name, value] of params) parts.push(name, value)
+	}
 	return new TextEncoder().encode(parts.join('')).buffer
 }
 

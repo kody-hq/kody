@@ -1,5 +1,9 @@
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import {
+	webhookLegacyHmacIdSql,
+	webhookLegacyHmacNameSql,
+} from '#worker/webhooks/repo.ts'
 
 /** The names a `{{secret:<name>}}` placeholder can reference. */
 const placeholderSecretNamePattern = /^[a-zA-Z0-9._-]+$/
@@ -41,7 +45,8 @@ export async function listKnownSecretNameReferences(input: {
 			.prepare(
 				`SELECT id, package_id, webhook_name FROM webhook_endpoints
 				WHERE user_id = ?
-					AND hmac_credential_id IS NULL AND hmac_secret_name = ?${andLiveDeletedAtSql()}
+					AND (${webhookLegacyHmacIdSql}) IS NULL
+					AND (${webhookLegacyHmacNameSql}) = ?${andLiveDeletedAtSql()}
 				ORDER BY webhook_name ASC, id ASC`,
 			)
 			.bind(input.orgId, input.name)

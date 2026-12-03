@@ -32,6 +32,7 @@ import {
 	type PackageAppAnonymousRealtimeMode,
 	type PackageExportTarget,
 	type PackageWebhookChallenge,
+	type WebhookFormFields,
 	type WebhookSignedPayload,
 } from './types.ts'
 
@@ -536,6 +537,7 @@ export type PackageWebhookHmacVerificationEntry = {
 	encoding: 'hex' | 'base64'
 	prefix?: string
 	signedPayload?: WebhookSignedPayload
+	formFields?: WebhookFormFields
 	profile?: 'standard-webhooks'
 }
 
@@ -633,6 +635,9 @@ export function listPackageWebhooks(
 									: {}),
 								...(webhook.verification.signedPayload !== undefined
 									? { signedPayload: webhook.verification.signedPayload }
+									: {}),
+								...(webhook.verification.formFields !== undefined
+									? { formFields: webhook.verification.formFields }
 									: {}),
 								...(webhook.verification.profile
 									? { profile: webhook.verification.profile }
@@ -1968,6 +1973,12 @@ export function buildPackageSearchDocument(
 			webhook.verification.type !== 'oidc-jwt' &&
 			webhook.verification.signedPayload
 				? `signed:${webhook.verification.signedPayload}`
+				: '',
+			webhook.verification &&
+			webhook.verification.type !== 'url-secret' &&
+			webhook.verification.type !== 'oidc-jwt' &&
+			webhook.verification.formFields
+				? `form-fields:${webhook.verification.formFields}`
 				: '',
 			webhook.replay?.timestampHeader
 				? `replay-timestamp:${webhook.replay.timestampHeader}:${webhook.replay.timestampFormat ?? ''}`

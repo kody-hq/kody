@@ -13,14 +13,15 @@ import {
 } from '#worker/account/account-suspension.ts'
 import { checkRateLimit } from '#app/rate-limit.ts'
 import { findPublicOwnerIdentityByHandle } from '#worker/identity/user-lookup.ts'
-import { attestedPackageStamp } from '#worker/credentials/package-stamp.ts'
 import {
 	buildCredentialPlacementRefusedWebhookError,
 	credentialPlacementRefusedCode,
 	readCredentialPlacementRefusalFromInvocationBody,
 } from '#worker/credentials/placement-refusal.ts'
-import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
-import { PackageSecretAccessDeniedError } from '#mcp/secrets/package-access.ts'
+import {
+	resolveWebhookSecretNeed,
+	WebhookSecretNeedUnmappedError,
+} from './secret-needs.ts'
 import { getWebhookEnablementPresence } from '#worker/enablements/repo.ts'
 import { planEnablementRuns } from '#worker/enablements/run-gate.ts'
 import { jsonResponse } from '#worker/json-response.ts'
@@ -404,28 +405,6 @@ function methodNotAllowedResponse(allow: string) {
 	)
 }
 
-async function resolveWebhookChallengeSecret(input: {
-	env: Env
-	userId: OwnerId
-	packageId: string
-	baseUrl: string
-	secretName: string
-}) {
-	const resolved = await resolveCredential({
-		env: input.env,
-		orgId: input.userId,
-		actor: null,
-		packageStamp: attestedPackageStamp(input.packageId),
-		baseUrl: input.baseUrl,
-		credential: { use: 'webhook-secret', name: input.secretName },
-	}).catch((error: unknown) => {
-		if (error instanceof PackageSecretAccessDeniedError) return null
-		throw error
-	})
-	if (!resolved?.found || !resolved.value) return null
-	return resolved.value
-}
-
 export async function handleWebhookIngressRequest(
 	request: Request,
 	env: Env,
@@ -523,14 +502,15 @@ export async function handleWebhookIngressRequest(
 		return notFoundResponse()
 	}
 
-	const resolveChallengeSecret = (secretName: string) =>
-		resolveWebhookChallengeSecret({
+	const resolveChallengeSecret = async (secretName: string) => {
+		const { secret } = await resolveWebhookSecretNeed({
 			env,
-			userId: liveEndpoint.userId,
-			packageId: liveEndpoint.packageId,
-			baseUrl,
-			secretName,
+			endpoint: liveEndpoint,
+			ref: { source: 'prove', key: secretName.trim() },
+			waitUntil,
 		})
+		return secret?.found ? secret.value : null
+	}
 
 	async function rejectAccountStateWithoutDelivery(input: {
 		httpStatus: number
@@ -794,10 +774,14 @@ export async function handleWebhookIngressRequest(
 				userId: liveEndpoint.userId,
 				endpoint: liveEndpoint,
 				verification,
+				waitUntil,
 			})
 			hmacSecrets = resolved.secrets
 			previousHmacSecretEncrypted = resolved.previousHmacSecretEncrypted
 		} catch (error) {
+			if (error instanceof WebhookSecretNeedUnmappedError) {
+				return rejectUnauthorized(error.message)
+			}
 			reportHandledError('resolve-webhook-verification-secrets', error)
 			return rejectUnauthorized(
 				verification.secretName
@@ -819,6 +803,7 @@ export async function handleWebhookIngressRequest(
 			hmacPayload = buildWebhookUrlFormSortedPayload({
 				url: request.url,
 				body: bodyBytes,
+				formFields: verification.formFields,
 			})
 		}
 		const providedValues = providedWebhookHmacValues({

@@ -48,8 +48,10 @@ before the Worker are unsupported. This mode parses only
 `application/x-www-form-urlencoded` (parameters allowed) from the raw body bytes
 and appends each decoded name and value without separators after a stable
 `URLSearchParams.sort()` (UTF-16 code-unit order). Equal names retain received
-value order. Other content types return 401 with the logged reason
-`unsupported_content_type`. JSON/`bodySHA256` verification is deferred.
+value order by default. With `formFields: "dedupe"`, each name's distinct
+decoded values are appended in UTF-16 code-unit order. Other content types
+return 401 with the logged reason `unsupported_content_type`. JSON/`bodySHA256`
+verification is deferred.
 
 Without separators, the signature does not authenticate field boundaries:
 someone with a captured delivery can shift characters between a field's name and

@@ -248,6 +248,11 @@ function __kodyCreateCredentialRuntime(__kodyCredentialCall, __kodyCredentialFet
         client.sign = async (operation) => {
           const { host, ...rest } = operation ?? {};
           const httpSignature = rest.type === 'http-signature';
+          if (rest.type === 'hmac' && rest.payload?.body instanceof ArrayBuffer) {
+            let binary = '';
+            for (const byte of new Uint8Array(rest.payload.body)) binary += String.fromCharCode(byte);
+            rest.payload = { ...rest.payload, body: { base64: btoa(binary) } };
+          }
           const result = await invoke(${JSON.stringify(credentialClientToolNames.sign)}, {
             handle: opened.handle,
             host: host ?? (httpSignature ? urlHostname(rest.url) : firstExactHost(opened.hosts)),

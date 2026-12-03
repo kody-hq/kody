@@ -5,6 +5,7 @@ import type { SecretSearchRow } from '#mcp/secrets/types.ts'
 import type {
 	AuthoredPackageJson,
 	SavedPackageRecord,
+	WebhookFormFields,
 	WebhookSignedPayload,
 } from '#worker/package-registry/types.ts'
 
@@ -443,6 +444,7 @@ export type SearchEntityDetailStructured =
 					deliveryIdHeader?: string
 				} | null
 				signedPayload: WebhookSignedPayload | null
+				formFields: WebhookFormFields | null
 			}>
 			readmeIntent: {
 				path: string

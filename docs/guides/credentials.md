@@ -460,13 +460,18 @@ const response = await anthropic.fetch(
 
 The inject options are `{ kind: 'header', name, format }` (the format holds
 `{value}` once), `{ kind: 'basic', valueAs: 'password', other: 'api' }` (the
-value is the password and `other` is a literal username, or the reverse), and
+saved Key is the password and `other` is the literal username), and
 `{ kind: 'query', param }`. An owner can also approve typed JSON body fields for
 an exact package, HTTPS endpoint, and method. Leave the protected fields out of
 the request body. Kody rejects any caller-supplied value at those paths and does
 not follow redirects. A GraphQL rule also binds the document and operation, with
 selectors to constrain the target resource. An owner can choose sealed-box
 output to encrypt the value to the approved recipient key.
+
+For Basic auth, `valueAs: 'username'` instead makes the Key the username and
+`other` the literal password. `other` defaults to an empty string; it is never a
+credential reference. Configure these fields on the Key, not in the manifest
+need, then use the mapped Key through `credential(key).fetch`.
 
 In the credential detail page, **Approve an exact request** accepts a typed JSON
 profile. A body profile names `kind: "body"`, `packageId`, `endpoint`, `method`,
@@ -542,10 +547,10 @@ redirects as they are instead of following them.
 
 ### Login
 
-For services that trade a username and password for a session token. Kody stores
-the login fields, runs the exchange itself, and places only the session token
-(in a header by default, or a query parameter). The login response never reaches
-code.
+Use `login` only for a token exchange: Kody posts the saved login credential to
+obtain a session token and places only that token in a header (the default) or
+query parameter. The login response never reaches code. Use a Key for direct
+Basic authentication or webhook HMAC verification instead.
 
 ```ts
 const reports = await credential('acme-reports')
@@ -744,6 +749,21 @@ JWTs support `RS*`, `PS*`, `ES*`, `EdDSA` (PKCS#8, PKCS#1 RSA, or SEC1 EC PEM
 private keys), and `HS256` / `HS384` / `HS512`. Kody signs only for one of the
 credential's hosts; pass `host` to pick one, or it uses the first exact host.
 
+HMAC supports `hmac-sha256` and `hmac-sha1`, with `hex` or `base64` encoding.
+Pass exactly one of `message` or `payload`. To sign the same input as an
+incoming webhook verifier, pass one of these payloads. Use a string for UTF-8
+text or an `ArrayBuffer` to preserve the exact body bytes.
+
+- `{ type: 'timestamp.body', timestamp, body }` — signs the exact timestamp
+  token (a string), a period, and the raw body.
+- `{ type: 'url.form-sorted', url, body, formFields }` — signs the exact URL
+  string followed by the decoded, sorted form fields. Pass the raw URL-encoded
+  body. Omit `formFields` to preserve repeated values in received order, or set
+  it to `'dedupe'` to sort and deduplicate them.
+
+See [URL and sorted form fields](../use/webhooks.md#url-and-sorted-form-fields)
+for how the verifier builds the signed input.
+
 For APIs that sign whole HTTP requests with an RSA key, like Oracle Cloud, use
 `http-signature`. Code describes the request; Kody builds the draft-cavage
 signing string, checks the url host is one of the credential's hosts, and
@@ -919,8 +939,8 @@ packages in your personal org. Shared packages declare needs instead.
 Inbound webhooks verify the sender before any package code runs. Declare it on
 the webhook in `kody.webhooks`.
 
-A provider that signs deliveries with a signing secret it issued (Sentry,
-Stripe) uses a Key named by `secretName`:
+A provider that issues its own signing secret uses a Key mapped to the need
+named by `verification.secretName`. For example:
 
 ```json
 "verification": {
@@ -930,6 +950,18 @@ Stripe) uses a Key named by `secretName`:
 	"encoding": "hex"
 }
 ```
+
+Declare `sentryWebhookSecret` in `kody.credentials` as a `kind: "secret"` need,
+then select the credential ID in Approve or set the org default. The webhook's
+enablement mapping wins over that default. During migration only, if neither
+mapping exists, Kody can fall back to the old secret-store name. An explicit
+**None** or unusable mapping does not fall back.
+
+For Twilio-style packages that both call an API and receive signed webhooks,
+declare two needs: a Key with an inject rule for `credential(key).fetch`, and a
+separate HMAC need referenced by `verification.secretName`. Map each need to its
+credential ID. See the
+[two-need manifest example](../use/webhooks.md#url-and-sorted-form-fields).
 
 Omit `secretName` for GitHub-style hooks where Kody mints the signing secret
 onto the webhook URL itself. A sender that cannot sign uses the secret path
@@ -1095,7 +1127,7 @@ request. The `0010` codemod lists the legacy sites publish found
 | An integration token, or `createAuthenticatedFetch(name)`                  | `credential(key).fetch` on an OAuth need; the client refreshes once on a 401 ([OAuth](#oauth))                                                                                                                                                                                                    |
 | A password or refresh token in a login, session, or token body             | A Login credential; Kody runs the exchange ([Login](#login))                                                                                                                                                                                                                                      |
 | `secretJwtSign`, `secretHeaders.basic`, or an HMAC over a secret           | `credential(key).sign(...)` ([Signing](#signing)); Key inject `{ kind: 'basic', ... }` or a composition profile for Basic auth from two values. Unlike the sealed handle from `secretJwtSign`, `.sign` returns the signed JWT to code, so keep `secretJwtSign` where code must not read the token |
-| A webhook signing secret named by `verification.secretName`                | Still name-based; see [Webhook verification](#webhook-verification)                                                                                                                                                                                                                               |
+| A webhook signing secret looked up by its stored name                      | Map the `verification.secretName` need to a Key; see [Webhook verification](#webhook-verification).                                                                                                                                                                                               |
 | A vault provider template                                                  | A vault-backed Key used through `credential(key)` ([Custom secret providers](./secret-providers.md#use-a-vault-backed-key))                                                                                                                                                                       |
 | `x-kody-secret-resolution` on a fetch that quotes template text            | Legacy expansion still applies where the Key permits URL or body fill; quote template text only as described in [Mentioning placeholders without resolving them](../use/secrets-and-values.md#mentioning-placeholders-without-resolving-them)                                                     |
 | `kody.secretMounts` and `packageSecrets.get`                               | A `kody.credentials` need and `credential(key)` ([Secret mounts](#secret-mounts-for-bundled-dependents)). `credential()` never opens a session-scope Key, so save a session-scope value as an org Key first                                                                                       |

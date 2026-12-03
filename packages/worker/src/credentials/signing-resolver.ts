@@ -18,7 +18,12 @@ import {
 	signJwtWithSecret,
 	type SignJwtWithSecretInput,
 } from '#mcp/capabilities/secrets/jwt-signing.ts'
-import { computeWebhookHmacSignature } from '#worker/webhooks/crypto.ts'
+import type { WebhookFormFields } from '#worker/package-registry/types.ts'
+import {
+	buildWebhookTimestampBodyPayload,
+	buildWebhookUrlFormSortedPayload,
+	computeWebhookHmacSignature,
+} from '#worker/webhooks/crypto.ts'
 import type {
 	WebhookHmacAlgorithm,
 	WebhookSignatureEncoding,
@@ -49,16 +54,29 @@ import {
 } from './stored-credential.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 
+type HmacSigningPayload =
+	| { type: 'timestamp.body'; timestamp: string; body: string | ArrayBuffer }
+	| {
+			type: 'url.form-sorted'
+			url: string
+			body: string | ArrayBuffer
+			formFields?: WebhookFormFields
+	  }
+
+type HmacSigningOperation = {
+	type: 'hmac'
+	algorithm: WebhookHmacAlgorithm
+	encoding: WebhookSignatureEncoding
+	/** Prepended to the encoded digest, e.g. `sha256=`. */
+	prefix?: string
+} & (
+	| { message: string | ArrayBuffer; payload?: never }
+	| { message?: never; payload: HmacSigningPayload }
+)
+
 export type SigningOperation =
 	| ({ type: 'jwt' } & SignJwtWithSecretInput)
-	| {
-			type: 'hmac'
-			algorithm: WebhookHmacAlgorithm
-			message: string | ArrayBuffer
-			encoding: WebhookSignatureEncoding
-			/** Prepended to the encoded digest, e.g. `sha256=`. */
-			prefix?: string
-	  }
+	| HmacSigningOperation
 	| HttpSignatureOperation
 	| RawRsaSignOperation
 
@@ -123,6 +141,31 @@ function rawSigningEventBase(
 	}
 }
 
+function signingBytes(input: string | ArrayBuffer) {
+	return typeof input === 'string'
+		? new TextEncoder().encode(input).buffer
+		: input
+}
+
+function hmacSigningBody(operation: HmacSigningOperation) {
+	if (operation.message !== undefined) return signingBytes(operation.message)
+	const { payload } = operation
+	const body = signingBytes(payload.body)
+	switch (payload.type) {
+		case 'timestamp.body':
+			return buildWebhookTimestampBodyPayload({
+				timestampToken: payload.timestamp,
+				body,
+			})
+		case 'url.form-sorted':
+			return buildWebhookUrlFormSortedPayload({
+				url: payload.url,
+				body: new Uint8Array(body),
+				formFields: payload.formFields,
+			})
+	}
+}
+
 async function sign(
 	value: string,
 	operation: SigningOperation,
@@ -145,11 +188,7 @@ async function sign(
 				signature: await computeWebhookHmacSignature({
 					algorithm: operation.algorithm,
 					secret: value,
-					body:
-						typeof operation.message === 'string'
-							? (new TextEncoder().encode(operation.message)
-									.buffer as ArrayBuffer)
-							: operation.message,
+					body: hmacSigningBody(operation),
 					encoding: operation.encoding,
 					prefix: operation.prefix,
 				}),

@@ -49,7 +49,9 @@ local filesystem and git access:
   publish — see [locked-gmail-drafts.md](./locked-gmail-drafts.md).
 - **Tool-only lane.** Without local filesystem/git access (MCP-only agents such
   as ChatGPT / Claude / Grok mobile apps), create with `packageSave` (complete
-  UTF-8 text file set; no binary files) and edit through repo sessions
+  UTF-8 text file set; no binary files). If a `publish:bundle` error names a
+  missing relative import, add the file, fix the import path, or check
+  `.kodyignore` before saving again. Edit through repo sessions
   (`repoOpenSession`, `repoEditFiles`, `repoCommit`, then **`repoRunChecks`**
   before `repoPublishSession`). `repoRunChecks` is the pre-publish validate for
   hosts that cannot run the CLI. When a coding agent _can_ run `@kodycodes/cli`,
