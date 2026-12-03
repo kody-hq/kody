@@ -28,6 +28,6 @@ route. Packages that stored a whole webhook path (for example Slack/Discord
 `/services/…/…/…`) in one secret and placed it in the path started getting
 remote 4xx with little explanation. Prefer a literal path prefix plus a
 one-segment secret; see
-[Placeholders in fetch](../use/secrets-and-values.md#placeholders-in-fetch). A
+[Placeholders in fetch](../use/secrets-and-values.md#legacy-placeholders). A
 later change adds a 4xx run-log / response warning that names the credential
 (never its value).

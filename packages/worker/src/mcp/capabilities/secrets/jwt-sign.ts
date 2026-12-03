@@ -43,7 +43,7 @@ const jwtSignInputSchema = z.object({
 		.string()
 		.min(1)
 		.describe(
-			'Saved signing-key secret name, or an opaque {{secret:…}} ref from packageSecrets.get. PEM private key (PKCS#8, PKCS#1 RSA, or SEC1 EC) for RS*, PS*, ES*, and EdDSA, or HMAC key material for HS*.',
+			'Saved signing-key secret name, or a legacy opaque ref from packageSecrets.get. PEM private key (PKCS#8, PKCS#1 RSA, or SEC1 EC) for RS*, PS*, ES*, and EdDSA, or HMAC key material for HS*.',
 		),
 	private_key_secret_scope: z
 		.enum(secretScopeValues)

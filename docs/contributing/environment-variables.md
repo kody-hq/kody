@@ -280,9 +280,9 @@ Worker variable (optional; see
 ## MCP `execute` and outbound HTTP
 
 MCP `execute` runs sandboxed JavaScript with a global `fetch`. Calls to
-third-party APIs can use stored secrets via `{{secret:name}}` placeholders in
-request headers over HTTPS. Host allowlists and capability policies apply per
-secret. There are no GitHub-specific Worker environment variables.
+third-party APIs use stored credentials through `credential(key).fetch` over
+HTTPS. Host allowlists and capability policies apply per secret. There are no
+GitHub-specific Worker environment variables.
 
 ## Social login (GitHub / Google / X / Discord)
 

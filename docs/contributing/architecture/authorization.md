@@ -178,10 +178,10 @@ denials that can fire.
 
 **Credential resolution** goes through one door,
 `resolveCredential({ orgId, actor, packageStamp, credential })`
-(`credentials/resolve-credential.ts`): fetch `{{secret:…}}` /
-`{{integration-token:…}}` / vault placeholders, `secretJwtSign`,
-`packageSecrets`, webhook verification, challenge, and apply secrets,
-`integrationTokenRefresh`, and connected MCP server calls. Each call:
+(`credentials/resolve-credential.ts`): `credential(key)` clients, legacy secret,
+integration-token, and vault placeholders, `secretJwtSign`, `packageSecrets`,
+webhook verification, challenge, and apply secrets, `integrationTokenRefresh`,
+and connected MCP server calls. Each call:
 
 1. re-checks that the acting person still has access to `orgId` (live
    membership, team, or outside-collaborator grant; org active), once per

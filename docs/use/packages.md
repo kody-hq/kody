@@ -144,11 +144,10 @@ username. Usernames are permanent (chosen at signup); they also appear in
 ### Credential slots (`kody.credentials`)
 
 `kody.credentials` names each credential the package needs. Publish validates
-the block. A slot does not pick the credential: `{{secret:NAME}}` reads the
-secret stored as `NAME` and `{{integration-token:NAME}}` the integration named
-`NAME`, with the same package access rules as a package without slots. Name each
-slot after the secret or integration the code references. Placeholders fill Key
-credentials; opt-in types (`url`, `login`, `signing`) are in
+the block. A slot does not pick the credential: the owner maps each need to a
+credential ID, and code reads it with `credential(key)`. Name each slot after
+the service (`github`, `resend`), not after a stored credential name. Every
+kind, including the opt-in types (`url`, `login`, `signing`), is in
 [Credentials](../guides/credentials.md#the-kinds).
 
 ```json
@@ -158,13 +157,13 @@ credentials; opt-in types (`url`, `login`, `signing`) are in
 	"kody": {
 		"description": "Email a weekly digest of Google Calendar events.",
 		"credentials": {
-			"GOOGLE": {
+			"google": {
 				"kind": "oauth",
 				"provider": "google",
 				"multiple": true,
 				"description": "Google accounts whose calendars go in the digest."
 			},
-			"RESEND_API_KEY": {
+			"resend": {
 				"kind": "secret",
 				"provider": "resend",
 				"description": "Resend API key that sends the digest email."
@@ -204,12 +203,13 @@ credentials; opt-in types (`url`, `login`, `signing`) are in
   a saved credential: `package` is required and names the saved provider package
   (for example
   `"vault": { "kind": "secret-provider", "package": "@you/onepassword-provider", "description": "..." }`).
-  It lets a stamped package use `{{secret/<provider>:<ref>}}` placeholders for
-  the provider id that package declares, while the org binds that package; each
-  ref still needs a per-package grant. It takes no `provider`, `multiple`,
-  `supplier`, `required`, `ownerCredentialForVisitors`, or `placement`, and
-  mappings and call maps skip it. See
-  [Use a provider in a saved package](../guides/secret-providers.md#use-a-provider-in-a-saved-package).
+  It lets a stamped package use legacy provider placeholders for the provider id
+  that package declares, while the org binds that package; each ref still needs
+  a per-package grant. It takes no `provider`, `multiple`, `supplier`,
+  `required`, `ownerCredentialForVisitors`, or `placement`, and mappings and
+  call maps skip it. See
+  [Legacy provider placeholders](../guides/secret-providers.md#legacy-provider-placeholders).
+  New packages use a vault-backed Key through an ordinary need.
 - Publish rejects any other key or a missing required field and names the slot.
   If a later rule rejects a slot in a version that is already published, the
   package still loads with its other slots.
@@ -237,35 +237,32 @@ credentials; opt-in types (`url`, `login`, `signing`) are in
   for your instance of a trigger. It writes nothing and returns an approval
   link. The mappings apply when you open the link and click Approve, which
   applies them all at once and turns on any trigger they map.
-- Optional `placement` on a slot declares which request parts placeholders for
-  that package-scope secret may fill (headers, query, path, and/or body). It is
-  reviewable at publish and applied when the secret is inserted (Connect or
-  `secretSet` when no row exists yet), instead of the headers-only default.
-  Disconnect clears the value but keeps the row and placement; reconnect fills
-  the same record so preserved placement wins over the manifest default. Delete
-  removes the credential; a later Connect is a new insert. Package runtimes
-  cannot set placement themselves; the owner can edit it on the credential
-  detail page. Without a declaration, new package-scope secrets default to
-  headers-only. See
-  [Credentials](../guides/credentials.md#keys-and-placeholders). The fetch
-  gateway refuses a fill outside the credential's placement; query, path, and
-  body also need the owner's opt-in on the credential page. Placeholders work
-  over HTTPS to a host the secret or integration allows. See
-  [Placeholders in `fetch`](./secrets-and-values.md#placeholders-in-fetch).
+- Optional `placement` on a slot declares which request parts that package-scope
+  secret may fill (headers, query, path, and/or body). It is reviewable at
+  publish and applied when the secret is inserted (Connect or `secretSet` when
+  no row exists yet), instead of the headers-only default. Disconnect clears the
+  value but keeps the row and placement; reconnect fills the same record so
+  preserved placement wins over the manifest default. Delete removes the
+  credential; a later Connect is a new insert. Package runtimes cannot set
+  placement themselves; the owner can edit it on the credential detail page.
+  Without a declaration, new package-scope secrets default to headers-only. See
+  [Requests with credentials](../guides/credentials.md#requests-with-credentials).
+  The fetch gateway refuses a fill outside the credential's placement; query,
+  path, and body also need the owner's opt-in on the credential page.
 
 #### Declare what a stamped package may use
 
 A package whose publish stored a credential stamp may use only the credentials
 its `kody.credentials` closure declares. That includes a run by the package's
-author. It covers `{{secret:NAME}}`, `{{integration-token:NAME}}`, vault refs
-(declare the provider with a `kind: "secret-provider"` slot), `credential(key)`
-/ `credentials(key)`, and `secretJwtSign`. An undeclared use fails with
+author. It covers `credential(key)` / `credentials(key)`, `secretJwtSign`, and
+legacy placeholder and vault references (declare a vault provider with a
+`kind: "secret-provider"` slot). An undeclared use fails with
 `credential_need_undeclared`, naming the package and the key to add. A slot with
 no `kind` covers any of them. A slot declared `kind: "signing"` also fills
-`secretJwtSign` and `{{secret:NAME}}`. Literal `kody.mcp.SERVER` calls and
-`integrationTokenRefresh` may use only a declared server or integration name.
-Slots its imports declare count too. `credential.named()` is refused. This does
-not depend on the `credential-need-enforcement` flag.
+`secretJwtSign` and legacy secret references. Literal `kody.mcp.SERVER` calls
+and `integrationTokenRefresh` may use only a declared server or integration
+name. Slots its imports declare count too. `credential.named()` is refused. This
+does not depend on the `credential-need-enforcement` flag.
 
 Publish (and `kody dev check`) can stamp `credential` / `credentials` only where
 code calls them with a literal key. Passing the function itself around at run
@@ -291,16 +288,16 @@ Community fork and is not internet-visible. When the
 only the credentials it declares. The flag is off by default. Design record:
 [ADR 0068](../contributing/decisions/0068-credentials-own-placement-scoped-clients.md).
 
-#### Opt-in: credential clients
+#### Credential clients
 
-A package (or ad hoc execute) can ask for a client instead of writing a
-placeholder. The client never holds the value: the credential decides where its
-value goes, and it is sent only to the credential's hosts over HTTPS.
+A package (or ad hoc execute) asks for a client for each declared need. The
+client never holds the value: the credential decides where its value goes, and
+it is sent only to the credential's hosts over HTTPS.
 
 ```ts
 import { credential } from 'kody:runtime'
 
-const resend = await credential('RESEND_API_KEY')
+const resend = await credential('resend')
 await resend.fetch('/emails', { method: 'POST', body: JSON.stringify(email) })
 ```
 
@@ -315,13 +312,12 @@ await resend.fetch('/emails', { method: 'POST', body: JSON.stringify(email) })
 - The client has `name`, `scope`, `kind`, and `hosts`, plus `fetch` (secret,
   oauth, url, and login credentials), `sign` (signing), or `callTool` (an org
   MCP server). A relative URL resolves against the first host. A header the
-  credential places replaces one the code set, and a placeholder in that header
-  is never filled. `fetch` follows redirects itself and keeps the credential off
-  any other host; an OAuth client refreshes once on a 401. A `url` credential's
-  client returns a redirect response as it is instead of following it, and its
-  request path and query can't carry placeholders. A 401 or 403 carries
-  `x-kody-credential-hint` naming only the credential's shape (for example
-  `header Authorization Bearer`).
+  credential places replaces one the code set. `fetch` follows redirects itself
+  and keeps the credential off any other host; an OAuth client refreshes once on
+  a 401. A `url` credential's client returns a redirect response as it is
+  instead of following it, and its request path and query can't carry legacy
+  placeholders. A 401 or 403 carries `x-kody-credential-hint` naming only the
+  credential's shape (for example `header Authorization Bearer`).
 - `credential.named(name, { scope })` picks by exact name. It works only in ad
   hoc execute and in unstamped packages of your personal org that are not listed
   in Community. A stamped package refuses it.
@@ -380,14 +376,14 @@ list in their output, and `packagePublishExternalPush` includes the result in
 in
 [package codemods](../contributing/package-codemod-catalog.md#0010-detect-legacy-credential-patterns).
 When the list is shown, it may end with optional credential types that fit
-placeholders the list did not already cover with a declared slot: a Key with an
-inject for header or query placeholders; an OAuth connection's `credential(key)`
-for an integration token sent as `Authorization: Bearer`; a `url` credential for
-path or whole-URL placeholders; a `login` credential for a password, refresh
-token, or client secret field on a login or token exchange; and a `signing`
-credential for `secretJwtSign` or signature keys. They are suggestions only,
-without credential names; nothing is suggested for a placement no type fits,
-including basic auth that names two secrets.
+legacy placeholders the list did not already cover with a declared slot: a Key
+with an inject for header or query placeholders; an OAuth connection's
+`credential(key)` for an integration token sent as `Authorization: Bearer`; a
+`url` credential for path or whole-URL placeholders; a `login` credential for a
+password, refresh token, or client secret field on a login or token exchange;
+and a `signing` credential for `secretJwtSign` or signature keys. They are
+suggestions only, without credential names; nothing is suggested for a placement
+no type fits, including basic auth that names two secrets.
 
 ### Machine access (`kody.machine`)
 

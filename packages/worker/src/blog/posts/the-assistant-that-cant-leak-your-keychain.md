@@ -68,35 +68,33 @@ see the trick.
 Secrets in Kody are encrypted at rest (AES-GCM under a server-side key) and
 scoped to your user. When your assistant lists your secrets, it gets metadata:
 names, descriptions, which hosts are approved. Never values. When code needs to
-use a secret, it references a placeholder:
+use a secret, it asks for a scoped client:
 
 ```ts
-const response = await fetch('https://api.example.com/v1/things', {
-	headers: {
-		Authorization: 'Bearer {{secret:exampleApiKey}}',
-	},
-})
+import { credential } from 'kody:runtime'
+
+const example = await credential('example')
+const response = await example.fetch('https://api.example.com/v1/things')
 ```
 
-That `{{secret:exampleApiKey}}` string is what the assistant writes, what
-appears in the code, and what shows up in any logs or results. The placeholder
-is resolved into the real value in exactly one place: inside the platform's
-fetch gateway, at the moment the outbound request is made. And the gateway only
-resolves it for hosts you explicitly approved for that specific secret.
+That `credential('example')` call is what the assistant writes, what appears in
+the code, and what shows up in any logs or results. The real value is added in
+exactly one place: inside the platform's fetch gateway, at the moment the
+outbound request is made. And the gateway only resolves it for hosts you
+explicitly approved for that specific secret.
 
 Host approval is deny-by-default. Saving a secret approves zero hosts. If I save
 a Stripe key and approve `api.stripe.com`, then some injected instruction tricks
 my assistant into writing code that sends the key to `evil.example.com`, the
-resolution simply doesn't happen. The request goes out with a literal
-placeholder string in the header, which is worth nothing.
+resolution simply doesn't happen. The client refuses the request before anything
+is sent.
 
 Trace the plaintext's journey and you'll find it never enters a prompt, never
 lands in chat, never appears in the assistant's context window, never comes back
-in an execute result — and package code that calls `packageSecrets.get` receives
-only an opaque `{{secret:…}}` placeholder, not the value. The model reasons
-about a name. Only the gateway (and other platform use sites like JWT signing)
-ever touches the value. There is no "please don't reveal the secret" instruction
-anywhere, because there's no secret in reach to reveal.
+in an execute result — and package code holds only an opaque client, not the
+value. The model reasons about a name. Only the gateway (and other platform use
+sites like JWT signing) ever touches the value. There is no "please don't reveal
+the secret" instruction anywhere, because there's no secret in reach to reveal.
 
 ## Layer 3: isolation all the way down to the Durable Object
 

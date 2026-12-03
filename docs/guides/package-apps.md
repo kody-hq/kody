@@ -672,10 +672,9 @@ hosted binding is dropped from the local stack without an entry here.
   and `--passthrough <host,...>` opts hosts into the real network. Without a
   mocks file, public hosts reach the real network (private hosts need
   `--allow-private-network`), so `kody dev` is not offline.
-- **Third-party services that need a secret.** Mock them in `.kody/mocks.ts`.
-  Your code still sends `{{secret:...}}` placeholders, and the mock sees the
-  placeholder value from [Mock package secrets](#mock-package-secrets), never a
-  real credential.
+- **Third-party services that need a credential.** Mock them in
+  `.kody/mocks.ts`. The mock never sees a real credential; see
+  [Mock package secrets](#mock-package-secrets).
 - **Email delivery.** See [Email outbox](#email-outbox).
 - **Artifacts.** The local mock Cloudflare worker and a local git server hold
   package sources.
@@ -939,8 +938,8 @@ rewrite pass.
   [Write limiter implementation](../../packages/worker/src/package-runtime/package-app-default-rate-limit.ts).
 - **Dot-prefixed paths.** The `kody.app.assets` path resolver rejects
   dot-prefixed path segments such as `.env` and `.git`, with an exception for
-  `.well-known`. Keep secrets in Kody secrets and reference them with
-  `{{secret:name}}`.
+  `.well-known`. Keep secrets in Kody credentials, declare them in
+  `kody.credentials`, and use them through `credential(key)`.
   [Asset path resolver](../../packages/worker/src/package-runtime/package-app-assets-directory.ts).
 
 ## Smoke with appFetch

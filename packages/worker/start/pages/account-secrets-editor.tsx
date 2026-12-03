@@ -127,7 +127,7 @@ export function SecretEditor(props: SecretEditorProps) {
 						!isCreating &&
 						editorState.name.trim() !== selectedSecret.name &&
 						editorState.scope === selectedSecret.scope
-							? `Renaming keeps this secret's id, value, grants, package credential mappings, and history. References by name do not follow: update {{secret:${selectedSecret.name}}} placeholders and code that names "${selectedSecret.name}" to the new name.`
+							? `Renaming keeps this secret's id, value, grants, package credential mappings, and history. References by name do not follow: update call-map picks and code that names "${selectedSecret.name}" to the new name.`
 							: undefined
 					}
 				>

@@ -25,9 +25,9 @@ exists.
    provider.
 2. If one fits, inspect it with `communityGet` and review the source.
 3. `communityFork` it into the user's account, adapt it, then publish.
-4. Authenticate outbound calls with `createAuthenticatedFetch` (OAuth
-   integration) or secret placeholders (`{{secret:<name>}}`) after the user has
-   finished connect/setup.
+4. Declare each service in `kody.credentials` and authenticate outbound calls
+   with `credential(key).fetch` after the user has finished connect/setup
+   ([Credentials](./credentials.md)).
 
 ## When nothing close exists
 

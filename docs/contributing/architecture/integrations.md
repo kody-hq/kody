@@ -12,9 +12,9 @@ bring-your-own. Per-user access and refresh tokens live encrypted on the
 connection (`access_token_encrypted` / `refresh_token_encrypted`). User-lane
 client secrets live encrypted on the app (`client_secret_encrypted`). Those
 values are not stored in `secret_entries` and do not appear on
-`/@<slug>/-/secrets`, `secretList`, or search. Authenticated fetch attaches
-`{{integration-token:<connection-name>}}`; the fetch gateway resolves that
-placeholder from connection ciphertext.
+`/@<slug>/-/secrets`, `secretList`, or search. `credential(key).fetch` on an
+OAuth need (and legacy authenticated fetch) attaches a reference to the
+connection; the fetch gateway resolves it from connection ciphertext.
 
 Data access lives under `packages/worker/src/integrations/`. MCP capabilities
 live under `packages/worker/src/mcp/capabilities/integrations/`. The hosted
@@ -130,8 +130,8 @@ The shared client secret is stored encrypted in
 `SECRET_STORE_KEY` with the dedicated purpose `platform-oauth-client-secret`;
 `encryptPlatformOauthClientSecret` / `decryptPlatformOauthClientSecret` in
 `packages/worker/src/mcp/secrets/crypto.ts`). It is deliberately **outside** the
-user secret store (`secret_entries`): no `{{secret:…}}` placeholder can name it,
-so sandboxed code has no resolution path to the shared credential.
+user secret store (`secret_entries`): no credential reference can name it, so
+sandboxed code has no resolution path to the shared credential.
 
 **Invariant:** `getPlatformOauthAppClientSecret`
 (`packages/worker/src/integrations/platform-apps.ts`) is the only decrypt
@@ -222,8 +222,8 @@ persists `userinfo.email` onto the connection. See
 [Package subscriptions](../../guides/package-subscriptions.md).
 
 On 401, `createAuthenticatedFetch` calls `integrationTokenRefresh` then retries
-with a `{{secret:…}}` placeholder `Authorization` header, so raw tokens never
-enter the sandbox heap. Package code that triggers refresh through
+with a gateway-filled `Authorization` header, so raw tokens never enter the
+sandbox heap. Package code that triggers refresh through
 `createAuthenticatedFetch` does not need a secret-write (`allowed_packages`)
 grant — the system persists rotated tokens host-side and the package never sees
 or writes token values. Host-side refresh returns metadata only; there is no
@@ -308,13 +308,13 @@ controls.
 
 ## Where credentials live
 
-| Field                         | Storage                                       | Notes                                               |
-| ----------------------------- | --------------------------------------------- | --------------------------------------------------- |
-| Client id                     | `user_oauth_apps` / `platform_oauth_apps`     | Non-secret OAuth client identifier                  |
-| Client secret (user lane)     | `user_oauth_apps.client_secret_encrypted`     | AES-GCM; never listed as a user secret              |
-| Client secret (platform lane) | `platform_oauth_apps.client_secret_encrypted` | Encrypted at rest; never placeholder-named          |
-| Access token                  | `user_integrations.access_token_encrypted`    | AES-GCM; resolved as `{{integration-token:<name>}}` |
-| Refresh token                 | `user_integrations.refresh_token_encrypted`   | AES-GCM; host-side refresh only                     |
+| Field                         | Storage                                       | Notes                                      |
+| ----------------------------- | --------------------------------------------- | ------------------------------------------ |
+| Client id                     | `user_oauth_apps` / `platform_oauth_apps`     | Non-secret OAuth client identifier         |
+| Client secret (user lane)     | `user_oauth_apps.client_secret_encrypted`     | AES-GCM; never listed as a user secret     |
+| Client secret (platform lane) | `platform_oauth_apps.client_secret_encrypted` | Encrypted at rest; never placeholder-named |
+| Access token                  | `user_integrations.access_token_encrypted`    | AES-GCM; resolved by the fetch gateway     |
+| Refresh token                 | `user_integrations.refresh_token_encrypted`   | AES-GCM; host-side refresh only            |
 
 Access and refresh tokens are per-user ciphertext on the connection in **both**
 lanes. Account export includes both per-user tables; rows contain the inline
@@ -329,8 +329,9 @@ Outbound OAuth calls enforce two allowlists that are not collapsed:
 
 1. **Connection `requiredHosts`** (plus the host of `apiBaseUrl`) — enforced by
    `createAuthenticatedFetch` / `assertIntegrationHostAllowed` before an OAuth
-   bearer token is attached. A materialized token is not a `{{secret:…}}`
-   placeholder, so the fetch gateway cannot apply secret host policy to it.
+   bearer token is attached. A materialized token is not a credential reference
+   the gateway fills, so the fetch gateway cannot apply secret host policy to
+   it.
 2. **Each secret's `allowedHosts`** — enforced when secret placeholders resolve
    through the fetch gateway (client secret on token exchange, token mounts, and
    similar paths).

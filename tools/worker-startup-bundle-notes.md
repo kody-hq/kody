@@ -129,10 +129,9 @@ raised again.
 - RunLog `inspectSqlBilling` (content-free admin SQL snapshot) adds
   PRAGMA/COUNT/EXPLAIN helpers on the DO class: CI measured 3_741_747 bytes
   against the previous 3_740_000 budget.
-- Provider-secret placeholders on the shared fetch-gateway path
-  (`{{secret/<provider>:<ref>}}`, sealed resolve, grants) pull
-  secret-providers/service.ts into runtime: CI dry-run 3_768_307 bytes against
-  the previous 3_745_000 budget.
+- Provider-secret placeholders on the shared fetch-gateway path (vault item
+  references, sealed resolve, grants) pull secret-providers/service.ts into
+  runtime: CI dry-run 3_768_307 bytes against the previous 3_745_000 budget.
 - Flag-gated Jev Score search rerank (`search-jev-rerank.ts` plus list-mode
   wiring) added ~2.4 KB: CI measured 3_782_433 bytes against the previous
   3_780_000 budget.

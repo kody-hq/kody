@@ -154,9 +154,9 @@ wrote during that fetch) so the next cron can skip the synthetic.
 
 The `createAuthenticatedFetch` helper (and its sandboxed prelude equivalent)
 attaches a materialized OAuth bearer token to outbound requests. At that point,
-the outbound token is not a `{{secret:…}}` placeholder, so the fetch gateway's
-host-allowlist check cannot inspect it. To prevent token exfiltration to
-arbitrary hosts:
+the outbound token is not a credential reference the gateway fills, so the fetch
+gateway's host-allowlist check cannot inspect it. To prevent token exfiltration
+to arbitrary hosts:
 
 - Before attaching the `Authorization` header, the helper resolves the
   integration's allowed host set from `requiredHosts` plus the host of

@@ -296,9 +296,9 @@ module and does not silently hop to `kody.execute`. See
   `executeGatewayFetch` / `expandSecretPlaceholders` (same as cloud sandbox
   `fetch`). Package-graph always returns the `.__kody_virtual__/runtime.js`
   gateway-fetch shim (even when the entry has no `kody:@` imports) so ad-hoc
-  scripts that call ambient `fetch` with `{{secret:…}}` still hop here. It also
-  rewrites published modules so ambient `fetch` hops here and quoted
-  `{{secret:name|scope=…}}` literals become `__kodySecretRef(...)` — secret
+  scripts that call ambient `fetch` with legacy secret placeholders still hop
+  here. It also rewrites published modules so ambient `fetch` hops here and
+  quoted legacy placeholder literals become `__kodySecretRef(...)` — secret
   plaintext never enters local workerd, and a missing secret fails closed before
   any third-party request. Small buffered placeholder-bearing bodies use this
   JSON hop (4 MiB). Streamed bodies, `multipart/*` bodies, and bodies that would

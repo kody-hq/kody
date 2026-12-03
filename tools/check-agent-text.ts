@@ -42,7 +42,7 @@ export const agentTextRules: ReadonlyArray<AgentTextRule> = [
 		id: 'secret-placeholder-syntax',
 		regex:
 			/\{\{\s*secrets?\.[^}]*\}\}|\$\{\s*secret:[^}]*\}|\{\{\s+secret:[^}]*\}\}/g,
-		fix: 'Kody secret placeholders are written `{{secret:<name>}}` (no spaces, no `secrets.` or `${…}` form).',
+		fix: 'Do not write secret placeholder templates in agent text: describe the credential need and use `credential(key)` from `kody:runtime`.',
 	},
 ]
 

@@ -47,16 +47,16 @@ no JSON wrapper, no base64.
 All hop metadata lives in **allowlisted headers**. The edge strips every other
 `X-Kody-*` header and never forwards `Cookie`.
 
-| Header                       | Required                          | Role                                                                                                                                                                                                   |
-| ---------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `X-Kody-Gateway-Url`         | yes                               | Absolute outbound URL. May contain literal `{{secret:…}}` / `{{integration-token:…}}` placeholders.                                                                                                    |
-| `X-Kody-Gateway-Method`      | no                                | Outbound method. Default `GET`.                                                                                                                                                                        |
-| `X-Kody-Gateway-Package-Id`  | no                                | Claimed package stamp (`package:execute`).                                                                                                                                                             |
-| `X-Kody-Gateway-Headers`     | no                                | JSON object of outbound header name → string value. May include placeholders (for example outbound `Authorization: Bearer {{secret:…}}`). Invalid JSON or non-string values are `400 invalid_request`. |
-| `X-Kody-Gateway-Credentials` | no                                | Local CLI credential picks as a JSON map from credential key to arrays of pinned ID objects, for example `{"demoToken":[{"id":"credential-id"}]}`.                                                     |
-| `x-kody-secret-resolution`   | no                                | `on` (default) \| `headers-only` \| `off`. Same control header as hosted fetch; origin strips it before the request leaves.                                                                            |
-| `Content-Type`               | when the outbound request has one | The **outbound** `Content-Type` (`multipart/form-data; boundary=…`, `application/json`, …).                                                                                                            |
-| `Content-Length`             | when the size is known            | Byte length of the raw outbound body. Otherwise use chunked transfer.                                                                                                                                  |
+| Header                       | Required                          | Role                                                                                                                                                                                                 |
+| ---------------------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `X-Kody-Gateway-Url`         | yes                               | Absolute outbound URL. May contain legacy secret or integration-token placeholders.                                                                                                                  |
+| `X-Kody-Gateway-Method`      | no                                | Outbound method. Default `GET`.                                                                                                                                                                      |
+| `X-Kody-Gateway-Package-Id`  | no                                | Claimed package stamp (`package:execute`).                                                                                                                                                           |
+| `X-Kody-Gateway-Headers`     | no                                | JSON object of outbound header name → string value. May include legacy placeholders (for example in an outbound `Authorization` value). Invalid JSON or non-string values are `400 invalid_request`. |
+| `X-Kody-Gateway-Credentials` | no                                | Local CLI credential picks as a JSON map from credential key to arrays of pinned ID objects, for example `{"demoToken":[{"id":"credential-id"}]}`.                                                   |
+| `x-kody-secret-resolution`   | no                                | `on` (default) \| `headers-only` \| `off`. Same control header as hosted fetch; origin strips it before the request leaves.                                                                          |
+| `Content-Type`               | when the outbound request has one | The **outbound** `Content-Type` (`multipart/form-data; boundary=…`, `application/json`, …).                                                                                                          |
+| `Content-Length`             | when the size is known            | Byte length of the raw outbound body. Otherwise use chunked transfer.                                                                                                                                |
 
 `Authorization` on this POST is the Kody credential only. Outbound
 `Authorization` belongs in `X-Kody-Gateway-Headers`.
@@ -242,9 +242,9 @@ is no deprecation window.
 
 The gateway fills:
 
-- literal `{{secret:…}}` / `{{integration-token:…}}` / related forms
+- legacy secret and integration-token placeholders and related forms
 - percent-encoded placeholder punctuation in the URL path or query
-  (`bot%7B%7Bsecret:name%7D%7D`, `encodeURIComponent` of a placeholder)
+  (`encodeURIComponent` of a placeholder)
 - percent-encoded forms inside `application/x-www-form-urlencoded` components
   the gateway already fills
 

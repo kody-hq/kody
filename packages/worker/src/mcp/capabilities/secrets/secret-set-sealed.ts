@@ -68,7 +68,7 @@ export async function saveSealedTokenSecret(
 	const sealedName = sealedTokenNameFromInput(input.sealedToken)
 	if (!sealedName) {
 		throw new McpCallerError(
-			'sealed_token must be the {{integration-token:kody-sealed.…}} value a token request in this run returned (for example an access_token field).',
+			'sealed_token must be the sealed value a token request in this run returned (for example an access_token field).',
 		)
 	}
 	const orgId = ownerIdFromCaller(ctx.callerContext)

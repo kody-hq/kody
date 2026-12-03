@@ -353,9 +353,8 @@ authority: A's export may use secrets locked to A (or A's `kody.secretMounts`)
 without granting those secrets to the execute entry. The execute entry cannot
 select A's id on `kody.packageSecretGet` / `Has`; only A's stamped
 `packageSecrets` binding carries that authority. Unstamped execute entry code
-can still use **your** user secrets through `{{secret:...}}` placeholders; it
-cannot use A's mounts. In the execute entry itself, `packageContext` stays
-`null`.
+can still use **your** credentials through `credential(key)`; it cannot use A's
+mounts. In the execute entry itself, `packageContext` stays `null`.
 
 When you need to edit saved source, prefer the repo-backed workflow in
 [Repo-backed editing sessions](./repo-sessions.md). Open by package identity
@@ -606,7 +605,7 @@ await github.fetch('https://api.github.com/repos/acme/widgets/issues', {
 ```
 
 For existing placeholder calls, see
-[legacy fetch compatibility](./secrets-and-values.md#placeholders-in-fetch).
+[legacy fetch compatibility](./secrets-and-values.md#legacy-placeholders).
 
 ## Named state
 

@@ -81,13 +81,23 @@ boundary. Use a Key for header, Basic auth, or query placement; a URL credential
 for a webhook URL or fixed secret URL prefix; and a Login credential for a token
 exchange.
 
-Existing packages that use legacy credential references can keep running during
-migration. Publish and runtime warn on legacy use. Do not introduce new legacy
-references.
+Existing packages that use legacy placeholder references keep running during
+migration; see [Migrating from placeholders](#migrating-from-placeholders). New
+code declares needs and calls `credential(key)`.
 
-- The request must be HTTPS and its host must be one you approved for that
-  secret. Otherwise it is refused with an error naming the secret and host; a
-  placeholder is never sent unfilled.
+```ts
+import { credential } from 'kody:runtime'
+
+export default async function listRepos() {
+	const github = await credential('github')
+	const response = await github.fetch('https://api.github.com/user/repos')
+	return response.json()
+}
+```
+
+- The request must be HTTPS and its host must be one of the credential's hosts.
+  Otherwise the client throws `host_not_allowed` or `insecure_transport`; the
+  value is never sent.
 - You approve a Key's hosts on the approval link your agent sends
   (`/@<org-slug>/-/connect/secrets`). A Key with no approved hosts sends
   nowhere.
@@ -111,79 +121,24 @@ references.
   results and logs, including inside strings in JSON text. It warns when
   standalone matching leaves an occurrence intact. In errors it masks tracked
   values even inside longer text.
-- If filling a non-empty streamed request body would leave no bytes, the
-  [gateway fails the fetch](../../packages/worker/src/mcp/secrets/placeholder-stream-fill.node.test.ts)
-  with an error naming the body size instead of forwarding an empty body.
-- `{{integration-token:name}}` works the same way for an OAuth connection, on
-  the integration's own hosts.
 
-The gateway fills those placeholders in the **body** too, not only in headers.
-Text this package did not write — a user message, an issue body, a comment — can
-quote `{{secret:name}}`. On a host that credential allows, the real value is
-sent. If that name is not saved, the fetch fails with
-`Secret "name" was not found`. When the body forwards someone else's text, set
-`x-kody-secret-resolution: headers-only` so only headers are filled:
+The client places the value where the credential says (its **inject**: a header,
+Basic auth, or a query parameter, or the URL, login, or OAuth flow of its kind).
+Code never decides where a value goes. Each Key also stores a **fill placement**
+(headers, optionally named; query; path; and/or body), which the owner edits on
+the credential detail page. An approved request profile that puts a Key in the
+body or path needs that part allowed there too.
 
-`off` sends every placeholder as written, including headers. Kody strips the
-header before the request leaves. `kody dev check` and a successful publish
-print a warning for a clear case: a fetch (or `new Request`) whose init object
-is a literal, whose body is not a literal (or `JSON.stringify` /
-`new URLSearchParams` of literals), and whose headers do not set
-`x-kody-secret-resolution` to `headers-only` or `off`. An init or headers object
-held in a `const` the module binds once (`const headers = { ... }`, then
-`fetch(url, { headers, body })`) is read like an inline literal. Headers from a
-helper, header spreads, and names bound more than once still warn, because the
-scanner cannot see `headers-only` on those bags. Other variable `init` values
-are skipped, and so is a fetch written inside a string or template (a browser
-script sent to the page). The warning does not fail the check or block publish.
-
-Publish fails when a fetch puts a credential placeholder in the request body,
-URL path, or URL query and the publishing org's credential of that name does not
-allow that part in its effective fill placement (the same placement the fetch
-gateway enforces, described below). A whole-URL placeholder always fails. The
-error lists each file, line, and credential name (never a value), says to send
-the credential in a request header instead, and links the owner approval page
-for each credential
-(`/@<org-slug>/-/connect/secrets?name=<key>&placement=<part>` for a secret, the
-credential page for an integration token). When the owner approves the part,
-publish again. When the credential already allows the part, including an older
-Key with no stored placement that Kody already fills there, publish passes with
-a warning. Community installs and platform codemods only warn, so existing
-published packages keep running and republishing. The switch is
-`secretPlaceholderRequestPlacementPublishMode` in the publish check.
-
-Each credential also stores an allowed **fill placement** (headers, optionally
-named; query; path; and/or body). New credentials default to headers-only. The
-per-request header **intersects** with that placement (it never widens it).
-Distinct from **inject**, which only steers a scoped `credential()` client. Edit
-fill placement on the credential detail page, via `secretSet` /
-`credentialUpdate`, or the account secret editor.
-
-The fetch gateway enforces placement: a fill into a part the credential does not
-allow is refused with a message naming the credential, the refused part, and the
-allowed parts. Query, URL path, and body also need the owner's opt-in, given by
-saving them on the credential page, which warns that the host may store a value
-sent there. A credential that already filled query, path, or body keeps those
-parts without a new save. Older credentials with no placement set fill headers
-plus those parts.
-
-Agents cannot widen placement, but they can ask the owner to. A refused query,
-path, or body fill of a user Key carries a ready approval link,
+Agents cannot widen placement, but they can ask the owner to. A refused body or
+path request carries a ready approval link,
 `/@<org-slug>/-/connect/secrets?name=<key>&placement=body` (add `&hosts=<host>`
 to approve the host in the same click). The owner sees the credential, the
 requested part, and the "host may store this" warning, then approves or
 declines. Agents can build the same link with `credentialPlacementApprovalLink`
 (MCP `api`, or
 `kody api credentialPlacementApprovalLink --params '{"name":"plaidSecret","parts":["body"],"hosts":["production.plaid.com"]}'`),
-which never changes placement itself. An older credential with no placement set
-still asks for approval of a part it already fills, so the owner's approval is
-saved on the credential and `secretList` shows it. Other refusals link to the
-credential's fill placement setting
-(`/@<org>/-/credentials/<credential>#fill-placement`).
-
-Full placeholder rules (encodings, multipart, the inert `{{secret:<name>}}`
-mention form):
-[Secrets and host approval](../use/secrets-and-values.md#placeholders-in-fetch).
+which never changes placement itself. Other refusals link to the credential's
+fill placement setting (`/@<org>/-/credentials/<credential>#fill-placement`).
 
 ### Approve an exact request
 
@@ -328,14 +283,14 @@ Declare `kind` only when the package needs a specific shape:
   `provider`.
 - `"prefix": true` makes a need also cover names that are its key, a hyphen,
   then a purpose: `"google": { "prefix": true, ... }` covers `google` and
-  `google-work`, not `googlework` or `github`. Use it when the package takes an
-  account name at run time and fills it by name (`{{secret:NAME}}`,
-  `{{integration-token:NAME}}`, `createAuthenticatedFetch(name)`, a secret
-  mount). `credential(key)` still takes the exact key. It is valid with no
-  `kind`, or `secret` or `oauth`. There is no wider wildcard.
-- Write these slots by hand for a package that builds names at run time from
-  `account` or `secretName` parameters, such as
-  `` `{{secret:${name}|scope=user}}` ``. Publish checks that each slot has a
+  `google-work`, not `googlework` or `github`. It exists for legacy code that
+  takes an account name at run time and references the credential by that name
+  (see [Migrating from placeholders](#migrating-from-placeholders)).
+  `credential(key)` still takes the exact key; new code declares one need per
+  account and lets the caller pick with a call map. It is valid with no `kind`,
+  or `secret` or `oauth`. There is no wider wildcard.
+- Write these slots by hand for a legacy package that builds names at run time
+  from `account` or `secretName` parameters. Publish checks that each slot has a
   description and a valid `prefix`, and that the static scanner's
   [recognized names and conventions](../../packages/worker/src/credentials/credential-stamp.node.test.ts)
   match an exact or prefix slot. At run time a package subject to credential
@@ -447,17 +402,17 @@ Rules for the new name:
   so a name either already uses is refused.
 
 References by name do not follow, and there is no alias for the old name:
-`{{secret:<old name>}}` and `{{integration-token:<old name>}}` placeholders,
-`--credential key=<old name>` picks, and package or execute code that names the
-credential fail until you update them. Pick by id
-(`--credential key=id:<credential id>`) in scripts so a rename, or a new
-credential that later takes the old name, never changes what they resolve to.
+`--credential key=<old name>` picks, `credential.named('<old name>')`, legacy
+placeholders, and package or execute code that names the credential fail until
+you update them. Mappings and `credential(key)` needs resolve by ID and keep
+working. Pick by id (`--credential key=id:<credential id>`) in scripts so a
+rename, or a new credential that later takes the old name, never changes what
+they resolve to.
 
 Vault bindings
 [cannot be renamed](../../packages/worker/src/credentials/credential-rename.node.test.ts):
 their name is the provider id that the provider package declares
-(`kody.secretProvider.id`), which is also the `{{secret/<provider>:ref}}`
-prefix.
+(`kody.secretProvider.id`).
 
 ## Each kind through `credential()`
 
@@ -546,8 +501,8 @@ const response = await github.fetch('https://api.github.com/user')
 ```
 
 On a 401 the client refreshes the token and retries once. OAuth connections
-always use `Authorization: Bearer`. `createAuthenticatedFetch` and
-`{{integration-token:name}}` also resolve the same OAuth connection.
+always use `Authorization: Bearer`. Legacy `createAuthenticatedFetch(name)`
+calls also resolve the same OAuth connection during migration.
 
 ### MCP server
 
@@ -623,10 +578,9 @@ await kody.secretSet({
 The package then calls
 `(await credential('bluesky')).fetch('https://bsky.social/xrpc/app.bsky.feed.searchPosts?q=kody')`.
 
-A fetch that sends a password or token in a sign-in body itself (a
-`{{secret:name}}` placeholder in the body of a request to a login, session, or
-token path) fails the publish check, and the check names a login credential as
-the fix, because that value cannot move to a header.
+Use a login credential instead of putting a password or token in a sign-in body
+yourself. Publish refuses a legacy placeholder in the body of a request to a
+login, session, or token path and names a login credential as the fix.
 
 A login also keeps a refresh token. The value holds the token as a field, and
 the exchange is the token request:
@@ -990,10 +944,9 @@ Treat a minted webhook URL like any other credential. Details:
 
 A Key, OAuth connection, or MCP server in your personal org is a personal
 credential. Grant it to a team org with `credentialOrgGrant`. It then works in
-that org only in your own runs: through `credential(key)`, through
-`{{secret:name}}` and `{{integration-token:name}}` placeholders, and through
-`createAuthenticatedFetch(name)`. An org credential with the same name wins
-first. Nobody else there can use it, Owners and Automation included.
+that org only in your own runs, through `credential(key)` (and legacy name
+references during migration). An org credential with the same name wins first.
+Nobody else there can use it, Owners and Automation included.
 `credentialOrgRevoke` removes the grant.
 
 There is no "assign to org" control that moves a credential from one workspace
@@ -1073,8 +1026,9 @@ stay under 100 MiB.
 
 ## Secret mounts for bundled dependents
 
-Packages that declare `kody.secretMounts` and read them with
-`packageSecrets.get` get an opaque `{{secret:…}}` ref. A dependent that
+Secret mounts are legacy. New packages declare needs in `kody.credentials` and
+call `credential(key)`. Packages that declare `kody.secretMounts` and read them
+with `packageSecrets.get` get an opaque legacy reference. A dependent that
 statically imported the package bundled that call. The bundled copy still
 resolves the alias against the dependency's **current** published manifest, not
 the commit it was built from.
@@ -1109,12 +1063,50 @@ calling `packageSecrets.get` for it (dependents republish onto the credential
 slot). Then delete the mount. Deleting the underlying secret is the other
 revocation lever and works even while the mount declaration remains.
 
+## Migrating from placeholders
+
+Placeholder references (secret and integration-token templates written into a
+request, with or without a scope suffix), `kody.secretMounts` with
+`packageSecrets` refs, `createAuthenticatedFetch(name)`, vault provider
+templates, and name-based webhook and provider settings are **legacy**. They
+still work during migration, and publish and runtime warn on each legacy use.
+When a need is declared and mapped, a legacy reference resolves that mapped
+credential ID first and falls back to the name only when no mapping applies.
+Removal is a separate, later step
+([ADR 0068 sunset amendment](../contributing/decisions/0068-credentials-own-placement-scoped-clients.md#amendment-2026-11-19-credential-reference-sunset)).
+Do not add new legacy references, and do not paste the old template into docs,
+prompts, or examples.
+
+To move a package: declare each service in `kody.credentials`, map each need to
+a credential ID (`credentialMappingPropose`, or the package's **Credentials**
+tab), replace each reference with `credential(key)`, publish, and check one
+request. The `0010` codemod lists the legacy sites publish found
+([package codemods](../contributing/package-codemod-catalog.md#0010-detect-legacy-credential-patterns)).
+
+| Legacy use                                                                 | Replacement                                                                                                                                    |
+| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| A secret filled into a request header                                      | `credential(key).fetch(url, init)`; set the Key's **inject** when the header is not `Authorization: Bearer` ([Key](#key))                      |
+| A secret filled into the query string                                      | Key inject `{ kind: 'query', param }`                                                                                                          |
+| A secret filled into the URL path                                          | A URL credential for a secret URL prefix ([URL](#url)), or an approved path profile ([Approve an exact request](#approve-an-exact-request))    |
+| A secret filled into a JSON or form body field                             | An approved body or composition profile on the Key ([Approve an exact request](#approve-an-exact-request))                                     |
+| An integration token, or `createAuthenticatedFetch(name)`                  | `credential(key).fetch` on an OAuth need; the client refreshes once on a 401 ([OAuth](#oauth))                                                 |
+| A password or refresh token in a login, session, or token body             | A Login credential; Kody runs the exchange ([Login](#login))                                                                                   |
+| `secretJwtSign`, `secretHeaders.basic`, or an HMAC over a secret           | `credential(key).sign(...)` ([Signing](#signing)); Key inject `{ kind: 'basic', ... }` or a composition profile for Basic auth from two values |
+| A webhook signing secret named by `verification.secretName`                | Still name-based; see [Webhook verification](#webhook-verification)                                                                            |
+| A vault provider template                                                  | A vault-backed Key used through `credential(key)` ([Custom secret providers](./secret-providers.md#use-a-vault-backed-key))                    |
+| `x-kody-secret-resolution` on a fetch that quotes template text            | Not needed: a credential client never fills text in a URL or body, so quoted text is sent as written                                           |
+| `kody.secretMounts` and `packageSecrets.get`                               | A `kody.credentials` need and `credential(key)` ([Secret mounts](#secret-mounts-for-bundled-dependents))                                       |
+| Name picks (`credentials: { github: 'work' }`, `--credential github=work`) | ID picks (`{ github: { id } }`, `--credential github=id:<credential id>`) so a rename never changes the result                                 |
+
+The gateway rules that existing legacy code still relies on are in
+[Legacy placeholders](../use/secrets-and-values.md#legacy-placeholders).
+
 ## Where to go next
 
 - [Secrets](./secrets.md): the Key kind in depth, host and package approval, and
   expiry.
 - [Secrets and host approval](../use/secrets-and-values.md): MCP-level reference
-  for placeholders, `secretSet` fields, and personal grants.
+  for `secretSet` fields, host and package approval, and personal grants.
 - [Packages](../use/packages.md): the full `kody.credentials` and `credential()`
   reference.
 - [OAuth](./oauth.md) and [MCP servers](../use/mcp-client-servers.md): connect

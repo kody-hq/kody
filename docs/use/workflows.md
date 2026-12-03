@@ -209,12 +209,12 @@ write again (a second post, a second charge). Packages do not need their own
 "did I already post this?" guards for writes that go through Kody.
 
 **What is covered.** Every outbound request a workflow step sends through Kody:
-`fetch` from cloud package code, credentialed fetch (`{{secret:...}}`
-placeholders), and credential clients. On an execution context, the same
-credentialed fetch and credential client calls are covered, because they go
-through Kody. A plain `fetch` that a context runner sends straight from its own
-machine is not. Kody's own storage and database calls are not counted: a retry
-runs them again, so keep them idempotent (upsert by a stable key).
+`fetch` from cloud package code, credential clients, and legacy credentialed
+fetch. On an execution context, the same credentialed fetch and credential
+client calls are covered, because they go through Kody. A plain `fetch` that a
+context runner sends straight from its own machine is not. Kody's own storage
+and database calls are not counted: a retry runs them again, so keep them
+idempotent (upsert by a stable key).
 
 **What is an external write.** A request with any method other than `GET`,
 `HEAD`, or `OPTIONS` that the service answered with a status other than 429 or

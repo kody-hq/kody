@@ -311,10 +311,10 @@ normalization runs.
 
 ## Secrets in capability handlers
 
-Capability arguments do not resolve `{{secret:name}}` placeholders. If a
-capability needs a saved secret, look it up by name with `resolveSecret`
-(package access still applies) or tell callers to use execute-time `fetch(...)`
-placeholders so host approval remains the egress boundary. See
+Capability arguments do not resolve legacy secret placeholders. If a capability
+needs a saved secret, look it up by name with `resolveSecret` (package access
+still applies) or tell callers to use execute-time `fetch(...)` placeholders so
+host approval remains the egress boundary. See
 [`secret-host-approval.md`](./secret-host-approval.md) and
 [0042](./decisions/0042-no-capability-input-secrets.md).
 

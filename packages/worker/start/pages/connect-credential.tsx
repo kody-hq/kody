@@ -343,8 +343,8 @@ export function ConnectCredentialRoute({
 						<span css={mutedCss}>
 							{isKey ? (
 								<>
-									Code refers to it as{' '}
-									<code>{`{{secret:${state.name || 'NAME'}}}`}</code>.
+									Packages declare a need and use it through{' '}
+									<code>credential(key)</code>. They never see the value.
 								</>
 							) : (
 								'Packages ask Kody to use it by name. They never see the value.'

@@ -55,22 +55,25 @@ of a public container.
 ## What stays in the package
 
 - Input collection (email attachment, storage object, upload)
-- Auth to the owner's process (mounted secret, host approval)
+- Auth to the owner's process (a declared credential need, host approval)
 - `fetch` or MCP call with a hard timeout and a size cap
 - Result write to `packageStorage()` or a follow-up notification
 - Jobs and subscriptions that _trigger_ the work
 
 ```ts
+import { credential } from 'kody:runtime'
+
 export default async function extractInvoiceText(input: { objectKey: string }) {
-	const response = await fetch('https://extractor.example.com/extract', {
-		method: 'POST',
-		headers: {
-			authorization: 'Bearer {{secret:invoiceExtractorToken}}',
-			'content-type': 'application/json',
+	const extractor = await credential('extractor')
+	const response = await extractor.fetch(
+		'https://extractor.example.com/extract',
+		{
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ objectKey: input.objectKey }),
+			signal: AbortSignal.timeout(30_000),
 		},
-		body: JSON.stringify({ objectKey: input.objectKey }),
-		signal: AbortSignal.timeout(30_000),
-	})
+	)
 	if (!response.ok) {
 		throw new Error(`Extractor returned ${response.status}.`)
 	}
@@ -87,7 +90,8 @@ export default async function extractInvoiceText(input: { objectKey: string }) {
 ```
 
 Replace the example origin with the owner's process and approve that host before
-calling it. Keep the bearer token in a saved secret.
+calling it. Keep the bearer token in a Key mapped to the package's `extractor`
+need.
 
 ## What does not stay in the package
 
@@ -114,9 +118,10 @@ count. Return structured text, not a raw PDF.js handle.
 
 ## Secrets and approval
 
-1. Create the URL and token secrets through `/connect/secret-set` (see
+1. Create the token Key through `/connect/secret-set` (see
    [secret-backed integration](./secret-backed-integration.md)).
-2. Declare them on the package (`kody.secretMounts` or `{{secret:name}}`).
+2. Declare the need in `kody.credentials` and map it to that Key
+   ([Credentials](./credentials.md#declare-needs-in-kodycredentials)).
 3. Stop and send the owner the host-approval and package-approval links. Do not
    retry a blocked host.
 4. Smoke-test the published export with a small fixture, not a 50 MB invoice.

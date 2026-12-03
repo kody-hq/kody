@@ -43,7 +43,7 @@ export const optInCredentialInputFields = {
 		.enum(storedKindValues)
 		.optional()
 		.describe(
-			'Optional credential kind (ADR 0068), set together with a value. "secret" (default) is a Key used by `{{secret:name}}` placeholders. "url", "login", and "signing" are opt-in kinds a package reads through a scoped credential client, never as raw text; they need `hosts`.',
+			'Optional credential kind (ADR 0068), set together with a value. "secret" (default) is a Key used through `credential(key).fetch`. "url", "login", and "signing" are opt-in kinds a package reads through a scoped credential client, never as raw text; they need `hosts`.',
 		),
 	hosts: credentialHostsSchema
 		.optional()

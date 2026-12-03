@@ -71,9 +71,9 @@ Flip every one of those. Create the OAuth app yourself and:
 The same principle covers plain API keys and personal access tokens. Those go
 into the server-side secret store via
 [a prefilled secrets page](https://kody.codes/connect/secret-set), never pasted
-into chat. They're encrypted, referenced in code as `{{secret:name}}`
-placeholders, and resolved only for hosts you've approved, so the plaintext
-never enters a prompt. The
+into chat. They're encrypted, used in code through `credential(key)`, and
+resolved only for hosts you've approved, so the plaintext never enters a prompt.
+The
 [secrets docs](https://github.com/kody-hq/kody/blob/main/docs/use/secrets-and-values.md)
 have the details. Bring your own keys, keep your own keys.
 

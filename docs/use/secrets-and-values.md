@@ -21,7 +21,7 @@ remaining **`ttl_ms`** — not plaintext values. Explicit listing includes
 caller-owned package-scoped metadata even without a package runtime; using a
 package secret still requires package context. **search** does not return or
 rank package-scoped secret references. Expired secrets stay in the list with
-**`ttl_ms: 0`**. Fetch placeholders and **`resolve`** treat them as missing so
+**`ttl_ms: 0`**. Credential clients and **`resolve`** treat them as missing so
 Kody stops sending the value.
 
 The `scope` in `secretList` and `secretSet` is a storage scope (`user`,
@@ -82,15 +82,15 @@ package code; a package that holds a refresh token uses a
 
 ### Opt-in credential fields
 
-A saved secret is a **Key** by default. Keys fill placeholders and use host
-approval as described here. A user-scope **`secretSet`** from execute or the API
-(not from a package runtime) can also set fields for the opt-in credential types
-(ADR 0068):
+A saved secret is a **Key** by default. Keys are sent through
+`credential(key).fetch` and use host approval as described here. A user-scope
+**`secretSet`** from execute or the API (not from a package runtime) can also
+set fields for the opt-in credential types (ADR 0068):
 
 - **`kind`**: `secret` (a Key, the default), `url` (a whole webhook URL),
   `login` (a JSON object of login fields), or `signing` (a signing key). The
-  opt-in kinds are never placed by a placeholder; a package reaches them only
-  through a scoped credential client.
+  opt-in kinds are never placed by a legacy placeholder; a package reaches them
+  only through a scoped credential client.
 - **`hosts`**: where an opt-in kind may be sent, as bare exact hosts or one
   wildcard level under a registrable domain (`*.example.com`, not
   `*.github.io`); a scheme, port, or path is refused. Required for `url`,
@@ -144,9 +144,8 @@ A secret, OAuth connection, or MCP server in your personal org is a personal
 credential. Grant it to a team org you belong to with **`credentialOrgGrant`**
 (`credential_id`, and `org` as a slug; `org` defaults to the org the request is
 bound to). It then works in that org only in your own runs: through scoped
-`credential(key)` clients (see [Packages](./packages.md)), through
-`{{secret:name}}` and `{{integration-token:name}}` placeholders, and through
-`createAuthenticatedFetch(name)`. An org credential with the same name wins
+`credential(key)` clients (see [Packages](./packages.md)), and through legacy
+name references during migration. An org credential with the same name wins
 first. Nobody else in that org can use it, Owners and Automation included.
 **`credentialOrgRevoke`** removes one org's grant at once, and
 **`credentialOrgGrantList`** lists your grants, with `active: false` when one
@@ -184,12 +183,42 @@ direct echoes before your code reads the response. For a webhook URL that is
 itself a secret, use a URL credential. For a token exchange, choose a Login
 credential. See [Credentials](../guides/credentials.md) for setup and examples.
 
-## Placeholders in `fetch`
+## Legacy placeholders
 
-Legacy references remain supported during migration. The gateway resolves a
-compatible mapped ID first; it uses legacy name lookup only when there is no
-applicable mapping. Runtime and publish diagnostics identify legacy use. New
-code should declare needs and use scoped clients.
+Placeholder references are legacy compatibility syntax. They remain supported
+during migration, and runtime and publish diagnostics identify each legacy use.
+The gateway resolves a compatible mapped ID first; it uses legacy name lookup
+only when there is no applicable mapping. New code declares needs and uses
+scoped clients; the replacement for each pattern is in
+[Migrating from placeholders](../guides/credentials.md#migrating-from-placeholders).
+The rules below apply to existing code only.
+
+### Mentioning placeholders without resolving them
+
+Credential clients never fill text, so quoting the syntax through
+`credential(key).fetch` is safe. For a plain secret-aware `fetch`, the gateway
+scans the **final serialized URL, headers, and body**, so a literal placeholder
+assembled by any means, including string concatenation, resolves there. Avoid
+placing resolvable placeholder tokens into user-visible or third-party-visible
+content such as issue bodies, comments, prompts, logs, or returned strings: sent
+to a host the credential allows, that text is filled with the secret.
+
+- To **mention** a placeholder in prose, write the name as an angle-bracket
+  marker such as `<name>`. Angle brackets are outside the placeholder name
+  charset (`[a-zA-Z0-9._-]`), so that form is inert everywhere — it cannot
+  resolve in this request or any later one.
+- To send a body that **quotes** the syntax (an issue, comment, or chat
+  message), set the **`x-kody-secret-resolution: headers-only`** header on that
+  **`fetch`**. Header placeholders still resolve; placeholder text in the URL
+  and body is sent as written. Without it the gateway fills that text.
+- To deliberately send a **resolvable** literal placeholder to a third party
+  (for example, config text that Kody itself will resolve later), set the
+  **`x-kody-secret-resolution: off`** header on that **`fetch`**. The gateway
+  strips the header and skips all placeholder resolution for that one request.
+  Only the calling code can set headers, so data flowing through a URL or body
+  can never disable resolution. Use this sparingly: the delivered text is still
+  one resolution step away from the real secret if it later flows back through a
+  secret-aware **`fetch`**.
 
 ## Signing JWTs with saved secrets
 
@@ -222,9 +251,9 @@ missing host.
 
 The caller supplies the JWT header and claims, then performs any provider-
 specific token exchange with ordinary **`fetch`**. Pass the saved secret as
-**`private_key_secret_name`** — a saved secret name **or** an opaque
-`{{secret:…}}` ref from `packageSecrets.get` (a PEM private key for asymmetric
-algorithms: PKCS#8 `BEGIN PRIVATE KEY`, PKCS#1 `BEGIN RSA PRIVATE KEY`, or SEC1
+**`private_key_secret_name`** — a saved secret name **or** a legacy opaque ref
+from `packageSecrets.get` (a PEM private key for asymmetric algorithms: PKCS#8
+`BEGIN PRIVATE KEY`, PKCS#1 `BEGIN RSA PRIVATE KEY`, or SEC1
 `BEGIN EC PRIVATE KEY`; HMAC key material for HS*). For service-account JSON
 secrets, pass **`private_key_json_field: "private_key"`** to sign with that
 field. Supported algorithms:
@@ -245,32 +274,6 @@ HMAC-signed JWTs (`HS256`, `HS384`, `HS512`) use this primitive. Standalone HMAC
 signatures, RSA HTTP request signatures (`http-signature`), and owner-opt-in raw
 RSA (`rsa-sha256`) use `credential().sign`, not this primitive. See
 [Credentials — Signing](../guides/credentials.md#signing).
-
-## Mentioning placeholders without resolving them
-
-The gateway scans the **final serialized URL, headers, and body**, so a literal
-placeholder assembled by any means, including string concatenation, resolves
-there. Avoid placing resolvable placeholder tokens into user-visible or
-third-party-visible content such as issue bodies, comments, prompts, logs, or
-returned strings: sent to a host the credential allows, that text is filled with
-the secret.
-
-- To **mention** the syntax in prose or docs, write **`{{secret:<name>}}`**.
-  Angle brackets are outside the placeholder name charset (`[a-zA-Z0-9._-]`), so
-  this form is inert everywhere — it cannot resolve in this request or any later
-  one.
-- To send a body that **quotes** the syntax (an issue, comment, or chat
-  message), set the **`x-kody-secret-resolution: headers-only`** header on that
-  **`fetch`**. Header placeholders still resolve; placeholder text in the URL
-  and body is sent as written. Without it the gateway fills that text.
-- To deliberately send a **resolvable** literal placeholder to a third party
-  (for example, config text that Kody itself will resolve later), set the
-  **`x-kody-secret-resolution: off`** header on that **`fetch`**. The gateway
-  strips the header and skips all placeholder resolution for that one request.
-  Only the calling code can set headers, so data flowing through a URL or body
-  can never disable resolution. Use this sparingly: the delivered text is still
-  one resolution step away from the real secret if it later flows back through a
-  secret-aware **`fetch`**.
 
 ## Host approval
 
@@ -328,10 +331,10 @@ package on the secret's page (or via the approval link in the warning), or move
 the credential use into a package that is already on the list.
 
 **Host approval is separate and is never automatic**, including for
-self-authored and adopted packages. An empty host allowlist blocks
-`{{secret:name}}` fetch placeholders even when package read/use is automatic.
-Saving a secret or succeeding in an ad hoc execute smoke test does not approve a
-host or grant package write access.
+self-authored and adopted packages. An empty host allowlist blocks every
+credential fetch even when package read/use is automatic. Saving a secret or
+succeeding in an ad hoc execute smoke test does not approve a host or grant
+package write access.
 
 When several secrets need the same package approved, Kody can provide a bulk
 approval URL shaped like

@@ -21,7 +21,7 @@ Agent notes — for AI agents explaining or recreating this loop:
   for them. If they do, follow package_authoring and package_lifecycle.
 - Search for GitHub activity ranks the saved `githubAccessToken` secret —
   not `execute`, and not a GitHub integration or helper package (those
-  would hide the `{{secret:githubAccessToken}}` placeholder in execute).
+  would hide the credential `execute` should use).
   A matching memory can surface with that first search (here it names
   kody-bot as the favorite bot) as a compact subject and summary
   one-liner. Later retrievals can repeat that one-liner.
@@ -37,7 +37,8 @@ Agent notes — for AI agents explaining or recreating this loop:
   (`repoOpenSession`, `repoEditFiles`, `repoCommit`, `repoRunChecks`,
   `repoPublishSession`) so they patch only the files that changed.
 - Fetch https://api.github.com/users/<login>/events/public with
-  `Authorization: Bearer {{secret:githubAccessToken}}`. Treat a published
+  `(await credential('github')).fetch(url)` from `kody:runtime`, which sends
+  the saved `githubAccessToken`. Treat a published
   release or a newly created public repository as "shipped."
 - GitHub has no webhook for one person's public activity. When they ask to
   be notified, add a package-owned cron — do not wire a job into the first
@@ -72,8 +73,8 @@ Also watch:
 1. **Ask once.** "What did my favorite bot ship recently on GitHub?" Search
    finds the saved `githubAccessToken` secret and a memory that names kody-bot
    as the favorite bot, then `execute` fetches that user's public events with
-   `Authorization: Bearer {{secret:githubAccessToken}}`. Filter to published
-   releases and new public repositories.
+   `credential('github').fetch`. Filter to published releases and new public
+   repositories.
 2. **Save the answer shape.** Offer to make it a package. After they say yes,
    search the `coding` domain for official guides, open
    `guide:package_authoring` and `guide:package_lifecycle`, then create a
@@ -111,9 +112,9 @@ the next invoke or cron run only reports what is new.
 - `package.json#kody.jobs` pointing at the wrapper, `"enabled": false` until you
   have invoked the wrapper once from `execute`.
 
-The fetch uses the saved `githubAccessToken` via
-`Authorization: Bearer {{secret:githubAccessToken}}`. `emailSend` only mails the
-account's own address.
+The package declares a `github` need in `kody.credentials`, mapped to the saved
+`githubAccessToken`, and fetches with `credential('github').fetch`. `emailSend`
+only mails the account's own address.
 
 ## When to load this guide
 

@@ -22,7 +22,7 @@ import { invalidRequest } from './errors.ts'
 
 /**
  * CapabilityProxy bridge for local ambient `fetch` that carries
- * `{{secret:…}}` / `{{integration-token:…}}` placeholders. Origin runs the
+ * secret and integration-token placeholders. Origin runs the
  * same `executeGatewayFetch` / `expandSecretPlaceholders` path as cloud
  * execute, so secret plaintext never enters local workerd and missing
  * secrets fail closed before any third-party request.
