@@ -606,18 +606,19 @@ npx @kodycodes/cli@latest dev --target prod    # local app, real Kody
 CLI) into the Kody cache. It holds the hosted origin, platform, runtime, jobs
 and highlight workers, and `kody dev` starts them under local wrangler with
 local D1, Durable Objects, KV, R2, queues, workflows and worker loaders. Each
-rebuild saves the working tree into that local Kody through the real
-`packageSave` route, and every request runs through the hosted package app
-runtime. Mapped local deps (`.kody/deps.json` and `package.json#kody.localDeps`,
-the same maps `kody execute --local` reads) that the package imports, directly
-or through another mapped dep, are saved first, each under the name it is mapped
-as. Editing a mapped dep re-saves it and the packages that import it. Like
-hosted Kody, local Kody only saves packages in the app's own scope, so a mapped
-dep from another scope (an `@danj` app mapping `kody:@someone/shared`) stops the
-save before anything is saved, with a message naming the dep and its mapped
-path. Fork the dep into the app's scope (for example as `@danj/shared`), then
-import and map that copy. Nothing is proxied to hosted Kody, and nothing you do
-locally touches your hosted account.
+rebuild syncs the working tree to that local Kody over loopback Git, so the 5
+MiB JSON request limit for `POST /v1/packages` does not apply to local dev. App
+requests run through the same package app runtime as hosted Kody; static assets
+are served from disk. Mapped local deps (`.kody/deps.json` and
+`package.json#kody.localDeps`, the same maps `kody execute --local` reads) that
+the package imports, directly or through another mapped dep, are saved first,
+each under the name it is mapped as. Editing a mapped dep re-saves it and the
+packages that import it. Like hosted Kody, local Kody only saves packages in the
+app's own scope, so a mapped dep from another scope (an `@danj` app mapping
+`kody:@someone/shared`) stops the save before anything is saved, with a message
+naming the dep and its mapped path. Fork the dep into the app's scope (for
+example as `@danj/shared`), then import and map that copy. Nothing is proxied to
+hosted Kody, and nothing you do locally touches your hosted account.
 
 So under `kody dev` the hosted code runs for:
 

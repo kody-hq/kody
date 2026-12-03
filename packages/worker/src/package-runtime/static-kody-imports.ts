@@ -2,7 +2,10 @@ import {
 	parseKodyPackageSpecifier,
 	packageSpecifierPrefix,
 } from './package-import-resolution.ts'
-import { collectLiteralImportNodes } from './import-specifiers.ts'
+import {
+	collectModuleImportNodesCached,
+	type ModuleImportNodesCache,
+} from './import-specifiers.ts'
 
 export type StaticKodyPackageImport = {
 	filePath: string
@@ -19,12 +22,15 @@ async function collectStaticKodyPackageImportsFromSource(input: {
 	filePath: string
 	source: string
 	includeTypeOnly?: boolean
+	importNodesCache?: ModuleImportNodesCache
 }): Promise<Array<StaticKodyPackageImport>> {
 	const imports: Array<StaticKodyPackageImport> = []
-	for (const node of await collectLiteralImportNodes(input.source, {
-		includeTypeOnly: input.includeTypeOnly,
-		filePath: input.filePath,
-	})) {
+	const { literalImports } = await collectModuleImportNodesCached(
+		input.importNodesCache,
+		input.source,
+		{ includeTypeOnly: input.includeTypeOnly, filePath: input.filePath },
+	)
+	for (const node of literalImports) {
 		if (node.kind !== 'static') continue
 		if (!node.specifier.startsWith(packageSpecifierPrefix)) continue
 		const parsedSpecifier = parseKodyPackageSpecifier(node.specifier)
@@ -43,6 +49,7 @@ export async function collectStaticKodyPackageImportsFromFiles(
 	options?: {
 		includeTypeDeclarations?: boolean
 		includeTypeOnly?: boolean
+		importNodesCache?: ModuleImportNodesCache
 	},
 ): Promise<Array<StaticKodyPackageImport>> {
 	const imports: Array<StaticKodyPackageImport> = []
@@ -58,6 +65,7 @@ export async function collectStaticKodyPackageImportsFromFiles(
 				filePath,
 				source,
 				includeTypeOnly: options?.includeTypeOnly,
+				importNodesCache: options?.importNodesCache,
 			})),
 		)
 	}

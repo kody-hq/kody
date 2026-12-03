@@ -1,6 +1,7 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
+	bindPublishHeavyWork,
 	createIsolatedPublishWorkRunner,
 	createPublishSnapshotCheckWorkspace,
 	createPublishWorkTree,
@@ -142,6 +143,71 @@ function createFakeNamespace(
 		},
 	}
 }
+
+test.each(['app', 'library', 'scan-error'] as const)(
+	'isolates the app profile scan from grant reconciliation: %s',
+	async (scenario) => {
+		const requests: Array<{ name: string; request: PublishWorkRequest }> = []
+		const scan = {
+			status: 'uncertain',
+			reasons: ['The app picks capability names at run time.'],
+		} as const
+		const scanError = new Error('Profile scan failed')
+		const fake = createFakeNamespace(async (call) => {
+			requests.push(call)
+			if (call.request.op === 'package-app-profile-scan') {
+				if (scenario === 'scan-error') throw scanError
+				return scenario === 'library' ? null : scan
+			}
+			return {
+				status: 'needs-approval',
+				profileId: 'profile-1',
+				reasons: scan.reasons,
+			}
+		})
+		const runner = createIsolatedPublishWorkRunner({
+			REPO_SESSION: fake.namespace,
+			BUNDLE_ARTIFACTS_KV: createFakeKv(),
+		} as unknown as Env)!
+		const stagingKey = await runner.stage({
+			userId,
+			tree: { files: {}, kodyIgnoredDeclarationFiles: [] },
+		})
+		const work = bindPublishHeavyWork({ runner, stagingKey, userId })
+		const profile = {
+			source,
+			publishedCommit: 'commit-2',
+			publisherId: 'person-1',
+			baseUrl: 'https://example.test',
+		}
+		const result = work.reconcilePackageAppProfile(profile)
+		if (scenario === 'scan-error') {
+			await expect(result).rejects.toBe(scanError)
+		} else if (scenario === 'library') {
+			await expect(result).resolves.toEqual({ status: 'skipped' })
+		} else {
+			await expect(result).resolves.toEqual({
+				status: 'needs-approval',
+				profileId: 'profile-1',
+				reasons: scan.reasons,
+			})
+		}
+		expect(requests.map(({ request }) => request)).toEqual([
+			{ op: 'package-app-profile-scan', stagingKey, userId, input: profile },
+			...(scenario === 'app'
+				? [
+						{
+							op: 'package-app-profile-grants',
+							stagingKey,
+							userId,
+							input: { ...profile, scan },
+						},
+					]
+				: []),
+		])
+		expect(new Set(requests.map(({ name }) => name)).size).toBe(requests.length)
+	},
+)
 
 test('every publish work step runs on its own fresh throwaway isolate', async () => {
 	const kv = createFakeKv()

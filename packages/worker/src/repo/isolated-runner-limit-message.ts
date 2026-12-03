@@ -180,6 +180,8 @@ export type RepoCheckStep =
 	| 'lint'
 	| 'bundle'
 	| 'typecheck'
+	| 'app-profile-scan'
+	| 'app-profile-grants'
 	| 'finalize'
 	| 'rebuild'
 
@@ -193,6 +195,8 @@ const repoCheckStepLabels: Record<RepoCheckStep, string> = {
 	lint: 'the lint check',
 	bundle: 'bundle validation',
 	typecheck: 'the TypeScript typecheck',
+	'app-profile-scan': 'scanning the app for profile grants',
+	'app-profile-grants': 'reconciling the app profile grants',
 	finalize: 'finalizing the publish',
 	rebuild: 'the published artifact rebuild',
 }
@@ -257,6 +261,8 @@ function repoCheckStepShrinkAdvice(step: RepoCheckStep | null) {
 		case 'package-checks':
 		case 'lint':
 		case 'typecheck':
+		case 'app-profile-scan':
+		case 'app-profile-grants':
 			return sourceTreeAdvice
 		case 'bundle':
 		case 'rebuild':

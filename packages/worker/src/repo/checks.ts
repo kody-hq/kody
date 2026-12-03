@@ -82,10 +82,10 @@ import {
 } from './published-entrypoint-checks.ts'
 import {
 	createIsolatedCheckPhaseRunner,
+	IsolatedCredentialScanFailure,
 	isolatedBundleChunkConcurrency,
 	isolatedBundleChunkSize,
 	isolatedTypecheckChunkSize,
-	type IsolatedCheckPhaseOutcome,
 	type IsolatedCheckPhaseRunner,
 } from './isolated-check-phases.ts'
 import {
@@ -115,6 +115,7 @@ import {
 import { partitionSecretPlaceholderRequestPlacementHits } from '#worker/credentials/secret-placeholder-request-placement-allowance.ts'
 import {
 	buildCredentialPatternCheck,
+	scanPlannedCredentialStamp,
 	type CredentialPatternCheckResult,
 } from './credential-pattern-check.ts'
 import {
@@ -1758,21 +1759,11 @@ function credentialScanPackageName(sourceFiles: Record<string, string>) {
 	}
 }
 
-/** An isolated credential scan phase that did not return its result. */
-class IsolatedCredentialScanFailure extends Error {
-	readonly outcome: IsolatedCheckPhaseOutcome
-
-	constructor(outcome: IsolatedCheckPhaseOutcome) {
-		super(outcome.message)
-		this.name = 'IsolatedCredentialScanFailure'
-		this.outcome = outcome
-	}
-}
-
 function isolatedCredentialTreeScanner(input: {
 	runner: IsolatedCheckPhaseRunner
 	stagingKey: string
 	userId: string
+	stampOnly?: boolean
 }): CredentialTreeModuleScanner {
 	const { runner, stagingKey, userId } = input
 	return {
@@ -1782,6 +1773,7 @@ function isolatedCredentialTreeScanner(input: {
 				stagingKey,
 				userId,
 				maxChunkAstNodes: isolatedCredentialScanChunkAstNodes,
+				...(input.stampOnly ? { stampOnly: true } : {}),
 			})
 			if (!outcome.credentialPlan) {
 				throw new IsolatedCredentialScanFailure(outcome)
@@ -1805,6 +1797,65 @@ function isolatedCredentialTreeScanner(input: {
 					return outcome.credentialChunkModules
 				},
 			),
+	}
+}
+
+export async function scanPublishedCredentialStampInIsolation(input: {
+	sourceFiles: Record<string, string>
+	env: Env
+	userId: string
+	secretProviders: ResolvedSecretProviderSlots
+}) {
+	const { sourceFiles, env, userId, secretProviders } = input
+	if (
+		credentialScanSourceBytes(sourceFiles) <
+		isolatedCredentialScanMinSourceBytes
+	) {
+		return null
+	}
+	const runner = createIsolatedCheckPhaseRunner(env)
+	if (!runner) return null
+	const stagingKey = await runner.stage({ userId, sourceFiles })
+	try {
+		const scanner = isolatedCredentialTreeScanner({
+			runner,
+			stagingKey,
+			userId,
+			stampOnly: true,
+		})
+		const plan = await scanner.plan()
+		if ('sizeLimitMessage' in plan || !plan.dependencyChunks) {
+			throw new Error(
+				'Isolated credential stamp scan did not return a stamp plan.',
+			)
+		}
+		const scan = await scanPlannedCredentialStamp({
+			manifest: sourceFiles['package.json'],
+			plan: plan.stamp,
+			scanner: {
+				chunks: async (requests) => (await scanner.modules(requests)).flat(),
+			},
+			secretProviders,
+		})
+		const dependencies = await mapPool(
+			plan.dependencyChunks.filter((paths) => paths.length > 0),
+			isolatedCredentialScanChunkConcurrency,
+			async (paths) => {
+				const outcome = await runner.run({
+					phase: 'credentials-stamp-imports',
+					stagingKey,
+					userId,
+					paths,
+				})
+				if (!outcome.credentialDependencyNames) {
+					throw new IsolatedCredentialScanFailure(outcome)
+				}
+				return outcome.credentialDependencyNames
+			},
+		)
+		return { scan, dependencyNames: dependencies.flat() }
+	} finally {
+		await runner.discard(stagingKey)
 	}
 }
 

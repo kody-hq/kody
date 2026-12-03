@@ -12,6 +12,7 @@ import {
 	type SecretPlaceholderRequestPlacementHit,
 } from '#worker/credentials/secret-placeholder-request-placement.ts'
 import type { ResolvedSecretProviderSlots } from '#worker/credentials/secret-provider-slots.ts'
+import { isTypeDeclarationFilePath } from '#worker/package-runtime/static-kody-imports.ts'
 import {
 	detectLegacyCredentialPatternsCodemod,
 	detectLegacyCredentialPatternsCodemodId,
@@ -318,7 +319,11 @@ type CredentialTreeViewPlan = {
  */
 export type CredentialTreeScanPlan =
 	| { sizeLimitMessage: string }
-	| { stamp: CredentialTreeViewPlan; full: CredentialTreeViewPlan | null }
+	| {
+			stamp: CredentialTreeViewPlan
+			full: CredentialTreeViewPlan | null
+			dependencyChunks?: Array<Array<string>>
+	  }
 
 export type CredentialTreeChunkRequest = {
 	view: 'stamp' | 'full'
@@ -362,6 +367,25 @@ export type CredentialTreeScanner = {
 /** A rough node count for a module the index did not parse. */
 const sourceCharactersPerAstNode = 4
 
+function splitCredentialScanUnits<Unit extends { astNodes: number }>(
+	units: Array<Unit>,
+	maxChunkAstNodes: number,
+): Array<Array<Unit>> {
+	const chunks: Array<Array<Unit>> = [[]]
+	let chunkAstNodes = 0
+	for (const unit of units) {
+		const chunk = chunks.at(-1)!
+		if (chunk.length > 0 && chunkAstNodes + unit.astNodes > maxChunkAstNodes) {
+			chunks.push([unit])
+			chunkAstNodes = unit.astNodes
+		} else {
+			chunk.push(unit)
+			chunkAstNodes += unit.astNodes
+		}
+	}
+	return chunks
+}
+
 async function planCredentialTreeView(
 	files: Record<string, string>,
 	serverPaths: ReadonlyArray<string>,
@@ -381,22 +405,10 @@ async function planCredentialTreeView(
 	].sort((left, right) =>
 		left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
 	)
-	const chunks: Array<ScannableModulePlan['visit']> = [[]]
-	let chunkAstNodes = 0
-	for (const unit of units) {
-		const chunk = chunks.at(-1)!
-		if (chunk.length > 0 && chunkAstNodes + unit.astNodes > maxChunkAstNodes) {
-			chunks.push([unit])
-			chunkAstNodes = unit.astNodes
-		} else {
-			chunk.push(unit)
-			chunkAstNodes += unit.astNodes
-		}
-	}
 	return {
 		modulePaths: plan.modulePaths,
 		serverPaths: [...serverPaths],
-		chunks,
+		chunks: splitCredentialScanUnits(units, maxChunkAstNodes),
 	}
 }
 
@@ -408,20 +420,47 @@ async function planCredentialTreeView(
 export async function planCredentialTreeScan(
 	files: Record<string, string>,
 	maxChunkAstNodes = Number.POSITIVE_INFINITY,
+	stampOnly = false,
 ): Promise<CredentialTreeScanPlan> {
-	const sizeLimitMessage = await credentialScanSizeLimitFailure(files)
-	if (sizeLimitMessage) return { sizeLimitMessage }
+	if (!stampOnly) {
+		const sizeLimitMessage = await credentialScanSizeLimitFailure(files)
+		if (sizeLimitMessage) return { sizeLimitMessage }
+	}
 	const serverPaths = await collectServerRuntimeModulePaths(files)
 	const stampFiles = omitOversizedClientCredentialStampModules(
 		files,
 		serverPaths,
 	)
+	const stamp = await planCredentialTreeView(
+		stampFiles,
+		[...serverPaths].sort(),
+		maxChunkAstNodes,
+	)
+	if (stampOnly) {
+		const astNodes = new Map(
+			stamp.chunks.flat().map((unit) => [unit.path, unit.astNodes]),
+		)
+		const units = Object.keys(stampFiles)
+			.filter(
+				(path) => path !== 'package.json' && !isTypeDeclarationFilePath(path),
+			)
+			.map((path) => ({
+				path,
+				astNodes: Math.max(
+					astNodes.get(path) ?? 0,
+					Math.ceil(stampFiles[path]!.length / sourceCharactersPerAstNode),
+				),
+			}))
+		return {
+			stamp,
+			full: null,
+			dependencyChunks: splitCredentialScanUnits(units, maxChunkAstNodes).map(
+				(chunk) => chunk.map((unit) => unit.path),
+			),
+		}
+	}
 	return {
-		stamp: await planCredentialTreeView(
-			stampFiles,
-			[...serverPaths].sort(),
-			maxChunkAstNodes,
-		),
+		stamp,
 		// The stamp scan left oversized client modules out, so the findings that
 		// cover every module need their own walk of the full tree.
 		full:
@@ -547,6 +586,34 @@ function requireChunkPart<Part>(part: Part | null): Part {
 		throw new Error('Credential scan chunk did not answer the view asked for.')
 	}
 	return part
+}
+
+export async function scanPlannedCredentialStamp(input: {
+	manifest: string | undefined
+	plan: CredentialTreeViewPlan
+	scanner: Pick<CredentialTreeScanner, 'chunks'>
+	secretProviders?: ResolvedSecretProviderSlots
+}) {
+	const chunks = await input.scanner.chunks(
+		input.plan.chunks.map((visit) => ({
+			view: 'stamp',
+			modulePaths: input.plan.modulePaths,
+			serverPaths: input.plan.serverPaths,
+			visit,
+			fetchBodies: false,
+		})),
+	)
+	const passes = chunks.map((chunk) => requireChunkPart(chunk.stamp))
+	return sealCredentialStamp(
+		input.manifest,
+		passes.length
+			? mergeCredentialStampPasses(passes)
+			: await collectCredentialStampPasses(
+					input.manifest == null ? {} : { 'package.json': input.manifest },
+					new Set(),
+				),
+		{ secretProviders: input.secretProviders },
+	)
 }
 
 /**

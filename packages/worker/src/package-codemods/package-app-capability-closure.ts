@@ -9,7 +9,11 @@ import type {
 	AuthoredPackageJson,
 	SavedPackageRecord,
 } from '#worker/package-registry/types.ts'
-import { collectModuleImportNodes } from '#worker/package-runtime/import-specifiers.ts'
+import {
+	collectModuleImportNodesCached,
+	type CollectedModuleImportNodes,
+	type ModuleImportNodesCache,
+} from '#worker/package-runtime/import-specifiers.ts'
 import { collectAppEntryReachableFiles } from '#worker/package-runtime/app-entry-import-graph.ts'
 import { resolvePackageExportSourcePath } from '#worker/package-runtime/module-graph-workspace.ts'
 import {
@@ -54,6 +58,7 @@ export async function scanPackageAppImportClosure(input: {
 	loadPackage: ClosurePackageLoader
 	manifest?: Pick<AuthoredPackageJson, 'kody' | 'name'> | null
 	entryPoint?: string | null
+	importNodesCache?: ModuleImportNodesCache
 }): Promise<PackageAppCapabilityHostFacts['closure']> {
 	const names = new Set<string>()
 	let computedCalls = 0
@@ -67,9 +72,12 @@ export async function scanPackageAppImportClosure(input: {
 	// An app file the import scan cannot parse is not an import of another
 	// package, but what it loads is still unknown.
 	const queueImportsFrom = async (source: string, own: boolean) => {
-		let parsed: Awaited<ReturnType<typeof collectModuleImportNodes>>
+		let parsed: CollectedModuleImportNodes
 		try {
-			parsed = await collectModuleImportNodes(source)
+			parsed = await collectModuleImportNodesCached(
+				input.importNodesCache,
+				source,
+			)
 		} catch (error) {
 			reportHandledError('scan-package-app-import-closure-parse', error)
 			if (own) computedImports += 1
@@ -104,6 +112,7 @@ export async function scanPackageAppImportClosure(input: {
 		files: input.appFiles,
 		manifest: input.manifest,
 		entryPoint: input.entryPoint,
+		importNodesCache: input.importNodesCache,
 	})
 	const rootFiles = appReachable ? appReachable.reachableFiles : input.appFiles
 	for (const path of await listScannableModulePaths(rootFiles)) {
