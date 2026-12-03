@@ -355,6 +355,15 @@ export function parseOrgManagementPath(
 	return { slug, section: section as OrgManagementSection }
 }
 
+/** `/@acme/-/connect/secrets`: an approval page for a credential the org owns. */
+export function parseOrgConnectPath(pathname: string): { slug: string } | null {
+	const match = new RegExp(
+		`^/@([^/]+)/${orgPageSeparator}/connect/secrets/?$`,
+	).exec(pathname)
+	const slug = match?.[1] ?? ''
+	return isOrganizationSlug(slug) ? { slug } : null
+}
+
 /**
  * Slug on an org-owned `/@slug/-/…` URL (resource page, billing,
  * usage, management, or overview). Same parse order as the server request
@@ -370,6 +379,7 @@ export function orgSlugFromOrgOwnedPath(pathname: string) {
 		parseOrgCreditsPath(pathname)?.slug ??
 		parseOrgManagementPath(pathname)?.slug ??
 		parseOrgOverviewPath(pathname)?.slug ??
+		parseOrgConnectPath(pathname)?.slug ??
 		null
 	)
 }
