@@ -677,6 +677,40 @@ test('one review of a self-published app serves only the reviewed credential rel
 			recordPin: true,
 		})
 	const first = await stage('commit-held')
+	const loadNeeds = needsClosure.loadPublishedCredentialNeeds
+	const unavailable = vi
+		.spyOn(needsClosure, 'loadPublishedCredentialNeeds')
+		.mockImplementation(async (input) => {
+			if (input.source?.published_commit === 'commit-1') {
+				throw new Error('serving closure temporarily unavailable')
+			}
+			return await loadNeeds(input)
+		})
+	try {
+		await expect(t.loadReview()).resolves.toMatchObject({
+			review: {
+				heldCredentialChangesUnavailable: true,
+				changes: expect.arrayContaining([
+					expect.objectContaining({ group: 'credential', change: 'added' }),
+				]),
+			},
+		})
+		await expect(
+			loadApprovalItemView(t.viewerFor('bea'), {
+				type: 'capabilities',
+				packageId,
+			}),
+		).resolves.toMatchObject({ status: 'pending', canApprove: false })
+		await expect(approve(first.approvalFingerprint!)).rejects.toThrow(
+			'Credential need changes could not be compared',
+		)
+		await expect(getEntitySourceById(t.db, sourceId)).resolves.toMatchObject({
+			serving_commit: 'commit-1',
+			held_commit: 'commit-held',
+		})
+	} finally {
+		unavailable.mockRestore()
+	}
 	const queued = await approvalPendingListCapability.handler(
 		{ packages: [packageId] },
 		t.agent('bea'),

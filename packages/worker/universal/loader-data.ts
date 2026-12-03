@@ -2791,6 +2791,7 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 		previousCommit: string | null
 		isHeld: boolean
 		declarationsUnavailable: boolean
+		heldCredentialChangesUnavailable?: boolean
 		separatePausedChanges?: boolean
 		changes: Array<AccountPackageCapabilityChange>
 	}

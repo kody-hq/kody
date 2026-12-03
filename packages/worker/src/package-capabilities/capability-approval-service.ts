@@ -49,6 +49,7 @@ import {
 	recordSelfPublishCapabilityApproval,
 } from './went-public-approval.ts'
 import { PackageAppProfileGrantsMissingError } from '#worker/package-runtime/package-app-profile.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	diffServingCredentialNeeds,
 	reviewsCredentialNeedsAtServingHold,
@@ -68,8 +69,11 @@ export type CapabilityApprovalSummary = {
 	declarations?: PackageCapabilityDeclarations
 	heldForApproval?: HeldForApproval | null
 	selfPublishedStaged?: boolean
-	heldCredentialChanges?: Array<CredentialNeedChange>
+	heldCredentialChanges?: Array<CredentialNeedChange> | null
 }
+
+export const heldCredentialChangesUnavailableMessage =
+	'Credential need changes could not be compared. Reload the review before approving.'
 
 export function capabilityReviewFingerprint(
 	summary: CapabilityApprovalSummary,
@@ -159,7 +163,12 @@ export async function loadCapabilityApprovalSummary(input: {
 		selfPublishedStaged,
 		heldCredentialChanges:
 			source && selfPublishedStaged && heldForApproval
-				? await diffServingCredentialNeeds({ env: input.env, source })
+				? await diffServingCredentialNeeds({ env: input.env, source }).catch(
+						(error: unknown) => {
+							reportHandledError('compare-held-credential-needs', error)
+							return null
+						},
+					)
 				: undefined,
 	}
 }
@@ -221,6 +230,9 @@ export async function approvePackageCapabilitySet(input: {
 		throw new CapabilityApprovalError(
 			'The newer version is still being prepared. Reload the approval page once it is ready to review.',
 		)
+	}
+	if (summary.heldCredentialChanges === null) {
+		throw new CapabilityApprovalError(heldCredentialChangesUnavailableMessage)
 	}
 	if (expected !== capabilityReviewFingerprint(summary)) {
 		throw new CapabilityApprovalError(

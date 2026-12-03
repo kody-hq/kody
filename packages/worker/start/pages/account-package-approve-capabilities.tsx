@@ -463,7 +463,11 @@ export function AccountPackageApproveCapabilitiesRoute({
 	const capabilityButton = showCapabilityApprove ? (
 		<Button
 			type="button"
-			disabled={busy || !payload.publishedCommit}
+			disabled={
+				busy ||
+				!payload.publishedCommit ||
+				payload.review.heldCredentialChangesUnavailable
+			}
 			data-testid="package-approve-capabilities"
 			variant="primary"
 			mobileFullWidth
@@ -537,7 +541,12 @@ export function AccountPackageApproveCapabilitiesRoute({
 					) : (
 						<>
 							{reviewReason ? <p css={smallMutedCss}>{reviewReason}</p> : null}
-							{payload.review.declarationsUnavailable ? (
+							{payload.review.heldCredentialChangesUnavailable ? (
+								<p css={smallMutedCss}>
+									Credential need changes could not be compared. Reload the
+									review before approving.
+								</p>
+							) : payload.review.declarationsUnavailable ? (
 								<p css={smallMutedCss}>
 									Declared capabilities could not be compared. Review the full
 									capability set below.
@@ -591,7 +600,8 @@ export function AccountPackageApproveCapabilitiesRoute({
 										</CapabilityCard>
 									))}
 								</Stack>
-							) : !payload.review.declarationsUnavailable ? (
+							) : !payload.review.declarationsUnavailable &&
+							  !payload.review.heldCredentialChangesUnavailable ? (
 								<p css={smallMutedCss}>
 									{payload.fingerprintMatchesApproval
 										? 'No capability changes to review.'

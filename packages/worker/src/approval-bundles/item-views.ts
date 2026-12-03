@@ -31,6 +31,7 @@ import {
 } from '#worker/package-capabilities/approval-requests-repo.ts'
 import {
 	capabilityReviewFingerprint,
+	heldCredentialChangesUnavailableMessage,
 	loadCapabilityApprovalSummary,
 } from '#worker/package-capabilities/capability-approval-service.ts'
 import { getServedPackageCapabilityApproval } from '#worker/package-capabilities/capability-approvals-repo.ts'
@@ -792,8 +793,11 @@ async function capabilitiesItemView(
 						},
 					],
 		status: 'pending',
-		statusMessage: null,
-		canApprove: true,
+		statusMessage:
+			summary.heldCredentialChanges === null
+				? heldCredentialChangesUnavailableMessage
+				: null,
+		canApprove: summary.heldCredentialChanges !== null,
 		canDeny: true,
 	}
 }

@@ -280,6 +280,7 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 			previousCommit: previous?.publishedCommit ?? null,
 			isHeld: summary.heldForApproval != null,
 			declarationsUnavailable,
+			heldCredentialChangesUnavailable: summary.heldCredentialChanges === null,
 			separatePausedChanges,
 			changes,
 		},
