@@ -50,7 +50,15 @@ test('review declarations round-trip without changing the serving pin identity',
 			sourceId: 'src-root',
 			publishedCommit: 'commit-root',
 		},
-		dependencies: [],
+		dependencies: [
+			{
+				publishedCommit: 'commit-library',
+				kodyId: 'library',
+				sourceId: 'src-library',
+				capabilities: ['read:reports'],
+				transitive: true,
+			},
+		],
 	})
 	const reviewDeclarations = {
 		unboundNeeds: [
@@ -63,6 +71,18 @@ test('review declarations round-trip without changing the serving pin identity',
 		reviewDeclarations,
 	)
 	expect(sameDependencySnapshotPin(json, snapshot)).toBe(true)
+	expect(parseDependencySnapshotJson(json)?.dependencies).toEqual(
+		snapshot.dependencies,
+	)
+	expect(
+		sameDependencySnapshotPin(json, {
+			...snapshot,
+			dependencies: snapshot.dependencies.map((dependency) => ({
+				...dependency,
+				publishedCommit: 'other-library-commit',
+			})),
+		}),
+	).toBe(false)
 	expect(
 		sameDependencySnapshotPin(json, {
 			...snapshot,
