@@ -11,7 +11,8 @@ vi.mock('#app/package-repo-actions.ts', () => ({
 	resolvePackageAppLinks: mocks.resolvePackageAppLinks,
 }))
 
-const { loadOrgAppsData } = await import('./org-apps-data.ts')
+const { loadOrgAppsData, loadOrgOpenableAppsData } =
+	await import('./org-apps-data.ts')
 
 const env = {} as Env
 const viewer = { userId: 'person-ada', username: 'ada' }
@@ -75,11 +76,17 @@ test('lists only apps the viewer can see, with app grants, in updated order', as
 	)
 })
 
-test('a limit keeps the most recent apps and resolves links only for them', async () => {
-	const result = await loadOrgAppsData({ env, user, binding, limit: 2 })
+test('the Overview list fills its limit with apps the viewer may open', async () => {
+	const result = await loadOrgOpenableAppsData({ env, user, binding, limit: 2 })
 	expect(result.apps.map((app) => app.kodyId)).toEqual([
 		'newest-app',
-		'shared-app',
+		'older-app',
 	])
-	expect(mocks.resolvePackageAppLinks).toHaveBeenCalledTimes(2)
+	expect(mocks.resolvePackageAppLinks).toHaveBeenCalledTimes(3)
+})
+
+test('the Overview list stops resolving links once it is full', async () => {
+	const result = await loadOrgOpenableAppsData({ env, user, binding, limit: 1 })
+	expect(result.apps.map((app) => app.kodyId)).toEqual(['newest-app'])
+	expect(mocks.resolvePackageAppLinks).toHaveBeenCalledTimes(1)
 })

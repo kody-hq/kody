@@ -257,7 +257,7 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 		const input = await overviewContext(data.slug)
 		const [
 			{ loadOrgRepositoriesData },
-			{ loadOrgAppsData },
+			{ loadOrgOpenableAppsData },
 			{
 				loadOverviewRunHistory,
 				loadOverviewUpcomingJobs,
@@ -286,7 +286,7 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 							query: '',
 							limit: overviewRepositoriesLimit,
 						}),
-						loadOrgAppsData({ ...input, limit: overviewAppsLimit }),
+						loadOrgOpenableAppsData({ ...input, limit: overviewAppsLimit }),
 						loadOverviewUpcomingJobs({ env: input.env, userId: orgId }),
 						// Run history reads only after the org-wide job:read check passes.
 						canReadOrgRunHistory({
@@ -312,9 +312,7 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 			slug: input.slug,
 			runHistory,
 			repositories: repositories.packages,
-			apps: apps.apps.flatMap((app) =>
-				app.appHref ? [{ ...app, appHref: app.appHref }] : [],
-			),
+			apps: apps.apps,
 			upcomingJobs,
 			canReadBilling,
 		}

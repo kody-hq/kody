@@ -7,7 +7,7 @@ import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 const mocks = vi.hoisted(() => ({
 	readAuthenticatedAppUser: vi.fn(),
 	loadOrgRepositoriesData: vi.fn(),
-	loadOrgAppsData: vi.fn(),
+	loadOrgOpenableAppsData: vi.fn(),
 	loadOverviewRunHistory: vi.fn(),
 	loadOverviewUpcomingJobs: vi.fn(),
 	canReadOrgBilling: vi.fn(),
@@ -26,7 +26,7 @@ vi.mock('#app/org-repositories-data.ts', () => ({
 	loadOrgRepositoriesData: mocks.loadOrgRepositoriesData,
 }))
 vi.mock('#app/org-apps-data.ts', () => ({
-	loadOrgAppsData: mocks.loadOrgAppsData,
+	loadOrgOpenableAppsData: mocks.loadOrgOpenableAppsData,
 }))
 vi.mock('#app/workspace-overview-data.ts', async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
@@ -135,7 +135,7 @@ async function getOverview(env: Env, orgSlug: string) {
 beforeEach(() => {
 	vi.clearAllMocks()
 	mocks.loadOrgRepositoriesData.mockResolvedValue({ packages: [] })
-	mocks.loadOrgAppsData.mockResolvedValue({ username: '', apps: [] })
+	mocks.loadOrgOpenableAppsData.mockResolvedValue({ username: '', apps: [] })
 	mocks.loadOverviewRunHistory.mockResolvedValue({
 		charts: { since: '2026-01-01T00:00:00.000Z' },
 		summary: { total: 0, errors: 0, running: 0 },
@@ -202,12 +202,9 @@ test.each(['owner', 'member', 'billing'])(
 		mocks.loadOrgRepositoriesData.mockResolvedValue({
 			packages: [{ kodyId: 'team-repo' }],
 		})
-		mocks.loadOrgAppsData.mockResolvedValue({
+		mocks.loadOrgOpenableAppsData.mockResolvedValue({
 			username: 'acme',
-			apps: [
-				{ kodyId: 'team-app', appHref: '/@acme/packages/team-app/open' },
-				{ kodyId: 'package-only-app', appHref: null },
-			],
+			apps: [{ kodyId: 'team-app', appHref: '/@acme/packages/team-app/open' }],
 		})
 		const result = await getOverview(env, 'acme')
 		expect(result.slug).toBe('acme')
@@ -216,7 +213,7 @@ test.each(['owner', 'member', 'billing'])(
 		expect(result.apps).toEqual([
 			{ kodyId: 'team-app', appHref: '/@acme/packages/team-app/open' },
 		])
-		expect(mocks.loadOrgAppsData).toHaveBeenCalledWith(
+		expect(mocks.loadOrgOpenableAppsData).toHaveBeenCalledWith(
 			expect.objectContaining({
 				binding: expect.objectContaining({
 					org: expect.objectContaining({ id: 'org-acme' }),
@@ -322,7 +319,7 @@ test('an org you do not belong to is a 404 for every overview read', async () =>
 		})
 	}
 	expect(mocks.loadOrgRepositoriesData).not.toHaveBeenCalled()
-	expect(mocks.loadOrgAppsData).not.toHaveBeenCalled()
+	expect(mocks.loadOrgOpenableAppsData).not.toHaveBeenCalled()
 	expect(mocks.loadOverviewRunHistory).not.toHaveBeenCalled()
 	expect(mocks.loadOverviewUpcomingJobs).not.toHaveBeenCalled()
 	expect(mocks.loadOrgBillingSummary).not.toHaveBeenCalled()
@@ -349,7 +346,7 @@ test('grant-only collaborators cannot read the org dashboard', async () => {
 		loadOrgOverviewBilling({ data: { slug: 'acme' } }),
 	).rejects.toMatchObject({ isNotFound: true })
 	expect(mocks.loadOrgRepositoriesData).not.toHaveBeenCalled()
-	expect(mocks.loadOrgAppsData).not.toHaveBeenCalled()
+	expect(mocks.loadOrgOpenableAppsData).not.toHaveBeenCalled()
 	expect(mocks.loadOverviewRunHistory).not.toHaveBeenCalled()
 	expect(mocks.loadOverviewUpcomingJobs).not.toHaveBeenCalled()
 	expect(mocks.loadOrgBillingSummary).not.toHaveBeenCalled()
