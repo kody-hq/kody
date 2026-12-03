@@ -1947,6 +1947,7 @@ export async function writeStorageSqlBatchWithinEntitlement(
 		if (!result.withinLimit) {
 			throw new Error('Storage batch exceeds the maximum database size.')
 		}
+		input.cache?.bucketBytes.set(input.storageId, result.databaseBytes)
 		return result.result
 	}
 	return await writeStorageWithinEntitlement({
