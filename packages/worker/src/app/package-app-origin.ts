@@ -106,6 +106,7 @@ import {
 	servePackageAppRequest,
 } from '#app/handlers/package-app.ts'
 import { resolveInternetVisibleApprovedCommit } from '#app/package-app-internet-visible.ts'
+import { approvedCommitRevision } from '#worker/package-capabilities/approved-commit-cache.ts'
 import {
 	destroyPackageAppTicketCookie,
 	mintPackageAppTicketCookie,
@@ -562,20 +563,38 @@ function createPackageAppAdmissionRead(input: {
 	packagePath: PackageAppPath
 	boundPackageId?: string
 }) {
-	let pending: ReturnType<typeof readPackageAppAdmission> | undefined
+	let pending:
+		| { revision: number; result: ReturnType<typeof readPackageAppAdmission> }
+		| undefined
 	return {
 		boundPackageId: input.boundPackageId,
 		current: () => pending,
-		read: () =>
-			// Attribute the shared D1 miss here; individual phase timings also include any wait on it.
-			(pending ??= pushServerTiming(packageAppServerTiming(), 'admission', () =>
-				readPackageAppAdmission({
-					db: input.env.APP_DB,
-					handle: input.packagePath.username,
-					slug: input.packagePath.kodyId,
-					...(input.boundPackageId && { boundPackageId: input.boundPackageId }),
-				}),
-			)),
+		read: async () => {
+			for (;;) {
+				const revision = approvedCommitRevision()
+				if (pending?.revision !== revision) {
+					// Attribute the shared D1 miss here; individual phase timings also include any wait on it.
+					pending = {
+						revision,
+						result: pushServerTiming(
+							packageAppServerTiming(),
+							'admission',
+							() =>
+								readPackageAppAdmission({
+									db: input.env.APP_DB,
+									handle: input.packagePath.username,
+									slug: input.packagePath.kodyId,
+									...(input.boundPackageId && {
+										boundPackageId: input.boundPackageId,
+									}),
+								}),
+						),
+					}
+				}
+				const result = await pending.result
+				if (revision === approvedCommitRevision()) return result
+			}
+		},
 	}
 }
 
@@ -1228,23 +1247,30 @@ async function serveInternetVisiblePackageApp(input: {
 					: null
 			}
 		: undefined
-	const cachedApprovedCommit = await pushServerTiming(
+	const approvedPublishedCommit = await pushServerTiming(
 		input.serverTiming,
 		'approvedCommit',
-		() =>
-			resolveInternetVisibleApprovedCommit({
-				env: input.env,
-				lookup,
-				...(readAdmissionForPackage && {
-					load: async () =>
-						(await readAdmissionForPackage())?.approvedCommit ?? null,
-				}),
-			}),
+		async () => {
+			for (;;) {
+				const revision = approvedCommitRevision()
+				const cachedApprovedCommit = await resolveInternetVisibleApprovedCommit(
+					{
+						env: input.env,
+						lookup,
+						...(readAdmissionForPackage && {
+							load: async () =>
+								(await readAdmissionForPackage())?.approvedCommit ?? null,
+						}),
+					},
+				)
+				const commit =
+					admission?.current() && readAdmissionForPackage
+						? ((await readAdmissionForPackage())?.approvedCommit ?? null)
+						: cachedApprovedCommit
+				if (!admission || revision === approvedCommitRevision()) return commit
+			}
+		},
 	)
-	const approvedPublishedCommit =
-		admission?.current() && readAdmissionForPackage
-			? ((await readAdmissionForPackage())?.approvedCommit ?? null)
-			: cachedApprovedCommit
 	if (!approvedPublishedCommit) return null
 	// Only an app that will actually serve pays the identity lookup.
 	// The lookup only adds identity, so a failure serves the visitor anonymously.

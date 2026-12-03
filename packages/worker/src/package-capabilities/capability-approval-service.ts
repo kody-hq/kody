@@ -1,4 +1,4 @@
-import { approvedCommitCache } from './approved-commit-cache.ts'
+import { invalidateApprovedCommit } from './approved-commit-cache.ts'
 import { releaseHeldServingCommit } from './serving-commit-advance.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -264,7 +264,7 @@ export async function approvePackageCapabilitySet(input: {
 	if (!approval) {
 		throw new CapabilityApprovalError('Could not record capability approval.')
 	}
-	approvedCommitCache.delete(input.savedPackage.id)
+	invalidateApprovedCommit(input.savedPackage.id)
 	// Approving a held republish moves everyone to it now.
 	await releaseHeldServingCommit({
 		env: input.env,
@@ -320,7 +320,6 @@ export async function clearInternetVisible(input: {
 			resolvedByUserId: input.actorUserId ?? null,
 		})
 	}
-	approvedCommitCache.delete(input.packageId)
 	const live = await getSavedPackageById(input.env.APP_DB, {
 		userId: input.ownerUserId,
 		packageId: input.packageId,
@@ -339,6 +338,7 @@ export async function clearInternetVisible(input: {
 			userId: input.actorUserId ?? null,
 		}),
 	})
+	invalidateApprovedCommit(input.packageId)
 	// Only internet-visible apps hold a republish for approval.
 	if (changed) {
 		await releaseHeldServingCommit({

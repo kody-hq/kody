@@ -46,7 +46,10 @@ import {
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { createCountingD1 } from '#worker/test-support/counting-d1.ts'
 import { invalidateInvokeContractFreshness } from '#worker/package-invocations/invoke-contract-cache.ts'
-import { approvedCommitCache } from '#worker/package-capabilities/approved-commit-cache.ts'
+import {
+	approvedCommitCache,
+	invalidateApprovedCommit,
+} from '#worker/package-capabilities/approved-commit-cache.ts'
 
 // Different ports on purpose: swapping origins by mutating a `URL` keeps the
 // original port, and identical ports would hide that.
@@ -1782,3 +1785,92 @@ test.each(['wildcard', 'custom'] as const)(
 		}
 	},
 )
+
+async function seedAdmissionRefreshFixture() {
+	configureOrigins({
+		packageAppBaseUrl: packageAppOrigin,
+		runtime: 'production',
+	})
+	await seedPackageAppAccessFixture()
+	const { orgId, orgSlug, publicApp } = accessFixture
+	const db = env.APP_DB
+	const sourceId = `src-${publicApp.id}`
+	await db.batch([
+		db
+			.prepare(
+				'UPDATE entity_sources SET published_commit = ?, serving_commit = ?, held_commit = NULL WHERE id = ?',
+			)
+			.bind(publicApp.approvedCommit, publicApp.approvedCommit, sourceId),
+		db
+			.prepare(
+				"DELETE FROM package_capability_approvals WHERE package_id = ? AND id <> 'approval-cost-public'",
+			)
+			.bind(publicApp.id),
+	])
+	const invalidate = () => {
+		invalidateInvokeContractFreshness({
+			userId: orgId,
+			packageIdOrKodyIds: [publicApp.id],
+			packageAppSlugs: [publicApp.slug],
+			sourceId,
+		})
+		invalidateApprovedCommit(publicApp.id)
+	}
+	invalidate()
+	return {
+		db,
+		orgId,
+		orgSlug,
+		publicApp,
+		sourceId,
+		invalidate,
+		asset: '/_assets/__version.json',
+		wildcard: `https://${publicApp.slug}--${orgSlug}.packages.isolated.test`,
+	}
+}
+
+test('an admission snapshot read before approval invalidation cannot restore the revoked approval', async () => {
+	const { db, publicApp, invalidate, asset, wildcard } =
+		await seedAdmissionRefreshFixture()
+	const readOldApproval = Promise.withResolvers<void>()
+	const resumeAdmission = Promise.withResolvers<void>()
+	const mutableEnv = env as unknown as { APP_DB: D1Database }
+	const wrapped = createCountingD1(db)
+	mutableEnv.APP_DB = {
+		...wrapped.db,
+		prepare(query: string) {
+			const statement = wrapped.db.prepare(query)
+			if (!query.startsWith('WITH owner AS')) return statement
+			return {
+				bind(...values: Array<unknown>) {
+					const bound = statement.bind(...values)
+					return {
+						async first() {
+							const row = await bound.first()
+							readOldApproval.resolve()
+							await resumeAdmission.promise
+							return row
+						},
+					}
+				},
+			} as D1PreparedStatement
+		},
+	}
+	const initialRequest = workerFetch(wildcard + asset)
+	try {
+		await Promise.race([readOldApproval.promise, initialRequest])
+		await db
+			.prepare('DELETE FROM package_capability_approvals WHERE package_id = ?')
+			.bind(publicApp.id)
+			.run()
+		invalidateApprovedCommit(publicApp.id)
+		resumeAdmission.resolve()
+
+		expect((await initialRequest).status).toBe(403)
+		expect((await workerFetch(wildcard + asset)).status).toBe(403)
+	} finally {
+		resumeAdmission.resolve()
+		mutableEnv.APP_DB = db
+		invalidate()
+	}
+})
