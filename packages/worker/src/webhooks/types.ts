@@ -2,7 +2,10 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	webhookDefaultRateLimitPerMinute as defaultRateLimitPerMinute,
 	webhookMaxRateLimitPerMinute as maxRateLimitPerMinute,
+	type WebhookSignedPayload,
 } from '#worker/package-registry/types.ts'
+
+export type { WebhookSignedPayload } from '#worker/package-registry/types.ts'
 
 export type WebhookResponseMode = 'ack' | 'sync'
 
@@ -11,8 +14,6 @@ export type WebhookInputMode = 'request' | 'params'
 export type WebhookHmacAlgorithm = 'hmac-sha256' | 'hmac-sha1'
 
 export type WebhookSignatureEncoding = 'hex' | 'base64'
-
-export type WebhookSignedPayload = 'body' | 'timestamp.body'
 
 export type WebhookTimestampFormat =
 	| 'unix-seconds'

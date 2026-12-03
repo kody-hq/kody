@@ -9,6 +9,7 @@ import {
 } from '#worker/package-registry/package-name.ts'
 import {
 	packageWebhookChallengeSchema,
+	webhookSignedPayloadValues,
 	type PackageWebhookChallenge,
 } from '#worker/package-registry/types.ts'
 
@@ -25,7 +26,7 @@ export const webhookVerificationPublicSchema = z
 			secretName: z.string().optional(),
 			encoding: z.enum(['hex', 'base64']),
 			prefix: z.string().optional(),
-			signedPayload: z.enum(['body', 'timestamp.body']).optional(),
+			signedPayload: z.enum(webhookSignedPayloadValues).optional(),
 			profile: z.literal('standard-webhooks').optional(),
 		}),
 		z.object({ type: z.literal('url-secret') }),

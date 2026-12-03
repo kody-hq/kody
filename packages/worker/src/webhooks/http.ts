@@ -40,6 +40,7 @@ import {
 import {
 	buildWebhookDeliveryIdempotencyKey,
 	buildWebhookTimestampBodyPayload,
+	buildWebhookUrlFormSortedPayload,
 	isWebhookTimestampWithinTolerance,
 	parseWebhookReplayTimestamp,
 	matchWebhookIngressUrlSecret,
@@ -699,6 +700,18 @@ export async function handleWebhookIngressRequest(
 			waitUntil,
 		})
 
+	const verification = webhookHmacVerification(declared.verification)
+	if (
+		verification?.signedPayload === 'url.form-sorted' &&
+		request.headers
+			.get('content-type')
+			?.split(';', 1)[0]
+			?.trim()
+			.toLowerCase() !== 'application/x-www-form-urlencoded'
+	) {
+		return rejectUnauthorized('unsupported_content_type')
+	}
+
 	let replayTimestampToken: string | undefined
 	if (declared.replay?.timestampHeader) {
 		const timestampFormat = declared.replay.timestampFormat
@@ -756,7 +769,6 @@ export async function handleWebhookIngressRequest(
 	// `{ type: 'url-secret' }`: senders like Microsoft Graph cannot sign.
 	// Permanent: the log counts requests that rely on the implicit default,
 	// even ones a later check rejects.
-	const verification = webhookHmacVerification(declared.verification)
 	let matchedHmacSource: WebhookHmacVerificationSecret['source'] | null = null
 	let observedPreviousHmacCiphertext: string | null = null
 	if (!verification) {
@@ -802,6 +814,11 @@ export async function handleWebhookIngressRequest(
 			hmacPayload = buildWebhookTimestampBodyPayload({
 				timestampToken: replayTimestampToken,
 				body: bodyBuffer,
+			})
+		} else if (signedPayload === 'url.form-sorted') {
+			hmacPayload = buildWebhookUrlFormSortedPayload({
+				url: request.url,
+				body: bodyBytes,
 			})
 		}
 		const providedValues = providedWebhookHmacValues({

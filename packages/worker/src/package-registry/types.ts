@@ -533,7 +533,11 @@ export type PackageSubscriptionDefinition = z.infer<
 /** RFC 9110 token characters for HTTP field names. */
 const httpFieldNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
-export const webhookSignedPayloadValues = ['body', 'timestamp.body'] as const
+export const webhookSignedPayloadValues = [
+	'body',
+	'timestamp.body',
+	'url.form-sorted',
+] as const
 export type WebhookSignedPayload = (typeof webhookSignedPayloadValues)[number]
 
 export const webhookTimestampFormatValues = [

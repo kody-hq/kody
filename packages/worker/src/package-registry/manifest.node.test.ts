@@ -736,6 +736,25 @@ test('kody.emits mcp: true opts a topic into MCP Events; false or absent does no
 	).toThrow(/expected boolean[\s\S]*\.mcp/)
 })
 
+test('form-sorted webhook signing accepts delivery-ID-only replay and no timestamp', () => {
+	const verification = {
+		type: 'hmac-sha1',
+		header: 'x-form-signature',
+		secretName: 'formSigningKey',
+		encoding: 'base64',
+		signedPayload: 'url.form-sorted',
+	}
+	for (const replay of [undefined, { deliveryIdHeader: 'x-delivery-id' }]) {
+		const manifest = parse(
+			'@kentcdodds/sentry-bridge',
+			sentryHook({ verification, replay }),
+			sentryExports,
+		)
+		expect(manifest.kody.webhooks?.[0]?.verification).toEqual(verification)
+		expect(manifest.kody.webhooks?.[0]?.replay).toEqual(replay)
+	}
+})
+
 test('parseAuthoredPackageJson accepts kody.webhooks with verification, replay, challenge, and trusted rate limits', () => {
 	const sentryVerification = hmac(
 		'sentry-hook-signature',

@@ -447,6 +447,7 @@ function sign(
 async function sendWebhook(
 	webhookName: string,
 	init: {
+		origin?: string
 		packageSlug?: string
 		method?: 'GET' | 'POST'
 		query?: string
@@ -476,7 +477,7 @@ async function sendWebhook(
 	const ctx = createExecutionContext()
 	const response = await handleWebhookIngressRequest(
 		new Request(
-			`https://test.kody.dev/@alice/webhooks/${init.packageSlug ?? 'sentry-bridge'}/${webhookName}/${init.urlSecret ?? urlSecret}${init.query ? `?${init.query}` : ''}`,
+			`${init.origin ?? 'https://test.kody.dev'}/@alice/webhooks/${init.packageSlug ?? 'sentry-bridge'}/${webhookName}/${init.urlSecret ?? urlSecret}${init.query ? `?${init.query}` : ''}`,
 			method === 'GET'
 				? { method }
 				: {
@@ -1470,6 +1471,87 @@ test('a webhook with no enablement on answers 409 instead of running', async () 
 		'enablement_not_on',
 		'enablement_not_on',
 	])
+})
+
+test('form-sorted HMAC verifies the ingress URL and decoded fields, and dedupes by delivery ID alone', async () => {
+	const name = 'form-signed'
+	const userId = await setupOwnerWithWebhooks([name])
+	await useNamedSecret(name)
+	const secret = 'made-up-form-signing-secret'
+	mockSecretValue(secret)
+	declareWebhook({
+		name,
+		responseMode: 'sync',
+		verification: {
+			type: 'hmac-sha1',
+			header: 'x-form-signature',
+			secretName: 'formSigningKey',
+			encoding: 'base64',
+			signedPayload: 'url.form-sorted',
+		},
+		replay: { deliveryIdHeader: 'x-delivery-id' },
+	})
+	const origin = 'https://public.example:8443'
+	const query = 'z=%2f&x=a+b&x=a%20b'
+	const url = `${origin}/@alice/webhooks/sentry-bridge/${name}/${urlSecret}?${query}`
+	const signature = (payload: string) =>
+		computeWebhookHmacSignature({
+			algorithm: 'hmac-sha1',
+			secret,
+			body: encodeBody(payload),
+			encoding: 'base64',
+		})
+	const body = 'b=first+value&Z=%2B&%62=second%26value&a=caf%C3%A9'
+	const headers = {
+		'content-type': 'Application/X-WWW-Form-Urlencoded; charset=UTF-8',
+		'x-form-signature': await signature(
+			`${url}Z+acafébfirst valuebsecond&value`,
+		),
+		'x-delivery-id': 'delivery-one',
+		forwarded: 'proto=http;host=internal.example:8080',
+		'x-forwarded-proto': 'http',
+		'x-forwarded-host': 'internal.example',
+		'x-forwarded-port': '8080',
+	}
+	const original = { origin, query, body, headers }
+	const exportMock = createHashedIdempotencyExportMock()
+	expect(await statusOf(name, original)).toBe(200)
+	expect(await statusOf(name, original)).toBe(200)
+	expect(exportMock.exportInvocations).toBe(1)
+	expect(invoked(0).idempotencyKey).toBe(invoked(1).idempotencyKey)
+	for (const tampered of [
+		{ origin: 'http://public.example:8443' },
+		{ origin: 'https://other.example:8443' },
+		{ origin: 'https://public.example:8444' },
+		{ query: 'z=%2F&x=a+b&x=a%20b' },
+		{ body: body.replace('&Z=', '&Y=') },
+		{ body: body.replace('first', 'altered') },
+		{ body: 'b=second%26value&Z=%2B&b=first+value&a=caf%C3%A9' },
+	]) {
+		expect(await statusOf(name, { ...original, ...tampered })).toBe(401)
+	}
+	expect(
+		await statusOf(name, {
+			...original,
+			headers: { ...headers, 'content-type': 'application/json' },
+			body: '{}',
+		}),
+	).toBe(401)
+	expect(
+		(await listDeliveries(userId, name)).map((run) => run.errorMessage),
+	).toContain('unsupported_content_type')
+	expect(
+		await statusOf(name, {
+			...original,
+			headers: {
+				...headers,
+				'x-form-signature': await signature(url),
+				'x-delivery-id': 'delivery-empty',
+			},
+			body: '',
+		}),
+	).toBe(200)
+	expect(exportMock.exportInvocations).toBe(2)
 })
 
 test('Standard Webhooks admits a signed delivery and deduplicates by its authenticated ID', async () => {

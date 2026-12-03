@@ -41,10 +41,19 @@ the normal URL-secret + optional HMAC path.
 
 HMAC `verification` signs the raw body by default (`signedPayload` omitted or
 `'body'`). Set `signedPayload` to `'timestamp.body'` when the provider HMAC
-covers `` `${timestamp}.${rawBody}` `` (Stripe). Replay protection is
-**opt-in**: body-only HMAC without `replay` does not bind a timestamp or
-delivery id, so a captured signed payload can be replayed until the URL secret
-is rotated.
+covers `` `${timestamp}.${rawBody}` `` (Stripe). `url.form-sorted` signs the
+Worker's `request.url` string without reserializing it or reading forwarded
+headers. URL parsing drops explicit default ports; proxies that rewrite the URL
+before the Worker are unsupported. This mode parses only
+`application/x-www-form-urlencoded` (parameters allowed) from the raw body bytes
+and appends each decoded name and value without separators after a stable
+`URLSearchParams.sort()` (UTF-16 code-unit order). Equal names retain received
+value order. Other content types return 401 with the logged reason
+`unsupported_content_type`. JSON/`bodySHA256` verification is deferred.
+
+Replay protection is **opt-in**: `body` and `url.form-sorted` do not bind a
+timestamp or delivery id, so a captured signed payload can be replayed until the
+URL secret is rotated.
 
 `replay` fields:
 
