@@ -836,6 +836,31 @@ test('unparseable server source cannot use the global lookup exception', async (
 	])
 })
 
+test.each(['js', 'mjs', 'cjs'])(
+	'server %s source cannot use TypeScript syntax and gets rename advice',
+	async (extension) => {
+		const path = `app.${extension}`
+		const files = {
+			'package.json': JSON.stringify({
+				name: '@example/app',
+				kody: { id: 'app', description: 'Test app.', app: { entry: path } },
+			}),
+			[path]:
+				'export default { fetch() { return new Response("ok" as string) } }',
+		}
+		const result = await scanCredentialStamp(files)
+		expect(result.failures).toEqual([
+			expect.objectContaining({
+				code: 'non_literal',
+				path,
+				message: expect.stringMatching(
+					/^app\..*:.*Unexpected token.*rename the file to \.ts or \.tsx, or remove the TypeScript syntax/,
+				),
+			}),
+		])
+	},
+)
+
 test('server eval / new Function / non-literal import fail; UI client entry is exempt', async () => {
 	const serverEval = await scanCredentialStamp(
 		appManifestFiles({

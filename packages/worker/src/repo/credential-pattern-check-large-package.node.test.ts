@@ -18,10 +18,12 @@ vi.mock('#worker/module-source.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof ModuleSource>()
 	return {
 		...actual,
-		async parseModuleSource(source: string) {
+		async parseModuleSourceForImports(
+			...args: Parameters<typeof actual.parseModuleSourceForImports>
+		) {
 			heap.parses += 1
 			heap.peak = Math.max(heap.peak, getHeapStatistics().used_heap_size)
-			return await actual.parseModuleSource(source)
+			return await actual.parseModuleSourceForImports(...args)
 		},
 	}
 })

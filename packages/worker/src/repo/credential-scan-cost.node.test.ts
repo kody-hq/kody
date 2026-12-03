@@ -12,9 +12,15 @@ vi.mock('#worker/module-source.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof ModuleSource>()
 	return {
 		...actual,
-		async parseModuleSourceAllowingTypeAssertions(source: string) {
+		async parseModuleSourceAllowingTypeAssertions(
+			source: string,
+			filePath?: string,
+		) {
 			parses.set(source, (parses.get(source) ?? 0) + 1)
-			return await actual.parseModuleSourceAllowingTypeAssertions(source)
+			return await actual.parseModuleSourceAllowingTypeAssertions(
+				source,
+				filePath,
+			)
 		},
 	}
 })
