@@ -1,3 +1,8 @@
+/**
+ * Evaluate Analytics Engine telemetry and dispatch D1 replica retry alerts.
+ * Start at {@link checkD1ReplicaReadsAndAlert}; thresholds and incident
+ * grouping are in {@link decideD1ReplicaReadAlert}.
+ */
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { firstPartyOrgIds } from '#worker/first-party-orgs.ts'
 import { d1ReplicaReadsFlagKey } from '#worker/d1-replica-reads.ts'

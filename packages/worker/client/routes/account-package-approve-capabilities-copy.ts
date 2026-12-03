@@ -232,10 +232,9 @@ function sentence(text: string) {
 }
 
 /**
- * Page title and lead copy follow what is actually waiting. Public / internet
- * visibility is mentioned only when a went_public request is pending or the
- * page is the capability-set pin for internet-visible serving. A went_public
- * request folded into the main Approve reads as that pin.
+ * Title and introduction for the approvals on this page. Leave internet
+ * visibility out of credential-only reviews; a folded `went_public` request
+ * reads as the capability-set approval for internet-visible serving.
  */
 export function approveCapabilitiesPageCopy(
 	payload: AccountPackageApproveCapabilitiesLoaderData,

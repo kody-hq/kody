@@ -82,7 +82,8 @@ function sameSender(
 
 /**
  * The enablement a viewer edits for a trigger: their own for a schedule or
- * subscription, or the webhook's single enabler, which may be someone else.
+ * subscription. For webhooks, prefer the viewer's row and otherwise return
+ * the first available enabler as read-only.
  * An inbound-email subscription with `sender` matches that sender only, so
  * another sender of the same topic stays a separate enablement. With no
  * sender, one email row is that rule; several rows are ambiguous and match
@@ -481,8 +482,8 @@ export async function buildPackageCredentialsView(
 			createUrl: createUrlFor(need.key),
 		}
 	})
-	// Webhooks list one DeclaredTrigger per minted URL; group by name so the
-	// Triggers tab shows one card with every sibling enablement as an instance.
+	// Group minted webhook URLs by trigger name so the Triggers tab shows
+	// one card with every sibling enablement the viewer holds as an instance.
 	const groupedTriggers = new Map<string, typeof scope.triggers>()
 	for (const trigger of scope.triggers) {
 		const key = `${trigger.kind}:${trigger.name}`
@@ -597,8 +598,8 @@ export async function buildPackageCredentialsView(
 							instanceLabel: labelFor(row),
 							mappings: mappingRowsFor(row, { recordIncomplete: true }),
 						}))
-				// An off trigger still lists need rows (null overrides) so the editor
-				// can turn it on by saving a pick, same shape as before instances.
+				// An off trigger without an instance still lists need rows with null
+				// overrides so the editor can turn it on by saving a pick.
 				const mappings = otherEnabler
 					? []
 					: (instances[0]?.mappings ??

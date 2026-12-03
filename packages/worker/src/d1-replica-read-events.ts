@@ -1,21 +1,8 @@
 /**
- * Countable D1 replica read telemetry. One Analytics Engine point per request
- * that read a replica session, written by `renderWithReplicaReads`, so the
- * `d1_replica_read_alert` lane can compute a retry rate. Points carry outcome
- * classes, the Cloudflare colo, and for a retry its call site and cause in
- * user-free form (see `d1ReplicaRetryCallSite`, `d1ReplicaRetryCause`): no
- * owner or package names, SQL values, or user data.
- *
- * Production dataset `kody_d1_replica_read_events` (preview:
- * `kody_d1_replica_read_events_preview`), binding `D1_REPLICA_READ_EVENTS`.
- *
- * - blob1: retry reason (`none`, `write`, `read_failed`)
- * - blob2: final response (`ok`, `5xx`)
- * - blob3: document route (`ok`, `error`)
- * - blob4: Cloudflare colo, or empty
- * - blob5: retried call site, e.g. `GET /@:owner/-/billing`, or empty
- * - blob6: retry cause, e.g. `UPDATE orgs` or `Network connection lost`, or empty
- * - double1: 1
+ * Analytics Engine telemetry for requests that use D1 replica reads.
+ * `renderWithReplicaReads` writes one point per request that read a replica
+ * so the `d1_replica_read_alert` lane can compute a retry rate.
+ * See {@link buildD1ReplicaReadDataPoint} for the point layout.
  */
 
 export type D1ReplicaRetryReason = 'write' | 'read_failed'

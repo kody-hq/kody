@@ -272,13 +272,15 @@ Desktop downloads and updates live in the public
 [`kody-hq/kody-desktop` releases](https://github.com/kody-hq/kody-desktop/releases/latest)
 page. That releases page is the canonical install source. Share the unlisted
 shortcut [https://kody.codes/download](https://kody.codes/download) when you
-need one link: it redirects to the latest installer only when the visitor's
-platform and architecture can be detected and that installer is present on the
-latest release; otherwise it redirects to the latest release page. Do not
-publish demo builds from `kody-hq/kody` releases for installs. This keeps the
-update feed separate from the website's daily releases. Users do not need a
-GitHub token. Every architecture has its own update manifest so parallel jobs
-cannot overwrite another architecture's feed.
+need one link: the page recommends a build and lets visitors choose another. To
+link to an installer directly, include both overrides (for example,
+`/download?platform=win&arch=x64`). Kody uses the latest release tag to build
+the installer URL and falls back to the release page if it cannot resolve that
+tag. `/download?page=1` goes straight to the latest release page. Do not publish
+demo builds from `kody-hq/kody` releases for installs. This keeps the update
+feed separate from the website's daily releases. Users do not need a GitHub
+token. Every architecture has its own update manifest so parallel jobs cannot
+overwrite another architecture's feed.
 
 On macOS and in the Linux AppImage, production apps check on launch and every
 five minutes, download automatically, and install on Quit. **Updates > Restart
@@ -332,8 +334,8 @@ release publishes:
 | `SHA256SUMS-win-<arch>.txt`      | Checksums of that architecture's assets               |
 | `build-info-win-<arch>.json`     | Version, source commit, and architecture of the build |
 
-Always-latest links, which `https://kody.codes/download` also redirects to on
-Windows:
+Always-latest App Installer links (the download page uses tag-specific links for
+the selected architecture):
 
 - x64:
   `https://github.com/kody-hq/kody-desktop/releases/latest/download/Kody-win-x64.appinstaller`

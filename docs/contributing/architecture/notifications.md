@@ -3,6 +3,11 @@
 Each person picks which notification kinds reach them on which channel from
 **Account → Notifications** (`/account/notifications`).
 
+The
+[account settings service](../../../packages/worker/src/app/account-notifications.ts)
+loads those choices, applies edits, and registers or replaces browser
+subscriptions. Delivery uses the separate [send-time check](#the-one-check).
+
 ## Model
 
 - The catalog lives in `packages/worker/universal/notification-catalog.ts`:

@@ -1,11 +1,11 @@
 /**
  * Gate for platform transactional mail (kody@ / system domain).
  *
- * - Essential mail always attempts the send, subject only to per-recipient
- *   cooldown after a final (or deferred blocklist) failure.
- * - Holdable mail is also skipped when the recipient's MX provider is
- *   currently rejecting kody.codes (observed from delivery events, with a
- *   static MX seed as fallback).
+ * - Essential mail checks recipient suppression, including prior hard
+ *   bounces for password resets, and per-recipient cooldown. The send also
+ *   honors preferences for kinds with optional email.
+ * - Holdable mail adds a hold when the recipient's MX provider is rejecting
+ *   kody.codes, based on delivery events with static seed rows as a fallback.
  */
 
 import { sendCloudflareEmail } from '#app/email/cloudflare-email.ts'
@@ -245,10 +245,10 @@ export type GatedTransactionalSendResult =
 	  }
 
 /**
- * Run the transactional send gate for every recipient, then Cloudflare Email
- * Sending. One held recipient holds the whole message. Hold and cooldown
- * outcomes look like a skipped send so callers that already treat
- * `ok: false` as non-throwing keep working.
+ * Send through Cloudflare after gating recipients and applying their
+ * notification preferences. A recipient hold skips the entire message.
+ * Hold and cooldown outcomes return `{ ok: false, skipped: true }` rather
+ * than throw, so callers can handle them as non-throwing send failures.
  */
 export async function sendGatedTransactionalEmail(input: {
 	db: D1Database
