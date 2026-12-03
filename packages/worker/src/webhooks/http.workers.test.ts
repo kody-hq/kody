@@ -210,6 +210,7 @@ async function ensureSchema(db: D1Database) {
 				url_secret_encrypted TEXT,
 				hmac_secret_encrypted TEXT,
 				hmac_secret_name TEXT,
+				legacy_hmac_pin_json TEXT,
 				hmac_credential_id TEXT,
 				hmac_verification_secret_encrypted TEXT,
 				previous_url_secret_hash TEXT,

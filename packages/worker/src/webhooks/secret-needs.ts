@@ -11,6 +11,7 @@ import { recordLegacyFill } from '#worker/credentials/legacy-fill-audit.ts'
 import { attestedPackageStamp } from '#worker/credentials/package-stamp.ts'
 import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
 import { listEnablementsForInstance } from '#worker/enablements/repo.ts'
+import type { WebhookLegacyHmacPin } from './types.ts'
 
 export type WebhookSecretNeedEndpoint = {
 	id: string
@@ -18,6 +19,7 @@ export type WebhookSecretNeedEndpoint = {
 	packageId: string
 	hmacSecretName?: string | null
 	hmacCredentialId?: string | null
+	legacyHmacPin?: WebhookLegacyHmacPin | null
 }
 
 type WebhookSecretReference = {
@@ -96,9 +98,13 @@ export function lookupLegacyWebhookSecret(
 	access?: 'presence',
 ) {
 	const { endpoint, ref } = input
+	const pin = endpoint.legacyHmacPin ?? {
+		name: endpoint.hmacSecretName,
+		credentialId: endpoint.hmacCredentialId,
+	}
 	const credentialId =
-		ref.source === 'verification' && endpoint.hmacSecretName === ref.key
-			? (endpoint.hmacCredentialId ?? undefined)
+		ref.source === 'verification' && pin.name === ref.key
+			? (pin.credentialId ?? undefined)
 			: undefined
 	return lookupWebhookSecret(input, { credentialId, access })
 }
@@ -142,7 +148,12 @@ export async function resolveWebhookSecretNeed(
 		...input,
 		key: input.ref.key,
 	})
-	if (!row) return resolveWebhookSecretNameFallback(input)
+	if (!row) {
+		return {
+			source: 'legacy' as const,
+			secret: await resolveWebhookSecretNameFallback(input),
+		}
+	}
 	const [credentialId] = row.credentialIds
 	if (!credentialId || row.invalidIds || row.credentialIds.length !== 1) {
 		throw new WebhookSecretNeedUnmappedError(input.ref.key)
@@ -156,7 +167,7 @@ export async function resolveWebhookSecretNeed(
 	})
 	if (!secret?.found || !secret.value)
 		throw new WebhookSecretNeedUnmappedError(input.ref.key)
-	return secret
+	return { source: 'mapped' as const, secret }
 }
 
 export async function isWebhookSecretNeedMapped(input: SecretLookup) {

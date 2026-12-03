@@ -98,7 +98,7 @@ export async function resolveWebhookHmacVerificationSecrets(input: {
 	const now = input.now ?? new Date()
 
 	if (secretName) {
-		const declared = await resolveWebhookSecretNeed({
+		const { secret: declared, source } = await resolveWebhookSecretNeed({
 			env: input.env,
 			endpoint,
 			ref: { source: 'verification', key: secretName },
@@ -111,6 +111,7 @@ export async function resolveWebhookHmacVerificationSecrets(input: {
 				secretName,
 				credentialId: declared.credentialId,
 				declaredPlaintext: declared.value,
+				snapshotSource: source,
 				now,
 			})
 			secrets.push({ value: declared.value, source: 'declared' })
@@ -129,6 +130,7 @@ export async function resolveWebhookHmacVerificationSecrets(input: {
 			endpointId: endpoint.id,
 			hmacSecretName: null,
 			hmacCredentialId: null,
+			snapshotSource: 'legacy',
 			hmacVerificationSecretEncrypted: null,
 			previousHmacSecretName: null,
 			previousHmacCredentialId: null,
@@ -139,6 +141,7 @@ export async function resolveWebhookHmacVerificationSecrets(input: {
 			...endpoint,
 			hmacSecretName: null,
 			hmacCredentialId: null,
+			legacyHmacPin: null,
 			hmacVerificationSecretEncrypted: null,
 			previousHmacSecretName: null,
 			previousHmacCredentialId: null,
@@ -231,7 +234,12 @@ export async function resolveHmacCiphertextForMint(input: {
 	existingHmacEncrypted: string | null | undefined
 }): Promise<{
 	encrypted?: string
-	declared?: { key: string; value: string; credentialId: string | null }
+	declared?: {
+		key: string
+		value: string
+		credentialId: string | null
+		source: 'legacy' | 'mapped'
+	}
 }> {
 	if (!input.verification) return {}
 	const { endpoint } = input
@@ -250,7 +258,7 @@ export async function resolveHmacCiphertextForMint(input: {
 		}
 	}
 
-	const resolved = await resolveWebhookSecretNeed({
+	const resolution = await resolveWebhookSecretNeed({
 		env: input.env,
 		actor: input.request,
 		endpoint,
@@ -263,19 +271,22 @@ export async function resolveHmacCiphertextForMint(input: {
 			return null
 		throw error
 	})
-	if (!resolved?.found || !resolved.value) return {}
+	if (!resolution?.secret?.found) return {}
+	const { value, credentialId } = resolution.secret
+	if (!value) return {}
 
 	return {
 		declared: {
 			key: secretName,
-			value: resolved.value,
-			credentialId: resolved.credentialId,
+			value,
+			credentialId,
+			source: resolution.source,
 		},
 		encrypted: input.existingHmacEncrypted
 			? undefined
 			: await encryptWebhookHmacSecret(
 					input.env,
-					resolved.value,
+					value,
 					userWebhookHmacSecretContext(endpoint.userId, endpoint.id),
 				),
 	}

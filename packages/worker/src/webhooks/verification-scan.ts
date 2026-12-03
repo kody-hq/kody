@@ -6,7 +6,7 @@ import { loadPackageManifestBySourceId } from '#worker/package-registry/source.t
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { webhookCredentialNeedRefs } from '#worker/credentials/credential-needs.ts'
 import { isWebhookSecretNeedMapped } from './secret-needs.ts'
-import { webhookEndpointNotOffSql } from './repo.ts'
+import { readWebhookLegacyHmacPin, webhookEndpointNotOffSql } from './repo.ts'
 import {
 	readWebhookDeliveries,
 	webhookOwnerScanConcurrency,
@@ -79,6 +79,7 @@ type EndpointRow = {
 	source_id: string | null
 	hmac_secret_name: string | null
 	hmac_credential_id: string | null
+	legacy_hmac_pin_json: string | null
 }
 
 async function listWebhookEndpoints(db: D1Database, includeDisabled: boolean) {
@@ -95,7 +96,7 @@ async function listWebhookEndpoints(db: D1Database, includeDisabled: boolean) {
 						`SELECT e.id, ${webhookEndpointNotOffSql('e')} AS enabled,
 							e.user_id, e.package_id, e.webhook_name,
 							o.slug AS owner_slug, p.kody_id, p.source_id,
-							e.hmac_secret_name, e.hmac_credential_id
+							e.hmac_secret_name, e.hmac_credential_id, e.legacy_hmac_pin_json
 						 FROM webhook_endpoints e
 						 LEFT JOIN orgs o ON o.id = e.user_id
 						 LEFT JOIN saved_packages p
@@ -176,6 +177,7 @@ export async function loadWebhookVerificationInventory(input: {
 				packageId: row.package_id,
 				hmacSecretName: row.hmac_secret_name,
 				hmacCredentialId: row.hmac_credential_id,
+				legacyHmacPin: readWebhookLegacyHmacPin(row.legacy_hmac_pin_json),
 			},
 		}
 	})

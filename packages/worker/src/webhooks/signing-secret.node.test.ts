@@ -465,6 +465,85 @@ test('mapped verification uses the selected Key and explicit none does not fall 
 	)
 })
 
+test.each([null, 'genuine-legacy-pin'])(
+	'inherit resolves the legacy Key (pin %s), not the reconciled mapped ID',
+	async (legacyPin) => {
+		const { env, userId, record } = await seededEndpointEnv()
+		await setWebhookEndpointHmacVerificationState({
+			db: env.APP_DB,
+			userId,
+			endpointId: record.id,
+			hmacSecretName: legacyPin ? stripeVerification.secretName : null,
+			hmacCredentialId: legacyPin,
+			hmacVerificationSecretEncrypted: null,
+		})
+		const write = (credentialIds: Array<string> | null) =>
+			runCredentialMappingWrite(
+				env.APP_DB,
+				buildWriteCredentialMappingStatement({
+					db: env.APP_DB,
+					orgId: userId,
+					packageId: record.packageId,
+					needKey: stripeVerification.secretName,
+					target: { target: 'org' },
+					updatedByUserId: 'user-1',
+					now: new Date().toISOString(),
+					credentialIds,
+				}),
+			)
+		const load = () =>
+			getWebhookEndpointByIdForUser({
+				db: env.APP_DB,
+				userId,
+				endpointId: record.id,
+			})
+		const resolve = async () =>
+			resolveSecrets({
+				env,
+				userId,
+				endpoint: (await load())!,
+				verification: stripeVerification,
+			})
+		const reply = (credentialId: string, value: string) =>
+			vi.mocked(resolveSecret).mockResolvedValueOnce({
+				found: true,
+				credentialId,
+				value,
+				allowedHosts: [],
+				allowedPackages: ['pkg-1'],
+				placement: null,
+				scope: 'user',
+			})
+		await write(['mapped-key'])
+		reply('mapped-key', 'mapped-secret')
+		expect((await resolve())[0]).toEqual({
+			source: 'declared',
+			value: 'mapped-secret',
+		})
+		expect(await load()).toMatchObject({
+			hmacCredentialId: 'mapped-key',
+			legacyHmacPin: { credentialId: legacyPin },
+		})
+		await write([])
+		await expect(resolve()).rejects.toThrow(
+			`verification_secret_unmapped:${stripeVerification.secretName}`,
+		)
+		await write(null)
+		reply(legacyPin ?? 'legacy-key-by-name', 'legacy-secret')
+		expect((await resolve())[0]).toEqual({
+			source: 'declared',
+			value: 'legacy-secret',
+		})
+		expect(resolveSecret).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				name: stripeVerification.secretName,
+				credentialId: legacyPin ?? undefined,
+			}),
+		)
+		expect(await load()).toMatchObject({ legacyHmacPin: null })
+	},
+)
+
 test('mint does not copy a mapped Key when the actor is denied Use', async () => {
 	const { env, userId, record } = await seededEndpointEnv()
 	await runCredentialMappingWrite(
