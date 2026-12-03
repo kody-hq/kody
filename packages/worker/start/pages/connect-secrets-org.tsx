@@ -33,12 +33,12 @@ function connectSecretsHrefForOrg(
 	names: ReadonlyArray<string>,
 ) {
 	const url = new URL(href, 'https://kody.local')
-	url.searchParams.set('org', orgSlug)
+	url.searchParams.delete('org')
 	url.searchParams.delete('name')
 	url.searchParams.delete('names')
 	if (names.length === 1) url.searchParams.set('name', names[0]!)
 	else url.searchParams.set('names', names.join(','))
-	return url.pathname + url.search
+	return routes.orgConnectSecrets.href({ orgSlug }) + url.search
 }
 
 /** Credentials list in the org the approval read and wrote. */
@@ -49,10 +49,10 @@ export function connectSecretsCredentialsHref(data: AccountSecretsLoaderData) {
 }
 
 /**
- * Which org a `/connect/secrets` approval reads and writes. A link that names
- * its org keeps the chooser disabled; otherwise the viewer can switch, with
- * the resolved org preselected. When the named secrets live in another org the
- * viewer can approve in, the page says so and links there.
+ * Which org a `/@{slug}/-/connect/secrets` approval reads and writes. The path
+ * names the org, so the chooser stays disabled and says why. When the named
+ * secrets live in another org the viewer can approve in, the page says so and
+ * links there.
  */
 export function ConnectSecretsOrg(props: {
 	data: AccountSecretsLoaderData
@@ -141,7 +141,19 @@ export function ConnectSecretsOrg(props: {
 			</section>
 		)
 	}
-	if (organizations.length < 2) return null
+	return null
+}
+
+/**
+ * `/connect/secrets` without an org when several of the viewer's orgs hold the
+ * named secrets. Choosing one opens the same request in that org's path.
+ * Remove when: legacy `/connect/secrets` hits stay at zero.
+ */
+export function ConnectSecretsOrgChooser(props: {
+	orgs: ReadonlyArray<{ slug: string; displayName: string | null }>
+	preselected: string
+	href: string
+}) {
 	const url = new URL(props.href, 'https://kody.local')
 	const hidden = [...url.searchParams.entries()].filter(
 		([key]) => key !== 'org',
@@ -149,13 +161,14 @@ export function ConnectSecretsOrg(props: {
 	return (
 		<form
 			method="get"
-			action={url.pathname}
+			action={routes.connectSecrets.href()}
 			css={cardCss}
-			data-testid="connect-secrets-org-picker"
+			data-testid="connect-secrets-org-chooser"
 		>
 			<p css={descriptionCss}>
-				Kody looks for the secret in this organization. Choose the one that owns
-				it.
+				This link does not name an organization, and the secrets it names are
+				saved in more than one of yours. Choose the organization this approval
+				is for.
 			</p>
 			{hidden.map(([key, value], index) => (
 				<input key={`${key}-${index}`} type="hidden" name={key} value={value} />
@@ -163,19 +176,21 @@ export function ConnectSecretsOrg(props: {
 			<Field label="Organization">
 				<Select
 					name="org"
-					defaultValue={current.slug}
+					defaultValue={props.preselected}
 					data-testid="connect-secrets-org-select"
 				>
-					{organizations.map((org) => (
+					{props.orgs.map((org) => (
 						<option key={org.slug} value={org.slug}>
-							{orgOptionLabel(org, viewer)}
+							{org.displayName
+								? `${org.displayName} (@${org.slug})`
+								: `@${org.slug}`}
 						</option>
 					))}
 				</Select>
 			</Field>
 			<div>
-				<Button type="submit" variant="secondary" size="md">
-					Switch organization
+				<Button type="submit" variant="primary" size="md">
+					Continue
 				</Button>
 			</div>
 		</form>

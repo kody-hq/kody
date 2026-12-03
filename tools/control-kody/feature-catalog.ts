@@ -152,6 +152,7 @@ export const featureCatalog: ReadonlyArray<Feature> = [
 			'/connect/secrets',
 			'/connect/secret-set',
 			'/connect/credential',
+			'/@{$orgSlug}/-/connect/secrets',
 			'/@{$orgSlug}/-/secrets',
 			'/@{$orgSlug}/-/credentials',
 			'/@{$orgSlug}/-/secret-providers',

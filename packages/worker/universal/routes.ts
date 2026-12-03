@@ -265,6 +265,10 @@ export const routes = {
 			rest?: string | number | null
 		}) => `/@${segment(params.orgSlug)}/-/credentials${filePath(params.rest)}`,
 	},
+	orgConnectSecrets: {
+		href: (params: { orgSlug: string | number }) =>
+			`/@${segment(params.orgSlug)}/-/connect/secrets`,
+	},
 	orgCredentialNew: {
 		href: (params: { orgSlug: string | number }) =>
 			`/@${segment(params.orgSlug)}/-/credentials/new`,

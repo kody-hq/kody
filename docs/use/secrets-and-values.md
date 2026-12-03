@@ -124,10 +124,10 @@ path; and/or body). New Keys default to headers-only. Query, path, and body also
 need the owner's opt-in on the credential page, which warns that the host may
 store a value sent there. A refused query, path, or body fill of a user Key
 carries an approval link
-(`/connect/secrets?org=<org-slug>&name=<key>&placement=body`; add
-`&hosts=<host>` to approve the host in the same click). Agents can mint the same
-link with **`credentialPlacementApprovalLink`** (MCP `api`); the call never
-changes placement. See [Credentials](../guides/credentials.md).
+(`/@<org-slug>/-/connect/secrets?name=<key>&placement=body`; add `&hosts=<host>`
+to approve the host in the same click). Agents can mint the same link with
+**`credentialPlacementApprovalLink`** (MCP `api`); the call never changes
+placement. See [Credentials](../guides/credentials.md).
 
 ### Who can add team credentials
 
@@ -276,9 +276,9 @@ the secret.
 
 If a request fails because a host is not approved for that secret, use the
 approval path the error provides. Host approval lives on the dedicated
-**`/connect/secrets`** page — the same kind of focused page as
+**`/@<org-slug>/-/connect/secrets`** page — the same kind of focused page as
 **`/connect/oauth`**. A link looks like
-`/connect/secrets?org=acme&name=cloudflareToken&hosts=api.cloudflare.com`. Every
+`/@acme/-/connect/secrets?name=cloudflareToken&hosts=api.cloudflare.com`. Every
 generated approval link names the org that owns the secret in `org`, so the page
 looks in that org instead of your personal account. When several hosts (or
 several secrets) need approval together, Kody can send one link with
@@ -314,12 +314,12 @@ row, placement, and grants; Delete removes the credential. Only the account
 owner can add a package to that grant on `/@<slug>/-/secrets/user/:name` or
 `/@<slug>/-/secrets/approve`.
 **`resourceLock({ kind: 'secret', name, package_id })`** returns an approval URL
-for the owner to click (one-click Allow, same spirit as `/connect/secrets`); it
-does not change `allowed_packages`. Send the link and wait. Removing a grant is
-also website-only. `secretSet` cannot change `allowed_packages`. Official OAuth
-token rotation (`createAuthenticatedFetch` 401 retry via
-`integrationTokenRefresh`) persists host-side and does not need that write
-grant.
+for the owner to click (one-click Allow, same spirit as
+`/@<org-slug>/-/connect/secrets`); it does not change `allowed_packages`. Send
+the link and wait. Removing a grant is also website-only. `secretSet` cannot
+change `allowed_packages`. Official OAuth token rotation
+(`createAuthenticatedFetch` 401 retry via `integrationTokenRefresh`) persists
+host-side and does not need that write grant.
 
 Publish and save warn when a package fills a user credential whose
 `allowed_packages` list is non-empty and does not include that package, because

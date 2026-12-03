@@ -65,8 +65,8 @@ Provide the user a URL like:
 - When replacing a key, the field starts with the current hosts plus any hosts
   suggested by the link. Edit that list to replace it. A blank field keeps the
   current hosts. For a new key, a blank field gives it no approved hosts.
-- To approve a host later, open **`/connect/secrets`** (`name` / `names` and
-  `hosts`). Package grants use `/@<slug>/-/secrets/approve`.
+- To approve a host later, open **`/@<org-slug>/-/connect/secrets`** (`name` /
+  `names` and `hosts`). Package grants use `/@<slug>/-/secrets/approve`.
 - `hosts` must be hostname-shaped. Truncated or path-bearing values are rejected
   on that page and are not written to `allowedHosts`.
 

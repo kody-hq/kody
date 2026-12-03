@@ -73,7 +73,7 @@ When the token is copied, open
 Send this page. The person pastes the token into **Secret value**:
 
 ```text
-https://kody.codes/connect/secret-set?org=<org-slug>&name=githubAccessToken&description=GitHub%20fine-grained%20personal%20access%20token&allowedHosts=api.github.com&scope=user
+https://kody.codes/@<org-slug>/-/credentials/new?kind=secret&name=githubAccessToken&description=GitHub%20fine-grained%20personal%20access%20token&allowedHosts=api.github.com&scope=user
 ```
 
 **Expires** on that page is optional. Leave it empty and Kody keeps the secret
@@ -115,8 +115,8 @@ export default async function main() {
 
 A login in the result means the secret and `api.github.com` line up. When the
 error says the host is not approved, open
-`/connect/secrets?org=<org-slug>&name=githubAccessToken&hosts=api.github.com`
-and run the call again after they approve it.
+`/@<org-slug>/-/connect/secrets?name=githubAccessToken&hosts=api.github.com` and
+run the call again after they approve it.
 
 ## Pull request readiness
 

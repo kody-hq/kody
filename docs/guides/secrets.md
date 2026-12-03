@@ -118,10 +118,10 @@ Saving a secret does not by itself let anything use it.
 
 - **Host approval** decides which destinations a secret may be sent to. A secret
   with an empty host allowlist blocks every placeholder fetch, including from
-  packages you wrote yourself. Approve hosts on `/connect/secrets` — one link
-  can cover several secrets and several hosts at once. Hosts that are not valid
-  hostname shapes (truncated tokens, paths, empty values) are flagged on that
-  page and are not written to the allowlist. Kody never approves a host
+  packages you wrote yourself. Approve hosts on `/@<org-slug>/-/connect/secrets`
+  — one link can cover several secrets and several hosts at once. Hosts that are
+  not valid hostname shapes (truncated tokens, paths, empty values) are flagged
+  on that page and are not written to the allowlist. Kody never approves a host
   automatically; an ad hoc smoke test that happened to work does not widen the
   allowlist.
 - **Package approval** decides which saved packages may read and use a
@@ -135,7 +135,7 @@ Saving a secret does not by itself let anything use it.
   from package code always needs the grant. Only the account owner can add a
   package to that grant on `/@<slug>/-/secrets/user/:name` or
   `/@<slug>/-/secrets/approve` — a focused Allow page, the same spirit as host
-  approval on `/connect/secrets`.
+  approval on `/@<org-slug>/-/connect/secrets`.
   `resourceLock({ kind: 'secret', name, package_id })` returns that approval URL
   for the owner to click; it does not change `allowed_packages`. Send the link
   and wait. Removing a grant is also website-only.

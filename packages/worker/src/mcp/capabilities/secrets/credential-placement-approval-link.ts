@@ -31,7 +31,7 @@ export const credentialPlacementApprovalLinkCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'none',
 		description:
-			'Build the owner-approval link that lets a saved user Key (secret) be filled into the request query, URL path, or body, for example a body-auth API like Plaid. Returns `approval_url` (`/connect/secrets?name=…&placement=…`, optionally with `hosts` to approve in the same click). It never changes placement: the owner must open the link, read the warning that the host may store the value, and approve. Show the link to the owner and stop; retry only after they approve. Use it when a fetch fails with credential_placement_refused for the query, path, or body (that error already carries the same link). Needs Use on the credential.',
+			'Build the owner-approval link that lets a saved user Key (secret) be filled into the request query, URL path, or body, for example a body-auth API like Plaid. Returns `approval_url` (`/@<org-slug>/-/connect/secrets?name=…&placement=…`, optionally with `hosts` to approve in the same click). It never changes placement: the owner must open the link, read the warning that the host may store the value, and approve. Show the link to the owner and stop; retry only after they approve. Use it when a fetch fails with credential_placement_refused for the query, path, or body (that error already carries the same link). Needs Use on the credential.',
 		keywords: [
 			'credential',
 			'secret',
@@ -92,7 +92,7 @@ export const credentialPlacementApprovalLinkCapability = defineDomainCapability(
 			})
 			if (!stored) {
 				throw new McpCallerError(
-					`No saved user Key named "${name}" in this org. Save it first (send the owner to /connect/secret-set), then request placement.`,
+					`No saved user Key named "${name}" in this org. Save it first (send the owner to /@<org-slug>/-/credentials/new?kind=secret), then request placement.`,
 				)
 			}
 			const optIn = await readFillPlacementOptIn(ctx.env.APP_DB, stored.id)

@@ -6,7 +6,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
 import { approveSecretAccess } from '#start/server/account-mutations'
 import { approveCredentialPlacementRequest } from '#start/server/credential-placement'
-import { connectSecretsInput } from '../connect-input.ts'
+import { connectSecretsHrefInput } from '../connect-input.ts'
 import { connectSecretsQuery } from '../connect-approval-queries.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
@@ -138,13 +138,10 @@ export function ConnectSecretsPlacementApproval({
 	const [message, setMessage] = useState<string | null>(null)
 	const [completed, setCompleted] = useState<Step | null>(null)
 	const view = data.placementApproval ?? null
-	const url = new URL(href, 'https://kody.local')
-	const orgSlug = url.searchParams.get('org') ?? undefined
+	const pageInput = connectSecretsHrefInput(href)
+	const orgSlug = pageInput.orgSlug
 	const refresh = async () => {
-		const queryKey = connectSecretsQuery(
-			actorKey,
-			connectSecretsInput(url.search),
-		).queryKey
+		const queryKey = connectSecretsQuery(actorKey, pageInput).queryKey
 		await queryClient.cancelQueries({ queryKey, exact: true })
 		await Promise.all([
 			queryClient.invalidateQueries({ queryKey, exact: true }),
@@ -223,13 +220,13 @@ export function ConnectSecretsPlacementApproval({
 						orgSlug,
 						names,
 						parts: view.parts,
-						credentialId: connectSecretsInput(url.search).placementCredentialId,
+						credentialId: pageInput.placementCredentialId,
 					},
 				})
 			}
 			if (pendingHosts.length > 0) {
 				await approveHosts.mutateAsync({
-					data: { orgSlug, refresh: connectSecretsInput(url.search) },
+					data: { orgSlug, refresh: pageInput },
 				})
 			}
 			await refresh()

@@ -19,7 +19,7 @@ import {
 import { normalizeBulkPackageSecretApprovalNames } from '#mcp/secrets/package-approval-url.ts'
 
 /**
- * `/connect/secrets?org=…&name=…&placement=body[&hosts=…][&credential=…]`. Hosts already
+ * `/@{org}/-/connect/secrets?name=…&placement=body[&hosts=…][&credential=…]`. Hosts already
  * allowed are shown as allowed; any others are approved in the same click.
  */
 export function buildCredentialPlacementApprovalUrl(input: {

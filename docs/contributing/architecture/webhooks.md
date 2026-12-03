@@ -275,17 +275,17 @@ inside Kody and registers the URL through an outbound HTTPS request
 `verification.secretName` at mint/rotate when present). HMAC injection is not a
 user-secrets host Allow (unlike destination Bearer `secretName`). Apply is
 interactive-only and reuses the account owner approval flow (same family as
-`/connect/secrets` host approval, secret package grants, and locked-package
-publish approval): deny with `approval_url` to `/connect/webhook-apply`, owner
-Allow writes a durable destination fingerprint grant, then retry. Silent
-model-chosen apply is rejected. GitHub repository hooks use the same `http` path
-against `https://api.github.com/repos/{owner}/{repo}/hooks` with
-`{{webhookSecret}}` in `config.secret` when HMAC is declared (prefer omitting
-`verification.secretName` so mint stores package-owned HMAC). The credential and
-signing secret are injected server-side and never returned to the model.
-Delivery history is in the per-user `RunLog` Durable Object (`webhook` surface),
-not in D1. See [Data storage](./data-storage.md) and
-[Run records](./run-records.md).
+`/@<org-slug>/-/connect/secrets` host approval, secret package grants, and
+locked-package publish approval): deny with `approval_url` to
+`/connect/webhook-apply`, owner Allow writes a durable destination fingerprint
+grant, then retry. Silent model-chosen apply is rejected. GitHub repository
+hooks use the same `http` path against
+`https://api.github.com/repos/{owner}/{repo}/hooks` with `{{webhookSecret}}` in
+`config.secret` when HMAC is declared (prefer omitting `verification.secretName`
+so mint stores package-owned HMAC). The credential and signing secret are
+injected server-side and never returned to the model. Delivery history is in the
+per-user `RunLog` Durable Object (`webhook` surface), not in D1. See
+[Data storage](./data-storage.md) and [Run records](./run-records.md).
 
 Fleet scans use
 [delivery outcomes](../../../packages/worker/src/webhooks/delivery-outcomes.ts)

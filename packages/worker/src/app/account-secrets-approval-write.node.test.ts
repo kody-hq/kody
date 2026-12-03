@@ -32,7 +32,10 @@ import {
 } from '#app/handlers/account-secrets.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { secretSetCapability } from '#mcp/capabilities/secrets/secret-set.ts'
-import { findApprovalSecretsInOtherOrgs } from '#app/secret-approval-other-orgs.ts'
+import {
+	findApprovalSecretOwnerOrgs,
+	findApprovalSecretsInOtherOrgs,
+} from '#app/secret-approval-other-orgs.ts'
 
 const now = '2026-10-30T00:00:00.000Z'
 const packageId = 'pkg-approval'
@@ -199,6 +202,12 @@ async function setup() {
 			user: { request: as.request, mcpUser: as.user } as never,
 			names,
 		})
+	const ownerOrgs = (as: typeof owner, names: Array<string>) =>
+		findApprovalSecretOwnerOrgs({
+			env,
+			user: { request: as.request, mcpUser: as.user } as never,
+			names,
+		})
 	const dropMembership = async () =>
 		await db
 			.prepare(
@@ -211,6 +220,7 @@ async function setup() {
 		member,
 		memberAtHome,
 		otherOrgs,
+		ownerOrgs,
 		dropMembership,
 		set,
 		grantMember,
@@ -483,4 +493,18 @@ test('a secret missing from the current org names the other org that holds it on
 	// Website reads require membership, so a grant-only org is not offered.
 	await t.dropMembership()
 	expect(await t.otherOrgs(t.memberAtHome(), ['orgApiKey'])).toEqual([])
+})
+
+test('a link without an org finds every org that holds the secret, the current one included', async () => {
+	const t = await setup()
+	const id = await t.set('orgApiKey')
+	expect(await t.ownerOrgs(t.owner, ['orgApiKey'])).toEqual([
+		{ slug: 'owneruser', displayName: null, names: ['orgApiKey'] },
+	])
+	expect(await t.ownerOrgs(t.memberAtHome(), ['orgApiKey'])).toEqual([])
+	await t.grantMember(id, ['secret:use', 'secret:write'])
+	expect(await t.ownerOrgs(t.memberAtHome(), ['orgApiKey'])).toEqual([
+		{ slug: 'owneruser', displayName: null, names: ['orgApiKey'] },
+	])
+	expect(await t.ownerOrgs(t.memberAtHome(), ['missingKey'])).toEqual([])
 })

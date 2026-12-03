@@ -195,6 +195,7 @@ import { Route as OnboardingStep2ServiceRouteImport } from './routes/onboarding.
 import { Route as OnboardingStep3AgentRouteImport } from './routes/onboarding.step-3_.$agent'
 import { Route as ProfilesUsernameOgDotpngRouteImport } from './routes/profiles_.$username_.og[.]png'
 import { Route as DotwellKnownAgentSkillsSkillIdSKILLDotmdRouteImport } from './routes/[.]well-known_.agent-skills_.$skillId_.SKILL[.]md'
+import { Route as AtChar123orgSlugChar125ConnectSecretsRouteImport } from './routes/@{$orgSlug}_.-.connect.secrets'
 import { Route as AtChar123orgSlugChar125ConnectionsSplatRouteImport } from './routes/@{$orgSlug}_.-.connections_.$'
 import { Route as AtChar123usernameChar125KodyIdAssetsSplatRouteImport } from './routes/@{$username}_.$kodyId_.assets_.$'
 import { Route as AtChar123usernameChar125KodyIdIconIconCommitRouteImport } from './routes/@{$username}_.$kodyId_.icon_.$iconCommit'
@@ -1291,6 +1292,12 @@ const DotwellKnownAgentSkillsSkillIdSKILLDotmdRoute =
     path: '/.well-known/agent-skills/$skillId/SKILL.md',
     getParentRoute: () => rootRouteImport,
   } as any)
+const AtChar123orgSlugChar125ConnectSecretsRoute =
+  AtChar123orgSlugChar125ConnectSecretsRouteImport.update({
+    id: '/@{$orgSlug}_/-/connect/secrets',
+    path: '/@{$orgSlug}/-/connect/secrets',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const AtChar123orgSlugChar125ConnectionsSplatRoute =
   AtChar123orgSlugChar125ConnectionsSplatRouteImport.update({
     id: '/@{$orgSlug}_/-/connections_/$',
@@ -2274,6 +2281,7 @@ export interface FileRoutesByFullPath {
   '/admin/': typeof AppAdminIndexRoute
   '/dev/mockups/': typeof DevMockupsIndexRoute
   '/.well-known/agent-skills/$skillId/SKILL.md': typeof DotwellKnownAgentSkillsSkillIdSKILLDotmdRoute
+  '/@{$orgSlug}/-/connect/secrets': typeof AtChar123orgSlugChar125ConnectSecretsRoute
   '/@{$orgSlug}/-/connections/$': typeof AtChar123orgSlugChar125ConnectionsSplatRoute
   '/@{$username}/$kodyId/assets/$': typeof AtChar123usernameChar125KodyIdAssetsSplatRoute
   '/@{$username}/$kodyId/icon/$iconCommit': typeof AtChar123usernameChar125KodyIdIconIconCommitRoute
@@ -2593,6 +2601,7 @@ export interface FileRoutesByTo {
   '/admin': typeof AppAdminIndexRoute
   '/dev/mockups': typeof DevMockupsIndexRoute
   '/.well-known/agent-skills/$skillId/SKILL.md': typeof DotwellKnownAgentSkillsSkillIdSKILLDotmdRoute
+  '/@{$orgSlug}/-/connect/secrets': typeof AtChar123orgSlugChar125ConnectSecretsRoute
   '/@{$orgSlug}/-/connections/$': typeof AtChar123orgSlugChar125ConnectionsSplatRoute
   '/@{$username}/$kodyId/assets/$': typeof AtChar123usernameChar125KodyIdAssetsSplatRoute
   '/@{$username}/$kodyId/icon/$iconCommit': typeof AtChar123usernameChar125KodyIdIconIconCommitRoute
@@ -2915,6 +2924,7 @@ export interface FileRoutesById {
   '/_app/admin/': typeof AppAdminIndexRoute
   '/dev/mockups/': typeof DevMockupsIndexRoute
   '/.well-known_/agent-skills_/$skillId_/SKILL.md': typeof DotwellKnownAgentSkillsSkillIdSKILLDotmdRoute
+  '/@{$orgSlug}_/-/connect/secrets': typeof AtChar123orgSlugChar125ConnectSecretsRoute
   '/@{$orgSlug}_/-/connections_/$': typeof AtChar123orgSlugChar125ConnectionsSplatRoute
   '/@{$username}_/$kodyId_/assets_/$': typeof AtChar123usernameChar125KodyIdAssetsSplatRoute
   '/@{$username}_/$kodyId_/icon_/$iconCommit': typeof AtChar123usernameChar125KodyIdIconIconCommitRoute
@@ -3237,6 +3247,7 @@ export interface FileRouteTypes {
     | '/admin/'
     | '/dev/mockups/'
     | '/.well-known/agent-skills/$skillId/SKILL.md'
+    | '/@{$orgSlug}/-/connect/secrets'
     | '/@{$orgSlug}/-/connections/$'
     | '/@{$username}/$kodyId/assets/$'
     | '/@{$username}/$kodyId/icon/$iconCommit'
@@ -3556,6 +3567,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/dev/mockups'
     | '/.well-known/agent-skills/$skillId/SKILL.md'
+    | '/@{$orgSlug}/-/connect/secrets'
     | '/@{$orgSlug}/-/connections/$'
     | '/@{$username}/$kodyId/assets/$'
     | '/@{$username}/$kodyId/icon/$iconCommit'
@@ -3877,6 +3889,7 @@ export interface FileRouteTypes {
     | '/_app/admin/'
     | '/dev/mockups/'
     | '/.well-known_/agent-skills_/$skillId_/SKILL.md'
+    | '/@{$orgSlug}_/-/connect/secrets'
     | '/@{$orgSlug}_/-/connections_/$'
     | '/@{$username}_/$kodyId_/assets_/$'
     | '/@{$username}_/$kodyId_/icon_/$iconCommit'
@@ -4146,6 +4159,7 @@ export interface RootRouteChildren {
   ProfilesUsernameOgDotpngRoute: typeof ProfilesUsernameOgDotpngRoute
   DevMockupsIndexRoute: typeof DevMockupsIndexRoute
   DotwellKnownAgentSkillsSkillIdSKILLDotmdRoute: typeof DotwellKnownAgentSkillsSkillIdSKILLDotmdRoute
+  AtChar123orgSlugChar125ConnectSecretsRoute: typeof AtChar123orgSlugChar125ConnectSecretsRoute
   AtChar123orgSlugChar125ConnectionsSplatRoute: typeof AtChar123orgSlugChar125ConnectionsSplatRoute
   AtChar123usernameChar125KodyIdAssetsSplatRoute: typeof AtChar123usernameChar125KodyIdAssetsSplatRoute
   AtChar123usernameChar125KodyIdIconIconCommitRoute: typeof AtChar123usernameChar125KodyIdIconIconCommitRoute
@@ -5467,6 +5481,13 @@ declare module '@tanstack/react-router' {
       path: '/.well-known/agent-skills/$skillId/SKILL.md'
       fullPath: '/.well-known/agent-skills/$skillId/SKILL.md'
       preLoaderRoute: typeof DotwellKnownAgentSkillsSkillIdSKILLDotmdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/@{$orgSlug}_/-/connect/secrets': {
+      id: '/@{$orgSlug}_/-/connect/secrets'
+      path: '/@{$orgSlug}/-/connect/secrets'
+      fullPath: '/@{$orgSlug}/-/connect/secrets'
+      preLoaderRoute: typeof AtChar123orgSlugChar125ConnectSecretsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/@{$orgSlug}_/-/connections_/$': {
@@ -6998,6 +7019,8 @@ const rootRouteChildren: RootRouteChildren = {
   DevMockupsIndexRoute: DevMockupsIndexRoute,
   DotwellKnownAgentSkillsSkillIdSKILLDotmdRoute:
     DotwellKnownAgentSkillsSkillIdSKILLDotmdRoute,
+  AtChar123orgSlugChar125ConnectSecretsRoute:
+    AtChar123orgSlugChar125ConnectSecretsRoute,
   AtChar123orgSlugChar125ConnectionsSplatRoute:
     AtChar123orgSlugChar125ConnectionsSplatRoute,
   AtChar123usernameChar125KodyIdAssetsSplatRoute:

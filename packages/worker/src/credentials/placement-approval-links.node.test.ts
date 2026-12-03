@@ -22,11 +22,11 @@ test('the approval link names the credential, parts, hosts, and org', () => {
 			orgSlug: 'acme',
 		}),
 	)
-	expect(url.pathname).toBe('/connect/secrets')
+	expect(url.pathname).toBe('/@acme/-/connect/secrets')
 	expect(url.searchParams.get('name')).toBe('plaidSecret')
 	expect(url.searchParams.get('placement')).toBe('body')
 	expect(url.searchParams.get('hosts')).toBe('production.plaid.com')
-	expect(url.searchParams.get('org')).toBe('acme')
+	expect(url.searchParams.has('org')).toBe(false)
 })
 
 test('the approval link works without hosts and rejects an empty request', () => {
@@ -71,7 +71,7 @@ test('a pinned approval link carries the exact credential id', () => {
 	)
 	expect(url.searchParams.get('name')).toBe('loginPassword')
 	expect(url.searchParams.get('credential')).toBe('cred_exact')
-	expect(url.searchParams.get('org')).toBe('acme')
+	expect(url.searchParams.has('org')).toBe(false)
 	expect(() =>
 		buildCredentialPlacementApprovalUrl({
 			baseUrl: 'https://kody.codes',
