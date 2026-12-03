@@ -1,3 +1,4 @@
+import type { AccountSecretsLoaderData } from '#universal/loader-data.ts'
 import type { z } from 'zod'
 import { createServerFn, createServerOnlyFn } from '@tanstack/react-start'
 import { redirect, notFound } from '@tanstack/react-router'
@@ -100,14 +101,16 @@ export const readConnectSecrets = createServerOnlyFn(
 						names: approvalNames,
 					})
 				: []
-		const scoped = {
+		const scoped: AccountSecretsLoaderData = {
 			...selection,
 			approvalOrg: approvalOrgSlug
 				? { slug: approvalOrgSlug, fromLink: Boolean(data.orgSlug) }
 				: null,
 			approvalOtherOrgs,
 		}
-		const payload = placement ? { ...scoped, ...placement } : scoped
+		const payload: AccountSecretsLoaderData = placement
+			? { ...scoped, ...placement }
+			: scoped
 		return {
 			payload,
 			head: loadDocumentHead(
