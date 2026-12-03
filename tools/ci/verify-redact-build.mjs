@@ -61,6 +61,15 @@ for (const environment of ['client', 'server']) {
 			throw new Error(
 				`client: server-only OAuth or image rasterization modules remain in the build: ${JSON.stringify(serverOnly)}`,
 			)
+		// Vite swaps Node builtins for an empty stub in the browser, so a
+		// server module that reaches the client graph fails only at runtime.
+		const nodeBuiltinStubs = modules.filter((source) =>
+			/(?:^|\/)__vite-browser-external(?::|$)/.test(source),
+		)
+		if (nodeBuiltinStubs.length > 0)
+			throw new Error(
+				`client: Node builtin imports reached the client build (server-only module in a client chunk): ${JSON.stringify(nodeBuiltinStubs)}`,
+			)
 	}
 	console.log(
 		`${environment}: ${redact.length} Redact source entries, no upstream React or retired website runtime entries`,

@@ -199,6 +199,7 @@ test('resolvePackageAppRunLocations loads every run package in one query and giv
 	expect(
 		queries.filter((sql) => sql.includes('FROM saved_packages')),
 	).toHaveLength(1)
+	expect(queries).toHaveLength(1)
 })
 
 test('resolvePackageAppRunLocations chunks large package id lists under the bound-parameter limit', async () => {

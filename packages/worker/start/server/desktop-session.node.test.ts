@@ -4,20 +4,12 @@ import { test, expect, vi, beforeEach } from 'vitest'
 import { desktopAuthHash } from '#app/desktop-auth-request.ts'
 const state = vi.hoisted(() => ({ env: {} as Env, audit: vi.fn() }))
 vi.mock('./request-env.ts', () => ({ getStartRequestEnv: () => state.env }))
-vi.mock('./mutation-context.ts', () => ({
-	withWebsiteRead: vi.fn(),
-	withWebsiteMutation: vi.fn(),
-}))
-vi.mock('./auth-mutation-context.ts', () => ({ publicAuthContext: vi.fn() }))
-vi.mock('#app/authenticated-user.ts', () => ({
-	readAuthenticatedAppUser: vi.fn(),
-}))
 vi.mock('#worker/audit-log.ts', () => ({
 	auditDatabaseFromEnv: vi.fn(),
 	getRequestIp: () => undefined,
 	logAuditEvent: state.audit,
 }))
-import { desktopSessionHttp } from './desktop-auth.ts'
+import { desktopSessionHttp } from './desktop-session.ts'
 let db: DatabaseSync
 const code = 'c'.repeat(43)
 const verifier = 'v'.repeat(43)

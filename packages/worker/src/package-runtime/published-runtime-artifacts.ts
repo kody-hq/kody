@@ -915,12 +915,24 @@ export type PackageAppWorkerTemplateParts = {
  * (both halves in parallel). Packages published before templates existed
  * read nothing here, and callers fall back to the identity-row path.
  */
+export async function readRawPackageAppWorkerTemplate(input: {
+	env: Env
+	sourceId: string
+	publishedCommit: string
+}) {
+	return await getBundleArtifactsKv(input.env).get(
+		buildPackageAppWorkerTemplateKvKey(input),
+		'json',
+	)
+}
+
 export async function readPackageAppWorkerTemplate(input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string
 	appEntry: string
 	clientEntry: string | null
+	rawApp?: Promise<unknown>
 }): Promise<PackageAppWorkerTemplateParts> {
 	const kv = getBundleArtifactsKv(input.env)
 	const identity = {
@@ -928,9 +940,9 @@ export async function readPackageAppWorkerTemplate(input: {
 		publishedCommit: input.publishedCommit,
 	}
 	const [storedApp, storedClient] = await Promise.all([
-		kv
-			.get(buildPackageAppWorkerTemplateKvKey(identity), 'json')
-			.then((stored) => restoreLinkedArtifactGroups({ kv, stored })),
+		(input.rawApp ?? readRawPackageAppWorkerTemplate(input)).then((stored) =>
+			restoreLinkedArtifactGroups({ kv, stored }),
+		),
 		input.clientEntry
 			? kv.get(buildPackageAppClientPointerKvKey(identity), 'json')
 			: null,

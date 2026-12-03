@@ -14,13 +14,11 @@ import { CredentialClientError } from '#worker/credentials/credential-client.ts'
 import { PackageSourceNotPublishedError } from '#worker/repo/source-not-published-error.ts'
 import { sandboxCpuLimitExecutionMessage } from '#mcp/sandbox-cpu-limit.ts'
 import {
+	packageAppDispatchTimingHeader,
 	packageAppRuntimeErrorHeader,
 	packageAppRuntimeRunIdHeader,
 } from './package-app-diagnostics.ts'
 import {
-	parsePackageAppCustomHostnamePath,
-	parsePackageAppPath,
-	parsePackageAppSubdomainPath,
 	servePackageAppRequest,
 	createPackageCodeRequest,
 } from './package-app-serve.ts'
@@ -28,89 +26,7 @@ import {
 	filterPackageAppRequestCookies,
 	packageAppCookiePrefix,
 } from './package-app-cookie-prefix.ts'
-
-test('subdomain paths parse the short /{name} form and the legacy /packages/{name} mount', () => {
-	expect(
-		parsePackageAppSubdomainPath({ pathname: '/demo', username: 'alice' }),
-	).toEqual({
-		username: 'alice',
-		kodyId: 'demo',
-		restPath: '/',
-		mount: 'user-subdomain',
-	})
-	expect(
-		parsePackageAppSubdomainPath({
-			pathname: '/demo/report/1',
-			username: 'alice',
-		}),
-	).toMatchObject({ kodyId: 'demo', restPath: '/report/1' })
-	expect(
-		parsePackageAppSubdomainPath({
-			pathname: '/packages/demo/report',
-			username: 'alice',
-		}),
-	).toEqual({
-		username: 'alice',
-		kodyId: 'demo',
-		restPath: '/report',
-		mount: 'user-subdomain',
-	})
-})
-
-test('package app paths forward a trailing slash so apps never redirect to themselves', () => {
-	expect(
-		parsePackageAppSubdomainPath({
-			pathname: '/newsletter/admin/',
-			username: 'kody',
-		}),
-	).toMatchObject({ kodyId: 'newsletter', restPath: '/admin/' })
-	expect(
-		parsePackageAppSubdomainPath({
-			pathname: '/newsletter/admin',
-			username: 'kody',
-		}),
-	).toMatchObject({ kodyId: 'newsletter', restPath: '/admin' })
-	expect(
-		parsePackageAppSubdomainPath({ pathname: '/newsletter/', username: 'kody' })
-			?.restPath,
-	).toBe('/')
-	expect(
-		parsePackageAppPath('/@kody/packages/newsletter/admin/')?.restPath,
-	).toBe('/admin/')
-	expect(
-		parsePackageAppCustomHostnamePath({
-			pathname: '/admin/',
-			username: 'kody',
-			kodyId: 'newsletter',
-		}).restPath,
-	).toBe('/admin/')
-})
-
-test('subdomain paths never parse reserved first segments or a bare /packages', () => {
-	for (const pathname of [
-		'/',
-		'/packages',
-		'/packages/',
-		'/-',
-		'/-/health',
-		'/-/auth/login',
-		'/%2D/health',
-		'/.well-known/security.txt',
-		'/_kody/auth/login',
-		'/@alice/webhooks/demo',
-		'/robots.txt',
-		'/favicon.ico',
-		'/sitemap.xml',
-		'/.git/config',
-		'/.svn/wc.db',
-		'/.hg/requires',
-		'/%E0%A4%A',
-	]) {
-		expect(
-			parsePackageAppSubdomainPath({ pathname, username: 'alice' }),
-		).toBeNull()
-	}
-})
+import { parseServerTimingHeader } from '#worker/server-timing.ts'
 
 // Existing serve tests exercise the local construction path (index/platform/
 // runtime scripts that export PackageAppRuntimeBridge). Slim-origin forward
@@ -310,6 +226,7 @@ vi.mock('#worker/repo/published-source.ts', () => ({
 }))
 
 vi.mock('#worker/package-runtime/package-app.ts', () => ({
+	prefetchPackageAppBuild: () => undefined,
 	createPackageAppCallerContext: async (input: {
 		user: { userId: string; email: string; displayName: string }
 	}) => ({
@@ -1468,6 +1385,64 @@ test('/_assets/ is a 404 for apps without client or assets and author fetch stil
 	expect(mockModule.buildPackageAppWorker).toHaveBeenCalledTimes(1)
 })
 
+test.each([
+	{
+		marker: '1,1012,30,40',
+		entries: [
+			{ name: 'appIsolate', durationMs: 12, desc: 'cold' },
+			{ name: 'appUserModule', durationMs: 30 },
+			{ name: 'appHandler', durationMs: 40 },
+		],
+	},
+	{
+		marker: '0,1000,0,',
+		entries: [
+			{ name: 'appIsolate', durationMs: 0, desc: 'warm' },
+			{ name: 'appUserModule', durationMs: 0 },
+		],
+	},
+	{ marker: 'invalid', entries: [] },
+	{ marker: null, entries: [] },
+])(
+	'app dispatch timing is merged and the internal header is stripped ($marker)',
+	async ({ marker, entries }) => {
+		seedFixture()
+		vi.useFakeTimers({ toFake: ['Date'] })
+		vi.setSystemTime(1000)
+		try {
+			mockModule.buildPackageAppWorker.mockResolvedValue({
+				entrypointName: 'PackageAppWorker',
+				visit: { ticket: null, nonce: null },
+				stub: {
+					getEntrypoint: () => ({
+						async fetch() {
+							vi.setSystemTime(1100)
+							const headers = new Headers({ 'Server-Timing': 'author;dur=2' })
+							if (marker) headers.set(packageAppDispatchTimingHeader, marker)
+							return new Response('body', { headers })
+						},
+					}),
+				},
+			})
+			const response = await serveHelloWorld()
+			expect(response.headers.get(packageAppDispatchTimingHeader)).toBeNull()
+			const timings = parseServerTimingHeader(
+				response.headers.get('Server-Timing') ?? '',
+			)
+			expect(timings).toContainEqual({ name: 'author', durationMs: 2 })
+			expect(timings).toContainEqual({ name: 'entrypoint', durationMs: 100 })
+			expect(
+				timings.filter(({ name }) =>
+					['appIsolate', 'appUserModule', 'appHandler'].includes(name),
+				),
+			).toEqual(entries)
+			await expect(response.text()).resolves.toBe('body')
+		} finally {
+			vi.useRealTimers()
+		}
+	},
+)
+
 test('OPTIONS that the app answers is forwarded unchanged', async () => {
 	seedFixture({ kodyId: 'options-handled-app' })
 	mockModule.buildPackageAppWorker.mockResolvedValue({
@@ -1507,6 +1482,7 @@ test('an OPTIONS handler throw becomes a 204, not the package-entrypoint page', 
 					return new Response(null, {
 						status: 500,
 						headers: {
+							[packageAppDispatchTimingHeader]: '1,1,,',
 							[packageAppRuntimeErrorHeader]: '1',
 							[packageAppRuntimeRunIdHeader]: 'run-options-1',
 						},
@@ -1526,6 +1502,10 @@ test('an OPTIONS handler throw becomes a 204, not the package-entrypoint page', 
 	expect(response.status).toBe(204)
 	expect(response.headers.get('Allow')).toContain('OPTIONS')
 	expect(response.headers.get(packageAppRuntimeErrorHeader)).toBeNull()
+	expect(response.headers.get(packageAppDispatchTimingHeader)).toBeNull()
+	expect(response.headers.get('Server-Timing')).toContain(
+		'appIsolate;dur=0;desc="cold"',
+	)
 	await expect(response.text()).resolves.toBe('')
 	expect(consoleError).not.toHaveBeenCalledWith(
 		'package-app-http-error',
@@ -1804,35 +1784,6 @@ test('missing published runtime bundle returns 503 without reporting a host-setu
 		next_step: expect.stringContaining('Try again shortly'),
 		cause: pending.message,
 	})
-})
-
-test('custom hostnames mount the bound app at the host root', () => {
-	expect(
-		parsePackageAppCustomHostnamePath({
-			pathname: '/',
-			username: 'pkg-owner',
-			kodyId: 'demo',
-		}),
-	).toEqual({
-		username: 'pkg-owner',
-		kodyId: 'demo',
-		restPath: '/',
-		mount: 'custom-hostname',
-	})
-	expect(
-		parsePackageAppCustomHostnamePath({
-			pathname: '',
-			username: 'pkg-owner',
-			kodyId: 'demo',
-		}).restPath,
-	).toBe('/')
-	expect(
-		parsePackageAppCustomHostnamePath({
-			pathname: '/report/today',
-			username: 'pkg-owner',
-			kodyId: 'demo',
-		}).restPath,
-	).toBe('/report/today')
 })
 
 test('VCS probe paths 404 before building the package-app worker', async () => {

@@ -66,6 +66,7 @@ import {
 import {
 	isPackageAppRuntimeThrownResponse,
 	logPackageAppHttpError,
+	packageAppDispatchTimingHeader,
 	packageAppRuntimeRunIdHeader,
 	runtimeRunIdFromError,
 	packageAppRequestIdFromRequest,
@@ -79,6 +80,8 @@ import {
 	loadInvokeManifestBySourceId,
 	resolveSavedPackageForPackageAppSlug,
 } from '#worker/package-invocations/module-artifacts.ts'
+import type { PackageAppSlugLookup } from '#worker/package-invocations/invoke-contract-cache.ts'
+import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import {
 	getPackageAppAnonymousRealtimeMode,
@@ -101,7 +104,9 @@ import {
 import {
 	buildPackageAppWorker,
 	createPackageAppCallerContext,
+	prefetchPackageAppBuild,
 } from '#worker/package-runtime/package-app.ts'
+import { prefetchAnonymousPackageAppUsage } from './package-app-usage-breaker.ts'
 import { tracePackageAppPhase } from '#worker/package-runtime/package-app-tracing.ts'
 import {
 	parsePackageAppAssetRequestPath,
@@ -844,6 +849,42 @@ function attachPackageAppServerTiming(
 	})
 }
 
+function recordPackageAppDispatchTiming(
+	timings: Array<ServerTimingEntry>,
+	response: Response,
+	startedAt: number,
+	endedAt: number,
+) {
+	if (response.webSocket || response.status === 101) return
+	const value = response.headers.get(packageAppDispatchTimingHeader)
+	const match = value?.match(
+		/^([01]),([0-9]{1,15}),([0-9]{0,15}),([0-9]{0,15})$/,
+	)
+	if (!match) return
+	const [, cold, childStartedAt, userModuleMs, handlerMs] = match
+	const dispatchMs = Math.max(0, endedAt - startedAt)
+	timings.push({
+		name: 'appIsolate',
+		durationMs: Math.max(
+			0,
+			Math.min(dispatchMs, Number(childStartedAt) - startedAt),
+		),
+		desc: cold === '1' ? 'cold' : 'warm',
+	})
+	if (userModuleMs) {
+		timings.push({
+			name: 'appUserModule',
+			durationMs: Math.min(dispatchMs, Number(userModuleMs)),
+		})
+	}
+	if (handlerMs) {
+		timings.push({
+			name: 'appHandler',
+			durationMs: Math.min(dispatchMs, Number(handlerMs)),
+		})
+	}
+}
+
 /**
  * OPTIONS is not a package mutation. When the app handler throws instead of
  * answering, browsers still need a finished preflight rather than the
@@ -971,6 +1012,8 @@ async function servePackageAppRequestWithId(input: {
 	consentPrincipal?: RuntimePackageAppIdentity | null
 	/** See `RuntimePackageAppServeInput.approvedPublishedCommit`. */
 	approvedPublishedCommit?: string | null
+	resolvedSlug?: PackageAppSlugLookup
+	resolvedManifestSource?: EntitySourceRow
 	anonymousAssetRequest?: boolean
 	/** See `RuntimePackageAppServeInput.visitSession`. */
 	visitSession?: RuntimePackageAppVisitSession | null
@@ -1054,11 +1097,13 @@ async function servePackageAppRequestWithId(input: {
 		serverTiming,
 		'resolveSavedPackage',
 		() =>
-			resolveSavedPackageForPackageAppSlug({
-				db: env.APP_DB,
-				userId: owner.userId,
-				slug: kodyId,
-			}),
+			input.resolvedSlug
+				? Promise.resolve(input.resolvedSlug)
+				: resolveSavedPackageForPackageAppSlug({
+						db: env.APP_DB,
+						userId: owner.userId,
+						slug: kodyId,
+					}),
 	)
 	// `hasApp` projects the published commit, and publish moves it before the
 	// serving commit advances, so it only rules packages out. The manifest at
@@ -1181,6 +1226,9 @@ async function servePackageAppRequestWithId(input: {
 								env,
 								userId: owner.userId,
 								sourceId: savedPackage.sourceId,
+								...(input.resolvedManifestSource && {
+									resolvedSource: input.resolvedManifestSource,
+								}),
 							}),
 						)
 					: null
@@ -1326,6 +1374,9 @@ async function servePackageAppRequestWithId(input: {
 						userId: owner.userId,
 						sourceId: savedPackage.sourceId,
 						commit: anonymousCommit,
+						...(input.resolvedManifestSource && {
+							resolvedSource: input.resolvedManifestSource,
+						}),
 					}),
 			)
 			if (!getPackageAppEntryPath(packageManifest.manifest)) {
@@ -1429,6 +1480,23 @@ async function servePackageAppRequestWithId(input: {
 			approvedPublishedCommit: anonymousCommit,
 		})
 		if (refusal) return attachPackageAppServerTiming(refusal, serverTiming)
+		const usageRead = anonymousCommit
+			? prefetchAnonymousPackageAppUsage(env, owner.userId)
+			: undefined
+		const buildRead = anonymousCommit
+			? prefetchPackageAppBuild({
+					env,
+					baseUrl,
+					userId: owner.userId,
+					savedPackage,
+					publishedCommit: anonymousCommit,
+					runtime: {
+						servingUsername: packagePath.username,
+						hostedOrigin: requestUrl.origin,
+						mount: packagePath.mount,
+					},
+				})
+			: undefined
 		const [packageManifest, callerContext] = await Promise.all([
 			pushServerTiming(serverTiming, 'manifest', () =>
 				loadInvokeManifestBySourceId({
@@ -1436,6 +1504,9 @@ async function servePackageAppRequestWithId(input: {
 					userId: owner.userId,
 					sourceId: savedPackage.sourceId,
 					commit: anonymousCommit,
+					...(input.resolvedManifestSource && {
+						resolvedSource: input.resolvedManifestSource,
+					}),
 				}),
 			),
 			pushServerTiming(serverTiming, 'billing', () =>
@@ -1706,6 +1777,8 @@ async function servePackageAppRequestWithId(input: {
 				manifest: packageManifest.manifest,
 				loadSourceFiles,
 				pinnedCommit: anonymousCommit,
+				...(usageRead && { usageRead }),
+				...(buildRead && { buildRead }),
 				serverTiming,
 				runtime: {
 					callerContext,
@@ -1790,10 +1863,17 @@ async function servePackageAppRequestWithId(input: {
 	try {
 		let fetched: Response
 		try {
+			const startedAt = Date.now()
 			fetched = await pushServerTiming(serverTiming, 'entrypoint', () =>
 				tracePackageAppPhase('kody.app.dispatch', () =>
 					entrypoint.fetch(forwardedRequest),
 				),
+			)
+			recordPackageAppDispatchTiming(
+				serverTiming,
+				fetched,
+				startedAt,
+				Date.now(),
 			)
 		} catch (error) {
 			if (request.method === 'OPTIONS') {

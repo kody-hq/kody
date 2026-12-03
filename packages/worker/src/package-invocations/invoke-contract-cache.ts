@@ -110,8 +110,17 @@ function savedPackageCacheKey(input: {
 	])
 }
 
-function packageAppSlugCacheKey(input: { userId: string; slug: string }) {
-	return JSON.stringify(['saved-package-app-slug', input.userId, input.slug])
+function packageAppSlugCacheKey(input: {
+	userId: string
+	slug: string
+	boundPackageId?: string
+}) {
+	return JSON.stringify([
+		'saved-package-app-slug',
+		input.userId,
+		input.slug,
+		input.boundPackageId,
+	])
 }
 
 function sourceRowCacheKey(input: { userId: string; sourceId: string }) {
@@ -147,6 +156,7 @@ export async function resolveSavedPackageWithFreshnessCache(input: {
 export async function resolvePackageAppSlugWithFreshnessCache(input: {
 	userId: string
 	slug: string
+	boundPackageId?: string
 	load: () => Promise<PackageAppSlugLookup | null>
 }): Promise<PackageAppSlugLookup | null> {
 	const cacheKey = packageAppSlugCacheKey(input)
@@ -172,6 +182,28 @@ export async function loadSourceRowWithFreshnessCache(input: {
 		cacheKey: sourceRowCacheKey(input),
 		create: async () => deepFreeze(await input.load()),
 	})
+}
+
+export function getCachedSourceRow(input: {
+	userId: string
+	sourceId: string
+}) {
+	return sourceRowCache.get(sourceRowCacheKey(input))
+}
+
+export function sourceRowCacheVersion() {
+	return sourceRowCache.snapshotVersion()
+}
+
+export function cacheSourceRow(
+	source: EntitySourceRow,
+	version: number,
+	readStartedAt: number,
+) {
+	const key = sourceRowCacheKey({ userId: source.user_id, sourceId: source.id })
+	if (!sourceRowCache.wasWrittenAfter(key, version)) {
+		sourceRowCache.set(key, Promise.resolve(deepFreeze(source)), readStartedAt)
+	}
 }
 
 export async function loadModuleArtifactWithCommitCache(input: {
@@ -240,6 +272,23 @@ export function invalidateInvokeContractFreshness(input: {
 	packageAppSlugs?: Array<string>
 	sourceId?: string | null
 }) {
+	const packageIds = new Set(input.packageIdOrKodyIds)
+	const packageAppSlugs = new Set(input.packageAppSlugs ?? [])
+	packageAppSlugCache.deleteWhere((key) => {
+		const [, userId, slug, boundPackageId] = JSON.parse(key) as [
+			string,
+			string,
+			string,
+			string | null,
+		]
+		return (
+			userId === input.userId &&
+			boundPackageId !== null &&
+			(packageIds.has(boundPackageId) ||
+				packageIds.has(slug) ||
+				packageAppSlugs.has(slug))
+		)
+	})
 	for (const packageIdOrKodyId of input.packageIdOrKodyIds) {
 		savedPackageCache.delete(
 			savedPackageCacheKey({ userId: input.userId, packageIdOrKodyId }),

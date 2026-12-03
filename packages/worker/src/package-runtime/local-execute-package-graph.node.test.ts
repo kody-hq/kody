@@ -326,7 +326,7 @@ export default async function main() { return typeof advance }`,
 	},
 )
 
-test('buildLocalExecutePackageGraph fails on the server when a served module imports a module the graph does not serve', async () => {
+function buildAdvanceGraphFromArtifact(modules: Record<string, string>) {
 	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
 	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
 		makeLoadedSource({
@@ -341,93 +341,75 @@ test('buildLocalExecutePackageGraph fails on the server when a served module imp
 			artifactName: './advance',
 			entryPoint: 'src/advance.ts',
 			mainModule: 'dist/advance.js',
-			modules: {
-				// A quoted relative path in a string is not an import.
-				'dist/advance.js':
-					'import helper from "./missing-helper.js";\nexport default async function advance() { return [helper, "./not-an-import.js"] }\n',
-			},
+			modules,
 		}),
 	)
-
-	const error = await buildLocalExecutePackageGraph({
+	return buildLocalExecutePackageGraph({
 		...graphInput,
 		code: `import advance from 'kody:@kentcdodds/example-package/advance'
 export default async function main() { return typeof advance }`,
+	})
+}
+
+test('buildLocalExecutePackageGraph answers a typed client error when a published bundle imports a file it does not contain', async () => {
+	const error = await buildAdvanceGraphFromArtifact({
+		// A quoted relative path in a string is not an import.
+		'dist/advance.js':
+			'import helper from "./missing-helper.js";\nexport default async function advance() { return [helper, "./not-an-import.js"] }\n',
+	}).catch((caught: unknown) => caught)
+
+	expect(error).toMatchObject({
+		name: 'LocalExecutePackageGraphError',
+		code: 'package_import_unresolved',
+		message:
+			'Saved package import kody:@kentcdodds/example-package/advance cannot run: its published bundle imports "./missing-helper.js", a file the bundle does not contain. The package author must add the file or fix the import path, then publish the package again.',
+		details: {
+			import: 'kody:@kentcdodds/example-package/advance',
+			importer: expect.stringMatching(
+				/\/\.__published_bundle__\/.*\/dist\/advance\.js$/,
+			),
+			specifier: './missing-helper.js',
+		},
+	})
+})
+
+test('buildLocalExecutePackageGraph fails on the server when a published bundle imports a module Kody prepared but did not serve', async () => {
+	const error = await buildAdvanceGraphFromArtifact({
+		// Climbs out of the artifact to the omitted root source module.
+		'dist/advance.js': `import entry from "${'../'.repeat(12)}.__kody_root__/entry.ts";\nexport default async function advance() { return entry }\n`,
 	}).catch((caught: unknown) => caught)
 
 	expect(error).toBeInstanceOf(Error)
 	expect((error as Error).name).toBe('Error')
 	expect((error as Error).message).toMatch(
-		/Local execute package graph is incomplete: ".*\/dist\/advance\.js" imports "\.\/missing-helper\.js", but ".*\/dist\/missing-helper\.js" is not among the served modules\./,
+		/Local execute package graph is incomplete: ".*\/dist\/advance\.js" imports "(?:\.\.\/)+\.__kody_root__\/entry\.ts", but "\.__kody_root__\/entry\.ts" is not among the served modules\./,
 	)
 })
 
-test('buildLocalExecutePackageGraph fails on the server when the missing module is behind an import whose specifier is written with an escape', async () => {
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource({
-			exports: { './advance': './src/advance.ts' },
-			files: {
-				'src/advance.ts': 'export default async function advance() {}',
-			},
-		}),
-	)
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifactHit({
-			artifactName: './advance',
-			entryPoint: 'src/advance.ts',
-			mainModule: 'dist/advance.js',
-			modules: {
-				'dist/advance.js':
-					'import helper from "./hel\\u0070er.js";\nexport default async function advance() { return helper }\n',
-				'dist/helper.js':
-					'import missing from "./missing-helper.js";\nexport default missing\n',
-			},
-		}),
-	)
-
-	const error = await buildLocalExecutePackageGraph({
-		...graphInput,
-		code: `import advance from 'kody:@kentcdodds/example-package/advance'
-export default async function main() { return typeof advance }`,
+test('buildLocalExecutePackageGraph finds a file missing from a published bundle behind an import whose specifier is written with an escape', async () => {
+	const error = await buildAdvanceGraphFromArtifact({
+		'dist/advance.js':
+			'import helper from "./hel\\u0070er.js";\nexport default async function advance() { return helper }\n',
+		'dist/helper.js':
+			'import missing from "./missing-helper.js";\nexport default missing\n',
 	}).catch((caught: unknown) => caught)
 
-	expect(error).toBeInstanceOf(Error)
-	expect((error as Error).name).toBe('Error')
-	expect((error as Error).message).toMatch(
-		/Local execute package graph is incomplete: ".*\/dist\/helper\.js" imports "\.\/missing-helper\.js", but ".*\/dist\/missing-helper\.js" is not among the served modules\./,
-	)
+	expect(error).toMatchObject({
+		code: 'package_import_unresolved',
+		details: {
+			importer: expect.stringMatching(/\/dist\/helper\.js$/),
+			specifier: './missing-helper.js',
+		},
+	})
 })
 
 test('buildLocalExecutePackageGraph serves a graph whose only unresolved relative paths are a string or in a module nothing imports', async () => {
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource({
-			exports: { './advance': './src/advance.ts' },
-			files: {
-				'src/advance.ts': 'export default async function advance() {}',
-			},
-		}),
-	)
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifactHit({
-			artifactName: './advance',
-			entryPoint: 'src/advance.ts',
-			mainModule: 'dist/advance.js',
-			modules: {
-				// The string names a served module, which is still not an import
-				// of it, and workerd never links a module that nothing imports.
-				'dist/advance.js':
-					'export default async function advance() { return ["./not-an-import.js", "./unreached.js"] }\n',
-				'dist/unreached.js': 'import "./also-missing.js"\n',
-			},
-		}),
-	)
-
-	const graph = await buildLocalExecutePackageGraph({
-		...graphInput,
-		code: `import advance from 'kody:@kentcdodds/example-package/advance'
-export default async function main() { return typeof advance }`,
+	const graph = await buildAdvanceGraphFromArtifact({
+		// The string names a served module, which is still not an import
+		// of it, and workerd never links a module that nothing imports.
+		'dist/advance.js':
+			'export default async function advance() { return ["./not-an-import.js", "./unreached.js"] }\n',
+		'dist/unreached.js': 'import "./also-missing.js"\n',
 	})
 
 	expect(

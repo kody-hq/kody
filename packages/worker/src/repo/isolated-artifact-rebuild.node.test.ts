@@ -342,4 +342,14 @@ test('persistUploaded runs one batch on a throwaway DO and maps an isolate reset
 		message: 'batch too big',
 		results: [{ ok: false, message: 'batch too big', target }],
 	})
+	const multiple = {
+		...request,
+		targets: [target, { ...target, entryPoint: 'src/another.ts' }],
+	}
+	runIsolatedUploadedBuildPersist.mockRejectedValueOnce(
+		new Error('Durable Object exceeded its CPU time limit and was reset.'),
+	)
+	await expect(
+		runner.persistUploaded(multiple, 'batch too big'),
+	).resolves.toMatchObject({ ok: false, retrySmallerBatch: true })
 })

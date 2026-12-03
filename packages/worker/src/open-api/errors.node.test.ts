@@ -375,7 +375,7 @@ test('toApiError maps a bare deploy reset to a retryable server-restart 503', ()
 
 test('toApiError keeps the uploaded-build limit message when its cause is a raw reset', () => {
 	const message = uploadedBuildPersistLimitMessage({
-		batchSize: 8,
+		distinctBuilds: 1,
 		batch: [{ path: 'src/index.ts (module)', bytes: 1_024 }],
 	})
 	const apiError = toApiError(

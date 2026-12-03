@@ -67,7 +67,9 @@ const savedPackageCommunityProvenanceJoins = `LEFT JOIN community_forks
 				ON community_listings.id = community_forks.listing_id
 				AND community_listings.status = 'active'${andLiveDeletedAtSql('community_listings')}`
 
-function mapSavedPackageRow(row: Record<string, unknown>): SavedPackageRecord {
+export function mapSavedPackageRow(
+	row: Record<string, unknown>,
+): SavedPackageRecord {
 	return {
 		id: String(row['id']),
 		userId: String(row['user_id']) as OwnerId,
@@ -273,6 +275,7 @@ export async function updateSavedPackage(
 		 * pass null.
 		 */
 		audit: OrgAuditWriter | null
+		onCommitted?: () => void
 	},
 ) {
 	const assignments: Array<string> = []
@@ -352,6 +355,7 @@ export async function updateSavedPackage(
 		: [await update.run()]
 
 	const changed = (result?.meta.changes ?? 0) > 0
+	if (changed) input.onCommitted?.()
 	// App-level custom hostname cache embeds the package name leaf (kodyId).
 	// A rename must drop cached Host mappings in this isolate or handoff
 	// rejects the new slug for up to the cache TTL.
@@ -531,7 +535,19 @@ export type SavedPackageRefLookup = {
 	followRedirects?: boolean
 }
 
-const savedPackageSlugSql = `substr(saved_packages.name, instr(saved_packages.name, '/') + 1)`
+export const savedPackageSlugSql = `substr(saved_packages.name, instr(saved_packages.name, '/') + 1)`
+
+export function packageAppSlugRedirectTargetSql(owner: string, slug: string) {
+	return `SELECT package_id FROM (
+				SELECT package_id, 0 AS priority FROM package_slug_redirects
+				WHERE user_id = ${owner} AND old_slug = ${slug}
+				UNION ALL
+				SELECT package_id, 1 AS priority FROM package_kody_id_redirects
+				WHERE user_id = ${owner} AND old_kody_id = ${slug}
+			)
+			ORDER BY priority
+			LIMIT 1`
+}
 
 type SavedPackageRefQuery = {
 	where: string
@@ -581,18 +597,8 @@ async function findSavedPackageIdBySlugRedirect(
 	).toLowerCase()
 	if (!kodyPackageIdPattern.test(slug)) return null
 	const row = await db
-		.prepare(
-			`SELECT package_id FROM (
-				SELECT package_id, 0 AS priority FROM package_slug_redirects
-				WHERE user_id = ? AND old_slug = ?
-				UNION ALL
-				SELECT package_id, 1 AS priority FROM package_kody_id_redirects
-				WHERE user_id = ? AND old_kody_id = ?
-			)
-			ORDER BY priority
-			LIMIT 1`,
-		)
-		.bind(input.userId, slug, input.userId, slug)
+		.prepare(packageAppSlugRedirectTargetSql('?1', '?2'))
+		.bind(input.userId, slug)
 		.first<{ package_id: string }>()
 	return row?.package_id ?? null
 }

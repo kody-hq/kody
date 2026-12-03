@@ -1,4 +1,4 @@
-import { approvedCommitCache } from './approved-commit-cache.ts'
+import { invalidateApprovedCommit } from './approved-commit-cache.ts'
 import { releaseHeldServingCommit } from './serving-commit-advance.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -31,6 +31,8 @@ import {
 	updateSavedPackage,
 } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
+import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
+import { invalidateInvokeContractFreshness } from '#worker/package-invocations/invoke-contract-cache.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import {
 	getPendingPackageApprovalRequest,
@@ -264,7 +266,7 @@ export async function approvePackageCapabilitySet(input: {
 	if (!approval) {
 		throw new CapabilityApprovalError('Could not record capability approval.')
 	}
-	approvedCommitCache.delete(input.savedPackage.id)
+	invalidateApprovedCommit(input.savedPackage.id)
 	// Approving a held republish moves everyone to it now.
 	await releaseHeldServingCommit({
 		env: input.env,
@@ -320,7 +322,6 @@ export async function clearInternetVisible(input: {
 			resolvedByUserId: input.actorUserId ?? null,
 		})
 	}
-	approvedCommitCache.delete(input.packageId)
 	const live = await getSavedPackageById(input.env.APP_DB, {
 		userId: input.ownerUserId,
 		packageId: input.packageId,
@@ -338,6 +339,15 @@ export async function clearInternetVisible(input: {
 		audit: optionalOrgAuditWriter(input.env, {
 			userId: input.actorUserId ?? null,
 		}),
+		onCommitted: () => {
+			invalidateApprovedCommit(live.id)
+			invalidateInvokeContractFreshness({
+				userId: live.userId,
+				packageIdOrKodyIds: [live.id],
+				packageAppSlugs: [getPackageNameLeaf(live.name)],
+				sourceId: live.sourceId,
+			})
+		},
 	})
 	// Only internet-visible apps hold a republish for approval.
 	if (changed) {

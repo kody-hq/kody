@@ -6,14 +6,14 @@ import { env } from 'cloudflare:workers'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { runBundledModuleWithRegistry } from '#mcp/run-kody-registry.ts'
-import * as packageRepo from '#worker/package-registry/repo.ts'
+import * as hostnameLookup from '#worker/package-app-custom-hostnames/lookup.ts'
 import { buildKodyModuleBundle } from '#worker/package-runtime/module-graph.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 
 // Runs resolve each run package's app location; this D1 has no saved
 // package rows.
 beforeEach(() => {
-	vi.spyOn(packageRepo, 'listSavedPackagesByIdsInAnyOrg').mockResolvedValue([])
+	vi.spyOn(hostnameLookup, 'listPackageAppLocationRows').mockResolvedValue([])
 })
 
 /**
