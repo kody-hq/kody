@@ -53,15 +53,19 @@ synchronous, for callers that already hold the compiled permissions.
    Handlers that read one saved package (its source files, manifest, export
    contracts, or detail record) call `authorizePackageRead` once the row is
    known and before loading any of them: `packageGet`, repo session reads, and
-   search `package:` entity detail. Handlers that execute one call `authorize`
-   with `package:execute` on `packageResource`, and lists filter rows with
-   `checkPermission`. Creating a saved package goes through
-   `authorizePackageCreate`: `packageSave` and `packageGetGitRemote` when the
-   package does not exist yet, `communityFork`, and `repoPromoteToPackage`. It
-   requires org-level `package:create` (grantable on the org, unlike
-   `package:write`). `packageGetGitRemote` create mode mints a write remote for
-   the package it just created on that check alone; it grants nothing on other
-   packages. Plain repo create stays an org-level `package:create` check.
+   search `package:` entity detail. Search entity detail reports a denied
+   package with the same `Saved package not found for this user.` error as a
+   missing one, and an exact package identity query hides a package the caller
+   cannot see, so search does not confirm a package exists. `packageGet` keeps
+   its 403. Handlers that execute one call `authorize` with `package:execute` on
+   `packageResource`, and lists filter rows with `checkPermission`. Creating a
+   saved package goes through `authorizePackageCreate`: `packageSave` and
+   `packageGetGitRemote` when the package does not exist yet, `communityFork`,
+   and `repoPromoteToPackage`. It requires org-level `package:create` (grantable
+   on the org, unlike `package:write`). `packageGetGitRemote` create mode mints
+   a write remote for the package it just created on that check alone; it grants
+   nothing on other packages. Plain repo create stays an org-level
+   `package:create` check.
 
 ### Access compilation
 
@@ -347,7 +351,9 @@ const visible = packages.filter((pkg) =>
   permission on the resource. An execute-only grant still shows the package so
   it can be invoked; reading its source, skills, or entity detail needs
   `package:read` (`authorizePackageRead`, tested in
-  [search-detail-package-access.node.test.ts](../../../packages/worker/src/mcp/tools/search-detail-package-access.node.test.ts)).
+  [search-detail-package-access.node.test.ts](../../../packages/worker/src/mcp/tools/search-detail-package-access.node.test.ts)
+  and
+  [package-search-identity-grants.node.test.ts](../../../packages/worker/src/mcp/tools/package-search-identity-grants.node.test.ts)).
 - `runWithRequestPermissions` binds the compiled permissions for deep call sites
   that carry no caller context. Package import resolution reads them with
   `getRequestPermissions` and checks `package:execute` on each imported package.

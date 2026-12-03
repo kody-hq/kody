@@ -115,6 +115,20 @@ vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => {
 		computeEffectivePermissions: (
 			...args: Parameters<typeof Authorize.computeEffectivePermissions>
 		) => mockModule.computeEffectivePermissions(...args),
+		// Decides on the mocked grants; real grants are covered in
+		// search-detail-package-access.node.test.ts.
+		authorizePackageRead: async (
+			...[ctx, pkg]: Parameters<typeof Authorize.authorizePackageRead>
+		) => {
+			const access = await mockModule.computeEffectivePermissions(ctx)
+			if (!access) return
+			const decision = actual.checkPermission(
+				access,
+				'package:read',
+				actual.packageResource(pkg),
+			)
+			if (!decision.allowed) throw decision.error
+		},
 	}
 })
 
@@ -147,12 +161,6 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 	listSavedPackagesWithCommunityProvenanceByUserId: (
 		...args: Parameters<typeof PackageRepo.listSavedPackagesByUserId>
 	) => mockModule.listSavedPackagesByUserId(...args),
-}))
-
-// Package grant decisions are covered in search-detail-package-access.node.test.ts.
-vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
-	...(await importOriginal<Record<string, unknown>>()),
-	authorizePackageRead: async () => {},
 }))
 
 vi.mock('#worker/package-registry/source.ts', () => ({
