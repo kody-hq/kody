@@ -829,27 +829,33 @@ test('check failure leaves D1 untouched', async () => {
 	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 })
 
-test('a stamp staging failure does not advertise the new commit', async () => {
-	setupPublish()
-	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
-	mockModule.runRepoChecks.mockResolvedValue(passingChecks)
-	let appPublisher: string | null = 'existing-publisher'
-	mockModule.recordPackageAppPublisherUnknown.mockImplementation(async () => {
-		appPublisher = null
-		return true
-	})
-	mockModule.storePublishedCredentialStamp.mockRejectedValueOnce(
-		new Error('stamp staging failed'),
-	)
+test.each([null, 'new-publisher'])(
+	'a stamp staging failure preserves the live commit and publisher (requester: %s)',
+	async (requestedByUserId) => {
+		setupPublish()
+		mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
+		mockModule.runRepoChecks.mockResolvedValue(passingChecks)
+		let appPublisher: string | null = 'existing-publisher'
+		mockModule.recordPackageAppPublisherUnknown.mockImplementation(async () => {
+			appPublisher = null
+			return true
+		})
+		mockModule.storePublishedCredentialStamp.mockRejectedValueOnce(
+			new Error('stamp staging failed'),
+		)
 
-	await expect(
-		publish({ env: kvEnv, requestedByUserId: null }),
-	).rejects.toThrow('stamp staging failed')
-	expect(appPublisher).toBe('existing-publisher')
-	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
-	expect(mockModule.recordPackageAppPublisherUnknown).not.toHaveBeenCalled()
-	expect(mockModule.refreshSavedPackageProjection).not.toHaveBeenCalled()
-})
+		await expect(publish({ env: kvEnv, requestedByUserId })).rejects.toThrow(
+			'stamp staging failed',
+		)
+		expect(appPublisher).toBe('existing-publisher')
+		expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
+		expect(mockModule.resolvePackageAppPublishingPerson).not.toHaveBeenCalled()
+		expect(mockModule.recordPackageAppPublisher).not.toHaveBeenCalled()
+		expect(mockModule.recordPackageAppPublisherUnknown).not.toHaveBeenCalled()
+		expect(mockModule.refreshSavedPackageProjection).not.toHaveBeenCalled()
+		expect(mockModule.deletePublishedSourceSnapshot).not.toHaveBeenCalled()
+	},
+)
 
 test('publishFromExternalRef fails when projection refresh fails after commit', async () => {
 	setupPublish()

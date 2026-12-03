@@ -524,6 +524,10 @@ export function createLocalKodyUpstream(input: {
 				'-c',
 				'filter.lfs.required=false',
 			]
+			const noHooksArgs = [
+				'-c',
+				`core.hooksPath=${join(stageDir, '.git', 'kody-no-hooks')}`,
+			]
 			await runLocalSyncGit(stageDir, ['init', '-q', '-b', 'main'])
 			// Every file in stageDir was already selected by collectPackageCheckFiles
 			// (which includes tracked files matching .gitignore), so force-add all of
@@ -536,14 +540,13 @@ export function createLocalKodyUpstream(input: {
 			])
 			await runLocalSyncGit(stageDir, [
 				...noLfsFilterArgs,
+				...noHooksArgs,
 				'-c',
 				'user.name=kody dev',
 				'-c',
 				'user.email=dev@kody.localhost',
 				'-c',
 				'commit.gpgsign=false',
-				'-c',
-				`core.hooksPath=${join(stageDir, '.git', 'kody-no-hooks')}`,
 				'commit',
 				'-q',
 				'-m',
@@ -552,6 +555,7 @@ export function createLocalKodyUpstream(input: {
 			await runLocalSyncGit(
 				stageDir,
 				[
+					...noHooksArgs,
 					'-c',
 					'credential.helper=',
 					'push',

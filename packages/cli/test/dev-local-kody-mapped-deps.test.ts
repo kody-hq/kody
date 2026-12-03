@@ -296,6 +296,9 @@ test('local Kody sync omits kody.app.assets from the saved manifest when the dir
 		await writeFile(join(hooks, 'pre-commit'), '#!/bin/sh\nexit 1\n', {
 			mode: 0o755,
 		})
+		await writeFile(join(hooks, 'pre-push'), '#!/bin/sh\nexit 1\n', {
+			mode: 0o755,
+		})
 		for (const [key, value] of [
 			['commit.gpgsign', 'true'],
 			['gpg.program', join(scratch, 'missing-gpg')],

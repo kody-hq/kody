@@ -139,15 +139,17 @@ export async function finalizePublishedEntitySource(
 		})
 		wrotePublishedSnapshot = written
 	}
-	let stamped = false
+	const stamped =
+		wrotePublishedSnapshot && input.source.entity_kind === 'package'
+			? (
+					await work.storeCredentialStamp({
+						source: input.source,
+						publishedCommit: input.publishedCommit,
+					})
+				).stamped
+			: false
+	await preparePublishedAppPublisher(input, work, attempt)
 	try {
-		if (wrotePublishedSnapshot && input.source.entity_kind === 'package') {
-			;({ stamped } = await work.storeCredentialStamp({
-				source: input.source,
-				publishedCommit: input.publishedCommit,
-			}))
-		}
-		await preparePublishedAppPublisher(input, work, attempt)
 		const moved = await moveEntitySourcePublishedCommit(input.env.APP_DB, {
 			id: input.source.id,
 			userId: input.source.user_id,
