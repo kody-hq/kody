@@ -1,12 +1,16 @@
 import { beforeEach, expect, test, vi } from 'vitest'
-import { publishOffloadLimits } from './policy.ts'
+import {
+	publishOffloadLimits,
+	uploadedBuildPersistBatchBytes,
+} from './policy.ts'
+import { publishBuilderVersion } from './types.ts'
 
 const commit = 'c'.repeat(40)
 const chunkSha = 'd'.repeat(64)
 const finished = vi.fn(async (_input: unknown) => {})
 function documentWith(target: Record<string, unknown>) {
 	return {
-		builderVersion: 2,
+		builderVersion: publishBuilderVersion,
 		commit,
 		files: [],
 		targets: [target],
@@ -170,7 +174,12 @@ test('a chunk larger than its module size stops the read at that chunk', async (
 })
 
 test('a sealed document with a malformed files entry rejects the build instead of throwing', async () => {
-	state.document = { builderVersion: 2, commit, files: [null], targets: [] }
+	state.document = {
+		builderVersion: publishBuilderVersion,
+		commit,
+		files: [null],
+		targets: [],
+	}
 	await expect(persist({ get: async () => null })).resolves.toEqual({
 		ok: false,
 		message: expect.stringMatching(
@@ -214,60 +223,71 @@ test('an uploaded Wasm module from an org without WebAssembly support rejects th
 	})
 })
 
-test('one batch reads and stores only its own targets and leaves the build sealed', async () => {
-	const { createHash } = await import('node:crypto')
-	const { linkUploadedPackageImports } = await import('./link-dependencies.ts')
-	vi.mocked(linkUploadedPackageImports).mockImplementation(async (input) => ({
-		modules: input.modules,
-		publishedArtifactDependencies: [],
-	}))
-	const tagged = new TextEncoder().encode('json\0{}')
-	const sha = createHash('sha256').update(tagged).digest('hex')
-	const uploaded = {
-		...jsonModuleTarget,
-		kind: 'module',
-		bundleKind: 'module',
-		modules: {
-			'data.json': { sha256: sha, size: tagged.byteLength, chunks: [sha] },
-		},
-	}
-	// The whole build has 120 targets; this invocation is one batch of 8.
-	state.document = {
-		builderVersion: 2,
-		commit,
-		files: [],
-		targets: Array.from({ length: 120 }, () => uploaded),
-	}
-	const batch = Array.from({ length: 8 }, (_, index) => ({
-		kind: 'module',
-		bundleKind: 'module',
-		artifactName: `./export-${index}`,
-		entryPoint: `src/export-${index}.ts`,
-	}))
-	let reads = 0
-	persistTargets.mockClear()
-	const result = await persistUploadedPublishBuildTargets({
-		env: {
-			APP_DB: {},
-			REPO_SESSION_BLOBS: {
-				get: async () => {
-					reads += 1
-					return { arrayBuffer: async () => tagged.slice().buffer }
-				},
+test.each([false, true])(
+	'one batch reads and stores only its own targets and leaves the build sealed (linked overflow: %s)',
+	async (linkedOverflow) => {
+		const { createHash } = await import('node:crypto')
+		const { linkUploadedPackageImports } =
+			await import('./link-dependencies.ts')
+		vi.mocked(linkUploadedPackageImports).mockImplementation(async (input) => ({
+			modules: input.modules,
+			publishedArtifactDependencies: [],
+			linkedBytes: linkedOverflow ? uploadedBuildPersistBatchBytes / 2 : 0,
+		}))
+		const tagged = new TextEncoder().encode('json\0{}')
+		const sha = createHash('sha256').update(tagged).digest('hex')
+		const uploaded = {
+			...jsonModuleTarget,
+			kind: 'module',
+			bundleKind: 'module',
+			modules: {
+				'data.json': { sha256: sha, size: tagged.byteLength, chunks: [sha] },
 			},
-		} as never,
-		buildId: 'pb_1',
-		baseUrl: 'https://kody.test',
-		userId: 'user_1',
-		source: { id: 'src_1' } as never,
-		savedPackage: { id: 'pkg_1' } as never,
-		publishedCommit: commit,
-		sourceFiles: {},
-		targets: batch as never,
-	})
-	expect(result).toEqual({ ok: true, results: [] })
-	expect(reads).toBe(batch.length)
-	expect(persistTargets).toHaveBeenCalledTimes(1)
-	expect(persistTargets.mock.calls[0]?.[0].targets).toEqual(batch)
-	expect(finished).not.toHaveBeenCalled()
-})
+		}
+		// The whole build has 120 targets; this invocation is one batch of 8.
+		state.document = {
+			builderVersion: publishBuilderVersion,
+			commit,
+			files: [],
+			targets: Array.from({ length: 120 }, () => uploaded),
+		}
+		const batch = Array.from({ length: 8 }, (_, index) => ({
+			kind: 'module',
+			bundleKind: 'module',
+			artifactName: `./export-${index}`,
+			entryPoint: `src/export-${index}.ts`,
+		}))
+		let reads = 0
+		persistTargets.mockClear()
+		const result = await persistUploadedPublishBuildTargets({
+			env: {
+				APP_DB: {},
+				REPO_SESSION_BLOBS: {
+					get: async () => {
+						reads += 1
+						return { arrayBuffer: async () => tagged.slice().buffer }
+					},
+				},
+			} as never,
+			buildId: 'pb_1',
+			baseUrl: 'https://kody.test',
+			userId: 'user_1',
+			source: { id: 'src_1' } as never,
+			savedPackage: { id: 'pkg_1' } as never,
+			publishedCommit: commit,
+			sourceFiles: {},
+			targets: batch as never,
+		})
+		if (linkedOverflow) {
+			expect(result).toEqual({ ok: false, retrySmallerBatch: true })
+			expect(reads).toBe(2)
+			expect(persistTargets).not.toHaveBeenCalled()
+		} else {
+			expect(result).toEqual({ ok: true, results: [] })
+			expect(reads).toBe(batch.length)
+			expect(persistTargets).toHaveBeenCalledTimes(1)
+			expect(persistTargets.mock.calls[0]?.[0].targets).toEqual(batch)
+		}
+		expect(finished).not.toHaveBeenCalled()
+	},
+)

@@ -75,7 +75,7 @@ export async function routePublishBuild(input: {
 	request: RequestContext
 	apiUrl: string
 	context: string | null
-	source: EcpPublishBuildSource
+	loadSource: () => Promise<EcpPublishBuildSource>
 	limits: { timeoutMs: number; memoryMb: number }
 	/** Ceiling for the whole routed run; sits past `limits.timeoutMs`. */
 	runDeadlineMs: number
@@ -144,7 +144,7 @@ export async function routePublishBuild(input: {
 					signal: input.signal
 						? AbortSignal.any([input.signal, signal])
 						: signal,
-					publishBuild: { source: input.source, limits: input.limits },
+					publishBuild: { loadSource: input.loadSource, limits: input.limits },
 				}),
 		)
 	})

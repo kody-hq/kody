@@ -9,15 +9,10 @@ import type {
 	AuthoredPackageJson,
 	PackageExportTarget,
 } from '#worker/package-registry/types.ts'
-import type { BundleArtifactKind } from './published-runtime-artifacts.ts'
+import type { PublishBuildArtifactTarget } from '@kody-internal/shared/execution-context-protocol/frames.ts'
 import { buildPackageSubscriptionArtifactName } from './subscription-artifacts.ts'
 
-export type PublishedPackageArtifactBuildTarget = {
-	kind: BundleArtifactKind
-	artifactName?: string | null
-	entryPoint: string
-	bundleKind: 'app' | 'app-client' | 'module' | 'importable-module'
-}
+export type PublishedPackageArtifactBuildTarget = PublishBuildArtifactTarget
 
 /**
  * Targets with the same key build the same bundle: an export's `module`

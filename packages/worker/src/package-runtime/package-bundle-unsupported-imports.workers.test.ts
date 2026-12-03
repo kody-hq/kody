@@ -3,6 +3,7 @@ import { expect, test } from 'vitest'
 import {
 	buildKodyAppBundle,
 	buildKodyAppClientBundle,
+	buildKodyImportableModuleBundle,
 	buildKodyModuleBundle,
 } from '#worker/package-runtime/module-graph.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
@@ -239,5 +240,42 @@ test(
 		expect(message).toContain(
 			'WebAssembly is only available through a published package',
 		)
+	},
+)
+
+test(
+	'a saved package import bundle fails on a relative import of a file the package does not contain',
+	{ timeout: 60_000 },
+	async () => {
+		silenceIncidentalRuntimeWarnings()
+		const importableBundle = (extra: Record<string, string>) =>
+			buildKodyImportableModuleBundle({
+				env,
+				baseUrl: 'https://kody.dev',
+				userId: 'user-relative-imports',
+				sourceFiles: {
+					'package.json': JSON.stringify({
+						name: '@kody/dangling-import',
+						exports: { './greet': './greet.js' },
+						kody: { id: 'dangling-import', description: 'Dangling import' },
+					}),
+					'greet.js':
+						"import { greet } from './helper.js'\nexport default async function run() { return greet() }\n",
+					...extra,
+				},
+				entryPoint: 'greet.js',
+			})
+		const message = await importableBundle({}).then(
+			() => null,
+			(error: unknown) =>
+				error instanceof Error ? error.message : String(error),
+		)
+		expect(message).toContain(
+			'Cannot resolve "./helper.js" imported from "greet.js": no file at that path is in the package. Add the file or fix the import path.',
+		)
+		const bundle = await importableBundle({
+			'helper.js': "export function greet() { return 'hi' }\n",
+		})
+		expect(Object.keys(bundle.modules)).toContain(bundle.mainModule)
 	},
 )

@@ -71,10 +71,14 @@ function embeddedTypescriptLibMapSource(bundlerSource) {
 /**
  * Writes `publish-builder.js` and `publish-builder-wasm/` into `outDir`.
  */
-export async function buildPublishBuilder({ outDir }) {
+export async function buildPublishBuilder({
+	outDir,
+	write = true,
+	metafile = false,
+}) {
 	const builderWasmDir = path.join(outDir, 'publish-builder-wasm')
-	mkdirSync(builderWasmDir, { recursive: true })
-	await build({
+	if (write) mkdirSync(builderWasmDir, { recursive: true })
+	return await build({
 		entryPoints: {
 			'publish-builder': path.join(
 				workerDir,
@@ -82,6 +86,8 @@ export async function buildPublishBuilder({ outDir }) {
 			),
 		},
 		outdir: outDir,
+		write,
+		metafile,
 		bundle: true,
 		format: 'esm',
 		platform: 'browser',
@@ -99,7 +105,7 @@ export async function buildPublishBuilder({ outDir }) {
 									args.path,
 								)
 						const name = path.basename(file)
-						copyFileSync(file, path.join(builderWasmDir, name))
+						if (write) copyFileSync(file, path.join(builderWasmDir, name))
 						return { path: `./${name}`, external: true }
 					})
 				},

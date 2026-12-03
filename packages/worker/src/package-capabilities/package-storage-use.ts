@@ -210,6 +210,13 @@ export async function findPackageStorageMatchesInSource(
 	path: string,
 	source: string,
 ): Promise<Array<PackageStorageMatch>> {
+	if (
+		source.search(storageIdentifierPattern) === -1 &&
+		source.search(kodyBracketPattern) === -1 &&
+		source.search(storageBracketKeyPattern) === -1
+	) {
+		return []
+	}
 	const matches: Array<PackageStorageMatch> = []
 	const stringRanges = await collectStringTextRanges(source)
 

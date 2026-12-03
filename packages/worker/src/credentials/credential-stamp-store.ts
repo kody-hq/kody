@@ -4,7 +4,10 @@
  * is rebuilt on the next publish. A stored stamp is what turns on runtime
  * fail-closed for that package (issue #3836 phase 3).
  */
-import { resolveSecretProviderSlots } from './secret-provider-slots.ts'
+import {
+	resolveSecretProviderSlots,
+	type ResolvedSecretProviderSlots,
+} from './secret-provider-slots.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {
 	getEntitySourceById,
@@ -23,10 +26,12 @@ import {
 	isStoredCredentialStamp,
 	mergeCredentialStampIntoManifestFiles,
 	collectServerRuntimeModulePaths,
+	credentialScanWorkingFiles,
 	omitOversizedClientCredentialStampModules,
 	scanCredentialStamp,
 	type CredentialDepStamp,
 	type CredentialStamp,
+	type CredentialStampScan,
 } from './credential-stamp.ts'
 import { packageSourceFiles } from './credential-needs-closure.ts'
 
@@ -49,19 +54,28 @@ async function loadDependencyStamps(input: {
 	userId: string
 	packageName: string
 	files: Record<string, string>
+	dependencyNames?: Array<string>
 }): Promise<Array<CredentialDepStamp>> {
 	// Import collection AST-walks every file; drop oversized client modules
 	// the same way scanCredentialStamp does so fleet pin checks and publish
 	// do not DO-reset on multi-MB client bundles.
-	const files = omitOversizedClientCredentialStampModules(
-		input.files,
-		await collectServerRuntimeModulePaths(input.files),
-	)
+	const files =
+		input.dependencyNames == null
+			? omitOversizedClientCredentialStampModules(
+					await credentialScanWorkingFiles(input.files),
+					await collectServerRuntimeModulePaths(input.files),
+				)
+			: typeof input.files['package.json'] === 'string'
+				? { 'package.json': input.files['package.json'] }
+				: {}
 	const names = [
 		...new Set(
-			(await collectStaticKodyPackageImportsFromFiles(files))
-				.map((imported) => imported.packageName)
-				.filter((name) => name !== input.packageName),
+			[
+				...(input.dependencyNames ?? []),
+				...(await collectStaticKodyPackageImportsFromFiles(files)).map(
+					(imported) => imported.packageName,
+				),
+			].filter((name) => name !== input.packageName),
 		),
 	].sort()
 	const resolutions = await Promise.all(
@@ -130,8 +144,18 @@ export async function storePublishedCredentialStamp(input: {
 	source: EntitySourceRow
 	publishedCommit: string
 	files: Record<string, string>
+	scanInIsolation?: (input: {
+		sourceFiles: Record<string, string>
+		env: Env
+		userId: string
+		secretProviders: ResolvedSecretProviderSlots
+	}) => Promise<{
+		scan: CredentialStampScan
+		dependencyNames: Array<string>
+	} | null>
 }): Promise<{ stamp: CredentialStamp; files: Record<string, string> } | null> {
 	if (input.source.entity_kind !== 'package') return null
+	let scanningInIsolation = false
 	try {
 		const { files, manifestContent } = packageSourceFiles(input)
 		if (typeof manifestContent !== 'string') return null
@@ -139,19 +163,28 @@ export async function storePublishedCredentialStamp(input: {
 			content: manifestContent,
 			mode: 'published',
 		})
-		const scanned = await scanCredentialStamp(files, {
-			secretProviders: await resolveSecretProviderSlots({
-				env: input.env,
-				userId: input.source.user_id,
-				files,
-			}),
+		const secretProviders = await resolveSecretProviderSlots({
+			env: input.env,
+			userId: input.source.user_id,
+			files,
 		})
+		scanningInIsolation = input.scanInIsolation != null
+		const isolated = await input.scanInIsolation?.({
+			sourceFiles: files,
+			env: input.env,
+			userId: input.source.user_id,
+			secretProviders,
+		})
+		scanningInIsolation = false
+		const scanned =
+			isolated?.scan ?? (await scanCredentialStamp(files, { secretProviders }))
 		const merged = mergeCredentialStampIntoManifestFiles(files, scanned.keys)
 		const depStamps = await loadDependencyStamps({
 			env: input.env,
 			userId: input.source.user_id,
 			packageName: manifest.name,
 			files: merged.files,
+			dependencyNames: isolated?.dependencyNames,
 		})
 		const stamp = await buildCredentialStamp({
 			keys: scanned.keys,
@@ -165,6 +198,7 @@ export async function storePublishedCredentialStamp(input: {
 		})
 		return { stamp, files: merged.files }
 	} catch (error) {
+		if (scanningInIsolation) throw error
 		Sentry.captureException(error, {
 			tags: { scope: 'repo.publish.store-credential-stamp' },
 			extra: {

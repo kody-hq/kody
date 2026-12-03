@@ -2,6 +2,11 @@ import { expect, test, vi } from 'vitest'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { storePublishedCredentialStamp } from './credential-stamp-store.ts'
+import { scanPublishedCredentialStampInIsolation } from '#worker/repo/checks.ts'
+import {
+	runIsolatedCredentialPhase,
+	type IsolatedCheckPhaseRequest,
+} from '#worker/repo/isolated-check-phases.ts'
 
 const mockModule = vi.hoisted(() => ({
 	writePublishedCredentialStamp: vi.fn(async () => undefined),
@@ -114,3 +119,123 @@ test('storePublishedCredentialStamp skips non-package sources', async () => {
 	expect(result).toBeNull()
 	expect(mockModule.writePublishedCredentialStamp).not.toHaveBeenCalled()
 })
+
+test.each([false, true])(
+	'stores the same commit-bound stamp with isolated chunks (failed chunk: %s)',
+	async (failChunk) => {
+		const files = {
+			'package.json': JSON.stringify({
+				name: '@kody/demo',
+				exports: { '.': './index.ts' },
+				kody: {
+					id: 'demo',
+					description: 'Isolated stamp store test.',
+					app: { entry: './index.ts', assets: './assets' },
+				},
+			}),
+			'index.ts': [
+				"import { credential } from 'kody:runtime'",
+				"import { slot } from './names.ts'",
+				"import './assets/imported.js'",
+				'export default () => credential(slot)',
+			].join('\n'),
+			'names.ts': "export const slot = 'API_KEY'",
+			// Dependency pinning reads static imports even in files outside the
+			// credential module walk.
+			'extra.txt': "export { default } from 'kody:@kody/dep'",
+			'assets/unused.js':
+				"import { credential } from 'kody:runtime'; credential('UNUSED')",
+			'assets/imported.js':
+				"import { credential } from 'kody:runtime'; credential('IMPORTED')",
+			'assets/media.mp4': '\0'.repeat(5 * 1024 * 1024),
+			'data/media.mp4': 'import '.repeat(1024),
+			...Object.fromEntries(
+				Array.from({ length: 4 }, (_, i) => [
+					`generated-${i}.ts`,
+					'export default [\n' +
+						'({ key: 42, flag: true }),\n'.repeat(3000) +
+						']',
+				]),
+			),
+		}
+		const staging = new Map<string, string>()
+		const phases: Array<IsolatedCheckPhaseRequest['phase']> = []
+		const env = {
+			APP_DB: {},
+			BUNDLE_ARTIFACTS_KV: {
+				put: async (key: string, value: string) => {
+					expect(Buffer.byteLength(value)).toBeLessThan(25 * 1024 * 1024)
+					expect(Object.keys(JSON.parse(value).sourceFiles)).not.toContain(
+						'assets/unused.js',
+					)
+					expect(Object.keys(JSON.parse(value).sourceFiles)).not.toContain(
+						'assets/media.mp4',
+					)
+					expect(Object.keys(JSON.parse(value).sourceFiles)).not.toContain(
+						'data/media.mp4',
+					)
+					staging.set(key, value)
+				},
+				delete: async (key: string) => {
+					staging.delete(key)
+				},
+			},
+			REPO_SESSION: {
+				idFromName: (name: string) => name,
+				get: () => ({
+					async runIsolatedCheckPhase(request: IsolatedCheckPhaseRequest) {
+						phases.push(request.phase)
+						if (
+							request.phase === 'bundle-chunk' ||
+							request.phase === 'typecheck'
+						) {
+							throw new Error('Unexpected check phase')
+						}
+						if (failChunk && request.phase === 'credentials-chunk') {
+							return { ok: false, message: 'Stamp chunk failed' }
+						}
+						return await runIsolatedCredentialPhase(
+							request,
+							JSON.parse(staging.get(request.stagingKey)!).sourceFiles,
+						)
+					},
+				}),
+			},
+		} as unknown as Env
+		const input = {
+			env,
+			files,
+			source: packageSource(),
+			publishedCommit: 'commit-chunked',
+		}
+		const inline = failChunk ? null : await storePublishedCredentialStamp(input)
+		mockModule.writePublishedCredentialStamp.mockClear()
+		mockModule.resolveSavedPackageImport.mockClear()
+		const result = storePublishedCredentialStamp({
+			...input,
+			scanInIsolation: scanPublishedCredentialStampInIsolation,
+		})
+		if (failChunk) {
+			await expect(result).rejects.toThrow('Stamp chunk failed')
+			expect(mockModule.writePublishedCredentialStamp).not.toHaveBeenCalled()
+		} else {
+			expect(inline?.stamp.keys).toEqual(['API_KEY', 'IMPORTED'])
+			await expect(result).resolves.toEqual(inline)
+			expect(mockModule.resolveSavedPackageImport).toHaveBeenCalledWith(
+				expect.objectContaining({
+					specifier: { packageName: '@kody/dep', exportName: '.' },
+				}),
+			)
+			expect(mockModule.writePublishedCredentialStamp).toHaveBeenCalledWith(
+				expect.objectContaining({
+					publishedCommit: 'commit-chunked',
+					stamp: inline!.stamp,
+				}),
+			)
+		}
+		expect(
+			phases.filter((phase) => phase === 'credentials-chunk').length,
+		).toBeGreaterThan(1)
+		expect(staging.size).toBe(0)
+	},
+)

@@ -117,11 +117,12 @@ async function buildStagedTargets(input: {
 	const failures: Array<string> = []
 	let platformError: unknown = null
 	let built = 0
-	const totalChunks = chunkArtifactTargetsPerIsolate(targets).length
+	const chunks = chunkArtifactTargetsPerIsolate(targets)
+	const totalChunks = chunks.length
 	let doneChunks = 0
 	await input.onChunkDone?.({ done: 0, total: totalChunks })
 	await runIsolatedArtifactRebuildWaves({
-		targets,
+		chunks,
 		runChunk: (chunk) =>
 			input.runner.buildCheck({
 				stagingKey,

@@ -123,14 +123,12 @@ What Kody checks before it serves an uploaded build:
   bundles the same library, Kody still processes each copy; it does not extract
   shared code from finished bundles. Artifact size includes the transitive
   modules it carries.
-- Kody checks the manifest once, then stores the targets in batches of up to 8
-  distinct builds, each batch in its own isolate, so finalization cost per
-  isolate does not grow with the number of exports. The commit serves only after
-  every batch is stored. A retry of the same publish skips targets already
-  stored for that commit. If one batch still hits a limit, the error names that
-  batch's targets and their uploaded sizes. Making those exports smaller, or
-  importing fewer large `kody:@` exports from them, reduces that work; moving
-  the build again cannot.
+- Kody checks the manifest once, then stores the targets in batches, each in its
+  own isolate. Larger uploads start in smaller batches. If linked `kody:@`
+  modules push a batch over the budget or an isolate hits its compute limit,
+  Kody splits the batch and retries. The commit serves only after every batch is
+  stored. A retry of the same publish skips targets already stored for that
+  commit.
 - [Upload verification](../../packages/worker/src/publish-offload/verify.ts)
   rejects package-bound runtime calls for another package id and modules
   supplied at reserved linked-placeholder paths. It does not establish the
@@ -168,9 +166,22 @@ Running the off-cloud build command again creates a new build.
 
 ## Limits
 
+`kody dev --target mock` syncs the working tree over loopback Git, not
+`POST /v1/packages`. The 5 MiB JSON request limit still applies to direct calls
+to that API, but not to local dev. This does not change hosted publish limits.
+
+For hosted publish, the persisted credential stamp uses the same chunk planner
+and throwaway runners as the credential check for large source trees. The stamp
+still covers the same source and is bound to the published commit. A single
+large module is scanned in one runner and can still hit an isolate limit.
+
 Building off the worker avoids Kody's bundling limits, not the finalization or
-storage limits: source stays capped at 32 MiB and each built target at about 20
-MiB. Local and context build time is not metered by Kody.
+storage limits: source stays capped at 32 MiB and each uploaded target at about
+20 MiB. A single build is tried in its own isolate even when it exceeds the
+batching budget. Finalization can still fail if that build and its linked
+modules exceed the isolate's CPU or memory limit. The error identifies what Kody
+tried to store and lists uploaded sizes before linking. Local and context build
+time is not metered by Kody.
 
 ## Execution contexts
 

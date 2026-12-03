@@ -119,10 +119,6 @@ import {
 import { createRepoChecksError } from './repo-checks-failed-error.ts'
 import { confirmRemoteRefAtCommit } from './confirm-remote-ref.ts'
 import { readRemoteRefNotConfirmedError } from './remote-ref-not-confirmed-error.ts'
-import {
-	planCredentialTreeScan,
-	scanCredentialTreeChunkModules,
-} from './credential-pattern-check.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { pausedSessionMovedMessage } from '#worker/credentials/credential-needs-approval.ts'
 import {
@@ -139,6 +135,7 @@ import {
 } from './isolated-artifact-rebuild.ts'
 import {
 	isolatedCheckStagingKeyBelongsToUser,
+	runIsolatedCredentialPhase,
 	type IsolatedCheckPhaseOutcome,
 	type IsolatedCheckPhaseRequest,
 } from './isolated-check-phases.ts'
@@ -3288,30 +3285,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				targets: input.typecheckTargets,
 			})
 		}
-		if (input.phase === 'credentials-plan') {
-			return {
-				ok: true,
-				message: '',
-				credentialPlan: await planCredentialTreeScan(
-					sourceFiles,
-					input.maxChunkAstNodes,
-				),
-			}
-		}
-		if (input.phase === 'credentials-chunk') {
-			return {
-				ok: true,
-				message: '',
-				credentialChunkModules: await scanCredentialTreeChunkModules(
-					sourceFiles,
-					input.chunk,
-				),
-			}
-		}
-		const exhaustive: never = input
-		throw new Error(
-			`Unsupported isolated check phase: ${JSON.stringify(exhaustive)}`,
-		)
+		return await runIsolatedCredentialPhase(input, sourceFiles)
 	}
 
 	/**
@@ -3889,6 +3863,14 @@ class RepoSessionBase extends DurableObject<Env> {
 			targets: remaining,
 		})
 		if (!persisted.ok) {
+			if ('retrySmallerBatch' in persisted) {
+				return {
+					ok: false,
+					message: 'The linked build exceeds the persist batch budget.',
+					results,
+					retrySmallerBatch: true,
+				}
+			}
 			results.push(...failTargets(remaining, persisted.message, true))
 			return { ok: false, message: persisted.message, results }
 		}

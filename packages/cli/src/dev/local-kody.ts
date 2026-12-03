@@ -422,30 +422,42 @@ export function createLocalKodyUpstream(input: {
 	let watchPaths: ReadonlyArray<string> = []
 	// The same capability proxy `kody execute --local` uses, so each call runs
 	// the real capability handler on the local stack.
-	const call = async (operation: string, args: unknown) => {
-		const response = await fetchFn(
-			`${input.kody.origin}/v1/capability-proxy/call`,
-			{
-				method: 'POST',
-				headers: {
-					authorization: `Bearer ${input.kody.apiToken}`,
-					'content-type': 'application/json',
+	const call = async (operation: string, args: unknown): Promise<unknown> => {
+		for (let attempt = 0; ; attempt++) {
+			const response = await fetchFn(
+				`${input.kody.origin}/v1/capability-proxy/call`,
+				{
+					method: 'POST',
+					headers: {
+						authorization: `Bearer ${input.kody.apiToken}`,
+						'content-type': 'application/json',
+					},
+					body: JSON.stringify({ path: ['kody', operation], args: [args] }),
 				},
-				body: JSON.stringify({ path: ['kody', operation], args: [args] }),
-			},
-		)
-		const body = (await response.json().catch(() => null)) as {
-			result?: unknown
-			error?: { code?: string; message?: string }
-		} | null
-		if (!response.ok || !body || 'error' in body) {
-			throw new StructuredCliError({
-				code: 'dev_local_call_failed',
-				message: `Local Kody ${operation} failed (HTTP ${response.status}): ${body?.error?.message ?? 'no response body'}`,
-				target: 'mock',
-			})
+			)
+			const body = (await response.json().catch(() => null)) as {
+				result?: unknown
+				error?: { code?: string; message?: string }
+			} | null
+			// Wrangler can lose a poll response while the publish keeps running.
+			if (
+				operation === 'packageRunResult' &&
+				response.status === 500 &&
+				!body &&
+				attempt < 3
+			) {
+				await new Promise((resolveDelay) => setTimeout(resolveDelay, 250))
+				continue
+			}
+			if (!response.ok || !body || 'error' in body) {
+				throw new StructuredCliError({
+					code: 'dev_local_call_failed',
+					message: `Local Kody ${operation} failed (HTTP ${response.status}): ${body?.error?.message ?? 'no response body'}`,
+					target: 'mock',
+				})
+			}
+			return body.result
 		}
-		return body.result
 	}
 	const pauseJobs = async () => {
 		const listed = (await call('jobList', {})) as {
@@ -466,7 +478,7 @@ export function createLocalKodyUpstream(input: {
 			})
 		}
 	}
-	const saveViaGit = async (request: {
+	const save = async (request: {
 		name: string
 		root: string
 		files: Array<{ path: string; content: string }>
@@ -512,6 +524,10 @@ export function createLocalKodyUpstream(input: {
 				'-c',
 				'filter.lfs.required=false',
 			]
+			const noHooksArgs = [
+				'-c',
+				`core.hooksPath=${join(stageDir, '.git', 'kody-no-hooks')}`,
+			]
 			await runLocalSyncGit(stageDir, ['init', '-q', '-b', 'main'])
 			// Every file in stageDir was already selected by collectPackageCheckFiles
 			// (which includes tracked files matching .gitignore), so force-add all of
@@ -524,10 +540,13 @@ export function createLocalKodyUpstream(input: {
 			])
 			await runLocalSyncGit(stageDir, [
 				...noLfsFilterArgs,
+				...noHooksArgs,
 				'-c',
 				'user.name=kody dev',
 				'-c',
 				'user.email=dev@kody.localhost',
+				'-c',
+				'commit.gpgsign=false',
 				'commit',
 				'-q',
 				'-m',
@@ -536,6 +555,7 @@ export function createLocalKodyUpstream(input: {
 			await runLocalSyncGit(
 				stageDir,
 				[
+					...noHooksArgs,
 					'-c',
 					'credential.helper=',
 					'push',
@@ -597,38 +617,6 @@ export function createLocalKodyUpstream(input: {
 			)
 		}
 		return targetPackageId
-	}
-	const save = async (request: {
-		files: Array<{ path: string; content: string }>
-		packageId: string | undefined
-		what: string
-	}) => {
-		const response = await fetchFn(`${input.kody.origin}/v1/packages`, {
-			method: 'POST',
-			headers: {
-				authorization: `Bearer ${input.kody.apiToken}`,
-				'content-type': 'application/json',
-			},
-			// The local copy is owned by kody dev and mirrors the working tree, so
-			// replacing it on each build is the intent, not a destructive edit.
-			body: JSON.stringify({
-				...(request.packageId ? { package_id: request.packageId } : {}),
-				confirm_destructive_overwrite: true,
-				files: request.files,
-			}),
-		})
-		const body = (await response.json().catch(() => null)) as Record<
-			string,
-			unknown
-		> | null
-		if (!response.ok) {
-			throw new Error(
-				`Saving ${request.what} into local Kody failed (HTTP ${response.status}): ${JSON.stringify(body).slice(0, 500)}`,
-			)
-		}
-		const saved = (body?.package ?? body) as Record<string, unknown> | null
-		const id = saved?.package_id ?? saved?.id
-		return typeof id === 'string' ? id : null
 	}
 	return {
 		origin: input.kody.origin,
@@ -726,11 +714,9 @@ export function createLocalKodyUpstream(input: {
 				const wasmBinaryPaths = Object.keys(tree.binaryFiles)
 					.filter(isWasmFilePath)
 					.sort()
-				// `kody dev` serves kody.app.assets directly from disk; local Kody's
-				// /v1/packages accepts UTF-8 text files only. When the assets directory
-				// contains only binary files (e.g. MP4s/images), omit `kody.app.assets`
-				// from the manifest sent to local Kody so the text-only save accepts it
-				// while still rejecting a truly empty or invalid assets directory.
+				// `kody dev` serves assets directly from disk. Omit the assets
+				// declaration when the directory only contains binary files,
+				// while still rejecting a truly empty or invalid directory.
 				const normalizedAssets = normalizeAssetsDir(pkg.assetsDir)
 				const omitAssets =
 					normalizedAssets !== null &&
@@ -767,22 +753,15 @@ export function createLocalKodyUpstream(input: {
 				const what = isRoot
 					? 'the working tree'
 					: `mapped local dep ${pkg.name} (${pkg.root})`
-				const id =
-					wasmBinaryPaths.length > 0
-						? await saveViaGit({
-								name: pkg.name,
-								root: pkg.root,
-								files,
-								binaryPaths: wasmBinaryPaths,
-								packageId: savedIds.get(pkg.name),
-								what,
-							})
-						: await save({
-								files,
-								packageId: savedIds.get(pkg.name),
-								what,
-							})
-				if (id) savedIds.set(pkg.name, id)
+				const id = await save({
+					name: pkg.name,
+					root: pkg.root,
+					files,
+					binaryPaths: wasmBinaryPaths,
+					packageId: savedIds.get(pkg.name),
+					what,
+				})
+				savedIds.set(pkg.name, id)
 				savedHashes.set(pkg.name, hash)
 			}
 			packageId = savedIds.get(input.manifest.name) ?? packageId

@@ -1,6 +1,7 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import type { PublishBuildTypecheckTarget } from '@kody-internal/shared/execution-context-protocol/frames.ts'
 import {
 	findPackageWasmExternalProblems,
 	findPackageWasmProvenanceProblems,
@@ -82,10 +83,10 @@ import {
 } from './published-entrypoint-checks.ts'
 import {
 	createIsolatedCheckPhaseRunner,
+	IsolatedCredentialScanFailure,
 	isolatedBundleChunkConcurrency,
 	isolatedBundleChunkSize,
 	isolatedTypecheckChunkSize,
-	type IsolatedCheckPhaseOutcome,
 	type IsolatedCheckPhaseRunner,
 } from './isolated-check-phases.ts'
 import {
@@ -101,6 +102,7 @@ import {
 import { validateRequiredPackageDocs } from './required-package-docs.ts'
 import { validatePackageSkills } from '#worker/package-registry/package-skills.ts'
 import { listScannableModulePaths } from '#worker/credentials/module-placeholder-scan.ts'
+import { credentialScanWorkingFiles } from '#worker/credentials/credential-stamp.ts'
 import {
 	findFetchBodiesMissingSecretResolution,
 	formatFetchBodySecretResolutionWarning,
@@ -115,6 +117,7 @@ import {
 import { partitionSecretPlaceholderRequestPlacementHits } from '#worker/credentials/secret-placeholder-request-placement-allowance.ts'
 import {
 	buildCredentialPatternCheck,
+	scanPlannedCredentialStamp,
 	type CredentialPatternCheckResult,
 } from './credential-pattern-check.ts'
 import {
@@ -795,11 +798,7 @@ export type PackageBundleTarget = {
  * `module` entrypoints are `package.json#exports` modules, which may expose
  * only named exports.
  */
-export type PackageTypecheckTarget = {
-	path: string
-	kind: 'callable' | 'module'
-	emittedEventTopics: Array<string>
-}
+export type PackageTypecheckTarget = PublishBuildTypecheckTarget
 
 function buildBundleTargetKey(target: PackageBundleTarget) {
 	return `${target.path}:${target.bundleKind}`
@@ -848,7 +847,7 @@ function collectPackageBundleTargets(manifest: AuthoredPackageJson) {
 	return Array.from(targets.values()).sort(compareBundleTargets)
 }
 
-function collectPackageTypecheckTargets(manifest: AuthoredPackageJson) {
+export function collectPackageTypecheckTargets(manifest: AuthoredPackageJson) {
 	const targets = new Map<string, PackageTypecheckTarget>()
 	const emittedEventTopics = Object.keys(manifest.kody.emits ?? {})
 	const remember = (path: string, kind: PackageTypecheckTarget['kind']) => {
@@ -1097,8 +1096,9 @@ function isUnavailablePackageTypesDiagnostic(diagnostic: TypecheckDiagnostic) {
 async function collectReachableTypecheckSourceFiles(input: {
 	sourceFiles: Record<string, string>
 	targets: Array<PackageTypecheckTarget>
+	rootManifest?: AuthoredPackageJson
 }) {
-	const rootPackage = readRootPackage(input.sourceFiles)
+	const rootPackage = readRootPackage(input.sourceFiles, input.rootManifest)
 	const paths = new Set<string>()
 	const importNodesCache: ModuleImportNodesCache = new Map()
 	for (const target of input.targets) {
@@ -1430,19 +1430,20 @@ async function buildLintCheck(sourceFiles: Record<string, string>): Promise<{
  */
 export async function runPackageTypecheckForSourceTree(input: {
 	sourceFiles: Record<string, string>
-	manifest: AuthoredPackageJson
+	targets: Array<PackageTypecheckTarget>
+	rootManifest?: AuthoredPackageJson
 }) {
-	const packageTypecheckTargets = collectPackageTypecheckTargets(input.manifest)
 	const targets =
 		input.sourceFiles[repoChecksSyntheticTsconfigPath] == null
-			? packageTypecheckTargets.filter((target) => target.kind === 'callable')
-			: packageTypecheckTargets
+			? input.targets.filter((target) => target.kind === 'callable')
+			: input.targets
 	if (targets.length === 0) {
 		return { ok: true, message: 'No typecheck targets.' }
 	}
 	return await runPackageTypecheckLanguageService({
 		sourceFiles: input.sourceFiles,
 		targets,
+		rootManifest: input.rootManifest,
 	})
 }
 
@@ -1454,6 +1455,7 @@ export async function runPackageTypecheckForSourceTree(input: {
 export async function runPackageTypecheckLanguageService(input: {
 	sourceFiles: Record<string, string>
 	targets: Array<PackageTypecheckTarget>
+	rootManifest?: AuthoredPackageJson
 }): Promise<{ ok: boolean; message: string }> {
 	const { createFileSystemSnapshot } = await loadWorkerBundlerSnapshotTools()
 	const snapshot = await createFileSystemSnapshot(
@@ -1491,6 +1493,7 @@ export async function runPackageTypecheckLanguageService(input: {
 				: await collectReachableTypecheckSourceFiles({
 						sourceFiles: input.sourceFiles,
 						targets: input.targets,
+						rootManifest: input.rootManifest,
 					})
 		const diagnostics = getPackageTypecheckDiagnostics({
 			targets: input.targets,
@@ -1758,21 +1761,11 @@ function credentialScanPackageName(sourceFiles: Record<string, string>) {
 	}
 }
 
-/** An isolated credential scan phase that did not return its result. */
-class IsolatedCredentialScanFailure extends Error {
-	readonly outcome: IsolatedCheckPhaseOutcome
-
-	constructor(outcome: IsolatedCheckPhaseOutcome) {
-		super(outcome.message)
-		this.name = 'IsolatedCredentialScanFailure'
-		this.outcome = outcome
-	}
-}
-
 function isolatedCredentialTreeScanner(input: {
 	runner: IsolatedCheckPhaseRunner
 	stagingKey: string
 	userId: string
+	stampOnly?: boolean
 }): CredentialTreeModuleScanner {
 	const { runner, stagingKey, userId } = input
 	return {
@@ -1782,6 +1775,7 @@ function isolatedCredentialTreeScanner(input: {
 				stagingKey,
 				userId,
 				maxChunkAstNodes: isolatedCredentialScanChunkAstNodes,
+				...(input.stampOnly ? { stampOnly: true } : {}),
 			})
 			if (!outcome.credentialPlan) {
 				throw new IsolatedCredentialScanFailure(outcome)
@@ -1808,6 +1802,68 @@ function isolatedCredentialTreeScanner(input: {
 	}
 }
 
+export async function scanPublishedCredentialStampInIsolation(input: {
+	sourceFiles: Record<string, string>
+	env: Env
+	userId: string
+	secretProviders: ResolvedSecretProviderSlots
+}) {
+	const { sourceFiles, env, userId, secretProviders } = input
+	if (
+		credentialScanSourceBytes(sourceFiles) <
+		isolatedCredentialScanMinSourceBytes
+	) {
+		return null
+	}
+	const runner = createIsolatedCheckPhaseRunner(env)
+	if (!runner) return null
+	const stagingKey = await runner.stage({
+		userId,
+		sourceFiles: await credentialScanWorkingFiles(sourceFiles),
+	})
+	try {
+		const scanner = isolatedCredentialTreeScanner({
+			runner,
+			stagingKey,
+			userId,
+			stampOnly: true,
+		})
+		const plan = await scanner.plan()
+		if ('sizeLimitMessage' in plan || !plan.dependencyChunks) {
+			throw new Error(
+				'Isolated credential stamp scan did not return a stamp plan.',
+			)
+		}
+		const scan = await scanPlannedCredentialStamp({
+			manifest: sourceFiles['package.json'],
+			plan: plan.stamp,
+			scanner: {
+				chunks: async (requests) => (await scanner.modules(requests)).flat(),
+			},
+			secretProviders,
+		})
+		const dependencies = await mapPool(
+			plan.dependencyChunks.filter((paths) => paths.length > 0),
+			isolatedCredentialScanChunkConcurrency,
+			async (paths) => {
+				const outcome = await runner.run({
+					phase: 'credentials-stamp-imports',
+					stagingKey,
+					userId,
+					paths,
+				})
+				if (!outcome.credentialDependencyNames) {
+					throw new IsolatedCredentialScanFailure(outcome)
+				}
+				return outcome.credentialDependencyNames
+			},
+		)
+		return { scan, dependencyNames: dependencies.flat() }
+	} finally {
+		await runner.discard(stagingKey)
+	}
+}
+
 async function runCredentialPatternCheck(input: {
 	sourceFiles: Record<string, string>
 	env?: Env
@@ -1830,7 +1886,7 @@ async function runCredentialPatternCheck(input: {
 	}
 	const stagingKey = await runner.stage({
 		userId: input.userId,
-		sourceFiles: input.sourceFiles,
+		sourceFiles: await credentialScanWorkingFiles(input.sourceFiles),
 	})
 	// Only this cloud check fills and reads the cache, with results its own
 	// isolates produced. A module whose result is not held is walked again.

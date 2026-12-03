@@ -200,11 +200,12 @@ test('routePublishBuild rejects context-run caller only for named context or non
 		request: contextRunRequest,
 		apiUrl: 'https://kody.codes',
 		context: 'my-laptop',
-		source: {
-			kind: 'git',
-			repoUrl: 'https://example.com',
-			commit: 'abc',
-		} as never,
+		loadSource: async () =>
+			({
+				kind: 'git',
+				repoUrl: 'https://example.com',
+				commit: 'abc',
+			}) as never,
 		limits: { timeoutMs: 60_000, memoryMb: 512 },
 		runDeadlineMs: 70_000,
 		fallbackToCloud: true,
@@ -216,11 +217,12 @@ test('routePublishBuild rejects context-run caller only for named context or non
 		request: contextRunRequest,
 		apiUrl: 'https://kody.codes',
 		context: null,
-		source: {
-			kind: 'git',
-			repoUrl: 'https://example.com',
-			commit: 'abc',
-		} as never,
+		loadSource: async () =>
+			({
+				kind: 'git',
+				repoUrl: 'https://example.com',
+				commit: 'abc',
+			}) as never,
 		limits: { timeoutMs: 60_000, memoryMb: 512 },
 		runDeadlineMs: 70_000,
 		fallbackToCloud: false,
