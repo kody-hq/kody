@@ -243,7 +243,8 @@ a real description, use literal keys (`credential("SLOT")` /
 `createAuthenticatedFetch("SLOT")` / a legacy placeholder naming `SLOT`) or
 names built at run time that match a declared slot, and remove `|scope=package`
 / `|scope=session`, `packageSecrets.get`, vault placeholders, server `eval` /
-`new Function` / non-literal `import()`, and computed `credential()` keys.
+`new Function` / `Function(...)` (except the exact `Function("return this")()`
+lookup) / non-literal `import()`, and computed `credential()` keys.
 
 A secret or integration name built at run time (from an `account` or
 `secretName` parameter, for example) passes when hand-written slots cover it.
