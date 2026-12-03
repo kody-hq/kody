@@ -833,12 +833,21 @@ test('a stamp staging failure does not advertise the new commit', async () => {
 	setupPublish()
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
 	mockModule.runRepoChecks.mockResolvedValue(passingChecks)
+	let appPublisher: string | null = 'existing-publisher'
+	mockModule.recordPackageAppPublisherUnknown.mockImplementation(async () => {
+		appPublisher = null
+		return true
+	})
 	mockModule.storePublishedCredentialStamp.mockRejectedValueOnce(
 		new Error('stamp staging failed'),
 	)
 
-	await expect(publish({ env: kvEnv })).rejects.toThrow('stamp staging failed')
+	await expect(
+		publish({ env: kvEnv, requestedByUserId: null }),
+	).rejects.toThrow('stamp staging failed')
+	expect(appPublisher).toBe('existing-publisher')
 	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
+	expect(mockModule.recordPackageAppPublisherUnknown).not.toHaveBeenCalled()
 	expect(mockModule.refreshSavedPackageProjection).not.toHaveBeenCalled()
 })
 
