@@ -236,7 +236,7 @@ function phaseLabel(request: IsolatedCheckPhaseRequest) {
 			return 'Planning the credential stamp scan'
 		case 'credentials-chunk':
 			return request.chunk.visit.length === 1
-				? `The credential stamp scan of "${request.chunk.visit[0]!.path}"`
+				? `The credential stamp scan of the executable module "${request.chunk.visit[0]!.path}"`
 				: `The credential stamp scan of ${request.chunk.visit.length} module(s) starting at "${request.chunk.visit[0]?.path ?? ''}"`
 		case 'credentials-stamp-imports':
 			return 'Scanning package imports for credential stamp pins'
@@ -293,9 +293,14 @@ export function createIsolatedCheckPhaseRunner(
 				)
 			} catch (error) {
 				if (isDurableObjectResourceLimitResetError(error)) {
+					const splitAdvice =
+						request.phase === 'credentials-chunk' &&
+						request.chunk.visit.length === 1
+							? ' Split the server bundle into smaller modules (for example, enable code splitting for SSR chunks).'
+							: ''
 					return {
 						ok: false,
-						message: `${isolatedCheckRunnerLimitMessage(phaseLabel(request))} ${repoCheckStepResourceLimitAdvice(phaseStep(request))}`,
+						message: `${isolatedCheckRunnerLimitMessage(phaseLabel(request))}${splitAdvice} ${repoCheckStepResourceLimitAdvice(phaseStep(request))}`,
 					}
 				}
 				throw error
