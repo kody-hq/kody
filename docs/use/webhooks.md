@@ -742,8 +742,10 @@ For example, for Twilio form deliveries, save the auth token as a Key and use:
 }
 ```
 
-This mode does not sign or require a timestamp. If your sender supplies a stable
-delivery ID header, set `replay.deliveryIdHeader` to deduplicate its retries.
+This mode does not require a timestamp, and its HMAC covers no headers. A stable
+`replay.deliveryIdHeader` deduplicates provider retries and unchanged replays,
+not someone with a captured request and the ingress URL. Check provider-side
+event state if you need stronger replay guarantees.
 
 ### Standard Webhooks
 

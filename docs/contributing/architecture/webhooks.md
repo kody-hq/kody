@@ -57,9 +57,11 @@ value without changing the signed string. Handlers must validate expected field
 names and values. Ingress still requires the secret URL and a valid HMAC; the
 signing key is needed to create a new signature, not to reuse a captured one.
 
-Replay protection is **opt-in**: `body` and `url.form-sorted` do not bind a
-timestamp or delivery id, so a captured signed payload can be replayed until the
-URL secret is rotated.
+Replay protection is **opt-in**. Neither `body` nor `url.form-sorted` signs
+timestamp or delivery-ID headers. For `url.form-sorted`, delivery-ID
+deduplication stops provider retries and unchanged replays, not someone who has
+captured the request and knows the ingress URL. Handlers that need stronger
+guarantees should verify event state with the provider.
 
 `replay` fields:
 
