@@ -207,6 +207,34 @@ export function buildWebhookTimestampBodyPayload(input: {
 	return combined.buffer
 }
 
+export function buildWebhookUrlFormSortedPayload(input: {
+	url: string
+	body: Uint8Array
+}): ArrayBuffer {
+	// Escape non-ASCII bytes so percent decoding and UTF-8 decoding happen together.
+	const hex = '0123456789abcdef'
+	const form = new Uint8Array(input.body.length * 3 + 1)
+	// An empty first pair keeps a literal leading '?' in the first field name.
+	form[0] = 0x26
+	let length = 1
+	for (const byte of input.body) {
+		if (byte < 0x80) {
+			form[length++] = byte
+		} else {
+			form[length++] = 0x25
+			form[length++] = hex.charCodeAt(byte >> 4)
+			form[length++] = hex.charCodeAt(byte & 0xf)
+		}
+	}
+	const params = new URLSearchParams(
+		new TextDecoder().decode(form.subarray(0, length)),
+	)
+	params.sort()
+	const parts = [input.url]
+	for (const [name, value] of params) parts.push(name, value)
+	return new TextEncoder().encode(parts.join('')).buffer
+}
+
 export async function buildWebhookDeliveryIdempotencyKey(input: {
 	userId: string
 	packageId: string

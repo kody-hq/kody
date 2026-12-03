@@ -4,6 +4,7 @@ import { expect, test } from 'vitest'
 import {
 	buildWebhookDeliveryIdempotencyKey,
 	buildWebhookTimestampBodyPayload,
+	buildWebhookUrlFormSortedPayload,
 	computeWebhookHmacSignature,
 	generateWebhookUrlSecret,
 	hashWebhookUrlSecret,
@@ -15,6 +16,19 @@ import {
 	verifyWebhookHmacSignature,
 	webhookUrlSecretMatches,
 } from './crypto.ts'
+
+test('form-sorted payload percent-decodes raw bytes before decoding UTF-8', () => {
+	const encoder = new TextEncoder()
+	const body = new Uint8Array([
+		...encoder.encode('?first='),
+		0xc3,
+		...encoder.encode('%A9&%F0%90%80%80=astral&%EE%80%80=bmp&a=%ZZ'),
+	])
+	const url = 'https://public.example/path?query=%2F'
+	expect(
+		new TextDecoder().decode(buildWebhookUrlFormSortedPayload({ url, body })),
+	).toBe(`${url}?firstéa%ZZ𐀀astral\uE000bmp`)
+})
 
 test('Standard Webhooks verifies the raw key and binds the ID, timestamp, and unmodified body', async () => {
 	const key = Buffer.from(Array.from({ length: 32 }, (_, index) => 255 - index))

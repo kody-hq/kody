@@ -5,6 +5,7 @@ import type { SecretSearchRow } from '#mcp/secrets/types.ts'
 import type {
 	AuthoredPackageJson,
 	SavedPackageRecord,
+	WebhookSignedPayload,
 } from '#worker/package-registry/types.ts'
 
 export const searchEntityRefTypes = [
@@ -441,7 +442,7 @@ export type SearchEntityDetailStructured =
 					toleranceSeconds?: number
 					deliveryIdHeader?: string
 				} | null
-				signedPayload: 'body' | 'timestamp.body' | null
+				signedPayload: WebhookSignedPayload | null
 			}>
 			readmeIntent: {
 				path: string

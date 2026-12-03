@@ -533,7 +533,11 @@ export type PackageSubscriptionDefinition = z.infer<
 /** RFC 9110 token characters for HTTP field names. */
 const httpFieldNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
-export const webhookSignedPayloadValues = ['body', 'timestamp.body'] as const
+export const webhookSignedPayloadValues = [
+	'body',
+	'timestamp.body',
+	'url.form-sorted',
+] as const
 export type WebhookSignedPayload = (typeof webhookSignedPayloadValues)[number]
 
 export const webhookTimestampFormatValues = [
@@ -858,6 +862,19 @@ export const packageWebhookDefinitionSchema = z
 	})
 	.superRefine((webhook, ctx) => {
 		const verification = webhook.verification
+		if (
+			webhook.inputMode === 'params' &&
+			(verification?.type === 'hmac-sha256' ||
+				verification?.type === 'hmac-sha1') &&
+			verification.signedPayload === 'url.form-sorted'
+		) {
+			ctx.addIssue({
+				code: 'custom',
+				path: ['inputMode'],
+				message:
+					'Form-signed webhooks receive the request; inputMode "params" requires a JSON body.',
+			})
+		}
 		if (
 			(verification?.type === 'hmac-sha256' ||
 				verification?.type === 'hmac-sha1') &&

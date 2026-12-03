@@ -84,9 +84,10 @@ Rules:
   named secret first, on the same URL; a signing secret Kody stored on the
   endpoint earlier (generated, or copied at mint) is still accepted as a
   fallback. Never put an inline secret value in the manifest.
-- `verification.signedPayload` is `'body'` (default) or `'timestamp.body'`. Use
-  `'timestamp.body'` when the provider HMAC covers
-  `` `${timestamp}.${rawBody}` ``.
+- `verification.signedPayload` is `'body'` (default), `'timestamp.body'`, or
+  `'url.form-sorted'`. Use `'timestamp.body'` when the provider HMAC covers
+  `` `${timestamp}.${rawBody}` ``, or `'url.form-sorted'` for a signature over
+  [the delivery URL and sorted form fields](#url-and-sorted-form-fields).
 - `challenge` is optional. When set, the platform answers the provider's
   ownership quiz on the **same minted URL** (GET CRC / hub challenge, or Slack
   `url_verification` POST) without invoking your export. See
@@ -592,17 +593,18 @@ then copy the JSON from its section. Omit `secretName` where the table says so:
 mint then stores a package-owned signing secret on the URL record, and
 `webhookUrlApply` can hand it to the sender as `{{webhookSecret}}`.
 
-| Sender                               | `verification`                                                                                                                       | Secret                                       |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------- |
-| Stripe                               | `hmac-sha256`, header `Stripe-Signature`, `hex`, `signedPayload: "timestamp.body"`, plus `replay` (see [Stripe](#stripe))            | `secretName` (Stripe's signing secret)       |
-| GitHub                               | `hmac-sha256`, header `x-hub-signature-256`, `hex`, prefix `sha256=`                                                                 | Omit `secretName`; apply `{{webhookSecret}}` |
-| Sentry Integration Platform webhook  | `hmac-sha256`, header `sentry-hook-signature`, `hex`                                                                                 | `secretName` (Sentry's client secret)        |
-| X Account Activity                   | `hmac-sha256`, header `X-Twitter-Webhooks-Signature`, `base64`, prefix `sha256=`                                                     | `secretName` (consumer secret)               |
-| Bitbucket Cloud                      | `hmac-sha256`, header `X-Hub-Signature`, `hex`, prefix `sha256=` (see [Bitbucket Cloud](#bitbucket-cloud))                           | Omit `secretName`; apply `{{webhookSecret}}` |
-| Your own caller (script, server, CI) | `hmac-sha256`, header `x-kody-signature`, `hex`, prefix `sha256=` (see [Your own caller](#your-own-caller))                          | Omit `secretName`; apply `{{webhookSecret}}` |
-| Google Pub/Sub push (OIDC token)     | `oidc-jwt`, Google issuer and JWKS URL, your audience, push service account `email` (see [Google Pub/Sub push](#google-pubsub-push)) | None: the issuer's public keys               |
-| Any OIDC JWT sender                  | `oidc-jwt` with `issuer`, `jwksUrl`, `audience`, optional `email` (see [OIDC JWT senders](#oidc-jwt-senders-oidc-jwt))               | None: the issuer's public keys               |
-| A sender that cannot sign            | `{ "type": "url-secret" }` (see [Senders that cannot sign](#senders-that-cannot-sign-url-secret))                                    | The URL itself                               |
+| Sender                               | `verification`                                                                                                                           | Secret                                       |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| Stripe                               | `hmac-sha256`, header `Stripe-Signature`, `hex`, `signedPayload: "timestamp.body"`, plus `replay` (see [Stripe](#stripe))                | `secretName` (Stripe's signing secret)       |
+| Twilio (form deliveries)             | `hmac-sha1`, header `X-Twilio-Signature`, `base64`, `signedPayload: "url.form-sorted"` (see [form signing](#url-and-sorted-form-fields)) | `secretName` (Twilio auth token)             |
+| GitHub                               | `hmac-sha256`, header `x-hub-signature-256`, `hex`, prefix `sha256=`                                                                     | Omit `secretName`; apply `{{webhookSecret}}` |
+| Sentry Integration Platform webhook  | `hmac-sha256`, header `sentry-hook-signature`, `hex`                                                                                     | `secretName` (Sentry's client secret)        |
+| X Account Activity                   | `hmac-sha256`, header `X-Twitter-Webhooks-Signature`, `base64`, prefix `sha256=`                                                         | `secretName` (consumer secret)               |
+| Bitbucket Cloud                      | `hmac-sha256`, header `X-Hub-Signature`, `hex`, prefix `sha256=` (see [Bitbucket Cloud](#bitbucket-cloud))                               | Omit `secretName`; apply `{{webhookSecret}}` |
+| Your own caller (script, server, CI) | `hmac-sha256`, header `x-kody-signature`, `hex`, prefix `sha256=` (see [Your own caller](#your-own-caller))                              | Omit `secretName`; apply `{{webhookSecret}}` |
+| Google Pub/Sub push (OIDC token)     | `oidc-jwt`, Google issuer and JWKS URL, your audience, push service account `email` (see [Google Pub/Sub push](#google-pubsub-push))     | None: the issuer's public keys               |
+| Any OIDC JWT sender                  | `oidc-jwt` with `issuer`, `jwksUrl`, `audience`, optional `email` (see [OIDC JWT senders](#oidc-jwt-senders-oidc-jwt))                   | None: the issuer's public keys               |
+| A sender that cannot sign            | `{ "type": "url-secret" }` (see [Senders that cannot sign](#senders-that-cannot-sign-url-secret))                                        | The URL itself                               |
 
 X Account Activity's `verification` block is on the
 [CRC example](#x-activity-crc-example-for-kentcdodds-x), next to its challenge.
@@ -615,8 +617,8 @@ also needs a relay):
   `verification` supports only HMAC. Discord also checks that an interactions
   endpoint rejects bad signatures, so point Discord at a bot or gateway that
   verifies them and forwards to the webhook, rather than at the minted URL.
-- **Slack Events.** Slack signs `v0:{timestamp}:{body}`; delivery verification
-  supports only `body` and `timestamp.body`.
+- **Slack Events.** Slack signs `v0:{timestamp}:{body}`; that payload format is
+  not supported for delivery verification.
 - **Telegram.** Bots send a static `X-Telegram-Bot-Api-Secret-Token` header, not
   an HMAC.
 - **Microsoft Graph** (`clientState`), **Azure DevOps service hooks** (basic
@@ -698,6 +700,65 @@ window:
 `stripe-signature` reads `t=<unix>` from the header. Deliveries whose timestamp
 is missing, unparseable, or older than `toleranceSeconds` (default 300) are
 rejected with the same generic 401 as a bad HMAC.
+
+### URL and sorted form fields
+
+`url.form-sorted` signs `request.url` verbatim as received by the Worker,
+including its scheme, host, non-default port, path, and query. URL parsing drops
+explicit default ports. Kody does not reconstruct the URL from `Forwarded` or
+`X-Forwarded-*`; proxies that rewrite the URL before it reaches the Worker are
+unsupported.
+
+The body must be `application/x-www-form-urlencoded` (parameters such as
+`charset=UTF-8` are allowed). Kody decodes the raw form bytes (including `+` as
+space and percent escapes), sorts decoded names by UTF-16 code-unit order, and
+appends each name followed by its value, with no separators. Repeated names are
+appended once per value, in the order those values arrived. An empty form signs
+just the URL. Other content types return 401 (`unsupported_content_type` in the
+delivery log). JSON verification using a `bodySHA256` query parameter is
+deferred. Form-signed webhooks receive the request; `inputMode: "params"` is not
+allowed because it requires a JSON body.
+
+The signature does not prove field boundaries. With no separators, someone who
+captures a signed delivery can shift characters between a field's name and value
+without changing the signed string. Validate expected field names and values in
+your handler. Keep the ingress URL and HMAC signing key secret: delivery still
+requires the secret URL and a valid HMAC, but a captured signature can be reused
+without knowing the signing key.
+
+For Twilio form deliveries with unique field names, save the auth token as a Key
+and use the configuration below. Twilio's signing helper sorts and deduplicates
+repeated values; Kody keeps them in received order, including duplicates.
+Signatures can therefore differ when a field name repeats.
+
+```json
+{
+	"name": "inbound",
+	"export": "./handle-form-webhook",
+	"verification": {
+		"type": "hmac-sha1",
+		"header": "X-Twilio-Signature",
+		"secretName": "twilioAuthToken",
+		"encoding": "base64",
+		"signedPayload": "url.form-sorted"
+	}
+}
+```
+
+This mode does not require a timestamp, and its HMAC covers no headers. When
+`replay.deliveryIdHeader` is configured, a missing or blank header is rejected
+with 401. A nonblank ID becomes an idempotency key scoped to the owner, package,
+and webhook, unless the caller supplies an `Idempotency-Key`, which takes
+precedence. Without `replay.deliveryIdHeader`, there is no provider-ID
+deduplication.
+
+A stable delivery ID deduplicates provider retries and unchanged replays, but
+does not stop someone with a captured request and the ingress URL from changing
+the ID. Check provider-side event state if you need stronger replay guarantees.
+See the
+[ingress header check](../../packages/worker/src/webhooks/http.ts#L746-L751),
+[key selection](../../packages/worker/src/webhooks/http.ts#L924-L958), and the
+[form delivery-ID-only deduplication test](../../packages/worker/src/webhooks/http.workers.test.ts#L1476-L1521).
 
 ### Standard Webhooks
 

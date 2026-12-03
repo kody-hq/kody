@@ -32,6 +32,7 @@ import {
 	type PackageAppAnonymousRealtimeMode,
 	type PackageExportTarget,
 	type PackageWebhookChallenge,
+	type WebhookSignedPayload,
 } from './types.ts'
 
 const packageManifestPath = 'package.json'
@@ -534,7 +535,7 @@ export type PackageWebhookHmacVerificationEntry = {
 	secretName?: string
 	encoding: 'hex' | 'base64'
 	prefix?: string
-	signedPayload?: 'body' | 'timestamp.body'
+	signedPayload?: WebhookSignedPayload
 	profile?: 'standard-webhooks'
 }
 

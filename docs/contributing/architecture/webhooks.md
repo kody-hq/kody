@@ -41,10 +41,31 @@ the normal URL-secret + optional HMAC path.
 
 HMAC `verification` signs the raw body by default (`signedPayload` omitted or
 `'body'`). Set `signedPayload` to `'timestamp.body'` when the provider HMAC
-covers `` `${timestamp}.${rawBody}` `` (Stripe). Replay protection is
-**opt-in**: body-only HMAC without `replay` does not bind a timestamp or
-delivery id, so a captured signed payload can be replayed until the URL secret
-is rotated.
+covers `` `${timestamp}.${rawBody}` `` (Stripe). `url.form-sorted` signs the
+Worker's `request.url` string without reserializing it or reading forwarded
+headers. URL parsing drops explicit default ports; proxies that rewrite the URL
+before the Worker are unsupported. This mode parses only
+`application/x-www-form-urlencoded` (parameters allowed) from the raw body bytes
+and appends each decoded name and value without separators after a stable
+`URLSearchParams.sort()` (UTF-16 code-unit order). Equal names retain received
+value order. Other content types return 401 with the logged reason
+`unsupported_content_type`. JSON/`bodySHA256` verification is deferred.
+
+Without separators, the signature does not authenticate field boundaries:
+someone with a captured delivery can shift characters between a field's name and
+value without changing the signed string. Handlers must validate expected field
+names and values. Ingress still requires the secret URL and a valid HMAC; the
+signing key is needed to create a new signature, not to reuse a captured one.
+
+Replay protection is **opt-in**. Neither `body` nor `url.form-sorted` signs
+timestamp or delivery-ID headers. For `url.form-sorted`, delivery-ID
+deduplication stops provider retries and unchanged replays, not someone who has
+captured the request and knows the ingress URL. Handlers that need stronger
+guarantees should verify event state with the provider. See the
+[ingress key selection](../../../packages/worker/src/webhooks/http.ts#L924-L958),
+[`buildWebhookDeliveryIdempotencyKey`](../../../packages/worker/src/webhooks/crypto.ts#L238-L247),
+and the
+[form delivery-ID-only deduplication test](../../../packages/worker/src/webhooks/http.workers.test.ts#L1476-L1521).
 
 `replay` fields:
 
