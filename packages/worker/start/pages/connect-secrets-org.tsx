@@ -22,7 +22,7 @@ import {
 } from './connect-oauth-org.tsx'
 
 /** The same approval link, reading and writing in `orgSlug`. */
-export function connectSecretsHrefForOrg(href: string, orgSlug: string) {
+function connectSecretsHrefForOrg(href: string, orgSlug: string) {
 	const url = new URL(href, 'https://kody.local')
 	url.searchParams.set('org', orgSlug)
 	return url.pathname + url.search
