@@ -373,3 +373,25 @@ test('back to credentials stays in the org the approval wrote', async () => {
 	)
 	expect(html).toContain('href="/@kody/-/credentials"')
 })
+
+test('the other-org link joins several approvable names the way approval links do', async () => {
+	const html = await renderOrgScoped(
+		'names=NX_TOKEN,OTHER_TOKEN,THIRD_TOKEN&hosts=nx-cache.example.com',
+		{
+			approval: null,
+			secrets: [],
+			approvalError: 'None of the listed secrets were found.',
+			approvalOrg: { slug: 'kent', fromLink: false },
+			approvalOtherOrgs: [
+				{
+					slug: 'kody',
+					displayName: 'Kody',
+					names: ['NX_TOKEN', 'OTHER_TOKEN'],
+				},
+			],
+		},
+	)
+	expect(html).toContain(
+		'href="/connect/secrets?hosts=nx-cache.example.com&amp;org=kody&amp;names=NX_TOKEN%2COTHER_TOKEN"',
+	)
+})

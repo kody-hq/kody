@@ -35,7 +35,9 @@ function connectSecretsHrefForOrg(
 	const url = new URL(href, 'https://kody.local')
 	url.searchParams.set('org', orgSlug)
 	url.searchParams.delete('name')
-	for (const name of names) url.searchParams.append('name', name)
+	url.searchParams.delete('names')
+	if (names.length === 1) url.searchParams.set('name', names[0]!)
+	else url.searchParams.set('names', names.join(','))
 	return url.pathname + url.search
 }
 
