@@ -1,4 +1,7 @@
 import { expect, test } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { posix } from 'node:path'
+import { collectCliBundleInputs } from './cli-bundle-inputs.ts'
 import {
 	cliBaselineVersion,
 	cliPathAffectsPublishedPackage,
@@ -6,6 +9,31 @@ import {
 	planCliRelease,
 	type ReleaseCommit,
 } from './cli-release-plan.ts'
+
+test('the release workflow watches the shipped CLI and publish builder inputs', async () => {
+	const workflow = readFileSync(
+		new URL('../.github/workflows/publish-cli.yml', import.meta.url),
+		'utf8',
+	)
+	const globs = [...workflow.matchAll(/^ {6}- '([^']+)'$/gm)].map(
+		([, glob]) => glob!,
+	)
+	const inputs = await collectCliBundleInputs()
+	const schema = 'packages/worker/src/package-registry/types.ts'
+	expect(inputs.has(schema)).toBe(true)
+	expect(
+		[...inputs].filter(
+			(path) => !globs.some((glob) => posix.matchesGlob(path, glob)),
+		),
+	).toEqual([])
+	expect(cliPathAffectsPublishedPackage(schema, inputs)).toBe(true)
+	expect(
+		cliPathAffectsPublishedPackage(
+			'packages/worker/src/index.node.test.ts',
+			inputs,
+		),
+	).toBe(false)
+})
 
 function commit(
 	partial: Partial<ReleaseCommit> & { subject: string },

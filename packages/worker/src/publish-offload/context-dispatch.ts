@@ -15,6 +15,8 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import { resolveArtifactSourceRepo } from '#worker/repo/artifacts.ts'
+import { readArtifactFileAtCommit } from '#worker/repo/artifact-file.ts'
+import { createPublishBuildPlan } from './build-plan.ts'
 import {
 	publishBuildCloneTokenTtlSeconds,
 	publishBuildContextRunDeadlineMs,
@@ -76,6 +78,7 @@ export async function dispatchContextPublishBuild(input: {
 	commit: string
 	sourceRoot: string
 	manifestPath: string
+	readManifest?: () => Promise<Uint8Array | null>
 	context: string | null
 	/** Follow the chain to Kody cloud instead of failing (default publish). */
 	fallbackToCloud?: boolean
@@ -109,18 +112,33 @@ export async function dispatchContextPublishBuild(input: {
 	}
 	if ('kind' in clone) return clone
 	const { info, token } = clone
+	const readManifest =
+		input.readManifest ??
+		(() =>
+			withDeadline(artifacts('artifacts.read_publish_manifest'), () =>
+				readArtifactFileAtCommit({
+					env: input.env,
+					repoId: input.repoId,
+					commit: input.commit,
+					filePath: input.manifestPath,
+				}),
+			))
+	let plan: ReturnType<typeof createPublishBuildPlan> | undefined
 	const routed = await routePublishBuild({
 		env: input.env,
 		request: input.request,
 		apiUrl: input.callerContext.baseUrl,
 		context: input.context,
-		source: {
+		loadSource: async () => ({
 			kind: 'publish-build',
 			buildId: input.buildId,
 			packageId: input.packageId,
 			packageName: input.packageName,
 			commit: input.commit,
 			builderVersion: publishBuilderVersion,
+			plan: await (plan ??= readManifest().then((bytes) =>
+				createPublishBuildPlan({ manifestPath: input.manifestPath, bytes }),
+			)),
 			sourceRoot: input.sourceRoot,
 			manifestPath: input.manifestPath,
 			clone: {
@@ -129,7 +147,7 @@ export async function dispatchContextPublishBuild(input: {
 				expiresAt: token.expiresAt,
 			},
 			upload: { path: input.uploadPath, ticket: input.ticket },
-		},
+		}),
 		limits: {
 			timeoutMs: publishOffloadLimits.contextTimeoutMs,
 			memoryMb: publishOffloadLimits.contextMemoryMb,

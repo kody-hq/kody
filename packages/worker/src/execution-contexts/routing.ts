@@ -514,7 +514,7 @@ export async function routeExecute(input: {
 	 * picks or params, and it gets the publish-build limits.
 	 */
 	publishBuild?: {
-		source: EcpPublishBuildSource
+		loadSource: () => Promise<EcpPublishBuildSource>
 		limits: { timeoutMs: number; memoryMb: number }
 	} | null
 	/**
@@ -724,6 +724,7 @@ export async function routeExecute(input: {
 			skip('invoke_not_supported')
 			continue
 		}
+		const publishSource = await input.publishBuild?.loadSource()
 		const now = Date.now()
 		const effectiveTimeoutMs =
 			input.publishBuild?.limits.timeoutMs ??
@@ -770,15 +771,11 @@ export async function routeExecute(input: {
 				orgId: input.request.orgId,
 				orgSlug: input.request.orgSlug,
 			},
-			source: input.publishBuild
-				? input.publishBuild.source
-				: {
-						kind: 'code',
-						code: input.code!,
-						sha256: await sha256Base64Url(
-							new TextEncoder().encode(input.code!),
-						),
-					},
+			source: publishSource ?? {
+				kind: 'code',
+				code: input.code!,
+				sha256: await sha256Base64Url(new TextEncoder().encode(input.code!)),
+			},
 			params: input.publishBuild ? {} : (input.params ?? {}),
 			...(input.conversationId ? { conversationId: input.conversationId } : {}),
 			...(input.responseLimit !== undefined
@@ -1063,7 +1060,7 @@ const contextReasonText: Record<string, string> = {
 	operator_left:
 		'operator_left: the person who runs this machine is no longer a member of this org',
 	publish_build_unsupported:
-		'publish_build_unsupported: publish builds need git, and its daemon did not report it (git missing, or a daemon too old to say); install git there and run `kody daemon update`, or publish with `--context cloud`',
+		'publish_build_unsupported: update the Kody CLI on this context with `kody daemon update` and make sure git is installed, or publish with `--context cloud`',
 }
 
 export function describeAttempts(attempts: ReadonlyArray<RoutingAttempt>) {

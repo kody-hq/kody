@@ -5,6 +5,11 @@ import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import {
+	publishBuilderVersion,
+	type EcpPublishBuildSource,
+	type PublishBuildPlan,
+} from '@kody-internal/shared/execution-context-protocol/frames.ts'
 
 const execFileAsync = promisify(execFile)
 
@@ -43,6 +48,7 @@ export type PublishBuilder = {
 		files: Array<{ path: string; base64: string }>
 		sourceRoot: string
 		manifestPath: string
+		plan?: PublishBuildPlan
 		rootPackageId: string
 		userId: string
 		baseUrl: string
@@ -52,9 +58,6 @@ export type PublishBuilder = {
 	}>
 	close(): Promise<void>
 }
-
-/** Matches the worker's `publishBuilderVersion`. */
-const cliPublishBuilderVersion = 2
 
 function sha256Hex(bytes: Uint8Array) {
 	return createHash('sha256').update(bytes).digest('hex')
@@ -306,7 +309,7 @@ async function startPublishBuilder(input: {
 		await rm(workDir, { recursive: true, force: true })
 	}
 	return {
-		publishBuilderVersion: cliPublishBuilderVersion,
+		publishBuilderVersion,
 		close,
 		async buildPublishTargets(input) {
 			return await postPublishBuilderRequest({
@@ -534,6 +537,7 @@ export async function runLocalPublishBuild(input: {
 	fetchFn?: typeof fetch
 	/** Skip the clean-tree check (context builds use a fresh clone). */
 	freshClone?: boolean
+	plan?: PublishBuildPlan
 	loadBuilder?: () => Promise<PublishBuilder>
 	log?: (line: string) => void
 }): Promise<LocalPublishBuildResult> {
@@ -554,6 +558,7 @@ export async function runLocalPublishBuild(input: {
 			})),
 			sourceRoot: input.ticket.sourceRoot ?? '/',
 			manifestPath: input.ticket.manifestPath ?? 'package.json',
+			...(input.plan ? { plan: input.plan } : {}),
 			rootPackageId: input.ticket.packageId,
 			userId: input.ticket.userId,
 			baseUrl: input.apiUrl,
@@ -655,20 +660,20 @@ export function contextCloneGitEnv(token: string) {
  * from the run request (never the operator's CLI login), build, upload.
  */
 export async function runContextPublishBuild(input: {
-	source: {
-		buildId: string
-		packageId: string
-		commit: string
-		sourceRoot?: string
-		manifestPath?: string
-		clone: { remote: string; token: string }
-		upload: { path: string; ticket: string }
-	}
+	source: EcpPublishBuildSource
 	userId: string
 	apiUrl: string
 	fetchFn?: typeof fetch
 	loadBuilder?: () => Promise<PublishBuilder>
 }) {
+	if (
+		input.source.builderVersion !== publishBuilderVersion ||
+		!input.source.plan
+	) {
+		throw new Error(
+			'Kody did not supply a supported server publish build plan. Update the Kody CLI on this context to the server-supported version.',
+		)
+	}
 	const dir = await mkdtemp(path.join(tmpdir(), 'kody-publish-build-'))
 	try {
 		await git(dir, ['init', '--quiet'])
@@ -688,6 +693,7 @@ export async function runContextPublishBuild(input: {
 		return await runLocalPublishBuild({
 			dir,
 			freshClone: true,
+			plan: input.source.plan,
 			apiUrl: input.apiUrl,
 			...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
 			...(input.loadBuilder ? { loadBuilder: input.loadBuilder } : {}),

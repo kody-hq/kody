@@ -1,12 +1,13 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 import { publishOffloadLimits } from './policy.ts'
+import { publishBuilderVersion } from './types.ts'
 
 const commit = 'c'.repeat(40)
 const chunkSha = 'd'.repeat(64)
 const finished = vi.fn(async (_input: unknown) => {})
 function documentWith(target: Record<string, unknown>) {
 	return {
-		builderVersion: 2,
+		builderVersion: publishBuilderVersion,
 		commit,
 		files: [],
 		targets: [target],
@@ -170,7 +171,12 @@ test('a chunk larger than its module size stops the read at that chunk', async (
 })
 
 test('a sealed document with a malformed files entry rejects the build instead of throwing', async () => {
-	state.document = { builderVersion: 2, commit, files: [null], targets: [] }
+	state.document = {
+		builderVersion: publishBuilderVersion,
+		commit,
+		files: [null],
+		targets: [],
+	}
 	await expect(persist({ get: async () => null })).resolves.toEqual({
 		ok: false,
 		message: expect.stringMatching(
@@ -233,7 +239,7 @@ test('one batch reads and stores only its own targets and leaves the build seale
 	}
 	// The whole build has 120 targets; this invocation is one batch of 8.
 	state.document = {
-		builderVersion: 2,
+		builderVersion: publishBuilderVersion,
 		commit,
 		files: [],
 		targets: Array.from({ length: 120 }, () => uploaded),

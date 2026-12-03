@@ -8,6 +8,7 @@ import {
 } from '@kody-internal/shared/backup-restore-safety.ts'
 import { publishBuildRetentionMs, publishOffloadLimits } from './policy.ts'
 import { sha256Hex } from './module-hashes.ts'
+import { publishBuilderVersion } from './types.ts'
 import {
 	authenticatePublishBuildTicket,
 	reservePublishBuildChunk,
@@ -45,7 +46,7 @@ test('seal and finish preserve their source restrictions including committed rew
 	const bucket = memoryBucket() as unknown as R2Bucket
 	const statuses = ['uploading', 'sealed', 'committed', 'rejected'] as const
 	const document = {
-		builderVersion: 2,
+		builderVersion: publishBuilderVersion,
 		commit: 'commit',
 		files: [],
 		targets: [],
@@ -169,7 +170,12 @@ test('a sealed document too large for a D1 import statement stays in R2', async 
 		size: index,
 		sha256: 'e'.repeat(64),
 	}))
-	const document = { builderVersion: 2, commit: 'commit', files, targets: [] }
+	const document = {
+		builderVersion: publishBuilderVersion,
+		commit: 'commit',
+		files,
+		targets: [],
+	}
 	expect(utf8ByteLength(JSON.stringify(document))).toBeGreaterThan(
 		d1ImportMaxStatementBytes,
 	)

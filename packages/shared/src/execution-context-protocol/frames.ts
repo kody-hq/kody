@@ -190,6 +190,28 @@ export type EcpRunSource =
 	| { kind: 'code'; code: string; sha256: string }
 	| EcpPublishBuildSource
 
+/** Version of the publish plan and sealed build document, separate from ECP. */
+export const publishBuilderVersion = 3
+
+export type PublishBuildArtifactTarget = {
+	kind: 'app' | 'app-client' | 'importable-module' | 'job' | 'module'
+	artifactName?: string | null
+	entryPoint: string
+	bundleKind: 'app' | 'app-client' | 'module' | 'importable-module'
+}
+
+export type PublishBuildTypecheckTarget = {
+	path: string
+	kind: 'callable' | 'module'
+	emittedEventTopics: Array<string>
+}
+
+export type PublishBuildPlan = {
+	manifestSha256: string
+	artifactTargets: Array<PublishBuildArtifactTarget>
+	typecheckTargets: Array<PublishBuildTypecheckTarget>
+}
+
 export type EcpPublishBuildSource = {
 	kind: 'publish-build'
 	buildId: string
@@ -197,6 +219,7 @@ export type EcpPublishBuildSource = {
 	packageName: string
 	commit: string
 	builderVersion: number
+	plan: PublishBuildPlan
 	/** Entity source root and manifest path; default `/` and `package.json`. */
 	sourceRoot?: string
 	manifestPath?: string
@@ -227,10 +250,9 @@ export const ecpRunStartAckFeature = 'run-start-ack'
  */
 export const ecpTypeScriptSourceFeature = 'typescript-source'
 /**
- * The daemon can take `publish-build` runs: it found `git`, which the builder
- * clones with. Kody routes publish builds only to contexts that advertise it.
+ * The daemon has git and can build from Kody's manifest plan.
  */
-export const ecpPublishBuildFeature = 'publish-build'
+export const ecpPublishBuildFeature = 'publish-build-server-plan'
 /**
  * The daemon's run store carries the package-bound runtime services a hosted
  * run store carries (`packageStorage`, `readOnlyPackageStorage`,

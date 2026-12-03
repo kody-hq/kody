@@ -1,6 +1,7 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import type { PublishBuildTypecheckTarget } from '@kody-internal/shared/execution-context-protocol/frames.ts'
 import {
 	findPackageWasmExternalProblems,
 	findPackageWasmProvenanceProblems,
@@ -795,11 +796,7 @@ export type PackageBundleTarget = {
  * `module` entrypoints are `package.json#exports` modules, which may expose
  * only named exports.
  */
-export type PackageTypecheckTarget = {
-	path: string
-	kind: 'callable' | 'module'
-	emittedEventTopics: Array<string>
-}
+export type PackageTypecheckTarget = PublishBuildTypecheckTarget
 
 function buildBundleTargetKey(target: PackageBundleTarget) {
 	return `${target.path}:${target.bundleKind}`
@@ -848,7 +845,7 @@ function collectPackageBundleTargets(manifest: AuthoredPackageJson) {
 	return Array.from(targets.values()).sort(compareBundleTargets)
 }
 
-function collectPackageTypecheckTargets(manifest: AuthoredPackageJson) {
+export function collectPackageTypecheckTargets(manifest: AuthoredPackageJson) {
 	const targets = new Map<string, PackageTypecheckTarget>()
 	const emittedEventTopics = Object.keys(manifest.kody.emits ?? {})
 	const remember = (path: string, kind: PackageTypecheckTarget['kind']) => {
@@ -1430,13 +1427,12 @@ async function buildLintCheck(sourceFiles: Record<string, string>): Promise<{
  */
 export async function runPackageTypecheckForSourceTree(input: {
 	sourceFiles: Record<string, string>
-	manifest: AuthoredPackageJson
+	targets: Array<PackageTypecheckTarget>
 }) {
-	const packageTypecheckTargets = collectPackageTypecheckTargets(input.manifest)
 	const targets =
 		input.sourceFiles[repoChecksSyntheticTsconfigPath] == null
-			? packageTypecheckTargets.filter((target) => target.kind === 'callable')
-			: packageTypecheckTargets
+			? input.targets.filter((target) => target.kind === 'callable')
+			: input.targets
 	if (targets.length === 0) {
 		return { ok: true, message: 'No typecheck targets.' }
 	}

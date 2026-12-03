@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { createPublishBuildPlan } from './build-plan.ts'
 import { sha256Hex, workerLoaderModuleBytes } from './module-hashes.ts'
 import { preparePublishBuildSourceTree } from './source-tree.ts'
 import type { PublishBuildTargetEntry } from './types.ts'
@@ -11,6 +12,64 @@ import {
 } from './verify.ts'
 
 const encoder = new TextEncoder()
+
+test('the server derives a context plan from the exact authored manifest bytes', async () => {
+	const manifest = {
+		name: '@probe/form-webhook',
+		version: '1.0.0',
+		exports: { './receive': './receive.ts' },
+		kody: {
+			id: 'form-webhook',
+			description: 'Synthetic form-signed webhook.',
+			webhooks: [
+				{
+					name: 'receive',
+					export: './receive',
+					verification: {
+						type: 'hmac-sha1',
+						header: 'x-form-signature',
+						encoding: 'base64',
+						signedPayload: 'url.form-sorted',
+					},
+				},
+			],
+		},
+	}
+	const content = JSON.stringify(manifest)
+	await expect(
+		createPublishBuildPlan({
+			manifestPath: 'nested/package.json',
+			bytes: encoder.encode(content),
+		}),
+	).resolves.toEqual({
+		manifestSha256: await sha256Hex(content),
+		artifactTargets: [
+			{
+				kind: 'module',
+				bundleKind: 'module',
+				entryPoint: 'receive.ts',
+				artifactName: './receive',
+			},
+			{
+				kind: 'importable-module',
+				bundleKind: 'importable-module',
+				entryPoint: 'receive.ts',
+				artifactName: './receive',
+			},
+		],
+		typecheckTargets: [
+			{ kind: 'module', path: 'receive.ts', emittedEventTopics: [] },
+		],
+	})
+	await expect(
+		createPublishBuildPlan({
+			manifestPath: 'nested/package.json',
+			bytes: encoder.encode(content.replace('url.form-sorted', 'unsupported')),
+		}),
+	).rejects.toThrow(
+		/nested\/package.json:[\s\S]*kody\.webhooks\[0\]\.verification\.signedPayload/,
+	)
+})
 
 async function manifestFor(files: Record<string, string>) {
 	return await Promise.all(

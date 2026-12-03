@@ -7,10 +7,11 @@ on:
     paths:
       - 'packages/cli/**'
       - 'packages/dev-runtime/**'
-      - 'packages/worker/src/open-api/**'
+      - 'packages/worker/**'
       - 'packages/shared/**'
       - 'tools/generate-cli-openapi-client.ts'
       - 'tools/cli-release-plan.ts'
+      - 'tools/cli-bundle-inputs.ts'
       - 'tools/publish-cli.ts'
       - 'tools/npm-release-readiness.ts'
       - '.github/workflows/publish-cli.yml'

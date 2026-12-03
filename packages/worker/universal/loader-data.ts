@@ -3,6 +3,7 @@ import type {
 	SessionAnalyticsState,
 	SessionInsightsView,
 } from './session-analytics.ts'
+import type { WebhookSignedPayload } from '@kody-internal/shared/webhook-signed-payload.ts'
 import type { PackageAppCpuSummary } from './package-app-cpu-samples.ts'
 import type { RunLocation } from './run-locations.ts'
 import type { OwnerPackageSecurityAuditView } from './package-security-audit-rubric.ts'
@@ -1937,7 +1938,7 @@ type PackageWebhookVerification =
 			secretName?: string
 			encoding: 'hex' | 'base64'
 			prefix?: string
-			signedPayload?: 'body' | 'timestamp.body' | 'url.form-sorted'
+			signedPayload?: WebhookSignedPayload
 			profile?: 'standard-webhooks'
 	  }
 	| { type: 'url-secret' }
