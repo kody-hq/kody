@@ -236,6 +236,13 @@ export async function collectPackageCheckFiles(
 			if (isMissingPathError(error)) continue
 			throw error
 		}
+		if (path.toLowerCase().endsWith('.wasm')) {
+			binaryFiles[path] = bytes.byteLength
+			if (includeBinaryContents) {
+				binaryContents[path] = bytes.toString('base64')
+			}
+			continue
+		}
 		try {
 			files[path] = utf8.decode(bytes)
 		} catch {

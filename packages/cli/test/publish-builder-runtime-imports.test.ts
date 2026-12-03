@@ -237,3 +237,67 @@ test('the shipped publish builder accepts oidc-jwt webhook verification', async 
 		rmSync(builderDir, { recursive: true, force: true })
 	}
 })
+
+test('built publish builder streams non-zero tagged .wasm modules with verified bytes', async () => {
+	const builderDir = mkdtempSync(join(tmpdir(), 'kody-publish-builder-wasm-'))
+	const previous = process.env.KODY_PUBLISH_BUILDER_DIR
+	process.env.KODY_PUBLISH_BUILDER_DIR = builderDir
+	const rawWasm = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00])
+	try {
+		await buildPublishBuilder({ outDir: builderDir })
+		const builder = await loadPublishBuilder()
+		try {
+			const built = await builder.buildPublishTargets({
+				files: [
+					{
+						path: 'package.json',
+						base64: base64(
+							JSON.stringify({
+								name: '@test/wasm-pkg',
+								exports: { '.': './src/index.ts' },
+								kody: { id: 'wasm-pkg', description: 'Wasm publish test' },
+							}),
+						),
+					},
+					{ path: 'README.md', base64: base64('# wasm-pkg\n') },
+					{ path: 'AGENTS.md', base64: base64('# wasm-pkg\n') },
+					{
+						path: 'src/index.ts',
+						base64: base64(
+							`import mod from './add.wasm'\nexport default async function () {\n\treturn mod instanceof WebAssembly.Module\n}\n`,
+						),
+					},
+					{
+						path: 'src/add.wasm',
+						base64: rawWasm.toString('base64'),
+					},
+				],
+				sourceRoot: '/',
+				manifestPath: 'package.json',
+				rootPackageId: 'pkg-wasm',
+				userId: 'user-1',
+				baseUrl: 'https://kody.test',
+			})
+			assert.equal(built.targets.length, 2)
+			const wasmModules = built.targets.flatMap((entry) =>
+				Object.entries(entry.modules).filter(([modulePath]) =>
+					modulePath.endsWith('.wasm'),
+				),
+			)
+			assert.equal(wasmModules.length, 2)
+			const expectedTagged = Buffer.concat([
+				Buffer.from('wasm\0', 'utf8'),
+				rawWasm,
+			])
+			for (const [, bytes] of wasmModules) {
+				assert.deepEqual(bytes, new Uint8Array(expectedTagged))
+			}
+		} finally {
+			await builder.close()
+		}
+	} finally {
+		if (previous === undefined) delete process.env.KODY_PUBLISH_BUILDER_DIR
+		else process.env.KODY_PUBLISH_BUILDER_DIR = previous
+		rmSync(builderDir, { recursive: true, force: true })
+	}
+})

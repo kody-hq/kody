@@ -4,15 +4,24 @@
  * stack, and save the working tree into it on every build. Nothing here
  * talks to hosted Kody.
  */
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createWriteStream, existsSync } from 'node:fs'
 import { createServer, request as httpRequest } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
+import {
+	copyFile,
+	mkdir,
+	mkdtemp,
+	readFile,
+	rename,
+	rm,
+	writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 import { windowsFileLaunch } from '../execution-context/windows-command.js'
 import { npmInstallEnv } from '../cached-npm-install.js'
 import {
@@ -38,6 +47,24 @@ import {
 import { localUsernameFor } from './dev-app-origin.js'
 import { parseLocalKodyLogLine, type DevEvent } from './dev-events.js'
 import { devWorkDirPrefix, startProcessReaper } from './process-reaper.js'
+
+const execFileAsync = promisify(execFile)
+
+function isWasmFilePath(path: string) {
+	return path.toLowerCase().endsWith('.wasm')
+}
+
+async function runLocalSyncGit(
+	dir: string,
+	args: Array<string>,
+	extraEnv?: Record<string, string>,
+) {
+	await execFileAsync('git', args, {
+		cwd: dir,
+		maxBuffer: 64 * 1024 * 1024,
+		...(extraEnv ? { env: { ...process.env, ...extraEnv } } : {}),
+	})
+}
 
 const devRuntimePackageName = '@kodycodes/dev-runtime'
 
@@ -439,6 +466,138 @@ export function createLocalKodyUpstream(input: {
 			})
 		}
 	}
+	const saveViaGit = async (request: {
+		name: string
+		root: string
+		files: Array<{ path: string; content: string }>
+		binaryPaths: Array<string>
+		packageId: string | undefined
+		what: string
+	}) => {
+		const remote = (await call('packageGetGitRemote', {
+			...(request.packageId
+				? { package_id: request.packageId }
+				: { name: request.name, create: true }),
+			scope: 'write',
+		})) as {
+			package_id?: string
+			remote?: string
+			git_extra_header?: string
+		}
+		const targetPackageId = remote.package_id ?? request.packageId
+		if (!targetPackageId || !remote.remote || !remote.git_extra_header) {
+			throw new Error(
+				`Saving ${request.what} into local Kody failed: packageGetGitRemote did not return a remote.`,
+			)
+		}
+		const stageDir = await mkdtemp(join(tmpdir(), 'kody-local-sync-'))
+		try {
+			for (const file of request.files) {
+				const dest = join(stageDir, file.path)
+				await mkdir(dirname(dest), { recursive: true })
+				await writeFile(dest, file.content, 'utf8')
+			}
+			for (const binaryPath of request.binaryPaths) {
+				const dest = join(stageDir, binaryPath)
+				await mkdir(dirname(dest), { recursive: true })
+				await copyFile(join(request.root, binaryPath), dest)
+			}
+			const noLfsFilterArgs = [
+				'-c',
+				'filter.lfs.clean=',
+				'-c',
+				'filter.lfs.smudge=',
+				'-c',
+				'filter.lfs.process=',
+				'-c',
+				'filter.lfs.required=false',
+			]
+			await runLocalSyncGit(stageDir, ['init', '-q', '-b', 'main'])
+			// Every file in stageDir was already selected by collectPackageCheckFiles
+			// (which includes tracked files matching .gitignore), so force-add all of
+			// them and disable LFS clean filters so checked-out .wasm bytes stay raw.
+			await runLocalSyncGit(stageDir, [
+				...noLfsFilterArgs,
+				'add',
+				'--force',
+				'-A',
+			])
+			await runLocalSyncGit(stageDir, [
+				...noLfsFilterArgs,
+				'-c',
+				'user.name=kody dev',
+				'-c',
+				'user.email=dev@kody.localhost',
+				'commit',
+				'-q',
+				'-m',
+				'kody dev sync',
+			])
+			await runLocalSyncGit(
+				stageDir,
+				[
+					'-c',
+					'credential.helper=',
+					'push',
+					'--force',
+					'--quiet',
+					remote.remote,
+					'HEAD:refs/heads/main',
+				],
+				{
+					GIT_TERMINAL_PROMPT: '0',
+					GIT_CONFIG_COUNT: '1',
+					GIT_CONFIG_KEY_0: 'http.extraHeader',
+					GIT_CONFIG_VALUE_0: remote.git_extra_header,
+				},
+			)
+		} finally {
+			await rm(stageDir, { recursive: true, force: true })
+		}
+		let publishResult = (await call('packagePublishExternalPush', {
+			package_id: targetPackageId,
+			allow_force: true,
+			confirm_destructive_overwrite: true,
+		})) as Record<string, unknown>
+		if (
+			publishResult.status === 'dispatched' &&
+			typeof publishResult.workflow_id === 'string'
+		) {
+			const workflowId = publishResult.workflow_id
+			for (;;) {
+				const run = (await call('packageRunResult', {
+					workflow_id: workflowId,
+				})) as {
+					status?: string | null
+					result?: Record<string, unknown> | null
+					last_error?: string | null
+				}
+				if (run.status === 'complete' && run.result) {
+					publishResult = run.result
+					break
+				}
+				if (
+					run.status === 'errored' ||
+					run.status === 'terminated' ||
+					run.status === 'cancelled'
+				) {
+					throw new Error(
+						`Saving ${request.what} into local Kody failed: ${run.last_error ?? `publish ${run.status}`}`,
+					)
+				}
+				await new Promise((resolveDelay) => setTimeout(resolveDelay, 250))
+			}
+		}
+		if (
+			publishResult.status !== 'published' &&
+			publishResult.status !== 'already_published'
+		) {
+			throw new Error(
+				`Saving ${request.what} into local Kody failed: ${JSON.stringify(publishResult).slice(0, 500)}`,
+			)
+		}
+		return targetPackageId
+	}
 	const save = async (request: {
 		files: Array<{ path: string; content: string }>
 		packageId: string | undefined
@@ -553,6 +712,9 @@ export function createLocalKodyUpstream(input: {
 					...Object.keys(tree.files).map((path) =>
 						join(dep.manifest.root, path),
 					),
+					...Object.keys(tree.binaryFiles)
+						.filter(isWasmFilePath)
+						.map((path) => join(dep.manifest.root, path)),
 				)
 			}
 			watchPaths = depFiles
@@ -561,6 +723,9 @@ export function createLocalKodyUpstream(input: {
 			let changed = false
 			for (const pkg of packages) {
 				const tree = await readTree(pkg.root)
+				const wasmBinaryPaths = Object.keys(tree.binaryFiles)
+					.filter(isWasmFilePath)
+					.sort()
 				// `kody dev` serves kody.app.assets directly from disk; local Kody's
 				// /v1/packages accepts UTF-8 text files only. When the assets directory
 				// contains only binary files (e.g. MP4s/images), omit `kody.app.assets`
@@ -585,9 +750,12 @@ export function createLocalKodyUpstream(input: {
 								})
 							: content,
 				}))
-				const hash = createHash('sha256')
-					.update(JSON.stringify(files))
-					.digest('hex')
+				const hasher = createHash('sha256').update(JSON.stringify(files))
+				for (const wasmPath of wasmBinaryPaths) {
+					hasher.update(wasmPath)
+					hasher.update(await readFile(join(pkg.root, wasmPath)))
+				}
+				const hash = hasher.digest('hex')
 				// Unchanged deps are not re-saved. Once one changes, everything
 				// after it (its dependents) is, so none keeps a stale copy.
 				const isRoot = pkg.root === input.manifest.root
@@ -596,13 +764,24 @@ export function createLocalKodyUpstream(input: {
 				// Forgotten until the save lands, so a failed package and its
 				// dependents all re-save on the next sync.
 				savedHashes.delete(pkg.name)
-				const id = await save({
-					files,
-					packageId: savedIds.get(pkg.name),
-					what: isRoot
-						? 'the working tree'
-						: `mapped local dep ${pkg.name} (${pkg.root})`,
-				})
+				const what = isRoot
+					? 'the working tree'
+					: `mapped local dep ${pkg.name} (${pkg.root})`
+				const id =
+					wasmBinaryPaths.length > 0
+						? await saveViaGit({
+								name: pkg.name,
+								root: pkg.root,
+								files,
+								binaryPaths: wasmBinaryPaths,
+								packageId: savedIds.get(pkg.name),
+								what,
+							})
+						: await save({
+								files,
+								packageId: savedIds.get(pkg.name),
+								what,
+							})
 				if (id) savedIds.set(pkg.name, id)
 				savedHashes.set(pkg.name, hash)
 			}

@@ -304,6 +304,68 @@ test('deferred bundle check lets .wasm imports through when the owning org has p
 	expectNoBundleBuilds()
 })
 
+test('packageCheck upload through createPublishSnapshotCheckWorkspace reports real .wasm byte size and sha256 instead of 0 bytes', async () => {
+	const { parsePackageCheckUpload } = await import('./package-check-upload.ts')
+	const { createPublishSnapshotCheckWorkspace } =
+		await import('./publish-work.ts')
+	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
+	const rawWasm = new Uint8Array([
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+	])
+	const expectedSha = await sha256Hex(rawWasm)
+	const parsed = parsePackageCheckUpload(
+		JSON.stringify({
+			files: {
+				'package.json': packageJson(
+					'upload-wasm-check',
+					{},
+					{ '.': './src/index.ts' },
+				),
+				...Object.fromEntries(docs),
+				'src/index.ts':
+					"import add from './add.wasm'\nexport default async () => add\n",
+				'src/job.ts': 'export default async () => ({ ok: true })\n',
+			},
+			binary_contents: {
+				'src/add.wasm': Buffer.from(rawWasm).toString('base64'),
+			},
+		}),
+	)
+	const env = { APP_DB: {} } as Env
+	setupDefaultBundleMocks()
+	const snapshot = {
+		read: vi.fn((path: string) => parsed.tree.files[path] ?? null),
+	}
+	mockModule.createFileSystemSnapshot.mockResolvedValue(snapshot)
+	mockModule.createTypescriptLanguageService.mockResolvedValue({
+		fileSystem: { ...snapshot, write: vi.fn() },
+		languageService: {
+			dispose: vi.fn(),
+			getSemanticDiagnostics: vi.fn(() => []),
+		},
+	})
+	const result = await runRepoChecks({
+		workspace: createPublishSnapshotCheckWorkspace(parsed.tree.files),
+		manifestPath: 'package.json',
+		sourceRoot: '/',
+		env,
+		baseUrl: 'https://kody.codes',
+		userId: ownerIdFromStored('user-123'),
+		deferBundleCheckToRebuild: true,
+	})
+	expect(result.ok).toBe(true)
+	const manifestCheck = result.results.find(
+		(entry) => entry.kind === 'manifest',
+	)
+	expect(manifestCheck?.message).toContain(
+		`WebAssembly src/add.wasm: 8 bytes, sha256 ${expectedSha}, repo file.`,
+	)
+	expect(manifestCheck?.message).not.toContain('0 bytes')
+	expect(manifestCheck?.message).not.toContain(
+		'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+	)
+})
+
 const wasmExternal = {
 	url: 'https://cdn.example.com/engine.wasm',
 	sha256: 'a'.repeat(64),

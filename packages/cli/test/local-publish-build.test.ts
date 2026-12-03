@@ -17,6 +17,7 @@ import {
 	buildWorkingTreeLocally,
 	contextCloneGitEnv,
 	gitMissingMessage,
+	postPublishBuilderRequest,
 	publishBuildUploadUrl,
 	runContextPublishBuild,
 	runLocalPublishBuild,
@@ -641,5 +642,85 @@ test('a context publish build on a machine without git says so', async () => {
 		)
 	} finally {
 		process.env.PATH = path
+	}
+})
+
+test('postPublishBuilderRequest streams NDJSON targets with binary Wasm bytes and surfaces premature close', async () => {
+	const wasmTagged = Buffer.concat([
+		Buffer.from('wasm\0', 'utf8'),
+		Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]),
+	])
+	let mode: 'ok' | 'error' | 'truncated' = 'ok'
+	const server = createServer((req, res) => {
+		req.resume()
+		req.on('end', () => {
+			res.writeHead(200, { 'content-type': 'application/x-ndjson' })
+			if (mode === 'error') {
+				res.end(
+					`${JSON.stringify({ type: 'error', message: 'Typecheck failed' })}\n`,
+				)
+				return
+			}
+			const filesLine = `${JSON.stringify({
+				type: 'files',
+				files: [{ path: 'src/add.wasm', size: 8, sha256: 'a'.repeat(64) }],
+			})}\n`
+			res.write(filesLine.slice(0, 20))
+			res.write(filesLine.slice(20))
+			if (mode === 'truncated') {
+				res.end()
+				return
+			}
+			res.write(
+				`${JSON.stringify({
+					type: 'target',
+					target: {
+						kind: 'export',
+						bundleKind: 'module',
+						artifactName: '.',
+						entryPoint: 'src/index.ts',
+					},
+					mainModule: 'bundle.js',
+					modules: {
+						'bundle.js': Buffer.from('js\0export default 1').toString('base64'),
+						'./.__kody_wasm__/add.wasm': wasmTagged.toString('base64'),
+					},
+				})}\n`,
+			)
+			res.end(`${JSON.stringify({ type: 'done' })}\n`)
+		})
+	})
+	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+	const port = (server.address() as AddressInfo).port
+	try {
+		const built = await postPublishBuilderRequest({
+			port,
+			payload: '{}',
+			getStderr: () => '',
+		})
+		assert.equal(built.files.length, 1)
+		assert.equal(built.targets.length, 1)
+		assert.deepEqual(
+			built.targets[0]?.modules['./.__kody_wasm__/add.wasm'],
+			new Uint8Array(wasmTagged),
+		)
+
+		mode = 'error'
+		await assert.rejects(
+			postPublishBuilderRequest({ port, payload: '{}', getStderr: () => '' }),
+			/Typecheck failed/,
+		)
+
+		mode = 'truncated'
+		await assert.rejects(
+			postPublishBuilderRequest({
+				port,
+				payload: '{}',
+				getStderr: () => 'workerd exited early',
+			}),
+			/builder stream ended before completion[\s\S]*workerd exited early/,
+		)
+	} finally {
+		await new Promise<void>((resolve) => server.close(() => resolve()))
 	}
 })

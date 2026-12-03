@@ -215,11 +215,16 @@ function isSnapshotBinaryFile(path: string, content: string) {
 	return content.includes('\0') || shouldStoreArtifactBlobAsLatin1(path)
 }
 
+function isWasmModulePath(path: string) {
+	return path.toLowerCase().endsWith('.wasm')
+}
+
 /**
  * Check workspace over a snapshot file map (`bytesToSnapshotString`
  * encoding), read in place rather than copied. Binary blobs read as empty
- * and stat by size, the same shape `packageCheck` (`kody dev check`)
- * checks, so publish and dev check agree.
+ * and stat by size, except `.wasm` modules which preserve their snapshot
+ * bytes so Wasm checks (sha256, size caps, denylist, bundling) inspect the
+ * real binary instead of 0 bytes.
  */
 export function createPublishSnapshotCheckWorkspace(
 	files: Record<string, string>,
@@ -234,6 +239,7 @@ export function createPublishSnapshotCheckWorkspace(
 		async readFile(path: string) {
 			const file = snapshotFile(path)
 			if (!file) return null
+			if (isWasmModulePath(file.path)) return file.content
 			return isSnapshotBinaryFile(file.path, file.content) ? '' : file.content
 		},
 		async stat(path: string) {

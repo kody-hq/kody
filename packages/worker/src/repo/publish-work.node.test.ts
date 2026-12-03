@@ -83,10 +83,21 @@ test('publish work staging round-trips a tree larger than one KV value, binary b
 	).resolves.toBeNull()
 })
 
-test('the snapshot check workspace passes binary blobs by size only, like kody dev check', async () => {
+test('the snapshot check workspace passes binary blobs by size only, except .wasm modules keep their bytes', async () => {
+	const wasmBytes = String.fromCharCode(
+		0x00,
+		0x61,
+		0x73,
+		0x6d,
+		0x01,
+		0x00,
+		0x00,
+		0x00,
+	)
 	const workspace = createPublishSnapshotCheckWorkspace({
 		'package.json': '{"name":"@user/demo"}',
 		'assets/logo.png': String.fromCharCode(0x89, 0x50, 0x00, 0xff),
+		'src/og/wasm/yoga.wasm': wasmBytes,
 	})
 	await expect(workspace.readFile('package.json')).resolves.toBe(
 		'{"name":"@user/demo"}',
@@ -95,9 +106,16 @@ test('the snapshot check workspace passes binary blobs by size only, like kody d
 	await expect(workspace.stat('assets/logo.png')).resolves.toEqual({
 		size: 4,
 	})
+	await expect(workspace.readFile('src/og/wasm/yoga.wasm')).resolves.toBe(
+		wasmBytes,
+	)
+	await expect(workspace.stat('src/og/wasm/yoga.wasm')).resolves.toEqual({
+		size: 8,
+	})
 	expect((await workspace.glob()).map((entry) => entry.path).sort()).toEqual([
 		'assets/logo.png',
 		'package.json',
+		'src/og/wasm/yoga.wasm',
 	])
 })
 
