@@ -275,6 +275,7 @@ export async function updateSavedPackage(
 		 * pass null.
 		 */
 		audit: OrgAuditWriter | null
+		onCommitted?: () => void
 	},
 ) {
 	const assignments: Array<string> = []
@@ -354,6 +355,7 @@ export async function updateSavedPackage(
 		: [await update.run()]
 
 	const changed = (result?.meta.changes ?? 0) > 0
+	if (changed) input.onCommitted?.()
 	// App-level custom hostname cache embeds the package name leaf (kodyId).
 	// A rename must drop cached Host mappings in this isolate or handoff
 	// rejects the new slug for up to the cache TTL.

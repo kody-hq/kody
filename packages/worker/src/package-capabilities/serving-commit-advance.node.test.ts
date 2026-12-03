@@ -12,6 +12,7 @@ import {
 	type PackageServingUpdate,
 } from '#worker/repo/package-serving-update.ts'
 import { resolveInternetVisibleApprovedCommit } from '#app/package-app-internet-visible.ts'
+import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocations/module-artifacts.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { approvedCommitCache } from './approved-commit-cache.ts'
 import {
@@ -25,7 +26,10 @@ import {
 	listHeldForApprovalPackages,
 	loadHeldForApproval,
 } from './held-for-approval.ts'
-import { approvePackageCapabilitySet } from './capability-approval-service.ts'
+import {
+	approvePackageCapabilitySet,
+	clearInternetVisible,
+} from './capability-approval-service.ts'
 import {
 	advanceServingCommit,
 	releaseHeldServingCommit,
@@ -275,6 +279,62 @@ async function setUp(input: { approvedEntries?: Array<CapabilitySetEntry> }) {
 		servingCommit,
 	}
 }
+
+test('disabling internet visibility drops warm admission before writing the settings audit', async () => {
+	const site = await setUp({ approvedEntries: [storage] })
+	const lookup = () =>
+		resolveSavedPackageForPackageAppSlug({
+			db: site.db,
+			userId: ownerId,
+			slug: 'site',
+		})
+	await expect(lookup()).resolves.toMatchObject({
+		savedPackage: { isInternetVisible: true },
+	})
+	await expect(site.publicCommit()).resolves.toBe('commit-a')
+	const auditStarted = Promise.withResolvers<void>()
+	const finishAudit = Promise.withResolvers<void>()
+	const prepare = site.db.prepare.bind(site.db)
+	const auditSpy = vi.spyOn(site.db, 'prepare').mockImplementation((sql) => {
+		const statement = prepare(sql)
+		if (!sql.startsWith('INSERT INTO org_audit_outbox')) return statement
+		return {
+			...statement,
+			bind(...values: Array<unknown>) {
+				const bound = statement.bind(...values)
+				return {
+					...bound,
+					async run() {
+						auditStarted.resolve()
+						await finishAudit.promise
+						return await bound.run()
+					},
+				} as D1PreparedStatement
+			},
+		} as D1PreparedStatement
+	})
+	const clearing = clearInternetVisible({
+		env: { ...site.env, AUDIT_DB: site.db },
+		ownerUserId: ownerId,
+		packageId,
+	})
+	try {
+		await Promise.race([
+			auditStarted.promise,
+			clearing.then(() => {
+				throw new Error('Visibility update completed before the audit started')
+			}),
+		])
+		expect(approvedCommitCache.get(packageId)).toBeNull()
+		await expect(lookup()).resolves.toMatchObject({
+			savedPackage: { isInternetVisible: false },
+		})
+	} finally {
+		finishAudit.resolve()
+		await clearing
+		auditSpy.mockRestore()
+	}
+})
 
 test('a republish with the same capabilities carries its approval forward with no gap', async () => {
 	const site = await setUp({ approvedEntries: [storage, mailCredential] })

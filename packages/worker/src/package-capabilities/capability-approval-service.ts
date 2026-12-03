@@ -31,6 +31,8 @@ import {
 	updateSavedPackage,
 } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
+import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
+import { invalidateInvokeContractFreshness } from '#worker/package-invocations/invoke-contract-cache.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import {
 	getPendingPackageApprovalRequest,
@@ -337,8 +339,16 @@ export async function clearInternetVisible(input: {
 		audit: optionalOrgAuditWriter(input.env, {
 			userId: input.actorUserId ?? null,
 		}),
+		onCommitted: () => {
+			invalidateApprovedCommit(live.id)
+			invalidateInvokeContractFreshness({
+				userId: live.userId,
+				packageIdOrKodyIds: [live.id],
+				packageAppSlugs: [getPackageNameLeaf(live.name)],
+				sourceId: live.sourceId,
+			})
+		},
 	})
-	invalidateApprovedCommit(input.packageId)
 	// Only internet-visible apps hold a republish for approval.
 	if (changed) {
 		await releaseHeldServingCommit({
