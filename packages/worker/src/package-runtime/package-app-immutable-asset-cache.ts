@@ -1,4 +1,4 @@
-import { workerDefaultCache } from '#app/anonymous-html-edge-cache.ts'
+import { workerDefaultCache } from '#app/worker-default-cache.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { markPublicImmutablePackageAppAsset } from './package-app-cache-headers.ts'
 
