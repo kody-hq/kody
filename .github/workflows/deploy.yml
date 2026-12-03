@@ -107,7 +107,7 @@ jobs:
           # Tip-of-main workflow ↔ checkout contract. Bump together with
           # DEPLOY_WORKFLOW_CONTRACT_VERSION in tools/ci/deploy-workflow-contract.ts
           # when this workflow gains a checkout-coupled requirement.
-          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '1'
+          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '2'
         run: |
           set -euo pipefail
           DEPLOY_SHA="$WORKFLOW_RUN_SHA"
@@ -234,16 +234,6 @@ jobs:
           else
             echo "deploy_status_worker=false" >> "$GITHUB_OUTPUT"
             echo "Status worker deploy: skipped (no relevant path changes)."
-          fi
-
-          if grep -E \
-            '^(\.github/workflows/deploy\.yml|packages/api-worker/|packages/shared/src/(api-token-format|base64)\.ts$)' \
-            "$PATH_FILTER_LIST" >/dev/null; then
-            echo "deploy_api_worker=true" >> "$GITHUB_OUTPUT"
-            echo "API worker deploy: path filter matched."
-          else
-            echo "deploy_api_worker=false" >> "$GITHUB_OUTPUT"
-            echo "API worker deploy: skipped (no relevant path changes)."
           fi
 
           if grep -E \
