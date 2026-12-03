@@ -102,6 +102,7 @@ import {
 	buildPackageAppWorker,
 	createPackageAppCallerContext,
 } from '#worker/package-runtime/package-app.ts'
+import { tracePackageAppPhase } from '#worker/package-runtime/package-app-tracing.ts'
 import {
 	parsePackageAppAssetRequestPath,
 	servePackageAppAssetRequest,
@@ -1678,33 +1679,35 @@ async function servePackageAppRequestWithId(input: {
 		}
 		servedPublishedCommit = packageManifest.source.published_commit
 		servedRepoId = packageManifest.source.repo_id
-		const appWorker = await buildPackageAppWorker({
-			env,
-			baseUrl,
-			userId: owner.userId,
-			surface: 'app_fetch',
-			savedPackage: {
-				id: savedPackage.id,
-				kodyId: savedPackage.kodyId,
-				name: savedPackage.name,
-				sourceId: savedPackage.sourceId,
-				publishedCommit: packageManifest.source.published_commit,
-				manifestPath: packageManifest.source.manifest_path,
-				sourceRoot: packageManifest.source.source_root,
-			},
-			source: packageManifest.source,
-			manifest: packageManifest.manifest,
-			loadSourceFiles,
-			pinnedCommit: anonymousCommit,
-			serverTiming,
-			runtime: {
-				callerContext,
-				servingUsername: packagePath.username,
-				hostedOrigin: requestUrl.origin,
-				mount: packagePath.mount,
-				executorVisit,
-			},
-		})
+		const appWorker = await tracePackageAppPhase('kody.app.loader', () =>
+			buildPackageAppWorker({
+				env,
+				baseUrl,
+				userId: owner.userId,
+				surface: 'app_fetch',
+				savedPackage: {
+					id: savedPackage.id,
+					kodyId: savedPackage.kodyId,
+					name: savedPackage.name,
+					sourceId: savedPackage.sourceId,
+					publishedCommit: packageManifest.source.published_commit,
+					manifestPath: packageManifest.source.manifest_path,
+					sourceRoot: packageManifest.source.source_root,
+				},
+				source: packageManifest.source,
+				manifest: packageManifest.manifest,
+				loadSourceFiles,
+				pinnedCommit: anonymousCommit,
+				serverTiming,
+				runtime: {
+					callerContext,
+					servingUsername: packagePath.username,
+					hostedOrigin: requestUrl.origin,
+					mount: packagePath.mount,
+					executorVisit,
+				},
+			}),
+		)
 		entrypoint = appWorker.stub.getEntrypoint(appWorker.entrypointName)
 		visitNonce = appWorker.visit.nonce
 		const forwardedUrl = new URL(requestUrl)
@@ -1780,7 +1783,9 @@ async function servePackageAppRequestWithId(input: {
 		let fetched: Response
 		try {
 			fetched = await pushServerTiming(serverTiming, 'entrypoint', () =>
-				entrypoint.fetch(forwardedRequest),
+				tracePackageAppPhase('kody.app.dispatch', () =>
+					entrypoint.fetch(forwardedRequest),
+				),
 			)
 		} catch (error) {
 			if (request.method === 'OPTIONS') {

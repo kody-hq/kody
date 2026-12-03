@@ -43,6 +43,7 @@ import {
 } from '@kody-internal/shared/request-context.ts'
 import type { RuntimePackageAppVisitor } from '@kody-internal/shared/runtime-worker.ts'
 import { withRequestBilling } from './package-app-billing.ts'
+import { tracePackageAppPhase } from './package-app-tracing.ts'
 import {
 	WorkerEntrypoint,
 	exports as workerExports,
@@ -362,6 +363,7 @@ function createPackageAppWorkerSource(input: {
 		: '() => runtimeBridge.listMcpServerNames().catch(() => [])'
 	return `
 import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
+import * as __kodyWorkers from 'cloudflare:workers';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { channel as __kodyDiagnosticsChannel } from 'node:diagnostics_channel';
 ${kodyDevClockShimSource(input.clockOffsetMs ?? 0)}
@@ -369,10 +371,13 @@ ${kodyDevClockShimSource(input.clockOffsetMs ?? 0)}
 // ${packageAppWarmCpuSampleRate * 100}% of later ones publish a marker; the host tail stores only
 // invocations that carry it. Never billed.
 const __kodyCpuSampleChannel = __kodyDiagnosticsChannel(${JSON.stringify(packageAppCpuSampleChannel)});
+const __kodyEnterAppSpan = __kodyWorkers.tracing?.enterSpan?.bind(__kodyWorkers.tracing);
+function __kodyTraceAppPhase(name, run) {
+	return __kodyEnterAppSpan ? __kodyEnterAppSpan(name, run) : run();
+}
+
 let __kodyIsolateServedFetch = false;
-function __kodyMarkCpuSample(request) {
-	const cold = !__kodyIsolateServedFetch;
-	__kodyIsolateServedFetch = true;
+function __kodyMarkCpuSample(request, cold) {
 	if (!cold && Math.random() >= ${packageAppWarmCpuSampleRate}) return;
 	try {
 		const requestId = request.headers.get(${JSON.stringify(packageAppRequestIdHeader)});
@@ -670,7 +675,7 @@ function __kodyCreateAppPackageBindings(bridge, identity) {
 	return map;
 }
 async function __kodyRunUserCode(env, callback, identity = null) {
-	await __kodyEnsureRuntimeLoaded();
+	await __kodyTraceAppPhase('kody.app.runtime_module', __kodyEnsureRuntimeLoaded);
 	const bindings = __kodyCreateAppPackageBindings(__kodyCaptureRuntimeBridge(env), identity);
 	if (typeof __kodyRunWithPackageBindingsFn !== 'function') {
 		return await callback();
@@ -1530,7 +1535,20 @@ function tagPackageAppRuntimeRun(response, runtimeRunId) {
 
 export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 	async fetch(request) {
-		__kodyMarkCpuSample(request);
+		const cold = !__kodyIsolateServedFetch;
+		__kodyIsolateServedFetch = true;
+		__kodyMarkCpuSample(request, cold);
+		return await __kodyTraceAppPhase('kody.app.request', (span) => {
+			if (span?.isTraced) {
+				span.setAttribute('kody.app.cold', cold);
+				const requestId = request.headers.get(${JSON.stringify(packageAppRequestIdHeader)});
+				if (requestId) span.setAttribute('kody.request_id', requestId);
+			}
+			return this.#serveAppRequest(request);
+		});
+	}
+
+	async #serveAppRequest(request) {
 		const runtimeBridge = __kodySettledBridge(this.env.${packageAppRuntimeBindingName});
 		const requestUrl = new URL(request.url);
 		// Read before any package code runs. Ticket and visitor stay in ALS
@@ -1592,7 +1610,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 		try {
 			consoleCapture.install();
 			const response = await __kodyVisitStorage.run({ ticket: visitTicket }, async () => await __kodyRuntimeStorage.run(runtime, async () => await __kodyRunUserCode(this.env, async () => {
-				const userModule = await import(${JSON.stringify(`./${input.mainModule}`)});
+				const userModule = await __kodyTraceAppPhase('kody.app.user_module', () => import(${JSON.stringify(`./${input.mainModule}`)}));
 				const runtimeEnv = createPackageAppEnv(this.env, userModule);
 				const candidate = userModule.default ?? userModule;
 				const fetchHandler =
@@ -1604,7 +1622,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				if (!fetchHandler) {
 					throw new Error('Package apps must default export a fetch handler or an object with fetch().');
 				}
-				return await fetchHandler(request, runtimeEnv, this.ctx);
+				return await __kodyTraceAppPhase('kody.app.handler', () => fetchHandler(request, runtimeEnv, this.ctx));
 			}, identityOnlyVisitor)));
 			// Authors (or proxied upstreams) must not set the internal throw
 			// marker; only the catch path below may attach it.
@@ -2899,14 +2917,19 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 					),
 			})
 		}
-		return await withDeadline(
-			{ label: 'runner.sql_query', timeoutMs: outboundTimeoutMs.durableObject },
-			() =>
-				runner.sqlQuery({
-					query: input.query,
-					params: input.params,
-					writable: input.writable,
-				}),
+		return await tracePackageAppPhase('kody.app.storage_sql', () =>
+			withDeadline(
+				{
+					label: 'runner.sql_query',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					runner.sqlQuery({
+						query: input.query,
+						params: input.params,
+						writable: input.writable,
+					}),
+			),
 		)
 	}
 
@@ -4531,25 +4554,29 @@ async function buildPackageAppWorkerOptionsUncached(
 		input.serverTiming,
 		'appTemplate',
 		() =>
-			readPublishedPackageAppWorkerTemplate({
-				env: input.env,
-				manifest,
-				savedPackage: input.savedPackage,
-			}),
+			tracePackageAppPhase('kody.app.published_template', () =>
+				readPublishedPackageAppWorkerTemplate({
+					env: input.env,
+					manifest,
+					savedPackage: input.savedPackage,
+				}),
+			),
 	)
 	const [bundled, clientArtifact, capabilityAllowance] = await Promise.all([
 		published?.bundled ??
-			resolvePackageAppBundledArtifact({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				userId: input.userId,
-				source: input.source,
-				manifest,
-				savedPackage: input.savedPackage,
-				loadSourceFiles: input.loadSourceFiles,
-				sourceFiles: input.sourceFiles,
-				pinnedCommit: input.pinnedCommit,
-			}),
+			tracePackageAppPhase('kody.app.bundle_artifacts', () =>
+				resolvePackageAppBundledArtifact({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					userId: input.userId,
+					source: input.source,
+					manifest,
+					savedPackage: input.savedPackage,
+					loadSourceFiles: input.loadSourceFiles,
+					sourceFiles: input.sourceFiles,
+					pinnedCommit: input.pinnedCommit,
+				}),
+			),
 		published && published.client !== undefined
 			? published.client
 			: resolvePackageAppClientArtifact({
