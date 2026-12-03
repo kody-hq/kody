@@ -141,11 +141,7 @@ export async function resolveWebhookSecretNeed(
 		...input,
 		key: input.ref.key,
 	})
-	if (!row)
-		return {
-			secret: await resolveWebhookSecretNameFallback(input),
-			mapped: false,
-		}
+	if (!row) return resolveWebhookSecretNameFallback(input)
 	const [credentialId] = row.credentialIds
 	if (!credentialId || row.invalidIds || row.credentialIds.length !== 1) {
 		throw new WebhookSecretNeedUnmappedError(input.ref.key)
@@ -159,7 +155,7 @@ export async function resolveWebhookSecretNeed(
 	})
 	if (!secret?.found || !secret.value)
 		throw new WebhookSecretNeedUnmappedError(input.ref.key)
-	return { secret, mapped: true }
+	return secret
 }
 
 export async function isWebhookSecretNeedMapped(input: SecretLookup) {

@@ -1167,6 +1167,45 @@ test('a declared verification.secretName wins over the stored generated secret, 
 	).toEqual(expect.arrayContaining(['invalid_signature']))
 })
 
+test('a mapped verification Key and the stored HMAC copy both verify on the same URL', async () => {
+	const userId = await setupOwnerWithWebhooks(['mapped'])
+	const stored = defaultSigningSecrets.get('mapped')!
+	defaultSigningSecrets.delete('mapped')
+	declareWebhook({ name: 'mapped', verification: githubVerification })
+	await env.APP_DB.prepare(
+		`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at)
+		 VALUES ('mapped-test', ?, 'pkg-1', 'githubWebhookSecret', 'org', '["mapped-key"]', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+	)
+		.bind(userId)
+		.run()
+	const mapped = 'mapped-signing-secret'
+	mocks.resolveSecret.mockImplementation(
+		async (input: { credentialId?: string }) =>
+			input.credentialId === 'mapped-key'
+				? { ...secretLookup(mapped), credentialId: 'mapped-key' }
+				: secretLookup(null),
+	)
+	consoleWarn.mockImplementation(() => {})
+	const sendSigned = async (secret: string) => {
+		const body = JSON.stringify({ event: 'delivery' })
+		return statusOf('mapped', {
+			body,
+			headers: { 'x-hub-signature-256': await sign(body, 'sha256=', secret) },
+		})
+	}
+	expect(await sendSigned(mapped)).toBe(202)
+	expect(await sendSigned(stored)).toBe(202)
+	expect(await sendSigned('unrelated')).toBe(401)
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'webhook-signature-matched-stored-secret-not-declared',
+		expect.objectContaining({ endpointId: 'mint-mapped' }),
+	)
+	expect(consoleWarn).not.toHaveBeenCalledWith(
+		'webhook-secret-name-fallback',
+		expect.anything(),
+	)
+})
+
 test('signing-secret rotation grace accepts the previous key for 24h, then rejects it', async () => {
 	const userId = await setupOwnerWithWebhooks(['stripe-rotate'])
 	await useNamedSecret('stripe-rotate')

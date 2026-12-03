@@ -85,8 +85,10 @@ Rules:
   set the package's org default. Kody can infer the need for an older manifest.
   The endpoint's mapping takes precedence over the org default; an explicit
   **None** or unusable mapping rejects verification. During the migration, only
-  an absent mapping can use the legacy lookup. Never put an inline secret value
-  in the manifest.
+  an absent mapping can use the temporary name lookup, which will be removed.
+  With a usable mapping, verification tries the mapped Key, the previous Key
+  during rotation grace, then any stored HMAC copy on the endpoint. Never put an
+  inline secret value in the manifest.
 - `verification.signedPayload` is `'body'` (default), `'timestamp.body'`, or
   `'url.form-sorted'`. Use `'timestamp.body'` when the provider HMAC covers
   `` `${timestamp}.${rawBody}` ``, or `'url.form-sorted'` for a signature over
@@ -109,13 +111,13 @@ Use the MCP `webhooks` domain:
 1. Save/publish the package with `kody.webhooks`.
 2. For provider-issued HMAC only, store the secret as a Key, then map it to the
    need named in `verification.secretName`. GitHub-style hooks that use
-   `{{webhookSecret}}` on apply should **omit** `verification.secretName` — Kody
-   mints package-owned signing material when you mint the URL.
+   `{ {webhookSecret} }` on apply should **omit** `verification.secretName` —
+   Kody mints package-owned signing material when you mint the URL.
 3. Call `webhookUrlMint` with the scoped package name (or `package_id` when the
    name is not known) and `webhookName`.
 4. Call `webhookUrlApply` with the returned `handle` and a `type: "http"`
    destination. Kody POSTs/PUTs the minted URL into any HTTPS registration
-   endpoint via `{{webhookUrl}}` substitution (for example GitHub's
+   endpoint via `{ {webhookUrl} }` substitution (for example GitHub's
    `POST /repos/{owner}/{repo}/hooks`). The owner can copy the URL from the
    package's [settings page](#manage-webhook-urls-in-package-settings)
    (`/@<username>/<packageKodyId>/settings#webhooks`) when that is simpler.
@@ -184,9 +186,20 @@ section; nothing is minted or revealed from the index.
 
 ### Apply a handle to a destination
 
+To register a callback with a vendor HTTPS API:
+
+1. Call `webhookUrlMint` and keep the returned handle.
+2. Call `webhookUrlApply` with that handle and a `type: "http"` destination. Use
+   the vendor's registration method, HTTPS URL, and body field (for example,
+   `callback_url`). Put `{ {webhookUrl} }` in that field instead of revealing
+   the URL. Placeholder examples in this guide are spaced; remove the spaces
+   between the braces in the actual request.
+3. If the response includes `approval_url`, have the owner review the exact
+   destination request and select **Allow**, then retry the same call.
+
 `webhookUrlApply` resolves the handle inside Kody and registers the URL through
 an outbound HTTPS request (`type: "http"`). The model never sees the secret:
-Kody injects the minted URL server-side via `{{webhookUrl}}` and returns only
+Kody injects the minted URL server-side via `{ {webhookUrl} }` and returns only
 `{ ok, url_host, http_status, remote_id, error }`. Remote bodies that echo the
 hook URL are redacted.
 
@@ -200,14 +213,14 @@ an interactive hard confirm that surfaces the exact destination before the
 outbound request runs.
 
 Generic HTTPS (`type: "http"`) — Kody sends the request and substitutes
-`{{webhookUrl}}` (and optional `{{webhookSecret}}`) into `url`, header values,
-and/or `body` (form bodies are decoded/re-encoded). `{{webhookUrl}}` is
-required. `{{webhookSecret}}` injects **package-owned HMAC signing material**
-stored on the minted webhook URL record (not a user secrets-list entry, and not
-host-gated). When a package declares `verification.secretName`, reminting (or
-rotating) the URL copies that value onto the endpoint when the named secret
-exists and the endpoint holds no signing secret yet — apply never does a live
-`secretName` lookup for `{{webhookSecret}}` (so changing the name after
+`{ {webhookUrl} }` (and optional `{ {webhookSecret} }`) into `url`, header
+values, and/or `body` (form bodies are decoded/re-encoded). `{ {webhookUrl} }`
+is required. `{ {webhookSecret} }` injects **package-owned HMAC signing
+material** stored on the minted webhook URL record (not a user secrets-list
+entry, and not host-gated). When a package declares `verification.secretName`,
+reminting (or rotating) the URL copies the resolved Key's value onto the
+endpoint if it holds no signing secret yet — apply never does a live lookup of
+the verification need for `{ {webhookSecret} }` (so changing the mapping after
 destination Allow cannot swap credentials). Destination `secretName` /
 `integration` Bearer auth requires host approval / integration allowlists.
 Destination URLs must be `https://`. Redirects are not followed. Auth is
@@ -223,7 +236,7 @@ That path is **interactive MCP only** and reuses the same **account owner
 approval flow** as secret host approval (`/@<org-slug>/-/connect/secrets`),
 secret package grants, and locked-package publish approval: the capability
 returns an `approval_url` to `/connect/webhook-apply` with the exact method,
-URL, `{{webhookUrl}}` / `{{webhookSecret}}` injection sites, headers, body
+URL, `{ {webhookUrl} }` / `{ {webhookSecret} }` injection sites, headers, body
 template, and auth mode (including the credential id when `secretName` /
 `integration` is set). A team org's link names the org (`?org=<slug>`); the
 page, Allow, and Reject re-check that the signed-in person is a member with
@@ -240,7 +253,7 @@ await kody.webhooks.webhookUrlApply({
 		url: 'https://hooks.example/register',
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		body: '{"webhookUrl":"{{webhookUrl}}"}',
+		body: '{"webhookUrl":"{ {webhookUrl} }"}',
 		secretName: 'hooksRegistrationToken',
 	},
 })
@@ -249,12 +262,12 @@ await kody.webhooks.webhookUrlApply({
 ```
 
 GitHub repository hooks use the same `http` path against the Hooks API
-(`POST https://api.github.com/repos/{owner}/{repo}/hooks`). Put `{{webhookUrl}}`
-in `config.url`, include `User-Agent: kody` (GitHub requires a User-Agent), send
-the GitHub Accept / API-Version headers, and authorize with
+(`POST https://api.github.com/repos/{owner}/{repo}/hooks`). Put
+`{ {webhookUrl} }` in `config.url`, include `User-Agent: kody` (GitHub requires
+a User-Agent), send the GitHub Accept / API-Version headers, and authorize with
 `integration: 'github'` (or a host-approved token via `secretName`). Declare
 HMAC `verification` **without** `secretName` so mint stores package-owned
-signing material, and put `{{webhookSecret}}` in `config.secret`:
+signing material, and put `{ {webhookSecret} }` in `config.secret`:
 
 ```ts
 await kody.webhooks.webhookUrlApply({
@@ -274,10 +287,10 @@ await kody.webhooks.webhookUrlApply({
 			active: true,
 			events: ['push', 'pull_request'],
 			config: {
-				url: '{{webhookUrl}}',
+				url: '{ {webhookUrl} }',
 				content_type: 'json',
 				insecure_ssl: '0',
-				secret: '{{webhookSecret}}',
+				secret: '{ {webhookSecret} }',
 			},
 		}),
 		integration: 'github',
@@ -285,13 +298,13 @@ await kody.webhooks.webhookUrlApply({
 })
 ```
 
-`{{webhookSecret}}` injects package-owned HMAC from the webhook URL record (or a
-value copied from `verification.secretName` at mint/rotate). If the placeholder
-is present but verification is undeclared, or package-owned HMAC is missing,
-apply fails with a clear error. Omit `{{webhookSecret}}` when the webhook has no
-HMAC verification. GitHub-style hooks that declare `verification.secretName` can
-drop that secrets-list entry after reminting (with the named secret present so
-mint can copy it) or after reminting without `secretName`.
+`{ {webhookSecret} }` injects package-owned HMAC from the webhook URL record (or
+a value copied from `verification.secretName` at mint/rotate). If the
+placeholder is present but verification is undeclared, or package-owned HMAC is
+missing, apply fails with a clear error. Omit `{ {webhookSecret} }` when the
+webhook has no HMAC verification. For hooks where the recipient accepts a
+Kody-generated signing Key, omit `verification.secretName` when declaring the
+webhook.
 
 Prefer `http` for Workers and any provider API that accepts a callback URL
 field. Providers that need an ownership quiz (X Activity CRC, WebSub / YouTube,
@@ -554,8 +567,8 @@ block when those deliveries must also verify request signing.
 }
 ```
 
-Store the X consumer secret with `secretSet` under `xConsumerSecret`, mint the
-webhook, then register the revealed URL directly with X. CRC GETs never invoke
+Map the `xConsumerSecret` need to the Key holding the X consumer secret, mint
+the webhook, then register the URL with X. CRC GETs never invoke
 `./activity-event`; activity POSTs do, after HMAC verification.
 
 ## Payload shape seen by the package export
@@ -594,20 +607,20 @@ export async function handleSentryWebhook(input) {
 Every webhook should declare `verification`. Match your sender in the table,
 then copy the JSON from its section. Omit `secretName` where the table says so:
 mint then stores a package-owned signing secret on the URL record, and
-`webhookUrlApply` can hand it to the sender as `{{webhookSecret}}`.
+`webhookUrlApply` can hand it to the sender as `{ {webhookSecret} }`.
 
-| Sender                               | `verification`                                                                                                                           | Secret                                       |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| Stripe                               | `hmac-sha256`, header `Stripe-Signature`, `hex`, `signedPayload: "timestamp.body"`, plus `replay` (see [Stripe](#stripe))                | `secretName` (Stripe's signing secret)       |
-| Twilio (form deliveries)             | `hmac-sha1`, header `X-Twilio-Signature`, `base64`, `signedPayload: "url.form-sorted"` (see [form signing](#url-and-sorted-form-fields)) | `secretName` (Twilio auth token)             |
-| GitHub                               | `hmac-sha256`, header `x-hub-signature-256`, `hex`, prefix `sha256=`                                                                     | Omit `secretName`; apply `{{webhookSecret}}` |
-| Sentry Integration Platform webhook  | `hmac-sha256`, header `sentry-hook-signature`, `hex`                                                                                     | `secretName` (Sentry's client secret)        |
-| X Account Activity                   | `hmac-sha256`, header `X-Twitter-Webhooks-Signature`, `base64`, prefix `sha256=`                                                         | `secretName` (consumer secret)               |
-| Bitbucket Cloud                      | `hmac-sha256`, header `X-Hub-Signature`, `hex`, prefix `sha256=` (see [Bitbucket Cloud](#bitbucket-cloud))                               | Omit `secretName`; apply `{{webhookSecret}}` |
-| Your own caller (script, server, CI) | `hmac-sha256`, header `x-kody-signature`, `hex`, prefix `sha256=` (see [Your own caller](#your-own-caller))                              | Omit `secretName`; apply `{{webhookSecret}}` |
-| Google Pub/Sub push (OIDC token)     | `oidc-jwt`, Google issuer and JWKS URL, your audience, push service account `email` (see [Google Pub/Sub push](#google-pubsub-push))     | None: the issuer's public keys               |
-| Any OIDC JWT sender                  | `oidc-jwt` with `issuer`, `jwksUrl`, `audience`, optional `email` (see [OIDC JWT senders](#oidc-jwt-senders-oidc-jwt))                   | None: the issuer's public keys               |
-| A sender that cannot sign            | `{ "type": "url-secret" }` (see [Senders that cannot sign](#senders-that-cannot-sign-url-secret))                                        | The URL itself                               |
+| Sender                               | `verification`                                                                                                                           | Secret                                         |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| Stripe                               | `hmac-sha256`, header `Stripe-Signature`, `hex`, `signedPayload: "timestamp.body"`, plus `replay` (see [Stripe](#stripe))                | `secretName` (Stripe's signing secret)         |
+| Twilio (form deliveries)             | `hmac-sha1`, header `X-Twilio-Signature`, `base64`, `signedPayload: "url.form-sorted"` (see [form signing](#url-and-sorted-form-fields)) | `secretName` (Twilio auth token)               |
+| GitHub                               | `hmac-sha256`, header `x-hub-signature-256`, `hex`, prefix `sha256=`                                                                     | Omit `secretName`; apply `{ {webhookSecret} }` |
+| Sentry Integration Platform webhook  | `hmac-sha256`, header `sentry-hook-signature`, `hex`                                                                                     | `secretName` (Sentry's client secret)          |
+| X Account Activity                   | `hmac-sha256`, header `X-Twitter-Webhooks-Signature`, `base64`, prefix `sha256=`                                                         | `secretName` (consumer secret)                 |
+| Bitbucket Cloud                      | `hmac-sha256`, header `X-Hub-Signature`, `hex`, prefix `sha256=` (see [Bitbucket Cloud](#bitbucket-cloud))                               | Omit `secretName`; apply `{ {webhookSecret} }` |
+| Your own caller (script, server, CI) | `hmac-sha256`, header `x-kody-signature`, `hex`, prefix `sha256=` (see [Your own caller](#your-own-caller))                              | Omit `secretName`; apply `{ {webhookSecret} }` |
+| Google Pub/Sub push (OIDC token)     | `oidc-jwt`, Google issuer and JWKS URL, your audience, push service account `email` (see [Google Pub/Sub push](#google-pubsub-push))     | None: the issuer's public keys                 |
+| Any OIDC JWT sender                  | `oidc-jwt` with `issuer`, `jwksUrl`, `audience`, optional `email` (see [OIDC JWT senders](#oidc-jwt-senders-oidc-jwt))                   | None: the issuer's public keys                 |
+| A sender that cannot sign            | `{ "type": "url-secret" }` (see [Senders that cannot sign](#senders-that-cannot-sign-url-secret))                                        | The URL itself                                 |
 
 X Account Activity's `verification` block is on the
 [CRC example](#x-activity-crc-example-for-kentcdodds-x), next to its challenge.
@@ -645,7 +658,7 @@ they use the hook secret from registration, so this block does not verify them.
 ### GitHub
 
 Omit `secretName` so `webhookUrlMint` stores package-owned HMAC on the URL
-record (not in account secrets). Use `{{webhookSecret}}` on apply:
+record (not in account secrets). Use `{ {webhookSecret} }` on apply:
 
 ```json
 {
@@ -732,21 +745,48 @@ your handler. Keep the ingress URL and HMAC signing key secret: delivery still
 requires the secret URL and a valid HMAC, but a captured signature can be reused
 without knowing the signing key.
 
-For Twilio form deliveries, save the auth token as a Key and use the
-configuration below. The `dedupe` mode matches the signing helper's treatment of
-repeated values.
+For a package that makes API calls and receives signed form deliveries, declare
+two separate needs. Map `apiFetch` to the ID of a Key with an inject rule and
+use `(await credential('apiFetch')).fetch(...)` for outbound requests. For Basic
+auth with a literal username, set the Key's inject rule to
+`{ kind: 'basic', valueAs: 'password', other: 'account-id' }`. Map `webhookHmac`
+to the ID of the Key used to verify incoming signatures. Use a `login`
+credential only when exchanging a credential for a session token, not for Basic
+auth or HMAC.
+
+This package manifest uses Twilio as the example sender. The `dedupe` mode
+matches its signing helper's treatment of repeated values.
 
 ```json
 {
-	"name": "inbound",
-	"export": "./handle-form-webhook",
-	"verification": {
-		"type": "hmac-sha1",
-		"header": "X-Twilio-Signature",
-		"secretName": "twilioAuthToken",
-		"encoding": "base64",
-		"signedPayload": "url.form-sorted",
-		"formFields": "dedupe"
+	"name": "@example/form-deliveries",
+	"exports": { "./handle-form-webhook": "./src/handle-form-webhook.ts" },
+	"kody": {
+		"description": "Makes API calls and handles signed form deliveries.",
+		"credentials": {
+			"apiFetch": {
+				"kind": "secret",
+				"description": "Key for outbound API calls."
+			},
+			"webhookHmac": {
+				"kind": "secret",
+				"description": "Key for verifying inbound signatures."
+			}
+		},
+		"webhooks": [
+			{
+				"name": "inbound",
+				"export": "./handle-form-webhook",
+				"verification": {
+					"type": "hmac-sha1",
+					"header": "X-Twilio-Signature",
+					"secretName": "webhookHmac",
+					"encoding": "base64",
+					"signedPayload": "url.form-sorted",
+					"formFields": "dedupe"
+				}
+			}
+		]
 	}
 }
 ```
@@ -802,7 +842,7 @@ signed delivery ID. Set a replay tolerance of up to 300 seconds.
 Omit `secretName` so `webhookUrlMint` stores package-owned HMAC on the URL
 record (not in account secrets). Bitbucket Cloud sends
 `X-Hub-Signature: sha256=<hex HMAC-SHA256 of the raw body>`. Put
-`{{webhookSecret}}` in the webhook secret when you register the URL:
+`{ {webhookSecret} }` in the webhook secret when you register the URL:
 
 ```json
 {
@@ -817,7 +857,7 @@ record (not in account secrets). Bitbucket Cloud sends
 
 Omit `secretName`. A caller you control signs each request with
 `x-kody-signature: sha256=<lowercase hex HMAC-SHA256 of the raw request body>`,
-keyed by the secret `webhookUrlApply` delivered as `{{webhookSecret}}`:
+keyed by the secret `webhookUrlApply` delivered as `{ {webhookSecret} }`:
 
 ```json
 {

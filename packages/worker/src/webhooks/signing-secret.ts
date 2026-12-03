@@ -96,17 +96,14 @@ export async function resolveWebhookHmacVerificationSecrets(input: {
 	const secretName = input.verification.secretName?.trim() ?? ''
 	let endpoint = input.endpoint
 	const now = input.now ?? new Date()
-	let mapped = false
 
 	if (secretName) {
-		const resolution = await resolveWebhookSecretNeed({
+		const declared = await resolveWebhookSecretNeed({
 			env: input.env,
 			endpoint,
 			ref: { source: 'verification', key: secretName },
 			waitUntil: input.waitUntil,
 		})
-		mapped = resolution.mapped
-		const declared = resolution.secret
 		if (declared?.found && declared.value) {
 			endpoint = await reconcileWebhookHmacVerificationRotation({
 				env: input.env,
@@ -171,7 +168,7 @@ export async function resolveWebhookHmacVerificationSecrets(input: {
 		}
 	}
 
-	if (endpoint.hmacSecretEncrypted && !mapped) {
+	if (endpoint.hmacSecretEncrypted) {
 		let stored: string | null = null
 		try {
 			stored = await decryptWebhookHmacSecret(
@@ -253,7 +250,7 @@ export async function resolveHmacCiphertextForMint(input: {
 		}
 	}
 
-	const resolution = await resolveWebhookSecretNeed({
+	const resolved = await resolveWebhookSecretNeed({
 		env: input.env,
 		actor: input.request,
 		endpoint,
@@ -266,7 +263,6 @@ export async function resolveHmacCiphertextForMint(input: {
 			return null
 		throw error
 	})
-	const resolved = resolution?.secret
 	if (!resolved?.found || !resolved.value) return {}
 
 	return {

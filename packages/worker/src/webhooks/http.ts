@@ -503,7 +503,7 @@ export async function handleWebhookIngressRequest(
 	}
 
 	const resolveChallengeSecret = async (secretName: string) => {
-		const { secret } = await resolveWebhookSecretNeed({
+		const secret = await resolveWebhookSecretNeed({
 			env,
 			endpoint: liveEndpoint,
 			ref: { source: 'prove', key: secretName.trim() },
