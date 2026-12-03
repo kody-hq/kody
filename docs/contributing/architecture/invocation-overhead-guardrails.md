@@ -77,8 +77,11 @@ Phases, in request order (a phase appears only when its work ran):
 The `appIsolate` gap includes lazy loader work, scheduling, and wrapper startup,
 not just isolate creation. Its `desc` is `cold` on that isolate's first fetch
 and `warm` on later fetches. These three measurements are nested within
-`entrypoint`. A phase is omitted if the worker didn't report it (for example, an
-import failure omits `appHandler`). WebSocket upgrades still skip Server-Timing.
+`entrypoint`. They are estimates from the Workers clock, which advances only
+across I/O. CPU-only work can report `dur=0`; these values are not complete
+phase durations or CPU measurements. A phase is omitted if the worker didn't
+report it (for example, an import failure omits `appHandler`). WebSocket
+upgrades still skip Server-Timing.
 
 Parallel and nested phases overlap, so subtracting their sum from `total` does
 not measure unaccounted time. Work before the runtime receives the request is
