@@ -82,6 +82,11 @@ test('an app whose grant is read-only rejects every write from any handle and ke
 		() => bridge.packageStorageDelete({ packageId, key: 'k' }),
 		() => bridge.packageStorageClear({ packageId }),
 		() =>
+			bridge.packageStorageSqlBatch({
+				packageId,
+				statements: [{ query: 'select 1' }],
+			}),
+		() =>
 			bridge.packageStorageSql({
 				packageId,
 				query: "insert into items (name) values ('x')",
@@ -138,6 +143,13 @@ test('a readOnlyPackageStorage() call is read-only even when the app grant can w
 	).rejects.toThrow(readOnlyMessage)
 	await expect(
 		bridge.packageStorageSet({ packageId, key: 'k', value: 1, readOnly: true }),
+	).rejects.toThrow(readOnlyMessage)
+	await expect(
+		bridge.packageStorageSqlBatch({
+			packageId,
+			statements: [{ query: 'select 1' }],
+			readOnly: true,
+		}),
 	).rejects.toThrow(readOnlyMessage)
 	expect(calls).toEqual(['sql:read'])
 })

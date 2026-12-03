@@ -110,6 +110,7 @@ function isReadOnlyCapabilityProxyCall(
 	}
 	const name = path[1]
 	if (typeof name !== 'string') return false
+	if (name === 'packageStorageSqlBatch') return false
 	if (readOnlyPackageHostToolNames.has(name)) return true
 	if (name === 'packageStorageSql') {
 		const args = params.args

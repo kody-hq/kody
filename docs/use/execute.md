@@ -381,9 +381,10 @@ package with **`packageStorage()`**. Another package's data goes through a
 static import of that package's export so its stamp does the reading and
 writing. See [Package storage](./packages.md#package-storage).
 
-`packageStorage()` exposes `get` / `set` / `list` / `sql` / `delete` / `clear` /
-`id`. `readOnlyPackageStorage()` reaches the same bucket with only `get` /
-`list` / `sql` (one read statement) / `id`, and rejects writes; see
+`packageStorage()` exposes `get` / `set` / `list` / `sql` / `sqlBatch` /
+`delete` / `clear` / `id`. `readOnlyPackageStorage()` reaches the same bucket
+with only `get` / `list` / `sql` (one read statement) / `id`, and rejects
+writes; see
 [Read-only package storage](./packages.md#read-only-package-storage). `sql(...)`
 returns a result object, not the row array directly:
 
@@ -402,6 +403,17 @@ return {
 	warning: result.warning,
 }
 ```
+
+Use [`sqlBatch`](./packages.md#atomic-sql-batches) on a writable handle to run
+1–50 single-statement entries (`{ query, params? }`) in one call and one
+transaction. Each entry accepts up to 100 bound parameters. Results use the
+`sql()` shape and come back in statement order. A statement failure or a storage
+or result limit failure rolls back the whole batch. Read-only handles and grants
+cannot run batches.
+
+Writable `sql()` accepts semicolon-separated statements, but only the last
+statement can take bindings and return rows. Interactive read-then-write
+transactions across separate calls are not supported.
 
 Read query rows from **`result.rows`**. The other fields are useful for
 inspection and debugging, especially when validating whether a query read or

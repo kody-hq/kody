@@ -579,9 +579,19 @@ type KodyStorageRuntime = {
   get(key: string): Promise<unknown>;
   list(options?: KodyCapabilityArgs): Promise<unknown>;
   sql(query: string, params?: Array<KodyJsonValue>): Promise<unknown>;
+  sqlBatch(statements: Array<{ query: string; params?: unknown[] }>): Promise<Array<KodyStorageSqlResult>>;
   set(key: string, value: KodyJsonValue): Promise<unknown>;
   delete(key: string): Promise<unknown>;
   clear(): Promise<unknown>;
+};
+type KodyStorageSqlResult = {
+  columns: string[];
+  rows: Array<Record<string, string | number | null>>;
+  rowCount: number;
+  rowsRead: number;
+  rowsWritten: number;
+  truncated: boolean;
+  warning: string | null;
 };
 /**
  * Read-only handle on the same bucket: no set, delete, or clear, and sql

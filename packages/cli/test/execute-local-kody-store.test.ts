@@ -52,6 +52,10 @@ export default async function seed({ value }) {
 	await storage.sql('CREATE TABLE IF NOT EXISTS seeds (value TEXT)')
 	await storage.sql('DELETE FROM seeds')
 	await storage.sql('INSERT INTO seeds (value) VALUES (?)', [value])
+	const [{ rows }] = await storage.sqlBatch([
+		{ query: 'SELECT value FROM seeds WHERE value = ?', params: [value] },
+	])
+	if (rows[0]?.value !== value) throw new Error('Local sqlBatch did not return the matching row')
 	return value
 }
 `

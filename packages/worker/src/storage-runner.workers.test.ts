@@ -35,7 +35,10 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 import { ensureUsageRollupsTestSchema } from '#worker/usage/test-schema.ts'
 
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { storageSqlParitySteps } from '@kody-internal/shared/storage-sql-parity.fixture.ts'
+import {
+	storageSqlBatchParitySteps,
+	storageSqlParitySteps,
+} from '@kody-internal/shared/storage-sql-parity.fixture.ts'
 import { runStorageKvContract } from '@kody-internal/shared/storage-kv-contract.fixture.ts'
 
 async function ensureStorageRunnerTestSchema() {
@@ -567,6 +570,58 @@ test('sqlQuery matches the shared mock parity steps', async () => {
 		if (firstRow) expect(actualRows[0], step.query).toEqual(firstRow)
 		expect(actualRows, step.query).toHaveLength(expected.rowCount)
 	}
+})
+
+test('sqlBatch matches mock parity including indexed rollback and validation', async () => {
+	const { tools } = await seedBucketNearLimit('storage-batch-parity', 2_000_000)
+	const batch = tools.storageSqlBatch!
+	for (const step of storageSqlBatchParitySteps) {
+		const result = batch({ statements: step.statements })
+		if ('error' in step) {
+			await expect(result).rejects.toThrow(step.error)
+		} else {
+			const results = await result
+			expect(results.map((item) => item.rows)).toEqual(step.rows)
+			for (const [index, item] of results.entries()) {
+				expect(item).toEqual({
+					columns: expect.any(Array),
+					rows: step.rows[index],
+					rowCount: step.rows[index]?.length,
+					rowsRead: expect.any(Number),
+					rowsWritten: expect.any(Number),
+					truncated: false,
+					warning: null,
+				})
+			}
+		}
+	}
+})
+
+test('sqlBatch rolls back every statement on the storage byte limit', async () => {
+	const { tools, runner } = await seedBucketNearLimit(
+		'storage-batch-size',
+		64_000,
+	)
+	await tools.storageSql({
+		query: 'create table if not exists batch_notes (body text)',
+	})
+	const sizeBefore = await runner.getEstimatedBytes()
+	const error = await entitlementRejection(
+		tools.storageSqlBatch!({
+			statements: [
+				{ query: 'insert into batch_notes values (?)', params: ['small'] },
+				{
+					query: 'insert into batch_notes values (?)',
+					params: ['x'.repeat(200_000)],
+				},
+			],
+		}),
+	)
+	expect(error.message).toContain('statement index 1')
+	await expect(
+		tools.storageSql({ query: 'select * from batch_notes' }),
+	).resolves.toMatchObject({ rows: [] })
+	await expect(runner.getEstimatedBytes()).resolves.toEqual(sizeBefore)
 })
 
 test('sqlQuery caps large result sets and still finishes RETURNING writes', async () => {

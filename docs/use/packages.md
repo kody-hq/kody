@@ -609,9 +609,9 @@ context:
   (`import fn from 'kody:@scope/package/export'`) so its stamped
   `packageStorage()` does the reading and writing.
 
-`packageStorage()` returns `get`/`set`/`list`/`sql`/`delete`/`clear`/`id`,
-always bound to the declaring package's own bucket no matter where the code
-runs:
+`packageStorage()` returns
+`get`/`set`/`list`/`sql`/`sqlBatch`/`delete`/`clear`/`id`, always bound to the
+declaring package's own bucket no matter where the code runs:
 
 - In the package's own export/invocation runtime it is the only way to reach the
   package bucket.
@@ -634,14 +634,42 @@ export default async function listItems() {
 }
 ```
 
+### Atomic SQL batches
+
+Use `sqlBatch` on a writable package storage handle to run several statements in
+one transaction and one storage call:
+
+```ts
+const [inserted, totals] = await packageStorage().sqlBatch([
+	{
+		query: 'insert into items (name) values (?) returning name',
+		params: ['new item'],
+	},
+	{ query: 'select count(*) as total from items' },
+])
+```
+
+Pass 1–50 entries, each with exactly one SQL statement and at most 100 bound
+parameters. The results have the same shape as `sql()` and are returned in
+statement order. If a statement fails or the batch exceeds a storage or result
+limit, the whole batch rolls back. The batch's combined results may not exceed 1
+MiB; statement errors identify the zero-based index.
+
+Writable `sql()` can accept semicolon-separated statements, but only the last
+statement can have bindings or return rows. Use `sqlBatch()` for all-or-nothing
+writes with bindings and results per statement. Interactive read-then-write
+transactions across separate calls are not supported: you cannot begin, read,
+decide in JavaScript, write, and commit across separate storage calls.
+
 ### Read-only package storage
 
 A package app that only reads its data should use `readOnlyPackageStorage()`
 from `kody:runtime`. It reaches the same bucket as `packageStorage()` but has
 only `get`, `list`, `sql`, `id`, and `readOnly: true`. `sql(...)` runs one read
 statement (`SELECT`, `WITH ... SELECT`, `EXPLAIN`, or a schema `PRAGMA`). `set`,
-`delete`, and `clear` do not exist on the handle, and every write is rejected
-with: "This package storage handle is read-only, so writes are not allowed."
+`delete`, `clear`, and `sqlBatch` do not exist on the handle, and every write is
+rejected with: "This package storage handle is read-only, so writes are not
+allowed."
 
 ```ts
 import { readOnlyPackageStorage } from 'kody:runtime'

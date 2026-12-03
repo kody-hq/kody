@@ -90,6 +90,22 @@ export default {
 		await storage.sql('INSERT INTO ${tableName} (note) VALUES (?)', [
 			${JSON.stringify(markerValue)},
 		])
+		const [matching, total] = await storage.sqlBatch([
+			{ query: 'SELECT note FROM ${tableName} WHERE note = ?', params: [${JSON.stringify(markerValue)}] },
+			{ query: 'SELECT count(*) AS n FROM ${tableName} WHERE note <> ?', params: [${JSON.stringify(markerValue)}] },
+		])
+		if (matching.rows[0]?.note !== ${JSON.stringify(markerValue)} || total.rows[0]?.n !== 0) {
+			throw new Error('Batch should return both matching and nonmatching results')
+		}
+		try {
+			await storage.sqlBatch([
+				{ query: 'INSERT INTO ${tableName} (note) VALUES (?)', params: ['rolled back'] },
+				{ query: 'INSERT INTO ${tableName} (note) VALUES (?)', params: [null] },
+			])
+			throw new Error('Expected a batch failure')
+		} catch (error) {
+			if (!error.message.includes('statement index 1')) throw error
+		}
 		const sqlResult = await storage.sql(
 			'SELECT id, note FROM ${tableName} ORDER BY id ASC',
 		)

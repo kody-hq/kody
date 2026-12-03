@@ -282,6 +282,7 @@ export async function createCapabilityProxyPackageHostTools(input: {
 			| 'packageStorageGet'
 			| 'packageStorageList'
 			| 'packageStorageSql'
+			| 'packageStorageSqlBatch'
 			| 'packageStorageSet'
 			| 'packageStorageDelete'
 			| 'packageStorageClear',
@@ -304,6 +305,8 @@ export async function createCapabilityProxyPackageHostTools(input: {
 			storageCall('packageStorageList', args),
 		packageStorageSql: async (args: unknown) =>
 			storageCall('packageStorageSql', args),
+		packageStorageSqlBatch: async (args: unknown) =>
+			storageCall('packageStorageSqlBatch', args),
 		packageStorageSet: async (args: unknown) =>
 			storageCall('packageStorageSet', args),
 		packageStorageDelete: async (args: unknown) =>
