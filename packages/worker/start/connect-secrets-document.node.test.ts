@@ -333,8 +333,12 @@ test('a placement approval for a secret saved in another org links there', async
 			approval: null,
 			secrets: [],
 			approvalError: 'None of the listed secrets were found.',
-			placementApproval: null,
-			placementApprovalError: 'None of the listed secrets were found.',
+			placementApproval: {
+				parts: ['body'],
+				credentials: [],
+				missingNames: ['NX_TOKEN'],
+			},
+			placementApprovalError: null,
 			approvalOrg: { slug: 'kent', fromLink: false },
 			approvalOtherOrgs: [
 				{ slug: 'kody', displayName: 'Kody', names: ['NX_TOKEN'] },
@@ -344,4 +348,28 @@ test('a placement approval for a secret saved in another org links there', async
 	expect(html).toContain('data-testid="connect-secrets-placement"')
 	expect(html).toContain('data-testid="connect-secrets-other-org"')
 	expect(html).not.toContain('data-testid="connect-secrets-placement-error"')
+	expect(html).not.toContain('data-testid="connect-secrets-placement-missing"')
+})
+
+test('back to credentials stays in the org the approval wrote', async () => {
+	const secret = userSecret('NX_TOKEN', ['nx-cache.example.com'])
+	const html = await renderOrgScoped(
+		'org=kody&name=NX_TOKEN&hosts=nx-cache.example.com',
+		{
+			secrets: [secret],
+			approval: {
+				name: secret.name,
+				names: [secret.name],
+				scope: 'user',
+				requestedHost: 'nx-cache.example.com',
+				requestedHosts: ['nx-cache.example.com'],
+				rejectedHosts: [],
+				requestedPackageId: null,
+				currentAllowedHosts: ['nx-cache.example.com'],
+				currentAllowedPackages: [],
+			},
+			approvalOrg: { slug: 'kody', fromLink: true },
+		},
+	)
+	expect(html).toContain('href="/@kody/-/credentials"')
 })

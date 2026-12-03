@@ -12,7 +12,6 @@ import { usePageInvalidation } from '../page-invalidation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { ErrorAgentPromptButton } from '../components/error-agent-prompt-button.tsx'
 import { buildHumanApprovalErrorAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
-import { routes } from '#universal/routes.ts'
 import type { AccountSecretsLoaderData } from '#universal/loader-data.ts'
 import { formatFillPlacementSummary } from '#universal/credential-fill-placement.ts'
 import {
@@ -39,7 +38,10 @@ import {
 	pageTitleCss,
 	stackedPageCss,
 } from '#universal/styles/style-primitives.ts'
-import { ConnectSecretsOrg } from './connect-secrets-org.tsx'
+import {
+	ConnectSecretsOrg,
+	connectSecretsCredentialsHref,
+} from './connect-secrets-org.tsx'
 
 const pageCss: CSSObject = {
 	...stackedPageCss,
@@ -398,7 +400,7 @@ export function ConnectSecretsPlacementApproval({
 							</div>
 						) : null}
 
-						{missingNames.length > 0 ? (
+						{missingNames.length > 0 && !data.approvalOtherOrgs?.length ? (
 							<div
 								css={getAccentCalloutCss({ accentColor: colors.danger })}
 								data-testid="connect-secrets-placement-missing"
@@ -473,7 +475,7 @@ export function ConnectSecretsPlacementApproval({
 						</div>
 					) : (
 						<Button
-							href={routes.accountCredentials.href()}
+							href={connectSecretsCredentialsHref(data)}
 							variant="secondary"
 							size="md"
 						>

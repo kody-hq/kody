@@ -5,10 +5,12 @@ import { Select } from '../components/input.tsx'
 import { useShellData } from '../routes/__root.tsx'
 import {
 	orgIdentity,
+	orgResourcePathForAccountPath,
 	organizationsWithSignupFallback,
 	type OrganizationSummary,
 } from '#universal/org-pages.ts'
 import type { AccountSecretsLoaderData } from '#universal/loader-data.ts'
+import { routes } from '#universal/routes.ts'
 import {
 	cardCss,
 	cardTitleCss,
@@ -35,6 +37,13 @@ function connectSecretsHrefForOrg(
 	url.searchParams.delete('name')
 	for (const name of names) url.searchParams.append('name', name)
 	return url.pathname + url.search
+}
+
+/** Credentials list in the org the approval read and wrote. */
+export function connectSecretsCredentialsHref(data: AccountSecretsLoaderData) {
+	const fallback = routes.accountCredentials.href()
+	const slug = data.approvalOrg?.slug
+	return (slug && orgResourcePathForAccountPath(fallback, slug)) || fallback
 }
 
 /**
