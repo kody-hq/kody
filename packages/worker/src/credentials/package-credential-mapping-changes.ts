@@ -54,7 +54,7 @@ import type { SavedCredentialNeed } from './credential-needs.ts'
 import {
 	findStoredRow,
 	needAcceptsKind,
-	isWebhookSecretNeed,
+	isWebhookSecretMapping,
 	needAcceptsProvider,
 	needCreateUrls,
 	refsForIds,
@@ -405,7 +405,12 @@ export async function resolveMappingChanges(
 						: `Need "${need.key}" takes one credential.`,
 				)
 			}
-			const webhookSecret = isWebhookSecretNeed(scope, need.key)
+			const webhookSecret = isWebhookSecretMapping(
+				scope,
+				need.key,
+				target.rowTarget?.target ?? 'enablement',
+				target.trigger,
+			)
 			const usable =
 				!webhookSecret &&
 				change.target.type === 'default' &&

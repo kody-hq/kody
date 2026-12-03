@@ -81,12 +81,22 @@ export function draftForMappingEditor(
 export const packageBoundKeysPickerNote =
 	'Keys bound to other packages are hidden. A Key bound to this package can fill its needs.'
 
-/** The org default can only point at org credentials; other targets take any option. */
 export function mappingOptions(
 	need: PackageCredentialNeedView,
 	target: CredentialMappingTarget,
 ): Array<CredentialRef> {
-	return target.type === 'default' && target.layer === 'org'
+	const org = target.type === 'default' && target.layer === 'org'
+	const webhook = need.webhookSecretOptions
+	if (
+		webhook &&
+		(org ||
+			(target.type === 'trigger' &&
+				target.trigger.kind === 'webhook' &&
+				webhook.triggerNames.includes(target.trigger.name)))
+	) {
+		return webhook.credentials
+	}
+	return org
 		? need.options.filter((option) => option.scope === 'org')
 		: need.options
 }

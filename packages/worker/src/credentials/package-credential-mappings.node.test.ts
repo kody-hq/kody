@@ -22,6 +22,7 @@ import {
 	writeMappingChanges,
 } from './package-credential-mapping-changes.ts'
 import { buildPackageCredentialsView } from './package-credential-mappings.ts'
+import { mappingOptions } from '../../client/routes/package-credentials-editing.ts'
 
 vi.mock(
 	'#worker/test-support/apply-all-migrations.ts',
@@ -296,9 +297,17 @@ test('webhook settings and approval accept only local non-vault signing Keys', a
 		expect.arrayContaining([local, vault, personal!.id]),
 	)
 	const view = await buildPackageCredentialsView(scope)
-	expect(
-		view.needs.find(({ key }) => key === 'mail')?.options.map(({ id }) => id),
-	).toEqual([local])
+	const mail = view.needs.find(({ key }) => key === 'mail')!
+	expect(mappingOptions(mail, orgDefault).map(({ id }) => id)).toEqual([local])
+	for (const target of [daily, mine]) {
+		expect(mappingOptions(mail, target).map(({ id }) => id)).toContain(
+			personal!.id,
+		)
+		const changes = await resolveMappingChanges(scope, [
+			{ target, needKey: 'mail', credentials: [{ id: personal!.id }] },
+		])
+		expect(changes).toMatchObject([{ error: null }])
+	}
 	for (const id of [personal!.id, vault]) {
 		expect(
 			await resolveMappingChanges(scope, [

@@ -158,7 +158,14 @@ export async function captureEnablementApproval(input: {
 	const credentials: Record<string, string> = {}
 	for (const need of scope.needs) {
 		const trigger = triggerRows.find((row) => row.needKey === need.key) ?? null
-		const effective = effectiveMapping(scope, need, { trigger, createUrl: '' })
+		const effective = effectiveMapping(scope, need, {
+			trigger,
+			triggerRef: {
+				kind: enablement.triggerKind,
+				name: enablement.triggerName,
+			},
+			createUrl: '',
+		})
 		credentials[need.key] = stableJson({
 			trigger: trigger?.credentialIds ?? null,
 			status: effective.status,
