@@ -7,9 +7,9 @@ import { actorColors } from '#universal/collaboration-color.ts'
 /**
  * `/features/files` hero: a Kody page with people and agents editing it.
  * The server picks the two agents, so hydration renders the same frame.
- * Every edit appends to text that is already laid out (hidden until typed),
- * so the page never reflows. The server and reduced motion show the last
- * frame; the loop runs only while the page is on screen.
+ * Each row is sized by the final text, independently of the animated text
+ * and carets over it. The server and reduced motion show the last frame;
+ * the loop runs only while the page is on screen.
  */
 
 export type FilesHeroAgent = { label: string; icon: string }
@@ -288,7 +288,10 @@ export function FilesHero(props: { agents: ReadonlyArray<FilesHeroAgent> }) {
 								/>
 							) : null}
 							<span className="fx-text">
-								{renderText(block.text, visible, carets, frame, actors)}
+								<span className="fx-text-size">{block.text}</span>
+								<span className="fx-text-content">
+									{renderText(block.text, visible, carets, frame, actors)}
+								</span>
 							</span>
 						</div>
 					)

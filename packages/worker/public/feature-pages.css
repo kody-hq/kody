@@ -1713,12 +1713,19 @@
 	opacity: 1;
 }
 .feature-detail .fx-text {
+	position: relative;
+	flex: 1 1 0;
 	min-width: 0;
 	min-height: 1lh;
 	overflow-wrap: anywhere;
 }
+.feature-detail .fx-text-size,
 .feature-detail .fx-untyped {
 	visibility: hidden;
+}
+.feature-detail .fx-text-content {
+	position: absolute;
+	inset: 0;
 }
 .feature-detail .fx-text [data-selected] {
 	background: color-mix(in oklab, var(--who) 25%, transparent);
@@ -1726,13 +1733,19 @@
 }
 .feature-detail .fx-caret {
 	position: relative;
-	margin-inline: -1px;
-	border-left: 2px solid var(--who);
+}
+.feature-detail .fx-caret::before {
+	content: '';
+	position: absolute;
+	inset-block: 0;
+	left: -1px;
+	width: 2px;
+	background: var(--who);
 }
 .feature-detail .fx-caret-label {
 	position: absolute;
 	bottom: 100%;
-	left: -2px;
+	left: -1px;
 	z-index: 1;
 	display: inline-flex;
 	align-items: center;
@@ -1750,7 +1763,7 @@
 }
 .feature-detail .fx-caret[data-flip] .fx-caret-label {
 	left: auto;
-	right: -2px;
+	right: -3px;
 	border-radius: 3px 3px 0 3px;
 }
 .feature-detail .fx-agent-icon {
