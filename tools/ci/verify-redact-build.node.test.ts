@@ -42,3 +42,12 @@ test('build verification rejects server-only OAuth and rasterization sources in 
 		expect(build([], [source])).not.toThrow()
 	}
 })
+test('build verification rejects Node builtin stubs in client bundles', () => {
+	for (const source of [
+		'../../../__vite-browser-external',
+		'../../../__vite-browser-external:node:async_hooks',
+	]) {
+		expect(build([source])).toThrow('Node builtin imports reached the client')
+		expect(build([], [source])).not.toThrow()
+	}
+})
