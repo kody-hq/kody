@@ -32,8 +32,52 @@ test('a slow page load keeps the current page on screen, dimmed', async ({
 		.first()
 		.evaluate((link: HTMLElement) => link.click())
 
-	// Too soon for any feedback beyond the progress bar.
+	// The page stays at full opacity until the dimming delay passes.
 	await expect(main).toHaveCSS('opacity', '1')
+	const bar = page.locator('[data-navigation-progress] > div')
+	await expect(bar).toBeVisible()
+	const samples = await bar.evaluate((element) => {
+		const animations = element.getAnimations()
+		const width = animations.find(
+			(animation) =>
+				animation instanceof CSSTransition &&
+				animation.transitionProperty === 'transform',
+		)
+		const fade = animations.find(
+			(animation) =>
+				animation instanceof CSSTransition &&
+				animation.transitionProperty === 'opacity',
+		)
+		if (!width || !fade)
+			throw new Error('Expected the loader to grow and fade in')
+
+		const widthTime = width.currentTime
+		const fadeTime = fade.currentTime
+		try {
+			const widths = [0, 1_000, 2_000].map((time) => {
+				width.currentTime = time
+				return element.getBoundingClientRect().width
+			})
+			const opacities = [0, 200, 400].map((time) => {
+				fade.currentTime = time
+				return Number(getComputedStyle(element).opacity)
+			})
+			return { widths, opacities }
+		} finally {
+			width.currentTime = widthTime
+			fade.currentTime = fadeTime
+		}
+	})
+	const [start = 0, middle = 0, end = 0] = samples.widths
+	expect(start).toBe(0)
+	expect(middle).toBeGreaterThan(start)
+	expect(end).toBeGreaterThan(middle)
+	expect(middle - start).toBeGreaterThan(end - middle)
+	const [transparent, fadingIn = 0, opaque] = samples.opacities
+	expect(transparent).toBe(0)
+	expect(fadingIn).toBeGreaterThan(0)
+	expect(fadingIn).toBeLessThan(1)
+	expect(opaque).toBe(1)
 	await expect(page.locator('html')).toHaveAttribute('data-route-pending', '')
 	await expect(main).toHaveCSS('opacity', '0.6')
 	await expect(
@@ -44,7 +88,6 @@ test('a slow page load keeps the current page on screen, dimmed', async ({
 	await expect(overview).toBeVisible()
 	await expect(loader).toHaveCount(0)
 	await expect(page.locator('main#main[data-kept]')).toHaveCount(1)
-	await expect(page.locator('[data-navigation-progress]')).toHaveCount(1)
 
 	release()
 	await expect(
@@ -91,7 +134,11 @@ test('a quick page load never dims the page', async ({
 		.locator(`a[href="/@${username}/-/apps"]`)
 		.first()
 		.evaluate((link: HTMLElement) => link.click())
-	await page.clock.runFor(900)
+	const progress = page.locator('[data-navigation-progress]')
+	await page.clock.runFor(499)
+	await expect(progress).toHaveCount(0)
+	await page.clock.runFor(401)
+	await expect(progress).toHaveCount(1)
 	release()
 	await expect(
 		page.getByRole('heading', { name: 'Apps', level: 1 }),
@@ -103,6 +150,7 @@ test('a quick page load never dims the page', async ({
 	expect(
 		await page.evaluate(() => (window as { seen?: { dimmed: boolean } }).seen),
 	).toEqual({ dimmed: false })
+	await expect(progress).toHaveCount(0)
 })
 
 test('a page that arrives just after dimming stays dimmed briefly', async ({
