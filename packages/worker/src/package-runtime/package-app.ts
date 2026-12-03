@@ -2887,45 +2887,45 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			input.billedOrgId,
 			input.packageAppVisitorProfileId,
 		)
-		if (input.writable && storageSqlNeedsWriteEntitlement(input.query)) {
-			return await this.writeStorageAllowed({
-				storageId: input.storageId,
-				method: 'sqlQueryWithinLimit',
-				write: (maxDatabaseBytes) =>
-					withDeadline(
-						{
-							label: 'runner.sql_query_within_limit',
-							timeoutMs: outboundTimeoutMs.durableObject,
-						},
-						() =>
-							runner.sqlQueryWithinLimit({
-								query: input.query,
-								params: input.params,
-								maxDatabaseBytes,
-							}),
-					),
-				legacyRequested: () =>
-					estimateEntitlementStorageSqlWriteBytes({
-						query: input.query,
-						params: input.params,
-					}),
-				legacyWrite: () =>
-					withDeadline(
-						{
-							label: 'runner.sql_query',
-							timeoutMs: outboundTimeoutMs.durableObject,
-						},
-						() =>
-							runner.sqlQuery({
-								query: input.query,
-								params: input.params,
-								writable: input.writable,
-							}),
-					),
-			})
-		}
-		return await tracePackageAppPhase('kody.app.storage_sql', () =>
-			withDeadline(
+		return await tracePackageAppPhase('kody.app.storage_sql', async () => {
+			if (input.writable && storageSqlNeedsWriteEntitlement(input.query)) {
+				return await this.writeStorageAllowed({
+					storageId: input.storageId,
+					method: 'sqlQueryWithinLimit',
+					write: (maxDatabaseBytes) =>
+						withDeadline(
+							{
+								label: 'runner.sql_query_within_limit',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() =>
+								runner.sqlQueryWithinLimit({
+									query: input.query,
+									params: input.params,
+									maxDatabaseBytes,
+								}),
+						),
+					legacyRequested: () =>
+						estimateEntitlementStorageSqlWriteBytes({
+							query: input.query,
+							params: input.params,
+						}),
+					legacyWrite: () =>
+						withDeadline(
+							{
+								label: 'runner.sql_query',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() =>
+								runner.sqlQuery({
+									query: input.query,
+									params: input.params,
+									writable: input.writable,
+								}),
+						),
+				})
+			}
+			return await withDeadline(
 				{
 					label: 'runner.sql_query',
 					timeoutMs: outboundTimeoutMs.durableObject,
@@ -2936,8 +2936,8 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 						params: input.params,
 						writable: input.writable,
 					}),
-			),
-		)
+			)
+		})
 	}
 
 	private async setValueWithEntitlement(input: {
