@@ -1009,6 +1009,27 @@ test('large prebuilt client asset does not fail stamp and stays cheap to scan', 
 	).toBe(true)
 })
 
+test('a declared asset remains credential-scanned when imported by the server', async () => {
+	const server = 'export default { fetch: () => new Response("ok") }'
+	const files = assetsAppFiles({
+		'src/server.ts': server,
+		'public/chunk.js':
+			"import { credential } from 'kody:runtime'; credential('ASSET_KEY'); eval('1')",
+	})
+	const unreferenced = await scanCredentialStamp(files)
+	expect(unreferenced.keys).toEqual([])
+	expect(unreferenced.failures).toEqual([])
+
+	const reachable = await scanCredentialStamp({
+		...files,
+		'src/server.ts': `import '../public/chunk.js'; ${server}`,
+	})
+	expect(reachable.keys).toEqual(['ASSET_KEY'])
+	expect(reachable.failures).toContainEqual(
+		expect.objectContaining({ code: 'server_eval', path: 'public/chunk.js' }),
+	)
+})
+
 test('a credential use in a skipped client module never reaches the stamp', async () => {
 	// Issue #5374: the stamp scan skips an oversized build output module only
 	// when no server entry imports it. A stamped package may then fill only the

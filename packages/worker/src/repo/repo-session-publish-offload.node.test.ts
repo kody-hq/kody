@@ -219,6 +219,7 @@ vi.mock('./artifacts.ts', async () => {
 })
 
 vi.mock('./checks.ts', () => ({
+	scanPublishedCredentialStampInIsolation: async () => null,
 	runRepoChecks: (...args: Parameters<typeof Checks.runRepoChecks>) =>
 		mockModule.runRepoChecks(...args),
 	validatePackageBundles: (
@@ -588,8 +589,8 @@ test('publishSession on a large package runs every heavy step on its own throwaw
 		'notices',
 		'approval',
 		'write-snapshot',
-		'store-credential-needs',
 		'store-credential-stamp',
+		'store-credential-needs',
 		'refresh-projection',
 	])
 	expect(new Set(isolateRuns.map((run) => run.name)).size).toBe(
@@ -628,10 +629,11 @@ test('a publish step over the CPU limit names the compute limit, and the retry s
 		.publishSession(session)
 		.catch((caught: unknown) => caught as Error)
 	expect(error).toBeInstanceOf(Error)
-	// The message also lists the session tree's largest non-runtime files.
 	expect((error as Error).message).toContain('exceeded a Kody compute limit')
 	expect((error as Error).message).toContain('the credential stamp scan')
-	expect((error as Error).message).toContain('`.kodyignore`')
+	expect((error as Error).message).toContain(
+		'Keep the declared app assets in the published tree',
+	)
 	expectStagingCleared(kv)
 
 	// The coordinating Durable Object survived; each step gets a fresh isolate
@@ -838,8 +840,8 @@ test('packagePublishExternalPush clones, checks, and finalizes a large package o
 		'notices',
 		'approval',
 		'write-snapshot',
-		'store-credential-needs',
 		'store-credential-stamp',
+		'store-credential-needs',
 		'refresh-projection',
 	])
 	expect(isAncestorCommit).toHaveBeenCalledWith({

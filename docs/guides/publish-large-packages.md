@@ -166,6 +166,15 @@ Running the off-cloud build command again creates a new build.
 
 ## Limits
 
+`kody dev --target mock` syncs the working tree over loopback Git, not
+`POST /v1/packages`. The 5 MiB JSON request limit still applies to direct calls
+to that API, but not to local dev. This does not change hosted publish limits.
+
+For hosted publish, the persisted credential stamp uses the same chunk planner
+and throwaway runners as the credential check for large source trees. The stamp
+still covers the same source and is bound to the published commit. A single
+large module is scanned in one runner and can still hit an isolate limit.
+
 Building off the worker avoids Kody's bundling limits, not the finalization or
 storage limits: source stays capped at 32 MiB and each uploaded target at about
 20 MiB. A single build is tried in its own isolate even when it exceeds the

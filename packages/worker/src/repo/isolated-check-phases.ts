@@ -2,11 +2,14 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
 import type { PackageBundleTarget, PackageTypecheckTarget } from './checks.ts'
-import type {
-	CredentialTreeChunk,
-	CredentialTreeChunkRequest,
-	CredentialTreeScanPlan,
+import {
+	type CredentialTreeChunk,
+	type CredentialTreeChunkRequest,
+	type CredentialTreeScanPlan,
+	planCredentialTreeScan,
+	scanCredentialTreeChunkModules,
 } from './credential-pattern-check.ts'
+import { collectStaticKodyPackageImportsFromFiles } from '#worker/package-runtime/static-kody-imports.ts'
 import {
 	isRepoCheckStep,
 	repoCheckStepLabel,
@@ -85,12 +88,19 @@ export type IsolatedCheckPhaseRequest =
 			userId: string
 			/** Most syntax nodes the modules of one chunk hold. */
 			maxChunkAstNodes: number
+			stampOnly?: boolean
 	  }
 	| {
 			phase: 'credentials-chunk'
 			stagingKey: string
 			userId: string
 			chunk: CredentialTreeChunkRequest
+	  }
+	| {
+			phase: 'credentials-stamp-imports'
+			stagingKey: string
+			userId: string
+			paths: Array<string>
 	  }
 
 /**
@@ -120,6 +130,58 @@ export type IsolatedCheckPhaseOutcome = {
 	credentialPlan?: CredentialTreeScanPlan
 	/** `credentials-chunk` phase only: one part per module of the chunk. */
 	credentialChunkModules?: Array<CredentialTreeChunk>
+	credentialDependencyNames?: Array<string>
+}
+
+export class IsolatedCredentialScanFailure extends Error {
+	readonly outcome: IsolatedCheckPhaseOutcome
+
+	constructor(outcome: IsolatedCheckPhaseOutcome) {
+		super(outcome.message)
+		this.name = 'IsolatedCredentialScanFailure'
+		this.outcome = outcome
+	}
+}
+
+export async function runIsolatedCredentialPhase(
+	input: Extract<IsolatedCheckPhaseRequest, { phase: `credentials-${string}` }>,
+	sourceFiles: Record<string, string>,
+): Promise<IsolatedCheckPhaseOutcome> {
+	switch (input.phase) {
+		case 'credentials-plan':
+			return {
+				ok: true,
+				message: '',
+				credentialPlan: await planCredentialTreeScan(
+					sourceFiles,
+					input.maxChunkAstNodes,
+					input.stampOnly,
+				),
+			}
+		case 'credentials-chunk':
+			return {
+				ok: true,
+				message: '',
+				credentialChunkModules: await scanCredentialTreeChunkModules(
+					sourceFiles,
+					input.chunk,
+				),
+			}
+		case 'credentials-stamp-imports': {
+			const imports = await collectStaticKodyPackageImportsFromFiles(
+				Object.fromEntries(
+					input.paths.map((path) => [path, sourceFiles[path]!]),
+				),
+			)
+			return {
+				ok: true,
+				message: '',
+				credentialDependencyNames: [
+					...new Set(imports.map((item) => item.packageName)),
+				],
+			}
+		}
+	}
 }
 
 type IsolatedCheckPhaseStub = {
@@ -153,6 +215,7 @@ function phaseStep(request: IsolatedCheckPhaseRequest): RepoCheckStep {
 			return 'typecheck'
 		case 'credentials-plan':
 		case 'credentials-chunk':
+		case 'credentials-stamp-imports':
 			return 'credentials'
 		default: {
 			const exhaustive: never = request
@@ -173,8 +236,10 @@ function phaseLabel(request: IsolatedCheckPhaseRequest) {
 			return 'Planning the credential stamp scan'
 		case 'credentials-chunk':
 			return request.chunk.visit.length === 1
-				? `The credential stamp scan of "${request.chunk.visit[0]!.path}"`
+				? `The credential stamp scan of the executable module "${request.chunk.visit[0]!.path}"`
 				: `The credential stamp scan of ${request.chunk.visit.length} module(s) starting at "${request.chunk.visit[0]?.path ?? ''}"`
+		case 'credentials-stamp-imports':
+			return 'Scanning package imports for credential stamp pins'
 		default: {
 			const exhaustive: never = request
 			throw new Error(`Unexpected check phase: ${JSON.stringify(exhaustive)}`)
@@ -228,9 +293,14 @@ export function createIsolatedCheckPhaseRunner(
 				)
 			} catch (error) {
 				if (isDurableObjectResourceLimitResetError(error)) {
+					const splitAdvice =
+						request.phase === 'credentials-chunk' &&
+						request.chunk.visit.length === 1
+							? ' Split the server bundle into smaller modules (for example, enable code splitting for SSR chunks).'
+							: ''
 					return {
 						ok: false,
-						message: `${isolatedCheckRunnerLimitMessage(phaseLabel(request))} ${repoCheckStepResourceLimitAdvice(phaseStep(request))}`,
+						message: `${isolatedCheckRunnerLimitMessage(phaseLabel(request))}${splitAdvice} ${repoCheckStepResourceLimitAdvice(phaseStep(request))}`,
 					}
 				}
 				throw error

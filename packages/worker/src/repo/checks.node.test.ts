@@ -1420,6 +1420,7 @@ test('an isolate reset during one credential scan chunk names that step', async 
 	expect(credentials?.ok).toBe(false)
 	expect(credentials?.message).toContain('The credential stamp scan of')
 	expect(credentials?.message).toContain("exceeded the isolated check runner's")
+	expect(credentials?.message).not.toContain('Split the server bundle')
 })
 
 test('the request-placement scan comes from the isolated credential chunks, not this isolate', async () => {

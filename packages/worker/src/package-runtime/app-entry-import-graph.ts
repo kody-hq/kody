@@ -4,7 +4,8 @@ import { loadServingPackageSourceBySourceId } from '#worker/package-registry/sou
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import { servingArtifactCommitForSource } from '#worker/repo/serving-commit.ts'
 import {
-	collectModuleImportNodes,
+	collectModuleImportNodesCached,
+	type CollectedModuleImportNodes,
 	type ModuleImportNodesCache,
 } from './import-specifiers.ts'
 import { resolveWorkspaceSourceFilePath } from './module-graph-paths.ts'
@@ -167,14 +168,17 @@ export async function collectAppEntryReachableFiles(input: {
  */
 export async function collectStaticKodySpecifiersFromFiles(
 	files: Record<string, string>,
+	importNodesCache?: ModuleImportNodesCache,
 ): Promise<Array<string>> {
 	const specifiers = new Set<string>()
 	for (const path of Object.keys(files).sort()) {
 		const source = files[path]
 		if (typeof source !== 'string') continue
-		let parsed: Awaited<ReturnType<typeof collectModuleImportNodes>>
+		let parsed: CollectedModuleImportNodes
 		try {
-			parsed = await collectModuleImportNodes(source, { filePath: path })
+			parsed = await collectModuleImportNodesCached(importNodesCache, source, {
+				filePath: path,
+			})
 		} catch (error) {
 			reportHandledError('collect-static-kody-specifiers-parse', error)
 			continue
@@ -351,6 +355,7 @@ export async function resolveAppEntryKodyDependenciesWithFiles(input: {
 	rootPackageId?: string | null
 	manifest: AuthoredPackageJson
 	files: Record<string, string>
+	importNodesCache?: ModuleImportNodesCache
 }): Promise<{
 	dependencies: Array<BundleArtifactDependency>
 	reachableFilesBySourceId: Map<string, Record<string, string>>
@@ -358,12 +363,14 @@ export async function resolveAppEntryKodyDependenciesWithFiles(input: {
 	const reachable = await collectAppEntryReachableFiles({
 		files: input.files,
 		manifest: input.manifest,
+		importNodesCache: input.importNodesCache,
 	})
 	if (!reachable || reachable.reachablePaths.size === 0) {
 		return { dependencies: [], reachableFilesBySourceId: new Map() }
 	}
 	const initialSpecifiers = await collectStaticKodySpecifiersFromFiles(
 		reachable.reachableFiles,
+		input.importNodesCache,
 	)
 	if (initialSpecifiers.length === 0) {
 		return { dependencies: [], reachableFilesBySourceId: new Map() }
