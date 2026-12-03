@@ -342,7 +342,7 @@ export function PackageMergeRequestDetailRoute(props: {
 									disabled={busy || checks.status === 'running'}
 									onClick={() => void submitMerge()}
 								>
-									Merge request
+									Merge
 								</Button>
 								{mergeResult?.status === 'credential_needs_approval' ? (
 									<section

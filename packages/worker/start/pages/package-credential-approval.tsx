@@ -159,7 +159,7 @@ function renderChange(
 function describeProposalSender(sender: CredentialProposalSender) {
 	switch (sender.kind) {
 		case 'member':
-			return `member ${sender.value}`
+			return 'one org member'
 		case 'address':
 			return sender.value ?? 'an address'
 		case 'domain':
@@ -458,6 +458,14 @@ export function PackageCredentialApprovalRoute({
 								? ` Inbound email runs for ${describeProposalSender(view.sender)}.`
 								: ''}
 						</p>
+						{view.sender?.kind === 'member' ? (
+							<details data-testid="credential-approval-sender-details">
+								<summary css={mutedCss}>Details</summary>
+								<p css={mutedCss}>
+									Member person id: <code>{view.sender.value}</code>
+								</p>
+							</details>
+						) : null}
 					</div>
 					<ul css={listCss}>
 						{view.enable.map((entry, index) =>
