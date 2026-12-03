@@ -16,21 +16,24 @@ type PackageAppSlugLookup = Awaited<
 export async function resolveInternetVisibleApprovedCommit(input: {
 	env: Env
 	lookup: PackageAppSlugLookup
+	load?: () => Promise<string | null>
 }): Promise<string | null> {
 	const savedPackage = input.lookup?.savedPackage
 	if (!savedPackage?.hasApp || !savedPackage.isInternetVisible) return null
 	return await approvedCommitCache.getOrCreate({
 		cacheKey: savedPackage.id,
-		create: async () => {
-			const approval = await getServedPackageCapabilityApproval(
-				input.env.APP_DB,
-				{
-					packageId: savedPackage.id,
-					ownerUserId: savedPackage.userId,
-					sourceId: savedPackage.sourceId,
-				},
-			)
-			return approval?.publishedCommit ?? null
-		},
+		create:
+			input.load ??
+			(async () => {
+				const approval = await getServedPackageCapabilityApproval(
+					input.env.APP_DB,
+					{
+						packageId: savedPackage.id,
+						ownerUserId: savedPackage.userId,
+						sourceId: savedPackage.sourceId,
+					},
+				)
+				return approval?.publishedCommit ?? null
+			}),
 	})
 }

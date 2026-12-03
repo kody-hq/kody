@@ -39,6 +39,9 @@ import {
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { writePublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { createCountingD1 } from '#worker/test-support/counting-d1.ts'
+import { invalidateInvokeContractFreshness } from '#worker/package-invocations/invoke-contract-cache.ts'
+import { approvedCommitCache } from '#worker/package-capabilities/approved-commit-cache.ts'
 
 // Different ports on purpose: swapping origins by mutating a `URL` keeps the
 // original port, and identical ports would hide that.
@@ -1422,10 +1425,15 @@ test('a package-app request looks its package slug up once, hit or miss', async 
 			(read) => read.query === 'redirect' && read.slug === slug,
 		).length,
 	})
+	let admissionReads = 0
 	const realPrepare = realDb.prepare.bind(realDb)
 	mutableEnv.APP_DB = {
 		prepare(query: string) {
 			const statement = realPrepare(query)
+			if (query.startsWith('WITH owner AS')) {
+				admissionReads++
+				return statement
+			}
 			const kind = /FROM package_slug_redirects/.test(query)
 				? 'redirect'
 				: /FROM saved_packages[\s\S]*substr\(/.test(query)
@@ -1456,7 +1464,8 @@ test('a package-app request looks its package slug up once, hit or miss', async 
 		const unknown = await workerFetch(`${accessFixtureOrigin}/no-such-app/n`)
 		expect(unknown.status).toBe(403)
 		expect(unknown.headers.get('X-Kody-Handoff')).toBe('required')
-		expect(readsFor('no-such-app')).toEqual({ live: 1, redirect: 1 })
+		expect(admissionReads).toBe(1)
+		expect(readsFor('no-such-app')).toEqual({ live: 0, redirect: 0 })
 
 		reads.length = 0
 		const unknownForMember = await fetchAsMember('no-such-app')
@@ -1483,3 +1492,161 @@ test('a package-app request looks its package slug up once, hit or miss', async 
 		mutableEnv.APP_DB = realDb
 	}
 })
+
+test.each(['wildcard', 'custom'] as const)(
+	'cold anonymous %s admission takes one primary D1 call and observes publication and approval changes',
+	async (host) => {
+		configureOrigins({
+			packageAppBaseUrl: packageAppOrigin,
+			runtime: 'production',
+		})
+		await seedPackageAppAccessFixture()
+		const { orgId, orgSlug, publicApp } = accessFixture
+		await env.APP_DB.batch([
+			env.APP_DB.prepare(
+				'UPDATE entity_sources SET published_commit = ?, serving_commit = ?, held_commit = NULL WHERE id = ?',
+			).bind(
+				publicApp.approvedCommit,
+				publicApp.approvedCommit,
+				`src-${publicApp.id}`,
+			),
+			env.APP_DB.prepare(
+				"DELETE FROM package_capability_approvals WHERE package_id = ? AND id <> 'approval-cost-public'",
+			).bind(publicApp.id),
+		])
+		const source = await getEntitySourceById(env.APP_DB, `src-${publicApp.id}`)
+		if (!source) throw new Error('Missing fixture source')
+		const customHostname = 'admission.customer-test.example'
+		if (host === 'custom') {
+			await env.APP_DB.prepare(
+				`INSERT INTO package_app_custom_hostnames (
+					id, hostname, binding_kind, package_id, hostname_status, ssl_status,
+					created_at, updated_at
+				) VALUES ('admission-host', ?, 'app', ?, 'active', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+			)
+				.bind(customHostname, publicApp.id)
+				.run()
+		}
+		const rollbackCommit = 'commit-cost-public-rollback'
+		const unapprovedCommit = 'commit-cost-public-unapproved'
+		const asset = '/_assets/__version.json'
+		for (const commit of [publicApp.approvedCommit, rollbackCommit]) {
+			await writePublishedSourceSnapshot({
+				env,
+				source: { ...source, published_commit: commit },
+				files: {
+					'package.json': JSON.stringify({
+						name: `@${orgSlug}/${publicApp.slug}`,
+						kody: {
+							description: 'Anonymous admission fixture',
+							app: { entry: './app.ts' },
+						},
+					}),
+				},
+			})
+		}
+		const origin =
+			host === 'custom'
+				? `https://${customHostname}`
+				: `https://${publicApp.slug}--${orgSlug}.packages.isolated.test`
+		const realDb = env.APP_DB
+		const counting = createCountingD1(realDb)
+		const mutableEnv = env as unknown as { APP_DB: D1Database }
+		const invalidate = () => {
+			invalidateInvokeContractFreshness({
+				userId: orgId,
+				packageIdOrKodyIds: [publicApp.id],
+				packageAppSlugs: [publicApp.slug],
+				sourceId: source.id,
+			})
+			approvedCommitCache.delete(publicApp.id)
+		}
+		const setCommits = async (commit: string | null) => {
+			await realDb
+				.prepare(
+					'UPDATE entity_sources SET published_commit = ?, serving_commit = ? WHERE id = ?',
+				)
+				.bind(commit, commit, source.id)
+				.run()
+			invalidate()
+		}
+		const assertServes = async (commit: string) => {
+			const response = await workerFetch(origin + asset)
+			expect(response.status).toBe(200)
+			await expect(response.json()).resolves.toMatchObject({
+				publishedCommit: commit,
+			})
+			return response
+		}
+		const assertDenied = async () => {
+			const response = await workerFetch(origin + asset)
+			expect(response.status).toBe(403)
+			expect(response.headers.get('X-Kody-Handoff')).toBe('required')
+		}
+		invalidate()
+		mutableEnv.APP_DB = counting.db
+		try {
+			const cold = await assertServes(publicApp.approvedCommit)
+			expect(cold.headers.get('Server-Timing')).toMatch(/\badmission;dur=/)
+			const hostnameReads = counting.statements.filter((sql) =>
+				sql.includes('FROM package_app_custom_hostnames'),
+			)
+			expect(hostnameReads).toHaveLength(host === 'custom' ? 1 : 0)
+			expect(counting.roundTrips - hostnameReads.length).toBe(1)
+			expect(counting.statements).toContainEqual(
+				expect.stringMatching(/^WITH owner AS /),
+			)
+
+			counting.reset()
+			await assertServes(publicApp.approvedCommit)
+			expect(counting.roundTrips).toBe(0)
+
+			await setCommits(null)
+			await assertDenied()
+			await setCommits(publicApp.approvedCommit)
+			await realDb
+				.prepare(
+					'UPDATE saved_packages SET is_internet_visible = 0 WHERE id = ?',
+				)
+				.bind(publicApp.id)
+				.run()
+			invalidate()
+			await assertDenied()
+			await realDb
+				.prepare(
+					'UPDATE saved_packages SET is_internet_visible = 1 WHERE id = ?',
+				)
+				.bind(publicApp.id)
+				.run()
+			invalidate()
+			await assertServes(publicApp.approvedCommit)
+
+			await realDb
+				.prepare(
+					`INSERT INTO package_capability_approvals (
+					id, package_id, owner_user_id, published_commit, fingerprint,
+					capability_set_json, approved_by_user_id, approved_at, created_at, served_at
+				) VALUES ('approval-rollback', ?, ?, ?, 'rollback', '[]', ?, '2026-09-01', '2026-09-01', '2026-09-01')`,
+				)
+				.bind(publicApp.id, orgId, rollbackCommit, orgId)
+				.run()
+			await setCommits(unapprovedCommit)
+			await assertServes(rollbackCommit)
+			await setCommits(publicApp.approvedCommit)
+			await assertServes(publicApp.approvedCommit)
+			await setCommits(rollbackCommit)
+			await assertServes(rollbackCommit)
+			await realDb
+				.prepare(
+					'DELETE FROM package_capability_approvals WHERE package_id = ?',
+				)
+				.bind(publicApp.id)
+				.run()
+			approvedCommitCache.delete(publicApp.id)
+			await assertDenied()
+		} finally {
+			mutableEnv.APP_DB = realDb
+			invalidate()
+		}
+	},
+)

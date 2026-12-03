@@ -97,6 +97,19 @@ export async function ensurePackageSubscriptionTestSchema(db: D1Database) {
 			PRIMARY KEY (user_id, old_slug)
 		)`,
 		entitySourcesTableSql,
+		`CREATE TABLE IF NOT EXISTS package_capability_approvals (
+			id TEXT PRIMARY KEY NOT NULL,
+			package_id TEXT NOT NULL,
+			owner_user_id TEXT NOT NULL,
+			published_commit TEXT NOT NULL,
+			fingerprint TEXT NOT NULL,
+			capability_set_json TEXT NOT NULL,
+			dependency_snapshot_json TEXT NOT NULL DEFAULT '{}',
+			approved_by_user_id TEXT NOT NULL,
+			approved_at TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			served_at TEXT
+		)`,
 		`CREATE TABLE IF NOT EXISTS published_bundle_artifacts (
 			id TEXT PRIMARY KEY,
 			user_id TEXT NOT NULL,
