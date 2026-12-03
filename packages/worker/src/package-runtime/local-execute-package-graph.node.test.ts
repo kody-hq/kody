@@ -326,7 +326,7 @@ export default async function main() { return typeof advance }`,
 	},
 )
 
-test('buildLocalExecutePackageGraph answers a typed client error when a published bundle imports a file it does not contain', async () => {
+function buildAdvanceGraphFromArtifact(modules: Record<string, string>) {
 	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
 	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
 		makeLoadedSource({
@@ -341,18 +341,21 @@ test('buildLocalExecutePackageGraph answers a typed client error when a publishe
 			artifactName: './advance',
 			entryPoint: 'src/advance.ts',
 			mainModule: 'dist/advance.js',
-			modules: {
-				// A quoted relative path in a string is not an import.
-				'dist/advance.js':
-					'import helper from "./missing-helper.js";\nexport default async function advance() { return [helper, "./not-an-import.js"] }\n',
-			},
+			modules,
 		}),
 	)
-
-	const error = await buildLocalExecutePackageGraph({
+	return buildLocalExecutePackageGraph({
 		...graphInput,
 		code: `import advance from 'kody:@kentcdodds/example-package/advance'
 export default async function main() { return typeof advance }`,
+	})
+}
+
+test('buildLocalExecutePackageGraph answers a typed client error when a published bundle imports a file it does not contain', async () => {
+	const error = await buildAdvanceGraphFromArtifact({
+		// A quoted relative path in a string is not an import.
+		'dist/advance.js':
+			'import helper from "./missing-helper.js";\nexport default async function advance() { return [helper, "./not-an-import.js"] }\n',
 	}).catch((caught: unknown) => caught)
 
 	expect(error).toMatchObject({
@@ -371,31 +374,9 @@ export default async function main() { return typeof advance }`,
 })
 
 test('buildLocalExecutePackageGraph fails on the server when a published bundle imports a module Kody prepared but did not serve', async () => {
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource({
-			exports: { './advance': './src/advance.ts' },
-			files: {
-				'src/advance.ts': 'export default async function advance() {}',
-			},
-		}),
-	)
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifactHit({
-			artifactName: './advance',
-			entryPoint: 'src/advance.ts',
-			mainModule: 'dist/advance.js',
-			modules: {
-				// Climbs out of the artifact to the omitted root source module.
-				'dist/advance.js': `import entry from "${'../'.repeat(12)}.__kody_root__/entry.ts";\nexport default async function advance() { return entry }\n`,
-			},
-		}),
-	)
-
-	const error = await buildLocalExecutePackageGraph({
-		...graphInput,
-		code: `import advance from 'kody:@kentcdodds/example-package/advance'
-export default async function main() { return typeof advance }`,
+	const error = await buildAdvanceGraphFromArtifact({
+		// Climbs out of the artifact to the omitted root source module.
+		'dist/advance.js': `import entry from "${'../'.repeat(12)}.__kody_root__/entry.ts";\nexport default async function advance() { return entry }\n`,
 	}).catch((caught: unknown) => caught)
 
 	expect(error).toBeInstanceOf(Error)
@@ -406,33 +387,11 @@ export default async function main() { return typeof advance }`,
 })
 
 test('buildLocalExecutePackageGraph finds a file missing from a published bundle behind an import whose specifier is written with an escape', async () => {
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource({
-			exports: { './advance': './src/advance.ts' },
-			files: {
-				'src/advance.ts': 'export default async function advance() {}',
-			},
-		}),
-	)
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifactHit({
-			artifactName: './advance',
-			entryPoint: 'src/advance.ts',
-			mainModule: 'dist/advance.js',
-			modules: {
-				'dist/advance.js':
-					'import helper from "./hel\\u0070er.js";\nexport default async function advance() { return helper }\n',
-				'dist/helper.js':
-					'import missing from "./missing-helper.js";\nexport default missing\n',
-			},
-		}),
-	)
-
-	const error = await buildLocalExecutePackageGraph({
-		...graphInput,
-		code: `import advance from 'kody:@kentcdodds/example-package/advance'
-export default async function main() { return typeof advance }`,
+	const error = await buildAdvanceGraphFromArtifact({
+		'dist/advance.js':
+			'import helper from "./hel\\u0070er.js";\nexport default async function advance() { return helper }\n',
+		'dist/helper.js':
+			'import missing from "./missing-helper.js";\nexport default missing\n',
 	}).catch((caught: unknown) => caught)
 
 	expect(error).toMatchObject({
@@ -445,34 +404,12 @@ export default async function main() { return typeof advance }`,
 })
 
 test('buildLocalExecutePackageGraph serves a graph whose only unresolved relative paths are a string or in a module nothing imports', async () => {
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource({
-			exports: { './advance': './src/advance.ts' },
-			files: {
-				'src/advance.ts': 'export default async function advance() {}',
-			},
-		}),
-	)
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifactHit({
-			artifactName: './advance',
-			entryPoint: 'src/advance.ts',
-			mainModule: 'dist/advance.js',
-			modules: {
-				// The string names a served module, which is still not an import
-				// of it, and workerd never links a module that nothing imports.
-				'dist/advance.js':
-					'export default async function advance() { return ["./not-an-import.js", "./unreached.js"] }\n',
-				'dist/unreached.js': 'import "./also-missing.js"\n',
-			},
-		}),
-	)
-
-	const graph = await buildLocalExecutePackageGraph({
-		...graphInput,
-		code: `import advance from 'kody:@kentcdodds/example-package/advance'
-export default async function main() { return typeof advance }`,
+	const graph = await buildAdvanceGraphFromArtifact({
+		// The string names a served module, which is still not an import
+		// of it, and workerd never links a module that nothing imports.
+		'dist/advance.js':
+			'export default async function advance() { return ["./not-an-import.js", "./unreached.js"] }\n',
+		'dist/unreached.js': 'import "./also-missing.js"\n',
 	})
 
 	expect(
