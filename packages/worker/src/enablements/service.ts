@@ -819,20 +819,6 @@ export async function enableTriggerWithJobForCaller(input: {
 	)
 	const topic = input.name.trim()
 	if (input.kind === 'subscription' && isInboundEmailApprovalTopic(topic)) {
-		const approvedOn = (
-			await listEnablementsForInstance({
-				db: input.env.APP_DB,
-				orgId: savedPackage.userId,
-				triggerKind: 'subscription',
-				instanceId: savedPackage.id,
-				triggerName: topic,
-			})
-		).find(
-			(row) =>
-				row.state === 'on' &&
-				String(row.enablerUserId) === String(actor.userId),
-		)
-		if (approvedOn) return { enablement: approvedOn, job: null }
 		const reenabled = await reenableApprovedEnablement({
 			env: input.env,
 			baseUrl: input.baseUrl,
@@ -846,6 +832,23 @@ export async function enableTriggerWithJobForCaller(input: {
 		if ('enablement' in reenabled) {
 			return { enablement: reenabled.enablement, job: null }
 		}
+		const approvedOn =
+			reenabled.refusal === null
+				? (
+						await listEnablementsForInstance({
+							db: input.env.APP_DB,
+							orgId: savedPackage.userId,
+							triggerKind: 'subscription',
+							instanceId: savedPackage.id,
+							triggerName: topic,
+						})
+					).find(
+						(row) =>
+							row.state === 'on' &&
+							String(row.enablerUserId) === String(actor.userId),
+					)
+				: undefined
+		if (approvedOn) return { enablement: approvedOn, job: null }
 		throw new TriggerEnablementError(
 			'email_approval_required',
 			`${emailApprovalRequiredMessage({
