@@ -13,6 +13,7 @@ import {
 	disableEnablement,
 	insertEnablement,
 } from '#worker/enablements/repo.ts'
+import { checkEnablementMappedCredentials } from '#worker/enablements/credential-mapping-pause.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import {
 	buildWriteCredentialMappingStatement,
@@ -39,6 +40,23 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 vi.mock('#worker/credentials/self-published-package-guard.ts', () => ({
 	assertSelfPublishedPackageResolvesNothing: async () => {},
 }))
+
+vi.mock(
+	'#worker/credentials/credential-need-fit.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<
+			typeof import('#worker/credentials/credential-need-fit.ts')
+		>()),
+		loadPackageNeeds: async () => [
+			{
+				key: 'sentryWebhookSecret',
+				provider: 'sentryWebhookSecret',
+				kind: 'secret',
+				multiple: false,
+			},
+		],
+	}),
+)
 
 vi.mock('#mcp/secrets/service.ts', () => {
 	const resolveSecret = vi.fn(async (_input: unknown) => ({
@@ -211,7 +229,7 @@ test('webhook secret backfill dry-runs, fills the endpoint enablement, and prese
 	expect(endpoint?.id).toBeTruthy()
 	expect(minted).toBeTruthy()
 	const now = new Date().toISOString()
-	await insertEnablement({
+	const enablement = await insertEnablement({
 		db,
 		enablement: {
 			id: 'webhook-backfill-enablement',
@@ -226,6 +244,61 @@ test('webhook secret backfill dry-runs, fills the endpoint enablement, and prese
 	})
 	const run = (dryRun: boolean) =>
 		backfillWebhookSecretNeeds({ env, dryRun, adminUserId: userId })
+	await db.batch([
+		db
+			.prepare(
+				`INSERT INTO secret_buckets (id, user_id, scope, binding_key, created_at, updated_at)
+			VALUES ('legacy-key-bucket', ?, 'user', '', ?, ?)`,
+			)
+			.bind(userId, now, now),
+		db
+			.prepare(
+				`INSERT INTO secret_entries (id, bucket_id, name, description, encrypted_value, allowed_hosts, allowed_packages, provider, created_at, updated_at)
+			VALUES ('cred-legacy-webhook-secret', 'legacy-key-bucket', 'sentryWebhookSecret', '', 'ciphertext', '[]', '["pkg-1"]', 'another-provider', ?, ?)`,
+			)
+			.bind(now, now),
+	])
+	const writeMapping = (credentialIds: Array<string> | null) =>
+		runCredentialMappingWrite(
+			db,
+			buildWriteCredentialMappingStatement({
+				db,
+				orgId: userId,
+				packageId: 'pkg-1',
+				needKey: 'sentryWebhookSecret',
+				target: {
+					target: 'enablement',
+					enablementId: 'webhook-backfill-enablement',
+					personId: userId,
+				},
+				credentialIds,
+				updatedByUserId: userId,
+				now,
+			}),
+		)
+	await writeMapping(['cred-legacy-webhook-secret'])
+	expect(
+		await checkEnablementMappedCredentials({
+			env,
+			enablement: enablement!,
+			request: sessionRequestContext(userId),
+		}),
+	).toMatchObject({
+		reason: 'credential_access',
+		credentialId: 'cred-legacy-webhook-secret',
+	})
+	await writeMapping(null)
+	for (const dryRun of [true, false]) {
+		expect(await run(dryRun)).toMatchObject({
+			mappingsWritten: 0,
+			needs: [{ status: 'conflict', mappedCredentialIds: null }],
+		})
+	}
+	await db
+		.prepare(
+			`UPDATE secret_entries SET provider = NULL WHERE id = 'cred-legacy-webhook-secret'`,
+		)
+		.run()
 	expect(await run(true)).toMatchObject({
 		mappingsWritten: 0,
 		ownersWithNeeds: 1,
@@ -251,23 +324,7 @@ test('webhook secret backfill dry-runs, fills the endpoint enablement, and prese
 		mappingsWritten: 0,
 		needs: [{ status: 'already_mapped' }],
 	})
-	await runCredentialMappingWrite(
-		db,
-		buildWriteCredentialMappingStatement({
-			db,
-			orgId: userId,
-			packageId: 'pkg-1',
-			needKey: 'sentryWebhookSecret',
-			target: {
-				target: 'enablement',
-				enablementId: 'webhook-backfill-enablement',
-				personId: userId,
-			},
-			credentialIds: [],
-			updatedByUserId: userId,
-			now,
-		}),
-	)
+	await writeMapping([])
 	expect(await run(false)).toMatchObject({
 		mappingsWritten: 0,
 		needs: [{ status: 'conflict', mappedCredentialIds: [] }],

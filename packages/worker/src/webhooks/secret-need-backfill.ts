@@ -1,8 +1,15 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { PackageSecretAccessDeniedError } from '#mcp/secrets/package-access.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
+import { listUsableCredentials } from '#worker/credentials/credential-candidates.ts'
 import { noteCredentialMappingWritesCommitted } from '#worker/credentials/credential-mappings.ts'
+import {
+	loadPackageNeeds,
+	mappedCredentialFitsNeed,
+} from '#worker/credentials/credential-need-fit.ts'
 import { webhookCredentialNeedRefs } from '#worker/credentials/credential-needs.ts'
+import { loadEnablementRunIdentity } from '#worker/enablements/run-gate.ts'
+import type { EnablementRecord } from '#worker/enablements/types.ts'
 import { webhookOwnerScanConcurrency } from './delivery-outcomes.ts'
 import {
 	loadWebhookSecretNeedMapping,
@@ -27,6 +34,34 @@ export const webhookSecretBackfillStatuses = [
 ] as const
 
 type BackfillStatus = (typeof webhookSecretBackfillStatuses)[number]
+
+async function fitsEnablement(input: {
+	env: Env
+	enablement: EnablementRecord
+	key: string
+	credentialId: string
+}) {
+	const { env, enablement, key, credentialId } = input
+	const identity = await loadEnablementRunIdentity(env.APP_DB, enablement)
+	if (!identity) return false
+	const { request } = identity
+	const packageId = enablement.packageId
+	const needs = await loadPackageNeeds({
+		env,
+		orgId: enablement.orgId,
+		packageId,
+		request,
+	})
+	const need = needs.find((need) => need.key === key)
+	if (!need) return true
+	const usable = await listUsableCredentials({ env, packageId, request })
+	return usable.some(
+		(credential) =>
+			credential.id === credentialId &&
+			!credential.expired &&
+			mappedCredentialFitsNeed(credential, need),
+	)
+}
 
 export async function backfillWebhookSecretNeeds(input: {
 	env: Env
@@ -69,12 +104,27 @@ export async function backfillWebhookSecretNeeds(input: {
 								throw error
 							}),
 						])
+						const legacyCredentialId = legacy?.found
+							? legacy.credentialId
+							: null
+						const conflictsWithEnablement = Boolean(
+							!mapping.row &&
+							mapping.enablement &&
+							legacyCredentialId &&
+							!(await fitsEnablement({
+								env,
+								enablement: mapping.enablement,
+								key: ref.key,
+								credentialId: legacyCredentialId,
+							})),
+						)
 						return {
 							summary,
 							endpoint,
 							ref,
 							...mapping,
-							legacyCredentialId: legacy?.found ? legacy.credentialId : null,
+							legacyCredentialId,
+							conflictsWithEnablement,
 						}
 					}),
 				)
@@ -126,7 +176,10 @@ export async function backfillWebhookSecretNeeds(input: {
 	}
 	for (const candidate of candidates) {
 		const { row, legacyCredentialId } = candidate
-		if (!row) continue
+		if (!row) {
+			if (candidate.conflictsWithEnablement) append(candidate, 'conflict', null)
+			continue
+		}
 		append(
 			candidate,
 			!legacyCredentialId
@@ -151,6 +204,7 @@ export async function backfillWebhookSecretNeeds(input: {
 		const ids = [
 			...new Set(group.map((candidate) => candidate.legacyCredentialId)),
 		]
+		if (group.some((candidate) => candidate.conflictsWithEnablement)) continue
 		const proposedId = ids.length === 1 ? ids[0] : null
 		const otherUnmapped =
 			target.target === 'org' &&
@@ -161,7 +215,8 @@ export async function backfillWebhookSecretNeeds(input: {
 					candidate.endpoint.packageId === endpoint.packageId &&
 					candidate.ref.key === ref.key &&
 					!candidate.row &&
-					candidate.legacyCredentialId !== proposedId &&
+					(candidate.legacyCredentialId !== proposedId ||
+						candidate.conflictsWithEnablement) &&
 					!results.some(
 						(result) =>
 							result.endpointId === candidate.endpoint.id &&

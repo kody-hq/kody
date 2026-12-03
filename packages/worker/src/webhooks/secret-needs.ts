@@ -61,6 +61,7 @@ export async function loadWebhookSecretNeedMapping(input: {
 		: { target: 'org' }
 	return {
 		target,
+		enablement,
 		row:
 			rows.find((row) => row.target.target === 'enablement') ??
 			rows.find((row) => row.target.target === 'org') ??
