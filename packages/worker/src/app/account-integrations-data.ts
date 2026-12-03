@@ -336,13 +336,17 @@ export async function loadAccountIntegrationsData(
 		request: user.request,
 		user: user.mcpUser,
 	})
+	const reads = {
+		joined: listJoinedIntegrations({ env, userId }),
+		marks: listPlatformProviderMarks({ db: env.APP_DB }),
+	}
 	const [joined, apps, savedPackages, marks, platformCatalog] =
 		await Promise.all([
-			listJoinedIntegrations({ env, userId }),
+			reads.joined,
 			listOauthApps({ env, userId }),
 			listSavedPackagesByUserId(env.APP_DB, { userId }),
-			listPlatformProviderMarks({ db: env.APP_DB }),
-			loadPlatformIntegrationCatalog({ env, userId }),
+			reads.marks,
+			loadPlatformIntegrationCatalog({ env, userId, reads }),
 		])
 	const integrations = joined
 		.map((entry) =>
