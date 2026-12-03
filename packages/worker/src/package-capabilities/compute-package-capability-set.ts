@@ -19,7 +19,7 @@ import {
 	packageSourceFiles,
 } from '#worker/credentials/credential-needs-closure.ts'
 import {
-	ownCredentialNeeds,
+	ownManifestCredentialNeeds,
 	type CredentialNeed,
 } from '#worker/credentials/credential-needs.ts'
 import { getPackageAppAnonymousRealtimeMode } from '#worker/package-registry/manifest.ts'
@@ -227,7 +227,7 @@ export async function computePackageCapabilitySet(input: {
 							visiting: new Set([input.sourceId]),
 						})
 					).needs
-				: ownCredentialNeeds(rootManifest.kody.credentials)
+				: ownManifestCredentialNeeds(rootManifest)
 			: await loadPublishedCredentialNeeds({
 					env: input.env,
 					userId: input.ownerUserId,
@@ -833,7 +833,7 @@ async function appendPackageCapabilityEntries(input: {
 
 	const needs = mergeOwnNeedsOntoClosure({
 		closure: input.needs,
-		own: ownCredentialNeeds(loaded.manifest.kody.credentials),
+		own: ownManifestCredentialNeeds(loaded.manifest),
 	})
 	if (needs.length === 0) return
 	const [reachableCredentials, mappings] = await Promise.all([

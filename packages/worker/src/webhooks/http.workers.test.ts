@@ -1,7 +1,11 @@
 import { env } from 'cloudflare:workers'
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
-import { expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
 import { checkRateLimit } from '#app/rate-limit.ts'
+import {
+	buildWriteCredentialMappingStatement,
+	runCredentialMappingWrite,
+} from '#worker/credentials/credential-mappings.ts'
 import type { PackageInvocationRequest } from '#worker/package-invocations/common.ts'
 import {
 	createRequestHash,
@@ -42,6 +46,7 @@ import {
 	consoleError,
 	consoleInfo,
 	consoleWarn,
+	silenceExpectedConsoleWarns,
 } from '#worker/test-support/console-spies.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
@@ -54,6 +59,8 @@ import { loadOrgBindingForSlug } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyWebhookUrlForUser, mintWebhookUrlForUser } from './service.ts'
 import { communityForksTableSql } from '#worker/community/community-forks-test-schema.ts'
+beforeEach(() => silenceExpectedConsoleWarns(['webhook-secret-name-fallback']))
+
 const mocks = vi.hoisted(() => ({
 	enqueueWebhookDispatch: vi.fn(),
 	invokePackageExport: vi.fn(),
@@ -309,6 +316,7 @@ async function setupOwnerWithWebhooks(webhookNames: Array<string>) {
 		'package_slug_redirects',
 		'package_kody_id_redirects',
 		'enablements',
+		'credential_mappings',
 		'community_forks',
 	]) {
 		await env.APP_DB.prepare(`DELETE FROM ${table}`).run()
@@ -654,10 +662,9 @@ test('a webhook cannot verify with a secret its package may not read (#3245)', a
 	expect(await statusOf('sentry', signed)).toBe(401)
 	expect(mocks.enqueueWebhookDispatch).not.toHaveBeenCalled()
 	expect(mocks.invokePackageExport).not.toHaveBeenCalled()
-	expect(consoleWarn).toHaveBeenCalledWith(
-		'webhook-declared-secret-resolve-failed',
-		expect.objectContaining({ secretName: 'githubWebhookSecret' }),
-	)
+	expect(consoleWarn).toHaveBeenCalledWith('webhook-secret-name-fallback', {
+		endpointId: 'mint-sentry',
+	})
 
 	await env.APP_DB.prepare(
 		`UPDATE community_forks SET adopted_at = ? WHERE id = 'fork-1'`,
@@ -1993,6 +2000,64 @@ test('rotate overlap accepts the previous URL until the new URL is used or the g
 	declareWebhook({ name: 'expired' })
 	expect(await statusOf('expired', { urlSecret: previousSecret })).toBe(404)
 	expect(await statusOf('expired', { urlSecret: currentSecret })).toBe(202)
+})
+
+test('challenge proof uses the org mapping over the legacy name and none blocks the fallback', async () => {
+	const userId = await setupOwnerWithWebhooks(['proof'])
+	await env.APP_DB.prepare(
+		`CREATE UNIQUE INDEX IF NOT EXISTS credential_mappings_target_need_idx ON credential_mappings (org_id, package_id, target, person_user_id, enablement_id, need_key)`,
+	).run()
+	declareWebhook({
+		name: 'proof',
+		challenge: {
+			type: 'subscription-challenge',
+			method: 'GET',
+			challenge: { in: 'query', key: 'challenge' },
+			prove: {
+				kind: 'verify-token',
+				in: 'query',
+				key: 'proof',
+				secretName: 'proof-key',
+			},
+			respond: { as: 'text' },
+		},
+	})
+	const writeMapping = (credentialIds: Array<string>) =>
+		runCredentialMappingWrite(
+			env.APP_DB,
+			buildWriteCredentialMappingStatement({
+				db: env.APP_DB,
+				orgId: userId,
+				packageId: 'pkg-1',
+				needKey: 'proof-key',
+				target: { target: 'org' },
+				updatedByUserId: userId,
+				credentialIds,
+				now: new Date().toISOString(),
+			}),
+		)
+	mocks.resolveSecret.mockImplementation(
+		async (input: { credentialId?: string }) =>
+			secretLookup(input.credentialId === 'mapped-proof' ? 'mapped' : 'legacy'),
+	)
+	const send = (proof: string) =>
+		sendWebhook('proof', {
+			method: 'GET',
+			query: `challenge=hello&proof=${proof}`,
+		})
+	expect((await send('legacy')).status).toBe(200)
+	expect(consoleWarn).toHaveBeenCalledWith('webhook-secret-name-fallback', {
+		endpointId: 'mint-proof',
+	})
+	await writeMapping(['mapped-proof'])
+	expect((await send('mapped')).status).toBe(200)
+	expect((await send('legacy')).status).toBe(401)
+	await writeMapping([])
+	const denied = await send('legacy')
+	expect(denied.status).toBe(401)
+	expect(await denied.text()).toContain(
+		'verification_secret_unmapped:proof-key',
+	)
 })
 
 test('subscription challenges answer on minted URLs without invoking exports', async () => {

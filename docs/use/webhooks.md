@@ -80,10 +80,13 @@ Rules:
   where Kody mints package-owned HMAC onto the webhook URL record at
   `webhookUrlMint` (not listed in account secrets, no host Allow). Set it only
   for **provider-issued** signing secrets that must live in the secret store
-  (for example Sentry or Stripe). Inbound signatures are checked against the
-  named secret first, on the same URL; a signing secret Kody stored on the
-  endpoint earlier (generated, or copied at mint) is still accepted as a
-  fallback. Never put an inline secret value in the manifest.
+  (for example Sentry or Stripe). Use a `kody.credentials` need key with
+  `kind: "secret"`, then select the signing Key when approving the webhook or
+  set the package's org default. Kody can infer the need for an older manifest.
+  The endpoint's mapping takes precedence over the org default; an explicit
+  **None** or unusable mapping rejects verification. During the migration, only
+  an absent mapping can use the legacy lookup. Never put an inline secret value
+  in the manifest.
 - `verification.signedPayload` is `'body'` (default), `'timestamp.body'`, or
   `'url.form-sorted'`. Use `'timestamp.body'` when the provider HMAC covers
   `` `${timestamp}.${rawBody}` ``, or `'url.form-sorted'` for a signature over
@@ -104,11 +107,10 @@ Declaring a webhook does **not** open ingress by itself.
 Use the MCP `webhooks` domain:
 
 1. Save/publish the package with `kody.webhooks`.
-2. For provider-issued HMAC only, store that secret with `secretSet` under
-   `verification.secretName` (for example `sentryWebhookSecret`). GitHub-style
-   hooks that use `{{webhookSecret}}` on apply should **omit**
-   `verification.secretName` — Kody mints package-owned signing material when
-   you mint the URL.
+2. For provider-issued HMAC only, store the secret as a Key, then map it to the
+   need named in `verification.secretName`. GitHub-style hooks that use
+   `{{webhookSecret}}` on apply should **omit** `verification.secretName` — Kody
+   mints package-owned signing material when you mint the URL.
 3. Call `webhookUrlMint` with the scoped package name (or `package_id` when the
    name is not known) and `webhookName`.
 4. Call `webhookUrlApply` with the returned `handle` and a `type: "http"`
@@ -411,10 +413,11 @@ knobs, or copy a documented preset below.
 | `prove`     | `none`, `verify-token` (query secret match), `hmac` (CRC of token), or `request-hmac` (sign the request)                                                                                 |
 | `respond`   | `text` echo, `json` echo under `key`, or `json-hmac` (CRC response)                                                                                                                      |
 
-`prove.*.secretName` is the same named secret-store reference as
-`verification.secretName` — never an inline value. Later provider POSTs still go
-through normal URL-secret + optional HMAC verification; only verified deliveries
-reach the export.
+`prove.*.secretName` names a credential need, just like
+`verification.secretName`. Select a Key for that need in Approve. Both fields
+may use the same need if the sender uses the same Key — neither field accepts an
+inline value. Later provider POSTs still go through normal URL-secret + optional
+HMAC verification; only verified deliveries reach the export.
 
 Platform schema stays vendor-agnostic
 ([0054](../contributing/decisions/0054-no-vendor-specific-platform-logic.md)):

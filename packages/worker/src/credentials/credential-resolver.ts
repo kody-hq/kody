@@ -143,7 +143,13 @@ export type CredentialTarget =
 	 * Webhook `verification.secretName`, challenge `secretName`, and the apply
 	 * `destination.secretName`. Read in the stamped package's buckets.
 	 */
-	| { use: 'webhook-secret'; name: string; credentialId?: string }
+	| {
+			use: 'webhook-secret'
+			name: string
+			credentialId?: string
+			mapped?: true
+			access?: 'presence'
+	  }
 	/** `{{secret/provider:ref}}` vault references. */
 	| {
 			use: 'provider-secret'

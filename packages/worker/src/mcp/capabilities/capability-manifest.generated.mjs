@@ -5751,6 +5751,11 @@ export const capabilityManifest = {
 								"minimum": 0,
 								"maximum": 9007199254740991
 							},
+							"secretNeedOwners": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
 							"ownersFailed": {
 								"type": "array",
 								"items": {
@@ -5894,6 +5899,39 @@ export const capabilityManifest = {
 												}
 											]
 										},
+										"secretNeedMapped": {
+											"type": [
+												"boolean",
+												"null"
+											]
+										},
+										"secretNeeds": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"source": {
+														"type": "string",
+														"enum": [
+															"verification",
+															"prove"
+														]
+													},
+													"key": {
+														"type": "string"
+													},
+													"mapped": {
+														"type": "boolean"
+													}
+												},
+												"required": [
+													"source",
+													"key",
+													"mapped"
+												],
+												"additionalProperties": false
+											}
+										},
 										"delivered": {
 											"type": "integer",
 											"minimum": 0,
@@ -5917,6 +5955,8 @@ export const capabilityManifest = {
 										"enabled",
 										"status",
 										"verification",
+										"secretNeedMapped",
+										"secretNeeds",
 										"delivered",
 										"lastDeliveredAt"
 									],
@@ -5927,6 +5967,7 @@ export const capabilityManifest = {
 						"required": [
 							"since",
 							"endpointsScanned",
+							"secretNeedOwners",
 							"ownersFailed",
 							"truncated",
 							"totals",
@@ -5935,7 +5976,222 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminWebhookVerificationScanInput = {\n\t/** ISO 8601 lower bound for counting successful deliveries. Defaults to 30 days ago (RunLog retention). */\n\tsince?: string\n\t/** Also scan disabled (but undeleted) webhook URLs. Ingress 404s them until re-enabled. */\n\tincludeDisabled?: boolean\n\t/** Also list webhooks that declare an HMAC or oidc-jwt signature scheme. Totals always count them. */\n\tincludeSignature?: boolean\n}",
-					"outputTypeDefinition": "type AdminWebhookVerificationScanOutput = {\n\tsince: string\n\tendpointsScanned: number\n\t/** Owners whose RunLog could not be read. */\n\townersFailed: Array<string>\n\t/** True when a RunLog page cap cut an owner delivery count short. */\n\ttruncated: boolean\n\ttotals: {\n\timplicit_url_secret: number\n\turl_secret: number\n\tsignature: number\n\toidc_jwt: number\n\tundeclared: number\n\tmanifest_unavailable: number\n\timplicitUrlSecretOwners: number\n\timplicitUrlSecretDelivered: number\n}\n\tendpoints: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\tpackageKodyId: string | null\n\twebhookName: string\n\tenabled: boolean\n\tstatus: \"implicit_url_secret\" | \"url_secret\" | \"signature\" | \"oidc_jwt\" | \"undeclared\" | \"manifest_unavailable\"\n\tverification: {\n\ttype: string\n\theader: string | null\n\tsecretName: string | null\n} | null\n\t/** Successful deliveries since `since`. */\n\tdelivered: number\n\tlastDeliveredAt: string | null\n}>\n}"
+					"outputTypeDefinition": "type AdminWebhookVerificationScanOutput = {\n\tsince: string\n\tendpointsScanned: number\n\tsecretNeedOwners: number\n\t/** Owners whose RunLog could not be read. */\n\townersFailed: Array<string>\n\t/** True when a RunLog page cap cut an owner delivery count short. */\n\ttruncated: boolean\n\ttotals: {\n\timplicit_url_secret: number\n\turl_secret: number\n\tsignature: number\n\toidc_jwt: number\n\tundeclared: number\n\tmanifest_unavailable: number\n\timplicitUrlSecretOwners: number\n\timplicitUrlSecretDelivered: number\n}\n\tendpoints: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\tpackageKodyId: string | null\n\twebhookName: string\n\tenabled: boolean\n\tstatus: \"implicit_url_secret\" | \"url_secret\" | \"signature\" | \"oidc_jwt\" | \"undeclared\" | \"manifest_unavailable\"\n\tverification: {\n\ttype: string\n\theader: string | null\n\tsecretName: string | null\n} | null\n\tsecretNeedMapped: boolean | null\n\tsecretNeeds: Array<{\n\tsource: \"verification\" | \"prove\"\n\tkey: string\n\tmapped: boolean\n}>\n\t/** Successful deliveries since `since`. */\n\tdelivered: number\n\tlastDeliveredAt: string | null\n}>\n}"
+				},
+				{
+					"name": "adminWebhookSecretNeedBackfill",
+					"domain": "admin",
+					"description": "Dry-run or apply the migration from legacy webhook signing and challenge Key names to credential need mappings. Applies only to live endpoints, never overwrites a mapping (including none), and reports parity, conflicts, unreadable manifests and unresolved names. No credential values are read or returned. Admin-only.",
+					"keywords": [],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"dryRun": {
+								"default": true,
+								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"dryRun": {
+								"type": "boolean"
+							},
+							"endpointsScanned": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"ownersWithNeeds": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"mappingsWritten": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"needs": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"ownerId": {
+											"type": "string"
+										},
+										"ownerSlug": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"endpointId": {
+											"type": "string"
+										},
+										"packageId": {
+											"type": "string"
+										},
+										"webhookName": {
+											"type": "string"
+										},
+										"source": {
+											"type": "string",
+											"enum": [
+												"verification",
+												"prove"
+											]
+										},
+										"key": {
+											"type": "string"
+										},
+										"layer": {
+											"type": "string",
+											"enum": [
+												"enablement",
+												"org"
+											]
+										},
+										"legacyCredentialId": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"mappedCredentialIds": {
+											"anyOf": [
+												{
+													"type": "array",
+													"items": {
+														"type": "string"
+													}
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"status": {
+											"type": "string",
+											"enum": [
+												"would_write",
+												"written",
+												"already_mapped",
+												"conflict",
+												"unresolved"
+											]
+										}
+									},
+									"required": [
+										"ownerId",
+										"ownerSlug",
+										"endpointId",
+										"packageId",
+										"webhookName",
+										"source",
+										"key",
+										"layer",
+										"legacyCredentialId",
+										"mappedCredentialIds",
+										"status"
+									],
+									"additionalProperties": false
+								}
+							},
+							"unreadableManifests": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"ownerId": {
+											"type": "string"
+										},
+										"ownerSlug": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"endpointId": {
+											"type": "string"
+										},
+										"packageId": {
+											"type": "string"
+										},
+										"webhookName": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"ownerId",
+										"ownerSlug",
+										"endpointId",
+										"packageId",
+										"webhookName"
+									],
+									"additionalProperties": false
+								}
+							},
+							"undeclaredEndpoints": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"ownerId": {
+											"type": "string"
+										},
+										"ownerSlug": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"endpointId": {
+											"type": "string"
+										},
+										"packageId": {
+											"type": "string"
+										},
+										"webhookName": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"ownerId",
+										"ownerSlug",
+										"endpointId",
+										"packageId",
+										"webhookName"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"dryRun",
+							"endpointsScanned",
+							"ownersWithNeeds",
+							"mappingsWritten",
+							"needs",
+							"unreadableManifests",
+							"undeclaredEndpoints"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminWebhookSecretNeedBackfillInput = {\n\tdryRun?: boolean\n}",
+					"outputTypeDefinition": "type AdminWebhookSecretNeedBackfillOutput = {\n\tdryRun: boolean\n\tendpointsScanned: number\n\townersWithNeeds: number\n\tmappingsWritten: number\n\tneeds: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\twebhookName: string\n\tsource: \"verification\" | \"prove\"\n\tkey: string\n\tlayer: \"enablement\" | \"org\"\n\tlegacyCredentialId: string | null\n\tmappedCredentialIds: Array<string> | null\n\tstatus: \"would_write\" | \"written\" | \"already_mapped\" | \"conflict\" | \"unresolved\"\n}>\n\tunreadableManifests: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\twebhookName: string\n}>\n\tundeclaredEndpoints: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\twebhookName: string\n}>\n}"
 				},
 				{
 					"name": "adminUserCreate",
@@ -17412,7 +17668,8 @@ export const capabilityManifest = {
 												"query",
 												"path",
 												"body",
-												"url-authority"
+												"url-authority",
+												"webhook-signing"
 											]
 										},
 										"surface": {
@@ -17490,7 +17747,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminLegacyCredentialUsageInput = {\n\tfrom: string\n\tto: string\n\torgId?: string\n\tpackageId?: string\n}",
-					"outputTypeDefinition": "type AdminLegacyCredentialUsageOutput = {\n\tfills: Array<{\n\tplacement: \"header\" | \"query\" | \"path\" | \"body\" | \"url-authority\"\n\tsurface: \"execute\" | \"package\" | \"package-app\" | \"local\" | \"email\" | \"webhook\" | \"schedule\" | \"event\"\n\tmode: \"need\" | \"name\" | \"provider\" | \"integration\" | \"unknown\"\n\tresult: \"success\" | \"failure\" | \"denied\"\n\tcount: number\n}>\n\tnameStoredSettings: {\n\twebhookEndpoints: number\n\tproviderBindings: number\n}\n}"
+					"outputTypeDefinition": "type AdminLegacyCredentialUsageOutput = {\n\tfills: Array<{\n\tplacement: \"header\" | \"query\" | \"path\" | \"body\" | \"url-authority\" | \"webhook-signing\"\n\tsurface: \"execute\" | \"package\" | \"package-app\" | \"local\" | \"email\" | \"webhook\" | \"schedule\" | \"event\"\n\tmode: \"need\" | \"name\" | \"provider\" | \"integration\" | \"unknown\"\n\tresult: \"success\" | \"failure\" | \"denied\"\n\tcount: number\n}>\n\tnameStoredSettings: {\n\twebhookEndpoints: number\n\tproviderBindings: number\n}\n}"
 				},
 				{
 					"name": "adminCredentialPathSegmentImpact",

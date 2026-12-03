@@ -1559,7 +1559,9 @@ export async function findSecret(
  * Only a `secret` is found: a later kind places its own value through its
  * resolver, so a placeholder never fills it.
  */
-export async function findSecretForUse(input: ResolveSecretInput): Promise<{
+export async function findSecretForUse(
+	input: ResolveSecretInput & { allowSigning?: boolean },
+): Promise<{
 	found: FoundSecret
 	storedName?: string
 	injectJson?: string
@@ -1568,7 +1570,12 @@ export async function findSecretForUse(input: ResolveSecretInput): Promise<{
 	const found = await findSecretEntry(input)
 	if (
 		!found ||
-		found.entry.kind !== 'secret' ||
+		(found.entry.kind !== 'secret' &&
+			!(
+				input.allowSigning &&
+				input.credentialId &&
+				found.entry.kind === 'signing'
+			)) ||
 		readVaultItemConfig(found.entry.config_json) ||
 		isDisconnectedSecretEncryptedValue(found.entry.encrypted_value)
 	) {

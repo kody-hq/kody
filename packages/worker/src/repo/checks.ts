@@ -132,7 +132,10 @@ import {
 	type RepoCheckStep,
 } from './isolated-runner-limit-message.ts'
 import { publishSizeHints } from './publish-size-hints.ts'
-import { credentialNeedKeyNotes } from '#worker/credentials/credential-needs.ts'
+import {
+	credentialNeedKeyNotes,
+	implicitWebhookCredentialNeeds,
+} from '#worker/credentials/credential-needs.ts'
 import { computeCredentialNeedsClosure } from '#worker/credentials/credential-needs-closure.ts'
 import { republishedNeedsNote } from '#worker/enablements/republish-needs-note.ts'
 import { createSavedPackageClosureLoader } from '#worker/package-codemods/package-app-capability-closure.ts'
@@ -1674,6 +1677,11 @@ async function buildCredentialNeedsCheck(input: {
 	sourceFiles: Record<string, string>
 }): Promise<RepoCheckResult | null> {
 	const notes = credentialNeedKeyNotes(input.manifest.kody.credentials)
+	for (const need of implicitWebhookCredentialNeeds(input.manifest)) {
+		notes.push(
+			`Webhook credential need "${need.key}" is implicit. Declare it in kody.credentials with a description.`,
+		)
+	}
 	let conflicts: Array<string> = []
 	if (input.env && input.userId) {
 		try {

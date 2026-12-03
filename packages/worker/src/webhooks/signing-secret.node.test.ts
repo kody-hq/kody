@@ -1,6 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
 import {
 	decryptWebhookHmacSecret,
 	encryptSecretValue,
@@ -10,10 +10,17 @@ import {
 } from '#mcp/secrets/crypto.ts'
 import { upsertSecretBucket, upsertSecretEntry } from '#mcp/secrets/repo.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import {
+	buildWriteCredentialMappingStatement,
+	runCredentialMappingWrite,
+} from '#worker/credentials/credential-mappings.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { provisionPersonalOrgForSqliteUser } from '#worker/test-support/personal-org-seed.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
-import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import {
+	consoleWarn,
+	silenceExpectedConsoleWarns,
+} from '#worker/test-support/console-spies.ts'
 import {
 	encryptWebhookVerificationSnapshot,
 	rotateWebhookHmacSecretsForSecretValueChange,
@@ -89,11 +96,21 @@ function endpoint(
 }
 
 const env = {
-	APP_DB: {} as D1Database,
+	APP_DB: {
+		prepare() {
+			const statement = {
+				bind: () => statement,
+				all: async () => ({ results: [] }),
+			}
+			return statement
+		},
+	},
 	SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
 	// Opt out of credential-resolution audit writes (#3456).
 	SENTRY_ENVIRONMENT: 'test',
 } as unknown as Env
+
+beforeEach(() => silenceExpectedConsoleWarns(['webhook-secret-name-fallback']))
 
 const stripeVerification = {
 	type: 'hmac-sha256',
@@ -214,12 +231,9 @@ test('inbound verification keeps the stored secret when the declared one cannot 
 	expect(secrets).toEqual([
 		{ value: 'kody-generated-at-migration', source: 'stored' },
 	])
-	expect(consoleWarn).toHaveBeenCalledWith(
-		'webhook-declared-secret-resolve-failed',
-		expect.objectContaining({
-			secretName: 'stripeWebhookSecretCancelFarewell',
-		}),
-	)
+	expect(consoleWarn).toHaveBeenCalledWith('webhook-secret-name-fallback', {
+		endpointId: 'ep-1',
+	})
 
 	vi.mocked(findSecretForUse).mockRejectedValueOnce(new Error('not found'))
 	await expect(
@@ -304,10 +318,7 @@ test('resolveHmacCiphertextForMint copies legacy secretName onto the endpoint', 
 	const encrypted = await resolveHmacCiphertextForMint({
 		env,
 		request: sessionRequestContext('user-1', 'ada'),
-		baseUrl: 'https://example.com',
-		userId: ownerIdFromStored('user-1'),
-		endpointId: 'ep-1',
-		packageId: 'pkg-1',
+		endpoint: endpoint(),
 		verification: {
 			type: 'hmac-sha256',
 			header: 'x-hub-signature-256',
@@ -316,11 +327,11 @@ test('resolveHmacCiphertextForMint copies legacy secretName onto the endpoint', 
 		},
 		existingHmacEncrypted: null,
 	})
-	expect(encrypted).toBeTruthy()
+	expect(encrypted.encrypted).toBeTruthy()
 	expect(
 		await decryptWebhookHmacSecret(
 			env,
-			encrypted!,
+			encrypted.encrypted!,
 			userWebhookHmacSecretContext(ownerIdFromStored('user-1'), 'ep-1'),
 		),
 	).toBe('legacy-secret-store-value')
@@ -335,13 +346,10 @@ test('resolveHmacCiphertextForMint copies legacy secretName onto the endpoint', 
 			await resolveHmacCiphertextForMint({
 				env,
 				request: sessionRequestContext('user-1', 'ada'),
-				baseUrl: 'https://example.com',
-				userId: ownerIdFromStored('user-1'),
-				endpointId: 'ep-1',
-				packageId: 'pkg-1',
+				endpoint: endpoint(),
 				verification,
 				existingHmacEncrypted: generated,
-			}),
+			}).then((result) => result.encrypted),
 		).toBeUndefined()
 	}
 })
@@ -399,6 +407,62 @@ async function seededEndpointEnv() {
 	if (!record) throw new Error('endpoint missing')
 	return { env, userId, endpointId, record, previousPlaintext }
 }
+
+test('mapped verification uses the selected Key and explicit none does not fall back', async () => {
+	const { env, userId, record } = await seededEndpointEnv()
+	const write = (credentialIds: Array<string>) =>
+		runCredentialMappingWrite(
+			env.APP_DB,
+			buildWriteCredentialMappingStatement({
+				db: env.APP_DB,
+				orgId: userId,
+				packageId: record.packageId,
+				needKey: stripeVerification.secretName,
+				target: { target: 'org' },
+				updatedByUserId: 'user-1',
+				now: new Date().toISOString(),
+				credentialIds,
+			}),
+		)
+	vi.mocked(resolveSecret).mockResolvedValueOnce({
+		found: true,
+		credentialId: 'mapped-key',
+		value: 'mapped-secret',
+		allowedHosts: [],
+		allowedPackages: ['pkg-1'],
+		placement: null,
+		scope: 'user',
+	})
+	await write(['mapped-key'])
+	expect(
+		(
+			await resolveSecrets({
+				env,
+				userId,
+				endpoint: record,
+				verification: stripeVerification,
+			})
+		).at(0),
+	).toEqual({ source: 'declared', value: 'mapped-secret' })
+	expect(resolveSecret).toHaveBeenLastCalledWith(
+		expect.objectContaining({ credentialId: 'mapped-key' }),
+	)
+	await write([])
+	await expect(
+		resolveSecrets({
+			env,
+			userId,
+			endpoint: record,
+			verification: stripeVerification,
+		}),
+	).rejects.toThrow(
+		`verification_secret_unmapped:${stripeVerification.secretName}`,
+	)
+	expect(consoleWarn).not.toHaveBeenCalledWith(
+		'webhook-secret-name-fallback',
+		expect.anything(),
+	)
+})
 
 test('signing-secret rotation: new secret verifies and an unrelated secret does not appear', async () => {
 	const { env, userId, record, previousPlaintext } = await seededEndpointEnv()
