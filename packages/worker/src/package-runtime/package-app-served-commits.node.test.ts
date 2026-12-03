@@ -109,6 +109,21 @@ test('keeps only twenty history rows and returns the five newest distinct previo
 	await expect(app.list('25')).resolves.toEqual(['24', '23', '22', '21', '20'])
 })
 
+test.each([false, true])(
+	'approval records an already-effective commit for public lookback (serving pointer: %s)',
+	async (hasServingPointer) => {
+		const app = fixture('live')
+		if (hasServingPointer) app.advance('live')
+		app.sqlite.exec('UPDATE saved_packages SET is_internet_visible = 1')
+		await expect(app.list('next', true)).resolves.toEqual([])
+		app.approve('live')
+		await expect(app.list('next', true)).resolves.toEqual(['live'])
+		app.publish('next')
+		app.advance('next')
+		await expect(app.list('next', true)).resolves.toEqual(['live'])
+	},
+)
+
 test('changing the owner clears the package history', async () => {
 	const app = fixture('old')
 	await expect(app.list('current')).resolves.toEqual(['old'])
