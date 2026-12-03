@@ -7,6 +7,7 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { updateEntitySource } from '#worker/repo/entity-sources.ts'
+import { runWithRequestContext } from '#worker/request-context.ts'
 import {
 	PackageServingUpdateQueue,
 	type PackageServingUpdate,
@@ -673,6 +674,72 @@ test('an approval that lands while a wider build is being checked still releases
 			commit: 'commit-b',
 		}),
 	).resolves.toBe(true)
+	await site.expectEveryoneOn('commit-b')
+	expect(site.heldCommit()).toBeNull()
+})
+
+test('approval after the hold decision does not leave the approved build held', async () => {
+	const site = await setUp({ approvedEntries: [storage] })
+	compute.entriesByCommit.set('commit-b', [storage, mailCredential])
+	await site.publish('commit-b')
+	const prepare = site.db.prepare.bind(site.db)
+	let approvedBeforeHold = false
+	vi.spyOn(site.db, 'prepare').mockImplementation((sql) => {
+		const statement = prepare(sql)
+		if (!sql.includes('SET held_commit = ?,') || approvedBeforeHold)
+			return statement
+		const bind = statement.bind.bind(statement)
+		statement.bind = (...args) => {
+			const bound = bind(...args)
+			const run = bound.run.bind(bound)
+			bound.run = async () => {
+				expect(site.heldCommit()).toBeNull()
+				await site.approveLive()
+				expect(site.heldCommit()).toBeNull()
+				await site.expectEveryoneOn('commit-a')
+				approvedBeforeHold = true
+				return run()
+			}
+			return bound
+		}
+		return statement
+	})
+
+	await expect(
+		advanceServingCommit({
+			env: site.env,
+			sourceId,
+			userId: ownerId,
+			commit: 'commit-b',
+		}),
+	).resolves.toBe(true)
+	expect(approvedBeforeHold).toBe(true)
+	await site.expectEveryoneOn('commit-b')
+	expect(site.heldCommit()).toBeNull()
+	expect(ownerNotice.notifyOwnersOfHeldPublish).not.toHaveBeenCalled()
+})
+
+test('approval releases a hold written after the review read the source', async () => {
+	const site = await setUp({ approvedEntries: [storage] })
+	compute.entriesByCommit.set('commit-b', [storage, mailCredential])
+	await site.publish('commit-b')
+	compute.onCompute = async () => {
+		compute.onCompute = undefined
+		await expect(
+			advanceServingCommit({
+				env: site.env,
+				sourceId,
+				userId: ownerId,
+				commit: 'commit-b',
+			}),
+		).resolves.toBe(false)
+		expect(site.heldCommit()).toBe('commit-b')
+	}
+
+	await runWithRequestContext(
+		new Request('https://kody.test/'),
+		site.approveLive,
+	)
 	await site.expectEveryoneOn('commit-b')
 	expect(site.heldCommit()).toBeNull()
 })

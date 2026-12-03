@@ -12,6 +12,7 @@ import {
 	advanceEntitySourceServingCommit,
 	getEntitySourceById,
 	holdEntitySourceCommit,
+	readEntitySourceById,
 } from '#worker/repo/entity-sources.ts'
 import { updatePackageServing } from '#worker/repo/package-serving-update.ts'
 import {
@@ -99,11 +100,12 @@ async function decideAndAdvance(
 	input: ServingAdvanceInput,
 ): Promise<{ advanced: boolean; packageId?: string; heldPackageId?: string }> {
 	let decision = await decideServingAdvance(input)
-	if (decision?.hold) {
+	while (decision?.hold) {
 		const held = await holdEntitySourceCommit(input.env.APP_DB, {
 			id: input.sourceId,
 			userId: input.userId,
 			commit: input.commit,
+			fingerprint: decision.fingerprint,
 		})
 		if (held) {
 			// One notice per held commit: a republish of the same commit holds
@@ -121,7 +123,6 @@ async function decideAndAdvance(
 		}
 		// An approval or visibility change landed while deciding: decide again.
 		decision = await decideServingAdvance(input)
-		if (decision?.hold) return { advanced: false }
 	}
 	return {
 		advanced: await advanceToServing(input, decision),
@@ -222,7 +223,7 @@ export async function releaseHeldServingCommit(input: {
 	expectedCommit?: string
 	reviewedFingerprint?: string
 }): Promise<boolean> {
-	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
+	const source = await readEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (!source || source.user_id !== input.userId) return false
 	if (input.expectedCommit && source.published_commit !== input.expectedCommit)
 		return false
@@ -367,6 +368,7 @@ type ServingAdvanceDecision =
 			packageId: string
 			/** `commit` was already recorded as held before this decision. */
 			alreadyHeld: boolean
+			fingerprint?: string
 	  }
 	| {
 			hold: false
@@ -390,7 +392,7 @@ async function decideServingAdvance(input: {
 	let appPackageId: string | null = null
 	let alreadyHeld = false
 	try {
-		const source = await getEntitySourceById(db, input.sourceId)
+		const source = await readEntitySourceById(db, input.sourceId)
 		if (
 			!source ||
 			source.user_id !== input.userId ||
@@ -465,7 +467,12 @@ async function decideServingAdvance(input: {
 			return advance
 		}
 		if (!capabilitySetWithinApproval(computed.capabilitySet, served)) {
-			return { hold: true, packageId: savedPackage.id, alreadyHeld }
+			return {
+				hold: true,
+				packageId: savedPackage.id,
+				alreadyHeld,
+				fingerprint: computed.capabilitySet.fingerprint,
+			}
 		}
 		return {
 			...advance,
