@@ -6,7 +6,6 @@ import {
 	rejectSecretAccess,
 } from '#start/server/account-mutations'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
-import { routes } from '#universal/routes.ts'
 import { ErrorAgentPromptButton } from '../components/error-agent-prompt-button.tsx'
 import { buildHumanApprovalErrorAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
@@ -18,6 +17,10 @@ import { useRouteContext } from '@tanstack/react-router'
 import { connectSecretsQuery } from '../connect-approval-queries.ts'
 import type { AccountSecretsLoaderData } from '#universal/loader-data.ts'
 import { ConnectSecretsPlacementApproval } from './connect-secrets-placement.tsx'
+import {
+	ConnectSecretsOrg,
+	connectSecretsCredentialsHref,
+} from './connect-secrets-org.tsx'
 
 import {
 	type ApprovalAction,
@@ -181,7 +184,9 @@ export function ConnectSecretsRoute({
 				</p>
 			</header>
 
-			{data?.approvalError ? (
+			{completed ? null : <ConnectSecretsOrg data={data} href={href} />}
+
+			{data?.approvalError && !data.approvalOtherOrgs?.length ? (
 				<section
 					css={{
 						...cardCss,
@@ -292,7 +297,7 @@ export function ConnectSecretsRoute({
 					</div>
 					{showBackToSecrets ? (
 						<Button
-							href={routes.accountCredentials.href()}
+							href={connectSecretsCredentialsHref(data)}
 							variant="secondary"
 							size="md"
 						>

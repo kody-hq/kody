@@ -32,6 +32,7 @@ import {
 } from '#app/handlers/account-secrets.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { secretSetCapability } from '#mcp/capabilities/secrets/secret-set.ts'
+import { findApprovalSecretsInOtherOrgs } from '#app/secret-approval-other-orgs.ts'
 
 const now = '2026-10-30T00:00:00.000Z'
 const packageId = 'pkg-approval'
@@ -176,7 +177,47 @@ async function setup() {
 		env,
 		user: { request: as.request, mcpUser: as.user } as never,
 	})
-	return { owner, member, set, grantMember, entry, approve, website }
+	// The member viewing a link from their own personal org.
+	const memberAtHome = () =>
+		createMcpCallerContext({
+			source: { kind: 'session' },
+			baseUrl: 'https://heykody.dev',
+			user: {
+				userId: personIdFromStored(memberId),
+				email: 'memberuser@example.com',
+				displayName: 'memberuser',
+				username: 'memberuser',
+			},
+			orgBinding: {
+				org: { id: ownerIdFromStored(memberId), slug: 'memberuser' },
+				role: 'owner',
+			},
+		})
+	const otherOrgs = (as: typeof owner, names: Array<string>) =>
+		findApprovalSecretsInOtherOrgs({
+			env,
+			user: { request: as.request, mcpUser: as.user } as never,
+			names,
+		})
+	const dropMembership = async () =>
+		await db
+			.prepare(
+				`UPDATE org_memberships SET deleted_at = ? WHERE org_id = ? AND user_id = ?`,
+			)
+			.bind(Date.now(), ownerId, memberId)
+			.run()
+	return {
+		owner,
+		member,
+		memberAtHome,
+		otherOrgs,
+		dropMembership,
+		set,
+		grantMember,
+		entry,
+		approve,
+		website,
+	}
 }
 
 const hostsOf = (row: { allowed_hosts: string } | null) =>
@@ -424,4 +465,22 @@ test('the owner still saves and deletes their own credentials on the website', a
 		fields: { currentId: 'user::::ownKey' },
 	})
 	expect(deleted.data).toMatchObject({ ok: true, deleted: true })
+})
+
+test('a secret missing from the current org names the other org that holds it only when the viewer can approve there', async () => {
+	const t = await setup()
+	const id = await t.set('orgApiKey')
+	expect(await t.otherOrgs(t.memberAtHome(), ['orgApiKey'])).toEqual([])
+	await t.grantMember(id, ['secret:use'])
+	expect(await t.otherOrgs(t.memberAtHome(), ['orgApiKey'])).toEqual([])
+	await t.grantMember(id, ['secret:use', 'secret:write'])
+	expect(
+		await t.otherOrgs(t.memberAtHome(), ['orgApiKey', 'missingKey']),
+	).toEqual([{ slug: 'owneruser', displayName: null, names: ['orgApiKey'] }])
+	expect(await t.otherOrgs(t.memberAtHome(), ['missingKey'])).toEqual([])
+	// The org the page already resolved is never offered as "another org".
+	expect(await t.otherOrgs(t.owner, ['orgApiKey'])).toEqual([])
+	// Website reads require membership, so a grant-only org is not offered.
+	await t.dropMembership()
+	expect(await t.otherOrgs(t.memberAtHome(), ['orgApiKey'])).toEqual([])
 })

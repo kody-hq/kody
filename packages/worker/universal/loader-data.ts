@@ -2946,6 +2946,17 @@ export type AccountSecretsLoaderData = {
 		currentAllowedPackages: Array<string>
 	} | null
 	approvalError: string | null
+	/**
+	 * `/connect/secrets`: the org this approval reads and writes. `fromLink`
+	 * means the link named it with `org`, so the page does not offer a switch.
+	 */
+	approvalOrg?: { slug: string; fromLink: boolean } | null
+	/** Other orgs of the viewer that hold the named secrets when this org has none. */
+	approvalOtherOrgs?: Array<{
+		slug: string
+		displayName: string | null
+		names: Array<string>
+	}>
 	/** `/connect/secrets?placement=`: the fill placement the owner is asked to allow. */
 	placementApproval?: CredentialPlacementApprovalView | null
 	placementApprovalError?: string | null

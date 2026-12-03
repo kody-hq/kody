@@ -12,7 +12,6 @@ import { usePageInvalidation } from '../page-invalidation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { ErrorAgentPromptButton } from '../components/error-agent-prompt-button.tsx'
 import { buildHumanApprovalErrorAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
-import { routes } from '#universal/routes.ts'
 import type { AccountSecretsLoaderData } from '#universal/loader-data.ts'
 import { formatFillPlacementSummary } from '#universal/credential-fill-placement.ts'
 import {
@@ -39,6 +38,10 @@ import {
 	pageTitleCss,
 	stackedPageCss,
 } from '#universal/styles/style-primitives.ts'
+import {
+	ConnectSecretsOrg,
+	connectSecretsCredentialsHref,
+} from './connect-secrets-org.tsx'
 
 const pageCss: CSSObject = {
 	...stackedPageCss,
@@ -172,6 +175,10 @@ export function ConnectSecretsPlacementApproval({
 		: []
 	const credentials = view?.credentials ?? []
 	const missingNames = view?.missingNames ?? []
+	const elsewhereNames = new Set(
+		data.approvalOtherOrgs?.flatMap((org) => org.names) ?? [],
+	)
+	const unsavedNames = missingNames.filter((name) => !elsewhereNames.has(name))
 	const nothingPending =
 		credentials.length > 0 &&
 		pendingParts.length === 0 &&
@@ -267,7 +274,9 @@ export function ConnectSecretsPlacementApproval({
 				<p css={pageDescriptionCss}>{description}</p>
 			</header>
 
-			{error || message ? (
+			{completed ? null : <ConnectSecretsOrg data={data} href={href} />}
+
+			{message || (error && !data.approvalOtherOrgs?.length) ? (
 				<section
 					css={{ ...cardCss, border: `1px solid ${colors.danger}` }}
 					data-testid="connect-secrets-placement-error"
@@ -395,18 +404,18 @@ export function ConnectSecretsPlacementApproval({
 							</div>
 						) : null}
 
-						{missingNames.length > 0 ? (
+						{unsavedNames.length > 0 ? (
 							<div
 								css={getAccentCalloutCss({ accentColor: colors.danger })}
 								data-testid="connect-secrets-placement-missing"
 							>
 								<span css={{ color: colors.danger, fontWeight: 600 }}>
-									{missingNames.length === 1
+									{unsavedNames.length === 1
 										? 'No saved credential with this name'
 										: 'No saved credentials with these names'}
 								</span>
 								<ul css={listCss}>
-									{missingNames.map((name) => (
+									{unsavedNames.map((name) => (
 										<li key={name}>
 											<code>{name}</code>
 										</li>
@@ -470,7 +479,7 @@ export function ConnectSecretsPlacementApproval({
 						</div>
 					) : (
 						<Button
-							href={routes.accountCredentials.href()}
+							href={connectSecretsCredentialsHref(data)}
 							variant="secondary"
 							size="md"
 						>
