@@ -1,7 +1,7 @@
 import { getAppBaseUrl, getPackageAppBaseUrl } from '#worker/app-base-url.ts'
 import {
-	lookupVerifiedAppCustomHostnameForPackage,
-	lookupVerifiedOrgCustomHostnameForPackage,
+	listVerifiedAppCustomHostnamesForPackage,
+	listVerifiedOrgCustomHostnamesForPackage,
 } from '#worker/package-app-custom-hostnames/lookup.ts'
 import {
 	isPackageAppOauthCallbackPathname,
@@ -98,22 +98,17 @@ export async function listAllowedPackageAppOauthRedirectUris(input: {
 		}
 	}
 
-	const appMapping = await lookupVerifiedAppCustomHostnameForPackage({
+	const lookup = {
 		db: input.env.APP_DB,
 		username: input.client.username,
 		kodyId: input.client.kodyId,
-	})
-	if (appMapping) {
-		pushCallbackUrls(allowed, `https://${appMapping.hostname}`)
 	}
-
-	const orgMapping = await lookupVerifiedOrgCustomHostnameForPackage({
-		db: input.env.APP_DB,
-		username: input.client.username,
-		kodyId: input.client.kodyId,
-	})
-	if (orgMapping) {
-		pushCallbackUrls(allowed, `https://${orgMapping.hostname}`)
+	const [appMappings, orgMappings] = await Promise.all([
+		listVerifiedAppCustomHostnamesForPackage(lookup),
+		listVerifiedOrgCustomHostnamesForPackage(lookup),
+	])
+	for (const mapping of [...appMappings, ...orgMappings]) {
+		pushCallbackUrls(allowed, `https://${mapping.hostname}`)
 	}
 
 	return allowed
