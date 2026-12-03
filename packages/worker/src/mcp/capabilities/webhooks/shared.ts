@@ -10,7 +10,7 @@ import {
 import {
 	packageWebhookChallengeSchema,
 	webhookFormFieldsValues,
-	webhookSignedPayloadValues,
+	webhookSignedPayloadSchema,
 	type PackageWebhookChallenge,
 } from '#worker/package-registry/types.ts'
 
@@ -27,7 +27,7 @@ export const webhookVerificationPublicSchema = z
 			secretName: z.string().optional(),
 			encoding: z.enum(['hex', 'base64']),
 			prefix: z.string().optional(),
-			signedPayload: z.enum(webhookSignedPayloadValues).optional(),
+			signedPayload: webhookSignedPayloadSchema.optional(),
 			formFields: z.enum(webhookFormFieldsValues).optional(),
 			profile: z.literal('standard-webhooks').optional(),
 		}),

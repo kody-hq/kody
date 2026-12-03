@@ -3,6 +3,7 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import type * as EntitySourcesModule from '#worker/repo/entity-sources.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type * as IsolatedArtifactRebuildModule from '#worker/repo/isolated-artifact-rebuild.ts'
+import { uploadedBuildPersistBatchBytes } from '#worker/publish-offload/policy.ts'
 
 import type { advanceServingCommit } from '#worker/package-capabilities/serving-commit-advance.ts'
 
@@ -718,7 +719,7 @@ function storedResults(targets: Array<ManyExportTarget>, skipped = false) {
 }
 
 test('an uploaded build is stored in bounded batches and serves only after every batch', async () => {
-	const { uploadedBuildPersistChunkSize } =
+	const { uploadedBuildPersistMaxBuildsPerBatch } =
 		await import('#worker/repo/isolated-artifact-rebuild.ts')
 	const persistUploaded = vi.fn(
 		async (
@@ -745,10 +746,12 @@ test('an uploaded build is stored in bounded batches and serves only after every
 	const batches = persistUploaded.mock.calls.map((call) => call[0].targets)
 	// Per-invocation work is bounded by the batch size, not by the package.
 	for (const batch of batches) {
-		expect(batch.length).toBeLessThanOrEqual(uploadedBuildPersistChunkSize)
+		expect(batch.length).toBeLessThanOrEqual(
+			uploadedBuildPersistMaxBuildsPerBatch,
+		)
 	}
 	expect(batches).toHaveLength(
-		Math.ceil(manyExportTargets.length / uploadedBuildPersistChunkSize),
+		Math.ceil(manyExportTargets.length / uploadedBuildPersistMaxBuildsPerBatch),
 	)
 	expect(batches.flat()).toEqual(manyExportTargets)
 	expect(persistUploaded.mock.calls[0]?.[0]).toMatchObject({
@@ -768,6 +771,124 @@ test('an uploaded build is stored in bounded batches and serves only after every
 	expect(advanceEntitySourceServingCommit).toHaveBeenCalledTimes(1)
 	expect(discard).toHaveBeenCalledWith(stagingKey)
 	expect(mockModule.rebuildPublishedPackageArtifact).not.toHaveBeenCalled()
+})
+
+test('large uploaded targets start in smaller batches and linked bytes can split them further', async () => {
+	const targets = manyExportTargets.slice(0, 11)
+	const uploadedBytes = Math.round(1.7 * 1024 * 1024)
+	const linkedBytes = 512 * 1024
+	const persisted: Array<ManyExportTarget> = []
+	const persistUploaded = vi.fn(
+		async ({ targets }: { targets: Array<ManyExportTarget> }) => {
+			expect(targets.length * uploadedBytes).toBeLessThanOrEqual(
+				uploadedBuildPersistBatchBytes,
+			)
+			if (
+				targets.length * (uploadedBytes + linkedBytes) >
+				uploadedBuildPersistBatchBytes
+			) {
+				return {
+					ok: false,
+					message: 'split',
+					results: [],
+					retrySmallerBatch: true,
+				}
+			}
+			persisted.push(...targets)
+			return { ok: true, message: 'stored', results: storedResults(targets) }
+		},
+	)
+	setup({ persistUploaded })
+	mockModule.stageUploadedPublishBuild.mockResolvedValueOnce({
+		ok: true,
+		stagingKey,
+		targets: targets.map((target) => ({ target, uploadedBytes })),
+	})
+
+	await expect(rebuild({ uploadedBuild })).resolves.toEqual({
+		rebuiltTargetCount: targets.length,
+	})
+	expect(
+		persistUploaded.mock.calls.map(([input]) => input.targets.length),
+	).toContain(3)
+	expect(persisted).toHaveLength(targets.length)
+	expect(persisted).toEqual(expect.arrayContaining(targets))
+	expect(advanceEntitySourceServingCommit).toHaveBeenCalledTimes(1)
+})
+
+test('concurrent split batches share a staging refresh without hitting the KV write limit', async () => {
+	const targets = manyExportTargets.slice(0, 7)
+	let now = 0
+	let lastWrite = 0
+	const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+	const persisted: Array<ManyExportTarget> = []
+	const persistUploaded = vi.fn(
+		async ({ targets }: { targets: Array<ManyExportTarget> }) => {
+			now = 1_000
+			if (targets.length === 3) {
+				return {
+					ok: false,
+					message: 'split',
+					results: [],
+					retrySmallerBatch: true,
+				}
+			}
+			persisted.push(...targets)
+			return { ok: true, message: 'stored', results: storedResults(targets) }
+		},
+	)
+	const { touch } = setup({ persistUploaded })
+	touch.mockImplementation(async () => {
+		if (now - lastWrite < 1_000) throw new Error('KV PUT failed: 429')
+		lastWrite = now
+	})
+	mockModule.stageUploadedPublishBuild.mockResolvedValueOnce({
+		ok: true,
+		stagingKey,
+		targets: targets.map((target) => ({
+			target,
+			uploadedBytes: Math.round(1.7 * 1024 * 1024),
+		})),
+	})
+
+	try {
+		await expect(rebuild({ uploadedBuild })).resolves.toEqual({
+			rebuiltTargetCount: targets.length,
+		})
+		expect(persisted).toHaveLength(targets.length)
+		expect(persisted).toEqual(expect.arrayContaining(targets))
+		expect(touch).toHaveBeenCalledExactlyOnceWith(stagingKey)
+		expect(advanceEntitySourceServingCommit).toHaveBeenCalledTimes(1)
+	} finally {
+		clock.mockRestore()
+	}
+})
+
+test('an upload above the batch byte budget is tried in its own isolate', async () => {
+	const targets = manyExportTargets.slice(0, 3)
+	const persistUploaded = vi.fn(
+		async ({ targets }: { targets: Array<ManyExportTarget> }) => ({
+			ok: true,
+			message: 'stored',
+			results: storedResults(targets),
+		}),
+	)
+	setup({ persistUploaded })
+	mockModule.stageUploadedPublishBuild.mockResolvedValueOnce({
+		ok: true,
+		stagingKey,
+		targets: targets.map((target, index) => ({
+			target,
+			uploadedBytes: index === 1 ? uploadedBuildPersistBatchBytes + 1 : 80_000,
+		})),
+	})
+
+	await expect(rebuild({ uploadedBuild })).resolves.toEqual({
+		rebuiltTargetCount: targets.length,
+	})
+	expect(persistUploaded.mock.calls.map(([input]) => input.targets)).toEqual(
+		targets.map((target) => [target]),
+	)
 })
 
 test('a failed uploaded-build batch keeps the commit off serving, and a retry resumes after the stored batches', async () => {

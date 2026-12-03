@@ -5,11 +5,14 @@ import {
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { mcpServerNamePattern } from '@kody-internal/shared/mcp-servers.ts'
 import { normalizePackageAppAssetsPath } from '@kody-internal/shared/package-app-assets-declaration.ts'
+import { webhookSignedPayloadValues } from '@kody-internal/shared/webhook-signed-payload.ts'
 import { z } from 'zod'
 import { automationExecutionSchema } from '#worker/execution-contexts/automation-execution-schema.ts'
 import { communityPackageCategories } from '#universal/community-categories.ts'
 import type { ForkListingRelation } from '#universal/community-listing-ahead.ts'
 import { credentialFillPlacementViewSchema } from '#universal/credential-fill-placement.ts'
+
+export type { WebhookSignedPayload } from '@kody-internal/shared/webhook-signed-payload.ts'
 
 export const kodyPackageIdPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
@@ -533,12 +536,7 @@ export type PackageSubscriptionDefinition = z.infer<
 /** RFC 9110 token characters for HTTP field names. */
 const httpFieldNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
-export const webhookSignedPayloadValues = [
-	'body',
-	'timestamp.body',
-	'url.form-sorted',
-] as const
-export type WebhookSignedPayload = (typeof webhookSignedPayloadValues)[number]
+export const webhookSignedPayloadSchema = z.enum(webhookSignedPayloadValues)
 
 export const webhookTimestampFormatValues = [
 	'unix-seconds',
@@ -564,7 +562,7 @@ export const packageWebhookHmacVerificationSchema = z.object({
 	secretName: z.string().min(1).optional(),
 	encoding: z.enum(['hex', 'base64']),
 	prefix: z.string().optional(),
-	signedPayload: z.enum(webhookSignedPayloadValues).optional(),
+	signedPayload: webhookSignedPayloadSchema.optional(),
 	formFields: z.enum(webhookFormFieldsValues).optional(),
 	profile: z.literal('standard-webhooks').optional(),
 })

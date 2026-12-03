@@ -3,6 +3,7 @@ import {
 	getPackageAppClientExternals,
 	normalizePackageWorkspacePath,
 } from '#worker/package-registry/manifest.ts'
+import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import { importWorkerBundler } from '#worker/worker-bundler-modules.ts'
 import { throwUnresolvedBarePackageImportsError } from './bare-package-import-declarations.ts'
@@ -302,6 +303,7 @@ function createClientWasmExternalReader(input: {
 export async function buildKodyAppClientBundle(input: {
 	sourceFiles: Record<string, string>
 	entryPoint: string
+	rootManifest?: AuthoredPackageJson
 	/** Reads `kody.wasm` externals with a browser target from `PACKAGE_WASM`. */
 	env?: Env
 }): Promise<RuntimeBundle> {
@@ -317,7 +319,7 @@ export async function buildKodyAppClientBundle(input: {
 			`${bundleLabel} entry was not found in the package source. Point package.json#kody.app.client at a .ts, .tsx, .js, or .jsx file in the repo.`,
 		)
 	}
-	const rootPackage = readRootPackage(input.sourceFiles)
+	const rootPackage = readRootPackage(input.sourceFiles, input.rootManifest)
 	const reachable = await collectReachableSourceFilePaths({
 		files: input.sourceFiles,
 		entryPoint,

@@ -1,12 +1,23 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import {
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
+import {
+	publishBuilderVersion,
+	type EcpPublishBuildSource,
+} from '@kody-internal/shared/execution-context-protocol/frames.ts'
+import { buildPublishBuilder } from '../scripts/build-publish-builder.mjs'
 import {
 	isResourceLimitRefusal,
 	offloadCommandsText,
@@ -43,7 +54,7 @@ function repo(files: Record<string, string>) {
 
 const encoder = new TextEncoder()
 const fakeBuilder = async () => ({
-	publishBuilderVersion: 2,
+	publishBuilderVersion,
 	close: async () => {},
 	buildPublishTargets: async (input: {
 		files: Array<{ path: string; base64: string }>
@@ -80,6 +91,7 @@ const fakeBuilder = async () => ({
 
 function fakeServer(alreadyUploaded: Array<string> = []) {
 	const puts: Array<string> = []
+	const chunks = new Map<string, Buffer>()
 	let sealed: Record<string, unknown> | null = null
 	const fetchFn = (async (url: string, init?: RequestInit) => {
 		assert.equal(
@@ -90,13 +102,15 @@ function fakeServer(alreadyUploaded: Array<string> = []) {
 			return Response.json({ uploaded_chunks: alreadyUploaded })
 		}
 		if (init.method === 'PUT') {
-			puts.push(url.split('/').at(-1)!)
+			const hash = url.split('/').at(-1)!
+			puts.push(hash)
+			chunks.set(hash, Buffer.from(init.body as Uint8Array))
 			return Response.json({ ok: true })
 		}
 		sealed = JSON.parse(String(init.body))
 		return Response.json({ ok: true, status: 'sealed' })
 	}) as typeof fetch
-	return { fetchFn, puts, sealed: () => sealed }
+	return { fetchFn, puts, chunks, sealed: () => sealed }
 }
 
 const ticket = (commit: string) => ({
@@ -622,6 +636,133 @@ test('--context asks Kody to build on that context and is refused with --build l
 	assert.equal(calls.length, 1)
 })
 
+test('the context build uses the server plan even when its bundled schema predates form signing', async (t) => {
+	const manifest = JSON.stringify({
+		name: '@probe/form-webhook',
+		version: '1.0.0',
+		exports: { './receive': './receive.ts', './helper': './helper.ts' },
+		kody: {
+			id: 'form-webhook',
+			description: 'Synthetic form-signed webhook.',
+			webhooks: [
+				{
+					name: 'receive',
+					export: './receive',
+					verification: {
+						type: 'hmac-sha1',
+						header: 'x-form-signature',
+						secretName: 'exampleKey',
+						encoding: 'base64',
+						signedPayload: 'url.form-sorted',
+					},
+				},
+			],
+		},
+	})
+	const { dir, commit } = repo({
+		'package.json': manifest,
+		'receive.ts':
+			'import helper from "kody:@probe/form-webhook/helper"; export default function receive() { return new Response(helper()) }',
+		'helper.ts':
+			'export default function helper() { return "self-import marker" }',
+	})
+	const builderDir = join(dir, 'builder')
+	const previous = process.env.KODY_PUBLISH_BUILDER_DIR
+	process.env.KODY_PUBLISH_BUILDER_DIR = builderDir
+	t.after(() => {
+		if (previous === undefined) delete process.env.KODY_PUBLISH_BUILDER_DIR
+		else process.env.KODY_PUBLISH_BUILDER_DIR = previous
+		rmSync(dir, { recursive: true, force: true })
+	})
+	await buildPublishBuilder({ outDir: builderDir })
+	const bundlePath = join(builderDir, 'publish-builder.js')
+	const bundle = readFileSync(bundlePath, 'utf8')
+	const bundledEnum =
+		/webhookSignedPayloadValues = \[[^\]]+"url\.form-sorted"[^\]]*\]/
+	assert.match(bundle, bundledEnum)
+	writeFileSync(
+		bundlePath,
+		bundle.replace(
+			bundledEnum,
+			'webhookSignedPayloadValues = ["body", "timestamp.body"]',
+		),
+	)
+
+	const artifactTargets = [
+		{
+			kind: 'module',
+			bundleKind: 'module',
+			entryPoint: 'receive.ts',
+			artifactName: './receive',
+		},
+		{
+			kind: 'importable-module',
+			bundleKind: 'importable-module',
+			entryPoint: 'receive.ts',
+			artifactName: './receive',
+		},
+	] satisfies EcpPublishBuildSource['plan']['artifactTargets']
+	const source = {
+		kind: 'publish-build',
+		buildId: 'pb_1',
+		packageId: 'pkg-1',
+		packageName: '@probe/form-webhook',
+		commit,
+		builderVersion: publishBuilderVersion,
+		plan: {
+			manifestSha256: createHash('sha256').update(manifest).digest('hex'),
+			rootManifest: JSON.parse(manifest),
+			artifactTargets,
+			typecheckTargets: [
+				{ path: 'receive.ts', kind: 'module', emittedEventTopics: [] },
+			],
+		},
+		clone: { remote: dir, token: 'synthetic-clone', expiresAt: '' },
+		upload: { path: '/v1/publish-builds/pb_1', ticket: 'kpb_ticket' },
+	} satisfies EcpPublishBuildSource
+	const upload = fakeServer()
+	const input = {
+		userId: 'user-1',
+		apiUrl: 'https://kody.test',
+		fetchFn: upload.fetchFn,
+	}
+	await assert.rejects(
+		runContextPublishBuild({
+			...input,
+			source: {
+				...source,
+				plan: { ...source.plan, manifestSha256: 'a'.repeat(64) },
+			},
+		}),
+		/package.json does not match the server's publish build plan/,
+	)
+	assert.equal(upload.sealed(), null)
+	await assert.rejects(
+		runContextPublishBuild({
+			...input,
+			source: { ...source, builderVersion: 2 },
+		}),
+		/supported server publish build plan/,
+	)
+	const result = await runContextPublishBuild({ ...input, source })
+	assert.equal(result.targets, artifactTargets.length)
+	assert.equal(upload.sealed()?.builderVersion, publishBuilderVersion)
+	const sealedTargets = upload.sealed()?.targets
+	assert(Array.isArray(sealedTargets))
+	assert.deepEqual(
+		sealedTargets.map(({ kind, bundleKind, entryPoint, artifactName }) => ({
+			kind,
+			bundleKind,
+			entryPoint,
+			artifactName,
+		})),
+		artifactTargets,
+	)
+	const modules = [...upload.chunks.values()].map((bytes) => bytes.toString())
+	assert(!modules.some((source) => source.includes('.__kody_linked__/')))
+	assert(modules.some((source) => source.includes('self-import marker')))
+})
+
 test('a context publish build on a machine without git says so', async () => {
 	const path = process.env.PATH
 	process.env.PATH = mkdtempSync(join(tmpdir(), 'kody-no-git-'))
@@ -629,10 +770,23 @@ test('a context publish build on a machine without git says so', async () => {
 		await assert.rejects(
 			runContextPublishBuild({
 				source: {
+					kind: 'publish-build',
 					buildId: 'pb_1',
 					packageId: 'pkg-1',
+					packageName: '@probe/package',
 					commit: 'a'.repeat(40),
-					clone: { remote: 'https://example.com/repo.git', token: 'token' },
+					builderVersion: publishBuilderVersion,
+					plan: {
+						manifestSha256: 'a'.repeat(64),
+						rootManifest: {},
+						artifactTargets: [],
+						typecheckTargets: [],
+					},
+					clone: {
+						remote: 'https://example.com/repo.git',
+						token: 'token',
+						expiresAt: '',
+					},
 					upload: { path: '/v1/publish-builds/pb_1', ticket: 'ticket' },
 				},
 				userId: 'user-1',

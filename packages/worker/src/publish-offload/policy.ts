@@ -63,6 +63,13 @@ export const publishOffloadLimits = {
 } as const
 
 /**
+ * Finalization holds verified modules and serialized artifacts at the same
+ * time, with additional parser, linking, and source snapshot overhead in a
+ * 128 MB isolate. This is a batching threshold, not a per-build size limit.
+ */
+export const uploadedBuildPersistBatchBytes = 6 * 1024 * 1024
+
+/**
  * Deadline for the routed context run. `routeExecute` waits up to
  * `contextTimeoutMs` and then answers `pending`; this sits past that so the
  * `pending` answer (and its message) still wins when the context is slow.

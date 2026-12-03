@@ -9,7 +9,12 @@
 import { buildPublishedPackageArtifactTargetBundle } from '#worker/package-runtime/published-bundle-artifact-persist.ts'
 import { collectPublishedPackageArtifactTargets } from '#worker/package-runtime/package-artifact-targets.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
-import { runPackageTypecheckForSourceTree } from '#worker/repo/checks.ts'
+import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
+import {
+	collectPackageTypecheckTargets,
+	runPackageTypecheckForSourceTree,
+} from '#worker/repo/checks.ts'
+import type { PublishBuildPlan } from '@kody-internal/shared/execution-context-protocol/frames.ts'
 import {
 	hashWorkerLoaderModules,
 	sha256Hex,
@@ -48,6 +53,7 @@ type BuildPublishTargetsInput = {
 	files: Array<{ path: string; base64: string }>
 	sourceRoot?: string
 	manifestPath?: string
+	plan?: PublishBuildPlan
 	rootPackageId: string
 	userId: string
 	baseUrl: string
@@ -70,11 +76,12 @@ async function runPublishBuildTargets(
 		}) => void
 	},
 ) {
+	const files = input.files.map((file) => ({
+		path: file.path,
+		bytes: fromBase64(file.base64),
+	}))
 	const tree = await preparePublishBuildSourceTree({
-		files: input.files.map((file) => ({
-			path: file.path,
-			bytes: fromBase64(file.base64),
-		})),
+		files,
 		sourceRoot: input.sourceRoot ?? '/',
 	})
 	const manifestPath = input.manifestPath ?? 'package.json'
@@ -83,20 +90,38 @@ async function runPublishBuildTargets(
 		throw new Error(`${manifestPath} is missing from the build tree.`)
 	}
 	const sourceFiles = tree.sourceFiles
-	const manifest = parseAuthoredPackageJson({ content: manifestSource })
+	let targets: PublishBuildPlan['artifactTargets']
+	let typecheckTargets: PublishBuildPlan['typecheckTargets']
+	let rootManifest: AuthoredPackageJson | undefined
+	if (input.plan) {
+		const bytes = files.find((file) => file.path === manifestPath)?.bytes
+		if (!bytes || (await sha256Hex(bytes)) !== input.plan.manifestSha256) {
+			throw new Error(
+				`${manifestPath} does not match the server's publish build plan.`,
+			)
+		}
+		targets = input.plan.artifactTargets
+		typecheckTargets = input.plan.typecheckTargets
+		rootManifest = input.plan.rootManifest as AuthoredPackageJson
+		if (!rootManifest) {
+			throw new Error(
+				'The server publish build plan is missing the root manifest.',
+			)
+		}
+	} else {
+		const manifest = parseAuthoredPackageJson({ content: manifestSource })
+		targets = collectPublishedPackageArtifactTargets(manifest)
+		typecheckTargets = collectPackageTypecheckTargets(manifest)
+	}
 	const typecheck = await runPackageTypecheckForSourceTree({
 		sourceFiles,
-		manifest: manifest as Parameters<
-			typeof runPackageTypecheckForSourceTree
-		>[0]['manifest'],
+		targets: typecheckTargets,
+		rootManifest,
 	})
 	if (!typecheck.ok) {
 		throw new Error(`Typecheck failed:\n${typecheck.message}`)
 	}
 	hooks?.onFiles?.(tree.manifest)
-	const targets = collectPublishedPackageArtifactTargets(
-		manifest as Parameters<typeof collectPublishedPackageArtifactTargets>[0],
-	)
 	const {
 		buildKodyAppBundle,
 		buildKodyAppClientBundle,
@@ -108,6 +133,7 @@ async function runPublishBuildTargets(
 		baseUrl: input.baseUrl,
 		userId: input.userId,
 		sourceFiles,
+		rootManifest,
 		rootPackageId: input.rootPackageId,
 		prepareCache: new Map(),
 		linkKodyPackageImports: true,
@@ -119,6 +145,7 @@ async function runPublishBuildTargets(
 			await buildKodyAppClientBundle({
 				env: shared.env,
 				sourceFiles,
+				rootManifest,
 				entryPoint,
 			}),
 		buildModuleBundle: async ({ entryPoint }: { entryPoint: string }) =>
