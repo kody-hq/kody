@@ -199,11 +199,19 @@ async function setup() {
 			user: { request: as.request, mcpUser: as.user } as never,
 			names,
 		})
+	const dropMembership = async () =>
+		await db
+			.prepare(
+				`UPDATE org_memberships SET deleted_at = ? WHERE org_id = ? AND user_id = ?`,
+			)
+			.bind(Date.now(), ownerId, memberId)
+			.run()
 	return {
 		owner,
 		member,
 		memberAtHome,
 		otherOrgs,
+		dropMembership,
 		set,
 		grantMember,
 		entry,
@@ -472,4 +480,7 @@ test('a secret missing from the current org names the other org that holds it on
 	expect(await t.otherOrgs(t.memberAtHome(), ['missingKey'])).toEqual([])
 	// The org the page already resolved is never offered as "another org".
 	expect(await t.otherOrgs(t.owner, ['orgApiKey'])).toEqual([])
+	// Website reads require membership, so a grant-only org is not offered.
+	await t.dropMembership()
+	expect(await t.otherOrgs(t.memberAtHome(), ['orgApiKey'])).toEqual([])
 })

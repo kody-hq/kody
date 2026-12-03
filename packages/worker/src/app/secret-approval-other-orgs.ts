@@ -49,7 +49,8 @@ async function approvableOrgMatches(input: {
 	const personId = input.user.mcpUser.userId
 	const currentOrgId = input.request.org.id
 	const orgs = (await listOrgsForPerson(input.env.APP_DB, personId))
-		.filter((org) => org.id !== currentOrgId)
+		// Website reads require membership; a grant-only org would 404.
+		.filter((org) => org.id !== currentOrgId && org.role != null)
 		.sort((left, right) => left.slug.localeCompare(right.slug))
 	const matches: Array<SecretApprovalOrgMatch> = []
 	for (const org of orgs) {
