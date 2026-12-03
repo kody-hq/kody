@@ -104,7 +104,7 @@ export default {
 			])
 			throw new Error('Expected a batch failure')
 		} catch (error) {
-			if (!error.message.includes('statement index 1')) throw error
+			if (!String(error?.message ?? error).includes('statement index 1')) throw error
 		}
 		const sqlResult = await storage.sql(
 			'SELECT id, note FROM ${tableName} ORDER BY id ASC',

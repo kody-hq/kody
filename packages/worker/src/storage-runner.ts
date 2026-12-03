@@ -164,6 +164,7 @@ export type StorageWriteWithinLimitResult<T> =
 			withinLimit: false
 			databaseBytes: number
 			previousDatabaseBytes: number
+			statementIndex?: number
 	  }
 
 type StorageSqlBatchPayload = { statements: unknown; maxDatabaseBytes: number }
@@ -173,26 +174,30 @@ type StorageSqlBatchOutcome = (
 ) & { rowsRead: number }
 
 class StorageWriteLimitExceeded extends Error {
-	readonly databaseBytes: number
-	constructor(databaseBytes: number) {
+	constructor(
+		readonly databaseBytes: number,
+		readonly statementIndex?: number,
+	) {
 		super('Storage write exceeds the bucket byte limit.')
-		this.databaseBytes = databaseBytes
 	}
 }
 
 function runWithinDatabaseLimit<T>(
 	storage: DurableObjectStorage,
 	maxDatabaseBytes: number,
-	write: () => T,
+	write: (checkDatabaseLimit: (statementIndex?: number) => void) => T,
 ): StorageWriteWithinLimitResult<T> {
 	const previousDatabaseBytes = storage.sql.databaseSize
+	const checkDatabaseLimit = (statementIndex?: number) => {
+		const databaseBytes = storage.sql.databaseSize
+		if (databaseBytes > maxDatabaseBytes) {
+			throw new StorageWriteLimitExceeded(databaseBytes, statementIndex)
+		}
+	}
 	try {
 		const result = storage.transactionSync(() => {
-			const value = write()
-			const databaseBytes = storage.sql.databaseSize
-			if (databaseBytes > maxDatabaseBytes) {
-				throw new StorageWriteLimitExceeded(databaseBytes)
-			}
+			const value = write(checkDatabaseLimit)
+			checkDatabaseLimit()
 			return value
 		})
 		return {
@@ -207,6 +212,9 @@ function runWithinDatabaseLimit<T>(
 			withinLimit: false,
 			databaseBytes: error.databaseBytes,
 			previousDatabaseBytes,
+			...(error.statementIndex === undefined
+				? {}
+				: { statementIndex: error.statementIndex }),
 		}
 	}
 }
@@ -805,7 +813,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 			const result = runWithinDatabaseLimit(
 				this.ctx.storage,
 				input.maxDatabaseBytes,
-				() =>
+				(checkDatabaseLimit) =>
 					runStorageSqlBatchStatements(
 						statements,
 						(statement, onResultRow) =>
@@ -816,6 +824,10 @@ class StorageRunnerBase extends DurableObject<Env> {
 							),
 						(count) => {
 							rowsRead += count
+						},
+						(statement, index) => {
+							if (!isReadOnlyStorageSqlQuery(statement.query))
+								checkDatabaseLimit(index)
 						},
 					),
 			)
@@ -1836,7 +1848,6 @@ export async function writeStorageWithinEntitlement<T>(input: {
 	write: (maxDatabaseBytes: number) => Promise<StorageWriteWithinLimitResult<T>>
 	legacyRequested?: () => Promise<number> | number
 	legacyWrite?: () => Promise<T>
-	sizeLimitStatementIndex?: number
 }): Promise<T> {
 	const cache = input.cache ?? createStorageBytesEntitlementRunCache()
 	const limit = await readStorageBytesEntitlementLimit({
@@ -1893,19 +1904,27 @@ export async function writeStorageWithinEntitlement<T>(input: {
 			),
 			getCurrent: async () => outsideBytes + limited.previousDatabaseBytes,
 		})
-		// The limit may have changed, but the write still rolled back.
-		throw new Error(
-			'Storage write was rolled back because it exceeded the storage byte limit. Retry the write.',
-		)
 	} catch (error) {
-		if (input.sizeLimitStatementIndex !== undefined && error instanceof Error) {
+		if (
+			limited.statementIndex !== undefined &&
+			error instanceof EntitlementLimitError &&
+			error.details.resource === 'storage_bytes'
+		) {
 			error.message = storageSqlBatchStatementMessage(
-				input.sizeLimitStatementIndex,
+				limited.statementIndex,
 				error.message,
 			)
 		}
 		throw error
 	}
+	// The limit may have changed, but the write still rolled back.
+	const message =
+		'Storage write was rolled back because it exceeded the storage byte limit. Retry the write.'
+	throw new Error(
+		limited.statementIndex === undefined
+			? message
+			: storageSqlBatchStatementMessage(limited.statementIndex, message),
+	)
 }
 
 export async function writeStorageSqlBatchWithinEntitlement(
@@ -1920,6 +1939,15 @@ export async function writeStorageSqlBatchWithinEntitlement(
 	},
 ) {
 	const statements = normalizeStorageSqlBatch(input.statements)
+	const write = (maxDatabaseBytes: number) =>
+		input.runner.sqlBatchWithinLimit({ statements, maxDatabaseBytes })
+	if (!statements.some(({ query }) => storageSqlNeedsWriteEntitlement(query))) {
+		const result = await write(Number.MAX_SAFE_INTEGER)
+		if (!result.withinLimit) {
+			throw new Error('Storage batch exceeds the maximum database size.')
+		}
+		return result.result
+	}
 	return await writeStorageWithinEntitlement({
 		env: input.env,
 		userId: input.userId,
@@ -1927,9 +1955,7 @@ export async function writeStorageSqlBatchWithinEntitlement(
 		storageId: input.storageId,
 		cache: input.cache,
 		method: 'sqlBatchWithinLimit',
-		sizeLimitStatementIndex: statements.length - 1,
-		write: (maxDatabaseBytes) =>
-			input.runner.sqlBatchWithinLimit({ statements, maxDatabaseBytes }),
+		write,
 	})
 }
 

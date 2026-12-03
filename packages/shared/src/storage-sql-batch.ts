@@ -103,6 +103,7 @@ export function runStorageSqlBatchStatements(
 		onResultRow: StorageSqlReadRowObserver,
 	) => StorageSqlReadCollection,
 	onRead?: (rowsRead: number) => void,
+	onStatementSettled?: (statement: NormalizedStatement, index: number) => void,
 ): Array<StorageSqlReadResult> {
 	const encoder = new TextEncoder()
 	let responseBytes = 2
@@ -115,6 +116,7 @@ export function runStorageSqlBatchStatements(
 		}
 	}
 	return statements.map((statement, index) => {
+		let result: StorageSqlReadResult
 		try {
 			let rowCount = 0
 			const collection = execute(statement, (row, rowsRead) => {
@@ -145,9 +147,11 @@ export function runStorageSqlBatchStatements(
 					encoder.encode(JSON.stringify({ ...settled.result, rows: [] }))
 						.length,
 			)
-			return settled.result
+			result = settled.result
 		} catch (error) {
 			throw new StorageSqlBatchStatementError(index, error)
 		}
+		onStatementSettled?.(statement, index)
+		return result
 	})
 }

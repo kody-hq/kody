@@ -597,31 +597,58 @@ test('sqlBatch matches mock parity including indexed rollback and validation', a
 	}
 })
 
-test('sqlBatch rolls back every statement on the storage byte limit', async () => {
-	const { tools, runner } = await seedBucketNearLimit(
-		'storage-batch-size',
-		64_000,
+test.each([0, 1])(
+	'sqlBatch rolls back on a storage byte limit at index %i',
+	async (index) => {
+		const { tools, runner } = await seedBucketNearLimit(
+			`storage-batch-size-${index}`,
+			64_000,
+		)
+		await tools.storageSql({
+			query: 'create table if not exists batch_notes (body text)',
+		})
+		const sizeBefore = await runner.getEstimatedBytes()
+		const small = {
+			query: 'insert into batch_notes values (?)',
+			params: ['small'],
+		}
+		const large = {
+			query: 'insert into batch_notes values (?)',
+			params: ['x'.repeat(200_000)],
+		}
+		const error = await entitlementRejection(
+			tools.storageSqlBatch!({
+				statements: index === 0 ? [large, small] : [small, large],
+			}),
+		)
+		expect(error.message).toContain(`statement index ${index}`)
+		await expect(
+			tools.storageSql({ query: 'select * from batch_notes' }),
+		).resolves.toMatchObject({ rows: [] })
+		await expect(runner.getEstimatedBytes()).resolves.toEqual(sizeBefore)
+	},
+)
+
+test('select-only sqlBatch still works when the account exceeds its byte entitlement', async () => {
+	const { tools } = await seedBucketNearLimit(
+		'storage-batch-over-limit',
+		-64_000,
 	)
-	await tools.storageSql({
-		query: 'create table if not exists batch_notes (body text)',
-	})
-	const sizeBefore = await runner.getEstimatedBytes()
-	const error = await entitlementRejection(
+	const read = { query: 'SELECT ? AS note', params: ['alpha'] }
+	await expect(
 		tools.storageSqlBatch!({
-			statements: [
-				{ query: 'insert into batch_notes values (?)', params: ['small'] },
-				{
-					query: 'insert into batch_notes values (?)',
-					params: ['x'.repeat(200_000)],
-				},
-			],
+			statements: [read, { ...read, params: ['beta'] }],
+		}),
+	).resolves.toMatchObject([
+		{ rows: [{ note: 'alpha' }] },
+		{ rows: [{ note: 'beta' }] },
+	])
+	const denied = await entitlementRejection(
+		tools.storageSqlBatch!({
+			statements: [read, { query: 'CREATE TABLE batch_denied (id INTEGER)' }],
 		}),
 	)
-	expect(error.message).toContain('statement index 1')
-	await expect(
-		tools.storageSql({ query: 'select * from batch_notes' }),
-	).resolves.toMatchObject({ rows: [] })
-	await expect(runner.getEstimatedBytes()).resolves.toEqual(sizeBefore)
+	expect(denied.message).toContain('statement index 1')
 })
 
 test('sqlQuery caps large result sets and still finishes RETURNING writes', async () => {
