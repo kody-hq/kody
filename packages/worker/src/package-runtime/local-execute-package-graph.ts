@@ -21,6 +21,7 @@ import {
 	assertNoKodyVirtualModuleReference,
 	prepareKodyGraphFiles,
 	type KodyGraphModuleRole,
+	type PreparedKodyGraph,
 } from './module-graph-import-rewriting.ts'
 import {
 	createPackageProxyPathSegment,
@@ -427,12 +428,13 @@ export async function buildUnsignedLocalExecutePackageGraph(input: {
 			(a?.sourceId ?? left).localeCompare(b?.sourceId ?? right)
 		)
 	})
-	await assertLocalExecuteModuleGraphIsClosed(
+	await assertLocalExecuteModuleGraphIsClosed({
 		modulesByName,
-		new Set(wasmBytesByName.keys()),
-		staticImports,
+		wasmModuleNames: new Set(wasmBytesByName.keys()),
+		entryModuleNames: staticImports,
 		primaryRuntimePath,
-	)
+		prepared,
+	})
 	const modules: Array<LocalExecutePackageModule> = [
 		...[...modulesByName.entries()].map(([name, esModule]) => ({
 			name,
@@ -564,8 +566,10 @@ const relativeSpecifierCandidatePattern = /["'`](\.\.?\/[^"'`\n]*)["'`]/g
  * Every relative import reachable from the entry's `kody:@…` aliases must
  * name a served module. workerd would otherwise fail on the caller's machine
  * with "No such module" after this route answered 200, which is how a layout
- * that `shouldOmitLocalExecutePreparedModule` did not know went unnoticed. This throws a
- * plain error, a server fault, because the caller cannot fix a dropped module.
+ * that `shouldOmitLocalExecutePreparedModule` did not know went unnoticed. A
+ * module Kody prepared but did not serve throws a plain error, a server fault,
+ * because the caller cannot fix a dropped module. A published artifact that
+ * imports a file Kody never had is the package's bug, a typed client error.
  *
  * The first pass avoids parsing: it follows every quoted relative string that
  * names a served module and parses a module only when one names nothing. That
@@ -573,18 +577,14 @@ const relativeSpecifierCandidatePattern = /["'`](\.\.?\/[^"'`\n]*)["'`]/g
  * second pass that follows parsed static imports only, the ones workerd links
  * before running anything. A complete graph costs no parse.
  */
-async function assertLocalExecuteModuleGraphIsClosed(
-	modulesByName: ReadonlyMap<string, string>,
-	wasmModuleNames: ReadonlySet<string>,
-	entryModuleNames: ReadonlyArray<string>,
-	primaryRuntimePath: string,
-) {
-	const scan = {
-		modulesByName,
-		wasmModuleNames,
-		entryModuleNames,
-		primaryRuntimePath,
-	}
+async function assertLocalExecuteModuleGraphIsClosed(input: {
+	modulesByName: ReadonlyMap<string, string>
+	wasmModuleNames: ReadonlySet<string>
+	entryModuleNames: ReadonlyArray<string>
+	primaryRuntimePath: string
+	prepared: Pick<PreparedKodyGraph, 'files' | 'moduleRoles'>
+}) {
+	const { prepared, ...scan } = input
 	if ((await findUnservedImport({ ...scan, parseEveryModule: false })) == null)
 		return
 	const unserved = await findUnservedImport({
@@ -592,6 +592,28 @@ async function assertLocalExecuteModuleGraphIsClosed(
 		parseEveryModule: true,
 	})
 	if (unserved == null) return
+	const preparedRoleByPath = new Map(
+		Object.keys(prepared.files).map((modulePath) => [
+			normalizeWorkspaceModulePath(modulePath),
+			prepared.moduleRoles.get(modulePath),
+		]),
+	)
+	if (
+		preparedRoleByPath.get(unserved.modulePath) === 'published-artifact' &&
+		!preparedRoleByPath.has(unserved.target)
+	) {
+		throw new LocalExecutePackageGraphError(
+			'package_import_unresolved',
+			`Saved package import ${unserved.entry} cannot run: its published bundle imports "${unserved.specifier}", a file the bundle does not contain. The package author must add the file or fix the import path, then publish the package again.`,
+			{
+				details: {
+					import: unserved.entry,
+					importer: unserved.modulePath,
+					specifier: unserved.specifier,
+				},
+			},
+		)
+	}
 	throw new Error(
 		`Local execute package graph is incomplete: "${unserved.modulePath}" imports "${unserved.specifier}", but "${unserved.target}" is not among the served modules.`,
 	)
@@ -606,9 +628,12 @@ async function findUnservedImport(input: {
 }) {
 	const { modulesByName, primaryRuntimePath } = input
 	const visited = new Set<string>()
-	const pending = [...input.entryModuleNames]
+	const pending = input.entryModuleNames.map((entry) => ({
+		modulePath: entry,
+		entry,
+	}))
 	while (pending.length > 0) {
-		const modulePath = pending.pop()!
+		const { modulePath, entry } = pending.pop()!
 		if (visited.has(modulePath)) continue
 		visited.add(modulePath)
 		// The primary runtime shim joins the graph when it is signed.
@@ -625,7 +650,9 @@ async function findUnservedImport(input: {
 				else if (target !== primaryRuntimePath) hasUnservedCandidate = true
 			}
 			if (!hasUnservedCandidate) {
-				pending.push(...candidateTargets)
+				pending.push(
+					...candidateTargets.map((target) => ({ modulePath: target, entry })),
+				)
 				continue
 			}
 		}
@@ -637,8 +664,10 @@ async function findUnservedImport(input: {
 			const target = resolveRelativeModulePath(modulePath, specifier)
 			if (target == null || target === primaryRuntimePath) continue
 			if (input.wasmModuleNames.has(target)) continue
-			if (!modulesByName.has(target)) return { modulePath, specifier, target }
-			pending.push(target)
+			if (!modulesByName.has(target)) {
+				return { modulePath, specifier, target, entry }
+			}
+			pending.push({ modulePath: target, entry })
 		}
 	}
 	return null
