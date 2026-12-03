@@ -30,6 +30,7 @@ import { publishBuildDocumentSchema } from './document-schema.ts'
 import {
 	publishBuildArtifactWriteDeadlineMs,
 	publishBuildDependencyResolveDeadlineMs,
+	uploadedBuildPersistBatchBytes,
 } from './policy.ts'
 import {
 	finishPublishBuild,
@@ -58,6 +59,13 @@ import {
 } from './verify.ts'
 
 const decoder = new TextDecoder()
+
+function uploadedTargetBytes(target: PublishBuildTargetEntry) {
+	return Object.values(target.modules).reduce(
+		(total, module) => total + module.size,
+		0,
+	)
+}
 
 async function readModule(input: {
 	bucket: R2Bucket
@@ -335,10 +343,7 @@ export async function verifyUploadedPublishBuild(input: {
 			ok: true,
 			targets: matched.map(({ target, uploaded }) => ({
 				target,
-				uploadedBytes: Object.values(uploaded.modules).reduce(
-					(total, module) => total + module.size,
-					0,
-				),
+				uploadedBytes: uploadedTargetBytes(uploaded),
 			})),
 		}
 	} catch (error) {
@@ -355,8 +360,8 @@ export async function verifyUploadedPublishBuild(input: {
 
 /**
  * Publish offload commit, one batch: read, verify, and link the uploaded
- * modules of `targets` (one bounded batch of the build, see
- * `uploadedBuildPersistChunkSize`), then write them the way a rebuild does
+ * modules of `targets` (one bounded batch of the build), then write them
+ * the way a rebuild does
  * (the batched D1 identity rows, then one KV value per target). Each batch
  * runs in its own throwaway isolate and has its own dependency caches. The
  * build stays sealed on successful batches and storage errors; verification
@@ -374,6 +379,7 @@ export async function persistUploadedPublishBuildTargets(input: {
 	targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>
 }): Promise<
 	| { ok: true; results: Array<PersistPublishedPackageArtifactTargetResult> }
+	| { ok: false; retrySmallerBatch: true }
 	| RejectedUpload
 > {
 	try {
@@ -388,12 +394,7 @@ export async function persistUploadedPublishBuildTargets(input: {
 			batch: {
 				targets: matched.length,
 				uploadedBytes: matched.reduce(
-					(total, { uploaded }) =>
-						total +
-						Object.values(uploaded.modules).reduce(
-							(sum, module) => sum + module.size,
-							0,
-						),
+					(total, { uploaded }) => total + uploadedTargetBytes(uploaded),
 					0,
 				),
 			},
@@ -414,6 +415,12 @@ export async function persistUploadedPublishBuildTargets(input: {
 		const importNodesCache: ModuleImportNodesCache = new Map()
 		const loadedPackages = new Map<string, LoadedDependencyPackage>()
 		const artifactCache: LinkedDependencyArtifactCache = new Map()
+		const targetCountByBuild = new Map<string, number>()
+		for (const { target } of matched) {
+			const key = publishedPackageArtifactBuildKey(target)
+			targetCountByBuild.set(key, (targetCountByBuild.get(key) ?? 0) + 1)
+		}
+		let batchBytes = 0
 		// Targets that share a build (an export and the jobs on its file) are
 		// kept in one batch and get the first one's verified, linked upload.
 		const linkedBuilds = new Map<string, PublishBuildTargetEntry>()
@@ -477,6 +484,17 @@ export async function persistUploadedPublishBuildTargets(input: {
 				artifactCache,
 			})
 			log('link-imports')
+			// Each target serializes its own artifact, even when the linked
+			// modules or the entire prepared build are shared in memory.
+			batchBytes +=
+				(uploadedTargetBytes(uploaded) + linked.linkedBytes) *
+				targetCountByBuild.get(buildKey)!
+			if (
+				targetCountByBuild.size > 1 &&
+				batchBytes > uploadedBuildPersistBatchBytes
+			) {
+				return { ok: false, retrySmallerBatch: true }
+			}
 			prepared.set(target, {
 				mainModule: uploaded.mainModule,
 				modules: linked.modules,
