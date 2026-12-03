@@ -48,10 +48,7 @@ export const credentialPlacementApprovalLinkCapability = defineDomainCapability(
 		idempotent: true,
 		destructive: false,
 		inputSchema: z.object({
-			name: z
-				.string()
-				.min(1)
-				.describe('The saved user Key (secret) name, as in {{secret:name}}.'),
+			name: z.string().min(1).describe('The saved user Key (secret) name.'),
 			parts: z
 				.array(z.enum(placementApprovalParts))
 				.min(1)

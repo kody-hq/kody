@@ -88,9 +88,9 @@ function renderPlaceholderFillDiagram() {
 			<section css={cardCss}>
 				<p css={cardTitleCss}>Your code</p>
 				<div css={codeCss}>
-					{`fetch(reposUrl, {\n  headers: {\n    Authorization:\n      'Bearer `}
-					<mark css={placeholderCss}>{'{{secret:github}}'}</mark>
-					{`',\n  },\n})`}
+					{`const github = await `}
+					<mark css={placeholderCss}>{`credential('github')`}</mark>
+					{`\nawait github.fetch(reposUrl)`}
 				</div>
 				<p
 					css={{

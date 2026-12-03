@@ -550,9 +550,9 @@ npx @kodycodes/cli execute --local --invoke kody:@scope/pkg/export --params '{"n
   each runtime call. CapabilityProxy requests go through Node's own
   `node:http(s)` client with one keep-alive connection and a 7-minute idle limit
   for headers and body chunks (`KODY_CAPABILITY_PROXY_TIMEOUT_MS` overrides it,
-  in milliseconds). Origin's 5-minute deadline for a `fetch` with `{{secret:…}}`
-  placeholders ends that call first, with its own error. The client idle timeout
-  is 7 minutes, so Node's default 300-second fetch limit does not apply. With
+  in milliseconds). Origin's 5-minute deadline for a credentialed `fetch` ends
+  that call first, with its own error. The client idle timeout is 7 minutes, so
+  Node's default 300-second fetch limit does not apply. With
   `NODE_USE_ENV_PROXY=1` or `--use-env-proxy`, these requests honor `HTTP_PROXY`
   / `HTTPS_PROXY` / `NO_PROXY` like Node's own fetch (Node 22.21 / 24.5 or
   later; older Node fails with a clear error instead of silently bypassing the

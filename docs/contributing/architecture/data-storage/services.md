@@ -180,8 +180,8 @@ The schema is defined by migrations in `packages/worker/migrations/`:
   `draft`). Only enabled + published apps are discoverable and accept new
   connects; draft apps keep serving existing connections.
   `client_secret_encrypted` is the one credential ciphertext stored outside
-  `secret_entries` (AES-GCM with a dedicated purpose, so no `{{secret:…}}`
-  placeholder can name it); `getPlatformOauthAppClientSecret` in
+  `secret_entries` (AES-GCM with a dedicated purpose, so no credential reference
+  can name it); `getPlatformOauthAppClientSecret` in
   `packages/worker/src/integrations/platform-apps.ts` is its only decrypt
   accessor. `logo_key` / `logo_content_type`
   (`0005-platform-oauth-app-logos.sql`) point at an operator-owned provider logo

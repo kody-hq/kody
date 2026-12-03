@@ -116,28 +116,29 @@ The agent does the thinking. Kody holds the keys and does the network calls.
 ## How the key stays out of the model
 
 In Kody, a credential's value never enters package code, the agent's context,
-logs, or tool output. Code refers to a credential by name, and Kody fills in the
-value at the network boundary:
+logs, or tool output. Code asks for a scoped client, and Kody fills in the value
+at the network boundary:
 
 ```ts
-const response = await fetch('https://api.github.com/user/repos', {
-	headers: { Authorization: 'Bearer {{secret:github}}' },
-})
+import { credential } from 'kody:runtime'
+
+const github = await credential('github')
+const response = await github.fetch('https://api.github.com/user/repos')
 ```
 
-The agent writes `{{secret:github}}`. That string is what shows up in the code,
-the logs, and the results. The real value is swapped in by Kody's fetch gateway
-only when the request leaves, and only if:
+The agent writes `credential('github')`. That is what shows up in the code, the
+logs, and the results. The real value is added by Kody's fetch gateway only when
+the request leaves, and only if:
 
 - the request is HTTPS, and
 - the host is one you approved for that specific credential.
 
 Host approval is deny by default. A credential with no approved hosts sends
-nowhere. So if an injected instruction convinces the agent to send
-`{{secret:github}}` to some other server, the request is refused with an error
-naming the secret and host. The placeholder never goes out filled. And if an
-approved service echoes the value back in a response, the gateway replaces it
-with `[REDACTED SECRET]` before your code reads it.
+nowhere. So if an injected instruction convinces the agent to send the `github`
+credential to some other server, the request is refused with an error naming the
+credential and host. The value never goes out. And if an approved service echoes
+the value back in a response, the gateway replaces it with `[REDACTED SECRET]`
+before your code reads it.
 
 There's also no capability that returns a secret's value. Listing credentials
 gives the agent names, descriptions, and approved hosts. Never values. There's

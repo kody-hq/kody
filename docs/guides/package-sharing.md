@@ -349,9 +349,9 @@ holds Use on it. When Jesse runs **your** package in your org:
 - The package rules then narrow that use: `package:execute` on the package, and
   each secret or integration must allow that package (host allowlist,
   `allowed_packages`, or self-authored rules for user secrets)
-- The same applies to `{{secret:…}}` in Jesse's own ad hoc code
+- The same applies to `credential(key)` in Jesse's own ad hoc code
 
-See [Secrets](/docs/secrets) for placeholders and allowlists.
+See [Secrets](/docs/secrets) for host and package allowlists.
 
 ### Triggers in a shared package
 

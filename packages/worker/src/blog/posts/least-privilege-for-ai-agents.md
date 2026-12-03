@@ -42,9 +42,9 @@ probably too broad.
 A tightly scoped token pasted into a chat transcript is still a leak. In
 [Kody](https://kody.codes), the layer under whatever assistant your team already
 uses, a credential's value never enters the agent's context or package code.
-Code refers to it by name, like `{{secret:slackBot}}`, and Kody fills the value
-in at the network boundary. Agents get a creation link and you paste the value
-into a Kody page, not the chat.
+Code asks for a scoped client, like `credential('slack')`, and Kody fills the
+value in at the network boundary. Agents get a creation link and you paste the
+value into a Kody page, not the chat.
 
 That's the foundation the rest of the layers build on. If you want the longer
 explanation of why, it's in

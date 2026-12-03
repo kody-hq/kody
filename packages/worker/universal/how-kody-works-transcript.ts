@@ -11,7 +11,7 @@ import {
 
 export { transcriptFileLang } from './interactive-guide-transcript.ts'
 
-const whatShippedSource = `import { packageStorage } from 'kody:runtime'
+const whatShippedSource = `import { credential, packageStorage } from 'kody:runtime'
 
 const login = 'kody-bot'
 const seenKey = 'lastSeenEventId'
@@ -27,12 +27,12 @@ export default async function whatShipped() {
 }
 
 async function listShipped(sinceId: string | null) {
-	const response = await fetch(
+	const github = await credential('github')
+	const response = await github.fetch(
 		\`https://api.github.com/users/\${login}/events/public\`,
 		{
 			headers: {
 				Accept: 'application/vnd.github+json',
-				Authorization: 'Bearer {{secret:githubAccessToken}}',
 				'X-GitHub-Api-Version': '2022-11-28',
 			},
 		},
@@ -136,7 +136,10 @@ const packageJsonAskOnly = `{
   },
   "kody": {
     "id": "kody-bot-shipped",
-    "description": "What kody-bot shipped since you last asked."
+    "description": "What kody-bot shipped since you last asked.",
+    "credentials": {
+      "github": { "description": "Read kody-bot's public GitHub events" }
+    }
   }
 }`
 
@@ -151,6 +154,9 @@ function packageJsonWithJob(enabled: boolean) {
   "kody": {
     "id": "kody-bot-shipped",
     "description": "What kody-bot shipped since you last asked.",
+    "credentials": {
+      "github": { "description": "Read kody-bot's public GitHub events" }
+    },
     "jobs": {
       "daily-digest": {
         "entry": "./src/daily-digest.ts",
@@ -171,13 +177,15 @@ export const howKodyWorksPackageFiles = {
 	'src/daily-digest.ts': dailyDigestSource,
 } as const
 
-const fetchShipsCode = `export default async function main() {
-	const response = await fetch(
+const fetchShipsCode = `import { credential } from 'kody:runtime'
+
+export default async function main() {
+	const github = await credential('github')
+	const response = await github.fetch(
 		'https://api.github.com/users/kody-bot/events/public',
 		{
 			headers: {
 				Accept: 'application/vnd.github+json',
-				Authorization: 'Bearer {{secret:githubAccessToken}}',
 				'X-GitHub-Api-Version': '2022-11-28',
 			},
 		},

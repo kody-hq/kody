@@ -23,8 +23,10 @@ payloads for UI fixtures.
 - Every option list holds only credentials the viewer can Use.
 - Agents can only **propose** mappings. A proposal takes effect only when a
   signed-in person clicks Approve on the approval page.
-- Key placeholders (`{{secret:NAME}}`, `{{integration-token:NAME}}`) resolve by
-  name and do not use mappings.
+- Legacy secret placeholders resolve the declared need's mapped credential ID
+  first and fall back to the name only when no mapping applies. Legacy
+  integration-token placeholders still resolve by name
+  ([ADR 0068 sunset amendment](../decisions/0068-credentials-own-placement-scoped-clients.md#amendment-2026-11-19-credential-reference-sunset)).
 - Hosted and `--local` runs resolve mappings the same way (the host resolves;
   values never reach the local machine).
 - With supplier-aware credentials enabled, `publisher` needs accept org-level
@@ -781,7 +783,7 @@ export type CredentialClientErrorBody = {
   "Paused on a trigger mapping").
 - `credential_not_found` for `credential.named(name)` links with `name`
   prefilled and no kind.
-- A missing `{{secret:NAME}}` placeholder in a run keeps its `secret_required`
+- A missing legacy secret placeholder in a run keeps its `secret_required`
   details; its `nextStep` points at the creation link
   (`/@<org>/-/credentials/new?kind=secret&kindMode=required&name=NAME` when the
   run org is known; otherwise the legacy `/connect/credential?...` redirect).

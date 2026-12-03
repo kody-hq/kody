@@ -16,7 +16,7 @@ import {
  * Cards are placed by their top-left corner and sized in the page CSS, so
  * wire endpoints below line up with card edges at every stage width.
  */
-const secretRef = '{{secret:stripe}}'
+const secretRef = "credential('stripe')"
 const attachedKey = 'Bearer sk_••••4f2a'
 export type SecretHost = 'approved' | 'blocked'
 const tripHeight = 236

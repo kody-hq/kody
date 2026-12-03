@@ -32,8 +32,9 @@ user has already approved one or more hosts in the admin UI.
 Saving or updating a secret value does not authorize sending that secret to any
 host.
 
-If an outbound request uses a placeholder such as `{{secret:name}}` and the
-target host is not already approved for that secret, the correct behavior is:
+If an outbound request uses a credential (through `credential(key)` or a legacy
+placeholder) and the target host is not already approved for that secret, the
+correct behavior is:
 
 1. Stop retrying.
 2. Show the user the approval link from the error.

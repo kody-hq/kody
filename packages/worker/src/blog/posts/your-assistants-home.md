@@ -95,10 +95,11 @@ can't be an afterthought. Here's how it actually works:
   RPC'd back in, scoped to your userId.
   ([Execute docs](https://github.com/kody-hq/kody/blob/main/docs/use/execute.md))
 - **Secrets never enter prompts.** They're encrypted server-side with AES-GCM
-  and referenced in code as placeholders like `{{secret:name}}`. The real value
-  is resolved only inside the fetch gateway, and only for hosts you explicitly
-  approved. Deny-by-default, per secret. Your assistant uses your GitHub token
-  without ever reading it, and the token never appears in chat or context.
+  and used in code through `credential(key)`. The real value is resolved only at
+  platform use sites (the fetch gateway for requests, signing for JWTs), and
+  requests go only to hosts you explicitly approved. Deny-by-default, per
+  secret. Your assistant uses your GitHub token without ever reading it, and the
+  token never appears in chat or context.
 - **Per-user isolation everywhere.** Every read and write path is scoped by
   userId, and your scheduler and storage run in your own Durable Objects.
 

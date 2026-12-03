@@ -103,10 +103,10 @@ Credentials page.
 
 Plenty of teams already keep secrets in 1Password, Bitwarden, or Doppler and
 don't want a second source of truth. Kody supports **secret provider** packages:
-a package that knows how to look up values in your vault. Code then uses a
-placeholder like `{{secret/1password:<item ref>}}`, and Kody fetches the value
-from the vault at the network boundary. Same rule: the value never shows up in
-the agent's context or the code.
+a package that knows how to look up values in your vault. Map a vault item to a
+Key, use it through `credential(key)`, and Kody fetches the value from the vault
+at the network boundary. Same rule: the value never shows up in the agent's
+context or the code.
 
 There are community examples of this in the public Kody Discord, including
 `@kody/doppler` and Bitwarden vault packages shared by community members, if you

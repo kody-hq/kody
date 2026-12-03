@@ -20,7 +20,7 @@ Paths (each records one cold sample, then `--n` warm samples, p50/p95/p99):
 | `mcp-tools-list`         | OAuth token check + stateless lane + tool registration, no tool handler         |
 | `execute-noop`           | `export default async () => 1`: pure platform overhead incl. dynamic worker     |
 | `execute-fetch-plain`    | one `fetch` through the sandbox fetch gateway (needs `--fetch-url`)             |
-| `execute-fetch-secret`   | same fetch with a `{{secret:NAME}}` header (needs `--secret-name`)              |
+| `execute-fetch-secret`   | same fetch with a legacy secret placeholder header (needs `--secret-name`)      |
 | `execute-mcp-tool`       | `kody.mcp[server].tool(args)` through the MCP client hub (needs `--mcp-server`) |
 | `execute-package-export` | import and call a saved package export (needs `--package-import`)               |
 | `search`                 | the `search` tool                                                               |
