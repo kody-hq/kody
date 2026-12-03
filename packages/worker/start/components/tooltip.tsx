@@ -118,14 +118,24 @@ function attachTooltipDismiss(node: HTMLSpanElement | null) {
 			trigger!.dataset.tooltipDismissed = ''
 		}
 	}
+	// On the trigger: consume the Escape that hides a visible tooltip so
+	// surrounding Escape shortcuts (close, go back) do not also run.
+	function onTriggerKeyDown(event: KeyboardEvent) {
+		if (event.key !== 'Escape' || 'tooltipDismissed' in trigger!.dataset) return
+		if (getComputedStyle(node!).visibility !== 'visible') return
+		trigger!.dataset.tooltipDismissed = ''
+		event.preventDefault()
+	}
 	function reset() {
 		delete trigger!.dataset.tooltipDismissed
 	}
+	trigger.addEventListener('keydown', onTriggerKeyDown)
 	document.addEventListener('keydown', onKeyDown)
 	trigger.addEventListener('blur', reset)
 	trigger.addEventListener('pointerenter', reset)
 	trigger.addEventListener('pointerleave', reset)
 	return () => {
+		trigger.removeEventListener('keydown', onTriggerKeyDown)
 		document.removeEventListener('keydown', onKeyDown)
 		trigger.removeEventListener('blur', reset)
 		trigger.removeEventListener('pointerenter', reset)

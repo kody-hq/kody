@@ -23,7 +23,8 @@ export function WorkspaceHeader({
 				boxSizing: 'border-box',
 				...(document
 					? { width: '100%', order: -1, paddingBottom: spacing.sm }
-					: { marginBottom: spacing.sm, overflowX: 'auto' }),
+					: // Wrap rather than scroll: a scroller would clip toolbar tooltips.
+						{ marginBottom: spacing.sm, flexWrap: 'wrap', rowGap: spacing.xs }),
 				'@media (max-width: 600px)': {
 					flexWrap: 'wrap',
 					rowGap: spacing.xs,
