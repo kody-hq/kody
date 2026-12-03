@@ -4,6 +4,8 @@ import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { publishedPackageArtifactBuildKey } from '#worker/package-runtime/package-artifact-targets.ts'
 import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/published-bundle-artifacts.ts'
+import { uploadedBuildPersistBatchBytes } from '#worker/publish-offload/policy.ts'
+import type { UploadedPublishBuildTarget } from '#worker/publish-offload/types.ts'
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
 import type { EntitySourceRow } from './types.ts'
 import {
@@ -42,13 +44,9 @@ export const isolatedArtifactRebuildChunkSize = 4
 export const isolatedArtifactRebuildChunkConcurrency = 2
 
 /**
- * Distinct builds one throwaway isolate stores when committing an uploaded
- * (local or context) build. Nothing is built there, only read, verified,
- * linked, hashed, and written, so a batch can be larger than a rebuild
- * chunk. Each batch holds its own modules plus the linked `kody:@` modules
- * it imports, so the limit is per batch, never per package.
+ * Limit per-build I/O fan-out even when every upload in a batch is small.
  */
-export const uploadedBuildPersistChunkSize = 8
+export const uploadedBuildPersistMaxBuildsPerBatch = 8
 
 /**
  * Targets one throwaway isolate compares with the published commit. Each one
@@ -149,6 +147,7 @@ export type IsolatedArtifactRebuildOutcome = {
 	ok: boolean
 	message: string
 	results: Array<IsolatedArtifactRebuildTargetResult>
+	retrySmallerBatch?: true
 }
 
 type IsolatedArtifactRebuildStub = {
@@ -270,6 +269,10 @@ export function createIsolatedArtifactRebuildRunner(
 				return {
 					ok: false,
 					message,
+					...(limitMessage &&
+					groupArtifactTargetsByBuild(request.targets).size > 1
+						? { retrySmallerBatch: true as const }
+						: {}),
 					results: request.targets.map((target) => ({
 						ok: false,
 						message,
@@ -404,19 +407,58 @@ export function chunkArtifactTargetsPerIsolate(
 	targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>,
 	chunkSize = isolatedArtifactRebuildChunkSize,
 ) {
-	const sameBuild = new Map<
-		string,
-		Array<PublishedPackageArtifactBuildTarget>
-	>()
+	return chunkArray(
+		[...groupArtifactTargetsByBuild(targets).values()],
+		chunkSize,
+	).map((groups) => groups.flat())
+}
+
+export function groupArtifactTargetsByBuild<
+	T extends PublishedPackageArtifactBuildTarget,
+>(targets: ReadonlyArray<T>) {
+	const sameBuild = new Map<string, Array<T>>()
 	for (const target of targets) {
 		const key = publishedPackageArtifactBuildKey(target)
 		const group = sameBuild.get(key)
 		if (group) group.push(target)
 		else sameBuild.set(key, [target])
 	}
-	return chunkArray([...sameBuild.values()], chunkSize).map((groups) =>
-		groups.flat(),
+	return sameBuild
+}
+
+export function batchUploadedBuildTargets(
+	targets: ReadonlyArray<UploadedPublishBuildTarget>,
+) {
+	const uploadedBytesByTarget = new Map(
+		targets.map(({ target, uploadedBytes }) => [target, uploadedBytes]),
 	)
+	const groups = groupArtifactTargetsByBuild(
+		targets.map(({ target }) => target),
+	)
+	const batches: Array<Array<PublishedPackageArtifactBuildTarget>> = []
+	let batch: Array<PublishedPackageArtifactBuildTarget> = []
+	let batchBytes = 0
+	let builds = 0
+	for (const targets of groups.values()) {
+		const bytes = targets.reduce(
+			(total, target) => total + uploadedBytesByTarget.get(target)!,
+			0,
+		)
+		if (
+			builds === uploadedBuildPersistMaxBuildsPerBatch ||
+			(builds > 0 && batchBytes + bytes > uploadedBuildPersistBatchBytes)
+		) {
+			batches.push(batch)
+			batch = []
+			batchBytes = 0
+			builds = 0
+		}
+		batch.push(...targets)
+		batchBytes += bytes
+		builds += 1
+	}
+	if (builds > 0) batches.push(batch)
+	return batches
 }
 
 /**
@@ -427,9 +469,7 @@ export function chunkArtifactTargetsPerIsolate(
  * check meets the same per-isolate batching as the publish rebuild.
  */
 export async function runIsolatedArtifactRebuildWaves(input: {
-	targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>
-	/** Distinct builds per isolate; defaults to `isolatedArtifactRebuildChunkSize`. */
-	chunkSize?: number
+	chunks: ReadonlyArray<Array<PublishedPackageArtifactBuildTarget>>
 	runChunk(
 		targets: Array<PublishedPackageArtifactBuildTarget>,
 	): Promise<IsolatedArtifactRebuildOutcome>
@@ -440,12 +480,8 @@ export async function runIsolatedArtifactRebuildWaves(input: {
 		result: PromiseSettledResult<IsolatedArtifactRebuildOutcome>,
 	): boolean
 }) {
-	const isolateChunks = chunkArtifactTargetsPerIsolate(
-		input.targets,
-		input.chunkSize,
-	)
 	const waves = chunkArray(
-		isolateChunks,
+		input.chunks,
 		isolatedArtifactRebuildChunkConcurrency,
 	)
 	let failed = false

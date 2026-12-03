@@ -3889,6 +3889,14 @@ class RepoSessionBase extends DurableObject<Env> {
 			targets: remaining,
 		})
 		if (!persisted.ok) {
+			if ('retrySmallerBatch' in persisted) {
+				return {
+					ok: false,
+					message: 'The linked build exceeds the persist batch budget.',
+					results,
+					retrySmallerBatch: true,
+				}
+			}
 			results.push(...failTargets(remaining, persisted.message, true))
 			return { ok: false, message: persisted.message, results }
 		}

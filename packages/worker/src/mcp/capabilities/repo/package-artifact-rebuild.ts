@@ -23,10 +23,13 @@ import {
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/package-artifact-targets.ts'
 import {
+	batchUploadedBuildTargets,
+	chunkArtifactTargetsPerIsolate,
 	createIsolatedArtifactRebuildRunner,
-	uploadedBuildPersistChunkSize,
+	groupArtifactTargetsByBuild,
 	isolatedArtifactRebuildChunkConcurrency,
 	runIsolatedArtifactRebuildWaves,
+	type IsolatedArtifactRebuildOutcome,
 } from '#worker/repo/isolated-artifact-rebuild.ts'
 import { advanceServingCommit } from '#worker/package-capabilities/serving-commit-advance.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
@@ -599,7 +602,7 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 
 	try {
 		await runIsolatedArtifactRebuildWaves({
-			targets: remaining,
+			chunks: chunkArtifactTargetsPerIsolate(remaining),
 			runChunk: (targets) =>
 				isolatedRunner.run({
 					stagingKey,
@@ -678,8 +681,8 @@ function uploadedBuildTargetKey(target: PublishedPackageArtifactBuildTarget) {
 /**
  * Publish offload commit: verify the sealed upload once on the publish
  * session, store its targets in bounded batches, each in its own throwaway
- * isolate (`uploadedBuildPersistChunkSize` distinct builds), then mark the
- * build committed and advance `serving_commit`. Stored targets are skipped
+ * isolate, then mark the build committed and advance `serving_commit`.
+ * Stored targets are skipped
  * on a retry, so a failed batch resumes instead of starting over.
  */
 async function persistUploadedBuildInBatches(input: {
@@ -713,6 +716,23 @@ async function persistUploadedBuildInBatches(input: {
 			}),
 	)
 	if (!staged.ok) throw new UserCodeError(staged.message)
+	let stagingRefreshedAt = Date.now()
+	let stagingRefresh: Promise<void> | undefined
+	const refreshStaging = async () => {
+		// Split batches and subsequent waves share a key. KV allows one write
+		// per key per second, including the initial staging write.
+		if (!stagingRefresh && Date.now() - stagingRefreshedAt >= 1_000) {
+			stagingRefresh = runner
+				.touch(staged.stagingKey)
+				.then(() => {
+					stagingRefreshedAt = Date.now()
+				})
+				.finally(() => {
+					stagingRefresh = undefined
+				})
+		}
+		await stagingRefresh
+	}
 	const uploadedBytes = new Map(
 		staged.targets.map(({ target, uploadedBytes }) => [
 			uploadedBuildTargetKey(target),
@@ -723,30 +743,46 @@ async function persistUploadedBuildInBatches(input: {
 		target: PublishedPackageArtifactBuildTarget
 		error: unknown
 	}> = []
+	const persistBatch = async (
+		targets: Array<PublishedPackageArtifactBuildTarget>,
+	): Promise<IsolatedArtifactRebuildOutcome> => {
+		const distinctBuilds = groupArtifactTargetsByBuild(targets).size
+		const outcome = await runner.persistUploaded(
+			{
+				stagingKey: staged.stagingKey,
+				buildId: input.buildId,
+				sourceId: input.sourceId,
+				userId: input.userId,
+				publishedCommit: input.publishedCommit,
+				baseUrl: input.baseUrl,
+				targets,
+			},
+			uploadedBuildPersistLimitMessage({
+				distinctBuilds,
+				batch: targets.map((target) => ({
+					path: `${target.entryPoint} (${target.bundleKind})`,
+					bytes: uploadedBytes.get(uploadedBuildTargetKey(target)) ?? 0,
+				})),
+			}),
+		)
+		if (!outcome.retrySmallerBatch || distinctBuilds < 2) return outcome
+		const results: IsolatedArtifactRebuildOutcome['results'] = []
+		for (const smallerBatch of chunkArtifactTargetsPerIsolate(
+			targets,
+			Math.ceil(distinctBuilds / 2),
+		)) {
+			await refreshStaging()
+			const result = await persistBatch(smallerBatch)
+			if (!result.ok) return result
+			results.push(...result.results)
+		}
+		return { ok: true, message: 'Uploaded build targets stored.', results }
+	}
 	try {
 		await runIsolatedArtifactRebuildWaves({
-			targets: staged.targets.map(({ target }) => target),
-			chunkSize: uploadedBuildPersistChunkSize,
-			runChunk: (targets) =>
-				runner.persistUploaded(
-					{
-						stagingKey: staged.stagingKey,
-						buildId: input.buildId,
-						sourceId: input.sourceId,
-						userId: input.userId,
-						publishedCommit: input.publishedCommit,
-						baseUrl: input.baseUrl,
-						targets,
-					},
-					uploadedBuildPersistLimitMessage({
-						batchSize: uploadedBuildPersistChunkSize,
-						batch: targets.map((target) => ({
-							path: `${target.entryPoint} (${target.bundleKind})`,
-							bytes: uploadedBytes.get(uploadedBuildTargetKey(target)) ?? 0,
-						})),
-					}),
-				),
-			beforeNextWave: () => runner.touch(staged.stagingKey),
+			chunks: batchUploadedBuildTargets(staged.targets),
+			runChunk: persistBatch,
+			beforeNextWave: refreshStaging,
 			recordChunk: (targets, result) => {
 				if (result.status === 'rejected') {
 					for (const target of targets) {

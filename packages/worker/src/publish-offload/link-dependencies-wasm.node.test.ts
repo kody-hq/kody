@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest'
+import { workerLoaderModulesByteSize } from './module-hashes.ts'
 
 const wasm = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 0, 255, 128])
 
@@ -21,13 +22,14 @@ const { linkUploadedPackageImports } = await import('./link-dependencies.ts')
 
 test('a linked dependency keeps its Wasm modules as Worker Loader bytes', async () => {
 	const placeholder = '.__kody_linked__/@them__engine/run.js'
+	const uploadedModules = {
+		'index.js': `import run from './${placeholder}'\nexport default run\n`,
+	}
 	const linked = await linkUploadedPackageImports({
 		env: {} as Env,
 		baseUrl: 'https://kody.test',
 		userId: 'user_1',
-		modules: {
-			'index.js': `import run from './${placeholder}'\nexport default run\n`,
-		},
+		modules: uploadedModules,
 		linkedImports: new Map([[placeholder, 'kody:@them/engine/run']]),
 		referenced: new Set([placeholder]),
 	})
@@ -38,4 +40,8 @@ test('a linked dependency keeps its Wasm modules as Worker Loader bytes', async 
 	const [, module] = wasmEntries[0]!
 	expect(typeof module).toBe('object')
 	expect(new Uint8Array((module as { wasm: ArrayBuffer }).wasm)).toEqual(wasm)
+	expect(linked.linkedBytes).toBe(
+		workerLoaderModulesByteSize(linked.modules) -
+			workerLoaderModulesByteSize(uploadedModules),
+	)
 })

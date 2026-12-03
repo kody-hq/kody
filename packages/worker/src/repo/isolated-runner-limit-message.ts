@@ -308,15 +308,23 @@ const uploadedBuildPersistLimitPhrase =
 export function uploadedBuildPersistLimitMessage(input: {
 	/** The failed batch's targets and the bytes uploaded for each. */
 	batch: Array<LargePathHint>
-	batchSize: number
+	distinctBuilds: number
 }) {
 	const largest = [...input.batch].sort((a, b) => b.bytes - a.bytes).slice(0, 6)
 	const remaining = input.batch.length - largest.length
+	const scope =
+		input.distinctBuilds > 1
+			? 'These targets were processed together in one batch, so this does not mean any target exceeds the limit on its own'
+			: input.batch.length === 1
+				? 'This target hit the limit on its own'
+				: 'One build shared by these targets hit the limit on its own'
 	return [
 		`${uploadedBuildPersistLimitPhrase}, so the publish stopped.`,
 		'Your build was not rebuilt. Finalization still runs on Kody for local and execution context builds.',
-		`Kody verifies the upload, links the published exports it imports, and stores up to ${input.batchSize} distinct builds per isolate, so these targets hit the limit on their own (uploaded size, before linked \`kody:@\` modules): ${formatHintList(largest)}${remaining > 0 ? `, and ${remaining} more` : ''}.`,
-		'Make these exports smaller or import fewer large `kody:@` exports from them. If this keeps happening, report it with `feedbackSubmit` and include this message.',
+		`${scope} (uploaded size, before linked \`kody:@\` modules): ${formatHintList(largest)}${remaining > 0 ? `, and ${remaining} more` : ''}.`,
+		input.distinctBuilds === 1
+			? 'A smaller build or fewer large `kody:@` imports can reduce the work. If this keeps happening, report it with `feedbackSubmit` and include this message.'
+			: 'Retrying the same upload skips targets already stored. If this keeps happening, report it with `feedbackSubmit` and include this message.',
 	].join(' ')
 }
 
