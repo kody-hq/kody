@@ -28,7 +28,7 @@ vi.mock('#worker/worker-bundler-modules.ts', () => ({
 			const path = options.entryPoint!
 			await build({
 				stdin: {
-					contents: (options.files as Record<string, string>)[path],
+					contents: (options.files as Record<string, string>)[path]!,
 					sourcefile: path,
 					loader: path.endsWith('.tsx') ? 'tsx' : 'ts',
 				},
