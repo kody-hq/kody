@@ -988,3 +988,44 @@ test('search tool route always returns the documented isError flag', async () =>
 		})
 	}
 })
+
+test('search tool route reads a package outside the token scopes as missing', async () => {
+	const api = await createApi()
+	const now = new Date().toISOString()
+	api.sqlite
+		.prepare(
+			`INSERT INTO saved_packages (
+				id, user_id, name, kody_id, description, tags_json, search_text,
+				source_id, has_app, hidden, is_private, created_at, updated_at
+			) VALUES (?, ?, ?, ?, '', '[]', NULL, ?, 0, 0, 0, ?, ?)`,
+		)
+		.run(
+			'pkg-a-id',
+			api.userId,
+			'@api-user/pkg-a',
+			'pkg-a',
+			'source-a',
+			now,
+			now,
+		)
+	const token = await api.mint(['search:read'])
+	const errors = []
+	for (const entity of [
+		'package:pkg-a#index.ts',
+		'package:pkg-missing#index.ts',
+	]) {
+		const response = await api.call('POST', '/v1/search/tool', {
+			token,
+			body: { entity },
+		})
+		expect(response.status).toBe(200)
+		expect(response.body).toMatchObject({ isError: true })
+		errors.push(
+			(response.body['structuredContent'] as { error?: string }).error,
+		)
+	}
+	expect(errors).toEqual([
+		'Saved package not found for this user.',
+		'Saved package not found for this user.',
+	])
+})
