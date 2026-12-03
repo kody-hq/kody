@@ -35,7 +35,12 @@ test('a slow page load keeps the current page on screen, dimmed', async ({
 	// The page stays at full opacity until the dimming delay passes.
 	await expect(main).toHaveCSS('opacity', '1')
 	const bar = page.locator('[data-navigation-progress] > div')
-	await expect(bar).toBeVisible()
+	// Its 400ms fade-in can finish between expect polls, so watch every frame.
+	await page.waitForFunction(
+		() => document.querySelector('[data-navigation-progress] > div'),
+		undefined,
+		{ polling: 'raf' },
+	)
 	const samples = await bar.evaluate((element) => {
 		const animations = element.getAnimations()
 		const width = animations.find(

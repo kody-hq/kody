@@ -95,6 +95,13 @@ checks `billing:read` after the workspace role check. The awaited overview read
 also supplies the permission flag; the billing section is omitted when access is
 denied and shows its empty state if no billing summary is available.
 
+The main read also returns up to twelve apps, newest `updatedAt` first, through
+[`loadOrgOpenableAppsData`](../../packages/worker/src/app/org-apps-data.ts),
+which shares the Apps page loader. It applies the Apps page visibility rules
+(package visibility or an `app:execute` grant) and keeps only apps the viewer
+may open, so each Apps rail tile launches the app and its cog links the package
+page only when the viewer may open it.
+
 ### Files feature page
 
 The
