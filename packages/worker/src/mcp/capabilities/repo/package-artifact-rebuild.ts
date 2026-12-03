@@ -716,6 +716,23 @@ async function persistUploadedBuildInBatches(input: {
 			}),
 	)
 	if (!staged.ok) throw new UserCodeError(staged.message)
+	let stagingRefreshedAt = Date.now()
+	let stagingRefresh: Promise<void> | undefined
+	const refreshStaging = async () => {
+		// Split batches and subsequent waves share a key. KV allows one write
+		// per key per second, including the initial staging write.
+		if (!stagingRefresh && Date.now() - stagingRefreshedAt >= 1_000) {
+			stagingRefresh = runner
+				.touch(staged.stagingKey)
+				.then(() => {
+					stagingRefreshedAt = Date.now()
+				})
+				.finally(() => {
+					stagingRefresh = undefined
+				})
+		}
+		await stagingRefresh
+	}
 	const uploadedBytes = new Map(
 		staged.targets.map(({ target, uploadedBytes }) => [
 			uploadedBuildTargetKey(target),
@@ -754,7 +771,7 @@ async function persistUploadedBuildInBatches(input: {
 			targets,
 			Math.ceil(distinctBuilds / 2),
 		)) {
-			await runner.touch(staged.stagingKey)
+			await refreshStaging()
 			const result = await persistBatch(smallerBatch)
 			if (!result.ok) return result
 			results.push(...result.results)
@@ -765,7 +782,7 @@ async function persistUploadedBuildInBatches(input: {
 		await runIsolatedArtifactRebuildWaves({
 			chunks: batchUploadedBuildTargets(staged.targets),
 			runChunk: persistBatch,
-			beforeNextWave: () => runner.touch(staged.stagingKey),
+			beforeNextWave: refreshStaging,
 			recordChunk: (targets, result) => {
 				if (result.status === 'rejected') {
 					for (const target of targets) {

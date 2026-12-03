@@ -816,6 +816,54 @@ test('large uploaded targets start in smaller batches and linked bytes can split
 	expect(advanceEntitySourceServingCommit).toHaveBeenCalledTimes(1)
 })
 
+test('concurrent split batches share a staging refresh without hitting the KV write limit', async () => {
+	const targets = manyExportTargets.slice(0, 7)
+	let now = 0
+	let lastWrite = 0
+	const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+	const persisted: Array<ManyExportTarget> = []
+	const persistUploaded = vi.fn(
+		async ({ targets }: { targets: Array<ManyExportTarget> }) => {
+			now = 1_000
+			if (targets.length === 3) {
+				return {
+					ok: false,
+					message: 'split',
+					results: [],
+					retrySmallerBatch: true,
+				}
+			}
+			persisted.push(...targets)
+			return { ok: true, message: 'stored', results: storedResults(targets) }
+		},
+	)
+	const { touch } = setup({ persistUploaded })
+	touch.mockImplementation(async () => {
+		if (now - lastWrite < 1_000) throw new Error('KV PUT failed: 429')
+		lastWrite = now
+	})
+	mockModule.stageUploadedPublishBuild.mockResolvedValueOnce({
+		ok: true,
+		stagingKey,
+		targets: targets.map((target) => ({
+			target,
+			uploadedBytes: Math.round(1.7 * 1024 * 1024),
+		})),
+	})
+
+	try {
+		await expect(rebuild({ uploadedBuild })).resolves.toEqual({
+			rebuiltTargetCount: targets.length,
+		})
+		expect(persisted).toHaveLength(targets.length)
+		expect(persisted).toEqual(expect.arrayContaining(targets))
+		expect(touch).toHaveBeenCalledExactlyOnceWith(stagingKey)
+		expect(advanceEntitySourceServingCommit).toHaveBeenCalledTimes(1)
+	} finally {
+		clock.mockRestore()
+	}
+})
+
 test('an upload above the batch byte budget is tried in its own isolate', async () => {
 	const targets = manyExportTargets.slice(0, 3)
 	const persistUploaded = vi.fn(
