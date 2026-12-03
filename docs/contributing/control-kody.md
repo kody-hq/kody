@@ -152,6 +152,10 @@ Override with `--email` / `--password`. Site-admin capabilities (for example
 as the admin seed (`node tools/seed-test-data.ts --local` makes
 `kody@example.com` an admin by default):
 `npm run control-kody -- execute --email kody@example.com --code-file f.ts`.
+Capabilities behind a feature flag the seed user lacks report the same error,
+for example `fileCreate` and the other Files capabilities behind
+`files-workspace`. Reseed with the flag on:
+`node tools/seed-test-data.ts --local --enable-flag files-workspace`.
 `--cookie-file` defaults to `.tmp/control-kody-cookie` and stores the origin and
 email that created the session, so a leftover local cookie is not sent to a
 preview and `--email` does not reuse another user's cookie for the same origin.

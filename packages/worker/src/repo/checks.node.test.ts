@@ -1388,7 +1388,8 @@ test('a second check of a large tree walks only the modules that changed', async
 		{ env, baseUrl: '/', userId: ownerIdFromStored('user-456') },
 	)
 	expect(walked()).toEqual(Object.keys(tree).sort())
-})
+	// Isolated ~5s; three full scans passed 20s under the full Node suite.
+}, 60_000)
 
 test('an isolate reset during one credential scan chunk names that step', async () => {
 	const { env, kv } = isolatedEnv(async (request) => {
