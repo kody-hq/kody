@@ -43,7 +43,11 @@ import {
 	resolvePackageApprovalRequest,
 	type PackageApprovalRequest,
 } from './approval-requests-repo.ts'
-import { enqueueWentPublicApproval } from './went-public-approval.ts'
+import {
+	enqueueWentPublicApproval,
+	getUnconfirmedSelfPublish,
+	recordSelfPublishCapabilityApproval,
+} from './went-public-approval.ts'
 import { PackageAppProfileGrantsMissingError } from '#worker/package-runtime/package-app-profile.ts'
 
 export type CapabilityApprovalSummary = {
@@ -153,6 +157,8 @@ export async function approvePackageCapabilitySet(input: {
 	 * accept keeps the default false so identical pins stay quiet.
 	 */
 	recordPin?: boolean
+	/** The commit whose stored credential-needs delta the owner reviewed. */
+	reviewedCredentialNeedsCommit?: string
 }): Promise<{
 	approval: PackageCapabilityApprovalRecord
 	capabilitySet: CapabilitySet
@@ -181,6 +187,9 @@ export async function approvePackageCapabilitySet(input: {
 			'The capability set changed since you loaded this page. Reload, review the updated summary, and approve again.',
 		)
 	}
+	const selfPublish = input.recordPin
+		? await getUnconfirmedSelfPublish(input)
+		: null
 
 	// Keyed on recorded grant needs for the published commit, not on the
 	// serving release, so a held release that adds an app is covered too.
@@ -274,6 +283,19 @@ export async function approvePackageCapabilitySet(input: {
 	if (!approval) {
 		throw new CapabilityApprovalError('Could not record capability approval.')
 	}
+	const selfPublishFingerprint = selfPublish?.details['fingerprint']
+	const reviewedChange = input.reviewedCredentialNeedsCommit
+		? input.reviewedCredentialNeedsCommit === approval.publishedCommit
+		: summary.heldForApproval != null ||
+			(typeof selfPublishFingerprint === 'string' &&
+				selfPublishFingerprint !== approval.fingerprint)
+	if (selfPublish && reviewedChange) {
+		await recordSelfPublishCapabilityApproval(
+			input.env,
+			selfPublish,
+			approval.id,
+		)
+	}
 	invalidateApprovedCommit(input.savedPackage.id)
 	// Approving a held republish moves everyone to it now.
 	await releaseHeldServingCommit({
@@ -285,8 +307,7 @@ export async function approvePackageCapabilitySet(input: {
 
 	// Going public pauses on the shared approval queue (`went_public`). The
 	// owner Approves that request to flip internet-visible. Re-approving an
-	// already-public package only refreshes the capability pin (storage-change
-	// trigger stays on the fingerprint match, not the queue).
+	// already-public package does not enqueue a go-public request.
 	let wentPublicRequest: PackageApprovalRequest | null = null
 	if (
 		!input.savedPackage.isInternetVisible &&

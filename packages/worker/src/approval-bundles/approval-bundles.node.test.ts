@@ -53,12 +53,30 @@ import { insertPackageCapabilityApproval } from '#worker/package-capabilities/ca
 import { buildCapabilitySet } from '#worker/package-capabilities/capability-set.ts'
 import { advancePackageServingCommit } from '#worker/package-capabilities/serving-commit-advance.ts'
 import { assertSelfPublishedPackageResolvesNothing } from '#worker/credentials/self-published-package-guard.ts'
+import { approveCredentialNeedsRequest } from '#app/account-package-approval-requests.ts'
+import { getSavedPackageById } from '#worker/package-registry/repo.ts'
+import {
+	PackageServingUpdateQueue,
+	type PackageServingUpdate,
+} from '#worker/repo/package-serving-update.ts'
 
 const mocks = vi.hoisted(() => ({ loadPackageManifestBySourceId: vi.fn() }))
 
 vi.mock('#worker/package-registry/source.ts', () =>
 	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
 )
+
+vi.mock('#worker/package-registry/service.ts', async (importOriginal) => ({
+	...(await importOriginal<
+		typeof import('#worker/package-registry/service.ts')
+	>()),
+	refreshSavedPackageProjection: async () => undefined,
+}))
+
+vi.mock('#worker/jobs/service.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#worker/jobs/service.ts')>()),
+	syncPublishedPackageJobs: async () => false,
+}))
 
 async function setup() {
 	const t = await setupPackageCredentialMappingFixture({
@@ -206,6 +224,66 @@ async function setup() {
 			details: row.details_json ? JSON.parse(row.details_json) : null,
 		}))
 	}
+	const saved = async () => {
+		const record = await getSavedPackageById(t.db, {
+			userId: t.acmeId,
+			packageId: t.savedPackage.id,
+		})
+		if (!record) throw new Error('Expected a saved package')
+		return record
+	}
+	const recordSelfPublish = async (fingerprint: string) => {
+		const request = await enqueueWentPublicApproval({
+			env: t.env,
+			ownerUserId: t.acmeId,
+			savedPackage: await saved(),
+			publishedCommit: 'commit-1',
+			fingerprint,
+			requestedByUserId: t.people.bea.stableUserId,
+			selfPublish: true,
+		})
+		await resolvePackageApprovalRequest(t.db, {
+			id: request.id,
+			status: 'approved',
+			resolvedByUserId: t.people.bea.stableUserId,
+		})
+	}
+	const mockRepoSession = () => {
+		const queue = new PackageServingUpdateQueue()
+		const publishFromExternalRef = vi.fn(
+			async (input: {
+				sourceId: string
+				newCommit: string
+				credentialNeedsApproved: boolean
+			}) => {
+				expect(input.credentialNeedsApproved).toBe(true)
+				await t.db
+					.prepare(
+						'UPDATE entity_sources SET published_commit = ? WHERE id = ?',
+					)
+					.bind(input.newCommit, input.sourceId)
+					.run()
+				await advancePackageServingCommit({
+					env: t.env,
+					userId: t.acmeId,
+					sourceId: input.sourceId,
+					commit: input.newCommit,
+				})
+				return { status: 'published' }
+			},
+		)
+		Object.assign(t.env, {
+			REPO_SESSION: {
+				idFromName: (name: string) => name,
+				get: () => ({
+					updatePackageServing: (update: PackageServingUpdate) =>
+						queue.run(t.env, update),
+					publishFromExternalRef,
+				}),
+			},
+		})
+		return publishFromExternalRef
+	}
 	return {
 		...t,
 		agent,
@@ -215,6 +293,16 @@ async function setup() {
 		decide,
 		approveAll,
 		bundleAudits,
+		saved,
+		recordSelfPublish,
+		mockRepoSession,
+		resolveThroughSelfPublishGuard: () =>
+			assertSelfPublishedPackageResolvesNothing({
+				env: t.env,
+				request: null,
+				packageId: t.savedPackage.id,
+				credentialName: 'reporting',
+			}),
 		loadReview: () =>
 			loadAccountPackageApproveCapabilitiesData({
 				env: t.env,
@@ -258,6 +346,22 @@ test('a newly declared credential pauses an approved public app before publish a
 		approved_by_user_id: t.people.bea.stableUserId,
 		approved_at: '2026-10-13T00:00:00.000Z',
 	})
+	await t.recordSelfPublish(first.fingerprint)
+	await expect(
+		approvePackageCapabilitySet({
+			env: t.env,
+			ownerUserId: t.acmeId,
+			actorUserId: t.people.bea.stableUserId,
+			savedPackage: await t.saved(),
+			requestUrl: mappingFixtureBaseUrl,
+			expectedFingerprint: first.fingerprint,
+			recordPin: true,
+		}),
+	).resolves.toMatchObject({ wentPublicRequest: null })
+	await expect(t.resolveThroughSelfPublishGuard()).rejects.toMatchObject({
+		code: 'credential_need_undeclared',
+		approvalUrl: undefined,
+	})
 	const approval = await requireCredentialNeedsApproval({
 		env: t.env,
 		source,
@@ -284,6 +388,7 @@ test('a newly declared credential pauses an approved public app before publish a
 			expect.objectContaining({ key: 'reporting', change: 'added' }),
 		]),
 	)
+	if (!approval) throw new Error('Expected a paused publish')
 	await expect(getEntitySourceById(t.db, source.id)).resolves.toMatchObject({
 		published_commit: 'commit-1',
 		serving_commit: 'commit-1',
@@ -342,6 +447,27 @@ test('a newly declared credential pauses an approved public app before publish a
 	} finally {
 		stamp.mockRestore()
 	}
+	await expect(t.resolveThroughSelfPublishGuard()).rejects.toMatchObject({
+		code: 'credential_need_undeclared',
+		approvalUrl: expect.stringContaining('/approve-capabilities'),
+	})
+	const publishFromExternalRef = t.mockRepoSession()
+	await expect(
+		approveCredentialNeedsRequest({
+			env: t.env,
+			request: new Request(mappingFixtureBaseUrl),
+			savedPackage: await t.saved(),
+			ownerUserId: t.acmeId,
+			actorUserId: t.people.bea.stableUserId,
+			requestId: approval.requestId,
+		}),
+	).resolves.toEqual({ ok: true })
+	expect(publishFromExternalRef).toHaveBeenCalledOnce()
+	await expect(t.resolveThroughSelfPublishGuard()).resolves.toBeUndefined()
+	await expect(getEntitySourceById(t.db, source.id)).resolves.toMatchObject({
+		published_commit: 'commit-credential',
+		serving_commit: 'commit-credential',
+	})
 })
 
 test('a wider publish holds the serving commit, is listed for approval, and is compared to its pin', async () => {
@@ -377,6 +503,7 @@ test('a wider publish holds the serving commit, is listed for approval, and is c
 		)
 		.bind(t.savedPackage.id)
 		.run()
+	await t.recordSelfPublish(previouslyApproved.fingerprint)
 	await t.db
 		.prepare(`
 		UPDATE entity_sources
@@ -425,6 +552,27 @@ test('a wider publish holds the serving commit, is listed for approval, and is c
 			]),
 		},
 	})
+	if (!review.ok) throw new Error(review.error)
+	await expect(t.resolveThroughSelfPublishGuard()).rejects.toMatchObject({
+		code: 'credential_need_undeclared',
+		approvalUrl: expect.stringContaining('/approve-capabilities'),
+	})
+	t.mockRepoSession()
+	await expect(
+		approvePackageCapabilitySet({
+			env: t.env,
+			ownerUserId: t.acmeId,
+			actorUserId: t.people.bea.stableUserId,
+			savedPackage: await t.saved(),
+			requestUrl: mappingFixtureBaseUrl,
+			expectedFingerprint: review.fingerprint,
+			recordPin: true,
+		}),
+	).resolves.toMatchObject({ wentPublicRequest: null })
+	await expect(t.resolveThroughSelfPublishGuard()).resolves.toBeUndefined()
+	await expect(
+		getEntitySourceById(t.db, t.savedPackage.sourceId),
+	).resolves.toMatchObject({ serving_commit: 'commit-held', held_commit: null })
 })
 
 test('the self-publish guard links an existing go-public decision without resolving it', async () => {

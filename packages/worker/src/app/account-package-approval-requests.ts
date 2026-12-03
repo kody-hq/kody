@@ -170,6 +170,7 @@ async function pinInternetVisibleCapabilitiesAfterNeedsPublish(input: {
 	savedPackage: SavedPackageRecord
 	ownerUserId: string
 	actorUserId: string
+	pendingCommit: string
 }): Promise<ApproveCredentialNeedsResult | null> {
 	if (!input.savedPackage.isInternetVisible) return null
 	const live =
@@ -195,6 +196,7 @@ async function pinInternetVisibleCapabilitiesAfterNeedsPublish(input: {
 			expectedFingerprint: summary.capabilitySet.fingerprint,
 			enqueueWentPublic: false,
 			recordPin: true,
+			reviewedCredentialNeedsCommit: input.pendingCommit,
 		})
 		return null
 	} catch (error) {
@@ -267,6 +269,11 @@ export async function approveCredentialNeedsRequest(input: {
 		})
 		return { ok: true as const }
 	}
+	const pinApprovedCapabilities = () =>
+		pinInternetVisibleCapabilitiesAfterNeedsPublish({
+			...input,
+			pendingCommit: approval.pendingCommit,
+		})
 	const { uploadedBuildId, ...overwriteOptions } = readPausedExternalPublish(
 		approval.details,
 	)
@@ -276,8 +283,7 @@ export async function approveCredentialNeedsRequest(input: {
 		source.held_commit === approval.pendingCommit
 	// The source pointer can move before an uploaded build is finalized.
 	if (commitRecorded && (!uploadedBuildId || artifactsReady)) {
-		const pinFailed =
-			await pinInternetVisibleCapabilitiesAfterNeedsPublish(input)
+		const pinFailed = await pinApprovedCapabilities()
 		if (pinFailed) return pinFailed
 		return await approved()
 	}
@@ -337,8 +343,7 @@ export async function approveCredentialNeedsRequest(input: {
 		}
 		switch (sessionResult.status) {
 			case 'ok': {
-				const pinFailed =
-					await pinInternetVisibleCapabilitiesAfterNeedsPublish(input)
+				const pinFailed = await pinApprovedCapabilities()
 				if (pinFailed) return pinFailed
 				return await approved()
 			}
@@ -455,8 +460,7 @@ export async function approveCredentialNeedsRequest(input: {
 					return { ok: false, status: 400, error: message }
 				}
 			}
-			const pinFailed =
-				await pinInternetVisibleCapabilitiesAfterNeedsPublish(input)
+			const pinFailed = await pinApprovedCapabilities()
 			if (pinFailed) return pinFailed
 			return await approved()
 		}

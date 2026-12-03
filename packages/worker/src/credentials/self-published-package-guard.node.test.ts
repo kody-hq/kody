@@ -210,12 +210,15 @@ test('a self-published package resolves no credential, even with enforcement off
 	})
 	expect((error as Error).message).not.toContain(t.packageId)
 	expect((error as Error).message).not.toContain(keyValue)
+	expect(error.message).toContain(
+		'Declare it in kody.credentials and republish',
+	)
+	expect(error).toHaveProperty('approvalUrl', undefined)
 })
 
-test('the owner approving going public again lifts the self-publish limit', async () => {
+test('a package that went public with owner approval is not self-published', async () => {
 	vi.spyOn(featureFlags, 'isFeatureGloballyEnabled').mockResolvedValue(false)
 	const t = await setup()
-	await t.approveWentPublic(true)
 	await t.approveWentPublic(false)
 	await expect(t.fill()).resolves.toBe(`Bearer ${keyValue}`)
 })
