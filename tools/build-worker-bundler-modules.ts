@@ -330,6 +330,11 @@ async function buildStampContent(
 		.update(disposableEmailDomainsModuleSource)
 		.update(codemodeNormalizeModuleSource)
 		.update(moduleSourceParserModuleSource)
+		.update(
+			await readFile(
+				path.join(repoRoot, 'packages/worker/src/compact-javascript-module.ts'),
+			),
+		)
 		.update(shellPackageJson)
 		.update(
 			await readFile(

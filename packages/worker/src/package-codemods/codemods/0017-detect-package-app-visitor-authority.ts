@@ -364,7 +364,7 @@ async function detectPackageAppVisitorAuthority(
 	}
 	const credentialPaths = new Set<string>()
 	for (const path of await listScannableModulePaths(files)) {
-		const parsed = await parseModule(files[path]!)
+		const parsed = await parseModule(files[path]!, path)
 		if (!parsed) continue
 		detectInModule(parsed, app, (pattern) => patternsFor(path).add(pattern))
 		if (usesCredentialHelper(parsed)) credentialPaths.add(path)

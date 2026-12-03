@@ -4,7 +4,11 @@ import {
 	resolvePackageExportPath,
 } from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
-import type { ModuleSourceParseError } from '#worker/module-source.ts'
+import {
+	isPlainJavaScriptModule,
+	type ModuleSourceParseError,
+	plainJavaScriptTypeSyntaxAdvice,
+} from '#worker/module-source.ts'
 import { UserCodeError } from '#worker/user-code-error.ts'
 import {
 	getBarePackageNameFromSpecifier,
@@ -428,7 +432,10 @@ function formatUnparseableBareImportFilesMessage(
 ) {
 	return (
 		`Package entry source could not be parsed for bare-import dependency checks (${failures.map(formatBareImportParseFailure).join('; ')}). ` +
-		'Fix the syntax so publish can verify declared dependencies before advancing published_commit.'
+		'Fix the syntax so publish can verify declared dependencies before advancing published_commit.' +
+		(failures.some(({ path }) => isPlainJavaScriptModule(path))
+			? ` ${plainJavaScriptTypeSyntaxAdvice}`
+			: '')
 	)
 }
 

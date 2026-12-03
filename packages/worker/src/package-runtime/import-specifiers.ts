@@ -3,7 +3,7 @@ import {
 	describeModuleSourceParseError,
 	loadModuleSourceParser,
 	moduleSourceParserPlugins,
-	parseModuleSource,
+	parseModuleSourceForImports,
 	type ModuleAstNode,
 	type ModuleSourceParseError,
 } from '#worker/module-source.ts'
@@ -109,7 +109,7 @@ function moduleImportNodesCacheKey(
 }
 
 /**
- * One Babel parse + one AST walk for both literal import sites and dynamic
+ * One parse + one AST walk for both literal import sites and dynamic
  * `import()` expressions. Callers that need both kinds of nodes should use
  * this (or {@link collectModuleImportNodesCached}).
  */
@@ -215,7 +215,11 @@ export async function collectModuleImportNodes(
 	// A parser that fails to load is a broken build, not unparseable source.
 	await loadModuleSourceParser()
 	try {
-		visit(await parseModuleSource(source, { filePath: options?.filePath }))
+		visit(
+			await parseModuleSourceForImports(source, {
+				filePath: options?.filePath,
+			}),
+		)
 	} catch (error) {
 		reportHandledError('collect-module-import-nodes-parse', error)
 		return {
@@ -331,7 +335,9 @@ export async function parseBundlerResolvedSpecifiers(
 	await loadModuleSourceParser()
 	let program: unknown
 	try {
-		program = await parseModuleSource(source, { filePath: options?.filePath })
+		program = await parseModuleSourceForImports(source, {
+			filePath: options?.filePath,
+		})
 	} catch (error) {
 		return { ok: false, error: describeModuleSourceParseError(error) }
 	}
@@ -403,8 +409,10 @@ export async function collectLiteralImportSpecifiers(
 
 export async function collectDynamicImportExpressionNodes(
 	source: string,
+	options?: ModuleImportScanOptions,
 ): Promise<Array<DynamicImportExpressionNode>> {
-	return (await collectModuleImportNodes(source)).dynamicImportExpressions
+	return (await collectModuleImportNodes(source, options))
+		.dynamicImportExpressions
 }
 
 export function isBarePackageImportSpecifier(specifier: string) {

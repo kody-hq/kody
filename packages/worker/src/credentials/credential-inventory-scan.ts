@@ -371,11 +371,12 @@ export async function scanPackageCredentials(input: {
 		input.files,
 		(path, parsed, constants) => {
 			if (parsed) {
+				const nodeLine = input.sites ? moduleNodeLine(input.files[path]!) : null
 				scanParsedModule(
 					parsed,
 					constants,
 					scan,
-					input.sites ? (node) => ({ path, line: nodeLine(node) }) : null,
+					nodeLine ? (node) => ({ path, line: nodeLine(node) }) : null,
 				)
 			} else {
 				scan.unparsedModules += 1
@@ -421,10 +422,26 @@ export function mergePackageCredentialScans(
 	}
 }
 
-function nodeLine(node: AstNode): number | null {
-	const loc = node['loc'] as { start?: { line?: unknown } } | undefined
-	const line = loc?.start?.line
-	return typeof line === 'number' ? line : null
+function moduleNodeLine(source: string) {
+	let lineStarts: Array<number> | undefined
+	return (node: AstNode): number | null => {
+		const loc = node['loc'] as { start?: { line?: unknown } } | undefined
+		const line = loc?.start?.line
+		if (typeof line === 'number') return line
+		if (typeof node.start !== 'number') return null
+		lineStarts ??= Array.from(
+			source.matchAll(/\r\n|[\r\n\u2028\u2029]/g),
+			(match) => match.index + match[0].length,
+		)
+		let low = 0
+		let high = lineStarts.length
+		while (low < high) {
+			const middle = (low + high) >>> 1
+			if (lineStarts[middle]! <= node.start) low = middle + 1
+			else high = middle
+		}
+		return low + 1
+	}
 }
 
 function otherPlacement(
