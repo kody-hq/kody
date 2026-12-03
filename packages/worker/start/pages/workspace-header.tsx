@@ -23,7 +23,8 @@ export function WorkspaceHeader({
 				boxSizing: 'border-box',
 				...(document
 					? { width: '100%', order: -1, paddingBottom: spacing.sm }
-					: { marginBottom: spacing.sm, overflowX: 'auto' }),
+					: // `clip`, unlike `auto`, keeps toolbar tooltips visible below the row.
+						{ marginBottom: spacing.sm, overflowX: 'clip' }),
 				'@media (max-width: 600px)': {
 					flexWrap: 'wrap',
 					rowGap: spacing.xs,
