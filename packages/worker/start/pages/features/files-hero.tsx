@@ -207,14 +207,19 @@ export function FilesHero(props: { agents: ReadonlyArray<FilesHeroAgent> }) {
 					}, fadeMs)
 				}, filesHeroFrames[at]!.hold)
 			}
-			const observer = new IntersectionObserver(([entry]) => {
+			// A cancelled fade would otherwise leave the page invisible.
+			const halt = () => {
 				clearTimeout(timer)
+				setFading(false)
+			}
+			const observer = new IntersectionObserver(([entry]) => {
+				halt()
 				if (entry?.isIntersecting) step(position.current)
 			})
 			observer.observe(node)
 			return () => {
 				observer.disconnect()
-				clearTimeout(timer)
+				halt()
 			}
 		},
 		[paused],
