@@ -1865,10 +1865,14 @@ keep them out of the client bundle too, declare them as
   the page supplies an [import map](#import-maps-and-externals).
 - `assets` — a subdirectory of static files served as-is at
   `<appBasePath>/_assets/<path inside the directory>` with a content type
-  inferred from the extension (`.css`, `.png`, `.wasm`, `.woff2`, …), a
-  commit-scoped `ETag`, and `Cache-Control: private, max-age=300`. No TypeScript
-  compile, no bundling. Two root names are reserved because the platform answers
-  them first: `__version.json` (see
+  inferred from the extension (`.css`, `.png`, `.wasm`, `.woff2`, …) and a
+  commit-scoped `ETag`. The string form (for example `"./public"`) uses
+  `Cache-Control: private, max-age=300`. To opt in entire subdirectories of
+  content-hashed files, use
+  `{ "directory": "./public", "immutable": ["assets"] }`. See
+  [Static asset caching and rollbacks](#static-asset-caching-and-rollbacks). No
+  TypeScript compile, no bundling. Two root names are reserved because the
+  platform answers them first: `__version.json` (see
   [Service worker precache](#service-worker-precache)) and, when `client` is
   declared, anything shaped like the compiled module
   (`client.<16-char-hash>.js`). Publish rejects a root asset with either name;
@@ -2201,9 +2205,8 @@ inside the app (`${appBase}/`, `${appBase}/settings`) so the pages people spend
 time on are controlled; the root visit still gets the module straight from the
 platform with its immutable cache header.
 
-Static `assets` paths are not fingerprinted (they carry a commit-scoped `ETag`
-and a five-minute max-age), so precache them keyed by `publishedCommit` and drop
-old caches on activate.
+For ordinary static assets, precache by `publishedCommit` and drop old caches on
+activate.
 
 ### Troubleshooting
 
@@ -2236,6 +2239,33 @@ old caches on activate.
 Checked-in browser-ready `.js` served from the fetch handler with an explicit
 `Content-Type` is valid; `client` is the pit-of-success path for source you want
 compiled.
+
+## Static asset caching and rollbacks
+
+Immutable caching requires explicit opt-in via `assets.immutable`. Each entry is
+a directory prefix relative to the assets directory, not a glob. List only
+directories whose filenames change whenever their bytes change, such as Vite's
+default hashed build output under `assets/`. Kody does not inspect filenames for
+hashes or special-case build tools. Other files keep the five-minute private
+cache.
+
+Opted-in files get a one-year immutable cache header. It is public (with no
+`Vary: Cookie`) only for anonymous requests to an internet-visible app serving a
+commit approved for public visitors. Those anonymous GETs are also eligible for
+Cloudflare Cache API caching for files from the selected commit. Signed-in
+visitors and non-internet-visible apps receive private immutable responses.
+
+If the selected commit lacks a file under an immutable prefix, Kody checks up to
+five previously served commits, newest first. Public visitors can only look back
+to commits recorded as serving while the app was internet-visible. Private apps
+also have serving history. History starts when this feature is deployed; older
+commits are not backfilled. A candidate must have opted the path in and still
+have its exact bytes in its retained snapshot. A never-published or purged hash,
+or one outside that window, returns `404` with `no-store`; Kody does not restore
+an old snapshot from Git. A browser can still reuse an immutable response it has
+already cached. When you republish a rollback, files in the rolled-back commit
+win; chunks from later served commits remain reachable while within that window
+and retained. Ordinary static assets never look back.
 
 ## WebAssembly
 

@@ -564,6 +564,15 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	},
 	{ kind: 'user_id', table: 'user_repos' },
 	{ kind: 'user_id', table: 'saved_packages' },
+	{
+		kind: 'user_columns',
+		table: 'package_app_served_commits',
+		columns: ['owner_user_id'],
+		includeInExport: false,
+		surface: 'package_app_served_commits',
+		reason:
+			'Bounded serving history used for immutable asset delivery, not portable package data. Account deletion removes the rows.',
+	},
 	// Approvals belong to the package owner org. Deleting a teammate who once
 	// clicked Approve must not wipe the attestation; only owner purge does.
 	{

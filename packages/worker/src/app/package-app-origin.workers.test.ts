@@ -1,4 +1,5 @@
 import { env, exports } from 'cloudflare:workers'
+import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
 import { beforeEach, expect, test } from 'vitest'
 import { ensurePackageAppCustomHostnamesTestSchema } from '#worker/test-support/package-app-custom-hostnames-test-schema.ts'
 import { ensureAuditEventsTestSchema } from '#worker/test-support/audit-events-test-schema.ts'
@@ -36,6 +37,8 @@ import {
 	seedAccount,
 } from '#worker/test-support/workers-seed.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import { writePublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
 
 // Different ports on purpose: swapping origins by mutating a `URL` keeps the
 // original port, and identical ports would hide that.
@@ -1263,4 +1266,130 @@ test('a package-app request reads its handle once, whether or not the handle exi
 	} finally {
 		mutableEnv.APP_DB = realDb
 	}
+})
+
+test('approved internet-visible immutable assets stay public only for signed-out visitors', async () => {
+	configureOrigins({
+		packageAppBaseUrl: packageAppOrigin,
+		runtime: 'production',
+	})
+	await seedPackageAppAccessFixture()
+	const { orgSlug, publicApp } = accessFixture
+	const { TEST_MIGRATIONS } = env as Env & {
+		TEST_MIGRATIONS: Array<D1Migration>
+	}
+	await applyD1Migrations(
+		env.APP_DB,
+		TEST_MIGRATIONS.filter(({ name }) =>
+			name.endsWith('-package-app-served-commits.sql'),
+		),
+	)
+	const source = await getEntitySourceById(env.APP_DB, `src-${publicApp.id}`)
+	if (!source) throw new Error('Missing fixture source')
+	const content = JSON.stringify({
+		name: `@${orgSlug}/${publicApp.slug}`,
+		kody: {
+			description: 'Immutable asset test fixture',
+			app: {
+				entry: './app.ts',
+				assets: { directory: 'public', immutable: ['chunks'] },
+			},
+		},
+	})
+	await writePublishedSourceSnapshot({
+		env,
+		source,
+		files: {
+			'package.json': content,
+			'public/chunks/fixture.123.js': 'export default "immutable"',
+			'public/ordinary.css': 'body {}',
+		},
+	})
+	const heldCommit = 'commit-cost-public-held'
+	await writePublishedSourceSnapshot({
+		env,
+		source: { ...source, published_commit: heldCommit },
+		files: {
+			'package.json': content,
+			'public/chunks/fixture.123.js': 'export default "held"',
+			'public/chunks/fixture.124.js': 'export default "held only"',
+		},
+	})
+	await env.APP_DB.prepare(
+		'UPDATE entity_sources SET published_commit = ?, held_commit = ? WHERE id = ?',
+	)
+		.bind(heldCommit, heldCommit, source.id)
+		.run()
+	const previousCommit = 'commit-cost-public-previous'
+	await writePublishedSourceSnapshot({
+		env,
+		source: { ...source, published_commit: previousCommit },
+		files: {
+			'package.json': content,
+			'public/chunks/fixture.122.js': 'export default "previous"',
+		},
+	})
+	await env.APP_DB.prepare(
+		`INSERT INTO package_capability_approvals (
+			id, package_id, owner_user_id, published_commit, fingerprint,
+			capability_set_json, approved_by_user_id, approved_at, created_at, served_at
+		) VALUES ('approval-cost-public-previous', ?, ?, ?, 'previous', '[]',
+			?, '2026-10-01', '2026-10-01', '2026-10-01')`,
+	)
+		.bind(publicApp.id, source.user_id, previousCommit, source.user_id)
+		.run()
+	await env.APP_DB.prepare(
+		`INSERT INTO package_app_served_commits
+			(package_id, owner_user_id, published_commit, internet_visible, served_at)
+		VALUES (?, ?, ?, 1, '2026-10-01')`,
+	)
+		.bind(publicApp.id, source.user_id, previousCommit)
+		.run()
+	const base = `${accessFixtureOrigin}/${publicApp.slug}/_assets`
+	const url = `${base}/chunks/fixture.123.js`
+	const anonymous = await workerFetch(url)
+	expect(anonymous.status).toBe(200)
+	expect(anonymous.headers.get('Cache-Control')).toBe(
+		'public, max-age=31536000, immutable',
+	)
+	expect(anonymous.headers.get('Vary')).toBeNull()
+	await expect(anonymous.text()).resolves.toBe('export default "immutable"')
+	const signedIn = await workerFetch(url, {
+		headers: {
+			Cookie: await packageAppSessionCookieFor('member', publicApp.slug),
+		},
+	})
+	expect(signedIn.status).toBe(200)
+	expect(signedIn.headers.get('Cache-Control')).toBe(
+		'private, max-age=31536000, immutable',
+	)
+	expect(signedIn.headers.get('Vary')).toContain('Cookie')
+	const ownerHeaders = {
+		Cookie: await packageAppSessionCookieFor('owner', publicApp.slug),
+	}
+	const owner = await workerFetch(url, { headers: ownerHeaders })
+	expect(owner.status).toBe(200)
+	expect(owner.headers.get('Cache-Control')).toBe(
+		'private, max-age=31536000, immutable',
+	)
+	expect(owner.headers.get('Vary')).toContain('Cookie')
+	await expect(owner.text()).resolves.toBe('export default "immutable"')
+	const heldOnly = await workerFetch(`${base}/chunks/fixture.124.js`, {
+		headers: ownerHeaders,
+	})
+	expect(heldOnly.status).toBe(404)
+	expect(heldOnly.headers.get('Cache-Control')).toBe('no-store')
+	const ordinary = await workerFetch(`${base}/ordinary.css`)
+	expect(ordinary.status).toBe(200)
+	expect(ordinary.headers.get('Cache-Control')).toBe('private, max-age=300')
+	expect(ordinary.headers.get('Vary')).toContain('Cookie')
+	const previous = await workerFetch(`${base}/chunks/fixture.122.js`)
+	expect(previous.status).toBe(200)
+	expect(previous.headers.get('Cache-Control')).toBe(
+		'public, max-age=31536000, immutable',
+	)
+	await expect(previous.text()).resolves.toBe('export default "previous"')
+	const missing = await workerFetch(`${base}/chunks/fixture.missing.js`)
+	expect(missing.status).toBe(404)
+	expect(missing.headers.get('Cache-Control')).toBe('no-store')
 })

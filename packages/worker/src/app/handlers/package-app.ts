@@ -116,6 +116,7 @@ async function handleTaggedPackageAppRequest(
 						ReturnType<typeof resolvePackageAppIdentityOnlyVisitor>
 					> = null,
 					consentPrincipal: typeof identity = null,
+					anonymousAssetRequest = false,
 				) =>
 					applyPackageAppCacheHeaders(
 						await servePackageAppRequest({
@@ -132,6 +133,7 @@ async function handleTaggedPackageAppRequest(
 							identity,
 							consentPrincipal: identity ? null : consentPrincipal,
 							approvedPublishedCommit,
+							anonymousAssetRequest,
 						}),
 						identity ? 'signed-in' : 'anonymous',
 					)
@@ -198,7 +200,7 @@ async function handleTaggedPackageAppRequest(
 	}
 	const user = await readAuthenticatedAppUser(request, env)
 	if (!user) {
-		if (serveAnonymously) return await serveAnonymously()
+		if (serveAnonymously) return await serveAnonymously(null, null, true)
 		if (requestHasSessionCookie(request)) {
 			logPackageAppAuthFailed({
 				requestId,

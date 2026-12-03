@@ -246,7 +246,9 @@ deliberately guards them. Synthetic fetches do not count as visitor traffic.
 `appFetch` goes through the same serve path as the browser, so on a host that
 serves platform client assets, `path: "/_assets/__version.json"` returns the
 current `clientModuleUrl` and `path: "/_assets/<file>"` returns files from
-`kody.app.assets`; the fetch handler is never invoked for those paths. A 404 on
+`kody.app.assets`, including previously served files eligible for
+[immutable asset lookup](../guides/package-apps.md#static-asset-caching-and-rollbacks).
+The fetch handler is never invoked for those paths. A 404 on
 `/_assets/__version.json` means the host does not serve client assets yet, not
 that the handler is broken; see
 [Troubleshooting](../guides/package-apps.md#troubleshooting).

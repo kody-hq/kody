@@ -1,5 +1,6 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { listJsonSchemaSubsetProblems } from '@kody-internal/shared/json-schema-subset.ts'
+import { readPackageAppAssetsDirectoryValue } from '@kody-internal/shared/package-app-assets-declaration.ts'
 import {
 	getPackageAppHostLabelLengthError,
 	isPackageAppHostLabelReservedPackageLeaf,
@@ -484,13 +485,23 @@ export function getPackageAppClientExternals(manifest: AuthoredPackageJson) {
  * assets directory.
  */
 export function getPackageAppAssetsDirectory(manifest: AuthoredPackageJson) {
-	const assetsDirectory = manifest.kody.app?.assets?.trim()
+	return getPackageAppAssetsDeclaration(manifest)?.directory ?? null
+}
+
+export function getPackageAppAssetsDeclaration(manifest: AuthoredPackageJson) {
+	const assets = manifest.kody.app?.assets
+	const assetsDirectory = readPackageAppAssetsDirectoryValue(assets)?.trim()
 	if (!assetsDirectory) return null
 	const normalized = normalizePackageWorkspacePath(assetsDirectory).replace(
 		/\/+$/,
 		'',
 	)
-	return normalized.length > 0 ? normalized : null
+	return normalized.length > 0
+		? {
+				directory: normalized,
+				immutablePrefixes: typeof assets === 'object' ? assets.immutable : [],
+			}
+		: null
 }
 
 /** `kody.app.realtime.anonymous`, or null when the app has not opted in. */

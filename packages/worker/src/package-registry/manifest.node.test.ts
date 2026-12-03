@@ -2,6 +2,7 @@ import { loadModuleSourceParser } from '#worker/module-source.ts'
 import { expect, test } from 'vitest'
 import {
 	buildPackageSearchProjection,
+	getPackageAppAssetsDeclaration,
 	getPackageAppAssetsDirectory,
 	getPackageAppClientReadableCookieNames,
 	getPackageAppClientEntryPath,
@@ -174,6 +175,10 @@ test('parseAuthoredPackageJson accepts kody.app.client and kody.app.assets next 
 	expect(getPackageAppEntryPath(manifest)).toBe('src/app.ts')
 	expect(getPackageAppClientEntryPath(manifest)).toBe('src/client.tsx')
 	expect(getPackageAppAssetsDirectory(manifest)).toBe('public')
+	expect(getPackageAppAssetsDeclaration(manifest)).toEqual({
+		directory: 'public',
+		immutablePrefixes: [],
+	})
 	expect(getPackageAppClientExternals(manifest)).toEqual([])
 
 	const workerOnly = parse('@kentcdodds/worker-app', {
@@ -202,6 +207,46 @@ test('parseAuthoredPackageJson accepts kody.app.client and kody.app.assets next 
 		{ mode: 'published' },
 	)
 	expect(published.kody.app).toEqual({ entry: './app/router.ts' })
+})
+
+test('normalizes immutable asset directory declarations and rejects unsafe paths', () => {
+	const assets = (value: unknown) =>
+		parse('@kentcdodds/browser-app', {
+			app: { entry: './app.ts', assets: value },
+		})
+	expect(
+		getPackageAppAssetsDeclaration(
+			assets({
+				directory: './public/',
+				immutable: ['./chunks/', 'vendor/icons'],
+			}),
+		),
+	).toEqual({
+		directory: 'public',
+		immutablePrefixes: ['chunks', 'vendor/icons'],
+	})
+	for (const prefix of [
+		'',
+		' ',
+		'.',
+		'../chunks',
+		'foo/../chunks',
+		'/chunks',
+		'C:/chunks',
+		'foo//chunks',
+		'chunks\\images',
+		'**/*.js',
+	]) {
+		expect(() =>
+			assets({ directory: './public', immutable: [prefix] }),
+		).toThrow('Invalid package.json')
+	}
+	expect(() => assets({ directory: 'public', immutable: [] })).toThrow(
+		'Invalid package.json',
+	)
+	expect(() => assets({ directory: '/public', immutable: ['chunks'] })).toThrow(
+		'Invalid package.json',
+	)
 })
 
 test('kody.app.cookies.clientReadable accepts bounded non-empty names', () => {

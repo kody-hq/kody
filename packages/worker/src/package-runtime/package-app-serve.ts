@@ -971,6 +971,7 @@ async function servePackageAppRequestWithId(input: {
 	consentPrincipal?: RuntimePackageAppIdentity | null
 	/** See `RuntimePackageAppServeInput.approvedPublishedCommit`. */
 	approvedPublishedCommit?: string | null
+	anonymousAssetRequest?: boolean
 	/** See `RuntimePackageAppServeInput.visitSession`. */
 	visitSession?: RuntimePackageAppVisitSession | null
 	packagePath: PackageAppPath
@@ -1349,6 +1350,13 @@ async function servePackageAppRequestWithId(input: {
 							sourceRoot: packageManifest.source.source_root,
 						},
 						loadSourceFiles,
+						publicHistoryOnly: anonymousCommit !== null,
+						publicImmutableAssets:
+							input.anonymousAssetRequest === true &&
+							!consentPerson &&
+							savedPackage.isInternetVisible &&
+							anonymousCommit !== null &&
+							packageManifest.source.published_commit === anonymousCommit,
 						relativePath: assetRelativePath,
 						appBasePath,
 						hostedUrl: `${requestUrl.origin}${appBasePath}`,

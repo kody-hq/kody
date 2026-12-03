@@ -802,7 +802,8 @@ A package app is a hosted Worker entry:
   browser on publish and serves it as a fingerprinted, immutable module under
   `<appBasePath>/_assets/`, with the URL on `packageContext.clientModuleUrl`
 - an optional static directory is declared by `kody.app.assets` and served as-is
-  under `packageContext.assetBasePath` (see
+  under `packageContext.assetBasePath`. The object form can opt content-hashed
+  subdirectories into immutable caching (see
   [Browser client and static assets](../guides/package-apps.md#browser-client-and-static-assets))
 - durable package data uses `packageStorage()` — the same shared package bucket
   as exports and jobs

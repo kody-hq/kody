@@ -30,6 +30,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	saved_packages: move(
 		'user_id re-pointed; name rewritten to @<target slug>/<kody_id>.',
 	),
+	package_app_served_commits: keep(
+		'Serving history is scoped to the package owner. The package ownership update clears it, so the destination starts with a fresh history.',
+	),
 	package_capability_approvals: keep(
 		'Internet-visible capability approvals are owner attestations. Rows for moved packages are deleted so the destination owner must re-approve; is_internet_visible is cleared on transfer.',
 	),
