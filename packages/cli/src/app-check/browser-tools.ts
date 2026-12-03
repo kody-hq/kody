@@ -28,14 +28,16 @@ export type PlaywrightPage = {
 	goto: (
 		url: string,
 		options: { waitUntil: 'load'; timeout: number },
-	) => Promise<{ status: () => number } | null>
+	) => Promise<{
+		status: () => number
+		headers: () => Record<string, string>
+	} | null>
 	waitForLoadState: (
 		state: 'networkidle',
 		options: { timeout: number },
 	) => Promise<void>
 	screenshot: (options: { path: string; fullPage: boolean }) => Promise<unknown>
-	addScriptTag: (options: { content: string }) => Promise<unknown>
-	evaluate: <T>(fn: () => Promise<T>) => Promise<T>
+	evaluate: <T>(pageFunction: string | (() => Promise<T>)) => Promise<T>
 	on: (event: string, listener: (value: never) => void) => void
 }
 
@@ -54,7 +56,7 @@ export type AppCheckTools = {
 		launch: (options: Record<string, unknown>) => Promise<PlaywrightBrowser>
 		executablePath: () => string
 	}
-	/** axe-core's browser source, injected into each page. */
+	/** axe-core's browser source, evaluated in each page. */
 	axeSource: string
 	lighthouse: (
 		url: string,

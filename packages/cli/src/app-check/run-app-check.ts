@@ -5,7 +5,8 @@
  * browser and the dev server, and write `app-check.md` plus `app-check.json`.
  *
  * Quality findings are reported as pass or fail in those files. The command
- * only fails for real problems: the preview or browser could not start.
+ * only fails for real problems: the preview or browser could not start, or the
+ * preview is serving its build-error page instead of the app.
  */
 
 import { spawn, type ChildProcess } from 'node:child_process'
@@ -111,13 +112,6 @@ export async function runAppCheck(input: {
 	)
 	const ownsOutputDir = input.outputDir === undefined
 	const status = (message: string) => input.io.stderr(`${message}\n`)
-	const tools = await loadAppCheckTools({
-		...(input.env ? { env: input.env } : {}),
-		onStatus: status,
-	})
-	await mkdir(outputDir, { recursive: true })
-	if (ownsOutputDir) await writeFile(join(outputDir, '.gitignore'), '*\n')
-
 	const consoleEntries: Array<AppCheckConsoleEntry> = []
 	const onServerError = (message: string) =>
 		consoleEntries.push({ source: 'server', message })
@@ -154,6 +148,20 @@ export async function runAppCheck(input: {
 	}
 	let report: AppCheckReport
 	try {
+		const assertAppBuilds = (servedErrorPage = false) =>
+			assertPreviewServesApp({
+				preview,
+				packageName: manifest.name,
+				packageRoot: manifest.root,
+				servedErrorPage,
+			})
+		await assertAppBuilds()
+		const tools = await loadAppCheckTools({
+			...(input.env ? { env: input.env } : {}),
+			onStatus: status,
+		})
+		await mkdir(outputDir, { recursive: true })
+		if (ownsOutputDir) await writeFile(join(outputDir, '.gitignore'), '*\n')
 		status(`kody app check: rendering ${preview.url}…`)
 		const browser = await launchBrowser(tools)
 		let screenshots: Array<AppCheckScreenshot>
@@ -166,6 +174,7 @@ export async function runAppCheck(input: {
 				outputDir,
 				consoleEntries,
 				onStatus: status,
+				onBuildErrorPage: () => assertAppBuilds(true),
 			}))
 		} finally {
 			await browser
@@ -178,6 +187,7 @@ export async function runAppCheck(input: {
 		}
 		status('kody app check: running Lighthouse…')
 		const lighthouse = await runLighthouse({ tools, url: preview.url })
+		await assertAppBuilds()
 		await preview.collectServerErrors()
 		report = buildAppCheckReport({
 			package: { name: manifest.name, root: manifest.root },
@@ -229,6 +239,8 @@ async function freePort(): Promise<number> {
 
 type DevPreview = {
 	url: string
+	/** The preview's `kody dev` status endpoint. */
+	statusUrl: string
 	/** Record server errors that happened during the check, before the report. */
 	collectServerErrors: () => Promise<void>
 	close: () => Promise<void>
@@ -246,16 +258,12 @@ function attachDevPreview(input: {
 	onStatus: (message: string) => void
 }): DevPreview {
 	const seenSeq = lastSeq(input.status.serverErrors ?? [])
+	const statusUrl = new URL(devStatusPath, input.origin).href
 	return {
 		url: input.status.url,
+		statusUrl,
 		async collectServerErrors() {
-			const status = await fetch(new URL(devStatusPath, input.origin), {
-				signal: AbortSignal.timeout(5_000),
-			})
-				.then((response) =>
-					response.ok ? (response.json() as Promise<DevServerStatus>) : null,
-				)
-				.catch(() => null)
+			const status = await readDevStatus(statusUrl)
 			if (!status?.serverErrors) {
 				input.onStatus(
 					'kody app check: could not read server errors from the running kody dev, so the report lists browser errors only. Restart kody dev with this CLI version to include them.',
@@ -276,6 +284,45 @@ function attachDevPreview(input: {
 
 function lastSeq(errors: Array<DevServerError>): number {
 	return errors.at(-1)?.seq ?? 0
+}
+
+async function readDevStatus(
+	statusUrl: string,
+): Promise<DevServerStatus | null> {
+	return await fetch(statusUrl, { signal: AbortSignal.timeout(5_000) })
+		.then((response) =>
+			response.ok ? (response.json() as Promise<DevServerStatus>) : null,
+		)
+		.catch(() => null)
+}
+
+/**
+ * While its build is broken, `kody dev` serves a build-error page in place of
+ * the app. Auditing that page would report its findings as the app's, so the
+ * check stops with the build error instead.
+ */
+async function assertPreviewServesApp(input: {
+	preview: DevPreview
+	packageName: string
+	packageRoot: string
+	/** A rendered page came back as the build-error page. */
+	servedErrorPage: boolean
+}): Promise<void> {
+	const status = await readDevStatus(input.preview.statusUrl)
+	if (status?.state !== 'build_error' && !input.servedErrorPage) return
+	const buildError =
+		status?.lastError?.kind === 'build' ? status.lastError : null
+	const detail = buildError
+		? `\n${buildError.message.trim().split('\n').slice(0, 12).join('\n')}`
+		: ''
+	throw new StructuredCliError({
+		code: 'app_check_build_error',
+		message: `kody dev could not build ${input.packageName}, so the preview at ${input.preview.url} serves its build-error page instead of the app. kody app check did not audit it.${detail}`,
+		where: buildError?.file
+			? join(input.packageRoot, buildError.file)
+			: input.packageRoot,
+		fix: `Fix the build error (open ${input.preview.url} or see the kody dev output for all of it), then run \`kody app check\` again.`,
+	})
 }
 
 /**
@@ -380,7 +427,13 @@ async function startDevPreview(input: {
 		})
 	})
 	try {
-		return { url: await ready, collectServerErrors: async () => {}, close }
+		const url = await ready
+		return {
+			url,
+			statusUrl: new URL(devStatusPath, url).href,
+			collectServerErrors: async () => {},
+			close,
+		}
 	} catch (error) {
 		await close()
 		throw error
@@ -452,6 +505,8 @@ async function renderVariants(input: {
 	outputDir: string
 	consoleEntries: Array<AppCheckConsoleEntry>
 	onStatus: (message: string) => void
+	/** Throws: a variant rendered the `kody dev` build-error page. */
+	onBuildErrorPage: () => Promise<void>
 }): Promise<{
 	screenshots: Array<AppCheckScreenshot>
 	axe: Array<AppCheckVariantAxe>
@@ -503,6 +558,9 @@ async function renderVariants(input: {
 						})
 						return null
 					})
+				if (response?.headers()['x-kody-dev-error'] === 'build') {
+					await input.onBuildErrorPage()
+				}
 				await page
 					.waitForLoadState('networkidle', { timeout: 5_000 })
 					.catch(() =>
@@ -537,12 +595,17 @@ async function renderVariants(input: {
 	return { screenshots, axe }
 }
 
-async function runAxe(
+/**
+ * Evaluate axe through Playwright rather than adding a script tag: the page's
+ * Content-Security-Policy governs script tags (a nonce policy blocks them), but
+ * not code the automation channel evaluates.
+ */
+export async function runAxe(
 	page: PlaywrightPage,
 	axeSource: string,
 ): Promise<{ violations: Array<AxeViolation>; error?: string }> {
 	try {
-		await page.addScriptTag({ content: axeSource })
+		await page.evaluate(axeSource)
 		const violations = await page.evaluate(async () => {
 			const axe = (
 				globalThis as unknown as {
