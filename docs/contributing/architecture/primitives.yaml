@@ -167,7 +167,7 @@ primitives:
     summary:
       Service-binding-only worker owning RepoPushQueueV1, the per-repo Durable
       Object that lands receive-pack packs in storage and sends them to
-      Artifacts one at a time in FIFO order for repo-push-queue flagged repos.
+      Artifacts one at a time in FIFO order for every plain-repo push.
     code:
       - packages/push-queue-worker/
     adrs:

@@ -280,7 +280,7 @@ test('repo flags: repo row > owner user override > owning org row > global', asy
 	const owner = await insertUser('repo-owner')
 	const team = insertTeamOrg('org-team', 'team')
 	await setFeatureFlagGlobalState(db, {
-		key: 'repo-push-queue',
+		key: 'demo-indicator',
 		enabled: false,
 		rolloutPercent: null,
 		audience: 'everyone',
@@ -293,47 +293,47 @@ test('repo flags: repo row > owner user override > owning org row > global', asy
 	}
 
 	await expect(
-		evaluateRepoFeatureFlag(db, 'repo-push-queue', teamRepo),
+		evaluateRepoFeatureFlag(db, 'demo-indicator', teamRepo),
 	).resolves.toMatchObject({ enabled: false, source: 'global' })
 
 	await setFeatureFlagOrgOverride(db, {
-		key: 'repo-push-queue',
+		key: 'demo-indicator',
 		orgId: team.orgId,
 		enabled: true,
 		updatedByStableUserId: null,
 	})
 	await expect(
-		evaluateRepoFeatureFlag(db, 'repo-push-queue', teamRepo),
+		evaluateRepoFeatureFlag(db, 'demo-indicator', teamRepo),
 	).resolves.toEqual({ enabled: true, source: 'org', repoOverride: false })
 
 	await setFeatureFlagRepoOverride(db, {
-		key: 'repo-push-queue',
+		key: 'demo-indicator',
 		sourceId: teamRepo.sourceId,
 		enabled: false,
 		updatedByStableUserId: null,
 	})
 	await expect(
-		evaluateRepoFeatureFlag(db, 'repo-push-queue', teamRepo),
+		evaluateRepoFeatureFlag(db, 'demo-indicator', teamRepo),
 	).resolves.toEqual({ enabled: false, source: 'override', repoOverride: true })
 
 	// Personal repos: the personal org row applies, the owner override wins.
 	await setFeatureFlagOrgOverride(db, {
-		key: 'repo-push-queue',
+		key: 'demo-indicator',
 		orgId: owner.stableUserId,
 		enabled: true,
 		updatedByStableUserId: null,
 	})
 	await expect(
-		evaluateRepoFeatureFlag(db, 'repo-push-queue', personalRepo),
+		evaluateRepoFeatureFlag(db, 'demo-indicator', personalRepo),
 	).resolves.toEqual({ enabled: true, source: 'org', repoOverride: false })
 	await setFeatureFlagUserOverride(db, {
-		key: 'repo-push-queue',
+		key: 'demo-indicator',
 		userId: owner.id,
 		enabled: false,
 		updatedBy: admin.id,
 	})
 	await expect(
-		evaluateRepoFeatureFlag(db, 'repo-push-queue', personalRepo),
+		evaluateRepoFeatureFlag(db, 'demo-indicator', personalRepo),
 	).resolves.toEqual({
 		enabled: false,
 		source: 'override',
