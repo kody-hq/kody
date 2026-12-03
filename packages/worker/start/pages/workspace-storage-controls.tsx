@@ -92,7 +92,7 @@ export function WorkspaceStorageControls({
 					outlineOffset: 1,
 					// Touch taps focus without :focus-visible, so show the totals on focus.
 					'@media (hover: none)': {
-						'&:focus > [role="tooltip"]': {
+						'&:focus:not([data-tooltip-dismissed]) > [role="tooltip"]': {
 							opacity: 1,
 							visibility: 'visible',
 						},
