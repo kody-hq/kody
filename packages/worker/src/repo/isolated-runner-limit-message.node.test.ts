@@ -15,7 +15,7 @@ test('every compute-limit message names the local and execution-context publish 
 		repoCheckStepResourceLimitAdvice('bundle'),
 		publishComputeLimitMessage('typecheck'),
 		externalPublishResourceLimitMessage('rebuild'),
-		authoringChecksResourceLimitMessage('credentials'),
+		authoringChecksResourceLimitMessage('bundle'),
 	]) {
 		expect(message).toContain(
 			'npx -y @kodycodes/cli@latest package publish <package> --build local',
@@ -24,6 +24,16 @@ test('every compute-limit message names the local and execution-context publish 
 		expect(message).toContain('https://kody.codes/docs/execution-contexts')
 		expect(message).toContain('https://kody.codes/docs/publish-large-packages')
 	}
+})
+
+test('credential limit advice keeps app assets and does not suggest offloading the build', () => {
+	const message = authoringChecksResourceLimitMessage('credentials')
+	expect(message).toContain(
+		'Keep the declared app assets in the published tree',
+	)
+	expect(message).toContain('remove unused bundled code and dependencies')
+	expect(message).not.toContain('.kodyignore')
+	expect(message).not.toContain('--build local')
 })
 
 test('only bundling steps name npm dependencies in compute-limit hints', () => {

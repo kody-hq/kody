@@ -101,6 +101,7 @@ import {
 import { validateRequiredPackageDocs } from './required-package-docs.ts'
 import { validatePackageSkills } from '#worker/package-registry/package-skills.ts'
 import { listScannableModulePaths } from '#worker/credentials/module-placeholder-scan.ts'
+import { credentialScanWorkingFiles } from '#worker/credentials/credential-stamp.ts'
 import {
 	findFetchBodiesMissingSecretResolution,
 	formatFetchBodySecretResolutionWarning,
@@ -1815,7 +1816,10 @@ export async function scanPublishedCredentialStampInIsolation(input: {
 	}
 	const runner = createIsolatedCheckPhaseRunner(env)
 	if (!runner) return null
-	const stagingKey = await runner.stage({ userId, sourceFiles })
+	const stagingKey = await runner.stage({
+		userId,
+		sourceFiles: await credentialScanWorkingFiles(sourceFiles),
+	})
 	try {
 		const scanner = isolatedCredentialTreeScanner({
 			runner,
@@ -1881,7 +1885,7 @@ async function runCredentialPatternCheck(input: {
 	}
 	const stagingKey = await runner.stage({
 		userId: input.userId,
-		sourceFiles: input.sourceFiles,
+		sourceFiles: await credentialScanWorkingFiles(input.sourceFiles),
 	})
 	// Only this cloud check fills and reads the cache, with results its own
 	// isolates produced. A module whose result is not held is walked again.

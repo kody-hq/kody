@@ -131,10 +131,8 @@ export function credentialScanSizeLimitMessage(input: {
 		`cost grows with the amount of code in them. ` +
 		`The limit is ${input.maxAstNodes.toLocaleString('en-US')} syntax ` +
 		`nodes across those modules. The heaviest it read before stopping are ` +
-		`${formatHintList(input.largest)}. Import less from the server entry ` +
-		'points, drop bundled dependencies the runtime does not need, or list ' +
-		'code the runtime never imports in a `.kodyignore` file next to ' +
-		'package.json, then run `kody dev check` again.'
+		`${formatHintList(input.largest)}. ` +
+		credentialScanShrinkAdvice
 	)
 }
 
@@ -216,8 +214,12 @@ const sourceTreeAdvice =
 	'their cost grows with that source even when the runtime code is small. ' +
 	'Move scripts, fixtures, generated or vendored code, and examples out of ' +
 	'the package source root or list them in a `.kodyignore` file next to ' +
-	'package.json (never README.md or AGENTS.md, which publish requires), ' +
+	'package.json (keep README.md, AGENTS.md, and the declared app assets), ' +
 	'then run `kody dev check` again.'
+
+const credentialScanShrinkAdvice =
+	'Keep the declared app assets in the published tree. Unreferenced static assets do not need credential scanning; assets imported as code still do. ' +
+	'Reduce the executable code the scan reads: remove unused bundled code and dependencies, then run `kody dev check` again.'
 
 /**
  * Isolate memory and CPU use is not exactly repeatable: garbage collection
@@ -238,6 +240,9 @@ export function repoCheckStepResourceLimitAdvice(
 	step: RepoCheckStep | null,
 	offloadedBuild = false,
 ) {
+	if (step === 'credentials') {
+		return repoCheckStepShrinkAdvice(step)
+	}
 	if (offloadedBuild) {
 		return `${offloadedPublishComputeAdvice} ${sourceTreeAdvice}`
 	}
@@ -257,13 +262,14 @@ function repoCheckStepShrinkAdvice(step: RepoCheckStep | null) {
 			)
 		case 'staging':
 		case 'source-walk':
-		case 'credentials':
 		case 'package-checks':
 		case 'lint':
 		case 'typecheck':
 		case 'app-profile-scan':
 		case 'app-profile-grants':
 			return sourceTreeAdvice
+		case 'credentials':
+			return `${offloadedPublishComputeAdvice} ${credentialScanShrinkAdvice}`
 		case 'bundle':
 		case 'rebuild':
 			return isolatedRunnerResourceLimitAdvice()

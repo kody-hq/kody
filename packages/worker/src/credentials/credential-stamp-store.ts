@@ -26,6 +26,7 @@ import {
 	isStoredCredentialStamp,
 	mergeCredentialStampIntoManifestFiles,
 	collectServerRuntimeModulePaths,
+	credentialScanWorkingFiles,
 	omitOversizedClientCredentialStampModules,
 	scanCredentialStamp,
 	type CredentialDepStamp,
@@ -61,7 +62,7 @@ async function loadDependencyStamps(input: {
 	const files =
 		input.dependencyNames == null
 			? omitOversizedClientCredentialStampModules(
-					input.files,
+					await credentialScanWorkingFiles(input.files),
 					await collectServerRuntimeModulePaths(input.files),
 				)
 			: typeof input.files['package.json'] === 'string'

@@ -829,6 +829,19 @@ test('check failure leaves D1 untouched', async () => {
 	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 })
 
+test('a stamp staging failure does not advertise the new commit', async () => {
+	setupPublish()
+	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
+	mockModule.runRepoChecks.mockResolvedValue(passingChecks)
+	mockModule.storePublishedCredentialStamp.mockRejectedValueOnce(
+		new Error('stamp staging failed'),
+	)
+
+	await expect(publish({ env: kvEnv })).rejects.toThrow('stamp staging failed')
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
+	expect(mockModule.refreshSavedPackageProjection).not.toHaveBeenCalled()
+})
+
 test('publishFromExternalRef fails when projection refresh fails after commit', async () => {
 	setupPublish()
 	mockModule.runRepoChecks.mockResolvedValue(passingChecks)

@@ -202,7 +202,14 @@ export async function finalizePublishedEntitySource(
 		})
 		if (!recorded) throw new PublishSupersededError()
 	}
+	let stamped = false
 	try {
+		if (wrotePublishedSnapshot && input.source.entity_kind === 'package') {
+			;({ stamped } = await work.storeCredentialStamp({
+				source: input.source,
+				publishedCommit: input.publishedCommit,
+			}))
+		}
 		const moved = await moveEntitySourcePublishedCommit(input.env.APP_DB, {
 			id: input.source.id,
 			userId: input.source.user_id,
@@ -270,19 +277,14 @@ export async function finalizePublishedEntitySource(
 	}
 	if (input.source.entity_kind !== 'package') return
 	// `published_commit` is already live here. Every later step (credential
-	// stamp, projection + job attribution) must be redone by a same-commit
+	// needs, projection + job attribution) must be redone by a same-commit
 	// retry when this isolate dies mid-way (Durable Object reset or CPU limit),
 	// so the checker version that marks the commit "done" is sealed last.
-	let stamped = false
 	if (wrotePublishedSnapshot) {
 		await work.storeCredentialNeeds({
 			source: input.source,
 			publishedCommit: input.publishedCommit,
 		})
-		;({ stamped } = await work.storeCredentialStamp({
-			source: input.source,
-			publishedCommit: input.publishedCommit,
-		}))
 	}
 	try {
 		await work.refreshProjection({

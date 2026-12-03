@@ -127,17 +127,28 @@ test.each([false, true])(
 			'package.json': JSON.stringify({
 				name: '@kody/demo',
 				exports: { '.': './index.ts' },
-				kody: { id: 'demo', description: 'Isolated stamp store test.' },
+				kody: {
+					id: 'demo',
+					description: 'Isolated stamp store test.',
+					app: { entry: './index.ts', assets: './assets' },
+				},
 			}),
 			'index.ts': [
 				"import { credential } from 'kody:runtime'",
 				"import { slot } from './names.ts'",
+				"import './assets/imported.js'",
 				'export default () => credential(slot)',
 			].join('\n'),
 			'names.ts': "export const slot = 'API_KEY'",
 			// Dependency pinning reads static imports even in files outside the
 			// credential module walk.
 			'extra.txt': "export { default } from 'kody:@kody/dep'",
+			'assets/unused.js':
+				"import { credential } from 'kody:runtime'; credential('UNUSED')",
+			'assets/imported.js':
+				"import { credential } from 'kody:runtime'; credential('IMPORTED')",
+			'assets/media.mp4': '\0'.repeat(5 * 1024 * 1024),
+			'data/media.mp4': 'import '.repeat(1024),
 			...Object.fromEntries(
 				Array.from({ length: 4 }, (_, i) => [
 					`generated-${i}.ts`,
@@ -153,6 +164,16 @@ test.each([false, true])(
 			APP_DB: {},
 			BUNDLE_ARTIFACTS_KV: {
 				put: async (key: string, value: string) => {
+					expect(Buffer.byteLength(value)).toBeLessThan(25 * 1024 * 1024)
+					expect(Object.keys(JSON.parse(value).sourceFiles)).not.toContain(
+						'assets/unused.js',
+					)
+					expect(Object.keys(JSON.parse(value).sourceFiles)).not.toContain(
+						'assets/media.mp4',
+					)
+					expect(Object.keys(JSON.parse(value).sourceFiles)).not.toContain(
+						'data/media.mp4',
+					)
 					staging.set(key, value)
 				},
 				delete: async (key: string) => {
@@ -198,7 +219,7 @@ test.each([false, true])(
 			await expect(result).rejects.toThrow('Stamp chunk failed')
 			expect(mockModule.writePublishedCredentialStamp).not.toHaveBeenCalled()
 		} else {
-			expect(inline?.stamp.keys).toEqual(['API_KEY'])
+			expect(inline?.stamp.keys).toEqual(['API_KEY', 'IMPORTED'])
 			await expect(result).resolves.toEqual(inline)
 			expect(mockModule.resolveSavedPackageImport).toHaveBeenCalledWith(
 				expect.objectContaining({

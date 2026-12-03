@@ -7,6 +7,7 @@
  */
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
+import { shouldStoreArtifactBlobAsLatin1 } from '#universal/package-file-media.ts'
 import {
 	type AstNode,
 	constantsWithoutShadows,
@@ -14,6 +15,7 @@ import {
 	shareModulePasses,
 	getNodeName,
 	isPackageAppAssetPath,
+	listScannableModulePaths,
 	parseModule,
 	readPackageAppAssetsDirectory,
 	readModuleParseError,
@@ -823,6 +825,16 @@ function nonLiteralFixMessage(kind: string) {
 export async function collectServerRuntimeModulePaths(
 	files: Record<string, string>,
 ): Promise<Set<string>> {
+	return new Set(
+		[...(await collectServerRuntimeSourcePaths(files))].filter((path) =>
+			scannableModuleFilePattern.test(path),
+		),
+	)
+}
+
+async function collectServerRuntimeSourcePaths(
+	files: Record<string, string>,
+): Promise<Set<string>> {
 	const manifestSource = files[packageManifestPath]
 	if (manifestSource == null) return new Set()
 	let manifest: AuthoredPackageJson
@@ -880,12 +892,48 @@ export async function collectServerRuntimeModulePaths(
 			rootPackage,
 			importNodesCache,
 		})) {
-			if (scannableModuleFilePattern.test(path)) {
-				serverReachable.add(path)
-			}
+			serverReachable.add(path)
 		}
 	}
 	return serverReachable
+}
+
+/**
+ * Keep the scanner's executable source, including assets reached by either
+ * runtime graph, but not files used only by the static asset server.
+ */
+export async function credentialScanWorkingFiles(
+	files: Record<string, string>,
+): Promise<Record<string, string>> {
+	const assetsDirectory = readPackageAppAssetsDirectory(
+		files[packageManifestPath],
+	)
+	const paths = Object.keys(files)
+	const hasAssets = paths.some((path) =>
+		isPackageAppAssetPath(path, assetsDirectory),
+	)
+	const runtime = hasAssets
+		? await collectServerRuntimeSourcePaths(files)
+		: new Set<string>()
+	if (hasAssets) {
+		for (const path of await listScannableModulePaths(files)) runtime.add(path)
+	}
+	const kept = paths.filter((path) => {
+		if (path === packageManifestPath) return true
+		if (runtime.has(path)) return true
+		if (isPackageAppAssetPath(path, assetsDirectory)) return false
+		// Dependency pinning also recognizes static imports in files whose
+		// extension is not JS or TS. Keep them and potential graph edges.
+		return (
+			scannableModuleFilePattern.test(path) ||
+			(!files[path]!.includes('\0') &&
+				!shouldStoreArtifactBlobAsLatin1(path) &&
+				/\b(?:import|export|require)\b/.test(files[path]!))
+		)
+	})
+	return kept.length === paths.length
+		? files
+		: Object.fromEntries(kept.map((path) => [path, files[path]!]))
 }
 
 const globalObjectNames = new Set(['globalThis', 'window', 'global', 'self'])
