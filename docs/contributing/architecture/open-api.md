@@ -229,14 +229,16 @@ module and does not silently hop to `kody.execute`. See
 - Package-graph uses the same static-import scanner and resolution policy as
   cloud ad hoc execute (imports resolve only in the caller's org). Prefer
   published `importable-module` artifacts; unpublished or missing artifacts
-  answer `400 package_import_unpublished`. Literal dynamic `import("kody:@…")`
-  answers `400 unsupported_dynamic_package_import`. Inline `code` is capped just
-  under the Open API JSON body limit (5 MiB) so the JSON wrapper still fits —
-  the same body ceiling as every other JSON Open API op (publish's 10 MiB
-  per-file limit is Artifacts git, not this route). Callers with larger modules
-  (or `kody dev` worker bundles that only need stamped deps) pass `imports`
-  alone; origin synthesizes a tiny entry from that list so the multi-megabyte
-  bundle never crosses the wire.
+  answer `400 package_import_unpublished`. A published bundle that imports a
+  relative file it does not contain answers `400 package_import_unresolved`
+  naming the import (publish now refuses such bundles). Literal dynamic
+  `import("kody:@…")` answers `400 unsupported_dynamic_package_import`. Inline
+  `code` is capped just under the Open API JSON body limit (5 MiB) so the JSON
+  wrapper still fits — the same body ceiling as every other JSON Open API op
+  (publish's 10 MiB per-file limit is Artifacts git, not this route). Callers
+  with larger modules (or `kody dev` worker bundles that only need stamped deps)
+  pass `imports` alone; origin synthesizes a tiny entry from that list so the
+  multi-megabyte bundle never crosses the wire.
 - Package-graph builds never run in the API isolate. Origin caches unsigned
   graphs by import identity and builds misses in a throwaway `RepoSession`
   isolate

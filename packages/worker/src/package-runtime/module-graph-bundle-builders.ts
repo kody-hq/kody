@@ -37,7 +37,10 @@ import {
 	createNodeModulesResolutionPlugin,
 } from './package-bundle-node-modules.ts'
 import { createPackageAppJsxBundleOptions } from './package-app-tsconfig.ts'
-import { createUnsupportedImportsPlugin } from './package-bundle-unsupported-imports.ts'
+import {
+	createUnresolvedRelativeImportsPlugin,
+	createUnsupportedImportsPlugin,
+} from './package-bundle-unsupported-imports.ts'
 import {
 	type BundledWasmModule,
 	bundledWasmModulePath,
@@ -236,6 +239,7 @@ async function createWorkerBundle(input: {
 				? [createAttachedModulesExternalsPlugin(input.attachedModulePaths)]
 				: []),
 			createNodeModulesResolutionPlugin(input.files),
+			createUnresolvedRelativeImportsPlugin(),
 		],
 	})
 	if (wasmModules.size === 0) return bundle
