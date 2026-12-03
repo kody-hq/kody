@@ -319,7 +319,7 @@ async function assertPreviewServesApp(input: {
 		code: 'app_check_build_error',
 		message: `kody dev could not build ${input.packageName}, so the preview at ${input.preview.url} serves its build-error page instead of the app. kody app check did not audit it.${detail}`,
 		where: buildError?.file
-			? join(input.packageRoot, buildError.file)
+			? resolve(input.packageRoot, buildError.file)
 			: input.packageRoot,
 		fix: `Fix the build error (open ${input.preview.url} or see the kody dev output for all of it), then run \`kody app check\` again.`,
 	})
@@ -390,47 +390,47 @@ async function startDevPreview(input: {
 		}
 		await stopChild(child)
 	}
-	const ready = new Promise<string>((resolveReady, reject) => {
-		const timer = setTimeout(() => {
-			reject(
-				previewFailedError(
-					`it was not ready after ${previewReadyTimeoutMs / 1000}s`,
-					stderrTail,
-				),
-			)
-		}, previewReadyTimeoutMs)
-		child.once('error', (error) => {
-			clearTimeout(timer)
-			reject(previewFailedError(error.message, stderrTail))
-		})
-		child.once('exit', (code) => {
-			clearTimeout(timer)
-			reject(
-				previewFailedError(`kody dev exited with code ${code}`, stderrTail),
-			)
-		})
-		const lines = createInterface({ input: child.stdout! })
-		lines.on('line', (line) => {
-			let event: DevEvent | { type: 'ready'; url: string }
-			try {
-				event = JSON.parse(line) as typeof event
-			} catch {
-				return
-			}
-			if (event.type === 'ready') {
+	const ready = new Promise<{ url: string; statusUrl: string }>(
+		(resolveReady, reject) => {
+			const timer = setTimeout(() => {
+				reject(
+					previewFailedError(
+						`it was not ready after ${previewReadyTimeoutMs / 1000}s`,
+						stderrTail,
+					),
+				)
+			}, previewReadyTimeoutMs)
+			child.once('error', (error) => {
 				clearTimeout(timer)
-				resolveReady(event.url)
-				return
-			}
-			const message = devEventServerError(event)
-			if (message) input.onServerError(message)
-		})
-	})
+				reject(previewFailedError(error.message, stderrTail))
+			})
+			child.once('exit', (code) => {
+				clearTimeout(timer)
+				reject(
+					previewFailedError(`kody dev exited with code ${code}`, stderrTail),
+				)
+			})
+			const lines = createInterface({ input: child.stdout! })
+			lines.on('line', (line) => {
+				let event: DevEvent | { type: 'ready'; url: string; statusUrl: string }
+				try {
+					event = JSON.parse(line) as typeof event
+				} catch {
+					return
+				}
+				if (event.type === 'ready') {
+					clearTimeout(timer)
+					resolveReady({ url: event.url, statusUrl: event.statusUrl })
+					return
+				}
+				const message = devEventServerError(event)
+				if (message) input.onServerError(message)
+			})
+		},
+	)
 	try {
-		const url = await ready
 		return {
-			url,
-			statusUrl: new URL(devStatusPath, url).href,
+			...(await ready),
 			collectServerErrors: async () => {},
 			close,
 		}
