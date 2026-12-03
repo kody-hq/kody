@@ -38,8 +38,6 @@ const entitlementCardIds = new Set(
 )
 
 const integrationAuthSlugPattern = /^[a-z0-9][a-z0-9_-]{0,63}$/
-const publishLockIdPattern =
-	/^publish-lock:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /**
  * Map a Waiting item id to a funnel card id. Secret names never pass through.
@@ -65,10 +63,6 @@ export function sanitizeWaitingCardId(cardId: string): string | null {
 		return integrationAuthSlugPattern.test(slug)
 			? `integration-auth:${slug}`
 			: 'integration-auth'
-	}
-	if (publishLockIdPattern.test(trimmed)) return trimmed
-	if (trimmed === 'publish-lock' || trimmed.startsWith('publish-lock:')) {
-		return 'publish-lock'
 	}
 	if (trimmed === 'publish-held' || trimmed.startsWith('publish-held:')) {
 		return 'publish-held'
