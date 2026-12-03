@@ -65,6 +65,7 @@ const iconNames = [
 	'clipboard',
 	'arrow-up-right',
 	'two-checkmarks',
+	'settings',
 ] as const
 
 export type IconName = (typeof iconNames)[number]

@@ -1416,4 +1416,22 @@ export const iconGlyphs = {
 			/>
 		</>
 	),
+	settings: () => (
+		<>
+			<circle
+				cx="12"
+				cy="12"
+				r="2.25"
+				stroke="currentColor"
+				strokeWidth="1.5"
+			/>
+			<path
+				stroke="currentColor"
+				strokeLinecap="round"
+				strokeLinejoin="round"
+				strokeWidth="1.5"
+				d="M10.75 4.75h2.5l.5 2.1 1.4.8 2.05-.65 1.25 2.15-1.55 1.5v1.7l1.55 1.5-1.25 2.15-2.05-.65-1.4.8-.5 2.1h-2.5l-.5-2.1-1.4-.8-2.05.65-1.25-2.15 1.55-1.5v-1.7l-1.55-1.5 1.25-2.15 2.05.65 1.4-.8.5-2.1Z"
+			/>
+		</>
+	),
 } as const satisfies Record<IconName, () => ReactNode>
