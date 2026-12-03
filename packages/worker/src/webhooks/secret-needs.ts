@@ -83,7 +83,7 @@ function lookupWebhookSecret(
 	return resolveCredential({
 		env,
 		orgId: endpoint.userId,
-		actor: options.mapped ? null : (input.actor ?? null),
+		actor: input.actor ?? null,
 		packageStamp: attestedPackageStamp(endpoint.packageId),
 		baseUrl: getAppBaseUrl({ env }),
 		credential: { use: 'webhook-secret', name: ref.key, ...options },

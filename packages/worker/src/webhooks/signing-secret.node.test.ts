@@ -9,6 +9,7 @@ import {
 	userWebhookHmacSecretContext,
 } from '#mcp/secrets/crypto.ts'
 import { upsertSecretBucket, upsertSecretEntry } from '#mcp/secrets/repo.ts'
+import * as authorization from '#worker/authorization/authorize.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import {
 	buildWriteCredentialMappingStatement,
@@ -462,6 +463,40 @@ test('mapped verification uses the selected Key and explicit none does not fall 
 		'webhook-secret-name-fallback',
 		expect.anything(),
 	)
+})
+
+test('mint does not copy a mapped Key when the actor is denied Use', async () => {
+	const { env, userId, record } = await seededEndpointEnv()
+	await runCredentialMappingWrite(
+		env.APP_DB,
+		buildWriteCredentialMappingStatement({
+			db: env.APP_DB,
+			orgId: userId,
+			packageId: record.packageId,
+			needKey: stripeVerification.secretName,
+			target: { target: 'org' },
+			updatedByUserId: 'user-1',
+			now: new Date().toISOString(),
+			credentialIds: ['cred-legacy-webhook-secret'],
+		}),
+	)
+	const denied = new Error('Use denied for mint actor')
+	const authorize = vi
+		.spyOn(authorization, 'authorize')
+		.mockRejectedValueOnce(denied)
+	try {
+		await expect(
+			resolveHmacCiphertextForMint({
+				env,
+				request: sessionRequestContext('user-1', 'ada'),
+				endpoint: record,
+				verification: stripeVerification,
+				existingHmacEncrypted: null,
+			}),
+		).rejects.toBe(denied)
+	} finally {
+		authorize.mockRestore()
+	}
 })
 
 test('signing-secret rotation: new secret verifies and an unrelated secret does not appear', async () => {
