@@ -943,6 +943,39 @@ function isEvalOrFunctionTarget(node: AstNode | null | undefined): boolean {
 const serverEvalTextFallbackPattern =
 	/\b(?:globalThis|window|global|self)\s*(?:\?\.)?\s*(?:\.\s*(?:eval|Function)\b|\[\s*['"](?:eval|Function)['"]\s*\])|\beval\s*\(|\b(?:new\s+)?Function\s*\(|\bimport\s*\(\s*[^'"`]/
 
+function isParenthesized(node: AstNode) {
+	return (
+		(node.extra as { parenthesized?: boolean } | undefined)?.parenthesized ===
+		true
+	)
+}
+
+// The fixed function body only returns the global object; no code comes from data.
+function isGlobalThisLookupCall(node: AstNode, parent: AstNode | undefined) {
+	const target = node.callee
+	const body = node.arguments?.[0]
+	return (
+		parent?.type === 'CallExpression' &&
+		parent.callee === node &&
+		parent.arguments?.length === 0 &&
+		parent.optional !== true &&
+		parent.typeParameters == null &&
+		parent.typeArguments == null &&
+		node.type === 'CallExpression' &&
+		node.optional !== true &&
+		node.typeParameters == null &&
+		node.typeArguments == null &&
+		!isParenthesized(node) &&
+		target?.type === 'Identifier' &&
+		target.name === 'Function' &&
+		!isParenthesized(target) &&
+		node.arguments?.length === 1 &&
+		(body?.type === 'Literal' || body?.type === 'StringLiteral') &&
+		body.value === 'return this' &&
+		!isParenthesized(body)
+	)
+}
+
 async function scanServerEvalFailures(
 	files: Record<string, string>,
 	serverPaths: ReadonlySet<string>,
@@ -956,19 +989,20 @@ async function scanServerEvalFailures(
 				failures.push({
 					code: 'server_eval',
 					path,
-					message: `${path}: server-runtime code looks like it uses eval, new Function, or a non-literal import(). Remove those from execute/export/handler/trigger and Worker app graphs (UI/client bundles may keep them). Shared modules follow the server rule.`,
+					message: `${path}: unparseable server-runtime code looks like it uses eval, Function, or import() with a non-literal specifier. The exact Function("return this")() lookup is allowed only in parseable code. Resolve computed imports in the build (use static imports or tree-shake the loader), or move the code into a kody.app.client entry not imported by the server.`,
 				})
 			}
 			return
 		}
 		let foundEval = false
-		walkAst(parsed, (node) => {
+		walkAst(parsed, (node, ancestors) => {
 			if (foundEval) return
 			if (
 				(node.type === 'CallExpression' ||
 					node.type === 'OptionalCallExpression' ||
 					node.type === 'NewExpression') &&
-				isEvalOrFunctionTarget(node.callee)
+				isEvalOrFunctionTarget(node.callee) &&
+				!isGlobalThisLookupCall(node, ancestors.at(-1))
 			) {
 				foundEval = true
 			}
@@ -981,7 +1015,7 @@ async function scanServerEvalFailures(
 			failures.push({
 				code: 'server_eval',
 				path,
-				message: `${path}: server-runtime code must not use eval, new Function (including globalThis/window aliases and Function("…")()), or import() with a non-literal specifier. Move that code into a kody.app.client (UI) entry, or rewrite it to static imports. Shared modules imported by server entries follow the server rule.`,
+				message: `${path}: server-runtime code must not use eval, new Function, Function(...) (except the exact Function("return this")() lookup), or import() with a non-literal specifier. Resolve computed imports in the build (use static imports or tree-shake the loader), or move the code into a kody.app.client entry not imported by the server.`,
 			})
 		}
 	}

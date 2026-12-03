@@ -618,8 +618,11 @@ export async function scanPlannedCredentialStamp(input: {
 
 /**
  * Credential stamp publish gate: fail closed on non-literal / unstampable
- * credential patterns and on eval / new Function / non-literal import() in
- * server-runtime entry graphs. Auto-writes missing `kody.credentials` keys
+ * credential patterns and on eval, Function (except the exact
+ * `Function("return this")()` lookup), and non-literal import() in server-runtime
+ * entry graphs. Resolve computed imports statically in the build, tree-shake
+ * their loader, or move it to a `kody.app.client` entry not imported by the
+ * server. Auto-writes missing `kody.credentials` keys
  * from the stamp and fails when any stamped key lacks a description.
  */
 export async function buildCredentialPatternCheck(
