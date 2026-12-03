@@ -565,6 +565,8 @@ async function redirectRetiredPackageAppSlug(input: {
 
 type PackageAppAdmissionRead = ReturnType<typeof createPackageAppAdmissionRead>
 
+const packageAppAdmissionAttempts = 2
+
 function createPackageAppAdmissionRead(input: {
 	env: Env
 	packagePath: PackageAppPath
@@ -573,6 +575,7 @@ function createPackageAppAdmissionRead(input: {
 	let pending:
 		| { revision: number; result: ReturnType<typeof readPackageAppAdmission> }
 		| undefined
+	let attempts = 0
 	return {
 		boundPackageId: input.boundPackageId,
 		current: () => pending,
@@ -580,6 +583,8 @@ function createPackageAppAdmissionRead(input: {
 			for (;;) {
 				const revision = approvedCommitRevision()
 				if (pending?.revision !== revision) {
+					if (attempts >= packageAppAdmissionAttempts) return null
+					attempts++
 					// Attribute the shared D1 miss here; individual phase timings also include any wait on it.
 					pending = {
 						revision,
@@ -1256,7 +1261,7 @@ async function serveInternetVisiblePackageApp(input: {
 		: undefined
 	const { approvedPublishedCommit, resolvedManifestSource } =
 		await pushServerTiming(input.serverTiming, 'approvedCommit', async () => {
-			for (;;) {
+			for (let attempt = 0; attempt < packageAppAdmissionAttempts; attempt++) {
 				const revision = approvedCommitRevision()
 				if (!admission || !readAdmissionForPackage) {
 					const approvedPublishedCommit =
@@ -1307,6 +1312,7 @@ async function serveInternetVisiblePackageApp(input: {
 					resolvedManifestSource: cachedSource || undefined,
 				}
 			}
+			return { approvedPublishedCommit: null }
 		})
 	if (!approvedPublishedCommit) return null
 	// Only an app that will actually serve pays the identity lookup.

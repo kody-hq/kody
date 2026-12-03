@@ -1830,14 +1830,12 @@ async function seedAdmissionRefreshFixture() {
 	}
 }
 
-test('an admission snapshot read before approval invalidation cannot restore the revoked approval', async () => {
-	const { db, publicApp, invalidate, asset, wildcard } =
-		await seedAdmissionRefreshFixture()
-	const mutableEnv = env as unknown as { APP_DB: D1Database }
+function interceptAdmission(
+	db: D1Database,
+	afterRead: () => Promise<void> | void,
+) {
 	const wrapped = createCountingD1(db)
-	const prepare = db.prepare.bind(db)
-	let invalidated = false
-	mutableEnv.APP_DB = {
+	return {
 		batch: wrapped.db.batch,
 		exec: wrapped.db.exec,
 		withSession: wrapped.db.withSession,
@@ -1853,15 +1851,7 @@ test('an admission snapshot read before approval invalidation cannot restore the
 						...bound,
 						async first() {
 							const row = await bound.first()
-							if (!invalidated) {
-								invalidated = true
-								await prepare(
-									'DELETE FROM package_capability_approvals WHERE package_id = ?',
-								)
-									.bind(publicApp.id)
-									.run()
-								invalidateApprovedCommit(publicApp.id)
-							}
+							await afterRead()
 							return row
 						},
 					}
@@ -1869,10 +1859,49 @@ test('an admission snapshot read before approval invalidation cannot restore the
 			} as D1PreparedStatement
 		},
 	}
+}
+
+test('an admission snapshot read before approval invalidation cannot restore the revoked approval', async () => {
+	const { db, publicApp, invalidate, asset, wildcard } =
+		await seedAdmissionRefreshFixture()
+	const mutableEnv = env as unknown as { APP_DB: D1Database }
+	const prepare = db.prepare.bind(db)
+	let invalidated = false
+	mutableEnv.APP_DB = interceptAdmission(db, async () => {
+		if (!invalidated) {
+			invalidated = true
+			await prepare(
+				'DELETE FROM package_capability_approvals WHERE package_id = ?',
+			)
+				.bind(publicApp.id)
+				.run()
+			invalidateApprovedCommit(publicApp.id)
+		}
+	})
 	try {
 		expect((await workerFetch(wildcard + asset)).status).toBe(403)
 		expect(invalidated).toBe(true)
 		expect((await workerFetch(wildcard + asset)).status).toBe(403)
+	} finally {
+		mutableEnv.APP_DB = db
+		invalidate()
+	}
+})
+
+test('anonymous admission gives up without a cached denial during continual invalidation', async () => {
+	const { db, publicApp, invalidate, asset, wildcard } =
+		await seedAdmissionRefreshFixture()
+	const mutableEnv = env as unknown as { APP_DB: D1Database }
+	let reads = 0
+	mutableEnv.APP_DB = interceptAdmission(db, () => {
+		reads++
+		invalidateApprovedCommit('unrelated-package')
+	})
+	try {
+		const response = await workerFetch(wildcard + asset)
+		expect(response.status).toBe(403)
+		expect(reads).toBe(2)
+		expect(approvedCommitCache.get(publicApp.id)).toBeNull()
 	} finally {
 		mutableEnv.APP_DB = db
 		invalidate()
