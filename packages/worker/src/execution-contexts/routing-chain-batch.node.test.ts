@@ -287,6 +287,7 @@ test('a chain of three contexts costs the same D1 round trips and statements as 
 function routeWithSessions(
 	env: Env,
 	dispatch: (ecid: string) => Promise<{ outcome: string }>,
+	routing?: Pick<Parameters<typeof routeExecute>[0], 'args' | 'publishBuild'>,
 ) {
 	const sessions = {
 		idFromName: (ecid: string) => ecid,
@@ -305,13 +306,48 @@ function routeWithSessions(
 		args: {},
 		runId: 'run_1',
 		runRecord: null,
-		code: 'export default async () => 1',
+		code: routing?.publishBuild ? null : 'export default async () => 1',
 		params: {},
 		credentials: null,
 		apiUrl: 'https://kody.test',
 		waitMs: 0,
+		...routing,
 	})
 }
+
+test('an old publish daemon is skipped on a chain and refused when pinned', async () => {
+	const { sqlite, env } = setup()
+	insertContext(sqlite, { id: 'ec_old' })
+	sqlite
+		.prepare('UPDATE execution_contexts SET capabilities_json = ? WHERE id = ?')
+		.run(JSON.stringify({ features: ['publish-build'] }), 'ec_old')
+	setChain(sqlite, operator, ['ec_old', null])
+	const dispatch = vi.fn(async () => ({ outcome: 'offline' }))
+	const loadSource = vi.fn(async () => {
+		throw new Error('old contexts must not load the plan')
+	})
+	const publishBuild = {
+		loadSource,
+		limits: { timeoutMs: 60_000, memoryMb: 512 },
+	}
+
+	await expect(
+		routeWithSessions(env, dispatch, { args: {}, publishBuild }),
+	).resolves.toMatchObject({
+		kind: 'cloud',
+		metadata: {
+			attempts: [{ name: 'ec_old', reason: 'publish_build_unsupported' }],
+		},
+	})
+	await expect(
+		routeWithSessions(env, dispatch, {
+			args: { context: 'ec_old' },
+			publishBuild,
+		}),
+	).rejects.toThrow(/update the Kody CLI on this context/)
+	expect(dispatch).not.toHaveBeenCalled()
+	expect(loadSource).not.toHaveBeenCalled()
+})
 
 test('contexts that answer offline at once share one chain load (Sentry KODY-J2)', async () => {
 	const { sqlite, counting, env } = setup()

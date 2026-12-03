@@ -1,5 +1,8 @@
 import { expect, test } from 'vitest'
-import { ecpDefaultGrant } from '@kody-internal/shared/execution-context-protocol/index.ts'
+import {
+	ecpDefaultGrant,
+	ecpPublishBuildFeature,
+} from '@kody-internal/shared/execution-context-protocol/index.ts'
 import {
 	backgroundExecutorTimeoutMs,
 	defaultExecutorTimeoutMs,
@@ -585,10 +588,13 @@ export default async function main(params) {
 	expect(text).toContain('kody daemon update')
 })
 
-test('publish builds skip a context whose daemon did not report git, and say how to fix it', () => {
+test('publish builds require the server-plan capability and say how to upgrade', () => {
 	expect(publishBuildSupported({})).toBe(false)
 	expect(publishBuildSupported({ features: ['typescript-source'] })).toBe(false)
-	expect(publishBuildSupported({ features: ['publish-build'] })).toBe(true)
+	expect(publishBuildSupported({ features: ['publish-build'] })).toBe(false)
+	expect(publishBuildSupported({ features: [ecpPublishBuildFeature] })).toBe(
+		true,
+	)
 	const text = describeAttempts([
 		{
 			target: 'ec_nas',
@@ -599,6 +605,11 @@ test('publish builds skip a context whose daemon did not report git, and say how
 	])
 	expect(text).toContain('family-vault')
 	expect(text).toContain('git')
+	expect(text).toContain('update the Kody CLI on this context')
+	expect(text).toContain('For a released install, run `kody daemon update`')
+	expect(text).toContain(
+		'For a source or branch install, update the checkout, rebuild the CLI, and restart the daemon from that build',
+	)
 	expect(text).toContain('--context cloud')
 })
 

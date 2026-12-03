@@ -1,6 +1,7 @@
 import { executeModuleTarget } from '@kody-internal/shared/execute-module.ts'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { normalizePackageWorkspacePath } from '#worker/package-registry/manifest.ts'
+import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import {
 	createPublishedPackageCacheKey,
 	createPublishedPackagePromiseCache,
@@ -320,6 +321,7 @@ export async function buildKodyModuleBundle(input: {
 	userId: string
 	sourceFiles: Record<string, string>
 	entryPoint: string
+	rootManifest?: AuthoredPackageJson
 	// Saved-package UUID when the root source is a saved package's own module;
 	// stamps root modules with package provenance (see RewriteState).
 	rootPackageId?: string | null
@@ -349,6 +351,7 @@ export async function buildKodyModuleBundle(input: {
 		sourceFiles: input.sourceFiles,
 		entryPoint: input.entryPoint,
 		rootPackageId: input.rootPackageId,
+		rootManifest: input.rootManifest,
 		prepareCache: input.prepareCache,
 		linkKodyPackageImports: input.linkKodyPackageImports,
 	})
@@ -470,6 +473,7 @@ export async function buildKodyImportableModuleBundle(input: {
 	userId: string
 	sourceFiles: Record<string, string>
 	entryPoint: string
+	rootManifest?: AuthoredPackageJson
 	// Saved-package UUID when the root source is a saved package's own module;
 	// stamps root modules with package provenance (see RewriteState).
 	rootPackageId?: string | null
@@ -491,6 +495,7 @@ export async function buildKodyImportableModuleBundle(input: {
 		sourceFiles: input.sourceFiles,
 		entryPoint: input.entryPoint,
 		rootPackageId: input.rootPackageId,
+		rootManifest: input.rootManifest,
 		prepareCache: input.prepareCache,
 		linkKodyPackageImports: input.linkKodyPackageImports,
 	})
@@ -545,6 +550,7 @@ export async function buildKodyAppBundle(input: {
 	userId: string
 	sourceFiles: Record<string, string>
 	entryPoint: string
+	rootManifest?: AuthoredPackageJson
 	// Saved-package UUID when the root source is a saved package's own module;
 	// stamps root modules with package provenance (see RewriteState).
 	rootPackageId?: string | null
@@ -564,6 +570,7 @@ export async function buildKodyAppBundle(input: {
 			sourceFiles: input.sourceFiles,
 			entryPoint: input.entryPoint,
 			rootPackageId: input.rootPackageId,
+			rootManifest: input.rootManifest,
 			prepareCache: input.prepareCache,
 			linkKodyPackageImports: input.linkKodyPackageImports,
 		})

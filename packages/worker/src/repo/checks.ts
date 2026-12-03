@@ -1,6 +1,7 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import type { PublishBuildTypecheckTarget } from '@kody-internal/shared/execution-context-protocol/frames.ts'
 import {
 	findPackageWasmExternalProblems,
 	findPackageWasmProvenanceProblems,
@@ -795,11 +796,7 @@ export type PackageBundleTarget = {
  * `module` entrypoints are `package.json#exports` modules, which may expose
  * only named exports.
  */
-export type PackageTypecheckTarget = {
-	path: string
-	kind: 'callable' | 'module'
-	emittedEventTopics: Array<string>
-}
+export type PackageTypecheckTarget = PublishBuildTypecheckTarget
 
 function buildBundleTargetKey(target: PackageBundleTarget) {
 	return `${target.path}:${target.bundleKind}`
@@ -848,7 +845,7 @@ function collectPackageBundleTargets(manifest: AuthoredPackageJson) {
 	return Array.from(targets.values()).sort(compareBundleTargets)
 }
 
-function collectPackageTypecheckTargets(manifest: AuthoredPackageJson) {
+export function collectPackageTypecheckTargets(manifest: AuthoredPackageJson) {
 	const targets = new Map<string, PackageTypecheckTarget>()
 	const emittedEventTopics = Object.keys(manifest.kody.emits ?? {})
 	const remember = (path: string, kind: PackageTypecheckTarget['kind']) => {
@@ -1097,8 +1094,9 @@ function isUnavailablePackageTypesDiagnostic(diagnostic: TypecheckDiagnostic) {
 async function collectReachableTypecheckSourceFiles(input: {
 	sourceFiles: Record<string, string>
 	targets: Array<PackageTypecheckTarget>
+	rootManifest?: AuthoredPackageJson
 }) {
-	const rootPackage = readRootPackage(input.sourceFiles)
+	const rootPackage = readRootPackage(input.sourceFiles, input.rootManifest)
 	const paths = new Set<string>()
 	const importNodesCache: ModuleImportNodesCache = new Map()
 	for (const target of input.targets) {
@@ -1430,19 +1428,20 @@ async function buildLintCheck(sourceFiles: Record<string, string>): Promise<{
  */
 export async function runPackageTypecheckForSourceTree(input: {
 	sourceFiles: Record<string, string>
-	manifest: AuthoredPackageJson
+	targets: Array<PackageTypecheckTarget>
+	rootManifest?: AuthoredPackageJson
 }) {
-	const packageTypecheckTargets = collectPackageTypecheckTargets(input.manifest)
 	const targets =
 		input.sourceFiles[repoChecksSyntheticTsconfigPath] == null
-			? packageTypecheckTargets.filter((target) => target.kind === 'callable')
-			: packageTypecheckTargets
+			? input.targets.filter((target) => target.kind === 'callable')
+			: input.targets
 	if (targets.length === 0) {
 		return { ok: true, message: 'No typecheck targets.' }
 	}
 	return await runPackageTypecheckLanguageService({
 		sourceFiles: input.sourceFiles,
 		targets,
+		rootManifest: input.rootManifest,
 	})
 }
 
@@ -1454,6 +1453,7 @@ export async function runPackageTypecheckForSourceTree(input: {
 export async function runPackageTypecheckLanguageService(input: {
 	sourceFiles: Record<string, string>
 	targets: Array<PackageTypecheckTarget>
+	rootManifest?: AuthoredPackageJson
 }): Promise<{ ok: boolean; message: string }> {
 	const { createFileSystemSnapshot } = await loadWorkerBundlerSnapshotTools()
 	const snapshot = await createFileSystemSnapshot(
@@ -1491,6 +1491,7 @@ export async function runPackageTypecheckLanguageService(input: {
 				: await collectReachableTypecheckSourceFiles({
 						sourceFiles: input.sourceFiles,
 						targets: input.targets,
+						rootManifest: input.rootManifest,
 					})
 		const diagnostics = getPackageTypecheckDiagnostics({
 			targets: input.targets,

@@ -283,6 +283,21 @@ export function publishRouteDeps(input: {
 }): PublishRouteDeps {
 	const db = input.env.APP_DB
 	const orgId = input.request.org.id
+	let manifestBytes: Promise<Uint8Array | null> | undefined
+	const readManifest = () =>
+		(manifestBytes ??= withDeadline(
+			{
+				label: 'artifacts.read_publish_manifest',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				readArtifactFileAtCommit({
+					env: input.env,
+					repoId: input.source.repo_id,
+					commit: input.commit,
+					filePath: input.source.manifest_path,
+				}),
+		))
 	return {
 		flagsEnabled: async () => {
 			const [contexts, offload] = await Promise.all([
@@ -298,19 +313,7 @@ export function publishRouteDeps(input: {
 			return contexts && offload
 		},
 		readBoundContext: async () => {
-			const bytes = await withDeadline(
-				{
-					label: 'artifacts.read_publish_binding',
-					timeoutMs: outboundTimeoutMs.durableObject,
-				},
-				() =>
-					readArtifactFileAtCommit({
-						env: input.env,
-						repoId: input.source.repo_id,
-						commit: input.commit,
-						filePath: input.source.manifest_path,
-					}),
-			)
+			const bytes = await readManifest()
 			return parsePublishBinding(bytes ? new TextDecoder().decode(bytes) : null)
 		},
 		chainMayUseContexts: async () => {
@@ -351,6 +354,7 @@ export function publishRouteDeps(input: {
 				commit: input.commit,
 				sourceRoot: input.source.source_root,
 				manifestPath: input.source.manifest_path,
+				readManifest,
 				context,
 				fallbackToCloud,
 			})

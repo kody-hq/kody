@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { collectCliBundleInputs } from './cli-bundle-inputs.ts'
 import { waitForNpmPackage } from './npm-release-readiness.ts'
 import {
 	cliBaselineTag,
@@ -73,7 +74,10 @@ function npmHasVersion(name: string, version: string): boolean {
 	}
 }
 
-function commitTouchesPublishedCli(sha: string): boolean {
+function commitTouchesPublishedCli(
+	sha: string,
+	bundleInputs: ReadonlySet<string>,
+): boolean {
 	const diff = git([
 		'diff-tree',
 		'--no-commit-id',
@@ -81,13 +85,10 @@ function commitTouchesPublishedCli(sha: string): boolean {
 		'-z',
 		'-r',
 		sha,
-		'--',
-		'packages/cli',
-		'packages/dev-runtime',
 	])
 	return diff
 		.split('\0')
-		.some((path) => path.length > 0 && cliPathAffectsPublishedPackage(path))
+		.some((path) => cliPathAffectsPublishedPackage(path, bundleInputs))
 }
 
 function generatedClientChanged(from: string): boolean {
@@ -106,7 +107,10 @@ function generatedClientChanged(from: string): boolean {
 	}
 }
 
-function commitsSince(from: string): Array<ReleaseCommit> {
+function commitsSince(
+	from: string,
+	bundleInputs: ReadonlySet<string>,
+): Array<ReleaseCommit> {
 	const raw = git(['log', `${from}..HEAD`, '--format=%H%x1f%s%x1f%b%x1e'])
 	if (!raw) return []
 	const commits: Array<ReleaseCommit> = []
@@ -118,7 +122,7 @@ function commitsSince(from: string): Array<ReleaseCommit> {
 		commits.push({
 			subject,
 			body,
-			touchesCli: commitTouchesPublishedCli(sha),
+			touchesCli: commitTouchesPublishedCli(sha, bundleInputs),
 			touchesClientInputs:
 				commitTouches(sha, 'packages/worker/src/open-api') ||
 				commitTouches(sha, 'packages/shared') ||
@@ -211,7 +215,7 @@ const base = pickReleaseBase({
 const plan = planCliRelease({
 	currentVersion: base.version,
 	generatedClientChanged: generatedClientChanged(base.ref),
-	commits: commitsSince(base.ref),
+	commits: commitsSince(base.ref, await collectCliBundleInputs()),
 })
 
 if (!plan) {

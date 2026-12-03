@@ -1,5 +1,12 @@
 import { loadModuleSourceParser } from '#worker/module-source.ts'
-import { expect, test } from 'vitest'
+import { expect, expectTypeOf, test } from 'vitest'
+import {
+	type WebhookSignedPayload,
+	webhookSignedPayloadValues,
+} from '@kody-internal/shared/webhook-signed-payload.ts'
+import type { PackageWebhookListItem } from '#universal/loader-data.ts'
+import type { WebhookVerificationConfig } from '#worker/webhooks/types.ts'
+import { webhookVerificationPublicSchema } from '#worker/mcp/capabilities/webhooks/shared.ts'
 import {
 	buildPackageSearchProjection,
 	getPackageAppAssetsDeclaration,
@@ -15,9 +22,31 @@ import {
 	assertKodyDescriptionLength,
 	KODY_DESCRIPTION_MAX_LENGTH,
 	packageWebhookDefinitionSchema,
+	packageWebhookHmacVerificationSchema,
 } from './types.ts'
 
 const parser = await loadModuleSourceParser()
+
+test('manifest and public webhook verification share the signed payload enum and types', () => {
+	const authored =
+		packageWebhookHmacVerificationSchema.shape.signedPayload.unwrap()
+	const publicOutput = webhookVerificationPublicSchema
+		.unwrap()
+		.options[0].shape.signedPayload.unwrap()
+	expect(authored.options).toEqual(webhookSignedPayloadValues)
+	expect(publicOutput).toBe(authored)
+
+	type LoaderHmac = Extract<
+		PackageWebhookListItem['verification'],
+		{ type: 'hmac-sha1' | 'hmac-sha256' }
+	>
+	expectTypeOf<LoaderHmac['signedPayload']>().toEqualTypeOf<
+		WebhookSignedPayload | undefined
+	>()
+	expectTypeOf<WebhookVerificationConfig['signedPayload']>().toEqualTypeOf<
+		WebhookSignedPayload | undefined
+	>()
+})
 
 test('Standard Webhooks requires all replay headers and the fixed symmetric scheme', () => {
 	const webhook = {

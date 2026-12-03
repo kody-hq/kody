@@ -3,6 +3,7 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { sha256Hex } from './module-hashes.ts'
 import { publishOffloadLimits } from './policy.ts'
+import { publishBuilderVersion } from './types.ts'
 
 const row = {
 	id: 'pb_0123456789abcdef01234567',
@@ -192,7 +193,7 @@ test('a bad or expired ticket is refused', async () => {
 test('sealing names missing chunks, then seals once they are uploaded', async () => {
 	const sha = await sha256Hex(chunk)
 	const document = JSON.stringify({
-		builderVersion: 2,
+		builderVersion: publishBuilderVersion,
 		commit: row.commit_sha,
 		files: [],
 		targets: [
@@ -239,7 +240,7 @@ test('a document for another commit cannot be sealed', async () => {
 			'POST',
 			'/v1/publish-builds/pb_0123456789abcdef01234567/seal',
 			JSON.stringify({
-				builderVersion: 2,
+				builderVersion: publishBuilderVersion,
 				commit: 'b'.repeat(40),
 				files: [],
 				targets: [],
@@ -249,6 +250,22 @@ test('a document for another commit cannot be sealed', async () => {
 })
 
 const sealPath = '/v1/publish-builds/pb_0123456789abcdef01234567/seal'
+
+test('a version 2 build cannot be sealed on the new server', async () => {
+	await expect(
+		call(
+			'POST',
+			sealPath,
+			JSON.stringify({
+				builderVersion: 2,
+				commit: row.commit_sha,
+				files: [],
+				targets: [],
+			}),
+		),
+	).rejects.toThrow(/update the Kody CLI/)
+	expect(sealed).not.toHaveBeenCalled()
+})
 
 test('an oversized chunk is refused without waiting for the rest of the body', async () => {
 	const sha = '0'.repeat(64)
@@ -300,7 +317,7 @@ test('a seal document whose targets have no module chunk lists is a 400, not an 
 			'POST',
 			sealPath,
 			JSON.stringify({
-				builderVersion: 2,
+				builderVersion: publishBuilderVersion,
 				commit: row.commit_sha,
 				files: [],
 				targets: [{ kind: 'module', modules: { 'index.js': {} } }],
@@ -323,7 +340,7 @@ test('a seal that loses the race to another request is a 409, not a success', as
 			'POST',
 			sealPath,
 			JSON.stringify({
-				builderVersion: 2,
+				builderVersion: publishBuilderVersion,
 				commit: row.commit_sha,
 				files: [],
 				targets: [],
@@ -398,7 +415,7 @@ async function moduleTarget(
 
 function sealBody(targets: Array<unknown>, files: Array<unknown> = []) {
 	return JSON.stringify({
-		builderVersion: 2,
+		builderVersion: publishBuilderVersion,
 		commit: row.commit_sha,
 		files,
 		targets,
