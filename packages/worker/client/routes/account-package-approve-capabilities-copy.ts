@@ -232,7 +232,9 @@ function sentence(text: string) {
 }
 
 /**
- * Title and introduction for the approvals on this page.
+ * Title and introduction for the approvals on this page. Leave internet
+ * visibility out of credential-only reviews; a folded `went_public` request
+ * reads as the capability-set approval for internet-visible serving.
  */
 export function approveCapabilitiesPageCopy(
 	payload: AccountPackageApproveCapabilitiesLoaderData,

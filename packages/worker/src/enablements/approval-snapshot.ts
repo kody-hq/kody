@@ -41,7 +41,11 @@ export type EnablementApprovalSnapshot = {
 	v: 1
 	/** Package requirements pinned at approval. */
 	package: ApprovalPackage
-	/** URL, destinations, and sender refresh on disable; picks update on approval or mapping writes. */
+	/**
+	 * Refresh URL, destinations, and sender on disable to reflect changes that
+	 * were allowed while live. Credential picks depend on the caller's Use
+	 * access, so keep them as approved or updated by a mapping write.
+	 */
 	live: ApprovalLive
 }
 

@@ -1,7 +1,8 @@
 /**
  * Analytics Engine telemetry for requests that use D1 replica reads.
- * {@link buildD1ReplicaReadDataPoint} defines the point layout, and the query
- * builders aggregate it for the `d1_replica_read_alert` lane.
+ * `renderWithReplicaReads` writes one point per request that read a replica
+ * so the `d1_replica_read_alert` lane can compute a retry rate.
+ * See {@link buildD1ReplicaReadDataPoint} for the point layout.
  */
 
 export type D1ReplicaRetryReason = 'write' | 'read_failed'

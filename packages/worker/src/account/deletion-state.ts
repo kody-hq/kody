@@ -754,6 +754,8 @@ export async function withAccountWriteLease<T>(input: {
 
 /**
  * Reuse one account write lease across an execution-context run's write hops.
+ * Each hop extends the lease with one UserMeter call rather than acquiring
+ * and releasing its own; run access checks the D1 deletion gate separately.
  * If the meter refuses it, use the normal {@link withAccountWriteLease} gate.
  * See {@link endRunAccountWriteLease} for how the shared lease drains.
  */

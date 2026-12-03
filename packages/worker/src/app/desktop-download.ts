@@ -5,8 +5,11 @@
  * unlisted page that recommends a build. With valid platform and architecture
  * overrides, it redirects to a tag-specific installer; if the tag lookup fails
  * or `page=1` is set, it redirects to the latest release page instead.
- * The GitHub release redirect provides the version. Installer names follow
- * the platform naming convention, without an asset-list lookup.
+ * The latest tag comes from the releases page redirect rather than the GitHub
+ * REST API, whose unauthenticated limit of 60 requests an hour per IP is
+ * exhausted on shared Worker egress. The release publisher keeps the release
+ * in draft until every platform and architecture has its installer, so the
+ * tag and the platform naming convention are enough to build the asset URL.
  */
 
 export const desktopReleasesLatestUrl =
@@ -29,8 +32,8 @@ export type DesktopInstallerAsset = {
 }
 
 /**
- * Pin the redirect to the release that supplied the installer version rather
- * than resolving it against whichever release is latest when followed.
+ * Tag-specific asset URLs stay valid after a newer release becomes latest, so
+ * a cached `/download` Location cannot 404 when the feed moves forward.
  */
 export function desktopAssetDownloadUrl(asset: DesktopInstallerAsset): string {
 	return `${desktopReleaseDownloadBase}/v${asset.version}/${asset.assetName}`
@@ -80,8 +83,9 @@ export function desktopArchFromClientHints(values: {
 }
 
 /**
- * The generic "Intel Mac OS X" User-Agent text is not an architecture hint.
- * Default to Apple Silicon on Mac and x64 elsewhere.
+ * Mac browsers report "Intel Mac OS X" even on Apple Silicon. Macs have
+ * shipped with Apple Silicon since 2020, so an unhinted Mac gets arm64 with
+ * an Intel link beside it. Other platforms default to x64.
  */
 export function defaultDesktopArch(platform: DesktopPlatform): DesktopArch {
 	return platform === 'mac' ? 'arm64' : 'x64'
@@ -232,6 +236,6 @@ function detectArch(userAgent: string | null | undefined): DesktopArch | null {
 		/\bx64\b/.test(ua)
 	)
 		return 'x64'
-	// The generic "Intel Mac OS X" text is not a reliable architecture token.
+	// "Intel Mac OS X" is frozen in Mac browser UAs, so it is not a token.
 	return null
 }
