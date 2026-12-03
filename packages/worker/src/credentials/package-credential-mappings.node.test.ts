@@ -210,6 +210,79 @@ test('publisher needs offer and auto-resolve only org credentials', async () => 
 	})
 })
 
+test('webhook settings and approval accept only local non-vault signing Keys', async () => {
+	const t = await setup()
+	const { manifest } = await mocks.loadPackageManifestBySourceId()
+	manifest.kody.webhooks[0].verification = {
+		type: 'hmac-sha256',
+		header: 'x-signature',
+		encoding: 'hex',
+		secretName: 'mail',
+	}
+	const local = await t.storeKey('local-key', 'resend')
+	const vault = await t.storeKey('vault-key', 'resend')
+	await t.db
+		.prepare('UPDATE secret_entries SET config_json = ? WHERE id = ?')
+		.bind(
+			JSON.stringify({
+				kind: 'vault-item',
+				bindingId: 'binding',
+				providerId: 'vault',
+				encryptedRef: 'cipher',
+			}),
+			vault,
+		)
+		.run()
+	const personalOwner = await loadPersonalOrgIdForPerson(
+		t.db,
+		t.people.bea.personId,
+	)
+	await saveSecret({
+		env: t.env,
+		userId: personalOwner,
+		scope: 'user',
+		name: 'personal-key',
+		value: 'v',
+		audit: null,
+	})
+	const personal = await t.db
+		.prepare(`SELECT id FROM secret_entries WHERE name = 'personal-key'`)
+		.first<{ id: string }>()
+	await t.db
+		.prepare(
+			'INSERT INTO credential_org_grants (credential_id, user_id, org_id, created_at) VALUES (?, ?, ?, ?)',
+		)
+		.bind(personal!.id, t.people.bea.personId, t.acmeId, now)
+		.run()
+	const scope = await t.scopeFor('bea', 'owner')
+	expect(scope.usable.map(({ id }) => id)).toEqual(
+		expect.arrayContaining([local, vault, personal!.id]),
+	)
+	const view = await buildPackageCredentialsView(scope)
+	expect(
+		view.needs.find(({ key }) => key === 'mail')?.options.map(({ id }) => id),
+	).toEqual([local])
+	for (const id of [personal!.id, vault]) {
+		expect(
+			await resolveMappingChanges(scope, [
+				{ target: orgDefault, needKey: 'mail', credentials: [{ id }] },
+			]),
+		).toMatchObject([
+			{
+				error: {
+					code: 'not_allowed',
+					message: expect.stringContaining('stored Key in the webhook'),
+				},
+			},
+		])
+	}
+	await expect(
+		t.apply('bea', 'owner', [
+			{ target: orgDefault, needKey: 'mail', credentials: [{ id: local }] },
+		]),
+	).resolves.toMatchObject([{ error: null }])
+})
+
 test('publisher needs allow clearing grandfathered personal and trigger mappings but refuse sets', async () => {
 	const t = await setup()
 	const credentialId = await t.storeKey('resend-prod', 'resend')

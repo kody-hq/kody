@@ -8,6 +8,7 @@ import {
 	mappedCredentialFitsNeed,
 } from '#worker/credentials/credential-need-fit.ts'
 import { webhookCredentialNeedRefs } from '#worker/credentials/credential-needs.ts'
+import { findMappedWebhookSecret } from '#worker/credentials/webhook-secret-lookup.ts'
 import { loadEnablementRunIdentity } from '#worker/enablements/run-gate.ts'
 import type { EnablementRecord } from '#worker/enablements/types.ts'
 import { webhookOwnerScanConcurrency } from './delivery-outcomes.ts'
@@ -107,16 +108,24 @@ export async function backfillWebhookSecretNeeds(input: {
 						const legacyCredentialId = legacy?.found
 							? legacy.credentialId
 							: null
-						const conflictsWithEnablement = Boolean(
+						const ineligible = Boolean(
 							!mapping.row &&
-							mapping.enablement &&
 							legacyCredentialId &&
-							!(await fitsEnablement({
-								env,
-								enablement: mapping.enablement,
-								key: ref.key,
-								credentialId: legacyCredentialId,
-							})),
+							(!(
+								await findMappedWebhookSecret({
+									env,
+									orgId: endpoint.userId,
+									packageId: endpoint.packageId,
+									credentialId: legacyCredentialId,
+								})
+							).found.found ||
+								(mapping.enablement &&
+									!(await fitsEnablement({
+										env,
+										enablement: mapping.enablement,
+										key: ref.key,
+										credentialId: legacyCredentialId,
+									})))),
 						)
 						return {
 							summary,
@@ -124,7 +133,7 @@ export async function backfillWebhookSecretNeeds(input: {
 							ref,
 							...mapping,
 							legacyCredentialId,
-							conflictsWithEnablement,
+							ineligible,
 						}
 					}),
 				)
@@ -177,7 +186,7 @@ export async function backfillWebhookSecretNeeds(input: {
 	for (const candidate of candidates) {
 		const { row, legacyCredentialId } = candidate
 		if (!row) {
-			if (candidate.conflictsWithEnablement) append(candidate, 'conflict', null)
+			if (candidate.ineligible) append(candidate, 'conflict', null)
 			continue
 		}
 		append(
@@ -204,7 +213,7 @@ export async function backfillWebhookSecretNeeds(input: {
 		const ids = [
 			...new Set(group.map((candidate) => candidate.legacyCredentialId)),
 		]
-		if (group.some((candidate) => candidate.conflictsWithEnablement)) continue
+		if (group.some((candidate) => candidate.ineligible)) continue
 		const proposedId = ids.length === 1 ? ids[0] : null
 		const otherUnmapped =
 			target.target === 'org' &&
@@ -216,7 +225,7 @@ export async function backfillWebhookSecretNeeds(input: {
 					candidate.ref.key === ref.key &&
 					!candidate.row &&
 					(candidate.legacyCredentialId !== proposedId ||
-						candidate.conflictsWithEnablement) &&
+						candidate.ineligible) &&
 					!results.some(
 						(result) =>
 							result.endpointId === candidate.endpoint.id &&

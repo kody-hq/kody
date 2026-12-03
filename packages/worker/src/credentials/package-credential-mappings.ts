@@ -7,6 +7,7 @@
  * own `mine` layer and enablements show. Nothing here reads a value.
  */
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import { mapWithConcurrency } from '#worker/concurrency.ts'
 import {
 	hasApprovedOffWebhookEnablement,
 	isNarrowableEmailCatchAll,
@@ -49,6 +50,7 @@ import {
 	type SavedCredentialNeed,
 } from './credential-needs.ts'
 import { buildNeedCreateUrl } from './need-create-url.ts'
+import { findMappedWebhookSecret } from './webhook-secret-lookup.ts'
 
 export type PackageMappingScope = {
 	env: Env
@@ -61,6 +63,7 @@ export type PackageMappingScope = {
 	/** Needs a saved credential fills; secret-provider needs are left out. */
 	needs: Array<SavedCredentialNeed>
 	usable: Array<UsableCredential>
+	webhookSecretCandidates?: ReadonlySet<string>
 	triggers: Array<DeclaredTrigger>
 	rows: Array<CredentialMappingRow>
 	usernames: Map<string, string>
@@ -169,6 +172,24 @@ export async function loadPackageMappingScope(input: {
 			.filter((enablement) => String(enablement.enablerUserId) === actorId)
 			.map((enablement) => enablement.id),
 	)
+	const hasWebhookSecrets = triggers.some(
+		(trigger) => trigger.webhookSecretNeedKeys?.length,
+	)
+	const eligibleIds = hasWebhookSecrets
+		? await mapWithConcurrency(
+				usable.filter((credential) => credential.scope === 'org'),
+				8,
+				async ({ id }) => {
+					const { found } = await findMappedWebhookSecret({
+						env: input.env,
+						orgId: savedPackage.userId,
+						packageId: savedPackage.id,
+						credentialId: id,
+					})
+					return found.found ? id : null
+				},
+			)
+		: []
 	const rows = await loadCredentialMappings({
 		db: input.env.APP_DB,
 		orgId: savedPackage.userId,
@@ -189,10 +210,25 @@ export async function loadPackageMappingScope(input: {
 		canManage: input.canManage,
 		needs,
 		usable,
+		webhookSecretCandidates: new Set(eligibleIds.filter((id) => id !== null)),
 		triggers,
 		rows,
 		usernames,
 	}
+}
+
+export function isWebhookSecretNeed(scope: PackageMappingScope, key: string) {
+	return scope.triggers.some((trigger) =>
+		trigger.webhookSecretNeedKeys?.includes(key),
+	)
+}
+
+function eligibleForNeed(scope: PackageMappingScope, key: string) {
+	return isWebhookSecretNeed(scope, key)
+		? scope.usable.filter((credential) =>
+				scope.webhookSecretCandidates?.has(credential.id),
+			)
+		: scope.usable
 }
 
 export function toCredentialRef(credential: UsableCredential): CredentialRef {
@@ -271,12 +307,17 @@ function storedView(
 	row: CredentialMappingRow | null,
 ): StoredCredentialMapping | null {
 	if (!row) return null
-	const usableIds = new Set(scope.usable.map((credential) => credential.id))
+	const usableIds = new Set(
+		eligibleForNeed(scope, row.needKey).map((credential) => credential.id),
+	)
 	const username = row.updatedByUserId
 		? scope.usernames.get(row.updatedByUserId)
 		: undefined
 	return {
-		credentials: refsForIds(scope, row.credentialIds),
+		credentials: refsForIds(
+			scope,
+			row.credentialIds.filter((id) => usableIds.has(id)),
+		),
 		unusableIds: row.credentialIds.filter((id) => !usableIds.has(id)),
 		updatedAt: row.updatedAt,
 		updatedBy: username ? { username } : null,
@@ -290,11 +331,12 @@ export function effectiveMapping(
 ): EffectiveCredentialMapping {
 	const layer = (target: CredentialMappingRowTarget) =>
 		findStoredRow(scope, need.key, target)?.credentialIds ?? null
+	const usable = eligibleForNeed(scope, need.key)
 	const stored = resolveStoredMapping({
 		trigger: input.trigger?.credentialIds ?? null,
 		mine: layer({ target: 'mine', personId: scope.actorId }),
 		org: layer({ target: 'org' }),
-		usable: scope.usable,
+		usable,
 		accepts: (credential) =>
 			needAcceptsKind(need.kind, credential.kind) &&
 			needAcceptsProvider(need.provider, credential.provider),
@@ -339,8 +381,8 @@ export function effectiveMapping(
 	const resolution = resolveNeedCandidates(
 		need,
 		need.supplier === 'publisher'
-			? scope.usable.filter((credential) => credential.scope === 'org')
-			: scope.usable,
+			? usable.filter((credential) => credential.scope === 'org')
+			: usable,
 	)
 	if (resolution.autoPick) {
 		return {
@@ -471,7 +513,7 @@ export async function buildPackageCredentialsView(
 				),
 			},
 			effective,
-			options: scope.usable
+			options: eligibleForNeed(scope, need.key)
 				.filter(
 					(credential) =>
 						(need.supplier !== 'publisher' || credential.scope === 'org') &&
