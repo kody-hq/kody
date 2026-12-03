@@ -39,6 +39,7 @@ import {
 	pageTitleCss,
 	stackedPageCss,
 } from '#universal/styles/style-primitives.ts'
+import { ConnectSecretsOrg } from './connect-secrets-org.tsx'
 
 const pageCss: CSSObject = {
 	...stackedPageCss,
@@ -267,7 +268,9 @@ export function ConnectSecretsPlacementApproval({
 				<p css={pageDescriptionCss}>{description}</p>
 			</header>
 
-			{error || message ? (
+			{completed ? null : <ConnectSecretsOrg data={data} href={href} />}
+
+			{message || (error && !data.approvalOtherOrgs?.length) ? (
 				<section
 					css={{ ...cardCss, border: `1px solid ${colors.danger}` }}
 					data-testid="connect-secrets-placement-error"
