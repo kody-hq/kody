@@ -26,12 +26,13 @@ import {
 import {
 	approvePackageCapabilitySet,
 	CapabilityApprovalError,
+	capabilityReviewFingerprint,
 	loadCapabilityApprovalSummary,
 } from '#worker/package-capabilities/capability-approval-service.ts'
 import { sameDependencySnapshotPin } from '#worker/package-capabilities/dependency-snapshot.ts'
 import { capabilitySetWithinApproval } from '#worker/package-capabilities/serving-commit-advance.ts'
 import {
-	getUnconfirmedSelfPublish,
+	getPublicSelfPublish,
 	readWentPublicSummary,
 } from '#worker/package-capabilities/went-public-approval.ts'
 import {
@@ -197,9 +198,7 @@ async function pinInternetVisibleCapabilitiesAfterNeedsPublish(input: {
 			requestUrl: input.request.url,
 		})
 		if (!summary.publishedCommit) return null
-		if (
-			await getUnconfirmedSelfPublish({ env: input.env, savedPackage: live })
-		) {
+		if (await getPublicSelfPublish({ env: input.env, savedPackage: live })) {
 			if (summary.publishedCommit !== input.pendingCommit) {
 				return {
 					ok: false,
@@ -235,7 +234,7 @@ async function pinInternetVisibleCapabilitiesAfterNeedsPublish(input: {
 			actorUserId: input.actorUserId,
 			savedPackage: live,
 			requestUrl: input.request.url,
-			expectedFingerprint: summary.capabilitySet.fingerprint,
+			expectedFingerprint: capabilityReviewFingerprint(summary),
 			enqueueWentPublic: false,
 			recordPin: true,
 			reviewedCredentialNeedsCommit: input.pendingCommit,

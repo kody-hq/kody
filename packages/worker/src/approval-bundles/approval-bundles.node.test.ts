@@ -1032,6 +1032,93 @@ test('a wider publish holds the serving commit, is listed for approval, and is c
 	).resolves.toMatchObject({ serving_commit: 'commit-held', held_commit: null })
 })
 
+test('an already queued needs approval releases a self-published hold without wider access', async () => {
+	const t = await setup()
+	const { id: packageId, sourceId } = t.savedPackage
+	const actorUserId = t.people.bea.stableUserId
+	vi.mocked(needsClosure.loadPublishedCredentialNeeds).mockRestore()
+	await writePublishedCredentialNeeds({
+		env: t.env,
+		sourceId,
+		publishedCommit: 'commit-1',
+		needs: [],
+	})
+	const first = await t.loadReview()
+	if (!first.ok) throw new Error(first.error)
+	await insertPackageCapabilityApproval(t.db, {
+		id: 'serving-pin',
+		package_id: packageId,
+		owner_user_id: t.acmeId,
+		published_commit: 'commit-1',
+		fingerprint: first.fingerprint,
+		capability_set_json: JSON.stringify(first.entries),
+		dependency_snapshot_json: '{}',
+		approved_by_user_id: actorUserId,
+		approved_at: '2026-10-13T00:00:00.000Z',
+	})
+	await t.db
+		.prepare(
+			'UPDATE saved_packages SET has_app = 1, is_internet_visible = 1 WHERE id = ?',
+		)
+		.bind(packageId)
+		.run()
+	const need = {
+		key: 'reporting',
+		kind: 'secret' as const,
+		provider: 'reporting',
+		description: 'Read reports',
+		multiple: false,
+	}
+	const pendingCommit = 'commit-queued'
+	await writePublishedCredentialNeeds({
+		env: t.env,
+		sourceId,
+		publishedCommit: pendingCommit,
+		needs: [need],
+	})
+	await t.recordSelfPublish(first.fingerprint)
+	const approval = await enqueuePackageApprovalRequest(t.db, {
+		packageId,
+		ownerUserId: t.acmeId,
+		reason: 'credential_needs_changed',
+		baseCommit: 'commit-1',
+		pendingCommit,
+		requestedByUserId: actorUserId,
+		details: {
+			credentialChanges: [{ key: need.key, change: 'added', after: need }],
+		},
+	})
+	await t.db
+		.prepare(
+			"UPDATE entity_sources SET serving_commit = 'commit-1', published_commit = ? WHERE id = ?",
+		)
+		.bind(pendingCommit, sourceId)
+		.run()
+	await expect(
+		advancePackageServingCommit({
+			env: t.env,
+			userId: t.acmeId,
+			sourceId,
+			commit: pendingCommit,
+		}),
+	).resolves.toMatchObject({ advanced: false, heldPackageId: packageId })
+	t.mockRepoSession()
+	await expect(
+		approveCredentialNeedsRequest({
+			env: t.env,
+			request: new Request(mappingFixtureBaseUrl),
+			savedPackage: await t.saved(),
+			ownerUserId: t.acmeId,
+			actorUserId,
+			requestId: approval.id,
+		}),
+	).resolves.toEqual({ ok: true })
+	await expect(getEntitySourceById(t.db, sourceId)).resolves.toMatchObject({
+		serving_commit: pendingCommit,
+		held_commit: null,
+	})
+})
+
 test('the self-publish guard links an existing go-public decision without resolving it', async () => {
 	const t = await setup()
 	await t.db
