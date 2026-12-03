@@ -90,6 +90,13 @@ export function WorkspaceStorageControls({
 					paddingInline: spacing.xs,
 					borderRadius: radius.sm,
 					outlineOffset: 1,
+					// Touch taps focus without :focus-visible, so show the totals on focus.
+					'@media (hover: none)': {
+						'&:focus > [role="tooltip"]': {
+							opacity: 1,
+							visibility: 'visible',
+						},
+					},
 				}}
 			>
 				<span
