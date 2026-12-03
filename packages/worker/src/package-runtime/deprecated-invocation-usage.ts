@@ -1,5 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { parseModuleSource } from '#worker/module-source.ts'
+import { parseModuleSourceForImports } from '#worker/module-source.ts'
 import { collectLiteralImportNodes } from './import-specifiers.ts'
 import { packageSpecifierPrefix } from './package-import-resolution.ts'
 import { isTypeDeclarationFilePath } from './static-kody-imports.ts'
@@ -30,11 +30,12 @@ type InvocationExpressionNode = {
 
 async function collectDeprecatedPackagesMemberKinds(
 	source: string,
+	filePath: string,
 ): Promise<Set<DeprecatedInvocationUsageKind>> {
 	const kinds = new Set<DeprecatedInvocationUsageKind>()
 	let program: unknown
 	try {
-		program = await parseModuleSource(source)
+		program = await parseModuleSourceForImports(source, { filePath })
 	} catch (error) {
 		reportHandledError('collect-deprecated-packages-member-kinds-parse', error)
 		return kinds
@@ -114,8 +115,11 @@ async function collectDeprecatedPackagesMemberKinds(
 	return kinds
 }
 
-async function moduleHasLiteralDynamicKodyImport(source: string) {
-	return (await collectLiteralImportNodes(source)).some(
+async function moduleHasLiteralDynamicKodyImport(
+	source: string,
+	filePath: string,
+) {
+	return (await collectLiteralImportNodes(source, { filePath })).some(
 		(node) =>
 			node.kind === 'dynamic' &&
 			node.specifier.startsWith(packageSpecifierPrefix),
@@ -130,13 +134,16 @@ export async function collectDeprecatedInvocationUsage(
 		if (!scannableModuleFilePattern.test(filePath)) continue
 		if (isTypeDeclarationFilePath(filePath)) continue
 		if (source.includes('packages')) {
-			for (const kind of await collectDeprecatedPackagesMemberKinds(source)) {
+			for (const kind of await collectDeprecatedPackagesMemberKinds(
+				source,
+				filePath,
+			)) {
 				usages.push({ filePath, kind })
 			}
 		}
 		if (
 			source.includes(packageSpecifierPrefix) &&
-			(await moduleHasLiteralDynamicKodyImport(source))
+			(await moduleHasLiteralDynamicKodyImport(source, filePath))
 		) {
 			usages.push({ filePath, kind: 'dynamic-kody-import' })
 		}

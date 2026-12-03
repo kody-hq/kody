@@ -8,8 +8,6 @@ type Node = {
 }
 
 const parenthesized = { parenthesized: true }
-let previous: WeakRef<Node> | undefined
-const sources = new WeakMap<Node, string>()
 
 function isNode(value: unknown): value is Node {
 	return value != null && typeof value === 'object' && 'type' in value
@@ -150,8 +148,6 @@ function parseWithNormalizedDiagnostics(source: string) {
 
 /** Normalize in place; the shared scanner walk then counts Babel cardinality. */
 export function parseCompactJavaScriptModule(source: string): Node {
-	const cached = previous?.deref()
-	if (cached && sources.get(cached) === source) return cached
 	const program = normalize(
 		parseWithNormalizedDiagnostics(source) as unknown as Node,
 	)
@@ -163,8 +159,5 @@ export function parseCompactJavaScriptModule(source: string): Node {
 			end: end === -1 ? source.length : end,
 		}
 	}
-	const result = { type: 'File', start: 0, end: source.length, program }
-	sources.set(result, source)
-	previous = new WeakRef(result)
-	return result
+	return { type: 'File', start: 0, end: source.length, program }
 }

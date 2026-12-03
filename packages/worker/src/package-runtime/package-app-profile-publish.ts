@@ -100,7 +100,7 @@ export async function scanPackageAppForProfile(input: {
 	for (const path of rootPaths) {
 		const source = rootFiles[path]
 		if (typeof source !== 'string') continue
-		const parsed = await parseModule(source)
+		const parsed = await parseModule(source, path)
 		if (!parsed) {
 			reasons.push(`\`${path}\` could not be parsed.`)
 			continue
