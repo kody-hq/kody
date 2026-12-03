@@ -184,6 +184,20 @@ export async function loadSourceRowWithFreshnessCache(input: {
 	})
 }
 
+export function getCachedSourceRow(input: {
+	userId: string
+	sourceId: string
+}) {
+	return sourceRowCache.get(sourceRowCacheKey(input))
+}
+
+export function cacheSourceRow(source: EntitySourceRow) {
+	sourceRowCache.set(
+		sourceRowCacheKey({ userId: source.user_id, sourceId: source.id }),
+		Promise.resolve(deepFreeze(source)),
+	)
+}
+
 export async function loadModuleArtifactWithCommitCache(input: {
 	userId: string
 	sourceId: string

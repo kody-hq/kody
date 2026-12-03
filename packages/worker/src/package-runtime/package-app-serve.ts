@@ -976,7 +976,7 @@ async function servePackageAppRequestWithId(input: {
 	/** See `RuntimePackageAppServeInput.approvedPublishedCommit`. */
 	approvedPublishedCommit?: string | null
 	resolvedSlug?: PackageAppSlugLookup
-	loadManifestSource?: () => Promise<EntitySourceRow>
+	resolvedManifestSource?: EntitySourceRow
 	anonymousAssetRequest?: boolean
 	/** See `RuntimePackageAppServeInput.visitSession`. */
 	visitSession?: RuntimePackageAppVisitSession | null
@@ -1189,8 +1189,8 @@ async function servePackageAppRequestWithId(input: {
 								env,
 								userId: owner.userId,
 								sourceId: savedPackage.sourceId,
-								...(input.loadManifestSource && {
-									loadSource: input.loadManifestSource,
+								...(input.resolvedManifestSource && {
+									resolvedSource: input.resolvedManifestSource,
 								}),
 							}),
 						)
@@ -1337,8 +1337,8 @@ async function servePackageAppRequestWithId(input: {
 						userId: owner.userId,
 						sourceId: savedPackage.sourceId,
 						commit: anonymousCommit,
-						...(input.loadManifestSource && {
-							loadSource: input.loadManifestSource,
+						...(input.resolvedManifestSource && {
+							resolvedSource: input.resolvedManifestSource,
 						}),
 					}),
 			)
@@ -1467,8 +1467,8 @@ async function servePackageAppRequestWithId(input: {
 					userId: owner.userId,
 					sourceId: savedPackage.sourceId,
 					commit: anonymousCommit,
-					...(input.loadManifestSource && {
-						loadSource: input.loadManifestSource,
+					...(input.resolvedManifestSource && {
+						resolvedSource: input.resolvedManifestSource,
 					}),
 				}),
 			),

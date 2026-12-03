@@ -46,6 +46,7 @@ import {
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { createCountingD1 } from '#worker/test-support/counting-d1.ts'
 import { invalidateInvokeContractFreshness } from '#worker/package-invocations/invoke-contract-cache.ts'
+import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocations/module-artifacts.ts'
 import {
 	approvedCommitCache,
 	invalidateApprovedCommit,
@@ -1837,14 +1838,19 @@ test('an admission snapshot read before approval invalidation cannot restore the
 	const mutableEnv = env as unknown as { APP_DB: D1Database }
 	const wrapped = createCountingD1(db)
 	mutableEnv.APP_DB = {
-		...wrapped.db,
+		batch: wrapped.db.batch,
+		exec: wrapped.db.exec,
+		withSession: wrapped.db.withSession,
+		dump: wrapped.db.dump,
 		prepare(query: string) {
 			const statement = wrapped.db.prepare(query)
 			if (!query.startsWith('WITH owner AS')) return statement
 			return {
+				...statement,
 				bind(...values: Array<unknown>) {
 					const bound = statement.bind(...values)
 					return {
+						...bound,
 						async first() {
 							const row = await bound.first()
 							readOldApproval.resolve()
@@ -1951,3 +1957,58 @@ test('a cold custom host refreshes an older cached approval for subsequent reque
 		invalidate()
 	}
 })
+
+test.each(['republished', 'revoked'] as const)(
+	'a cold manifest source rechecks a warm approval after it was %s',
+	async (change) => {
+		const fixture = await seedAdmissionRefreshFixture()
+		const { db, orgId, publicApp, sourceId, invalidate, wildcard, asset } =
+			fixture
+		try {
+			const commit = await publishAdmissionRefreshFixture(fixture)
+			const warm = await workerFetch(wildcard + asset)
+			expect(warm.status).toBe(200)
+			await warm.body?.cancel()
+			invalidateInvokeContractFreshness({
+				userId: orgId,
+				packageIdOrKodyIds: [publicApp.id],
+				packageAppSlugs: [publicApp.slug],
+				sourceId,
+			})
+			await resolveSavedPackageForPackageAppSlug({
+				db,
+				userId: orgId,
+				slug: publicApp.slug,
+			})
+			await expect(approvedCommitCache.get(publicApp.id)).resolves.toBe(commit)
+			if (change === 'revoked') {
+				await db
+					.prepare(
+						'DELETE FROM package_capability_approvals WHERE package_id = ?',
+					)
+					.bind(publicApp.id)
+					.run()
+			} else {
+				approvedCommitCache.set(
+					publicApp.id,
+					Promise.resolve(publicApp.approvedCommit),
+				)
+			}
+
+			const response = await workerFetch(wildcard + asset)
+			expect(response.headers.get('Server-Timing')).toMatch(/\badmission;dur=/)
+			if (change === 'revoked') {
+				expect(response.status).toBe(403)
+				expect(response.headers.get('X-Kody-Handoff')).toBe('required')
+				expect((await workerFetch(wildcard + asset)).status).toBe(403)
+			} else {
+				expect(response.status).toBe(200)
+				await expect(response.json()).resolves.toMatchObject({
+					publishedCommit: commit,
+				})
+			}
+		} finally {
+			invalidate()
+		}
+	},
+)

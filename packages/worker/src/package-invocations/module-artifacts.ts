@@ -174,20 +174,20 @@ export async function loadInvokeManifestBySourceId(input: {
 	sourceId: string
 	/** Load this published commit instead of the serving one. */
 	commit?: string | null
-	loadSource?: () => Promise<EntitySourceRow>
+	resolvedSource?: EntitySourceRow
 }): Promise<LoadedPackageManifest> {
-	const source = await loadSourceRowWithFreshnessCache({
-		userId: input.userId,
-		sourceId: input.sourceId,
-		load:
-			input.loadSource ??
-			(() =>
+	const source =
+		input.resolvedSource ??
+		(await loadSourceRowWithFreshnessCache({
+			userId: input.userId,
+			sourceId: input.sourceId,
+			load: () =>
 				loadPackageSourceRowForUser({
 					env: input.env,
 					userId: input.userId,
 					sourceId: input.sourceId,
-				})),
-	})
+				}),
+		}))
 	return await loadPackageManifestForSource({
 		env: input.env,
 		userId: input.userId,
