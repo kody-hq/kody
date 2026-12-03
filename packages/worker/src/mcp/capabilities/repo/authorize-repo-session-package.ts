@@ -2,9 +2,8 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
-	authorize,
+	authorizePackageRead,
 	authorizePackageWrite,
-	packageResource,
 } from '#worker/authorization/authorize.ts'
 import { getEntitySourceByIdForUser } from '#worker/repo/entity-sources.ts'
 import { getRepoSessionById } from '#worker/repo/repo-sessions.ts'
@@ -70,10 +69,9 @@ export async function authorizeRepoSessionPackageRead(
 ): Promise<EntitySourceRow | null> {
 	const source = await loadRepoSessionSource(input)
 	if (source?.entity_kind !== 'package') return null
-	await authorize(
+	await authorizePackageRead(
 		{ env: input.env, request: input.request },
-		'package:read',
-		packageResource({ id: source.entity_id, userId: source.user_id }),
+		{ id: source.entity_id, userId: source.user_id },
 	)
 	return source
 }

@@ -16,6 +16,7 @@ import { applySavedPackageForkListingAncestry } from '#worker/community/fork-lis
 import { resolveSavedPackageRefWithCommunityProvenance } from '#worker/package-registry/repo.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import { loadPackageSourceBySourceId } from '#worker/package-registry/source.ts'
+import { authorizePackageRead } from '#worker/authorization/authorize.ts'
 
 import { collectIntegrationPackageSuggestions } from './integration-package-suggestions.ts'
 import { parseEntityRef } from './search-format.ts'
@@ -135,6 +136,10 @@ export async function resolveEntityDetail(input: {
 		if (!record) {
 			throw new McpCallerError('Saved package not found for this user.')
 		}
+		await authorizePackageRead(
+			{ env, request: input.callerContext.request },
+			{ id: record.id, userId: record.userId, label: record.name },
+		)
 		const loaded = await loadPackageSourceBySourceId({
 			env,
 			baseUrl: input.callerContext.baseUrl,

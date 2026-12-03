@@ -44,6 +44,7 @@ import {
 import {
 	AuthorizationError,
 	authorize,
+	authorizePackageRead,
 	packageResource,
 } from '#worker/authorization/authorize.ts'
 import { packageDetailSchema } from './shared.ts'
@@ -123,11 +124,7 @@ export const getPackageCapability = defineDomainCapability(
 					`Saved package not found for this user.${describePackageInOtherOrgs(elsewhere)}`,
 				)
 			}
-			await authorize(
-				{ env: ctx.env, request },
-				'package:read',
-				packageResource(saved),
-			)
+			await authorizePackageRead({ env: ctx.env, request }, saved)
 			// A held publish is not live, so the record describes the serving
 			// commit and names the held one beside it.
 			const held =

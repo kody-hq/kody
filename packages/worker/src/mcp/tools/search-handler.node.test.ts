@@ -132,6 +132,12 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 	) => mockModule.listSavedPackagesByUserId(...args),
 }))
 
+// Package grant decisions are covered in search-detail-package-access.node.test.ts.
+vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
+	...(await importOriginal<Record<string, unknown>>()),
+	authorizePackageRead: async () => {},
+}))
+
 vi.mock('#worker/package-registry/source.ts', () => ({
 	loadPackageSourceBySourceId: (...args: Array<unknown>) =>
 		mockModule.loadPackageSourceBySourceId(...args),
