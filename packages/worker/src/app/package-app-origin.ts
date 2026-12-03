@@ -1258,19 +1258,22 @@ async function serveInternetVisiblePackageApp(input: {
 		await pushServerTiming(input.serverTiming, 'approvedCommit', async () => {
 			for (;;) {
 				const revision = approvedCommitRevision()
-				const cachedApprovedCommit = await resolveInternetVisibleApprovedCommit(
-					{
-						env: input.env,
-						lookup,
-						...(readAdmissionForPackage && {
-							load: async () =>
-								(await readAdmissionForPackage())?.approvedCommit ?? null,
-						}),
-					},
-				)
 				if (!admission || !readAdmissionForPackage) {
-					return { approvedPublishedCommit: cachedApprovedCommit }
+					const approvedPublishedCommit =
+						await resolveInternetVisibleApprovedCommit({
+							env: input.env,
+							lookup,
+						})
+					return { approvedPublishedCommit }
 				}
+				if (!savedPackage.hasApp || !savedPackage.isInternetVisible) {
+					return { approvedPublishedCommit: null }
+				}
+				const cachedApproval =
+					!admission.current() && approvedCommitCache.get(savedPackage.id)
+				const cachedApprovedCommit = cachedApproval
+					? await cachedApproval
+					: null
 				const cachedSource =
 					cachedApprovedCommit && !admission.current()
 						? await getCachedSourceRow({
@@ -1279,13 +1282,18 @@ async function serveInternetVisiblePackageApp(input: {
 							})
 						: null
 				const current =
-					admission.current() || (cachedApprovedCommit && !cachedSource)
+					admission.current() ||
+					!cachedApproval ||
+					(cachedApprovedCommit && !cachedSource)
 						? await readAdmissionForPackage()
 						: null
 				if (revision !== approvedCommitRevision()) continue
 				if (admission.current()) {
-					const commit = current?.source ? current.approvedCommit : null
-					if (commit !== cachedApprovedCommit) {
+					if (!current) return { approvedPublishedCommit: null }
+					const commit = current.source ? current.approvedCommit : null
+					const previous = approvedCommitCache.get(savedPackage.id)
+					if (!previous || commit !== (await previous)) {
+						if (revision !== approvedCommitRevision()) continue
 						approvedCommitCache.set(savedPackage.id, Promise.resolve(commit))
 					}
 					if (commit && current?.source) cacheSourceRow(current.source)

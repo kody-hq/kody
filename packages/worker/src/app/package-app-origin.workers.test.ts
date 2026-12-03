@@ -2010,3 +2010,53 @@ test.each(['republished', 'revoked'] as const)(
 		}
 	},
 )
+
+test.each(['warm', 'cold'] as const)(
+	'a slug reassigned to another package does not poison the old package’s %s approval',
+	async (cache) => {
+		const fixture = await seedAdmissionRefreshFixture()
+		const { db, orgId, orgSlug, publicApp, invalidate, asset, wildcard } =
+			fixture
+		const { unapprovedPublicApp } = accessFixture
+		try {
+			await resolveSavedPackageForPackageAppSlug({
+				db,
+				userId: orgId,
+				slug: publicApp.slug,
+			})
+			if (cache === 'warm') {
+				approvedCommitCache.set(
+					publicApp.id,
+					Promise.resolve(publicApp.approvedCommit),
+				)
+			}
+			await db.batch([
+				db
+					.prepare(
+						'UPDATE saved_packages SET name = ?, kody_id = ? WHERE id = ?',
+					)
+					.bind(`@${orgSlug}/moved-site`, 'moved-site', publicApp.id),
+				db
+					.prepare(
+						'UPDATE saved_packages SET name = ?, kody_id = ? WHERE id = ?',
+					)
+					.bind(
+						`@${orgSlug}/${publicApp.slug}`,
+						publicApp.slug,
+						unapprovedPublicApp.id,
+					),
+			])
+
+			expect((await workerFetch(wildcard + asset)).status).toBe(403)
+			if (cache === 'warm') {
+				await expect(approvedCommitCache.get(publicApp.id)).resolves.toBe(
+					publicApp.approvedCommit,
+				)
+			} else {
+				expect(approvedCommitCache.get(publicApp.id)).toBeNull()
+			}
+		} finally {
+			invalidate()
+		}
+	},
+)
