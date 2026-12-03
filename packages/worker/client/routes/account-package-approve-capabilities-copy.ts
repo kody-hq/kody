@@ -217,12 +217,6 @@ export function storageTitle(entry: CapabilityEntry) {
 
 const credentialValuesNote = 'Credential values are never shown.'
 
-function sentence(text: string) {
-	const trimmed = text.trim()
-	if (trimmed.length === 0) return trimmed
-	return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`
-}
-
 /**
  * Title and introduction for the approvals on this page. Leave internet
  * visibility out of credential-only reviews; a folded `went_public` request
@@ -247,14 +241,9 @@ export function approveCapabilitiesPageCopy(
 		!hasWentPublic &&
 		!payload.review.isHeld
 	) {
-		const changeLines = pending.flatMap((approval) => approval.changes)
-		const what =
-			changeLines.length > 0
-				? changeLines.map(sentence).join(' ')
-				: 'This version changes the package’s credential needs.'
 		return {
 			title: 'Approve credential needs',
-			description: `${what} The previously published version keeps running until you approve. ${credentialValuesNote}`,
+			description: `Review the credential needs before publishing the newer version. ${credentialValuesNote}`,
 			mentionInternet: false,
 		}
 	}
@@ -324,13 +313,13 @@ export function capabilityReviewReason(
 			approval.credentialChanges?.some((change) => change.change === 'added'),
 		)
 	)
-		return 'A newer version declared a credential since you last approved. The previous version keeps running until you approve.'
+		return 'A newer version declared a credential since you last approved.'
 	if (
 		payload.pendingApprovals.some(
 			(approval) => approval.reason === 'credential_needs_changed',
 		)
 	)
-		return 'A newer version changed which credentials it needs. The previous version keeps running until you approve.'
+		return 'A newer version changed which credentials it needs.'
 	if (payload.review.isHeld)
 		return 'A newer version asks for access outside the last approved set. The previous version keeps running until you approve.'
 	if (!payload.fingerprintMatchesApproval)

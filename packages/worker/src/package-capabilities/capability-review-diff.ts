@@ -1,6 +1,7 @@
-import type { AccountPackageCapabilityChange } from '#universal/loader-data.ts'
+import { describeCapabilityReviewAppAccess } from '#universal/capability-review-app-access.ts'
 import { capabilityReviewRowKey } from '#universal/capability-review-row-key.ts'
 import { isCredentialKind } from '#universal/credential-contracts.ts'
+import type { AccountPackageCapabilityChange } from '#universal/loader-data.ts'
 import { credentialKindLabel } from '#universal/credentials-list.ts'
 import {
 	capabilityEntrySignature,
@@ -57,7 +58,7 @@ function entryRow(entry: CapabilitySetEntry): ReviewRow {
 				...common,
 				group: 'app access grant',
 				label: 'App access',
-				description: `${entry.profileGrant?.permissions.join(', ') ?? ''} on ${entry.profileGrant?.resourceType ?? 'resource'}`,
+				description: describeCapabilityReviewAppAccess(entry.profileGrant),
 			}
 		case 'realtime':
 			return {

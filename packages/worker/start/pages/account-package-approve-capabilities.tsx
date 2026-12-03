@@ -51,6 +51,7 @@ import type {
 	AccountPackagePendingApproval,
 	AccountPackageApproveCapabilitiesLoaderData,
 } from '#universal/loader-data.ts'
+import { describeCapabilityReviewAppAccess } from '#universal/capability-review-app-access.ts'
 import { capabilityReviewRowKey } from '#universal/capability-review-row-key.ts'
 import {
 	colors,
@@ -374,6 +375,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 	const status = decisionStatus({
 		mentionInternet: pageCopy.mentionInternet,
 		isInternetVisible: payload.package.isInternetVisible,
+		isHeld,
 	})
 	const blocker = payload.selfPublishBlocker
 	const waitingLine =
@@ -721,7 +723,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 										isNew={addedRows.has(capabilityReviewRowKey(entry))}
 									>
 										<p css={smallMutedCss}>
-											{`The app may use ${(entry.profileGrant?.permissions ?? []).join(', ')} on ${entry.profileGrant?.resourceType ?? 'resource'}, while its publisher still has that access.`}
+											{`App permission: ${describeCapabilityReviewAppAccess(entry.profileGrant)}. The app has this access only while its publisher does.`}
 										</p>
 									</CapabilityCard>
 								))}
@@ -771,7 +773,9 @@ export function AccountPackageApproveCapabilitiesRoute({
 function decisionStatus(input: {
 	mentionInternet: boolean
 	isInternetVisible: boolean
+	isHeld: boolean
 }): { label: string; tone: BadgeTone } {
+	if (input.isHeld) return { label: 'Publish held', tone: 'warning' }
 	if (!input.mentionInternet)
 		return { label: 'Publish paused', tone: 'warning' }
 	return input.isInternetVisible

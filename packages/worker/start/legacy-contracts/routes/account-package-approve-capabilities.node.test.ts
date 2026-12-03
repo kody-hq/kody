@@ -180,9 +180,9 @@ test('held capability review shows added hosts, changed app access, and removals
 				{
 					kind: 'profile-grant',
 					profileGrant: {
-						resourceType: 'package',
+						resourceType: 'credential',
 						resourceId: profileId,
-						permissions: ['read'],
+						permissions: ['secret:use'],
 					},
 					hosts: [],
 					via: ['demo'],
@@ -227,6 +227,8 @@ test('held capability review shows added hosts, changed app access, and removals
 		'The previous version keeps running until you approve.',
 	)
 	expect(main).toContain('1 decision waits')
+	expect(main).toContain('Publish held')
+	expect(main).toContain('App permission: Use the credential.')
 	expect(main).toContain(
 		'1 credential added, 1 host added, 1 app access grant changed, 1 capability removed',
 	)
