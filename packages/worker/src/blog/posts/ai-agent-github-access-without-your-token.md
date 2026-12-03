@@ -101,6 +101,10 @@ for an injected instruction to ask for. When the expiry passes, Kody treats the
 token as missing and stops sending it, which is a nice backstop if the GitHub
 side gets forgotten.
 
+`credential.named` works only in ad hoc execute and in unshared packages of your
+personal org. In a package, declare the credential in
+`package.json#kody.credentials` and call `credential(key)`, as step 3 shows.
+
 ## Step 3: turn the task into a package instead of a prompt
 
 If the agent writes that fetch call fresh every morning, it works, but you're

@@ -404,9 +404,10 @@ Rules for the new name:
 References by name do not follow, and there is no alias for the old name:
 `--credential key=<old name>` picks, `credential.named('<old name>')`,
 name-based legacy placeholders, and package or execute code that names the
-credential fail until you update them. Mappings, `credential(key)` needs, and
-legacy secret placeholders that resolve through a mapping use the ID and keep
-working. Pick by id (`--credential key=id:<credential id>`) in scripts so a
+credential fail until you update them, or resolve to a different credential if
+another usable credential takes the old name. Mappings, `credential(key)` needs,
+and legacy secret placeholders that resolve through a mapping use the ID and
+keep working. Pick by id (`--credential key=id:<credential id>`) in scripts so a
 rename, or a new credential that later takes the old name, never changes what
 they resolve to.
 
@@ -1085,20 +1086,20 @@ tab), replace each reference with `credential(key)`, publish, and check one
 request. The `0010` codemod lists the legacy sites publish found
 ([package codemods](../contributing/package-codemod-catalog.md#0010-detect-legacy-credential-patterns)).
 
-| Legacy use                                                                 | Replacement                                                                                                                                         |
-| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A secret filled into a request header                                      | `credential(key).fetch(url, init)`; set the Key's **inject** when the header is not `Authorization: Bearer` ([Key](#key))                           |
-| A secret filled into the query string                                      | Key inject `{ kind: 'query', param }`                                                                                                               |
-| A secret filled into the URL path                                          | A URL credential for a secret URL prefix ([URL](#url)), or an approved path profile ([Approve an exact request](#approve-an-exact-request))         |
-| A secret filled into a JSON body field                                     | An approved body or composition profile on the Key ([Approve an exact request](#approve-an-exact-request)); form-encoded bodies have no profile yet |
-| An integration token, or `createAuthenticatedFetch(name)`                  | `credential(key).fetch` on an OAuth need; the client refreshes once on a 401 ([OAuth](#oauth))                                                      |
-| A password or refresh token in a login, session, or token body             | A Login credential; Kody runs the exchange ([Login](#login))                                                                                        |
-| `secretJwtSign`, `secretHeaders.basic`, or an HMAC over a secret           | `credential(key).sign(...)` ([Signing](#signing)); Key inject `{ kind: 'basic', ... }` or a composition profile for Basic auth from two values      |
-| A webhook signing secret named by `verification.secretName`                | Still name-based; see [Webhook verification](#webhook-verification)                                                                                 |
-| A vault provider template                                                  | A vault-backed Key used through `credential(key)` ([Custom secret providers](./secret-providers.md#use-a-vault-backed-key))                         |
-| `x-kody-secret-resolution` on a fetch that quotes template text            | Not needed: a credential client never fills text in a URL or body, so quoted text is sent as written                                                |
-| `kody.secretMounts` and `packageSecrets.get`                               | A `kody.credentials` need and `credential(key)` ([Secret mounts](#secret-mounts-for-bundled-dependents))                                            |
-| Name picks (`credentials: { github: 'work' }`, `--credential github=work`) | ID picks (`{ github: { id } }`, `--credential github=id:<credential id>`) so a rename never changes the result                                      |
+| Legacy use                                                                 | Replacement                                                                                                                                                                                                                                   |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A secret filled into a request header                                      | `credential(key).fetch(url, init)`; set the Key's **inject** when the header is not `Authorization: Bearer` ([Key](#key))                                                                                                                     |
+| A secret filled into the query string                                      | Key inject `{ kind: 'query', param }`                                                                                                                                                                                                         |
+| A secret filled into the URL path                                          | A URL credential for a secret URL prefix ([URL](#url)), or an approved path profile ([Approve an exact request](#approve-an-exact-request))                                                                                                   |
+| A secret filled into a JSON body field                                     | An approved body or composition profile on the Key ([Approve an exact request](#approve-an-exact-request)); form-encoded bodies have no profile yet                                                                                           |
+| An integration token, or `createAuthenticatedFetch(name)`                  | `credential(key).fetch` on an OAuth need; the client refreshes once on a 401 ([OAuth](#oauth))                                                                                                                                                |
+| A password or refresh token in a login, session, or token body             | A Login credential; Kody runs the exchange ([Login](#login))                                                                                                                                                                                  |
+| `secretJwtSign`, `secretHeaders.basic`, or an HMAC over a secret           | `credential(key).sign(...)` ([Signing](#signing)); Key inject `{ kind: 'basic', ... }` or a composition profile for Basic auth from two values                                                                                                |
+| A webhook signing secret named by `verification.secretName`                | Still name-based; see [Webhook verification](#webhook-verification)                                                                                                                                                                           |
+| A vault provider template                                                  | A vault-backed Key used through `credential(key)` ([Custom secret providers](./secret-providers.md#use-a-vault-backed-key))                                                                                                                   |
+| `x-kody-secret-resolution` on a fetch that quotes template text            | Legacy expansion still applies where the Key permits URL or body fill; quote template text only as described in [Mentioning placeholders without resolving them](../use/secrets-and-values.md#mentioning-placeholders-without-resolving-them) |
+| `kody.secretMounts` and `packageSecrets.get`                               | A `kody.credentials` need and `credential(key)` ([Secret mounts](#secret-mounts-for-bundled-dependents))                                                                                                                                      |
+| Name picks (`credentials: { github: 'work' }`, `--credential github=work`) | ID picks (`{ github: { id } }`, `--credential github=id:<credential id>`) so a rename never changes the result                                                                                                                                |
 
 The gateway rules that existing legacy code still relies on are in
 [Legacy placeholders](../use/secrets-and-values.md#legacy-placeholders).
