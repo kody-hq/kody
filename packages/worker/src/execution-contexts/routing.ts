@@ -1060,7 +1060,7 @@ const contextReasonText: Record<string, string> = {
 	operator_left:
 		'operator_left: the person who runs this machine is no longer a member of this org',
 	publish_build_unsupported:
-		'publish_build_unsupported: update the Kody CLI on this context with `kody daemon update` and make sure git is installed, or publish with `--context cloud`',
+		'publish_build_unsupported: update the Kody CLI on this context. For a released install, run `kody daemon update`. For a source or branch install, update the checkout, rebuild the CLI, and restart the daemon from that build. Make sure git is installed, or publish with `--context cloud`',
 }
 
 export function describeAttempts(attempts: ReadonlyArray<RoutingAttempt>) {

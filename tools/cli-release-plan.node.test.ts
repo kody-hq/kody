@@ -20,13 +20,17 @@ test('the release workflow watches the shipped CLI and publish builder inputs', 
 	)
 	const inputs = await collectCliBundleInputs()
 	const schema = 'packages/worker/src/package-registry/types.ts'
+	const builderEntry =
+		'packages/worker/src/publish-offload/builder-workerd-entry.ts'
 	expect(inputs.has(schema)).toBe(true)
+	expect(inputs.has(builderEntry)).toBe(true)
 	expect(
 		[...inputs].filter(
 			(path) => !globs.some((glob) => posix.matchesGlob(path, glob)),
 		),
 	).toEqual([])
 	expect(cliPathAffectsPublishedPackage(schema, inputs)).toBe(true)
+	expect(cliPathAffectsPublishedPackage(builderEntry, inputs)).toBe(true)
 	expect(
 		cliPathAffectsPublishedPackage(
 			'packages/worker/src/index.node.test.ts',

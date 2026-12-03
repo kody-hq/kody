@@ -606,6 +606,10 @@ test('publish builds require the server-plan capability and say how to upgrade',
 	expect(text).toContain('family-vault')
 	expect(text).toContain('git')
 	expect(text).toContain('update the Kody CLI on this context')
+	expect(text).toContain('For a released install, run `kody daemon update`')
+	expect(text).toContain(
+		'For a source or branch install, update the checkout, rebuild the CLI, and restart the daemon from that build',
+	)
 	expect(text).toContain('--context cloud')
 })
 
