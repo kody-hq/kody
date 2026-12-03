@@ -716,7 +716,8 @@ appends each name followed by its value, with no separators. Repeated names are
 appended once per value, in the order those values arrived. An empty form signs
 just the URL. Other content types return 401 (`unsupported_content_type` in the
 delivery log). JSON verification using a `bodySHA256` query parameter is
-deferred.
+deferred. Form-signed webhooks receive the request; `inputMode: "params"` is not
+allowed because it requires a JSON body.
 
 For example, for Twilio form deliveries, save the auth token as a Key and use:
 

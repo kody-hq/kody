@@ -755,6 +755,22 @@ test('form-sorted webhook signing accepts delivery-ID-only replay and no timesta
 	}
 })
 
+test('form-signed webhooks cannot use JSON params mode', () => {
+	const verification = {
+		...hmac('x-form-signature', 'formSigningKey'),
+		signedPayload: 'url.form-sorted',
+	}
+	expect(() =>
+		parse(
+			'@kentcdodds/sentry-bridge',
+			sentryHook({ verification, inputMode: 'params' }),
+			sentryExports,
+		),
+	).toThrow(
+		/Form-signed webhooks receive the request; inputMode "params" requires a JSON body/,
+	)
+})
+
 test('parseAuthoredPackageJson accepts kody.webhooks with verification, replay, challenge, and trusted rate limits', () => {
 	const sentryVerification = hmac(
 		'sentry-hook-signature',

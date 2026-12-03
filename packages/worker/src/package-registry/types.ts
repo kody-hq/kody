@@ -863,6 +863,19 @@ export const packageWebhookDefinitionSchema = z
 	.superRefine((webhook, ctx) => {
 		const verification = webhook.verification
 		if (
+			webhook.inputMode === 'params' &&
+			(verification?.type === 'hmac-sha256' ||
+				verification?.type === 'hmac-sha1') &&
+			verification.signedPayload === 'url.form-sorted'
+		) {
+			ctx.addIssue({
+				code: 'custom',
+				path: ['inputMode'],
+				message:
+					'Form-signed webhooks receive the request; inputMode "params" requires a JSON body.',
+			})
+		}
+		if (
 			(verification?.type === 'hmac-sha256' ||
 				verification?.type === 'hmac-sha1') &&
 			verification.profile === 'standard-webhooks'
