@@ -14,7 +14,9 @@ import {
 	formatComparison,
 	gzipBytes,
 	measureRoute,
+	sessionWindowMaxCls,
 	staticClosure,
+	type LayoutShiftEntry,
 	type ProbeEvent,
 	type RouteMeasurement,
 } from './analysis.ts'
@@ -32,6 +34,8 @@ const usage = `Usage: npm run app-perf -- <command> [options]
   ssr       Binding round trips, sequential depth, and repeats per document request
             --org <slug> [--package <org>/<name>] [--routes <file>] [--out <file>]
             [--trace <route>]   print every round trip of one route with its caller
+  cls       Cumulative layout shift and post-load page reads in Chromium
+            --org <slug> [--package <org>/<name>] [--routes <file>] [--max 0.01] [--stream]
   compare   Markdown before/after table from two \`ssr --out\` files
             <before.json> <after.json>
   nav       Requests sent on hover and on click, and click-to-URL time, in Chromium
@@ -44,9 +48,17 @@ const usage = `Usage: npm run app-perf -- <command> [options]
 Common: --origin http://localhost:3742  --cookie-file .tmp/control-kody-cookie
 ssr needs the dev server started with VITE_KODY_PERF_PROBE=1.`
 
-type Options = {
+export type Options = {
 	origin: string
 	cookieFile: string
+}
+
+type NavigationShift = LayoutShiftEntry & {
+	sources: Array<{
+		node: string | null
+		from: Array<number>
+		to: Array<number>
+	}>
 }
 
 /** The saved cookie goes only to the origin `control-kody login` saved it for. */
@@ -177,7 +189,7 @@ async function compare(argv: Array<string>) {
 	)
 }
 
-function requestLabel(url: URL) {
+export function requestLabel(url: URL) {
 	const prefix = '/_serverFn/'
 	if (!url.pathname.startsWith(prefix)) return url.pathname
 	try {
@@ -191,79 +203,191 @@ function requestLabel(url: URL) {
 	}
 }
 
-async function nav(options: Options, paths: Array<string>) {
+async function nav(options: Options, argv: Array<string>) {
+	const { values, positionals: paths } = parseArgs({
+		args: argv,
+		allowPositionals: true,
+		options: {
+			viewport: { type: 'string', default: 'all' },
+		},
+	})
 	if (paths.length < 2) throw new Error(usage)
+	if (!['all', 'desktop', 'mobile'].includes(values.viewport ?? 'all')) {
+		throw new Error('--viewport must be all, desktop, or mobile.')
+	}
 	const { chromium } = await import('playwright')
 	const browser = await chromium.launch()
 	try {
-		const context = await browser.newContext()
-		await context.addCookies(
-			playwrightCookiesFromHeader(
-				await readCookie(options.cookieFile, options.origin),
-				options.origin,
-			),
-		)
-		const page = await context.newPage()
-		let requests: Array<{ at: number; label: string }> = []
-		page.on('request', (request) => {
-			if (!['fetch', 'xhr', 'script'].includes(request.resourceType())) return
-			requests.push({
-				at: Date.now(),
-				label: `${request.method()} ${requestLabel(new URL(request.url()))}`,
+		for (const viewport of [
+			{ name: 'desktop', width: 1440, height: 3000 },
+			{ name: 'mobile', width: 390, height: 5000 },
+		].filter(
+			(viewport) =>
+				values.viewport === 'all' || values.viewport === viewport.name,
+		)) {
+			const context = await browser.newContext({
+				viewport: { width: viewport.width, height: viewport.height },
 			})
-		})
-		let unsettled = false
-		const settle = async () => {
-			for (let seen = -1; seen !== requests.length;) {
-				seen = requests.length
-				await page.waitForTimeout(300)
-				await page
-					.waitForLoadState('networkidle', { timeout: 5000 })
-					.catch(() => {
-						unsettled = true
-					})
-			}
-		}
-		await page.goto(options.origin + paths[0])
-		await settle()
-		const steps = []
-		for (const target of paths.slice(1)) {
-			const link = page.locator(`a[href="${target}"]`).first()
-			if (!(await link.count())) {
-				steps.push({ path: target, error: 'no link to this path on the page' })
-				continue
-			}
-			requests = []
-			await link.hover()
-			await page.waitForTimeout(600)
-			await settle()
-			const onHover = requests.map((request) => request.label)
-			requests = []
-			const clickedAt = Date.now()
-			await link.click()
-			const destination = new URL(target, options.origin)
-			await page.waitForURL(
-				(url) =>
-					url.pathname === destination.pathname &&
-					url.search === destination.search,
-				{ timeout: 15_000 },
-			)
-			const clickToUrlMs = Date.now() - clickedAt
-			await settle()
-			steps.push({
-				path: target,
-				onHover,
-				clickToUrlMs,
-				onClick: requests.map(
-					(request) => `+${request.at - clickedAt}ms ${request.label}`,
+			await context.addCookies(
+				playwrightCookiesFromHeader(
+					await readCookie(options.cookieFile, options.origin),
+					options.origin,
 				),
-			})
-		}
-		console.log(JSON.stringify(steps, null, 1))
-		if (unsettled) {
-			console.warn(
-				'The page never went network-idle within 5 s at least once; request lists may be incomplete.',
 			)
+			const page = await context.newPage()
+			await page.addInitScript(() => {
+				type WindowWithShifts = Window & {
+					__appPerfNavShifts?: Array<NavigationShift>
+				}
+				const observed = window as WindowWithShifts
+				observed.__appPerfNavShifts = []
+				const describe = (node: Node | null) => {
+					if (!(node instanceof Element)) return null
+					const identifier = node.id ? `#${node.id}` : ''
+					const classes = Array.from(node.classList)
+						.slice(0, 3)
+						.map((name) => `.${name}`)
+						.join('')
+					return `${node.tagName.toLowerCase()}${identifier}${classes} :: ${(node.textContent ?? '').trim().slice(0, 50)}`
+				}
+				new PerformanceObserver((list) => {
+					for (const entry of list.getEntries()) {
+						const shift = entry as unknown as LayoutShiftEntry & {
+							sources?: Array<{
+								node: Node | null
+								previousRect: DOMRectReadOnly
+								currentRect: DOMRectReadOnly
+							}>
+						}
+						if (!shift.hadRecentInput) {
+							observed.__appPerfNavShifts?.push({
+								value: shift.value,
+								startTime: shift.startTime,
+								hadRecentInput: shift.hadRecentInput,
+								sources: (shift.sources ?? []).map((source) => ({
+									node: describe(source.node),
+									from: [
+										source.previousRect.x,
+										source.previousRect.y,
+										source.previousRect.width,
+										source.previousRect.height,
+									].map(Math.round),
+									to: [
+										source.currentRect.x,
+										source.currentRect.y,
+										source.currentRect.width,
+										source.currentRect.height,
+									].map(Math.round),
+								})),
+							})
+						}
+					}
+				}).observe({ type: 'layout-shift', buffered: true })
+			})
+			let requests: Array<{ at: number; label: string }> = []
+			page.on('request', (request) => {
+				if (!['fetch', 'xhr', 'script'].includes(request.resourceType())) return
+				requests.push({
+					at: Date.now(),
+					label: `${request.method()} ${requestLabel(new URL(request.url()))}`,
+				})
+			})
+			let unsettled = false
+			const settle = async () => {
+				for (let seen = -1; seen !== requests.length;) {
+					seen = requests.length
+					await page.waitForTimeout(300)
+					await page
+						.waitForLoadState('networkidle', { timeout: 5000 })
+						.catch(() => {
+							unsettled = true
+						})
+				}
+			}
+			await page.goto(options.origin + paths[0])
+			await settle()
+			const steps = []
+			for (const target of paths.slice(1)) {
+				let link = page.locator(`a[href="${target}"]:visible`).first()
+				if (!(await link.count())) {
+					const mobileMenu = page.locator('[data-account-navigation] > details')
+					if (
+						viewport.name === 'mobile' &&
+						(await mobileMenu.count()) &&
+						!(await mobileMenu
+							.first()
+							.evaluate((element) => element.hasAttribute('open')))
+					) {
+						await mobileMenu.locator('summary').click()
+						await page.waitForTimeout(50)
+						link = page.locator(`a[href="${target}"]:visible`).first()
+					}
+				}
+				if (!(await link.count())) {
+					steps.push({
+						path: target,
+						error: 'no link to this path on the page',
+					})
+					continue
+				}
+				requests = []
+				await link.hover()
+				await page.waitForTimeout(600)
+				await settle()
+				const onHover = requests.map((request) => request.label)
+				requests = []
+				await page.evaluate(() => {
+					const observed = window as Window & {
+						__appPerfNavShifts?: Array<NavigationShift>
+					}
+					observed.__appPerfNavShifts = []
+				})
+				const clickedAt = Date.now()
+				await link.click()
+				const destination = new URL(target, options.origin)
+				await page.waitForURL(
+					(url) =>
+						url.pathname === destination.pathname &&
+						url.search === destination.search,
+					{ timeout: 15_000 },
+				)
+				const clickToUrlMs = Date.now() - clickedAt
+				await settle()
+				await page.waitForTimeout(5000)
+				const shifts = await page.evaluate(() => {
+					const observed = window as Window & {
+						__appPerfNavShifts?: Array<NavigationShift>
+					}
+					return observed.__appPerfNavShifts ?? []
+				})
+				const moved = [
+					...new Set(
+						shifts.flatMap((shift) =>
+							shift.sources.map(
+								(source) =>
+									`${source.node ?? 'unknown'} ${source.from.join(',')} → ${source.to.join(',')}`,
+							),
+						),
+					),
+				]
+				steps.push({
+					path: target,
+					onHover,
+					clickToUrlMs,
+					cls: Number(sessionWindowMaxCls(shifts).toFixed(4)),
+					moved,
+					onClick: requests.map(
+						(request) => `+${request.at - clickedAt}ms ${request.label}`,
+					),
+				})
+			}
+			console.log(JSON.stringify({ viewport: viewport.name, steps }, null, 1))
+			if (unsettled) {
+				console.warn(
+					'The page never went network-idle within 5 s at least once; request lists may be incomplete.',
+				)
+			}
+			await context.close()
 		}
 	} finally {
 		await browser.close()
@@ -360,6 +484,10 @@ export async function main(argv = process.argv.slice(2)) {
 		}
 	}
 	if (command === 'ssr') return ssr(options, rest)
+	if (command === 'cls') {
+		const { runCls } = await import('./cls.ts')
+		return runCls(options, rest, { readCookie, requestLabel })
+	}
 	if (command === 'compare') return compare(rest)
 	if (command === 'nav') return nav(options, rest)
 	if (command === 'bundle') return bundle(rest)

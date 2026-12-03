@@ -2529,9 +2529,10 @@ html.is-settled {
 }
 
 .landing-testimonials-track {
+	--lane-gap: 1.25rem;
 	display: flex;
 	flex-direction: column;
-	gap: 1.25rem;
+	gap: var(--lane-gap);
 }
 
 .landing-testimonials-nav {
@@ -2680,7 +2681,7 @@ html.is-settled {
 		flex-direction: row;
 		align-items: stretch;
 		width: max-content;
-		gap: 1.25rem;
+		gap: var(--lane-gap);
 	}
 
 	html.js .landing-testimonials-track.is-virtual {
@@ -2703,15 +2704,16 @@ html.is-settled {
 		grid-area: 1 / 1;
 		justify-self: start;
 		flex: none;
+		transform: translateX(
+			calc(var(--lane-index) * (min(32rem, 82vw) + var(--lane-gap)))
+		);
 	}
 
-	/* Author `display: flex` above beats the UA `[hidden]` rule. Unused
-	   virtual cards would stay painted at the grid origin — a stuck
-	   leading card while the rest of the lane translates past it. */
+	/* Keep parked cards in grid sizing without painting them. */
 	html.js
 		.landing-testimonials-track.is-virtual
 		.landing-testimonial-card[hidden] {
-		display: none;
+		visibility: hidden;
 	}
 
 	html.js .landing-testimonial-person {
@@ -5016,13 +5018,7 @@ button.pw-slot:hover {
 	}
 }
 
-/* Homepage primitive cards. `content-visibility` skips their style and
-   layout until they near the viewport. */
-
 .landing-pcards {
-	content-visibility: auto;
-	/* Placeholder heights track the measured section at each layout. */
-	contain-intrinsic-size: auto calc(28rem + min(21vw, 16.8rem));
 	max-width: 72rem;
 	margin: clamp(3.25rem, 7vw, 5rem) auto 0;
 	padding: 0 clamp(1.25rem, 4vw, 2.5rem);
@@ -5118,10 +5114,6 @@ button.pw-slot:hover {
 }
 
 @media (max-width: 860px) {
-	.landing-pcards {
-		contain-intrinsic-size: auto calc(34rem + 60vw);
-	}
-
 	.landing-pcards-list {
 		grid-template-columns: repeat(4, minmax(0, 1fr));
 	}
@@ -5137,10 +5129,6 @@ button.pw-slot:hover {
 }
 
 @media (max-width: 560px) {
-	.landing-pcards {
-		contain-intrinsic-size: auto calc(16rem + 33.5vw);
-	}
-
 	.landing-pcards-list {
 		grid-template-columns: none;
 		grid-auto-columns: 80%;

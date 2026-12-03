@@ -52,6 +52,29 @@ looks up package labels for the page and the selected job.
 [Job inspection](../../packages/worker/src/jobs/inspect.ts) looks up the
 selected job independently so its detail is available off-page.
 
+## Server-render-first sections
+
+Start every first-paint read in the route loader. Await it by default; list only
+slow reads in `loadPageQuery`'s `sections` option so they can finish during the
+render budget and stream through TanStack Query when they miss it. Render each
+section with `PageSection` and a placeholder that matches the loaded panel's
+shell and minimum size. This keeps the first response useful without shifting
+the rest of the page when a slower read completes.
+
+The app render budget is **1 second** and the marketing budget is **300 ms**,
+both measured from request receipt. A section that misses the deadline remains
+pending in the Query cache and is dehydrated for streaming.
+
+```bash
+npm run app-perf -- cls --org <slug> --package <org>/<name> --max 0.01
+npm run app-perf -- cls --org <slug> --package <org>/<name> --max 0.01 --stream
+```
+
+`cls` uses a fresh browser context for each route at desktop and mobile tall
+viewports, reports session-window maximum CLS, the elements that moved, and
+post-load `_serverFn` reads. `--stream` sends the perf-probe header on document
+requests so slow sections are forced to remain pending.
+
 ## Measure
 
 Start the dev server with the binding probe and sign in:

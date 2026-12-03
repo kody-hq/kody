@@ -2,8 +2,7 @@
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
-import { useRef, useState, type FormEvent } from 'react'
-import { PackageInviteLinksPanel } from './package-collaborators-invite-links.tsx'
+import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { PackageCollaboratorInvites } from './package-collaborators-invites.tsx'
 import {
 	useMutation,
@@ -80,9 +79,11 @@ const collaboratorPreviewCount = 20
 export function PackageCollaboratorsRoute({
 	payload,
 	actorKey,
+	inviteLinks,
 }: {
 	payload: Extract<PackageCollaboratorsLoaderData, { ok: true }>
 	actorKey: string | null
+	inviteLinks: ReactNode
 }) {
 	const client = useQueryClient()
 	const { shell, view } = payload
@@ -859,13 +860,7 @@ export function PackageCollaboratorsRoute({
 								postChange={postChange}
 							/>
 						) : null}
-						<PackageInviteLinksPanel
-							username={username}
-							kodyId={kodyId}
-							orgSlug={view.org.slug}
-							personal={view.org.personal}
-							actorKey={actorKey}
-						/>
+						{inviteLinks}
 					</>
 				) : null}
 			</PackageRepoTabPanel>

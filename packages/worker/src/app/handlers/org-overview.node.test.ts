@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
+import { consoleError } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 
@@ -8,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 	loadOrgRepositoriesData: vi.fn(),
 	loadOverviewRunHistory: vi.fn(),
 	loadOverviewUpcomingJobs: vi.fn(),
+	canReadOrgBilling: vi.fn(),
 	loadOrgBillingSummary: vi.fn(),
 	loadSkillMetrics: vi.fn(),
 }))
@@ -16,6 +18,7 @@ vi.mock('#app/skill-metrics.ts', () => ({
 	loadSkillMetrics: mocks.loadSkillMetrics,
 }))
 vi.mock('#app/handlers/org-usage.ts', () => ({
+	canReadOrgBilling: mocks.canReadOrgBilling,
 	loadOrgBillingSummary: mocks.loadOrgBillingSummary,
 }))
 vi.mock('#app/org-repositories-data.ts', () => ({
@@ -142,6 +145,7 @@ beforeEach(() => {
 		username: 'ada-renamed',
 		mcpUser: { userId: adaId },
 	})
+	mocks.canReadOrgBilling.mockResolvedValue(true)
 })
 
 test('signed-out visitors go to login', async () => {
@@ -187,12 +191,15 @@ test.each(['owner', 'member', 'billing'])(
 	'a team org %s gets a dashboard scoped to the org',
 	async (role) => {
 		const env = await createEnv()
+		const canReadBilling = role !== 'member'
+		mocks.canReadOrgBilling.mockResolvedValue(canReadBilling)
 		await setAcmeRole(env, role)
 		mocks.loadOrgRepositoriesData.mockResolvedValue({
 			packages: [{ kodyId: 'team-repo' }],
 		})
 		const result = await getOverview(env, 'acme')
 		expect(result.slug).toBe('acme')
+		expect(result.canReadBilling).toBe(canReadBilling)
 		expect(result.repositories).toEqual([{ kodyId: 'team-repo' }])
 		expect(mocks.loadOrgRepositoriesData).toHaveBeenCalledWith(
 			expect.objectContaining({
@@ -221,6 +228,21 @@ test('the personal org overview reads repositories like any org', async () => {
 			}),
 			limit: 5,
 		}),
+	)
+})
+
+test('a rejected billing access check does not fail Overview', async () => {
+	const env = await createEnv()
+	const error = new Error('Billing access unavailable')
+	mocks.canReadOrgBilling.mockRejectedValue(error)
+	consoleError.mockImplementation(() => {})
+
+	const result = await getOverview(env, 'ada')
+
+	expect(result.canReadBilling).toBe(true)
+	expect(consoleError).toHaveBeenCalledWith(
+		'overview billing access check failed',
+		error,
 	)
 })
 

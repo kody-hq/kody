@@ -263,41 +263,53 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 				overviewRepositoriesLimit,
 			},
 			{ canReadOrgRunHistory },
+			{ canReadOrgBilling },
 			{ recordServerTiming },
 		] = await Promise.all([
 			import('../../src/app/org-repositories-data.ts'),
 			import('../../src/app/workspace-overview-data.ts'),
 			import('#app/run-history-access.ts'),
+			import('../../src/app/handlers/org-usage.ts'),
 			import('../../src/request-context.ts'),
 		])
 		const orgId = input.user.request.org.id
-		const [repositories, upcomingJobs, runHistory] = await recordServerTiming(
-			'page',
-			() =>
-				Promise.all([
-					loadOrgRepositoriesData({
-						...input,
-						query: '',
-						limit: overviewRepositoriesLimit,
-					}),
-					loadOverviewUpcomingJobs({ env: input.env, userId: orgId }),
-					// Run history reads only after the org-wide job:read check passes.
-					canReadOrgRunHistory({
-						env: input.env,
-						request: input.user.request,
-					}).then((canReadRuns) =>
-						canReadRuns
-							? loadOverviewRunHistory({ env: input.env, userId: orgId })
-							: null,
-					),
-				]),
-			input.request,
-		)
+		const [repositories, upcomingJobs, runHistory, canReadBilling] =
+			await recordServerTiming(
+				'page',
+				() =>
+					Promise.all([
+						loadOrgRepositoriesData({
+							...input,
+							query: '',
+							limit: overviewRepositoriesLimit,
+						}),
+						loadOverviewUpcomingJobs({ env: input.env, userId: orgId }),
+						// Run history reads only after the org-wide job:read check passes.
+						canReadOrgRunHistory({
+							env: input.env,
+							request: input.user.request,
+						}).then((canReadRuns) =>
+							canReadRuns
+								? loadOverviewRunHistory({ env: input.env, userId: orgId })
+								: null,
+						),
+						canReadOrgBilling({
+							env: input.env,
+							user: input.user,
+							orgSlug: input.slug,
+						}).catch((error) => {
+							console.error('overview billing access check failed', error)
+							return true
+						}),
+					]),
+				input.request,
+			)
 		return {
 			slug: input.slug,
 			runHistory,
 			repositories: repositories.packages,
 			upcomingJobs,
+			canReadBilling,
 		}
 	})
 

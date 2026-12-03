@@ -1,18 +1,21 @@
 /** @jsxImportSource @emotion/react */
 import { createFileRoute } from '@tanstack/react-router'
-import { isServer, useQuery } from '@tanstack/react-query'
 import {
 	loadOrgOverview,
 	loadOrgOverviewBilling,
 	loadOrgOverviewSkills,
 } from '#start/server/org-management'
-import {
-	createPageQuery,
-	ensurePageQuery,
-	loadPageQuery,
-	usePageQuery,
-} from '../page-query.ts'
+import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
 import { WorkspaceOverview } from '../pages/workspace-overview.tsx'
+import { PageSection } from '../components/page-section.tsx'
+import {
+	WorkspaceBillingPanel,
+	WorkspaceBillingPlaceholder,
+} from '../pages/workspace-charts.tsx'
+import {
+	SkillMetricsPanel,
+	SkillMetricsPlaceholder,
+} from '../pages/skill-metrics.tsx'
 
 const overviewPolicy = { staleTime: 10_000, freshAuthorization: true }
 const pageQuery = createPageQuery(
@@ -37,26 +40,19 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/overview')({
 		orgScope: {},
 	},
 	shouldReload: ({ context }) => !context.inPlaceNavigation,
-	loader: ({ context, params, preload }) => {
+	loader: ({ context, params, preload, route }) => {
 		const input = { slug: params.orgSlug }
-		// Billing and skills fill in after the page commits. Start them with
-		// the page read so they arrive about when it does.
-		if (!isServer) {
-			const client = context.queryClient
-			const actorKey = context.actorKey
-			for (const started of [
-				ensurePageQuery(client, billingQuery(actorKey, input), preload),
-				ensurePageQuery(client, skillsQuery(actorKey, input), preload),
-			]) {
-				started.catch(() => {
-					// The card's own query shows the failure.
-				})
-			}
-		}
 		return loadPageQuery(
 			context.queryClient,
 			pageQuery(context.actorKey, input),
 			preload,
+			{
+				sections: [
+					billingQuery(context.actorKey, input),
+					skillsQuery(context.actorKey, input),
+				],
+				route,
+			},
 		)
 	},
 	component: Page,
@@ -68,21 +64,42 @@ function Page() {
 	const { actorKey } = Route.useRouteContext()
 	const input = { slug: params.orgSlug }
 	const { data } = usePageQuery(pageQuery(actorKey, input))
-	const billing = useQuery(billingQuery(actorKey, input))
-	const skills = useQuery(skillsQuery(actorKey, input))
 	return (
 		<WorkspaceOverview
 			data={data}
-			billing={billing.data?.billing}
-			skillMetrics={skills.data?.skillMetrics}
-			cardErrors={{
-				...(billing.isError
-					? { billing: { retry: () => void billing.refetch() } }
-					: {}),
-				...(skills.isError
-					? { skills: { retry: () => void skills.refetch() } }
-					: {}),
-			}}
+			billingSection={
+				data.canReadBilling ? (
+					<PageSection
+						query={billingQuery(actorKey, input)}
+						label="Billing"
+						minBlockSize="22rem"
+						placeholder={<WorkspaceBillingPlaceholder />}
+					>
+						{({ billing }) => (
+							<WorkspaceBillingPanel
+								billing={billing}
+								base={`/@${encodeURIComponent(data.slug)}/-`}
+							/>
+						)}
+					</PageSection>
+				) : null
+			}
+			skillsSection={
+				<PageSection
+					query={skillsQuery(actorKey, input)}
+					label="Skill reads"
+					minBlockSize="18rem"
+					placeholder={<SkillMetricsPlaceholder />}
+				>
+					{({ skillMetrics }) => (
+						<SkillMetricsPanel
+							metrics={skillMetrics}
+							href={`/@${encodeURIComponent(data.slug)}/-/skills`}
+							compact
+						/>
+					)}
+				</PageSection>
+			}
 		/>
 	)
 }

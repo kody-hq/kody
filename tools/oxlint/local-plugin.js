@@ -21,6 +21,8 @@ import {
 const EXAMPLE_IDENTIFIER = '__oxlint_plugin_example__'
 const CLIENT_ROUTE_FILE_PATTERN =
 	/(^|\/)packages\/worker\/client\/routes\/.+\.(ts|tsx)$/
+const PAGE_READ_ROUTE_FILE_PATTERN =
+	/(^|\/)packages\/worker\/start\/routes\/.+\.(ts|tsx)$/
 const TEST_FILE_PATTERN = /\.(?:test|spec)\.[^.]+$/
 const SHARED_LOADER_DATA_TYPE_NAMES = new Set([
 	'AccountSecretListItem',
@@ -1303,10 +1305,63 @@ const noIsolatePromiseMemoRule = {
 	},
 }
 
+const pageReadsStartInLoaderRule = {
+	meta: {
+		type: 'problem',
+		docs: {
+			description:
+				'First-paint reads in Start routes must start in the loader and render through PageSection.',
+		},
+		schema: [],
+		messages: {
+			routeIsServer:
+				'Do not branch page reads with `isServer` in a route. Start them in `loadPageQuery` sections and render with `PageSection`; see docs/contributing/app-performance.md.',
+			routeUseQuery:
+				'Start first-paint reads in `loadPageQuery` sections and render them with `PageSection`; see docs/contributing/app-performance.md.',
+		},
+	},
+	createOnce(context) {
+		let checkFile = false
+		return {
+			Program() {
+				checkFile = PAGE_READ_ROUTE_FILE_PATTERN.test(
+					repoRelativePath(context.filename),
+				)
+			},
+			ImportDeclaration(node) {
+				if (!checkFile || node.source.value !== '@tanstack/react-query') {
+					return
+				}
+				for (const specifier of node.specifiers) {
+					if (
+						specifier.type === 'ImportSpecifier' &&
+						specifier.imported.name === 'isServer'
+					) {
+						context.report({
+							node: specifier,
+							messageId: 'routeIsServer',
+						})
+					}
+				}
+			},
+			CallExpression(node) {
+				if (
+					checkFile &&
+					node.callee.type === 'Identifier' &&
+					node.callee.name === 'useQuery'
+				) {
+					context.report({ node, messageId: 'routeUseQuery' })
+				}
+			},
+		}
+	},
+}
+
 const plugin = {
 	meta: { name: 'kody-custom' },
 	rules: {
 		'enforce-import-boundaries': enforceImportBoundariesRule,
+		'page-reads-start-in-loader': pageReadsStartInLoaderRule,
 		'no-example-identifier': noExampleIdentifierRule,
 		'no-floating-promise': noFloatingPromiseRule,
 		'no-isolate-promise-memo': noIsolatePromiseMemoRule,

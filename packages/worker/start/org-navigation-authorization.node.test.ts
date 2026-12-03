@@ -16,6 +16,17 @@ const state = vi.hoisted(() => ({
 	destinations: [] as string[],
 }))
 vi.mock('@tanstack/react-start', () => ({
+	createIsomorphicFn: () => {
+		let clientFn: (() => unknown) | undefined
+		const builder = {
+			client: (fn: () => unknown) => {
+				clientFn = fn
+				return builder
+			},
+			server: (_fn: () => unknown) => () => clientFn?.(),
+		}
+		return builder
+	},
 	createServerOnlyFn: <T>(fn: T) => fn,
 	createServerFn: () => {
 		let validate = (data: unknown) => data

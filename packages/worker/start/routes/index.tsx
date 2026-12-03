@@ -9,6 +9,7 @@ import { loadHome } from '#start/server/home'
 import { HomeRoute } from '../pages/home.tsx'
 import { homeDocumentHead } from '../components/home-document-head.ts'
 import { documentHead } from '../components/document-head.ts'
+import { landingLoopHighlightsQuery } from '../landing-loop-highlights.ts'
 
 const pageQuery = createPageQuery('loadHome', loadHome, { staleTime: 60_000 })
 
@@ -21,11 +22,15 @@ export const Route = createFileRoute('/')({
 	server: { middleware: [negotiatedDocument], handlers: { GET: homeMarkdown } },
 	validateSearch: (search: Record<string, unknown>) => search,
 	context: () => ({ pageQueryInput: undefined }),
-	loader: async ({ context, preload }) => {
+	loader: async ({ context, preload, route }) => {
 		const { head } = await loadPageQuery(
 			context.queryClient,
 			pageQuery(context.actorKey, context.pageQueryInput),
 			preload,
+			{
+				sections: [landingLoopHighlightsQuery()],
+				route,
+			},
 		)
 		// Static metadata belongs to the route, independent of background data refresh.
 		return { head }

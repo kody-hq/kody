@@ -22,14 +22,19 @@ export async function loadSkillMetrics(input: {
 	catalog?: CallerSkillsCatalog
 	failOnError?: boolean
 }): Promise<SkillMetrics> {
-	const catalog =
-		input.catalog ??
-		(await loadCallerSkillsCatalog({
-			...input,
-			failOnError: input.failOnError ?? true,
-		}))
 	const request = input.callerContext.request
 	if (!request) throw new Error('Skill metrics require an organization.')
+	const catalogPromise = (
+		input.catalog
+			? Promise.resolve(input.catalog)
+			: loadCallerSkillsCatalog({
+					...input,
+					failOnError: input.failOnError ?? true,
+				})
+	).then(
+		(catalog) => ({ catalog }),
+		(error: unknown) => ({ error }),
+	)
 	const [access, records] = await Promise.all([
 		computeEffectivePermissions({ env: input.env, request }),
 		listSavedPackagesWithCommunityProvenanceByUserId(input.env.APP_DB, {
@@ -43,7 +48,7 @@ export async function loadSkillMetrics(input: {
 					.allowed,
 		)
 		.map((record) => record.id)
-	const summary = await withDeadline(
+	const summaryPromise = withDeadline(
 		{
 			label: 'run_log.skill_read_summary',
 			timeoutMs: outboundTimeoutMs.durableObject,
@@ -57,6 +62,12 @@ export async function loadSkillMetrics(input: {
 				packageIds,
 			}),
 	)
+	const [catalogResult, summary] = await Promise.all([
+		catalogPromise,
+		summaryPromise,
+	])
+	if ('error' in catalogResult) throw catalogResult.error
+	const { catalog } = catalogResult
 	return {
 		...summary,
 		skillCount: catalog.reduce((n, pkg) => n + pkg.index.skills.length, 0),

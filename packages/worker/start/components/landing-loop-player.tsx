@@ -1,6 +1,5 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from './button.tsx'
-import { useQueryClient } from '@tanstack/react-query'
 import {
 	useCallback,
 	useRef,
@@ -20,7 +19,7 @@ import {
 } from '#universal/walkthrough-hosts.ts'
 import type { TranscriptLine } from '#client/routes/interactive-guide-transcript.ts'
 import { renderIcon } from './icon.tsx'
-import { fetchLandingLoopHighlights } from '../landing-loop-highlights.ts'
+import type { LandingLoopHighlights } from '../landing-loop-highlights.ts'
 import {
 	createLandingLoopPlayer,
 	flattenTranscriptActs,
@@ -39,8 +38,13 @@ import { SiteLink } from './site-link.tsx'
 
 type LoopLineRenderer = (line: TranscriptLine, actId: string) => ReactNode
 
-export function LandingLoopPlayer({ hosts }: { hosts?: WalkthroughHostPick }) {
-	const queryClient = useQueryClient()
+export function LandingLoopPlayer({
+	hosts,
+	highlights,
+}: {
+	hosts?: WalkthroughHostPick
+	highlights: LandingLoopHighlights
+}) {
 	const [content, setContent] = useState<{
 		beats: LandingLoopBeat[]
 		renderLine: LoopLineRenderer
@@ -87,9 +91,8 @@ export function LandingLoopPlayer({ hosts }: { hosts?: WalkthroughHostPick }) {
 		void Promise.all([
 			import('#client/routes/how-kody-works-transcript.ts'),
 			import('../pages/interactive-guide-walkthrough.tsx'),
-			fetchLandingLoopHighlights(queryClient),
 		])
-			.then(([transcript, walkthrough, highlights]) => {
+			.then(([transcript, walkthrough]) => {
 				if (controller.signal.aborted) return
 				const beats = flattenTranscriptActs(
 					transcript.howKodyWorksTranscriptActs,
@@ -120,7 +123,7 @@ export function LandingLoopPlayer({ hosts }: { hosts?: WalkthroughHostPick }) {
 				if (!controller.signal.aborted) setLoadRequested(false)
 			})
 		return () => controller.abort()
-	}, [loadRequested, hosts, queryClient])
+	}, [loadRequested, hosts, highlights])
 	const loopRef = useCallback(
 		(node: HTMLDivElement | null) => {
 			loop.current = node
@@ -323,6 +326,19 @@ export function LandingLoopPlayer({ hosts }: { hosts?: WalkthroughHostPick }) {
 					Read the walkthrough
 				</SiteLink>
 			</p>
+		</div>
+	)
+}
+
+export function LandingLoopPlayerPlaceholder() {
+	return (
+		<div className="landing-loop" aria-hidden="true">
+			<div className="landing-loop-head">
+				<p className="landing-loop-title">Example conversation</p>
+				<span className="landing-loop-toggle-slot" />
+			</div>
+			<div className="landing-loop-chat" />
+			<p className="landing-loop-foot">Read the walkthrough</p>
 		</div>
 	)
 }

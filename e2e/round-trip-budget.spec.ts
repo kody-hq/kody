@@ -1,5 +1,7 @@
 import { spawnSync } from 'node:child_process'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { formatCookieFile } from '../tools/control-kody/session-cookie.ts'
 import {
 	describeOverBudget,
 	formatDepthTable,
@@ -60,4 +62,55 @@ test('every page stays within its round-trip depth budget on a large account', a
 	console.log(formatDepthTable(results))
 	const over = overBudget(results)
 	expect(over, describeOverBudget(over)).toEqual([])
+
+	const cookieFile = path.join(
+		projectRoot,
+		'.tmp',
+		`app-perf-cls-${process.pid}.cookie`,
+	)
+	await mkdir(path.dirname(cookieFile), { recursive: true })
+	const cookieHeader = (await page.context().cookies(origin))
+		.map(({ name, value }) => `${name}=${value}`)
+		.join('; ')
+	await writeFile(
+		cookieFile,
+		formatCookieFile(origin, cookieHeader, user.email),
+		{ mode: 0o600 },
+	)
+	try {
+		for (const stream of [false, true]) {
+			const args = [
+				'tools/app-perf/run.ts',
+				'cls',
+				'--org',
+				user.username,
+				'--package',
+				`${user.username}/perf-pkg-000`,
+				'--routes',
+				'tools/app-perf/cls-ci-routes.txt',
+				'--max',
+				'0.01',
+				'--origin',
+				origin,
+				'--cookie-file',
+				cookieFile,
+				...(stream ? ['--stream'] : []),
+			]
+			const measurement = spawnSync(process.execPath, args, {
+				cwd: projectRoot,
+				encoding: 'utf8',
+				stdio: 'pipe',
+				timeout: 240_000,
+			})
+			console.log(
+				`${stream ? 'CLS stream' : 'CLS'}\n${measurement.stdout ?? ''}`,
+			)
+			expect(
+				measurement.status,
+				`${measurement.stdout ?? ''}\n${measurement.stderr ?? ''}`,
+			).toBe(0)
+		}
+	} finally {
+		await rm(cookieFile, { force: true })
+	}
 })
