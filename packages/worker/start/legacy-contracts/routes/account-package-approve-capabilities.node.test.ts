@@ -29,7 +29,12 @@ function loaderData(
 	return {
 		ok: true,
 		pendingApprovals: [],
-		review: { previousCommit: null, isHeld: false, changes: [] },
+		review: {
+			previousCommit: null,
+			isHeld: false,
+			declarationsUnavailable: false,
+			changes: [],
+		},
 		goPublicRequestId: null,
 		email: 'kody@example.com',
 		package: {
@@ -191,6 +196,7 @@ test('held capability review shows added hosts, changed app access, and removals
 			review: {
 				previousCommit,
 				isHeld: true,
+				declarationsUnavailable: false,
 				changes: [
 					{
 						group: 'credential',
@@ -299,6 +305,7 @@ test('a credential-needs-only approval states the change and never claims public
 			review: {
 				previousCommit: publishedCommit,
 				isHeld: false,
+				declarationsUnavailable: false,
 				changes: [
 					{
 						group: 'credential need',
@@ -373,6 +380,50 @@ test('a credential-needs-only approval states the change and never claims public
 	)
 	expect(details).toContain('Paused commit')
 	expect(details).toContain(pendingCommit)
+	expect(details).toContain(`>${pendingCommit}</span></code>`)
+})
+
+test('review shows partial comparisons and keeps provider package targets in Details', async () => {
+	const html = await render(
+		loaderData({
+			review: {
+				previousCommit: publishedCommit,
+				isHeld: false,
+				declarationsUnavailable: true,
+				changes: [
+					{
+						group: 'credential need',
+						label: 'reporting',
+						change: 'changed',
+						before: 'Needs a credential · secret provider package',
+						after: 'Needs a credential · secret provider package',
+						beforeProviderPackage: '@example/provider-a',
+						afterProviderPackage: '@example/provider-b',
+					},
+				],
+			},
+			unboundNeeds: [
+				{
+					needKey: 'other-need',
+					description: 'Read a demo document.',
+					secretProviderPackage: '@example/other-provider',
+					via: ['demo'],
+				},
+			],
+		}),
+	)
+	const shown = beforeDetails(html)
+	expect(shown).toContain('Declared capabilities could not be compared.')
+	expect(shown).toContain('See Details for the credential provider package.')
+	expect(shown).toContain('>Changed<')
+	expect(shown).not.toContain('@example/provider')
+	expect(shown).not.toContain('@example/other-provider')
+	const details = html.slice(
+		html.indexOf('data-testid="package-approve-capabilities-details"'),
+	)
+	expect(details).toContain('@example/provider-a')
+	expect(details).toContain('@example/provider-b')
+	expect(details).toContain('@example/other-provider')
 })
 
 test('a went_public pending approval still mentions internet visibility', async () => {

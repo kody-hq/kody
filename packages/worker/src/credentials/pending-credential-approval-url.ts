@@ -28,7 +28,8 @@ export async function pendingCredentialApprovalUrl(input: {
 		const baseUrl = getAppBaseUrl({ env })
 		const hasPendingPublish = pending.some(
 			(request) =>
-				request.baseCommit === source.published_commit &&
+				(request.baseCommit === source.published_commit ||
+					request.pendingCommit === source.published_commit) &&
 				(request.reason === 'credential_needs_changed' ||
 					input.includeWentPublic),
 		)

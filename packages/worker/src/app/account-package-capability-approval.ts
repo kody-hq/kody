@@ -133,6 +133,7 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 		: summary.latestApproval
 	const changes: AccountPackageApproveCapabilitiesLoaderData['review']['changes'] =
 		[]
+	let declarationsUnavailable = false
 	if (previous && summary.publishedCommit) {
 		const beforeDeclarations =
 			previous.publishedCommit === summary.publishedCommit
@@ -151,6 +152,7 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 							reportHandledError('load-prior-capability-declarations', error)
 							return undefined
 						})
+		declarationsUnavailable = !beforeDeclarations || !summary.declarations
 		try {
 			changes.push(
 				...diffCapabilityReview({
@@ -166,13 +168,26 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 	}
 	for (const approval of pendingApprovals) {
 		for (const change of approval.credentialChanges ?? []) {
-			changes.push({
-				group: 'credential need',
+			const storedChange = {
+				group: 'credential need' as const,
 				label: change.key,
 				change: change.change,
 				before: change.before,
 				after: change.after,
-			})
+				beforeProviderPackage: change.beforeProviderPackage,
+				afterProviderPackage: change.afterProviderPackage,
+			}
+			const computedChange =
+				approval.pendingCommit === summary.publishedCommit
+					? changes.find(
+							(row) =>
+								row.group === 'credential need' &&
+								row.label === change.key &&
+								row.change === change.change,
+						)
+					: undefined
+			if (computedChange) Object.assign(computedChange, storedChange)
+			else changes.push(storedChange)
 		}
 	}
 
@@ -233,6 +248,7 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 		review: {
 			previousCommit: previous?.publishedCommit ?? null,
 			isHeld: summary.heldForApproval != null,
+			declarationsUnavailable,
 			changes,
 		},
 		unboundNeeds: summary.declarations?.unboundNeeds ?? [],

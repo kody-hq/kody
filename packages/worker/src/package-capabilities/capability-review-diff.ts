@@ -15,6 +15,7 @@ type ReviewRow = {
 	group: AccountPackageCapabilityChange['group']
 	label: string
 	description: string
+	providerPackage?: string
 	hosts?: Array<string>
 }
 
@@ -86,6 +87,7 @@ function declarationRows(
 			]),
 			group: 'credential need',
 			label: need.needKey,
+			providerPackage: need.secretProviderPackage,
 			description: [
 				need.provider ? `${need.provider} credential` : 'Needs a credential',
 				need.invalid ?? need.description,
@@ -143,6 +145,8 @@ export function diffCapabilityReview(input: {
 			change: !prior ? 'added' : next ? 'changed' : 'removed',
 			before: prior?.description,
 			after: next?.description,
+			beforeProviderPackage: prior?.providerPackage,
+			afterProviderPackage: next?.providerPackage,
 			row: next?.key,
 		})
 		const oldHosts = new Set(prior?.hosts)

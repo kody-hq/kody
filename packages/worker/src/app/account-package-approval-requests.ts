@@ -134,12 +134,14 @@ export async function loadPendingPackageApprovals(input: {
 							(change) => ({
 								key: change.key,
 								change: change.change,
+								afterProviderPackage: change.after.package,
 								after: describeCredentialNeedForReview(
 									change.after,
 									change.key,
 								),
 								...(change.change === 'changed'
 									? {
+											beforeProviderPackage: change.before.package,
 											before: describeCredentialNeedForReview(
 												change.before,
 												change.key,

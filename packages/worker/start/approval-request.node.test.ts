@@ -91,7 +91,12 @@ test('a timeout re-read tells a landed approval apart from one still running', (
 		capabilityApprovalLanded(
 			reread({
 				fingerprintMatchesApproval: true,
-				review: { previousCommit: 'approved', isHeld: true, changes: [] },
+				review: {
+					previousCommit: 'approved',
+					isHeld: true,
+					declarationsUnavailable: false,
+					changes: [],
+				},
 			}),
 			input,
 		),

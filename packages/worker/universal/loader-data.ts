@@ -2713,6 +2713,8 @@ export type AccountPackagePendingApproval = {
 		change: 'added' | 'changed'
 		before?: string
 		after: string
+		beforeProviderPackage?: string
+		afterProviderPackage?: string
 	}>
 	/** The POST action that approves it. */
 	approveAction: 'approve-credential-needs' | 'approve-went-public'
@@ -2729,6 +2731,8 @@ export type AccountPackageCapabilityChange = {
 	change: 'added' | 'removed' | 'changed'
 	before?: string
 	after?: string
+	beforeProviderPackage?: string
+	afterProviderPackage?: string
 	row?: string
 }
 
@@ -2782,6 +2786,7 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 	review: {
 		previousCommit: string | null
 		isHeld: boolean
+		declarationsUnavailable: boolean
 		changes: Array<AccountPackageCapabilityChange>
 	}
 	/**

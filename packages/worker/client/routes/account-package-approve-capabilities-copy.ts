@@ -82,7 +82,7 @@ export function unboundNeedSummary(need: UnboundNeed) {
 export function unboundNeedState(need: UnboundNeed) {
 	if (need.invalid) return `Invalid declaration: ${need.invalid}`
 	if (need.secretProviderPackage) {
-		return `Filled by your ${need.secretProviderPackage} secret provider binding, not a saved credential`
+		return 'Filled by your secret provider binding, not a saved credential. See Details for the provider package'
 	}
 	return 'No credential bound yet'
 }

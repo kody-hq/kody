@@ -47,6 +47,7 @@ import { loadAccountPackageApproveCapabilitiesData } from '#app/account-package-
 import { requireCredentialNeedsApproval } from '#worker/credentials/credential-needs-approval.ts'
 import { assertCredentialUsesDeclared } from '#worker/credentials/credential-need-enforcement.ts'
 import { toCredentialClientError } from '#worker/credentials/credential-client.ts'
+import { pendingCredentialApprovalUrl } from '#worker/credentials/pending-credential-approval-url.ts'
 import * as stampPresence from '#worker/credentials/credential-stamp-presence.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { insertPackageCapabilityApproval } from '#worker/package-capabilities/capability-approvals-repo.ts'
@@ -470,6 +471,91 @@ test('a newly declared credential pauses an approved public app before publish a
 	})
 })
 
+test('a published credential change still links its pending review without duplicating the need', async () => {
+	const t = await setup()
+	const reporting = {
+		kind: 'secret' as const,
+		provider: 'example',
+		description: 'Read sample reports.',
+	}
+	mocks.loadPackageManifestBySourceId.mockImplementation(
+		async ({ commit }) => ({
+			manifest: {
+				name: '@acme/digest',
+				kody: {
+					id: 'digest',
+					app: { entry: './app.ts' },
+					credentials: commit === 'commit-credential' ? { reporting } : {},
+				},
+			},
+			source: { published_commit: commit },
+		}),
+	)
+	const first = await t.loadReview()
+	if (!first.ok) throw new Error(first.error)
+	await insertPackageCapabilityApproval(t.db, {
+		id: 'approval-first',
+		package_id: t.savedPackage.id,
+		owner_user_id: t.acmeId,
+		published_commit: 'commit-1',
+		fingerprint: first.fingerprint,
+		capability_set_json: JSON.stringify(first.entries),
+		dependency_snapshot_json: '{}',
+		approved_by_user_id: t.people.bea.stableUserId,
+		approved_at: '2026-10-13T00:00:00.000Z',
+	})
+	await t.db
+		.prepare(
+			'UPDATE saved_packages SET has_app = 1, is_internet_visible = 1 WHERE id = ?',
+		)
+		.bind(t.savedPackage.id)
+		.run()
+	const source = await getEntitySourceById(t.db, t.savedPackage.sourceId)
+	if (!source) throw new Error('Expected a published source')
+	const approval = await requireCredentialNeedsApproval({
+		env: t.env,
+		source,
+		pendingCommit: 'commit-credential',
+		files: {
+			'package.json': JSON.stringify({
+				name: '@acme/digest',
+				kody: {
+					id: 'digest',
+					description: 'Throwaway review app',
+					credentials: { reporting },
+				},
+			}),
+		},
+	})
+	if (!approval) throw new Error('Expected a paused publish')
+	await t.db
+		.prepare(
+			"UPDATE entity_sources SET published_commit = 'commit-credential' WHERE id = ?",
+		)
+		.bind(source.id)
+		.run()
+	const review = await t.loadReview()
+	if (!review.ok) throw new Error(review.error)
+	expect(review.fingerprintMatchesApproval).toBe(true)
+	expect(review.unboundNeeds).toEqual(
+		expect.arrayContaining([expect.objectContaining({ needKey: 'reporting' })]),
+	)
+	expect(
+		review.review.changes.filter(
+			(change) => change.group === 'credential need',
+		),
+	).toEqual([
+		expect.objectContaining({
+			label: 'reporting',
+			change: 'added',
+			row: 'need:reporting',
+		}),
+	])
+	await expect(
+		pendingCredentialApprovalUrl({ env: t.env, saved: await t.saved() }),
+	).resolves.toEqual(expect.stringContaining(review.approveHref))
+})
+
 test('a wider publish holds the serving commit, is listed for approval, and is compared to its pin', async () => {
 	const t = await setup()
 	mocks.loadPackageManifestBySourceId.mockImplementation(
@@ -553,6 +639,24 @@ test('a wider publish holds the serving commit, is listed for approval, and is c
 		},
 	})
 	if (!review.ok) throw new Error(review.error)
+	const loadManifest =
+		mocks.loadPackageManifestBySourceId.getMockImplementation()
+	mocks.loadPackageManifestBySourceId.mockImplementation(async (input) => {
+		if (input.commit === 'commit-1')
+			throw new Error('Prior revision unavailable')
+		return loadManifest?.(input)
+	})
+	try {
+		const partialReview = await t.loadReview()
+		if (!partialReview.ok) throw new Error(partialReview.error)
+		expect(partialReview.review).toMatchObject({
+			declarationsUnavailable: true,
+			changes: review.review.changes,
+		})
+	} finally {
+		if (loadManifest)
+			mocks.loadPackageManifestBySourceId.mockImplementation(loadManifest)
+	}
 	await expect(t.resolveThroughSelfPublishGuard()).rejects.toMatchObject({
 		code: 'credential_need_undeclared',
 		approvalUrl: expect.stringContaining('/approve-capabilities'),

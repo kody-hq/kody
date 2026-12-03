@@ -187,7 +187,7 @@ function describeNeedTail(need: NeedShape, reviewKey?: string) {
 	if (need.package && reviewKey === undefined)
 		return `secret provider package ${need.package}`
 	const kind = need.package
-		? 'secret provider'
+		? 'secret provider package'
 		: need.kind === undefined && reviewKey !== undefined
 			? 'any kind that can make requests'
 			: describeNeedKind(need.kind)

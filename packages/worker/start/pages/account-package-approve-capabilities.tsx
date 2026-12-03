@@ -73,7 +73,7 @@ function approveCapabilitiesDetailItems(
 			value: payload.publishedCommit ? (
 				<IdValue
 					value={payload.publishedCommit}
-					displayValue={payload.publishedCommit.slice(0, 7)}
+					visibleCharacters={7}
 					label="published commit"
 				/>
 			) : (
@@ -98,7 +98,7 @@ function approveCapabilitiesDetailItems(
 			value: (
 				<IdValue
 					value={approval.pendingCommit}
-					displayValue={approval.pendingCommit.slice(0, 7)}
+					visibleCharacters={7}
 					label={label.toLowerCase()}
 				/>
 			),
@@ -115,7 +115,7 @@ function approveCapabilitiesDetailItems(
 			value: (
 				<IdValue
 					value={payload.review.previousCommit}
-					displayValue={payload.review.previousCommit.slice(0, 7)}
+					visibleCharacters={7}
 					label="previously approved commit"
 				/>
 			),
@@ -138,6 +138,37 @@ function approveCapabilitiesDetailItems(
 			value: <IdValue value={payload.package.sourceId} label="source ID" />,
 		},
 	)
+	for (const [index, change] of payload.review.changes.entries()) {
+		for (const [when, providerPackage] of [
+			['before', change.beforeProviderPackage],
+			['after', change.afterProviderPackage],
+		] as const) {
+			if (!providerPackage) continue
+			const label = `${change.label} credential provider package (${when})`
+			items.push({
+				key: `provider:${index}:${when}`,
+				label,
+				value: <IdValue value={providerPackage} label={label} />,
+			})
+		}
+	}
+	for (const need of payload.unboundNeeds) {
+		if (!need.secretProviderPackage) continue
+		if (
+			payload.review.changes.some(
+				(change) =>
+					change.label === need.needKey &&
+					change.afterProviderPackage === need.secretProviderPackage,
+			)
+		)
+			continue
+		const label = `${need.needKey} credential provider package`
+		items.push({
+			key: `need-provider:${need.needKey}`,
+			label,
+			value: <IdValue value={need.secretProviderPackage} label={label} />,
+		})
+	}
 	for (const entry of payload.entries) {
 		if (entry.kind === 'credential' && entry.credentialId) {
 			if (listedCredentialIds.has(entry.credentialId)) continue
@@ -462,6 +493,12 @@ export function AccountPackageApproveCapabilitiesRoute({
 					) : (
 						<>
 							{reviewReason ? <p css={smallMutedCss}>{reviewReason}</p> : null}
+							{payload.review.declarationsUnavailable ? (
+								<p css={smallMutedCss}>
+									Declared capabilities could not be compared. Review the full
+									capability set below.
+								</p>
+							) : null}
 							{changes.length ? (
 								<Stack as="ul" gap="sm">
 									{changes.map((change, index) => (
@@ -492,16 +529,22 @@ export function AccountPackageApproveCapabilitiesRoute({
 													{change.after}
 												</p>
 											) : null}
+											{change.beforeProviderPackage !==
+											change.afterProviderPackage ? (
+												<p css={smallMutedCss}>
+													See Details for the credential provider package.
+												</p>
+											) : null}
 										</CapabilityCard>
 									))}
 								</Stack>
-							) : (
+							) : !payload.review.declarationsUnavailable ? (
 								<p css={smallMutedCss}>
 									{payload.fingerprintMatchesApproval
 										? 'No capability changes to review.'
 										: 'No differences could be shown. Review the full capability set below.'}
 								</p>
-							)}
+							) : null}
 						</>
 					)}
 				</Stack>
@@ -576,7 +619,11 @@ export function AccountPackageApproveCapabilitiesRoute({
 								css={cardCss}
 							>
 								<strong css={cardTitleCss}>{approval.reasonLabel}</strong>
-								{approval.changes.map((change) => (
+								{(
+									approval.credentialChanges?.map(
+										(change) => `${change.key}: ${change.after}`,
+									) ?? approval.changes
+								).map((change) => (
 									<p key={change} css={smallMutedCss}>
 										{change}
 									</p>

@@ -135,6 +135,11 @@ const uiGallerySections: ReadonlyArray<{
 						Secondary link
 					</Button>
 				</GalleryRow>
+				<GalleryRow label="pending">
+					<Button type="button" pending pendingLabel="Saving…">
+						Save
+					</Button>
+				</GalleryRow>
 			</>
 		),
 	},
