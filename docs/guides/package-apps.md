@@ -904,9 +904,10 @@ does not build. A broken build makes `kody dev` serve its build-error page
 instead of the app, so the check prints the build error and audits nothing. An
 audit that could not run (for example axe on one variant) is reported as not run
 with its error, never as a clean result. The first run installs Playwright,
-axe-core, Lighthouse, and the Playwright Chromium browser into the Kody cache,
-then reuses them. The default folder has its own `.gitignore`, so the report
-stays out of git and the published snapshot.
+axe-core, and Lighthouse into the Kody cache and the Playwright Chromium browser
+into Playwright's browsers folder (`PLAYWRIGHT_BROWSERS_PATH` when set), then
+reuses them. The default folder has its own `.gitignore`, so the report stays
+out of git and the published snapshot.
 
 See also
 [Package lifecycle](./package-lifecycle.md#validate-and-test-before-publish) for

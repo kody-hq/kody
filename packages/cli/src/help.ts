@@ -497,8 +497,9 @@ ${orgBlock}
              preview or browser cannot start, or when the package does not
              build (it prints the build error instead of auditing the
              build-error page). The first run installs
-             Playwright, axe-core, Lighthouse, and Chromium into the Kody
-             cache (\`KODY_CACHE_DIR\`) and reuses them after that. Run it
+             Playwright, axe-core, and Lighthouse into the Kody cache
+             (\`KODY_CACHE_DIR\`) and Chromium into the Playwright
+             browsers folder, and reuses them after that. Run it
              during development and fix what it shows.
 
   kody app fetch

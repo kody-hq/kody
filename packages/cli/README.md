@@ -347,9 +347,10 @@ already running for the package with the same `--target` and `--org`, the check
 renders that preview, including any mock data you seeded; otherwise it starts
 its own with separate local state. An audit that could not run is reported as
 not run with its error, never as a clean result. The first run installs
-Playwright, axe-core, Lighthouse, and the Playwright Chromium browser into the
-Kody cache (`KODY_CACHE_DIR`) and reuses them after that, so nothing extra ships
-with the CLI. See
+Playwright, axe-core, and Lighthouse into the Kody cache (`KODY_CACHE_DIR`) and
+the Playwright Chromium browser into Playwright's browsers folder
+(`PLAYWRIGHT_BROWSERS_PATH` when set), and reuses them after that, so nothing
+extra ships with the CLI. See
 [Check app quality](https://kody.codes/docs/package-apps#check-app-quality-with-kody-app-check).
 
 ### Testing from other devices (`--host`)
