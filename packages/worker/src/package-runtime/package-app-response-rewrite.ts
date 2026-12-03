@@ -16,6 +16,7 @@ import {
 } from './package-app-cookie-httponly.ts'
 import { isPackageAppOwnCookieName } from './package-app-cookie-prefix.ts'
 import {
+	packageAppDispatchTimingHeader,
 	packageAppRequestIdHeader,
 	packageAppRuntimeErrorHeader,
 	packageAppRuntimeRunIdHeader,
@@ -126,6 +127,10 @@ export function applyPackageAppResponseRewrite(
 	}
 	let changed = false
 	const headers = new Headers(response.headers)
+	if (headers.has(packageAppDispatchTimingHeader)) {
+		headers.delete(packageAppDispatchTimingHeader)
+		changed = true
+	}
 
 	const packageCookies =
 		typeof response.headers.getSetCookie === 'function'
