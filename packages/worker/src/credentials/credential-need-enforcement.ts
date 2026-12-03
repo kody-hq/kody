@@ -38,6 +38,7 @@ import {
 	type CredentialNeed,
 } from './credential-needs.ts'
 import { packageCarriesCredentialStamp } from './credential-stamp-presence.ts'
+import { pendingCredentialApprovalUrl } from './pending-credential-approval-url.ts'
 
 export const credentialNeedUndeclaredCode = 'credential_need_undeclared'
 
@@ -62,13 +63,17 @@ export class CredentialNeedUndeclaredError extends McpCallerError {
 	readonly key: string
 	/** The message without its leading code. */
 	readonly detail: string
-	constructor(input: { key: string; message: string }) {
+	readonly approvalUrl?: string
+	constructor(input: { key: string; message: string; approvalUrl?: string }) {
 		// The code leads the message so a fetch rejection, which carries only
 		// the message, still says which error it is.
-		super(`[${credentialNeedUndeclaredCode}] ${input.message}`)
+		super(
+			`[${credentialNeedUndeclaredCode}] ${input.message}${input.approvalUrl ? ` Review the pending change at ${input.approvalUrl}.` : ''}`,
+		)
 		this.name = 'CredentialNeedUndeclaredError'
 		this.key = input.key
 		this.detail = input.message
+		this.approvalUrl = input.approvalUrl
 	}
 }
 
@@ -234,6 +239,7 @@ function undeclaredError(
 	saved: SavedPackageRecord | null,
 	stamped: boolean,
 	declarations: Declarations,
+	approvalUrl?: string,
 ) {
 	const key = referenceKey(reference)
 	const subject = saved ? `Package ${saved.name}` : 'This package'
@@ -251,6 +257,7 @@ function undeclaredError(
 	return new CredentialNeedUndeclaredError({
 		key,
 		message: `${subject} uses ${describeUse(reference)} without declaring it. ${rule} ${fix}`,
+		approvalUrl,
 	})
 }
 
@@ -494,7 +501,17 @@ export async function assertCredentialUsesDeclared(input: {
 	const fresh = await enforced.fresh()
 	const undeclared = missing.find((reference) => !record(reference, fresh))
 	if (undeclared) {
-		throw undeclaredError(undeclared, enforced.saved, enforced.stamped, fresh)
+		const approvalUrl = await pendingCredentialApprovalUrl({
+			env: input.env,
+			saved: enforced.saved,
+		})
+		throw undeclaredError(
+			undeclared,
+			enforced.saved,
+			enforced.stamped,
+			fresh,
+			approvalUrl,
+		)
 	}
 	return declared
 }

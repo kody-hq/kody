@@ -10,7 +10,12 @@ export type PackageServingUpdate = {
 	sourceId: string
 	userId: OwnerId
 } & (
-	| { kind: 'advance'; commit: string; actor?: ServingAdvanceActor }
+	| {
+			kind: 'advance'
+			commit: string
+			actor?: ServingAdvanceActor
+			reviewedFingerprint?: string
+	  }
 	| {
 			kind: 'refresh-jobs'
 			packageId: string

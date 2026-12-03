@@ -37,6 +37,7 @@ export function capabilityApprovalLanded(
 ) {
 	return (
 		payload.fingerprintMatchesApproval &&
+		!payload.review?.isHeld &&
 		payload.fingerprint === input.fingerprint &&
 		(input.goPublicRequestId === null || payload.package.isInternetVisible)
 	)

@@ -3,6 +3,7 @@ import {
 	getPackageAppEntryPath,
 } from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
+import type { ModuleImportNodesCache } from './import-specifiers.ts'
 import { resolveWorkspaceSourceFilePath } from './module-graph-paths.ts'
 import {
 	collectReachableSourceFilePaths,
@@ -21,6 +22,7 @@ import {
 export async function validatePackageAppGraphSeparation(input: {
 	manifest: AuthoredPackageJson
 	sourceFiles: Record<string, string>
+	importNodesCache?: ModuleImportNodesCache
 }): Promise<{ ok: true; message: string } | { ok: false; message: string }> {
 	const appEntry = getPackageAppEntryPath(input.manifest)
 	const clientEntry = getPackageAppClientEntryPath(input.manifest)
@@ -47,6 +49,7 @@ export async function validatePackageAppGraphSeparation(input: {
 		files: input.sourceFiles,
 		entryPoint: resolvedAppEntry,
 		rootPackage: readRootPackage(input.sourceFiles),
+		importNodesCache: input.importNodesCache,
 	})
 	if (workerGraph.has(resolvedClientEntry)) {
 		return {

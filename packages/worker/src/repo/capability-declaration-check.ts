@@ -19,6 +19,7 @@ import {
 } from '#worker/package-codemods/package-app-capability-closure.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import { collectAppEntryReachableFiles } from '#worker/package-runtime/app-entry-import-graph.ts'
+import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
 import { declaredCapabilitiesOf } from '#worker/package-runtime/package-app-effective-capabilities.ts'
 
 type CapabilityDeclarationFinding =
@@ -75,12 +76,14 @@ export async function findCapabilityDeclarationGaps(input: {
 		exports?: AuthoredPackageJson['exports']
 	}
 	sourceFiles: Record<string, string>
+	importNodesCache?: ModuleImportNodesCache
 }): Promise<Array<CapabilityDeclarationFinding>> {
 	const declared = declaredPackageCapabilities(input.manifest)
 	const findings: Array<CapabilityDeclarationFinding> = []
 	const fromPackageJson = readManifestMetaFromFiles(input.sourceFiles)
 	const appReachable = await collectAppEntryReachableFiles({
 		files: input.sourceFiles,
+		importNodesCache: input.importNodesCache,
 		manifest: {
 			name: input.manifest.name || fromPackageJson.name,
 			kody: input.manifest.kody,
@@ -98,7 +101,7 @@ export async function findCapabilityDeclarationGaps(input: {
 	for (const path of pathsToScan) {
 		const source = filesToScan[path]
 		if (typeof source !== 'string') continue
-		const parsed = await parseModule(source)
+		const parsed = await parseModule(source, path)
 		if (!parsed) continue
 		const calls = collectModuleKodyCalls(parsed)
 		const undeclared = [...calls.names]
@@ -129,6 +132,7 @@ export async function computeCapabilityClosure(input: {
 	manifest: Pick<AuthoredPackageJson, 'kody' | 'name'>
 	sourceFiles: Record<string, string>
 	loadPackage: ClosurePackageLoader
+	importNodesCache?: ModuleImportNodesCache
 }) {
 	const selfId = `self:${input.manifest.name}`
 	const own = declaredPackageCapabilities(input.manifest)
@@ -137,6 +141,7 @@ export async function computeCapabilityClosure(input: {
 		appPackageId: selfId,
 		appFiles: input.sourceFiles,
 		manifest: input.manifest,
+		importNodesCache: input.importNodesCache,
 		loadPackage: async (packageName) => {
 			if (packageName === input.manifest.name) {
 				return {
@@ -174,6 +179,7 @@ async function findClosureGaps(input: {
 	manifest: Pick<AuthoredPackageJson, 'kody' | 'name'>
 	sourceFiles: Record<string, string>
 	loadPackage: ClosurePackageLoader
+	importNodesCache?: ModuleImportNodesCache
 }): Promise<Array<CapabilityDeclarationFinding>> {
 	const closure = await computeCapabilityClosure(input)
 	const findings: Array<CapabilityDeclarationFinding> = []
@@ -236,8 +242,13 @@ export async function buildCapabilityDeclarationCheck(input: {
 	/** Without one (offline checks) only the package's own modules are read. */
 	loadPackage?: ClosurePackageLoader
 	closureBudgetMs?: number
+	importNodesCache?: ModuleImportNodesCache
 }) {
-	const findings = await findCapabilityDeclarationGaps(input)
+	const importNodesCache = input.importNodesCache ?? new Map()
+	const findings = await findCapabilityDeclarationGaps({
+		...input,
+		importNodesCache,
+	})
 	if (input.loadPackage) {
 		const budgetMs = input.closureBudgetMs ?? closureBudgetMs
 		const deadline = Date.now() + budgetMs
@@ -269,7 +280,11 @@ export async function buildCapabilityDeclarationCheck(input: {
 		})
 		try {
 			const closure = await Promise.race([
-				findClosureGaps({ ...input, loadPackage: boundedLoader }),
+				findClosureGaps({
+					...input,
+					loadPackage: boundedLoader,
+					importNodesCache,
+				}),
 				timedOut,
 			])
 			if (closure !== 'timeout') findings.push(...closure)

@@ -7,6 +7,7 @@ import {
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	describeCredentialNeedChange,
+	describeCredentialNeedForReview,
 	isPausedSessionMovedError,
 	readCredentialNeedChanges,
 	readPausedExternalPublish,
@@ -18,14 +19,22 @@ import {
 	resolvePackageApprovalRequest,
 	type PackageApprovalReason,
 } from '#worker/package-capabilities/approval-requests-repo.ts'
-import { findPackageCapabilityApprovalByFingerprint } from '#worker/package-capabilities/capability-approvals-repo.ts'
+import {
+	findPackageCapabilityApprovalByFingerprint,
+	getServedPackageCapabilityApproval,
+} from '#worker/package-capabilities/capability-approvals-repo.ts'
 import {
 	approvePackageCapabilitySet,
 	CapabilityApprovalError,
+	capabilityReviewFingerprint,
 	loadCapabilityApprovalSummary,
 } from '#worker/package-capabilities/capability-approval-service.ts'
-import { serializeDependencySnapshot } from '#worker/package-capabilities/dependency-snapshot.ts'
-import { readWentPublicSummary } from '#worker/package-capabilities/went-public-approval.ts'
+import { sameDependencySnapshotPin } from '#worker/package-capabilities/dependency-snapshot.ts'
+import { capabilitySetWithinApproval } from '#worker/package-capabilities/serving-commit-advance.ts'
+import {
+	getPublicSelfPublish,
+	readWentPublicSummary,
+} from '#worker/package-capabilities/went-public-approval.ts'
 import {
 	getSavedPackageById,
 	updateSavedPackage,
@@ -127,6 +136,31 @@ export async function loadPendingPackageApprovals(input: {
 			pendingCommit: request.pendingCommit,
 			createdAt: request.createdAt,
 			changes: pendingChanges(request.reason, request.details),
+			...(request.reason === 'credential_needs_changed'
+				? {
+						credentialChanges: readCredentialNeedChanges(request.details).map(
+							(change) => ({
+								key: change.key,
+								change: change.change,
+								from: change.from,
+								afterProviderPackage: change.after.package,
+								after: describeCredentialNeedForReview(
+									change.after,
+									change.key,
+								),
+								...(change.change === 'changed'
+									? {
+											beforeProviderPackage: change.before.package,
+											before: describeCredentialNeedForReview(
+												change.before,
+												change.key,
+											),
+										}
+									: {}),
+							}),
+						),
+					}
+				: {}),
 			approveAction: approveAction(request.reason),
 		}))
 }
@@ -147,6 +181,7 @@ async function pinInternetVisibleCapabilitiesAfterNeedsPublish(input: {
 	savedPackage: SavedPackageRecord
 	ownerUserId: string
 	actorUserId: string
+	pendingCommit: string
 }): Promise<ApproveCredentialNeedsResult | null> {
 	if (!input.savedPackage.isInternetVisible) return null
 	const live =
@@ -163,15 +198,46 @@ async function pinInternetVisibleCapabilitiesAfterNeedsPublish(input: {
 			requestUrl: input.request.url,
 		})
 		if (!summary.publishedCommit) return null
+		if (await getPublicSelfPublish({ env: input.env, savedPackage: live })) {
+			if (summary.publishedCommit !== input.pendingCommit) {
+				return {
+					ok: false,
+					status: 409,
+					error:
+						'The published version changed. Review the current version before approving.',
+				}
+			}
+			const served = await getServedPackageCapabilityApproval(
+				input.env.APP_DB,
+				{
+					packageId: live.id,
+					ownerUserId: live.userId,
+					sourceId: live.sourceId,
+				},
+			)
+			if (
+				!served ||
+				!capabilitySetWithinApproval(summary.capabilitySet, served)
+			) {
+				if (summary.heldForApproval) return null
+				return {
+					ok: false,
+					status: 409,
+					error:
+						'Review the current capability set before approving its access.',
+				}
+			}
+		}
 		await approvePackageCapabilitySet({
 			env: input.env,
 			ownerUserId: input.ownerUserId as OwnerId,
 			actorUserId: input.actorUserId,
 			savedPackage: live,
 			requestUrl: input.request.url,
-			expectedFingerprint: summary.capabilitySet.fingerprint,
+			expectedFingerprint: capabilityReviewFingerprint(summary),
 			enqueueWentPublic: false,
 			recordPin: true,
+			reviewedCredentialNeedsCommit: input.pendingCommit,
 		})
 		return null
 	} catch (error) {
@@ -244,6 +310,11 @@ export async function approveCredentialNeedsRequest(input: {
 		})
 		return { ok: true as const }
 	}
+	const pinApprovedCapabilities = () =>
+		pinInternetVisibleCapabilitiesAfterNeedsPublish({
+			...input,
+			pendingCommit: approval.pendingCommit,
+		})
 	const { uploadedBuildId, ...overwriteOptions } = readPausedExternalPublish(
 		approval.details,
 	)
@@ -253,8 +324,7 @@ export async function approveCredentialNeedsRequest(input: {
 		source.held_commit === approval.pendingCommit
 	// The source pointer can move before an uploaded build is finalized.
 	if (commitRecorded && (!uploadedBuildId || artifactsReady)) {
-		const pinFailed =
-			await pinInternetVisibleCapabilitiesAfterNeedsPublish(input)
+		const pinFailed = await pinApprovedCapabilities()
 		if (pinFailed) return pinFailed
 		return await approved()
 	}
@@ -314,8 +384,7 @@ export async function approveCredentialNeedsRequest(input: {
 		}
 		switch (sessionResult.status) {
 			case 'ok': {
-				const pinFailed =
-					await pinInternetVisibleCapabilitiesAfterNeedsPublish(input)
+				const pinFailed = await pinApprovedCapabilities()
 				if (pinFailed) return pinFailed
 				return await approved()
 			}
@@ -432,8 +501,7 @@ export async function approveCredentialNeedsRequest(input: {
 					return { ok: false, status: 400, error: message }
 				}
 			}
-			const pinFailed =
-				await pinInternetVisibleCapabilitiesAfterNeedsPublish(input)
+			const pinFailed = await pinApprovedCapabilities()
 			if (pinFailed) return pinFailed
 			return await approved()
 		}
@@ -551,10 +619,12 @@ export async function approveWentPublicRequest(input: {
 		}
 	}
 	if (summary.dependencySnapshot) {
-		const liveSnapshotJson = serializeDependencySnapshot(
-			summary.dependencySnapshot,
-		)
-		if (currentPin.dependencySnapshotJson !== liveSnapshotJson) {
+		if (
+			!sameDependencySnapshotPin(
+				currentPin.dependencySnapshotJson,
+				summary.dependencySnapshot,
+			)
+		) {
 			return {
 				ok: false,
 				status: 409,

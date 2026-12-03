@@ -71,12 +71,17 @@ export async function scanPackageAppImportClosure(input: {
 
 	// An app file the import scan cannot parse is not an import of another
 	// package, but what it loads is still unknown.
-	const queueImportsFrom = async (source: string, own: boolean) => {
+	const queueImportsFrom = async (
+		source: string,
+		filePath: string,
+		own: boolean,
+	) => {
 		let parsed: CollectedModuleImportNodes
 		try {
 			parsed = await collectModuleImportNodesCached(
 				input.importNodesCache,
 				source,
+				{ filePath },
 			)
 		} catch (error) {
 			reportHandledError('scan-package-app-import-closure-parse', error)
@@ -116,7 +121,7 @@ export async function scanPackageAppImportClosure(input: {
 	})
 	const rootFiles = appReachable ? appReachable.reachableFiles : input.appFiles
 	for (const path of await listScannableModulePaths(rootFiles)) {
-		await queueImportsFrom(rootFiles[path]!, true)
+		await queueImportsFrom(rootFiles[path]!, path, true)
 	}
 
 	while (pendingImports.length > 0) {
@@ -164,7 +169,7 @@ export async function scanPackageAppImportClosure(input: {
 			if (visitedModules.has(key)) continue
 			visitedModules.add(key)
 			const source = dependency.files[path]
-			const parsed = source == null ? null : await parseModule(source)
+			const parsed = source == null ? null : await parseModule(source, path)
 			if (source == null || !parsed) {
 				unresolvedImports += 1
 				continue
@@ -173,7 +178,7 @@ export async function scanPackageAppImportClosure(input: {
 			for (const name of calls.names) names.add(name)
 			computedCalls += calls.computedCalls
 			mcpCalls += calls.mcpCalls
-			for (const relative of await queueImportsFrom(source, false)) {
+			for (const relative of await queueImportsFrom(source, path, false)) {
 				const target = resolveRelativeModulePath(path, relative, modulePaths)
 				if (target) queue.push(target)
 			}

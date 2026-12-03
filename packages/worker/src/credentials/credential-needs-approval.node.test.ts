@@ -78,16 +78,25 @@ vi.mock('#worker/package-capabilities/serving-commit-advance.ts', () => ({
 		mocks.advanceServingCommit(...args),
 }))
 
-vi.mock('#worker/package-capabilities/capability-approval-service.ts', () => ({
-	loadCapabilityApprovalSummary: (...args: Array<unknown>) =>
-		mocks.loadCapabilityApprovalSummary(...args),
-	approvePackageCapabilitySet: (...args: Array<unknown>) =>
-		mocks.approvePackageCapabilitySet(...args),
-	CapabilityApprovalError: mocks.CapabilityApprovalError,
-}))
+vi.mock(
+	'#worker/package-capabilities/capability-approval-service.ts',
+	async (importOriginal) => ({
+		capabilityReviewFingerprint: (
+			await importOriginal<
+				typeof import('#worker/package-capabilities/capability-approval-service.ts')
+			>()
+		).capabilityReviewFingerprint,
+		loadCapabilityApprovalSummary: (...args: Array<unknown>) =>
+			mocks.loadCapabilityApprovalSummary(...args),
+		approvePackageCapabilitySet: (...args: Array<unknown>) =>
+			mocks.approvePackageCapabilitySet(...args),
+		CapabilityApprovalError: mocks.CapabilityApprovalError,
+	}),
+)
 
 const {
 	describeCredentialNeedChange,
+	describeCredentialNeedForReview,
 	diffCredentialNeeds,
 	diffCredentialNeedsForPublish,
 	pausedSessionMovedMessage,
@@ -310,6 +319,15 @@ test('switching who supplies a need reshapes it; dropping publisher sharing does
 			diffCredentialNeeds([publisher], [executor])[0]!,
 		),
 	).toContain('each person who uses it supplies their own, optional')
+})
+
+test('review copy explains an open credential kind without repeating its key', () => {
+	expect(
+		describeCredentialNeedForReview(
+			{ provider: 'reporting', multiple: false },
+			'reporting',
+		),
+	).toBe('Needs a credential · any kind that can make requests')
 })
 
 test('a private package publishes credential-need changes without approval; internet-visible still pauses', async () => {

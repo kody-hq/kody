@@ -67,7 +67,10 @@ import {
 	collectStaticKodyPackageImportsFromFiles,
 	isTypeDeclarationFilePath,
 } from '#worker/package-runtime/static-kody-imports.ts'
-import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
+import {
+	parseModuleSourceForImports,
+	type ModuleAstNode,
+} from '#worker/module-source.ts'
 import {
 	importWorkerBundler,
 	importWorkerBundlerTypescript,
@@ -1294,7 +1297,7 @@ const maxAmbientStorageReportedFiles = 5
 async function moduleImportsAmbientStorage(source: string, filePath: string) {
 	let parsed: ModuleAstNode
 	try {
-		parsed = (await parseModuleSource(source, {
+		parsed = (await parseModuleSourceForImports(source, {
 			filePath,
 		})) as unknown as ModuleAstNode
 	} catch (error) {
@@ -1678,6 +1681,7 @@ async function buildCredentialNeedsCheck(input: {
 	sourceId?: string
 	manifest: AuthoredPackageJson
 	sourceFiles: Record<string, string>
+	importNodesCache: ModuleImportNodesCache
 }): Promise<RepoCheckResult | null> {
 	const notes = credentialNeedKeyNotes(input.manifest.kody.credentials)
 	for (const need of implicitWebhookCredentialNeeds(input.manifest)) {
@@ -1693,6 +1697,7 @@ async function buildCredentialNeedsCheck(input: {
 				userId: input.userId,
 				manifest: input.manifest,
 				files: input.sourceFiles,
+				importNodesCache: input.importNodesCache,
 			})
 			conflicts = closure.conflicts
 			const republished =
@@ -2255,12 +2260,14 @@ export async function runRepoChecks(input: {
 		return toRepoCheckRunResult({ results, manifest, sourceFiles })
 	}
 	await input.onStep?.('package-checks')
+	const packageImportNodesCache: ModuleImportNodesCache = new Map()
 	const credentialNeedsCheck = await buildCredentialNeedsCheck({
 		env: input.env,
 		userId: input.userId,
 		...(input.sourceId ? { sourceId: input.sourceId } : {}),
 		manifest,
 		sourceFiles,
+		importNodesCache: packageImportNodesCache,
 	})
 	if (credentialNeedsCheck) {
 		results.push(credentialNeedsCheck)
@@ -2271,6 +2278,7 @@ export async function runRepoChecks(input: {
 	const capabilityDeclarationCheck = await buildCapabilityDeclarationCheck({
 		manifest,
 		sourceFiles,
+		importNodesCache: packageImportNodesCache,
 		...(input.followCapabilityImports !== false &&
 		input.env &&
 		input.baseUrl &&
@@ -2300,8 +2308,13 @@ export async function runRepoChecks(input: {
 			sourceFiles,
 			clientDeclared: getPackageAppClientEntryPath(manifest) !== null,
 		}),
-		await validatePackageAppGraphSeparation({ manifest, sourceFiles }),
+		await validatePackageAppGraphSeparation({
+			manifest,
+			sourceFiles,
+			importNodesCache: packageImportNodesCache,
+		}),
 	]
+	packageImportNodesCache.clear()
 	const failedPackageAppSurfaceCheck = packageAppSurfaceChecks.find(
 		(check) => !check.ok,
 	)

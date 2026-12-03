@@ -64,56 +64,38 @@ function useSpinDelay(
 
 function NavigationProgress() {
 	const pending = useRouterState({ select: (state) => state.isLoading })
-	const [bar, setBar] = useState({ visible: false, progress: 0, opacity: 0 })
-	const visible = useRef(false)
-	const shownAt = useRef(0)
+	const [phase, setPhase] = useState<
+		'hidden' | 'loading' | 'complete' | 'fading'
+	>('hidden')
+	const shownAt = useRef<number | null>(null)
 	useResourceLifetime(() => {
 		const timeouts: Array<ReturnType<typeof setTimeout>> = []
-		let interval: ReturnType<typeof setInterval> | undefined
 		function after(delay: number, callback: () => void) {
 			timeouts.push(setTimeout(callback, delay))
 		}
 		function show() {
-			if (!visible.current) shownAt.current = Date.now()
-			visible.current = true
-			setBar((current) => ({
-				visible: true,
-				progress:
-					current.progress >= 100 || current.progress === 0
-						? 8
-						: current.progress,
-				opacity: 1,
-			}))
-			interval = setInterval(
-				() =>
-					setBar((current) => ({
-						...current,
-						progress: Math.min(90, current.progress + 4),
-					})),
-				200,
-			)
+			shownAt.current ??= Date.now()
+			setPhase('loading')
 		}
 		if (pending) {
-			if (visible.current) show()
-			else after(150, show)
-		} else if (visible.current) {
+			if (shownAt.current === null) after(500, show)
+			else show()
+		} else if (shownAt.current !== null) {
 			after(Math.max(0, 200 - (Date.now() - shownAt.current)), () => {
-				setBar({ visible: true, progress: 100, opacity: 1 })
-				after(80, () => {
-					setBar((current) => ({ ...current, opacity: 0 }))
+				setPhase('complete')
+				after(200, () => {
+					setPhase('fading')
 					after(200, () => {
-						visible.current = false
-						setBar({ visible: false, progress: 0, opacity: 0 })
+						shownAt.current = null
+						setPhase('hidden')
 					})
 				})
 			})
 		}
-		return () => {
-			timeouts.forEach(clearTimeout)
-			if (interval) clearInterval(interval)
-		}
+		return () => timeouts.forEach(clearTimeout)
 	}, [pending])
-	if (!bar.visible) return null
+	if (phase === 'hidden') return null
+	const loading = phase === 'loading'
 	return (
 		<div
 			aria-hidden="true"
@@ -133,11 +115,17 @@ function NavigationProgress() {
 				css={{
 					height: '100%',
 					width: '100%',
-					transform: `scaleX(${bar.progress / 100})`,
+					transform: loading ? 'scaleX(0.92)' : 'scaleX(1)',
 					transformOrigin: 'left',
 					backgroundColor: colors.primary,
-					opacity: bar.opacity,
-					transition: `transform 200ms ${transitions.easeOut}, opacity 200ms ${transitions.easeOut}`,
+					opacity: phase === 'fading' ? 0 : 1,
+					transition: loading
+						? `transform 12s cubic-bezier(0.08, 0.65, 0.2, 1), opacity 400ms ${transitions.easeOut}`
+						: `transform 200ms ${transitions.easeOut}, opacity 200ms ${transitions.easeOut}`,
+					'@starting-style': { transform: 'scaleX(0)', opacity: 0 },
+					'@media (prefers-reduced-motion: reduce)': {
+						transition: 'none',
+					},
 				}}
 			/>
 		</div>

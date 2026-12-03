@@ -148,6 +148,10 @@ function canonicalKey(entry: CanonicalFingerprintEntry) {
 	return JSON.stringify(entry)
 }
 
+export function capabilityEntrySignature(entry: CapabilitySetEntry) {
+	return canonicalKey(toCanonicalEntry(entry))
+}
+
 /**
  * Deduplicate by fingerprint identity, prefer longer `via` paths when merging
  * display rows so the UI can show how a credential was reached.

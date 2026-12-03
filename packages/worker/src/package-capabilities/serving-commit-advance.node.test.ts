@@ -7,6 +7,7 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { updateEntitySource } from '#worker/repo/entity-sources.ts'
+import { runWithRequestContext } from '#worker/request-context.ts'
 import {
 	PackageServingUpdateQueue,
 	type PackageServingUpdate,
@@ -249,7 +250,7 @@ async function setUp(input: { approvedEntries?: Array<CapabilitySetEntry> }) {
 		const capabilitySet = await buildCapabilitySet(
 			(entries ?? []) as Array<CapabilitySetEntry>,
 		)
-		await approvePackageCapabilitySet({
+		return await approvePackageCapabilitySet({
 			env,
 			ownerUserId: ownerId,
 			actorUserId: 'person-owner',
@@ -438,6 +439,63 @@ test('a wider republish holds everyone on the approved version until it is appro
 	)
 })
 
+test('republishing a historical approved commit holds when its current set widens', async () => {
+	const site = await setUp({ approvedEntries: [storage] })
+	compute.entriesByCommit.set('commit-b', [storage])
+	await site.publish('commit-b')
+	await advanceServingCommit({
+		env: site.env,
+		sourceId,
+		userId: ownerId,
+		commit: 'commit-b',
+	})
+	await site.expectEveryoneOn('commit-b')
+	compute.entriesByCommit.set('commit-a', [storage, mailCredential])
+	await site.publish('commit-a')
+	await expect(
+		advanceServingCommit({
+			env: site.env,
+			sourceId,
+			userId: ownerId,
+			commit: 'commit-a',
+		}),
+	).resolves.toBe(false)
+	await site.expectEveryoneOn('commit-b')
+	expect(site.heldCommit()).toBe('commit-a')
+})
+
+test('republishing a historical commit pins its new set when the serving approval covers it', async () => {
+	const site = await setUp({ approvedEntries: [storage] })
+	const reviewed = await buildCapabilitySet([storage, mailCredential])
+	compute.entriesByCommit.set('commit-b', reviewed.entries)
+	await site.publish('commit-b')
+	await advanceServingCommit({
+		env: site.env,
+		sourceId,
+		userId: ownerId,
+		commit: 'commit-b',
+	})
+	await site.approveLive()
+	await site.expectEveryoneOn('commit-b')
+	compute.entriesByCommit.set('commit-a', reviewed.entries)
+	await site.publish('commit-a')
+	await expect(
+		advanceServingCommit({
+			env: site.env,
+			sourceId,
+			userId: ownerId,
+			commit: 'commit-a',
+		}),
+	).resolves.toBe(true)
+	expect(
+		site.sqlite
+			.prepare(
+				"SELECT fingerprint FROM package_capability_approvals WHERE published_commit = 'commit-a' ORDER BY approved_at DESC LIMIT 1",
+			)
+			.get(),
+	).toMatchObject({ fingerprint: reviewed.fingerprint })
+})
+
 test('a job sync that fails on approval keeps the hold so approving again releases it', async () => {
 	const site = await setUp({ approvedEntries: [storage] })
 	compute.entriesByCommit.set('commit-b', [storage, mailCredential])
@@ -620,6 +678,72 @@ test('an approval that lands while a wider build is being checked still releases
 	expect(site.heldCommit()).toBeNull()
 })
 
+test('approval after the hold decision does not leave the approved build held', async () => {
+	const site = await setUp({ approvedEntries: [storage] })
+	compute.entriesByCommit.set('commit-b', [storage, mailCredential])
+	await site.publish('commit-b')
+	const prepare = site.db.prepare.bind(site.db)
+	let approvedBeforeHold = false
+	vi.spyOn(site.db, 'prepare').mockImplementation((sql) => {
+		const statement = prepare(sql)
+		if (!sql.includes('SET held_commit = ?,') || approvedBeforeHold)
+			return statement
+		const bind = statement.bind.bind(statement)
+		statement.bind = (...args) => {
+			const bound = bind(...args)
+			const run = bound.run.bind(bound)
+			bound.run = async () => {
+				expect(site.heldCommit()).toBeNull()
+				await site.approveLive()
+				expect(site.heldCommit()).toBeNull()
+				await site.expectEveryoneOn('commit-a')
+				approvedBeforeHold = true
+				return run()
+			}
+			return bound
+		}
+		return statement
+	})
+
+	await expect(
+		advanceServingCommit({
+			env: site.env,
+			sourceId,
+			userId: ownerId,
+			commit: 'commit-b',
+		}),
+	).resolves.toBe(true)
+	expect(approvedBeforeHold).toBe(true)
+	await site.expectEveryoneOn('commit-b')
+	expect(site.heldCommit()).toBeNull()
+	expect(ownerNotice.notifyOwnersOfHeldPublish).not.toHaveBeenCalled()
+})
+
+test('approval releases a hold written after the review read the source', async () => {
+	const site = await setUp({ approvedEntries: [storage] })
+	compute.entriesByCommit.set('commit-b', [storage, mailCredential])
+	await site.publish('commit-b')
+	compute.onCompute = async () => {
+		compute.onCompute = undefined
+		await expect(
+			advanceServingCommit({
+				env: site.env,
+				sourceId,
+				userId: ownerId,
+				commit: 'commit-b',
+			}),
+		).resolves.toBe(false)
+		expect(site.heldCommit()).toBe('commit-b')
+	}
+
+	await runWithRequestContext(
+		new Request('https://kody.test/'),
+		site.approveLive,
+	)
+	await site.expectEveryoneOn('commit-b')
+	expect(site.heldCommit()).toBeNull()
+})
+
 test('turning internet-visible off releases a held republish', async () => {
 	const site = await setUp({ approvedEntries: [storage] })
 	compute.entriesByCommit.set('commit-b', [storage, mailCredential])
@@ -794,12 +918,7 @@ test('an approval for a commit superseded before it served never reaches visitor
 	expect(site.heldCommit()).toBe('commit-c')
 
 	// Approving commit-c releases it and marks it served.
-	await approve('commit-c', '2026-11-14T00:10:00.000Z')
-	await releaseHeldServingCommit({
-		env: site.env,
-		sourceId,
-		userId: ownerId,
-	})
+	const approvedC = await site.approveLive()
 	await site.expectEveryoneOn('commit-c')
 	const servedAt = (id: string) =>
 		site.sqlite
@@ -808,20 +927,21 @@ test('an approval for a commit superseded before it served never reaches visitor
 			)
 			.get(id)?.['served_at']
 	expect(servedAt('approval-commit-b')).toBeNull()
-	expect(servedAt('approval-commit-c')).toEqual(expect.any(String))
+	expect(servedAt(approvedC.approval.id)).toEqual(expect.any(String))
 })
 
 test('an approval recorded while its commit builds is marked served when it serves', async () => {
 	const site = await setUp({ approvedEntries: [storage] })
 	compute.entriesByCommit.set('commit-b', [storage, mailCredential])
 	await site.publish('commit-b')
+	const reviewed = await buildCapabilitySet([storage, mailCredential])
 	await insertPackageCapabilityApproval(site.db, {
 		id: 'approval-b',
 		package_id: packageId,
 		owner_user_id: ownerId,
 		published_commit: 'commit-b',
-		fingerprint: 'wider',
-		capability_set_json: '[]',
+		fingerprint: reviewed.fingerprint,
+		capability_set_json: JSON.stringify(reviewed.entries),
 		dependency_snapshot_json: '{}',
 		approved_by_user_id: 'person-owner',
 		approved_at: '2026-11-14T00:05:00.000Z',
@@ -838,7 +958,13 @@ test('an approval recorded while its commit builds is marked served when it serv
 
 	// A later wider republish that serves unapproved falls back to commit-b,
 	// the commit that served most recently.
-	compute.entriesByCommit.set('commit-c', [storage, mailCredential])
+	compute.entriesByCommit.set('commit-c', [
+		storage,
+		{
+			...mailCredential,
+			hosts: [...mailCredential.hosts, 'another.example.com'],
+		},
+	])
 	await site.publish('commit-c')
 	await advanceServingCommit({
 		env: site.env,

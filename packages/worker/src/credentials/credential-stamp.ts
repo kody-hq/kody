@@ -9,6 +9,10 @@ import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { shouldStoreArtifactBlobAsLatin1 } from '#universal/package-file-media.ts'
 import {
+	isPlainJavaScriptModule,
+	plainJavaScriptTypeSyntaxAdvice,
+} from '#worker/module-source.ts'
+import {
 	type AstNode,
 	constantsWithoutShadows,
 	forEachScannableModule,
@@ -787,13 +791,15 @@ async function unparsedServerModuleFailure(
 	path: string,
 	source: string,
 ): Promise<CredentialStampGateFailure | null> {
-	if (!unparsedCredentialMentionPattern.test(source)) return null
+	const plainJavaScript = isPlainJavaScriptModule(path)
+	if (!plainJavaScript && !unparsedCredentialMentionPattern.test(source))
+		return null
 	const parseError =
-		(await readModuleParseError(source)) ?? 'unknown parse error'
+		(await readModuleParseError(source, path)) ?? 'unknown parse error'
 	return {
 		code: 'non_literal',
 		path,
-		message: `${path}: server-runtime module could not be parsed (${parseError}), so publish cannot check how it uses credential, credentials, or kody. Fix the syntax error, or rewrite the module in syntax TypeScript accepts.`,
+		message: `${path}: server-runtime module could not be parsed (${parseError}), so publish cannot check how it uses credential, credentials, or kody. ${plainJavaScript ? `Fix the syntax error. ${plainJavaScriptTypeSyntaxAdvice}` : 'Fix the syntax error, or rewrite the module in syntax TypeScript accepts.'}`,
 	}
 }
 
@@ -1055,7 +1061,10 @@ async function scanServerEvalFailures(
 				foundEval = true
 			}
 		})
-		const dynamicImports = await collectDynamicImportExpressionNodes(source)
+		const dynamicImports = await collectDynamicImportExpressionNodes(
+			source,
+			isPlainJavaScriptModule(path) ? { filePath: path } : undefined,
+		)
 		const hasNonLiteralImport = dynamicImports.some(
 			(node) => node.literalSpecifier == null,
 		)
@@ -1080,7 +1089,7 @@ async function scanServerEvalFailures(
 		if (walk.listed.has(path) || !walk.visits(path) || files[path] == null) {
 			continue
 		}
-		await visit(path, await parseModule(files[path]))
+		await visit(path, await parseModule(files[path], path))
 	}
 	return failures.sort(compareFailurePaths)
 }
