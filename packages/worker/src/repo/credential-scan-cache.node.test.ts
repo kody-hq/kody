@@ -301,6 +301,7 @@ function scannerSourcePaths() {
 	walk(join(workerSource, 'repo/credential-pattern-check.ts'))
 	walk(join(workerSource, 'module-source.ts'))
 	walk(join(workerSource, 'compact-javascript-module.ts'))
+	walk(join(workerSource, 'module-source-parser-module.ts'))
 	return [...seen].sort()
 }
 
@@ -326,6 +327,7 @@ test('the fingerprint covers scanner dependencies and excludes unrelated credent
 	expect(relPaths).toContain('repo/credential-pattern-check.ts')
 	expect(relPaths).toContain('module-source.ts')
 	expect(relPaths).toContain('compact-javascript-module.ts')
+	expect(relPaths).toContain('module-source-parser-module.ts')
 	expect(relPaths).toContain(
 		'package-codemods/codemods/0010-detect-legacy-credential-patterns.ts',
 	)
@@ -339,5 +341,5 @@ test('the cache version is raised whenever the scanner sources change', () => {
 	expect({
 		version: credentialScanCacheVersion,
 		fingerprint: scannerSourceFingerprint(),
-	}).toEqual({ version: 17, fingerprint: '1ac3528d7f651075' })
+	}).toEqual({ version: 17, fingerprint: 'c2e76fead4cac275' })
 })
