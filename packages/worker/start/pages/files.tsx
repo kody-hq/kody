@@ -1827,6 +1827,7 @@ export function FilesPage({
 													ref={collaborationToolbar}
 												/>
 											)}
+											{storageControls}
 
 											{!binary &&
 												!isPage &&
