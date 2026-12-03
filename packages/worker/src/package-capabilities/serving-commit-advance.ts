@@ -20,7 +20,7 @@ import {
 } from '#worker/credentials/credential-needs-approval.ts'
 import { invalidateApprovedCommit } from './approved-commit-cache.ts'
 import {
-	findPackageCapabilityApprovalByFingerprint,
+	getLatestPackageCapabilityApproval,
 	getServedPackageCapabilityApproval,
 	prepareCarriedForwardPackageCapabilityApproval,
 	prepareMarkServedPackageCapabilityApprovals,
@@ -429,17 +429,18 @@ async function decideServingAdvance(input: {
 				requestUrl: getAppBaseUrl({ env: input.env }),
 				publishedCommit: input.commit,
 			})
+		const latestForCommit = () =>
+			getLatestPackageCapabilityApproval(db, {
+				packageId: savedPackage.id,
+				ownerUserId: savedPackage.userId,
+				publishedCommit: input.commit,
+			})
 		if (alreadyHeld) {
 			if (input.reviewedFingerprint) {
 				const computed = await compute()
 				if (
 					computed.capabilitySet.fingerprint === input.reviewedFingerprint &&
-					(await findPackageCapabilityApprovalByFingerprint(db, {
-						packageId: savedPackage.id,
-						ownerUserId: savedPackage.userId,
-						publishedCommit: input.commit,
-						fingerprint: input.reviewedFingerprint,
-					}))
+					(await latestForCommit())?.fingerprint === input.reviewedFingerprint
 				)
 					return advance
 			}
@@ -458,12 +459,8 @@ async function decideServingAdvance(input: {
 		if (!served) return advance
 		const computed = await compute()
 		if (
-			await findPackageCapabilityApprovalByFingerprint(db, {
-				packageId: savedPackage.id,
-				ownerUserId: savedPackage.userId,
-				publishedCommit: input.commit,
-				fingerprint: computed.capabilitySet.fingerprint,
-			})
+			(await latestForCommit())?.fingerprint ===
+			computed.capabilitySet.fingerprint
 		) {
 			return advance
 		}

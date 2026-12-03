@@ -463,6 +463,38 @@ test('republishing a historical approved commit holds when its current set widen
 	expect(site.heldCommit()).toBe('commit-a')
 })
 
+test('republishing a historical commit pins its new set when the serving approval covers it', async () => {
+	const site = await setUp({ approvedEntries: [storage] })
+	const reviewed = await buildCapabilitySet([storage, mailCredential])
+	compute.entriesByCommit.set('commit-b', reviewed.entries)
+	await site.publish('commit-b')
+	await advanceServingCommit({
+		env: site.env,
+		sourceId,
+		userId: ownerId,
+		commit: 'commit-b',
+	})
+	await site.approveLive()
+	await site.expectEveryoneOn('commit-b')
+	compute.entriesByCommit.set('commit-a', reviewed.entries)
+	await site.publish('commit-a')
+	await expect(
+		advanceServingCommit({
+			env: site.env,
+			sourceId,
+			userId: ownerId,
+			commit: 'commit-a',
+		}),
+	).resolves.toBe(true)
+	expect(
+		site.sqlite
+			.prepare(
+				"SELECT fingerprint FROM package_capability_approvals WHERE published_commit = 'commit-a' ORDER BY approved_at DESC LIMIT 1",
+			)
+			.get(),
+	).toMatchObject({ fingerprint: reviewed.fingerprint })
+})
+
 test('a job sync that fails on approval keeps the hold so approving again releases it', async () => {
 	const site = await setUp({ approvedEntries: [storage] })
 	compute.entriesByCommit.set('commit-b', [storage, mailCredential])
