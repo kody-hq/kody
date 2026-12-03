@@ -25,7 +25,10 @@ import type { OAuthGrantListHelpers } from '#worker/oauth-grants.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 import { readEntitlementUsageSnapshot } from '#worker/entitlements/usage-snapshot.ts'
 import { getUserEntitlement } from '#worker/entitlements/service.ts'
-import { isSavedPackageLocked } from '#worker/package-registry/package-publish-lock.ts'
+import {
+	loadSavedPackageViewerAccess,
+	savedPackageViewerAllows,
+} from '#worker/app/package-viewer-access.ts'
 import { listHeldForApprovalPackages } from '#worker/package-capabilities/held-for-approval.ts'
 import { loadPackageAppRunsAs } from '#worker/package-runtime/package-app-authority.ts'
 import { listJoinedIntegrations } from '#worker/integrations/service.ts'
@@ -197,36 +200,13 @@ export async function collectWaitingSignals(input: {
 		),
 		packagesRead,
 		packagesRead.then((packages) =>
-			probe(async () => {
-				if (!packages.ok || packages.value.length === 0) return []
-				const ids = packages.value.map((pkg) => pkg.id)
-				const placeholders = ids.map(() => '?').join(', ')
-				const { results } = await env.APP_DB.prepare(
-					`SELECT package_id, COUNT(*) AS request_count
-					FROM package_merge_requests
-					WHERE owner_user_id = ? AND status = 'open'
-						AND package_id IN (${placeholders})
-					GROUP BY package_id`,
-				)
-					.bind(user.stableUserId, ...ids)
-					.all<{ package_id: string; request_count: number }>()
-				const counts = new Map(
-					results.map((row) => [row.package_id, row.request_count]),
-				)
-				return packages.value.flatMap((pkg) => {
-					const count = counts.get(pkg.id) ?? 0
-					return count > 0
-						? [
-								{
-									id: pkg.id,
-									name: pkg.name,
-									kodyId: pkg.kodyId,
-									count,
-								},
-							]
-						: []
-				})
-			}),
+			probe(() =>
+				collectMergeRequestSignals({
+					env,
+					user,
+					packages: packages.ok ? packages.value : [],
+				}),
+			),
 		),
 		collectPendingEmailChange(env, user.userId, now),
 		collectErrorRate(env, user.stableUserId, now),
@@ -329,9 +309,6 @@ export async function collectWaitingSignals(input: {
 			: [],
 		expiredSecrets: secretsProbe.ok
 			? expiredUserSecrets(secretsProbe.value)
-			: [],
-		lockedPackages: packagesProbe.ok
-			? lockedSavedPackages(packagesProbe.value)
 			: [],
 		mergeRequests: mergeRequestsProbe.ok ? mergeRequestsProbe.value : [],
 		heldPublishes: heldPublishesProbe.ok
@@ -640,15 +617,51 @@ async function appCallsDenied(
 	})
 }
 
-function lockedSavedPackages(
-	packages: Awaited<ReturnType<typeof listSavedPackagesByUserId>>,
-) {
-	return packages
-		.filter((pkg) => isSavedPackageLocked(pkg.lockedAt))
+/**
+ * Open merge requests per package, only on packages the viewer may merge
+ * (`package:publish`, the same check as merging one). A protected package
+ * with nothing open has no item.
+ */
+export async function collectMergeRequestSignals(input: {
+	env: Env
+	user: Pick<DeriveWaitingUser, 'stableUserId' | 'personId' | 'username'>
+	packages: ReadonlyArray<{ id: string; name: string; kodyId: string }>
+}) {
+	const { env, user } = input
+	if (input.packages.length === 0) return []
+	const ids = input.packages.map((pkg) => pkg.id)
+	const placeholders = ids.map(() => '?').join(', ')
+	const { results } = await env.APP_DB.prepare(
+		`SELECT package_id, COUNT(*) AS request_count
+		FROM package_merge_requests
+		WHERE owner_user_id = ? AND status = 'open'
+			AND package_id IN (${placeholders})
+		GROUP BY package_id`,
+	)
+		.bind(user.stableUserId, ...ids)
+		.all<{ package_id: string; request_count: number }>()
+	const counts = new Map(
+		results.map((row) => [row.package_id, row.request_count]),
+	)
+	const open = input.packages.filter((pkg) => (counts.get(pkg.id) ?? 0) > 0)
+	if (open.length === 0) return []
+	const access = await loadSavedPackageViewerAccess({
+		env,
+		viewer: { userId: user.personId, username: user.username },
+		ownerId: user.stableUserId,
+	})
+	return open
+		.filter((pkg) =>
+			savedPackageViewerAllows(access, 'package:publish', {
+				ownerId: user.stableUserId,
+				packageId: pkg.id,
+			}),
+		)
 		.map((pkg) => ({
 			id: pkg.id,
 			name: pkg.name,
 			kodyId: pkg.kodyId,
+			count: counts.get(pkg.id) ?? 0,
 		}))
 }
 
