@@ -712,12 +712,15 @@ unsupported.
 The body must be `application/x-www-form-urlencoded` (parameters such as
 `charset=UTF-8` are allowed). Kody decodes the raw form bytes (including `+` as
 space and percent escapes), sorts decoded names by UTF-16 code-unit order, and
-appends each name followed by its value, with no separators. Repeated names are
-appended once per value, in the order those values arrived. An empty form signs
-just the URL. Other content types return 401 (`unsupported_content_type` in the
-delivery log). JSON verification using a `bodySHA256` query parameter is
-deferred. Form-signed webhooks receive the request; `inputMode: "params"` is not
-allowed because it requires a JSON body.
+appends each name followed by its value, with no separators. With the default
+`formFields: "received"`, repeated names are appended once per value in received
+order. Set `formFields: "dedupe"` to append each name once per distinct decoded
+value, sorting the values by UTF-16 code-unit order. `formFields` is only valid
+with `signedPayload: "url.form-sorted"`. An empty form signs just the URL. Other
+content types return 401 (`unsupported_content_type` in the delivery log). JSON
+verification using a `bodySHA256` query parameter is deferred. Form-signed
+webhooks receive the request; `inputMode: "params"` is not allowed because it
+requires a JSON body.
 
 The signature does not prove field boundaries. With no separators, someone who
 captures a signed delivery can shift characters between a field's name and value
@@ -726,10 +729,9 @@ your handler. Keep the ingress URL and HMAC signing key secret: delivery still
 requires the secret URL and a valid HMAC, but a captured signature can be reused
 without knowing the signing key.
 
-For Twilio form deliveries with unique field names, save the auth token as a Key
-and use the configuration below. Twilio's signing helper sorts and deduplicates
-repeated values; Kody keeps them in received order, including duplicates.
-Signatures can therefore differ when a field name repeats.
+For Twilio form deliveries, save the auth token as a Key and use the
+configuration below. The `dedupe` mode matches the signing helper's treatment of
+repeated values.
 
 ```json
 {
@@ -740,7 +742,8 @@ Signatures can therefore differ when a field name repeats.
 		"header": "X-Twilio-Signature",
 		"secretName": "twilioAuthToken",
 		"encoding": "base64",
-		"signedPayload": "url.form-sorted"
+		"signedPayload": "url.form-sorted",
+		"formFields": "dedupe"
 	}
 }
 ```
@@ -750,7 +753,11 @@ This mode does not require a timestamp, and its HMAC covers no headers. When
 with 401. A nonblank ID becomes an idempotency key scoped to the owner, package,
 and webhook, unless the caller supplies an `Idempotency-Key`, which takes
 precedence. Without `replay.deliveryIdHeader`, there is no provider-ID
-deduplication.
+deduplication. For example, if the sender provides an `X-Message-Sid` header
+with a stable ID per message, set
+`"replay": { "deliveryIdHeader": "X-Message-Sid" }` in the webhook declaration.
+This setting reads a header, not a form field; a `MessageSid` in the body alone
+does not supply the header.
 
 A stable delivery ID deduplicates provider retries and unchanged replays, but
 does not stop someone with a captured request and the ingress URL from changing

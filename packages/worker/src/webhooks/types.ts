@@ -2,6 +2,7 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	webhookDefaultRateLimitPerMinute as defaultRateLimitPerMinute,
 	webhookMaxRateLimitPerMinute as maxRateLimitPerMinute,
+	type WebhookFormFields,
 	type WebhookSignedPayload,
 } from '#worker/package-registry/types.ts'
 
@@ -33,6 +34,7 @@ export type WebhookVerificationConfig = {
 	encoding: WebhookSignatureEncoding
 	prefix?: string
 	signedPayload?: WebhookSignedPayload
+	formFields?: WebhookFormFields
 }
 
 export type WebhookReplayConfig = {

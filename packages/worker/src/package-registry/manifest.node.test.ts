@@ -755,6 +755,39 @@ test('form-sorted webhook signing accepts delivery-ID-only replay and no timesta
 	}
 })
 
+test.each(['received', 'dedupe'] as const)(
+	'form-signed webhooks preserve formFields %s',
+	(formFields) => {
+		const verification = {
+			...hmac('x-form-signature', 'formSigningKey'),
+			signedPayload: 'url.form-sorted',
+			formFields,
+		}
+		const manifest = parse(
+			'@kentcdodds/sentry-bridge',
+			sentryHook({ verification }),
+			sentryExports,
+		)
+		expect(manifest.kody.webhooks?.[0]?.verification).toEqual(verification)
+	},
+)
+
+test('formFields requires form signing', () => {
+	expect(() =>
+		parse(
+			'@kentcdodds/sentry-bridge',
+			sentryHook({
+				verification: {
+					...hmac('x-form-signature', 'formSigningKey'),
+					signedPayload: 'body',
+					formFields: 'dedupe',
+				},
+			}),
+			sentryExports,
+		),
+	).toThrow(/verification.formFields requires signedPayload "url.form-sorted"/)
+})
+
 test('form-signed webhooks cannot use JSON params mode', () => {
 	const verification = {
 		...hmac('x-form-signature', 'formSigningKey'),

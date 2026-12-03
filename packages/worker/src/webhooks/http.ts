@@ -819,6 +819,7 @@ export async function handleWebhookIngressRequest(
 			hmacPayload = buildWebhookUrlFormSortedPayload({
 				url: request.url,
 				body: bodyBytes,
+				formFields: verification.formFields,
 			})
 		}
 		const providedValues = providedWebhookHmacValues({

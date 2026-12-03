@@ -549,6 +549,9 @@ export const webhookTimestampFormatValues = [
 export type WebhookTimestampFormat =
 	(typeof webhookTimestampFormatValues)[number]
 
+export const webhookFormFieldsValues = ['received', 'dedupe'] as const
+export type WebhookFormFields = (typeof webhookFormFieldsValues)[number]
+
 export const packageWebhookHmacVerificationSchema = z.object({
 	type: z.enum(['hmac-sha256', 'hmac-sha1']),
 	header: z.string().regex(httpFieldNamePattern),
@@ -562,6 +565,7 @@ export const packageWebhookHmacVerificationSchema = z.object({
 	encoding: z.enum(['hex', 'base64']),
 	prefix: z.string().optional(),
 	signedPayload: z.enum(webhookSignedPayloadValues).optional(),
+	formFields: z.enum(webhookFormFieldsValues).optional(),
 	profile: z.literal('standard-webhooks').optional(),
 })
 
@@ -862,6 +866,19 @@ export const packageWebhookDefinitionSchema = z
 	})
 	.superRefine((webhook, ctx) => {
 		const verification = webhook.verification
+		if (
+			(verification?.type === 'hmac-sha256' ||
+				verification?.type === 'hmac-sha1') &&
+			verification.formFields !== undefined &&
+			verification.signedPayload !== 'url.form-sorted'
+		) {
+			ctx.addIssue({
+				code: 'custom',
+				path: ['verification', 'formFields'],
+				message:
+					'verification.formFields requires signedPayload "url.form-sorted".',
+			})
+		}
 		if (
 			webhook.inputMode === 'params' &&
 			(verification?.type === 'hmac-sha256' ||

@@ -1554,6 +1554,46 @@ test('form-sorted HMAC verifies the ingress URL and decoded fields, and dedupes 
 	expect(exportMock.exportInvocations).toBe(2)
 })
 
+test('form-sorted HMAC can sign sorted unique values instead of received values', async () => {
+	const name = 'form-signed'
+	await setupOwnerWithWebhooks([name])
+	await useNamedSecret(name)
+	const secret = 'made-up-form-signing-secret'
+	mockSecretValue(secret)
+	declareWebhook({
+		name,
+		responseMode: 'sync',
+		verification: {
+			type: 'hmac-sha1',
+			header: 'x-form-signature',
+			secretName: 'formSigningKey',
+			encoding: 'base64',
+			signedPayload: 'url.form-sorted',
+			formFields: 'dedupe',
+		},
+	})
+	const origin = 'https://public.example'
+	const url = `${origin}/@alice/webhooks/sentry-bridge/${name}/${urlSecret}`
+	const send = async (body: string, suffix: string) =>
+		statusOf(name, {
+			origin,
+			body,
+			headers: {
+				'content-type': 'application/x-www-form-urlencoded',
+				'x-form-signature': await computeWebhookHmacSignature({
+					algorithm: 'hmac-sha1',
+					secret,
+					body: encodeBody(url + suffix),
+					encoding: 'base64',
+				}),
+			},
+		})
+	expect(await send('b=z&a=1&b=a&%62=%7A', 'a1bzbabz')).toBe(401)
+	expect(await send('b=z&a=1&b=a&%62=%7A', 'a1babz')).toBe(200)
+	expect(await send('b=a&b=z&a=1', 'a1babz')).toBe(200)
+	expect(await send('', '')).toBe(200)
+})
+
 test('Standard Webhooks admits a signed delivery and deduplicates by its authenticated ID', async () => {
 	await setupOwnerWithWebhooks(['standard'])
 	await useNamedSecret('standard')

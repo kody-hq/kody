@@ -30,6 +30,32 @@ test('form-sorted payload percent-decodes raw bytes before decoding UTF-8', () =
 	).toBe(`${url}?firstéa%ZZ𐀀astral\uE000bmp`)
 })
 
+test.each([
+	[undefined, 'a+bzbabz'],
+	['received', 'a+bzbabz'],
+	['dedupe', 'a+babz'],
+] as const)(
+	'form-sorted payload handles repeated fields in %s mode',
+	(formFields, expected) => {
+		const url = 'https://public.example/path'
+		const body = new TextEncoder().encode('b=z&a=%2B&%62=a&b=%7A')
+		expect(
+			new TextDecoder().decode(
+				buildWebhookUrlFormSortedPayload({ url, body, formFields }),
+			),
+		).toBe(url + expected)
+		expect(
+			new TextDecoder().decode(
+				buildWebhookUrlFormSortedPayload({
+					url,
+					body: new Uint8Array(),
+					formFields,
+				}),
+			),
+		).toBe(url)
+	},
+)
+
 test('Standard Webhooks verifies the raw key and binds the ID, timestamp, and unmodified body', async () => {
 	const key = Buffer.from(Array.from({ length: 32 }, (_, index) => 255 - index))
 	const deliveryId = 'msg_example'

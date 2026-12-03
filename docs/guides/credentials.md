@@ -744,6 +744,21 @@ JWTs support `RS*`, `PS*`, `ES*`, `EdDSA` (PKCS#8, PKCS#1 RSA, or SEC1 EC PEM
 private keys), and `HS256` / `HS384` / `HS512`. Kody signs only for one of the
 credential's hosts; pass `host` to pick one, or it uses the first exact host.
 
+HMAC supports `hmac-sha256` and `hmac-sha1`, with `hex` or `base64` encoding.
+Pass exactly one of `message` or `payload`. To sign the same input as an
+incoming webhook verifier, pass one of these payloads. Use a string for UTF-8
+text or an `ArrayBuffer` to preserve the exact body bytes.
+
+- `{ type: 'timestamp.body', timestamp, body }` — signs the exact timestamp
+  token (a string), a period, and the raw body.
+- `{ type: 'url.form-sorted', url, body, formFields }` — signs the exact URL
+  string followed by the decoded, sorted form fields. Pass the raw URL-encoded
+  body. Omit `formFields` to preserve repeated values in received order, or set
+  it to `'dedupe'` to sort and deduplicate them.
+
+See [URL and sorted form fields](../use/webhooks.md#url-and-sorted-form-fields)
+for how the verifier builds the signed input.
+
 For APIs that sign whole HTTP requests with an RSA key, like Oracle Cloud, use
 `http-signature`. Code describes the request; Kody builds the draft-cavage
 signing string, checks the url host is one of the credential's hosts, and

@@ -722,6 +722,13 @@ declare module "kody:runtime" {
     /** Set when an explicit pick has no provider and could resolve on its own. */
     readonly hint?: string;
     fetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+    /**
+     * HMAC accepts \`hmac-sha256\` or \`hmac-sha1\` and exactly one of \`message\` or
+     * \`payload\`. Use \`{ type: "timestamp.body", timestamp, body }\` or
+     * \`{ type: "url.form-sorted", url, body, formFields? }\` to sign a webhook
+     * payload. The body is a string or ArrayBuffer; formFields is "received"
+     * (default) or "dedupe".
+     */
     sign?: (operation: Record<string, unknown>) => Promise<string>;
     callTool?: (tool: string, args?: Record<string, unknown>) => Promise<unknown>;
   };
