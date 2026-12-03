@@ -1,7 +1,8 @@
 /**
  * Aggregate cost and outcome numbers for plain-repo pushes (`git_push` usage
- * events), split by receive-pack path: `queued` (repo-push-queue Durable
- * Object) vs `direct` (isolate-local wait-and-retry proxy). Read by the
+ * events), split by receive-pack path: `queued` (the per-repo push queue
+ * Durable Object, every push today) vs `direct` (the retired isolate-local
+ * proxy, historical events only). Read by the
  * `adminRepoPushQueueCost` capability.
  *
  * Aggregates only: no owner ids, usernames, or repo ids leave this module.
@@ -286,7 +287,7 @@ export async function loadRepoPushQueueCost(input: {
 	})
 	if (input.env.WRANGLER_IS_LOCAL_DEV === 'true') {
 		return unavailable(
-			'Per-path breakdown needs Analytics Engine SQL, which local dev cannot read; monthRollup and the repo-push-queue flag readout still work locally.',
+			'Per-path breakdown needs Analytics Engine SQL, which local dev cannot read; monthRollup still works locally.',
 		)
 	}
 	const accountId = input.env.CLOUDFLARE_ACCOUNT_ID?.trim()

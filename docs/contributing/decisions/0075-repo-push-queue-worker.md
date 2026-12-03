@@ -16,7 +16,7 @@ storms land on many isolates and colos. Origin owns no Durable Objects
 ## Decision
 
 A dedicated `kody-push-queue` worker owns `RepoPushQueueV1`, one Durable Object
-per repo (`idFromName(sourceId)`). Origin hands flagged pushes over the
+per repo (`idFromName(sourceId)`). Origin hands every push over the
 `REPO_PUSH_QUEUE` service binding to the non-public `RepoPushQueueGateway`
 entrypoint, sending the Artifacts upstream URL and bearer token per request.
 
@@ -31,10 +31,9 @@ only and never stored, so a replaced instance clears leftover chunks and its
 callers retry.
 
 There is no fallback to the direct path when the queue is unavailable: that
-would reintroduce the cross-isolate race the queue exists to remove. Routing is
-the repo-scoped `repo-push-queue` flag (per-repo allowlist in
-`feature_flag_repo_overrides`, percentage rollout bucketed by source id,
-experiments audience on the owner); unflagged repos keep #3797's path.
+would reintroduce the cross-isolate race the queue exists to remove. Rollout
+used the repo-scoped `repo-push-queue` flag; it and #3797's isolate-local path
+are gone (see the 2026-12-03 update).
 
 ## Consequences
 
@@ -64,3 +63,11 @@ stored credentials).
 On for everyone: the registry default is on with no audience gate. The direct
 wait-and-retry path stays only as a two-week kill switch; after two clean weeks
 it is removed together with the `repo-push-queue` flag, leaving one push path.
+
+## Update (2026-12-03)
+
+Retired the `repo-push-queue` flag and the isolate-local wait-and-retry path
+after a zero-error record on the queue. Every plain-repo receive-pack goes
+through `REPO_PUSH_QUEUE`; a deploy without the binding answers the same
+retryable 503 as an unavailable queue. `git_push` events keep the `queued` path;
+`direct` only appears on older events.

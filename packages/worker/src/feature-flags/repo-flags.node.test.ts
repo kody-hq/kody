@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { repoPushQueueFlagKey } from '#universal/feature-flags/registry.ts'
+import type { FeatureFlagKey } from '#universal/feature-flags/registry.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
@@ -20,7 +20,7 @@ import {
 	setFeatureFlagRepoOverride,
 } from './repo-flags.ts'
 
-const key = repoPushQueueFlagKey
+const key: FeatureFlagKey = 'demo-indicator'
 const ownerStableId = testStableUserIdFromEmail('owner@example.com')
 const orgOwnedId = 'org_personal_distinct'
 
@@ -76,14 +76,14 @@ function setGlobal(
 		.run(key, input.enabled ? 1 : 0, input.rolloutPercent, input.audience)
 }
 
-test('repo push queue is on by default for every repo owner', async () => {
+test('repo flags follow the registry default without rows', async () => {
 	const { db, sources } = createRepoFlagTest()
 	expect(
 		await evaluateRepoFeatureFlag(db, key, {
 			sourceId: sources[0]!,
 			ownerId: ownerStableId,
 		}),
-	).toEqual({ enabled: true, source: 'default', repoOverride: false })
+	).toEqual({ enabled: false, source: 'default', repoOverride: false })
 })
 
 test('with the global switch off, the repo allowlist turns one repo on', async () => {
