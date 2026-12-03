@@ -268,6 +268,7 @@ test('local Kody sync omits kody.app.assets from the saved manifest when the dir
 		await mkdtemp(join(tmpdir(), 'kody-local-binary-assets-')),
 	)
 	const root = join(scratch, 'package')
+	const previousGitConfig = process.env.GIT_CONFIG_GLOBAL
 	try {
 		await writeTree(
 			root,
@@ -289,6 +290,20 @@ test('local Kody sync omits kody.app.assets from the saved manifest when the dir
 		)
 		const remote = join(scratch, 'remote.git')
 		execFileSync('git', ['init', '--quiet', '--bare', remote])
+		const gitConfig = join(scratch, 'gitconfig')
+		const hooks = join(scratch, 'hooks')
+		await mkdir(hooks)
+		await writeFile(join(hooks, 'pre-commit'), '#!/bin/sh\nexit 1\n', {
+			mode: 0o755,
+		})
+		for (const [key, value] of [
+			['commit.gpgsign', 'true'],
+			['gpg.program', join(scratch, 'missing-gpg')],
+			['core.hooksPath', hooks],
+		]) {
+			execFileSync('git', ['config', '--file', gitConfig, key!, value!])
+		}
+		process.env.GIT_CONFIG_GLOBAL = gitConfig
 		const calls: Array<unknown> = []
 		let polls = 0
 		let losePollResponses = false
@@ -373,6 +388,8 @@ test('local Kody sync omits kody.app.assets from the saved manifest when the dir
 		)
 		assert.equal(polls, 6)
 	} finally {
+		if (previousGitConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL
+		else process.env.GIT_CONFIG_GLOBAL = previousGitConfig
 		await rm(scratch, { recursive: true, force: true })
 	}
 })
