@@ -210,6 +210,7 @@ vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
 }))
 
 vi.mock('#worker/package-runtime/package-app.ts', () => ({
+	prefetchPackageAppBuild: () => undefined,
 	createPackageAppCallerContext: (...args: Array<unknown>) =>
 		mockModule.createPackageAppCallerContext(...args),
 	buildPackageAppWorker: (...args: Array<unknown>) =>

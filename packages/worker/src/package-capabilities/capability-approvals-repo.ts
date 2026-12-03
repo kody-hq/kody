@@ -201,12 +201,24 @@ export async function findPackageCapabilityApprovalByFingerprint(
  * approvals marked `served_at` qualify there, so a commit still building, or
  * one superseded before it served, never reaches visitors.
  */
+const servingCommitSql =
+	'COALESCE(source.serving_commit, source.published_commit)'
+export const servedPackageCapabilityApprovalFilterSql = `(
+	approval.published_commit = ${servingCommitSql}
+	OR (
+		approval.published_commit != source.published_commit
+		AND approval.served_at IS NOT NULL
+	)
+)`
+export const servedPackageCapabilityApprovalOrderSql = `
+	CASE WHEN approval.published_commit = ${servingCommitSql} THEN 0 ELSE 1 END,
+	approval.served_at DESC,
+	approval.approved_at DESC`
+
 export async function getServedPackageCapabilityApproval(
 	db: D1Database,
 	input: { packageId: string; ownerUserId: string; sourceId: string },
 ): Promise<PackageCapabilityApprovalRecord | null> {
-	const servingCommitSql =
-		'COALESCE(source.serving_commit, source.published_commit)'
 	const row = await db
 		.prepare(
 			`SELECT approval.id, approval.package_id, approval.owner_user_id,
@@ -219,17 +231,8 @@ export async function getServedPackageCapabilityApproval(
 				AND source.user_id = approval.owner_user_id
 				AND source.published_commit IS NOT NULL${andLiveDeletedAtSql('source')}
 			WHERE approval.package_id = ? AND approval.owner_user_id = ?
-				AND (
-					approval.published_commit = ${servingCommitSql}
-					OR (
-						approval.published_commit != source.published_commit
-						AND approval.served_at IS NOT NULL
-					)
-				)
-			ORDER BY
-				CASE WHEN approval.published_commit = ${servingCommitSql} THEN 0 ELSE 1 END,
-				approval.served_at DESC,
-				approval.approved_at DESC
+				AND ${servedPackageCapabilityApprovalFilterSql}
+			ORDER BY ${servedPackageCapabilityApprovalOrderSql}
 			LIMIT 1`,
 		)
 		.bind(input.sourceId, input.packageId, input.ownerUserId)

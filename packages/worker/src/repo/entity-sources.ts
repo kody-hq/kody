@@ -17,7 +17,9 @@ import {
 } from './types.ts'
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
-function mapEntitySourceRow(row: Record<string, unknown>): EntitySourceRow {
+export function mapEntitySourceRow(
+	row: Record<string, unknown>,
+): EntitySourceRow {
 	const userId = String(row['user_id']) as OwnerId
 	const parsed = entitySourceRowSchema.parse({
 		id: String(row['id']),

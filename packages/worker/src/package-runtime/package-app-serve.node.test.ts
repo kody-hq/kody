@@ -310,6 +310,7 @@ vi.mock('#worker/repo/published-source.ts', () => ({
 }))
 
 vi.mock('#worker/package-runtime/package-app.ts', () => ({
+	prefetchPackageAppBuild: () => undefined,
 	createPackageAppCallerContext: async (input: {
 		user: { userId: string; email: string; displayName: string }
 	}) => ({

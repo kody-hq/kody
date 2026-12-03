@@ -1,3 +1,4 @@
+import { allInChunks } from '#worker/d1-chunked-reads.ts'
 import {
 	getPackageNameLeaf,
 	getPackageNameScope,
@@ -222,7 +223,8 @@ export async function lookupPackageAppCustomHostname(input: {
 	return lookupFromRow(row)
 }
 
-const verifiedPackageLookupSql = `SELECT
+function verifiedPackageLookupSql(username: string, kodyId: string) {
+	return `SELECT
 	ch.hostname AS hostname,
 	ch.binding_kind AS binding_kind,
 	ch.package_id AS package_id,
@@ -238,13 +240,48 @@ INNER JOIN saved_packages sp
 	ON sp.id = ch.package_id${andLiveDeletedAtSql('sp')}
 INNER JOIN orgs live_owner
 	ON live_owner.id = sp.user_id
-	AND live_owner.slug = ?${andActiveOrgSql('live_owner')}
+	AND live_owner.slug = ${username}${andActiveOrgSql('live_owner')}
 WHERE ch.binding_kind = 'app'
 	AND ch.hostname_status = 'active'
 	AND ch.ssl_status = 'active'
-	AND lower(substr(sp.name, instr(sp.name, '/') + 1)) = ?
+	AND lower(substr(sp.name, instr(sp.name, '/') + 1)) = ${kodyId}
 ORDER BY ch.hostname ASC
 LIMIT 1`
+}
+
+export async function listPackageAppLocationRows(input: {
+	db: D1Database
+	packageIds: Array<string>
+	customHostnames: boolean
+}) {
+	const name = 'trim(dependency.name)'
+	const username = `lower(trim(substr(${name}, 2, instr(${name}, '/') - 2)))`
+	const leaf = `lower(trim(substr(${name}, instr(${name}, '/') + 1)))`
+	return await allInChunks<
+		{
+			id: string
+			name: string
+			has_app: number
+			hostname: string | null
+		},
+		string
+	>(input.db, input.packageIds, 90, (ids) =>
+		input.db
+			.prepare(
+				`SELECT dependency.id, dependency.name, dependency.has_app,
+				${
+					input.customHostnames
+						? `CASE WHEN dependency.has_app = 1 THEN (
+					SELECT hostname FROM (${verifiedPackageLookupSql(username, leaf)})
+				) END`
+						: 'NULL'
+				} AS hostname
+			FROM saved_packages dependency
+			WHERE dependency.id IN (${ids.map(() => '?').join(', ')})${andLiveDeletedAtSql('dependency')}`,
+			)
+			.bind(...ids),
+	)
+}
 
 /**
  * Verified app-level custom hostname for the package an app-origin URL names
@@ -263,7 +300,7 @@ export async function lookupVerifiedAppCustomHostnameForPackage(input: {
 		return null
 	}
 	const row = await input.db
-		.prepare(verifiedPackageLookupSql)
+		.prepare(verifiedPackageLookupSql('?', '?'))
 		.bind(username, kodyId)
 		.first<HostnameLookupSqlRow>()
 	if (!row) return null

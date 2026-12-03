@@ -14,7 +14,7 @@ import {
 	holdEntitySourceCommit,
 } from '#worker/repo/entity-sources.ts'
 import { updatePackageServing } from '#worker/repo/package-serving-update.ts'
-import { approvedCommitCache } from './approved-commit-cache.ts'
+import { invalidateApprovedCommit } from './approved-commit-cache.ts'
 import {
 	getServedPackageCapabilityApproval,
 	hasPackageCapabilityApprovalForCommit,
@@ -67,7 +67,7 @@ export async function advanceServingCommit(
 	const { env, ...update } = input
 	const result = await updatePackageServing(env, { kind: 'advance', ...update })
 	if (result.advanced && result.packageId) {
-		approvedCommitCache.delete(result.packageId)
+		invalidateApprovedCommit(result.packageId)
 	}
 	if (result.heldPackageId) {
 		await settleProjection(input, result.heldPackageId)
@@ -187,7 +187,7 @@ async function advanceToServing(
 			: [],
 	)
 	if (advanced && decision) {
-		approvedCommitCache.delete(decision.packageId)
+		invalidateApprovedCommit(decision.packageId)
 	}
 	if (advanced && decision?.carriedApprovedBy) {
 		await applyCarriedForwardProfileGrants(input, {

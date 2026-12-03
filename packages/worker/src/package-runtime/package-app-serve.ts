@@ -79,6 +79,8 @@ import {
 	loadInvokeManifestBySourceId,
 	resolveSavedPackageForPackageAppSlug,
 } from '#worker/package-invocations/module-artifacts.ts'
+import type { PackageAppSlugLookup } from '#worker/package-invocations/invoke-contract-cache.ts'
+import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import {
 	getPackageAppAnonymousRealtimeMode,
@@ -101,7 +103,9 @@ import {
 import {
 	buildPackageAppWorker,
 	createPackageAppCallerContext,
+	prefetchPackageAppBuild,
 } from '#worker/package-runtime/package-app.ts'
+import { prefetchAnonymousPackageAppUsage } from './package-app-usage-breaker.ts'
 import { tracePackageAppPhase } from '#worker/package-runtime/package-app-tracing.ts'
 import {
 	parsePackageAppAssetRequestPath,
@@ -971,6 +975,8 @@ async function servePackageAppRequestWithId(input: {
 	consentPrincipal?: RuntimePackageAppIdentity | null
 	/** See `RuntimePackageAppServeInput.approvedPublishedCommit`. */
 	approvedPublishedCommit?: string | null
+	resolvedSlug?: PackageAppSlugLookup
+	resolvedManifestSource?: EntitySourceRow
 	anonymousAssetRequest?: boolean
 	/** See `RuntimePackageAppServeInput.visitSession`. */
 	visitSession?: RuntimePackageAppVisitSession | null
@@ -1054,11 +1060,13 @@ async function servePackageAppRequestWithId(input: {
 		serverTiming,
 		'resolveSavedPackage',
 		() =>
-			resolveSavedPackageForPackageAppSlug({
-				db: env.APP_DB,
-				userId: owner.userId,
-				slug: kodyId,
-			}),
+			input.resolvedSlug
+				? Promise.resolve(input.resolvedSlug)
+				: resolveSavedPackageForPackageAppSlug({
+						db: env.APP_DB,
+						userId: owner.userId,
+						slug: kodyId,
+					}),
 	)
 	// `hasApp` projects the published commit, and publish moves it before the
 	// serving commit advances, so it only rules packages out. The manifest at
@@ -1181,6 +1189,9 @@ async function servePackageAppRequestWithId(input: {
 								env,
 								userId: owner.userId,
 								sourceId: savedPackage.sourceId,
+								...(input.resolvedManifestSource && {
+									resolvedSource: input.resolvedManifestSource,
+								}),
 							}),
 						)
 					: null
@@ -1326,6 +1337,9 @@ async function servePackageAppRequestWithId(input: {
 						userId: owner.userId,
 						sourceId: savedPackage.sourceId,
 						commit: anonymousCommit,
+						...(input.resolvedManifestSource && {
+							resolvedSource: input.resolvedManifestSource,
+						}),
 					}),
 			)
 			if (!getPackageAppEntryPath(packageManifest.manifest)) {
@@ -1429,6 +1443,23 @@ async function servePackageAppRequestWithId(input: {
 			approvedPublishedCommit: anonymousCommit,
 		})
 		if (refusal) return attachPackageAppServerTiming(refusal, serverTiming)
+		const usageRead = anonymousCommit
+			? prefetchAnonymousPackageAppUsage(env, owner.userId)
+			: undefined
+		const buildRead = anonymousCommit
+			? prefetchPackageAppBuild({
+					env,
+					baseUrl,
+					userId: owner.userId,
+					savedPackage,
+					publishedCommit: anonymousCommit,
+					runtime: {
+						servingUsername: packagePath.username,
+						hostedOrigin: requestUrl.origin,
+						mount: packagePath.mount,
+					},
+				})
+			: undefined
 		const [packageManifest, callerContext] = await Promise.all([
 			pushServerTiming(serverTiming, 'manifest', () =>
 				loadInvokeManifestBySourceId({
@@ -1436,6 +1467,9 @@ async function servePackageAppRequestWithId(input: {
 					userId: owner.userId,
 					sourceId: savedPackage.sourceId,
 					commit: anonymousCommit,
+					...(input.resolvedManifestSource && {
+						resolvedSource: input.resolvedManifestSource,
+					}),
 				}),
 			),
 			pushServerTiming(serverTiming, 'billing', () =>
@@ -1706,6 +1740,8 @@ async function servePackageAppRequestWithId(input: {
 				manifest: packageManifest.manifest,
 				loadSourceFiles,
 				pinnedCommit: anonymousCommit,
+				...(usageRead && { usageRead }),
+				...(buildRead && { buildRead }),
 				serverTiming,
 				runtime: {
 					callerContext,

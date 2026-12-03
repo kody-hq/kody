@@ -5,12 +5,18 @@ import {
 } from '@kody-internal/shared/public-urls.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getPackageAppBaseUrl } from '#worker/app-base-url.ts'
-import { lookupVerifiedAppCustomHostnameForPackage } from '#worker/package-app-custom-hostnames/lookup.ts'
+import {
+	listPackageAppLocationRows,
+	lookupVerifiedAppCustomHostnameForPackage,
+} from '#worker/package-app-custom-hostnames/lookup.ts'
+import {
+	getUsernameFormatValidationError,
+	normalizeUsername,
+} from '#worker/identity/username.ts'
 import {
 	getPackageNameLeaf,
 	getPackageNameScope,
 } from '#worker/package-registry/package-name.ts'
-import { listSavedPackagesByIdsInAnyOrg } from '#worker/package-registry/repo.ts'
 
 /**
  * Where a browser should open a hosted package app when it does not need a
@@ -104,6 +110,7 @@ export async function resolveCanonicalPackageAppLocation(input: {
 	env: Env
 	baseUrl: string
 	packageName: string
+	verifiedHostname?: string | null
 }): Promise<PublicPackageAppLocation> {
 	const username = getPackageNameScope(input.packageName)
 	if (!username) {
@@ -113,14 +120,40 @@ export async function resolveCanonicalPackageAppLocation(input: {
 	}
 	// Public URLs use the name leaf; kodyId stays identity only.
 	const kodyId = getPackageNameLeaf(input.packageName)
-	const canonical = await resolvePublicPackageAppLocation({
-		env: input.env,
-		username,
-		kodyId,
-	})
-	if (canonical) return canonical
+	if (input.verifiedHostname === undefined) {
+		const canonical = await resolvePublicPackageAppLocation({
+			env: input.env,
+			username,
+			kodyId,
+		})
+		if (canonical) return canonical
+	}
+	const packageAppBaseUrl = getPackageAppBaseUrl({ env: input.env })
+	const normalized = normalizeUsername(username)
+	if (
+		packageAppBaseUrl &&
+		input.verifiedHostname &&
+		normalized &&
+		!getUsernameFormatValidationError(normalized) &&
+		kodyId.trim()
+	) {
+		return {
+			hostedUrl: buildPackageAppCustomHostnameUrl({
+				origin: `https://${input.verifiedHostname}`,
+			}),
+			appBasePath: '',
+		}
+	}
+	if (packageAppBaseUrl) {
+		return resolveHostedPackageAppLocation({
+			packageAppBaseUrl,
+			appBaseUrl: packageAppBaseUrl,
+			username,
+			kodyId,
+		})
+	}
 	const hostedUrl = resolveHostedPackageAppUrl({
-		packageAppBaseUrl: getPackageAppBaseUrl({ env: input.env }),
+		packageAppBaseUrl,
 		appBaseUrl: input.baseUrl,
 		username,
 		kodyId,
@@ -150,23 +183,48 @@ export async function resolvePackageAppRunLocations(input: {
 	env: Env
 	baseUrl: string
 	packageIds: Iterable<string>
+	root?: { packageId: string; location: Promise<PackageAppRunLocation> }
 }): Promise<Record<string, PackageAppRunLocation>> {
 	const packageIds = [...new Set(input.packageIds)]
+	const query = {
+		db: input.env.APP_DB,
+		packageIds: packageIds.filter((id) => id !== input.root?.packageId),
+	}
+	const includesCustomHostnames = !!getPackageAppBaseUrl({ env: input.env })
+	const { rows, useBatchHostnames } = await listPackageAppLocationRows({
+		...query,
+		customHostnames: includesCustomHostnames,
+	})
+		.then((rows) => ({ rows, useBatchHostnames: true }))
+		.catch(async (error: unknown) => {
+			if (!includesCustomHostnames) throw error
+			reportHandledError('verified-app-custom-origin', error)
+			const rows = await listPackageAppLocationRows({
+				...query,
+				customHostnames: false,
+			})
+			return { rows, useBatchHostnames: false }
+		})
 	const savedPackages = new Map(
-		(await listSavedPackagesByIdsInAnyOrg(input.env.APP_DB, packageIds)).map(
-			(savedPackage) => [savedPackage.id, savedPackage],
-		),
+		rows.map((savedPackage) => [savedPackage.id, savedPackage]),
 	)
 	const entries = await Promise.all(
 		packageIds.map(async (packageId) => {
+			if (input.root?.packageId === packageId) {
+				return [packageId, await input.root.location] as const
+			}
 			const savedPackage = savedPackages.get(packageId)
-			const location = savedPackage
-				? await resolvePackageAppRunLocation({
-						env: input.env,
-						baseUrl: input.baseUrl,
-						savedPackage,
-					})
-				: noPackageAppRunLocation
+			const location =
+				savedPackage && Number(savedPackage.has_app) === 1
+					? await resolveCanonicalPackageAppLocation({
+							env: input.env,
+							baseUrl: input.baseUrl,
+							packageName: savedPackage.name,
+							...(useBatchHostnames && {
+								verifiedHostname: savedPackage.hostname,
+							}),
+						})
+					: noPackageAppRunLocation
 			return [packageId, location] as const
 		}),
 	)

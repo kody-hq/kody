@@ -15,3 +15,14 @@ export const approvedCommitCache = new PromiseLruCache<string | null>({
 	ttlMs: invokeContractFreshnessTtlMs,
 	limit: invokeContractFreshnessCacheLimit,
 })
+
+let approvalRevision = 0
+
+export function approvedCommitRevision() {
+	return approvalRevision
+}
+
+export function invalidateApprovedCommit(packageId: string) {
+	approvalRevision++
+	approvedCommitCache.delete(packageId)
+}

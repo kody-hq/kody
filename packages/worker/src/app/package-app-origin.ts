@@ -41,6 +41,12 @@ import type {
 	VerifiedPackageAppCustomHostname,
 } from '#worker/package-app-custom-hostnames/types.ts'
 import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocations/module-artifacts.ts'
+import {
+	cacheSourceRow,
+	getCachedSourceRow,
+	invokeContractFreshnessTtlMs,
+	sourceRowCacheVersion,
+} from '#worker/package-invocations/invoke-contract-cache.ts'
 import { getCommunityListingByOwnerAndPackage } from '#worker/community/repo.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import {
@@ -86,6 +92,7 @@ import {
 	isPackageAppOauthHostAuthPath,
 } from '#app/package-app-oauth-host-auth.ts'
 import { resolvePackageAppOrgOwnerByHandle } from '#app/package-app-owner.ts'
+import { readPackageAppAdmission } from '#app/package-app-admission.ts'
 import { viewerCanExecutePackageApp } from '#app/package-viewer-access.ts'
 import {
 	authorizePackageAppVisitorForOrg,
@@ -95,6 +102,7 @@ import {
 import {
 	createPackageAppSessionCookie,
 	readPackageAppSession,
+	hasPackageAppSessionCookie,
 } from '#app/package-app-session.ts'
 import {
 	type PackageAppPath,
@@ -104,6 +112,10 @@ import {
 	servePackageAppRequest,
 } from '#app/handlers/package-app.ts'
 import { resolveInternetVisibleApprovedCommit } from '#app/package-app-internet-visible.ts'
+import {
+	approvedCommitCache,
+	approvedCommitRevision,
+} from '#worker/package-capabilities/approved-commit-cache.ts'
 import {
 	destroyPackageAppTicketCookie,
 	mintPackageAppTicketCookie,
@@ -516,22 +528,25 @@ async function redirectRetiredPackageAppSlug(input: {
 	env: Env
 	url: URL
 	packagePath: PackageAppPath
+	admission?: PackageAppAdmissionRead
 	/**
 	 * Build the Location path for the current leaf. App-origin handoff uses the
 	 * path mount; subdomain serve uses the subdomain mount.
 	 */
 	buildLocation: (currentSlug: string) => string
 }): Promise<Response | null> {
-	const org = await resolvePackageAppOrgOwnerByHandle({
-		env: input.env,
-		handle: input.packagePath.username,
-	})
+	const org = await resolveHostAdmissionOrg(
+		input.env,
+		input.packagePath.username,
+		input.admission,
+	)
 	if (!org) return null
-	const lookup = await resolveSavedPackageForPackageAppSlug({
-		db: input.env.APP_DB,
-		userId: org.userId,
-		slug: input.packagePath.kodyId,
-	})
+	const lookup = await resolveHostAdmissionSlug(
+		input.env,
+		org.userId,
+		input.packagePath.kodyId,
+		input.admission,
+	)
 	if (!lookup?.retired) return null
 	// Location must use the name leaf (Kent: slug = package name leaf), not
 	// savedPackage.kodyId — those can diverge until Phase 2's single writer.
@@ -547,6 +562,116 @@ async function redirectRetiredPackageAppSlug(input: {
 		// Source slug can be reclaimed by a later package; positive freshness
 		// would keep sending browsers to the wrong app.
 		cacheControl: 'no-store',
+	})
+}
+
+type PackageAppAdmissionRead = ReturnType<typeof createPackageAppAdmissionRead>
+
+const packageAppAdmissionAttempts = 2
+
+function createPackageAppAdmissionRead(input: {
+	env: Env
+	packagePath: PackageAppPath
+	boundPackageId?: string
+}) {
+	let pending:
+		| {
+				revision: number
+				approvalVersion: number
+				sourceVersion: number
+				startedAt: number
+				result: ReturnType<typeof readPackageAppAdmission>
+		  }
+		| undefined
+	let attempts = 0
+	return {
+		boundPackageId: input.boundPackageId,
+		current: () => pending,
+		discard: () => {
+			pending = undefined
+		},
+		read: async () => {
+			for (;;) {
+				const revision = approvedCommitRevision()
+				if (pending?.revision !== revision) {
+					if (attempts >= packageAppAdmissionAttempts) return null
+					attempts++
+					// Attribute the shared D1 miss here; individual phase timings also include any wait on it.
+					pending = {
+						revision,
+						approvalVersion: approvedCommitCache.snapshotVersion(),
+						sourceVersion: sourceRowCacheVersion(),
+						startedAt: Date.now(),
+						result: pushServerTiming(
+							packageAppServerTiming(),
+							'admission',
+							() =>
+								readPackageAppAdmission({
+									db: input.env.APP_DB,
+									handle: input.packagePath.username,
+									slug: input.packagePath.kodyId,
+									...(input.boundPackageId && {
+										boundPackageId: input.boundPackageId,
+									}),
+								}),
+						),
+					}
+				}
+				const result = await pending.result
+				if (revision === approvedCommitRevision()) return result
+			}
+		},
+	}
+}
+
+async function anonymousRoutingAdmission(input: {
+	env: Env
+	request: Request
+	url: URL
+	packagePath: PackageAppPath
+}) {
+	if (
+		input.url.searchParams.has(packageAppHandoffQueryParam) ||
+		input.url.searchParams.has(packageAppOpenLinkQueryParam) ||
+		(await hasPackageAppSessionCookie(input.request, input.packagePath.kodyId))
+	)
+		return undefined
+	return createPackageAppAdmissionRead(input)
+}
+
+function resolveHostAdmissionOrg(
+	env: Env,
+	handle: string,
+	admission?: PackageAppAdmissionRead,
+) {
+	return resolvePackageAppOrgOwnerByHandle({
+		env,
+		handle,
+		...(admission && {
+			load: async () => (await admission.read())?.org ?? null,
+		}),
+	})
+}
+
+function resolveHostAdmissionSlug(
+	env: Env,
+	userId: string,
+	slug: string,
+	admission?: PackageAppAdmissionRead,
+) {
+	return resolveSavedPackageForPackageAppSlug({
+		db: env.APP_DB,
+		userId,
+		slug,
+		...(admission?.boundPackageId && {
+			boundPackageId: admission.boundPackageId,
+		}),
+		...(admission && {
+			load: async () => {
+				const result = await admission.read()
+				return result?.org.userId === userId ? result.lookup : null
+			},
+		}),
 	})
 }
 
@@ -1107,6 +1232,7 @@ async function serveInternetVisiblePackageApp(input: {
 	handle: string
 	packagePath: PackageAppPath
 	serverTiming: Array<ServerTimingEntry>
+	admission?: PackageAppAdmissionRead
 	/**
 	 * Names a signed-in person who cannot run the app but signed in to it with
 	 * Kody. They are served exactly like an anonymous visitor except that
@@ -1122,28 +1248,105 @@ async function serveInternetVisiblePackageApp(input: {
 	consentPrincipal?: RuntimePackageAppIdentity | null
 }): Promise<Response | null> {
 	const org = await pushServerTiming(input.serverTiming, 'org', () =>
-		resolvePackageAppOrgOwnerByHandle({
-			env: input.env,
-			handle: input.handle,
-		}),
+		resolveHostAdmissionOrg(input.env, input.handle, input.admission),
 	)
 	if (!org) return null
 	const lookup = await pushServerTiming(input.serverTiming, 'appSlug', () =>
-		resolveSavedPackageForPackageAppSlug({
-			db: input.env.APP_DB,
-			userId: org.userId,
-			slug: input.packagePath.kodyId,
-		}),
+		resolveHostAdmissionSlug(
+			input.env,
+			org.userId,
+			input.packagePath.kodyId,
+			input.admission,
+		),
 	)
-	const approvedPublishedCommit = await pushServerTiming(
-		input.serverTiming,
-		'approvedCommit',
-		() =>
-			resolveInternetVisibleApprovedCommit({
-				env: input.env,
-				lookup,
-			}),
-	)
+	if (!lookup) return null
+	const { savedPackage } = lookup
+	const { admission } = input
+	const readAdmissionForPackage = admission
+		? async () => {
+				const result = await admission.read()
+				const current = result?.lookup?.savedPackage
+				return current?.id === savedPackage.id &&
+					current.userId === savedPackage.userId &&
+					current.sourceId === savedPackage.sourceId
+					? result
+					: null
+			}
+		: undefined
+	const { approvedPublishedCommit, resolvedManifestSource } =
+		await pushServerTiming(input.serverTiming, 'approvedCommit', async () => {
+			for (let attempt = 0; attempt < packageAppAdmissionAttempts; attempt++) {
+				const revision = approvedCommitRevision()
+				if (!admission || !readAdmissionForPackage) {
+					const approvedPublishedCommit =
+						await resolveInternetVisibleApprovedCommit({
+							env: input.env,
+							lookup,
+						})
+					return { approvedPublishedCommit }
+				}
+				if (!savedPackage.hasApp || !savedPackage.isInternetVisible) {
+					return { approvedPublishedCommit: null }
+				}
+				const cachedApproval =
+					!admission.current() && approvedCommitCache.get(savedPackage.id)
+				const cachedApprovedCommit = cachedApproval
+					? await cachedApproval
+					: null
+				const cachedSource =
+					cachedApprovedCommit && !admission.current()
+						? await getCachedSourceRow({
+								userId: savedPackage.userId,
+								sourceId: savedPackage.sourceId,
+							})
+						: null
+				const current =
+					admission.current() ||
+					!cachedApproval ||
+					(cachedApprovedCommit && !cachedSource)
+						? await readAdmissionForPackage()
+						: null
+				if (revision !== approvedCommitRevision()) continue
+				const read = admission.current()
+				if (read) {
+					if (!current) return { approvedPublishedCommit: null }
+					const commit = current.source ? current.approvedCommit : null
+					const previous = approvedCommitCache.get(savedPackage.id)
+					const sameCommit = previous && commit === (await previous)
+					if (revision !== approvedCommitRevision()) continue
+					if (
+						Date.now() - read.startedAt >= invokeContractFreshnessTtlMs ||
+						(!sameCommit &&
+							approvedCommitCache.wasWrittenAfter(
+								savedPackage.id,
+								read.approvalVersion,
+							))
+					) {
+						admission.discard()
+						continue
+					}
+					if (!sameCommit) {
+						approvedCommitCache.set(
+							savedPackage.id,
+							Promise.resolve(commit),
+							read.startedAt,
+						)
+					}
+					if (commit && current.source) {
+						cacheSourceRow(current.source, read.sourceVersion, read.startedAt)
+					}
+					return {
+						approvedPublishedCommit: commit,
+						resolvedManifestSource: current?.source ?? undefined,
+					}
+				}
+				return {
+					approvedPublishedCommit: cachedApprovedCommit,
+					resolvedManifestSource: cachedSource || undefined,
+				}
+			}
+			return { approvedPublishedCommit: null }
+		})
 	if (!approvedPublishedCommit) return null
 	// Only an app that will actually serve pays the identity lookup.
 	// The lookup only adds identity, so a failure serves the visitor anonymously.
@@ -1174,6 +1377,8 @@ async function serveInternetVisiblePackageApp(input: {
 		identity,
 		consentPrincipal: identity ? null : (input.consentPrincipal ?? null),
 		approvedPublishedCommit,
+		...(admission?.boundPackageId ? { resolvedSlug: lookup } : {}),
+		...(resolvedManifestSource && { resolvedManifestSource }),
 		anonymousAssetRequest: input.anonymousAssetRequest,
 		packagePath: input.packagePath,
 		serverTiming: input.serverTiming,
@@ -1315,6 +1520,7 @@ async function servePackageAppForSession(input: {
 	appBaseUrl: string
 	handle: string
 	packagePath: PackageAppPath
+	admission?: PackageAppAdmissionRead
 }) {
 	const { request, env, url, appBaseUrl, handle, packagePath } = input
 	const serverTiming = packageAppServerTiming()
@@ -1546,6 +1752,7 @@ async function servePackageAppForSession(input: {
 		env,
 		handle,
 		packagePath,
+		...(input.admission && { admission: input.admission }),
 		serverTiming,
 		resolveIdentity: (kodyId) =>
 			resolvePackageAppIdentityOnlyVisitor({
@@ -1743,6 +1950,12 @@ async function handleUserSubdomainRequest(input: {
 	// renamed leaf becomes one hop to `/{current}` instead of `/packages/old`
 	// → `/{old}` → `/{current}`.
 	// Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
+	const admission = await anonymousRoutingAdmission({
+		env,
+		request,
+		url,
+		packagePath,
+	})
 	const retiredRedirect = await pushServerTiming(
 		packageAppServerTiming(),
 		'retiredSlug',
@@ -1751,6 +1964,7 @@ async function handleUserSubdomainRequest(input: {
 				env,
 				url,
 				packagePath,
+				...(admission && { admission }),
 				buildLocation: (currentSlug) =>
 					buildPackageAppSubdomainPath({
 						kodyId: currentSlug,
@@ -1814,6 +2028,7 @@ async function handleUserSubdomainRequest(input: {
 		appBaseUrl,
 		handle: username,
 		packagePath,
+		...(admission && { admission }),
 	})
 }
 
@@ -1910,6 +2125,11 @@ async function handleCustomHostnameRequest(input: {
 		appBaseUrl,
 		handle: mapping.username,
 		packagePath,
+		admission: createPackageAppAdmissionRead({
+			env,
+			packagePath,
+			boundPackageId: mapping.packageId,
+		}),
 	})
 }
 
@@ -1940,6 +2160,12 @@ async function handleAppSubdomainRequest(input: {
 		username,
 		kodyId,
 	})
+	const admission = await anonymousRoutingAdmission({
+		env,
+		request,
+		url,
+		packagePath,
+	})
 
 	// A renamed leaf moves to another host, so the redirect is one absolute hop.
 	const retiredRedirect = await pushServerTiming(
@@ -1950,6 +2176,7 @@ async function handleAppSubdomainRequest(input: {
 				env,
 				url,
 				packagePath,
+				...(admission && { admission }),
 				buildLocation: (currentSlug) => {
 					const origin = buildPackageAppRootOrigin({
 						packageAppOrigin,
@@ -1977,6 +2204,7 @@ async function handleAppSubdomainRequest(input: {
 		appBaseUrl,
 		handle: username,
 		packagePath,
+		...(admission && { admission }),
 	})
 }
 

@@ -29,8 +29,7 @@ import * as runRecords from '#worker/run-records/service.ts'
 import * as mcpExecutor from '#mcp/executor.ts'
 import * as mcpHubClient from '#worker/mcp-client/hub-client.ts'
 import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
-import * as packageRepo from '#worker/package-registry/repo.ts'
-import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
+import * as hostnameLookup from '#worker/package-app-custom-hostnames/lookup.ts'
 import * as packageAppProfileHost from '#worker/package-app-profile-host.ts'
 import * as executeInterpretable from '#mcp/execute-interpretable.ts'
 import { createStableDynamicWorkerId } from '#mcp/dynamic-worker-id.ts'
@@ -153,7 +152,7 @@ const meCaller = () =>
 // Runs resolve each run package's app location; these fixtures have no saved
 // package rows unless a test says so.
 beforeEach(() => {
-	vi.spyOn(packageRepo, 'listSavedPackagesByIdsInAnyOrg').mockResolvedValue([])
+	vi.spyOn(hostnameLookup, 'listPackageAppLocationRows').mockResolvedValue([])
 })
 
 function mockExecutor(
@@ -1006,16 +1005,14 @@ test('runModuleWithRegistry passes each run package its hosted app URL', async (
 	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockResolvedValue(
 		emptyRegistry,
 	)
-	vi.spyOn(packageRepo, 'listSavedPackagesByIdsInAnyOrg').mockImplementation(
-		async (_db, packageIds) =>
-			[...packageIds].map(
-				(packageId) =>
-					({
-						id: packageId,
-						name: packageId === 'pkg-rooms' ? '@kody/rooms' : '@kody/lib',
-						hasApp: packageId === 'pkg-rooms',
-					}) as SavedPackageRecord,
-			),
+	vi.spyOn(hostnameLookup, 'listPackageAppLocationRows').mockImplementation(
+		async ({ packageIds }) =>
+			packageIds.map((packageId) => ({
+				id: packageId,
+				name: packageId === 'pkg-rooms' ? '@kody/rooms' : '@kody/lib',
+				has_app: packageId === 'pkg-rooms' ? 1 : 0,
+				hostname: null,
+			})),
 	)
 	vi.spyOn(packageAppProfileHost, 'hasProfilePackageApp').mockResolvedValue(
 		false,
