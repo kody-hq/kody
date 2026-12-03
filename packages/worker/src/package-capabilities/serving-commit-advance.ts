@@ -20,8 +20,8 @@ import {
 } from '#worker/credentials/credential-needs-approval.ts'
 import { invalidateApprovedCommit } from './approved-commit-cache.ts'
 import {
+	findPackageCapabilityApprovalByFingerprint,
 	getServedPackageCapabilityApproval,
-	hasPackageCapabilityApprovalForCommit,
 	prepareCarriedForwardPackageCapabilityApproval,
 	prepareMarkServedPackageCapabilityApprovals,
 	type PackageCapabilityApprovalRecord,
@@ -63,6 +63,7 @@ type ServingAdvanceInput = {
 	userId: OwnerId
 	commit: string
 	actor?: ServingAdvanceActor
+	reviewedFingerprint?: string
 }
 
 export async function advanceServingCommit(
@@ -219,6 +220,7 @@ export async function releaseHeldServingCommit(input: {
 	/** Who approved or turned internet-visible off. */
 	actorUserId?: string | null
 	expectedCommit?: string
+	reviewedFingerprint?: string
 }): Promise<boolean> {
 	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (!source || source.user_id !== input.userId) return false
@@ -246,6 +248,7 @@ export async function releaseHeldServingCommit(input: {
 		sourceId: source.id,
 		userId: input.userId,
 		commit: source.held_commit,
+		reviewedFingerprint: input.reviewedFingerprint,
 		...(input.actorUserId
 			? { actor: { userId: personIdFromStored(input.actorUserId) } }
 			: {}),
@@ -381,6 +384,7 @@ async function decideServingAdvance(input: {
 	sourceId: string
 	userId: OwnerId
 	commit: string
+	reviewedFingerprint?: string
 }): Promise<ServingAdvanceDecision | null> {
 	const db = input.env.APP_DB
 	let appPackageId: string | null = null
@@ -415,17 +419,30 @@ async function decideServingAdvance(input: {
 			ownerUserId: savedPackage.userId,
 			sourceId: source.id,
 		})
-		if (
-			served?.publishedCommit === input.commit ||
-			(await hasPackageCapabilityApprovalForCommit(db, {
-				packageId: savedPackage.id,
+		const compute = () =>
+			computePackageCapabilitySet({
+				env: input.env,
 				ownerUserId: savedPackage.userId,
+				packageId: savedPackage.id,
+				packageKodyId: savedPackage.kodyId,
+				sourceId: source.id,
+				requestUrl: getAppBaseUrl({ env: input.env }),
 				publishedCommit: input.commit,
-			}))
-		) {
-			return advance
-		}
+			})
 		if (alreadyHeld) {
+			if (input.reviewedFingerprint) {
+				const computed = await compute()
+				if (
+					computed.capabilitySet.fingerprint === input.reviewedFingerprint &&
+					(await findPackageCapabilityApprovalByFingerprint(db, {
+						packageId: savedPackage.id,
+						ownerUserId: savedPackage.userId,
+						publishedCommit: input.commit,
+						fingerprint: input.reviewedFingerprint,
+					}))
+				)
+					return advance
+			}
 			return { hold: true, packageId: savedPackage.id, alreadyHeld }
 		}
 		if (
@@ -439,15 +456,17 @@ async function decideServingAdvance(input: {
 			return { hold: true, packageId: savedPackage.id, alreadyHeld }
 		}
 		if (!served) return advance
-		const computed = await computePackageCapabilitySet({
-			env: input.env,
-			ownerUserId: savedPackage.userId,
-			packageId: savedPackage.id,
-			packageKodyId: savedPackage.kodyId,
-			sourceId: source.id,
-			requestUrl: getAppBaseUrl({ env: input.env }),
-			publishedCommit: input.commit,
-		})
+		const computed = await compute()
+		if (
+			await findPackageCapabilityApprovalByFingerprint(db, {
+				packageId: savedPackage.id,
+				ownerUserId: savedPackage.userId,
+				publishedCommit: input.commit,
+				fingerprint: computed.capabilitySet.fingerprint,
+			})
+		) {
+			return advance
+		}
 		if (!capabilitySetWithinApproval(computed.capabilitySet, served)) {
 			return { hold: true, packageId: savedPackage.id, alreadyHeld }
 		}

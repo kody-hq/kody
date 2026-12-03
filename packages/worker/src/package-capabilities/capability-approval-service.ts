@@ -339,13 +339,19 @@ export async function approvePackageCapabilitySet(input: {
 	}
 	invalidateApprovedCommit(input.savedPackage.id)
 	// Approving a held republish moves everyone to it now.
-	await releaseHeldServingCommit({
+	const released = await releaseHeldServingCommit({
 		env: input.env,
 		sourceId: input.savedPackage.sourceId,
 		userId: input.ownerUserId,
 		actorUserId: input.actorUserId,
 		expectedCommit: summary.publishedCommit,
+		reviewedFingerprint: summary.capabilitySet.fingerprint,
 	})
+	if (summary.heldForApproval && !released) {
+		throw new CapabilityApprovalError(
+			'The held version could not be released. Reload and review the current version before approving.',
+		)
+	}
 
 	// Going public pauses on the shared approval queue (`went_public`). The
 	// owner Approves that request to flip internet-visible. Re-approving an
