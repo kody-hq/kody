@@ -230,7 +230,7 @@ export async function setup() {
 				expect(input.credentialNeedsApproved).toBe(true)
 				await t.db
 					.prepare(
-						'UPDATE entity_sources SET published_commit = ? WHERE id = ?',
+						'UPDATE entity_sources SET published_commit = ? WHERE id = ? AND deleted_at IS NULL',
 					)
 					.bind(input.newCommit, input.sourceId)
 					.run()
