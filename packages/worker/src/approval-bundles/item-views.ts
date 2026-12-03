@@ -21,6 +21,7 @@ import {
 } from '#worker/credentials/credential-candidates.ts'
 import { resolveCredentialApproval } from '#worker/credentials/credential-approval.ts'
 import {
+	describeCredentialNeedForReview,
 	readCredentialNeedChanges,
 	type CredentialNeedChange,
 } from '#worker/credentials/credential-needs-approval.ts'
@@ -308,24 +309,12 @@ async function credentialNeedGrant(
 		kind: kindLabel(after.kind),
 		provider: after.provider,
 		hosts: candidateHosts(matched),
-		before: describeNeedBefore(change),
-		after: describeNeedShape(after),
+		before:
+			change.change === 'changed'
+				? describeCredentialNeedForReview(change.before, change.key)
+				: null,
+		after: describeCredentialNeedForReview(after, change.key),
 		match: describeMatch(resolution),
-	}
-}
-
-function describeNeedBefore(change: CredentialNeedChange) {
-	switch (change.change) {
-		case 'added':
-			return null
-		case 'changed':
-			return describeNeedShape(change.before)
-		default: {
-			const exhaustive: never = change
-			throw new Error(
-				`Unknown credential need change: ${JSON.stringify(exhaustive)}`,
-			)
-		}
 	}
 }
 

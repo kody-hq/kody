@@ -2070,6 +2070,46 @@ test('a held bundle still shows the new grant after a pin was written but releas
 	})
 })
 
+test('a credential need grant shows the supplier and required status on both sides', async () => {
+	const t = await setup()
+	const optional = {
+		kind: 'secret',
+		provider: 'reporting',
+		multiple: false,
+		supplier: 'executor',
+		required: false,
+	}
+	const request = await enqueuePackageApprovalRequest(t.db, {
+		packageId: t.savedPackage.id,
+		ownerUserId: t.acmeId,
+		reason: 'credential_needs_changed',
+		baseCommit: 'commit-1',
+		pendingCommit: 'commit-2',
+		details: {
+			changes: [
+				{
+					key: 'reporting',
+					change: 'changed',
+					before: optional,
+					after: { ...optional, required: true },
+				},
+			],
+		},
+	})
+	const view = await loadApprovalItemView(t.viewerFor('bea'), {
+		type: 'publish',
+		requestId: request.id,
+	})
+	expect(view.grants).toEqual([
+		expect.objectContaining({
+			change: 'changed',
+			before: expect.stringContaining('supplies their own, optional'),
+			after: expect.stringContaining('supplies their own, required'),
+			match: expect.stringContaining('No credential'),
+		}),
+	])
+})
+
 test('a capabilities item shows the security audit for the current version only', async () => {
 	const t = await setup()
 	const ref = { type: 'capabilities' as const, packageId: t.savedPackage.id }
