@@ -17,6 +17,7 @@ import {
 import { routes } from '#universal/routes.ts'
 import {
 	approvePackageCapabilitySet,
+	capabilityReviewFingerprint,
 	CapabilityApprovalError,
 	clearInternetVisible,
 	loadCapabilityApprovalSummary,
@@ -46,6 +47,7 @@ import {
 	diffCapabilityReview,
 	readCapabilityReviewEntries,
 } from '#worker/package-capabilities/capability-review-diff.ts'
+import { describeCredentialNeedForReview } from '#worker/credentials/credential-needs-approval.ts'
 
 type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
@@ -165,6 +167,27 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 			reportHandledError('load-prior-capability-review', error)
 		}
 	}
+	for (const change of summary.heldCredentialChanges ?? []) {
+		const delta = {
+			group: 'credential need' as const,
+			label: change.key,
+			change: change.change,
+			from: change.from,
+			after: describeCredentialNeedForReview(change.after, change.key),
+			afterProviderPackage: change.after.package,
+			...(change.change === 'changed'
+				? {
+						before: describeCredentialNeedForReview(change.before, change.key),
+						beforeProviderPackage: change.before.package,
+					}
+				: {}),
+		}
+		const declaration = changes.find(
+			(row) => row.group === delta.group && row.label === delta.label,
+		)
+		if (declaration) Object.assign(declaration, delta)
+		else changes.push(delta)
+	}
 	for (const approval of pendingApprovals) {
 		if (
 			separatePausedChanges &&
@@ -249,6 +272,7 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 		},
 		publishedCommit: summary.publishedCommit,
 		fingerprint: summary.capabilitySet.fingerprint,
+		approvalFingerprint: capabilityReviewFingerprint(summary),
 		entries: summary.capabilitySet.entries,
 		review: {
 			previousCommit: previous?.publishedCommit ?? null,

@@ -14,6 +14,10 @@ import {
 	holdEntitySourceCommit,
 } from '#worker/repo/entity-sources.ts'
 import { updatePackageServing } from '#worker/repo/package-serving-update.ts'
+import {
+	diffServingCredentialNeeds,
+	reviewsCredentialNeedsAtServingHold,
+} from '#worker/credentials/credential-needs-approval.ts'
 import { invalidateApprovedCommit } from './approved-commit-cache.ts'
 import {
 	getServedPackageCapabilityApproval,
@@ -214,9 +218,12 @@ export async function releaseHeldServingCommit(input: {
 	userId: OwnerId
 	/** Who approved or turned internet-visible off. */
 	actorUserId?: string | null
+	expectedCommit?: string
 }): Promise<boolean> {
 	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (!source || source.user_id !== input.userId) return false
+	if (input.expectedCommit && source.published_commit !== input.expectedCommit)
+		return false
 	if (!source.held_commit) {
 		// An earlier release can move the pointer and then fail its job sync.
 		// Nothing is held any more, so releasing again finishes the definitions
@@ -408,19 +415,30 @@ async function decideServingAdvance(input: {
 			ownerUserId: savedPackage.userId,
 			sourceId: source.id,
 		})
-		if (!served || served.publishedCommit === input.commit) return advance
 		if (
-			await hasPackageCapabilityApprovalForCommit(db, {
+			served?.publishedCommit === input.commit ||
+			(await hasPackageCapabilityApprovalForCommit(db, {
 				packageId: savedPackage.id,
 				ownerUserId: savedPackage.userId,
 				publishedCommit: input.commit,
-			})
+			}))
 		) {
 			return advance
 		}
 		if (alreadyHeld) {
 			return { hold: true, packageId: savedPackage.id, alreadyHeld }
 		}
+		if (
+			(await reviewsCredentialNeedsAtServingHold({
+				...input,
+				source,
+				savedPackage,
+			})) &&
+			(await diffServingCredentialNeeds({ env: input.env, source })).length > 0
+		) {
+			return { hold: true, packageId: savedPackage.id, alreadyHeld }
+		}
+		if (!served) return advance
 		const computed = await computePackageCapabilitySet({
 			env: input.env,
 			ownerUserId: savedPackage.userId,

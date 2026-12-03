@@ -2760,6 +2760,7 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 	}
 	publishedCommit: string | null
 	fingerprint: string
+	approvalFingerprint?: string
 	entries: Array<{
 		kind: 'credential' | 'storage' | 'realtime' | 'profile-grant'
 		credentialId?: string

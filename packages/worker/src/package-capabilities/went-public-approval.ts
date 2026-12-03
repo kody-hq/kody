@@ -48,7 +48,7 @@ export function isSelfPublishRequest(request: PackageApprovalRequest | null) {
 
 const ownerCapabilityApprovalKey = 'ownerCapabilityApprovalId'
 
-export async function getUnconfirmedSelfPublish(input: {
+export async function getPublicSelfPublish(input: {
 	env: Env
 	savedPackage: SavedPackageRecord
 }) {
@@ -61,8 +61,14 @@ export async function getUnconfirmedSelfPublish(input: {
 			reason: 'went_public',
 		},
 	)
+	return isSelfPublishRequest(request) ? request : null
+}
+
+export async function getUnconfirmedSelfPublish(
+	input: Parameters<typeof getPublicSelfPublish>[0],
+) {
+	const request = await getPublicSelfPublish(input)
 	return request &&
-		isSelfPublishRequest(request) &&
 		typeof request.details[ownerCapabilityApprovalKey] !== 'string'
 		? request
 		: null

@@ -29,7 +29,11 @@ import {
 	getPackageApprovalRequestForOwner,
 	type PackageApprovalRequest,
 } from '#worker/package-capabilities/approval-requests-repo.ts'
-import { loadCapabilityApprovalSummary } from '#worker/package-capabilities/capability-approval-service.ts'
+import {
+	capabilityReviewFingerprint,
+	loadCapabilityApprovalSummary,
+} from '#worker/package-capabilities/capability-approval-service.ts'
+import { getServedPackageCapabilityApproval } from '#worker/package-capabilities/capability-approvals-repo.ts'
 import { loadCurrentPackageSecurityAudit } from '#worker/package-capabilities/security-audit-state.ts'
 import type { CapabilitySetEntry } from '#worker/package-capabilities/capability-set.ts'
 import { readWentPublicSummary } from '#worker/package-capabilities/went-public-approval.ts'
@@ -697,10 +701,25 @@ async function capabilitiesItemView(
 		savedPackage,
 		requestUrl: viewer.baseUrl,
 	})
-	const grants = capabilityGrantLines(
-		readApprovedEntries(summary.latestApproval?.capabilitySetJson ?? null),
-		summary.capabilitySet.entries,
-	)
+	const previous =
+		summary.selfPublishedStaged && summary.heldForApproval
+			? ((await getServedPackageCapabilityApproval(viewer.env.APP_DB, {
+					packageId: savedPackage.id,
+					ownerUserId: savedPackage.userId,
+					sourceId: savedPackage.sourceId,
+				})) ?? summary.latestApproval)
+			: summary.latestApproval
+	const grants = [
+		...capabilityGrantLines(
+			readApprovedEntries(previous?.capabilitySetJson ?? null),
+			summary.capabilitySet.entries,
+		),
+		...(await Promise.all(
+			(summary.heldCredentialChanges ?? []).map((change) =>
+				credentialNeedGrant(viewer, change, savedPackage.id),
+			),
+		)),
+	]
 	const securityAudit = await capabilitiesSecurityAudit(viewer, {
 		packageId: savedPackage.id,
 		publishedCommit: summary.publishedCommit,
@@ -713,7 +732,7 @@ async function capabilitiesItemView(
 		summary:
 			'This internet-visible package now reaches different credentials or storage than you approved. Approving pins the current set for public serving. Denying leaves it unapproved.',
 		package: packageView(viewer, savedPackage),
-		fingerprint: summary.capabilitySet.fingerprint,
+		fingerprint: capabilityReviewFingerprint(summary),
 		detailLabel: 'Capability fingerprint',
 		grants,
 		reviewHref: routes.communityPackageApproveCapabilities.href({
@@ -726,6 +745,14 @@ async function capabilitiesItemView(
 	const decided = decidedState(decision)
 	if (decided) return { ...base, ...decided }
 	const closed = { canApprove: false, canDeny: false }
+	if (summary.selfPublishedStaged && !summary.heldForApproval) {
+		return {
+			...base,
+			...closed,
+			status: 'resolved',
+			statusMessage: 'The newer version is still being prepared.',
+		}
+	}
 	if (summary.fingerprintMatchesApproval && !summary.heldForApproval) {
 		return {
 			...base,

@@ -49,6 +49,11 @@ import {
 	recordSelfPublishCapabilityApproval,
 } from './went-public-approval.ts'
 import { PackageAppProfileGrantsMissingError } from '#worker/package-runtime/package-app-profile.ts'
+import {
+	diffServingCredentialNeeds,
+	reviewsCredentialNeedsAtServingHold,
+	type CredentialNeedChange,
+} from '#worker/credentials/credential-needs-approval.ts'
 
 export type CapabilityApprovalSummary = {
 	capabilitySet: CapabilitySet
@@ -62,6 +67,17 @@ export type CapabilityApprovalSummary = {
 	/** Declared but unreachable needs and fields; display only. */
 	declarations?: PackageCapabilityDeclarations
 	heldForApproval?: HeldForApproval | null
+	selfPublishedStaged?: boolean
+	heldCredentialChanges?: Array<CredentialNeedChange>
+}
+
+export function capabilityReviewFingerprint(
+	summary: CapabilityApprovalSummary,
+) {
+	const fingerprint = summary.capabilitySet.fingerprint
+	return summary.selfPublishedStaged && summary.heldForApproval
+		? `${summary.heldForApproval.heldCommit}:${fingerprint}`
+		: fingerprint
 }
 
 export async function loadCapabilityApprovalSummary(input: {
@@ -121,6 +137,14 @@ export async function loadCapabilityApprovalSummary(input: {
 			fingerprint: computed.capabilitySet.fingerprint,
 		},
 	)
+	const heldForApproval = input.savedPackage.isInternetVisible
+		? heldForApprovalFromSource(source)
+		: null
+	const selfPublishedStaged = Boolean(
+		source &&
+		source.serving_commit !== publishedCommit &&
+		(await reviewsCredentialNeedsAtServingHold({ ...input, source })),
+	)
 
 	return {
 		capabilitySet: computed.capabilitySet,
@@ -131,9 +155,12 @@ export async function loadCapabilityApprovalSummary(input: {
 		fingerprintMatchesApproval: matchingApproval != null,
 		isInternetVisible: input.savedPackage.isInternetVisible,
 		declarations: computed.declarations,
-		heldForApproval: input.savedPackage.isInternetVisible
-			? heldForApprovalFromSource(source)
-			: null,
+		heldForApproval,
+		selfPublishedStaged,
+		heldCredentialChanges:
+			source && selfPublishedStaged && heldForApproval
+				? await diffServingCredentialNeeds({ env: input.env, source })
+				: undefined,
 	}
 }
 
@@ -190,7 +217,12 @@ export async function approvePackageCapabilitySet(input: {
 			'Reload the approval page and approve the current capability summary.',
 		)
 	}
-	if (expected !== summary.capabilitySet.fingerprint) {
+	if (summary.selfPublishedStaged && !summary.heldForApproval) {
+		throw new CapabilityApprovalError(
+			'The newer version is still being prepared. Reload the approval page once it is ready to review.',
+		)
+	}
+	if (expected !== capabilityReviewFingerprint(summary)) {
 		throw new CapabilityApprovalError(
 			'The capability set changed since you loaded this page. Reload, review the updated summary, and approve again.',
 		)
@@ -312,6 +344,7 @@ export async function approvePackageCapabilitySet(input: {
 		sourceId: input.savedPackage.sourceId,
 		userId: input.ownerUserId,
 		actorUserId: input.actorUserId,
+		expectedCommit: summary.publishedCommit,
 	})
 
 	// Going public pauses on the shared approval queue (`went_public`). The

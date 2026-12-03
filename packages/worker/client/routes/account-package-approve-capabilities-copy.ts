@@ -325,6 +325,14 @@ export function capabilityReviewReason(
 		)
 	)
 		return 'A newer version changed which credentials it needs.'
+	if (
+		payload.review.isHeld &&
+		payload.review.changes.some(
+			(change) =>
+				change.group === 'credential need' && change.change !== 'removed',
+		)
+	)
+		return 'A newer version added or changed a credential need. The previous version keeps running until you approve.'
 	if (payload.review.isHeld)
 		return 'A newer version asks for access outside the last approved set. The previous version keeps running until you approve.'
 	if (!payload.fingerprintMatchesApproval)

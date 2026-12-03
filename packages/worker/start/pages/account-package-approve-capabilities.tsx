@@ -362,7 +362,11 @@ export function AccountPackageApproveCapabilitiesRoute({
 			}
 			if (goPublicRequestId)
 				await goPublic.submit({ ...input, requestId: goPublicRequestId })
-			else await capabilities.submit(input)
+			else
+				await capabilities.submit({
+					...input,
+					fingerprint: payload.approvalFingerprint ?? input.fingerprint,
+				})
 			if (isCurrent()) {
 				if (payload.package.isInternetVisible || goPublicRequestId)
 					await router.navigate({ to: payload.settingsHref })
