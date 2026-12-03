@@ -8,7 +8,7 @@ import {
 	mappedCredentialFitsNeed,
 } from '#worker/credentials/credential-need-fit.ts'
 import { webhookCredentialNeedRefs } from '#worker/credentials/credential-needs.ts'
-import { findMappedWebhookSecret } from '#worker/credentials/webhook-secret-lookup.ts'
+import { canResolveMappedWebhookSecret } from '#worker/credentials/webhook-secret-lookup.ts'
 import { loadEnablementRunIdentity } from '#worker/enablements/run-gate.ts'
 import type { EnablementRecord } from '#worker/enablements/types.ts'
 import { webhookOwnerScanConcurrency } from './delivery-outcomes.ts'
@@ -111,14 +111,13 @@ export async function backfillWebhookSecretNeeds(input: {
 						const ineligible = Boolean(
 							!mapping.row &&
 							legacyCredentialId &&
-							(!(
-								await findMappedWebhookSecret({
-									env,
-									orgId: endpoint.userId,
-									packageId: endpoint.packageId,
-									credentialId: legacyCredentialId,
-								})
-							).found.found ||
+							(!(await canResolveMappedWebhookSecret({
+								env,
+								orgId: endpoint.userId,
+								packageId: endpoint.packageId,
+								credentialId: legacyCredentialId,
+								name: ref.key,
+							})) ||
 								(mapping.enablement &&
 									!(await fitsEnablement({
 										env,

@@ -10,6 +10,10 @@ import {
 import { recordLegacyFill } from '#worker/credentials/legacy-fill-audit.ts'
 import { attestedPackageStamp } from '#worker/credentials/package-stamp.ts'
 import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
+import {
+	canResolveMappedWebhookSecret,
+	resolveMappedWebhookSecret,
+} from '#worker/credentials/webhook-secret-lookup.ts'
 import { listEnablementsForInstance } from '#worker/enablements/repo.ts'
 import type { WebhookLegacyHmacPin } from './types.ts'
 
@@ -80,7 +84,7 @@ type SecretLookup = {
 
 function lookupWebhookSecret(
 	input: SecretLookup,
-	options: { credentialId?: string; mapped?: true; access?: 'presence' },
+	options: { credentialId?: string; access?: 'presence' },
 ) {
 	const { env, endpoint, ref } = input
 	return resolveCredential({
@@ -158,9 +162,13 @@ export async function resolveWebhookSecretNeed(
 	if (!credentialId || row.invalidIds || row.credentialIds.length !== 1) {
 		throw new WebhookSecretNeedUnmappedError(input.ref.key)
 	}
-	const secret = await lookupWebhookSecret(input, {
+	const secret = await resolveMappedWebhookSecret({
+		env: input.env,
+		orgId: input.endpoint.userId,
+		packageId: input.endpoint.packageId,
+		name: input.ref.key,
+		actor: input.actor,
 		credentialId,
-		mapped: true,
 	}).catch((error: unknown) => {
 		if (error instanceof PackageSecretAccessDeniedError) return null
 		throw error
@@ -178,13 +186,11 @@ export async function isWebhookSecretNeedMapped(input: SecretLookup) {
 	const [credentialId] = row?.credentialIds ?? []
 	if (!credentialId || row?.invalidIds || row?.credentialIds.length !== 1)
 		return false
-	const secret = await lookupWebhookSecret(input, {
+	return canResolveMappedWebhookSecret({
+		env: input.env,
+		orgId: input.endpoint.userId,
+		packageId: input.endpoint.packageId,
+		name: input.ref.key,
 		credentialId,
-		mapped: true,
-		access: 'presence',
-	}).catch((error: unknown) => {
-		if (error instanceof PackageSecretAccessDeniedError) return null
-		throw error
 	})
-	return secret?.found === true
 }

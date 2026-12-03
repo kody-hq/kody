@@ -46,7 +46,6 @@ import {
 import { rememberFetchFillPlacement } from './fetch-fill-placement-cache.ts'
 import { readCredentialInject } from './credential-fields.ts'
 import { CredentialRequestRefusedError } from './credential-request.ts'
-import { findMappedWebhookSecret } from './webhook-secret-lookup.ts'
 import {
 	enforceFillPlacement,
 	resolveEffectiveFillPlacement,
@@ -295,21 +294,14 @@ export const webhookSecretResolver: CredentialResolver<'webhook-secret'> = {
 			throw new Error('Webhook secrets resolve only for the webhook package.')
 		}
 		const storageContext = { sessionId: null, appId: null, packageId }
-		const lookup =
-			credential.mapped && credential.credentialId
-				? await findMappedWebhookSecret({
-						env: input.env,
-						orgId: input.orgId,
-						packageId,
-						credentialId: credential.credentialId,
-					})
-				: await findSecretForUse({
-						env: input.env,
-						userId: input.orgId,
-						name: credential.name,
-						credentialId: credential.credentialId,
-						storageContext,
-					})
+		const lookup = await findSecretForUse({
+			env: input.env,
+			userId: input.orgId,
+			name: credential.name,
+			credentialId: credential.credentialId,
+			storageContext,
+			allowSigning: credential.mapped,
+		})
 		const found = lookup.found
 		return {
 			async authorize() {

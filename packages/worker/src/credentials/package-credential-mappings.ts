@@ -50,7 +50,7 @@ import {
 	type SavedCredentialNeed,
 } from './credential-needs.ts'
 import { buildNeedCreateUrl } from './need-create-url.ts'
-import { findMappedWebhookSecret } from './webhook-secret-lookup.ts'
+import { canResolveMappedWebhookSecret } from './webhook-secret-lookup.ts'
 
 export type PackageMappingScope = {
 	env: Env
@@ -180,13 +180,13 @@ export async function loadPackageMappingScope(input: {
 				usable.filter((credential) => credential.scope === 'org'),
 				8,
 				async ({ id }) => {
-					const { found } = await findMappedWebhookSecret({
+					const eligible = await canResolveMappedWebhookSecret({
 						env: input.env,
 						orgId: savedPackage.userId,
 						packageId: savedPackage.id,
 						credentialId: id,
 					})
-					return found.found ? id : null
+					return eligible ? id : null
 				},
 			)
 		: []
