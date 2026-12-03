@@ -54,10 +54,15 @@ function isWasmFilePath(path: string) {
 	return path.toLowerCase().endsWith('.wasm')
 }
 
-async function runLocalSyncGit(dir: string, args: Array<string>) {
+async function runLocalSyncGit(
+	dir: string,
+	args: Array<string>,
+	extraEnv?: Record<string, string>,
+) {
 	await execFileAsync('git', args, {
 		cwd: dir,
 		maxBuffer: 64 * 1024 * 1024,
+		...(extraEnv ? { env: { ...process.env, ...extraEnv } } : {}),
 	})
 }
 
@@ -476,10 +481,11 @@ export function createLocalKodyUpstream(input: {
 			scope: 'write',
 		})) as {
 			package_id?: string
-			authenticated_remote?: string
+			remote?: string
+			git_extra_header?: string
 		}
 		const targetPackageId = remote.package_id ?? request.packageId
-		if (!targetPackageId || !remote.authenticated_remote) {
+		if (!targetPackageId || !remote.remote || !remote.git_extra_header) {
 			throw new Error(
 				`Saving ${request.what} into local Kody failed: packageGetGitRemote did not return a remote.`,
 			)
@@ -496,9 +502,28 @@ export function createLocalKodyUpstream(input: {
 				await mkdir(dirname(dest), { recursive: true })
 				await copyFile(join(request.root, binaryPath), dest)
 			}
+			const noLfsFilterArgs = [
+				'-c',
+				'filter.lfs.clean=',
+				'-c',
+				'filter.lfs.smudge=',
+				'-c',
+				'filter.lfs.process=',
+				'-c',
+				'filter.lfs.required=false',
+			]
 			await runLocalSyncGit(stageDir, ['init', '-q', '-b', 'main'])
-			await runLocalSyncGit(stageDir, ['add', '-A'])
+			// Every file in stageDir was already selected by collectPackageCheckFiles
+			// (which includes tracked files matching .gitignore), so force-add all of
+			// them and disable LFS clean filters so checked-out .wasm bytes stay raw.
 			await runLocalSyncGit(stageDir, [
+				...noLfsFilterArgs,
+				'add',
+				'--force',
+				'-A',
+			])
+			await runLocalSyncGit(stageDir, [
+				...noLfsFilterArgs,
 				'-c',
 				'user.name=kody dev',
 				'-c',
@@ -508,15 +533,24 @@ export function createLocalKodyUpstream(input: {
 				'-m',
 				'kody dev sync',
 			])
-			await runLocalSyncGit(stageDir, [
-				'-c',
-				'credential.helper=',
-				'push',
-				'--force',
-				'--quiet',
-				remote.authenticated_remote,
-				'HEAD:refs/heads/main',
-			])
+			await runLocalSyncGit(
+				stageDir,
+				[
+					'-c',
+					'credential.helper=',
+					'push',
+					'--force',
+					'--quiet',
+					remote.remote,
+					'HEAD:refs/heads/main',
+				],
+				{
+					GIT_TERMINAL_PROMPT: '0',
+					GIT_CONFIG_COUNT: '1',
+					GIT_CONFIG_KEY_0: 'http.extraHeader',
+					GIT_CONFIG_VALUE_0: remote.git_extra_header,
+				},
+			)
 		} finally {
 			await rm(stageDir, { recursive: true, force: true })
 		}
