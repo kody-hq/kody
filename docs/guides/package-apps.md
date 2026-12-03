@@ -2252,18 +2252,20 @@ cache.
 Opted-in files get a one-year immutable cache header. It is public (with no
 `Vary: Cookie`) only for anonymous requests to an internet-visible app serving a
 commit approved for public visitors. Those anonymous GETs are also eligible for
-Cloudflare Cache API caching. Signed-in visitors and non-internet-visible apps
-receive private immutable responses.
+Cloudflare Cache API caching for files from the selected commit. Signed-in
+visitors and non-internet-visible apps receive private immutable responses.
 
 If the selected commit lacks a file under an immutable prefix, Kody checks up to
-five previously served commits, newest first. A candidate must also have opted
-that path in and still have its exact bytes available. A never-published hash or
-one no longer available in that window returns `404` with `no-store` on an
-origin miss; Kody serves only the exact bytes for that path from a served
-commit. An already cached immutable response can still be reused by a browser or
-edge cache. When you republish a rollback, files in the rolled-back commit win;
-chunks from later served commits remain reachable while within that window and
-retained. Ordinary static assets never look back.
+five previously served commits, newest first. Public visitors can only look back
+to commits recorded as serving while the app was internet-visible. Private apps
+also have serving history. History starts when this feature is deployed; older
+commits are not backfilled. A candidate must have opted the path in and still
+have its exact bytes in its retained snapshot. A never-published or purged hash,
+or one outside that window, returns `404` with `no-store`; Kody does not restore
+an old snapshot from Git. A browser can still reuse an immutable response it has
+already cached. When you republish a rollback, files in the rolled-back commit
+win; chunks from later served commits remain reachable while within that window
+and retained. Ordinary static assets never look back.
 
 ## WebAssembly
 

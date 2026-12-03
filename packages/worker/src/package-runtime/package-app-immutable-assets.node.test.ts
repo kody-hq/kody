@@ -1,27 +1,30 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
-import type { LoadedPackageSource } from '#worker/package-registry/source.ts'
-import { MissingPublishedSourceSnapshotError } from '#worker/repo/published-source.ts'
 import { servePackageAppAssetRequest } from './package-app-assets.ts'
 import { applyPackageAppCacheHeaders } from './package-app-cache-headers.ts'
 import { applyPackageAppResponseRewrite } from './package-app-response-rewrite.ts'
+import { buildPublishedSourceSnapshotKvKey } from './published-runtime-artifacts.ts'
 
 const privateImmutable = 'private, max-age=31536000, immutable'
 const publicImmutable = 'public, max-age=31536000, immutable'
-const manifest = (immutable = true) =>
-	parseAuthoredPackageJson({
-		content: JSON.stringify({
-			name: '@demo/assets',
-			kody: {
-				description: 'Immutable asset test fixture',
-				app: {
-					entry: './app.ts',
-					assets: immutable
-						? { directory: 'public', immutable: ['chunks'] }
-						: 'public',
-				},
+const manifestContent = (immutable = true) =>
+	JSON.stringify({
+		name: '@demo/assets',
+		kody: {
+			description: 'Immutable asset test fixture',
+			app: {
+				entry: './app.ts',
+				assets: immutable
+					? { directory: 'public', immutable: ['chunks'] }
+					: 'public',
 			},
-		}),
+		},
+	})
+const manifest = () => parseAuthoredPackageJson({ content: manifestContent() })
+const snapshotKey = (commit: string) =>
+	buildPublishedSourceSnapshotKvKey({
+		sourceId: 'source',
+		publishedCommit: commit,
 	})
 
 function fixture(
@@ -41,19 +44,30 @@ function fixture(
 	}))
 	const bind = vi.fn(() => ({ all }))
 	const loadSourceFiles = vi.fn(async () => input.files ?? {})
-	const loadSourceAtCommit = vi.fn(async (commit: string) => {
+	const getSnapshot = vi.fn(async (key: string) => {
+		const commit = input.commits?.find((entry) => snapshotKey(entry) === key)
+		if (!commit) return null
 		const old = input.previous?.[commit]
-		if (!old) throw new MissingPublishedSourceSnapshotError('missing')
+		if (!old) return null
 		return {
-			files: old.files,
-			manifest: manifest(old.immutable),
-		} as LoadedPackageSource
+			version: 1,
+			sourceId: 'source',
+			entityId: 'package',
+			entityKind: 'package',
+			publishedCommit: commit,
+			manifestPath: 'package.json',
+			files: { ...old.files, 'package.json': manifestContent(old.immutable) },
+		}
 	})
+	const putSnapshot = vi.fn()
+	const artifactsFetch = vi.fn()
 	return {
 		all,
 		bind,
 		loadSourceFiles,
-		loadSourceAtCommit,
+		getSnapshot,
+		putSnapshot,
+		artifactsFetch,
 		serve: (
 			relativePath: string,
 			publicImmutableAssets = false,
@@ -65,7 +79,11 @@ function fixture(
 					`https://demo.kody.run/assets/_assets/${relativePath}${query}`,
 					{ method },
 				),
-				env: { APP_DB: { prepare: () => ({ bind }) } } as unknown as Env,
+				env: {
+					APP_DB: { prepare: () => ({ bind }) },
+					BUNDLE_ARTIFACTS_KV: { get: getSnapshot, put: putSnapshot },
+					ARTIFACTS: { fetch: artifactsFetch },
+				} as unknown as Env,
 				userId: 'owner',
 				manifest: manifest(),
 				savedPackage: {
@@ -77,7 +95,7 @@ function fixture(
 					sourceRoot: '/',
 				},
 				loadSourceFiles,
-				loadSourceAtCommit,
+				publicHistoryOnly: publicImmutableAssets,
 				publicImmutableAssets,
 				relativePath,
 				appBasePath: '/assets',
@@ -124,7 +142,7 @@ test('only opted-in public assets skip Cookie variation, and signed-in stays pri
 })
 
 test('prefers the selected commit and only looks back for paths opted in at both commits', async () => {
-	const { serve, bind, loadSourceAtCommit } = fixture({
+	const { serve, bind, getSnapshot } = fixture({
 		files: { 'public/chunks/current.js': 'current' },
 		commits: ['purged', 'not-opted-in', 'previous'],
 		previous: {
@@ -147,11 +165,11 @@ test('prefers the selected commit and only looks back for paths opted in at both
 	const old = await serve('chunks/old.js', true)
 	expect(old.headers.get('Cache-Control')).toBe(publicImmutable)
 	await expect(old.text()).resolves.toBe('old')
-	expect(bind).toHaveBeenCalledExactlyOnceWith('package', 'owner', 'current')
-	expect(loadSourceAtCommit.mock.calls).toEqual([
-		['purged'],
-		['not-opted-in'],
-		['previous'],
+	expect(bind).toHaveBeenCalledExactlyOnceWith('package', 'owner', 'current', 1)
+	expect(getSnapshot.mock.calls).toEqual([
+		[snapshotKey('purged'), 'json'],
+		[snapshotKey('not-opted-in'), 'json'],
+		[snapshotKey('previous'), 'json'],
 	])
 	for (const path of [
 		'chunks/wrong.js',
@@ -163,6 +181,23 @@ test('prefers the selected commit and only looks back for paths opted in at both
 		expect(missing.headers.get('Cache-Control')).toBe('no-store')
 	}
 	expect(bind).toHaveBeenCalledTimes(3)
+})
+
+test('retained private chunks are served without reconstructing purged historical snapshots', async () => {
+	const { serve, bind, getSnapshot, putSnapshot, artifactsFetch } = fixture({
+		commits: ['purged', 'previous'],
+		previous: { previous: { files: { 'public/chunks/old.js': 'old' } } },
+	})
+	const old = await serve('chunks/old.js')
+	expect(old.headers.get('Cache-Control')).toBe(privateImmutable)
+	await expect(old.text()).resolves.toBe('old')
+	expect(bind).toHaveBeenCalledExactlyOnceWith('package', 'owner', 'current', 0)
+	const missing = await serve('chunks/purged.js', true)
+	expect(missing.status).toBe(404)
+	expect(missing.headers.get('Cache-Control')).toBe('no-store')
+	expect(getSnapshot).toHaveBeenCalledWith(snapshotKey('purged'), 'json')
+	expect(artifactsFetch).not.toHaveBeenCalled()
+	expect(putSnapshot).not.toHaveBeenCalled()
 })
 
 test('edge stores and reuses only public immutable GETs and keys by the full URL', async () => {

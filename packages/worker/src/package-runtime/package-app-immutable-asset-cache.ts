@@ -10,6 +10,7 @@ export async function serveCachedImmutablePackageAppAsset(input: {
 	request: Request
 	servingVersion: string
 	serve: () => Promise<Response>
+	shouldStore: (response: Response) => boolean
 }) {
 	const { request, serve } = input
 	if (
@@ -40,7 +41,9 @@ export async function serveCachedImmutablePackageAppAsset(input: {
 	const response = await serve()
 	if (
 		response.status === 200 &&
-		response.headers.get('Cache-Control') === publicImmutableAssetCacheControl
+		response.headers.get('Cache-Control') ===
+			publicImmutableAssetCacheControl &&
+		input.shouldStore(response)
 	) {
 		const entry = response.clone()
 		entry.headers.set(servingVersionHeader, input.servingVersion)

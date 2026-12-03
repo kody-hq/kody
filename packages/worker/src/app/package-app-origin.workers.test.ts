@@ -1,4 +1,5 @@
 import { env, exports } from 'cloudflare:workers'
+import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
 import { beforeEach, expect, test } from 'vitest'
 import { ensurePackageAppCustomHostnamesTestSchema } from '#worker/test-support/package-app-custom-hostnames-test-schema.ts'
 import { ensureAuditEventsTestSchema } from '#worker/test-support/audit-events-test-schema.ts'
@@ -1274,6 +1275,15 @@ test('approved internet-visible immutable assets stay public only for signed-out
 	})
 	await seedPackageAppAccessFixture()
 	const { orgSlug, publicApp } = accessFixture
+	const { TEST_MIGRATIONS } = env as Env & {
+		TEST_MIGRATIONS: Array<D1Migration>
+	}
+	await applyD1Migrations(
+		env.APP_DB,
+		TEST_MIGRATIONS.filter(({ name }) =>
+			name.endsWith('-package-app-served-commits.sql'),
+		),
+	)
 	const source = await getEntitySourceById(env.APP_DB, `src-${publicApp.id}`)
 	if (!source) throw new Error('Missing fixture source')
 	const content = JSON.stringify({
@@ -1327,6 +1337,13 @@ test('approved internet-visible immutable assets stay public only for signed-out
 			?, '2026-10-01', '2026-10-01', '2026-10-01')`,
 	)
 		.bind(publicApp.id, source.user_id, previousCommit, source.user_id)
+		.run()
+	await env.APP_DB.prepare(
+		`INSERT INTO package_app_served_commits
+			(package_id, owner_user_id, published_commit, internet_visible, served_at)
+		VALUES (?, ?, ?, 1, '2026-10-01')`,
+	)
+		.bind(publicApp.id, source.user_id, previousCommit)
 		.run()
 	const base = `${accessFixtureOrigin}/${publicApp.slug}/_assets`
 	const url = `${base}/chunks/fixture.123.js`

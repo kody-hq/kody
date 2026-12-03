@@ -11,9 +11,6 @@ import {
 } from '#worker/package-registry/published-package-cache.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
-import { MissingPublishedSourceSnapshotError } from '#worker/repo/published-source.ts'
-import type { LoadedPackageSource } from '#worker/package-registry/source.ts'
-import { listPreviouslyServedPackageCommits } from '#worker/package-capabilities/capability-approvals-repo.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import { buildKodyAppClientBundle } from './module-graph-client-bundle.ts'
 import { markPublicImmutablePackageAppAsset } from './package-app-cache-headers.ts'
@@ -21,6 +18,7 @@ import {
 	publicImmutableAssetCacheControl,
 	serveCachedImmutablePackageAppAsset,
 } from './package-app-immutable-asset-cache.ts'
+import { listPreviouslyServedPackageAppCommits } from './package-app-served-commits.ts'
 import {
 	packageAppClientModuleNamePattern,
 	packageAppVersionAssetName,
@@ -35,6 +33,7 @@ import {
 	persistPublishedBundleArtifact,
 } from './published-bundle-artifacts.ts'
 import { assertPublishedSourceCanRebuildWithoutInstallingDeps } from './published-source-dependencies.ts'
+import { readPublishedSourceSnapshot } from './published-runtime-artifacts.ts'
 import { loadPackageWasmDeniedSha256s } from './package-wasm-denylist.ts'
 import {
 	bundledWasmModulePath,
@@ -345,24 +344,40 @@ async function findPreviouslyServedAsset(input: {
 	env: Env
 	userId: string
 	packageId: string
+	sourceId: string
 	publishedCommit: string
 	relativePath: string
-	loadSourceAtCommit: (commit: string) => Promise<LoadedPackageSource>
+	publicHistoryOnly: boolean
 }) {
-	const commits = await listPreviouslyServedPackageCommits(input.env.APP_DB, {
-		packageId: input.packageId,
-		ownerUserId: input.userId,
-		currentCommit: input.publishedCommit,
-	})
+	const commits = await listPreviouslyServedPackageAppCommits(
+		input.env.APP_DB,
+		{
+			packageId: input.packageId,
+			ownerUserId: input.userId,
+			currentCommit: input.publishedCommit,
+			publicOnly: input.publicHistoryOnly,
+		},
+	)
 	for (const commit of commits) {
-		let source: LoadedPackageSource
-		try {
-			source = await input.loadSourceAtCommit(commit)
-		} catch (error) {
-			if (error instanceof MissingPublishedSourceSnapshotError) continue
-			throw error
-		}
-		const assets = getPackageAppAssetsDeclaration(source.manifest)
+		const snapshot = await readPublishedSourceSnapshot({
+			env: input.env,
+			sourceId: input.sourceId,
+			publishedCommit: commit,
+		})
+		if (
+			snapshot?.entityKind !== 'package' ||
+			snapshot.entityId !== input.packageId
+		)
+			continue
+		const content = snapshot.files[snapshot.manifestPath]
+		if (!content) continue
+		const assets = getPackageAppAssetsDeclaration(
+			parseAuthoredPackageJson({
+				content,
+				manifestPath: snapshot.manifestPath,
+				mode: 'published',
+			}),
+		)
 		if (
 			!assets ||
 			!matchesImmutableAssetPrefix(input.relativePath, assets.immutablePrefixes)
@@ -373,8 +388,8 @@ async function findPreviouslyServedAsset(input: {
 			relativePath: input.relativePath,
 		})
 		if (!path) continue
-		const content = source.files[path]
-		if (content != null) return { path, content, commit }
+		const bytes = snapshot.files[path]
+		if (bytes != null) return { path, content: bytes, commit }
 	}
 	return null
 }
@@ -392,7 +407,7 @@ export async function servePackageAppAssetRequest(input: {
 	manifest: AuthoredPackageJson
 	savedPackage: PackageAppAssetSavedPackage
 	loadSourceFiles: () => Promise<Record<string, string>>
-	loadSourceAtCommit: (commit: string) => Promise<LoadedPackageSource>
+	publicHistoryOnly: boolean
 	publicImmutableAssets: boolean
 	relativePath: string
 	/**
@@ -498,6 +513,7 @@ export async function servePackageAppAssetRequest(input: {
 			asset = await findPreviouslyServedAsset({
 				...input,
 				packageId: input.savedPackage.id,
+				sourceId: input.savedPackage.sourceId,
 				publishedCommit,
 			})
 		}
@@ -529,7 +545,10 @@ export async function servePackageAppAssetRequest(input: {
 	if (!publicAsset) return serve()
 	return serveCachedImmutablePackageAppAsset({
 		request: input.request,
-		servingVersion: `${input.savedPackage.sourceId}:${publishedCommit}`,
+		servingVersion: `v2:${input.savedPackage.sourceId}:${publishedCommit}`,
+		shouldStore: (response) =>
+			response.headers.get('ETag') ===
+			`"${publishedCommit}:${sourcePath.replaceAll('"', '_')}"`,
 		serve,
 	})
 }

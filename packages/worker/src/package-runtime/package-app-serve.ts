@@ -1349,14 +1349,7 @@ async function servePackageAppRequestWithId(input: {
 							sourceRoot: packageManifest.source.source_root,
 						},
 						loadSourceFiles,
-						loadSourceAtCommit: (commit) =>
-							loadServingPackageSourceBySourceId({
-								env,
-								baseUrl,
-								userId: owner.userId,
-								sourceId: savedPackage.sourceId,
-								commit,
-							}),
+						publicHistoryOnly: anonymousCommit !== null,
 						publicImmutableAssets:
 							input.anonymousAssetRequest === true &&
 							!consentPerson &&
