@@ -1,0 +1,110 @@
+import { DatabaseSync } from 'node:sqlite'
+import { expect, test } from 'vitest'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { listPreviouslyServedPackageAppCommits } from './package-app-served-commits.ts'
+
+function fixture(published: string | null = null) {
+	const sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	sqlite
+		.prepare(
+			`INSERT INTO entity_sources (
+			id, user_id, entity_kind, entity_id, repo_id, published_commit, created_at, updated_at
+		) VALUES ('source', 'owner', 'package', 'package', 'repo', ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		)
+		.run(published)
+	sqlite.exec(
+		`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id, has_app)
+		VALUES ('package', 'owner', '@owner/app', 'app', 'Test app', 'source', 1)`,
+	)
+	const db = createD1FromSqlite(sqlite)
+	return {
+		sqlite,
+		publish(commit: string) {
+			sqlite
+				.prepare('UPDATE entity_sources SET published_commit = ?')
+				.run(commit)
+		},
+		advance(commit: string) {
+			sqlite.prepare('UPDATE entity_sources SET serving_commit = ?').run(commit)
+		},
+		approve(commit: string) {
+			sqlite
+				.prepare(
+					`INSERT INTO package_capability_approvals (
+					id, package_id, owner_user_id, published_commit, fingerprint, capability_set_json,
+					approved_by_user_id, approved_at, created_at
+				) VALUES (?, 'package', 'owner', ?, 'empty', '[]', 'owner', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+				)
+				.run(commit, commit)
+		},
+		list(currentCommit: string, publicOnly = false) {
+			return listPreviouslyServedPackageAppCommits(db, {
+				packageId: 'package',
+				ownerUserId: 'owner',
+				currentCommit,
+				publicOnly,
+			})
+		},
+	}
+}
+
+test('records the first published commit even with a null serving pointer', async () => {
+	const app = fixture()
+	await expect(app.list('current')).resolves.toEqual([])
+	app.publish('first')
+	await expect(app.list('current')).resolves.toEqual(['first'])
+	app.advance('first')
+	await expect(app.list('current')).resolves.toEqual(['first'])
+	await expect(app.list('current', true)).resolves.toEqual([])
+})
+
+test('public history includes the go-public and approved promotion commits, not private or pending commits', async () => {
+	const app = fixture('private')
+	await expect(app.list('current')).resolves.toEqual(['private'])
+	app.advance('private')
+	app.publish('goes-public')
+	app.advance('goes-public')
+	app.approve('goes-public')
+	app.sqlite.exec(
+		"UPDATE saved_packages SET is_internet_visible = 1 WHERE updated_at = 'stale'",
+	)
+	await expect(app.list('current', true)).resolves.toEqual([])
+	app.sqlite.exec('UPDATE saved_packages SET is_internet_visible = 1')
+	app.publish('pending')
+	app.approve('pending')
+	await expect(app.list('current', true)).resolves.toEqual(['goes-public'])
+	app.advance('pending')
+	expect(await app.list('current', true)).toEqual(
+		expect.arrayContaining(['goes-public', 'pending']),
+	)
+	await expect(app.list('pending', true)).resolves.toEqual(['goes-public'])
+	expect(await app.list('pending')).toEqual(
+		expect.arrayContaining(['goes-public', 'private']),
+	)
+	expect(await app.list('current')).toHaveLength(3)
+
+	app.publish('unapproved')
+	app.advance('unapproved')
+	expect(await app.list('current', true)).not.toContain('unapproved')
+})
+
+test('keeps only twenty history rows and returns the five newest distinct previous commits', async () => {
+	const app = fixture()
+	for (let index = 1; index <= 25; index++) {
+		const commit = String(index).padStart(2, '0')
+		app.publish(commit)
+		app.sqlite
+			.prepare(
+				'UPDATE package_app_served_commits SET served_at = ? WHERE published_commit = ?',
+			)
+			.run(`2026-01-${commit}T00:00:00.000Z`, commit)
+	}
+	expect(
+		app.sqlite
+			.prepare('SELECT COUNT(*) AS count FROM package_app_served_commits')
+			.get(),
+	).toMatchObject({ count: 20 })
+	await expect(app.list('25')).resolves.toEqual(['24', '23', '22', '21', '20'])
+})
