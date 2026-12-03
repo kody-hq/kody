@@ -1016,10 +1016,12 @@ transform that ships in the open-source repository. An applied codemod runs the
 normal checks, records a `codemod(<id>): ...` commit in your package's git
 history, keeps a revert snapshot, and dispatches a `package.codemod.applied`
 event your packages can subscribe to. Unlocked packages also advance
-`published_commit`. Locked packages still receive the commit on HEAD so you can
-review and promote it later; they do not skip the transform. Ambiguous matches
-are never rewritten — they surface as findings for you instead. What this does
-and does not expose to deployment admins is covered in
+`published_commit`. On a protected (locked) package the migration lands on a
+`kody/codemod-<id>` branch with a merge request for you to merge or reject;
+rejecting or closing it declines that codemod, and later runs skip it. A package
+opted out of codemods is skipped. Ambiguous matches are never rewritten — they
+surface as findings for you instead. What this does and does not expose to
+deployment admins is covered in
 [Privacy → Platform maintenance](./privacy.md#platform-maintenance-package-codemods).
 
 ## Hidden packages

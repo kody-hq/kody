@@ -417,7 +417,9 @@ An Owner or someone with `email:read` turns a package on for one sender from the
 message on `/@<slug>/-/email`. That opens the credential approval page with
 `sender_kind` and `sender_value` filled in (`member` plus the person's id, or
 `address` plus From). `enablementEnable` cannot turn `email.message.received` or
-`email.message.quarantined` on.
+`email.message.quarantined` on, except to turn back on a sender rule you turned
+off when nothing changed since its approval (see
+[Triggers](../guides/triggers.md)).
 
 Before any subscription runs, Kody classifies the sender. From authenticates
 only on DMARC `pass`, or SPF `pass` with the envelope sender on the From domain.

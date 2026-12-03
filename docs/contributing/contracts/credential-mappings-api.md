@@ -505,7 +505,8 @@ needs a person id, `address` a normalized email address, and `domain` a bare
 domain. `any_authenticated` ignores `sender_value`. Approving
 `enable=subscription:email.message.received` or `email.message.quarantined`
 stores that sender on the new enablement. `enablementEnable` refuses those
-topics and points at this page.
+topics and points at this page, unless it is turning the caller's own off sender
+rule back on unchanged since its approval.
 
 At most 64 mapping params (a param's repeated values count once). Param names
 that decode to the same target and need (`default[github]` and

@@ -735,7 +735,9 @@ export async function planTriggerEnablementForCaller(input: {
  * `package:execute` on the package, and every run then acts as them. A
  * webhook's first turn-on is refused here: a person approves it (credential
  * approval), which also reviews what it will use. Inbound email is refused
- * here too: it runs only for a sender on that same approval page.
+ * here too: it runs only for a sender on that same approval page. Either one
+ * the caller turned off comes back on here when nothing changed since its
+ * recorded approval.
  */
 export async function enableTriggerForCaller(input: {
 	env: Env

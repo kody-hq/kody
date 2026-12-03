@@ -344,8 +344,11 @@ A run can also pick where it goes:
 
 Kody decides how many runs a machine takes at once:
 `kody daemon config set max-concurrent <n>` or `executionContextDaemonConfig`
-with `max_concurrent`, from 1 to 8 (default 2). A running daemon applies a
-change live, with no restart, and runs in flight keep running.
+with `max_concurrent`, from 1 to 8 (default 2). Changing it needs Manage on the
+context
+([test](../../packages/worker/src/execution-contexts/commands.node.test.ts)). A
+running daemon applies a change live, with no restart, and runs in flight keep
+running.
 
 When every slot is taken, the machine is busy, and busy works like offline: the
 run moves to the next chain entry or Kody cloud. A run that named one `context`
