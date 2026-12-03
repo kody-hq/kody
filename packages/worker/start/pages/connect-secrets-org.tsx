@@ -21,10 +21,19 @@ import {
 	type ConnectOauthViewer,
 } from './connect-oauth-org.tsx'
 
-/** The same approval link, reading and writing in `orgSlug`. */
-function connectSecretsHrefForOrg(href: string, orgSlug: string) {
+/**
+ * The same approval link in `orgSlug`, narrowed to the names the viewer can
+ * approve there: bulk approval refuses the whole request if one name lacks Write.
+ */
+function connectSecretsHrefForOrg(
+	href: string,
+	orgSlug: string,
+	names: ReadonlyArray<string>,
+) {
 	const url = new URL(href, 'https://kody.local')
 	url.searchParams.set('org', orgSlug)
+	url.searchParams.delete('name')
+	for (const name of names) url.searchParams.append('name', name)
 	return url.pathname + url.search
 }
 
@@ -87,7 +96,7 @@ export function ConnectSecretsOrg(props: {
 						</p>
 						<div>
 							<Button
-								href={connectSecretsHrefForOrg(props.href, org.slug)}
+								href={connectSecretsHrefForOrg(props.href, org.slug, org.names)}
 								variant="primary"
 								size="md"
 							>

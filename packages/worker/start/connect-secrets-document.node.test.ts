@@ -302,7 +302,46 @@ test('a secret saved in another org links there instead of saying not found', as
 	expect(html).toContain('not saved in')
 	expect(html).toContain('<strong>Kody</strong>')
 	expect(html).toContain(
-		'href="/connect/secrets?name=NX_TOKEN&amp;hosts=nx-cache.example.com&amp;org=kody"',
+		'href="/connect/secrets?hosts=nx-cache.example.com&amp;org=kody&amp;name=NX_TOKEN"',
 	)
 	expect(html).not.toContain('None of the listed secrets were found.')
+})
+
+test('the other-org link carries only the names the viewer can approve there', async () => {
+	const html = await renderOrgScoped(
+		'name=NX_TOKEN&name=OTHER_TOKEN&hosts=nx-cache.example.com',
+		{
+			approval: null,
+			secrets: [],
+			approvalError: 'None of the listed secrets were found.',
+			approvalOrg: { slug: 'kent', fromLink: false },
+			approvalOtherOrgs: [
+				{ slug: 'kody', displayName: 'Kody', names: ['NX_TOKEN'] },
+			],
+		},
+	)
+	expect(html).toContain(
+		'href="/connect/secrets?hosts=nx-cache.example.com&amp;org=kody&amp;name=NX_TOKEN"',
+	)
+	expect(html).not.toContain('OTHER_TOKEN&amp;')
+})
+
+test('a placement approval for a secret saved in another org links there', async () => {
+	const html = await renderOrgScoped(
+		'name=NX_TOKEN&hosts=nx-cache.example.com&placement=body',
+		{
+			approval: null,
+			secrets: [],
+			approvalError: 'None of the listed secrets were found.',
+			placementApproval: null,
+			placementApprovalError: 'None of the listed secrets were found.',
+			approvalOrg: { slug: 'kent', fromLink: false },
+			approvalOtherOrgs: [
+				{ slug: 'kody', displayName: 'Kody', names: ['NX_TOKEN'] },
+			],
+		},
+	)
+	expect(html).toContain('data-testid="connect-secrets-placement"')
+	expect(html).toContain('data-testid="connect-secrets-other-org"')
+	expect(html).not.toContain('data-testid="connect-secrets-placement-error"')
 })
