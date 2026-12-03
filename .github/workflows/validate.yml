@@ -1052,6 +1052,8 @@ jobs:
         uses: ./.github/actions/setup-validate
         with:
           no_cache: ${{ env.VALIDATE_NO_CACHE }}
+          # test/app-check-run.test.ts runs axe in Chromium.
+          playwright: 'true'
 
       - name: 🔌 OpenAPI client check
         run: npm run cli:openapi:check

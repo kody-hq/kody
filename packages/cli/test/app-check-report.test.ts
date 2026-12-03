@@ -226,3 +226,61 @@ test('a Lighthouse error is reported, not thrown', () => {
 	)
 	assert.match(markdown, /- Performance: not scored/)
 })
+
+test('axe that did not run is reported as not run, never as "None found."', () => {
+	const notRun = screenshots.map(({ viewport, colorScheme }) => ({
+		viewport,
+		colorScheme,
+		violations: [],
+		error: 'page.evaluate: Execution context was destroyed',
+	}))
+	const report = build({ axe: notRun })
+	assert.equal(report.result, 'fail')
+	assert.deepEqual(
+		report.issues.map((issue) => issue.kind),
+		['audit_not_run'],
+	)
+	assert.match(
+		report.summary,
+		/^Result: FAIL\. Not every audit ran, so this is not a clean result\. axe did not run on desktop light, desktop dark, mobile light, mobile dark, so accessibility there was not checked: page\.evaluate: Execution context was destroyed\. That is a kody app check problem, not a finding about the app;/,
+	)
+	const markdown = formatAppCheckMarkdown(report)
+	assert.doesNotMatch(markdown, /None found/)
+	assert.match(
+		markdown,
+		/## Accessibility violations\n\nNot checked: axe did not run\.\n\naxe did not run on desktop light, desktop dark, mobile light, mobile dark: page\.evaluate: Execution context was destroyed\n/,
+	)
+
+	const partial = build({
+		axe: [
+			{ ...notRun[0]! },
+			...notRun.slice(1).map(({ error: _, ...variant }) => variant),
+		],
+	})
+	assert.match(
+		formatAppCheckMarkdown(partial),
+		/None found in the variants axe checked\.\n\naxe did not run on desktop light: /,
+	)
+})
+
+test('app findings lead the summary over an audit that did not run', () => {
+	const report = build({
+		consoleMessages: ['Uncaught TypeError: x is undefined'],
+		axe: [
+			{
+				viewport: 'desktop',
+				colorScheme: 'light',
+				violations: [],
+				error: 'boom',
+			},
+		],
+	})
+	assert.deepEqual(
+		report.issues.map((issue) => issue.kind),
+		['console', 'audit_not_run'],
+	)
+	assert.match(
+		report.summary,
+		/^Result: FAIL\. Most important issue: Console error/,
+	)
+})

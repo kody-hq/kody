@@ -881,9 +881,12 @@ id and last error. After local mock and prod both look right, publish, then use
 ### Check app quality with `kody app check`
 
 Run `kody app check` during development and fix what it shows. From the package
-directory (or `kody app check ./my-package`), it starts the same `kody dev`
-preview, renders it in Chromium at desktop and mobile sizes in light and dark,
-and runs axe-core and Lighthouse. It writes these files to
+directory (or `kody app check ./my-package`), it renders the `kody dev` preview
+for the package in Chromium at desktop and mobile sizes in light and dark, and
+runs axe-core and Lighthouse. When `kody dev` (without `--port`) is already
+running for the package with the same `--target` and `--org`, the check reuses
+that preview, including any mock data you seeded. Otherwise it starts its own
+preview with separate local state, which takes longer. It writes these files to
 `<package>/.kody/app-check/` (or `--out <dir>`):
 
 - `app-check.md`: a short summary for an agent's context window. It starts with
@@ -896,10 +899,14 @@ and runs axe-core and Lighthouse. It writes these files to
   `mobile-dark.png`.
 
 The check is optional. Pass or fail lives in the report, and the command exits
-non-zero only when the preview or the browser cannot start. The first run
-installs Playwright, axe-core, Lighthouse, and the Playwright Chromium browser
-into the Kody cache, then reuses them. The default folder has its own
-`.gitignore`, so the report stays out of git and the published snapshot.
+non-zero only when the preview or the browser cannot start, or when the package
+does not build. A broken build makes `kody dev` serve its build-error page
+instead of the app, so the check prints the build error and audits nothing. An
+audit that could not run (for example axe on one variant) is reported as not run
+with its error, never as a clean result. The first run installs Playwright,
+axe-core, Lighthouse, and the Playwright Chromium browser into the Kody cache,
+then reuses them. The default folder has its own `.gitignore`, so the report
+stays out of git and the published snapshot.
 
 See also
 [Package lifecycle](./package-lifecycle.md#validate-and-test-before-publish) for

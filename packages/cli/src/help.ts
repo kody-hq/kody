@@ -485,14 +485,18 @@ ${orgBlock}
              \`.kody/mocks.ts\`. Share previews are out of scope.
 
   kody app check
-             Optional quality check for a package app. Starts the
-             \`kody dev\` preview, renders it in Chromium at desktop and
+             Optional quality check for a package app. Renders the
+             \`kody dev\` preview already running for the package (started
+             without \`--port\`, same target and org), or starts its own
+             when none is running. Renders it in Chromium at desktop and
              mobile sizes in light and dark, and runs axe-core and
              Lighthouse. Writes \`app-check.md\` (short summary for agents)
              and \`app-check.json\` (full results) to
              \`<package>/.kody/app-check/\` (or \`--out <dir>\`). Pass or fail
              is in the report; the command exits non-zero only when the
-             preview or browser cannot start. The first run installs
+             preview or browser cannot start, or when the package does not
+             build (it prints the build error instead of auditing the
+             build-error page). The first run installs
              Playwright, axe-core, Lighthouse, and Chromium into the Kody
              cache (\`KODY_CACHE_DIR\`) and reuses them after that. Run it
              during development and fix what it shows.
