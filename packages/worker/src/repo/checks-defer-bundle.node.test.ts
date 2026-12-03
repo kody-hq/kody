@@ -228,6 +228,34 @@ test('full and deferred bundle checks refuse the same unresolved relative import
 	)
 })
 
+test('full and deferred bundle checks accept declaration-backed type imports', async () => {
+	const files = new Map<string, string>([
+		[
+			'package.json',
+			packageJson('declaration-imports', {}, { '.': './src/index.ts' }),
+		],
+		...docs,
+		[
+			'src/index.ts',
+			[
+				"import { Shape } from './types.js'",
+				"import type { Input } from './type-import.js'",
+				"export type { Output } from './type-export.js'",
+				'export const sample: Shape = { ok: true }',
+			].join('\n'),
+		],
+		['src/types.d.ts', 'export interface Shape { ok: boolean }\n'],
+		['src/job.ts', 'export default async () => ({ ok: true })\n'],
+	])
+
+	for (const defer of [true, false]) {
+		const result = await runDeferred(files, {} as Env, defer)
+		expect(
+			result.result.results.find((check) => check.kind === 'bundle'),
+		).toMatchObject({ ok: true })
+	}
+})
+
 test('deferred bundle check refuses .wasm imports with the import site and a workaround', async () => {
 	const files = new Map<string, string>([
 		[

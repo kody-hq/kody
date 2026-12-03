@@ -4,6 +4,7 @@ import { collectModuleImportNodes } from '#worker/package-runtime/import-specifi
 import {
 	dirname,
 	joinPath,
+	normalizeWorkspaceModulePath,
 	resolveWorkspaceSourceFilePath,
 } from '#worker/package-runtime/module-graph-paths.ts'
 import { isWasmImportSpecifier } from '@kody-internal/shared/wasm-bundle-plugin.ts'
@@ -13,6 +14,30 @@ import { isTypeDeclarationFilePath } from '#worker/package-runtime/static-kody-i
 export type UnresolvedRelativeImport = {
 	importer: string
 	specifier: string
+}
+
+function hasTypeScriptDeclaration(
+	files: Record<string, string>,
+	importer: string,
+	path: string,
+) {
+	if (!/\.(?:[cm]?ts|tsx)$/.test(importer)) return false
+	const base = normalizeWorkspaceModulePath(path)
+	const extension = /\.(?:[cm]?[jt]s|[jt]sx)$/.exec(base)?.[0]
+	if (extension) {
+		const declarationExtension =
+			extension === '.mjs' || extension === '.mts'
+				? '.d.mts'
+				: extension === '.cjs' || extension === '.cts'
+					? '.d.cts'
+					: '.d.ts'
+		return (
+			files[base.slice(0, -extension.length) + declarationExtension] != null
+		)
+	}
+	return (
+		files[`${base}.d.ts`] != null || files[joinPath(base, 'index.d.ts')] != null
+	)
 }
 
 /**
@@ -64,15 +89,19 @@ export async function collectUnbundleableImports(input: {
 			}
 			if (!specifier.startsWith('./') && !specifier.startsWith('../')) continue
 			if (/[?#]/.test(specifier)) continue
+			const path = joinPath(dirname(filePath), specifier)
 			const resolved = resolveWorkspaceSourceFilePath({
 				files: input.files,
-				path: joinPath(dirname(filePath), specifier),
+				path,
 			})
 			// esbuild bundles literal `import()` targets too, so walk them for
 			// `.wasm`; only static imports must resolve.
 			if (resolved) {
 				stack.push(resolved)
-			} else if (node.kind === 'static') {
+			} else if (
+				node.kind === 'static' &&
+				!hasTypeScriptDeclaration(input.files, filePath, path)
+			) {
 				unresolved.push({ importer: filePath, specifier })
 			}
 		}
