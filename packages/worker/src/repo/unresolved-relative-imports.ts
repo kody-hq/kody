@@ -4,23 +4,91 @@ import { collectModuleImportNodes } from '#worker/package-runtime/import-specifi
 import {
 	dirname,
 	joinPath,
+	normalizeWorkspaceModulePath,
 	resolveWorkspaceSourceFilePath,
 } from '#worker/package-runtime/module-graph-paths.ts'
 import { isWasmImportSpecifier } from '@kody-internal/shared/wasm-bundle-plugin.ts'
+import { executeModuleTarget } from '@kody-internal/shared/execute-module.ts'
+import {
+	createPackageAppJsxBundleOptions,
+	packageTypeScriptLoaderOverrides,
+} from '#worker/package-runtime/package-app-tsconfig.ts'
 import { unsupportedWasmImportMessage } from '#worker/package-runtime/package-bundle-unsupported-imports.ts'
 import { isTypeDeclarationFilePath } from '#worker/package-runtime/static-kody-imports.ts'
+import { importWorkerBundler } from '#worker/worker-bundler-modules.ts'
 
 export type UnresolvedRelativeImport = {
 	importer: string
 	specifier: string
 }
 
+function hasTypeScriptDeclaration(
+	files: Record<string, string>,
+	importer: string,
+	path: string,
+) {
+	if (!/\.(?:[cm]?ts|tsx)$/.test(importer)) return false
+	const base = normalizeWorkspaceModulePath(path)
+	const extension = /\.(?:[cm]?[jt]s|[jt]sx)$/.exec(base)?.[0]
+	if (extension) {
+		const declarationExtension =
+			extension === '.mjs' || extension === '.mts'
+				? '.d.mts'
+				: extension === '.cjs' || extension === '.cts'
+					? '.d.cts'
+					: '.d.ts'
+		return (
+			files[base.slice(0, -extension.length) + declarationExtension] != null
+		)
+	}
+	return (
+		files[`${base}.d.ts`] != null || files[joinPath(base, 'index.d.ts')] != null
+	)
+}
+
+async function collectRetainedStaticImports(
+	files: Record<string, string>,
+	filePath: string,
+	source: string,
+) {
+	const retained = new Set<string>()
+	const { createWorker } = await importWorkerBundler()
+	await createWorker({
+		files: { [filePath]: source },
+		entryPoint: filePath,
+		target: executeModuleTarget,
+		loader: packageTypeScriptLoaderOverrides,
+		...createPackageAppJsxBundleOptions(files),
+		__dangerouslyUseEsBuildPluginsDoNotUseOrYouWillBeFired: [
+			{
+				name: 'kody-retained-static-imports',
+				setup(build: {
+					onResolve(
+						options: { filter: RegExp },
+						callback: (args: {
+							path: string
+							kind: string
+						}) => { path: string; external: true } | undefined,
+					): void
+				}) {
+					build.onResolve({ filter: /.*/ }, (args) => {
+						if (args.kind === 'entry-point') return
+						if (args.kind === 'import-statement') retained.add(args.path)
+						return { path: args.path, external: true }
+					})
+				},
+			},
+		],
+	})
+	return retained
+}
+
 /**
  * Static relative imports reachable from the entrypoints that resolve to no
  * file in `files`, and `.wasm` imports, the way the bundler would fail on
- * them. Cheap stand-in for esbuild when publish defers bundling to rebuild. Awaits
- * `collectModuleImportNodes` (lazy Babel parse). Files that do not parse are
- * skipped: other checks report them.
+ * them. Declaration-backed imports are probed with esbuild to distinguish
+ * runtime imports from those erased by the TypeScript loader. Files that do
+ * not parse are skipped: other checks report them.
  */
 export async function collectUnbundleableImports(input: {
 	files: Record<string, string>
@@ -56,6 +124,7 @@ export async function collectUnbundleableImports(input: {
 			reportHandledError('collect-unbundleable-imports-parse', error)
 			continue
 		}
+		let retainedStaticImports: Set<string> | null | undefined
 		for (const node of imports) {
 			const { specifier } = node
 			if (isWasmImportSpecifier(specifier)) {
@@ -64,15 +133,34 @@ export async function collectUnbundleableImports(input: {
 			}
 			if (!specifier.startsWith('./') && !specifier.startsWith('../')) continue
 			if (/[?#]/.test(specifier)) continue
+			const path = joinPath(dirname(filePath), specifier)
 			const resolved = resolveWorkspaceSourceFilePath({
 				files: input.files,
-				path: joinPath(dirname(filePath), specifier),
+				path,
 			})
 			// esbuild bundles literal `import()` targets too, so walk them for
 			// `.wasm`; only static imports must resolve.
 			if (resolved) {
 				stack.push(resolved)
 			} else if (node.kind === 'static') {
+				if (hasTypeScriptDeclaration(input.files, filePath, path)) {
+					if (retainedStaticImports === undefined) {
+						retainedStaticImports = await collectRetainedStaticImports(
+							input.files,
+							filePath,
+							source,
+						).catch((error: unknown) => {
+							reportHandledError(
+								'collect-unbundleable-imports-probe',
+								error instanceof Error ? error.name : typeof error,
+							)
+							return null
+						})
+					}
+					if (retainedStaticImports && !retainedStaticImports.has(specifier)) {
+						continue
+					}
+				}
 				unresolved.push({ importer: filePath, specifier })
 			}
 		}
