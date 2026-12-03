@@ -229,7 +229,7 @@ export function AccountManagementShell(props: AccountManagementShellProps) {
 					},
 				}}
 			>
-				{props.busy ? <LoadingIndicator label="Loading…" /> : null}
+				{props.busy ? <LoadingIndicator label="Loading…" overlay /> : null}
 				{props.children}
 			</div>
 		</section>

@@ -260,22 +260,25 @@ export function AccountPackageApproveCapabilitiesRoute({
 		if (!approval.approveAction || busy) return
 		const isCurrent = capture()
 		setApprovingRequestId(approval.id)
-		setMessage(null)
 		try {
 			const input = { packageId: payload.package.id, requestId: approval.id }
 			if (approval.approveAction === 'approve-credential-needs')
 				await credentials.submit(input)
 			else await wentPublic.submit(input)
-			if (isCurrent()) await router.invalidate({ sync: true })
+			if (isCurrent()) {
+				await router.invalidate({ sync: true })
+				if (isCurrent()) setMessage(null)
+			}
 		} catch (error) {
 			if (!isCurrent()) return
 			if (isApprovalTimeout(error)) {
 				const fresh = await rereadAfterTimeout()
-				if (
-					isCurrent() &&
-					!(fresh && pendingApprovalLanded(fresh, approval.id))
-				)
-					setMessage(approvalStillRunningMessage)
+				if (isCurrent())
+					setMessage(
+						fresh && pendingApprovalLanded(fresh, approval.id)
+							? null
+							: approvalStillRunningMessage,
+					)
 				return
 			}
 			setMessage(
@@ -291,7 +294,6 @@ export function AccountPackageApproveCapabilitiesRoute({
 		if (!payload.publishedCommit || busy) return
 		setApprovingCapabilities(true)
 		const isCurrent = capture()
-		setMessage(null)
 		try {
 			const input = {
 				packageId: payload.package.id,
@@ -304,6 +306,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 				if (payload.package.isInternetVisible || goPublicRequestId)
 					await router.navigate({ to: payload.settingsHref })
 				else await router.invalidate({ sync: true })
+				if (isCurrent()) setMessage(null)
 			}
 		} catch (error) {
 			if (!isCurrent()) return
@@ -319,6 +322,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 				) {
 					if (fresh.package.isInternetVisible)
 						await router.navigate({ to: payload.settingsHref })
+					if (isCurrent()) setMessage(null)
 				} else setMessage(approvalStillRunningMessage)
 				return
 			}
@@ -336,9 +340,6 @@ export function AccountPackageApproveCapabilitiesRoute({
 		: payload.review.previousCommit
 			? 'Re-approve capability set'
 			: 'Approve capability set'
-	const approveActionLabel = approvingCapabilities
-		? 'Approving…'
-		: restingApproveLabel
 
 	const showCapabilityApprove = pageCopy.mentionInternet
 	const { changes, previousCommit, isHeld } = payload.review
@@ -391,9 +392,11 @@ export function AccountPackageApproveCapabilitiesRoute({
 			data-testid="package-approve-capabilities"
 			variant="primary"
 			mobileFullWidth
+			pending={approvingCapabilities}
+			pendingLabel="Approving…"
 			onClick={() => void approveCapabilities()}
 		>
-			{approveActionLabel}
+			{restingApproveLabel}
 		</Button>
 	) : null
 	function pendingButton(approval: AccountPackagePendingApproval) {
@@ -404,13 +407,13 @@ export function AccountPackageApproveCapabilitiesRoute({
 				data-testid="package-pending-approval-approve"
 				variant="primary"
 				mobileFullWidth
+				pending={approvingRequestId === approval.id}
+				pendingLabel="Approving…"
 				onClick={() => void approvePending(approval)}
 			>
-				{approvingRequestId === approval.id
-					? 'Approving…'
-					: approval.reason === 'went_public'
-						? 'Approve and make internet-visible'
-						: 'Approve and publish'}
+				{approval.reason === 'went_public'
+					? 'Approve and make internet-visible'
+					: 'Approve and publish'}
 			</Button>
 		)
 	}
