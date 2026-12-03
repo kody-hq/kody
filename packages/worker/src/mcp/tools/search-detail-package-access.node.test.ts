@@ -8,7 +8,7 @@ import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import type { McpRegistrationAgent } from '#mcp/mcp-registration-agent.ts'
-import { AuthorizationError } from '#worker/authorization/authorize.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	addOrgMember,
 	createOrg,
@@ -39,6 +39,8 @@ vi.mock('#worker/package-registry/source.ts', async (importOriginal) => ({
 }))
 
 const { resolveEntityDetail } = await import('./search-detail.ts')
+
+const notFound = 'Saved package not found for this user.'
 
 const migrationsDirectory = new URL('../../../migrations/', import.meta.url)
 
@@ -240,16 +242,34 @@ test('a profile reads source of the package it was granted and is refused every 
 		'package:@rocket-co/bravo#.',
 	]) {
 		const denied = await rejection(resolve(ref))
-		expect(denied, ref).toBeInstanceOf(AuthorizationError)
-		expect(denied, ref).toMatchObject({ code: 'profile_grant' })
+		expect(denied, ref).toBeInstanceOf(McpCallerError)
+		expect(denied, ref).toMatchObject({ message: notFound })
+	}
+})
+
+test('an ungranted package is indistinguishable from a missing one', async () => {
+	const { bravo, resolve } = await profileGrantedAlpha(['package:read'])
+	const shape = (error: unknown) =>
+		error instanceof Error
+			? { type: error.constructor, ...error, message: error.message }
+			: error
+	for (const [denied, missing] of [
+		[`package:${bravo}#index.ts`, `package:${crypto.randomUUID()}#index.ts`],
+		['package:bravo', 'package:charlie'],
+		['package:@rocket-co/bravo#.', 'package:@rocket-co/charlie#.'],
+	] as const) {
+		const deniedError = await rejection(resolve(denied))
+		expect(deniedError, denied).toBeInstanceOf(McpCallerError)
+		expect(shape(deniedError), denied).toEqual(
+			shape(await rejection(resolve(missing))),
+		)
 	}
 })
 
 test('an execute-only profile grant does not reveal package source or contracts', async () => {
 	const { alpha, resolve } = await profileGrantedAlpha(['package:execute'])
 	expect(await rejection(resolve(`package:${alpha}#index.ts`))).toMatchObject({
-		code: 'profile_grant',
-		permission: 'package:read',
+		message: notFound,
 	})
 })
 
@@ -285,7 +305,6 @@ test('an org member granted one package cannot read the source of another', asyn
 		type: 'package',
 	})
 	expect(await rejection(resolve(`package:${bravo}#index.ts`))).toMatchObject({
-		code: 'missing_permission',
-		permission: 'package:read',
+		message: notFound,
 	})
 })

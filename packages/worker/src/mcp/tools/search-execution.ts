@@ -146,6 +146,7 @@ export async function executeSearchList(
 					packageAppLegacyHosts: input.env.PACKAGE_APP_LEGACY_HOSTS,
 					username,
 					includeHiddenPackages: input.includeHiddenPackages,
+					request: input.callerContext.request,
 				})
 			: { recognized: false as const }
 	let preloadedSearchRows: Awaited<
