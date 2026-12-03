@@ -70,8 +70,11 @@ export default async function listRepos() {
 - **Requests** — `credential(key).fetch(url, init)` sends HTTPS requests to the
   Key's approved hosts with the value in its configured header, Basic auth, or
   query parameter. On plain `http://` or an unapproved host the client throws
-  and the value is never sent. A JSON body field, a URL path segment, or a
-  request that needs several credentials goes through an
+  and the value is never sent
+  ([client tests](../../packages/worker/src/credentials/credential-client.node.test.ts),
+  [host checks](../../packages/worker/src/credentials/credential-hosts.node.test.ts)).
+  A JSON body field, a URL path segment, or a request that needs several
+  credentials goes through an
   [approved request profile](./credentials.md#approve-an-exact-request). SDKs
   that take a custom fetch get `fetch: github.fetch`. Vault items use
   [vault-backed Keys](./secret-providers.md#use-a-vault-backed-key) the same

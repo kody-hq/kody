@@ -215,8 +215,10 @@ are walked in throwaway isolates, and the cloud keeps each module's result
 (keyed by its content and `credentialScanCacheVersion`) so the next check walks
 only what changed. Server modules are walked whatever their size:
 
-Legacy source like this (the comments stand for legacy placeholder strings,
-which these docs no longer show):
+Legacy source of this shape. These docs no longer show placeholder strings, so
+the sketch uses made-up helpers (`legacySecretRef`, `legacyPackageSecretRef`)
+where real source holds the placeholder string itself; the scan reports the
+string, not these helpers:
 
 ```ts
 import { createAuthenticatedFetch, kody } from 'kody:runtime'

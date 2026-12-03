@@ -11,8 +11,9 @@ category: platform
 
 A custom secret provider lets your agent use a password-manager item the same
 way it uses any Key: a vault-backed Key that package code reaches through
-`credential(key)`, resolved at the network boundary. The model never sees the
-value.
+`credential(key)`, resolved at the network boundary. Package code holds a
+client, never the value
+([credential client tests](../../packages/worker/src/credentials/credential-client.node.test.ts)).
 
 Provider packages declare an id such as `1password`. Provider logic lives in a
 saved package you bind; Kody core does not talk to the vault itself.

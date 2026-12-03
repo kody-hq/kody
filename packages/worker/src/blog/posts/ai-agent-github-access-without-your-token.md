@@ -88,7 +88,7 @@ value in at the network boundary, only over HTTPS, and only for
 ```ts
 import { credential } from 'kody:runtime'
 
-const github = await credential('github')
+const github = await credential.named('githubAccessToken')
 const response = await github.fetch(
 	'https://api.github.com/repos/acme/web/pulls?state=open',
 )

@@ -23,9 +23,9 @@ payloads for UI fixtures.
 - Every option list holds only credentials the viewer can Use.
 - Agents can only **propose** mappings. A proposal takes effect only when a
   signed-in person clicks Approve on the approval page.
-- Legacy Key placeholders (secret and integration-token references) resolve the
-  declared need's mapped credential ID first and fall back to the name only when
-  no mapping applies
+- Legacy secret placeholders resolve the declared need's mapped credential ID
+  first and fall back to the name only when no mapping applies. Legacy
+  integration-token placeholders still resolve by name
   ([ADR 0068 sunset amendment](../decisions/0068-credentials-own-placement-scoped-clients.md#amendment-2026-11-19-credential-reference-sunset)).
 - Hosted and `--local` runs resolve mappings the same way (the host resolves;
   values never reach the local machine).

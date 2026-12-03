@@ -195,13 +195,15 @@ The rules below apply to existing code only.
 
 ### Mentioning placeholders without resolving them
 
-Credential clients never fill text, so quoting the syntax through
-`credential(key).fetch` is safe. For a plain secret-aware `fetch`, the gateway
-scans the **final serialized URL, headers, and body**, so a literal placeholder
-assembled by any means, including string concatenation, resolves there. Avoid
-placing resolvable placeholder tokens into user-visible or third-party-visible
-content such as issue bodies, comments, prompts, logs, or returned strings: sent
-to a host the credential allows, that text is filled with the secret.
+`credential(key).fetch` still expands a legacy placeholder in the URL or body
+where the Key's placement allows it (headers-only by default; query, path, and
+body only after the owner opts in), and only for approved hosts. For a plain
+secret-aware `fetch`, the gateway scans the **final serialized URL, headers, and
+body**, so a literal placeholder assembled by any means, including string
+concatenation, resolves there. Avoid placing resolvable placeholder tokens into
+user-visible or third-party-visible content such as issue bodies, comments,
+prompts, logs, or returned strings: sent to a host the credential allows, that
+text is filled with the secret.
 
 - To **mention** a placeholder in prose, write the name as an angle-bracket
   marker such as `<name>`. Angle brackets are outside the placeholder name
