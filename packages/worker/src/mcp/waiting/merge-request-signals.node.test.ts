@@ -59,6 +59,12 @@ test('a protected package with no open merge request has no signal', async () =>
 test('one open merge request is one signal with count 1', async () => {
 	const seed = await createSeed()
 	insertMergeRequest(seed, { id: 'mr-1', packageId: 'pkg-1', status: 'open' })
+	// Not in the listed packages (for example deleted), so no card.
+	insertMergeRequest(seed, {
+		id: 'mr-gone',
+		packageId: 'pkg-gone',
+		status: 'open',
+	})
 	expect(await signalsFor(seed, 'ada')).toEqual([
 		{ id: 'pkg-1', name: 'demo-package', kodyId: 'demo-package', count: 1 },
 	])

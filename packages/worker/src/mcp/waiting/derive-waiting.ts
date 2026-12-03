@@ -629,16 +629,13 @@ export async function collectMergeRequestSignals(input: {
 }) {
 	const { env, user } = input
 	if (input.packages.length === 0) return []
-	const ids = input.packages.map((pkg) => pkg.id)
-	const placeholders = ids.map(() => '?').join(', ')
 	const { results } = await env.APP_DB.prepare(
 		`SELECT package_id, COUNT(*) AS request_count
 		FROM package_merge_requests
 		WHERE owner_user_id = ? AND status = 'open'
-			AND package_id IN (${placeholders})
 		GROUP BY package_id`,
 	)
-		.bind(user.stableUserId, ...ids)
+		.bind(user.stableUserId)
 		.all<{ package_id: string; request_count: number }>()
 	const counts = new Map(
 		results.map((row) => [row.package_id, row.request_count]),
