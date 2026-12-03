@@ -726,7 +726,10 @@ your handler. Keep the ingress URL and HMAC signing key secret: delivery still
 requires the secret URL and a valid HMAC, but a captured signature can be reused
 without knowing the signing key.
 
-For example, for Twilio form deliveries, save the auth token as a Key and use:
+For Twilio form deliveries with unique field names, save the auth token as a Key
+and use the configuration below. Twilio's signing helper sorts and deduplicates
+repeated values; Kody keeps them in received order, including duplicates.
+Signatures can therefore differ when a field name repeats.
 
 ```json
 {
@@ -742,10 +745,20 @@ For example, for Twilio form deliveries, save the auth token as a Key and use:
 }
 ```
 
-This mode does not require a timestamp, and its HMAC covers no headers. A stable
-`replay.deliveryIdHeader` deduplicates provider retries and unchanged replays,
-not someone with a captured request and the ingress URL. Check provider-side
-event state if you need stronger replay guarantees.
+This mode does not require a timestamp, and its HMAC covers no headers. When
+`replay.deliveryIdHeader` is configured, a missing or blank header is rejected
+with 401. A nonblank ID becomes an idempotency key scoped to the owner, package,
+and webhook, unless the caller supplies an `Idempotency-Key`, which takes
+precedence. Without `replay.deliveryIdHeader`, there is no provider-ID
+deduplication.
+
+A stable delivery ID deduplicates provider retries and unchanged replays, but
+does not stop someone with a captured request and the ingress URL from changing
+the ID. Check provider-side event state if you need stronger replay guarantees.
+See the
+[ingress header check](../../packages/worker/src/webhooks/http.ts#L746-L751),
+[key selection](../../packages/worker/src/webhooks/http.ts#L924-L958), and the
+[form delivery-ID-only deduplication test](../../packages/worker/src/webhooks/http.workers.test.ts#L1476-L1521).
 
 ### Standard Webhooks
 

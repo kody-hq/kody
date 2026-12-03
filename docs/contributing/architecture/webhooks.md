@@ -61,7 +61,11 @@ Replay protection is **opt-in**. Neither `body` nor `url.form-sorted` signs
 timestamp or delivery-ID headers. For `url.form-sorted`, delivery-ID
 deduplication stops provider retries and unchanged replays, not someone who has
 captured the request and knows the ingress URL. Handlers that need stronger
-guarantees should verify event state with the provider.
+guarantees should verify event state with the provider. See the
+[ingress key selection](../../../packages/worker/src/webhooks/http.ts#L924-L958),
+[`buildWebhookDeliveryIdempotencyKey`](../../../packages/worker/src/webhooks/crypto.ts#L238-L247),
+and the
+[form delivery-ID-only deduplication test](../../../packages/worker/src/webhooks/http.workers.test.ts#L1476-L1521).
 
 `replay` fields:
 
