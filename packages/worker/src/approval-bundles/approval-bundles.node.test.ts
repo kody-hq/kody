@@ -768,7 +768,11 @@ test('a published credential change still links its pending review without dupli
 				sourceId: t.savedPackage.sourceId,
 				publishedCommit: 'commit-1',
 			}),
-			reviewDeclarations: { unboundNeeds: [], manifestFields: [] },
+			reviewDeclarations: {
+				unboundNeeds: [],
+				credentialNeeds: [],
+				manifestFields: [],
+			},
 		}),
 		approved_by_user_id: t.people.bea.stableUserId,
 		approved_at: '2026-10-13T00:00:00.000Z',
@@ -856,13 +860,14 @@ test('a wider publish holds the serving commit, is listed for approval, and is c
 				publishedCommit: 'commit-1',
 			}),
 			reviewDeclarations: {
-				unboundNeeds: [
+				credentialNeeds: [
 					{
 						needKey: 'archived',
 						description: 'An approved need',
 						via: ['digest'],
 					},
 				],
+				unboundNeeds: [],
 				manifestFields: [],
 			},
 		}),

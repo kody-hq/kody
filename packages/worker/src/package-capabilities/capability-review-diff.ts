@@ -99,26 +99,29 @@ function entryRow(
 
 function declarationRows(
 	declarations: PackageCapabilityDeclarations,
+	includeNeeds: boolean,
 ): Array<ReviewRow> {
 	return [
-		...declarations.unboundNeeds.map((need): ReviewRow => ({
-			key: `need:${need.needKey}`,
-			signature: JSON.stringify([
-				need.provider,
-				need.secretProviderPackage,
-				need.invalid,
-			]),
-			group: 'credential need',
-			label: need.needKey,
-			providerPackage: need.secretProviderPackage,
-			from: need.from,
-			description: [
-				need.provider ? `${need.provider} credential` : 'Needs a credential',
-				need.invalid ?? need.description,
-			]
-				.filter(Boolean)
-				.join(' · '),
-		})),
+		...(includeNeeds ? (declarations.credentialNeeds ?? []) : []).map(
+			(need): ReviewRow => ({
+				key: `need:${need.needKey}`,
+				signature: JSON.stringify([
+					need.provider,
+					need.secretProviderPackage,
+					need.invalid,
+				]),
+				group: 'credential need',
+				label: need.needKey,
+				providerPackage: need.secretProviderPackage,
+				from: need.from,
+				description: [
+					need.provider ? `${need.provider} credential` : 'Needs a credential',
+					need.invalid ?? need.description,
+				]
+					.filter(Boolean)
+					.join(' · '),
+			}),
+		),
 		...declarations.manifestFields.map((item): ReviewRow => ({
 			key: `field:${item.field}:${item.via.join('/')}`,
 			signature: item.field,
@@ -153,8 +156,11 @@ export function diffCapabilityReview(input: {
 		entryRow(entry, input.after, input.afterDependencies),
 	)
 	if (input.beforeDeclarations && input.afterDeclarations) {
-		before.push(...declarationRows(input.beforeDeclarations))
-		after.push(...declarationRows(input.afterDeclarations))
+		const includeNeeds =
+			input.beforeDeclarations.credentialNeeds != null &&
+			input.afterDeclarations.credentialNeeds != null
+		before.push(...declarationRows(input.beforeDeclarations, includeNeeds))
+		after.push(...declarationRows(input.afterDeclarations, includeNeeds))
 	}
 	const previous = new Map<string, Array<ReviewRow>>()
 	for (const row of before) {

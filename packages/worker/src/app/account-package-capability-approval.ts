@@ -151,7 +151,9 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 			previous.dependencySnapshotJson,
 		)
 		const beforeDeclarations = beforeSnapshot?.reviewDeclarations
-		declarationsUnavailable = !beforeDeclarations || !summary.declarations
+		declarationsUnavailable =
+			!beforeDeclarations?.credentialNeeds ||
+			!summary.declarations?.credentialNeeds
 		try {
 			changes.push(
 				...diffCapabilityReview({
