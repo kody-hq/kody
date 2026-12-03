@@ -2082,6 +2082,7 @@ test('a credential need grant shows the supplier and required status on both sid
 	const request = await enqueuePackageApprovalRequest(t.db, {
 		packageId: t.savedPackage.id,
 		ownerUserId: t.acmeId,
+		requestedByUserId: t.people.bea.stableUserId,
 		reason: 'credential_needs_changed',
 		baseCommit: 'commit-1',
 		pendingCommit: 'commit-2',
