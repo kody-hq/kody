@@ -272,7 +272,7 @@ export const credentialMappingProposeCapability = defineDomainCapability(
 							.nullable()
 							.optional()
 							.describe(
-								'Person id, email address, or bare domain. Omit for any_authenticated.',
+								'Person id (user_id from orgMemberList), email address, or bare domain. Omit for any_authenticated.',
 							),
 					})
 					.optional()
