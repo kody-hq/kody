@@ -1996,6 +1996,80 @@ test('a capability that only moved to another dependency still shows a change', 
 	).toEqual([])
 })
 
+test('a held bundle still shows the new grant after a pin was written but release failed', async () => {
+	const t = await setup()
+	const { id: packageId, sourceId } = t.savedPackage
+	await t.db
+		.prepare(
+			'UPDATE saved_packages SET has_app = 1, is_internet_visible = 1 WHERE id = ?',
+		)
+		.bind(packageId)
+		.run()
+	mocks.loadPackageManifestBySourceId.mockImplementation(
+		async ({ commit }) => ({
+			manifest: { name: '@acme/digest', kody: { id: 'digest' } },
+			source: { published_commit: commit },
+		}),
+	)
+	const initial = await buildCapabilitySet([])
+	const recordPin = async (
+		commit: string,
+		set: Awaited<ReturnType<typeof buildCapabilitySet>>,
+		time: string,
+	) =>
+		insertPackageCapabilityApproval(t.db, {
+			id: `pin-${commit}`,
+			package_id: packageId,
+			owner_user_id: t.acmeId,
+			published_commit: commit,
+			fingerprint: set.fingerprint,
+			capability_set_json: JSON.stringify(set.entries),
+			dependency_snapshot_json: '{}',
+			approved_by_user_id: t.people.bea.stableUserId,
+			approved_at: time,
+		})
+	await recordPin('commit-1', initial, '2026-10-13T00:00:00.000Z')
+	const credential = await t.storeKey('new-key', 'reporting')
+	await t.grantUse(credential, 'bea')
+	mocks.loadPackageManifestBySourceId.mockImplementation(
+		async ({ commit }) => ({
+			manifest: {
+				name: '@acme/digest',
+				kody: {
+					id: 'digest',
+					credentials: {
+						reporting: { description: 'Read reports', provider: 'reporting' },
+					},
+				},
+			},
+			source: { published_commit: commit },
+		}),
+	)
+	await t.db
+		.prepare(
+			"UPDATE entity_sources SET serving_commit = 'commit-1', published_commit = 'commit-held', held_commit = 'commit-held' WHERE id = ?",
+		)
+		.bind(sourceId)
+		.run()
+	const review = await t.loadReview()
+	if (!review.ok) throw new Error(review.error)
+	await recordPin(
+		'commit-held',
+		await buildCapabilitySet(review.entries),
+		'2026-10-14T00:00:00.000Z',
+	)
+	const view = await loadApprovalItemView(t.viewerFor('bea'), {
+		type: 'capabilities',
+		packageId,
+	})
+	expect(view).toMatchObject({
+		status: 'pending',
+		grants: expect.arrayContaining([
+			expect.objectContaining({ change: 'added', label: 'new-key' }),
+		]),
+	})
+})
+
 test('a capabilities item shows the security audit for the current version only', async () => {
 	const t = await setup()
 	const ref = { type: 'capabilities' as const, packageId: t.savedPackage.id }

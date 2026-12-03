@@ -702,14 +702,13 @@ async function capabilitiesItemView(
 		savedPackage,
 		requestUrl: viewer.baseUrl,
 	})
-	const previous =
-		summary.selfPublishedStaged && summary.heldForApproval
-			? ((await getServedPackageCapabilityApproval(viewer.env.APP_DB, {
-					packageId: savedPackage.id,
-					ownerUserId: savedPackage.userId,
-					sourceId: savedPackage.sourceId,
-				})) ?? summary.latestApproval)
-			: summary.latestApproval
+	const previous = summary.heldForApproval
+		? ((await getServedPackageCapabilityApproval(viewer.env.APP_DB, {
+				packageId: savedPackage.id,
+				ownerUserId: savedPackage.userId,
+				sourceId: savedPackage.sourceId,
+			})) ?? summary.latestApproval)
+		: summary.latestApproval
 	const grants = [
 		...capabilityGrantLines(
 			readApprovedEntries(previous?.capabilitySetJson ?? null),
