@@ -52,6 +52,7 @@ export async function revokeStaleArtifactsTokens(
 	}
 }
 
+/** Revoke write tokens expiring more than 61 minutes from now, or count them in a dry run. */
 export async function revokeLongLivedArtifactsWriteTokens(
 	env: Env,
 	repoName: string,

@@ -3057,8 +3057,8 @@ class RunLogBase extends DurableObject<Env> {
 	}
 
 	/**
-	 * Count an external write on a running run and its running parents, so the
-	 * workflow step run above an execution-context run sees the write too.
+	 * Record a workflow write on the run and its running ancestors.
+	 * Stop at a missing row or the traversal limit; skip non-running rows.
 	 */
 	async recordExternalWrite(input: {
 		runId: string

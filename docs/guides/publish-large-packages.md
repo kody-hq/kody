@@ -86,12 +86,12 @@ included, and naming a context other than `cloud` is refused.
 
 ## What runs where
 
-| Step                                                               | Where                                           |
-| ------------------------------------------------------------------ | ----------------------------------------------- |
-| Typecheck, and bundling every export, job, handler, and app target | Your machine or context (same code as Kody)     |
-| File manifest check, cheap publish checks, credential stamp        | Kody                                            |
-| Verify the upload and link the published exports it imports        | Kody                                            |
-| Writing the registry and switching the serving version             | Kody, only after every check and write succeeds |
+| Step                                                        | Where                                           |
+| ----------------------------------------------------------- | ----------------------------------------------- |
+| Typecheck and bundle export, job, handler, and app targets  | Your machine or context (same bundler as Kody)  |
+| File manifest check, cheap publish checks, credential stamp | Kody                                            |
+| Verify the upload and link the published exports it imports | Kody                                            |
+| Writing the registry and switching the serving version      | Kody, only after every check and write succeeds |
 
 Kody never publishes a commit it cannot see. `--build local` refuses uncommitted
 changes, pushes HEAD to its upstream branch on the package's Kody remote if it
@@ -112,18 +112,17 @@ What Kody checks before it serves an uploaded build:
   declares the right targets; it does not prove the uploaded bundles were
   compiled from that source. Package info and the publish result show where each
   version was built.
-- A build never contains another Kody package. Each `kody:@` import stays a
-  linked placeholder, and Kody fills it in when it commits the upload: the
-  dependency's own published artifact, resolved for you the same way a cloud
-  build resolves it, behind the same metered proxy. The dependency's package id,
-  storage, secrets, and capabilities come from Kody, so you can import packages
-  you can use but not write.
-- Kody loads and links each distinct imported export once per publish. Targets
-  that import the same export reuse that work and share identical stored module
-  groups. Different exports from the same package are separate artifacts. If
-  each bundles the same library, Kody still processes each copy; it does not
-  extract shared code from finished bundles. Artifact size includes the
-  transitive modules it carries.
+- The builder leaves `kody:@` imports as linked placeholders. Kody resolves them
+  to the dependencies' own published artifacts under the same access rules as a
+  cloud build. See
+  [uploaded target verification](../../packages/worker/src/publish-offload/verify.ts)
+  for the import and package-binding checks.
+- Kody loads and links each distinct imported export once **per batch**. Targets
+  in that batch can reuse the work; a later batch can load the same dependency
+  again. Different exports from the same package are separate artifacts. If each
+  bundles the same library, Kody still processes each copy; it does not extract
+  shared code from finished bundles. Artifact size includes the transitive
+  modules it carries.
 - Kody checks the manifest once, then stores the targets in batches of up to 8
   distinct builds, each batch in its own isolate, so finalization cost per
   isolate does not grow with the number of exports. The commit serves only after
@@ -132,9 +131,14 @@ What Kody checks before it serves an uploaded build:
   batch's targets and their uploaded sizes. Making those exports smaller, or
   importing fewer large `kody:@` exports from them, reduces that work; moving
   the build again cannot.
-- Uploaded modules may bind only your own package. A build that inlines another
-  package's code, binds another package's id, or ships its own module at a
-  linked placeholder path is refused.
+- [Upload verification](../../packages/worker/src/publish-offload/verify.ts)
+  rejects package-bound runtime calls for another package id and modules
+  supplied at reserved linked-placeholder paths. It does not establish the
+  provenance of ordinary JavaScript bundled into an upload.
+- Server Wasm imports work in local and context builds when enabled for the
+  publishing org. Kody checks the uploaded binaries again, including their
+  content-addressed paths, size limits, and lack of shared memory. See
+  [WebAssembly in package apps](./package-apps.md#webassembly).
 - A build rewrites every `kody:runtime` and `kody:@` import to a module Kody
   supplies when it loads the bundle. An uploaded bundle that still has a raw
   `kody:` import could not load, so Kody refuses it and names the module and the

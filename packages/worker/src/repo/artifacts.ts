@@ -1205,6 +1205,7 @@ export async function resolveExistingArtifactSourceRepo(
 	)
 }
 
+/** Read the repository's advertised default branch and tip, not its published snapshot. */
 export async function resolveArtifactSourceHead(env: Env, repoId: string) {
 	const repo = await resolveExistingArtifactSourceRepo(env, repoId)
 	if (!repo) {
@@ -1220,6 +1221,7 @@ export async function resolveArtifactSourceHead(env: Env, repoId: string) {
 	}
 }
 
+/** Read the exact advertised branch ref; prefix matches for other refs do not count. */
 export async function resolveArtifactSourceBranchTip(
 	env: Env,
 	repoId: string,

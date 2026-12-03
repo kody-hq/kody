@@ -6,6 +6,7 @@ export const publicImmutableAssetCacheControl =
 	'public, max-age=31536000, immutable'
 const servingVersionHeader = 'x-kody-immutable-asset-serving-version'
 
+/** Reuse full public immutable GET responses for the selected serving version. */
 export async function serveCachedImmutablePackageAppAsset(input: {
 	request: Request
 	servingVersion: string

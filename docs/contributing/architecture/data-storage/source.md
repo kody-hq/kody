@@ -61,18 +61,21 @@ Operational notes:
 
 ### Direct Artifacts git publishes
 
-Saved package source can also be edited through Artifacts git remotes directly.
-`packageGetGitRemote` resolves package identity to `entity_sources`, mints a
-short-lived Artifacts repo token, and returns a plain remote, `git_author`
-(signed-in account email and display name), and setup commands that pass the
-token through `http.extraHeader` and set local `user.email` / `user.name` from
-`git_author`.
+Saved package source can also be edited through Kody's Git proxy.
+[`packageGetGitRemote`](../../../../packages/worker/src/mcp/capabilities/packages/get-git-remote.ts)
+resolves package identity to `entity_sources`, mints a short-lived Kody
+credential, and returns a plain remote URL, `git_author` (signed-in account
+email and display name), and setup commands that pass the token through
+`http.extraHeader` and set local `user.email` / `user.name` from `git_author`.
 
 After an external `git push`, `packagePublishExternalPush` reconciles the
 current Artifacts default-branch HEAD with `entity_sources.published_commit`.
-The RepoSession Durable Object clones that commit, checks that it is a
-fast-forward unless `allow_force` is set, runs `runRepoChecks(...)`, and then
-calls `publishFromExternalRef(...)`.
+The [Artifacts ref helpers](../../../../packages/worker/src/repo/artifacts.ts)
+read the live default branch or an exact named branch from the remote's
+advertised refs; neither read substitutes the saved publish pointer. The
+RepoSession Durable Object clones that commit, checks that it is a fast-forward
+unless `allow_force` is set, runs `runRepoChecks(...)`, and then calls
+`publishFromExternalRef(...)`.
 
 `publishFromExternalRef(...)` owns the post-receive publish transaction:
 
@@ -88,6 +91,28 @@ calls `publishFromExternalRef(...)`.
 
 The same helper is used by the existing repo-session publish path after it has
 pushed the session commit to the source Artifacts repo.
+
+### Protected default branch and merge requests
+
+Push topic branches and open a package merge request to land changes on a
+protected default branch. The
+[Git proxy intercepts package pushes](../../../../packages/worker/src/repo/public-package-git-http.ts)
+and
+[rejects direct updates to a protected default branch](../../../../packages/worker/src/repo/package-push-ref-policy.node.test.ts).
+
+The [merge engine](../../../../packages/worker/src/repo/package-merge-engine.ts)
+checks the request's base and topic commits, stages a candidate on an internal
+ref, and runs the publish flow. If the default branch moves during publishing,
+it can return a `main_moved` result. A request whose candidate already landed
+can
+[resume publishing](../../../../packages/worker/src/repo/package-merge-engine.node.test.ts).
+
+The
+[protected-main migration](../../../../packages/worker/src/repo/protected-main-migration.ts)
+also checks existing Artifacts tokens. It
+[revokes write tokens](../../../../packages/worker/src/repo/artifacts-tokens.ts)
+whose recorded expiry is more than 61 minutes away; dry runs count matching
+tokens without revoking them. The scheduled expired-token sweep is separate.
 
 ### External publish attempts
 
@@ -120,13 +145,14 @@ not incur an Artifacts HEAD lookup on every tick.
 For each pending source, reconcile resolves the Artifacts default-branch HEAD.
 When HEAD matches `published_commit`, it advances `last_external_check_at`
 without any Durable Object work; once the token horizon has passed, that final
-matching check also clears `external_check_until`. A successful explicit or
-reconcile publish clears the pending horizon immediately. A durable publish that
-fails because a newer push or publish won the race reopens the horizon, so the
-next tick publishes the newest HEAD instead of waiting for the daily backstop.
-That race fails the run without retries as a caller error, so it keeps its
-`last_error` and stays off Sentry. Unresolvable or changed HEADs remain pending,
-and the RepoSession publish path is spun up only when HEAD differs.
+matching check clears `external_check_until` if it still matches the horizon the
+scan read. A successful publish leaves the horizon available for another push
+during that window. A durable publish that fails because a newer push or publish
+won the race reopens the horizon, so the next tick publishes the newest HEAD
+instead of waiting for the daily backstop. That race fails the run without
+retries as a caller error, so it keeps its `last_error` and stays off Sentry.
+Unresolvable or changed HEADs remain pending, and the RepoSession publish path
+is spun up only when HEAD differs.
 
 The reconcile loop is idempotent: if another caller publishes the same commit
 first, the publish path returns `already_published`. Check failures and

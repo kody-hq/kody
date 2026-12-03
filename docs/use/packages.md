@@ -649,7 +649,10 @@ Pass 1–50 entries, each with exactly one SQL statement and at most 100 bound
 parameters. The results have the same shape as `sql()` and are returned in
 statement order. If a statement fails or the batch exceeds a storage or result
 limit, the whole batch rolls back. The batch's combined results may not exceed 1
-MiB; statement errors identify the zero-based index.
+MiB; statement errors identify the zero-based index. A batch of only reads on a
+writable handle can still run when the account exceeds its storage-byte
+entitlement; see the
+[SQL batch tests](../../packages/worker/src/storage-runner.workers.test.ts).
 
 Writable `sql()` can accept semicolon-separated statements, but only the last
 statement can have bindings or return rows. Use `sqlBatch()` for all-or-nothing

@@ -537,14 +537,6 @@ function assertImportsStayInPackage(input: {
 }
 
 /**
- * One uploaded target, after its bytes were read back from staging: the
- * hashes and sizes match the sealed document, it stays under the per-target
- * storage cap, and every package-bound runtime call acts as the package
- * itself. Other packages' code and bindings only ever come from Kody's link
- * step (6C), so an upload that binds another package id inlined it or
- * forged it.
- */
-/**
  * The checks the server Wasm bundle plugin runs, again on uploaded bytes: a
  * build made outside Kody cloud is not trusted to have run them. The path
  * must be the content address the plugin emits for these bytes.
@@ -580,6 +572,11 @@ async function assertUploadedWasmModule(input: {
 	return bytes.byteLength
 }
 
+/**
+ * Verify one staged target's sealed hashes and sizes, module limits, allowed
+ * imports, and package-bound runtime calls. Return the linked placeholders
+ * Kody needs to resolve against published artifacts.
+ */
 export async function verifyUploadedTargetModules(input: {
 	uploaded: PublishBuildTargetEntry
 	modules: WorkerLoaderModules

@@ -203,10 +203,12 @@ Workflows queued before Kody recorded enqueue revisions have no
 
 ## External writes and step retries
 
-A workflow step that fails is normally retried from the start. Once a step has
-made an external write, Kody does not retry it, because a retry would send the
-write again (a second post, a second charge). Packages do not need their own
-"did I already post this?" guards for writes that go through Kody.
+A workflow step that fails is normally retried from the start. If Kody has
+recorded an external write for the step, it skips that retry unless the step
+opts in with `safeToRepeat`. See the
+[workflow retry tests](../../packages/worker/src/package-runtime/package-workflows.node.test.ts).
+This is not an exactly-once guarantee: use an idempotency key when the external
+service supports one.
 
 **What is covered.** Every outbound request a workflow step sends through Kody:
 `fetch` from cloud package code, credential clients, and legacy credentialed
@@ -219,16 +221,18 @@ idempotent (upsert by a stable key).
 **What is an external write.** A request with any method other than `GET`,
 `HEAD`, or `OPTIONS` that the service answered with a status other than 429 or
 5xx. Token requests count too. A request that never got an answer, or got 429 or
-5xx, is not counted, so the step keeps its normal retry; the service may still
-have committed that write, so a retry can send it again.
+5xx, is not counted. The service may still have committed that write, so a retry
+can send it again. A failed
+[run-log read](../../packages/worker/src/run-records/service.ts) also leaves the
+normal retry policy in place.
 
 **A step that fails after a write fails once.** The run record shows the error
 prefixed `failed_after_side_effect:`, and its metadata has
 `failed_after_side_effect: true`, `side_effect_count`, and `side_effect_writes`
 (method, origin, status, and time of each write; no path or query, since those
 can carry a token). The workflow shows as errored, the usual run error
-notifications go out, and Kody files an ops alert. The step is not run again. A
-step that fails before any external write keeps the normal retries.
+notifications go out, and Kody attempts to file an ops alert. A step without
+recorded writes keeps the normal retries.
 
 **Opt in for steps that are safe to repeat.** Pass `safeToRepeat: true` when the
 workflow's step can run again from the start, writes included (for example, it

@@ -16,31 +16,13 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 
 /**
- * Heavy published-package artifact rebuilds run in fresh, throwaway
- * `REPO_SESSION` isolates instead of the long-lived publish session Durable
- * Object. One large package (for example morning-briefing) could otherwise
- * push the session isolate (workspace + git state + esbuild-wasm) over the
- * Durable Object memory limit and kill the publish (same class of failure as
- * kody-hq/kody#987 for check phases). Each rebuild chunk gets a brand-new
- * DO id, so:
+ * Run cloud artifact rebuilds and uploaded-build persistence in fresh
+ * `REPO_SESSION` isolates so the publish session does not hold their peak
+ * memory. Rebuild batches bundle targets; upload batches verify and link
+ * already-built modules.
  *
- * - rebuilds never stack their peak memory on top of the session isolate or
- *   each other (esbuild-wasm memory in particular never shrinks once grown),
- * - a package too large for even a single target surfaces as a failed rebuild
- *   with an actionable message instead of an opaque isolate reset, and
- * - the throwaway instances never touch their own Durable Object storage, so
- *   nothing persists for their random ids.
- *
- * Workspace source files are staged once in KV with a short TTL (collected by
- * the session DO) and fetched by each rebuild isolate; the RPC payloads stay
- * small. The orchestrator refreshes that TTL between isolate waves so large
- * packages cannot outlive the initial lease mid-fan-out.
- *
- * Targets are chunked per throwaway isolate (same pattern as check-phase
- * bundle validation) so a multi-export package does not pay one cold
- * esbuild-wasm boot per export. Chunk size stays small so one isolate does
- * not stack toward the memory limit that motivated kody-hq/kody#987;
- * isolate concurrency stays capped so publish cannot stampede DO capacity.
+ * The session stages workspace files in KV and passes the key to each batch.
+ * The orchestrator can refresh the staging TTL between waves.
  */
 
 export const isolatedArtifactRebuildStagingKeyPrefix =

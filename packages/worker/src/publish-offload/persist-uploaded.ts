@@ -294,8 +294,8 @@ function createStepLog(input: {
 /**
  * Publish offload commit, first step, run once on the RepoSession that owns
  * the publish: check the sealed upload against the pushed commit (the file
- * manifest and the target list). It reads no module, so its cost does not
- * grow with the build. The targets are then stored in bounded batches by
+ * manifest and the target list). It reads no module bytes. The targets are
+ * then stored in bounded batches by
  * {@link persistUploadedPublishBuildTargets}.
  */
 export async function verifyUploadedPublishBuild(input: {
@@ -358,9 +358,9 @@ export async function verifyUploadedPublishBuild(input: {
  * modules of `targets` (one bounded batch of the build, see
  * `uploadedBuildPersistChunkSize`), then write them the way a rebuild does
  * (the batched D1 identity rows, then one KV value per target). Each batch
- * runs in its own throwaway isolate, so its memory and CPU are bounded by
- * the batch, not by the package. The build stays sealed: the caller marks it
- * committed and advances `serving_commit` only after every batch is stored.
+ * runs in its own throwaway isolate and has its own dependency caches. The
+ * build stays sealed on successful batches and storage errors; verification
+ * errors reject it. Finalize commits the build after every batch is stored.
  */
 export async function persistUploadedPublishBuildTargets(input: {
 	env: Env
