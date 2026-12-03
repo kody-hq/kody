@@ -204,7 +204,10 @@ test.each(['owner', 'member', 'billing'])(
 		})
 		mocks.loadOrgAppsData.mockResolvedValue({
 			username: 'acme',
-			apps: [{ kodyId: 'team-app', appHref: '/@acme/packages/team-app/open' }],
+			apps: [
+				{ kodyId: 'team-app', appHref: '/@acme/packages/team-app/open' },
+				{ kodyId: 'package-only-app', appHref: null },
+			],
 		})
 		const result = await getOverview(env, 'acme')
 		expect(result.slug).toBe('acme')
@@ -222,7 +225,7 @@ test.each(['owner', 'member', 'billing'])(
 				user: expect.objectContaining({
 					mcpUser: expect.objectContaining({ userId: adaId }),
 				}),
-				limit: 5,
+				limit: 12,
 			}),
 		)
 		expect(mocks.loadOrgRepositoriesData).toHaveBeenCalledWith(

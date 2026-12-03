@@ -312,7 +312,9 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 			slug: input.slug,
 			runHistory,
 			repositories: repositories.packages,
-			apps: apps.apps,
+			apps: apps.apps.flatMap((app) =>
+				app.appHref ? [{ ...app, appHref: app.appHref }] : [],
+			),
 			upcomingJobs,
 			canReadBilling,
 		}
