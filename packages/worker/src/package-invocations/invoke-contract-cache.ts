@@ -191,11 +191,19 @@ export function getCachedSourceRow(input: {
 	return sourceRowCache.get(sourceRowCacheKey(input))
 }
 
-export function cacheSourceRow(source: EntitySourceRow) {
-	sourceRowCache.set(
-		sourceRowCacheKey({ userId: source.user_id, sourceId: source.id }),
-		Promise.resolve(deepFreeze(source)),
-	)
+export function sourceRowCacheVersion() {
+	return sourceRowCache.snapshotVersion()
+}
+
+export function cacheSourceRow(
+	source: EntitySourceRow,
+	version: number,
+	readStartedAt: number,
+) {
+	const key = sourceRowCacheKey({ userId: source.user_id, sourceId: source.id })
+	if (!sourceRowCache.wasWrittenAfter(key, version)) {
+		sourceRowCache.set(key, Promise.resolve(deepFreeze(source)), readStartedAt)
+	}
 }
 
 export async function loadModuleArtifactWithCommitCache(input: {

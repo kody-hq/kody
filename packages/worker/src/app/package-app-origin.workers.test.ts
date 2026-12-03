@@ -47,6 +47,7 @@ import {
 import { createCountingD1 } from '#worker/test-support/counting-d1.ts'
 import { invalidateInvokeContractFreshness } from '#worker/package-invocations/invoke-contract-cache.ts'
 import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocations/module-artifacts.ts'
+import { resolveInternetVisibleApprovedCommit } from '#app/package-app-internet-visible.ts'
 import {
 	approvedCommitCache,
 	invalidateApprovedCommit,
@@ -1947,6 +1948,50 @@ async function publishAdmissionRefreshFixture(
 	])
 	return newCommit
 }
+
+test('an older admission read cannot overwrite an approval cached after it began', async () => {
+	const fixture = await seedAdmissionRefreshFixture()
+	const { db, orgId, publicApp, invalidate, asset, wildcard } = fixture
+	const lookup = await resolveSavedPackageForPackageAppSlug({
+		db,
+		userId: orgId,
+		slug: publicApp.slug,
+	})
+	const mutableEnv = env as unknown as { APP_DB: D1Database }
+	let newerApproval: string | undefined
+	let reads = 0
+	mutableEnv.APP_DB = interceptAdmission(db, async () => {
+		reads++
+		if (reads !== 1) return
+		newerApproval = await publishAdmissionRefreshFixture(fixture)
+		await expect(
+			resolveInternetVisibleApprovedCommit({
+				env: { ...env, APP_DB: db },
+				lookup,
+			}),
+		).resolves.toBe(newerApproval)
+	})
+	try {
+		const response = await workerFetch(wildcard + asset)
+		expect(response.status).toBe(200)
+		expect(reads).toBe(2)
+		await expect(response.json()).resolves.toMatchObject({
+			publishedCommit: newerApproval,
+		})
+		await expect(approvedCommitCache.get(publicApp.id)).resolves.toBe(
+			newerApproval,
+		)
+		const next = await workerFetch(wildcard + asset)
+		expect(next.status).toBe(200)
+		await expect(next.json()).resolves.toMatchObject({
+			publishedCommit: newerApproval,
+		})
+		expect(reads).toBe(2)
+	} finally {
+		mutableEnv.APP_DB = db
+		invalidate()
+	}
+})
 
 test('a cold custom host refreshes an older cached approval for subsequent requests', async () => {
 	const fixture = await seedAdmissionRefreshFixture()

@@ -44,6 +44,8 @@ import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocation
 import {
 	cacheSourceRow,
 	getCachedSourceRow,
+	invokeContractFreshnessTtlMs,
+	sourceRowCacheVersion,
 } from '#worker/package-invocations/invoke-contract-cache.ts'
 import { getCommunityListingByOwnerAndPackage } from '#worker/community/repo.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
@@ -573,12 +575,21 @@ function createPackageAppAdmissionRead(input: {
 	boundPackageId?: string
 }) {
 	let pending:
-		| { revision: number; result: ReturnType<typeof readPackageAppAdmission> }
+		| {
+				revision: number
+				approvalVersion: number
+				sourceVersion: number
+				startedAt: number
+				result: ReturnType<typeof readPackageAppAdmission>
+		  }
 		| undefined
 	let attempts = 0
 	return {
 		boundPackageId: input.boundPackageId,
 		current: () => pending,
+		discard: () => {
+			pending = undefined
+		},
 		read: async () => {
 			for (;;) {
 				const revision = approvedCommitRevision()
@@ -588,6 +599,9 @@ function createPackageAppAdmissionRead(input: {
 					// Attribute the shared D1 miss here; individual phase timings also include any wait on it.
 					pending = {
 						revision,
+						approvalVersion: approvedCommitCache.snapshotVersion(),
+						sourceVersion: sourceRowCacheVersion(),
+						startedAt: Date.now(),
 						result: pushServerTiming(
 							packageAppServerTiming(),
 							'admission',
@@ -1293,15 +1307,34 @@ async function serveInternetVisiblePackageApp(input: {
 						? await readAdmissionForPackage()
 						: null
 				if (revision !== approvedCommitRevision()) continue
-				if (admission.current()) {
+				const read = admission.current()
+				if (read) {
 					if (!current) return { approvedPublishedCommit: null }
 					const commit = current.source ? current.approvedCommit : null
 					const previous = approvedCommitCache.get(savedPackage.id)
-					if (!previous || commit !== (await previous)) {
-						if (revision !== approvedCommitRevision()) continue
-						approvedCommitCache.set(savedPackage.id, Promise.resolve(commit))
+					const sameCommit = previous && commit === (await previous)
+					if (revision !== approvedCommitRevision()) continue
+					if (
+						Date.now() - read.startedAt >= invokeContractFreshnessTtlMs ||
+						(!sameCommit &&
+							approvedCommitCache.wasWrittenAfter(
+								savedPackage.id,
+								read.approvalVersion,
+							))
+					) {
+						admission.discard()
+						continue
 					}
-					if (commit && current?.source) cacheSourceRow(current.source)
+					if (!sameCommit) {
+						approvedCommitCache.set(
+							savedPackage.id,
+							Promise.resolve(commit),
+							read.startedAt,
+						)
+					}
+					if (commit && current.source) {
+						cacheSourceRow(current.source, read.sourceVersion, read.startedAt)
+					}
 					return {
 						approvedPublishedCommit: commit,
 						resolvedManifestSource: current?.source ?? undefined,

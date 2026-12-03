@@ -42,6 +42,7 @@ export const promiseLruCacheInFlightWaitMs = 5_000
 
 type PromiseLruCacheEntry<T> = {
 	expiresAt: number
+	writeVersion: number
 	pending: Promise<T>
 	/** Set once `pending` resolves; hits are served from it, not `pending`. */
 	settled: { value: T } | null
@@ -164,6 +165,7 @@ export const packageArtifactCacheBudget = new RetainedByteBudget(
 
 export class PromiseLruCache<T> {
 	private readonly cache = new Map<string, PromiseLruCacheEntry<T>>()
+	private writeVersion = 0
 
 	constructor(input?: {
 		ttlMs?: number
@@ -239,9 +241,19 @@ export class PromiseLruCache<T> {
 		return settled ? Promise.resolve(settled.value) : null
 	}
 
-	set(key: string, pending: Promise<T>) {
+	snapshotVersion() {
+		return this.writeVersion
+	}
+
+	wasWrittenAfter(key: string, version: number) {
+		const entry = this.getEntry(key)
+		return entry !== null && entry.writeVersion > version
+	}
+
+	set(key: string, pending: Promise<T>, readStartedAt = Date.now()) {
 		const entry: PromiseLruCacheEntry<T> = {
-			expiresAt: Date.now() + this.ttlMs,
+			expiresAt: readStartedAt + this.ttlMs,
+			writeVersion: ++this.writeVersion,
 			pending,
 			settled: null,
 			bytes: 0,
