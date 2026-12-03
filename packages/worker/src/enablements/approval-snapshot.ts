@@ -4,12 +4,18 @@
  * {@link describeApprovalChanges} for what requires a fresh approval.
  */
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import { PackageSecretAccessDeniedError } from '#mcp/secrets/package-access.ts'
 import { isInboundEmailApprovalTopic } from '#universal/credential-contracts.ts'
+import { liveUsableCredentials } from '#worker/credentials/credential-candidates.ts'
 import { loadCredentialMappings } from '#worker/credentials/credential-mappings.ts'
+import { CredentialNeedUndeclaredError } from '#worker/credentials/credential-need-enforcement.ts'
+import { mappedCredentialFitsNeed } from '#worker/credentials/credential-need-fit.ts'
+import { webhookCredentialNeedRefs } from '#worker/credentials/credential-needs.ts'
 import {
 	effectiveMapping,
 	loadPackageMappingScope,
 } from '#worker/credentials/package-credential-mappings.ts'
+import { canResolveMappedWebhookSecret } from '#worker/credentials/webhook-secret-lookup.ts'
 import {
 	listPackageSubscriptions,
 	listPackageWebhooks,
@@ -17,6 +23,11 @@ import {
 import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { getWebhookEndpointByIdForUser } from '#worker/webhooks/repo.ts'
+import {
+	lookupLegacyWebhookSecret,
+	selectWebhookSecretNeedMapping,
+	webhookSecretMappingCredentialId,
+} from '#worker/webhooks/secret-needs.ts'
 import {
 	buildSetEnablementApprovalStatement,
 	readEnablementApprovalJson,
@@ -134,6 +145,7 @@ export async function captureEnablementApproval(input: {
 				packageId: savedPackage.id,
 				personId: String(enablement.enablerUserId),
 				enablementIds: [enablement.id],
+				includeInvalid: webhook,
 			}),
 			webhook
 				? getWebhookEndpointByIdForUser({
@@ -155,23 +167,110 @@ export async function captureEnablementApproval(input: {
 			row.target.target === 'enablement' &&
 			row.target.enablementId === enablement.id,
 	)
-	const credentials: Record<string, string> = {}
-	for (const need of scope.needs) {
-		const trigger = triggerRows.find((row) => row.needKey === need.key) ?? null
-		const effective = effectiveMapping(scope, need, { trigger, createUrl: '' })
-		credentials[need.key] = stableJson({
-			trigger: trigger?.credentialIds ?? null,
-			status: effective.status,
-			ids: effective.credentials.map((credential) => credential.id),
-		})
-	}
-	const declaration = webhook
+	const webhookDeclaration = webhook
 		? listPackageWebhooks(manifest).find(
 				(entry) => entry.name === enablement.triggerName,
 			)
+		: null
+	const declaration = webhook
+		? webhookDeclaration
 		: listPackageSubscriptions(manifest).find(
 				(entry) => entry.topic === enablement.triggerName,
 			)
+	const webhookSecretRefs = webhookDeclaration
+		? webhookCredentialNeedRefs(webhookDeclaration)
+		: []
+	const enablerUsable = new Map(
+		liveUsableCredentials(scope.usable).map((key) => [key.id, key]),
+	)
+	const credentials = Object.fromEntries(
+		await Promise.all(
+			scope.needs.map(async (need) => {
+				const refs = webhookSecretRefs.filter(({ key }) => key === need.key)
+				if (refs.length > 0) {
+					const row = selectWebhookSecretNeedMapping(
+						enablementRows,
+						need.key,
+						enablement.id,
+					)
+					if (!row) {
+						const ids = new Set<string>()
+						if (endpoint) {
+							for (const ref of refs) {
+								const secret = await lookupLegacyWebhookSecret(
+									{ env, endpoint, ref },
+									'presence',
+								).catch((error: unknown) => {
+									if (
+										error instanceof PackageSecretAccessDeniedError ||
+										error instanceof CredentialNeedUndeclaredError
+									)
+										return null
+									throw error
+								})
+								if (secret?.found && secret.credentialId)
+									ids.add(secret.credentialId)
+							}
+						}
+						return [
+							need.key,
+							stableJson({
+								trigger: null,
+								status: ids.size > 0 ? 'ready' : 'unbound',
+								ids: [...ids],
+							}),
+						] as const
+					}
+					const trigger = row.target.target === 'enablement'
+					const id = webhookSecretMappingCredentialId(row)
+					const usable = id ? enablerUsable.get(id) : undefined
+					const ready =
+						id &&
+						(!trigger || (usable && mappedCredentialFitsNeed(usable, need))) &&
+						(await canResolveMappedWebhookSecret({
+							env,
+							orgId,
+							packageId: savedPackage.id,
+							name: need.key,
+							credentialId: id,
+						}))
+					return [
+						need.key,
+						stableJson({
+							trigger: trigger ? row.credentialIds : null,
+							status:
+								!row.invalidIds && row.credentialIds.length === 0
+									? 'none'
+									: ready
+										? 'ready'
+										: 'unusable',
+							ids: row.credentialIds,
+						}),
+					] as const
+				}
+				const trigger =
+					triggerRows.find(
+						(row) => row.needKey === need.key && !row.invalidIds,
+					) ?? null
+				const effective = effectiveMapping(scope, need, {
+					trigger,
+					triggerRef: {
+						kind: enablement.triggerKind,
+						name: enablement.triggerName,
+					},
+					createUrl: '',
+				})
+				return [
+					need.key,
+					stableJson({
+						trigger: trigger?.credentialIds ?? null,
+						status: effective.status,
+						ids: effective.credentials.map((credential) => credential.id),
+					}),
+				] as const
+			}),
+		),
+	)
 	return {
 		v: 1,
 		package: {

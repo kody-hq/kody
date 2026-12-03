@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test, vi, type Mock } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
+import { silenceExpectedConsoleWarns } from '#worker/test-support/console-spies.ts'
 import {
 	decryptWebhookHmacSecret,
 	userWebhookHmacSecretContext,
@@ -702,6 +703,8 @@ test('webhookUrlApply injects the default signing secret when the manifest decla
 	)
 	expect(JSON.stringify(applied)).not.toContain(plaintext)
 })
+
+beforeEach(() => silenceExpectedConsoleWarns(['webhook-secret-name-fallback']))
 
 test('webhookUrlApply uses HMAC copied from legacy secretName at mint, not a live secrets lookup', async () => {
 	const { db, handle, legacyMintHmac, reveal, apply } = await setupOwner({

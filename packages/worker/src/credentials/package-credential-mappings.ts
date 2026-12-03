@@ -7,6 +7,7 @@
  * own `mine` layer and enablements show. Nothing here reads a value.
  */
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import { mapWithConcurrency } from '#worker/concurrency.ts'
 import {
 	hasApprovedOffWebhookEnablement,
 	isNarrowableEmailCatchAll,
@@ -49,6 +50,7 @@ import {
 	type SavedCredentialNeed,
 } from './credential-needs.ts'
 import { buildNeedCreateUrl } from './need-create-url.ts'
+import { canResolveMappedWebhookSecret } from './webhook-secret-lookup.ts'
 
 export type PackageMappingScope = {
 	env: Env
@@ -61,6 +63,7 @@ export type PackageMappingScope = {
 	/** Needs a saved credential fills; secret-provider needs are left out. */
 	needs: Array<SavedCredentialNeed>
 	usable: Array<UsableCredential>
+	webhookSecretCandidates?: ReadonlySet<string>
 	triggers: Array<DeclaredTrigger>
 	rows: Array<CredentialMappingRow>
 	usernames: Map<string, string>
@@ -169,6 +172,24 @@ export async function loadPackageMappingScope(input: {
 			.filter((enablement) => String(enablement.enablerUserId) === actorId)
 			.map((enablement) => enablement.id),
 	)
+	const hasWebhookSecrets = triggers.some(
+		(trigger) => trigger.webhookSecretNeedKeys?.length,
+	)
+	const eligibleIds = hasWebhookSecrets
+		? await mapWithConcurrency(
+				usable.filter((credential) => credential.scope === 'org'),
+				8,
+				async ({ id }) => {
+					const eligible = await canResolveMappedWebhookSecret({
+						env: input.env,
+						orgId: savedPackage.userId,
+						packageId: savedPackage.id,
+						credentialId: id,
+					})
+					return eligible ? id : null
+				},
+			)
+		: []
 	const rows = await loadCredentialMappings({
 		db: input.env.APP_DB,
 		orgId: savedPackage.userId,
@@ -189,10 +210,38 @@ export async function loadPackageMappingScope(input: {
 		canManage: input.canManage,
 		needs,
 		usable,
+		webhookSecretCandidates: new Set(eligibleIds.filter((id) => id !== null)),
 		triggers,
 		rows,
 		usernames,
 	}
+}
+
+function webhookSecretTriggerNames(scope: PackageMappingScope, key: string) {
+	return [
+		...new Set(
+			scope.triggers
+				.filter(
+					(trigger) =>
+						trigger.kind === 'webhook' &&
+						trigger.webhookSecretNeedKeys?.includes(key),
+				)
+				.map((trigger) => trigger.name),
+		),
+	]
+}
+
+export function isWebhookSecretMapping(
+	scope: PackageMappingScope,
+	key: string,
+	target: 'org' | 'mine' | 'enablement',
+	trigger?: Pick<DeclaredTrigger, 'kind' | 'name'> | null,
+) {
+	if (target === 'mine') return false
+	const names = webhookSecretTriggerNames(scope, key)
+	return target === 'org'
+		? names.length > 0
+		: trigger?.kind === 'webhook' && names.includes(trigger.name)
 }
 
 export function toCredentialRef(credential: UsableCredential): CredentialRef {
@@ -269,14 +318,30 @@ export function refsForIds(
 function storedView(
 	scope: PackageMappingScope,
 	row: CredentialMappingRow | null,
+	trigger?: Pick<DeclaredTrigger, 'kind' | 'name'>,
 ): StoredCredentialMapping | null {
 	if (!row) return null
-	const usableIds = new Set(scope.usable.map((credential) => credential.id))
+	const usableIds = new Set(
+		scope.usable
+			.filter(
+				({ id }) =>
+					!isWebhookSecretMapping(
+						scope,
+						row.needKey,
+						row.target.target,
+						trigger,
+					) || scope.webhookSecretCandidates?.has(id),
+			)
+			.map(({ id }) => id),
+	)
 	const username = row.updatedByUserId
 		? scope.usernames.get(row.updatedByUserId)
 		: undefined
 	return {
-		credentials: refsForIds(scope, row.credentialIds),
+		credentials: refsForIds(
+			scope,
+			row.credentialIds.filter((id) => usableIds.has(id)),
+		),
 		unusableIds: row.credentialIds.filter((id) => !usableIds.has(id)),
 		updatedAt: row.updatedAt,
 		updatedBy: username ? { username } : null,
@@ -286,18 +351,30 @@ function storedView(
 export function effectiveMapping(
 	scope: PackageMappingScope,
 	need: SavedCredentialNeed,
-	input: { trigger: CredentialMappingRow | null; createUrl: string },
+	input: {
+		trigger: CredentialMappingRow | null
+		triggerRef?: Pick<DeclaredTrigger, 'kind' | 'name'>
+		createUrl: string
+	},
 ): EffectiveCredentialMapping {
 	const layer = (target: CredentialMappingRowTarget) =>
 		findStoredRow(scope, need.key, target)?.credentialIds ?? null
+	const usable = scope.usable
 	const stored = resolveStoredMapping({
 		trigger: input.trigger?.credentialIds ?? null,
 		mine: layer({ target: 'mine', personId: scope.actorId }),
 		org: layer({ target: 'org' }),
-		usable: scope.usable,
-		accepts: (credential) =>
+		usable,
+		accepts: (credential, source) =>
 			needAcceptsKind(need.kind, credential.kind) &&
-			needAcceptsProvider(need.provider, credential.provider),
+			needAcceptsProvider(need.provider, credential.provider) &&
+			(!isWebhookSecretMapping(
+				scope,
+				need.key,
+				source === 'trigger' ? 'enablement' : source,
+				input.triggerRef,
+			) ||
+				scope.webhookSecretCandidates?.has(credential.id) === true),
 	})
 	const notReady = (
 		status: Exclude<EffectiveCredentialMapping['status'], 'ready'>,
@@ -339,8 +416,8 @@ export function effectiveMapping(
 	const resolution = resolveNeedCandidates(
 		need,
 		need.supplier === 'publisher'
-			? scope.usable.filter((credential) => credential.scope === 'org')
-			: scope.usable,
+			? usable.filter((credential) => credential.scope === 'org')
+			: usable,
 	)
 	if (resolution.autoPick) {
 		return {
@@ -434,6 +511,15 @@ export async function buildPackageCredentialsView(
 	const createUrlFor = (key: string) => createUrls.get(key)!
 	const incomplete: Array<PackageCredentialsIncomplete> = []
 	const needs = scope.needs.map((need): PackageCredentialNeedView => {
+		const triggerNames = webhookSecretTriggerNames(scope, need.key)
+		const options = scope.usable
+			.filter(
+				(credential) =>
+					(need.supplier !== 'publisher' || credential.scope === 'org') &&
+					needAcceptsKind(need.kind, credential.kind) &&
+					needAcceptsProvider(need.provider, credential.provider),
+			)
+			.map(toCredentialRef)
 		const effective = effectiveMapping(scope, need, {
 			trigger: null,
 			createUrl: createUrlFor(need.key),
@@ -471,14 +557,17 @@ export async function buildPackageCredentialsView(
 				),
 			},
 			effective,
-			options: scope.usable
-				.filter(
-					(credential) =>
-						(need.supplier !== 'publisher' || credential.scope === 'org') &&
-						needAcceptsKind(need.kind, credential.kind) &&
-						needAcceptsProvider(need.provider, credential.provider),
-				)
-				.map(toCredentialRef),
+			options,
+			...(triggerNames.length
+				? {
+						webhookSecretOptions: {
+							triggerNames,
+							credentials: options.filter(({ id }) =>
+								scope.webhookSecretCandidates?.has(id),
+							),
+						},
+					}
+				: {}),
 			createUrl: createUrlFor(need.key),
 		}
 	})
@@ -529,6 +618,7 @@ export async function buildPackageCredentialsView(
 									: null
 								const effective = effectiveMapping(scope, need, {
 									trigger: override,
+									triggerRef: ref,
 									createUrl: createUrlFor(need.key),
 								})
 								if (
@@ -550,7 +640,7 @@ export async function buildPackageCredentialsView(
 								}
 								return {
 									needKey: need.key,
-									override: storedView(scope, override),
+									override: storedView(scope, override, ref),
 									effective,
 								}
 							})

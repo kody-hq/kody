@@ -43,6 +43,7 @@ const inputSchema = z.object({
 const outputSchema = z.object({
 	since: z.string(),
 	endpointsScanned: z.number().int().nonnegative(),
+	secretNeedOwners: z.number().int().nonnegative(),
 	ownersFailed: z
 		.array(z.string())
 		.describe('Owners whose RunLog could not be read.'),
@@ -76,6 +77,14 @@ const outputSchema = z.object({
 					secretName: z.string().nullable(),
 				})
 				.nullable(),
+			secretNeedMapped: z.boolean().nullable(),
+			secretNeeds: z.array(
+				z.object({
+					source: z.enum(['verification', 'prove']),
+					key: z.string(),
+					mapped: z.boolean(),
+				}),
+			),
 			delivered: z
 				.number()
 				.int()

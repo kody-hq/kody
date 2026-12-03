@@ -118,6 +118,55 @@ export function ownCredentialNeeds(
 		.sort((left, right) => left.key.localeCompare(right.key))
 }
 
+export function webhookCredentialNeedRefs(webhook: {
+	verification?: { type: string; secretName?: string } | null
+	challenge?: { prove?: { kind: string; secretName?: string } } | null
+}) {
+	const verification = webhook.verification
+	const prove = webhook.challenge?.prove
+	const refs: Array<{ source: 'verification' | 'prove'; key: string }> = []
+	if (
+		verification?.type === 'hmac-sha256' ||
+		verification?.type === 'hmac-sha1'
+	) {
+		const key = verification.secretName?.trim()
+		if (key) refs.push({ source: 'verification', key })
+	}
+	const key = prove?.secretName?.trim()
+	if (key) refs.push({ source: 'prove', key })
+	return refs
+}
+
+export function implicitWebhookCredentialNeeds(
+	manifest: AuthoredPackageJson,
+): Array<CredentialNeed> {
+	const needs = new Map<string, CredentialNeed>()
+	for (const webhook of manifest.kody.webhooks ?? []) {
+		for (const { key } of webhookCredentialNeedRefs(webhook)) {
+			if (Object.hasOwn(manifest.kody.credentials ?? {}, key) || needs.has(key))
+				continue
+			needs.set(key, {
+				key,
+				kind: 'secret',
+				provider: key,
+				description: 'Key for webhook verification or subscription challenges.',
+				multiple: false,
+			})
+		}
+	}
+	return [...needs.values()]
+}
+
+export function ownManifestCredentialNeeds(
+	manifest: AuthoredPackageJson,
+	options: { supplierSemanticsEnabled?: boolean } = {},
+) {
+	return [
+		...ownCredentialNeeds(manifest.kody.credentials, options),
+		...implicitWebhookCredentialNeeds(manifest),
+	].sort((left, right) => left.key.localeCompare(right.key))
+}
+
 function describeNeedKind(kind: PackageCredentialSlotKind | undefined): string {
 	return kind ?? 'any fetch-capable kind'
 }

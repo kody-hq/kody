@@ -25,7 +25,8 @@ import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { isPackageCredentialSuppliersEnabled } from './credential-suppliers-flag.ts'
 import {
 	mergeCredentialNeeds,
-	ownCredentialNeeds,
+	implicitWebhookCredentialNeeds,
+	ownManifestCredentialNeeds,
 	readStoredCredentialNeeds,
 	type CredentialNeed,
 	type DependencyCredentialNeeds,
@@ -127,20 +128,35 @@ export async function loadPublishedCredentialNeeds(input: {
 				}),
 				{ supplierSemanticsEnabled },
 			)
-	if (stored) return stored
 	const { manifest } = await loadPublishedEntityManifest({
 		env: input.env,
 		userId: input.userId,
 		sourceId: source.id,
 		source,
+	}).catch((error: unknown) => {
+		if (stored) return { manifest: null }
+		throw error
 	})
+	if (stored) {
+		if (!manifest) return stored
+		const byKey = new Map(stored.map((need) => [need.key, need]))
+		for (const need of implicitWebhookCredentialNeeds(manifest)) {
+			if (!byKey.has(need.key) || byKey.get(need.key)?.from)
+				byKey.set(need.key, need)
+		}
+		return [...byKey.values()].sort((left, right) =>
+			left.key.localeCompare(right.key),
+		)
+	}
+	if (!manifest)
+		throw new Error('Published credential needs manifest is unavailable.')
 	const snapshot = await readPublishedSourceSnapshot({
 		env: input.env,
 		sourceId: source.id,
 		publishedCommit: source.published_commit,
 	})
 	if (!snapshot) {
-		return ownCredentialNeeds(manifest.kody.credentials, {
+		return ownManifestCredentialNeeds(manifest, {
 			supplierSemanticsEnabled,
 		})
 	}
@@ -248,7 +264,7 @@ export async function computeCredentialNeedsClosure(input: {
 			request: input.request,
 		}))
 	const merged = mergeCredentialNeeds({
-		own: ownCredentialNeeds(input.manifest.kody.credentials, {
+		own: ownManifestCredentialNeeds(input.manifest, {
 			supplierSemanticsEnabled,
 		}),
 		dependencies: await loadDependencyCredentialNeeds({

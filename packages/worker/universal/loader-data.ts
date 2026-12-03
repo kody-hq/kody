@@ -1939,6 +1939,7 @@ type PackageWebhookVerification =
 			encoding: 'hex' | 'base64'
 			prefix?: string
 			signedPayload?: WebhookSignedPayload
+			formFields?: 'received' | 'dedupe'
 			profile?: 'standard-webhooks'
 	  }
 	| { type: 'url-secret' }

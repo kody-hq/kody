@@ -300,6 +300,7 @@ export const webhookSecretResolver: CredentialResolver<'webhook-secret'> = {
 			name: credential.name,
 			credentialId: credential.credentialId,
 			storageContext,
+			allowSigning: credential.mapped,
 		})
 		const found = lookup.found
 		return {
@@ -312,14 +313,17 @@ export const webhookSecretResolver: CredentialResolver<'webhook-secret'> = {
 					userId: input.orgId,
 					storageContext,
 					authorityPackageId: packageId,
-					secretName: credential.name,
+					secretName: lookup.storedName ?? credential.name,
 					resolved: found,
 				})
 			},
-			apply: lookup.readValue,
+			apply:
+				credential.access === 'presence'
+					? async () => ({ ...found, value: null })
+					: lookup.readValue,
 		}
 	},
-	isFound: isFoundSecret,
+	isFound: (secret) => secret.found,
 }
 
 export const packageSecretMountResolver: CredentialResolver<'package-secret-mount'> =

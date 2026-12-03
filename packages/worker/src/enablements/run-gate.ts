@@ -230,19 +230,16 @@ type AccessCheck =
 	| { ok: true; run: EnablementRun; access: EffectivePermissions }
 	| { ok: false; pause: EnablementPauseInput | null }
 
-async function checkEnablerAccess(input: {
-	env: Env
-	enablement: EnablementRecord
-	packageResource: OrgResource
-}): Promise<AccessCheck> {
-	const { enablement } = input
-	const db = input.env.APP_DB
+export async function loadEnablementRunIdentity(
+	db: D1Database,
+	enablement: EnablementRecord,
+) {
 	const enabler = await loadLiveEnabler(db, enablement.enablerUserId)
 	const binding = enabler
 		? await loadOrgBindingForOrg(db, enablement.enablerUserId, enablement.orgId)
 		: null
 	if (!enabler || !binding) {
-		return { ok: false, pause: { reason: 'org_access' } }
+		return null
 	}
 	const run: EnablementRun = {
 		id: enablement.id,
@@ -263,6 +260,19 @@ async function checkEnablerAccess(input: {
 		},
 		orgBinding: binding,
 	})
+	return { request, run }
+}
+
+async function checkEnablerAccess(input: {
+	env: Env
+	enablement: EnablementRecord
+	packageResource: OrgResource
+}): Promise<AccessCheck> {
+	const { enablement } = input
+	const db = input.env.APP_DB
+	const identity = await loadEnablementRunIdentity(db, enablement)
+	if (!identity) return { ok: false, pause: { reason: 'org_access' } }
+	const { request, run } = identity
 	// A profile chain never comes back once revoked or expired, so a
 	// profile pause never lifts here: an active credential must turn it on.
 	if (enablement.pause?.reason === 'profile_inactive') {
