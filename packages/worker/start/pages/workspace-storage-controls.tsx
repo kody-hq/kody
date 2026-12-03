@@ -8,7 +8,7 @@ import { Tooltip } from '../components/tooltip.tsx'
 
 const storageTooltipId = 'workspace-storage-usage-tooltip'
 
-export function formatStorageMebibytes(bytes: number) {
+function formatStorageMebibytes(bytes: number) {
 	const mebibytes = bytes / (1024 * 1024)
 	return mebibytes > 0 && mebibytes < 0.01
 		? '<0.01'
