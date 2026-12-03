@@ -763,6 +763,79 @@ function appManifestFiles(extra: Record<string, string>) {
 	}
 }
 
+function bundledServerFiles(source: string) {
+	return appManifestFiles({
+		'src/server.ts': `${source}\nexport default { fetch() { return new Response("ok") } }`,
+		'src/client.ts': 'export {}',
+	})
+}
+
+test.each(["'return this'", '"return this"'])(
+	'server eval gate allows the bundled global lookup with %s',
+	async (body) => {
+		const result = await scanCredentialStamp(
+			bundledServerFiles(
+				`var root = freeGlobal || freeSelf || Function(${body})();`,
+			),
+		)
+		expect(result.failures).toEqual([])
+	},
+)
+
+test('server eval gate still rejects the bundled lazy route loader alongside the global lookup', async () => {
+	const result = await scanCredentialStamp(
+		bundledServerFiles(
+			`var root = freeGlobal || freeSelf || Function('return this')();
+async function loadRouteModule(route) { return await import(route.module) }`,
+		),
+	)
+	expect(result.failures).toEqual([
+		{
+			code: 'server_eval',
+			path: 'src/server.ts',
+			message: expect.stringContaining('non-literal specifier'),
+		},
+	])
+})
+
+test.each([
+	'Function("return 1")()',
+	'Function("return this ")()',
+	'Function(`return this`)()',
+	'Function(s)()',
+	'Function("return this")',
+	'const f = Function("return this"); f()',
+	'new Function("return this")()',
+	'new Function("a", "return this")()',
+	'Function("a", "return this")()',
+	'Function("return this")(1)',
+	'globalThis.Function("return this")()',
+	'(Function)("return this")()',
+	'(Function("return this"))()',
+	'Function(("return this"))()',
+	'Function("return this")?.()',
+	'Function?.("return this")()',
+	'Function<unknown>("return this")()',
+	'Function("return this")<unknown>()',
+	'(Function("return this") as () => unknown)()',
+	'eval("this")',
+	'Function("return this")(); eval("1")',
+])('server eval gate still rejects %s', async (source) => {
+	const result = await scanCredentialStamp(bundledServerFiles(source))
+	expect(result.failures).toEqual([
+		expect.objectContaining({ code: 'server_eval', path: 'src/server.ts' }),
+	])
+})
+
+test('unparseable server source cannot use the global lookup exception', async () => {
+	const result = await scanCredentialStamp(
+		bundledServerFiles('const = ; Function("return this")()'),
+	)
+	expect(result.failures).toEqual([
+		expect.objectContaining({ code: 'server_eval', path: 'src/server.ts' }),
+	])
+})
+
 test('server eval / new Function / non-literal import fail; UI client entry is exempt', async () => {
 	const serverEval = await scanCredentialStamp(
 		appManifestFiles({
