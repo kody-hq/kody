@@ -30,10 +30,16 @@ const snapshotKey = (commit: string) =>
 function fixture(
 	input: {
 		files?: Record<string, string>
+		sourceRoot?: string
 		commits?: string[]
 		previous?: Record<
 			string,
-			{ files: Record<string, string>; immutable?: boolean }
+			{
+				files: Record<string, string>
+				immutable?: boolean
+				sourceRoot?: string
+				legacySourceRelative?: boolean
+			}
 		>
 	} = {},
 ) {
@@ -49,14 +55,22 @@ function fixture(
 		if (!commit) return null
 		const old = input.previous?.[commit]
 		if (!old) return null
+		const manifestPath = old.sourceRoot
+			? `${old.sourceRoot}/package.json`
+			: 'package.json'
 		return {
 			version: 1,
 			sourceId: 'source',
 			entityId: 'package',
 			entityKind: 'package',
 			publishedCommit: commit,
-			manifestPath: 'package.json',
-			files: { ...old.files, 'package.json': manifestContent(old.immutable) },
+			manifestPath,
+			sourceRoot: old.sourceRoot ?? '/',
+			files: {
+				...old.files,
+				[old.legacySourceRelative ? 'package.json' : manifestPath]:
+					manifestContent(old.immutable),
+			},
 		}
 	})
 	const putSnapshot = vi.fn()
@@ -91,8 +105,10 @@ function fixture(
 					kodyId: 'assets',
 					sourceId: 'source',
 					publishedCommit: 'current',
-					manifestPath: 'package.json',
-					sourceRoot: '/',
+					manifestPath: input.sourceRoot
+						? `${input.sourceRoot}/package.json`
+						: 'package.json',
+					sourceRoot: input.sourceRoot ?? '/',
 				},
 				loadSourceFiles,
 				publicHistoryOnly: publicImmutableAssets,
@@ -198,6 +214,44 @@ test('retained private chunks are served without reconstructing purged historica
 	expect(getSnapshot).toHaveBeenCalledWith(snapshotKey('purged'), 'json')
 	expect(artifactsFetch).not.toHaveBeenCalled()
 	expect(putSnapshot).not.toHaveBeenCalled()
+})
+
+test('current and historical assets use their own package root, not a repo-root sibling', async () => {
+	const { serve } = fixture({
+		sourceRoot: 'apps/current',
+		files: {
+			'apps/current/public/chunks/current.js': 'current bytes',
+			'public/chunks/old.js': 'wrong current bytes',
+		},
+		commits: ['previous', 'legacy'],
+		previous: {
+			previous: {
+				sourceRoot: 'apps/previous',
+				files: {
+					'apps/previous/public/chunks/old.js': 'historical bytes',
+					'public/chunks/old.js': 'wrong historical bytes',
+					'public/chunks/sibling.js': 'not a package asset',
+				},
+			},
+			legacy: {
+				sourceRoot: 'apps/legacy',
+				legacySourceRelative: true,
+				files: { 'public/chunks/legacy.js': 'legacy bytes' },
+			},
+		},
+	})
+	await expect((await serve('chunks/current.js')).text()).resolves.toBe(
+		'current bytes',
+	)
+	await expect((await serve('chunks/old.js')).text()).resolves.toBe(
+		'historical bytes',
+	)
+	await expect((await serve('chunks/legacy.js')).text()).resolves.toBe(
+		'legacy bytes',
+	)
+	const missing = await serve('chunks/sibling.js')
+	expect(missing.status).toBe(404)
+	expect(missing.headers.get('Cache-Control')).toBe('no-store')
 })
 
 test('edge stores and reuses only public immutable GETs and keys by the full URL', async () => {

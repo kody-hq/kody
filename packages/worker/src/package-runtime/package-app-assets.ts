@@ -11,6 +11,7 @@ import {
 } from '#worker/package-registry/published-package-cache.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import { repoRelativeSourceFiles } from '#worker/repo/published-source-files.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import { buildKodyAppClientBundle } from './module-graph-client-bundle.ts'
 import { markPublicImmutablePackageAppAsset } from './package-app-cache-headers.ts'
@@ -369,7 +370,14 @@ async function findPreviouslyServedAsset(input: {
 			snapshot.entityId !== input.packageId
 		)
 			continue
-		const content = snapshot.files[snapshot.manifestPath]
+		const files = repoRelativeSourceFiles({
+			source: {
+				manifest_path: snapshot.manifestPath,
+				source_root: snapshot.sourceRoot,
+			},
+			files: snapshot.files,
+		})
+		const content = files[snapshot.manifestPath]
 		if (!content) continue
 		const assets = getPackageAppAssetsDeclaration(
 			parseAuthoredPackageJson({
@@ -386,9 +394,10 @@ async function findPreviouslyServedAsset(input: {
 		const path = resolvePackageAppAssetSourcePath({
 			assetsDirectory: assets.directory,
 			relativePath: input.relativePath,
+			sourceRoot: snapshot.sourceRoot,
 		})
 		if (!path) continue
-		const bytes = snapshot.files[path]
+		const bytes = files[path]
 		if (bytes != null) return { path, content: bytes, commit }
 	}
 	return null
@@ -493,6 +502,7 @@ export async function servePackageAppAssetRequest(input: {
 	const sourcePath = resolvePackageAppAssetSourcePath({
 		assetsDirectory: assets.directory,
 		relativePath: input.relativePath,
+		sourceRoot: input.savedPackage.sourceRoot,
 	})
 	if (!sourcePath) return assetNotFound()
 	const publishedCommit = input.savedPackage.publishedCommit
