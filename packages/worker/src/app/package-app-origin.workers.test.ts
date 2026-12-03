@@ -1549,9 +1549,8 @@ test('anonymous serving overlaps breaker and template reads with the manifest bu
 	const manifestKey = buildPublishedSourceManifestSnapshotKvKey(identity)
 	const templateKey = buildPackageAppWorkerTemplateKvKey(identity)
 	const breakerKey = `package-app-usage-breaker:v1:${orgId}:-`
-	const manifestStarted = Promise.withResolvers<void>()
-	const manifestMayResolve = Promise.withResolvers<void>()
 	const reads: Array<string> = []
+	let readsBeforeManifestResolved: Array<string> | undefined
 	const loader = { get: vi.fn(), load: vi.fn() }
 	const now = Date.now()
 	const mutableEnv = env as unknown as {
@@ -1563,8 +1562,9 @@ test('anonymous serving overlaps breaker and template reads with the manifest bu
 		async get(key: string, type: 'json') {
 			reads.push(key)
 			if (key === manifestKey) {
-				manifestStarted.resolve()
-				await manifestMayResolve.promise
+				const manifest = await realKv.get(key, type)
+				readsBeforeManifestResolved = reads.slice()
+				return manifest
 			}
 			if (key === templateKey) throw new Error('Unused template read failed')
 			if (key === breakerKey) {
@@ -1587,26 +1587,15 @@ test('anonymous serving overlaps breaker and template reads with the manifest bu
 			return await realKv.get(key, type)
 		},
 	}
-	const pending = workerFetch(
-		`https://${publicApp.slug}--${orgSlug}.packages.isolated.test/`,
-		{
-			headers: { Accept: 'application/json' },
-		},
-	)
 	try {
-		await Promise.race([
-			manifestStarted.promise,
-			pending.then(async (response) => {
-				throw new Error(
-					`Request finished before manifest read: ${response.status} (reads: ${reads.join(', ')})`,
-				)
-			}),
-		])
-		expect(reads).toEqual(
+		const response = await workerFetch(
+			`https://${publicApp.slug}--${orgSlug}.packages.isolated.test/`,
+			{ headers: { Accept: 'application/json' } },
+		)
+		await response.body?.cancel()
+		expect(readsBeforeManifestResolved).toEqual(
 			expect.arrayContaining([breakerKey, templateKey, manifestKey]),
 		)
-		manifestMayResolve.resolve()
-		const response = await pending
 		expect(response.status).toBe(429)
 		expect(response.headers.get('Server-Timing')).toMatch(/\busageGate;dur=/)
 		expect(response.headers.get('Server-Timing')).not.toMatch(
@@ -1616,8 +1605,6 @@ test('anonymous serving overlaps breaker and template reads with the manifest bu
 		expect(loader.get).not.toHaveBeenCalled()
 		expect(loader.load).not.toHaveBeenCalled()
 	} finally {
-		manifestMayResolve.resolve()
-		await pending.catch(() => {}) // The test already observed the request error.
 		mutableEnv.BUNDLE_ARTIFACTS_KV = realKv
 		mutableEnv.APP_LOADER = realLoader
 		resetIsolateState()
