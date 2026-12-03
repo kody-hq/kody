@@ -250,16 +250,18 @@ async function overviewContext(slug: string) {
 	return { ...input, slug: input.binding.org.slug ?? slug }
 }
 
-/** Overview data awaited by the route loader: repositories, upcoming jobs, and run history. */
+/** Overview data awaited by the route loader: repositories, apps, upcoming jobs, and run history. */
 export const loadOrgOverview = createServerFn({ method: 'GET' })
 	.validator(slugInput)
 	.handler(async ({ data }) => {
 		const input = await overviewContext(data.slug)
 		const [
 			{ loadOrgRepositoriesData },
+			{ loadOrgAppsData },
 			{
 				loadOverviewRunHistory,
 				loadOverviewUpcomingJobs,
+				overviewAppsLimit,
 				overviewRepositoriesLimit,
 			},
 			{ canReadOrgRunHistory },
@@ -267,13 +269,14 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 			{ recordServerTiming },
 		] = await Promise.all([
 			import('../../src/app/org-repositories-data.ts'),
+			import('../../src/app/org-apps-data.ts'),
 			import('../../src/app/workspace-overview-data.ts'),
 			import('#app/run-history-access.ts'),
 			import('../../src/app/handlers/org-usage.ts'),
 			import('../../src/request-context.ts'),
 		])
 		const orgId = input.user.request.org.id
-		const [repositories, upcomingJobs, runHistory, canReadBilling] =
+		const [repositories, apps, upcomingJobs, runHistory, canReadBilling] =
 			await recordServerTiming(
 				'page',
 				() =>
@@ -283,6 +286,7 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 							query: '',
 							limit: overviewRepositoriesLimit,
 						}),
+						loadOrgAppsData({ ...input, limit: overviewAppsLimit }),
 						loadOverviewUpcomingJobs({ env: input.env, userId: orgId }),
 						// Run history reads only after the org-wide job:read check passes.
 						canReadOrgRunHistory({
@@ -308,6 +312,7 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 			slug: input.slug,
 			runHistory,
 			repositories: repositories.packages,
+			apps: apps.apps,
 			upcomingJobs,
 			canReadBilling,
 		}
@@ -384,39 +389,10 @@ export const loadOrgApps = createServerFn({ method: 'GET' })
 	.validator(slugInput)
 	.handler(async ({ data }) => {
 		const input = await orgContext(data.slug, 'apps')
-		const [
-			{ orgSectionDenial },
-			{ loadOrgRepositoriesData },
-			{ resolvePackageAppLinks },
-			{ mapWithConcurrency },
-		] = await Promise.all([
+		const [{ orgSectionDenial }, { loadOrgAppsData }] = await Promise.all([
 			import('../../src/app/org-request-binding.ts'),
-			import('../../src/app/org-repositories-data.ts'),
-			import('../../src/app/package-repo-actions.ts'),
-			import('../../src/concurrency.ts'),
+			import('../../src/app/org-apps-data.ts'),
 		])
 		if (orgSectionDenial(input.binding, 'apps')) throw notFound()
-		const payload = await loadOrgRepositoriesData({
-			...input,
-			query: '',
-			includeAppGrants: true,
-		})
-		const username = payload.profile.username
-		const apps = await mapWithConcurrency(
-			payload.packages.filter((pkg) => pkg.hasApp),
-			6,
-			async (pkg) => {
-				const links = await resolvePackageAppLinks({
-					env: input.env,
-					username,
-					kodyId: pkg.kodyId,
-					viewer: input.user.mcpUser,
-					ownerUserId: input.binding.org.id,
-					hasPackage: true,
-					hasApp: true,
-				})
-				return { ...pkg, appHref: links?.packageAppHref ?? null }
-			},
-		)
-		return { username, apps }
+		return loadOrgAppsData(input)
 	})

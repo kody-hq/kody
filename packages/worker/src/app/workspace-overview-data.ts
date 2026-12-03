@@ -31,6 +31,7 @@ import {
 export const overviewUpcomingJobsLimit = 4
 export const overviewRecentRunsLimit = 6
 export const overviewRepositoriesLimit = 5
+export const overviewAppsLimit = overviewRepositoriesLimit
 
 export type OverviewUpcomingJob = Pick<
 	AccountJobListItem,

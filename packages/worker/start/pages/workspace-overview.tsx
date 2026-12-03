@@ -12,6 +12,9 @@ import type {
 import type { PublicProfilePackageItem } from '#universal/community-public-types.ts'
 import { AccountManagementShell } from './account-management-components.tsx'
 import { SiteLink } from '../components/site-link.tsx'
+import { Button } from '../components/button.tsx'
+import { IdentityIconMark } from '../components/identity-icon-mark.tsx'
+import { routes } from '#universal/routes.ts'
 import { RunHistoryAccessNotice } from '../components/run-history-access-notice.tsx'
 import { formatTimestamp } from '../components/local-timestamp.tsx'
 import { renderIcon } from '../components/icon.tsx'
@@ -34,6 +37,8 @@ type OverviewData = {
 	runHistory: OverviewRunHistory | null
 	slug: string
 	repositories: Array<PublicProfilePackageItem>
+	/** Most recently updated apps; `appHref` is null when the viewer cannot run one. */
+	apps: Array<PublicProfilePackageItem & { appHref: string | null }>
 	upcomingJobs: Array<OverviewUpcomingJob>
 	canReadBilling: boolean
 }
@@ -182,6 +187,70 @@ export function WorkspaceOverview({
 									<p>No repositories yet.</p>
 									<SiteLink href={`${base}/agents`}>
 										Connect an agent to start building
+									</SiteLink>
+								</div>
+							)}
+						</section>
+						<section css={panelCss} aria-labelledby="recent-apps">
+							<div css={panelHeaderCss}>
+								<h2 id="recent-apps" css={headingCss}>
+									{renderIcon('apps')} Recent apps
+								</h2>
+								<SiteLink href={`${base}/apps`} css={moreCss}>
+									View all
+								</SiteLink>
+							</div>
+							{data.apps.length ? (
+								<ul css={listCss} data-testid="overview-recent-apps">
+									{data.apps.map((app) => (
+										<li key={app.kodyId} css={appRowCss}>
+											<IdentityIconMark
+												name={app.name}
+												iconUrl={app.iconUrl}
+												size="card"
+											/>
+											<span css={copyCss}>
+												<strong css={nameCss} title={app.name}>
+													{app.name}
+												</strong>
+												<span css={mutedCss}>
+													Updated {formatTimestamp(app.updatedAt)}
+												</span>
+											</span>
+											<span css={appActionsCss}>
+												{app.appHref ? (
+													<Button
+														href={app.appHref}
+														variant="secondary"
+														size="xs"
+														reloadDocument
+														aria-label={`Open app ${app.name}`}
+													>
+														Open app
+													</Button>
+												) : null}
+												{app.canOpenDetail !== false ? (
+													<Button
+														href={routes.communityPackage.href({
+															username: data.slug,
+															kodyId: app.kodyId,
+														})}
+														variant="ghost"
+														size="xs"
+														aria-label={`Package ${app.name}`}
+													>
+														Package
+													</Button>
+												) : null}
+											</span>
+										</li>
+									))}
+								</ul>
+							) : (
+								<div css={emptyCss}>
+									<p>No apps yet.</p>
+									<SiteLink href={`${base}/apps`}>
+										Ask your agent to build one
 									</SiteLink>
 								</div>
 							)}
@@ -356,6 +425,19 @@ const rowCss: CSSObject = {
 	color: colors.text,
 	textDecoration: 'none',
 	'&:hover': { background: colors.primarySoftest },
+}
+const appRowCss: CSSObject = {
+	display: 'flex',
+	flexWrap: 'wrap',
+	gap: spacing.md,
+	alignItems: 'center',
+	padding: `${spacing.md} ${spacing.lg}`,
+}
+const appActionsCss: CSSObject = {
+	display: 'flex',
+	gap: spacing.xs,
+	flexShrink: 0,
+	marginInlineStart: 'auto',
 }
 const copyCss: CSSObject = {
 	display: 'grid',
