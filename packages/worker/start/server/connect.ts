@@ -144,9 +144,20 @@ export const resolveLegacyConnectSecrets = createServerFn({ method: 'GET' })
 	.handler(async ({ data }) => {
 		const search = new URLSearchParams(data.search)
 		search.delete('org')
-		const query = search.toString()
-		const target = (orgSlug: string, disposition: string) => {
+		const target = (
+			orgSlug: string,
+			disposition: string,
+			names?: ReadonlyArray<string>,
+		) => {
 			console.info('legacy_connect_secrets_hit', { disposition })
+			// Bulk approval refuses the whole request if one name lacks Write.
+			if (names) {
+				search.delete('name')
+				search.delete('names')
+				if (names.length === 1) search.set('name', names[0]!)
+				else search.set('names', names.join(','))
+			}
+			const query = search.toString()
 			return redirect({
 				href: `${routes.orgConnectSecrets.href({ orgSlug })}${query ? `?${query}` : ''}`,
 				statusCode: 302,
@@ -175,7 +186,8 @@ export const resolveLegacyConnectSecrets = createServerFn({ method: 'GET' })
 				data.approval.names.flatMap((value) => value.split(',')),
 			),
 		})
-		if (owners.length === 1) throw target(owners[0]!.slug, 'owner_org')
+		if (owners.length === 1)
+			throw target(owners[0]!.slug, 'owner_org', owners[0]!.names)
 		if (owners.length === 0) throw target(currentOrgSlug, 'current_org')
 		console.info('legacy_connect_secrets_hit', { disposition: 'chooser' })
 		return {
