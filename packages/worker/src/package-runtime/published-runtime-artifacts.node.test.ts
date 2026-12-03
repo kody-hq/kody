@@ -6,6 +6,7 @@ import {
 	type PublishedBundleArtifact,
 	readPackageAppWorkerTemplate,
 	readPublishedBundleArtifact,
+	readRawPackageAppWorkerTemplate,
 	writePublishedBundleArtifact,
 	writePublishedSourceSnapshot,
 } from './published-runtime-artifacts.ts'
@@ -248,6 +249,47 @@ test('a template for another commit or entry is ignored; no client entry means n
 			clientEntry: null,
 		}),
 	).resolves.toMatchObject({ app: null })
+})
+
+test('a prefetched server template is checked against the resolved identity and entry', async () => {
+	const { env } = fakeKvEnv()
+	const artifact = publishedArtifact('app')
+	await writePublishedBundleArtifact({ env, artifact })
+	const { sourceId, publishedCommit, entryPoint } = artifact
+	const rawApp = readRawPackageAppWorkerTemplate({
+		env,
+		sourceId,
+		publishedCommit,
+	})
+	const read = (
+		overrides: {
+			sourceId?: string
+			publishedCommit?: string
+			appEntry?: string
+		} = {},
+	) =>
+		readPackageAppWorkerTemplate({
+			env,
+			sourceId,
+			publishedCommit,
+			appEntry: entryPoint,
+			clientEntry: null,
+			rawApp,
+			...overrides,
+		})
+	await expect(read()).resolves.toMatchObject({ app: { mainModule: 'app.js' } })
+	await expect(read({ appEntry: 'src/other.ts' })).resolves.toEqual({
+		app: null,
+		client: null,
+	})
+	await expect(read({ publishedCommit: 'other-commit' })).resolves.toEqual({
+		app: null,
+		client: null,
+	})
+	await expect(read({ sourceId: 'other-source' })).resolves.toEqual({
+		app: null,
+		client: null,
+	})
 })
 
 test('module and job bundles never write a package-app template', async () => {

@@ -1,6 +1,7 @@
 import { env, exports } from 'cloudflare:workers'
 import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
-import { beforeEach, expect, test } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
+import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { ensurePackageAppCustomHostnamesTestSchema } from '#worker/test-support/package-app-custom-hostnames-test-schema.ts'
 import { ensureAuditEventsTestSchema } from '#worker/test-support/audit-events-test-schema.ts'
 import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
@@ -38,7 +39,11 @@ import {
 } from '#worker/test-support/workers-seed.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
-import { writePublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
+	buildPackageAppWorkerTemplateKvKey,
+	buildPublishedSourceManifestSnapshotKvKey,
+	writePublishedSourceSnapshot,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { createCountingD1 } from '#worker/test-support/counting-d1.ts'
 import { invalidateInvokeContractFreshness } from '#worker/package-invocations/invoke-contract-cache.ts'
 import { approvedCommitCache } from '#worker/package-capabilities/approved-commit-cache.ts'
@@ -1490,6 +1495,133 @@ test('a package-app request looks its package slug up once, hit or miss', async 
 		expect(readsFor(privateApp.slug).live).toBeLessThanOrEqual(1)
 	} finally {
 		mutableEnv.APP_DB = realDb
+	}
+})
+
+test('anonymous serving overlaps breaker and template reads with the manifest but denies before loading', async () => {
+	configureOrigins({
+		packageAppBaseUrl: packageAppOrigin,
+		runtime: 'production',
+	})
+	await seedPackageAppAccessFixture()
+	const { orgId, orgSlug, publicApp } = accessFixture
+	const sourceId = `src-${publicApp.id}`
+	const publishedCommit = 'commit-overlapping-reads'
+	await env.APP_DB.batch([
+		env.APP_DB.prepare(
+			'UPDATE entity_sources SET published_commit = ?, serving_commit = ? WHERE id = ?',
+		).bind(publishedCommit, publishedCommit, sourceId),
+		env.APP_DB.prepare(
+			"UPDATE package_capability_approvals SET published_commit = ? WHERE id = 'approval-cost-public'",
+		).bind(publishedCommit),
+	])
+	const source = await getEntitySourceById(env.APP_DB, sourceId)
+	if (!source) throw new Error('Missing fixture source')
+	await writePublishedSourceSnapshot({
+		env,
+		source: { ...source, published_commit: publishedCommit },
+		files: {
+			'package.json': JSON.stringify({
+				name: `@${orgSlug}/${publicApp.slug}`,
+				kody: {
+					description: 'Overlapping reads fixture',
+					app: { entry: './app.ts' },
+				},
+			}),
+		},
+	})
+	resetIsolateState()
+	approvedCommitCache.delete(publicApp.id)
+	invalidateInvokeContractFreshness({
+		userId: orgId,
+		packageIdOrKodyIds: [publicApp.id],
+		packageAppSlugs: [publicApp.slug],
+		sourceId,
+	})
+	const realKv = env.BUNDLE_ARTIFACTS_KV
+	const realLoader = env.APP_LOADER
+	const identity = { sourceId, publishedCommit }
+	const manifestKey = buildPublishedSourceManifestSnapshotKvKey(identity)
+	const templateKey = buildPackageAppWorkerTemplateKvKey(identity)
+	const breakerKey = `package-app-usage-breaker:v1:${orgId}:-`
+	const manifestStarted = Promise.withResolvers<void>()
+	const manifestMayResolve = Promise.withResolvers<void>()
+	const reads: Array<string> = []
+	const loader = { get: vi.fn(), load: vi.fn() }
+	const now = Date.now()
+	const mutableEnv = env as unknown as {
+		BUNDLE_ARTIFACTS_KV: unknown
+		APP_LOADER: unknown
+	}
+	mutableEnv.APP_LOADER = loader
+	mutableEnv.BUNDLE_ARTIFACTS_KV = {
+		async get(key: string, type: 'json') {
+			reads.push(key)
+			if (key === manifestKey) {
+				manifestStarted.resolve()
+				await manifestMayResolve.promise
+			}
+			if (key === templateKey) throw new Error('Unused template read failed')
+			if (key === breakerKey) {
+				return {
+					v: 1,
+					openedAt: now,
+					retryAt: now + 60_000,
+					denial: {
+						kind: 'compute',
+						details: {
+							resource: 'unique_worker_days',
+							plan: 'pro',
+							limit: 350,
+							current: 351,
+							creditsStatus: 'add_credits',
+						},
+					},
+				}
+			}
+			return await realKv.get(key, type)
+		},
+	}
+	const pending = workerFetch(
+		`https://${publicApp.slug}--${orgSlug}.packages.isolated.test/`,
+		{
+			headers: { Accept: 'application/json' },
+		},
+	)
+	try {
+		await Promise.race([
+			manifestStarted.promise,
+			pending.then(async (response) => {
+				throw new Error(
+					`Request finished before manifest read: ${response.status} (reads: ${reads.join(', ')})`,
+				)
+			}),
+		])
+		expect(reads).toEqual(
+			expect.arrayContaining([breakerKey, templateKey, manifestKey]),
+		)
+		manifestMayResolve.resolve()
+		const response = await pending
+		expect(response.status).toBe(429)
+		expect(response.headers.get('Server-Timing')).toMatch(/\busageGate;dur=/)
+		expect(response.headers.get('Server-Timing')).not.toMatch(
+			/\bappLoader;dur=/,
+		)
+		expect(reads.filter((key) => key === breakerKey)).toHaveLength(1)
+		expect(loader.get).not.toHaveBeenCalled()
+		expect(loader.load).not.toHaveBeenCalled()
+	} finally {
+		manifestMayResolve.resolve()
+		await pending.catch(() => {}) // The test already observed the request error.
+		mutableEnv.BUNDLE_ARTIFACTS_KV = realKv
+		mutableEnv.APP_LOADER = realLoader
+		resetIsolateState()
+		approvedCommitCache.delete(publicApp.id)
+		await env.APP_DB.prepare(
+			"UPDATE package_capability_approvals SET published_commit = ? WHERE id = 'approval-cost-public'",
+		)
+			.bind(publicApp.approvedCommit)
+			.run()
 	}
 })
 

@@ -103,7 +103,9 @@ import {
 import {
 	buildPackageAppWorker,
 	createPackageAppCallerContext,
+	prefetchPackageAppBuild,
 } from '#worker/package-runtime/package-app.ts'
+import { prefetchAnonymousPackageAppUsage } from './package-app-usage-breaker.ts'
 import { tracePackageAppPhase } from '#worker/package-runtime/package-app-tracing.ts'
 import {
 	parsePackageAppAssetRequestPath,
@@ -1441,6 +1443,23 @@ async function servePackageAppRequestWithId(input: {
 			approvedPublishedCommit: anonymousCommit,
 		})
 		if (refusal) return attachPackageAppServerTiming(refusal, serverTiming)
+		const usageRead = anonymousCommit
+			? prefetchAnonymousPackageAppUsage(env, owner.userId)
+			: undefined
+		const buildRead = anonymousCommit
+			? prefetchPackageAppBuild({
+					env,
+					baseUrl,
+					userId: owner.userId,
+					savedPackage,
+					publishedCommit: anonymousCommit,
+					runtime: {
+						servingUsername: packagePath.username,
+						hostedOrigin: requestUrl.origin,
+						mount: packagePath.mount,
+					},
+				})
+			: undefined
 		const [packageManifest, callerContext] = await Promise.all([
 			pushServerTiming(serverTiming, 'manifest', () =>
 				loadInvokeManifestBySourceId({
@@ -1721,6 +1740,8 @@ async function servePackageAppRequestWithId(input: {
 				manifest: packageManifest.manifest,
 				loadSourceFiles,
 				pinnedCommit: anonymousCommit,
+				...(usageRead && { usageRead }),
+				...(buildRead && { buildRead }),
 				serverTiming,
 				runtime: {
 					callerContext,

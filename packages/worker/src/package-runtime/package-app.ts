@@ -34,6 +34,7 @@ import {
 	hasPublishedRuntimeArtifacts,
 	type PublishedBundleArtifact,
 	readPackageAppWorkerTemplate,
+	readRawPackageAppWorkerTemplate,
 } from './published-runtime-artifacts.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -133,7 +134,10 @@ import {
 } from '#worker/server-timing.ts'
 import { createDynamicWorkerCompatibilityOptions } from '#worker/dynamic-worker-compatibility.ts'
 import { packageRealtimeSessionRpc } from './realtime-session.ts'
-import { gatePackageAppUsage } from './package-app-usage-breaker.ts'
+import {
+	gatePackageAppUsage,
+	type PackageAppUsageRead,
+} from './package-app-usage-breaker.ts'
 import {
 	createDynamicCallableWorkflow,
 	type PackageWorkflowCreateInput,
@@ -198,6 +202,7 @@ import { checkPackageAppRateLimit } from '#worker/package-runtime/package-app-ra
 import { packageAppSpendGet } from '#worker/package-runtime/package-app-spend.ts'
 import {
 	resolveCanonicalPackageAppLocation,
+	resolvePackageAppRunLocation,
 	resolvePackageAppRunLocations,
 } from '#worker/package-app-public-url.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
@@ -4239,10 +4244,30 @@ async function buildPackageAppPublicContext(input: {
 		mount?: PackageAppMount
 	}
 }) {
+	const cookiePrefix = await packageAppCookiePrefix(input.savedPackage.id)
+	const hosted = hostedPackageAppPublicLocation(input)
+	if (hosted) return { ...hosted, cookiePrefix }
+	// Background/synthetic callers get the canonical hosted URL, the same one
+	// non-app runs read in packageContext.
+	const canonical = await resolveCanonicalPackageAppLocation({
+		env: input.env,
+		baseUrl: input.baseUrl,
+		packageName: input.savedPackage.name,
+	})
+	return { ...canonical, cookiePrefix }
+}
+
+function hostedPackageAppPublicLocation(input: {
+	savedPackage: { name: string }
+	runtime: {
+		servingUsername?: string
+		hostedOrigin?: string
+		mount?: PackageAppMount
+	}
+}) {
 	const username =
 		input.runtime.servingUsername ??
 		getUsernameFromPackageName(input.savedPackage.name)
-	const cookiePrefix = await packageAppCookiePrefix(input.savedPackage.id)
 	// Public URLs use the name leaf (Kent: slug = leaf). Keep kodyId on the
 	// package context as identity; only the path segment switches to the leaf.
 	const urlSlug = getPackageNameLeaf(input.savedPackage.name)
@@ -4259,17 +4284,9 @@ async function buildPackageAppPublicContext(input: {
 		return {
 			appBasePath,
 			hostedUrl: `${input.runtime.hostedOrigin.replace(/\/+$/, '')}${appBasePath}`,
-			cookiePrefix,
 		}
 	}
-	// Background/synthetic callers get the canonical hosted URL, the same one
-	// non-app runs read in packageContext.
-	const canonical = await resolveCanonicalPackageAppLocation({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		packageName: input.savedPackage.name,
-	})
-	return { ...canonical, cookiePrefix }
+	return null
 }
 
 function resolvePackageAppManifest(input: {
@@ -4539,6 +4556,84 @@ async function loadPackageAppReadOnlyStorageIds(input: {
 	}
 }
 
+function startPackageAppBuildReads(input: {
+	env: Env
+	userId: OwnerId
+	savedPackage: { id: string; publishedCommit: string | null }
+}) {
+	const { env, savedPackage } = input
+	const capabilityAllowance =
+		typeof env.APP_DB?.prepare === 'function'
+			? loadPackageAppCapabilityAllowance(env.APP_DB, {
+					packageId: savedPackage.id,
+					publishedCommit: savedPackage.publishedCommit,
+				})
+			: Promise.resolve([] as Array<string>)
+	const readOnlyStorageIds = loadPackageAppReadOnlyStorageIds({
+		env,
+		orgId: input.userId,
+		packageId: savedPackage.id,
+		publishedCommit: savedPackage.publishedCommit,
+	})
+	capabilityAllowance.catch(() => {}) // Observed by the build if admitted.
+	readOnlyStorageIds.catch(() => {}) // Observed by the build if admitted.
+	return { capabilityAllowance, readOnlyStorageIds }
+}
+
+type PackageAppBuildRead = {
+	cacheKey: string
+	reads: ReturnType<typeof startPackageAppBuildReads>
+	rawTemplate?: Promise<unknown>
+}
+
+export function prefetchPackageAppBuild(input: {
+	env: Env
+	baseUrl: string
+	userId: OwnerId
+	savedPackage: { id: string; kodyId: string; name: string; sourceId: string }
+	publishedCommit: string
+	runtime: {
+		servingUsername: string
+		hostedOrigin: string
+		mount: PackageAppMount
+	}
+}): PackageAppBuildRead | undefined {
+	let hosted: ReturnType<typeof hostedPackageAppPublicLocation>
+	try {
+		hosted = hostedPackageAppPublicLocation(input)
+	} catch {
+		return undefined
+	}
+	if (!hosted) return
+	const cacheKey = createPackageAppWorkerCacheKey({
+		...hosted,
+		userId: input.userId,
+		orgSlug: input.runtime.servingUsername,
+		packageId: input.savedPackage.id,
+		kodyId: input.savedPackage.kodyId,
+		sourceId: input.savedPackage.sourceId,
+		publishedCommit: input.publishedCommit,
+		baseUrl: input.baseUrl,
+	})
+	if (!cacheKey || packageAppWorkerOptionsCache.get(cacheKey)) return
+	const reads = startPackageAppBuildReads({
+		...input,
+		savedPackage: {
+			...input.savedPackage,
+			publishedCommit: input.publishedCommit,
+		},
+	})
+	const rawTemplate = hasPublishedRuntimeArtifacts(input.env)
+		? readRawPackageAppWorkerTemplate({
+				env: input.env,
+				sourceId: input.savedPackage.sourceId,
+				publishedCommit: input.publishedCommit,
+			})
+		: undefined
+	rawTemplate?.catch(() => {}) // Observed by the template reader if admitted.
+	return { cacheKey, reads, ...(rawTemplate && { rawTemplate }) }
+}
+
 async function buildPackageAppWorkerOptionsUncached(
 	input: {
 		env: Env
@@ -4565,6 +4660,7 @@ async function buildPackageAppWorkerOptionsUncached(
 			mount?: PackageAppMount
 		}
 		serverTiming?: Array<ServerTimingEntry>
+		buildRead?: PackageAppBuildRead
 	},
 	/**
 	 * The build cache key when this build is cached under a stable worker id;
@@ -4579,28 +4675,29 @@ async function buildPackageAppWorkerOptionsUncached(
 		sourceFiles: input.sourceFiles,
 		savedPackage: input.savedPackage,
 	})
-	// Starts before the template read so the D1 allowance row overlaps it.
-	const capabilityAllowancePending = (
-		typeof input.env.APP_DB?.prepare === 'function'
-			? loadPackageAppCapabilityAllowance(input.env.APP_DB, {
-					packageId: input.savedPackage.id,
-					publishedCommit: input.savedPackage.publishedCommit,
-				})
-			: Promise.resolve([] as Array<string>)
-	).catch((error: unknown) => {
-		if (!/no such table/i.test(String(error))) {
-			console.warn('package-app-capability-allowance-load-failed', error)
-		}
-		return [] as Array<string>
-	})
-	const readOnlyStorageIdsPending = loadPackageAppReadOnlyStorageIds({
-		env: input.env,
-		orgId: input.userId,
-		packageId: input.savedPackage.id,
-		publishedCommit: input.savedPackage.publishedCommit,
-	})
-	// The build awaits this later; a lookup that fails before then still throws there.
-	readOnlyStorageIdsPending.catch(() => {})
+	const prefetch =
+		input.buildRead?.cacheKey === bindingCacheKey ? input.buildRead : undefined
+	const reads = prefetch?.reads ?? startPackageAppBuildReads(input)
+	const capabilityAllowancePending = reads.capabilityAllowance.catch(
+		(error: unknown) => {
+			if (!/no such table/i.test(String(error))) {
+				console.warn('package-app-capability-allowance-load-failed', error)
+			}
+			return [] as Array<string>
+		},
+	)
+	const readOnlyStorageIdsPending = reads.readOnlyStorageIds
+	const rootLocation = input.runtime.hostedOrigin
+		? resolvePackageAppRunLocation({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				savedPackage: { name: input.savedPackage.name, hasApp: true },
+			})
+		: Promise.resolve({
+				hostedUrl: publicContext.hostedUrl,
+				appBasePath: publicContext.appBasePath,
+			})
+	rootLocation.catch(() => {}) // Awaited after hydration to preserve error order.
 	const published = await pushServerTiming(
 		input.serverTiming,
 		'appTemplate',
@@ -4610,6 +4707,7 @@ async function buildPackageAppWorkerOptionsUncached(
 					env: input.env,
 					manifest,
 					savedPackage: input.savedPackage,
+					...(prefetch?.rawTemplate && { rawApp: prefetch.rawTemplate }),
 				}),
 			),
 	)
@@ -4678,6 +4776,7 @@ async function buildPackageAppWorkerOptionsUncached(
 		env: input.env,
 		baseUrl: input.baseUrl,
 		packageIds: packageStorageGrantIds,
+		root: { packageId: input.savedPackage.id, location: rootLocation },
 	})
 	// Per-build capability for the trusted per-package bindings (GHSA-5fv3).
 	// Embedded only in the wrapper's module scope and the bridge props. A
@@ -4814,6 +4913,7 @@ async function readPublishedPackageAppWorkerTemplate(input: {
 	env: Env
 	manifest: AuthoredPackageJson
 	savedPackage: { sourceId: string; publishedCommit: string | null }
+	rawApp?: Promise<unknown>
 }): Promise<{
 	bundled: ReturnType<typeof servePublishedAppArtifact> | null
 	client: { mainModule: string } | null | undefined
@@ -4829,6 +4929,7 @@ async function readPublishedPackageAppWorkerTemplate(input: {
 			publishedCommit,
 			appEntry,
 			clientEntry: getPackageAppClientEntryPath(input.manifest),
+			...(input.rawApp && { rawApp: input.rawApp }),
 		})
 		const app =
 			parts.app && !(await isUnrepairablePreBindingArtifact(parts.app))
@@ -4904,6 +5005,8 @@ export async function buildPackageAppWorker(input: {
 	loadSourceFiles?: () => Promise<Record<string, string>>
 	sourceFiles?: Record<string, string>
 	pinnedCommit?: string | null
+	usageRead?: PackageAppUsageRead
+	buildRead?: PackageAppBuildRead
 	runtime: {
 		callerContext: ReturnType<typeof createMcpCallerContext>
 		servingUsername?: string
@@ -4946,6 +5049,7 @@ export async function buildPackageAppWorker(input: {
 			env: input.env,
 			ownerId: billedOrgId,
 			actorId: request?.actor?.userId ?? null,
+			...(input.usageRead && { prefetched: input.usageRead }),
 			waitUntil: input.waitUntil ?? scheduleWorkerWaitUntil,
 			check: () =>
 				assertWithinComputeInclude({
