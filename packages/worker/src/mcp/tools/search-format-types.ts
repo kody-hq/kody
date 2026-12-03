@@ -1,12 +1,12 @@
 import type { PackageSearchProjection } from '#worker/package-registry/manifest.ts'
-import {
-	type WebhookSignedPayload,
-	type AuthoredPackageJson,
-	type SavedPackageRecord,
-} from '#worker/package-registry/types.ts'
 import type { IntegrationConfig } from '#mcp/capabilities/integrations/integration-shared.ts'
 import type { CapabilitySpec } from '#mcp/capabilities/types.ts'
 import type { SecretSearchRow } from '#mcp/secrets/types.ts'
+import type {
+	AuthoredPackageJson,
+	SavedPackageRecord,
+	WebhookSignedPayload,
+} from '#worker/package-registry/types.ts'
 
 export const searchEntityRefTypes = [
 	'capability',
