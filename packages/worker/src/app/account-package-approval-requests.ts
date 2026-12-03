@@ -127,6 +127,20 @@ export async function loadPendingPackageApprovals(input: {
 			pendingCommit: request.pendingCommit,
 			createdAt: request.createdAt,
 			changes: pendingChanges(request.reason, request.details),
+			...(request.reason === 'credential_needs_changed'
+				? {
+						credentialChanges: readCredentialNeedChanges(request.details).map(
+							(change) => ({
+								key: change.key,
+								change: change.change,
+								description: describeCredentialNeedChange({
+									...change,
+									from: undefined,
+								}),
+							}),
+						),
+					}
+				: {}),
 			approveAction: approveAction(request.reason),
 		}))
 }

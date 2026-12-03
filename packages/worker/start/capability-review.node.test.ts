@@ -6,6 +6,7 @@ import type { AccountPackageApproveCapabilitiesLoaderData } from '#universal/loa
 const payload: AccountPackageApproveCapabilitiesLoaderData = {
 	ok: true,
 	pendingApprovals: [],
+	review: { previousCommit: null, isHeld: false, changes: [] },
 	securityAudit: {
 		status: 'not_audited',
 		prompt: 'Audit this published version',

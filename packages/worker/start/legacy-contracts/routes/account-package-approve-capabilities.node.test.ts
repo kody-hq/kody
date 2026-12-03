@@ -28,6 +28,7 @@ function loaderData(
 	return {
 		ok: true,
 		pendingApprovals: [],
+		review: { previousCommit: null, isHeld: false, changes: [] },
 		goPublicRequestId: null,
 		email: 'kody@example.com',
 		package: {
@@ -121,6 +122,10 @@ function securityAuditField(html: string) {
 test('capability approval hides raw ids in a collapsed Details disclosure and drops the slug', async () => {
 	const html = await render(loaderData())
 	const main = beforeDetails(html)
+	expect(main).toContain('First approval')
+	expect(main).toContain(
+		'There is no previously approved capability set to compare.',
+	)
 
 	for (const id of [
 		publishedCommit,
@@ -157,6 +162,77 @@ test('capability approval hides raw ids in a collapsed Details disclosure and dr
 	expect(details).toContain('aria-label="Copy FATHOM_API_KEY credential ID"')
 	expect(details).toContain('aria-label="Copy Package storage ID"')
 	expect(details).toContain('aria-label="Copy Package storage ID (chart-kit)"')
+})
+
+test('held capability review shows added hosts, changed app access, and removals without showing resource IDs', async () => {
+	const data = loaderData()
+	const previousCommit = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+	const profileId = 'app-id-not-for-visible-copy'
+	const html = await render(
+		loaderData({
+			package: { ...data.package, isInternetVisible: true },
+			entries: [
+				...data.entries,
+				{
+					kind: 'profile-grant',
+					profileGrant: {
+						resourceType: 'package',
+						resourceId: profileId,
+						permissions: ['read'],
+					},
+					hosts: [],
+					via: ['demo'],
+				},
+			],
+			review: {
+				previousCommit,
+				isHeld: true,
+				changes: [
+					{
+						group: 'credential',
+						change: 'added',
+						label: 'Reporting key',
+						row: `credential:${credentialId}`,
+					},
+					{
+						group: 'host',
+						change: 'added',
+						label: 'api.example.test',
+						after: 'Reporting key',
+					},
+					{
+						group: 'app access grant',
+						change: 'changed',
+						label: 'App access',
+						before: 'List packages',
+						after: 'Read packages',
+					},
+					{
+						group: 'capability',
+						change: 'removed',
+						label: 'Package storage',
+						before: 'Read and write',
+					},
+				],
+			},
+		}),
+	)
+	const main = beforeDetails(html)
+	expect(main).toContain('What changed since you last approved')
+	expect(main).toContain(
+		'The previous version keeps running until you approve.',
+	)
+	expect(main).toContain('1 decision waits')
+	expect(main).toContain(
+		'1 credential added, 1 host added, 1 app access grant changed, 1 capability removed',
+	)
+	expect(main).toContain('Before: ')
+	expect(main).toContain('Now: ')
+	expect(main).toContain('>New<')
+	expect(main).not.toContain(profileId)
+	expect(main).not.toContain(previousCommit)
+	expect(html).toContain(profileId)
+	expect(html).toContain(previousCommit)
 })
 
 test('pending approvals keep their commit in a Details disclosure', async () => {
@@ -212,6 +288,19 @@ test('a credential-needs-only approval states the change and never claims public
 	const pendingCommit = 'e650a38aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 	const html = await render(
 		loaderData({
+			review: {
+				previousCommit: publishedCommit,
+				isHeld: false,
+				changes: [
+					{
+						group: 'credential need',
+						change: 'added',
+						label: 'NEXTDNS_API_KEY',
+						after:
+							'This version adds a credential need: NEXTDNS_API_KEY Key from nextdns',
+					},
+				],
+			},
 			package: {
 				...loaderData().package,
 				name: '@kentcdodds/nextdns',
@@ -229,6 +318,14 @@ test('a credential-needs-only approval states the change and never claims public
 					changes: [
 						'This version adds a credential need: NEXTDNS_API_KEY Key from nextdns',
 					],
+					credentialChanges: [
+						{
+							key: 'NEXTDNS_API_KEY',
+							change: 'added',
+							description:
+								'This version adds a credential need: NEXTDNS_API_KEY Key from nextdns',
+						},
+					],
 					approveAction: 'approve-credential-needs',
 				},
 			],
@@ -236,6 +333,12 @@ test('a credential-needs-only approval states the change and never claims public
 	)
 
 	expect(html).toContain('Approve credential needs')
+	expect(html).toContain('What changed since you last approved')
+	expect(html).toContain(
+		'A newer version declared a credential since you last approved.',
+	)
+	expect(html).toContain('1 credential need added')
+	expect(html).toContain('>New<')
 	expect(html).toContain(
 		'This version adds a credential need: NEXTDNS_API_KEY Key from nextdns',
 	)

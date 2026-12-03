@@ -127,6 +127,8 @@ export type CredentialClientErrorBody = {
 	possibleMatches?: Array<CredentialClientOption>
 	/** Absolute creation link; always set for unbound, ambiguous, and not-found errors. */
 	createUrl?: string
+	/** Absolute review link when a change is already waiting on the owner. */
+	approvalUrl?: string
 	/** Seconds until a login's exchange may run again after it failed. */
 	retryAfterSeconds?: number
 }
@@ -150,7 +152,9 @@ function refusal(
 	// The link rides in the message too: a fetch rejection carries only that.
 	const text = extra.createUrl
 		? `${message} Create one at ${extra.createUrl}`
-		: message
+		: extra.approvalUrl
+			? `${message} Review the pending change at ${extra.approvalUrl}.`
+			: message
 	return new CredentialClientError({
 		code,
 		message: text,
@@ -170,7 +174,11 @@ export function toCredentialClientError(
 ) {
 	if (error instanceof CredentialClientError) return error
 	if (error instanceof CredentialNeedUndeclaredError) {
-		return refusal(error.code, error.detail)
+		return refusal(
+			error.code,
+			error.detail,
+			error.approvalUrl ? { approvalUrl: error.approvalUrl } : {},
+		)
 	}
 	if (error instanceof CredentialRequestRefusedError) {
 		return refusal(error.code, error.message)

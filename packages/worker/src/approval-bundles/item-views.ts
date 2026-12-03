@@ -726,7 +726,7 @@ async function capabilitiesItemView(
 	const decided = decidedState(decision)
 	if (decided) return { ...base, ...decided }
 	const closed = { canApprove: false, canDeny: false }
-	if (summary.fingerprintMatchesApproval) {
+	if (summary.fingerprintMatchesApproval && !summary.heldForApproval) {
 		return {
 			...base,
 			...closed,

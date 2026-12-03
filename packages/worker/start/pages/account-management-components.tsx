@@ -758,6 +758,7 @@ export function MetadataGrid(props: MetadataGridProps) {
  */
 export function IdValue(props: {
 	value: string
+	displayValue?: string
 	/** Field name, so the copy button says which id it takes. */
 	label: string
 }) {
@@ -787,7 +788,7 @@ export function IdValue(props: {
 					color: colors.text,
 				}}
 			>
-				{props.value}
+				{props.displayValue ?? props.value}
 			</code>
 			<CopyTextButton
 				value={props.value}

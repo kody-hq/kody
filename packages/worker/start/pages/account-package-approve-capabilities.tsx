@@ -11,9 +11,10 @@ import {
 import {
 	approveCapabilitiesPageCopy,
 	capabilityListLede,
+	capabilityReviewReason,
+	capabilityReviewSummary,
 	credentialSummary,
 	credentialVisitorsNote,
-	credentialEntryKey,
 	decisionHeading,
 	declaredFieldSummary,
 	manifestFieldLabel,
@@ -50,6 +51,7 @@ import type {
 	AccountPackagePendingApproval,
 	AccountPackageApproveCapabilitiesLoaderData,
 } from '#universal/loader-data.ts'
+import { capabilityReviewRowKey } from '#universal/capability-review-row-key.ts'
 import {
 	colors,
 	radius,
@@ -68,7 +70,11 @@ function approveCapabilitiesDetailItems(
 			key: 'published-commit',
 			label: 'Published commit',
 			value: payload.publishedCommit ? (
-				<IdValue value={payload.publishedCommit} label="published commit" />
+				<IdValue
+					value={payload.publishedCommit}
+					displayValue={payload.publishedCommit.slice(0, 7)}
+					label="published commit"
+				/>
 			) : (
 				'Not published'
 			),
@@ -89,11 +95,48 @@ function approveCapabilitiesDetailItems(
 			key: `pending:${approval.id}`,
 			label,
 			value: (
-				<IdValue value={approval.pendingCommit} label={label.toLowerCase()} />
+				<IdValue
+					value={approval.pendingCommit}
+					displayValue={approval.pendingCommit.slice(0, 7)}
+					label={label.toLowerCase()}
+				/>
 			),
 		})
 	}
 	const listedCredentialIds = new Set<string>()
+	if (
+		payload.review.previousCommit &&
+		payload.review.previousCommit !== payload.publishedCommit
+	) {
+		items.push({
+			key: 'previous-commit',
+			label: 'Previously approved commit',
+			value: (
+				<IdValue
+					value={payload.review.previousCommit}
+					displayValue={payload.review.previousCommit.slice(0, 7)}
+					label="previously approved commit"
+				/>
+			),
+		})
+	}
+	items.push(
+		{
+			key: 'package-name',
+			label: 'Package name',
+			value: <IdValue value={payload.package.name} label="package name" />,
+		},
+		{
+			key: 'package-id',
+			label: 'Package ID',
+			value: <IdValue value={payload.package.id} label="package ID" />,
+		},
+		{
+			key: 'source-id',
+			label: 'Source ID',
+			value: <IdValue value={payload.package.sourceId} label="source ID" />,
+		},
+	)
 	for (const entry of payload.entries) {
 		if (entry.kind === 'credential' && entry.credentialId) {
 			if (listedCredentialIds.has(entry.credentialId)) continue
@@ -289,7 +332,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 	}
 	const restingApproveLabel = goPublicRequestId
 		? 'Approve and make internet-visible'
-		: payload?.package.isInternetVisible
+		: payload.review.previousCommit
 			? 'Re-approve capability set'
 			: 'Approve capability set'
 	const approveActionLabel = approvingCapabilities
@@ -297,10 +340,35 @@ export function AccountPackageApproveCapabilitiesRoute({
 		: restingApproveLabel
 
 	const showCapabilityApprove = pageCopy.mentionInternet
+	const { changes, previousCommit, isHeld } = payload.review
 	const capabilityWaiting =
 		showCapabilityApprove &&
-		(goPublicRequestId !== null || !payload.fingerprintMatchesApproval)
+		(goPublicRequestId !== null ||
+			isHeld ||
+			!payload.fingerprintMatchesApproval)
 	const waitingCount = pendingApprovals.length + (capabilityWaiting ? 1 : 0)
+	const firstApproval = !previousCommit && !hasCredentialNeedsPending
+	const reviewSummary = capabilityReviewSummary(changes)
+	const reviewReason = firstApproval ? null : capabilityReviewReason(payload)
+	const addedRows = new Set(
+		changes.flatMap((change) =>
+			change.change === 'added' && change.row ? [change.row] : [],
+		),
+	)
+	const waitingSummary =
+		[
+			reviewSummary,
+			hasWentPublicPending || goPublicRequestId
+				? 'Make this package internet-visible'
+				: null,
+		]
+			.filter(Boolean)
+			.join(' · ') ||
+		(hasCredentialNeedsPending
+			? 'Changed credential needs'
+			: firstApproval
+				? 'First capability approval'
+				: 'Re-approve the capability set')
 	const decisionCount =
 		pendingApprovals.length + (showCapabilityApprove ? 1 : 0)
 	const status = decisionStatus({
@@ -359,7 +427,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 						data-testid="package-approve-capabilities-package"
 						css={packageContextCss}
 					>
-						{payload.package.name}
+						{payload.package.kodyId.replace(/[-_]+/g, ' ')}
 					</p>
 				}
 				title={pageCopy.title}
@@ -369,6 +437,69 @@ export function AccountPackageApproveCapabilitiesRoute({
 				<AccountManagementMessage tone="error">
 					{message}
 				</AccountManagementMessage>
+			) : null}
+
+			{payload.publishedCommit ? (
+				<Stack
+					as="section"
+					gap="sm"
+					aria-labelledby="package-capability-review-heading"
+				>
+					<h2 id="package-capability-review-heading" css={listHeadingCss}>
+						{firstApproval
+							? 'First approval'
+							: 'What changed since you last approved'}
+					</h2>
+					{firstApproval ? (
+						<p css={smallMutedCss}>
+							There is no previously approved capability set to compare.
+						</p>
+					) : (
+						<>
+							{reviewReason ? <p css={smallMutedCss}>{reviewReason}</p> : null}
+							{changes.length ? (
+								<Stack as="ul" gap="sm">
+									{changes.map((change, index) => (
+										<CapabilityCard
+											key={index}
+											testId={`package-capability-review-${change.change}`}
+											title={change.label}
+											kind={
+												change.change === 'added'
+													? 'New'
+													: change.change === 'removed'
+														? 'Removed'
+														: 'Changed'
+											}
+											tone={change.change === 'added' ? 'accent' : 'neutral'}
+										>
+											{change.before ? (
+												<p css={smallMutedCss}>
+													{change.change === 'changed' ? 'Before: ' : ''}
+													{change.before}
+												</p>
+											) : null}
+											{change.after ? (
+												<p css={smallMutedCss}>
+													{change.change === 'changed' && change.before
+														? 'Now: '
+														: ''}
+													{change.after}
+												</p>
+											) : null}
+										</CapabilityCard>
+									))}
+								</Stack>
+							) : (
+								<p css={smallMutedCss}>
+									{payload.fingerprintMatchesApproval
+										? 'No capability changes to review.'
+										: 'No differences could be shown. Review the full capability set below.'}
+								</p>
+							)}
+						</>
+					)}
+				</Stack>
 			) : null}
 
 			<section
@@ -384,6 +515,11 @@ export function AccountPackageApproveCapabilitiesRoute({
 						{status.label}
 					</Badge>
 				</Inline>
+				{waitingCount > 0 ? (
+					<p data-testid="package-approve-waiting-summary" css={smallMutedCss}>
+						{waitingSummary}
+					</p>
+				) : null}
 				{blocker ? (
 					<p data-testid="package-self-publish-blocker" css={smallMutedCss}>
 						{blocker.reasons.length > 0 ? (
@@ -415,7 +551,9 @@ export function AccountPackageApproveCapabilitiesRoute({
 						Publish this package before approving internet-visible capabilities.
 					</p>
 				) : null}
-				{payload.fingerprintMatchesApproval && !hasCredentialNeedsPending ? (
+				{payload.fingerprintMatchesApproval &&
+				!hasCredentialNeedsPending &&
+				!isHeld ? (
 					<p css={smallMutedCss}>
 						This capability set is already approved
 						{payload.latestApprovedAt ? ` (${payload.latestApprovedAt})` : ''}
@@ -494,6 +632,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 									isInternetVisible: payload.package.isInternetVisible,
 									mentionInternet: pageCopy.mentionInternet,
 									hasUnboundNeeds: unboundNeeds.length > 0,
+									isHeld,
 								})}
 							</p>
 							<Stack as="ul" gap="sm">
@@ -501,10 +640,11 @@ export function AccountPackageApproveCapabilitiesRoute({
 									const visitorsNote = credentialVisitorsNote(entry)
 									return (
 										<CapabilityCard
-											key={credentialEntryKey(entry)}
+											key={capabilityReviewRowKey(entry)}
 											testId="package-approve-capabilities-credential"
 											title={entry.name ?? 'Unnamed credential'}
 											kind="Credential"
+											isNew={addedRows.has(capabilityReviewRowKey(entry))}
 										>
 											<p css={smallMutedCss}>
 												{`${credentialSummary(entry)}. ${
@@ -531,6 +671,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 										title={need.needKey}
 										kind={need.invalid ? 'Invalid' : 'Needs a credential'}
 										tone={need.invalid ? 'danger' : 'neutral'}
+										isNew={addedRows.has(`need:${need.needKey}`)}
 									>
 										<p css={smallMutedCss}>
 											{unboundNeedSummary(need)}.{' '}
@@ -548,6 +689,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 										key={entry.storageId}
 										testId="package-approve-capabilities-storage"
 										title={storageTitle(entry)}
+										isNew={addedRows.has(capabilityReviewRowKey(entry))}
 										kind={
 											entry.storageAccess === 'read' ? 'Read only' : 'Storage'
 										}
@@ -561,6 +703,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 										testId="package-approve-capabilities-realtime"
 										title="Anonymous realtime"
 										kind="Realtime"
+										isNew={addedRows.has(capabilityReviewRowKey(entry))}
 									>
 										<p css={smallMutedCss}>
 											{entry.anonymousRealtime === 'two-way'
@@ -575,9 +718,10 @@ export function AccountPackageApproveCapabilitiesRoute({
 										testId="package-approve-capabilities-profile-grant"
 										title="App access"
 										kind="Access"
+										isNew={addedRows.has(capabilityReviewRowKey(entry))}
 									>
 										<p css={smallMutedCss}>
-											{`The app may use ${(entry.profileGrant?.permissions ?? []).join(', ')} on ${entry.profileGrant?.resourceType ?? 'resource'} ${entry.profileGrant?.resourceId ?? ''}, while its publisher still has that access.`}
+											{`The app may use ${(entry.profileGrant?.permissions ?? []).join(', ')} on ${entry.profileGrant?.resourceType ?? 'resource'}, while its publisher still has that access.`}
 										</p>
 									</CapabilityCard>
 								))}
@@ -587,6 +731,9 @@ export function AccountPackageApproveCapabilitiesRoute({
 										testId="package-approve-capabilities-declared-field"
 										title={manifestFieldLabel(item.field)}
 										kind="Declared"
+										isNew={addedRows.has(
+											`field:${item.field}:${item.via.join('/')}`,
+										)}
 									>
 										<p css={smallMutedCss}>{declaredFieldSummary(item)}</p>
 									</CapabilityCard>
@@ -637,13 +784,17 @@ function CapabilityCard(props: {
 	title: string
 	kind: string
 	tone?: BadgeTone
+	isNew?: boolean
 	children: ReactNode
 }) {
 	return (
 		<li data-testid={props.testId} css={cardCss}>
 			<Inline gap="sm" align="baseline" justify="between">
 				<strong css={cardTitleCss}>{props.title}</strong>
-				<Badge tone={props.tone}>{props.kind}</Badge>
+				<Inline gap="xs">
+					<Badge tone={props.tone}>{props.kind}</Badge>
+					{props.isNew ? <Badge tone="accent">New</Badge> : null}
+				</Inline>
 			</Inline>
 			{props.children}
 		</li>
@@ -657,6 +808,7 @@ const packageContextCss: CSSObject = {
 	overflowWrap: 'anywhere',
 	fontSize: typography.fontSize.sm,
 	fontWeight: typography.fontWeight.semibold,
+	textTransform: 'capitalize',
 	color: colors.primaryText,
 	backgroundColor: colors.primarySoft,
 	borderRadius: radius.full,

@@ -1,5 +1,9 @@
 import { invalidateApprovedCommit } from './approved-commit-cache.ts'
 import { releaseHeldServingCommit } from './serving-commit-advance.ts'
+import {
+	heldForApprovalFromSource,
+	type HeldForApproval,
+} from './held-for-approval.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -53,6 +57,7 @@ export type CapabilityApprovalSummary = {
 	isInternetVisible: boolean
 	/** Declared but unreachable needs and fields; display only. */
 	declarations?: PackageCapabilityDeclarations
+	heldForApproval?: HeldForApproval | null
 }
 
 export async function loadCapabilityApprovalSummary(input: {
@@ -122,6 +127,9 @@ export async function loadCapabilityApprovalSummary(input: {
 		fingerprintMatchesApproval: matchingApproval != null,
 		isInternetVisible: input.savedPackage.isInternetVisible,
 		declarations: computed.declarations,
+		heldForApproval: input.savedPackage.isInternetVisible
+			? heldForApprovalFromSource(source)
+			: null,
 	}
 }
 

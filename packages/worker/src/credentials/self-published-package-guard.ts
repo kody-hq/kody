@@ -4,6 +4,7 @@ import { isSelfPublishRequest } from '#worker/package-capabilities/went-public-a
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { CredentialNeedUndeclaredError } from './credential-need-enforcement.ts'
+import { pendingCredentialApprovalUrl } from './pending-credential-approval-url.ts'
 const selfPublishedByRequest = new WeakMap<
 	RequestContext,
 	Map<string, Promise<SavedPackageRecord | null>>
@@ -68,6 +69,11 @@ export async function assertSelfPublishedPackageResolvesNothing(input: {
 	if (!saved) return
 	throw new CredentialNeedUndeclaredError({
 		key: input.credentialName,
+		approvalUrl: await pendingCredentialApprovalUrl({
+			env: input.env,
+			saved,
+			includeWentPublic: true,
+		}),
 		message: `Package ${saved.name} went internet-visible without its owner's approval because it declared no credentials, so it cannot use "${input.credentialName}". Declare it in kody.credentials, publish, then have the owner turn internet-visible off and approve turning it on again.`,
 	})
 }

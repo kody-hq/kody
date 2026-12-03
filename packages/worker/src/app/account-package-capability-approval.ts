@@ -40,6 +40,12 @@ import { logOrgAuditEvent } from '#worker/orgs/org-audit.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
 import { viewerCanManageSavedPackage } from '#app/package-viewer-access.ts'
+import { getServedPackageCapabilityApproval } from '#worker/package-capabilities/capability-approvals-repo.ts'
+import { computePackageCapabilitySet } from '#worker/package-capabilities/compute-package-capability-set.ts'
+import {
+	diffCapabilityReview,
+	readCapabilityReviewEntries,
+} from '#worker/package-capabilities/capability-review-diff.ts'
 
 type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
@@ -118,6 +124,56 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 			approvalUrl,
 		}),
 	])
+	const previous = summary.heldForApproval
+		? ((await getServedPackageCapabilityApproval(input.env.APP_DB, {
+				packageId: savedPackage.id,
+				ownerUserId: savedPackage.userId,
+				sourceId: savedPackage.sourceId,
+			})) ?? summary.latestApproval)
+		: summary.latestApproval
+	const changes: AccountPackageApproveCapabilitiesLoaderData['review']['changes'] =
+		[]
+	if (previous && summary.publishedCommit) {
+		const beforeDeclarations =
+			previous.publishedCommit === summary.publishedCommit
+				? summary.declarations
+				: await computePackageCapabilitySet({
+						env: input.env,
+						ownerUserId: savedPackage.userId,
+						packageId: savedPackage.id,
+						packageKodyId: savedPackage.kodyId,
+						sourceId: savedPackage.sourceId,
+						requestUrl: input.request.url,
+						publishedCommit: previous.publishedCommit,
+					})
+						.then(({ declarations }) => declarations)
+						.catch((error: unknown) => {
+							reportHandledError('load-prior-capability-declarations', error)
+							return undefined
+						})
+		try {
+			changes.push(
+				...diffCapabilityReview({
+					before: readCapabilityReviewEntries(previous.capabilitySetJson),
+					after: summary.capabilitySet.entries,
+					beforeDeclarations,
+					afterDeclarations: summary.declarations,
+				}),
+			)
+		} catch (error) {
+			reportHandledError('load-prior-capability-review', error)
+		}
+	}
+	for (const approval of pendingApprovals) {
+		for (const change of approval.credentialChanges ?? []) {
+			changes.push({
+				group: 'credential need',
+				label: change.key,
+				change: change.change,
+				after: change.description,
+			})
+		}
+	}
 
 	// A pending went_public request means the owner asked to go public. One
 	// Approve always covers that request: when the capability set still needs
@@ -173,6 +229,11 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 		publishedCommit: summary.publishedCommit,
 		fingerprint: summary.capabilitySet.fingerprint,
 		entries: summary.capabilitySet.entries,
+		review: {
+			previousCommit: previous?.publishedCommit ?? null,
+			isHeld: summary.heldForApproval != null,
+			changes,
+		},
 		unboundNeeds: summary.declarations?.unboundNeeds ?? [],
 		declaredFields: summary.declarations?.manifestFields ?? [],
 		fingerprintMatchesApproval: summary.fingerprintMatchesApproval,

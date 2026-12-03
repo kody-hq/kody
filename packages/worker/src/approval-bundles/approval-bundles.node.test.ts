@@ -10,7 +10,10 @@ import { createMcpCallerContext } from '#mcp/context.ts'
 import { approvalBundleCreateCapability } from '#mcp/capabilities/packages/approval-bundle-create.ts'
 import { approvalPendingListCapability } from '#mcp/capabilities/packages/approval-pending-list.ts'
 import { credentialMappingProposeCapability } from '#mcp/capabilities/secrets/credential-mapping-propose.ts'
-import { enqueuePackageApprovalRequest } from '#worker/package-capabilities/approval-requests-repo.ts'
+import {
+	enqueuePackageApprovalRequest,
+	resolvePackageApprovalRequest,
+} from '#worker/package-capabilities/approval-requests-repo.ts'
 import {
 	mappingFixtureBaseUrl,
 	setupPackageCredentialMappingFixture,
@@ -40,6 +43,16 @@ import {
 } from './repo.ts'
 import { createApprovalBundle, loadApprovalBundleView } from './service.ts'
 import { legacyPackageSecurityAudit } from '#worker/package-capabilities/security-audit.test-support.ts'
+import { loadAccountPackageApproveCapabilitiesData } from '#app/account-package-capability-approval.ts'
+import { requireCredentialNeedsApproval } from '#worker/credentials/credential-needs-approval.ts'
+import { assertCredentialUsesDeclared } from '#worker/credentials/credential-need-enforcement.ts'
+import { toCredentialClientError } from '#worker/credentials/credential-client.ts'
+import * as stampPresence from '#worker/credentials/credential-stamp-presence.ts'
+import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import { insertPackageCapabilityApproval } from '#worker/package-capabilities/capability-approvals-repo.ts'
+import { buildCapabilitySet } from '#worker/package-capabilities/capability-set.ts'
+import { advancePackageServingCommit } from '#worker/package-capabilities/serving-commit-advance.ts'
+import { assertSelfPublishedPackageResolvesNothing } from '#worker/credentials/self-published-package-guard.ts'
 
 const mocks = vi.hoisted(() => ({ loadPackageManifestBySourceId: vi.fn() }))
 
@@ -202,12 +215,260 @@ async function setup() {
 		decide,
 		approveAll,
 		bundleAudits,
+		loadReview: () =>
+			loadAccountPackageApproveCapabilitiesData({
+				env: t.env,
+				request: new Request(mappingFixtureBaseUrl),
+				user: user('bea'),
+				packageId: t.savedPackage.id,
+			}),
 	}
 }
 
 function bundleItems(view: ApprovalBundleView) {
 	return view.groups.flatMap((group) => group.items)
 }
+
+test('a newly declared credential pauses an approved public app before publish and is reviewable from a refusal', async () => {
+	const t = await setup()
+	const source = await getEntitySourceById(t.db, t.savedPackage.sourceId)
+	if (!source) throw new Error('Expected a published source')
+	const first = await t.loadReview()
+	if (!first.ok) throw new Error(first.error)
+	await t.db
+		.prepare(
+			'UPDATE saved_packages SET has_app = 1, is_internet_visible = 1 WHERE id = ?',
+		)
+		.bind(t.savedPackage.id)
+		.run()
+	await t.db
+		.prepare(
+			'UPDATE entity_sources SET serving_commit = published_commit WHERE id = ?',
+		)
+		.bind(source.id)
+		.run()
+	await insertPackageCapabilityApproval(t.db, {
+		id: 'approval-first',
+		package_id: t.savedPackage.id,
+		owner_user_id: t.acmeId,
+		source_id: source.id,
+		published_commit: 'commit-1',
+		fingerprint: first.fingerprint,
+		capability_set_json: JSON.stringify(first.entries),
+		dependency_snapshot_json: '{}',
+		approved_by_user_id: t.people.bea.stableUserId,
+		approved_at: '2026-10-13T00:00:00.000Z',
+	})
+	const approval = await requireCredentialNeedsApproval({
+		env: t.env,
+		source,
+		pendingCommit: 'commit-credential',
+		files: {
+			'package.json': JSON.stringify({
+				name: '@acme/digest',
+				kody: {
+					id: 'digest',
+					description: 'Throwaway review app',
+					credentials: {
+						reporting: {
+							kind: 'secret',
+							provider: 'example',
+							description: 'Read sample reports.',
+						},
+					},
+				},
+			}),
+		},
+	})
+	expect(approval?.changes).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({ key: 'reporting', change: 'added' }),
+		]),
+	)
+	await expect(getEntitySourceById(t.db, source.id)).resolves.toMatchObject({
+		published_commit: 'commit-1',
+		serving_commit: 'commit-1',
+	})
+	const waiting = await approvalPendingListCapability.handler(
+		{ packages: [t.savedPackage.id] },
+		t.agent('bea'),
+	)
+	expect(waiting.items).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				type: 'publish',
+				key: `publish:${approval?.requestId}`,
+			}),
+		]),
+	)
+	const review = await t.loadReview()
+	expect(review).toMatchObject({
+		publishedCommit: 'commit-1',
+		review: {
+			previousCommit: 'commit-1',
+			changes: [
+				{ group: 'credential need', label: 'reporting', change: 'added' },
+			],
+		},
+	})
+	const stamp = vi
+		.spyOn(stampPresence, 'packageCarriesCredentialStamp')
+		.mockResolvedValue(true)
+	try {
+		const error = await assertCredentialUsesDeclared({
+			env: t.env,
+			request: t.viewerFor('bea').request,
+			orgId: t.acmeId,
+			packageId: t.savedPackage.id,
+			references: [{ use: 'key', key: 'reporting' }],
+		}).catch((error: unknown) => toCredentialClientError(error))
+		const reviewHref = review.ok ? review.approveHref : ''
+		expect(error).toMatchObject({
+			body: {
+				code: 'credential_need_undeclared',
+				approvalUrl: expect.stringContaining(reviewHref),
+				message: expect.stringContaining(reviewHref),
+			},
+		})
+		const after = await approvalPendingListCapability.handler(
+			{ packages: [t.savedPackage.id] },
+			t.agent('bea'),
+		)
+		expect(after).toEqual(waiting)
+	} finally {
+		stamp.mockRestore()
+	}
+})
+
+test('a wider publish holds the serving commit, is listed for approval, and is compared to its pin', async () => {
+	const t = await setup()
+	mocks.loadPackageManifestBySourceId.mockImplementation(
+		async ({ commit }) => ({
+			manifest: { name: '@acme/digest', kody: { id: 'digest' } },
+			source: { published_commit: commit },
+		}),
+	)
+	const previouslyApproved = await buildCapabilitySet([
+		{
+			kind: 'storage',
+			storageId: 'retired-dependency',
+			hosts: [],
+			via: ['digest'],
+		},
+	])
+	await insertPackageCapabilityApproval(t.db, {
+		id: 'approval-first',
+		package_id: t.savedPackage.id,
+		owner_user_id: t.acmeId,
+		source_id: t.savedPackage.sourceId,
+		published_commit: 'commit-1',
+		fingerprint: previouslyApproved.fingerprint,
+		capability_set_json: JSON.stringify(previouslyApproved.entries),
+		dependency_snapshot_json: '{}',
+		approved_by_user_id: t.people.bea.stableUserId,
+		approved_at: '2026-10-13T00:00:00.000Z',
+	})
+	await t.db
+		.prepare(
+			'UPDATE saved_packages SET has_app = 1, is_internet_visible = 1 WHERE id = ?',
+		)
+		.bind(t.savedPackage.id)
+		.run()
+	await t.db
+		.prepare(`
+		UPDATE entity_sources
+		SET serving_commit = 'commit-1', published_commit = 'commit-held'
+		WHERE id = ?
+	`)
+		.bind(t.savedPackage.sourceId)
+		.run()
+	await expect(
+		advancePackageServingCommit({
+			env: t.env,
+			userId: t.acmeId,
+			sourceId: t.savedPackage.sourceId,
+			commit: 'commit-held',
+		}),
+	).resolves.toMatchObject({
+		advanced: false,
+		heldPackageId: t.savedPackage.id,
+	})
+	await expect(
+		getEntitySourceById(t.db, t.savedPackage.sourceId),
+	).resolves.toMatchObject({
+		serving_commit: 'commit-1',
+		held_commit: 'commit-held',
+	})
+	const waiting = await approvalPendingListCapability.handler(
+		{ packages: [t.savedPackage.id] },
+		t.agent('bea'),
+	)
+	expect(waiting.items).toEqual([
+		expect.objectContaining({
+			type: 'capabilities',
+			key: `capabilities:${t.savedPackage.id}`,
+		}),
+	])
+	const review = await t.loadReview()
+	expect(review).toMatchObject({
+		publishedCommit: 'commit-held',
+		review: {
+			previousCommit: 'commit-1',
+			isHeld: true,
+			changes: expect.arrayContaining([
+				expect.objectContaining({ group: 'credential', change: 'added' }),
+				expect.objectContaining({ group: 'host', change: 'added' }),
+				expect.objectContaining({ group: 'capability', change: 'removed' }),
+			]),
+		},
+	})
+})
+
+test('the self-publish guard links an existing go-public decision without resolving it', async () => {
+	const t = await setup()
+	await t.db
+		.prepare(
+			'UPDATE saved_packages SET has_app = 1, is_internet_visible = 1 WHERE id = ?',
+		)
+		.bind(t.savedPackage.id)
+		.run()
+	const goPublic = (publishedCommit: string, selfPublish: boolean) =>
+		enqueueWentPublicApproval({
+			env: t.env,
+			ownerUserId: t.acmeId,
+			savedPackage: t.savedPackage,
+			publishedCommit,
+			fingerprint: 'review-fingerprint',
+			requestedByUserId: t.people.bea.stableUserId,
+			selfPublish,
+		})
+	const self = await goPublic('commit-self', true)
+	await resolvePackageApprovalRequest(t.db, {
+		id: self.id,
+		status: 'approved',
+		resolvedByUserId: t.people.bea.stableUserId,
+	})
+	const pending = await goPublic('commit-1', false)
+	const refusal = await assertSelfPublishedPackageResolvesNothing({
+		env: t.env,
+		request: t.viewerFor('bea').request,
+		packageId: t.savedPackage.id,
+		credentialName: 'reporting',
+	}).catch((error: unknown) => toCredentialClientError(error))
+	expect(refusal).toMatchObject({
+		body: {
+			code: 'credential_need_undeclared',
+			approvalUrl: expect.stringContaining('/approve-capabilities'),
+		},
+	})
+	const waiting = await approvalPendingListCapability.handler(
+		{ types: ['publish'], packages: [t.savedPackage.id] },
+		t.agent('bea'),
+	)
+	expect(waiting.items).toEqual([
+		expect.objectContaining({ key: `publish:${pending.id}` }),
+	])
+})
 
 test('an agent bundles pending approvals, and approving from the bundle applies the proposal', async () => {
 	const t = await setup()
