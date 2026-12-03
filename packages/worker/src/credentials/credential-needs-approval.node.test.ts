@@ -78,13 +78,21 @@ vi.mock('#worker/package-capabilities/serving-commit-advance.ts', () => ({
 		mocks.advanceServingCommit(...args),
 }))
 
-vi.mock('#worker/package-capabilities/capability-approval-service.ts', () => ({
-	loadCapabilityApprovalSummary: (...args: Array<unknown>) =>
-		mocks.loadCapabilityApprovalSummary(...args),
-	approvePackageCapabilitySet: (...args: Array<unknown>) =>
-		mocks.approvePackageCapabilitySet(...args),
-	CapabilityApprovalError: mocks.CapabilityApprovalError,
-}))
+vi.mock(
+	'#worker/package-capabilities/capability-approval-service.ts',
+	async (importOriginal) => ({
+		capabilityReviewFingerprint: (
+			await importOriginal<
+				typeof import('#worker/package-capabilities/capability-approval-service.ts')
+			>()
+		).capabilityReviewFingerprint,
+		loadCapabilityApprovalSummary: (...args: Array<unknown>) =>
+			mocks.loadCapabilityApprovalSummary(...args),
+		approvePackageCapabilitySet: (...args: Array<unknown>) =>
+			mocks.approvePackageCapabilitySet(...args),
+		CapabilityApprovalError: mocks.CapabilityApprovalError,
+	}),
+)
 
 const {
 	describeCredentialNeedChange,
