@@ -170,7 +170,7 @@ function describeNeedKind(kind: NeedShape['kind']) {
 	return isCredentialKind(kind) ? credentialKindLabel(kind) : kind
 }
 
-function describeNeedTail(need: NeedShape) {
+function describeNeedTail(need: NeedShape, reviewKey?: string) {
 	const viaMultiple = need.multiple ? ' (several allowed)' : ''
 	const viaPrefix = need.prefix
 		? ' (and names that start with this key and a hyphen)'
@@ -184,8 +184,20 @@ function describeNeedTail(need: NeedShape) {
 					? ' (each person who uses it supplies their own, optional)'
 					: ' (each person who uses it supplies their own, required)'
 				: ''
-	if (need.package) return `secret provider package ${need.package}`
-	return `${describeNeedKind(need.kind)} from ${need.provider}${viaMultiple}${viaPrefix}${forVisitors}`
+	if (need.package && reviewKey === undefined)
+		return `secret provider package ${need.package}`
+	const kind = need.package
+		? 'secret provider'
+		: need.kind === undefined && reviewKey !== undefined
+			? 'any kind that can make requests'
+			: describeNeedKind(need.kind)
+	const provider =
+		need.package || need.provider === reviewKey ? '' : ` from ${need.provider}`
+	return `${kind}${provider}${viaMultiple}${viaPrefix}${forVisitors}`
+}
+
+export function describeCredentialNeedForReview(need: NeedShape, key: string) {
+	return `Needs a credential · ${describeNeedTail(need, key)}`
 }
 
 /**

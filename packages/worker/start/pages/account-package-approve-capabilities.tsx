@@ -723,7 +723,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 										isNew={addedRows.has(capabilityReviewRowKey(entry))}
 									>
 										<p css={smallMutedCss}>
-											{`App permission: ${describeCapabilityReviewAppAccess(entry.profileGrant)}. The app has this access only while its publisher does.`}
+											{`${describeCapabilityReviewAppAccess(entry.profileGrant)}.`}
 										</p>
 									</CapabilityCard>
 								))}

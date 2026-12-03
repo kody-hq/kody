@@ -228,7 +228,9 @@ test('held capability review shows added hosts, changed app access, and removals
 	)
 	expect(main).toContain('1 decision waits')
 	expect(main).toContain('Publish held')
-	expect(main).toContain('App permission: Use the credential.')
+	expect(main).toContain(
+		'The app can use this credential while its publisher has access.',
+	)
 	expect(main).toContain(
 		'1 credential added, 1 host added, 1 app access grant changed, 1 capability removed',
 	)
@@ -302,8 +304,7 @@ test('a credential-needs-only approval states the change and never claims public
 						group: 'credential need',
 						change: 'added',
 						label: 'NEXTDNS_API_KEY',
-						after:
-							'This version adds a credential need: NEXTDNS_API_KEY Key from nextdns',
+						after: 'Needs a credential · Key from nextdns',
 					},
 				],
 			},
@@ -328,8 +329,7 @@ test('a credential-needs-only approval states the change and never claims public
 						{
 							key: 'NEXTDNS_API_KEY',
 							change: 'added',
-							description:
-								'This version adds a credential need: NEXTDNS_API_KEY Key from nextdns',
+							after: 'Needs a credential · Key from nextdns',
 						},
 					],
 					approveAction: 'approve-credential-needs',
@@ -345,8 +345,9 @@ test('a credential-needs-only approval states the change and never claims public
 	)
 	expect(html).toContain('1 credential need added')
 	expect(html).toContain('>New<')
-	expect(html).toContain(
-		'This version adds a credential need: NEXTDNS_API_KEY Key from nextdns',
+	expect(html).toContain('Needs a credential · Key from nextdns')
+	expect(beforeDetails(html)).not.toContain(
+		'This version adds a credential need:',
 	)
 	expect(html).toContain(
 		'The previously published version keeps running until you approve.',

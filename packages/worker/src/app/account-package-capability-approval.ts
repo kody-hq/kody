@@ -170,7 +170,8 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 				group: 'credential need',
 				label: change.key,
 				change: change.change,
-				after: change.description,
+				before: change.before,
+				after: change.after,
 			})
 		}
 	}

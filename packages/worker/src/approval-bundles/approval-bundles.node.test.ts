@@ -306,7 +306,12 @@ test('a newly declared credential pauses an approved public app before publish a
 		review: {
 			previousCommit: 'commit-1',
 			changes: [
-				{ group: 'credential need', label: 'reporting', change: 'added' },
+				{
+					group: 'credential need',
+					label: 'reporting',
+					change: 'added',
+					after: 'Needs a credential · Key from example',
+				},
 			],
 		},
 	})

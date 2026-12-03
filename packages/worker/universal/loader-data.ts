@@ -2711,7 +2711,8 @@ export type AccountPackagePendingApproval = {
 	credentialChanges?: Array<{
 		key: string
 		change: 'added' | 'changed'
-		description: string
+		before?: string
+		after: string
 	}>
 	/** The POST action that approves it. */
 	approveAction: 'approve-credential-needs' | 'approve-went-public'

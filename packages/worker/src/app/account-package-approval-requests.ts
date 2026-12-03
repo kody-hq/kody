@@ -7,6 +7,7 @@ import {
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	describeCredentialNeedChange,
+	describeCredentialNeedForReview,
 	isPausedSessionMovedError,
 	readCredentialNeedChanges,
 	readPausedExternalPublish,
@@ -133,10 +134,18 @@ export async function loadPendingPackageApprovals(input: {
 							(change) => ({
 								key: change.key,
 								change: change.change,
-								description: describeCredentialNeedChange({
-									...change,
-									from: undefined,
-								}),
+								after: describeCredentialNeedForReview(
+									change.after,
+									change.key,
+								),
+								...(change.change === 'changed'
+									? {
+											before: describeCredentialNeedForReview(
+												change.before,
+												change.key,
+											),
+										}
+									: {}),
 							}),
 						),
 					}
