@@ -43,6 +43,7 @@ test('the server derives a context plan from the exact authored manifest bytes',
 		}),
 	).resolves.toEqual({
 		manifestSha256: await sha256Hex(content),
+		rootManifest: manifest,
 		artifactTargets: [
 			{
 				kind: 'module',

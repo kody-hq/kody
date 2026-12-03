@@ -91,6 +91,7 @@ const fakeBuilder = async () => ({
 
 function fakeServer(alreadyUploaded: Array<string> = []) {
 	const puts: Array<string> = []
+	const chunks = new Map<string, Buffer>()
 	let sealed: Record<string, unknown> | null = null
 	const fetchFn = (async (url: string, init?: RequestInit) => {
 		assert.equal(
@@ -101,13 +102,15 @@ function fakeServer(alreadyUploaded: Array<string> = []) {
 			return Response.json({ uploaded_chunks: alreadyUploaded })
 		}
 		if (init.method === 'PUT') {
-			puts.push(url.split('/').at(-1)!)
+			const hash = url.split('/').at(-1)!
+			puts.push(hash)
+			chunks.set(hash, Buffer.from(init.body as Uint8Array))
 			return Response.json({ ok: true })
 		}
 		sealed = JSON.parse(String(init.body))
 		return Response.json({ ok: true, status: 'sealed' })
 	}) as typeof fetch
-	return { fetchFn, puts, sealed: () => sealed }
+	return { fetchFn, puts, chunks, sealed: () => sealed }
 }
 
 const ticket = (commit: string) => ({
@@ -637,7 +640,7 @@ test('the context build uses the server plan even when its bundled schema predat
 	const manifest = JSON.stringify({
 		name: '@probe/form-webhook',
 		version: '1.0.0',
-		exports: { './receive': './receive.ts' },
+		exports: { './receive': './receive.ts', './helper': './helper.ts' },
 		kody: {
 			id: 'form-webhook',
 			description: 'Synthetic form-signed webhook.',
@@ -659,7 +662,9 @@ test('the context build uses the server plan even when its bundled schema predat
 	const { dir, commit } = repo({
 		'package.json': manifest,
 		'receive.ts':
-			'export default function receive() { return new Response("ok") }',
+			'import helper from "kody:@probe/form-webhook/helper"; export default function receive() { return new Response(helper()) }',
+		'helper.ts':
+			'export default function helper() { return "self-import marker" }',
 	})
 	const builderDir = join(dir, 'builder')
 	const previous = process.env.KODY_PUBLISH_BUILDER_DIR
@@ -706,6 +711,7 @@ test('the context build uses the server plan even when its bundled schema predat
 		builderVersion: publishBuilderVersion,
 		plan: {
 			manifestSha256: createHash('sha256').update(manifest).digest('hex'),
+			rootManifest: JSON.parse(manifest),
 			artifactTargets,
 			typecheckTargets: [
 				{ path: 'receive.ts', kind: 'module', emittedEventTopics: [] },
@@ -752,6 +758,9 @@ test('the context build uses the server plan even when its bundled schema predat
 		})),
 		artifactTargets,
 	)
+	const modules = [...upload.chunks.values()].map((bytes) => bytes.toString())
+	assert(!modules.some((source) => source.includes('.__kody_linked__/')))
+	assert(modules.some((source) => source.includes('self-import marker')))
 })
 
 test('a context publish build on a machine without git says so', async () => {
@@ -769,6 +778,7 @@ test('a context publish build on a machine without git says so', async () => {
 					builderVersion: publishBuilderVersion,
 					plan: {
 						manifestSha256: 'a'.repeat(64),
+						rootManifest: {},
 						artifactTargets: [],
 						typecheckTargets: [],
 					},

@@ -1094,8 +1094,9 @@ function isUnavailablePackageTypesDiagnostic(diagnostic: TypecheckDiagnostic) {
 async function collectReachableTypecheckSourceFiles(input: {
 	sourceFiles: Record<string, string>
 	targets: Array<PackageTypecheckTarget>
+	rootManifest?: AuthoredPackageJson
 }) {
-	const rootPackage = readRootPackage(input.sourceFiles)
+	const rootPackage = readRootPackage(input.sourceFiles, input.rootManifest)
 	const paths = new Set<string>()
 	const importNodesCache: ModuleImportNodesCache = new Map()
 	for (const target of input.targets) {
@@ -1428,6 +1429,7 @@ async function buildLintCheck(sourceFiles: Record<string, string>): Promise<{
 export async function runPackageTypecheckForSourceTree(input: {
 	sourceFiles: Record<string, string>
 	targets: Array<PackageTypecheckTarget>
+	rootManifest?: AuthoredPackageJson
 }) {
 	const targets =
 		input.sourceFiles[repoChecksSyntheticTsconfigPath] == null
@@ -1439,6 +1441,7 @@ export async function runPackageTypecheckForSourceTree(input: {
 	return await runPackageTypecheckLanguageService({
 		sourceFiles: input.sourceFiles,
 		targets,
+		rootManifest: input.rootManifest,
 	})
 }
 
@@ -1450,6 +1453,7 @@ export async function runPackageTypecheckForSourceTree(input: {
 export async function runPackageTypecheckLanguageService(input: {
 	sourceFiles: Record<string, string>
 	targets: Array<PackageTypecheckTarget>
+	rootManifest?: AuthoredPackageJson
 }): Promise<{ ok: boolean; message: string }> {
 	const { createFileSystemSnapshot } = await loadWorkerBundlerSnapshotTools()
 	const snapshot = await createFileSystemSnapshot(
@@ -1487,6 +1491,7 @@ export async function runPackageTypecheckLanguageService(input: {
 				: await collectReachableTypecheckSourceFiles({
 						sourceFiles: input.sourceFiles,
 						targets: input.targets,
+						rootManifest: input.rootManifest,
 					})
 		const diagnostics = getPackageTypecheckDiagnostics({
 			targets: input.targets,

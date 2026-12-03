@@ -9,6 +9,7 @@
 import { buildPublishedPackageArtifactTargetBundle } from '#worker/package-runtime/published-bundle-artifact-persist.ts'
 import { collectPublishedPackageArtifactTargets } from '#worker/package-runtime/package-artifact-targets.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
+import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import {
 	collectPackageTypecheckTargets,
 	runPackageTypecheckForSourceTree,
@@ -91,6 +92,7 @@ async function runPublishBuildTargets(
 	const sourceFiles = tree.sourceFiles
 	let targets: PublishBuildPlan['artifactTargets']
 	let typecheckTargets: PublishBuildPlan['typecheckTargets']
+	let rootManifest: AuthoredPackageJson | undefined
 	if (input.plan) {
 		const bytes = files.find((file) => file.path === manifestPath)?.bytes
 		if (!bytes || (await sha256Hex(bytes)) !== input.plan.manifestSha256) {
@@ -100,6 +102,12 @@ async function runPublishBuildTargets(
 		}
 		targets = input.plan.artifactTargets
 		typecheckTargets = input.plan.typecheckTargets
+		rootManifest = input.plan.rootManifest as AuthoredPackageJson
+		if (!rootManifest) {
+			throw new Error(
+				'The server publish build plan is missing the root manifest.',
+			)
+		}
 	} else {
 		const manifest = parseAuthoredPackageJson({ content: manifestSource })
 		targets = collectPublishedPackageArtifactTargets(manifest)
@@ -108,6 +116,7 @@ async function runPublishBuildTargets(
 	const typecheck = await runPackageTypecheckForSourceTree({
 		sourceFiles,
 		targets: typecheckTargets,
+		rootManifest,
 	})
 	if (!typecheck.ok) {
 		throw new Error(`Typecheck failed:\n${typecheck.message}`)
@@ -124,6 +133,7 @@ async function runPublishBuildTargets(
 		baseUrl: input.baseUrl,
 		userId: input.userId,
 		sourceFiles,
+		rootManifest,
 		rootPackageId: input.rootPackageId,
 		prepareCache: new Map(),
 		linkKodyPackageImports: true,
@@ -135,6 +145,7 @@ async function runPublishBuildTargets(
 			await buildKodyAppClientBundle({
 				env: shared.env,
 				sourceFiles,
+				rootManifest,
 				entryPoint,
 			}),
 		buildModuleBundle: async ({ entryPoint }: { entryPoint: string }) =>

@@ -26,6 +26,7 @@ export async function createPublishBuildPlan(input: {
 	}
 	return {
 		manifestSha256: await sha256Hex(input.bytes),
+		rootManifest: manifest,
 		artifactTargets: collectPublishedPackageArtifactTargets(manifest),
 		typecheckTargets: collectPackageTypecheckTargets(manifest),
 	}

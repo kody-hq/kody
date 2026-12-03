@@ -895,6 +895,7 @@ export async function prepareKodyGraphFiles(input: {
 	userId: string
 	sourceFiles: Record<string, string>
 	entryPoint: string
+	rootManifest?: AuthoredPackageJson
 	rootPackageId?: string | null
 	linkKodyPackageImports?: boolean
 	/** Request-scoped object; graphs sharing it share external Wasm reads. */
@@ -908,7 +909,7 @@ export async function prepareKodyGraphFiles(input: {
 	const moduleRoles = new Map<string, KodyGraphModuleRole>([
 		[runtimeModulePath, 'runtime'],
 	])
-	const rootPackage = readRootPackage(input.sourceFiles)
+	const rootPackage = readRootPackage(input.sourceFiles, input.rootManifest)
 	// `kody.wasm` externals join the tree as files, so the Wasm plugin treats
 	// them like repo `.wasm` files. Empty placeholders let the reachability
 	// walk see them; only reachable ones are read from R2 (publish checks

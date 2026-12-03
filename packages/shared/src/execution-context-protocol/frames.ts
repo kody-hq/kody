@@ -208,6 +208,7 @@ export type PublishBuildTypecheckTarget = {
 
 export type PublishBuildPlan = {
 	manifestSha256: string
+	rootManifest: Record<string, unknown>
 	artifactTargets: Array<PublishBuildArtifactTarget>
 	typecheckTargets: Array<PublishBuildTypecheckTarget>
 }
