@@ -942,6 +942,18 @@ export function packageResource(input: {
 }
 
 /**
+ * The one read check for a resolved saved package: `package:read`, needed for
+ * its source files, manifest, export contracts, and detail record. Call it
+ * once the package row is known, before loading any of those.
+ */
+export async function authorizePackageRead(
+	ctx: { env: Env; request: RequestContext | null },
+	pkg: { id: string; userId: string; label?: string },
+): Promise<void> {
+	await authorize(ctx, 'package:read', packageResource(pkg))
+}
+
+/**
  * The one write check for a resolved saved package (`package:write`,
  * `package:delete`, or `package:publish`). Call it once the package row is
  * known, before the mutation.

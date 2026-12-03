@@ -50,9 +50,12 @@ synchronous, for callers that already hold the compiled permissions.
    `profile_grant`, and Owner status does not bypass it. Unprofiled requests
    load no chain. `package:write`, `package:delete`, and `package:publish`
    handlers call `authorizePackageWrite` once the saved package row is known.
-   Handlers that read or execute one saved package call `authorize` with
-   `package:read` or `package:execute` on `packageResource`, and lists filter
-   rows with `checkPermission`. Creating a saved package goes through
+   Handlers that read one saved package (its source files, manifest, export
+   contracts, or detail record) call `authorizePackageRead` once the row is
+   known and before loading any of them: `packageGet`, repo session reads, and
+   search `package:` entity detail. Handlers that execute one call `authorize`
+   with `package:execute` on `packageResource`, and lists filter rows with
+   `checkPermission`. Creating a saved package goes through
    `authorizePackageCreate`: `packageSave` and `packageGetGitRemote` when the
    package does not exist yet, `communityFork`, and `repoPromoteToPackage`. It
    requires org-level `package:create` (grantable on the org, unlike
@@ -342,7 +345,9 @@ const visible = packages.filter((pkg) =>
 - `checkPermission(access, permission, resource)` is one decision.
 - `canSeeResource` is list and search visibility: the request holds some
   permission on the resource. An execute-only grant still shows the package so
-  it can be invoked; reading its source or skills needs `package:read`.
+  it can be invoked; reading its source, skills, or entity detail needs
+  `package:read` (`authorizePackageRead`, tested in
+  [search-detail-package-access.node.test.ts](../../../packages/worker/src/mcp/tools/search-detail-package-access.node.test.ts)).
 - `runWithRequestPermissions` binds the compiled permissions for deep call sites
   that carry no caller context. Package import resolution reads them with
   `getRequestPermissions` and checks `package:execute` on each imported package.
