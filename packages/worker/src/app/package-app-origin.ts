@@ -106,7 +106,10 @@ import {
 	servePackageAppRequest,
 } from '#app/handlers/package-app.ts'
 import { resolveInternetVisibleApprovedCommit } from '#app/package-app-internet-visible.ts'
-import { approvedCommitRevision } from '#worker/package-capabilities/approved-commit-cache.ts'
+import {
+	approvedCommitCache,
+	approvedCommitRevision,
+} from '#worker/package-capabilities/approved-commit-cache.ts'
 import {
 	destroyPackageAppTicketCookie,
 	mintPackageAppTicketCookie,
@@ -1267,7 +1270,11 @@ async function serveInternetVisiblePackageApp(input: {
 					admission?.current() && readAdmissionForPackage
 						? ((await readAdmissionForPackage())?.approvedCommit ?? null)
 						: cachedApprovedCommit
-				if (!admission || revision === approvedCommitRevision()) return commit
+				if (revision !== approvedCommitRevision() && admission) continue
+				if (commit !== cachedApprovedCommit) {
+					approvedCommitCache.set(savedPackage.id, Promise.resolve(commit))
+				}
+				return commit
 			}
 		},
 	)

@@ -1874,3 +1874,80 @@ test('an admission snapshot read before approval invalidation cannot restore the
 		invalidate()
 	}
 })
+
+async function publishAdmissionRefreshFixture(
+	fixture: Awaited<ReturnType<typeof seedAdmissionRefreshFixture>>,
+) {
+	const { db, publicApp, orgSlug, orgId, sourceId } = fixture
+	const source = await getEntitySourceById(db, sourceId)
+	if (!source) throw new Error('Missing fixture source')
+	const newCommit = 'commit-cost-public-refresh'
+	for (const commit of [publicApp.approvedCommit, newCommit]) {
+		await writePublishedSourceSnapshot({
+			env,
+			source: { ...source, published_commit: commit },
+			files: {
+				'package.json': JSON.stringify({
+					name: `@${orgSlug}/${publicApp.slug}`,
+					kody: {
+						description: 'Admission refresh fixture',
+						app: { entry: './app.ts' },
+					},
+				}),
+			},
+		})
+	}
+	await db.batch([
+		db
+			.prepare(
+				'UPDATE entity_sources SET published_commit = ?, serving_commit = ? WHERE id = ?',
+			)
+			.bind(newCommit, newCommit, sourceId),
+		db
+			.prepare(
+				`INSERT INTO package_capability_approvals (
+				id, package_id, owner_user_id, published_commit, fingerprint,
+				capability_set_json, approved_by_user_id, approved_at, created_at, served_at
+			) VALUES ('approval-cost-refresh', ?, ?, ?, 'refresh', '[]', ?, '2026-10-01', '2026-10-01', '2026-10-01')`,
+			)
+			.bind(publicApp.id, orgId, newCommit, orgId),
+	])
+	return newCommit
+}
+
+test('a cold custom host refreshes an older cached approval for subsequent requests', async () => {
+	const fixture = await seedAdmissionRefreshFixture()
+	const { db, publicApp, invalidate, asset } = fixture
+	const hostname = 'admission-refresh.customer-test.example'
+	try {
+		const newCommit = await publishAdmissionRefreshFixture(fixture)
+		approvedCommitCache.set(
+			publicApp.id,
+			Promise.resolve(publicApp.approvedCommit),
+		)
+		await db
+			.prepare(
+				`INSERT INTO package_app_custom_hostnames (
+					id, hostname, binding_kind, package_id, hostname_status, ssl_status,
+					created_at, updated_at
+				) VALUES ('admission-refresh-host', ?, 'app', ?, 'active', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+			)
+			.bind(hostname, publicApp.id)
+			.run()
+
+		const first = await workerFetch(`https://${hostname}${asset}`)
+		expect(first.status).toBe(200)
+		expect(first.headers.get('Server-Timing')).toMatch(/\badmission;dur=/)
+		await expect(first.json()).resolves.toMatchObject({
+			publishedCommit: newCommit,
+		})
+		const second = await workerFetch(`https://${hostname}${asset}`)
+		expect(second.status).toBe(200)
+		expect(second.headers.get('Server-Timing')).not.toMatch(/\badmission;dur=/)
+		await expect(second.json()).resolves.toMatchObject({
+			publishedCommit: newCommit,
+		})
+	} finally {
+		invalidate()
+	}
+})
