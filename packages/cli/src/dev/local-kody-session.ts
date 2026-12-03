@@ -71,6 +71,7 @@ export async function resolveLocalKodySession(input: {
 		const upstream = local.createLocalKodyUpstream({
 			kody,
 			manifest: input.manifest,
+			onWarning: input.onStatus,
 		})
 		await upstream.sync()
 		return {

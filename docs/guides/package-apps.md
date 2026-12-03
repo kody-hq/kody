@@ -617,8 +617,12 @@ packages that import it. Like hosted Kody, local Kody only saves packages in the
 app's own scope, so a mapped dep from another scope (an `@danj` app mapping
 `kody:@someone/shared`) stops the save before anything is saved, with a message
 naming the dep and its mapped path. Fork the dep into the app's scope (for
-example as `@danj/shared`), then import and map that copy. Nothing is proxied to
-hosted Kody, and nothing you do locally touches your hosted account.
+example as `@danj/shared`), then import and map that copy. Local Kody starts
+with an empty org, so importing a package from the app's own scope that is not
+mapped (an `@danj` app importing `kody:@danj/shared` with no map entry) fails
+the save with a tip to map it in `.kody/deps.json` or
+`package.json#kody.localDeps`. Nothing is proxied to hosted Kody, and nothing
+you do locally touches your hosted account.
 
 So under `kody dev` the hosted code runs for:
 
@@ -710,6 +714,10 @@ instead of a mail provider. Read it at `GET /__kody/dev/outbox` on the
 They attach to a running `kody dev` for the package, and start a one-shot local
 Kody otherwise. Subscriptions are enabled locally on every save, and `emit`
 validates the topic against the package manifest the same way hosted does.
+Inbound email (`email.message.received`) is the exception: like hosted Kody, it
+runs only for a sender you approve, so a save leaves it off and prints the local
+approval link while the app keeps serving. Once you approve a sender there,
+later saves keep that rule on.
 
 Jobs do not run on their schedule by default, so a save never sets off a burst
 of work. Pass `kody dev --run-jobs` to leave them on their real schedule in the

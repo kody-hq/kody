@@ -14,10 +14,10 @@ import {
 	armCronJobsForCallerEnablementIds,
 	planTriggerEnablementForCaller,
 	runNewEnablementPlans,
-	TriggerEnablementError,
 	type DeclaredTrigger,
 	type NewTriggerEnablementPlan,
 } from '#worker/enablements/service.ts'
+import { TriggerEnablementError } from '#worker/enablements/trigger-enablement-error.ts'
 import {
 	isApprovalGatedTrigger,
 	recordEnablementApproval,

@@ -21,8 +21,8 @@ vi.mock('#worker/jobs/toggle-audit.ts', () => ({
 	toggleActorFromRequest: () => null,
 }))
 
-const { narrowEmailCatchAllForCaller, TriggerEnablementError } =
-	await import('./service.ts')
+const { narrowEmailCatchAllForCaller } = await import('./service.ts')
+const { TriggerEnablementError } = await import('./trigger-enablement-error.ts')
 
 const orgId = 'a'.repeat(64)
 const viewerId = 'b'.repeat(64)

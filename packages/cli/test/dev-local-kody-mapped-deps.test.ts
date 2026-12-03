@@ -208,6 +208,68 @@ test(
 	},
 )
 
+test(
+	'kody dev --target mock says to map an unmapped import from the app scope, not to fork it',
+	{
+		skip:
+			!devRuntimeBuilt &&
+			!process.env.KODY_REQUIRE_DEV_RUNTIME &&
+			'build @kodycodes/dev-runtime first',
+		timeout: 240_000,
+	},
+	async () => {
+		const scratch = await realpath(
+			await mkdtemp(join(tmpdir(), 'kody-dev-unmapped-dep-')),
+		)
+		const cache = await mkdtemp(join(tmpdir(), 'kody-dev-unmapped-dep-cache-'))
+		const previousCache = process.env.KODY_CACHE_DIR
+		process.env.KODY_CACHE_DIR = cache
+		const appRoot = join(scratch, 'app')
+		await writeTree(
+			appRoot,
+			packageFiles({
+				name: '@danj/app',
+				source: "export default async function main() {\n\treturn 'ok'\n}\n",
+				extra: {
+					app: { entry: 'src/app.ts' },
+					dependencies: { '@danj/audible-auth': '*' },
+				},
+				files: {
+					'src/app.ts': `import { auth } from 'kody:@danj/audible-auth'\n\nexport default {\n\tasync fetch() {\n\t\treturn new Response(auth())\n\t}\n}\n`,
+				},
+			}),
+		)
+		const manifest = await loadPackageManifest(appRoot)
+		const port = await reserveDevPort({
+			host: '127.0.0.1',
+			port: defaultDevPort(manifest.kodyId),
+			explicit: false,
+		})
+		const kody = await startLocalKody({ manifest, packageAppPort: port })
+		try {
+			const upstream = createLocalKodyUpstream({ kody, manifest })
+			await assert.rejects(upstream.sync(), (error: Error) => {
+				assert.match(
+					error.message,
+					/Saved package "@danj\/audible-auth" was not found in this org\. No package by that name is saved in @danj: check the name, or save it there first\./,
+				)
+				assert.match(
+					error.message,
+					/\nTip: kody dev saves into an empty local @danj, so @danj\/audible-auth is there only if this package maps it\. Map it in \.kody\/deps\.json \(or package\.json#kody\.localDeps\) to a local checkout of @danj\/audible-auth, then save again\.$/,
+				)
+				assert.doesNotMatch(error.message, /communityFork/)
+				return true
+			})
+		} finally {
+			await kody.close()
+			if (previousCache === undefined) delete process.env.KODY_CACHE_DIR
+			else process.env.KODY_CACHE_DIR = previousCache
+			await rm(scratch, { recursive: true, force: true, maxRetries: 10 })
+			await rm(cache, { recursive: true, force: true, maxRetries: 10 })
+		}
+	},
+)
+
 test('kody dev --target mock stops before saving when a mapped dep is from another scope', async () => {
 	const scratch = await realpath(
 		await mkdtemp(join(tmpdir(), 'kody-dev-foreign-dep-')),

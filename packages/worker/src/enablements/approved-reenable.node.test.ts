@@ -32,8 +32,8 @@ import { getEnablementById, insertEnablement } from './repo.ts'
 import {
 	disableEnablementForCaller,
 	enableTriggerForCaller,
-	TriggerEnablementError,
 } from './service.ts'
+import { TriggerEnablementError } from './trigger-enablement-error.ts'
 
 vi.mock(
 	'#worker/test-support/apply-all-migrations.ts',

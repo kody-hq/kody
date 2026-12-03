@@ -414,6 +414,8 @@ export function createLocalKodyUpstream(input: {
 	/** Leave package jobs on their real schedule (`kody dev --run-jobs`). */
 	runJobs?: boolean
 	fetchFn?: typeof fetch
+	/** A save went through but left something for the person to do. */
+	onWarning?: (message: string) => void
 }): LocalKodyUpstream {
 	const fetchFn = input.fetchFn ?? fetch
 	let packageId: string | null = null
@@ -437,7 +439,11 @@ export function createLocalKodyUpstream(input: {
 			)
 			const body = (await response.json().catch(() => null)) as {
 				result?: unknown
-				error?: { code?: string; message?: string }
+				error?: {
+					code?: string
+					message?: string
+					details?: { code?: unknown }
+				}
 			} | null
 			// Wrangler can lose a poll response while the publish keeps running.
 			if (
@@ -454,6 +460,9 @@ export function createLocalKodyUpstream(input: {
 					code: 'dev_local_call_failed',
 					message: `Local Kody ${operation} failed (HTTP ${response.status}): ${body?.error?.message ?? 'no response body'}`,
 					target: 'mock',
+					...(typeof body?.error?.details?.code === 'string'
+						? { details: { reason: body.error.details.code } }
+						: {}),
 				})
 			}
 			return body.result
@@ -469,13 +478,29 @@ export function createLocalKodyUpstream(input: {
 	}
 	// Local subscriptions are on by default so `kody dev emit` and package
 	// events reach their handlers; enabling them touches nothing outside.
+	// Inbound email is the exception: it runs only for a sender someone
+	// approves, so until then the app still serves and the save says how.
+	const warned = new Set<string>()
 	const enableSubscriptions = async (id: string) => {
 		for (const topic of Object.keys(input.manifest.subscriptions ?? {})) {
-			await call('enablementEnable', {
-				packageId: id,
-				triggerKind: 'subscription',
-				triggerName: topic,
-			})
+			try {
+				await call('enablementEnable', {
+					packageId: id,
+					triggerKind: 'subscription',
+					triggerName: topic,
+				})
+			} catch (error) {
+				if (
+					!(error instanceof StructuredCliError) ||
+					error.details?.reason !== 'email_approval_required'
+				) {
+					throw error
+				}
+				const message = `Subscription "${topic}" stays off in local Kody until you approve a sender; the app still serves. ${error.message.replace(/^[\s\S]*?failed \(HTTP \d+\): /, '')}`
+				if (warned.has(message)) continue
+				warned.add(message)
+				input.onWarning?.(message)
+			}
 		}
 	}
 	const save = async (request: {
@@ -760,6 +785,8 @@ export function createLocalKodyUpstream(input: {
 					binaryPaths: wasmBinaryPaths,
 					packageId: savedIds.get(pkg.name),
 					what,
+				}).catch((error: unknown) => {
+					throw withUnmappedDepTip(error, input.manifest)
 				})
 				savedIds.set(pkg.name, id)
 				savedHashes.set(pkg.name, hash)
@@ -772,6 +799,25 @@ export function createLocalKodyUpstream(input: {
 		},
 		watchPaths: () => watchPaths,
 	}
+}
+
+/**
+ * Local Kody starts with an empty org, so an import of a package in the app's
+ * own scope is missing unless the app maps a local checkout of it.
+ */
+function withUnmappedDepTip(error: unknown, manifest: KodyPackageManifest) {
+	if (!(error instanceof Error)) return error
+	const missing = /Saved package "(@[^"/]+\/[^"]+)" was not found/.exec(
+		error.message,
+	)?.[1]
+	const scope = localUsernameFor(manifest)
+	if (!missing || missing.slice(1).split('/')[0]?.toLowerCase() !== scope) {
+		return error
+	}
+	return new Error(
+		`${error.message}\nTip: kody dev saves into an empty local @${scope}, so ${missing} is there only if this package maps it. Map it in .kody/deps.json (or package.json#kody.localDeps) to a local checkout of ${missing}, then save again.`,
+		{ cause: error },
+	)
 }
 
 /**

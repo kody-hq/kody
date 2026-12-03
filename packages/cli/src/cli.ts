@@ -2108,6 +2108,14 @@ async function dispatch(
 													kody,
 													manifest,
 													runJobs: parsed.values['run-jobs'] === true,
+													onWarning: (message) =>
+														onEvent?.({
+															type: 'log',
+															source: 'workerd',
+															level: 'warn',
+															message,
+															request: null,
+														}),
 												}),
 												close: kody.close,
 											}
