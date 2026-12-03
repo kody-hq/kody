@@ -1,6 +1,8 @@
 import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { build, type Plugin } from 'esbuild'
+import type { CreateWorkerOptions } from '@cloudflare/worker-bundler'
 import { packageWasmDenylistKvPrefix } from '#worker/package-runtime/package-wasm-denylist.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 
@@ -22,6 +24,24 @@ vi.mock('#worker/package-runtime/package-wasm-flag.ts', () => ({
 
 vi.mock('#worker/worker-bundler-modules.ts', () => ({
 	importWorkerBundler: async () => ({
+		createWorker: async (options: CreateWorkerOptions) => {
+			const path = options.entryPoint!
+			await build({
+				stdin: {
+					contents: (options.files as Record<string, string>)[path],
+					sourcefile: path,
+					loader: path.endsWith('.tsx') ? 'tsx' : 'ts',
+				},
+				bundle: true,
+				format: 'esm',
+				write: false,
+				jsx: options.jsx,
+				jsxImportSource: options.jsxImportSource,
+				target: options.target,
+				plugins:
+					options.__dangerouslyUseEsBuildPluginsDoNotUseOrYouWillBeFired as Array<Plugin>,
+			})
+		},
 		createFileSystemSnapshot: (...args: Array<unknown>) =>
 			mockModule.createFileSystemSnapshot(...args),
 	}),
@@ -254,6 +274,33 @@ test('full and deferred bundle checks accept declaration-backed type imports', a
 			result.result.results.find((check) => check.kind === 'bundle'),
 		).toMatchObject({ ok: true })
 	}
+})
+
+test('full and deferred bundle checks reject runtime imports backed only by declarations', async () => {
+	const files = new Map<string, string>([
+		[
+			'package.json',
+			packageJson('declaration-imports', {}, { '.': './src/index.ts' }),
+		],
+		...docs,
+		[
+			'src/index.ts',
+			"import { value } from './types.js'\nexport const sample = value\n",
+		],
+		['src/types.d.ts', 'export declare const value: string\n'],
+		['src/job.ts', 'export default async () => ({ ok: true })\n'],
+	])
+
+	for (const defer of [true, false]) {
+		const result = await runDeferred(files, {} as Env, defer)
+		expect(
+			result.result.results.find((check) => check.kind === 'bundle'),
+		).toMatchObject({
+			ok: false,
+			message: expect.stringContaining('"./types.js" in "src/index.ts"'),
+		})
+	}
+	expectNoBundleBuilds()
 })
 
 test('deferred bundle check refuses .wasm imports with the import site and a workaround', async () => {

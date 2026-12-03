@@ -8,8 +8,11 @@ import {
 	resolveWorkspaceSourceFilePath,
 } from '#worker/package-runtime/module-graph-paths.ts'
 import { isWasmImportSpecifier } from '@kody-internal/shared/wasm-bundle-plugin.ts'
+import { executeModuleTarget } from '@kody-internal/shared/execute-module.ts'
+import { createPackageAppJsxBundleOptions } from '#worker/package-runtime/package-app-tsconfig.ts'
 import { unsupportedWasmImportMessage } from '#worker/package-runtime/package-bundle-unsupported-imports.ts'
 import { isTypeDeclarationFilePath } from '#worker/package-runtime/static-kody-imports.ts'
+import { importWorkerBundler } from '#worker/worker-bundler-modules.ts'
 
 export type UnresolvedRelativeImport = {
 	importer: string
@@ -40,12 +43,48 @@ function hasTypeScriptDeclaration(
 	)
 }
 
+async function collectRetainedStaticImports(
+	files: Record<string, string>,
+	filePath: string,
+	source: string,
+) {
+	const retained = new Set<string>()
+	const { createWorker } = await importWorkerBundler()
+	await createWorker({
+		files: { [filePath]: source },
+		entryPoint: filePath,
+		target: executeModuleTarget,
+		...createPackageAppJsxBundleOptions(files),
+		__dangerouslyUseEsBuildPluginsDoNotUseOrYouWillBeFired: [
+			{
+				name: 'kody-retained-static-imports',
+				setup(build: {
+					onResolve(
+						options: { filter: RegExp },
+						callback: (args: {
+							path: string
+							kind: string
+						}) => { path: string; external: true } | undefined,
+					): void
+				}) {
+					build.onResolve({ filter: /.*/ }, (args) => {
+						if (args.kind === 'entry-point') return
+						if (args.kind === 'import-statement') retained.add(args.path)
+						return { path: args.path, external: true }
+					})
+				},
+			},
+		],
+	})
+	return retained
+}
+
 /**
  * Static relative imports reachable from the entrypoints that resolve to no
  * file in `files`, and `.wasm` imports, the way the bundler would fail on
- * them. Cheap stand-in for esbuild when publish defers bundling to rebuild. Awaits
- * `collectModuleImportNodes` (lazy Babel parse). Files that do not parse are
- * skipped: other checks report them.
+ * them. Declaration-backed imports are probed with esbuild to distinguish
+ * runtime imports from those erased by the TypeScript loader. Files that do
+ * not parse are skipped: other checks report them.
  */
 export async function collectUnbundleableImports(input: {
 	files: Record<string, string>
@@ -81,6 +120,7 @@ export async function collectUnbundleableImports(input: {
 			reportHandledError('collect-unbundleable-imports-parse', error)
 			continue
 		}
+		let retainedStaticImports: Set<string> | undefined
 		for (const node of imports) {
 			const { specifier } = node
 			if (isWasmImportSpecifier(specifier)) {
@@ -98,10 +138,15 @@ export async function collectUnbundleableImports(input: {
 			// `.wasm`; only static imports must resolve.
 			if (resolved) {
 				stack.push(resolved)
-			} else if (
-				node.kind === 'static' &&
-				!hasTypeScriptDeclaration(input.files, filePath, path)
-			) {
+			} else if (node.kind === 'static') {
+				if (hasTypeScriptDeclaration(input.files, filePath, path)) {
+					retainedStaticImports ??= await collectRetainedStaticImports(
+						input.files,
+						filePath,
+						source,
+					)
+					if (!retainedStaticImports.has(specifier)) continue
+				}
 				unresolved.push({ importer: filePath, specifier })
 			}
 		}
