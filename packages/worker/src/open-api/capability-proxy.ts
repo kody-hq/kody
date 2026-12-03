@@ -295,6 +295,7 @@ const packageHostToolNames = new Set([
 	'packageStorageGet',
 	'packageStorageList',
 	'packageStorageSql',
+	'packageStorageSqlBatch',
 	'packageStorageSet',
 	'packageStorageDelete',
 	'packageStorageClear',

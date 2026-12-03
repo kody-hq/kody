@@ -10,7 +10,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
-import { storageSqlParitySteps } from '@kody-internal/shared/storage-sql-parity.fixture.ts'
+import {
+	storageSqlBatchParitySteps,
+	storageSqlParitySteps,
+} from '@kody-internal/shared/storage-sql-parity.fixture.ts'
 import {
 	storageSqlReadWarningMessage,
 	storageSqlRowsReadWarnAt,
@@ -19,6 +22,7 @@ import {
 	closePackageSqlDbsForSession,
 	loadMockSession,
 	packageStorageSql,
+	packageStorageSqlBatch,
 	sqlParameterSlots,
 } from '../src/mock/mock-storage.js'
 
@@ -29,14 +33,18 @@ async function withMockSqlSession(
 			query: string,
 			params?: Array<unknown>,
 		) => ReturnType<typeof packageStorageSql>,
+		batch: (statements: unknown) => ReturnType<typeof packageStorageSqlBatch>,
 	) => Promise<void> | void,
 ) {
 	const cache = await mkdtemp(join(tmpdir(), `kody-sql-${sessionId}-`))
 	const env = { ...process.env, KODY_CACHE_DIR: cache }
 	try {
 		const state = await loadMockSession({ sessionId, env, reset: true })
-		await run((query, params = []) =>
-			packageStorageSql(state, `local:${sessionId}`, query, params, env),
+		await run(
+			(query, params = []) =>
+				packageStorageSql(state, `local:${sessionId}`, query, params, env),
+			(statements) =>
+				packageStorageSqlBatch(state, `local:${sessionId}`, statements, env),
 		)
 	} finally {
 		closePackageSqlDbsForSession(sessionId)
@@ -82,6 +90,25 @@ test(
 				if (rows) assert.deepEqual(actualRows, rows, step.query)
 				if (firstRow) assert.deepEqual(actualRows[0], firstRow, step.query)
 				assert.equal(actualRows.length, expected.rowCount, step.query)
+			}
+		})
+	},
+)
+
+test(
+	'packageStorageSqlBatch matches the hosted batch parity steps',
+	{ skip: !hasFullNodeSqlite && 'needs node:sqlite columns/iterate/stat' },
+	async () => {
+		await withMockSqlSession('batch-parity', (_sql, batch) => {
+			for (const step of storageSqlBatchParitySteps) {
+				if ('error' in step) {
+					assert.throws(() => batch(step.statements), step.error)
+				} else {
+					assert.deepEqual(
+						batch(step.statements).map((item) => item.rows),
+						step.rows,
+					)
+				}
 			}
 		})
 	},

@@ -23,10 +23,17 @@ import {
 	type StatementSync,
 } from 'node:sqlite'
 import {
+	maxStorageSqlBoundParameters,
+	normalizeStorageSqlBatch,
+	runStorageSqlBatchStatements,
+	StorageSqlBatchStatementError,
+} from '@kody-internal/shared/storage-sql-batch.ts'
+import {
 	collectStorageSqlCursor,
 	settleStorageSqlRead,
 	type StorageSqlReadCursor,
 	type StorageSqlReadResult,
+	type StorageSqlReadRowObserver,
 	type StorageSqlReadValue,
 } from '@kody-internal/shared/storage-sql-read-policy.ts'
 import {
@@ -423,11 +430,61 @@ export function packageStorageSql(
 	env: NodeJS.ProcessEnv = process.env,
 ): StorageSqlReadResult {
 	const db = openPackageSqlDb(state, packageId, env)
+	const settled = settleStorageSqlRead(
+		collectMockStorageSql(db, query, bindings),
+	)
+	if (settled.outcome === 'error') throw settled.error
+	return settled.result
+}
+
+export function packageStorageSqlBatch(
+	state: MockSessionState,
+	packageId: string,
+	input: unknown,
+	env: NodeJS.ProcessEnv = process.env,
+): Array<StorageSqlReadResult> {
+	const statements = normalizeStorageSqlBatch(input)
+	const db = openPackageSqlDb(state, packageId, env)
+	db.exec('BEGIN')
+	try {
+		const results = runStorageSqlBatchStatements(
+			statements,
+			({ query, params }, onResultRow) =>
+				collectMockStorageSql(db, query, params, onResultRow),
+		)
+		db.exec('COMMIT')
+		return results
+	} catch (error) {
+		try {
+			db.exec('ROLLBACK')
+		} catch (rollbackError) {
+			if (
+				!(rollbackError instanceof Error) ||
+				!rollbackError.message.includes('no transaction is active')
+			) {
+				throw new StorageSqlBatchStatementError(
+					statements.length - 1,
+					rollbackError,
+				)
+			}
+		}
+		throw error instanceof StorageSqlBatchStatementError
+			? error
+			: new StorageSqlBatchStatementError(statements.length - 1, error)
+	}
+}
+
+function collectMockStorageSql(
+	db: DatabaseSync,
+	query: string,
+	bindings: Array<unknown>,
+	onResultRow?: StorageSqlReadRowObserver,
+) {
 	const params: Array<SQLInputValue> = normalizeSqlParams(bindings)
-	if (params.length > mockSqlMaxBoundParameters) {
+	if (params.length > maxStorageSqlBoundParameters) {
 		// Hosted Durable Object SQLite rejects these; fail locally the same way.
 		throw new Error(
-			`too many SQL variables: packageStorage().sql allows at most ${mockSqlMaxBoundParameters} bound parameters per statement (got ${params.length}). Split the batch.`,
+			`too many SQL variables: packageStorage().sql allows at most ${maxStorageSqlBoundParameters} bound parameters per statement (got ${params.length}). Split the batch.`,
 		)
 	}
 	let remaining = query
@@ -448,23 +505,17 @@ export function packageStorageSql(
 		if (slots.length !== params.length) {
 			throw new Error('Wrong number of parameter bindings for SQL query.')
 		}
-		const settled = settleStorageSqlRead(
-			collectStorageSqlCursor(
-				mockSqlCursor(db, stmt, bindMockSqlParams(slots, params)),
-				{
-					drainOverflow: isStorageSqlReturningMutation(stmt.sourceSQL),
-					writeFinished: isStorageSqlWrite(stmt.sourceSQL),
-					maxRows: maxStorageSqlQueryRows,
-				},
-			),
+		return collectStorageSqlCursor(
+			mockSqlCursor(db, stmt, bindMockSqlParams(slots, params)),
+			{
+				drainOverflow: isStorageSqlReturningMutation(stmt.sourceSQL),
+				writeFinished: isStorageSqlWrite(stmt.sourceSQL),
+				maxRows: maxStorageSqlQueryRows,
+				onResultRow,
+			},
 		)
-		if (settled.outcome === 'error') throw settled.error
-		return settled.result
 	}
 }
-
-/** Hosted package storage SQL's per-statement bound-parameter cap. */
-const mockSqlMaxBoundParameters = 100
 
 function prepareMockSqlStatement(db: DatabaseSync, sql: string) {
 	try {

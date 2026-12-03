@@ -35,7 +35,10 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 import { ensureUsageRollupsTestSchema } from '#worker/usage/test-schema.ts'
 
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { storageSqlParitySteps } from '@kody-internal/shared/storage-sql-parity.fixture.ts'
+import {
+	storageSqlBatchParitySteps,
+	storageSqlParitySteps,
+} from '@kody-internal/shared/storage-sql-parity.fixture.ts'
 import { runStorageKvContract } from '@kody-internal/shared/storage-kv-contract.fixture.ts'
 
 async function ensureStorageRunnerTestSchema() {
@@ -567,6 +570,85 @@ test('sqlQuery matches the shared mock parity steps', async () => {
 		if (firstRow) expect(actualRows[0], step.query).toEqual(firstRow)
 		expect(actualRows, step.query).toHaveLength(expected.rowCount)
 	}
+})
+
+test('sqlBatch matches mock parity including indexed rollback and validation', async () => {
+	const { tools } = await seedBucketNearLimit('storage-batch-parity', 2_000_000)
+	const batch = tools.storageSqlBatch!
+	for (const step of storageSqlBatchParitySteps) {
+		const result = batch({ statements: step.statements })
+		if ('error' in step) {
+			await expect(result).rejects.toThrow(step.error)
+		} else {
+			const results = await result
+			expect(results.map((item) => item.rows)).toEqual(step.rows)
+			for (const [index, item] of results.entries()) {
+				expect(item).toEqual({
+					columns: expect.any(Array),
+					rows: step.rows[index],
+					rowCount: step.rows[index]?.length,
+					rowsRead: expect.any(Number),
+					rowsWritten: expect.any(Number),
+					truncated: false,
+					warning: null,
+				})
+			}
+		}
+	}
+})
+
+test.each([0, 1])(
+	'sqlBatch rolls back on a storage byte limit at index %i',
+	async (index) => {
+		const { tools, runner } = await seedBucketNearLimit(
+			`storage-batch-size-${index}`,
+			64_000,
+		)
+		await tools.storageSql({
+			query: 'create table if not exists batch_notes (body text)',
+		})
+		const sizeBefore = await runner.getEstimatedBytes()
+		const small = {
+			query: 'insert into batch_notes values (?)',
+			params: ['small'],
+		}
+		const large = {
+			query: 'insert into batch_notes values (?)',
+			params: ['x'.repeat(200_000)],
+		}
+		const error = await entitlementRejection(
+			tools.storageSqlBatch!({
+				statements: index === 0 ? [large, small] : [small, large],
+			}),
+		)
+		expect(error.message).toContain(`statement index ${index}`)
+		await expect(
+			tools.storageSql({ query: 'select * from batch_notes' }),
+		).resolves.toMatchObject({ rows: [] })
+		await expect(runner.getEstimatedBytes()).resolves.toEqual(sizeBefore)
+	},
+)
+
+test('select-only sqlBatch still works when the account exceeds its byte entitlement', async () => {
+	const { tools } = await seedBucketNearLimit(
+		'storage-batch-over-limit',
+		-64_000,
+	)
+	const read = { query: 'SELECT ? AS note', params: ['alpha'] }
+	await expect(
+		tools.storageSqlBatch!({
+			statements: [read, { ...read, params: ['beta'] }],
+		}),
+	).resolves.toMatchObject([
+		{ rows: [{ note: 'alpha' }] },
+		{ rows: [{ note: 'beta' }] },
+	])
+	const denied = await entitlementRejection(
+		tools.storageSqlBatch!({
+			statements: [read, { query: 'CREATE TABLE batch_denied (id INTEGER)' }],
+		}),
+	)
+	expect(denied.message).toContain('statement index 1')
 })
 
 test('sqlQuery caps large result sets and still finishes RETURNING writes', async () => {

@@ -108,6 +108,9 @@ export function packageStorage() {
 			);
 			return result;
 		},
+		async sqlBatch(statements) {
+			return await __kodyCall(['kody', '__mockPackageStorageSqlBatch'], [{ statements }]);
+		},
 	};
 }
 

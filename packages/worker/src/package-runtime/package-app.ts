@@ -117,6 +117,7 @@ import {
 	packageStorageReadOnlyWriteMessage,
 	createStorageBytesEntitlementRunCache,
 	writeStorageWithinEntitlement,
+	writeStorageSqlBatchWithinEntitlement,
 	storageSqlNeedsWriteEntitlement,
 	storageRunnerRpc,
 } from '#worker/storage-runner.ts'
@@ -295,6 +296,7 @@ export const packageAppSandboxBridgeMethods = [
 	'packageStorageList',
 	'packageStorageSet',
 	'packageStorageSql',
+	'packageStorageSqlBatch',
 	'realtimeBroadcast',
 	'realtimeDisconnect',
 	'realtimeEmit',
@@ -1248,6 +1250,11 @@ function createRuntime(runtimeBridge, packageContext, packageApps, mcpServerName
 					query,
 					params,
 					writable: true,
+				}),
+			sqlBatch: async (statements) =>
+				await runtimeBridge.packageStorageSqlBatch({
+					packageId: storagePackageId,
+					statements,
 				}),
 			set: async (key, value) =>
 				await runtimeBridge.packageStorageSet({
@@ -3073,6 +3080,14 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		return await this.packageStorageSetAs(null, input)
 	}
 
+	async packageStorageSqlBatch(input: {
+		packageId: string
+		statements: unknown
+		readOnly?: boolean
+	}) {
+		return await this.packageStorageSqlBatchAs(null, input)
+	}
+
 	async packageStorageDelete(input: {
 		packageId: string
 		key: string
@@ -3113,6 +3128,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			value: unknown
 			query: string
 			params?: Array<unknown>
+			statements?: unknown
 			writable?: boolean
 			prefix?: string | null
 			pageSize?: number
@@ -3132,6 +3148,8 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				return await this.packageStorageListAs(boundPackageId, input)
 			case 'packageStorageSql':
 				return await this.packageStorageSqlAs(boundPackageId, input)
+			case 'packageStorageSqlBatch':
+				return await this.packageStorageSqlBatchAs(boundPackageId, input)
 			case 'packageStorageSet':
 				return await this.packageStorageSetAs(boundPackageId, input)
 			case 'packageStorageDelete':
@@ -3224,6 +3242,39 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			packageAppVisitorUserId: input.packageAppVisitorUserId,
 			packageAppVisitorProfileId: input.packageAppVisitorProfileId,
 			billedOrgId: input.billedOrgId,
+		})
+	}
+
+	private async packageStorageSqlBatchAs(
+		boundPackageId: string | null,
+		input: {
+			packageId: string
+			statements?: unknown
+			readOnly?: boolean
+			packageAppVisitorUserId?: string
+			packageAppVisitorProfileId?: string
+			billedOrgId?: OwnerId
+		},
+	) {
+		const packageId = this.resolvePackageStorageOwner(
+			input.packageId,
+			boundPackageId,
+		)
+		this.assertPackageStorageWritable(packageId, input)
+		const storageId = buildPackageStorageId(packageId)
+		return await writeStorageSqlBatchWithinEntitlement({
+			env: this.env,
+			userId: this.ctx.props.userId,
+			email: this.ctx.props.email,
+			cache: this.storageBytesEntitlementCache,
+			storageId,
+			statements: input.statements,
+			runner: this.getStorageRunner(
+				storageId,
+				input.packageAppVisitorUserId,
+				input.billedOrgId,
+				input.packageAppVisitorProfileId,
+			),
 		})
 	}
 

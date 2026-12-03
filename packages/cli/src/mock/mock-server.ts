@@ -33,6 +33,7 @@ import {
 	packageStorageList,
 	packageStorageSet,
 	packageStorageSql,
+	packageStorageSqlBatch,
 	readMockSession,
 	type MockSessionState,
 } from './mock-storage.js'
@@ -488,6 +489,21 @@ async function dispatchCapabilityCall(
 					: Array.isArray(input.bindings)
 						? input.bindings
 						: [],
+				ctx.env,
+			)
+		}
+		case 'kody.__mockPackageStorageSqlBatch':
+		case 'kody.packageStorageSqlBatch': {
+			const input = (args[0] ?? {}) as {
+				statements?: unknown
+				readOnly?: unknown
+			}
+			if (input.readOnly === true)
+				throw new Error(mockPackageStorageReadOnlyWriteMessage)
+			return packageStorageSqlBatch(
+				state,
+				ctx.packageId,
+				input.statements,
 				ctx.env,
 			)
 		}

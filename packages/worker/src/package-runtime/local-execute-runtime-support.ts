@@ -1265,6 +1265,8 @@ export function __kodyCreatePackageBoundStorage(packageId, options) {
 					writable: true,
 					packageId: binding,
 				}),
+			sqlBatch: async (statements) =>
+				await kody.packageStorageSqlBatch({ statements, packageId: binding }),
 			set: async (key, value) =>
 				await kody.packageStorageSet({ key, value, packageId: binding }),
 			delete: async (key) =>
@@ -1296,6 +1298,7 @@ const __kodyBindingScopedKodyCalls = new Set([
 	"packageStorageGet",
 	"packageStorageList",
 	"packageStorageSql",
+	"packageStorageSqlBatch",
 	"packageStorageSet",
 	"packageStorageDelete",
 	"packageStorageClear",
