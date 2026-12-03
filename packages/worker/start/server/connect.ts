@@ -51,11 +51,17 @@ export const readConnectSecrets = createServerOnlyFn(
 			path,
 			data,
 		)
-		const [{ loadAccountSecretsSelection }, { loadPlacementApproval }] =
-			await Promise.all([
-				import('../../src/app/account-secrets-data.ts'),
-				import('../../src/app/credential-placement-approval.ts'),
-			])
+		const [
+			{ loadAccountSecretsSelection, approvalSecretsMissingErrors },
+			{ loadPlacementApproval },
+			{ findApprovalSecretsInOtherOrgs },
+			{ normalizeBulkPackageSecretApprovalNames },
+		] = await Promise.all([
+			import('../../src/app/account-secrets-data.ts'),
+			import('../../src/app/credential-placement-approval.ts'),
+			import('../../src/app/secret-approval-other-orgs.ts'),
+			import('../../src/mcp/secrets/package-approval-url.ts'),
+		])
 		const [selection, placement] = await Promise.all([
 			loadAccountSecretsSelection({
 				env: bindings,
@@ -79,7 +85,29 @@ export const readConnectSecrets = createServerOnlyFn(
 							credentialId: data.placementCredentialId ?? null,
 						}),
 		])
-		const payload = placement ? { ...selection, ...placement } : selection
+		const approvalOrgSlug = user.request?.org.slug ?? null
+		const approvalNames = normalizeBulkPackageSecretApprovalNames(
+			data.approval.names.flatMap((value) => value.split(',')),
+		)
+		const approvalOtherOrgs =
+			path === '/connect/secrets' &&
+			data.approval.scope === 'user' &&
+			selection.approvalError &&
+			approvalSecretsMissingErrors.has(selection.approvalError)
+				? await findApprovalSecretsInOtherOrgs({
+						env: bindings,
+						user,
+						names: approvalNames,
+					})
+				: []
+		const scoped = {
+			...selection,
+			approvalOrg: approvalOrgSlug
+				? { slug: approvalOrgSlug, fromLink: Boolean(data.orgSlug) }
+				: null,
+			approvalOtherOrgs,
+		}
+		const payload = placement ? { ...scoped, ...placement } : scoped
 		return {
 			payload,
 			head: loadDocumentHead(

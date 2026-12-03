@@ -142,12 +142,13 @@ allow that part in its effective fill placement (the same placement the fetch
 gateway enforces, described below). A whole-URL placeholder always fails. The
 error lists each file, line, and credential name (never a value), says to send
 the credential in a request header instead, and links the owner approval page
-for each credential (`/connect/secrets?name=<key>&placement=<part>` for a
-secret, the credential page for an integration token). When the owner approves
-the part, publish again. When the credential already allows the part, including
-an older Key with no stored placement that Kody already fills there, publish
-passes with a warning. Community installs and platform codemods only warn, so
-existing published packages keep running and republishing. The switch is
+for each credential
+(`/connect/secrets?org=<org-slug>&name=<key>&placement=<part>` for a secret, the
+credential page for an integration token). When the owner approves the part,
+publish again. When the credential already allows the part, including an older
+Key with no stored placement that Kody already fills there, publish passes with
+a warning. Community installs and platform codemods only warn, so existing
+published packages keep running and republishing. The switch is
 `secretPlaceholderRequestPlacementPublishMode` in the publish check.
 
 Each credential also stores an allowed **fill placement** (headers, optionally
@@ -167,10 +168,11 @@ plus those parts.
 
 Agents cannot widen placement, but they can ask the owner to. A refused query,
 path, or body fill of a user Key carries a ready approval link,
-`/connect/secrets?name=<key>&placement=body` (add `&hosts=<host>` to approve the
-host in the same click). The owner sees the credential, the requested part, and
-the "host may store this" warning, then approves or declines. Agents can build
-the same link with `credentialPlacementApprovalLink` (MCP `api`, or
+`/connect/secrets?org=<org-slug>&name=<key>&placement=body` (add `&hosts=<host>`
+to approve the host in the same click). The owner sees the credential, the
+requested part, and the "host may store this" warning, then approves or
+declines. Agents can build the same link with `credentialPlacementApprovalLink`
+(MCP `api`, or
 `kody api credentialPlacementApprovalLink --params '{"name":"plaidSecret","parts":["body"],"hosts":["production.plaid.com"]}'`),
 which never changes placement itself. An older credential with no placement set
 still asks for approval of a part it already fills, so the owner's approval is

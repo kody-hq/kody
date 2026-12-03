@@ -21,6 +21,14 @@ import { classifyBulkApprovalHosts } from '#mcp/secrets/host-approval.ts'
 import { normalizeBulkPackageSecretApprovalNames } from '#mcp/secrets/package-approval-url.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 
+const noListedSecretsFound = 'None of the listed secrets were found.'
+const secretNotFound = 'Secret not found.'
+/** Approval errors that mean the named secrets are not in the resolved org. */
+export const approvalSecretsMissingErrors: ReadonlySet<string> = new Set([
+	noListedSecretsFound,
+	secretNotFound,
+])
+
 type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
 >
@@ -426,7 +434,7 @@ async function resolveSecretApprovalView(input: {
 			}
 		}
 		if (foundNames.length === 0) {
-			throw new Error('None of the listed secrets were found.')
+			throw new Error(noListedSecretsFound)
 		}
 		if (pendingNames.length === 0) {
 			return {
@@ -472,7 +480,7 @@ async function resolveSecretApprovalView(input: {
 			if (byName.has(name)) foundNames.push(name)
 		}
 		if (foundNames.length === 0) {
-			throw new Error('None of the listed secrets were found.')
+			throw new Error(noListedSecretsFound)
 		}
 		const firstSecret = byName.get(foundNames[0] ?? '')
 		return {
@@ -497,7 +505,7 @@ async function resolveSecretApprovalView(input: {
 		(item) => item.name === approval.name && item.scope === approval.scope,
 	)
 	if (!secret) {
-		throw new Error('Secret not found.')
+		throw new Error(secretNotFound)
 	}
 	if (
 		approval.kind === 'package' &&

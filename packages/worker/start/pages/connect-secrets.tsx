@@ -18,6 +18,7 @@ import { useRouteContext } from '@tanstack/react-router'
 import { connectSecretsQuery } from '../connect-approval-queries.ts'
 import type { AccountSecretsLoaderData } from '#universal/loader-data.ts'
 import { ConnectSecretsPlacementApproval } from './connect-secrets-placement.tsx'
+import { ConnectSecretsOrg } from './connect-secrets-org.tsx'
 
 import {
 	type ApprovalAction,
@@ -181,7 +182,9 @@ export function ConnectSecretsRoute({
 				</p>
 			</header>
 
-			{data?.approvalError ? (
+			{completed ? null : <ConnectSecretsOrg data={data} href={href} />}
+
+			{data?.approvalError && !data.approvalOtherOrgs?.length ? (
 				<section
 					css={{
 						...cardCss,

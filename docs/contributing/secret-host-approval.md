@@ -53,7 +53,7 @@ owner opt-in (ADR 0068), because the host may store what it receives there.
 `/connect/secrets` takes an optional `placement` parameter (`query`, `path`,
 `body`, comma-separated) so a new secret for a body-auth API can be set up in
 one step:
-`/connect/secrets?name=plaidSecret&hosts=production.plaid.com&placement=body`.
+`/connect/secrets?org=<org-slug>&name=plaidSecret&hosts=production.plaid.com&placement=body`.
 `hosts` is optional when only placement is requested. The page shows the
 credential, the requested parts, the hosts, and the "host may store this"
 warning; one click approves both, and nothing changes on decline.
