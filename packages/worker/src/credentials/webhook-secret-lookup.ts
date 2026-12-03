@@ -2,6 +2,7 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { PackageSecretAccessDeniedError } from '#mcp/secrets/package-access.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { CredentialNeedUndeclaredError } from './credential-need-enforcement.ts'
 import { attestedPackageStamp } from './package-stamp.ts'
 import { resolveCredential } from './resolve-credential.ts'
 
@@ -37,7 +38,11 @@ export async function canResolveMappedWebhookSecret(
 		return (await resolveMappedWebhookSecret({ ...input, access: 'presence' }))
 			.found
 	} catch (error) {
-		if (error instanceof PackageSecretAccessDeniedError) return false
+		if (
+			error instanceof PackageSecretAccessDeniedError ||
+			error instanceof CredentialNeedUndeclaredError
+		)
+			return false
 		throw error
 	}
 }

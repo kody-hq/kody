@@ -7,6 +7,8 @@ import type * as ManagerClient from '#worker/jobs/manager-client.ts'
 import { loadPackageMappingScopeForViewer } from '#app/package-credentials-access.ts'
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { saveSecret } from '#mcp/secrets/service.ts'
+import { resolvePackageApprovalRequest } from '#worker/package-capabilities/approval-requests-repo.ts'
+import { enqueueWentPublicApproval } from '#worker/package-capabilities/went-public-approval.ts'
 import {
 	dailyTarget as daily,
 	mappingFixtureBaseUrl as baseUrl,
@@ -208,6 +210,41 @@ test('publisher needs offer and auto-resolve only org credentials', async () => 
 		status: 'ready',
 		credentials: [{ name: 'org-mail', scope: 'org' }],
 	})
+})
+
+test('a self-published package still shows credential settings with no eligible webhook Keys', async () => {
+	const t = await setup()
+	const { manifest } = await mocks.loadPackageManifestBySourceId()
+	manifest.kody.webhooks[0].verification = {
+		type: 'hmac-sha256',
+		header: 'x-signature',
+		encoding: 'hex',
+		secretName: 'mail',
+	}
+	const local = await t.storeKey('local-key', 'resend')
+	await t.db
+		.prepare('UPDATE saved_packages SET is_internet_visible = 1 WHERE id = ?')
+		.bind(t.savedPackage.id)
+		.run()
+	const approval = await enqueueWentPublicApproval({
+		env: t.env,
+		ownerUserId: t.acmeId,
+		savedPackage: t.savedPackage,
+		publishedCommit: 'test-commit',
+		fingerprint: 'fp',
+		requestedByUserId: t.people.bea.stableUserId,
+		selfPublish: true,
+	})
+	await resolvePackageApprovalRequest(t.db, {
+		id: approval.id,
+		status: 'approved',
+		resolvedByUserId: t.people.bea.stableUserId,
+	})
+	const scope = await t.scopeFor('bea', 'owner')
+	expect(scope.webhookSecretCandidates?.has(local)).toBe(false)
+	expect((await buildPackageCredentialsView(scope)).needs).toEqual(
+		expect.arrayContaining([expect.objectContaining({ key: 'mail' })]),
+	)
 })
 
 test('webhook settings and approval accept only local non-vault signing Keys', async () => {
