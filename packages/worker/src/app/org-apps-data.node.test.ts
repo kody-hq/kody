@@ -14,7 +14,8 @@ vi.mock('#app/package-repo-actions.ts', () => ({
 const { loadOrgAppsData } = await import('./org-apps-data.ts')
 
 const env = {} as Env
-const user = { mcpUser: { userId: 'person-ada', username: 'ada' } } as never
+const viewer = { userId: 'person-ada', username: 'ada' }
+const user = { mcpUser: viewer } as never
 const binding = {
 	org: { id: 'org-acme', slug: 'acme' },
 	role: 'member',
@@ -68,7 +69,7 @@ test('lists only apps the viewer can see, with app grants, in updated order', as
 		expect.objectContaining({
 			username: 'acme',
 			kodyId: 'newest-app',
-			viewer: user.mcpUser,
+			viewer,
 			ownerUserId: 'org-acme',
 		}),
 	)
