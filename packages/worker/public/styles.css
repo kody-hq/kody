@@ -5168,6 +5168,18 @@ button.pw-slot:hover {
 	vertical-align: middle;
 	color: inherit;
 }
+.kody-loading-overlay {
+	position: fixed;
+	inset-inline-end: 1rem;
+	inset-block-end: calc(1rem + env(safe-area-inset-bottom, 0px));
+	z-index: 2;
+	width: 2rem;
+	height: 2rem;
+	border-radius: 50%;
+	background-color: var(--color-surface);
+	box-shadow: var(--shadow-md);
+	pointer-events: none;
+}
 .kody-loading-mark {
 	width: 52px;
 	height: 44px;

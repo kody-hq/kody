@@ -10,17 +10,26 @@ import {
 export function LoadingIndicator({
 	label = 'Loading',
 	inline = false,
+	overlay = false,
 }: {
 	label?: string
 	inline?: boolean
+	overlay?: boolean
 }) {
+	const compact = inline || overlay
 	return (
 		<span
 			role="status"
 			aria-label={label}
-			className={inline ? 'kody-loading kody-loading-inline' : 'kody-loading'}
+			className={
+				overlay
+					? 'kody-loading kody-loading-inline kody-loading-overlay'
+					: inline
+						? 'kody-loading kody-loading-inline'
+						: 'kody-loading'
+			}
 		>
-			{inline ? (
+			{compact ? (
 				<span className="kody-loading-ring" aria-hidden="true" />
 			) : (
 				<svg

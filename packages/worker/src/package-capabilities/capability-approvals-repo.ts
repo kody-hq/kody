@@ -86,7 +86,7 @@ export async function insertPackageCapabilityApproval(
 
 export async function getLatestPackageCapabilityApproval(
 	db: D1Database,
-	input: { packageId: string; ownerUserId: string },
+	input: { packageId: string; ownerUserId: string; publishedCommit?: string },
 ): Promise<PackageCapabilityApprovalRecord | null> {
 	const row = await db
 		.prepare(
@@ -95,10 +95,15 @@ export async function getLatestPackageCapabilityApproval(
 				approved_by_user_id, approved_at, created_at
 			FROM package_capability_approvals
 			WHERE package_id = ? AND owner_user_id = ?
+				${input.publishedCommit ? 'AND published_commit = ?' : ''}
 			ORDER BY approved_at DESC
 			LIMIT 1`,
 		)
-		.bind(input.packageId, input.ownerUserId)
+		.bind(
+			input.packageId,
+			input.ownerUserId,
+			...(input.publishedCommit ? [input.publishedCommit] : []),
+		)
 		.first()
 	return row ? mapRow(row) : null
 }
@@ -242,7 +247,7 @@ export async function getServedPackageCapabilityApproval(
 
 /**
  * Insert an approval for `row.published_commit` only while that commit is
- * still the source's published commit and has no approval yet. Batched with
+ * still the source's published commit and has no current matching approval. Batched with
  * the serving-pointer advance so both land together or neither does.
  */
 export function prepareCarriedForwardPackageCapabilityApproval(
@@ -263,9 +268,10 @@ export function prepareCarriedForwardPackageCapabilityApproval(
 				SELECT 1 FROM entity_sources
 				WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}
 			)
-			AND NOT EXISTS (
-				SELECT 1 FROM package_capability_approvals
+			AND ? IS NOT (
+				SELECT fingerprint FROM package_capability_approvals
 				WHERE package_id = ? AND owner_user_id = ? AND published_commit = ?
+				ORDER BY approved_at DESC LIMIT 1
 			)`,
 		)
 		.bind(
@@ -282,6 +288,7 @@ export function prepareCarriedForwardPackageCapabilityApproval(
 			row.source_id,
 			row.owner_user_id,
 			row.published_commit,
+			row.fingerprint,
 			row.package_id,
 			row.owner_user_id,
 			row.published_commit,
@@ -295,21 +302,6 @@ export function prepareCarriedForwardPackageCapabilityApproval(
  * right after the serving-pointer advance, so it marks nothing when the
  * advance lost its compare-and-set.
  */
-export async function hasPackageCapabilityApprovalForCommit(
-	db: D1Database,
-	input: { packageId: string; ownerUserId: string; publishedCommit: string },
-): Promise<boolean> {
-	const row = await db
-		.prepare(
-			`SELECT 1 FROM package_capability_approvals
-			WHERE package_id = ? AND owner_user_id = ? AND published_commit = ?
-			LIMIT 1`,
-		)
-		.bind(input.packageId, input.ownerUserId, input.publishedCommit)
-		.first()
-	return row != null
-}
-
 export function prepareMarkServedPackageCapabilityApprovals(
 	db: D1Database,
 	input: { sourceId: string; userId: string; commit: string },

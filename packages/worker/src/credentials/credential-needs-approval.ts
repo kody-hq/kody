@@ -15,8 +15,10 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { isCredentialKind } from '#universal/credential-contracts.ts'
 import { credentialKindLabel } from '#universal/credentials-list.ts'
 import { enqueuePackageApprovalRequest } from '#worker/package-capabilities/approval-requests-repo.ts'
+import { getPublicSelfPublish } from '#worker/package-capabilities/went-public-approval.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
+import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import {
 	computeCredentialNeedsClosure,
@@ -170,7 +172,7 @@ function describeNeedKind(kind: NeedShape['kind']) {
 	return isCredentialKind(kind) ? credentialKindLabel(kind) : kind
 }
 
-function describeNeedTail(need: NeedShape) {
+function describeNeedTail(need: NeedShape, reviewKey?: string) {
 	const viaMultiple = need.multiple ? ' (several allowed)' : ''
 	const viaPrefix = need.prefix
 		? ' (and names that start with this key and a hyphen)'
@@ -184,8 +186,20 @@ function describeNeedTail(need: NeedShape) {
 					? ' (each person who uses it supplies their own, optional)'
 					: ' (each person who uses it supplies their own, required)'
 				: ''
-	if (need.package) return `secret provider package ${need.package}`
-	return `${describeNeedKind(need.kind)} from ${need.provider}${viaMultiple}${viaPrefix}${forVisitors}`
+	if (need.package && reviewKey === undefined)
+		return `secret provider package ${need.package}`
+	const kind = need.package
+		? 'secret provider package'
+		: need.kind === undefined && reviewKey !== undefined
+			? 'any kind that can make requests'
+			: describeNeedKind(need.kind)
+	const provider =
+		need.package || need.provider === reviewKey ? '' : ` from ${need.provider}`
+	return `${kind}${provider}${viaMultiple}${viaPrefix}${forVisitors}`
+}
+
+export function describeCredentialNeedForReview(need: NeedShape, key: string) {
+	return `Needs a credential · ${describeNeedTail(need, key)}`
 }
 
 /**
@@ -283,6 +297,39 @@ async function computeCredentialNeedsChanges(input: {
 	return changes.length > 0 ? changes : null
 }
 
+export async function reviewsCredentialNeedsAtServingHold(input: {
+	env: Env
+	source: EntitySourceRow
+	savedPackage: SavedPackageRecord
+}) {
+	return Boolean(
+		input.source.serving_commit &&
+		input.savedPackage.hasApp &&
+		(await getPublicSelfPublish(input)),
+	)
+}
+
+export async function diffServingCredentialNeeds(input: {
+	env: Env
+	source: EntitySourceRow
+}) {
+	const servingCommit = input.source.serving_commit
+	if (!servingCommit || servingCommit === input.source.published_commit)
+		return []
+	const load = (source: EntitySourceRow) =>
+		loadPublishedCredentialNeeds({
+			env: input.env,
+			sourceId: source.id,
+			userId: source.user_id,
+			source,
+		})
+	const [before, after] = await Promise.all([
+		load({ ...input.source, published_commit: servingCommit }),
+		load(input.source),
+	])
+	return diffCredentialNeeds(before, after)
+}
+
 /** Compute the publish credential-needs delta without enqueueing an approval. */
 export async function diffCredentialNeedsForPublish(input: {
 	env: Env
@@ -295,6 +342,11 @@ export async function diffCredentialNeedsForPublish(input: {
 		userId: input.source.user_id as OwnerId,
 		packageId: input.source.entity_id,
 	})
+	if (
+		savedPackage &&
+		(await reviewsCredentialNeedsAtServingHold({ ...input, savedPackage }))
+	)
+		return null
 	return await computeCredentialNeedsChanges({ ...input, savedPackage })
 }
 
@@ -327,6 +379,8 @@ export async function requireCredentialNeedsApproval(input: {
 	// (`went_public` / capability approval). Runtime credential checks and
 	// host/secret approval are unchanged.
 	if (!savedPackage.isInternetVisible) return null
+	if (await reviewsCredentialNeedsAtServingHold({ ...input, savedPackage }))
+		return null
 	const changes = await computeCredentialNeedsChanges({
 		...input,
 		savedPackage,

@@ -474,28 +474,27 @@ export async function advanceEntitySourceServingCommit(
  */
 export async function holdEntitySourceCommit(
 	db: D1Database,
-	input: { id: string; userId: OwnerId; commit: string },
+	input: { id: string; userId: OwnerId; commit: string; fingerprint?: string },
 ): Promise<boolean> {
-	// The guard re-checks what the hold decision read, so an approval or a
-	// visibility change that lands while the decision runs is never lost.
 	const result = await runD1WithRetry(() =>
 		db
 			.prepare(
 				`UPDATE entity_sources
 				SET held_commit = ?, updated_at = ?
 				WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}
+					AND serving_commit IS NOT published_commit
 					AND EXISTS (
 						SELECT 1 FROM saved_packages AS package
 						WHERE package.source_id = entity_sources.id
 							AND package.is_internet_visible = 1${andLiveDeletedAtSql('package')}
-					)
-					AND NOT EXISTS (
-						SELECT 1 FROM saved_packages AS package
-						JOIN package_capability_approvals AS approval
-							ON approval.package_id = package.id
-							AND approval.owner_user_id = entity_sources.user_id
-						WHERE package.source_id = entity_sources.id
-							AND approval.published_commit = entity_sources.published_commit
+							AND (? IS NULL OR ? IS NOT (
+								SELECT approval.fingerprint
+								FROM package_capability_approvals AS approval
+								WHERE approval.package_id = package.id
+									AND approval.owner_user_id = entity_sources.user_id
+									AND approval.published_commit = entity_sources.published_commit
+								ORDER BY approval.approved_at DESC LIMIT 1
+							))
 					)`,
 			)
 			.bind(
@@ -504,6 +503,8 @@ export async function holdEntitySourceCommit(
 				input.id,
 				input.userId,
 				input.commit,
+				input.fingerprint ?? null,
+				input.fingerprint ?? null,
 			)
 			.run(),
 	)

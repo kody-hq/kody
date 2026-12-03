@@ -2710,8 +2710,35 @@ export type AccountPackagePendingApproval = {
 	createdAt: string
 	/** One line per credential need the paused publish adds or reshapes. */
 	changes: Array<string>
+	credentialChanges?: Array<{
+		key: string
+		change: 'added' | 'changed'
+		before?: string
+		after: string
+		beforeProviderPackage?: string
+		afterProviderPackage?: string
+		from?: string
+	}>
 	/** The POST action that approves it. */
 	approveAction: 'approve-credential-needs' | 'approve-went-public'
+}
+
+export type AccountPackageCapabilityChange = {
+	group:
+		| 'credential'
+		| 'credential need'
+		| 'host'
+		| 'app access grant'
+		| 'capability'
+	label: string
+	change: 'added' | 'removed' | 'changed'
+	before?: string
+	after?: string
+	beforeProviderPackage?: string
+	afterProviderPackage?: string
+	from?: string
+	grantTarget?: { resourceType: string; resourceId: string; name?: string }
+	row?: string
 }
 
 export type AccountPackageApproveCapabilitiesLoaderData = {
@@ -2735,6 +2762,7 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 	}
 	publishedCommit: string | null
 	fingerprint: string
+	approvalFingerprint?: string
 	entries: Array<{
 		kind: 'credential' | 'storage' | 'realtime' | 'profile-grant'
 		credentialId?: string
@@ -2761,6 +2789,14 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 			permissions: Array<string>
 		}
 	}>
+	review: {
+		previousCommit: string | null
+		isHeld: boolean
+		declarationsUnavailable: boolean
+		heldCredentialChangesUnavailable?: boolean
+		separatePausedChanges?: boolean
+		changes: Array<AccountPackageCapabilityChange>
+	}
 	/**
 	 * Declared `kody.credentials` needs no credential fills yet. Not part of the
 	 * fingerprint, but declaring them still needs the owner's approval.

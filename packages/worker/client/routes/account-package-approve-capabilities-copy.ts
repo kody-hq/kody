@@ -58,14 +58,6 @@ export function credentialVisitorsNote(entry: CapabilityEntry) {
 	return `${need} sets ownerCredentialForVisitors, which is deprecated: it is a legacy alias for supplier “publisher”. The app already uses the publisher’s credentials for every visitor.`
 }
 
-/** Stable list key: one credential can appear once per visitor-shared need. */
-export function credentialEntryKey(entry: CapabilityEntry) {
-	const id = entry.credentialId ?? entry.name ?? ''
-	return entry.ownerCredentialForVisitors
-		? `${id}:visitors:${entry.needKey ?? ''}`
-		: id
-}
-
 export const noCapabilitiesMessage =
 	'This package uses no credentials or other capabilities.'
 
@@ -90,7 +82,7 @@ export function unboundNeedSummary(need: UnboundNeed) {
 export function unboundNeedState(need: UnboundNeed) {
 	if (need.invalid) return `Invalid declaration: ${need.invalid}`
 	if (need.secretProviderPackage) {
-		return `Filled by your ${need.secretProviderPackage} secret provider binding, not a saved credential`
+		return 'Filled by your secret provider binding, not a saved credential. See Details for the provider package'
 	}
 	return 'No credential bound yet'
 }
@@ -225,12 +217,6 @@ export function storageTitle(entry: CapabilityEntry) {
 
 const credentialValuesNote = 'Credential values are never shown.'
 
-function sentence(text: string) {
-	const trimmed = text.trim()
-	if (trimmed.length === 0) return trimmed
-	return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`
-}
-
 /**
  * Title and introduction for the approvals on this page. Leave internet
  * visibility out of credential-only reviews; a folded `went_public` request
@@ -249,15 +235,15 @@ export function approveCapabilitiesPageCopy(
 	const hasCredentialNeeds = pending.some(
 		(approval) => approval.reason === 'credential_needs_changed',
 	)
-	if (unfolded.length > 0 && hasCredentialNeeds && !hasWentPublic) {
-		const changeLines = pending.flatMap((approval) => approval.changes)
-		const what =
-			changeLines.length > 0
-				? changeLines.map(sentence).join(' ')
-				: 'This version changes the package’s credential needs.'
+	if (
+		unfolded.length > 0 &&
+		hasCredentialNeeds &&
+		!hasWentPublic &&
+		!payload.review.isHeld
+	) {
 		return {
 			title: 'Approve credential needs',
-			description: `${what} The previously published version keeps running until you approve. ${credentialValuesNote}`,
+			description: `Review the credential needs before publishing the newer version. ${credentialValuesNote}`,
 			mentionInternet: false,
 		}
 	}
@@ -282,7 +268,9 @@ export function approveCapabilitiesPageCopy(
 	if (payload.package.isInternetVisible) {
 		return {
 			title: 'Approve internet-visible capabilities',
-			description: `${payload.package.name} is served on the public internet. Check what it can use, then approve once to record the capability set. ${credentialValuesNote}`,
+			description: payload.review.isHeld
+				? `Review what the newer version would be able to use before you approve. ${credentialValuesNote}`
+				: `This package is served on the public internet. Check what it can use before you approve. ${credentialValuesNote}`,
 			mentionInternet: true,
 		}
 	}
@@ -291,6 +279,65 @@ export function approveCapabilitiesPageCopy(
 		description: `Check what this package can use, then approve once to record the capability set it may use on the public internet. ${credentialValuesNote}`,
 		mentionInternet: true,
 	}
+}
+
+export function capabilityReviewSummary(
+	changes: AccountPackageApproveCapabilitiesLoaderData['review']['changes'],
+) {
+	const groups = new Map<
+		string,
+		{ count: number; group: string; change: string }
+	>()
+	for (const { group, change } of changes) {
+		const key = `${group}:${change}`
+		const item = groups.get(key)
+		if (item) item.count++
+		else groups.set(key, { count: 1, group, change })
+	}
+	return Array.from(groups.values(), ({ count, group, change }) => {
+		const label =
+			count === 1
+				? group
+				: group === 'capability'
+					? 'capabilities'
+					: `${group}s`
+		return `${count} ${label} ${change}`
+	}).join(', ')
+}
+
+export function capabilityReviewReason(
+	payload: AccountPackageApproveCapabilitiesLoaderData,
+) {
+	const credentialApprovals = payload.pendingApprovals.filter(
+		(approval) =>
+			!payload.review.separatePausedChanges ||
+			approval.pendingCommit === payload.publishedCommit,
+	)
+	if (
+		credentialApprovals.some((approval) =>
+			approval.credentialChanges?.some((change) => change.change === 'added'),
+		)
+	)
+		return 'A newer version declared a credential since you last approved.'
+	if (
+		credentialApprovals.some(
+			(approval) => approval.reason === 'credential_needs_changed',
+		)
+	)
+		return 'A newer version changed which credentials it needs.'
+	if (
+		payload.review.isHeld &&
+		payload.review.changes.some(
+			(change) =>
+				change.group === 'credential need' && change.change !== 'removed',
+		)
+	)
+		return 'A newer version added or changed a credential need. The previous version keeps running until you approve.'
+	if (payload.review.isHeld)
+		return 'A newer version asks for access outside the last approved set. The previous version keeps running until you approve.'
+	if (!payload.fingerprintMatchesApproval)
+		return 'You need to approve because the current version’s capabilities do not match an approved set.'
+	return null
 }
 
 /** Heading of the decision bar: how many approvals wait on the owner. */
@@ -304,15 +351,18 @@ export function capabilityListLede(input: {
 	isInternetVisible: boolean
 	mentionInternet: boolean
 	hasUnboundNeeds: boolean
+	isHeld: boolean
 }) {
 	// Entries are the currently published capability set. On credential-needs-only
 	// review, do not attribute them to the paused publish or imply they are
 	// already reachable via public requests.
 	const lede = !input.mentionInternet
 		? 'The previously published version can use these.'
-		: input.isInternetVisible
-			? 'The published version has this access. It is internet-visible, so requests from anyone can run code that uses it.'
-			: 'The published version will have this access.'
+		: input.isHeld
+			? 'The newer version will have this access if you approve.'
+			: input.isInternetVisible
+				? 'The published version has this access. It is internet-visible, so requests from anyone can run code that uses it.'
+				: 'The published version will have this access.'
 	return input.hasUnboundNeeds
 		? `${lede} Approving does not connect the credentials it still needs.`
 		: lede

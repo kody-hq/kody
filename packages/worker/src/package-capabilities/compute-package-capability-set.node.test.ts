@@ -15,6 +15,7 @@ import {
 	computePackageCapabilitySet,
 	mergeOwnNeedsOntoClosure,
 } from './compute-package-capability-set.ts'
+import { diffCapabilityReview } from './capability-review-diff.ts'
 
 const mocks = vi.hoisted(() => ({
 	loadPackageManifestBySourceId: vi.fn(),
@@ -160,6 +161,17 @@ test('a declared need nothing fills is reported as unbound without changing the 
 		expect.objectContaining({ credentialId: resendId, needKey: 'resend' }),
 	])
 	expect(bound.declarations.unboundNeeds).toEqual([])
+	expect(
+		diffCapabilityReview({
+			before: capabilitySet.entries,
+			after: bound.capabilitySet.entries,
+			beforeDeclarations: declarations,
+			afterDeclarations: bound.declarations,
+		}).map(({ group, change }) => ({ group, change })),
+	).toEqual([
+		{ group: 'credential', change: 'added' },
+		{ group: 'host', change: 'added' },
+	])
 
 	// setup() re-mocks the manifest, so compare against a no-needs package last.
 	const empty = await setup({})

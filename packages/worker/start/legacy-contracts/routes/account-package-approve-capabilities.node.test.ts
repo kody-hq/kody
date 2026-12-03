@@ -2,6 +2,7 @@ import { jsx } from 'react/jsx-runtime'
 import { renderStartPage as renderToString } from '../../test-support/render-start-page.ts'
 import { expect, test } from 'vitest'
 import { AccountPackageApproveCapabilitiesRoute } from '../../pages/account-package-approve-capabilities.tsx'
+import { Route as capabilityApprovalRoute } from '../../routes/_app.@{$username}_.$kodyId_.approve-capabilities.tsx'
 import type { AccountPackageApproveCapabilitiesLoaderData } from '#universal/loader-data.ts'
 import { buildPackageSecurityAuditPrompt } from '#universal/package-security-audit-prompt.ts'
 import {
@@ -28,6 +29,12 @@ function loaderData(
 	return {
 		ok: true,
 		pendingApprovals: [],
+		review: {
+			previousCommit: null,
+			isHeld: false,
+			declarationsUnavailable: false,
+			changes: [],
+		},
 		goPublicRequestId: null,
 		email: 'kody@example.com',
 		package: {
@@ -95,7 +102,7 @@ async function render(data: AccountPackageApproveCapabilitiesLoaderData) {
 		approveHref,
 		null,
 		undefined,
-		{ mode: 'focused' },
+		capabilityApprovalRoute.options.staticData?.shell,
 	)
 }
 
@@ -119,8 +126,15 @@ function securityAuditField(html: string) {
 }
 
 test('capability approval hides raw ids in a collapsed Details disclosure and drops the slug', async () => {
+	expect(capabilityApprovalRoute.options.staticData?.shell?.mode).toBe(
+		'standalone',
+	)
 	const html = await render(loaderData())
 	const main = beforeDetails(html)
+	expect(main).toContain('First approval')
+	expect(main).toContain(
+		'There is no previously approved capability set to compare.',
+	)
 
 	for (const id of [
 		publishedCommit,
@@ -157,6 +171,82 @@ test('capability approval hides raw ids in a collapsed Details disclosure and dr
 	expect(details).toContain('aria-label="Copy FATHOM_API_KEY credential ID"')
 	expect(details).toContain('aria-label="Copy Package storage ID"')
 	expect(details).toContain('aria-label="Copy Package storage ID (chart-kit)"')
+})
+
+test('held capability review shows added hosts, changed app access, and removals without showing resource IDs', async () => {
+	const data = loaderData()
+	const previousCommit = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+	const profileId = 'app-id-not-for-visible-copy'
+	const html = await render(
+		loaderData({
+			package: { ...data.package, isInternetVisible: true },
+			entries: [
+				...data.entries,
+				{
+					kind: 'profile-grant',
+					profileGrant: {
+						resourceType: 'credential',
+						resourceId: profileId,
+						permissions: ['secret:use'],
+					},
+					hosts: [],
+					via: ['demo'],
+				},
+			],
+			review: {
+				previousCommit,
+				isHeld: true,
+				declarationsUnavailable: false,
+				changes: [
+					{
+						group: 'credential',
+						change: 'added',
+						label: 'Reporting key',
+						row: `credential:${credentialId}`,
+					},
+					{
+						group: 'host',
+						change: 'added',
+						label: 'api.example.test',
+						after: 'Reporting key',
+					},
+					{
+						group: 'app access grant',
+						change: 'changed',
+						label: 'App access',
+						before: 'List packages',
+						after: 'Read packages',
+					},
+					{
+						group: 'capability',
+						change: 'removed',
+						label: 'Package storage',
+						before: 'Read and write',
+					},
+				],
+			},
+		}),
+	)
+	const main = beforeDetails(html)
+	expect(main).toContain('What changed since you last approved')
+	expect(main).toContain(
+		'The previous version keeps running until you approve.',
+	)
+	expect(main).toContain('1 decision waits')
+	expect(main).toContain('Publish held')
+	expect(main).toContain(
+		'The app can use this credential while its publisher has access.',
+	)
+	expect(main).toContain(
+		'1 credential added, 1 host added, 1 app access grant changed, 1 capability removed',
+	)
+	expect(main).toContain('Before: ')
+	expect(main).toContain('Now: ')
+	expect(main).toContain('>New<')
+	expect(main).not.toContain(profileId)
+	expect(main).not.toContain(previousCommit)
+	expect(html).toContain(profileId)
+	expect(html).toContain(previousCommit)
 })
 
 test('pending approvals keep their commit in a Details disclosure', async () => {
@@ -212,6 +302,19 @@ test('a credential-needs-only approval states the change and never claims public
 	const pendingCommit = 'e650a38aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 	const html = await render(
 		loaderData({
+			review: {
+				previousCommit: publishedCommit,
+				isHeld: false,
+				declarationsUnavailable: false,
+				changes: [
+					{
+						group: 'credential need',
+						change: 'added',
+						label: 'NEXTDNS_API_KEY',
+						after: 'Needs a credential · Key from nextdns',
+					},
+				],
+			},
 			package: {
 				...loaderData().package,
 				name: '@kentcdodds/nextdns',
@@ -229,6 +332,13 @@ test('a credential-needs-only approval states the change and never claims public
 					changes: [
 						'This version adds a credential need: NEXTDNS_API_KEY Key from nextdns',
 					],
+					credentialChanges: [
+						{
+							key: 'NEXTDNS_API_KEY',
+							change: 'added',
+							after: 'Needs a credential · Key from nextdns',
+						},
+					],
 					approveAction: 'approve-credential-needs',
 				},
 			],
@@ -236,8 +346,15 @@ test('a credential-needs-only approval states the change and never claims public
 	)
 
 	expect(html).toContain('Approve credential needs')
+	expect(html).toContain('What changed since you last approved')
 	expect(html).toContain(
-		'This version adds a credential need: NEXTDNS_API_KEY Key from nextdns',
+		'A newer version declared a credential since you last approved.',
+	)
+	expect(html).toContain('1 credential need added')
+	expect(html).toContain('>New<')
+	expect(html).toContain('Needs a credential · Key from nextdns')
+	expect(beforeDetails(html)).not.toContain(
+		'This version adds a credential need:',
 	)
 	expect(html).toContain(
 		'The previously published version keeps running until you approve.',
@@ -263,6 +380,109 @@ test('a credential-needs-only approval states the change and never claims public
 	)
 	expect(details).toContain('Paused commit')
 	expect(details).toContain(pendingCommit)
+	expect(details).toContain(`>${pendingCommit}</span></code>`)
+})
+
+test('review shows partial comparisons and keeps provider package targets in Details', async () => {
+	const html = await render(
+		loaderData({
+			review: {
+				previousCommit: publishedCommit,
+				isHeld: false,
+				declarationsUnavailable: true,
+				changes: [
+					{
+						group: 'credential need',
+						label: 'reporting',
+						change: 'changed',
+						before: 'Needs a credential · secret provider package',
+						after: 'Needs a credential · secret provider package',
+						beforeProviderPackage: '@example/provider-a',
+						afterProviderPackage: '@example/provider-b',
+					},
+				],
+			},
+			unboundNeeds: [
+				{
+					needKey: 'other-need',
+					description: 'Read a demo document.',
+					secretProviderPackage: '@example/other-provider',
+					via: ['demo'],
+				},
+			],
+		}),
+	)
+	const shown = beforeDetails(html)
+	expect(shown).toContain('Declared capabilities could not be compared.')
+	expect(shown).toContain('See Details for the credential provider package.')
+	expect(shown).toContain('>Changed<')
+	expect(shown).not.toContain('@example/provider')
+	expect(shown).not.toContain('@example/other-provider')
+	const details = html.slice(
+		html.indexOf('data-testid="package-approve-capabilities-details"'),
+	)
+	expect(details).toContain('@example/provider-a')
+	expect(details).toContain('@example/provider-b')
+	expect(details).toContain('@example/other-provider')
+})
+
+test('a later paused publish has its own review and removed grant targets remain in Details', async () => {
+	const data = loaderData()
+	const html = await render(
+		loaderData({
+			package: { ...data.package, isInternetVisible: true },
+			review: {
+				previousCommit: 'prior',
+				isHeld: true,
+				declarationsUnavailable: false,
+				separatePausedChanges: true,
+				changes: [
+					{
+						group: 'app access grant',
+						label: 'App access',
+						change: 'removed',
+						before: 'Can execute a dependency',
+						grantTarget: {
+							resourceType: 'package',
+							resourceId: 'removed-grant-target',
+							name: 'Old chart',
+						},
+					},
+				],
+			},
+			pendingApprovals: [
+				{
+					id: 'later',
+					reason: 'credential_needs_changed',
+					reasonLabel: 'Credential needs changed',
+					pendingCommit: 'later-version',
+					createdAt: '2026-10-14T00:00:00.000Z',
+					changes: [],
+					credentialChanges: [
+						{
+							key: 'reporting',
+							change: 'added',
+							from: '@example/reports',
+							after: 'Needs a credential',
+						},
+					],
+					approveAction: 'approve-credential-needs',
+				},
+			],
+		}),
+	)
+	const shown = beforeDetails(html)
+	const decision = shown.indexOf('data-testid="package-approve-decision"')
+	expect(shown.slice(0, decision)).toContain('App access: Old chart')
+	expect(shown.slice(0, decision)).not.toContain('reporting')
+	expect(shown.slice(decision)).toContain(
+		'These changes are separate from the capability set above.',
+	)
+	expect(shown.slice(decision)).toContain('Declared by a dependency.')
+	expect(shown).not.toContain('@example/reports')
+	expect(shown).not.toContain('removed-grant-target')
+	expect(html).toContain('@example/reports')
+	expect(html).toContain('removed-grant-target')
 })
 
 test('a went_public pending approval still mentions internet visibility', async () => {

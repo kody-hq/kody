@@ -6,7 +6,7 @@ import { documentHead } from '../components/document-head.ts'
 export const Route = createFileRoute(
 	'/_app/@{$username}_/$kodyId_/approve-capabilities',
 )({
-	staticData: { workspaceLayout: 'resource', shell: { mode: 'focused' } },
+	staticData: { workspaceLayout: 'resource', shell: { mode: 'standalone' } },
 	preload: false,
 	shouldReload: true,
 	loader: ({ abortController, params, location }) =>

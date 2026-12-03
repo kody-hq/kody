@@ -1,6 +1,7 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	enqueuePackageApprovalRequest,
+	getLatestApprovedPackageApprovalRequest,
 	getPendingPackageApprovalRequest,
 	type PackageApprovalRequest,
 	setPendingPackageApprovalRequestFlag,
@@ -43,6 +44,56 @@ export const selfPublishDetailKey = 'selfPublish'
 
 export function isSelfPublishRequest(request: PackageApprovalRequest | null) {
 	return request?.details[selfPublishDetailKey] === true
+}
+
+const ownerCapabilityApprovalKey = 'ownerCapabilityApprovalId'
+
+export async function getPublicSelfPublish(input: {
+	env: Env
+	savedPackage: SavedPackageRecord
+}) {
+	if (!input.savedPackage.isInternetVisible) return null
+	const request = await getLatestApprovedPackageApprovalRequest(
+		input.env.APP_DB,
+		{
+			packageId: input.savedPackage.id,
+			ownerUserId: input.savedPackage.userId,
+			reason: 'went_public',
+		},
+	)
+	return isSelfPublishRequest(request) ? request : null
+}
+
+export async function getUnconfirmedSelfPublish(
+	input: Parameters<typeof getPublicSelfPublish>[0],
+) {
+	const request = await getPublicSelfPublish(input)
+	return request &&
+		typeof request.details[ownerCapabilityApprovalKey] !== 'string'
+		? request
+		: null
+}
+
+export async function recordSelfPublishCapabilityApproval(
+	env: Env,
+	request: PackageApprovalRequest,
+	approvalId: string,
+) {
+	await env.APP_DB.prepare(
+		`UPDATE package_approval_requests
+		SET details_json = json_set(details_json, ?, ?)
+		WHERE id = ? AND reason = 'went_public' AND status = 'approved'
+			AND json_extract(details_json, ?) = 1
+			AND json_extract(details_json, ?) IS NULL`,
+	)
+		.bind(
+			`$.${ownerCapabilityApprovalKey}`,
+			approvalId,
+			request.id,
+			`$.${selfPublishDetailKey}`,
+			`$.${ownerCapabilityApprovalKey}`,
+		)
+		.run()
 }
 
 /** Marks or unmarks a still-pending request; false when it was resolved. */
