@@ -687,10 +687,18 @@ test.skipIf(!gitAvailable)(
 			mswHttp.post(
 				`${artifactsRemote}/git-receive-pack`,
 				async ({ request: upstreamRequest }) => {
-					acceptedBodies.push(
-						new Uint8Array(await upstreamRequest.arrayBuffer()),
-					)
-					const sideband = encodeGitPktLine(`\x01${successReport}`)
+					const accepted = new Uint8Array(await upstreamRequest.arrayBuffer())
+					acceptedBodies.push(accepted)
+					const commands = readReceivePackCommands(accepted)
+					const report =
+						commands.kind === 'ok'
+							? encodeGitPktLine('unpack ok\n') +
+								commands.commands
+									.map((command) => encodeGitPktLine(`ok ${command.ref}\n`))
+									.join('') +
+								encodeGitFlushPkt()
+							: successReport
+					const sideband = encodeGitPktLine(`\x01${report}`)
 					return new HttpResponse(
 						new TextEncoder().encode(`${sideband}${encodeGitFlushPkt()}`),
 						{
@@ -771,6 +779,18 @@ test.skipIf(!gitAvailable)(
 					),
 				).toBe('PACK')
 			}
+
+			packageLockedAt = null
+			const mainPush = await runGit(
+				['-C', repo, 'push', '--force', 'origin', 'HEAD:refs/heads/main'],
+				{ env, allowFailure: true },
+			)
+			expect(mainPush.code).toBe(0)
+			expect(mainPush.stderr).toContain(
+				'remote: Kody publishes main within about five minutes if its publish checks pass. A failed check leaves the live version unchanged: run kody package publish <package-id> to publish now and see the check results.',
+			)
+			expect(mainPush.stderr).not.toContain('Open a merge request')
+			expect(acceptedBodies).toHaveLength(2)
 
 			const mismatched = await mintPackageGitRemoteCredential({
 				env: envStub(),

@@ -964,16 +964,26 @@ async function proxyArtifactsReceivePack(input: {
 				},
 			)
 		}
-		const branchPush = receivePackRead.parsed.commands.find((command) => {
-			if (/^0{40}$/.test(command.newOid)) return false
-			if (!command.ref.startsWith('refs/heads/')) return false
-			return command.ref !== `refs/heads/${input.target.defaultBranch}`
-		})
-		if (
-			branchPush &&
-			(receivePackRead.parsed.capabilities.includes('side-band-64k') ||
-				receivePackRead.parsed.capabilities.includes('side-band'))
-		) {
+		const defaultRef = `refs/heads/${input.target.defaultBranch}`
+		const pushedBranches = receivePackRead.parsed.commands.filter(
+			(command) =>
+				!/^0{40}$/.test(command.newOid) &&
+				command.ref.startsWith('refs/heads/'),
+		)
+		const branchPush = pushedBranches.some(
+			(command) => command.ref !== defaultRef,
+		)
+		const defaultBranchPush = pushedBranches.some(
+			(command) => command.ref === defaultRef,
+		)
+		const pushMessages: Array<string> = []
+		if (defaultBranchPush) {
+			// Publish checks run after the push succeeds, so git cannot report them.
+			pushMessages.push(
+				`Kody publishes ${input.target.defaultBranch} within about five minutes if its publish checks pass. A failed check leaves the live version unchanged: run kody package publish <package-id> to publish now and see the check results.`,
+			)
+		}
+		if (branchPush) {
 			const mergeRequestsUrl = new URL(
 				routes.communityPackageMergeRequests.href({
 					username: input.target.username,
@@ -981,9 +991,18 @@ async function proxyArtifactsReceivePack(input: {
 				}),
 				input.request.url,
 			).toString()
+			pushMessages.push(
+				`Open a merge request: kody package mr open <package-id> --branch <branch> --title "<title>", or ${mergeRequestsUrl}`,
+			)
+		}
+		if (
+			pushMessages.length > 0 &&
+			(receivePackRead.parsed.capabilities.includes('side-band-64k') ||
+				receivePackRead.parsed.capabilities.includes('side-band'))
+		) {
 			receivePackRead = {
 				...receivePackRead,
-				mergeRequestMessage: `Open a merge request: kody package mr open <package-id> --branch <branch> --title "<title>", or ${mergeRequestsUrl}`,
+				pushMessage: pushMessages.join('\n'),
 			}
 		}
 	}
@@ -1015,10 +1034,10 @@ async function proxyArtifactsReceivePack(input: {
 		)
 	}
 	const responseBody =
-		receivePackRead?.kind === 'ok' && receivePackRead.mergeRequestMessage
+		receivePackRead?.kind === 'ok' && receivePackRead.pushMessage
 			? prependReceivePackMessage({
 					body: upstream.body,
-					message: receivePackRead.mergeRequestMessage,
+					message: receivePackRead.pushMessage,
 				})
 			: upstream.body
 	if (pusher && receivePackRead?.kind === 'ok') {
@@ -1056,7 +1075,7 @@ type ReceivePackBodyRead =
 			prefix: Uint8Array
 			bufferedRemainder: Uint8Array
 			reader: ReadableStreamDefaultReader<Uint8Array> | null
-			mergeRequestMessage?: string
+			pushMessage?: string
 			parsed: Extract<
 				ReturnType<typeof readReceivePackCommands>,
 				{ kind: 'ok' }

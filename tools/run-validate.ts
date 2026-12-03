@@ -33,9 +33,9 @@ export function failedValidateLegNames(events: unknown): string[] {
 				? command.name
 				: undefined
 		if (typeof name !== 'string') continue
-		const failed =
-			exitCode == null || (typeof exitCode === 'number' && exitCode !== 0)
-		if (failed) names.push(name)
+		// A leg killed by a signal reports the signal name as its exit code.
+		if (exitCode === 0) continue
+		names.push(`${name} (exit ${String(exitCode)})`)
 	}
 	if (names.length === 0) {
 		return ['validate-pool']
