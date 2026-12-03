@@ -177,14 +177,14 @@ workflows.
 
 Sandbox budgets are the same on every plan:
 
-| Run                                                                       | Budget                                                          |
-| ------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| MCP / ad-hoc execute, package export HTTP invokes, `sync` webhooks        | ~90s                                                            |
-| Jobs (scheduled and `jobRunNow`, including package exports they import)   | 5 minutes                                                       |
-| Ack (queued) webhook deliveries                                           | 5 minutes                                                       |
-| Each workflow step                                                        | 5 minutes                                                       |
-| `execute --local`                                                         | none (fetch deadlines apply)                                    |
-| Any run on an execution context (execute, jobs, webhooks, workflow steps) | the context grant's `timeoutMs` (default 90s, up to 15 minutes) |
+| Run                                                                       | Budget                                                                                  |
+| ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| MCP / ad-hoc execute, package export HTTP invokes, `sync` webhooks        | ~90s                                                                                    |
+| Jobs (scheduled and `jobRunNow`, including package exports they import)   | 5 minutes                                                                               |
+| Ack (queued) webhook deliveries                                           | 5 minutes                                                                               |
+| Each workflow step                                                        | 5 minutes                                                                               |
+| `execute --local`                                                         | none (fetch deadlines apply)                                                            |
+| Any run on an execution context (execute, jobs, webhooks, workflow steps) | the same surface's budget above, or the grant's `timeoutMs` when set (up to 15 minutes) |
 
 A `sync` webhook's HTTP response stops waiting after 30s. Work that does not fit
 the interactive budget goes in a workflow or a job.
@@ -276,12 +276,12 @@ max 256 characters) when you want to choose the retry token on the first call.
   before the terminal write), Kody reconciles it to an error with
   **`errorName=platform_interrupted`** after a few minutes (platform weather;
   outcome unknown — not a user-authored package failure). A run on an execution
-  context is not stranded while it is inside its grant's `timeoutMs`: it stays
-  `running` until it ends, and is reconciled only a few minutes after its
-  deadline. Keyed package invocations write `package invocation started: …` onto
-  the running row before sandbox work, so that reconciled row is not an empty
-  log. Polling **`runGet`** or retrying the same key then returns that terminal
-  outcome instead of `inProgress` forever.
+  context is not stranded while it is inside its time budget: it stays `running`
+  until it ends, and is reconciled only a few minutes after its deadline. Keyed
+  package invocations write `package invocation started: …` onto the running row
+  before sandbox work, so that reconciled row is not an empty log. Polling
+  **`runGet`** or retrying the same key then returns that terminal outcome
+  instead of `inProgress` forever.
 
 Ordinary short calls can omit the key. Those runs are still listed in Activity
 when they finish. A call that is still running at the transport budget returns

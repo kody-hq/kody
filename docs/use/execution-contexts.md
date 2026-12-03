@@ -33,9 +33,11 @@ Execution contexts are an experiment. Turn them on at
   stored chain for each run and does not cache it. A run that passes its own
   `chain` uses that chain instead. Read and set overrides with
   `automationExecutionGet` / `automationExecutionSet`. Every declared automation
-  handler can run on a context without being a public package export. On your
-  own context, an automation run gets 5 minutes when grant `timeoutMs` is not
-  explicitly set; an explicit `timeoutMs` still wins.
+  handler can run on a context without being a public package export. On any
+  context, including one shared from another org, an automation run gets 5
+  minutes when grant `timeoutMs` is not explicitly set; an explicit `timeoutMs`
+  still wins. See
+  [Time limits on a machine](../guides/execution-contexts.md#time-limits-on-a-machine).
 - Every run on a context uses the requester's own credentials exactly as in Kody
   cloud, and credentialed requests leave from Kody cloud, so credential values
   never reach the machine. `execute`'s `credentials` map is stored on the run

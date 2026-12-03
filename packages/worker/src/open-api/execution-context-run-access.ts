@@ -12,11 +12,10 @@ import { loadProfileChain } from '#worker/profiles/store.ts'
 /**
  * How long one run reuses the D1 half of its execution-context lease check
  * (requester account and its deletion state, org membership, context access,
- * profile chain). A burst
- * of CapabilityProxy calls from one run then costs one set of reads instead of
- * one per call. Suspension, membership removal, context access changes, and
- * profile revocation can take up to this long to reach a run that already
- * passed. Run end, lease expiry, context revocation, and the request
+ * profile chain). A burst of CapabilityProxy calls from one run then costs one
+ * set of reads instead of one per call. Suspension, account deletion,
+ * membership removal, context access changes, and profile revocation can take
+ * up to this long to reach a run that already passed. Run end, lease expiry, context revocation, and the request
  * signature are still checked by the session Durable Object on every call.
  */
 export const executionContextRunAccessReuseMs = 5_000

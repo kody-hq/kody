@@ -324,8 +324,13 @@ Subscriptions also apply an audience rule (`subscriptionEnablerScope`):
   can see the resource the event is about (`enablerCanSee`). Run errors with no
   package or job reach Owners only.
 
-People turn jobs and subscriptions on for themselves with `enablementEnable`;
-webhooks turn on only through Approve, including after being turned off.
+People turn jobs and subscriptions on for themselves with `enablementEnable`. A
+webhook or inbound-email sender rule turns on first only through Approve. After
+its enabler turns it off, that enabler can turn it back on with
+`enablementEnable` only when nothing changed since the recorded approval (same
+URL or sender, credential picks, destination, package capabilities and needs,
+and scopes at least as broad); anything else needs Approve again
+([approved re-enable tests](../../../packages/worker/src/enablements/approved-reenable.node.test.ts)).
 `enablementDisable` turns an enablement off (the enabler or an Owner);
 `enablementList` lists them. An off webhook answers 404 before rate limiting.
 Publishing never turns anything on, and neither does minting a webhook URL: the

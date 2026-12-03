@@ -382,9 +382,11 @@ A codemod apply rewrites only what the reviewed transform matches, runs the same
 checks as a normal publish, records a `codemod(<id>): ...` commit in the
 package's own git history, keeps a revert snapshot, and dispatches a
 `package.codemod.applied` (or `.reverted`) event your packages can subscribe to.
-Unlocked packages also advance `published_commit`. Locked packages still get
-that commit on HEAD so the owner can review and promote it later; fleet apply
-does not skip them. Fleet runs are audit-logged.
+Unlocked packages also advance `published_commit`. On a protected (locked)
+package the commit goes to a `kody/codemod-<id>` branch with a merge request the
+owner merges or rejects; a rejected or closed one declines that codemod for the
+package. Packages opted out of codemods are skipped. Fleet runs are
+audit-logged.
 
 Running a codemod never shows an admin your source. Scan and run results expose
 only package identity (ids), affected file paths, and the codemod's own fixed
