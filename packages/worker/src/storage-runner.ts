@@ -174,11 +174,12 @@ type StorageSqlBatchOutcome = (
 ) & { rowsRead: number }
 
 class StorageWriteLimitExceeded extends Error {
-	constructor(
-		readonly databaseBytes: number,
-		readonly statementIndex?: number,
-	) {
+	readonly databaseBytes: number
+	readonly statementIndex: number | undefined
+	constructor(databaseBytes: number, statementIndex?: number) {
 		super('Storage write exceeds the bucket byte limit.')
+		this.databaseBytes = databaseBytes
+		this.statementIndex = statementIndex
 	}
 }
 
