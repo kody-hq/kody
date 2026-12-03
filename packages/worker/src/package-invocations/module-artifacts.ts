@@ -8,6 +8,7 @@ import {
 	publishedArtifactNeedsPackageBindingRebuild,
 } from '#worker/package-runtime/pre-binding-artifact-repair.ts'
 import { resolveSavedPackageRef } from '#worker/package-registry/repo.ts'
+import { memoizeReadPerRequest } from '#worker/request-context.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import {
 	loadPackageManifestForSource,
@@ -100,22 +101,29 @@ export async function resolveSavedPackageForPackageAppSlug(input: {
 	userId: string
 	slug: string
 }): Promise<PackageAppSlugLookup | null> {
-	return await resolvePackageAppSlugWithFreshnessCache({
-		userId: input.userId,
-		slug: input.slug,
-		load: async () => {
-			const savedPackage = await resolveSavedPackageRef(input.db, {
+	// Routing, visit authorization, and serving each resolve the slug; the
+	// request memo shares one lookup, miss included, which the freshness cache
+	// deliberately does not retain.
+	return await memoizeReadPerRequest({
+		key: JSON.stringify(['package-app-slug', input.userId, input.slug]),
+		load: () =>
+			resolvePackageAppSlugWithFreshnessCache({
 				userId: input.userId,
-				ref: input.slug,
-				match: 'slug',
-				followRedirects: true,
-			})
-			if (!savedPackage) return null
-			return {
-				savedPackage,
-				retired: getPackageNameLeaf(savedPackage.name) !== input.slug,
-			}
-		},
+				slug: input.slug,
+				load: async () => {
+					const savedPackage = await resolveSavedPackageRef(input.db, {
+						userId: input.userId,
+						ref: input.slug,
+						match: 'slug',
+						followRedirects: true,
+					})
+					if (!savedPackage) return null
+					return {
+						savedPackage,
+						retired: getPackageNameLeaf(savedPackage.name) !== input.slug,
+					}
+				},
+			}),
 	})
 }
 

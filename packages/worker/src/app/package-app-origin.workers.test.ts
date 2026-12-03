@@ -1393,3 +1393,93 @@ test('approved internet-visible immutable assets stay public only for signed-out
 	expect(missing.status).toBe(404)
 	expect(missing.headers.get('Cache-Control')).toBe('no-store')
 })
+
+test('a package-app request looks its package slug up once, hit or miss', async () => {
+	silenceExpectedConsoleErrors([
+		'Package app handler failed:',
+		'package-app-http-error',
+	])
+	configureOrigins({
+		packageAppBaseUrl: packageAppOrigin,
+		runtime: 'production',
+	})
+	await seedPackageAppAccessFixture()
+	const { orgId, privateApp } = accessFixture
+	await env.APP_DB.prepare(
+		`INSERT OR REPLACE INTO package_slug_redirects (
+			user_id, old_slug, package_id, created_at
+		) VALUES (?, 'old-demo', ?, '2026-10-14T00:00:00.000Z')`,
+	)
+		.bind(orgId, privateApp.id)
+		.run()
+	const mutableEnv = env as unknown as Record<string, unknown>
+	const realDb = env.APP_DB
+	const reads: Array<{ query: 'live' | 'redirect'; slug: unknown }> = []
+	const readsFor = (slug: string) => ({
+		live: reads.filter((read) => read.query === 'live' && read.slug === slug)
+			.length,
+		redirect: reads.filter(
+			(read) => read.query === 'redirect' && read.slug === slug,
+		).length,
+	})
+	const realPrepare = realDb.prepare.bind(realDb)
+	mutableEnv.APP_DB = {
+		prepare(query: string) {
+			const statement = realPrepare(query)
+			const kind = /FROM package_slug_redirects/.test(query)
+				? 'redirect'
+				: /FROM saved_packages[\s\S]*substr\(/.test(query)
+					? 'live'
+					: null
+			if (!kind) return statement
+			const bind = statement.bind.bind(statement)
+			return Object.assign(statement, {
+				bind: (...values: Array<unknown>) => {
+					reads.push({ query: kind, slug: values[1] })
+					return bind(...values)
+				},
+			})
+		},
+		batch: realDb.batch.bind(realDb),
+		exec: realDb.exec.bind(realDb),
+		withSession: realDb.withSession.bind(realDb),
+		dump: realDb.dump.bind(realDb),
+	}
+	const fetchAsMember = async (slug: string) =>
+		await workerFetch(`${accessFixtureOrigin}/${slug}/n`, {
+			headers: {
+				Cookie: await packageAppSessionCookieFor('member', slug),
+				Accept: 'application/json',
+			},
+		})
+	try {
+		const unknown = await workerFetch(`${accessFixtureOrigin}/no-such-app/n`)
+		expect(unknown.status).toBe(403)
+		expect(unknown.headers.get('X-Kody-Handoff')).toBe('required')
+		expect(readsFor('no-such-app')).toEqual({ live: 1, redirect: 1 })
+
+		reads.length = 0
+		const unknownForMember = await fetchAsMember('no-such-app')
+		expect(unknownForMember.status).toBe(404)
+		expect(await unknownForMember.text()).toContain(
+			'Saved package app not found.',
+		)
+		expect(readsFor('no-such-app')).toEqual({ live: 1, redirect: 1 })
+
+		reads.length = 0
+		const renamed = await fetchAsMember('old-demo')
+		expect(renamed.status).toBe(308)
+		expect(renamed.headers.get('Location')).toBe(`/${privateApp.slug}/n`)
+		expect(readsFor('old-demo')).toEqual({ live: 1, redirect: 1 })
+
+		reads.length = 0
+		const hit = await fetchAsMember(privateApp.slug)
+		// The fixture has no published source, so serve answers 500.
+		expect(hit.status).toBe(500)
+		expect(readsFor(privateApp.slug).redirect).toBe(0)
+		// At most one: the isolate's freshness cache may already hold the hit.
+		expect(readsFor(privateApp.slug).live).toBeLessThanOrEqual(1)
+	} finally {
+		mutableEnv.APP_DB = realDb
+	}
+})
