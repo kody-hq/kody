@@ -51,12 +51,20 @@ function hopBound(timing: ContextRunHopTiming) {
  */
 export function contextRunTimedOutNextStep(input: {
 	timeoutMs?: number | null
+	/** The budget (ms) this surface gets on Kody cloud, when it differs from timeoutMs. */
+	surfaceTimeoutMs?: number | null
 	workflowStep?: boolean
 	timing?: ContextRunHopTiming | null
 }) {
+	const grantOverrodeSurface =
+		typeof input.timeoutMs === 'number' &&
+		typeof input.surfaceTimeoutMs === 'number' &&
+		input.timeoutMs !== input.surfaceTimeoutMs
 	const budget =
 		typeof input.timeoutMs === 'number'
-			? `This run used its full ${formatTimeoutBudget(input.timeoutMs)} budget, the same as on Kody cloud, so retrying the identical call will time out again.`
+			? grantOverrodeSurface
+				? `This run used its full ${formatTimeoutBudget(input.timeoutMs)} budget (set by this execution context's grant.limits.timeoutMs; Kody cloud gives this surface ${formatTimeoutBudget(input.surfaceTimeoutMs!)}), so retrying the identical call will time out again. Clear grant.limits.timeoutMs (set it to null via executionContextUpdate) to use the surface budget, or raise it.`
+				: `This run used its full ${formatTimeoutBudget(input.timeoutMs)} budget, the same as on Kody cloud, so retrying the identical call will time out again.`
 			: 'Execution contexts enforce the same time budget as Kody cloud, so retrying the identical call will time out again.'
 	const splitStep =
 		'split this step into smaller steps or continue the work as a later workflow step'
@@ -85,6 +93,7 @@ export function contextRunTimedOutNextStep(input: {
 export function contextRunCancelledSummary(input: {
 	reason: string
 	timeoutMs?: number | null
+	surfaceTimeoutMs?: number | null
 	workflowStep?: boolean
 	timing?: ContextRunHopTiming | null
 }) {

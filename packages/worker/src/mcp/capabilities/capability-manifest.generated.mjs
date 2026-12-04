@@ -39986,9 +39986,17 @@ export const capabilityManifest = {
 										"type": "object",
 										"properties": {
 											"timeoutMs": {
-												"type": "integer",
-												"minimum": 1000,
-												"maximum": 900000
+												"description": "Explicit per-run time limit in ms (1000 to 900000), overriding every surface budget including 5-minute workflows and jobs. Pass null to clear the override and follow each surface budget on Kody cloud (90s interactive, 5 min background).",
+												"anyOf": [
+													{
+														"type": "integer",
+														"minimum": 1000,
+														"maximum": 900000
+													},
+													{
+														"type": "null"
+													}
+												]
 											},
 											"memoryMb": {
 												"type": "integer",
@@ -40038,7 +40046,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type ExecutionContextUpdateInput = {\n\t/** Execution context id (ec_...) or its name in this org. */\n\tid: string\n\tname?: string\n\t/** Server-side grant. The daemon intersects it with the machine local policy (`kody context policy` on that machine), so it can only narrow what the machine allows. fs entries are absolute host folders with mode ro or rw; a folder is mounted at its real path only where both layers allow it, with the narrower mode, and the context offers `requires: [\"fs\"]` only while at least one folder is mounted. */\n\tgrant?: {\n\tfs?: Array<{\n\tpath: string\n\tmode: \"ro\" | \"rw\"\n}>\n\tegress?: {\n\tmode: \"public\" | \"public-and-lan\" | \"allowlist\" | \"none\"\n\thosts?: Array<string>\n\tports?: Array<number>\n}\n\truntime?: {\n\tmode: \"all\"\n} | {\n\tmode: \"allowlist\"\n\tpaths: Array<string>\n}\n\tlimits?: {\n\ttimeoutMs?: number\n\tmemoryMb?: number\n\tmaxConcurrent?: number\n}\n\t/** Host commands (kody.command.*). Only `{ \"enabled\": false }` is accepted here: it turns commands off at once. Turning them on is a local action on the machine (`kody context commands on` or the desktop app), never an API call. */\n\tcommands?: {\n\tenabled: boolean\n}\n\t[key: string]: unknown\n}\n\t/** The team this machine is for (null clears). Grants nothing: Kody flags the machine when its login is not an agent profile assigned to that team. Needs Manage. */\n\tteam_slug?: string | null\n}"
+					"inputTypeDefinition": "type ExecutionContextUpdateInput = {\n\t/** Execution context id (ec_...) or its name in this org. */\n\tid: string\n\tname?: string\n\t/** Server-side grant. The daemon intersects it with the machine local policy (`kody context policy` on that machine), so it can only narrow what the machine allows. fs entries are absolute host folders with mode ro or rw; a folder is mounted at its real path only where both layers allow it, with the narrower mode, and the context offers `requires: [\"fs\"]` only while at least one folder is mounted. */\n\tgrant?: {\n\tfs?: Array<{\n\tpath: string\n\tmode: \"ro\" | \"rw\"\n}>\n\tegress?: {\n\tmode: \"public\" | \"public-and-lan\" | \"allowlist\" | \"none\"\n\thosts?: Array<string>\n\tports?: Array<number>\n}\n\truntime?: {\n\tmode: \"all\"\n} | {\n\tmode: \"allowlist\"\n\tpaths: Array<string>\n}\n\tlimits?: {\n\t/** Explicit per-run time limit in ms (1000 to 900000), overriding every surface budget including 5-minute workflows and jobs. Pass null to clear the override and follow each surface budget on Kody cloud (90s interactive, 5 min background). */\n\ttimeoutMs?: number | null\n\tmemoryMb?: number\n\tmaxConcurrent?: number\n}\n\t/** Host commands (kody.command.*). Only `{ \"enabled\": false }` is accepted here: it turns commands off at once. Turning them on is a local action on the machine (`kody context commands on` or the desktop app), never an API call. */\n\tcommands?: {\n\tenabled: boolean\n}\n\t[key: string]: unknown\n}\n\t/** The team this machine is for (null clears). Grants nothing: Kody flags the machine when its login is not an agent profile assigned to that team. Needs Manage. */\n\tteam_slug?: string | null\n}"
 				},
 				{
 					"name": "executionContextNoticeDismiss",

@@ -141,6 +141,8 @@ export type ExecutionContextLease = {
 	deadline: number
 	/** The time budget (ms) the deadline enforces; older leases omit it. */
 	timeoutMs?: number
+	/** The surface's Kody cloud budget (ms); older leases omit it. */
+	surfaceTimeoutMs?: number
 	/** A workflow step's run, so deadline copy says to split the step. */
 	workflowStep?: boolean
 	sharedRun: boolean
@@ -419,6 +421,10 @@ function cancelledSummary(
 	return contextRunCancelledSummary({
 		reason,
 		timeoutMs: typeof lease.timeoutMs === 'number' ? lease.timeoutMs : null,
+		surfaceTimeoutMs:
+			typeof lease.surfaceTimeoutMs === 'number'
+				? lease.surfaceTimeoutMs
+				: null,
 		workflowStep: lease.workflowStep === true,
 		timing,
 	})
@@ -1628,15 +1634,17 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		this.#assertQueuedTransition(queued.run_id, 'starting')
 		this.#dispatchingQueued.add(queued.run_id)
 		const now = Date.now()
-		// The routed limit already is the surface's cloud budget; the grant,
-		// which may have changed while queued, caps it only when explicit.
+		// The lease carries the surface's cloud budget; the grant, which may
+		// have changed while queued, caps or overrides it only when explicit.
 		const queuedTimeoutMs = Math.min(
 			contextRunTimeoutMs({
 				grant,
 				surfaceTimeoutMs:
-					typeof request.limits?.timeoutMs === 'number'
-						? request.limits.timeoutMs
-						: grant.limits.timeoutMs,
+					typeof lease.surfaceTimeoutMs === 'number'
+						? lease.surfaceTimeoutMs
+						: typeof request.limits?.timeoutMs === 'number'
+							? request.limits.timeoutMs
+							: grant.limits.timeoutMs,
 			}),
 			ecpGrantMaximums.timeoutMs,
 		)

@@ -727,11 +727,15 @@ export async function routeExecute(input: {
 		}
 		const publishSource = await input.publishBuild?.loadSource()
 		const now = Date.now()
+		const surfaceTimeoutMs =
+			input.publishBuild?.limits.timeoutMs ??
+			input.surfaceTimeoutMs ??
+			defaultExecutorTimeoutMs
 		const effectiveTimeoutMs =
 			input.publishBuild?.limits.timeoutMs ??
 			contextRunTimeoutMs({
 				grant,
-				surfaceTimeoutMs: input.surfaceTimeoutMs ?? defaultExecutorTimeoutMs,
+				surfaceTimeoutMs,
 			})
 		const deadline = now + effectiveTimeoutMs
 		const lease: ExecutionContextLease = {
@@ -749,6 +753,7 @@ export async function routeExecute(input: {
 			runtime: grant.runtime,
 			deadline,
 			timeoutMs: effectiveTimeoutMs,
+			surfaceTimeoutMs,
 			...(input.workflowStep ? { workflowStep: true } : {}),
 			sharedRun,
 			credentials: credentialCallMapToJson(input.credentials),
@@ -906,6 +911,7 @@ export async function routeExecute(input: {
 							contextRunCancelledSummary({
 								reason: settled.reason ?? 'cancelled',
 								timeoutMs: effectiveTimeoutMs,
+								surfaceTimeoutMs,
 								workflowStep: input.workflowStep === true,
 								timing: settled.timing ?? null,
 							}).replace(/^The run /, `The run on ${row.name} `),

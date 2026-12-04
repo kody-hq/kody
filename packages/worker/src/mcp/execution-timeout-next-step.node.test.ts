@@ -99,6 +99,21 @@ test('a workflow step still running on a context names the budget and says to sp
 	expect(message).not.toContain('kody execute --local')
 })
 
+test('a context deadline cancel caused by an explicit grant override names grant.limits.timeoutMs and the cloud surface budget', () => {
+	const summary = contextRunCancelledSummary({
+		reason: 'deadline',
+		timeoutMs: 90_000,
+		surfaceTimeoutMs: 300_000,
+		workflowStep: true,
+		timing: { hopCount: 120, hopMs: 85_000, executeMs: 89_500 },
+	})
+	expect(summary).toContain('used its full 90s budget')
+	expect(summary).toContain('grant.limits.timeoutMs')
+	expect(summary).toContain('Kody cloud gives this surface 300s')
+	expect(summary).toContain('set it to null via executionContextUpdate')
+	expect(summary).not.toContain('the same as on Kody cloud')
+})
+
 test('other cancel reasons keep their plain copy', () => {
 	for (const reason of ['user_cancelled', 'caller_cancelled', 'revoked']) {
 		expect(contextRunCancelledSummary({ reason, timeoutMs: 300_000 })).toBe(

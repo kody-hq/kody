@@ -8,19 +8,21 @@ Use workflows instead of plain `execute` for durable batch sweeps, migrations,
 polling loops, retryable steps, or work that may run longer than execute's
 timeout (~90s). Workflow-invoked package exports and inline workflow code get a
 longer sandbox budget (5 minutes, the same background budget jobs get, under the
-6-minute Cloudflare Workflow step timeout) and run without the
-package-invocation idempotency ledger, so a step retry re-executes instead of
-replaying a cached timeout. Each outbound `fetch` has a 5-minute total deadline
-(the same on every surface), from request start to the end of the response body,
-so a single slow upstream, such as a streamed AI-provider response that runs
-past a minute, can finish inside a workflow. A response body that sends no bytes
-for 60s is aborted; one that keeps streaming runs until the deadline or the
-sandbox budget, whichever comes first. The initial `execute` call should submit
-one `workflows.create`; inspect that workflow later with
-`workflowRunList({ workflow_id })`, or cancel it with `workflowRunCancel`.
-Check-heavy admin steps such as fleet apply, dry-run, and revert take one page
-per workflow sandbox; when `nextCursor` is set, create another workflow with
-that `runId` and cursor instead of looping in the same run.
+6-minute Cloudflare Workflow step timeout; on an execution context, an explicit
+`grant.limits.timeoutMs` override replaces that budget until cleared with
+`timeoutMs: null`) and run without the package-invocation idempotency ledger, so
+a step retry re-executes instead of replaying a cached timeout. Each outbound
+`fetch` has a 5-minute total deadline (the same on every surface), from request
+start to the end of the response body, so a single slow upstream, such as a
+streamed AI-provider response that runs past a minute, can finish inside a
+workflow. A response body that sends no bytes for 60s is aborted; one that keeps
+streaming runs until the deadline or the sandbox budget, whichever comes first.
+The initial `execute` call should submit one `workflows.create`; inspect that
+workflow later with `workflowRunList({ workflow_id })`, or cancel it with
+`workflowRunCancel`. Check-heavy admin steps such as fleet apply, dry-run, and
+revert take one page per workflow sandbox; when `nextCursor` is set, create
+another workflow with that `runId` and cursor instead of looping in the same
+run.
 
 ```ts
 import { workflows } from 'kody:runtime'
