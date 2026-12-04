@@ -275,7 +275,8 @@ export function prepareAttachPromoReservationSession(input: {
 			 WHERE user_id = ? AND claim_key = ? AND status = 'reserved'
 			   AND checkout_session_id IS NULL
 			   AND (? IS NULL OR EXISTS (
-			     SELECT 1 FROM orgs WHERE id = ? AND stripe_checkout_session_id = ?
+			     SELECT 1 FROM orgs
+			     WHERE id = ? AND stripe_checkout_session_id = ? AND deleted_at IS NULL
 			   ))`,
 		)
 		.bind(
