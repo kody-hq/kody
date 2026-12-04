@@ -1,8 +1,28 @@
 # Execution-context hop baseline: preview, December 4, 2026
 
+## Interleaved context refresh
+
+Use the
+[interleaved preview baseline](./ec-hop-baseline-preview-interleaved-2026-12-04.json)
+for the three timed hop fixtures. After removing the duplicate request-body
+parse from the daemon, we ran three rounds alternating the main and branch
+daemons on the same preview. Each round ran five repetitions per fixture and
+daemon. The table pools the 15 branch repetitions per fixture.
+
+| Fixture             | Hops / calls per run | Wall ms p50 / p95 | Execute ms p50 / p95 | Call ms p50 / p95 |
+| ------------------- | -------------------: | ----------------: | -------------------: | ----------------: |
+| serial-reads-50     |              50 / 50 | 10816.4 / 13074.4 |      8684.0 / 9220.0 |     168.0 / 199.0 |
+| parallel-reads-6x10 |              60 / 60 |   4548.3 / 7213.6 |      2287.0 / 4910.0 |     179.0 / 256.0 |
+| serial-writes-20    |              20 / 20 |   8176.4 / 8741.2 |      5658.0 / 6198.0 |     262.0 / 498.0 |
+
+Call percentiles pool individual calls. Run percentiles pool runs; at 15 runs,
+nearest-rank p95 is the maximum. Hop counts remained unchanged.
+
+## Initial cloud and context snapshot
+
 Five repetitions per fixture and target on the same PR preview, with a daemon
-built from the change. The
-[JSON baseline](./ec-hop-baseline-preview-2026-12-04.json) also includes phase
+built before the hot-path fix. The
+[original JSON](./ec-hop-baseline-preview-2026-12-04.json) also includes phase
 and cache aggregates. These times are advisory preview measurements, not
 production targets.
 
