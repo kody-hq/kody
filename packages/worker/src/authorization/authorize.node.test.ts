@@ -91,7 +91,14 @@ function packageResource(overrides: Partial<OrgResource> = {}): OrgResource {
 	}
 }
 
-test.each(['job:write', 'job:read', 'job:execute', 'email:read'] as const)(
+test.each([
+	'job:write',
+	'job:read',
+	'job:execute',
+	'email:read',
+	'package:read',
+	'package:write',
+] as const)(
 	'targetless Owner access to %s intersects token scopes and every profile layer',
 	(permission) => {
 		const layer = {

@@ -66754,7 +66754,9 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "package:read",
+					"orgPermission": {
+						"targetlessOwner": "package:read"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -66841,7 +66843,9 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "package:read",
+					"orgPermission": {
+						"targetlessOwner": "package:read"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -66952,7 +66956,9 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "package:write",
+					"orgPermission": {
+						"targetlessOwner": "package:write"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -67042,7 +67048,9 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": false,
 					"destructive": true,
-					"orgPermission": "package:delete",
+					"orgPermission": {
+						"targetlessOwner": "package:delete"
+					},
 					"contextRuns": "deny",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -67109,7 +67117,10 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": false,
 					"destructive": false,
-					"orgPermission": "package:read",
+					"orgPermission": {
+						"targetlessOwner": "package:read",
+						"targetlessOnly": true
+					},
 					"contextRuns": "deny",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -67635,7 +67646,9 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": false,
 					"destructive": false,
-					"orgPermission": "package:write",
+					"orgPermission": {
+						"targetlessOwner": "package:write"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",

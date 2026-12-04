@@ -931,6 +931,19 @@ export function checkOrgWide(
 	})
 }
 
+export function checkTargetlessPermission(
+	access: EffectivePermissions,
+	permission: OrgPermission,
+): AuthorizationDecision {
+	if (allowsTargetlessOwner(access, permission)) return { allowed: true }
+	return checkOrgWide(
+		access.isOwner
+			? { ...access, permissions: new Set([...access.permissions, permission]) }
+			: access,
+		permission,
+	)
+}
+
 /** A resource in the request's own org, keyed the way grants store it. */
 export function orgResource(
 	request: RequestContext,
@@ -1100,11 +1113,18 @@ export type SurfacePermission =
 	| OrgPermission
 	| 'none'
 	| readonly [OrgPermission, OrgPermission, ...Array<OrgPermission>]
+	| {
+			targetlessOwner: OrgPermission
+			alternatives?: ReadonlyArray<OrgPermission>
+			targetlessOnly?: true
+	  }
 
 export function surfacePermissionList(
 	permission: SurfacePermission,
 ): ReadonlyArray<OrgPermission> {
 	if (permission === 'none') return []
+	if (typeof permission === 'object' && 'targetlessOwner' in permission)
+		return [permission.targetlessOwner, ...(permission.alternatives ?? [])]
 	return typeof permission === 'string' ? [permission] : permission
 }
 
@@ -1230,6 +1250,22 @@ export async function authorizeSurface(
 	ctx: { env: Env; request: RequestContext | null },
 	permission: SurfacePermission,
 ): Promise<void> {
+	if (typeof permission === 'object' && 'targetlessOwner' in permission) {
+		const request = requireRequest(ctx, permission.targetlessOwner)
+		const access = await computeEffectivePermissions({ env: ctx.env, request })
+		const decision = checkTargetlessPermission(
+			access,
+			permission.targetlessOwner,
+		)
+		if (decision.allowed) return
+		if (permission.targetlessOnly) throw decision.error
+		const ordinary = checkPermission(access, permission.targetlessOwner)
+		if (ordinary.allowed) return
+		for (const alternative of permission.alternatives ?? []) {
+			if (checkPermission(access, alternative).allowed) return
+		}
+		throw access.isOwner ? decision.error : ordinary.error
+	}
 	const [first, ...rest] = surfacePermissionList(permission)
 	if (!first) return
 	try {
