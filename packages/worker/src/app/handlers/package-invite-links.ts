@@ -204,6 +204,7 @@ export async function createPackageInviteLink(
 				preset,
 			},
 			createdByUserId: user.mcpUser.userId,
+			actor: { env, request: user.request },
 			tokenHash,
 			allowedEmailDomains,
 			maxUses,

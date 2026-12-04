@@ -1,4 +1,10 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { proveMembershipEffects } from '#worker/orgs/access-delegation.ts'
+import {
+	hasMemberAccessReview,
+	reviewMemberAccess,
+	type MemberAccessReview,
+} from '#worker/orgs/offboarding.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import {
@@ -23,6 +29,7 @@ import {
 	isSeatRole,
 	removalDenial,
 	roleChangeDenial,
+	roleLosesAccess,
 } from '#worker/orgs/admin-role-rules.ts'
 import { buildUserAvatarUrl } from '#worker/community/public-urls.ts'
 import { normalizeEmailAddress } from '#worker/email/address.ts'
@@ -247,6 +254,11 @@ export async function setOrganizationMemberRole({
 		return operationResult({ ok: false, error: roleDenial }, 403)
 	}
 	const demotingOwner = membership.role === 'owner' && role !== 'owner'
+	const review = roleLosesAccess(membership.role, role)
+		? await reviewMemberAccess(env.APP_DB, access.org.id, userId)
+		: undefined
+	const accessReview =
+		review && hasMemberAccessReview(review) ? review : undefined
 	if (demotingOwner) {
 		const owners = await countLiveOwners(env.APP_DB, access.org.id)
 		if (owners <= 1) {
@@ -271,6 +283,13 @@ export async function setOrganizationMemberRole({
 			audit: orgAuditWriterFromRequest(env, user.request),
 			role,
 			expectedRole: membership.role,
+			accessReview,
+			...(await proveMembershipEffects({
+				actor: { env, request: user.request },
+				role,
+				currentRole: membership.role,
+				operation: ['member:write'],
+			})),
 			protectLastOwner: demotingOwner,
 		})
 	} catch (error) {
@@ -286,7 +305,10 @@ export async function setOrganizationMemberRole({
 			orgId: access.org.id,
 		})
 	}
-	return operationResult({ ok: true as const })
+	return operationResult({
+		ok: true as const,
+		...(accessReview ? { accessReview } : {}),
+	})
 }
 export async function removeOrganizationMember({
 	request,
@@ -348,8 +370,9 @@ export async function removeOrganizationMember({
 			)
 		}
 	}
+	let accessReview: MemberAccessReview | undefined
 	try {
-		await onMemberSoftRemoved({
+		accessReview = await onMemberSoftRemoved({
 			env,
 			orgId: access.org.id,
 			userId,
@@ -369,7 +392,10 @@ export async function removeOrganizationMember({
 			orgId: access.org.id,
 		})
 	}
-	return operationResult({ ok: true as const })
+	return operationResult({
+		ok: true as const,
+		...(accessReview ? { accessReview } : {}),
+	})
 }
 export async function inviteOrganizationMember({
 	request,
@@ -385,6 +411,7 @@ export async function inviteOrganizationMember({
 	email?: unknown
 	username?: unknown
 	role?: unknown
+	teamIds?: ReadonlyArray<string>
 	orgSlug?: string
 }) {
 	const access = await resolveOrgManagementAccess({
@@ -439,29 +466,50 @@ export async function inviteOrganizationMember({
 	}
 	const token = generateInviteToken()
 	const tokenHash = await sha256Hex(token)
-	const created = await createInvite({
-		db: env.APP_DB,
-		orgId: access.org.id,
-		kind: 'membership',
-		role,
-		inviteeEmail,
-		inviteeUsername,
-		invitedByUserId: user.mcpUser.userId,
-		tokenHash,
-		audit: orgAuditWriterFromRequest(env, user.request),
-	})
-	return operationResult({
-		ok: true as const,
-		invite: {
-			id: created.id,
-			expiresAt: created.expiresAt,
-			token,
-			prompt: inviteAcceptPrompt({
-				orgSlug: access.org.slug,
-				token,
+	try {
+		const created = await createInvite({
+			db: env.APP_DB,
+			orgId: access.org.id,
+			kind: 'membership',
+			role,
+			teamIds: fields.teamIds,
+			inviteeEmail,
+			inviteeUsername,
+			invitedByUserId: user.mcpUser.userId,
+			tokenHash,
+			effects: await proveMembershipEffects({
+				actor: { env, request: user.request },
+				role,
+				teamIds: fields.teamIds,
+				operation: ['member:write'],
 			}),
-		},
-	})
+			audit: orgAuditWriterFromRequest(env, user.request),
+		})
+		return operationResult({
+			ok: true as const,
+			invite: {
+				id: created.id,
+				expiresAt: created.expiresAt,
+				token,
+				prompt: inviteAcceptPrompt({
+					orgSlug: access.org.slug,
+					token,
+				}),
+			},
+		})
+	} catch (error) {
+		reportHandledError('create-organization-member-invite', error)
+		return operationResult(
+			{
+				ok: false,
+				error:
+					error instanceof Error
+						? error.message
+						: 'Unable to create that invite.',
+			},
+			403,
+		)
+	}
 }
 export async function createOrganizationInviteLink({
 	request,
@@ -543,6 +591,7 @@ export async function createOrganizationInviteLink({
 			orgId: access.org.id,
 			target: { kind: 'membership', role },
 			createdByUserId: user.mcpUser.userId,
+			actor: { env, request: user.request },
 			tokenHash,
 			allowedEmailDomains,
 			teamIds,

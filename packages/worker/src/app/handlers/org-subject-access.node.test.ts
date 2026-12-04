@@ -2,6 +2,7 @@ import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { saveSecret } from '#mcp/secrets/service.ts'
 import { findCredentialIdsByLegacyName } from '#worker/credentials/credential-ids.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
+import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { loadOrgBindingForSlug } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
@@ -120,6 +121,23 @@ async function setup() {
 			name: 'workToken',
 		})
 	)[0]!
+	for (const target of [
+		{ resourceType: 'package', resourceId: 'pkg-inbox', family: 'package' },
+		{ resourceType: 'package', resourceId: 'pkg-deploy', family: 'package' },
+		{ resourceType: 'app', resourceId: 'pkg-inbox', family: 'app' },
+		{ resourceType: 'credential', resourceId: tokenId, family: 'secret' },
+	] as const) {
+		await upsertGrant({
+			db,
+			orgId,
+			...target,
+			subject: { type: 'user', id: ids.bea },
+			preset: 'manage',
+			permissions: null,
+			createdByUserId: ids.bea,
+			audit: createTestOrgAuditWriter(),
+		})
+	}
 	const signIn = async (person: Person) => {
 		const binding = (await loadOrgBindingForSlug(db, ids[person], 'work-co'))!
 		const mcpUser = {

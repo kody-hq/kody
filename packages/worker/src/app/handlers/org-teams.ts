@@ -265,6 +265,7 @@ export async function addOrganizationTeamMember({
 			teamId,
 			userId,
 			addedByUserId: user.mcpUser.userId,
+			actor: { env, request: user.request },
 			audit: orgAuditWriterFromRequest(env, user.request),
 		})
 	} catch (error) {

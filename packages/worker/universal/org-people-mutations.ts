@@ -10,6 +10,7 @@ export const inviteOrganizationMemberSchema = z.object({
 	email: z.string().optional(),
 	username: z.string().optional(),
 	role: z.enum(['owner', 'admin', 'member', 'billing']).optional(),
+	teamIds: z.array(z.string()).optional(),
 })
 /** Invite links cannot grant Owner or Admin; addressed invites can. */
 export const createOrganizationInviteLinkSchema = z.object({
