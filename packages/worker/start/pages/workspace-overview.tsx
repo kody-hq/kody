@@ -38,7 +38,7 @@ type OverviewData = {
 	runHistory: OverviewRunHistory | null
 	slug: string
 	repositories: Array<PublicProfilePackageItem>
-	/** Apps the viewer can open, newest `updatedAt` first. */
+	/** Apps the viewer can open, last opened first, then newest `updatedAt`. */
 	apps: Array<PublicProfilePackageItem & { appHref: string }>
 	upcomingJobs: Array<OverviewUpcomingJob>
 	canReadBilling: boolean

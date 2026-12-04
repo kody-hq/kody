@@ -1,6 +1,7 @@
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { buildPackagePagePath } from '@kody-internal/shared/public-urls.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
+import { recordPackageAppOpen } from '#app/package-app-last-opened.ts'
 import {
 	getAuthSessionExpiresAtMs,
 	readParsedAuthSession,
@@ -17,6 +18,7 @@ import {
 } from '#app/package-app-visit-authorization.ts'
 import { viewerCanExecutePackageApp } from '#app/package-viewer-access.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
+import { isPackageAppPageVisit } from '#worker/package-runtime/package-app-defaults.ts'
 import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocations/module-artifacts.ts'
 import {
 	logPackageAppAuthFailed,
@@ -258,6 +260,16 @@ async function handleTaggedPackageAppRequest(
 		loadOrgBindingForOrg(env.APP_DB, user.mcpUser.userId, org.userId),
 		readParsedAuthSession(request),
 	])
+	// Inline serving has no handoff, so a page visit is the launch.
+	if (isPackageAppPageVisit(request)) {
+		recordPackageAppOpen(env, {
+			orgId: org.userId,
+			personId: user.mcpUser.userId,
+			packageId: slugLookup?.savedPackage.hasApp
+				? slugLookup.savedPackage.id
+				: null,
+		})
+	}
 	const response = await servePackageAppRequest({
 		request,
 		env,

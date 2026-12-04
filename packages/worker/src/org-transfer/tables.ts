@@ -51,6 +51,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	package_app_run_consents: keep(
 		'Approval belongs to the consenting person and the stable package id.',
 	),
+	package_app_last_opened: keep(
+		'Last-opened times belong to the person in the source org. Reads require the package to still belong to that org, so rows for moved packages never match.',
+	),
 	package_app_grant_credential_mappings: keep(
 		'Visitor credential mappings follow the person and their app grant, not the package owner.',
 	),

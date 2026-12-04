@@ -798,6 +798,19 @@ test('shared app confirmation gates handoff and blocks a previously established 
 	).toBe(true)
 	const hostedUrl = exchange.headers.get('Location') ?? ''
 	const session = exchange.headers.getSetCookie()[0]?.split(';')[0] ?? ''
+	// The served launch records the last-opened time for the Overview Apps rail.
+	await vi.waitFor(async () => {
+		await expect(
+			env.APP_DB.prepare(
+				`SELECT package_id AS packageId, org_id AS orgId, person_id AS personId
+				 FROM package_app_last_opened`,
+			).all(),
+		).resolves.toMatchObject({
+			results: [
+				{ packageId: privateApp.id, orgId: accessFixture.orgId, personId },
+			],
+		})
+	})
 
 	// An in-flight handoff must not mint another session after approval is removed.
 	const pendingHandoff = (await navigate()).headers.get('Location') ?? ''
