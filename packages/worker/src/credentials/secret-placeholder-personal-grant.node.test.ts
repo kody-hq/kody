@@ -160,7 +160,7 @@ test('a secret placeholder resolves a personal credential granted into the org',
 
 	// Another person never sees Ann's personal secret, even with a live grant:
 	// lookup misses in the org and in Bea's personal store.
-	await expect(t.resolveSecret(t.requestAs('bea', 'owner'))).rejects.toThrow(
-		'Missing secret:use on secret MY_TOKEN',
-	)
+	await expect(
+		t.resolveSecret(t.requestAs('bea', 'owner')),
+	).resolves.toMatchObject({ found: false, value: null })
 })

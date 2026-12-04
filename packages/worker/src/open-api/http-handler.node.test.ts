@@ -375,10 +375,11 @@ test('a token can only rotate tokens it could have minted', async () => {
 		details: { missing_scopes: ['secret:use', 'secret:write'] },
 	})
 	expect(JSON.stringify(denied.body)).not.toMatch(/kody_at_/)
-	const stillWorks = await api.call('GET', '/v1/secrets', {
+	const stillWorks = await api.call('GET', '/v1/tokens/current', {
 		token: stronger.token,
 	})
 	expect(stillWorks.status).toBe(200)
+	expect(stillWorks.body).toMatchObject({ id: stronger.id, status: 'active' })
 
 	const longerLived = await mintApiToken({
 		db: api.db,

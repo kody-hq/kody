@@ -21,7 +21,9 @@ import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { lookupSecretsThroughResolveSecret } from '#worker/test-support/secret-lookup.ts'
 import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { createSecretScopeUnavailableMessage } from '#mcp/secrets/errors.ts'
 import * as secretService from '#mcp/secrets/service.ts'
+import * as unresolvedSecret from '#mcp/secrets/unresolved-secret.ts'
 import * as sealedToken from '#worker/credentials/sealed-token.ts'
 import * as anyHostCallers from '#worker/credentials/jwt-sign-any-host.ts'
 import { jwtSignCapability } from './jwt-sign.ts'
@@ -257,7 +259,26 @@ test('secretJwtSign resolves keys and never leaks key material', async () => {
 			},
 			ctx,
 		),
-	).rejects.toMatchObject({ code: 'missing_permission' })
+	).rejects.toSatisfy(
+		(error: unknown) =>
+			error instanceof McpCallerError &&
+			isMcpCallerError(error) &&
+			error.message === 'Secret "missingKey" was not found.',
+	)
+
+	const scopeUnavailableMessage = createSecretScopeUnavailableMessage([
+		{
+			secretName: 'cortexReadKey',
+			scope: 'package',
+			packageId: 'pkg-cortex-read',
+			packageName: 'cortex-read',
+			sessionId: null,
+			editorUrl: null,
+		},
+	])
+	vi.spyOn(unresolvedSecret, 'createUnresolvedSecretMessage').mockResolvedValue(
+		scopeUnavailableMessage,
+	)
 	await expect(
 		jwtSignCapability.handler(
 			{
@@ -267,7 +288,12 @@ test('secretJwtSign resolves keys and never leaks key material', async () => {
 			},
 			ctx,
 		),
-	).rejects.toMatchObject({ code: 'missing_permission' })
+	).rejects.toSatisfy(
+		(error: unknown) =>
+			error instanceof McpCallerError &&
+			isMcpCallerError(error) &&
+			error.message === scopeUnavailableMessage,
+	)
 
 	expect(() =>
 		extractSecretMaterial({

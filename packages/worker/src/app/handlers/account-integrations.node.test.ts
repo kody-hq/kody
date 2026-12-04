@@ -1,3 +1,4 @@
+import { personalOrgAccessD1 } from '#worker/test-support/org-binding-query.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import type * as authenticatedUserModule from '#app/authenticated-user.ts'
 import type * as secretsService from '#mcp/secrets/service.ts'
@@ -299,6 +300,16 @@ vi.mock('#worker/integrations/credentials.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof IntegrationsCredentials>()
 	return {
 		...actual,
+		findIntegrationCredentialId: async ({
+			userId,
+			name,
+		}: Parameters<
+			typeof IntegrationsCredentials.findIntegrationCredentialId
+		>[0]) =>
+			userId === 'stable-user-1' &&
+			['google', 'google-calendar', 'github'].includes(name)
+				? 'cred-integration'
+				: null,
 		encryptUserOauthAppClientSecret: (
 			...args: Parameters<
 				typeof IntegrationsCredentials.encryptUserOauthAppClientSecret
@@ -311,19 +322,43 @@ const { testAccountIntegrationsApiHandler } =
 	await import('./account-integrations.test-support.ts')
 
 function createEnv() {
+	const accessDb = personalOrgAccessD1({
+		orgId: 'stable-user-1',
+		grants: [
+			'cred-integration',
+			'google-app-id',
+			'github-app-id',
+			'spotify-app-id',
+		].flatMap((resourceId) =>
+			(
+				[
+					'integration:view',
+					'integration:use',
+					'integration:write',
+					'integration:delete',
+				] as const
+			).map((permission) => ({ resourceId, permission })),
+		),
+	})
+	const otherAccessDb = personalOrgAccessD1({
+		orgId: 'stable-user-other',
+		grants: [
+			{ resourceId: 'other-google-app-id', permission: 'integration:write' },
+		],
+	})
 	return {
 		APP_DB: {
-			prepare() {
+			prepare(query: string) {
+				const stmt = accessDb.prepare(query)
 				return {
-					async all() {
-						return { results: [] }
-					},
-					async first() {
-						return null
-					},
+					all: () => stmt.all(),
+					bind: (...params: Array<unknown>) =>
+						params[0] === 'stable-user-other'
+							? otherAccessDb.prepare(query).bind(...params)
+							: stmt.bind(...params),
 				}
 			},
-		} as unknown as D1Database,
+		},
 		AUDIT_DB: createAuditTestDb(),
 		SECRET_STORE_KEY: 'x'.repeat(32),
 	} as Env
@@ -483,8 +518,10 @@ test('integrations API resolves named connections for connect OAuth, including m
 	})
 
 	mockModule.getJoinedIntegration.mockResolvedValueOnce(null as never)
+	mockModule.getJoinedIntegration.mockResolvedValueOnce(null as never)
 	mockModule.findOauthAppForProviderSetup.mockResolvedValueOnce({
 		...mockModule.googleApp,
+		credentialId: 'spotify-app-id',
 		slug: 'spotify',
 		provider: 'spotify',
 		clientId: 'spotify-client-from-setup',
@@ -515,6 +552,7 @@ test('integrations API resolves named connections for connect OAuth, including m
 		withEnv({ userId: 'stable-user-1' as OwnerId, name: 'spotify' }),
 	)
 
+	mockModule.getJoinedIntegration.mockResolvedValueOnce(null as never)
 	mockModule.getJoinedIntegration.mockResolvedValueOnce(null as never)
 	mockModule.findOauthAppForProviderSetup.mockResolvedValueOnce({
 		...mockModule.googleApp,
@@ -572,6 +610,7 @@ test('integrations API rotates OAuth app credentials with auth scoping and valid
 		withEnv({
 			userId: 'stable-user-1' as OwnerId,
 			slug: 'google',
+			credentialId: 'google-app-id',
 			clientId: 'shared-google-client-rotated',
 			clientSecretEncrypted: 'encrypted-client-secret',
 		}),
@@ -674,6 +713,11 @@ test('integrations API rotates OAuth app credentials with auth scoping and valid
 		},
 		request: sessionRequestContext('stable-user-other'),
 	})
+	mockModule.getOauthApp.mockResolvedValueOnce({
+		...mockModule.googleApp,
+		credentialId: 'other-google-app-id',
+		userId: ownerIdFromStored('stable-user-other'),
+	})
 	const otherUserResponse = await rotate({
 		clientId: 'other-client',
 		clientSecret: 'other-secret',
@@ -714,7 +758,7 @@ test('integrations API disconnects a connection and deletes a user-lane OAuth ap
 	mockModule.deleteIntegration.mockResolvedValueOnce(false)
 	const missingDisconnect = await post({
 		action: 'disconnect_connection',
-		name: 'missing',
+		name: 'google-calendar',
 	})
 	expect(missingDisconnect.status).toBe(404)
 
@@ -732,7 +776,11 @@ test('integrations API disconnects a connection and deletes a user-lane OAuth ap
 		withEnv({ userId: 'stable-user-1' as OwnerId, slug: 'google' }),
 	)
 	expect(mockModule.deleteOauthAppWithConnections).toHaveBeenCalledWith(
-		withAudit({ userId: 'stable-user-1' as OwnerId, slug: 'google' }),
+		withAudit({
+			userId: 'stable-user-1' as OwnerId,
+			slug: 'google',
+			credentialId: 'google-app-id',
+		}),
 	)
 
 	mockModule.getOauthApp.mockResolvedValueOnce(null as never)

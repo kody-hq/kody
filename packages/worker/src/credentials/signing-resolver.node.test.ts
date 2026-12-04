@@ -341,7 +341,7 @@ test('HMAC refuses credentials without hosts; missing ids stay not-found', async
 	const actor = t.requestAs('bea', 'owner')
 	await expect(
 		t.sign({ actor, credentialId: 'missing-id' }),
-	).rejects.toBeInstanceOf(AuthorizationError)
+	).rejects.toBeInstanceOf(CredentialNotFoundError)
 	const noHosts = await t.storeCredential({
 		name: 'no-hosts',
 		value: hmacKey,

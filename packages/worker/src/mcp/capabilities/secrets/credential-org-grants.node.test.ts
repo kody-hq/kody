@@ -399,7 +399,7 @@ test.each([
 	},
 )
 
-test('finite Use cannot be granted permanently', async () => {
+test('a personal-org Owner can grant permanent Use despite an expiring explicit grant', async () => {
 	const t = await setup()
 	await t.give(
 		'ann',
@@ -410,13 +410,13 @@ test('finite Use cannot be granted permanently', async () => {
 	)
 	await expect(
 		grant({ credential_id: t.annToken }, t.as('ann', t.acmeAs('member'))),
-	).rejects.toThrow(/cannot confer secret:use for longer/)
-	expect(await t.audits('credential.personal_org_granted')).toEqual([])
+	).resolves.toMatchObject({ created: true, credential_id: t.annToken })
+	expect(await t.audits('credential.personal_org_granted')).toHaveLength(1)
 	expect(
 		await t.db
-			.prepare('SELECT credential_id FROM credential_org_grants')
+			.prepare('SELECT credential_id, org_id FROM credential_org_grants')
 			.first(),
-	).toBeNull()
+	).toEqual({ credential_id: t.annToken, org_id: t.acmeId })
 })
 
 test('a profile cannot grant Use that only its acting person holds', async () => {
