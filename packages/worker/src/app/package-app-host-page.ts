@@ -41,6 +41,7 @@ export type KodyHostPageAction = {
  * squircle button look from `renderButtonStylesheet`. No script runs here.
  */
 export function renderKodyHostPage(input: {
+	env: { APP_COMMIT_SHA?: string }
 	appBaseUrl: string
 	title: string
 	testId: string
@@ -51,6 +52,11 @@ export function renderKodyHostPage(input: {
 	headers: Record<string, string>
 }) {
 	const kodyOrigin = input.appBaseUrl.replace(/\/+$/, '')
+	// Production caches /styles.css for a year, so key it to the deploy.
+	const commitSha = input.env.APP_COMMIT_SHA?.trim()
+	const stylesheetHref = commitSha
+		? `${kodyOrigin}/styles.css?v=${encodeURIComponent(commitSha)}`
+		: `${kodyOrigin}/styles.css`
 	return createHtmlResponse(
 		html`<!doctype html>
 			<html lang="en">
@@ -66,7 +72,7 @@ export function renderKodyHostPage(input: {
 						type="image/svg+xml"
 						href="${kodyOrigin}/favicon.svg"
 					/>
-					<link rel="stylesheet" href="${kodyOrigin}/styles.css" />
+					<link rel="stylesheet" href="${stylesheetHref}" />
 					<style>
 						.kody-host-page {
 							box-sizing: border-box;

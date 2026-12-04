@@ -2,8 +2,9 @@ import { expect, test } from 'vitest'
 import { html } from 'remix/html-template'
 import { renderKodyHostPage } from './package-app-host-page.ts'
 
-async function renderPage() {
+async function renderPage(env: { APP_COMMIT_SHA?: string } = {}) {
 	const response = renderKodyHostPage({
+		env,
 		appBaseUrl: 'https://kody.example/',
 		title: 'Open this package app from Kody',
 		testId: 'package-app-session-required',
@@ -34,6 +35,13 @@ test('host pages keep status and headers and load Kody styles from the Kody orig
 	)
 	expect(body).toContain('href="https://kody.example/favicon.svg"')
 	expect(body).not.toContain('<script')
+})
+
+test('the Kody stylesheet URL changes with each deploy', async () => {
+	const { body } = await renderPage({ APP_COMMIT_SHA: 'abc123' })
+	expect(body).toContain(
+		'<link rel="stylesheet" href="https://kody.example/styles.css?v=abc123" />',
+	)
 })
 
 test('the continue action uses the shared squircle button look', async () => {

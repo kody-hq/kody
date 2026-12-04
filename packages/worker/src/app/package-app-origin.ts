@@ -381,6 +381,7 @@ function buildAppOriginEntryUrl(input: {
  * can decide to start a new handoff, so a broken cookie cannot loop.
  */
 function createPackageAppSessionRequiredResponse(input: {
+	env: Env
 	request: Request
 	appOriginUrl: URL
 	handoffPresented: boolean
@@ -407,6 +408,7 @@ function createPackageAppSessionRequiredResponse(input: {
 		? 'If Continue keeps bringing you back here with the handoff parameter still in the address bar, the package-app domain did not accept the token. That is not a cookie setting — try once more, and if it still fails this is a server-side handoff problem.'
 		: "If you keep landing here, your browser is refusing this site's cookie. Allow cookies for this domain and try again."
 	return renderKodyHostPage({
+		env: input.env,
 		appBaseUrl: input.appOriginUrl.origin,
 		title: 'Open this package app from Kody',
 		testId: 'package-app-session-required',
@@ -448,6 +450,7 @@ function createOpenLinkRejectedResponse(input: { env: Env; request: Request }) {
 		)
 	}
 	return renderKodyHostPage({
+		env: input.env,
 		appBaseUrl: getAppBaseUrl({ env: input.env }),
 		title: 'This open link cannot be used',
 		testId: 'package-app-open-link-rejected',
@@ -1104,6 +1107,7 @@ function createPackageAppOriginLinkResponse(input: {
 		return new Response(null, { status: 200, headers })
 	}
 	return renderKodyHostPage({
+		env: input.env,
 		appBaseUrl: getAppBaseUrl({ env: input.env }),
 		title: input.packageName,
 		testId: 'package-app-landing',
@@ -1719,6 +1723,7 @@ async function servePackageAppForSession(input: {
 	switch (authorized.kind) {
 		case 'session-required':
 			return createPackageAppSessionRequiredResponse({
+				env,
 				request,
 				appOriginUrl: buildAppOriginEntryUrl({
 					env,
@@ -1742,6 +1747,7 @@ async function servePackageAppForSession(input: {
 		default: {
 			authorized satisfies never
 			return createPackageAppSessionRequiredResponse({
+				env,
 				request,
 				appOriginUrl: buildAppOriginEntryUrl({
 					env,
