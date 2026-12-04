@@ -14,11 +14,15 @@ import { createMcpCallerContext } from '#mcp/context.ts'
 import { deleteSecret, saveSecret } from '#mcp/secrets/service.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
-import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
+import {
+	createAuditTestDb,
+	createTestOrgAuditWriter,
+} from '#worker/test-support/create-audit-db.ts'
+import { findCredentialIdsByLegacyName } from '#worker/credentials/credential-ids.ts'
+import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
-import { secretListCapability } from '../secrets/secret-list.ts'
 import {
 	accessGrantCapability,
 	accessListCapability,
@@ -108,11 +112,25 @@ async function setup() {
 		}),
 	})
 	const owner = ctx(ownerId, 'owneruser', 'owner')
-	const listed = await secretListCapability.handler({ scope: 'user' }, owner)
-	const credentialId = listed.secrets.find(
-		(secret) => secret.name === 'apiKey',
-	)?.credential_id
-	if (!credentialId) throw new Error('secretList returned no credential id.')
+	const [credentialId] = await findCredentialIdsByLegacyName(db, orgId, {
+		type: 'secret',
+		name: 'apiKey',
+	})
+	if (!credentialId) throw new Error('Missing credential id.')
+	const grantOwner = (id: string, family: 'secret' | 'integration') =>
+		upsertGrant({
+			db,
+			orgId,
+			resourceType: 'credential',
+			resourceId: id,
+			family,
+			subject: { type: 'user', id: ownerId },
+			preset: 'manage',
+			permissions: null,
+			createdByUserId: ownerId,
+			audit: createTestOrgAuditWriter(),
+		})
+	await grantOwner(credentialId, 'secret')
 	return {
 		env,
 		db,
@@ -123,6 +141,7 @@ async function setup() {
 		ctx,
 		owner,
 		credentialId,
+		grantOwner,
 	}
 }
 
@@ -149,7 +168,11 @@ test('accessGrant keys a credential grant by its id and uses the credential fami
 		{ resource_type: 'credential', resource_id: t.credentialId },
 		t.owner,
 	)
-	expect(listed.grants.map((grant) => grant.id)).toEqual([granted.grant.id])
+	expect(
+		listed.grants
+			.filter((grant) => grant.subject_id === t.guestId)
+			.map((grant) => grant.id),
+	).toEqual([granted.grant.id])
 })
 
 test('accessGrant refuses a credential name, an unknown id, and a member without manage access', async () => {
@@ -248,6 +271,7 @@ test('an integration name shared by an OAuth connection and an MCP server is ref
 
 	const granted = []
 	for (const resourceId of [connection?.id ?? '', serverId]) {
+		await t.grantOwner(resourceId, 'integration')
 		const { grant } = await accessGrantCapability.handler(
 			{
 				resource_type: 'credential',
@@ -264,7 +288,12 @@ test('an integration name shared by an OAuth connection and an MCP server is ref
 		{ resource_type: 'integration', resource_id: 'shared' },
 		t.owner,
 	)
-	expect(listed.grants.map((grant) => grant.id).sort()).toEqual(granted.sort())
+	expect(
+		listed.grants
+			.filter((grant) => grant.subject_id === t.guestId)
+			.map((grant) => grant.id)
+			.sort(),
+	).toEqual(granted.sort())
 })
 
 test('deleting a credential revokes its grants and pending invites, and a recreate starts with none', async () => {

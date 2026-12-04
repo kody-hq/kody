@@ -250,7 +250,7 @@ async function loadPersonAccess(input: {
 		})
 	}
 	const options =
-		canManage && subject.role !== 'owner' && subject.role !== 'admin'
+		canManage && subject.role !== 'owner'
 			? await loadGrantOptions(input, grants)
 			: null
 	return {
@@ -537,10 +537,10 @@ async function resolveGrantTarget(
 				'Choose a member or someone who already has access in this organization. Invite new people first.',
 		}
 	}
-	if (subject.role === 'owner' || subject.role === 'admin') {
+	if (subject.role === 'owner') {
 		return {
 			ok: false,
-			error: 'Owners and Admins already have full access to this organization.',
+			error: 'Owners already have full access to this organization.',
 		}
 	}
 	return { ok: true, subjectType: 'user', subjectId: subject.userId }

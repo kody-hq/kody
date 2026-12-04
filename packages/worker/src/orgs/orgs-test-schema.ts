@@ -5,6 +5,13 @@ import { isDuplicateColumnError } from '#worker/soft-delete/test-schema.ts'
 export async function ensureOrgsTestSchema(db: D1Database) {
 	await db
 		.prepare(
+			`CREATE TABLE IF NOT EXISTS access_write_guard (
+			ok INTEGER NOT NULL CONSTRAINT confer_authority_changed CHECK (ok = 1)
+		)`,
+		)
+		.run()
+	await db
+		.prepare(
 			`CREATE TABLE IF NOT EXISTS orgs (
 				id TEXT PRIMARY KEY NOT NULL,
 				slug TEXT NOT NULL UNIQUE,

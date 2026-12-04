@@ -56,6 +56,12 @@ import {
 	type OrgAuditWriter,
 } from './org-audit.ts'
 import { inviteState, type InviteStatus } from './invite-state.ts'
+import type { MemberAccessReview } from './offboarding.ts'
+import {
+	orgGrantRolePredicates,
+	proveMembershipEffects,
+	type AccessEffects,
+} from './access-delegation.ts'
 
 export type { InviteStatus } from './invite-state.ts'
 
@@ -266,6 +272,7 @@ export async function addTeamMember(input: {
 	teamId: string
 	userId: string
 	addedByUserId: string
+	actor?: ConferActor
 	audit: OrgAuditWriter
 }) {
 	const membership = await input.db
@@ -286,35 +293,42 @@ export async function addTeamMember(input: {
 		.bind(input.teamId, input.orgId)
 		.first<{ id: string }>()
 	if (!team) throw new Error('Team was not found in this org.')
+	const effects =
+		input.actor &&
+		(await proveMembershipEffects({
+			actor: input.actor,
+			teamIds: [input.teamId],
+			operation: ['team:write'],
+		}))
 	const alreadyLive = await input.db
 		.prepare(
-			`SELECT 1 AS ok FROM team_members
-			 WHERE team_id = ? AND user_id = ? AND deleted_at IS NULL`,
+			'SELECT 1 AS ok FROM team_members WHERE team_id = ? AND user_id = ? AND deleted_at IS NULL',
 		)
 		.bind(input.teamId, input.userId)
 		.first<{ ok: number }>()
+	if (alreadyLive) return
 	const now = new Date().toISOString()
-	const memberStatements = [
-		input.db
-			.prepare(
-				`INSERT INTO team_members (team_id, user_id, added_by_user_id, created_at)
-				 VALUES (?, ?, ?, ?)
-				 ON CONFLICT(team_id, user_id) DO UPDATE SET
-				   deleted_at = NULL,
-				   added_by_user_id = excluded.added_by_user_id,
-				   created_at = excluded.created_at`,
-			)
-			.bind(input.teamId, input.userId, input.addedByUserId, now),
-		bumpAccessEpochStatement(input.db, input.orgId),
-	]
-	if (alreadyLive) {
-		await runBatch(input.db, memberStatements)
-		return
-	}
 	await runAccessBatchWithAudit({
 		db: input.db,
 		audit: input.audit,
-		statements: memberStatements,
+		proofs: effects?.proofs,
+		predicates: effects && [
+			...effects.predicates,
+			{
+				sql: 'EXISTS (SELECT 1 FROM org_memberships WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL)',
+				binds: [input.orgId, input.userId],
+			},
+		],
+		statements: [
+			teamMemberStatement(
+				input.db,
+				input.teamId,
+				input.userId,
+				input.addedByUserId,
+				now,
+			),
+			bumpAccessEpochStatement(input.db, input.orgId),
+		],
 		event: {
 			orgId: input.orgId,
 			action: 'team.member_added',
@@ -323,6 +337,26 @@ export async function addTeamMember(input: {
 			targetUserId: input.userId,
 		},
 	})
+}
+
+function teamMemberStatement(
+	db: D1Database,
+	teamId: string,
+	userId: string,
+	addedBy: string,
+	now: string,
+) {
+	return db
+		.prepare(
+			`INSERT INTO team_members (team_id, user_id, added_by_user_id, created_at)
+				 VALUES (?, ?, ?, ?)
+				 ON CONFLICT(team_id, user_id) DO UPDATE SET
+				   deleted_at = NULL,
+				   added_by_user_id = excluded.added_by_user_id,
+				   created_at = excluded.created_at
+				 WHERE team_members.deleted_at IS NOT NULL`,
+		)
+		.bind(teamId, userId, addedBy, now)
 }
 
 export async function removeTeamMember(input: {
@@ -473,11 +507,14 @@ export type GrantWriteAuthority = {
 	actor: ConferActor
 	/** Operation/domain checks as applicable; use 'current' for entry authority. */
 	proofs: ReadonlyArray<ConferProof>
+	predicates?: ReadonlyArray<ConferPredicate>
 }
 
 export async function upsertGrant(
 	input: GrantWriteInput & {
 		authority?: GrantWriteAuthority
+		acceptance?: InviteAcceptance
+		preserveUnchangedPermissions?: boolean
 	},
 ) {
 	assertGrantSubjectInOrg(input)
@@ -528,24 +565,42 @@ export async function upsertGrant(
 	const orgId = ownerIdFromStored(input.orgId)
 	const resource = { type: input.resourceType, id: input.resourceId, orgId }
 	const proofs = input.authority ? [...input.authority.proofs] : undefined
+	const predicates = [...(input.authority?.predicates ?? [])]
 	if (input.authority && proofs) {
 		const { actor } = input.authority
-		proofs.push(await assertCanConfer(actor, resource, permissions, expiresAt))
-		if (existing) {
-			const removed = await input.db
-				.prepare('SELECT permission FROM grant_permissions WHERE grant_id = ?')
-				.bind(grantId)
-				.all<{ permission: string }>()
-			const revoked = removed.results
-				.map((row) => row.permission)
-				.filter(isOrgPermission)
-				.filter((permission) => !permissions.includes(permission))
-			if (revoked.length > 0) {
-				proofs.push(await assertCanConfer(actor, resource, revoked, 'current'))
-			}
-		}
+		const previous = existing
+			? (
+					await input.db
+						.prepare(
+							'SELECT permission FROM grant_permissions WHERE grant_id = ?',
+						)
+						.bind(grantId)
+						.all<{ permission: string }>()
+				).results
+					.map((row) => row.permission)
+					.filter(isOrgPermission)
+			: []
+		const conferred = permissions.filter(
+			(permission) =>
+				!input.preserveUnchangedPermissions ||
+				!previous.includes(permission) ||
+				(existing?.expires_at != null &&
+					(expiresAt == null || expiresAt > existing.expires_at)),
+		)
+		if (resource.type === 'org')
+			predicates.push(...(await orgGrantRolePredicates(actor, conferred)))
+		proofs.push(await assertCanConfer(actor, resource, conferred, expiresAt))
+		const revoked = previous.filter(
+			(permission) => !permissions.includes(permission),
+		)
+		if (revoked.length > 0)
+			proofs.push(await assertCanConfer(actor, resource, revoked, 'current'))
 	}
 	const statements: Array<{ run(): Promise<unknown> }> = []
+	if (input.acceptance) {
+		predicates.push(pendingInvitePredicate(input.acceptance, input.orgId))
+		statements.push(acceptInviteStatement(input.db, input.acceptance, now))
+	}
 	if (existing) {
 		statements.push(
 			input.db
@@ -622,14 +677,17 @@ export async function upsertGrant(
 		audit: input.audit,
 		statements,
 		proofs,
-		predicates: existing
-			? [
-					{
-						sql: 'EXISTS (SELECT 1 FROM grants WHERE id = ? AND updated_at = ? AND deleted_at IS NULL)',
-						binds: [grantId, existing.updated_at],
-					},
-				]
-			: undefined,
+		predicates: [
+			...predicates,
+			...(existing
+				? [
+						{
+							sql: 'EXISTS (SELECT 1 FROM grants WHERE id = ? AND updated_at = ? AND deleted_at IS NULL)',
+							binds: [grantId, existing.updated_at],
+						},
+					]
+				: []),
+		],
 		event: {
 			orgId: input.orgId,
 			action: existing ? 'grant.updated' : 'grant.created',
@@ -681,6 +739,7 @@ export async function softDeleteGrant(input: {
 		}>()
 	if (!existing) throw new Error('Grant was not found in this org.')
 	const proofs = input.authority ? [...input.authority.proofs] : undefined
+	const predicates = [...(input.authority?.predicates ?? [])]
 	if (input.authority && proofs) {
 		if (!isGrantResourceType(existing.resource_type)) {
 			throw new Error('Unknown grant resource type.')
@@ -689,6 +748,9 @@ export async function softDeleteGrant(input: {
 			.prepare('SELECT permission FROM grant_permissions WHERE grant_id = ?')
 			.bind(input.grantId)
 			.all<{ permission: string }>()
+		const permissions = rows.results
+			.map((row) => row.permission)
+			.filter(isOrgPermission)
 		proofs.push(
 			await assertCanConfer(
 				input.authority.actor,
@@ -697,7 +759,7 @@ export async function softDeleteGrant(input: {
 					id: existing.resource_id,
 					orgId: ownerIdFromStored(input.orgId),
 				},
-				rows.results.map((row) => row.permission).filter(isOrgPermission),
+				permissions,
 				'current',
 			),
 		)
@@ -707,6 +769,7 @@ export async function softDeleteGrant(input: {
 		audit: input.audit,
 		proofs,
 		predicates: [
+			...predicates,
 			{
 				sql: 'EXISTS (SELECT 1 FROM grants WHERE id = ? AND updated_at = ? AND deleted_at IS NULL)',
 				binds: [input.grantId, existing.updated_at],
@@ -811,11 +874,13 @@ export async function updateOrgMemberRole(input: {
 	/** The target role loaded before authorizing the change. */
 	expectedRole?: OrgRole
 	proofs?: ReadonlyArray<ConferProof>
+	predicates?: ReadonlyArray<ConferPredicate>
 	/**
 	 * When demoting an Owner, fold the last-Owner guard into the UPDATE so two
 	 * concurrent demotions cannot both succeed and leave zero Owners.
 	 */
 	protectLastOwner?: boolean
+	accessReview?: MemberAccessReview
 	audit: OrgAuditWriter
 }) {
 	const before =
@@ -859,7 +924,8 @@ export async function updateOrgMemberRole(input: {
 					before,
 					...(guardSeat ? [input.orgId] : []),
 				)
-	const guard = input.proofs && conferBatchGuard(input.db, input.proofs)
+	const guard =
+		input.proofs && conferBatchGuard(input.db, input.proofs, input.predicates)
 	const results = await runBatch(input.db, [
 		...(guard?.before ?? []),
 		statement,
@@ -893,7 +959,11 @@ export async function updateOrgMemberRole(input: {
 		orgId: input.orgId,
 		action: 'member.role_changed',
 		targetUserId: input.userId,
-		details: { role: input.role, previousRole: before },
+		details: {
+			role: input.role,
+			previousRole: before,
+			...(input.accessReview ? { accessReview: input.accessReview } : {}),
+		},
 	})
 }
 
@@ -988,6 +1058,7 @@ export async function createInvite(input: {
 	invitedByUserId: string
 	expiresAt?: string
 	tokenHash: string
+	effects?: AccessEffects
 	audit: OrgAuditWriter
 }) {
 	if (!input.inviteeEmail && !input.inviteeUsername) {
@@ -1004,6 +1075,8 @@ export async function createInvite(input: {
 	await runAccessBatchWithAudit({
 		db: input.db,
 		audit: input.audit,
+		proofs: input.effects?.proofs,
+		predicates: input.effects?.predicates,
 		statements: [
 			input.db
 				.prepare(
@@ -1205,6 +1278,9 @@ export async function addOrgMember(input: {
 	userId: string
 	role: OrgRole
 	invitedByUserId: string
+	effects?: AccessEffects
+	teamIds?: ReadonlyArray<string>
+	acceptance?: InviteAcceptance
 	audit: OrgAuditWriter
 }) {
 	const alreadyLive = await input.db
@@ -1215,6 +1291,64 @@ export async function addOrgMember(input: {
 		.bind(input.orgId, input.userId)
 		.first<{ ok: number }>()
 	const now = new Date().toISOString()
+	if (input.effects) {
+		const { proofs, predicates } = input.effects
+		const accepted = input.acceptance
+		const seatPredicate = isSeatRole(input.role)
+			? [
+					{
+						sql: `(EXISTS (SELECT 1 FROM org_memberships WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL)
+				OR ${compedSeatCapNotFullSql})`,
+						binds: [input.orgId, input.userId, input.orgId],
+					},
+				]
+			: []
+		await runAccessBatchWithAudit({
+			db: input.db,
+			audit: input.audit,
+			proofs,
+			predicates: [
+				...predicates,
+				...seatPredicate,
+				...(accepted ? [pendingInvitePredicate(accepted, input.orgId)] : []),
+			],
+			statements: [
+				...(accepted ? [acceptInviteStatement(input.db, accepted, now)] : []),
+				input.db
+					.prepare(
+						`INSERT INTO org_memberships (org_id, user_id, role, invited_by_user_id, created_at)
+					 VALUES (?, ?, ?, ?, ?)
+					 ON CONFLICT(org_id, user_id) DO UPDATE SET deleted_at = NULL,
+					   invited_by_user_id = excluded.invited_by_user_id, role = excluded.role
+					 WHERE org_memberships.deleted_at IS NOT NULL`,
+					)
+					.bind(
+						input.orgId,
+						input.userId,
+						input.role,
+						input.invitedByUserId,
+						now,
+					),
+				...(input.teamIds ?? []).map((teamId) =>
+					teamMemberStatement(
+						input.db,
+						teamId,
+						input.userId,
+						input.invitedByUserId,
+						now,
+					),
+				),
+				bumpAccessEpochStatement(input.db, input.orgId),
+			],
+			event: {
+				orgId: input.orgId,
+				action: 'member.added',
+				targetUserId: input.userId,
+				details: { role: input.role, teamIds: input.teamIds ?? [] },
+			},
+		})
+		return
+	}
 	const guardSeat = !alreadyLive && isSeatRole(input.role)
 	const membershipStatements = [
 		bumpAccessEpochStatement(input.db, input.orgId),
@@ -1298,6 +1432,35 @@ export type StoredInvite = {
 	invitedByUserId: string
 	expiresAt: string
 	createdAt: string
+}
+
+type InviteAcceptance = {
+	inviteId: string
+	acceptedByUserId: string
+}
+
+function pendingInvitePredicate(
+	input: InviteAcceptance,
+	orgId: string,
+): ConferPredicate {
+	return {
+		sql: `EXISTS (SELECT 1 FROM invites WHERE id = ? AND org_id = ? AND status = 'pending'
+			AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+		binds: [input.inviteId, orgId],
+	}
+}
+
+function acceptInviteStatement(
+	db: D1Database,
+	input: InviteAcceptance,
+	now: string,
+) {
+	return db
+		.prepare(
+			`UPDATE invites SET status = 'accepted', accepted_by_user_id = ?, accepted_at = ?
+		 WHERE id = ? AND status = 'pending'`,
+		)
+		.bind(input.acceptedByUserId, now, input.inviteId)
 }
 
 type InviteRow = {

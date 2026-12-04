@@ -12,7 +12,6 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	authorizeGrantRevoke,
 	authorizeGrantTarget,
-	resolveAuthorizedGrantPermissions,
 } from '#mcp/capabilities/access/shared.ts'
 import type {
 	OrgGrantPersonView,
@@ -23,6 +22,7 @@ import type {
 	OrgWideReadSubjectView,
 } from '#universal/loader-data.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
+import { assertCanConfer } from '#worker/authorization/assert-can-confer.ts'
 import {
 	getGrantById,
 	isGrantResourceType,
@@ -61,11 +61,15 @@ import {
 export async function grantRevokeAllowed(
 	env: Env,
 	user: AuthenticatedAppUser,
-	grant: { resourceType: string; resourceId: string },
+	grant: {
+		resourceType: string
+		resourceId: string
+		permissions: ReadonlyArray<string>
+	},
 ) {
 	if (!isGrantResourceType(grant.resourceType)) return false
 	try {
-		await authorizeGrantRevoke(
+		const { authority } = await authorizeGrantRevoke(
 			{
 				env,
 				callerContext: {
@@ -75,6 +79,14 @@ export async function grantRevokeAllowed(
 			},
 			grant.resourceType,
 			grant.resourceId,
+		)
+		const permissions = grant.permissions.filter(isOrgPermission)
+		const orgId = user.request.org.id
+		await assertCanConfer(
+			authority.actor,
+			{ type: grant.resourceType, id: grant.resourceId, orgId },
+			permissions,
+			'current',
 		)
 		return true
 	} catch (error) {
@@ -238,7 +250,7 @@ async function listGrantPeople(
 	])
 	return [
 		...members
-			.filter((member) => member.role !== 'owner' && member.role !== 'admin')
+			.filter((member) => member.role !== 'owner')
 			.map((member) => ({
 				userId: member.userId,
 				label: memberLabel(member),
@@ -317,7 +329,7 @@ async function revokeOneGrant({
 		}
 	}
 	try {
-		await authorizeGrantRevoke(
+		const { authority } = await authorizeGrantRevoke(
 			{
 				env,
 				callerContext: {
@@ -328,23 +340,17 @@ async function revokeOneGrant({
 			grant.resourceType,
 			grant.resourceId,
 		)
-	} catch (error) {
-		if (error instanceof AuthorizationError) {
-			return { ok: false, error: error.message, status: 403 }
-		}
-		if (error instanceof McpCallerError) {
-			return { ok: false, error: error.message, status: 400 }
-		}
-		throw error
-	}
-	try {
 		await softDeleteGrant({
 			db: env.APP_DB,
 			orgId,
 			grantId: grant.id,
+			authority,
 			audit: orgAuditWriterFromRequest(env, user.request),
 		})
 	} catch (error) {
+		if (error instanceof AuthorizationError) {
+			return { ok: false, error: error.message, status: 403 }
+		}
 		const message =
 			error instanceof Error ? error.message : 'Unable to revoke that grant.'
 		return { ok: false, error: message, status: 400 }
@@ -443,7 +449,7 @@ async function listOrgWideReadSubjects(
 	])
 	const subjects: Array<OrgWideReadSubjectView> = []
 	for (const member of members) {
-		if (member.role === 'owner' || member.role === 'admin') continue
+		if (member.role === 'owner') continue
 		const key = subjectKey({ type: 'user', id: member.userId })
 		subjects.push({
 			key,
@@ -483,7 +489,7 @@ async function resolveOrgWideReadSubject(
 			)
 			.bind(orgId, id)
 			.first<{ role: string }>()
-		if (!row || row.role === 'owner' || row.role === 'admin') return null
+		if (!row || row.role === 'owner') return null
 		return { type: 'user', id }
 	}
 	if (type === 'team') {
@@ -623,14 +629,16 @@ async function setOrganizationAccess(
 		env,
 		callerContext: { user: user.mcpUser, request: user.request },
 	}
-	const existing = await listGrants({
-		db: env.APP_DB,
-		orgId: access.org.id,
-		resourceType: 'org',
-		resourceId: access.org.id,
-		subjectType: subject.type,
-		subjectId: subject.id,
-	})
+	const existing = (
+		await listGrants({
+			db: env.APP_DB,
+			orgId: access.org.id,
+			resourceType: 'org',
+			resourceId: access.org.id,
+			subjectType: subject.type,
+			subjectId: subject.id,
+		})
+	).filter((grant) => !grant.backfillSource)
 	const keptFrom = (grants: typeof existing) =>
 		grants
 			.flatMap((grant) => grant.permissions)
@@ -639,11 +647,6 @@ async function setOrganizationAccess(
 					isOrgPermission(permission) && !config.allows(permission),
 			)
 	const kept = keptFrom(existing)
-	// Saving clears a past expiry, so only a live grant's permissions skip the Owner check.
-	const now = new Date().toISOString()
-	const liveKept = keptFrom(
-		existing.filter((grant) => !grant.expiresAt || grant.expiresAt > now),
-	)
 	const permissions = [
 		...new Set([
 			...kept,
@@ -655,7 +658,8 @@ async function setOrganizationAccess(
 		return operationResult({ ok: false, error: config.emptyError }, 400)
 	}
 	try {
-		await authorizeGrantTarget(ctx, 'org', access.org.id)
+		const authorityOf = async () =>
+			(await authorizeGrantTarget(ctx, 'org', access.org.id)).authority
 		if (permissions.length === 0) {
 			// Unchecking the last box clears a grant that held only these.
 			for (const grant of existing) {
@@ -663,25 +667,23 @@ async function setOrganizationAccess(
 					db: env.APP_DB,
 					orgId: access.org.id,
 					grantId: grant.id,
+					authority: await authorityOf(),
 					audit: orgAuditWriterFromRequest(env, user.request),
 				})
 			}
 			return operationResult({ ok: true as const, permissions: chosen })
 		}
-		const resolved = await resolveAuthorizedGrantPermissions(ctx, {
-			family: 'org',
-			permissions,
-			alreadyHeld: liveKept,
-		})
 		await upsertGrant({
 			db: env.APP_DB,
+			preserveUnchangedPermissions: true,
 			orgId: access.org.id,
 			resourceType: 'org',
 			resourceId: access.org.id,
 			family: 'org',
 			subject,
 			preset: null,
-			permissions: resolved,
+			permissions,
+			authority: await authorityOf(),
 			createdByUserId: user.mcpUser.userId,
 			audit: orgAuditWriterFromRequest(env, user.request),
 		})
