@@ -773,10 +773,7 @@ export async function listFileDirectory(
 		: new Map<string, FileMetadata>()
 	if (parentId) {
 		const decision = fileTreeAccess(effective, files, 'file:read', parentId)
-		if (!decision.allowed) {
-			if ('error' in decision) throw decision.error
-			throw new McpCallerError(parentNotFound)
-		}
+		if (!decision.allowed) throw new McpCallerError(parentNotFound)
 	}
 	const page = await withDeadline(
 		{

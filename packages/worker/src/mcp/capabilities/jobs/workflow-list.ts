@@ -235,11 +235,21 @@ export const workflowListCapability = defineDomainCapability(
 			}
 			const { listWorkflowRunPageForUser } =
 				await import('#worker/package-runtime/package-workflows.ts')
+			const canRead = (workflow: {
+				packageId: string | null
+				sourceId: string | null
+			}) =>
+				(workflow.packageId !== null &&
+					listScopeIncludes(packageScope, workflow.packageId)) ||
+				(workflow.sourceId !== null &&
+					listScopeIncludes(jobScope, workflow.sourceId)) ||
+				(!workflow.packageId && !workflow.sourceId && ownerInlineAllowed)
 			const page = await listWorkflowRunPageForUser({
 				env: ctx.env,
 				userId: ownerIdFromCaller(ctx.callerContext),
 				limit: args.limit,
 				cursor: args.cursor ?? null,
+				...(jobScope.kind === 'all' ? {} : { canRead }),
 				filter: {
 					workflowId: args.workflow_id ?? null,
 					status: args.status ?? null,
@@ -247,25 +257,9 @@ export const workflowListCapability = defineDomainCapability(
 					since: args.since ?? null,
 				},
 			})
-			const visibleWorkflows = page.workflows.filter((workflow) => {
-				if (jobScope.kind === 'all') return true
-				if (
-					workflow.packageId &&
-					listScopeIncludes(packageScope, workflow.packageId)
-				) {
-					return true
-				}
-				if (
-					workflow.sourceId &&
-					listScopeIncludes(jobScope, workflow.sourceId)
-				) {
-					return true
-				}
-				return !workflow.packageId && !workflow.sourceId && ownerInlineAllowed
-			})
 			return {
 				next_cursor: page.nextCursor,
-				workflows: visibleWorkflows.map((workflow) => ({
+				workflows: page.workflows.map((workflow) => ({
 					id: workflow.id,
 					source_type: workflow.sourceType,
 					package_id: workflow.packageId,

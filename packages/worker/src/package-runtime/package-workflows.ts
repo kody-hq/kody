@@ -1935,6 +1935,7 @@ export async function listWorkflowRunPageForUser(input: {
 	limit?: number
 	cursor?: string | null
 	filter?: ListWorkflowRunsForUserFilter | null
+	canRead?: (projection: WorkflowProjectionRecord) => boolean
 }): Promise<{
 	workflows: Array<WorkflowRunInspection>
 	nextCursor: string | null
@@ -1954,13 +1955,17 @@ export async function listWorkflowRunPageForUser(input: {
 		packageId: filter?.packageId ?? null,
 		since: filter?.since ?? null,
 	} as const
-
-	if (!statusFilter) {
-		const listed = await listWorkflowProjections({
+	const listPage = (status?: string) =>
+		listVisibleWorkflowProjections({
 			...shared,
+			status,
 			limit,
 			cursor,
+			canRead: input.canRead,
 		})
+
+	if (!statusFilter) {
+		const listed = await listPage()
 		const rows = listed.projections.map((projection) =>
 			mapWorkflowProjectionToInspection(projection, input.userId),
 		)
@@ -1979,13 +1984,8 @@ export async function listWorkflowRunPageForUser(input: {
 	// finished are not missed and older terminal rows are not dropped behind a
 	// newest-page window of actives.
 	const [exact, activeProjections] = await Promise.all([
-		listWorkflowProjections({
-			...shared,
-			status: statusFilter,
-			limit,
-			cursor,
-		}),
-		listAllActiveWorkflowProjections(shared),
+		listPage(statusFilter),
+		listAllActiveWorkflowProjections(shared, input.canRead),
 	])
 	const byId = new Map<string, WorkflowRunInspection>()
 	for (const projection of [...exact.projections, ...activeProjections]) {
@@ -2024,14 +2024,49 @@ export async function listWorkflowRunPageForUser(input: {
 	}
 }
 
-async function listAllActiveWorkflowProjections(shared: {
-	env: Env
-	userId: OwnerId
-	bindingName: string
-	id?: string | null
-	packageId?: string | null
-	since?: string | null
-}) {
+async function listVisibleWorkflowProjections(
+	input: Parameters<typeof listWorkflowProjections>[0] & {
+		limit: number
+		canRead?: (projection: WorkflowProjectionRecord) => boolean
+	},
+) {
+	const { canRead, ...query } = input
+	if (!canRead) return listWorkflowProjections(query)
+	const projections: Array<WorkflowProjectionRecord> = []
+	let cursor = query.cursor ?? null
+	do {
+		const page = await listWorkflowProjections({
+			...query,
+			cursor,
+			limit: runRecordMaxPageSize,
+		})
+		for (const projection of page.projections) {
+			if (!canRead(projection)) continue
+			const last = projections.at(-1)
+			if (last && projections.length === query.limit) {
+				return {
+					projections,
+					nextCursor: encodeWorkflowProjectionCursor(last),
+				}
+			}
+			projections.push(projection)
+		}
+		cursor = page.nextCursor
+	} while (cursor)
+	return { projections, nextCursor: null }
+}
+
+async function listAllActiveWorkflowProjections(
+	shared: {
+		env: Env
+		userId: OwnerId
+		bindingName: string
+		id?: string | null
+		packageId?: string | null
+		since?: string | null
+	},
+	canRead?: (projection: WorkflowProjectionRecord) => boolean,
+) {
 	const projections: Array<
 		Awaited<ReturnType<typeof listWorkflowProjections>>['projections'][number]
 	> = []
@@ -2043,7 +2078,9 @@ async function listAllActiveWorkflowProjections(shared: {
 			limit: runRecordMaxPageSize,
 			cursor,
 		})
-		projections.push(...page.projections)
+		projections.push(
+			...(canRead ? page.projections.filter(canRead) : page.projections),
+		)
 		cursor = page.nextCursor
 	} while (cursor)
 	return projections

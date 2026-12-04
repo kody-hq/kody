@@ -1,8 +1,7 @@
-import { packageIdFromJobId } from '@kody-internal/shared/jobs/package-job-id.ts'
 import {
+	checkPermission,
 	computeEffectivePermissions,
-	listScopeIncludes,
-	resourceListScope,
+	orgResource,
 } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -52,13 +51,9 @@ export const jobListCapability = defineDomainCapability(
 				}),
 				computeEffectivePermissions({ env: ctx.env, request }),
 			])
-			const jobScope = resourceListScope(access, 'job:read', 'job')
-			const packageScope = resourceListScope(access, 'package:read', 'package')
-			const canReadJob = (id: string) => {
-				if (listScopeIncludes(jobScope, id)) return true
-				const packageId = packageIdFromJobId(id)
-				return packageId !== null && listScopeIncludes(packageScope, packageId)
-			}
+			const canReadJob = (id: string) =>
+				checkPermission(access, 'job:read', orgResource(request, 'job', id))
+					.allowed
 			const visibleJobs = inspection.jobs.filter((job) => canReadJob(job.id))
 			const jobs = await Promise.all(
 				visibleJobs.map(async (job) => {

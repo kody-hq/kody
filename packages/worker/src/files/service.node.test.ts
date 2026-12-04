@@ -87,8 +87,9 @@ async function fixture() {
 		})),
 		list: vi.fn(async () => [file, hidden]),
 		metadata: vi.fn(
-			async (_owner: string, _id: string): Promise<FileMetadata> => file,
+			async (_owner: string, _id: string): Promise<FileMetadata | null> => file,
 		),
+		directoryPage: vi.fn(async () => ({ files: [], nextCursor: null })),
 		read: vi.fn(
 			async (
 				_owner: string,
@@ -679,11 +680,16 @@ test('file denials surface the authorizer message instead of a generic sentence'
 			message: expect.stringMatching(/^Missing file:read\. An org Owner /),
 		})
 		const directory = { ...f.file, accessMode: 'restricted' as const }
-		f.store.metadata.mockResolvedValue(directory)
-		await f.grant('org', f.owner, ['file:read'])
-		await expect(listFileDirectory(f.context(), directory.id)).rejects.toThrow(
-			`Missing file:read on file "${directory.id}". An org Owner can grant it if they hold this permission.`,
+		f.store.metadata.mockImplementation(async (_owner, id) =>
+			id === directory.id ? directory : null,
 		)
+		await f.grant('org', f.owner, ['file:read'])
+		for (const parentId of [directory.id, crypto.randomUUID()]) {
+			await expect(listFileDirectory(f.context(), parentId)).rejects.toThrow(
+				'Parent page or directory not found.',
+			)
+		}
+		expect(f.store.directoryPage).not.toHaveBeenCalled()
 		f.store.metadata.mockResolvedValue(f.file)
 		await f.grant('file', f.file.id, ['file:read'])
 		const write = writeFile(f.context(), {

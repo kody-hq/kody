@@ -492,7 +492,7 @@ test('jobRunNow refuses a caller without job:execute', async () => {
 	mockModule.authorize.mockResolvedValue(undefined)
 })
 
-test('jobList returns only jobs and alarm targets covered by job or package grants', async () => {
+test('jobList requires job read grants and token scope for rows and alarm targets', async () => {
 	const packageJobId = 'package-job:pkg-1:nightly'
 	const hiddenJobId = 'package-job:pkg-other:nightly'
 	mockModule.inspectJobsForUser.mockResolvedValue({
@@ -500,12 +500,53 @@ test('jobList returns only jobs and alarm targets covered by job or package gran
 		alarm: alarm({ nextRunnableJobId: hiddenJobId }),
 	})
 	const visible = await jobListCapability.handler({}, ctx)
-	expect(visible.jobs.map(({ id }) => id)).toEqual(['job-123', packageJobId])
+	expect(visible.jobs.map(({ id }) => id)).toEqual(['job-123'])
 	expect(visible.alarm).toMatchObject({
 		next_runnable_job_id: null,
 		next_runnable_run_at: null,
 		alarm_scheduled_for: null,
 	})
+	const packageToken = createMcpCallerContext({
+		source: { kind: 'api-token', tokenId: 'package-only' },
+		scopes: ['package:read'],
+		baseUrl: 'https://example.com',
+		user,
+	})
+	mockModule.inspectJobsForUser.mockResolvedValueOnce({
+		jobs: [job(), job({ id: packageJobId })],
+		alarm: alarm({ nextRunnableJobId: 'job-123' }),
+	})
+	await expect(
+		jobListCapability.handler({}, { env, callerContext: packageToken }),
+	).resolves.toMatchObject({ jobs: [], alarm: { next_runnable_job_id: null } })
+
+	const profileId = 'package-only-profile'
+	const now = new Date().toISOString()
+	await db
+		.prepare(`INSERT INTO profiles
+			(id, org_id, acting_user_id, name, depth, created_by_user_id, created_at, updated_at)
+			VALUES (?, 'user-123', 'user-123', 'package-only', 1, 'user-123', ?, ?)`)
+		.bind(profileId, now, now)
+		.run()
+	await db.batch([
+		db
+			.prepare(`INSERT INTO grants
+				(id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, created_at, updated_at)
+				VALUES ('package-only-profile-grant', 'user-123', 'package', 'pkg-1', 'profile', ?, 'user-123', ?, ?)`)
+			.bind(profileId, now, now),
+		db.prepare(`INSERT INTO grant_permissions (grant_id, permission)
+			VALUES ('package-only-profile-grant', 'package:read')`),
+	])
+	const packageProfile = createMcpCallerContext({
+		source: { kind: 'mcp-oauth' },
+		profileId,
+		profileOrgId: ownerIdFromStored('user-123'),
+		baseUrl: 'https://example.com',
+		user,
+	})
+	await expect(
+		jobListCapability.handler({}, { env, callerContext: packageProfile }),
+	).resolves.toMatchObject({ jobs: [], alarm: { next_runnable_job_id: null } })
 
 	const ungranted = createMcpCallerContext({
 		source: { kind: 'mcp-oauth' },
@@ -636,7 +677,7 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 			code: source.code,
 		})
 
-		mockModule.listWorkflowRunPageForUser.mockResolvedValue({
+		const workflowPage = {
 			nextCursor: 'cursor-next',
 			workflows: [
 				{
@@ -680,7 +721,8 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 					sourceRevision: 'pinned',
 				},
 			],
-		})
+		}
+		mockModule.listWorkflowRunPageForUser.mockResolvedValue(workflowPage)
 		const workflowListResult = await workflowListCapability.handler(
 			{ limit: 5 },
 			ctx,
@@ -716,6 +758,12 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 			stableUserId: 'ungranted-owner',
 			username: 'ungranted-owner',
 		})
+		mockModule.listWorkflowRunPageForUser.mockImplementationOnce(
+			({ canRead }) => ({
+				workflows: workflowPage.workflows.filter(canRead),
+				nextCursor: null,
+			}),
+		)
 		const ungranted = await workflowListCapability.handler(
 			{ limit: 5 },
 			{ env, callerContext: ungrantedOwner },
