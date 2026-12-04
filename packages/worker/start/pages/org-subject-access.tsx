@@ -135,7 +135,7 @@ function subjectNote(subject: AccessSubject, orgSlug: string) {
 	}
 	switch (subject.role) {
 		case 'owner':
-			return `Owner of @${orgSlug}. Owners can use and manage everything in this organization, so there is nothing to grant.`
+			return `Owner of @${orgSlug}. Resource access still comes from grants. Use the resource's sharing controls or accessGrant to grant access to an Owner.`
 		case 'member':
 			return 'Member. Their role and organization settings can also let them create their own packages and credentials.'
 		case 'billing':

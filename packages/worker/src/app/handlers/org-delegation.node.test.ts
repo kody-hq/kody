@@ -440,7 +440,6 @@ function packageWebsite(t: DelegationFixture) {
 test.each(actors)(
 	'concrete grants and above-held revoke use the same cap for $label',
 	async (actor) => {
-		const owner = actor.role === 'owner' && !('credential' in actor)
 		for (const transport of transports(actor)) {
 			for (const finite of [false, true]) {
 				const t = fixture({ ...actor, finite })
@@ -474,12 +473,8 @@ test.each(actors)(
 					})
 					return data.ok && data.results[0]?.ok
 				}
-				expect(await grant(memberId, 'read')).toBe(
-					actor.grants && (!finite || owner),
-				)
-				expect(await grant(actorId, 'contribute')).toBe(
-					owner && transport === 'mcp',
-				)
+				expect(await grant(memberId, 'read')).toBe(actor.grants && !finite)
+				expect(await grant(actorId, 'contribute')).toBe(false)
 			}
 			const t = fixture(actor)
 			t.seedGrant('above-held', 'package', 'user', memberId, ['package:write'])
@@ -514,15 +509,14 @@ test.each(actors)(
 										t.mcp,
 									),
 								)
-				expect(revoke).toBe(owner)
+				expect(revoke).toBe(false)
 				expect(
 					t.sqlite
 						.prepare(
 							"SELECT count(*) AS count FROM grants WHERE id = 'above-held' AND deleted_at IS NULL",
 						)
 						.get(),
-				).toEqual({ count: owner ? 0 : 1 })
-				if (owner) break
+				).toEqual({ count: 1 })
 			}
 		}
 	},
@@ -531,7 +525,6 @@ test.each(actors)(
 test.each(actors)(
 	'package collaborators and resource link creation cap $label on both surfaces',
 	async (actor) => {
-		const owner = actor.role === 'owner' && !('credential' in actor)
 		for (const transport of transports(actor)) {
 			for (const finite of [false, true]) {
 				const t = fixture({ ...actor, finite })
@@ -565,16 +558,16 @@ test.each(actors)(
 									t.mcp,
 								),
 							)
-				const canShare = actor.grants && (!finite || owner)
-				expect(await collaborator(actorId, 'contribute')).toBe(owner)
+				const canShare = actor.grants && !finite
+				expect(await collaborator(actorId, 'contribute')).toBe(false)
 				expect(await collaborator(guestId, 'read')).toBe(canShare)
-				expect(await link('contribute')).toBe(owner)
+				expect(await link('contribute')).toBe(false)
 				expect(await link('read')).toBe(canShare)
 				expect(
 					t.sqlite
 						.prepare('SELECT count(*) AS count FROM org_invite_links')
 						.get(),
-				).toEqual({ count: Number(owner) + Number(canShare) })
+				).toEqual({ count: Number(canShare) })
 			}
 		}
 	},
@@ -647,10 +640,10 @@ test.each(actors)(
 								t.mcp,
 							),
 						)
-			expect(await addTeam(actorId)).toBe(owner)
-			expect(await addTeam(memberId)).toBe(owner)
-			expect(await invite('member', true)).toBe(owner)
-			expect(await link('member', true)).toBe(owner)
+			expect(await addTeam(actorId)).toBe(false)
+			expect(await addTeam(memberId)).toBe(false)
+			expect(await invite('member', true)).toBe(false)
+			expect(await link('member', true)).toBe(false)
 			// Admin's Billing authority is inherent; an expiring direct grant does not narrow it.
 			expect(await invite('billing')).toBe(elevatedRole)
 			expect(await link('billing')).toBe(elevatedRole)
@@ -662,9 +655,7 @@ test.each(actors)(
 						'SELECT user_id FROM team_members WHERE team_id = ? AND deleted_at IS NULL ORDER BY user_id',
 					)
 					.all(teamId),
-			).toEqual(
-				owner ? [actorId, memberId].sort().map((user_id) => ({ user_id })) : [],
-			)
+			).toEqual([])
 		}
 	},
 )
@@ -672,7 +663,6 @@ test.each(actors)(
 test.each(actors)(
 	'org grants do not outlive $label or add a new permission to self',
 	async (actor) => {
-		const owner = actor.role === 'owner' && !('credential' in actor)
 		const orgHoldings = [...operations, 'job:read'] as const
 		for (const transport of transports(actor)) {
 			const t = fixture({
@@ -705,12 +695,10 @@ test.each(actors)(
 								t.mcp,
 							),
 						)
-			expect(await grant(actorId, 'file:read')).toBe(
-				owner && transport === 'mcp',
-			)
-			expect(await grant(memberId, 'job:read')).toBe(owner)
+			expect(await grant(actorId, 'file:read')).toBe(false)
+			expect(await grant(memberId, 'job:read')).toBe(false)
 			if (transport === 'mcp') {
-				expect(await grant(memberId, 'job:read', later)).toBe(owner)
+				expect(await grant(memberId, 'job:read', later)).toBe(false)
 				expect(await grant(memberId, 'job:read', expiry)).toBe(true)
 			}
 		}
@@ -750,8 +738,8 @@ test.each(actors)(
 								),
 							)
 				const canGrant =
-					owner ||
-					(actor.role === 'admin' && permissions[0] === 'secret:create')
+					permissions[0] === 'secret:create' &&
+					(owner || actor.role === 'admin')
 				expect(await grant(memberId)).toBe(canGrant)
 				expect(await grant(actorId)).toBe(
 					canGrant && (!owner || transport === 'mcp'),
@@ -939,14 +927,8 @@ test.each(actors)('resource grant/revoke caps $label', async (actor) => {
 			t.mcp,
 		)
 	expect(await allowed(grant(guestId, read))).toBe(actor.grants)
-	const implicitlyHoldsWrite =
-		actor.role === 'owner' && !('credential' in actor)
-	expect(await allowed(grant(actorId, 'package:write'))).toBe(
-		implicitlyHoldsWrite,
-	)
-	expect(await allowed(grant(guestId, 'package:write'))).toBe(
-		implicitlyHoldsWrite,
-	)
+	expect(await allowed(grant(actorId, 'package:write'))).toBe(false)
+	expect(await allowed(grant(guestId, 'package:write'))).toBe(false)
 	if ('credential' in actor) {
 		expect(await allowed(grant(guestId, read, expiry))).toBe(true)
 		expect(await allowed(grant(guestId, read, later))).toBe(false)
@@ -963,7 +945,7 @@ test.each(actors)('resource grant/revoke caps $label', async (actor) => {
 		await allowed(
 			accessRevokeCapability.handler({ grant_id: 'recipient-write' }, t.mcp),
 		),
-	).toBe(implicitlyHoldsWrite)
+	).toBe(false)
 	expect(
 		await allowed(
 			accessRevokeCapability.handler({ grant_id: 'recipient-package' }, t.mcp),
@@ -1417,11 +1399,6 @@ test.each(actors)(
 				.prepare("UPDATE grants SET expires_at = ? WHERE id = 'actor-package'")
 				.run(expiry)
 			t.sqlite.prepare('UPDATE orgs SET access_epoch = access_epoch + 1').run()
-			if (actor.role === 'owner' && !('credential' in actor)) {
-				expect(await redeem()).toBe(true)
-				expect(await accept()).toBe(true)
-				continue
-			}
 			expect(await accept()).toBe(false)
 			expect(await redeem()).toBe(false)
 			t.sqlite
@@ -1440,7 +1417,6 @@ test.each(actors)(
 	'resource invites and links cannot be issued above $label holdings',
 	async (actor) => {
 		const t = fixture(actor)
-		const ownerSession = actor.role === 'owner' && !('credential' in actor)
 		const invite = (username: string) =>
 			allowed(
 				inviteCreateCapability.handler(
@@ -1454,8 +1430,8 @@ test.each(actors)(
 					t.mcp,
 				),
 			)
-		expect(await invite('guest')).toBe(ownerSession)
-		if (!ownerSession) expect(await invite('actor')).toBe(false)
+		expect(await invite('guest')).toBe(false)
+		expect(await invite('actor')).toBe(false)
 		expect(
 			await allowed(
 				inviteLinkCreateCapability.handler(
@@ -1468,13 +1444,11 @@ test.each(actors)(
 					t.mcp,
 				),
 			),
-		).toBe(ownerSession)
-		if (!ownerSession) {
-			expect(t.sqlite.prepare('SELECT id FROM invites').all()).toEqual([])
-			expect(t.sqlite.prepare('SELECT id FROM org_invite_links').all()).toEqual(
-				[],
-			)
-		}
+		).toBe(false)
+		expect(t.sqlite.prepare('SELECT id FROM invites').all()).toEqual([])
+		expect(t.sqlite.prepare('SELECT id FROM org_invite_links').all()).toEqual(
+			[],
+		)
 	},
 )
 
@@ -1672,9 +1646,7 @@ test.each(actors)(
 		expect(
 			await grant(new Date(Date.parse(expiry) - 60_000).toISOString()),
 		).toBe(actor.grants || 'credential' in actor)
-		expect(await grant(later)).toBe(
-			actor.role === 'owner' && !('credential' in actor),
-		)
+		expect(await grant(later)).toBe(false)
 	},
 )
 
@@ -1702,9 +1674,8 @@ test.each(actors.filter((actor) => actor.role !== null))(
 							subject: `user:${subjectId}`,
 							permissions: ['job:read'],
 						}).then((result) => result.data.ok)
-			const ownerSession = actor.role === 'owner' && !('credential' in actor)
-			expect(await grant(memberId)).toBe(ownerSession)
-			expect(await grant(actorId)).toBe(ownerSession && transport === 'mcp')
+			expect(await grant(memberId)).toBe(false)
+			expect(await grant(actorId)).toBe(false)
 		}
 	},
 )

@@ -437,7 +437,6 @@ function holdsPermission(
 	permission: OrgPermission,
 	resource: OrgResource | undefined,
 ) {
-	if (ownerHoldsResourcePermission(access, permission)) return true
 	if (access.permissions.has(permission)) return true
 	if (resource) {
 		const granted = access.resourcePermissions.get(
@@ -451,18 +450,6 @@ function holdsPermission(
 		if (granted.has(permission)) return true
 	}
 	return false
-}
-
-function ownerHoldsResourcePermission(
-	access: EffectivePermissions,
-	permission: OrgPermission,
-) {
-	return (
-		access.isOwner &&
-		permission !== 'execution_context:execute' &&
-		permission !== 'execution_context:command' &&
-		permission !== 'machine_capability:use'
-	)
 }
 
 function deny(input: {
@@ -624,7 +611,7 @@ function ownerCanGrant(
 	permission: OrgPermission,
 	resource: OrgResource | undefined,
 ) {
-	if (resource) return 'An org Owner can grant it.'
+	if (resource) return 'An org Owner can grant it if they hold this permission.'
 	const creationKind = memberCreationKindFor(permission)
 	if (creationKind) {
 		const setting =
@@ -774,10 +761,7 @@ function holdsOrgWide(access: EffectivePermissions, permission: OrgPermission) {
 	) {
 		return false
 	}
-	return (
-		ownerHoldsResourcePermission(access, permission) ||
-		access.permissions.has(permission)
-	)
+	return access.permissions.has(permission)
 }
 
 export function resourceListScope(
@@ -795,9 +779,7 @@ export function resourceListScope(
 	if (chain) {
 		const [self, ...ancestors] = chain.layers
 		if (chain.inactive || !self) return { kind: 'granted', ids }
-		const personAll =
-			ownerHoldsResourcePermission(access, permission) ||
-			access.permissions.has(permission)
+		const personAll = access.permissions.has(permission)
 		for (const [key, granted] of self.resourcePermissions) {
 			if (!key.startsWith(prefix) || !granted.has(permission)) continue
 			if (
@@ -903,9 +885,7 @@ export function checkOrgWide(
 	permission: OrgPermission,
 ): AuthorizationDecision {
 	if (holdsOrgWide(access, permission)) return { allowed: true }
-	const roleHoldsOrgWide =
-		ownerHoldsResourcePermission(access, permission) ||
-		access.permissions.has(permission)
+	const roleHoldsOrgWide = access.permissions.has(permission)
 	const blocked = roleHoldsOrgWide
 		? profileChainBlock(access, permission, undefined)
 		: null
