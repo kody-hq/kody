@@ -87,11 +87,12 @@ function fixture(
 			publicImmutableAssets = false,
 			method = 'GET',
 			query = '',
+			headers?: HeadersInit,
 		) =>
 			servePackageAppAssetRequest({
 				request: new Request(
 					`https://demo.kody.run/assets/_assets/${relativePath}${query}`,
-					{ method },
+					{ method, headers },
 				),
 				env: {
 					APP_DB: { prepare: () => ({ bind }) },
@@ -155,6 +156,22 @@ test('only opted-in public assets skip Cookie variation, and signed-in stays pri
 			cacheAudience: 'anonymous',
 		}).response.headers.get('Vary'),
 	).toBe('Cookie')
+})
+
+test('If-None-Match revalidates with weak comparison, lists, and *', async () => {
+	const { serve } = fixture({ files: { 'public/pack.json': '{"a":1}' } })
+	const etag = '"current:public/pack.json"'
+	const revalidate = (ifNoneMatch: string) =>
+		serve('pack.json', false, 'GET', '', { 'If-None-Match': ifNoneMatch })
+	for (const ifNoneMatch of [etag, `W/${etag}`, `"stale", W/${etag}`, '*']) {
+		const response = await revalidate(ifNoneMatch)
+		expect(response.status).toBe(304)
+		expect(response.headers.get('ETag')).toBe(etag)
+		expect(await response.text()).toBe('')
+	}
+	const changed = await revalidate('W/"older:public/pack.json"')
+	expect(changed.status).toBe(200)
+	expect(await changed.text()).toBe('{"a":1}')
 })
 
 test('prefers the selected commit and only looks back for paths opted in at both commits', async () => {
