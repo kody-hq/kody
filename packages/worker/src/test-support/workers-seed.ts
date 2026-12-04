@@ -289,6 +289,13 @@ export async function enableSubscriptionForOwner(input: {
 	topic: string
 }) {
 	await ensureOrgsTestSchema(input.db)
+	await insertWorkerFixtureGrant(input.db, {
+		orgId: input.userId,
+		personId: input.userId,
+		resourceType: 'package',
+		resourceId: input.packageId,
+		permissions: ['package:execute'],
+	})
 	return await insertEnablement({
 		db: input.db,
 		enablement: {
