@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { orgProfileVisibilitySchema } from '#worker/orgs/org-profile-visibility-schema.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -38,7 +39,7 @@ async function liveMembership(db: D1Database, orgId: string, userId: string) {
 			 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
 		)
 		.bind(orgId, userId)
-		.first<{ role: string }>()
+		.first<{ role: OrgRole }>()
 }
 
 async function liveOwnerCount(db: D1Database, orgId: string) {
@@ -227,6 +228,7 @@ export const orgMemberUpdateCapability = defineDomainCapability(
 					orgId: request.org.id,
 					userId,
 					role: args.role,
+					expectedRole: membership.role,
 					protectLastOwner: demotingOwner,
 					audit: orgAuditWriterFromRequest(ctx.env, request),
 				})

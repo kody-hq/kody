@@ -14,6 +14,7 @@ import { permissionsForGrantPreset } from '@kody-internal/shared/grant-presets.t
 import {
 	isOrgPermission,
 	orgPermissions,
+	orgRolePermissions,
 	type OrgGrantResourceType,
 	type OrgPermission,
 } from '@kody-internal/shared/org-permissions.ts'
@@ -38,16 +39,16 @@ import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 const allOrgPermissions: ReadonlySet<OrgPermission> = new Set(orgPermissions)
 
 /**
- * Admin holds every Owner permission except deleting the org. The Owner-only
+ * Admin holds every org-level Owner permission except deleting the org. The Owner-only
  * membership rules (no changing, removing, or promoting to Owner) live in the
  * membership writes, since they depend on the target, not on a permission.
  */
 const adminOrgPermissions: ReadonlySet<OrgPermission> = new Set(
-	orgPermissions.filter((permission) => permission !== 'org:delete'),
+	orgRolePermissions.filter((permission) => permission !== 'org:delete'),
 )
 
 export const rolePresets: Record<OrgRole, ReadonlySet<OrgPermission>> = {
-	owner: allOrgPermissions,
+	owner: new Set(orgRolePermissions),
 	admin: adminOrgPermissions,
 	member: new Set([
 		'org:read',
@@ -75,7 +76,7 @@ export type CompiledAccess = {
 	epoch: number
 	/** True when the actor is a live Owner of the org. */
 	isOwner: boolean
-	/** True when the actor is a live Admin: Owner authority without `org:delete`. */
+	/** True when the actor is a live Admin. */
 	isAdmin?: boolean
 	/** Org-level permissions from role + grants on the org resource. */
 	orgPermissions: ReadonlySet<OrgPermission>
@@ -130,7 +131,7 @@ type AccessCacheRow = {
  * so those rows recompile instead of serving stale access. 2: Use on
  * execution contexts shared with all members.
  */
-const compiledCacheFormat = 2
+const compiledCacheFormat = 3
 
 function parseCompiledJson(
 	json: string,
@@ -145,6 +146,7 @@ function parseCompiledJson(
 	const record = parsed as {
 		format?: unknown
 		isOwner?: unknown
+		isAdmin?: unknown
 		orgPermissions?: unknown
 		resourcePermissions?: unknown
 		unmappableChangesAllowed?: unknown
@@ -181,6 +183,7 @@ function parseCompiledJson(
 	}
 	return {
 		isOwner: record.isOwner,
+		...(record.isAdmin === true ? { isAdmin: true } : {}),
 		orgPermissions: orgPerms,
 		resourcePermissions,
 		unmappableChangesAllowed,
@@ -197,6 +200,7 @@ function serializeCompiled(
 	return JSON.stringify({
 		format: compiledCacheFormat,
 		isOwner: compiled.isOwner,
+		...(compiled.isAdmin ? { isAdmin: true } : {}),
 		orgPermissions: [...compiled.orgPermissions].sort(),
 		resourcePermissions,
 		unmappableChangesAllowed: [
@@ -502,18 +506,6 @@ function compileFromRoleAndGrants(input: {
 	/** The org's member-creation settings; they add to the Member preset. */
 	memberCreation?: OrgMemberCreation
 }): CompiledAccess {
-	const isOwner = input.role === 'owner'
-	if (isOwner) {
-		return {
-			orgId: input.orgId,
-			epoch: input.epoch,
-			isOwner: true,
-			orgPermissions: allOrgPermissions,
-			resourcePermissions: new Map(),
-			validUntil: null,
-		}
-	}
-
 	const orgPerms = new Set<OrgPermission>(
 		input.role ? rolePresets[input.role] : outsideCollaboratorBasics,
 	)
@@ -550,23 +542,12 @@ function compileFromRoleAndGrants(input: {
 	return {
 		orgId: input.orgId,
 		epoch: input.epoch,
-		isOwner: false,
+		isOwner: input.role === 'owner',
+		...(input.role === 'admin' ? { isAdmin: true } : {}),
 		orgPermissions: orgPerms,
 		resourcePermissions,
 		unmappableChangesAllowed,
 		validUntil,
-	}
-}
-
-function adminCompiledAccess(orgId: OwnerId, epoch: number): CompiledAccess {
-	return {
-		orgId,
-		epoch,
-		isOwner: false,
-		isAdmin: true,
-		orgPermissions: adminOrgPermissions,
-		resourcePermissions: new Map(),
-		validUntil: null,
 	}
 }
 
@@ -581,24 +562,11 @@ function noCompiledAccess(orgId: OwnerId): CompiledAccess {
 	}
 }
 
-function ownerCompiledAccess(orgId: OwnerId, epoch: number): CompiledAccess {
-	return {
-		orgId,
-		epoch,
-		isOwner: true,
-		orgPermissions: allOrgPermissions,
-		resourcePermissions: new Map(),
-		validUntil: null,
-	}
-}
-
 /**
  * Compile what `request`'s actor may do in `request.org`. Results are cached
  * in access_cache by epoch.
  *
- * Owners and Admins hold their role's permissions without reading grants or
- * access_epoch (the role alone decides). Member, Billing, and outside
- * collaborator paths load grants and require a real APP_DB. A request with no person holds nothing:
+ * Every role needs explicit grants for resources. A request with no person holds nothing:
  * every run acts as a real person (a trigger as its enabler).
  */
 export async function compileAccessForRequest(input: {
@@ -719,8 +687,6 @@ export async function compileAccessForActorInOrgs(input: {
 	// long run recompiles once a grant it used expires.
 	return await Promise.all(
 		input.orgs.map(async (org) => {
-			if (org.role === 'owner') return ownerCompiledAccess(org.orgId, 0)
-			if (org.role === 'admin') return adminCompiledAccess(org.orgId, 0)
 			return await memoizePerRequest({
 				key: `compiled-access:${org.orgId}:${userId}:${org.role ?? 'none'}`,
 				load: () => load(org),
@@ -728,6 +694,51 @@ export async function compileAccessForActorInOrgs(input: {
 			})
 		}),
 	)
+}
+
+export async function compileAccessForConfer(input: {
+	db: D1Database
+	orgId: OwnerId
+	userId: string
+	now: string
+	through: string | null
+}) {
+	const { db, orgId, userId } = input
+	const state = (await readOrgEpochs(db, [orgId])).get(orgId)
+	if (!state) throw new Error('The organization is not active.')
+	const membership = await db
+		.prepare(`SELECT role FROM org_memberships
+			WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`)
+		.bind(orgId, userId)
+		.first<{ role: OrgRole }>()
+	const role = membership?.role ?? null
+	const [live, allMembers] = await Promise.all([
+		loadLiveGrantRows(db, [orgId], userId, input.now),
+		loadAllMembersContextGrantRows(db, role ? [orgId] : []),
+	])
+	const grantRows = [
+		...(live.get(orgId) ?? []),
+		...(allMembers.get(orgId) ?? []),
+	]
+	const compile = (grantRows: Array<GrantRow>) =>
+		compileFromRoleAndGrants({
+			orgId,
+			epoch: state.epoch,
+			role,
+			grantRows,
+			memberCreation: state.memberCreation,
+		})
+	return {
+		role,
+		current: compile(grantRows),
+		through: compile(
+			grantRows.filter(
+				(row) =>
+					row.expires_at === null ||
+					(input.through !== null && row.expires_at >= input.through),
+			),
+		),
+	}
 }
 
 /** Compile each org for `userId`, or the error that org's compile hit. */

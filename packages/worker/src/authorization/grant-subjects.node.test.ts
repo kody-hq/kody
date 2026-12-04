@@ -57,6 +57,11 @@ const handWrittenSubjectMatches: Record<
 	string,
 	{ count: number; reason: string }
 > = {
+	'authorization/assert-can-confer.ts': {
+		count: 1,
+		reason:
+			"Rechecks a profile layer's own grant, not grants reaching a person.",
+	},
 	'execution-contexts/box-notices.ts': {
 		count: 2,
 		reason:

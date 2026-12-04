@@ -98,20 +98,11 @@ export async function requireProfilesCaller(input: {
 			isOwner: hasOwnerAuthority(effective),
 		},
 		holds: (resourceType, resourceId, permission) =>
-			checkPermission(
-				effective,
-				// No role holds "read locally": a person may give it to a profile
-				// on a secret they can use. The secret's own local reads switch
-				// still decides each read (ADR 0097).
-				resourceType === 'credential' && permission === 'secret:read_local'
-					? 'secret:use'
-					: permission,
-				{
-					type: resourceType as never,
-					id: resourceId,
-					orgId: effective.orgId,
-				},
-			).allowed,
+			checkPermission(effective, permission, {
+				type: resourceType as never,
+				id: resourceId,
+				orgId: effective.orgId,
+			}).allowed,
 	}
 }
 

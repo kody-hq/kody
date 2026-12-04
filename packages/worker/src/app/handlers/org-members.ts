@@ -270,6 +270,7 @@ export async function setOrganizationMemberRole({
 			userId,
 			audit: orgAuditWriterFromRequest(env, user.request),
 			role,
+			expectedRole: membership.role,
 			protectLastOwner: demotingOwner,
 		})
 	} catch (error) {

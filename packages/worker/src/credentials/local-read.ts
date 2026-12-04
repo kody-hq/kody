@@ -39,7 +39,7 @@ import {
 	type NewLocalReadEvent,
 } from './local-read-store.ts'
 
-export const localReadPermission: OrgPermission = 'secret:read_local'
+export const localReadPermission: OrgPermission = 'secret:read'
 
 /** Starting limits; tune here. Per person per org, per minute. */
 export const localReadRateLimits = {
@@ -102,7 +102,7 @@ const refusalMessages: Record<
 	local_reads_off: (name) =>
 		`Local reads are off for the secret "${name}". A person with write access to it can turn them on from the link below.`,
 	token_scope: (name) =>
-		`This CLI token cannot read secrets locally, so "${name}" was not read. Sign in with kody login, or ask the agent to mint its token with the secret:read_local scope.`,
+		`This CLI token cannot read secrets locally, so "${name}" was not read. Sign in with kody login, or ask the agent to mint its token with the secret:read scope.`,
 	profile_grant: (name) =>
 		`The profile this CLI acts as is not allowed to read "${name}" locally. Its owner can check "read locally" for that secret on the profile.`,
 	unsupported_secret: (name) =>

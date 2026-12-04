@@ -155,6 +155,7 @@ export type AuthorizationDecision =
 async function loadProfileChainAccess(
 	env: Env,
 	request: RequestContext,
+	through?: string | null,
 ): Promise<{ chain: ProfileChainAccess; validUntil: string | null } | null> {
 	const profileId = request.credential.profileId
 	if (!profileId) return null
@@ -189,11 +190,15 @@ async function loadProfileChainAccess(
 	const inactiveRow = nearestFirst.find(
 		(row) =>
 			row.revoked_at !== null ||
-			(row.expires_at !== null && row.expires_at <= now),
+			(row.expires_at !== null &&
+				(row.expires_at <= now ||
+					through === null ||
+					(through !== undefined && row.expires_at < through))),
 	)
 	const grants = await loadProfileSnapshotGrants(env.APP_DB, {
 		orgId: request.org.id,
 		profileIds: rows.map((row) => row.id),
+		through,
 	})
 	const layers = nearestFirst.map((row): ProfileChainLayer => {
 		const orgLevel = new Set<OrgPermission>()
@@ -231,7 +236,12 @@ async function loadProfileChainAccess(
 				: null,
 			layers,
 		},
-		validUntil: chainExpiry(rows),
+		validUntil: [...grants.values()]
+			.flat()
+			.reduce<string | null>(
+				(expiry, grant) => earliest(expiry, grant.expiresAt),
+				chainExpiry(rows),
+			),
 	}
 }
 
@@ -291,7 +301,7 @@ async function loadUnmappableCredentialLocks(
 	compiled: CompiledAccess,
 	request: RequestContext,
 ): Promise<Map<string, ReadonlyArray<UnmappableCredential>> | null> {
-	if (hasOwnerAuthority(compiled)) return null
+	if (compiled.isOwner) return null
 	const packageIds = new Set<string>()
 	for (const [key, granted] of compiled.resourcePermissions) {
 		if (!key.startsWith('package:')) continue
@@ -340,7 +350,7 @@ function unmappableCredentialLock(
 	permission: OrgPermission,
 	resource: OrgResource | undefined,
 ) {
-	if (hasOwnerAuthority(access) || resource?.type !== 'package') return null
+	if (access.isOwner || resource?.type !== 'package') return null
 	if (!isUnmappableCredentialLockedPermission(permission)) return null
 	return (
 		access.unmappableCredentialLocks?.get(
@@ -392,12 +402,7 @@ function loadEffectivePermissions(input: {
 			db: input.env.APP_DB,
 			request: input.request,
 		})
-		const [profile, locks] = await Promise.all([
-			loadProfileChainAccess(input.env, input.request),
-			loadUnmappableCredentialLocks(input.env, compiled, input.request),
-		])
-		const effective = toEffective(compiled, input.request, profile, locks)
-		return effective
+		return loadEffectiveFromCompile(input, compiled)
 	})().catch((error: unknown) => {
 		if (effectivePermissionsByRequest.get(input.request) === promise) {
 			effectivePermissionsByRequest.delete(input.request)
@@ -406,6 +411,18 @@ function loadEffectivePermissions(input: {
 	})
 	effectivePermissionsByRequest.set(input.request, promise)
 	return promise
+}
+
+export async function loadEffectiveFromCompile(
+	input: { env: Env; request: RequestContext },
+	compiled: CompiledAccess,
+	through?: string | null,
+) {
+	const [profile, locks] = await Promise.all([
+		loadProfileChainAccess(input.env, input.request, through),
+		loadUnmappableCredentialLocks(input.env, compiled, input.request),
+	])
+	return toEffective(compiled, input.request, profile, locks)
 }
 
 function describeResource(resource: OrgResource, permission: OrgPermission) {
@@ -420,7 +437,6 @@ function holdsPermission(
 	permission: OrgPermission,
 	resource: OrgResource | undefined,
 ) {
-	if (access.isOwner) return true
 	if (access.permissions.has(permission)) return true
 	if (resource) {
 		const granted = access.resourcePermissions.get(
@@ -722,7 +738,7 @@ export function canSeeResource(
 
 /**
  * Which rows of one resource type a list, search, or history may return for
- * `permission`. Owners and org-level holders see every row; anyone else sees
+ * `permission`. Org-level holders see every row; anyone else sees
  * only resources they hold a grant on. The surface check passes on a single
  * resource grant, so a list that skips this returns the whole org.
  */
@@ -743,7 +759,7 @@ function holdsOrgWide(access: EffectivePermissions, permission: OrgPermission) {
 	) {
 		return false
 	}
-	return access.isOwner || access.permissions.has(permission)
+	return access.permissions.has(permission)
 }
 
 export function resourceListScope(
@@ -761,7 +777,7 @@ export function resourceListScope(
 	if (chain) {
 		const [self, ...ancestors] = chain.layers
 		if (chain.inactive || !self) return { kind: 'granted', ids }
-		const personAll = access.isOwner || access.permissions.has(permission)
+		const personAll = access.permissions.has(permission)
 		for (const [key, granted] of self.resourcePermissions) {
 			if (!key.startsWith(prefix) || !granted.has(permission)) continue
 			if (
@@ -794,7 +810,7 @@ function unmappableLockedKey(
 	key: string,
 ) {
 	return (
-		!hasOwnerAuthority(access) &&
+		!access.isOwner &&
 		isUnmappableCredentialLockedPermission(permission) &&
 		(access.unmappableCredentialLocks?.has(key) ?? false)
 	)
@@ -867,7 +883,7 @@ export function checkOrgWide(
 	permission: OrgPermission,
 ): AuthorizationDecision {
 	if (holdsOrgWide(access, permission)) return { allowed: true }
-	const roleHoldsOrgWide = access.isOwner || access.permissions.has(permission)
+	const roleHoldsOrgWide = access.permissions.has(permission)
 	const blocked = roleHoldsOrgWide
 		? profileChainBlock(access, permission, undefined)
 		: null

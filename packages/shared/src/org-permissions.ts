@@ -10,12 +10,8 @@ const resourceActions = {
 	package: ['read', 'execute', 'write', 'delete', 'publish', 'manage_access'],
 	app: ['read', 'execute', 'write', 'delete', 'manage_access'],
 	job: ['read', 'execute', 'write', 'manage_access'],
-	// `secret:read` (reveal a value) is reserved: no surface checks it yet.
-	// `secret:read_local` lets a CLI token or profile read a secret's value
-	// on the person's own machine, only while that secret allows local reads
-	// (ADR 0096).
-	secret: ['use', 'read', 'read_local', 'write', 'delete', 'manage_access'],
-	integration: ['use', 'read', 'write', 'delete', 'manage_access'],
+	secret: ['use', 'view', 'read', 'write', 'delete', 'manage_access'],
+	integration: ['use', 'view', 'read', 'write', 'delete', 'manage_access'],
 	memory: ['read', 'write', 'delete', 'manage_access'],
 	email: ['read', 'send', 'write', 'delete', 'manage_access'],
 	// A registered machine that runs execute. Org roles and org-wide grants
@@ -129,6 +125,11 @@ export const orgPermissions: ReadonlyArray<OrgPermission> = [
 	),
 	...creatableResourceTypes.map((type) => `${type}:create` as CreatePermission),
 	...orgLevelPermissionList,
+]
+
+export const orgRolePermissions: ReadonlyArray<OrgPermission> = [
+	...orgLevelPermissionList,
+	...creatableResourceTypes.map((type) => `${type}:create` as const),
 ]
 
 const orgPermissionSet: ReadonlySet<string> = new Set(orgPermissions)
