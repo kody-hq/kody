@@ -28,7 +28,9 @@ import {
 	isRepoSessionInactiveMessage,
 	isRepoSessionNotFoundMessage,
 	isRepoSessionRebaseStoppedMessage,
+	isRepoSessionEmptyBaseMovedMessage,
 	isRepoSessionEmptyPublishMessage,
+	isRepoSessionSourceBranchMismatchMessage,
 	isRepoRestorePathNotFoundMessage,
 	isRepoSessionStructuralEditCallerMessage,
 	isRawWorkspaceEisdirMessage,
@@ -226,6 +228,8 @@ function isCallerFailure(payload: McpObservabilityPayload, cause?: unknown) {
 					isRepoSessionApplyPatchCallerMessage(entry.message) ||
 					isRepoSessionRebaseStoppedMessage(entry.message) ||
 					isRepoSessionEmptyPublishMessage(entry.message) ||
+					isRepoSessionEmptyBaseMovedMessage(entry.message) ||
+					isRepoSessionSourceBranchMismatchMessage(entry.message) ||
 					isRepoRestorePathNotFoundMessage(entry.message)),
 		)
 	) {

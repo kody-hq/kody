@@ -218,13 +218,13 @@ import {
 import {
 	buildRepoApplyPatchParseCallerMessage,
 	buildRepoSessionDirectoryTargetMessage,
+	buildRepoSessionEmptyBaseMovedMessage,
 	buildRepoSessionEmptyPublishMessage,
 	buildRepoSessionNotFoundForUserMessage,
 	buildRepoSessionNotFoundMessage,
 	externalPathFromRawWorkspaceEisdirMessage,
 	isGitPushNotFastForwardError,
 	isRawWorkspaceEisdirMessage,
-	repoSessionRebaseStoppedMessagePrefix,
 	type RepoSessionDirectoryTargetKind,
 } from './repo-session-caller-error.ts'
 import { mergeSourceIntoSessionBranch } from './repo-session-rebase-merge.ts'
@@ -1987,13 +1987,21 @@ class RepoSessionBase extends DurableObject<Env> {
 					source,
 				),
 			})
-			const sourceBranch =
+			// Plain repos publish to the Artifacts default branch, which is also
+			// where the live HEAD (and so the session base) is read from.
+			const sourceInfoBranch = sourceHead
+				? null
+				: (await sourceRepo.info())?.defaultBranch || null
+			const sourceDefaultBranch =
 				sourceHead?.defaultBranch ??
+				(source.entity_kind === 'repo' ? sourceInfoBranch : null)
+			const sourceBranch =
+				sourceDefaultBranch ??
 				input.defaultBranch ??
-				(await sourceRepo.info())?.defaultBranch ??
+				sourceInfoBranch ??
 				defaultSessionBranch
 			if (
-				sourceHead &&
+				sourceDefaultBranch &&
 				input.defaultBranch &&
 				input.defaultBranch !== sourceBranch
 			) {
@@ -4353,9 +4361,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			if (await resolveLiveSourceHeadCommit(this.env, source)) {
 				// Unrelated histories: the session root cannot merge onto commits
 				// another writer pushed after it opened on the empty repo.
-				throw new Error(
-					`${repoSessionRebaseStoppedMessagePrefix}this session opened on an empty repo and the repo now has commits from another writer. Open a new repo session on the latest source and reapply your changes there.`,
-				)
+				throw new Error(buildRepoSessionEmptyBaseMovedMessage(sessionRow.id))
 			}
 			// Still empty: nothing to merge.
 			return {
@@ -4460,6 +4466,11 @@ class RepoSessionBase extends DurableObject<Env> {
 			}
 		}
 		const liveHead = await resolveLiveSourceHeadCommit(this.env, input.source)
+		if (liveHead && !input.sessionRow.base_commit) {
+			throw new Error(
+				buildRepoSessionEmptyBaseMovedMessage(input.sessionRow.id),
+			)
+		}
 		if ((liveHead ?? '') !== input.sessionRow.base_commit) {
 			return {
 				status: 'base_moved',

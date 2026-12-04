@@ -3,6 +3,7 @@ import {
 	buildRepoApplyPatchParseCallerMessage,
 	buildRepoSearchEmptyPatternCallerMessage,
 	buildRepoSessionDirectoryTargetMessage,
+	buildRepoSessionEmptyBaseMovedMessage,
 	buildRepoSessionEmptyPublishMessage,
 	externalPathFromRawWorkspaceEisdirMessage,
 	isGitPushNotFastForwardError,
@@ -12,10 +13,12 @@ import {
 	isRepoSearchEmptyPatternMessage,
 	isRepoSessionApplyPatchCallerMessage,
 	isRepoSessionDirectoryTargetCallerMessage,
+	isRepoSessionEmptyBaseMovedMessage,
 	isRepoSessionEmptyPublishMessage,
 	isRepoSessionInactiveMessage,
 	isRepoSessionNotFoundMessage,
 	isRepoSessionRebaseStoppedMessage,
+	isRepoSessionSourceBranchMismatchMessage,
 	isRepoSessionStructuralEditCallerMessage,
 	toRepoSessionRebaseCallerError,
 } from './repo-session-caller-error.ts'
@@ -288,4 +291,23 @@ test('empty-publish and restore-path matchers match their caller phrases only', 
 	expect(isRepoRestorePathNotFoundMessage('Source "abc" was not found.')).toBe(
 		false,
 	)
+})
+
+test('empty-base moved and source branch mismatch messages are caller errors', () => {
+	expect(
+		isRepoSessionEmptyBaseMovedMessage(
+			buildRepoSessionEmptyBaseMovedMessage('session-1'),
+		),
+	).toBe(true)
+	expect(isRepoSessionEmptyBaseMovedMessage('Repo session "s" failed.')).toBe(
+		false,
+	)
+	expect(
+		isRepoSessionSourceBranchMismatchMessage(
+			'Source "source-1" is published from "main", not "trunk".',
+		),
+	).toBe(true)
+	expect(
+		isRepoSessionSourceBranchMismatchMessage('Source "source-1" failed.'),
+	).toBe(false)
 })

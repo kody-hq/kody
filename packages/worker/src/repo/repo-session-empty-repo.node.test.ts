@@ -26,7 +26,8 @@ import {
 import {
 	isRepoRestorePathNotFoundMessage,
 	isRepoSessionEmptyPublishMessage,
-	isRepoSessionRebaseStoppedMessage,
+	isRepoSessionEmptyBaseMovedMessage,
+	isRepoSessionSourceBranchMismatchMessage,
 } from './repo-session-caller-error.ts'
 
 const mockIsDescendent = vi.hoisted(() => vi.fn(async () => true))
@@ -487,7 +488,7 @@ test('rebase and restore on a still-empty repo session do not touch git history'
 	const unrelated = await repo
 		.rebaseSession(session)
 		.catch((error: Error) => error)
-	expect(isRepoSessionRebaseStoppedMessage((unrelated as Error).message)).toBe(
+	expect(isRepoSessionEmptyBaseMovedMessage((unrelated as Error).message)).toBe(
 		true,
 	)
 	expect(mockModule.rawFetch).not.toHaveBeenCalled()
@@ -498,4 +499,56 @@ test('rebase and restore on a still-empty repo session do not touch git history'
 	expect(
 		isRepoRestorePathNotFoundMessage((restoreError as Error).message),
 	).toBe(true)
+})
+
+test('publishing an empty-repo session after another writer committed asks for a new session', async () => {
+	stubEmptyRepoSession()
+	mockModule.resolveArtifactSourceHead.mockResolvedValue({
+		branch: 'main',
+		commit: 'commit-other-writer',
+	})
+	mockModule.gitState.statusEntries = [{ status: 'new, untracked' }]
+	const publish = new RepoSession(
+		createDurableObjectState(),
+		createEnv(),
+	).publishSession(session)
+	const error = await publish.catch((caught: Error) => caught)
+	expect(isRepoSessionEmptyBaseMovedMessage((error as Error).message)).toBe(
+		true,
+	)
+	expect((error as Error).message).toContain('repoOpenSession')
+	expect(mockModule.rawPush).not.toHaveBeenCalled()
+})
+
+test('openSession on an empty plain repo rejects a default_branch other than the repo default', async () => {
+	stubPackageSourceForOpenSession()
+	mockModule.getEntitySourceById.mockResolvedValue(emptyRepoSource)
+	mockModule.resolveArtifactSourceHead.mockResolvedValue({
+		branch: 'main',
+		commit: null,
+	})
+	mockModule.resolveArtifactSourceRepo.mockResolvedValue({
+		info: vi.fn(async () => ({
+			defaultBranch: 'main',
+			remote:
+				'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
+		})),
+		createToken: vi.fn(async () => ({
+			plaintext: 'art_source_secret?expires=1760000100',
+		})),
+	})
+	const open = new RepoSession(
+		createDurableObjectState(),
+		createEnv(),
+	).openSession({
+		...session,
+		sourceId: 'source-1',
+		defaultBranch: 'trunk',
+		baseUrl: 'https://example.com',
+	})
+	const error = await open.catch((caught: Error) => caught)
+	expect(
+		isRepoSessionSourceBranchMismatchMessage((error as Error).message),
+	).toBe(true)
+	expect(insertRepoSession).not.toHaveBeenCalled()
 })
