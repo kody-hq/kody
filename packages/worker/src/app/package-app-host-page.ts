@@ -108,6 +108,7 @@ export function renderKodyHostPage(input: {
 							margin: 0;
 							font: 700 clamp(1.6rem, 4vw, 2.1rem) / 1.15 var(--font-display);
 							letter-spacing: -0.02em;
+							overflow-wrap: anywhere;
 							color: var(--color-text);
 						}
 						.kody-host-page p {
