@@ -6,6 +6,7 @@
  * issue 7810721971).
  */
 import { DatabaseSync } from 'node:sqlite'
+import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -150,6 +151,15 @@ async function setup(needKeys: ReadonlyArray<string>) {
 			)
 			.bind(key, JSON.stringify(['api.example.com']), `${key}-prod`, acmeId)
 			.first<{ id: string }>()
+		await grantCreatorAccess({
+			env,
+			orgId: acmeId,
+			creatorUserId: stableUserId,
+			resources: [
+				{ resourceType: 'credential', resourceId: row!.id, family: 'secret' },
+			],
+			audit: createTestOrgAuditWriter(),
+		})
 		await runCredentialMappingWrite(
 			db,
 			buildWriteCredentialMappingStatement({

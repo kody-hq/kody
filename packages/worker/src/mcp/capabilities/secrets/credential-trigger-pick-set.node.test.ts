@@ -26,6 +26,7 @@ vi.mock('#worker/package-registry/source.ts', () =>
 
 async function setup() {
 	const t = await setupPackageCredentialMappingFixture({
+		grantCreator: true,
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
 	const team = await t.storeKey('team-slack', 'slack')

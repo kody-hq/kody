@@ -1,5 +1,6 @@
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { DatabaseSync } from 'node:sqlite'
+import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -178,6 +179,15 @@ async function setup() {
 				acmeId,
 			)
 			.first<{ id: string }>()
+		await grantCreatorAccess({
+			env,
+			orgId: acmeId,
+			creatorUserId: people.bea.stableUserId,
+			resources: [
+				{ resourceType: 'credential', resourceId: row!.id, family: 'secret' },
+			],
+			audit: createTestOrgAuditWriter(),
+		})
 		return row!.id
 	}
 	const requestAs = (person: keyof typeof people, role: OrgRole) =>

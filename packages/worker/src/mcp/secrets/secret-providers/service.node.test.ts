@@ -14,6 +14,7 @@ import { createVaultItemCredential } from '#worker/credentials/vault-item-creden
 import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
+import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { invokeSealedSecretProvider } from './sealed-invoke.ts'
@@ -215,6 +216,18 @@ test('a vault Key is usable by ID only through scoped egress with a live item gr
 		)
 		.get() as { id: string; config_json: string }
 	expect(row.config_json).not.toContain(canonicalRef)
+	await upsertGrant({
+		db: h.env.APP_DB,
+		orgId: ownerId,
+		resourceType: 'credential',
+		resourceId: row.id,
+		family: 'secret',
+		subject: { type: 'user', id: stableId },
+		preset: null,
+		permissions: ['secret:use'],
+		createdByUserId: stableId,
+		audit: createTestOrgAuditWriter({ appDb: h.env.APP_DB }),
+	})
 	await expect(
 		resolveSecret({
 			env: h.env,

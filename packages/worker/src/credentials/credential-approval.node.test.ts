@@ -39,6 +39,7 @@ vi.mock('#worker/package-registry/source.ts', () =>
 
 const setup = () =>
 	setupPackageCredentialMappingFixture({
+		grantCreator: true,
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
 
@@ -200,9 +201,9 @@ test('a replaced credential with the same name changes the fingerprint', async (
 		await resolveCredentialApproval(await t.scopeFor('bea', 'owner'), proposal)
 	).view
 	await t.db
-		.prepare(`UPDATE secret_entries SET id = ? WHERE name = 'resend-prod'`)
-		.bind(crypto.randomUUID())
+		.prepare(`DELETE FROM secret_entries WHERE name = 'resend-prod'`)
 		.run()
+	await t.storeKey('resend-prod', 'resend')
 	const after = (
 		await resolveCredentialApproval(await t.scopeFor('bea', 'owner'), proposal)
 	).view

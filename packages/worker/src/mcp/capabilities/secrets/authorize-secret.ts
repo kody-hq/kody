@@ -86,12 +86,13 @@ export async function authorizeSecretSet(
 				name,
 			}),
 		)
-		return
+		return { creating: false }
 	}
 	await authorize(
 		{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
 		'secret:create',
 	)
+	return { creating: true }
 }
 
 export async function loadSecretListScope(

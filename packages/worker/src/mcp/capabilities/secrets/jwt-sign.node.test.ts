@@ -11,14 +11,17 @@ import {
 	timingSafeEqual,
 	verify,
 } from 'node:crypto'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest'
+import { DatabaseSync } from 'node:sqlite'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
+import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
+import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { lookupSecretsThroughResolveSecret } from '#worker/test-support/secret-lookup.ts'
 import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { createSecretScopeUnavailableMessage } from '#mcp/secrets/errors.ts'
 import * as secretService from '#mcp/secrets/service.ts'
-import * as unresolvedSecret from '#mcp/secrets/unresolved-secret.ts'
-import { personalOrgAccessD1 } from '#worker/test-support/org-binding-query.ts'
 import * as sealedToken from '#worker/credentials/sealed-token.ts'
 import * as anyHostCallers from '#worker/credentials/jwt-sign-any-host.ts'
 import { jwtSignCapability } from './jwt-sign.ts'
@@ -28,7 +31,6 @@ const pem = { type: 'pkcs8', format: 'pem' } as const
 const spki = { type: 'spki', format: 'pem' } as const
 const ctx = {
 	env: {
-		APP_DB: personalOrgAccessD1(),
 		SENTRY_ENVIRONMENT: 'test',
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
 	} as unknown as Env,
@@ -43,6 +45,32 @@ const ctx = {
 	}),
 }
 type SignInput = Parameters<typeof jwtSignCapability.handler>[0]
+
+beforeAll(async () => {
+	const sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(
+		sqlite,
+		new URL('../../../../migrations/', import.meta.url),
+	)
+	const db = createD1FromSqlite(sqlite)
+	ctx.env.APP_DB = db
+	await provisionPersonalOrg(db, {
+		stableUserId: 'user-123',
+		username: 'user-123',
+	})
+	await upsertGrant({
+		db,
+		orgId: 'user-123',
+		resourceType: 'credential',
+		resourceId: 'cred-signing-key',
+		family: 'secret',
+		subject: { type: 'user', id: 'user-123' },
+		preset: null,
+		permissions: ['secret:use'],
+		createdByUserId: 'user-123',
+		audit: createTestOrgAuditWriter(),
+	})
+})
 
 // Most cases sign without an https aud; pin the clock before enforcement
 // and grandfather the caller so they keep running. The enforcement tests
@@ -229,26 +257,7 @@ test('secretJwtSign resolves keys and never leaks key material', async () => {
 			},
 			ctx,
 		),
-	).rejects.toSatisfy(
-		(error: unknown) =>
-			error instanceof McpCallerError &&
-			isMcpCallerError(error) &&
-			error.message === 'Secret "missingKey" was not found.',
-	)
-
-	const scopeUnavailableMessage = createSecretScopeUnavailableMessage([
-		{
-			secretName: 'cortexReadKey',
-			scope: 'package',
-			packageId: 'pkg-cortex-read',
-			packageName: 'cortex-read',
-			sessionId: null,
-			editorUrl: null,
-		},
-	])
-	vi.spyOn(unresolvedSecret, 'createUnresolvedSecretMessage').mockResolvedValue(
-		scopeUnavailableMessage,
-	)
+	).rejects.toMatchObject({ code: 'missing_permission' })
 	await expect(
 		jwtSignCapability.handler(
 			{
@@ -258,12 +267,7 @@ test('secretJwtSign resolves keys and never leaks key material', async () => {
 			},
 			ctx,
 		),
-	).rejects.toSatisfy(
-		(error: unknown) =>
-			error instanceof McpCallerError &&
-			isMcpCallerError(error) &&
-			error.message === scopeUnavailableMessage,
-	)
+	).rejects.toMatchObject({ code: 'missing_permission' })
 
 	expect(() =>
 		extractSecretMaterial({
