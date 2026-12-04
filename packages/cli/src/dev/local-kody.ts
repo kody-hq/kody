@@ -143,6 +143,9 @@ function monorepoEntry(): string | null {
 	return null
 }
 
+/** The version a checkout build carries until semantic-release stamps it. */
+const unreleasedVersion = '0.0.0-semantically-released'
+
 async function ensureDevRuntime(
 	input: {
 		env?: NodeJS.ProcessEnv
@@ -195,13 +198,17 @@ async function ensureDevRuntime(
 			code: 'bundle_failed',
 			message:
 				registry === 'missing'
-					? `${spec} is not on npm yet (release still propagating).`
+					? version === unreleasedVersion
+						? `${spec} is an unreleased checkout version and is not on npm.`
+						: `${spec} is not on npm yet (release still propagating).`
 					: `Could not install ${spec} for kody dev (${error instanceof Error ? error.message : String(error)}).`,
 			target: 'mock',
 			where: root,
 			fix:
 				registry === 'missing'
-					? 'Retry in a few minutes or pin the previous CLI version.'
+					? version === unreleasedVersion
+						? `This CLI is built from a checkout, so no matching runtime is published. Build the in-repo runtime (npm run build -w ${devRuntimePackageName}) or set KODY_DEV_RUNTIME_DIR to a directory holding dist/index.js.`
+						: 'Retry in a few minutes or pin the previous CLI version.'
 					: registry === 'unreachable'
 						? `Connect to the network and retry so the CLI can install ${spec} into the Kody cache (${dirname(root)}).`
 						: `Check the npm install error above and retry installing ${spec} into the Kody cache (${dirname(root)}).`,

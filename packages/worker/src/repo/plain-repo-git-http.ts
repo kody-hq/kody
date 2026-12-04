@@ -178,15 +178,18 @@ function notFoundResponse() {
 	})
 }
 
+/**
+ * Offers Basic too: git sends `x:<token>` URL userinfo (`authenticated_remote`)
+ * only after a challenge for a scheme it supports, and it has no Bearer support.
+ */
 function unauthorizedResponse() {
-	return new Response('Unauthorized', {
-		status: 401,
-		headers: {
-			'Cache-Control': 'no-store',
-			'Content-Type': 'text/plain; charset=utf-8',
-			'WWW-Authenticate': 'Bearer realm="kody-git"',
-		},
+	const headers = new Headers({
+		'Cache-Control': 'no-store',
+		'Content-Type': 'text/plain; charset=utf-8',
 	})
+	headers.append('WWW-Authenticate', 'Basic realm="kody-git"')
+	headers.append('WWW-Authenticate', 'Bearer realm="kody-git"')
+	return new Response('Unauthorized', { status: 401, headers })
 }
 
 function methodNotAllowedResponse(allow: string) {
