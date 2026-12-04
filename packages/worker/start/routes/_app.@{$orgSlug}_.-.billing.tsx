@@ -17,6 +17,7 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/billing')({
 	loaderDeps: ({ search }: { search: Record<string, unknown> }) => ({
 		billing: search.billing,
 		error: search.error,
+		code: search.code,
 	}),
 	context: ({ location, params }) => {
 		const search = new URLSearchParams(location.searchStr)
@@ -25,6 +26,7 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/billing')({
 				orgSlug: params.orgSlug,
 				billing: search.get('billing'),
 				error: search.get('error'),
+				code: search.get('code'),
 			},
 		}
 	},

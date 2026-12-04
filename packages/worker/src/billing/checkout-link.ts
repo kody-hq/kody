@@ -7,6 +7,7 @@
  * Stripe Checkout Session exists until the person confirms on the link page.
  */
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import type { AccountBillingLoaderData } from '#universal/loader-data.ts'
 import { orgBillingPath } from '#universal/org-pages.ts'
 import {
 	authorize,
@@ -18,7 +19,7 @@ import {
 	type BillingInterval,
 } from '#worker/billing/billing-config.ts'
 import {
-	resolveUserPlanFromRow,
+	hasPaidOrGrantedPlanFromRow,
 	userEntitlementColumnsSql,
 	type UserEntitlementRow,
 } from '#worker/entitlements/service.ts'
@@ -194,8 +195,9 @@ export async function evaluateCheckoutLink(input: {
 		.first<UserEntitlementRow & { slug: string; display_name: string | null }>()
 	if (!row) return { ok: false, reason: checkoutLinkReasons.unknownOrg(slug) }
 	// `stripe_plan` is the stored result of the subscription filter checkout
-	// runs live against Stripe when the person confirms.
-	if (row.stripe_plan || resolveUserPlanFromRow(row, now).plan !== 'free') {
+	// runs live against Stripe when the person confirms. A Pro trial with no
+	// subscription has not paid yet, so it can check out.
+	if (hasPaidOrGrantedPlanFromRow(row)) {
 		return {
 			ok: false,
 			reason: checkoutLinkReasons.alreadySubscribed(
@@ -243,6 +245,7 @@ export function evaluateCheckoutLinkForSession(input: {
 	org: unknown
 	plan: unknown
 	interval: unknown
+	promoCode?: unknown
 	baseUrl: string
 	now: Date
 }) {
@@ -257,8 +260,51 @@ export function evaluateCheckoutLinkForSession(input: {
 			}),
 		org: input.org,
 		plan: input.plan,
+		promoCode: input.promoCode,
 		interval: input.interval,
 		baseUrl: input.baseUrl,
 		now: input.now,
 	})
+}
+
+/**
+ * A `?code=` on the billing page, as from a sale email: a running campaign
+ * code fills the promo field and picks its billing interval. Any other code,
+ * or any code for an organization that already pays, is left out with a note.
+ */
+export async function applyPromoCodeFromLink(input: {
+	env: Env
+	userId: string
+	orgId: string
+	billing: AccountBillingLoaderData
+	code: string
+	now: Date
+}): Promise<AccountBillingLoaderData> {
+	const { billing } = input
+	const code = input.code.trim().toUpperCase()
+	const interval = await resolveBlackFridayCodeInterval({
+		env: input.env,
+		code,
+		now: input.now,
+	})
+	const offer = interval
+		? await loadBlackFridayCheckoutOffer({
+				db: input.env.APP_DB,
+				userId: input.userId,
+				orgId: input.orgId,
+				interval,
+				now: input.now,
+			})
+		: null
+	if (interval && offer?.applies) {
+		return { ...billing, promoFromLink: { code, interval } }
+	}
+	return {
+		...billing,
+		notice:
+			billing.notice ??
+			(offer && !offer.applies
+				? offer.reason
+				: checkoutLinkReasons.codeNotApplied),
+	}
 }

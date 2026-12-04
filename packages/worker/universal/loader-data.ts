@@ -3637,6 +3637,12 @@ export type AccountBillingLoaderData = {
 	 */
 	stripeInterval: 'month' | 'year' | null
 	effectivePlan: AdminPlanName
+	/**
+	 * When a temporary Pro overlay (second-agent trial, referral month) is
+	 * what makes the plan Pro: the organization has not paid, so it is
+	 * offered checkout and promo codes. Null otherwise.
+	 */
+	temporaryProEndsAt: string | null
 	hasStripeCustomer: boolean
 	cancelAt: string | null
 	/** Stripe subscription status from on-page refresh; null if unknown/unavailable. */
@@ -3650,6 +3656,8 @@ export type AccountBillingLoaderData = {
 	usageHref: string | null
 	referralProgram: ReferralProgramSummary | null
 	org: AccountBillingOrg
+	/** A running campaign code from the page's `?code=`, with its interval. */
+	promoFromLink?: { code: string; interval: 'month' | 'year' }
 	error?: string
 	/** Success notice mapped from `?billing=<code>` (e.g. a completed plan change). */
 	notice?: string
@@ -3899,6 +3907,8 @@ export type OrgBillingCheckoutLoaderData =
 			ok: true
 			org: { slug: string; displayName: string | null }
 			interval: 'month' | 'year'
+			/** Why the link's `?code=` was left out, when it was. */
+			codeNote: string | null
 			/** A running sale: its price, or why it does not apply. */
 			offer: { applies: boolean; message: string } | null
 	  }
