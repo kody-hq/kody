@@ -2143,13 +2143,14 @@ export async function listPackageSecretsByPackageIds(input: {
 		userId: input.userId,
 		packageIds: input.packageIds,
 	})
-	const grouped = new Map<string, Array<SecretMetadata>>()
+	const grouped = new Map<string, Array<ListedSecret>>()
 	for (const row of rows) {
 		if (isReservedSecretName(row.name)) continue
 		const packageId = row.binding_key
 		const current = grouped.get(packageId) ?? []
-		current.push(
-			toSecretMetadata({
+		current.push({
+			credentialId: row.id,
+			...toSecretMetadata({
 				name: row.name,
 				scope: row.scope,
 				description: row.description,
@@ -2163,7 +2164,7 @@ export async function listPackageSecretsByPackageIds(input: {
 				placementOrigin: row.placement_origin ?? null,
 				disconnected: row.disconnected,
 			}),
-		)
+		})
 		grouped.set(packageId, current)
 	}
 	return grouped

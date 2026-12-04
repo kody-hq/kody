@@ -182,7 +182,7 @@ test('org-wide and cross-kind grants are refused', () => {
 				{
 					resourceType: 'credential',
 					resourceId: 'cred_1',
-					permissions: ['secret:read'],
+					permissions: ['secret:create'],
 				},
 			],
 			parentGrants: null,

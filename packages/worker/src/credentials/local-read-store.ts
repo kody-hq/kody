@@ -3,6 +3,11 @@
  * (`credential_local_read_settings`) and the Local reads list
  * (`credential_local_read_events`). Rows never hold a secret value.
  */
+import {
+	conferCommitPredicate,
+	ConferConflictError,
+	type ConferProof,
+} from '#worker/authorization/assert-can-confer.ts'
 
 export const localReadEventRetentionDays = 90
 export const localReadListLimit = 100
@@ -107,13 +112,15 @@ export async function setLocalReadEnabled(input: {
 	enabled: boolean
 	userId: string
 	now?: Date
+	proofs?: ReadonlyArray<ConferProof>
 }) {
 	const now = (input.now ?? new Date()).toISOString()
-	await input.db
+	const predicate = input.proofs ? conferCommitPredicate(input.proofs) : null
+	const result = await input.db
 		.prepare(
 			`INSERT INTO credential_local_read_settings (
 				credential_id, org_id, enabled, updated_by_user_id, updated_at
-			) VALUES (?, ?, ?, ?, ?)
+			) SELECT ?, ?, ?, ?, ? WHERE ${predicate?.sql ?? '1'}
 			ON CONFLICT (credential_id) DO UPDATE SET
 				org_id = excluded.org_id,
 				enabled = excluded.enabled,
@@ -126,8 +133,10 @@ export async function setLocalReadEnabled(input: {
 			input.enabled ? 1 : 0,
 			input.userId,
 			now,
+			...(predicate?.binds ?? []),
 		)
 		.run()
+	if (predicate && result.meta.changes !== 1) throw new ConferConflictError()
 }
 
 export type NewLocalReadEvent = Omit<LocalReadEvent, 'id' | 'createdAt'> & {

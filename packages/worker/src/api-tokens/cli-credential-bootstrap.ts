@@ -61,7 +61,7 @@ export const cliCredentialBootstrapPolicy = {
 	defaultName: 'kody-cli-bootstrap',
 	/**
 	 * Same scopes as a `kody login` device token: the full org-permission
-	 * vocabulary, capped by the org role at request time and by a parent
+	 * vocabulary, capped by live access at request time and by a parent
 	 * token's scopes at mint. Callers narrow it only with explicit `scopes`.
 	 */
 	defaultScopes: normalizeApiTokenScopes([

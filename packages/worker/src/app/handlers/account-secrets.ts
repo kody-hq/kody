@@ -1295,7 +1295,12 @@ async function refuseUnauthorized(check: () => Promise<void>) {
 }
 
 function credentialDenial(error: AuthorizationError) {
-	const access = error.permission === 'secret:delete' ? 'Delete' : 'Write'
+	const access =
+		error.permission === 'secret:delete'
+			? 'Delete'
+			: error.permission === 'secret:read'
+				? 'Reveal'
+				: 'Write'
 	return `You need ${access} on this credential to do that. Ask an org Owner for ${access} on it. Nothing was changed.`
 }
 
@@ -1795,33 +1800,6 @@ export async function saveAccountSecret(input: {
 		)
 	}
 
-	if (!value && currentId) {
-		const parsed = parseAccountSecretId(currentId)
-		if (parsed) {
-			const existing = await resolveSecret({
-				env: input.env,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				name: parsed.name,
-				scope: parsed.scope,
-				includeExpired: true,
-				storageContext: getSecretContextForAccountSecret(parsed),
-			})
-			if (existing.found && existing.value != null) {
-				value = existing.value
-			}
-		}
-	}
-
-	if (!value) {
-		return operationResult(
-			{ ok: false, error: 'Secret value is required.' },
-			400,
-		)
-	}
-
 	const savedPackages = await listSavedPackagesByUserId(input.env.APP_DB, {
 		userId: ownerIdFromCaller({
 			request: input.user.request,
@@ -1883,9 +1861,31 @@ export async function saveAccountSecret(input: {
 			}
 			await authorizeSecret(ctx, 'secret:write', current)
 			if (!samePlacement) await authorizeSecret(ctx, 'secret:delete', current)
+			if (!samePlacement && !value)
+				await authorizeSecret(ctx, 'secret:read', current)
 		}
 	})
 	if (refused) return refused
+	if (!value && currentSecret) {
+		const existing = await resolveSecret({
+			env: input.env,
+			userId: ownerIdFromCaller({
+				request: input.user.request,
+				user: input.user.mcpUser,
+			}),
+			name: currentSecret.name,
+			scope: currentSecret.scope,
+			includeExpired: true,
+			storageContext: getSecretContextForAccountSecret(currentSecret),
+		})
+		if (existing.found && existing.value != null) value = existing.value
+	}
+	if (!value) {
+		return operationResult(
+			{ ok: false, error: 'Secret value is required.' },
+			400,
+		)
+	}
 	// A same-placement rename keeps the credential id, so Write is enough.
 	// A new credential or a move lands at a free name, which needs Create.
 	if (!currentSecret || !samePlacement) {

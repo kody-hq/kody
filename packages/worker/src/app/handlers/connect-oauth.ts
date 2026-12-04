@@ -104,7 +104,7 @@ export async function loadConnectOauthLoaderData(
 						}),
 						listScope: await loadResourceListScope(
 							{ env, request: user.request },
-							'integration:read',
+							'integration:view',
 							'credential',
 						),
 						orgSlug: input.orgSlug,

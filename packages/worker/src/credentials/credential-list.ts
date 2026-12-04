@@ -11,6 +11,7 @@ import {
 } from '@kody-internal/shared/chunk.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
+import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { earliestSecretExpiresAt } from '@kody-internal/shared/secret-expires-at.ts'
 import {
@@ -412,8 +413,8 @@ export async function listCredentialsForViewer(input: {
 	const actor = input.request.actor?.userId ?? null
 	const [secretScope, integrationScope, packageScope, orgRows, personal] =
 		await Promise.all([
-			loadResourceListScope(input, 'secret:use', 'credential'),
-			loadResourceListScope(input, 'integration:read', 'credential'),
+			loadResourceListScope(input, 'secret:view', 'credential'),
+			loadResourceListScope(input, 'integration:view', 'credential'),
 			loadResourceListScope(input, 'package:read', 'package'),
 			loadOwnerRows({ db, ownerId: orgId, ids: null, now }),
 			listPersonalCredentialCandidates({
@@ -437,37 +438,59 @@ export async function listCredentialsForViewer(input: {
 					row.family === 'secret' ? secretScope : integrationScope,
 					row.id,
 				) &&
-				// A package Key is that package's own; org-wide Use alone does
+				// A package Key is that package's own; org-wide View alone does
 				// not reveal it to someone who cannot read the package.
 				(row.packageId === null ||
 					listScopeIncludes(packageScope, row.packageId)),
 		)
 		.map((row) => withScope(row, 'org'))
 	if (actor && personal.length > 0) {
-		const tokenScopes = input.request.credential.scopes
-		const tokenAllows = (family: Family) =>
-			tokenScopes === null ||
-			tokenScopes.includes(
-				family === 'secret' ? 'secret:use' : 'integration:use',
+		const personalOrgId = await loadPersonalOrgIdForPerson(db, actor)
+		const binding = await loadOrgBindingForOrg(db, actor, personalOrgId)
+		if (binding) {
+			const request: RequestContext = {
+				...input.request,
+				org: binding.org,
+				membership: binding.role ? { role: binding.role } : null,
+				credential: {
+					...input.request.credential,
+					profileOrgId: input.request.credential.profileOrgId ?? orgId,
+				},
+			}
+			const [secretView, integrationView, personalRows] = await Promise.all([
+				loadResourceListScope(
+					{ env: input.env, request },
+					'secret:view',
+					'credential',
+				),
+				loadResourceListScope(
+					{ env: input.env, request },
+					'integration:view',
+					'credential',
+				),
+				loadOwnerRows({
+					db,
+					ownerId: personalOrgId,
+					ids: personal.map((credential) => credential.id),
+					now,
+					runOrgId: orgId,
+				}),
+			])
+			items.push(
+				...personalRows
+					// credential() refuses a personal MCP server, so it is not usable here.
+					.filter(
+						(row) =>
+							row.packageId === null &&
+							row.kind !== 'mcp' &&
+							listScopeIncludes(
+								row.family === 'secret' ? secretView : integrationView,
+								row.id,
+							),
+					)
+					.map((row) => withScope(row, 'personal')),
 			)
-		const personalRows = await loadOwnerRows({
-			db,
-			ownerId: await loadPersonalOrgIdForPerson(db, actor),
-			ids: personal.map((credential) => credential.id),
-			now,
-			runOrgId: orgId,
-		})
-		items.push(
-			...personalRows
-				// credential() refuses a personal MCP server, so it is not usable here.
-				.filter(
-					(row) =>
-						row.packageId === null &&
-						row.kind !== 'mcp' &&
-						tokenAllows(row.family),
-				)
-				.map((row) => withScope(row, 'personal')),
-		)
+		}
 	}
 	items.sort(
 		(left, right) =>

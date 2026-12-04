@@ -23,7 +23,7 @@ export const integrationOauthAppListCapability = defineDomainCapability(
 	{
 		name: 'integrationOauthAppList',
 		contextRuns: 'allow',
-		orgPermission: 'integration:read',
+		orgPermission: 'integration:view',
 		description:
 			'List OAuth apps for the signed-in user with connection counts and the connection names that share each app. Use this before rotating client credentials so one write updates every sibling connection.',
 		keywords: [
@@ -43,7 +43,7 @@ export const integrationOauthAppListCapability = defineDomainCapability(
 		outputSchema,
 		async handler(_args, ctx: CapabilityContext) {
 			requireMcpUser(ctx.callerContext)
-			await authorizeIntegrationOrgWide(ctx, 'integration:read')
+			await authorizeIntegrationOrgWide(ctx, 'integration:view')
 			const [apps, joined] = await Promise.all([
 				listOauthApps({
 					env: ctx.env,
